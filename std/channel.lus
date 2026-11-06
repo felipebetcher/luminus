@@ -1847,7 +1847,7 @@ sender_borrows_next_free_cell = tracked function (
 ) {
     (same = is_last, value = was) = atomic.rise_turn_last(at = at.sent.pointer, turn, wrote, cell = sent);
     .Reflexivity = was;
-    (cell = got1, below = under) = atomic.rise_below(at = at.got.pointer, cell = got, wrote = wrote_g);
+    (cell = got1, below = under) = atomic.rise_below(at = at.got.pointer, wrote = wrote_g, cell = got);
     match send {
         .Lent(ticket = other) { match clash(left = idle, right = other) { } }
         .Idle(at = at_sv, ticket = lent) {
@@ -1855,7 +1855,7 @@ sender_borrows_next_free_cell = tracked function (
             match vacant {
                 .None { match absurd(T = Empty) { } }
                 .More(v, count = k, w = w, wrote = freed_by, freeing_appends_cell_to_free_chain = freeing_appends_cell_to_free_chain, cell = stamped, rest = rest) {
-                    (cell = got2, less_or_equal = up) = atomic.risen(at = at.got.pointer, cell = got1, first = freed_by, second = wrote_g);
+                    (cell = got2, less_or_equal = up) = atomic.risen(at = at.got.pointer, first = freed_by, second = wrote_g, cell = got1);
                     (saw = seen_f) = atomic.in_mono(saw, less_or_equal = up);
                     (held = raw) = atomic.at_elimination(saw = seen_f, kept = stamped);
                     shorter: k == truncated_difference(gv + n, .Successor(sv)) = _;
@@ -2072,7 +2072,7 @@ public try_send = function (
                     (cell, same = cell_at) = memory.index(at = at.slots.pointer, i = i_now, inside = inside_i);
                     raw_at = cast(Family = function (k) { Access(at_cell(at.slots.pointer, k), .Uninitialized, T = T) }, value = raw, equal = symmetry(slot));
                     (access = empty) = unpack_empty(slots = at.slots.pointer, k = i_now, cell, cell_at, access = raw_at);
-                    (access = filled) = memory.write(at = cell, access = empty, value = item);
+                    (access = filled) = memory.write(at = cell, value = item, access = empty);
                     (message = message) = pack(slots = at.slots.pointer, k = i_now, cell, cell_at, access = filled);
                     // The message goes under the view the thread has seen,
                     // joined with the view of its last write, which the store
@@ -2088,7 +2088,7 @@ public try_send = function (
                     (same = is_last, value = was) = atomic.rise_turn_last(at = at.sent.pointer, turn = turn2, wrote);
                     .Reflexivity = is_last;
                     (next = next, seen = lent_part, saw = here, turn = turn_next, wrote = wrote_next, after = grew_v, carries = carried, behind = behind_v) =
-                        atomic.rise_store(at = at.sent.pointer, value = s1, order = publish, seen = p_sent, saw = both, knows = atomic.right_view_is_at_most_join(a = v_m, b = view(mine)).less_or_equal);
+                        atomic.rise_store(at = at.sent.pointer, value = s1, order = publish, saw = both, knows = atomic.right_view_is_at_most_join(a = v_m, b = view(mine)).less_or_equal, seen = p_sent);
                     (less_or_equal = up) = atomic.natural_less_or_equal_is_transitive(left = atomic.left_view_is_at_most_join(a = v_m, b = view(mine)).less_or_equal, right = atomic.natural_less_or_equal_is_transitive(left = grew_v, right = carried).less_or_equal);
                     (kept = at_slot) = atomic.at_mono(less_or_equal = up, kept = message_at);
                     (received = received2, full = full2, send = send3, ahead = ahead2, idle = idle_back) =
@@ -2224,7 +2224,7 @@ receiver_borrows_next_message = tracked function (
 ) {
     (same = is_last, value = was) = atomic.rise_turn_last(at = at.got.pointer, turn, wrote, cell = got);
     .Reflexivity = was;
-    (cell = sent1, below = under) = atomic.rise_below(at = at.sent.pointer, cell = sent, wrote = wrote_s);
+    (cell = sent1, below = under) = atomic.rise_below(at = at.sent.pointer, wrote = wrote_s, cell = sent);
     match receive {
         .Lent(ticket = other) { match clash(left = idle, right = other) { } }
         .Idle(at = at_gv, ticket = lent) {
@@ -2232,7 +2232,7 @@ receiver_borrows_next_message = tracked function (
             match full {
                 .None { match absurd(T = Empty) { } }
                 .More(v, count = k, w = w, wrote = sent_by, length_field_counts_items = length_field_counts_items, cell = stamped, rest = rest) {
-                    (cell = sent2, less_or_equal = up) = atomic.risen(at = at.sent.pointer, cell = sent1, first = sent_by, second = wrote_s);
+                    (cell = sent2, less_or_equal = up) = atomic.risen(at = at.sent.pointer, first = sent_by, second = wrote_s, cell = sent1);
                     (saw = seen_m) = atomic.in_mono(saw, less_or_equal = up);
                     (held = message) = atomic.at_elimination(saw = seen_m, kept = stamped);
                     shorter: k == truncated_difference(sv, .Successor(gv)) = _;
@@ -2380,7 +2380,7 @@ read_shut_reveals_close = tracked function (
     wrote_s: Wrote(ids.sent, sw, final),
     behind: ViewLessOrEqual(view(sw), view(hw)),
 ) {
-    (cell = shut1, below = under) = atomic.rise_below(at = at.shut.pointer, cell = shut, wrote = wrote_r);
+    (cell = shut1, below = under) = atomic.rise_below(at = at.shut.pointer, wrote = wrote_r, cell = shut);
     match stage {
         .Open(open = open) {
             logical.forget(own = reading);
@@ -2389,7 +2389,7 @@ read_shut_reveals_close = tracked function (
         .Seen(turn = other) { match clash(left = reading, right = other) { } }
         .Drained(turn = other) { match clash(left = reading, right = other) { } }
         .Shut(final, shut = one_h, same = same, wrote_h = wh, wrote_s = ws, behind = behind, kept = kept, fresh = stamped, turn = closing, mark = mark) {
-            (cell = shut2, less_or_equal = up) = atomic.risen(at = at.shut.pointer, cell = shut1, first = wh, second = wrote_r);
+            (cell = shut2, less_or_equal = up) = atomic.risen(at = at.shut.pointer, first = wh, second = wrote_r, cell = shut1);
             (saw = seen_h) = atomic.in_mono(saw, less_or_equal = up);
             (held = fresh) = atomic.at_elimination(saw = seen_h, kept = stamped);
             .Reflexivity = same;
@@ -2458,7 +2458,7 @@ drain = tracked function (
         .Shut(turn = other) { match clash(left = closing, right = other) { } }
         .Drained(handle_keeps_state_positive = other) { match clash(left = handle_keeps_state_positive, right = other) { } }
         .Seen(final = final_s, shut = one_h, same = same, wrote_h = wh, kept = kept, turn = reading, mark = mark) {
-            (cell = shut1, less_or_equal = up) = atomic.risen(at = at.shut.pointer, cell = shut, first = wh, second = wrote_hr);
+            (cell = shut1, less_or_equal = up) = atomic.risen(at = at.shut.pointer, first = wh, second = wrote_hr, cell = shut);
             (saw = seen_h) = atomic.in_mono(saw = saw_h, less_or_equal = up);
             (held = other_half) = atomic.at_elimination(saw = seen_h, kept = kept);
             (left = mine_half, right = theirs, fact = agreed) = memory.agree(at = at.last.pointer, left = fresh, right = other_half);
@@ -2600,7 +2600,7 @@ one_cell_at_index_is_its_content = function (
     (same = is_last, value = was) = atomic.rise_turn_last(at = at.got.pointer, turn = turn2, wrote);
     .Reflexivity = is_last;
     (next = next, seen = lent_part, saw = here, turn = turn_next, wrote = wrote_next, after = grew_v, carries = carried, behind = behind_v) =
-        atomic.rise_store(at = at.got.pointer, value = g1, order = publish, seen = p_got, saw = both, knows = atomic.right_view_is_at_most_join(a = v_c, b = view(mine)).less_or_equal);
+        atomic.rise_store(at = at.got.pointer, value = g1, order = publish, saw = both, knows = atomic.right_view_is_at_most_join(a = v_c, b = view(mine)).less_or_equal, seen = p_got);
     (less_or_equal = up) = atomic.natural_less_or_equal_is_transitive(left = atomic.left_view_is_at_most_join(a = v_c, b = view(mine)).less_or_equal, right = atomic.natural_less_or_equal_is_transitive(left = grew_v, right = carried).less_or_equal);
     (kept = stamped) = atomic.at_mono(less_or_equal = up, kept = cell_here);
     (receive = recv3, behind = behind2, sendable = sendable2, vacant = free3, idle = idle_back) =
@@ -3210,7 +3210,7 @@ public close = function (
     (turn = turn_s, same = is_last_s, value = was_s) = atomic.rise_turn_last(at = at.sent.pointer, turn, wrote);
     .Reflexivity = is_last_s;
     (next = next, seen = lent_part, saw = here, turn = turn_next, wrote = wrote_next, after = grew_v, carries = carried) =
-        atomic.rise_store(at = at.shut.pointer, value = 1, order = publish, seen = p_shut, saw = all, knows);
+        atomic.rise_store(at = at.shut.pointer, value = 1, order = publish, saw = all, knows, seen = p_shut);
     (less_or_equal = up) = atomic.natural_less_or_equal_is_transitive(left = grew_v, right = carried);
     (less_or_equal = k_up) = atomic.natural_less_or_equal_is_transitive(left = atomic.left_view_is_at_most_join(a = v_k, b = v_f).less_or_equal, right = atomic.left_view_is_at_most_join(a = halves_v, b = writes_v).less_or_equal);
     (less_or_equal = f_up) = atomic.natural_less_or_equal_is_transitive(left = atomic.right_view_is_at_most_join(a = v_k, b = v_f).less_or_equal, right = atomic.left_view_is_at_most_join(a = halves_v, b = writes_v).less_or_equal);
@@ -3306,8 +3306,8 @@ unstamp_frees = tracked function (
     match vacant {
         .None { (rc, cells = .None(from = p)) }
         .More(v, count = k, w = w, wrote = wrote, cell = stamped, rest = rest) {
-            (cell = rc1, below = under) = atomic.rise_below(at = count, cell = rc, wrote);
-            (cell = rc2, less_or_equal = up) = atomic.risen(at = count, cell = rc1, first = wrote, second = last, less_or_equal = under);
+            (cell = rc1, below = under) = atomic.rise_below(at = count, wrote, cell = rc);
+            (cell = rc2, less_or_equal = up) = atomic.risen(at = count, first = wrote, second = last, cell = rc1, less_or_equal = under);
             (saw = seen_w) = atomic.in_mono(saw, less_or_equal = up);
             (held = raw) = atomic.at_elimination(saw = seen_w, kept = stamped);
             (rc = rc3, cells = others) = self(slots, count, rc = rc2, last, saw, vacant = rest);
@@ -3337,8 +3337,8 @@ drop_fulls = tracked function (
     match full {
         .None { (rc, cells = .None(from = p)) }
         .More(v, count = k, w = w, wrote = wrote, cell = stamped, rest = rest) {
-            (cell = rc1, below = under) = atomic.rise_below(at = count, cell = rc, wrote);
-            (cell = rc2, less_or_equal = up) = atomic.risen(at = count, cell = rc1, first = wrote, second = last, less_or_equal = under);
+            (cell = rc1, below = under) = atomic.rise_below(at = count, wrote, cell = rc);
+            (cell = rc2, less_or_equal = up) = atomic.risen(at = count, first = wrote, second = last, cell = rc1, less_or_equal = under);
             (saw = seen_w) = atomic.in_mono(saw, less_or_equal = up);
             (held = (item = item, access = holding)) = atomic.at_elimination(saw = seen_w, kept = stamped);
             (access = raw) = memory.forget(at = at_cell(slots, slot_of(n, p)), access = holding);
@@ -3412,7 +3412,7 @@ whole_ring = tracked function (
     ring: truncated_difference(sv, gv) + truncated_difference(gv + n, fv) == n = _;
     whole = cast(Family = function (m) { Cells(at.slots.pointer, gv, m) }, value = all, equal = ring);
     (access = slots) = gather_cells(slots = at.slots.pointer, q = gv, some, cells = whole);
-    (access = count) = atomic.rise_unshare(at = at.got.pointer, cell = got3, seen = seen1, turn = turn1);
+    (access = count) = atomic.rise_unshare(at = at.got.pointer, turn = turn1, cell = got3, seen = seen1);
     (got = count, slots)
 };
 
@@ -3572,11 +3572,11 @@ public end = function (
     (seen = sent_seen) = atomic.join_seen(at = at.sent.pointer, left = s_sent, right = r_sent);
     (cell = sent1, turn = s_turn1, same = s_last) = atomic.rise_turn_last(at = at.sent.pointer, turn = s_turn, wrote = s_wrote, cell = sent_c);
     .Reflexivity = s_last;
-    atomic.rise_unshare(at = at.sent.pointer, cell = sent1, seen = sent_seen, turn = s_turn1);
+    atomic.rise_unshare(at = at.sent.pointer, turn = s_turn1, cell = sent1, seen = sent_seen);
     (seen = shut_seen) = atomic.join_seen(at = at.shut.pointer, left = s_shut, right = r_shut);
     (cell = shut1, turn = h_turn1, same = h_last) = atomic.rise_turn_last(at = at.shut.pointer, turn = h_turn, wrote = h_wrote, cell = shut_c);
     .Reflexivity = h_last;
-    atomic.rise_unshare(at = at.shut.pointer, cell = shut1, seen = shut_seen, turn = h_turn1);
+    atomic.rise_unshare(at = at.shut.pointer, turn = h_turn1, cell = shut1, seen = shut_seen);
     (seen = receiver_seen) = atomic.join_seen(at = at.receiver_waits.pointer, left = s_rxw, right = r_rxw1);
     atomic.unshare(at = at.receiver_waits.pointer, cell = receiver_c, seen = receiver_seen);
     (seen = sender_seen) = atomic.join_seen(at = at.sender_waits.pointer, left = s_txw, right = r_txw);
@@ -3766,7 +3766,7 @@ left_ring = tracked function (
         held,
         some,
     );
-    (access = sent_access) = atomic.rise_unshare(at = at.sent.pointer, cell = sent3, seen = sent_seen1, turn = s_turn1);
+    (access = sent_access) = atomic.rise_unshare(at = at.sent.pointer, turn = s_turn1, cell = sent3, seen = sent_seen1);
     (sent = sent_access, got = got_access, slots)
 };
 
@@ -3907,7 +3907,7 @@ public abandon = function (
         vacant,
         some,
     );
-    atomic.rise_unshare(at = at.shut.pointer, cell = shut1, seen = shut_seen, turn = h_turn1);
+    atomic.rise_unshare(at = at.shut.pointer, turn = h_turn1, cell = shut1, seen = shut_seen);
     (seen = receiver_seen) = atomic.join_seen(at = at.receiver_waits.pointer, left = s_rxw, right = r_rxw1);
     atomic.unshare(at = at.receiver_waits.pointer, cell = receiver_c, seen = receiver_seen);
     (seen = sender_seen) = atomic.join_seen(at = at.sender_waits.pointer, left = s_txw1, right = r_txw);
@@ -4056,7 +4056,7 @@ public reclaim = function (
         vacant,
         some,
     );
-    atomic.rise_unshare(at = at.shut.pointer, cell = shut2, seen = shut_seen, turn = h_turn1);
+    atomic.rise_unshare(at = at.shut.pointer, turn = h_turn1, cell = shut2, seen = shut_seen);
     (seen = receiver_seen) = atomic.join_seen(at = at.receiver_waits.pointer, left = s_rxw, right = r_rxw1);
     atomic.unshare(at = at.receiver_waits.pointer, cell = receiver_c, seen = receiver_seen);
     (seen = sender_seen) = atomic.join_seen(at = at.sender_waits.pointer, left = s_txw, right = r_txw);

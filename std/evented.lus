@@ -332,7 +332,7 @@ try_now = function (
                     };
                     (may = clear) = driver.unblocked(waits, nonblocking);
                     (result, may = back, fresh = fresh, access = got, still = kept) =
-                        system.read_bytes(file, waits, may = clear, buffer, size, whole = sized, full = filled);
+                        system.read_bytes(file, buffer, size, waits = waits, may = clear, whole = sized, full = filled);
                     driver.reblocked(waits, nonblocking, may = back);
                     .Error(reason) = result else {
                         .Ok(value) {
@@ -374,7 +374,7 @@ try_now = function (
                         }
                     };
                     (may = clear) = driver.unblocked(waits, nonblocking);
-                    (result = wrote, may = back) = system.write_bytes(file, waits, may = clear, buffer, count, within = under, full = filled);
+                    (result = wrote, may = back) = system.write_bytes(file, buffer, count, waits = waits, may = clear, within = under, full = filled);
                     driver.reblocked(waits, nonblocking, may = back);
                     .Error(reason) = wrote else {
                         .Ok(value) {
@@ -409,7 +409,7 @@ try_now = function (
                             (tried = replied(kind = .Accept, box, asked, bound, laid = .Reflexivity, reply = .Accept(result = .Error(reason = .Cancelled)), now = asked).tried)
                         }
                     };
-                    (result = took) = system.accept_connection(listener = file, waits = .NonBlocking, may = .Unit, mode = .NonBlocking);
+                    (result = took) = system.accept_connection(listener = file, mode = .NonBlocking, waits = .NonBlocking, may = .Unit);
                     .Error(reason) = took else {
                         .Ok(value) {
                             memory.forget(at = box.operation.file.pointer);
@@ -625,7 +625,7 @@ retry = function (
                     size = box.operation.size;
                     (may = clear) = driver.unblocked(waits, nonblocking);
                     (result, may = back, fresh = fresh, access = got, still = kept) =
-                        system.read_bytes(file, waits, may = clear, buffer, size, whole = sized, full = filled);
+                        system.read_bytes(file, buffer, size, waits = waits, may = clear, whole = sized, full = filled);
                     driver.reblocked(waits, nonblocking, may = back);
                     .Error(reason) = result else {
                         .Ok(value) {
@@ -658,7 +658,7 @@ retry = function (
                     buffer = box.operation.buffer;
                     count = box.operation.count;
                     (may = clear) = driver.unblocked(waits, nonblocking);
-                    (result = wrote, may = back) = system.write_bytes(file, waits, may = clear, buffer, count, within = under, full = filled);
+                    (result = wrote, may = back) = system.write_bytes(file, buffer, count, waits = waits, may = clear, within = under, full = filled);
                     driver.reblocked(waits, nonblocking, may = back);
                     .Error(reason) = wrote else {
                         .Ok(value) {
@@ -686,7 +686,7 @@ retry = function (
             match box.operation.pointer {
                 .Accept {
                     file = box.operation.file;
-                    (result = took) = system.accept_connection(listener = file, waits = .NonBlocking, may = .Unit, mode = .NonBlocking);
+                    (result = took) = system.accept_connection(listener = file, mode = .NonBlocking, waits = .NonBlocking, may = .Unit);
                     .Error(reason) = took else {
                         .Ok(value) {
                             memory.forget(at = box.operation.file.pointer);
@@ -1302,7 +1302,7 @@ swap_cell = function (T: linear Type = _, n: Natural = _, at: Pointer(Array(T, n
     once = update_keeps_length(cells, i, .Uninitialized);
     still: i < length(update(cells, i, .Uninitialized)) = _;
     written = write_in_front_stays_in_front(update(cells, i, .Uninitialized), rest, i, .Initialized(value), still);
-    (access = back) = memory.write_at(at, i, inside, access = gone, value);
+    (access = back) = memory.write_at(at, i, value, inside = inside, access = gone);
     again = refilling_taken_cell_keeps_cells_full(cells, i, value, filled, here);
     kept_long = transitivity(update_keeps_length(update(cells, i, .Uninitialized), i, .Initialized(value)), transitivity(once, long));
     (old, seated = .Seated(used = update(update(cells, i, .Uninitialized), i, .Initialized(value)), full = again, allocation = owned, long = kept_long, room = room, holds = back))
@@ -1316,7 +1316,7 @@ grow_cell = function (T: linear Type = _, n: Natural = _, at: Pointer(Array(T, n
     left: truncated_difference(n, fresh) == .Successor(truncated_difference(n, next)) = _;
     empty = cell_after_front_is_empty(cells, long, left);
     put = writing_after_front_extends_front(cells, Content.Initialized(value), long, left);
-    (access = written) = memory.write_at(at, i = fresh, inside = below, access = all, value);
+    (access = written) = memory.write_at(at, i = fresh, value, inside = below, access = all);
     (seated = .Seated(
         used = append(cells, .Prepend(Content.Initialized(value), .Nil)),
         full = append_keeps_cells_filled(cells, .Prepend(Content.Initialized(value), .Nil), filled, (here, .Unit)),
@@ -1393,7 +1393,7 @@ link_put = function (n: Natural = _, at: Pointer(Array(u64, n)), fresh: u64, i: 
     once = update_keeps_length(cells, i, .Uninitialized);
     still: i < length(update(cells, i, .Uninitialized)) = _;
     written = write_in_front_stays_in_front(update(cells, i, .Uninitialized), rest, i, .Initialized(value), still);
-    (access = back) = memory.write_at(at, i, inside = within, access = gone, value);
+    (access = back) = memory.write_at(at, i, value, inside = within, access = gone);
     cleared = write_below_bound_keeps_all_below(cells, fresh, i, .Uninitialized, under, .Unit);
     (table = .Linked(
         seated = .Seated(
@@ -1425,7 +1425,7 @@ link_grow = function (
     left: truncated_difference(n, fresh) == .Successor(truncated_difference(n, next)) = _;
     empty = cell_after_front_is_empty(cells, long, left);
     put = writing_after_front_extends_front(cells, Content.Initialized(value), long, left);
-    (access = written) = memory.write_at(at, i = fresh, inside = below, access = all, value);
+    (access = written) = memory.write_at(at, i = fresh, value, inside = below, access = all);
     more: natural(fresh) <= natural(next) = _;
     (table = .Linked(
         seated = .Seated(
@@ -3449,7 +3449,7 @@ run_loop = function (
                         (until = limit, same = yielding, empty = cleared) = driver.asked_yield(operation, bound = b, box, access = asked);
                         .Reflexivity = yielding;
                         .Yield = operation;
-                        (access = replied) = memory.write(at = box, access = cleared, value = .Replied(operation, bound = limit, reply = .Yield(result = .Ok(value = .Unit))));
+                        (access = replied) = memory.write(at = box, value = .Replied(operation, bound = limit, reply = .Yield(result = .Ok(value = .Unit))), access = cleared);
                         // Where no pass is under way, the one after which the
                         // root runs is over what is queued.
                         (tasks = length_field_counts_items, queued) = queued_of(tasks);
@@ -3468,7 +3468,7 @@ run_loop = function (
                             looked,
                             since,
                             current = after,
-                            own = (filled = fl, slots = s, result = r),
+                            own = (slots = s, filled = fl, result = r),
                         )
                     }
                     // Any other request is begun where it lies, and its reply
@@ -3484,7 +3484,7 @@ run_loop = function (
                                 woke: Wake(F.Awaiting(arguments, at, after)) = .Replied(want = .Asking(kind, operation, limit, box), same = told, access = replied);
                                 match and(a = group, b = yielded).result == 0 {
                                     .Yes {
-                                        self(rooted = .Running(got = woke), tasks = begun, now, root_until, root_bits, root_group, pass, looked, since, current = after, own = (filled = fl, slots = s, result = r))
+                                        self(rooted = .Running(got = woke), tasks = begun, now, root_until, root_bits, root_group, pass, looked, since, current = after, own = (slots = s, filled = fl, result = r))
                                     }
                                     .No {
                                         (tasks = length_field_counts_items, queued) = queued_of(tasks = begun);
@@ -3492,7 +3492,7 @@ run_loop = function (
                                             .Yes { queued }
                                             .No { pass }
                                         };
-                                        self(rooted = .Queued(got = woke), tasks = length_field_counts_items, now, root_until, root_bits, root_group, pass = started, looked, since, current = after, own = (filled = fl, slots = s, result = r))
+                                        self(rooted = .Queued(got = woke), tasks = length_field_counts_items, now, root_until, root_bits, root_group, pass = started, looked, since, current = after, own = (slots = s, filled = fl, result = r))
                                     }
                                 }
                             }
@@ -3508,7 +3508,7 @@ run_loop = function (
                                     looked,
                                     since,
                                     current = after,
-                                    own = (filled = fl, slots = s, result = r),
+                                    own = (slots = s, filled = fl, result = r),
                                 )
                             }
                         }

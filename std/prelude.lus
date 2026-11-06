@@ -171,7 +171,7 @@ public Result = type (T: Type, E: Type) {
 // boolean whose meaning the checker remembers.
 public Decision = free type (P: ghost Type) {
     public Yes(proof: P = _),
-    public No(refutation: Not(P)),
+    public No(refutation: Not(P) = _),
 };
 
 // A proof that a test that runs may give, or not. An Option of a proof is
@@ -1643,14 +1643,14 @@ public LessOrEqual = function (T: Type = _, order: constant Order(T) = _, a: T, 
 
 // The least and the greatest of two values of an order that runs, written
 // once for every type that has one.
-public minimum = function (T: free Type, decidable_order: constant DecidableOrder(T), a: T, b: T) -> T {
+public minimum = function (T: free Type = _, decidable_order: constant DecidableOrder(T), a: T, b: T) -> T {
     match decidable_order.decide(a, b) {
         .Less { a }
         .Equal { a }
         .Greater { b }
     }
 };
-public maximum = function (T: free Type, decidable_order: constant DecidableOrder(T), a: T, b: T) -> T {
+public maximum = function (T: free Type = _, decidable_order: constant DecidableOrder(T), a: T, b: T) -> T {
     match decidable_order.decide(a, b) {
         .Less { b }
         .Equal { b }

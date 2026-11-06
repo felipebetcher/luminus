@@ -1898,11 +1898,11 @@ public external as_bytes: tracked function (
 // access to its bytes, at the same part: `filled` says that every cell of
 // every array in `item` is full, as Full does (lang.md 3.1, 4.6).
 public external as_full_bytes: tracked function (
-    T: Type,
+    T: Type = _,
     at: Pointer(T),
-    item: ghost T,
+    item: ghost T = _,
     part: Part,
-    filled: Filled(item),
+    filled: Filled(item) = _,
     access: Access(at, .Initialized(item), part = part),
 ) -> (bytes: Access(bytes_of(at), content_bytes(.Initialized(item)), part = part));
 
@@ -1912,10 +1912,10 @@ public external as_full_bytes: tracked function (
 public external as_value: tracked function (
     T: Type,
     raw: Pointer(Array(Byte, size(T))),
-    bytes: ghost Array(Byte, size(T)),
-    part: Part,
-    valid: Valid(T, bytes),
-    kept: Kept(T, bytes, part),
+    bytes: ghost Array(Byte, size(T)) = _,
+    part: Part = _,
+    valid: Valid(T, bytes) = _,
+    kept: Kept(T, bytes, part) = _,
     aligned: Aligned(T, raw),
     access: Access(raw, bytes, part = part),
 ) -> (cell: Access(value_at(T, raw), valid.value, part = part));
@@ -1924,10 +1924,10 @@ public external as_value: tracked function (
 // access is whole. The bytes give all of an empty cell where the layout of T
 // is whole: no part of it is erased, which bytes do not keep (lang.md 3.5).
 public external as_uninitialized: tracked function (
-    T: Type,
+    T: Type = _,
     raw: Pointer(Array(Byte, size(T))),
-    whole: whole(layout(T)) == .Yes,
-    aligned: Aligned(T, raw),
+    whole: whole(layout(T)) == .Yes = _,
+    aligned: Aligned(T, raw) = _,
     access: Access(raw, [.Uninitialized; size(T)]) = _,
 ) -> (cell: Access(value_at(T, raw), .Uninitialized));
 
@@ -1939,16 +1939,16 @@ public external as_uninitialized: tracked function (
 // does not: a read takes no .Uninitialized cell. So padding stays padding, and an
 // address copied byte by byte is still that address.
 public external copy_bytes: function (
-    n: Natural,
+    n: Natural = _,
     count: u64,
-    same: count == n,
-    cells: ghost Array(Byte, n),
-    old: ghost Array(Byte, n),
-    part: Part,
+    same: count == n = _,
+    cells: ghost Array(Byte, n) = _,
+    old: ghost Array(Byte, n) = _,
+    part: Part = _,
     source: Pointer(Array(Byte, n)),
     target: Pointer(Array(Byte, n)),
-    from: Access(source, cells, part = part),
-    to: Access(target, old),
+    from: Access(source, cells, part = part) = _,
+    to: Access(target, old) = _,
 ) -> (from, to: Access(target, cells));
 
 // The bytes that a list of numbers is, one for each number.

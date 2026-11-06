@@ -216,11 +216,11 @@ append_sees_time_of_right = function (left: List(Stamp), right: List(Stamp), at:
 };
 
 // Each of two views is below their join.
-public left_view_is_at_most_join = tracked function (a: View, b: View) -> (less_or_equal: ViewLessOrEqual(a, join(a, b))) {
+public left_view_is_at_most_join = tracked function (a: View, b: View = _) -> (less_or_equal: ViewLessOrEqual(a, join(a, b))) {
     (less_or_equal = .ViewLessOrEqual(function (at) { append_sees_time_of_left(a.stamps, b.stamps, at) }))
 };
 
-public right_view_is_at_most_join = tracked function (a: View, b: View) -> (less_or_equal: ViewLessOrEqual(b, join(a, b))) {
+public right_view_is_at_most_join = tracked function (a: View, b: View = _) -> (less_or_equal: ViewLessOrEqual(b, join(a, b))) {
     (less_or_equal = .ViewLessOrEqual(function (at) { append_sees_time_of_right(a.stamps, b.stamps, at) }))
 };
 
@@ -324,9 +324,9 @@ public pending_at = tracked function (
 };
 
 public pending_objective = tracked function (
-    P: tracked Type,
-    thread: ThreadId,
-    objective: Objective(P),
+    P: tracked Type = _,
+    thread: ThreadId = _,
+    objective: Objective(P) = _,
     pending: Pending(P, thread),
 ) -> (held: P) {
     (v = seen, kept = stamped) = pending;
@@ -345,8 +345,8 @@ public pending_pair = tracked function (
     (v = a, will = left_will, kept = left_kept) = left;
     (v = b, will = right_will, kept = right_kept) = right;
     (will = both) = acquires_join(a, b, thread, left = left_will, right = right_will);
-    (less_or_equal = left_less_or_equal) = left_view_is_at_most_join(a, b);
-    (less_or_equal = right_less_or_equal) = right_view_is_at_most_join(a, b);
+    (less_or_equal = left_less_or_equal) = left_view_is_at_most_join(a, b = b);
+    (less_or_equal = right_less_or_equal) = right_view_is_at_most_join(a, b = b);
     (kept = left_up) = at_mono(P = P, a = a, b = join(a, b), less_or_equal = left_less_or_equal, kept = left_kept);
     (kept = right_up) = at_mono(P = Q, a = b, b = join(a, b), less_or_equal = right_less_or_equal, kept = right_kept);
     (kept = paired) = at_pair(left = left_up, right = right_up);
@@ -354,9 +354,9 @@ public pending_pair = tracked function (
 };
 
 public pending_unpair = tracked function (
-    P: tracked Type,
-    Q: tracked Type,
-    thread: ThreadId,
+    P: tracked Type = _,
+    Q: tracked Type = _,
+    thread: ThreadId = _,
     pending: Pending((left: P, right: Q), thread),
 ) -> (left: Pending(P, thread), right: Pending(Q, thread)) {
     (v = seen, will = will, kept = paired) = pending;
@@ -393,11 +393,11 @@ public released_at = tracked function (
 };
 
 public released_view = tracked function (
-    P: tracked Type,
-    thread: ThreadId,
-    bound: Bound,
+    P: tracked Type = _,
+    thread: ThreadId = _,
+    bound: Bound = _,
     released: Released(P, thread),
-    mask: Mask(thread, bound),
+    mask: Mask(thread, bound) = _,
 ) -> (v: View, saw: In(v), did: Releases(v, thread), kept: At(P, v), mask = _) {
     (v = seen, did = done, kept = stamped) = released;
     (saw = shown) = releases_in(v = seen, thread, bound, did = done);
@@ -409,7 +409,7 @@ public released_view = tracked function (
 public released_objective = tracked function (
     P: tracked Type,
     thread: ThreadId,
-    objective: Objective(P),
+    objective: Objective(P) = _,
     held: P,
 ) -> (released: Released(P, thread)) {
     (did = nothing) = released_none(thread);
@@ -429,8 +429,8 @@ public released_pair = tracked function (
     (v = a, did = left_did, kept = left_kept) = left;
     (v = b, did = right_did, kept = right_kept) = right;
     (did = both) = releases_join(a, b, thread, left = left_did, right = right_did);
-    (less_or_equal = left_less_or_equal) = left_view_is_at_most_join(a, b);
-    (less_or_equal = right_less_or_equal) = right_view_is_at_most_join(a, b);
+    (less_or_equal = left_less_or_equal) = left_view_is_at_most_join(a, b = b);
+    (less_or_equal = right_less_or_equal) = right_view_is_at_most_join(a, b = b);
     (kept = left_up) = at_mono(P = P, a = a, b = join(a, b), less_or_equal = left_less_or_equal, kept = left_kept);
     (kept = right_up) = at_mono(P = Q, a = b, b = join(a, b), less_or_equal = right_less_or_equal, kept = right_kept);
     (kept = paired) = at_pair(left = left_up, right = right_up);
@@ -1138,8 +1138,8 @@ public external rise_unshare: tracked function (
     id: Name = _,
     value: ghost u64 = _,
     w: Write = _,
-    cell: RiseCell(at, id, value, w),
-    seen: Seen(at, id, 1),
+    cell: RiseCell(at, id, value, w) = _,
+    seen: Seen(at, id, 1) = _,
     turn: Turn(at, id, w),
 ) -> (access: Access(at, value));
 
@@ -1175,7 +1175,7 @@ public external rise_below: tracked function (
     w: Write = _,
     r: Write = _,
     got: ghost u64 = _,
-    cell: RiseCell(at, id, value, w),
+    cell: RiseCell(at, id, value, w) = _,
     wrote: Wrote(id, r, got),
 ) -> (cell, below: natural(got) <= natural(value));
 
@@ -1191,7 +1191,7 @@ public external risen: tracked function (
     v1: ghost u64 = _,
     r2: Write = _,
     v2: ghost u64 = _,
-    cell: RiseCell(at, id, value, w),
+    cell: RiseCell(at, id, value, w) = _,
     first: Wrote(id, r1, v1),
     second: Wrote(id, r2, v2),
     less_or_equal: natural(v1) <= natural(v2) = _,
@@ -1210,8 +1210,8 @@ public external rise_load: function (
     bound: Bound = _,
     before: View = _,
     cell: RiseCell(at, id, value, w) = _,
-    seen: Seen(at, id, part),
-    saw: In(before),
+    seen: Seen(at, id, part) = _,
+    saw: In(before) = _,
     mask: Mask(thread, bound) = _,
 ) -> (
     got: u64,
@@ -1244,7 +1244,7 @@ public external rise_store: function (
     bound: Bound = _,
     before: View = _,
     cell: RiseCell(at, id, old, w) = _,
-    seen: Seen(at, id, part),
+    seen: Seen(at, id, part) = _,
     turn: Turn(at, id, w) = _,
     saw: In(before),
     grows: natural(old) < natural(value) = _,

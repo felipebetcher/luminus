@@ -700,7 +700,7 @@ start = tracked function (
 // `plain` that it mentions none, and `objective` that it holds no fact of one
 // thread, which the checker decides at each T.
 public new = function (
-    T: free Type,
+    T: free Type = _,
     value: T,
     state: Heap = _,
     thread: ThreadId = _,

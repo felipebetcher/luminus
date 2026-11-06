@@ -382,17 +382,17 @@ decide_order_from = function (
 // their items. Reading the two counts is a load each; each step reads one
 // item of each and compares the two.
 public decide_order = function (
-    T: free Type,
-    A: ghost Allocator,
-    instance: A.Instance,
-    item: constant DecidableOrder(T),
+    T: free Type = _,
+    A: ghost Allocator = _,
+    instance: A.Instance = _,
+    item: constant DecidableOrder(T) = _,
     left: Pointer(ArrayList(T = T, A = A, instance = instance)),
     right: Pointer(ArrayList(T = T, A = A, instance = instance)),
-    left_held: ghost ArrayList(T = T, A = A, instance = instance),
-    right_held: ghost ArrayList(T = T, A = A, instance = instance),
-    left_read: Access(left, left_held, part = _),
-    right_read: Access(right, right_held, part = _),
-    solid: Solid(T),
+    left_held: ghost ArrayList(T = T, A = A, instance = instance) = _,
+    right_held: ghost ArrayList(T = T, A = A, instance = instance) = _,
+    left_read: Access(left, left_held, part = _) = _,
+    right_read: Access(right, right_held, part = _) = _,
+    solid: Solid(T) = _,
 ) -> (
     comparison: Comparison(
         orders.list(item.order).Less(left_held.items, right_held.items),

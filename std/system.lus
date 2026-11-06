@@ -266,7 +266,7 @@ mark_nonblocking = function (done: List(Event) = _, host: Host(done) = _, descri
 // description's, not the descriptor's: a descriptor `dup`'d from this one,
 // or inherited by another process, shares it and turns non-blocking too.
 // Where `fcntl` fails the mode is as it was, and the right comes back at it.
-public set_nonblocking = function (done: List(Event), host: Host(done), file: Descriptor, waits: Waits, open: Open(file, waits))
+public set_nonblocking = function (done: List(Event) = _, host: Host(done) = _, file: Descriptor, waits: Waits = _, open: Open(file, waits) = _)
     -> (host: Host(append(_, done)) = _, result: Result(Open(file, .NonBlocking), (error: Error, open: Open(file, waits)))) {
     (status) = mark_nonblocking(descriptor = file.number, bit = nonblocking_flag);
     match status < 0 {
@@ -338,13 +338,13 @@ external open: function (
 // a FIFO, whose `open` waits for the other end, so it asks `may`, and what it
 // gives is taken to block: the flags do not say the file is regular.
 public open_file = function (
-    done: List(Event),
-    host: Host(done),
-    may: Blocking,
+    done: List(Event) = _,
+    host: Host(done) = _,
+    may: Blocking = _,
     path: Pointer(Text),
-    bytes: ghost Text,
-    part: Part,
-    path_read: Access(path, bytes, part = part),
+    bytes: ghost Text = _,
+    part: Part = _,
+    path_read: Access(path, bytes, part = part) = _,
     purpose: Purpose,
     creation: Creation,
     permissions: u32,
@@ -443,9 +443,9 @@ public read_bytes = function (
     done: List(Event) = _,
     host: Host(done) = _,
     file: Descriptor,
-    waits: Waits,
+    waits: Waits = _,
     open: Open(file, waits) = _,
-    may: May(waits),
+    may: May(waits) = _,
     n: Natural = _,
     buffer: Pointer(Array(u8, n)),
     before: ghost Array(u8, n) = _,
@@ -485,9 +485,9 @@ public write_bytes = function (
     done: List(Event) = _,
     host: Host(done) = _,
     file: Descriptor,
-    waits: Waits,
+    waits: Waits = _,
     open: Open(file, waits) = _,
-    may: May(waits),
+    may: May(waits) = _,
     n: Natural = _,
     buffer: Pointer(Array(u8, n)),
     cells: ghost Array(u8, n) = _,
@@ -604,7 +604,7 @@ public Kind = free type {
 public FileStatus = type { public FileStatus(size: u64, kind: Kind) };
 
 // The size of a file in bytes, and its kind.
-public file_status = function (done: List(Event), host: Host(done), file: Descriptor, waits: Waits, open: Open(file, waits))
+public file_status = function (done: List(Event) = _, host: Host(done) = _, file: Descriptor, waits: Waits = _, open: Open(file, waits) = _)
     -> (host: Host(append(_, done)) = _, open = _, result: Result(FileStatus, Error)) {
     (cell, empty) = alloca(T = Status, count = 1);
     (status = code, full = told) = fstat(descriptor = file.number, at = cell);
@@ -860,12 +860,12 @@ external getenv: function (
 
 // The variable called `name`, or `.None` where the environment has none.
 public environment_variable = function (
-    done: List(Event),
-    host: Host(done),
+    done: List(Event) = _,
+    host: Host(done) = _,
     name: Pointer(Text),
-    bytes: ghost Text,
-    part: Part,
-    name_read: Access(name, bytes, part = part),
+    bytes: ghost Text = _,
+    part: Part = _,
+    name_read: Access(name, bytes, part = part) = _,
 ) -> (host: Host(append(_, done)), name_read, found: Option(Variable)) {
     getenv(name)
 };
@@ -1177,7 +1177,7 @@ new_socket = function (done: List(Event) = _, host: Host(done) = _, mode: consta
 
 // A TCP socket at `mode` that is bound to nothing and connected to nothing.
 // A non-blocking one is the socket of a `connect` that a driver waits on.
-public socket_tcp = function (done: List(Event), host: Host(done), mode: constant Waits, peer: OnPeer(mode))
+public socket_tcp = function (done: List(Event) = _, host: Host(done) = _, mode: constant Waits, peer: OnPeer(mode) = _)
     -> (host: Host(append(_, done)), result: Result(Opened(mode), Error)) {
     (result) = new_socket(mode, peer = peer);
     (result)
@@ -1193,7 +1193,7 @@ fail_closing = function (done: List(Event) = _, host: Host(done) = _, file: Desc
 };
 
 // A TCP connection to `to`. `connect` waits for the peer to answer.
-public connect_tcp = function (done: List(Event), host: Host(done), may: Blocking, to: Endpoint)
+public connect_tcp = function (done: List(Event) = _, host: Host(done) = _, may: Blocking = _, to: Endpoint)
     -> (host: Host(append(_, done)) = _, may = _, result: Result(Opened(.Blocking), Error)) {
     .Ok(value = .Opened(file)) = new_socket(mode = .Blocking).result else {
         .Error(reason) { (result = .Error(reason)) }
@@ -1328,7 +1328,7 @@ public connected = function (done: List(Event) = _, host: Host(done) = _, file: 
 };
 
 // The endpoint a socket is bound to.
-public local_endpoint = function (done: List(Event), host: Host(done), socket: Descriptor, waits: Waits, open: Open(socket, waits))
+public local_endpoint = function (done: List(Event) = _, host: Host(done) = _, socket: Descriptor, waits: Waits = _, open: Open(socket, waits) = _)
     -> (host: Host(append(_, done)) = _, open = _, result: Result(Endpoint, Error)) {
     (address, empty) = alloca(T = InternetAddress, count = 1);
     length: u32 = address_size;
@@ -1409,9 +1409,9 @@ public accept_connection = function (
     done: List(Event) = _,
     host: Host(done) = _,
     listener: Descriptor,
-    waits: Waits,
+    waits: Waits = _,
     open: Open(listener, waits) = _,
-    may: May(waits),
+    may: May(waits) = _,
     mode: constant Waits,
     peer: OnPeer(mode) = _,
 ) -> (host: Host(append(_, done)) = _, open = _, may = _, result: Result(Accepted(mode), Error)) {
@@ -1442,7 +1442,7 @@ shut_write: i32 = 1;
 // Ends the sending half of a connection: the peer reads the end of the stream
 // once it has read what was sent, and this end may still read. Closing alone
 // cannot say that. The descriptor stays open, and is closed as any other.
-public shutdown_write = function (done: List(Event), host: Host(done), file: Descriptor, waits: Waits, open: Open(file, waits))
+public shutdown_write = function (done: List(Event) = _, host: Host(done) = _, file: Descriptor, waits: Waits = _, open: Open(file, waits) = _)
     -> (host: Host(append(_, done)) = _, open = _, result: Result(Unit, Error)) {
     (status) = shutdown(descriptor = file.number, how = shut_write);
     match status == 0 {
@@ -1456,19 +1456,19 @@ public shutdown_write = function (done: List(Event), host: Host(done), file: Des
 
 // `receive_bytes` reads as `read_bytes` does, with `recv`.
 public receive_bytes = function (
-    done: List(Event),
-    host: Host(done),
+    done: List(Event) = _,
+    host: Host(done) = _,
     file: Descriptor,
-    waits: Waits,
-    open: Open(file, waits),
-    may: May(waits),
-    n: Natural,
+    waits: Waits = _,
+    open: Open(file, waits) = _,
+    may: May(waits) = _,
+    n: Natural = _,
     buffer: Pointer(Array(u8, n)),
-    before: ghost Array(u8, n),
-    access: Access(buffer, before),
+    before: ghost Array(u8, n) = _,
+    access: Access(buffer, before) = _,
     size: u64,
-    whole: size == n,
-    full: Filled(before),
+    whole: size == n = _,
+    full: Filled(before) = _,
 ) -> (
     host: Host(append(_, done)) = _,
     open = _,
@@ -1498,20 +1498,20 @@ public receive_bytes = function (
 
 // `send_bytes` writes as `write_bytes` does, with `send`.
 public send_bytes = function (
-    done: List(Event),
-    host: Host(done),
+    done: List(Event) = _,
+    host: Host(done) = _,
     file: Descriptor,
-    waits: Waits,
-    open: Open(file, waits),
-    may: May(waits),
-    n: Natural,
+    waits: Waits = _,
+    open: Open(file, waits) = _,
+    may: May(waits) = _,
+    n: Natural = _,
     buffer: Pointer(Array(u8, n)),
-    cells: ghost Array(u8, n),
-    part: Part,
-    access: Access(buffer, cells, part = part),
+    cells: ghost Array(u8, n) = _,
+    part: Part = _,
+    access: Access(buffer, cells, part = part) = _,
     count: u64,
-    within: count <= n,
-    full: Filled(cells),
+    within: count <= n = _,
+    full: Filled(cells) = _,
 ) -> (host: Host(append(_, done)) = _, open = _, may = _, access = _, result: Result(Wrote(count), Error)) {
     (got, told = told) =
         send(descriptor = file.number, at = buffer, count, full, flags = send_flags);
@@ -1637,7 +1637,7 @@ public wait_until = function (
     done: List(Event) = _,
     host: Host(done) = _,
     file: Descriptor,
-    waits: Waits,
+    waits: Waits = _,
     open: Open(file, waits) = _,
     interest: Interest,
     until: Instant,
@@ -1667,13 +1667,13 @@ public wait_until = function (
 // Waits until a read of `file` would not block, for at most `milliseconds`;
 // -1 waits for as long as it takes, and asks `may`.
 public wait_readable = function (
-    done: List(Event),
-    host: Host(done),
+    done: List(Event) = _,
+    host: Host(done) = _,
     file: Descriptor,
-    waits: Waits,
-    open: Open(file, waits),
+    waits: Waits = _,
+    open: Open(file, waits) = _,
     milliseconds: i32,
-    may: Forever(milliseconds),
+    may: Forever(milliseconds) = _,
 ) -> (host: Host(append(_, done)), open, may, result: Result(Readiness, Error)) {
     (result) = wait_for(file, events = 1, milliseconds);
     (result)

@@ -41,20 +41,20 @@ public external new: tracked function (V: Type)
 // which may read the prophecy, and two values with the same bytes would make
 // `same` a circle. At an integer type both are decided with no word written.
 public external resolve: function (
-    V: free Type,
-    name: Name,
-    values: List(V),
+    V: free Type = _,
+    name: Name = _,
+    values: List(V) = _,
     value: V,
-    filled: Filled(value),
-    valid: Valid(V, to_bytes(value)),
-    prophecy: Prophecy(name, values),
+    filled: Filled(value) = _,
+    valid: Valid(V, to_bytes(value)) = _,
+    prophecy: Prophecy(name, values) = _,
 ) -> (rest: List(V), same: values == .Prepend(value, rest), prophecy: Prophecy(name, rest));
 
 // Ends a prophecy: nothing resolves it again. What its list still holds is
 // never learned.
 public external end: tracked function (
-    V: Type,
-    name: Name,
-    values: List(V),
-    prophecy: Prophecy(name, values),
+    V: Type = _,
+    name: Name = _,
+    values: List(V) = _,
+    prophecy: Prophecy(name, values) = _,
 );

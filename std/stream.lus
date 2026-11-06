@@ -150,18 +150,18 @@ public Held = tracked type (stream: Memory, waits: Waits) {
 // its array, and gives them back. Neither is code.
 public hold = tracked function (
     stream: Memory,
-    places: ghost Span,
-    record: Access(stream.span, places),
-    ordered: natural(places.start) <= natural(places.end),
-    inside: natural(places.end) <= natural(stream.size),
-    cells: ghost Array(u8, stream.size),
-    full: Filled(cells),
-    data: Access(stream.data, cells),
+    places: ghost Span = _,
+    record: Access(stream.span, places) = _,
+    ordered: natural(places.start) <= natural(places.end) = _,
+    inside: natural(places.end) <= natural(stream.size) = _,
+    cells: ghost Array(u8, stream.size) = _,
+    full: Filled(cells) = _,
+    data: Access(stream.data, cells) = _,
 ) -> (open: Held(stream, .Never)) {
     (open = .Held)
 };
 
-public release = tracked function (stream: Memory, waits: Waits, open: Held(stream, waits)) -> (
+public release = tracked function (stream: Memory, waits: Waits = _, open: Held(stream, waits) = _) -> (
     places: ghost Span,
     record: Access(stream.span, places) = _,
     cells: ghost Array(u8, stream.size),
@@ -337,7 +337,7 @@ public write_all = function (
     T: free Type = _,
     S: constant Stream(T),
     stream: T,
-    waits: constant Waits,
+    waits: constant Waits = _,
     open: S.Open(stream, waits) = _,
     may: May(waits) = _,
     n: Natural = _,
@@ -393,27 +393,27 @@ public Failure = type {
 // ends: the bytes left under the limit go down at every turn. It does not
 // flush the writer.
 public copy = function (
-    done: List(Event),
-    host: Host(done),
-    A: free Type,
+    done: List(Event) = _,
+    host: Host(done) = _,
+    A: free Type = _,
     R: constant Stream(A),
     reader: A,
-    reader_waits: constant Waits,
-    reader_open: R.Open(reader, reader_waits),
-    reader_may: May(reader_waits),
-    B: free Type,
+    reader_waits: constant Waits = _,
+    reader_open: R.Open(reader, reader_waits) = _,
+    reader_may: May(reader_waits) = _,
+    B: free Type = _,
     W: constant Stream(B),
     writer: B,
-    writer_waits: constant Waits,
-    writer_open: W.Open(writer, writer_waits),
-    writer_may: May(writer_waits),
-    n: Natural,
+    writer_waits: constant Waits = _,
+    writer_open: W.Open(writer, writer_waits) = _,
+    writer_may: May(writer_waits) = _,
+    n: Natural = _,
     buffer: Pointer(Array(u8, n)),
-    before: ghost Array(u8, n),
-    access: Access(buffer, before),
+    before: ghost Array(u8, n) = _,
+    access: Access(buffer, before) = _,
     size: u64,
-    whole: size == n,
-    full: Filled(before),
+    whole: size == n = _,
+    full: Filled(before) = _,
     limit: u64,
 ) -> (
     host: Host(append(_, done)) = _,
@@ -451,7 +451,7 @@ public copy = function (
                 .No = count == 0 else {
                     .Yes { (moved, result = .Ok(value = .Unit)) }
                 };
-                (result = sent) = write_all(S = W, stream = writer, waits = writer_waits, buffer, count);
+                (result = sent) = write_all(S = W, stream = writer, buffer, count, waits = writer_waits);
                 match sent {
                     .Error(reason) {
                         (moved, result = .Error(reason = .WriteFailed(error = reason)))

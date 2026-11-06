@@ -1242,7 +1242,7 @@ public lay = function (head: Pointer(Header), link: Access(head.link.pointer, .U
     (aligned = word_aligned) = memory.placed(at = head.link.pointer);
     raw_aligned = bytes.bytes_keep_alignment(head.link.pointer, word_aligned);
     (bytes = raw) = bytes.as_bytes(at = head.link.pointer);
-    (cell = laid) = bytes.as_uninitialized(T = Lane, raw = bytes.bytes_of(at = head.link.pointer), whole = .Reflexivity, aligned = raw_aligned, access = raw);
+    (cell = laid) = bytes.as_uninitialized(raw = bytes.bytes_of(at = head.link.pointer), T = Lane, whole = .Reflexivity, aligned = raw_aligned, access = raw);
     lane = bytes.value_at(T = Lane, raw = bytes.bytes_of(at = head.link.pointer));
     mutable lane.dereference = handle;
 };
@@ -1275,7 +1275,7 @@ public unlaid = function (head: Pointer(Header), link: Access(bytes.value_at(T =
         value = raw_aligned,
         equal = back,
     );
-    (cell = word) = bytes.as_uninitialized(T = u64, raw = bytes.bytes_of(at = head.link.pointer), whole = .Reflexivity, aligned = word_aligned);
+    (cell = word) = bytes.as_uninitialized(raw = bytes.bytes_of(at = head.link.pointer), T = u64, whole = .Reflexivity, aligned = word_aligned);
     same = bytes.value_at_of_bytes_is_itself(at = head.link.pointer);
 };
 
@@ -1893,7 +1893,7 @@ public Operation = type {
         cells: ghost Array(u8, n),
         access: Access(buffer, cells),
         count: u64,
-        within: count <= n,
+        within: count <= n = _,
         full: Filled(cells),
     ),
     public Accept(file: Descriptor, open: Open(file, .NonBlocking)),
@@ -2169,59 +2169,59 @@ public ask = function (want: Request, box: Pointer(MailOf(kind_of(want))), empty
     .Request(operation, bound) = want;
     match operation {
         .Read(file, buffer, size, waits = waits, open = open, nonblocking = nonblocking, n = n, before = before, access = access, whole = whole, full = full) {
-            (access = asked) = memory.write(at = box, access = empty, value = .Asked(operation = .Read(file, waits, open, nonblocking, n, buffer, before, access, size, whole, full), bound));
+            (access = asked) = memory.write(at = box, value = .Asked(operation = .Read(file, waits, open, nonblocking, n, buffer, before, access, size, whole, full), bound), access = empty);
             (access = asked)
         }
         .Write(file, buffer, count, waits = waits, open = open, nonblocking = nonblocking, n = n, cells = cells, access = access, within = within, full = full) {
-            (access = asked) = memory.write(at = box, access = empty, value = .Asked(operation = .Write(file, waits, open, nonblocking, n, buffer, cells, access, count, within, full), bound));
+            (access = asked) = memory.write(at = box, value = .Asked(operation = .Write(file, waits, open, nonblocking, n, buffer, cells, access, count, within, full), bound), access = empty);
             (access = asked)
         }
         .Accept(file, open = open) {
-            (access = asked) = memory.write(at = box, access = empty, value = .Asked(operation = .Accept(file, open), bound));
+            (access = asked) = memory.write(at = box, value = .Asked(operation = .Accept(file, open), bound), access = empty);
             (access = asked)
         }
         .Connect(file, to, open = open) {
-            (access = asked) = memory.write(at = box, access = empty, value = .Asked(operation = .Connect(file, open, to), bound));
+            (access = asked) = memory.write(at = box, value = .Asked(operation = .Connect(file, open, to), bound), access = empty);
             (access = asked)
         }
         .Ready(file, interest, waits = waits, open = open, nonblocking = nonblocking) {
-            (access = asked) = memory.write(at = box, access = empty, value = .Asked(operation = .Ready(file, waits, open, nonblocking, interest), bound));
+            (access = asked) = memory.write(at = box, value = .Asked(operation = .Ready(file, waits, open, nonblocking, interest), bound), access = empty);
             (access = asked)
         }
         .Notify(ev, listen = listen) {
-            (access = asked) = memory.write(at = box, access = empty, value = .Asked(operation = .Notify(ev, listen), bound));
+            (access = asked) = memory.write(at = box, value = .Asked(operation = .Notify(ev, listen), bound), access = empty);
             (access = asked)
         }
         .Sleep {
-            (access = asked) = memory.write(at = box, access = empty, value = .Asked(operation = .Sleep, bound));
+            (access = asked) = memory.write(at = box, value = .Asked(operation = .Sleep, bound), access = empty);
             (access = asked)
         }
         .Yield {
-            (access = asked) = memory.write(at = box, access = empty, value = .Asked(operation = .Yield, bound));
+            (access = asked) = memory.write(at = box, value = .Asked(operation = .Yield, bound), access = empty);
             (access = asked)
         }
         .Spawn(cell, run, step, head, size = size, n = n, sid = sid, first = first, mirror = mirror, stake = stake, begun = begun, seen = seen, fresh = fresh, ender = ender, waiter = waiter) {
-            (access = asked) = memory.write(at = box, access = empty, value = .Asked(operation = .Spawn(size, n, sid, first, mirror, cell, run, step, stake, head, begun, seen, fresh, ender, waiter), bound));
+            (access = asked) = memory.write(at = box, value = .Asked(operation = .Spawn(size, n, sid, first, mirror, cell, run, step, stake, head, begun, seen, fresh, ender, waiter), bound), access = empty);
             (access = asked)
         }
         .Join(place, key, mirror = mirror, head = head, here = here, held = held) {
-            (access = asked) = memory.write(at = box, access = empty, value = .Asked(operation = .Join(mirror, head, place, here, key, held), bound));
+            (access = asked) = memory.write(at = box, value = .Asked(operation = .Join(mirror, head, place, here, key, held), bound), access = empty);
             (access = asked)
         }
         .Cancel(place, key, mirror = mirror, head = head, here = here, held = held) {
-            (access = asked) = memory.write(at = box, access = empty, value = .Asked(operation = .Cancel(mirror, head, place, here, key, held), bound));
+            (access = asked) = memory.write(at = box, value = .Asked(operation = .Cancel(mirror, head, place, here, key, held), bound), access = empty);
             (access = asked)
         }
         .JoinNext(group, wg = wg, wid = wid, part = part, loan = loan) {
-            (access = asked) = memory.write(at = box, access = empty, value = .Asked(operation = .JoinNext(group, wg = wg, wid = wid, part = part, loan = loan), bound));
+            (access = asked) = memory.write(at = box, value = .Asked(operation = .JoinNext(group, wg = wg, wid = wid, part = part, loan = loan), bound), access = empty);
             (access = asked)
         }
         .CancelAll(group) {
-            (access = asked) = memory.write(at = box, access = empty, value = .Asked(operation = .CancelAll(group), bound));
+            (access = asked) = memory.write(at = box, value = .Asked(operation = .CancelAll(group), bound), access = empty);
             (access = asked)
         }
         .Room {
-            (access = asked) = memory.write(at = box, access = empty, value = .Asked(operation = .Room, bound));
+            (access = asked) = memory.write(at = box, value = .Asked(operation = .Room, bound), access = empty);
             (access = asked)
         }
     }
@@ -2593,7 +2593,7 @@ public connect = function (file: Descriptor, open: Open(file, .NonBlocking), to:
 // The wait until `file` is ready for `interest`, with no call made: the
 // program makes the call, and it says what happened, since a descriptor
 // whose peer closed or that failed is ready too (lang.md 4.11).
-public ready = function (file: Descriptor, waits: Waits, open: Open(file, waits), nonblocking: Free(waits), interest: Interest, bound: Bound)
+public ready = function (file: Descriptor, waits: Waits, open: Open(file, waits), nonblocking: Free(waits) = _, interest: Interest, bound: Bound)
     -> (want: Request, same: want == .Request(operation = .Ready(file, waits, open, nonblocking, interest), bound)) {
     (want = .Request(operation = .Ready(file, waits, open, nonblocking, interest), bound), same = .Reflexivity)
 };
@@ -2797,7 +2797,7 @@ public all_below_holds_for_larger_bound = function (cells: List(Content(u64)), b
 // address of the mail.
 public Step = type {
     public Done,
-    public Wait(kind: OperationKind, operation: ghost OperationOf(kind), bound: ghost Bound, box: Pointer(MailOf(kind)), access: Access(box, AskedOf(kind, operation, bound))),
+    public Wait(kind: OperationKind, operation: ghost OperationOf(kind) = _, bound: ghost Bound = _, box: Pointer(MailOf(kind)), access: Access(box, AskedOf(kind, operation, bound))),
 };
 
 // What the driver hands down: nothing yet, or the reply to the request the
@@ -2817,7 +2817,7 @@ public Wake = type (asked: Option(Asking)) {
 // What woke a parent, as the child it awaits in place is woken: the parent
 // waits on what the child waits on, which the parent's state keeps (lang.md
 // 2.5).
-public woken_as = function (asked: Option(Asking), want: Option(Asking), same: asked == want, got: Wake(want)) -> (got: Wake(asked)) {
+public woken_as = function (asked: Option(Asking) = _, want: Option(Asking) = _, same: asked == want, got: Wake(want)) -> (got: Wake(asked)) {
     .Reflexivity = same;
     (got)
 };
@@ -2850,7 +2850,7 @@ public OwnOf = function (
     state: ghost State(arguments),
 ) -> tracked Type {
     (
-        filled: Filled(state),
+        filled: Filled(state) = _,
         result: Access(out, .Uninitialized) = _,
         slots: SlotAccess(arguments, at, state),
     )
@@ -2973,8 +2973,8 @@ public start_machine = function (
     F: constant Machine,
     arguments: F.Arguments,
     at: Pointer(Frame(F.State(arguments), F.Slots(arguments))),
-    cell: Access(at.state.pointer, .Uninitialized),
-    empty: Access(at.slots.pointer, .Uninitialized),
+    cell: Access(at.state.pointer, .Uninitialized) = _,
+    empty: Access(at.slots.pointer, .Uninitialized) = _,
 ) -> (
     state: ghost F.State(arguments),
     filled: Filled(state),
@@ -3044,7 +3044,7 @@ public Slot = type (F: Machine, arguments: ghost F.Arguments) {
 // mends the child's slot from its shell and its emptied fields and takes it
 // back from the arguments the child ran at, so the next child of the callee
 // starts in it at its own (lang.md 2.10).
-public emptied = tracked function (T: Type, at: Pointer(T), access: Access(at, .Uninitialized)) -> (access: Access(at, .Uninitialized)) {
+public emptied = tracked function (T: Type = _, at: Pointer(T), access: Access(at, .Uninitialized) = _) -> (access: Access(at, .Uninitialized)) {
     (access)
 };
 
@@ -3309,7 +3309,7 @@ wait_ready = function (
     until: Instant,
     may: Blocking = _,
 ) -> (host: Host(append(_, done)) = _, open = _, may = _, result: Result(Unit, Stopped)) {
-    (result = found) = system.wait_until(file, waits, interest, until);
+    (result = found) = system.wait_until(file, interest, until, waits = waits);
     .Ok(value = readiness) = found else { .Error(reason) { (result = .Error(reason = .Failed(error = reason))) } };
     match readiness {
         .Ready { (result = .Ok(value = .Unit)) }
@@ -3760,7 +3760,7 @@ public perform = function (
             (result = found) = wait_ready(file, waits, interest = .Readable, until = bound.until);
             .Ok = found else { .Error(reason = why) { .Ok(value = (reply = .ReadStopped(why, still = full))) } };
             (may = clear) = unblocked(waits, nonblocking);
-            (result, may = back, fresh = fresh) = system.read_bytes(file, waits, may = clear, buffer, size);
+            (result, may = back, fresh = fresh) = system.read_bytes(file, buffer, size, waits = waits, may = clear);
             reblocked(waits, nonblocking, may = back);
             .Ok(value = (reply = .Read(fresh, result)))
         }
@@ -3771,26 +3771,26 @@ public perform = function (
             .Write(file, buffer, count, waits = waits, nonblocking = nonblocking) = operation;
             .Go = halted else { .Halt { .Ok(value = (reply = .Write(result = .Error(reason = .Cancelled)), stopper = looked)) } };
             (may = clear) = unblocked(waits, nonblocking);
-            (result = first, may = back) = system.write_bytes(file, waits, may = clear, buffer, count);
+            (result = first, may = back) = system.write_bytes(file, buffer, count, waits = waits, may = clear);
             reblocked(waits, nonblocking, may = back);
             .Error(reason = error) = first else { .Ok(value) { .Ok(value = (reply = .Write(result = .Ok(value)))) } };
             .WouldBlock = error else { _ { .Ok(value = (reply = .Write(result = .Error(reason = .Failed(error))))) } };
             (result = found) = wait_ready(file, waits, interest = .Writable, until = bound.until);
             .Ok = found else { .Error(reason = why) { .Ok(value = (reply = .Write(result = .Error(reason = why)))) } };
             (may = again) = unblocked(waits, nonblocking);
-            (result, may = after) = system.write_bytes(file, waits, may = again, buffer, count);
+            (result, may = after) = system.write_bytes(file, buffer, count, waits = waits, may = again);
             reblocked(waits, nonblocking, may = after);
             .Ok(value = (reply = .Write(result = failed(got = result))))
         }
         .Accept {
             .Accept(file) = operation;
             .Go = halted else { .Halt { .Ok(value = (reply = .Accept(result = .Error(reason = .Cancelled)), stopper = looked)) } };
-            (result = first) = system.accept_connection(listener = file, waits = .NonBlocking, may = .Unit, mode = .NonBlocking);
+            (result = first) = system.accept_connection(listener = file, mode = .NonBlocking, waits = .NonBlocking, may = .Unit);
             .Error(reason = error) = first else { .Ok(value) { .Ok(value = (reply = .Accept(result = .Ok(value)))) } };
             .WouldBlock = error else { _ { .Ok(value = (reply = .Accept(result = .Error(reason = .Failed(error))))) } };
             (result = found) = wait_ready(file, waits = .NonBlocking, interest = .Readable, until = bound.until);
             .Ok = found else { .Error(reason = why) { .Ok(value = (reply = .Accept(result = .Error(reason = why)))) } };
-            (result) = system.accept_connection(listener = file, waits = .NonBlocking, may = .Unit, mode = .NonBlocking);
+            (result) = system.accept_connection(listener = file, mode = .NonBlocking, waits = .NonBlocking, may = .Unit);
             .Ok(value = (reply = .Accept(result = failed(got = result))))
         }
         .Connect {
@@ -4211,64 +4211,64 @@ public reply_in = function (kind: constant OperationKind, operation: ghost Opera
     -> (access: Access(box, RepliedOf(kind, operation, bound, reply))) {
     match kind {
         .Read {
-            (access = full) = memory.write(at = box, access = empty, value = .Replied(operation, bound, reply));
+            (access = full) = memory.write(at = box, value = .Replied(operation, bound, reply), access = empty);
             (access = full)
         }
         .Write {
-            (access = full) = memory.write(at = box, access = empty, value = .Replied(operation, bound, reply));
+            (access = full) = memory.write(at = box, value = .Replied(operation, bound, reply), access = empty);
             (access = full)
         }
         .Accept {
-            (access = full) = memory.write(at = box, access = empty, value = .Replied(operation, bound, reply));
+            (access = full) = memory.write(at = box, value = .Replied(operation, bound, reply), access = empty);
             (access = full)
         }
         .Connect {
-            (access = full) = memory.write(at = box, access = empty, value = .Replied(operation, bound, reply));
+            (access = full) = memory.write(at = box, value = .Replied(operation, bound, reply), access = empty);
             (access = full)
         }
         .Ready {
-            (access = full) = memory.write(at = box, access = empty, value = .Replied(operation, bound, reply));
+            (access = full) = memory.write(at = box, value = .Replied(operation, bound, reply), access = empty);
             (access = full)
         }
         .Notify {
-            (access = full) = memory.write(at = box, access = empty, value = .Replied(operation, bound, reply));
+            (access = full) = memory.write(at = box, value = .Replied(operation, bound, reply), access = empty);
             (access = full)
         }
         .Sleep {
             .Sleep(result) = reply;
-            (access = full) = memory.write(at = box, access = empty, value = .Replied(operation, bound, reply = .Sleep(result)));
+            (access = full) = memory.write(at = box, value = .Replied(operation, bound, reply = .Sleep(result)), access = empty);
             (access = full)
         }
         .Yield {
             .Yield(result) = reply;
-            (access = full) = memory.write(at = box, access = empty, value = .Replied(operation, bound, reply = .Yield(result)));
+            (access = full) = memory.write(at = box, value = .Replied(operation, bound, reply = .Yield(result)), access = empty);
             (access = full)
         }
         .Spawn {
-            (access = full) = memory.write(at = box, access = empty, value = .Replied(operation, bound, reply));
+            (access = full) = memory.write(at = box, value = .Replied(operation, bound, reply), access = empty);
             (access = full)
         }
         .Join {
-            (access = full) = memory.write(at = box, access = empty, value = .Replied(operation, bound, reply));
+            (access = full) = memory.write(at = box, value = .Replied(operation, bound, reply), access = empty);
             (access = full)
         }
         .Cancel {
-            (access = full) = memory.write(at = box, access = empty, value = .Replied(operation, bound, reply));
+            (access = full) = memory.write(at = box, value = .Replied(operation, bound, reply), access = empty);
             (access = full)
         }
         .JoinNext {
             .JoinNext(result, loan = loan) = reply;
-            (access = full) = memory.write(at = box, access = empty, value = .Replied(operation, bound, reply = .JoinNext(result, loan = loan)));
+            (access = full) = memory.write(at = box, value = .Replied(operation, bound, reply = .JoinNext(result, loan = loan)), access = empty);
             (access = full)
         }
         .CancelAll {
             .CancelAll(group = group, bound = by) = reply;
-            (access = full) = memory.write(at = box, access = empty, value = .Replied(operation, bound, reply = .CancelAll));
+            (access = full) = memory.write(at = box, value = .Replied(operation, bound, reply = .CancelAll), access = empty);
             (access = full)
         }
         .Room {
             .Room(space) = reply;
-            (access = full) = memory.write(at = box, access = empty, value = .Replied(operation, bound, reply = .Room(space)));
+            (access = full) = memory.write(at = box, value = .Replied(operation, bound, reply = .Room(space)), access = empty);
             (access = full)
         }
     }
@@ -4315,7 +4315,7 @@ public perform_in = function (
                 perform(kind = .Read, operation = taken, bound = within, thread, spawning, aside, stop, stopper) else {
                 .Error(reason) { .Error(reason) }
             };
-            (access = full) = memory.write(at = box, access = empty, value = .Replied(operation = taken, bound = within, reply));
+            (access = full) = memory.write(at = box, value = .Replied(operation = taken, bound = within, reply), access = empty);
             .Ok(value = (aside = back, stopper = looked, reply, access = full))
         }
         .Write {
@@ -4326,7 +4326,7 @@ public perform_in = function (
                 perform(kind = .Write, operation = taken, bound = within, thread, spawning, aside, stop, stopper) else {
                 .Error(reason) { .Error(reason) }
             };
-            (access = full) = memory.write(at = box, access = empty, value = .Replied(operation = taken, bound = within, reply));
+            (access = full) = memory.write(at = box, value = .Replied(operation = taken, bound = within, reply), access = empty);
             .Ok(value = (aside = back, stopper = looked, reply, access = full))
         }
         .Accept {
@@ -4337,7 +4337,7 @@ public perform_in = function (
                 perform(kind = .Accept, operation = taken, bound = within, thread, spawning, aside, stop, stopper) else {
                 .Error(reason) { .Error(reason) }
             };
-            (access = full) = memory.write(at = box, access = empty, value = .Replied(operation = taken, bound = within, reply));
+            (access = full) = memory.write(at = box, value = .Replied(operation = taken, bound = within, reply), access = empty);
             .Ok(value = (aside = back, stopper = looked, reply, access = full))
         }
         .Connect {
@@ -4348,7 +4348,7 @@ public perform_in = function (
                 perform(kind = .Connect, operation = taken, bound = within, thread, spawning, aside, stop, stopper) else {
                 .Error(reason) { .Error(reason) }
             };
-            (access = full) = memory.write(at = box, access = empty, value = .Replied(operation = taken, bound = within, reply));
+            (access = full) = memory.write(at = box, value = .Replied(operation = taken, bound = within, reply), access = empty);
             .Ok(value = (aside = back, stopper = looked, reply, access = full))
         }
         .Ready {
@@ -4359,7 +4359,7 @@ public perform_in = function (
                 perform(kind = .Ready, operation = taken, bound = within, thread, spawning, aside, stop, stopper) else {
                 .Error(reason) { .Error(reason) }
             };
-            (access = full) = memory.write(at = box, access = empty, value = .Replied(operation = taken, bound = within, reply));
+            (access = full) = memory.write(at = box, value = .Replied(operation = taken, bound = within, reply), access = empty);
             .Ok(value = (aside = back, stopper = looked, reply, access = full))
         }
         .Notify {
@@ -4370,7 +4370,7 @@ public perform_in = function (
                 perform(kind = .Notify, operation = taken, bound = within, thread, spawning, aside, stop, stopper) else {
                 .Error(reason) { .Error(reason) }
             };
-            (access = full) = memory.write(at = box, access = empty, value = .Replied(operation = taken, bound = within, reply));
+            (access = full) = memory.write(at = box, value = .Replied(operation = taken, bound = within, reply), access = empty);
             .Ok(value = (aside = back, stopper = looked, reply, access = full))
         }
         .Sleep {
@@ -4381,7 +4381,7 @@ public perform_in = function (
                 perform(kind = .Sleep, operation = taken, bound = within, thread, spawning, aside, stop, stopper) else {
                 .Error(reason) { .Error(reason) }
             };
-            (access = full) = memory.write(at = box, access = empty, value = .Replied(operation = taken, bound = within, reply));
+            (access = full) = memory.write(at = box, value = .Replied(operation = taken, bound = within, reply), access = empty);
             .Ok(value = (aside = back, stopper = looked, reply, access = full))
         }
         .Yield {
@@ -4392,7 +4392,7 @@ public perform_in = function (
                 perform(kind = .Yield, operation = taken, bound = within, thread, spawning, aside, stop, stopper) else {
                 .Error(reason) { .Error(reason) }
             };
-            (access = full) = memory.write(at = box, access = empty, value = .Replied(operation = taken, bound = within, reply));
+            (access = full) = memory.write(at = box, value = .Replied(operation = taken, bound = within, reply), access = empty);
             .Ok(value = (aside = back, stopper = looked, reply, access = full))
         }
         .Spawn {
@@ -4403,7 +4403,7 @@ public perform_in = function (
                 perform(kind = .Spawn, operation = taken, bound = within, thread, spawning, aside, stop, stopper) else {
                 .Error(reason) { .Error(reason) }
             };
-            (access = full) = memory.write(at = box, access = empty, value = .Replied(operation = taken, bound = within, reply));
+            (access = full) = memory.write(at = box, value = .Replied(operation = taken, bound = within, reply), access = empty);
             .Ok(value = (aside = back, stopper = looked, reply, access = full))
         }
         .Join {
@@ -4414,7 +4414,7 @@ public perform_in = function (
                 perform(kind = .Join, operation = taken, bound = within, thread, spawning, aside, stop, stopper) else {
                 .Error(reason) { .Error(reason) }
             };
-            (access = full) = memory.write(at = box, access = empty, value = .Replied(operation = taken, bound = within, reply));
+            (access = full) = memory.write(at = box, value = .Replied(operation = taken, bound = within, reply), access = empty);
             .Ok(value = (aside = back, stopper = looked, reply, access = full))
         }
         .Cancel {
@@ -4425,7 +4425,7 @@ public perform_in = function (
                 perform(kind = .Cancel, operation = taken, bound = within, thread, spawning, aside, stop, stopper) else {
                 .Error(reason) { .Error(reason) }
             };
-            (access = full) = memory.write(at = box, access = empty, value = .Replied(operation = taken, bound = within, reply));
+            (access = full) = memory.write(at = box, value = .Replied(operation = taken, bound = within, reply), access = empty);
             .Ok(value = (aside = back, stopper = looked, reply, access = full))
         }
         .JoinNext {
@@ -4436,7 +4436,7 @@ public perform_in = function (
                 perform(kind = .JoinNext, operation = taken, bound = within, thread, spawning, aside, stop, stopper) else {
                 .Error(reason) { .Error(reason) }
             };
-            (access = full) = memory.write(at = box, access = empty, value = .Replied(operation = taken, bound = within, reply));
+            (access = full) = memory.write(at = box, value = .Replied(operation = taken, bound = within, reply), access = empty);
             .Ok(value = (aside = back, stopper = looked, reply, access = full))
         }
         .CancelAll {
@@ -4447,7 +4447,7 @@ public perform_in = function (
                 perform(kind = .CancelAll, operation = taken, bound = within, thread, spawning, aside, stop, stopper) else {
                 .Error(reason) { .Error(reason) }
             };
-            (access = full) = memory.write(at = box, access = empty, value = .Replied(operation = taken, bound = within, reply));
+            (access = full) = memory.write(at = box, value = .Replied(operation = taken, bound = within, reply), access = empty);
             .Ok(value = (aside = back, stopper = looked, reply, access = full))
         }
         .Room {
@@ -4458,7 +4458,7 @@ public perform_in = function (
                 perform(kind = .Room, operation = taken, bound = within, thread, spawning, aside, stop, stopper) else {
                 .Error(reason) { .Error(reason) }
             };
-            (access = full) = memory.write(at = box, access = empty, value = .Replied(operation = taken, bound = within, reply));
+            (access = full) = memory.write(at = box, value = .Replied(operation = taken, bound = within, reply), access = empty);
             .Ok(value = (aside = back, stopper = looked, reply, access = full))
         }
     }
@@ -4524,7 +4524,7 @@ public drive = function (
                 self(
                     got = .Replied(want = .Asking(kind, operation, bound, box), same = told, access = replied),
                     current = after,
-                    own = (filled = f, slots = k, result = r),
+                    own = (slots = k, filled = f, result = r),
                     aside = back,
                     stopper = looked,
                 )
@@ -4944,7 +4944,7 @@ stepped_from = function (
                 s,
                 wake,
                 is,
-                held = .Asleep(state = later, own = (filled = f, slots = k, result = r), fill, answer = kept_answer, host = ran),
+                held = .Asleep(state = later, own = (slots = k, filled = f, result = r), fill, answer = kept_answer, host = ran),
             );
             (name = m, handle = parked, left = again) = invariant.create(
                 P = function (name) { Asleep(at, s, wake, thread) },
@@ -5139,7 +5139,7 @@ public prepare = function (
     arguments: ghost F.Arguments,
     fut: Future(F, arguments),
     at: Pointer(TaskCell(F, arguments)),
-    cell: Access(at, .Uninitialized),
+    cell: Access(at, .Uninitialized) = _,
     plain: NoMask(F.State(arguments)) = _,
     gives: NoMask(F.Output(arguments)) = _,
     slots: NoMask(F.Slots(arguments)) = _,
@@ -5186,7 +5186,7 @@ public prepare = function (
         at = at.header.link.pointer,
         rule = start_rule,
         P = Started(at),
-        publish = .Started(bits = bytes.content_bytes(.Uninitialized, T = u64), run = run_bytes, aligned = run_aligned, state = initial, own = (filled = full, slots = held), fresh = none, host = theirs),
+        publish = .Started(bits = bytes.content_bytes(.Uninitialized, T = u64), run = run_bytes, aligned = run_aligned, state = initial, own = (slots = held, filled = full), fresh = none, host = theirs),
     );
     (n = n, fact = sealed) = seal(F, at, v = view(first), kept, deep);
     (name = h, handle = recorded, left = record_stake) = invariant.create(
@@ -5312,7 +5312,7 @@ public join = function (mirror: Name = _, head: ghost Pointer(Header) = _, task:
 // Stops a task: a `.Cancel` request, whose reply gives the Task back. The
 // task's request in flight, or its next one, ends `.Cancelled` unless it is
 // shielded; the task unwinds by its own code and ends, and is joined.
-public cancel = function (mirror: Name, head: ghost Pointer(Header), task: Child(mirror, head))
+public cancel = function (mirror: Name = _, head: ghost Pointer(Header) = _, task: Child(mirror, head))
     -> (want: Request, same: want == .Request(operation = .Cancel(mirror, head, place = task.place, here = task.here, key = task.key, held = task.held), bound = no_bound)) {
     .Child(place, key, here = here, held = held) = task;
     (want = .Request(operation = .Cancel(mirror, head, place, here, key, held), bound = no_bound), same = .Reflexivity)
@@ -5374,7 +5374,7 @@ public ended = function (
     // there needs nothing to end (lang.md 2.10).
     (access = blank) = memory.forget(at = bytes.bytes_of(at = at.header.run.pointer), access = word_run);
     (access = blanks) = memory.spread(at = bytes.bytes_of(at = at.header.run.pointer), access = blank);
-    (cell = word) = bytes.as_uninitialized(T = u64, raw = bytes.bytes_of(at = at.header.run.pointer), whole = .Reflexivity, aligned = run_aligned, access = blanks);
+    (cell = word) = bytes.as_uninitialized(raw = bytes.bytes_of(at = at.header.run.pointer), T = u64, whole = .Reflexivity, aligned = run_aligned, access = blanks);
     moved(a = bytes.value_at(T = u64, raw = bytes.bytes_of(at = at.header.run.pointer)), b = at.header.run.pointer, same = bytes.value_at_of_bytes_is_itself(), access = word);
     join_host(child = theirs);
     (value = got)
@@ -7347,7 +7347,7 @@ public open_group = function (
     mutable at.front.head.count = count;
     mutable at.front.head.held = 0;
     mutable at.front.head.low = 0;
-    (to = seats) = convert(sign = .Unsigned, width = .Bits64, x = count);
+    (to = seats) = convert(x = count, sign = .Unsigned, width = .Bits64);
     words = { seats + 63 } / 64;
     (access = blank) = memory.spread(at = at.front.live.pointer);
     (access = live) = fill_words(place = at.front.live.pointer, count = words, access = blank);
@@ -7407,7 +7407,7 @@ public close_group = function (
     at: Pointer(GroupCell(F, n)),
     members: ghost List(Option(F.Arguments)) = _,
     group: Group(at, members),
-    empty: AllFree(members),
+    empty: AllFree(members) = _,
     thread: ThreadId = _,
     root: Mask(thread, .Top) = _,
 ) -> (root: Mask(thread, .Top) = _, cell: Access(at, .Uninitialized) = _) {
@@ -8660,7 +8660,7 @@ member_stepped_from = function (
                     run,
                     frame,
                     state = later,
-                    own = (filled = f, slots = k, result = r),
+                    own = (slots = k, filled = f, result = r),
                     fill,
                     answer = kept_answer,
                     host = ran,
@@ -8912,7 +8912,7 @@ member_prepare = function (
     (aligned = word_aligned) = memory.placed(at = cell.header.run.pointer);
     raw_aligned = bytes.bytes_keep_alignment(cell.header.run.pointer, word_aligned);
     (bytes = raw) = bytes.as_bytes(at = cell.header.run.pointer);
-    bytes.as_uninitialized(T = Pointer(GroupFront(capacity)), raw = bytes.bytes_of(at = cell.header.run.pointer), whole = .Reflexivity, aligned = raw_aligned, access = raw);
+    bytes.as_uninitialized(raw = bytes.bytes_of(at = cell.header.run.pointer), T = Pointer(GroupFront(capacity)), whole = .Reflexivity, aligned = raw_aligned, access = raw);
     slot = run_slot(n = capacity, h = cell.header.pointer);
     mutable slot.dereference = front;
     (mirror = made, record = record_half, driver = driver_half) = mirror_new(where = .Fresh);
@@ -8927,7 +8927,7 @@ member_prepare = function (
         at = cell.header.link.pointer,
         rule = start_rule,
         P = MemberStarted(arguments, cell, front, ids, part, F = F),
-        publish = .MemberStarted(state = initial, own = (filled = full, slots = held), fresh = none, host = theirs, words, right),
+        publish = .MemberStarted(state = initial, own = (slots = held, filled = full), fresh = none, host = theirs, words, right),
     );
     (name = n, handle = fact, left = stake) = invariant.create(
         P = function (name) { At(MemberStarted(arguments, cell, front, ids, part, F = F), view(first)) },
@@ -9219,8 +9219,8 @@ public place = function (
         seats = seats,
     ) = group;
     .Front(cells = cells, live = live, masked = masked, length_field_counts_items = length_field_counts_items, some = some) = front;
-    (to = limit) = convert(sign = .Unsigned, width = .Bits64, x = at.front.head.count);
-    (to = low_word) = convert(sign = .Unsigned, width = .Bits64, x = at.front.head.low);
+    (to = limit) = convert(x = at.front.head.count, sign = .Unsigned, width = .Bits64);
+    (to = low_word) = convert(x = at.front.head.low, sign = .Unsigned, width = .Bits64);
     counted_limit: limit == n = _;
     (words = nwords) = words_of(n);
     // In the words, so 0 where the group has one word.
@@ -9255,7 +9255,7 @@ public place = function (
             // Every word before `j` is full, so the next look starts at `j`.
             // A group of one word has no other word to start from.
             old_low = at.front.head.low;
-            (to = word_at_low) = convert(sign = .Unsigned, width = .Bits32, x = j);
+            (to = word_at_low) = convert(x = j, sign = .Unsigned, width = .Bits32);
             low_next: u32 = match nwords == 1 {
                 .Yes { old_low }
                 .No { word_at_low }
@@ -9690,7 +9690,7 @@ unjoined = function (
 // word is 0 whatever `start` is.
 start_of = function (start: u32, words: u64, some: 0 < natural(words) = _)
     -> (word: u64, low: u64, within: natural(word) < natural(words) = _, small: natural(low) < 64 = _) {
-    (to = wide) = convert(sign = .Unsigned, width = .Bits64, x = start);
+    (to = wide) = convert(x = start, sign = .Unsigned, width = .Bits64);
     word = wide / 64;
     low = wide % 64;
     match word < words {
@@ -9962,7 +9962,7 @@ public next = function (
             (access = raw_moved) = moved_any(a = bytes.bytes_of(at = run_cell), b = raw_run, same = back_raw, access = raw_slot);
             (access = raw_blank) = memory.forget(at = raw_run, access = raw_moved);
             (access = raw_blanks) = memory.spread(at = raw_run, access = raw_blank);
-            (cell = run_word) = bytes.as_uninitialized(T = u64, raw = bytes.bytes_of(at = header.run.pointer), whole = .Reflexivity, aligned = word_aligned, access = raw_blanks);
+            (cell = run_word) = bytes.as_uninitialized(raw = bytes.bytes_of(at = header.run.pointer), T = u64, whole = .Reflexivity, aligned = word_aligned, access = raw_blanks);
             moved(a = bytes.value_at(T = u64, raw = bytes.bytes_of(at = header.run.pointer)), b = header.run.pointer, same = bytes.value_at_of_bytes_is_itself(), access = run_word);
             // Its bit of `ended` is cleared, and the next answer looks from
             // the seat after it.
@@ -9970,7 +9970,7 @@ public next = function (
             (result = others_bits) = not(a = bit);
             (right = cleared) = update_ended(front = at.front.pointer, ids, j, by = others_bits, operation = .And, fits = function (v) { .Unit }, words = shared, right = looked);
             after_seat = s + 1;
-            (to = next_start) = convert(sign = .Unsigned, width = .Bits32, x = after_seat);
+            (to = next_start) = convert(x = after_seat, sign = .Unsigned, width = .Bits32);
             mutable at.front.head.start = next_start;
             // The member's part of the right comes back.
             (stake = kept_stake, ended = kept_ended, wstake = kept_wstake, waiter = kept_waiter) = cleared;
@@ -10075,7 +10075,7 @@ public release = function (
     // latest.
     (words = nwords) = words_of(n);
     old_low = at.front.head.low;
-    (to = word_low) = convert(sign = .Unsigned, width = .Bits32, x = j);
+    (to = word_low) = convert(x = j, sign = .Unsigned, width = .Bits32);
     low_next: u32 = match word_low < old_low {
         .Yes {
             match nwords == 1 {
@@ -10152,7 +10152,7 @@ public ended_mask = function (
     // Whether a seat holds a member: the one word of `live`, or the count.
     .LiveWord(is_zero, worth_zero, m = m_zero) = masked_cell_is_live_word(masked, _, i = 0);
     (got = word_zero, access = still) = memory.read_at(at = at.front.live.pointer, i = 0, access = looked_live);
-    (to = counted_members) = convert(sign = .Unsigned, width = .Bits64, x = at.front.head.held);
+    (to = counted_members) = convert(x = at.front.head.held, sign = .Unsigned, width = .Bits64);
     members_now: u64 = match words == 1 {
         .Yes { word_zero }
         .No { counted_members }
@@ -10310,15 +10310,15 @@ public stop_all = function (
     F: constant Machine,
     n: constant Natural,
     at: Pointer(GroupCell(F, n)),
-    members: ghost List(Option(F.Arguments)),
+    members: ghost List(Option(F.Arguments)) = _,
     group: Group(at, members),
-    thread: ThreadId,
-    root: Mask(thread, .Top),
+    thread: ThreadId = _,
+    root: Mask(thread, .Top) = _,
 ) -> (root: Mask(thread, .Top) = _, group: Group(at, members)) {
     loop (from: u64 = 0, group: Group(at, members) = group, root: Mask(thread, .Top)) unbounded {
         .Group(slots = l, front = front, ids = ids, words = shared, kept = kept, right = right, named = named, long = long, sum = sum, seats = seats) = group;
         .Front(cells = cells, live = live, masked = masked, length_field_counts_items = length_field_counts_items, some = some) = front;
-        (to = limit) = convert(sign = .Unsigned, width = .Bits64, x = at.front.head.count);
+        (to = limit) = convert(x = at.front.head.count, sign = .Unsigned, width = .Bits64);
         (words) = words_of(n);
         (found, live = still) = find_live(place = at.front.live.pointer, masked, words, from, live);
         front_back: Front(at, l, F = F, n = n) = .Front(cells, masked, length_field_counts_items, some, live = still);
@@ -10467,7 +10467,7 @@ public open = function (
 // Closes it. Every Task is linear and `block_on` returns once its root has
 // ended, so no task is left on the loop (lang.md 4.11). A loop may hold a
 // descriptor of the system, which a call with the Host closes.
-public close = function (D: constant Driver, instance: Name = _, thread: ThreadId = _, rt: Loop(D, instance, thread), heap: Heap = _, done: List(Event) = _, host: Host(done) = _)
+public close = function (D: constant Driver = _, instance: Name = _, thread: ThreadId = _, rt: Loop(D, instance, thread), heap: Heap = _, done: List(Event) = _, host: Host(done) = _)
     -> (heap = _, host: Host(append(_, done)) = _) {
     .Loop(inner = state) = rt;
     D.close(rt = state);
@@ -10518,7 +10518,7 @@ public block_on = function (
         arguments,
         at,
         rt = state,
-        fresh = .Fresh(state = first, own = (filled = full, slots = held), fresh = none, host = theirs),
+        fresh = .Fresh(state = first, own = (slots = held, filled = full), fresh = none, host = theirs),
         send,
         host = mine,
     ) else {

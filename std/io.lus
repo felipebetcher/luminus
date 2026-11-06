@@ -153,12 +153,12 @@ public write_all = async function (
     size: u64,
     buffer: Pointer(Array(u8, size)),
     cells: ghost Array(u8, size),
-    full: Filled(cells),
+    full: Filled(cells) = _,
     count: u64,
-    within: natural(count) <= natural(size),
+    within: natural(count) <= natural(size) = _,
     bound: Bound,
     open: Open(file, waits),
-    access: Access(buffer, cells),
+    access: Access(buffer, cells) = _,
 ) -> (sent: u64, result: Result(Unit, Short), below: natural(sent) <= natural(count) = _, open: Open(file, waits), access: Access(buffer, cells)) {
     loop (sent: u64 = 0, below: natural(sent) <= natural(count), ran: List(Event) = .Nil, host: Host(append(ran, done)), usable: Open(file, waits), whole: Access(buffer, cells)) {
         .Yes = sent < count else { .No { (sent, result = .Ok(value = .Unit), open = usable, access = whole) } };
@@ -166,7 +166,7 @@ public write_all = async function (
         (piece, on = on, cells = part, is = is, filled = filled, front = front, lent = lent) =
             cut_from(size, buffer, content = cells, full, access = whole, from = at, within = inside);
         asked: Request = .Request(
-            operation = .Write(file, waits, open = usable, nonblocking, n = truncated_difference(size, at), buffer = piece, cells = part, access = lent, count = left, within = fits, full = filled),
+            operation = .Write(file, waits, open = usable, nonblocking, n = truncated_difference(size, at), buffer = piece, cells = part, access = lent, count = left, full = filled, within = fits),
             bound,
         );
         reply = asked.await;
@@ -227,10 +227,10 @@ public read_exact = async function (
     size: u64,
     buffer: Pointer(Array(u8, size)),
     before: ghost Array(u8, size),
-    full: Filled(before),
+    full: Filled(before) = _,
     bound: Bound,
     open: Open(file, waits),
-    access: Access(buffer, before),
+    access: Access(buffer, before) = _,
 ) -> (
     got: u64,
     result: Result(Unit, Short),
@@ -323,18 +323,18 @@ line_of = function (have: u64, at: u64, inside: natural(at) < natural(have))
 // buffer is a line's room: one that fills with no delimiter is `.Full`.
 public read_line = async function (
     file: Descriptor,
-    waits: Waits,
-    nonblocking: Free(waits),
+    waits: Waits = _,
+    nonblocking: Free(waits) = _,
     size: u64,
     buffer: Pointer(Array(u8, size)),
     before: ghost Array(u8, size),
-    full: Filled(before),
+    full: Filled(before) = _,
     held: u64,
-    inside: natural(held) <= natural(size),
+    inside: natural(held) <= natural(size) = _,
     delimiter: u8,
     bound: Bound,
     open: Open(file, waits),
-    access: Access(buffer, before),
+    access: Access(buffer, before) = _,
 ) -> (
     filled: u64,
     result: Result((line: u64, within: natural(line) <= natural(filled)), Short),

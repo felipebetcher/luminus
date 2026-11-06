@@ -603,8 +603,8 @@ public external checked_difference: function (
 ) -> Result((difference: MachineInteger(sign, width), same: Is(.Difference, difference, a, b)), Misses(.Difference, a, b));
 
 public external checked_product: function (
-    sign: constant Sign,
-    width: constant Width,
+    sign: constant Sign = _,
+    width: constant Width = _,
     a: MachineInteger(sign, width),
     b: MachineInteger(sign, width),
 ) -> Result((product: MachineInteger(sign, width), same: Is(.Product, product, a, b)), Misses(.Product, a, b));
@@ -824,8 +824,8 @@ public external difference_with_borrow: function (
 public external convert: function (
     from_sign: constant Sign = _,
     from_width: constant Width = _,
-    sign: constant Sign,
-    width: constant Width,
+    sign: constant Sign = _,
+    width: constant Width = _,
     x: MachineInteger(from_sign, from_width),
     fits: range_low(sign, width) <= x = _,
     under: x < range_high(sign, width) = _,

@@ -25,7 +25,7 @@ reversed_decide = function (T: free Type = _, decidable_order: constant Decidabl
 };
 
 // The opposite order: a descending sort, a heap of the largest.
-public reversed = function (T: free Type, decidable_order: constant DecidableOrder(T)) -> DecidableOrder(T) {
+public reversed = function (T: free Type = _, decidable_order: constant DecidableOrder(T) = _) -> DecidableOrder(T) {
     .DecidableOrder(
         order = orders.reversed(decidable_order.order),
         decide = function (a, b) { reversed_decide(decidable_order, a, b) },
@@ -55,8 +55,8 @@ by_key_decide = function (
 // The order of a key computed from each value, where the key tells any two
 // values apart.
 public by_key = function (
-    T: free Type,
-    K: free Type,
+    T: free Type = _,
+    K: free Type = _,
     key: constant function (value: T) -> K,
     key_order: constant DecidableOrder(K),
     injective: function (a: T = _, b: T = _, same: key(value = a) == key(value = b)) -> a == b,
@@ -94,10 +94,10 @@ pair_decide = function (
 
 // The order of pairs: the first values decide, and on a tie the second.
 public pair = function (
-    A: free Type,
-    B: free Type,
-    first: constant DecidableOrder(A),
-    second: constant DecidableOrder(B),
+    A: free Type = _,
+    B: free Type = _,
+    first: constant DecidableOrder(A) = _,
+    second: constant DecidableOrder(B) = _,
 ) -> DecidableOrder((first: A, second: B)) {
     .DecidableOrder(
         order = orders.pair(first.order, second.order),
