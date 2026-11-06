@@ -2639,6 +2639,19 @@ fn one_statement<'r>(
                 crate::names::bind_module(ctx, pat, value, target)?;
                 return statements(ctx, block, rest, tail, expected);
             }
+            // A local function whose result is `constant U` is the checker's:
+            // it is a definition at the top level, and the name stands for it
+            // (`lang.md` 2.15).
+            if ty.is_none()
+                && exits.is_none()
+                && let Pat::Name(name) = ctx.pat(pat)
+                && let Some(function) = ctx
+                    .ast()
+                    .and_then(|ast| crate::function::local_checker_function(ast, value))
+            {
+                crate::function::lift_checker_function(ctx, (name, value, function))?;
+                return statements(ctx, block, rest, tail, expected);
+            }
             // The step of an async function binds a local to its cell in
             // the task's frame (`lang.md` 2.10, 4.11).
             if let Expr::InFrame(address) = ctx.expr(value)

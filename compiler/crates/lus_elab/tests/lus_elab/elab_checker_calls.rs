@@ -627,13 +627,15 @@ s = view();
 }
 
 /// What `lang.md` 2.15 says of a result `constant U` anywhere but on the type
-/// of a definition at the top level or of a declared function.
+/// of a definition at the top level, of a declared function or of a local
+/// function a block binds by its name.
 const CONST_RESULT: &str = "LUS2018: a result `constant U` stands only on the type of a definition \
-     at the top level or of a declared function, since the checker never runs a function value: \
-     write this function at the top level";
+     at the top level, of a declared function or of a local function a block binds by its name, \
+     since the checker never runs a function value: bind this function to a name, or write it at \
+     the top level";
 
 #[test]
-fn a_local_function_whose_result_is_const_is_refused() {
+fn a_local_function_whose_result_is_const_runs_in_the_checker() {
     let errors = own("public run = function (x: u64) -> u64 {
     total = function () -> constant u64 { 7 };
     k = total();
@@ -641,7 +643,26 @@ fn a_local_function_whose_result_is_const_is_refused() {
 };
 ")
     .0;
-    assert_eq!(errors, vec![CONST_RESULT.to_string()]);
+    assert!(errors.is_empty(), "{errors:?}");
+}
+
+#[test]
+fn a_local_function_whose_result_is_const_names_no_local() {
+    let errors = own("public run = function (x: u64, n: constant u64) -> u64 {
+    total = function () -> constant u64 { n };
+    k = total();
+    xor(a = x, b = k).result
+};
+")
+    .0;
+    assert_eq!(
+        errors,
+        vec![
+            "LUS2018: a local function whose result is `constant U` names `n`, a local of the \
+             scope: the checker runs it apart from the scope, so give `n` to it as a binder"
+                .to_string()
+        ]
+    );
 }
 
 #[test]

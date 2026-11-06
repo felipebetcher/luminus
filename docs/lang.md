@@ -6641,6 +6641,8 @@ definition is what is compiled once per choice. Each stands on the first
 binders a definition at the top level or a declared function opens, or on its
 result. On a lambda or a local function, or on a function a definition gives
 back, it is an error (LUS2018): such a function is written at the top level.
+A result `constant U` on a local function a block binds by its name is the
+one exception: that function is a definition at the top level (below).
 One that stands where nothing runs, in an erased position or as a value held
 at `ghost`, is never compiled and chooses nothing: there it is no error.
 The function the checker makes of a body whose measure it infers (sections
@@ -6747,10 +6749,28 @@ entry = table.pointer;                      // the address of the table in stati
 
 `constant e` still calls any function in the checker, once, where the program
 asks. A function with a `constant` result is one that only the checker runs,
-and it is a definition at the top level or a declared function: a lambda or
-a local function with a `constant` result is an error (LUS2018). A
-function whose result is a type is the checker's already (section 2.5), and its
-body may use the checker's memory the same way.
+and it is a definition at the top level, a declared function, or a local
+function a block binds by its name:
+
+```
+run = function (x: u64) -> u64 {
+    bump = function (n: constant u64, small: n < 100) -> constant u64 { n + 1 };
+    k = bump(n = 7);                    // runs in the checker: 8
+    xor(a = x, b = k).result
+};
+```
+
+Such a local function is a definition at the top level, made where the block
+binds it. It names no local of the scope, as a definition at the top level
+names none, since the checker runs it apart from the scope: a local it names
+is LUS2018, and what it needs it takes as a binder. Its holes are decided at
+its end, with what its binders say, and the name stands for the definition
+in the rest of the block, as a name a block binds from a module does: no
+term holds it. A lambda with a `constant` result and a function a definition
+gives back with one are errors (LUS2018), as is a local function with one
+that is no binding of a name. A function whose result is a type is the
+checker's already (section 2.5), and its body may use the checker's memory
+the same way.
 
 **`memory.static`** is a function the checker runs. `memory.static(value = e)`
 makes a cell of static memory that holds `e` when the program starts, and gives
@@ -14692,7 +14712,7 @@ A dump of the core, `lus dump core`, writes every call by its name.
 | LUS2015 | an integer literal does not fit | The literal, the integer type that is expected, and the lowest and the highest value it holds. |
 | LUS2016 | an operator cannot be used here | The reason: an operator of the machine in a position that runs, where nothing binds it in front. In a type and in an erased argument an operator is a proposition, a function of a number, or its extern's call where it stands (section 2.12), and none of these is this error. |
 | LUS2017 | a declaration writes bare `Type` | The declaration: "declare the class", `ghost Type`, `tracked Type`, `linear Type` or `free Type`. |
-| LUS2018 | a prefix that does not fit, says nothing, or stands inside a larger type | The prefix, the type it stands on, and its class: `free Heap` and `linear Heap` do not fit, `tracked Heap`, `free u64` and `ghost Natural` say nothing, `tracked u64` says "write `ghost u64`", `Option(ghost Thread(R))` stands inside a larger type. So are `linear function` and `free function`, `ghost function` on a function that its result erases already, a binder of a type known to be used once in a `ghost function` that does not write `ghost`, `ghost` or `tracked` at the head of a result, a mark before `type` that a field used once does not allow, `constant` on a value form, on a term of class `ghost`, a proof or a `Natural`, or inside `constant`, `ghost` on a key, the type `constant T` anywhere but at the head of the type of a binder or of a result, and what is chosen at compile time anywhere but on a definition at the top level or a declared function: a key, a result `constant U`, or a `Type` or family binder of a function that runs, on a lambda, a local function or a function a definition gives back, and a binder or a result in the program of a type that holds a function type with one (section 2.15). The type `constant T` on a key and at the head of a result stands on a type of any class: `-> constant Unit` is no error (section 2.15). The key of an async function after a parameter that is not one: "the key `T` of an async function stands after a parameter that is not one", fix "move `T` before the parameters that are not keys" (section 2.5). |
+| LUS2018 | a prefix that does not fit, says nothing, or stands inside a larger type | The prefix, the type it stands on, and its class: `free Heap` and `linear Heap` do not fit, `tracked Heap`, `free u64` and `ghost Natural` say nothing, `tracked u64` says "write `ghost u64`", `Option(ghost Thread(R))` stands inside a larger type. So are `linear function` and `free function`, `ghost function` on a function that its result erases already, a binder of a type known to be used once in a `ghost function` that does not write `ghost`, `ghost` or `tracked` at the head of a result, a mark before `type` that a field used once does not allow, `constant` on a value form, on a term of class `ghost`, a proof or a `Natural`, or inside `constant`, `ghost` on a key, the type `constant T` anywhere but at the head of the type of a binder or of a result, and what is chosen at compile time anywhere but on a definition at the top level or a declared function: a key, a result `constant U`, or a `Type` or family binder of a function that runs, on a lambda, a local function or a function a definition gives back, but a result `constant U` on a local function a block binds by its name; such a local function that names a local of the scope: "`f` names `n`, a local of the scope: give `n` to it as a binder"; and a binder or a result in the program of a type that holds a function type with one (section 2.15). The type `constant T` on a key and at the head of a result stands on a type of any class: `-> constant Unit` is no error (section 2.15). The key of an async function after a parameter that is not one: "the key `T` of an async function stands after a parameter that is not one", fix "move `T` before the parameters that are not keys" (section 2.5). |
 | LUS2019 | a class argument does not fit | The argument, its class, and the class the binder asks for: a `T: free Type` given a type that is not `free`, a `T: linear Type` given a type that is not in the program, a `P: tracked Type` given one that is. A binder written `linear` whose type at the call is not in the program: "`x` is written `linear`, so its type is in the program at each call" (section 1.2). For a `match` where a sort is expected, the branch whose class the sort does not hold (rule 2 of 1.3). The result type of an async function that is a token alone: "the result of an async function is a value its frame holds, and this type holds no value of the program", fix "give the token back beside a value, `-> (value: T, token: P)`, or keep it outside the task and give the task what it needs" (section 2.5). |
 | LUS2020 | an entry is not written as the callee asks | The entry and the rule: "missing `name = ...`", "`base` comes before `count`", "`T` is erased; write it after `capacity`", "write `name`", "leave it out", "write `.Yes`", "`new` takes its arguments by name: write `capacity = 16`", "`natural_less_or_equal_is_transitive` takes its arguments by position". An entry that a call gives twice: "write it once". |
 | LUS2021 | a hole in a runtime position | The hole, and the value unification gives: "write `head` here". A hole stands in an erased position only. A token is never a hole: the search finds it, or the call names it. |
