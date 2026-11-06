@@ -1,9 +1,8 @@
 #!/bin/bash
 # Prints the runs of every program of the repository, one line each, for
 # `lus check --runs FILE` (docs/compiler.md 3.9): the roots and the paths of
-# one check. `--fix` and `--positional` read every run of a round before they
-# write, so one command mends a declaration from every call of the
-# repository.
+# one check. `--fix` reads every run of a round before it writes, so one
+# command mends a declaration from every call of the repository.
 #
 #   scripts/lus-runs.sh > runs.txt
 #   compiler/target/checked/lus check --fix --runs runs.txt
@@ -18,7 +17,7 @@
 # a library. Where no `roots` file stands above a program, its folder is the
 # root `case` and the library the root `std`. A program that marks the errors
 # it expects, `//~`, is kept for them: its run is `--read-only`, so `--fix`
-# applies none of its fixes, and `--positional` still reads its places.
+# applies none of its fixes.
 set -eu
 cd "$(git rev-parse --show-toplevel)"
 

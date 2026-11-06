@@ -58,72 +58,13 @@ impl Declared {
     }
 }
 
-/// A place that gives a value to a binder declared `= _`, as `lus check
-/// --positional` reads them: a binder that every such place writes is made
-/// written, and the places are written again to fit. The places are the
-/// calls, the constructor and tuple values, the calls the checker writes,
-/// the lambdas of a function type, the patterns on an erased value, and a
-/// name written unapplied where a function type is asked (`lang.md` 2.3).
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct ImplicitCall {
-    /// The name of the binder where it is declared.
-    pub binder: Loc,
-    /// The edit that takes `= _` off the declaration.
-    pub declaration: Edit,
-    /// The place, so that a place read twice counts once.
-    pub call: Loc,
-    /// Whether the place writes the binder, in a text that can be written
-    /// again for a written binder. A place that leaves it out, or that the
-    /// checker writes, or that no edit writes again, keeps the `= _`.
-    pub written: bool,
-    /// The place written again as it is with the binder written: by
-    /// position at an erased callee, among the named entries in the order of
-    /// the declaration at a counted one. None where it stays.
-    pub entries: Option<Edit>,
-}
-
-/// Notes a place that gives `binder` its value, for `lus check
-/// --positional`. `gives` is the place written again as it is once the
-/// binder is written, `Some(None)` where it stays, or `None` where the
-/// binder keeps `= _` for it. `future` is the async function whose future the
-/// binder belongs to, whose own list declares it.
-pub(crate) fn note_place<'r>(
-    ctx: &mut Ctx<'_, 'r>,
-    binder: &Binder,
-    place: Loc,
-    gives: Option<Option<Edit>>,
-    future: Option<lus_core::ids::GlobalId>,
-) {
-    if !binder.default_found || ctx.probing() {
-        return;
-    }
-    let found = declared(ctx, binder)
-        .or_else(|| future.and_then(|future| declared_in_async(ctx, future, binder)));
-    let Some(declared) = found else {
-        return;
-    };
-    let Some(declaration) = declared.without_default() else {
-        return;
-    };
-    let note = ImplicitCall {
-        binder: declared.name_loc(),
-        declaration,
-        call: place,
-        written: gives.is_some(),
-        entries: gives.flatten(),
-    };
-    ctx.sites_mut().calls.push(note);
-}
-
 /// What the edits read again and again: the binders of each file by the
-/// place of their types, and the calls of `= _` binders read so far.
+/// place of their types.
 #[derive(Default)]
 pub struct Sites {
     /// For each file, the binders of its tree by the span of their type, in
     /// the order of the start of that span.
     by_file: BTreeMap<FileId, Vec<Declared>>,
-    /// The calls through a binder declared `= _`, in the order they were read.
-    pub(crate) calls: Vec<ImplicitCall>,
     /// The calls of this definition that wrote an entry leaving out gives as
     /// well. A call inside one of them was checked against what it writes,
     /// so it asks nothing of the kind until those entries are gone: the two
@@ -332,50 +273,16 @@ pub fn without_entry<'r>(ctx: &Ctx<'_, 'r>, args: &[Arg], at: usize) -> Option<E
 
 /// The edit that writes the entries of a call again: the entry in place
 /// `at` of the result is `texts[at]`, and what stood between two entries
-/// stays between the two in those places. None where nothing changes, or
-/// where the entries are no text of the source.
+/// stays between the two in those places. None where nothing changes.
 pub fn entries_again<'r>(ctx: &Ctx<'_, 'r>, args: &[Arg], texts: &[String]) -> Option<Edit> {
-    entries_written_again(ctx, args, texts).flatten()
-}
-
-/// As [`entries_again`], with the two cases of none apart: `None` where the
-/// entries cannot be written again, `Some(None)` where they stay as they are.
-pub fn entries_written_again<'r>(
-    ctx: &Ctx<'_, 'r>,
-    args: &[Arg],
-    texts: &[String],
-) -> Option<Option<Edit>> {
     if args.is_empty() || args.len() != texts.len() || !written_in_order(ctx, args) {
-        return None;
-    }
-    let spans: Vec<Span> = args.iter().map(|arg| entry_span(ctx, arg)).collect();
-    spans_written_again(ctx, &spans, texts)
-}
-
-/// The edit that writes again what stands at `spans`, in order and in one
-/// file: the text in place `at` of the result is `texts[at]`, and what
-/// stood between two of them stays between the two. `None` where the
-/// spans are no text of the source in order, `Some(None)` where nothing
-/// changes.
-pub fn spans_written_again<'r>(
-    ctx: &Ctx<'_, 'r>,
-    spans: &[Span],
-    texts: &[String],
-) -> Option<Option<Edit>> {
-    if spans.is_empty() || spans.len() != texts.len() {
-        return None;
-    }
-    if spans.iter().any(|span| span.is_empty())
-        || spans
-            .windows(2)
-            .any(|pair| matches!(pair, [one, next] if one.end > next.start))
-    {
         return None;
     }
     let source = ctx
         .session()
         .sources
         .text(ctx.loc_of_span(Span::empty(0)).file);
+    let spans: Vec<Span> = args.iter().map(|arg| entry_span(ctx, arg)).collect();
     let first = spans.first()?.start;
     let last = spans.last()?.end;
     let mut out = String::new();
@@ -386,55 +293,13 @@ pub fn spans_written_again<'r>(
         }
     }
     let span = Span::new(first, last);
-    let before = source.get(span.range())?;
-    if before == out {
-        return Some(None);
+    if source.get(span.range()) == Some(out.as_str()) {
+        return None;
     }
-    Some(Some(Edit {
+    Some(Edit {
         loc: ctx.loc_of_span(span),
         replacement: out,
-    }))
-}
-
-/// A list of field patterns, the parameters of a lambda or the entries of a
-/// pattern, written again: the patterns of `by_position` in their places,
-/// then those of `by_name` as `name = pattern`. Each is one of `written`,
-/// which holds them all in the order of the source. `None` where they are
-/// no text of the source, `Some(None)` where nothing changes.
-pub(crate) fn field_pats_again<'r>(
-    ctx: &Ctx<'_, 'r>,
-    written: &[lus_syntax::ast::FieldPat],
-    by_position: &[lus_syntax::ast::PatId],
-    by_name: &[lus_syntax::ast::PatId],
-) -> Option<Option<Edit>> {
-    let ast = ctx.ast()?;
-    let source = ctx
-        .session()
-        .sources
-        .text(ctx.loc_of_span(Span::empty(0)).file);
-    let mut spans = Vec::with_capacity(written.len());
-    for field in written {
-        let pat = ast.pat_span(field.pat);
-        let start = match field.name {
-            Some(name) if name.span.end > pat.start => return None,
-            Some(name) if source.get(name.span.range()) != Some(ctx.text(name.sym)) => {
-                return None;
-            }
-            Some(name) => name.span.start,
-            None => pat.start,
-        };
-        spans.push(Span::new(start, pat.end));
-    }
-    let mut texts = Vec::with_capacity(written.len());
-    for pat in by_position {
-        texts.push(source.get(ast.pat_span(*pat).range())?.to_string());
-    }
-    for pat in by_name {
-        let at = written.iter().position(|field| field.pat == *pat)?;
-        written.get(at)?.name?;
-        texts.push(source.get(spans.get(at)?.range())?.to_string());
-    }
-    spans_written_again(ctx, &spans, &texts)
+    })
 }
 
 /// The text of an entry as the source writes it.

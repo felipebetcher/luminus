@@ -1013,8 +1013,6 @@ pub struct Checkpoint<'r> {
     /// A spelling an attempt noted is undone with it, and one it dropped
     /// comes back, so they are kept whole.
     spellings: Vec<lus_diag::diagnostic::Diagnostic>,
-    /// How many calls through a binder declared `= _` were read.
-    implicit_calls: usize,
     /// A statement puts in the defaults of its calls, so they are kept whole.
     defaults: Vec<crate::call::DeferredDefault<'r>>,
     /// The binders of the table that wait are filled where the definition
@@ -6505,7 +6503,6 @@ impl<'s, 'r> Ctx<'s, 'r> {
             deferred: self.deferred.clone(),
             literals: self.literals.len(),
             spellings: self.spellings.clone(),
-            implicit_calls: self.sites.calls.len(),
             defaults: self.defaults.clone(),
             instances: self.instances.clone(),
             searches: self.searches.clone(),
@@ -6654,7 +6651,6 @@ impl<'s, 'r> Ctx<'s, 'r> {
             deferred,
             literals,
             spellings,
-            implicit_calls,
             defaults,
             instances,
             searches,
@@ -6676,7 +6672,6 @@ impl<'s, 'r> Ctx<'s, 'r> {
         }
         self.tries.go_back(tries);
         self.spellings = spellings;
-        self.sites.calls.truncate(implicit_calls);
         self.requests = requests;
         self.pending_full = pending_full;
         self.pending_units = pending_units;
@@ -6952,8 +6947,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
         taken
     }
 
-    /// The binders of the source by the place of their types, and the calls
-    /// through a binder declared `= _` read so far.
+    /// The binders of the source by the place of their types.
     pub(crate) fn sites(&self) -> &crate::edits::Sites {
         &self.sites
     }
@@ -6963,14 +6957,10 @@ impl<'s, 'r> Ctx<'s, 'r> {
         &mut self.sites
     }
 
-    /// The calls through a binder declared `= _` read since the last call,
-    /// each call of each binder once.
-    pub(crate) fn take_implicit_calls(&mut self) -> Vec<crate::edits::ImplicitCall> {
+    /// Forgets the calls of the definition that wrote an entry leaving out
+    /// gives as well, where the definition ends.
+    pub(crate) fn forget_claims(&mut self) {
         self.sites.claimed.clear();
-        let mut taken = std::mem::take(&mut self.sites.calls);
-        let mut seen = std::collections::BTreeSet::new();
-        taken.retain(|call| seen.insert((call.binder, call.call)));
-        taken
     }
 
     /// Whether a call is elaborated again with an entry left out, and so

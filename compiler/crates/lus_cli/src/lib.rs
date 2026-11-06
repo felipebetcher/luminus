@@ -40,7 +40,7 @@ use crate::pipeline::Pipeline;
 
 /// The ten lines of the usage, printed on a wrong use.
 const USAGE: &str = "\
-lus check [--root NAME=DIR]... [--target arm64-apple|x86_64-linux] [--format text|json] [--timings] [--fix] [--fix-only CODES] [--positional] [--runs FILE] PATH...
+lus check [--root NAME=DIR]... [--target arm64-apple|x86_64-linux] [--format text|json] [--timings] [--fix] [--fix-only CODES] [--runs FILE] PATH...
 lus build [--root NAME=DIR]... [--target arm64-apple|x86_64-linux] [--no-attributes] [--emit-ir] [--timings] [-l NAME] [-L DIR]... -o OUT FILE [INPUT]...
 lus run [--root NAME=DIR]... [-l NAME] [-L DIR]... FILE [INPUT]...
 lus dump tokens FILE
@@ -302,9 +302,8 @@ enum OneFile {
 ///
 /// With `--runs` it does so for each run the file lists, one after the
 /// other. With `--fix` it applies the fixes of the errors and checks again,
-/// until a round applies none, and prints what the last round found; with
-/// `--positional`, once no error has a fix, it makes written each binder
-/// declared `= _` that every call of the runs writes (`crate::fix`).
+/// until a round applies none, and prints what the last round found
+/// (`crate::fix`).
 fn check_files(check: &Check, _settings: Settings, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let runs = match &check.runs {
         None => vec![Run {
@@ -359,8 +358,8 @@ fn check_files(check: &Check, _settings: Settings, out: &mut dyn Write, err: &mu
                 None => made.push(run),
             }
         }
-        // A run read only gives the places it reads, and none of its fixes.
-        let mut fixes: Vec<fix::Fix> = match check.fix {
+        // A run read only gives none of its fixes.
+        let fixes: Vec<fix::Fix> = match check.fix {
             Fixing::No => Vec::new(),
             Fixing::Every | Fixing::Only(_) => made
                 .iter()
@@ -369,10 +368,6 @@ fn check_files(check: &Check, _settings: Settings, out: &mut dyn Write, err: &mu
                 .flat_map(|(made, _)| made.gathered.fixes.iter().cloned())
                 .collect(),
         };
-        if fixes.is_empty() && check.positional {
-            let calls: Vec<&fix::Call> = made.iter().flat_map(|run| &run.gathered.calls).collect();
-            fixes = fix::positional(&calls);
-        }
         let mut texts = std::collections::BTreeMap::new();
         for run in &made {
             for (path, text) in &run.gathered.texts {
@@ -427,8 +422,8 @@ fn check_files(check: &Check, _settings: Settings, out: &mut dyn Write, err: &mu
 struct Run {
     roots: Vec<Root>,
     paths: Vec<String>,
-    /// A run `--fix` applies none of the fixes of, though `--positional`
-    /// reads its places: a program kept for the errors it has.
+    /// A run `--fix` applies none of the fixes of: a program kept for the
+    /// errors it has.
     read_only: bool,
 }
 
@@ -491,9 +486,7 @@ fn check_run(
     }
     let gathered = match check.fix {
         Fixing::No => fix::Gathered::default(),
-        Fixing::Every | Fixing::Only(_) => {
-            fix::gather(&diags, run.implicit_calls(), &session.sources, only)
-        }
+        Fixing::Every | Fixing::Only(_) => fix::gather(&diags, &session.sources, only),
     };
     Checked {
         out,
