@@ -678,7 +678,8 @@ impl Signature {
     /// the bodies of every global the body reaches, down to `HEIGHT_DEPTH` deep. A
     /// global met again while it is asked counts `ghost`. A height is kept only when no
     /// definition it read was missing a body; one that is not kept is walked again at
-    /// the next call, and the walk takes the size of the bodies it reaches.
+    /// the next call, once in that call whatever names it, so the walk takes the size
+    /// of the bodies it reaches.
     ///
     /// # Mirrors
     ///
@@ -691,17 +692,23 @@ impl Signature {
     /// each of the two heads.
     pub fn height(&self, store: &TermStore, id: GlobalId) -> u32 {
         let mut asking = Vec::new();
-        self.height_asking(store, id, &mut asking).0
+        let mut unsettled = BTreeMap::new();
+        self.height_asking(store, id, (&mut asking, &mut unsettled))
+            .0
     }
 
     /// The same, with the globals whose height is being asked, and whether
     /// the height holds for good: it reads no definition whose body has not
     /// come yet. Only such a height is kept, so giving a body forgets none.
+    /// One that does not hold is kept in `unsettled` for the rest of the
+    /// call: a definition that reaches one with no body, as one whose body
+    /// failed, would otherwise be walked again for each global that names
+    /// it, which is a number of walks exponential in the depth of the bodies.
     fn height_asking(
         &self,
         store: &TermStore,
         id: GlobalId,
-        asking: &mut Vec<GlobalId>,
+        (asking, unsettled): (&mut Vec<GlobalId>, &mut BTreeMap<GlobalId, u32>),
     ) -> (u32, bool) {
         if let Some(known) = self
             .heights
@@ -709,6 +716,9 @@ impl Signature {
             .and_then(OnceLock::get)
         {
             return (*known, true);
+        }
+        if let Some(known) = unsettled.get(&id) {
+            return (*known, false);
         }
         let Some(decl) = self.global(id) else {
             return (0, true);
@@ -736,7 +746,7 @@ impl Signature {
             if let Term::Global(named) = node
                 && named != id
             {
-                let (height, held) = self.height_asking(store, named, asking);
+                let (height, held) = self.height_asking(store, named, (asking, unsettled));
                 highest = highest.max(height);
                 holds &= held;
             }
@@ -746,8 +756,15 @@ impl Signature {
         }
         asking.pop();
         let height = highest.saturating_add(1);
-        if holds && let Some(cell) = self.heights.get(id.index() as usize) {
-            let _ = cell.set(height);
+        match holds {
+            true => {
+                if let Some(cell) = self.heights.get(id.index() as usize) {
+                    let _ = cell.set(height);
+                }
+            }
+            false => {
+                unsettled.insert(id, height);
+            }
         }
         (height, holds)
     }
