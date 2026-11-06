@@ -1703,10 +1703,11 @@ public StepOf = function (
 // the cell's typed tokens out of the invariant `n`, with its Stake and the
 // view `v` they were put under, runs the task to its end with the thread's
 // `Blocking`, and gives what the parent joins: the ended cell in a new
-// invariant, whose fact the family `Done` of the request names. A type in the
-// request in its place would sit a level above what it holds, and a task
-// holds a view, which is above every request (lang.md 1.4). The driver's own
-// Host is lent to it set aside, for the threads its spawns start.
+// invariant, whose fact the family `Done` of the request names. The type of
+// the cell in the request in its place would hold the mail of each request the
+// task makes, a spawn among them (lang.md 2.5): the request would hold a type a
+// level above itself (lang.md 1.4). The driver's own Host is lent to it set
+// aside, for the threads its spawns start.
 public RunOf = function (size: Natural = _, cell: Pointer(Array(u8, size)), n: Name, v: View, Done: function (m: Name, w: View) -> ghost Type) -> Type {
     function (
         at: Pointer(Array(u8, size)),
