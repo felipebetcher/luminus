@@ -1,0 +1,30 @@
+// An async function that awaits nothing gives its erased parameters by
+// name, as every async function does (lang.md 2.3, 2.5). No `await` saw how
+// they are held, so the class of each type says it: `below`, a fact over
+// `n`, and `twice`, written `ghost`.
+
+(Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(Pointer) = std.memory;
+(TaskCell) = std.driver;
+(inline) = std.inline;
+memory = std.memory;
+driver = std.driver;
+
+check = async function (n: u64, below: n < 10 = _, twice: ghost u64) -> u64 { n };
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
+    open_heap();
+    .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
+    .Some(value = (at = root)) = memory.allocate(T = TaskCell(check, (n = 3, below = _, twice = 6))).made else { .None { .Error(reason = exit(status = 1)) } };
+    .Ok(value = (rt = again)) = driver.block_on(D = inline, fut = check(n = 3, twice = 6), at = root, rt = here) else {
+        .Error(reason) { .Error(reason) }
+    };
+    match root.result == 3 {
+        .Yes { puts(text = "the task ended with 3"); }
+        .No { puts(text = "the task gave another result"); }
+    };
+    memory.deallocate(at = root);
+    driver.close(D = inline, rt = again);
+    close_heap();
+    .Ok(value = { })
+};
