@@ -770,6 +770,11 @@ fn message<'r>(ctx: &Ctx<'_, 'r>, error: &CheckError) -> String {
     // The call is named by what it calls, and the note says where it stands
     // (rule 6 of `lang.md` 1.3).
     if error.code == CheckCode::ActionNotInCode {
+        if let Some(key) = value("key") {
+            return format!(
+                "the key `{key}` is given an action that its type does not show: a call through `{key}` is a term in the body"
+            );
+        }
         if let Some(binder) = value("binder") {
             return format!(
                 "what is given to `{binder}` holds an action, or a function value that is not known, and the type of the callee calls through `{binder}`"

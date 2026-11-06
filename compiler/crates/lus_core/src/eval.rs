@@ -3202,6 +3202,158 @@ pub fn code_of<'r>(cx: &Cx<'r>, value: &Value<'r>) -> Result<Code, CoreError> {
     code_in(cx, value, 0)
 }
 
+/// Whether a value given to a key holds an action that its type does not
+/// show: a code address at a place whose type takes and gives nothing used
+/// once, whose code is an action, as a definition that binds a local with an
+/// address is (rule 6 of `lang.md` 1.3, 2.15). `ty` is the type of the key.
+/// A place whose type is an action, as `allocate` of an allocator or `step`
+/// of a machine, hides nothing: a call through it is no term by its type.
+/// Neither does a place of class `ghost`, which runs nothing, nor a key of
+/// the caller, which holds no such action by what its own caller gave it.
+///
+/// # Cost
+///
+/// One walk of the value, which forces each part once and reads the type of
+/// each field of a record, a tuple or a constructor; a lambda or a local
+/// function is read by one [`crate::check::action::runs_an_action`] of its
+/// body.
+///
+/// # Mirrors
+///
+/// `lus_kernel::action::hides_action` checks this again: what a key is
+/// given holds no action its type does not show (`lang.md` 2.15).
+///
+/// # Called by
+///
+/// `crate::check::usage::Walk::app`.
+pub fn hides_action<'r>(cx: &Cx<'r>, value: &Value<'r>, ty: &Value<'r>) -> Result<bool, CoreError> {
+    hides_action_in(cx, value, Some(ty), 0)
+}
+
+/// [`hides_action`], `depth` steps down. `ty` is `None` where the type of
+/// the place is not read: then an action by its own type hides nothing.
+fn hides_action_in<'r>(
+    cx: &Cx<'r>,
+    value: &Value<'r>,
+    ty: Option<&Value<'r>>,
+    depth: u32,
+) -> Result<bool, CoreError> {
+    if depth >= MAX_DEPTH {
+        return Err(CoreError::TooDeep);
+    }
+    let next = depth.saturating_add(1);
+    if let Some(ty) = ty {
+        let closed = crate::class::Locals::closed_in(cx);
+        if crate::class::class_of(cx, closed, ty)? == crate::class::Class4::Zero
+            || crate::check::action::acts_by_type(cx, cx.past_defs(), &|_| None, ty)?
+        {
+            return Ok(false);
+        }
+    }
+    // A definition that is no action is glued: a function is no action, and
+    // a record is read by what it holds.
+    if matches!(value, Value::Unfold(UnfoldHead::Global(_), spine, _) if spine.is_empty()) {
+        let forced = force_at(cx, *value, next)?;
+        if matches!(
+            forced,
+            Value::Lam(_) | Value::Unfold(UnfoldHead::Fix(..), ..)
+        ) {
+            return Ok(false);
+        }
+        return hides_action_in(cx, &forced, ty, next);
+    }
+    let runs = |made_in: &Env<'r>, binders: u32, body: TermId| -> Result<bool, CoreError> {
+        let acts = |id: GlobalId| cx.signature.is_action(id);
+        let mut env = *made_in;
+        for _ in 0..binders {
+            env = env.push(cx.region(), Value::var(env.level()));
+        }
+        Ok(crate::check::action::runs_an_action(cx, &env, &acts, body, next)?.is_some())
+    };
+    let forced = force_at(cx, *value, next)?;
+    match &forced {
+        Value::Rigid(Head::Global(id), spine)
+            if spine.is_empty() && cx.signature.is_action(*id) =>
+        {
+            match ty {
+                Some(_) => Ok(true),
+                None => {
+                    let decl = cx.signature.global(*id).ok_or(CoreError::BadId)?;
+                    Ok(!crate::check::action::action_by_type(cx, decl.ty)?)
+                }
+            }
+        }
+        Value::Lam(closure) => {
+            let binders = cx.store.telescope_len(closure.telescope);
+            runs(&closure.env, binders, closure.body)
+        }
+        Value::Unfold(UnfoldHead::Fix(id, made_in), spine, _) if spine.is_empty() => {
+            let data = cx.store.fix_data(*id).ok_or(CoreError::BadId)?;
+            let binders = cx.store.telescope_len(data.telescope).saturating_add(1);
+            runs(made_in, binders, data.body)
+        }
+        Value::Ctor(ctor, args) => {
+            let decl = *cx.signature.ctor(*ctor).ok_or(CoreError::BadId)?;
+            let params = match cx.signature.type_con(decl.type_con) {
+                Some(former) => cx.store.telescope_len(former.params) as usize,
+                None => return Err(CoreError::BadId),
+            };
+            let binders = cx
+                .store
+                .telescope(decl.fields)
+                .ok_or(CoreError::BadId)?
+                .to_vec();
+            // The fields stand under the parameters of the type, which the
+            // value holds first, and the fields before them.
+            let mut env = Env::empty().extend(cx.region(), args.iter().take(params).copied());
+            for (binder, field) in binders.iter().zip(args.iter().skip(params)) {
+                let field_ty = eval_at(cx, &env, binder.ty, next)?;
+                if hides_action_in(cx, field, Some(&field_ty), next)? {
+                    return Ok(true);
+                }
+                env = env.push(cx.region(), *field);
+            }
+            Ok(false)
+        }
+        Value::Tuple(_, fields) => {
+            let tuple_ty = match ty {
+                Some(ty) => Some(force_at(cx, *ty, next)?),
+                None => None,
+            };
+            let binders = match &tuple_ty {
+                Some(Value::TupleTy(closure, _)) => Some((
+                    closure.env,
+                    cx.store
+                        .telescope(closure.telescope)
+                        .ok_or(CoreError::BadId)?
+                        .to_vec(),
+                )),
+                _ => None,
+            };
+            match binders {
+                Some((mut env, binders)) => {
+                    for (binder, field) in binders.iter().zip(fields.iter()) {
+                        let field_ty = eval_at(cx, &env, binder.ty, next)?;
+                        if hides_action_in(cx, field, Some(&field_ty), next)? {
+                            return Ok(true);
+                        }
+                        env = env.push(cx.region(), *field);
+                    }
+                }
+                None => {
+                    for field in fields.iter() {
+                        if hides_action_in(cx, field, None, next)? {
+                            return Ok(true);
+                        }
+                    }
+                }
+            }
+            Ok(false)
+        }
+        _ => Ok(false),
+    }
+}
+
 /// What a value given for a binder that may hold a code address holds: a
 /// definition that is no action, a lambda or a local function whose body
 /// runs no action, and a declared function that is no action are closed. A

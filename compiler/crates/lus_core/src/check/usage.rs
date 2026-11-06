@@ -141,6 +141,15 @@ const DEFINITION: &str = "definition";
 /// The datum that names the binder an argument is given to.
 const BINDER: &str = "binder";
 
+/// The datum that names the key an action is given to.
+const KEY: &str = "key";
+
+/// Why a key holds no action its type does not show (rule 6 of `lang.md`
+/// 1.3, 2.15).
+const KEY_HOLDS_NO_ACTION: &str = "inside the body a key is a closed value, and a call through it \
+     is a term: give it a definition or a lambda that runs no action, or pass the function as a \
+     binder that is no key";
+
 /// Where an argument for a binder the type of its callee calls through
 /// stands (rule 6 of `lang.md` 1.3).
 const CALLED_IN_A_TYPE: &str = "the type of the callee calls through this binder, so what it is \
@@ -1562,6 +1571,25 @@ impl<'a, 'r> Walk<'a, 'r> {
                 let error = CheckError::new(at, CheckCode::ActionNotInCode)
                     .with(BINDER, Datum::Name(binder.name))
                     .note(CALLED_IN_A_TYPE);
+                self.push_error(UsageError { error, kind: None });
+            }
+        }
+        // A key is a closed value inside the body, and a call through it a
+        // term: what it is given holds no action its type does not show
+        // (rule 6 of `lang.md` 1.3, 2.15).
+        if !builds && kind == PiClass::Computed && scale != Class::Zero {
+            for ((arg, value), binder) in args.iter().zip(&values).zip(&opened) {
+                if !binder.key || !crate::eval::hides_action(self.cx, value, &binder.ty)? {
+                    continue;
+                }
+                let at = self.origin_of(*arg);
+                let at = match at.is_checker() {
+                    true => self.standing,
+                    false => at,
+                };
+                let error = CheckError::new(at, CheckCode::ActionNotInCode)
+                    .with(KEY, Datum::Name(binder.name))
+                    .note(KEY_HOLDS_NO_ACTION);
                 self.push_error(UsageError { error, kind: None });
             }
         }
