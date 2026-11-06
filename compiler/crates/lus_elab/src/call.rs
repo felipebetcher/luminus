@@ -1391,7 +1391,7 @@ fn match_with<'r>(
         .map(|written| written.map(|written| written.expr))
         .collect();
     note_class_checks(ctx, binders, &list, &metas, &terms, &given_at, origin)?;
-    if !ctx.probing() && !call.made && call.one_entry == OneEntry::No {
+    if !ctx.probing() {
         note_implicit_calls(ctx, &declared, args, &plan, origin, call, leaving_out);
     }
     let terms = terms.into_iter().flatten().collect::<Vec<TermId>>();
@@ -1740,12 +1740,22 @@ fn leaving_out_gives<'r>(
     converts_as_is(ctx, &found, &written)
 }
 
-/// Notes each binder declared `= _` of a call the program writes, with
-/// whether the call writes it, for `lus check --positional`: a binder that
-/// every call writes gains nothing from `= _`. Where the call writes it,
-/// the note holds the entries written again as they are once the binder
-/// is written: by position at an erased callee, among the named entries in
-/// the order of the declaration at a counted one.
+/// Notes each binder declared `= _` of a call, a constructor value or a
+/// tuple value, with how it writes it, for `lus check --positional`: a
+/// binder that every place writes gains nothing from `= _` (`lang.md` 2.3).
+/// Where the program's own call writes it, the note holds the entries
+/// written again as they are once the binder is written: by position at an
+/// erased callee, among the named entries in the order of the declaration
+/// at a counted one.
+///
+/// The others keep the `= _`, each for its own reason. A call the checker
+/// writes is read by the class of what it leaves out, and an erased callee
+/// asks every positional binder: only one that runs, which leaves the binder
+/// out, is the same after. A tuple value of one entry leaves out a written
+/// field of a runtime tuple as an error. A call of a loop or through `self`
+/// stands beside the first values of the loop, which are no call. A former
+/// that leaves parameters out reads a positional binder that no entry gives
+/// as one more variable of its some-type.
 fn note_implicit_calls<'r>(
     ctx: &mut Ctx<'_, 'r>,
     list: &[Binder],
@@ -1755,35 +1765,29 @@ fn note_implicit_calls<'r>(
     call: &Call,
     leaving_out: bool,
 ) {
-    if origin.is_checker() || !crate::edits::written_in_order(ctx, args) {
-        return;
-    }
     let kind = kind_of(list, call);
     let call_loc = ctx.loc(origin);
+    let own = !origin.is_checker() && !call.made && crate::edits::written_in_order(ctx, args);
     for (at, binder) in list.iter().enumerate() {
         if !binder.default_found {
             continue;
         }
-        let Some(declared) = crate::edits::declared(ctx, binder) else {
-            continue;
-        };
-        let Some(declaration) = declared.without_default() else {
-            continue;
-        };
         let given = plan.given.get(at).copied().flatten();
         let written = given.is_some_and(|written| !matches!(ctx.expr(written.expr), Expr::Hole));
-        let entries = match (written, leaving_out) {
-            (true, false) => written_again(ctx, list, args, plan, kind, at),
-            _ => None,
+        let gives = match (own, written) {
+            // What the checker writes and leaves out where it runs is found
+            // there as before, by the class of the binder.
+            (false, false) if call.made && kind == Callee::Runtime => continue,
+            (false, _) => None,
+            (true, false) => None,
+            (true, true) if leaving_out => None,
+            (true, true) if call.inside && call.global.is_none() => None,
+            // The one entry of a tuple value names its field on a tuple of
+            // any class.
+            (true, true) if call.one_entry != OneEntry::No => Some(None),
+            (true, true) => written_again(ctx, list, args, plan, kind, at),
         };
-        let note = crate::edits::ImplicitCall {
-            binder: declared.name_loc(),
-            declaration,
-            call: call_loc,
-            written,
-            entries,
-        };
-        ctx.binder_sites_mut().calls.push(note);
+        crate::edits::note_place(ctx, binder, call_loc, gives, call.global);
     }
 }
 
@@ -1792,7 +1796,8 @@ fn note_implicit_calls<'r>(
 /// callee the entries by position come first, in the order of the
 /// declaration, and the binder's is one of them; at a counted callee the
 /// named ones come first, in that order, and a bare name fills its binder.
-/// The rest follow by name, in the order of the declaration.
+/// The rest follow by name, in the order of the declaration. `None` where
+/// they cannot be written again, `Some(None)` where they stay as they are.
 fn written_again<'r>(
     ctx: &Ctx<'_, 'r>,
     list: &[Binder],
@@ -1800,7 +1805,16 @@ fn written_again<'r>(
     plan: &Plan,
     kind: Callee,
     made: usize,
-) -> Option<lus_diag::diagnostic::Edit> {
+) -> Option<Option<lus_diag::diagnostic::Edit>> {
+    // At an erased callee a binder with a default before it would take the
+    // entry by position that the binder is given.
+    if kind == Callee::Erased
+        && list
+            .get(..made)
+            .is_some_and(|before| before.iter().any(|binder| binder.role == Role::Defaulted))
+    {
+        return None;
+    }
     let mut first: Vec<(usize, String)> = Vec::new();
     let mut after: Vec<(usize, String)> = Vec::new();
     for (at, written) in plan.given.iter().enumerate() {
@@ -1837,7 +1851,7 @@ fn written_again<'r>(
         .chain(after)
         .map(|(_, text)| text)
         .collect();
-    crate::edits::entries_again(ctx, args, &texts)
+    crate::edits::entries_written_again(ctx, args, &texts)
 }
 
 /// Whether what is called is a counted callee or an erased one: what the

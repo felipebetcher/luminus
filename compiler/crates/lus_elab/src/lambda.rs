@@ -120,6 +120,7 @@ pub fn check_lambda<'r>(
         let loc = ctx.expr_loc(expr);
         return Err(wrong_count(ctx, loc, &list, plain.len()));
     }
+    note_binders(ctx, expr, &list, &written, &named, &plain);
 
     let outer = ctx.locals_len();
     // What the statement around the lambda changes is bound after that
@@ -244,6 +245,12 @@ pub(crate) fn unapplied_global<'r>(
         .to_vec();
     if own_list.len() <= list.len() {
         return Ok(None);
+    }
+    // Which binders of the name the expected type gives goes by their roles,
+    // so each declared `= _` keeps it for `lus check --positional`.
+    let place = ctx.loc(origin);
+    for binder in own_list.iter().chain(&list) {
+        crate::edits::note_place(ctx, binder, place, None, None);
     }
     // The binders a call of the name writes, in order.
     let written: Vec<Binder> = own_list
@@ -473,7 +480,7 @@ fn take_apart<'r>(
 fn written_left_out<'r>(
     ctx: &mut Ctx<'_, 'r>,
     list: &mut [Binder],
-    written: &[lus_syntax::ast::FieldPat],
+    written: &[FieldPat],
     expr: ExprId,
 ) -> Elab<'r, ()> {
     if !list.iter().any(|binder| binder.role.is_written()) {
@@ -565,6 +572,70 @@ fn written_left_out<'r>(
     diagnostic.edits = edits;
     ctx.spell(diagnostic);
     Ok(())
+}
+
+/// Notes each binder of the type declared `= _` with how the lambda writes
+/// it, for `lus check --positional`: a lambda that binds it by name writes
+/// it, and is written again with it in its place among the plain parameters
+/// (`lang.md` 2.3). One that leaves it out keeps the `= _`, as does a lambda
+/// the checker writes.
+fn note_binders<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    expr: ExprId,
+    list: &[Binder],
+    written: &[FieldPat],
+    named: &[Option<PatId>],
+    plain: &[PatId],
+) {
+    if ctx.probing() || !list.iter().any(|binder| binder.default_found) {
+        return;
+    }
+    let place = ctx.expr_loc(expr);
+    let source = ctx.session().sources.text(place.file);
+    let own = source
+        .get(place.span.range())
+        .is_some_and(|text| text.starts_with("function"));
+    for (at, binder) in list.iter().enumerate() {
+        if !binder.default_found {
+            continue;
+        }
+        let gives = match named.get(at).copied().flatten() {
+            Some(pat) if own => parameters_again(ctx, list, written, named, plain, at, pat),
+            _ => None,
+        };
+        crate::edits::note_place(ctx, binder, place, gives, None);
+    }
+}
+
+/// The parameters of a lambda written again as they are once the binder at
+/// `made`, which it binds by name to `pat`, is written: the plain ones in
+/// the order of the binders, that one among them, then the others by name in
+/// that order. `None` where they cannot be written again.
+fn parameters_again<'r>(
+    ctx: &Ctx<'_, 'r>,
+    list: &[Binder],
+    written: &[FieldPat],
+    named: &[Option<PatId>],
+    plain: &[PatId],
+    made: usize,
+    pat: PatId,
+) -> Option<Option<lus_diag::diagnostic::Edit>> {
+    let mut by_position = Vec::with_capacity(plain.len().saturating_add(1));
+    let mut next = plain.iter();
+    for (at, binder) in list.iter().enumerate() {
+        if at == made {
+            by_position.push(pat);
+        } else if !left_out(binder) {
+            by_position.push(*next.next()?);
+        }
+    }
+    let by_name: Vec<PatId> = named
+        .iter()
+        .enumerate()
+        .filter(|(at, _)| *at != made)
+        .filter_map(|(_, pat)| *pat)
+        .collect();
+    crate::edits::field_pats_again(ctx, written, &by_position, &by_name)
 }
 
 /// Whether a call through the type leaves the binder out, so that a lambda

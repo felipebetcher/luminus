@@ -4464,7 +4464,69 @@ pub(crate) fn match_fields<'r>(
     if too_many || missing {
         return Err(wrong_count(ctx, pat, binders, plain, shown));
     }
+    if !runtime {
+        note_fields(ctx, binders, written, &slots, pat);
+    }
     Ok(slots)
+}
+
+/// Notes each field declared `= _` of an erased value with how the pattern
+/// takes it, for `lus check --positional`: a pattern that takes it by name
+/// writes it, and is written again with it in its place among the entries by
+/// position (`lang.md` 2.6). One that leaves it out keeps the `= _`, since a
+/// positional field is taken by every pattern; so does a pattern on a value
+/// whose fields have a default, which may take the place it would have.
+fn note_fields<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    binders: &[Binder],
+    written: &[FieldPat],
+    slots: &[Option<PatId>],
+    pat: PatId,
+) {
+    if ctx.probing() || !binders.iter().any(|binder| binder.default_found) {
+        return;
+    }
+    let span = ctx.ast().map_or(Span::empty(0), |ast| ast.pat_span(pat));
+    let place = ctx.loc_of_span(span);
+    let defaulted = binders.iter().any(|binder| binder.role == Role::Defaulted);
+    for (at, binder) in binders.iter().enumerate() {
+        if !binder.default_found {
+            continue;
+        }
+        let gives = match slots.get(at).copied().flatten() {
+            Some(_) if !defaulted => fields_again(ctx, binders, written, slots, at),
+            _ => None,
+        };
+        crate::edits::note_place(ctx, binder, place, gives, None);
+    }
+}
+
+/// The entries of a pattern on an erased value written again as they are
+/// once the field at `made` is positional: the positional ones in the order
+/// of the fields, that one among them, then the others by name in that
+/// order. `None` where they cannot be written again.
+fn fields_again<'r>(
+    ctx: &Ctx<'_, 'r>,
+    binders: &[Binder],
+    written: &[FieldPat],
+    slots: &[Option<PatId>],
+    made: usize,
+) -> Option<Option<lus_diag::diagnostic::Edit>> {
+    let by_position = binders
+        .iter()
+        .zip(slots)
+        .enumerate()
+        .filter(|(at, (binder, _))| *at == made || binder.role == Role::Positional)
+        .map(|(_, (_, slot))| *slot)
+        .collect::<Option<Vec<PatId>>>()?;
+    let by_name: Vec<PatId> = binders
+        .iter()
+        .zip(slots)
+        .enumerate()
+        .filter(|(at, (binder, _))| *at != made && binder.role != Role::Positional)
+        .filter_map(|(_, (_, slot))| *slot)
+        .collect();
+    crate::edits::field_pats_again(ctx, written, &by_position, &by_name)
 }
 
 /// LUS2011: the one bare name of a tuple pattern names no field of the

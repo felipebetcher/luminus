@@ -385,7 +385,10 @@ fn a_run_of_the_real_prelude_and_machine_reports_no_error() {
     let root = lus_testkit::repo_root();
     let library = library_root();
     let prelude = root.join("std/prelude.lus").to_string_lossy().into_owned();
-    let machine = root.join("std/fixed_integers.lus").to_string_lossy().into_owned();
+    let machine = root
+        .join("std/fixed_integers.lus")
+        .to_string_lossy()
+        .into_owned();
     let (status, out, err) = call(&["check", "--root", &library, &prelude, &machine]);
     assert!(!out.lines().any(|line| line.starts_with("error[")), "{out}");
     assert_eq!(status, 0, "{err}");
@@ -1287,6 +1290,54 @@ fn positional_takes_found_off_a_binder_every_call_writes() {
         fixed.contains("open = function (T: Type = _, b: Box(T))"),
         "{fixed}"
     );
+}
+
+/// A binder keeps its `= _` where one place leaves it out, whatever the
+/// calls write: a lambda of its function type, a pattern on an erased
+/// value, a tuple value of one entry, and a name written unapplied, which
+/// is a call the checker writes.
+#[test]
+fn positional_keeps_found_where_a_place_leaves_the_binder_out() {
+    for name in [
+        "positional_keeps_found_where_a_lambda_leaves_the_binder_out",
+        "positional_keeps_found_where_a_pattern_leaves_the_field_out",
+        "positional_keeps_found_where_a_tuple_value_of_one_entry_leaves_the_field_out",
+        "positional_keeps_found_where_a_name_stands_unapplied",
+    ] {
+        let dir = scratch(&format!("check_{name}"));
+        lus_testkit::copy_program!(name, &dir);
+        let file = dir.join("main.lus");
+        let before = fs::read_to_string(&file).unwrap_or_default();
+        let (status, out, err) = check(&dir, &["--fix", "--positional"]);
+        assert_eq!(status, 0, "{name}: {out}{err}");
+        let after = fs::read_to_string(&file).unwrap_or_default();
+        assert_eq!(after, before, "{name}");
+    }
+}
+
+/// A lambda that binds the binder by name, and a pattern that takes the
+/// field by name, write it: they are written again with it in its place.
+#[test]
+fn positional_writes_again_the_lambdas_and_patterns_that_bind_by_name() {
+    let name = "positional_writes_again_the_lambdas_and_patterns_that_bind_by_name";
+    let dir = scratch("check_positional_writes_again");
+    lus_testkit::copy_program!(name, &dir);
+    let file = dir.join("main.lus");
+    let (status, out, err) = check(&dir, &["--fix", "--positional"]);
+    assert_eq!(status, 0, "{out}{err}");
+    let fixed = fs::read_to_string(&file).unwrap_or_default();
+    for written in [
+        "f: function (b: ghost Bit, is: Is(b)) -> Bit",
+        "f(b = .on, is = .Is)",
+        "apply(f = function (seen, is) { .on }, x)",
+        "Step(old: Bit, new: Bit): Self(old, new)",
+        ".Step(was, now) { now }",
+        "taken(.Step(a, b))",
+    ] {
+        assert!(fixed.contains(written), "{written}\n{fixed}");
+    }
+    let (status, out, _) = check(&dir, &[]);
+    assert_eq!(status, 0, "{out}");
 }
 
 #[test]

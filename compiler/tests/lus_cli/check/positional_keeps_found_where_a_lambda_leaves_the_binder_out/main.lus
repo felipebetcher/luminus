@@ -1,0 +1,9 @@
+// The call through `f` writes `b`, and the lambda leaves it out: `b` keeps
+// its `= _`.
+Is = ghost type (b: Bit) { Is };
+
+apply = function (f: function (b: ghost Bit = _, is: Is(b)) -> Bit, x: Bit) -> Bit {
+    f(is = .Is, b = .on)
+};
+
+first = function (x: Bit) -> Bit { apply(f = function (is) { .on }, x) };
