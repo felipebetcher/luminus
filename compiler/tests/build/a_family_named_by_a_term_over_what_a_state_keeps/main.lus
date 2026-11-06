@@ -35,7 +35,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
         .No { puts(text = "the task gave another result"); }
     };
     memory.deallocate(at = root);
-    driver.close(D = inline, rt = again);
+    driver.close(rt = again, D = inline);
     close_heap();
     .Ok(value = { })
 };
