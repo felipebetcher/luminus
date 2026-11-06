@@ -1241,8 +1241,12 @@ fn match_with<'r>(
     // runs, its node is kept apart, so that the core can hold the argument
     // with its value form once the checker has computed it.
     let runs_here = ctx.position() == Position::Runtime;
+    // In the body of a function the checker runs nothing is compiled once
+    // per key: a call there runs in the checker, with what that run holds
+    // (`lang.md` 2.15).
+    let checker = ctx.checker_body();
     for (at, binder) in list.iter().enumerate() {
-        if !binder.key {
+        if !binder.key || checker {
             continue;
         }
         let (Some(value), Ok(ty)) = (

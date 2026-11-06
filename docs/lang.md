@@ -6752,7 +6752,11 @@ A definition has one body per distinct value of its keys reached from `main`,
 as per `Type` argument, and that is code size: a key that takes many values is
 an input, not a key. A self call, or a call inside the cycle of forward
 declarations, passes every key unchanged, as it passes `T` (LUS6004). A
-computation over a key's value is a `constant`, not a recursion.
+computation over a key's value is a `constant`, not a recursion. The body of
+a function the checker runs is compiled nowhere, so a call in it chooses
+nothing: such a function has no key, and a call of itself gives a binder
+written `constant T` any value of the run, `self(n = n / 2)`, as a call of
+another function from its body gives a key what the run holds.
 
 ```
 scan = function (input: u64, n: constant u64) -> u64 {

@@ -1826,6 +1826,11 @@ impl<S: Terms> Rules<'_, S> {
     /// 2.15, LUS6004). Otherwise each turn would ask for a new copy of the
     /// body.
     fn keys_of_self_call(&self, fix: usize, args: &[TermId]) -> Result<(), Refusal> {
+        // The body of a function the checker runs is compiled nowhere: a
+        // binder written `constant T` there is no key (`lang.md` 2.15).
+        if self.signature.runs_in_checker(self.global) {
+            return Ok(());
+        }
         let Some(frame) = self.fixes.get(fix) else {
             return Ok(());
         };
@@ -1854,6 +1859,12 @@ impl<S: Terms> Rules<'_, S> {
     /// when `id` is that global (`lang.md` 2.15, LUS6004). So the values of
     /// the keys in a cycle are only the ones a call from outside gave it.
     fn keys_of_cycle_call(&self, id: GlobalId, args: &[TermId]) -> Result<(), Refusal> {
+        // A function the checker runs is compiled nowhere, and neither is
+        // what its body calls: a binder written `constant T` of either is no
+        // key there (`lang.md` 2.15).
+        if self.signature.runs_in_checker(self.global) || self.signature.runs_in_checker(id) {
+            return Ok(());
+        }
         let binders = self
             .signature
             .global(id)
