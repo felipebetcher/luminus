@@ -2541,7 +2541,11 @@ T, token: P)`.
   `.Yes = count < 33`, is named where it is bound, `.Yes(proof = below) =
   count < 33`, and the argument that reads it is still left out. Each is
   LUS2044, and the error names the value, the field, and the line of the
-  `await`, once for each cause.
+  `await`, once for each cause. A type, or a value whose type holds one at
+  any depth, in a field or in a function that gives one: a driver keeps a
+  task's state in the content of an invariant, so the state of every async
+  function is at the lowest level of section 1.4 (section 4.11). A state
+  that keeps one is LUS2006 at the async function.
 - **The parts of the step.** The code after each `await` is written once,
   as a part of the step that takes what the state keeps and the value of
   the `await`. The step calls it in tail position where it resumes the
@@ -13122,7 +13126,7 @@ bytes, and a function that runs it:
   where `F` is known.
 - `driver.spawn(at, run, ...).await` hands the prepared task to the driver,
   which runs it where it runs tasks, never inside the spawner's step. The
-  reply comes while the child may still run, and gives a `Child(Done,
+  reply comes while the child may still run, and gives a `Child(mirror,
   head)`, the promise of the task's end: the header's address, a word its
   driver keeps there, `key`, and `Promised`, the token of the header's
   `link` word and the waiting side of the end word.
@@ -13133,8 +13137,9 @@ bytes, and a function that runs it:
   promise comes back, and a join that gave up is asked again. `Stoppable`
   reads the join's deadline and its own `shielded` field: a join at
   `forever`, `until` at `never` and shielded, cannot give up, and `join_forever_gives_joined`
-  refutes the error, so the join is total. `driver.ended(at, held, joined)` then
-  takes the cell whole, the header included: the `Host` with `.Joined(did)`
+  refutes the error, so the join is total. `driver.ended(at, fact, held,
+  joined)`, with the record's `fact` that `prepare` gave, then takes the
+  cell whole, the header included: the `Host` with `.Joined(did)`
   in front, the result at `.Initialized(value)`, the state and the slots empty.
   The result stays in the cell, where the caller, who knows its type, reads
   it. A join with `until` at `0` waits for nothing: it is the join of a task
@@ -13205,24 +13210,26 @@ public Answer = tracked type (
 ```
 
 The answer is the content of an invariant, so no field of it is a type
-(section 4.8). The request, whose operation holds the families of a spawn,
-is its index and no field of it, and the reply to a spawn, a join and a
-cancel names the task's families through the request it answers:
-`held: Promised(asked.Done, asked.head)`. A task that sleeps keeps the fact
-of its answer at what its state awaits, `AnswerAt(F.Awaiting(arguments, at,
-state), wake, fill)`, which is the answer at the request where the state
-awaits one, and reads the request back off its state when it wakes.
+(section 4.8). The request is its index and no field of it, and the reply
+to a spawn, a join and a cancel names the task through the request it
+answers: `held: Promised(asked.mirror, asked.head)`. A task that sleeps
+keeps the fact of its answer at what its state awaits,
+`AnswerAt(F.Awaiting(arguments, at, state), wake, fill)`, which is the
+answer at the request where the state awaits one, and reads the request
+back off its state when it wakes.
 
 - The driver wakes the step with `Woken`: `.First`, with the `In` that
-  `whole_seen` gave and the `Stake` of the task's tokens, or `.Again`, with
-  what the last step left.
+  `whole_seen` gave, the `Stake` of the task's tokens and the driver's half
+  of the task's mirror at `.Fresh` (below), or `.Again`, with what the last
+  step left.
 - The step gives `Stepped`: `.Ended`, with what `finish` takes, or the wait
   of its kind, `.WaitYield` and the rest, with the address of the mail of
   that kind, the access to it at the request, and, in a `Parking`, an
   invariant of the thread at the request, which the step made, so its index
   is the request the task asked. It holds an `Answer`, `.Pending`; the step
-  keeps the rest of the task in an invariant of the thread, which the family
-  `Parked` names for the driver.
+  keeps the rest of the task in an invariant of the thread, `m`, and hands
+  the driver its `Stake` and the driver's half of the mirror at
+  `.Parked(m, s, wake, thread)`.
 - The driver takes out of the mail what the operation needs: the bound of
   a yield, read where it lies, with `asked_yield`, which empties the mail
   in place; the tokens a call needs, out of a request it leaves in the
@@ -13243,6 +13250,48 @@ So a parked request keeps its tokens in the task's own mail, where the reply
 comes back with them, and a driver reads the kind of a request off the
 constructor the step handed up: no byte of a buffer is copied, and nothing of the step
 is typed by a request.
+
+**What a driver holds of a task.** `prepare` puts the cell's tokens, the
+task's state among them, in the content of an invariant, and the level of
+`State` is named by a field of `Machine`, so it is one level at every
+machine (section 1.4): the state of every async function is at the lowest
+level, and holds no type (section 2.5). A driver cannot name the machine
+of a task it holds, and what it holds names no type either: the name of the
+invariant the task parked or ended in, its `Stake`, and one half of the
+task's mirror. A mirror is a ghost variable in two halves,
+`RecordHalf(mirror, where)` and `DriverHalf(mirror, where)`, at a `Where`:
+
+```
+public Where = ghost type {
+    public Fresh,
+    public Parked(m: Name, s: Name, wake: Name, thread: ThreadId),
+    public Ended(m: Name, w: View),
+};
+```
+
+`.Fresh` is a task not stepped yet; `.Parked`, one that keeps the rest of
+the task in the invariant `m` of the thread until the answer `s`; `.Ended`,
+one whose ended cell is in the `.Atomic` invariant `m` under the view `w`.
+The two halves agree, `mirror_agree`, and only the holder of both moves
+them, `mirror_set`. The record's half is in the task's record, a permanent
+`.Atomic` invariant that `prepare` makes at `record_level`, whose content,
+`TaskRecord(at, mirror)`, holds where the task is, the record's half there,
+and the fact of the invariant that the half names, `TaskHolds(at, where)`.
+A fact reaches no mask, so the record holds it at its own level (section
+4.8). The step and the joiner name the machine: each opens the record with
+the driver's half and reads the fact where the task is, `where_from`, and
+the step moves the record on with the fact of the next invariant,
+`moved_record`.
+
+`prepare` gives the driver's half at `.Fresh` in `Words`, with the mirror's
+name, which the program names, and the record's name and fact as `fact`,
+which the parent keeps for `ended`. `.Spawn` carries the half to the
+driver, the first step takes it, each `Parking` gives it back at
+`.Parked`, and the task's end gives it at `.Ended` in `Joinable`, which the
+promise keeps until `ended` takes it. A promise names its task by the
+mirror: `Promised(mirror, head)` and `Child(mirror, head)`. A member of a
+group has a record of its own, `MemberRecord`, which its seat keeps with
+its name, `MemberKept`.
 
 **A request that waits in the mail.** A driver that cannot answer a request
 at once may leave it in the mail and call the system again later through
@@ -13268,8 +13317,7 @@ An async body gives its child a cell of its frame, an `alloca` whose scope
 holds the join (above), or a cell from a `Heap` it opens from its `Host`, as
 any body does (section 4.2). The driver sees the address of the cell either
 way. A request carries the header's address, the `key` and `Promised`
-apart, not a `Child`: a field of a request whose type applies a family the
-same constructor binds has no layout (LUS6002).
+apart, the fields of a `Child`.
 
 **The end of a spawned task.** A spawn is answered while the child may
 run, so what the parent holds is a promise of the task's end, not the
@@ -13293,9 +13341,8 @@ tokens are used once, so a task that is never joined is LUS4001. A
 holds one cannot end, static memory included (section 4.2): so no task
 outlives the scope that holds its promise, with no rule of scope and no
 count at run time. A function that returns with a task running says so in
-its result type: it gives the `Child`. `Task(F, arguments, at, capturable)`
-is the same `Child` named by the cell: `Child(done_of(at, capturable),
-at.header.ref)`.
+its result type: it gives the `Child`. `Task(F, arguments, at, mirror)` is
+the same `Child` named by the cell: `Child(mirror, at.header.pointer)`.
 
 `Fresh(at)` and `Ended(at)` are what the root of `block_on` holds before
 its first step and at its end; a spawned task's are `Started(at)` and
