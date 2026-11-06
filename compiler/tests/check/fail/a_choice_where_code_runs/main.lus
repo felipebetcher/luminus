@@ -1,7 +1,10 @@
 // `choice` of `std.classical` is erased (lang.md 3.9), so what it gives
 // stands in erased positions only. Bound `ghost`, its value is not used where
 // code runs (LUS4001). A `Bool` it chose is erased, and a `match` on it in
-// code that runs has no tag to look at (LUS4003).
+// code that runs has no tag to look at (LUS4003). Called where code runs, it
+// is an erased function mentioned there (LUS4002, lang.md 1.2): an `external`
+// with no equation, so the call is no closed computation that `constant`
+// could compute (lang.md 2.15).
 
 classical = std.classical;
 
@@ -16,4 +19,8 @@ side = function (nonempty: classical.Nonempty(Bool)) -> u64 {
         .Yes { 1 }
         .No { 0 }
     }
+};
+
+direct = function (nonempty: classical.Nonempty(u64)) -> u64 {
+    classical.choice(nonempty)   //~ ERROR LUS4002
 };
