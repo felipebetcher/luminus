@@ -3202,6 +3202,76 @@ pub fn code_of<'r>(cx: &Cx<'r>, value: &Value<'r>) -> Result<Code, CoreError> {
     code_in(cx, value, 0)
 }
 
+/// Whether a value given to a key holds an action that its type does not
+/// show: a code address of a type that takes and gives nothing used once,
+/// whose code is an action, as a definition that binds a local with an
+/// address is (rule 6 of `lang.md` 1.3, 2.15). Inside the body a key is a
+/// closed value, and a call through it a term, so such an action would be
+/// one call standing for several. An action by its type, as `allocate` of an
+/// allocator, hides nothing: a call through it is no term by its type. A
+/// variable hides nothing either: a key of the caller, and a binder its own
+/// function's type calls through, hold no action by what their callers gave.
+/// A lambda that runs an action is read as hiding it.
+///
+/// # Called by
+///
+/// `crate::check::usage::Walk::app`.
+pub fn hides_action<'r>(cx: &Cx<'r>, value: &Value<'r>) -> Result<bool, CoreError> {
+    hides_action_in(cx, value, 0)
+}
+
+/// [`hides_action`], `depth` steps down.
+fn hides_action_in<'r>(cx: &Cx<'r>, value: &Value<'r>, depth: u32) -> Result<bool, CoreError> {
+    if depth >= MAX_DEPTH {
+        return Err(CoreError::TooDeep);
+    }
+    let next = depth.saturating_add(1);
+    // A definition that is no action is glued: a function is no action, and
+    // a record is read by what it holds.
+    if matches!(value, Value::Unfold(UnfoldHead::Global(_), spine, _) if spine.is_empty()) {
+        let forced = force_at(cx, *value, next)?;
+        if matches!(
+            forced,
+            Value::Lam(_) | Value::Unfold(UnfoldHead::Fix(..), ..)
+        ) {
+            return Ok(false);
+        }
+        return hides_action_in(cx, &forced, next);
+    }
+    let runs = |made_in: &Env<'r>, binders: u32, body: TermId| -> Result<bool, CoreError> {
+        let acts = |id: GlobalId| cx.signature.is_action(id);
+        let mut env = *made_in;
+        for _ in 0..binders {
+            env = env.push(cx.region(), Value::var(env.level()));
+        }
+        Ok(crate::check::action::runs_an_action(cx, &env, &acts, body, next)?.is_some())
+    };
+    match force_at(cx, *value, next)? {
+        Value::Rigid(Head::Global(id), spine) if spine.is_empty() && cx.signature.is_action(id) => {
+            let decl = cx.signature.global(id).ok_or(CoreError::BadId)?;
+            Ok(!crate::check::action::action_by_type(cx, decl.ty)?)
+        }
+        Value::Lam(closure) => {
+            let binders = cx.store.telescope_len(closure.telescope);
+            runs(&closure.env, binders, closure.body)
+        }
+        Value::Unfold(UnfoldHead::Fix(id, made_in), spine, _) if spine.is_empty() => {
+            let data = cx.store.fix_data(id).ok_or(CoreError::BadId)?;
+            let binders = cx.store.telescope_len(data.telescope).saturating_add(1);
+            runs(&made_in, binders, data.body)
+        }
+        Value::Tuple(_, fields) | Value::Ctor(_, fields) => {
+            for field in fields.iter() {
+                if hides_action_in(cx, field, next)? {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        }
+        _ => Ok(false),
+    }
+}
+
 /// What a value given for a binder that may hold a code address holds: a
 /// definition that is no action, a lambda or a local function whose body
 /// runs no action, and a declared function that is no action are closed. A

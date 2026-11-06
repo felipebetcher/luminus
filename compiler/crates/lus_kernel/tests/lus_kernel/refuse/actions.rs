@@ -1493,6 +1493,42 @@ fn a_key_given_a_record_constant_of_functions_of_their_arguments_is_a_term() {
     key_given_a_record(false).0.accepted();
 }
 
+/// `g = function (k: const function (x: u64) -> u64, a: u64) -> u64 { a }` and
+/// `caller = function (a: u64) -> u64 { g(<noisy or same>, a) }`. A key is a
+/// closed value inside the body, and a call through it a term there, so what
+/// a call gives it holds no action its type does not show (rule 6 of
+/// `lang.md` 1.3, 2.15).
+fn key_given_a_name(action: bool) -> (Tk, GlobalId) {
+    let mut tk = Tk::new();
+    let u64 = tk.t.u64_ty;
+    let named = word_function(&mut tk, action);
+    let x = tk.plain("x", u64);
+    let f_ty = tk.t.b.pi(&[x], u64);
+    let mut k = tk.plain("k", f_ty);
+    k.key = true;
+    let a = tk.plain("a", u64);
+    let body = tk.var(0);
+    let g = tk.function("g", &[k, a], u64, body, Kind::Runs);
+    let a = tk.plain("a", u64);
+    let given = tk.t.b.global(named);
+    let given = tk.here(given);
+    let value = tk.var(0);
+    let body = tk.call(g, &[given, value]);
+    let caller = tk.function("caller", &[a], u64, body, Kind::Runs);
+    (tk, caller)
+}
+
+#[test]
+fn a_key_given_an_action_its_type_does_not_show_is_refused() {
+    let (tk, caller) = key_given_a_name(true);
+    tk.refused(caller, Why::Action);
+}
+
+#[test]
+fn a_key_given_a_function_of_its_arguments_is_accepted() {
+    key_given_a_name(false).0.accepted();
+}
+
 /// `peek = function (o: Option(<f>), n: u64) -> u64 { n };` and `g = function
 /// (k: const Option(<f>), same: Eq(u64, peek(k, 1), peek(k, 1))) -> u64 { 0
 /// }`, where `<f>` is `function (heap: Heap) -> u64` or `function (x: u64) ->

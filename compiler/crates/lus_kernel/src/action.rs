@@ -150,6 +150,66 @@ fn acts_by_type<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Result<bo
     class::takes_or_gives_once(kernel, &ty)
 }
 
+/// True when a value given to a key, the term `term` among the locals of
+/// `cx`, holds an action its type does not show: a code address of a
+/// function that is an action, though its type takes and gives nothing used
+/// once (rule 6 of `lang.md` 1.3, 2.15). A key is a closed value inside the
+/// body, and a call through it a term there, which such an action is not.
+/// What the term holds is read where it is written: a name of a definition
+/// that is an action, the fields of a constructor or a tuple, the value of
+/// a definition that is no function, and a lambda that runs an action. A
+/// local hides nothing: a key of the caller, or a binder its own function's
+/// type calls through, holds no action by what its callers gave it.
+///
+/// # Called by
+///
+/// `crate::typing::app_type`.
+pub(crate) fn hides_action<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    term: TermId,
+) -> Result<bool, Refusal> {
+    let store = kernel.store;
+    let mut todo = vec![term];
+    let mut seen: BTreeSet<TermId> = BTreeSet::new();
+    while let Some(at) = todo.pop() {
+        if !seen.insert(at) {
+            continue;
+        }
+        let Some(node) = store.term(at) else {
+            return Ok(true);
+        };
+        match node {
+            Term::Global(id) => {
+                if kernel.is_action(id) {
+                    if !acts_by_type(kernel, id)? {
+                        return Ok(true);
+                    }
+                    continue;
+                }
+                // A definition that is no function is read by what it holds:
+                // the record of an instance holds the names of its fields.
+                if let Some(body) = kernel.signature.global(id).and_then(|decl| decl.body)
+                    && !matches!(store.term(body), Some(Term::Lam(..) | Term::Fix(_)))
+                {
+                    todo.push(body);
+                }
+            }
+            Term::App(head, args) if matches!(store.term(head), Some(Term::Ctor(_))) => {
+                todo.extend(store.terms(args).iter().copied());
+            }
+            Term::Tuple(_, fields) => todo.extend(store.terms(fields).iter().copied()),
+            Term::Lam(..) => {
+                if holds_action(kernel, cx, at)? {
+                    return Ok(true);
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(false)
+}
+
 /// The kind of the global `id` of type `ty` (`lang.md` 1.2, 2.8): what may
 /// not end runs, a definition written `ghost T` is erased, and any other is as
 /// its type says. Where the type leaves it open, the table of kinds says it.
