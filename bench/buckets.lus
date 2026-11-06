@@ -48,7 +48,7 @@ widths = function (
     ) {
         .Yes = i < count else {
             .No {
-                spare = data.no_spare(_, cells = contents(xs), k = truncated_difference(count, i));
+                spare = data.no_spare(contents(xs), _, k = truncated_difference(count, i));
                 filled: Filled(cells) = data.filled_of(xs, _, transitivity(cells_ok, spare), _);
                 (cells)
             }
@@ -58,7 +58,7 @@ widths = function (
         mutable values[i] = value;
         after = i + 1;
         grown = length_of_append_is_sum_of_lengths(xs, .Prepend(value, .Nil));
-        added = data.snoc_at(xs, value, _, _, i = i, spare = truncated_difference(count, i), rest = truncated_difference(count, after));
+        added = data.snoc_at(xs, value, i, _, _, spare = truncated_difference(count, i), rest = truncated_difference(count, after));
         step = congruence(function (c) { update(c, i, .Initialized(value)) }, cells_ok, A = List(Content(Width)), B = List(Content(Width)));
         self(i = after, x = y, xs = with_last(xs, value), cells_ok = transitivity(step, added))
     }
@@ -80,7 +80,7 @@ zeros = function (
     ) {
         .Yes = i < 2048 else {
             .No {
-                spare = data.no_spare(_, cells = contents(xs), k = truncated_difference(2048, i));
+                spare = data.no_spare(contents(xs), _, k = truncated_difference(2048, i));
                 filled: Filled(cells) = data.filled_of(xs, _, transitivity(cells_ok, spare), _);
                 (cells)
             }
@@ -88,7 +88,7 @@ zeros = function (
         mutable counters[i] = 0;
         after = i + 1;
         grown = length_of_append_is_sum_of_lengths(xs, .Prepend(0, .Nil));
-        added = data.snoc_at(xs, 0, _, _, i = i, spare = truncated_difference(2048, i), rest = truncated_difference(2048, after));
+        added = data.snoc_at(xs, 0, i, _, _, spare = truncated_difference(2048, i), rest = truncated_difference(2048, after));
         step = congruence(function (c) { update(c, i, .Initialized(0)) }, cells_ok, A = List(Content(u64)), B = List(Content(u64)));
         self(i = after, xs = with_last(xs, 0), cells_ok = transitivity(step, added))
     }

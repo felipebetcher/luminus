@@ -19,7 +19,7 @@ public scan = function (rows: u64, cols: u64) -> u64 {
             every_natural_is_accessible,
             _,
             _,
-            pair = (first = truncated_difference(rows, row), second = truncated_difference(cols, col)),
+            (first = truncated_difference(rows, row), second = truncated_difference(cols, col)),
         ),
     ) {
         .Yes(proof = more_rows) = row < rows else {

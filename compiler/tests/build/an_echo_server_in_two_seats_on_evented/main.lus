@@ -74,7 +74,7 @@ handle = async function (conn: Socket) -> (echoed: u64, conn: Socket) {
             (echoed = 0, conn = .Socket(file, open = given))
         }
     };
-    (cells = blank, full = filled, access = zeroed) = zero(room, access = empty);
+    (filled, cells = blank, access = zeroed) = zero(room, access = empty);
     (filled = long, result = line, below = under, after = heard, full = got_full, open = read_open, access = read_access) =
         io.read_line(file, size = 16, buffer = room, before = blank, held = 0, delimiter = 10, bound = driver.no_bound, open = given, full = filled, access = zeroed).await;
     (sent, result = went, open = wrote_open, access = wrote_access) =

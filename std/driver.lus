@@ -1804,7 +1804,7 @@ public StepOf = function (
 ) -> Type {
     function (
         at: Pointer(Array(u8, size)),
-        same: Equal(at, cell) = _,
+        same: Equal(at, cell),
         thread: ThreadId = _,
         root: Mask(thread, .Top) = _,
         woken: Woken(n, v, mirror, thread),
@@ -1825,7 +1825,7 @@ public StepOf = function (
 public RunOf = function (size: Natural = _, cell: Pointer(Array(u8, size)), n: Name, v: View, mirror: Name) -> Type {
     function (
         at: Pointer(Array(u8, size)),
-        same: Equal(at, cell) = _,
+        same: Equal(at, cell),
         thread: ThreadId = _,
         root: Mask(thread, .Top) = _,
         may: Blocking = _,
@@ -2604,19 +2604,19 @@ public ready = function (file: Descriptor, waits: Waits, open: Open(file, waits)
 // wipes, and tables of words that name seats below a bound. They are erased.
 
 // An operation of a kind with one value and no field is that value.
-public every_sleep_operation_is_sleep = function (operation: SleepOperation = _) -> operation == .Sleep {
+public every_sleep_operation_is_sleep = function (operation: SleepOperation) -> operation == .Sleep {
     match operation {
         .Sleep { .Reflexivity }
     }
 };
 
-public every_yield_operation_is_yield = function (operation: YieldOperation = _) -> operation == .Yield {
+public every_yield_operation_is_yield = function (operation: YieldOperation) -> operation == .Yield {
     match operation {
         .Yield { .Reflexivity }
     }
 };
 
-public every_room_operation_is_room = function (operation: RoomOperation = _) -> operation == .Room {
+public every_room_operation_is_room = function (operation: RoomOperation) -> operation == .Room {
     match operation {
         .Room { .Reflexivity }
     }
@@ -3445,7 +3445,7 @@ work = function (job: Job, thread: ThreadId, done: List(Event) = _, host: Host(d
     .Job(cell, run, head, stake = whole, saw = seen, ender = ends, fresh = half) = job;
     (aside = mine) = set_aside(host);
     .Ok(value = (aside = back, ender = left, task = ended_task)) =
-        run(at = cell, spawning = .Apart, stop = head.waiter.pointer, same = .Reflexivity, thread = thread, saw = seen, stake = whole, aside = mine, ender = ends, fresh = half) else {
+        run(at = cell, same = .Reflexivity, spawning = .Apart, stop = head.waiter.pointer, thread = thread, saw = seen, stake = whole, aside = mine, ender = ends, fresh = half) else {
         .Error(reason) { (result = .Error(reason)) }
     };
     (host = again) = take_back(aside = back);
@@ -3845,7 +3845,7 @@ public perform = function (
             match spawning {
                 .Here {
                     .Ok(value = (aside = back, ender = ends, task = ended_task)) =
-                        run(at = cell, spawning, stop = head.waiter.pointer, same = .Reflexivity, thread = thread, saw = saw, stake = whole, aside = aside, ender = ender, fresh = half) else {
+                        run(at = cell, same = .Reflexivity, spawning, stop = head.waiter.pointer, thread = thread, saw = saw, stake = whole, aside = aside, ender = ender, fresh = half) else {
                         .Error(reason) { .Error(reason) }
                     };
                     // Nobody waits yet: the spawn has not been answered.
@@ -4059,7 +4059,7 @@ public Laid = ghost type (asked: ReadOperation, now: ReadOperation) {
         lent: Access(buffer, before) = _,
         size: u64 = _,
         whole: size == n = _,
-        full: Filled(before) = _,
+        full: Filled(before),
         open: Open(file, waits) = _,
         after: Array(u8, n) = _,
         access: Access(buffer, after) = _,
@@ -4087,15 +4087,15 @@ public laid_read_is_read_asked = tracked function (
     full: Filled(before) = _,
     laid: Laid(asked, .Read(file, waits, open, nonblocking, n, buffer, before, access, size, whole, full)),
 ) -> (
-    first: ghost Array(u8, n) = _,
+    first: ghost Array(u8, n),
     given: ghost Open(file, waits) = _,
     lent: ghost Access(buffer, first) = _,
     filled: Filled(first) = _,
     was: asked == .Read(file, waits, open = given, nonblocking, n, buffer, before = first, access = lent, size, whole, full = filled),
 ) {
     match laid {
-        .Asked { (.Reflexivity, first = before, given = open, lent = access, filled = full) }
-        .Read(given = g, before = b, lent = l, full = f) { (.Reflexivity, first = b, given = g, lent = l, filled = f) }
+        .Asked { (before, .Reflexivity, given = open, lent = access, filled = full) }
+        .Read(f, given = g, before = b, lent = l) { (b, .Reflexivity, given = g, lent = l, filled = f) }
     }
 };
 
@@ -4149,7 +4149,7 @@ public join_lies_again_with_promise_back = function (
     key: ghost u64 = _,
     held: ghost Promised(mirror, head) = _,
     laid: JoinLaid(asked, .Join(mirror, head, place, here, key, held)),
-    back: ghost Promised(mirror, head) = _,
+    back: ghost Promised(mirror, head),
 ) -> JoinLaid(asked, .Join(mirror, head, place, here, key, held = back)) {
     (was, given = given) = laid_join_is_join_asked(laid);
     .Reflexivity = was;
@@ -4198,7 +4198,7 @@ public wait_lies_again_with_loan_back = function (
     part: Part = _,
     loan: ghost WaiterLoan(group, wg, wid, part) = _,
     laid: JoinNextLaid(asked, .JoinNext(group, wg = wg, wid = wid, part = part, loan = loan)),
-    back: ghost WaiterLoan(group, wg, wid, part) = _,
+    back: ghost WaiterLoan(group, wg, wid, part),
 ) -> JoinNextLaid(asked, .JoinNext(group, wg = wg, wid = wid, part = part, loan = back)) {
     (was, given = given) = laid_wait_is_wait_asked(laid);
     .Reflexivity = was;
@@ -4673,7 +4673,7 @@ public make_run = function (
     record: Invariant(h, TaskRecord(at, mirror), .Atomic, record_level),
     lasts: Permanent(h),
 ) -> RunOf(memory.retype(U = Array(u8, size(TaskCell(F, arguments))), at), n, v, mirror) {
-    function (word, how, stop, same = here, thread = t, root = mask, may = may, saw = s, stake = whole, spent = before, aside = lent, ender = ends, fresh = given) {
+    function (word, here, how, stop, thread = t, root = mask, may = may, saw = s, stake = whole, spent = before, aside = lent, ender = ends, fresh = given) {
         run_task(at, fact, word, same = here, may, saw = s, stake = whole, spawning = how, aside = lent, stop, ender = ends, fresh_half = given, record, lasts)
     }
 };
@@ -5087,7 +5087,7 @@ public make_step = function (
     record: Invariant(h, TaskRecord(at, mirror), .Atomic, record_level),
     lasts: Permanent(h),
 ) -> StepOf(memory.retype(U = Array(u8, size(TaskCell(F, arguments))), at), n, v, mirror) {
-    function (word, how, same = here, thread = t, root = mask) {
+    function (word, here, how, thread = t, root = mask) {
         step_task(at, fact, word, same = here, asleep, record, lasts, woken = how)
     }
 };
@@ -6145,7 +6145,7 @@ free_prefix_past_length_frees_all = function (A: Type = _, l: List(Option(A)), k
     }
 };
 
-free_prefix_moves_to_equal_count = function (A: Type = _, l: List(Option(A)), a: Natural = _, b: Natural = _, same: a == b, empty: AllFree(take(a, l))) -> AllFree(take(b, l)) {
+free_prefix_moves_to_equal_count = function (A: Type = _, l: List(Option(A)), a: Natural, b: Natural = _, same: a == b, empty: AllFree(take(a, l))) -> AllFree(take(b, l)) {
     .Reflexivity = same;
     empty
 };
@@ -6168,7 +6168,7 @@ live_word_moves_to_equal_index = function (A: Type = _, c: Content(u64) = _, l: 
     word
 };
 
-word_mask_moves_to_equal_index = function (A: Type = _, v: u64, l: List(Option(A)), a: Natural = _, b: Natural = _, same: a == b, worth: v == taken_mask(chunk(l, a)))
+word_mask_moves_to_equal_index = function (A: Type = _, v: u64, l: List(Option(A)), a: Natural, b: Natural = _, same: a == b, worth: v == taken_mask(chunk(l, a)))
     -> v == taken_mask(chunk(l, b)) {
     .Reflexivity = same;
     worth
@@ -6242,7 +6242,7 @@ rewritten_word_keeps_masked_past_offset = function (
                 .Zero { .Word(.Reflexivity, .LiveWord(.Reflexivity, worth), reseat_before_words_keeps_them_masked(s, x, more, _)) }
                 .Successor(i1) {
                     kept: m == taken_mask(chunk(reseat(l, s, x), j)) = transitivity(old, symmetry(congruence(function (y) { taken_mask(y) }, word_before_changed_seat_is_unchanged(l, j, s, x, _))));
-                    moved = word_mask_moves_to_equal_index(v, reseat(l, s, x), _, worth, a = i + j, b = i1 + .Successor(j));
+                    moved = word_mask_moves_to_equal_index(v, reseat(l, s, x), i + j, _, worth, b = i1 + .Successor(j));
                     .Word(.Reflexivity, .LiveWord(at, kept), self(i1, more, _, s, _, _, x, v, moved))
                 }
             }
@@ -6470,8 +6470,8 @@ public name_at = function (eids: List(Name), j: Natural) -> Name {
 };
 
 // The cells of the words from `base` on.
-public EndWords = tracked type (w: Natural = _, base: Pointer(Array(u64, w)), eids: List(Name)) {
-    public LastEnd(at: ghost Pointer(Array(u64, 1)) = _, id: Name, v: ghost u64, cell: SequentialCell(memory.at_cell(at, 0), id, v)): Self(at, .Prepend(id, .Nil), w = 1),
+public EndWords = tracked type (w: Natural, base: Pointer(Array(u64, w)), eids: List(Name)) {
+    public LastEnd(at: ghost Pointer(Array(u64, 1)) = _, id: Name, v: ghost u64, cell: SequentialCell(memory.at_cell(at, 0), id, v)): Self(1, at, .Prepend(id, .Nil)),
     public MoreEnd(
         k: Natural = _,
         two: 2 <= k = _,
@@ -6480,21 +6480,21 @@ public EndWords = tracked type (w: Natural = _, base: Pointer(Array(u64, w)), ei
         ids: List(Name),
         v: ghost u64,
         cell: SequentialCell(memory.at_cell(at, 0), id, v),
-        rest: Self(memory.at_offset(at, 1), ids, w = truncated_difference(k, 1)),
-    ): Self(at, .Prepend(id, ids), w = k),
+        rest: Self(truncated_difference(k, 1), memory.at_offset(at, 1), ids),
+    ): Self(k, at, .Prepend(id, ids)),
 };
 
 // The same with word `j` taken out.
-public EndsOut = tracked type (w: Natural = _, base: Pointer(Array(u64, w)), eids: List(Name), j: Natural) {
-    public OutLast(at: ghost Pointer(Array(u64, 1)) = _, id: Name): Self(at, .Prepend(id, .Nil), 0, w = 1),
+public EndsOut = tracked type (w: Natural, base: Pointer(Array(u64, w)), eids: List(Name), j: Natural) {
+    public OutLast(at: ghost Pointer(Array(u64, 1)) = _, id: Name): Self(1, at, .Prepend(id, .Nil), 0),
     public OutHere(
         k: Natural = _,
         two: 2 <= k = _,
         at: ghost Pointer(Array(u64, k)) = _,
         id: Name,
         ids: List(Name) = _,
-        rest: EndWords(memory.at_offset(at, 1), ids, w = truncated_difference(k, 1)),
-    ): Self(at, .Prepend(id, ids), 0, w = k),
+        rest: EndWords(truncated_difference(k, 1), memory.at_offset(at, 1), ids),
+    ): Self(k, at, .Prepend(id, ids), 0),
     public OutLater(
         k: Natural = _,
         two: 2 <= k = _,
@@ -6504,13 +6504,13 @@ public EndsOut = tracked type (w: Natural = _, base: Pointer(Array(u64, w)), eid
         t: Natural,
         v: ghost u64,
         cell: SequentialCell(memory.at_cell(at, 0), id, v),
-        rest: Self(memory.at_offset(at, 1), ids, t, w = truncated_difference(k, 1)),
-    ): Self(at, .Prepend(id, ids), .Successor(t), w = k),
+        rest: Self(truncated_difference(k, 1), memory.at_offset(at, 1), ids, t),
+    ): Self(k, at, .Prepend(id, ids), .Successor(t)),
 };
 
 // A part of the Seen of each word from `base` on.
-public EndSeen = tracked type (part: Part, w: Natural = _, base: Pointer(Array(u64, w)), eids: List(Name)) {
-    public LastSeen(at: ghost Pointer(Array(u64, 1)) = _, id: Name, seen: Seen(memory.at_cell(at, 0), id, part)): Self(part, at, .Prepend(id, .Nil), w = 1),
+public EndSeen = tracked type (part: Part, w: Natural, base: Pointer(Array(u64, w)), eids: List(Name)) {
+    public LastSeen(at: ghost Pointer(Array(u64, 1)) = _, id: Name, seen: Seen(memory.at_cell(at, 0), id, part)): Self(part, 1, at, .Prepend(id, .Nil)),
     public MoreSeen(
         k: Natural = _,
         two: 2 <= k = _,
@@ -6518,21 +6518,21 @@ public EndSeen = tracked type (part: Part, w: Natural = _, base: Pointer(Array(u
         id: Name,
         ids: List(Name),
         seen: Seen(memory.at_cell(at, 0), id, part),
-        rest: Self(part, memory.at_offset(at, 1), ids, w = truncated_difference(k, 1)),
-    ): Self(part, at, .Prepend(id, ids), w = k),
+        rest: Self(part, truncated_difference(k, 1), memory.at_offset(at, 1), ids),
+    ): Self(part, k, at, .Prepend(id, ids)),
 };
 
 // The same with the Seen of word `j` taken out.
-public SeenOut = tracked type (part: Part, w: Natural = _, base: Pointer(Array(u64, w)), eids: List(Name), j: Natural) {
-    public SeenLast(at: ghost Pointer(Array(u64, 1)) = _, id: Name): Self(part, at, .Prepend(id, .Nil), 0, w = 1),
+public SeenOut = tracked type (part: Part, w: Natural, base: Pointer(Array(u64, w)), eids: List(Name), j: Natural) {
+    public SeenLast(at: ghost Pointer(Array(u64, 1)) = _, id: Name): Self(part, 1, at, .Prepend(id, .Nil), 0),
     public SeenHere(
         k: Natural = _,
         two: 2 <= k = _,
         at: ghost Pointer(Array(u64, k)) = _,
         id: Name,
         ids: List(Name) = _,
-        rest: EndSeen(part, memory.at_offset(at, 1), ids, w = truncated_difference(k, 1)),
-    ): Self(part, at, .Prepend(id, ids), 0, w = k),
+        rest: EndSeen(part, truncated_difference(k, 1), memory.at_offset(at, 1), ids),
+    ): Self(part, k, at, .Prepend(id, ids), 0),
     public SeenLater(
         k: Natural = _,
         two: 2 <= k = _,
@@ -6541,8 +6541,8 @@ public SeenOut = tracked type (part: Part, w: Natural = _, base: Pointer(Array(u
         ids: List(Name) = _,
         t: Natural,
         seen: Seen(memory.at_cell(at, 0), id, part),
-        rest: Self(part, memory.at_offset(at, 1), ids, t, w = truncated_difference(k, 1)),
-    ): Self(part, at, .Prepend(id, ids), .Successor(t), w = k),
+        rest: Self(part, truncated_difference(k, 1), memory.at_offset(at, 1), ids, t),
+    ): Self(part, k, at, .Prepend(id, ids), .Successor(t)),
 };
 
 // Cell `t` of the words after the first is cell `t + 1` of the words.
@@ -6573,8 +6573,8 @@ take_end = tracked function (
     eids: List(Name),
     j: Natural,
     inside: j < k = _,
-    ends: EndWords(base, eids, w = k),
-) -> (v: ghost u64, cell: SequentialCell(memory.at_cell(base, j), name_at(eids, j), v), rest: EndsOut(base, eids, j, w = k)) {
+    ends: EndWords(k, base, eids),
+) -> (v: ghost u64, cell: SequentialCell(memory.at_cell(base, j), name_at(eids, j), v), rest: EndsOut(k, base, eids, j)) {
     match ends {
         .LastEnd(id = id, v = v, cell = here) {
             match j {
@@ -6606,9 +6606,9 @@ put_end = tracked function (
     eids: List(Name),
     j: Natural,
     v: ghost u64 = _,
-    rest: EndsOut(base, eids, j, w = k),
+    rest: EndsOut(k, base, eids, j),
     cell: SequentialCell(memory.at_cell(base, j), name_at(eids, j), v),
-) -> (ends: EndWords(base, eids, w = k)) {
+) -> (ends: EndWords(k, base, eids)) {
     match rest {
         .OutLast(id = id) { (ends = .LastEnd(id, v, cell)) }
         .OutHere(id = id, ids = ids, rest = more) { (ends = .MoreEnd(id, ids, v, cell, rest = more)) }
@@ -6628,8 +6628,8 @@ take_seen = tracked function (
     part: Part = _,
     j: Natural,
     inside: j < k = _,
-    seens: EndSeen(part, base, eids, w = k),
-) -> (seen: Seen(memory.at_cell(base, j), name_at(eids, j), part), rest: SeenOut(part, base, eids, j, w = k)) {
+    seens: EndSeen(part, k, base, eids),
+) -> (seen: Seen(memory.at_cell(base, j), name_at(eids, j), part), rest: SeenOut(part, k, base, eids, j)) {
     match seens {
         .LastSeen(id = id, seen = here) {
             match j {
@@ -6661,9 +6661,9 @@ put_seen = tracked function (
     eids: List(Name),
     part: Part,
     j: Natural,
-    rest: SeenOut(part, base, eids, j, w = k),
+    rest: SeenOut(part, k, base, eids, j),
     seen: Seen(memory.at_cell(base, j), name_at(eids, j), part),
-) -> (seens: EndSeen(part, base, eids, w = k)) {
+) -> (seens: EndSeen(part, k, base, eids)) {
     match rest {
         .SeenLast(id = id) { (seens = .LastSeen(id, seen)) }
         .SeenHere(id = id, ids = ids, rest = more) { (seens = .MoreSeen(id, ids, seen, rest = more)) }
@@ -6676,8 +6676,8 @@ put_seen = tracked function (
 };
 
 // The Seen of every word in two parts, and back.
-split_seens = tracked function (k: Natural, base: ghost Pointer(Array(u64, k)), eids: List(Name), p: Part, q: Part, seens: EndSeen(p + q, base, eids, w = k))
-    -> (left: EndSeen(p, base, eids, w = k), right: EndSeen(q, base, eids, w = k)) {
+split_seens = tracked function (k: Natural, base: ghost Pointer(Array(u64, k)), eids: List(Name), p: Part, q: Part, seens: EndSeen(p + q, k, base, eids))
+    -> (left: EndSeen(p, k, base, eids), right: EndSeen(q, k, base, eids)) {
     match seens {
         .LastSeen(id = id, seen = here) {
             (left = mine, right = theirs) = atomic.split_seen(at = memory.at_cell(base, 0), p, q, seen = here);
@@ -6691,8 +6691,8 @@ split_seens = tracked function (k: Natural, base: ghost Pointer(Array(u64, k)), 
     }
 };
 
-join_seens = tracked function (k: Natural, base: ghost Pointer(Array(u64, k)), eids: List(Name), p: Part, q: Part, left: EndSeen(p, base, eids, w = k), right: EndSeen(q, base, eids, w = k))
-    -> (seens: EndSeen(p + q, base, eids, w = k)) {
+join_seens = tracked function (k: Natural, base: ghost Pointer(Array(u64, k)), eids: List(Name), p: Part, q: Part, left: EndSeen(p, k, base, eids), right: EndSeen(q, k, base, eids))
+    -> (seens: EndSeen(p + q, k, base, eids)) {
     match left {
         .LastSeen(id = id, seen = mine) {
             .LastSeen(seen = theirs) = right else {
@@ -6726,7 +6726,7 @@ join_seens = tracked function (k: Natural, base: ghost Pointer(Array(u64, k)), e
 
 // Makes each of `k` words, all 0, a sequential cell of a new name.
 share_ends = tracked function (k: Natural, base: ghost Pointer(Array(u64, k)), some: 0 < k = _, access: Access(base, replicate(k, Content.Initialized(no_bits))))
-    -> (eids: List(Name), ends: EndWords(base, eids, w = k), seens: EndSeen(1, base, eids, w = k)) {
+    -> (eids: List(Name), ends: EndWords(k, base, eids), seens: EndSeen(1, k, base, eids)) {
     match k {
         .Zero {
             never: Empty = absurd();
@@ -6755,7 +6755,7 @@ share_ends = tracked function (k: Natural, base: ghost Pointer(Array(u64, k)), s
 
 // Ends each cell, with the whole Seen of each, and gives the words back
 // empty.
-gather_ends = tracked function (k: Natural, base: ghost Pointer(Array(u64, k)), eids: List(Name), ends: EndWords(base, eids, w = k), seens: EndSeen(1, base, eids, w = k))
+gather_ends = tracked function (k: Natural, base: ghost Pointer(Array(u64, k)), eids: List(Name), ends: EndWords(k, base, eids), seens: EndSeen(1, k, base, eids))
     -> (access: Access(base, replicate(k, Content.Uninitialized)) = _) {
     match ends {
         .LastEnd(id = id, v = v, cell = cell) {
@@ -6818,7 +6818,7 @@ gather_ends = tracked function (k: Natural, base: ghost Pointer(Array(u64, k)), 
 // `.Atomic` (lang.md 4.8). `waiter` is in an invariant of its own
 // (`WaiterWord`), which a driver opens at a wait.
 public GroupWords = function (n: Natural = _, front: Pointer(GroupFront(n)), eids: List(Name)) -> tracked Type {
-    (ended: EndWords(front.ended.pointer, eids, w = end_words(n)))
+    (ended: EndWords(end_words(n), front.ended.pointer, eids))
 };
 
 public words_level: Natural = 1;
@@ -6830,7 +6830,7 @@ public WordsFact = function (n: Natural = _, front: Pointer(GroupFront(n)), ids:
 // A part of the right to the cells: of the Stake of each invariant and of
 // the Seen of each cell.
 public Right = function (n: Natural = _, front: Pointer(GroupFront(n)), ids: GroupIds, part: Part) -> tracked Type {
-    (stake: Stake(ids.g, part) = _, ended: EndSeen(part, front.ended.pointer, ids.eids, w = end_words(n)), wstake: Stake(ids.wg, part) = _, waiter: Seen(front.head.waiter.pointer, ids.wid, part))
+    (stake: Stake(ids.g, part) = _, ended: EndSeen(part, end_words(n), front.ended.pointer, ids.eids), wstake: Stake(ids.wg, part) = _, waiter: Seen(front.head.waiter.pointer, ids.wid, part))
 };
 
 // The run word of a member's header, as a cell of the address of its group's
@@ -6846,7 +6846,7 @@ public run_slot = function (n: Natural, h: Pointer(Header)) -> Pointer(Pointer(G
 // What a member holds before its first step: what `Started` holds, with the
 // run word holding the address of the group's front, and its part of the right
 // to the group's two cells.
-public MemberStarted = tracked type (F: Machine = _, capacity: Natural = _, arguments: ghost F.Arguments, cell: Pointer(TaskCell(F = F)), front: Pointer(GroupFront(capacity)), ids: GroupIds, part: Part) {
+public MemberStarted = tracked type (F: Machine, capacity: Natural = _, arguments: ghost F.Arguments, cell: Pointer(TaskCell(F = F)), front: Pointer(GroupFront(capacity)), ids: GroupIds, part: Part) {
     public MemberStarted(
         shell: Shell(cell, .Uninitialized, T = TaskCell(F, arguments)) = _,
         header: Shell(cell.header.pointer, .Uninitialized) = _,
@@ -6863,7 +6863,7 @@ public MemberStarted = tracked type (F: Machine = _, capacity: Natural = _, argu
 
 // What it holds at its end: what `Closed` holds, and its part of the right,
 // which goes back to the group with the cell.
-public MemberClosed = tracked type (F: Machine = _, capacity: Natural = _, arguments: ghost F.Arguments, cell: Pointer(TaskCell(F = F)), front: Pointer(GroupFront(capacity)), ids: GroupIds, part: Part) {
+public MemberClosed = tracked type (F: Machine, capacity: Natural = _, arguments: ghost F.Arguments, cell: Pointer(TaskCell(F = F)), front: Pointer(GroupFront(capacity)), ids: GroupIds, part: Part) {
     public MemberClosed(
         shell: Shell(cell, .Uninitialized, T = TaskCell(F, arguments)),
         header: Shell(cell.header.pointer, .Uninitialized),
@@ -6883,7 +6883,7 @@ public MemberClosed = tracked type (F: Machine = _, capacity: Natural = _, argum
 // `Asleep` keeps, with the run word and its part of the right, as
 // `MemberStarted` holds them.
 public MemberAsleep = tracked type (
-    F: Machine = _,
+    F: Machine,
     capacity: Natural = _,
     arguments: ghost F.Arguments,
     cell: Pointer(TaskCell(F = F)),
@@ -6913,7 +6913,7 @@ public MemberAsleep = tracked type (
 
 // What the record of a member holds where the member is, as `TaskHolds`.
 public MemberHolds = function (
-    F: Machine = _,
+    F: Machine,
     capacity: Natural = _,
     arguments: ghost F.Arguments,
     cell: Pointer(TaskCell(F = F)),
@@ -6924,14 +6924,14 @@ public MemberHolds = function (
 ) -> ghost Type {
     match where {
         .Fresh { Unit }
-        .Parked(m, s, wake, thread) { Invariant(m, MemberAsleep(arguments, cell, front, ids, part, s, wake, thread, F = F), .Local(thread), level_of(F, arguments)) }
-        .Ended(m, w) { Invariant(m, At(MemberClosed(arguments, cell, front, ids, part, F = F), w), .Atomic, level_of(F, arguments)) }
+        .Parked(m, s, wake, thread) { Invariant(m, MemberAsleep(F, arguments, cell, front, ids, part, s, wake, thread), .Local(thread), level_of(F, arguments)) }
+        .Ended(m, w) { Invariant(m, At(MemberClosed(F, arguments, cell, front, ids, part), w), .Atomic, level_of(F, arguments)) }
     }
 };
 
 // The content of a member's record, as `TaskRecord`.
 public MemberRecord = tracked type (
-    F: Machine = _,
+    F: Machine,
     capacity: Natural = _,
     arguments: ghost F.Arguments,
     cell: Pointer(TaskCell(F = F)),
@@ -6940,12 +6940,12 @@ public MemberRecord = tracked type (
     part: Part,
     mirror: Name,
 ) {
-    public MemberRecord(where: Where, half: RecordHalf(mirror, where), fact: MemberHolds(arguments, cell, front, ids, part, where, F = F)),
+    public MemberRecord(where: Where, half: RecordHalf(mirror, where), fact: MemberHolds(F, arguments, cell, front, ids, part, where)),
 };
 
 // The fact of a member's record, with the fact that it is permanent.
 public MemberKept = function (
-    F: Machine = _,
+    F: Machine,
     capacity: Natural = _,
     arguments: ghost F.Arguments,
     cell: Pointer(TaskCell(F = F)),
@@ -6955,7 +6955,7 @@ public MemberKept = function (
     mirror: Name,
     h: Name,
 ) -> ghost Type {
-    (record: Invariant(h, MemberRecord(arguments, cell, front, ids, part, mirror, F = F), .Atomic, record_level), lasts: Permanent(h))
+    (record: Invariant(h, MemberRecord(F, arguments, cell, front, ids, part, mirror), .Atomic, record_level), lasts: Permanent(h))
 };
 
 // A member's record opened with the driver's half, as `where_from`.
@@ -6970,8 +6970,8 @@ public member_where_from = tracked function (
     mirror: Name = _,
     where: Where = _,
     half: DriverHalf(mirror, where),
-    inside: MemberRecord(arguments, cell, front, ids, part, mirror, F = F),
-) -> (half: DriverHalf(mirror, where), inside: MemberRecord(arguments, cell, front, ids, part, mirror, F = F), fact: MemberHolds(arguments, cell, front, ids, part, where, F = F)) {
+    inside: MemberRecord(F, arguments, cell, front, ids, part, mirror),
+) -> (half: DriverHalf(mirror, where), inside: MemberRecord(F, arguments, cell, front, ids, part, mirror), fact: MemberHolds(F, arguments, cell, front, ids, part, where)) {
     .MemberRecord(where = found, half = theirs, fact = given) = inside;
     (record = back, driver = mine, same = e) = mirror_agree(record = theirs, driver = half);
     .Reflexivity = e;
@@ -6991,9 +6991,9 @@ public member_moved_record = tracked function (
     where: Where = _,
     next: Where,
     half: DriverHalf(mirror, where),
-    inside: MemberRecord(arguments, cell, front, ids, part, mirror, F = F),
-    fact: MemberHolds(arguments, cell, front, ids, part, next, F = F),
-) -> (half: DriverHalf(mirror, next), inside: MemberRecord(arguments, cell, front, ids, part, mirror, F = F)) {
+    inside: MemberRecord(F, arguments, cell, front, ids, part, mirror),
+    fact: MemberHolds(F, arguments, cell, front, ids, part, next),
+) -> (half: DriverHalf(mirror, next), inside: MemberRecord(F, arguments, cell, front, ids, part, mirror)) {
     .MemberRecord(half = theirs) = inside;
     (record = back, driver = mine) = mirror_set(new = next, record = theirs, driver = half);
     (half = mine, inside = .MemberRecord(where = next, half = back, fact))
@@ -7002,7 +7002,7 @@ public member_moved_record = tracked function (
 // What a seat holds: its empty cell, or what the group holds of its member,
 // the promise of its end and the fact of its record.
 public SeatOf = function (
-    F: Machine = _,
+    F: Machine,
     capacity: Natural = _,
     front: Pointer(GroupFront(capacity)),
     ids: GroupIds,
@@ -7012,7 +7012,7 @@ public SeatOf = function (
     match m {
         .None { Access(cell, .Uninitialized) }
         .Some(value = held) {
-            (promised: Promised(held.mirror, cell.header.pointer), kept: MemberKept(held.arguments, cell, front, ids, held.part, held.mirror, held.h, F = F))
+            (promised: Promised(held.mirror, cell.header.pointer), kept: MemberKept(F, held.arguments, cell, front, ids, held.part, held.mirror, held.h))
         }
     }
 };
@@ -7021,7 +7021,7 @@ public SeatOf = function (
 // the list. A family indexed by the list, so the checker unfolds it only where
 // a seat is taken.
 public Seats = tracked type (
-    F: Machine = _,
+    F: Machine,
     capacity: Natural = _,
     front: Pointer(GroupFront(capacity)),
     ids: GroupIds,
@@ -7029,20 +7029,20 @@ public Seats = tracked type (
     base: Pointer(Array(TaskCell(F = F), count)),
     l: List(Option(Member(F.Arguments))),
 ) {
-    public NoSeat(k: Natural = _, at: ghost Pointer(Array(TaskCell(F = F), k)) = _, rest: Access(at, .Uninitialized)): Self(front, ids, at, .Nil, F = F, count = k),
+    public NoSeat(k: Natural = _, at: ghost Pointer(Array(TaskCell(F = F), k)) = _, rest: Access(at, .Uninitialized)): Self(F, front, ids, at, .Nil, count = k),
     public Seat(
         k: Natural = _,
         at: ghost Pointer(Array(TaskCell(F = F), k)) = _,
         m: ghost Option(Member(F.Arguments)) = _,
         r: ghost List(Option(Member(F.Arguments))) = _,
-        seat: SeatOf(front, ids, memory.at_cell(at, 0), m, F = F),
-        rest: Self(front, ids, memory.at_offset(at, 1), r, F = F, count = truncated_difference(k, 1)),
-    ): Self(front, ids, at, .Prepend(m, r), F = F, count = k),
+        seat: SeatOf(F, front, ids, memory.at_cell(at, 0), m),
+        rest: Self(F, front, ids, memory.at_offset(at, 1), r, count = truncated_difference(k, 1)),
+    ): Self(F, front, ids, at, .Prepend(m, r), count = k),
 };
 
 // The same with seat `s` taken out.
 public Without = tracked type (
-    F: Machine = _,
+    F: Machine,
     capacity: Natural = _,
     front: Pointer(GroupFront(capacity)),
     ids: GroupIds,
@@ -7051,23 +7051,23 @@ public Without = tracked type (
     l: List(Option(Member(F.Arguments))),
     s: Natural,
 ) {
-    public Past(k: Natural = _, at: ghost Pointer(Array(TaskCell(F = F), k)) = _, i: Natural = _, rest: Access(at, .Uninitialized)): Self(front, ids, at, .Nil, i, F = F, count = k),
+    public Past(k: Natural = _, at: ghost Pointer(Array(TaskCell(F = F), k)) = _, i: Natural = _, rest: Access(at, .Uninitialized)): Self(F, front, ids, at, .Nil, i, count = k),
     public Here(
         k: Natural = _,
         at: ghost Pointer(Array(TaskCell(F = F), k)) = _,
         m: ghost Option(Member(F.Arguments)) = _,
         r: ghost List(Option(Member(F.Arguments))) = _,
-        rest: Seats(front, ids, memory.at_offset(at, 1), r, F = F, count = truncated_difference(k, 1)),
-    ): Self(front, ids, at, .Prepend(m, r), 0, F = F, count = k),
+        rest: Seats(F, front, ids, memory.at_offset(at, 1), r, count = truncated_difference(k, 1)),
+    ): Self(F, front, ids, at, .Prepend(m, r), 0, count = k),
     public Later(
         k: Natural = _,
         at: ghost Pointer(Array(TaskCell(F = F), k)) = _,
         m: ghost Option(Member(F.Arguments)) = _,
         r: ghost List(Option(Member(F.Arguments))) = _,
         t: Natural = _,
-        seat: SeatOf(front, ids, memory.at_cell(at, 0), m, F = F),
-        rest: Self(front, ids, memory.at_offset(at, 1), r, t, F = F, count = truncated_difference(k, 1)),
-    ): Self(front, ids, at, .Prepend(m, r), .Successor(t), F = F, count = k),
+        seat: SeatOf(F, front, ids, memory.at_cell(at, 0), m),
+        rest: Self(F, front, ids, memory.at_offset(at, 1), r, t, count = truncated_difference(k, 1)),
+    ): Self(F, front, ids, at, .Prepend(m, r), .Successor(t), count = k),
 };
 
 // A seat's tokens at an address equal to it.
@@ -7080,8 +7080,8 @@ seat_moved = tracked function (
     to: ghost Pointer(TaskCell(F = F)),
     m: Option(Member(F.Arguments)),
     same: Equal(from, to),
-    seat: SeatOf(front, ids, from, m, F = F) = _,
-) -> (seat: SeatOf(front, ids, to, m, F = F)) {
+    seat: SeatOf(F, front, ids, from, m) = _,
+) -> (seat: SeatOf(F, front, ids, to, m)) {
     .Reflexivity = same;
     (seat)
 };
@@ -7110,8 +7110,8 @@ take_seat = tracked function (
     l: List(Option(Member(F.Arguments))),
     s: Natural,
     inside: s < length(l) = _,
-    seats: Seats(front, ids, base, l, F = F, count = count),
-) -> (seat: SeatOf(front, ids, memory.at_cell(base, s), seat_at(l, s), F = F), rest: Without(front, ids, base, l, s, F = F, count = count)) {
+    seats: Seats(F, front, ids, base, l, count = count),
+) -> (seat: SeatOf(F, front, ids, memory.at_cell(base, s), seat_at(l, s)), rest: Without(F, front, ids, base, l, s, count = count)) {
     match seats {
         .NoSeat(rest = cells) { (seat = absurd(), rest = .Past(rest = cells)) }
         .Seat(m = m, r = r, seat = here, rest = more) {
@@ -7148,9 +7148,9 @@ put_seat = tracked function (
     s: Natural,
     x: Option(Member(F.Arguments)),
     inside: s < length(l) = _,
-    rest: Without(front, ids, base, l, s, F = F, count = count),
-    seat: SeatOf(front, ids, memory.at_cell(base, s), x, F = F),
-) -> (seats: Seats(front, ids, base, reseat(l, s, x), F = F, count = count)) {
+    rest: Without(F, front, ids, base, l, s, count = count),
+    seat: SeatOf(F, front, ids, memory.at_cell(base, s), x),
+) -> (seats: Seats(F, front, ids, base, reseat(l, s, x), count = count)) {
     match rest {
         .Past(rest = cells) {
             never: Empty = absurd();
@@ -7184,7 +7184,7 @@ free_seats = tracked function (
     count: Natural,
     base: ghost Pointer(Array(TaskCell(F = F), count)),
     empty: Access(base, .Uninitialized) = _,
-) -> (seats: Seats(front, ids, base, empty_seats(count), F = F, count = count)) {
+) -> (seats: Seats(F, front, ids, base, empty_seats(count), count = count)) {
     match count {
         .Zero { (seats = .NoSeat(rest = empty)) }
         .Successor(m) {
@@ -7217,7 +7217,7 @@ gather_seats = tracked function (
     l: List(Option(Member(F.Arguments))),
     long: length(l) == count = _,
     empty: AllFree(l),
-    seats: Seats(front, ids, base, l, F = F, count = count),
+    seats: Seats(F, front, ids, base, l, count = count),
 ) -> (empty: Access(base, .Uninitialized) = _) {
     match seats {
         .NoSeat(rest = cells) { (empty = cells) }
@@ -7245,7 +7245,7 @@ gather_seats = tracked function (
 // What a group holds of its cell but the shared words and the seats: the
 // shells, the words of its head that are its own, and `live`, each word of
 // which is the mask of its seats in `slots` (lang.md 4.11).
-public Front = tracked type (F: Machine = _, n: Natural = _, at: Pointer(GroupCell(F, n)), slots: List(Option(Member(F.Arguments)))) {
+public Front = tracked type (F: Machine, n: Natural = _, at: Pointer(GroupCell(F, n)), slots: List(Option(Member(F.Arguments)))) {
     Front(
         shell: Shell(at, .Uninitialized) = _,
         fshell: Shell(at.front.pointer, .Uninitialized) = _,
@@ -7272,7 +7272,7 @@ public Front = tracked type (F: Machine = _, n: Natural = _, at: Pointer(GroupCe
 public Group = tracked type (F: Machine = _, n: Natural = _, at: Pointer(GroupCell(F, n)), members: List(Option(F.Arguments))) {
     Group(
         slots: ghost List(Option(Member(F.Arguments))),
-        front: Front(at, slots, F = F, n = n),
+        front: Front(F, at, slots, n = n),
         ids: GroupIds,
         words: WordsFact(at.front.pointer, ids),
         kept: Part,
@@ -7280,7 +7280,7 @@ public Group = tracked type (F: Machine = _, n: Natural = _, at: Pointer(GroupCe
         named: arguments_of(slots) == members,
         long: length(slots) == n,
         sum: total(kept, slots) == 1 = _,
-        seats: Seats(at.front.pointer, ids, at.seats.pointer, slots, F = F, count = n),
+        seats: Seats(F, at.front.pointer, ids, at.seats.pointer, slots, count = n),
     ),
 };
 
@@ -7316,13 +7316,13 @@ fill_words = function (w: Natural = _, place: Pointer(Array(u64, w)), count: u64
     ) {
         .Yes = i < count else {
             .No {
-                full = filled_prefix_without_spare_is_full(no_bits, _, _, k = i, n = count, spare = truncated_difference(count, i));
+                full = filled_prefix_without_spare_is_full(no_bits, i, _, _, n = count, spare = truncated_difference(count, i));
                 (access)
             }
         };
         mutable place[i] = no_bits;
         next = i + 1;
-        step = writing_next_cell_grows_filled_prefix(no_bits, _, _, k = i, next = next, spare = truncated_difference(count, i), rest = truncated_difference(count, next));
+        step = writing_next_cell_grows_filled_prefix(no_bits, next, _, _, k = i, spare = truncated_difference(count, i), rest = truncated_difference(count, next));
         self(i = next)
     }
 };
@@ -7359,7 +7359,7 @@ public open_group = function (
     (name = g, handle = ends_fact, left = whole) = invariant.create(
         P = function (name) { GroupWords(at.front.pointer, eids) },
         Left = function (name) { Stake(name, 1) },
-        Kept = (ended: EndWords(at.front.ended.pointer, eids, w = end_words(n))),
+        Kept = (ended: EndWords(end_words(n), at.front.ended.pointer, eids)),
         kind = .Atomic,
         fill = function () { },
         level = words_level,
@@ -7654,7 +7654,7 @@ lowest_picked_bit_finds_seat = function (
 
 // A word where a look found a bit: its index, what it read of `ended` and
 // of `live`, and `pick`, their `&` with the bits the look keeps, not zero.
-Picked = type (A: Type = _, w: Natural, l: List(Option(A))) {
+Picked = type (A: Type, w: Natural, l: List(Option(A))) {
     Picked(
         j: u64,
         ended_now: u64,
@@ -7870,7 +7870,7 @@ pick_marked = function (
     live: Access(at.front.live.pointer, cells),
     thread: ThreadId = _,
     root: Mask(thread, .Top) = _,
-) -> (picked: Picked(group_words(n), l, A = Member(F.Arguments)), root: Mask(thread, .Top) = _, right: Right(at.front.pointer, ids, part), live: Access(at.front.live.pointer, cells)) {
+) -> (picked: Picked(Member(F.Arguments), group_words(n), l), root: Mask(thread, .Top) = _, right: Right(at.front.pointer, ids, part), live: Access(at.front.live.pointer, cells)) {
     loop (p: u64 = from, right: Right(at.front.pointer, ids, part) = right, live: Access(at.front.live.pointer, cells) = live, root: Mask(thread, .Top)) {
         .Yes = p < limit else { .No { (picked = .NotPicked, right, live) } };
         (any, word = j, right = climbed) = marked_from(front = at.front.pointer, ids, part, words, ends, from = p, limit, shared, right);
@@ -7938,7 +7938,7 @@ pick_round = function (
     live: Access(at.front.live.pointer, cells),
     thread: ThreadId = _,
     root: Mask(thread, .Top) = _,
-) -> (picked: Picked(group_words(n), l, A = Member(F.Arguments)), root: Mask(thread, .Top) = _, right: Right(at.front.pointer, ids, part), live: Access(at.front.live.pointer, cells)) {
+) -> (picked: Picked(Member(F.Arguments), group_words(n), l), root: Mask(thread, .Top) = _, right: Right(at.front.pointer, ids, part), live: Access(at.front.live.pointer, cells)) {
     (picked = later, right = later_right, live = later_live) = pick_marked(F, at, l, cells, masked, ids, part, words, ends, from = first + 1, limit = words, narrow = every, shared, right, live);
     .NotPicked = later else {
         .Picked(j, ended_now, current, ready, narrow, pick, inside = inside, worth = worth, ready_is = ready_is, pick_is = pick_is, some = some_pick) {
@@ -7973,7 +7973,7 @@ pick_others = function (
     live: Access(at.front.live.pointer, cells),
     thread: ThreadId = _,
     root: Mask(thread, .Top) = _,
-) -> (picked: Picked(group_words(n), l, A = Member(F.Arguments)), root: Mask(thread, .Top) = _, right: Right(at.front.pointer, ids, part), live: Access(at.front.live.pointer, cells)) {
+) -> (picked: Picked(Member(F.Arguments), group_words(n), l), root: Mask(thread, .Top) = _, right: Right(at.front.pointer, ids, part), live: Access(at.front.live.pointer, cells)) {
     .No = words == 1 else { .Yes { (picked = .NotPicked, right, live) } };
     .Yes = above == 0 else { .No { (picked = .NotPicked, right, live) } };
     pick_round(F, at, l, cells, masked, ids, part, words, ends, first, within, every, shared, right, live)
@@ -8084,7 +8084,7 @@ any_ended = function (
 // proof of it, or one that is not. It reads the words in order and stops at
 // the first that is not zero, so it reads every word only where the group
 // is empty.
-Drain = free type (A: Type = _, l: List(Option(A))) {
+Drain = free type (A: Type, l: List(Option(A))) {
     Empty(empty: AllFree(l)),
     Busy,
 };
@@ -8100,7 +8100,7 @@ drained = function (
     whole: words == w = _,
     long: length(l) <= w * 64 = _,
     live: Access(place, cells),
-) -> (drain: Drain(l, A = A), live: Access(place, cells)) {
+) -> (drain: Drain(A, l), live: Access(place, cells)) {
     loop (j: u64 = 0, empty: AllFree(take(j * 64, l)) = .Unit, live: Access(place, cells) = live) {
         .Yes = j < words else { .No { (drain = .Empty(empty = free_prefix_past_length_frees_all(l, j * 64, empty, _)), live) } };
         within: j < w = _;
@@ -8111,7 +8111,7 @@ drained = function (
         zero: taken_mask(chunk(l, j)) == 0 = _;
         more = free_prefix_grows_by_free_word(l, j * 64, empty, zero_mask_gives_free_seats(chunk(l, j), zero));
         after = j + 1;
-        self(j = after, empty = free_prefix_moves_to_equal_count(l, _, more, a = j * 64 + 64, b = after * 64), live = live_back)
+        self(j = after, empty = free_prefix_moves_to_equal_count(l, j * 64 + 64, _, more, b = after * 64), live = live_back)
     }
 };
 
@@ -8190,8 +8190,8 @@ member_started_at = tracked function (
     ids: GroupIds = _,
     part: Part = _,
     is: Equal(back, cell),
-    held: MemberStarted(arguments, cell, front, ids, part, F = F),
-) -> (held: MemberStarted(arguments, back, front, ids, part, F = F) = _) {
+    held: MemberStarted(F, arguments, cell, front, ids, part),
+) -> (held: MemberStarted(F, arguments, back, front, ids, part) = _) {
     .Reflexivity = is;
 };
 
@@ -8205,8 +8205,8 @@ member_closed_at = tracked function (
     ids: GroupIds = _,
     part: Part = _,
     is: Equal(back, cell),
-    held: MemberClosed(arguments, back, front, ids, part, F = F),
-) -> (held: MemberClosed(arguments, cell, front, ids, part, F = F) = _) {
+    held: MemberClosed(F, arguments, back, front, ids, part),
+) -> (held: MemberClosed(F, arguments, cell, front, ids, part) = _) {
     .Reflexivity = is;
 };
 
@@ -8275,7 +8275,7 @@ member_end = function (
     (saw = nothing) = atomic.in_none();
     some_bit: u64 = 1;
     ended_word = index / 64;
-    ended_and_was: (was: u64, stake: Stake(ids.g, part), ended: EndSeen(part, group.ended.pointer, ids.eids, w = end_words(capacity))) = match index < seats {
+    ended_and_was: (was: u64, stake: Stake(ids.g, part), ended: EndSeen(part, end_words(capacity), group.ended.pointer, ids.eids)) = match index < seats {
         .No { (was = some_bit, stake = moved_stake, ended = moved_ended) }
         .Yes {
             word = index / 64;
@@ -8386,7 +8386,7 @@ run_member = function (
     capturable: Capturable(F.Arguments),
     v: View = _,
     n: Name = _,
-    fact: Invariant(n, At(MemberStarted(arguments, cell, front, ids, part, F = F), v), .Atomic, level_of(F, arguments)),
+    fact: Invariant(n, At(MemberStarted(F, arguments, cell, front, ids, part), v), .Atomic, level_of(F, arguments)),
     mirror: Name = _,
     h: Name = _,
     word: Pointer(Array(u8, size(TaskCell(F = F)))),
@@ -8406,7 +8406,7 @@ run_member = function (
     stop: Pointer(u64),
     ender: Ender(mirror, stop),
     fresh_half: DriverHalf(mirror, .Fresh),
-    record: Invariant(h, MemberRecord(arguments, cell, front, ids, part, mirror, F = F), .Atomic, record_level),
+    record: Invariant(h, MemberRecord(F, arguments, cell, front, ids, part, mirror), .Atomic, record_level),
     lasts: Permanent(h),
 ) -> Result(
     (
@@ -8471,11 +8471,11 @@ run_member = function (
             right = right_back,
         ),
     );
-    (v = w, saw = seen, kept = back) = atomic.at_introduction(P = MemberClosed(arguments, cell, front, ids, part, F = F), held = over);
+    (v = w, saw = seen, kept = back) = atomic.at_introduction(P = MemberClosed(F, arguments, cell, front, ids, part), held = over);
     (name = m, handle = ended, left = again) = invariant.create(
-        P = function (name) { At(MemberClosed(arguments, cell, front, ids, part, F = F), w) },
+        P = function (name) { At(MemberClosed(F, arguments, cell, front, ids, part), w) },
         Left = function (name) { Stake(name, 1) },
-        Kept = (kept: At(MemberClosed(arguments, cell, front, ids, part, F = F), w)),
+        Kept = (kept: At(MemberClosed(F, arguments, cell, front, ids, part), w)),
         kind = .Atomic,
         fill = function (name = own) { },
         level = level_of(F, arguments),
@@ -8500,17 +8500,17 @@ make_member_run = function (
     capturable: Capturable(F.Arguments),
     v: View = _,
     n: Name = _,
-    fact: Invariant(n, At(MemberStarted(arguments, cell, front, ids, part, F = F), v), .Atomic, level_of(F, arguments)),
+    fact: Invariant(n, At(MemberStarted(F, arguments, cell, front, ids, part), v), .Atomic, level_of(F, arguments)),
     plain: NoMask(F.State(arguments)) = _,
     gives: NoMask(F.Output(arguments)) = _,
     slots: NoMask(F.Slots(arguments)) = _,
     holds: function (at: Pointer(Frame(F.State(arguments), F.Slots(arguments))), state: ghost F.State(arguments)) -> NoMask(F.SlotAccess(arguments, at, state)) = _,
     mirror: Name = _,
     h: Name = _,
-    record: Invariant(h, MemberRecord(arguments, cell, front, ids, part, mirror, F = F), .Atomic, record_level),
+    record: Invariant(h, MemberRecord(F, arguments, cell, front, ids, part, mirror), .Atomic, record_level),
     lasts: Permanent(h),
 ) -> RunOf(memory.retype(U = Array(u8, size(TaskCell(F = F))), at = cell), n, v, mirror) {
-    function (word, how, stop, same = here, thread = t, root = mask, may = may, saw = s, stake = whole, spent = before, aside = lent, ender = ends, fresh = given) {
+    function (word, here, how, stop, thread = t, root = mask, may = may, saw = s, stake = whole, spent = before, aside = lent, ender = ends, fresh = given) {
         run_member(cell, front, ids, part, capturable, fact, word, same = here, may, saw = s, stake = whole, spawning = how, aside = lent, stop, ender = ends, fresh_half = given, record, lasts)
     }
 };
@@ -8528,8 +8528,8 @@ member_asleep_at = tracked function (
     wake: Name = _,
     thread: ThreadId = _,
     is: Equal(back, cell),
-    held: MemberAsleep(arguments, cell, front, ids, part, s, wake, thread, F = F),
-) -> (held: MemberAsleep(arguments, back, front, ids, part, s, wake, thread, F = F) = _) {
+    held: MemberAsleep(F, arguments, cell, front, ids, part, s, wake, thread),
+) -> (held: MemberAsleep(F, arguments, back, front, ids, part, s, wake, thread) = _) {
     .Reflexivity = is;
 };
 
@@ -8546,8 +8546,8 @@ member_slept_at = tracked function (
     wake: Name,
     thread: ThreadId = _,
     is: Equal(back, cell),
-    held: MemberAsleep(arguments, back, front, ids, part, s, wake, thread, F = F),
-) -> (held: MemberAsleep(arguments, cell, front, ids, part, s, wake, thread, F = F) = _) {
+    held: MemberAsleep(F, arguments, back, front, ids, part, s, wake, thread),
+) -> (held: MemberAsleep(F, arguments, cell, front, ids, part, s, wake, thread) = _) {
     .Reflexivity = is;
 };
 
@@ -8582,10 +8582,10 @@ member_stepped_from = function (
     gives: NoMask(F.Output(arguments)) = _,
     slots: NoMask(F.Slots(arguments)) = _,
     holds: function (at: Pointer(Frame(F.State(arguments), F.Slots(arguments))), state: ghost F.State(arguments)) -> NoMask(F.SlotAccess(arguments, at, state)) = _,
-    asleep: function (s: Name, wake: Name, t: ThreadId) -> depth(MemberAsleep(arguments, cell, front, ids, part, s, wake, t, F = F)) < level_of(F, arguments),
+    asleep: function (s: Name, wake: Name, t: ThreadId) -> depth(MemberAsleep(F, arguments, cell, front, ids, part, s, wake, t)) < level_of(F, arguments),
     mirror: Name = _,
     h: Name = _,
-    record: Invariant(h, MemberRecord(arguments, cell, front, ids, part, mirror, F = F), .Atomic, record_level),
+    record: Invariant(h, MemberRecord(F, arguments, cell, front, ids, part, mirror), .Atomic, record_level),
     lasts: Permanent(h),
     where: Where = _,
     half: DriverHalf(mirror, where),
@@ -8618,11 +8618,11 @@ member_stepped_from = function (
                     right = right_back,
                 ),
             );
-            (v = w, saw = seen, kept = back) = atomic.at_introduction(P = MemberClosed(arguments, cell, front, ids, part, F = F), held = over);
+            (v = w, saw = seen, kept = back) = atomic.at_introduction(P = MemberClosed(F, arguments, cell, front, ids, part), held = over);
             (name = m, handle = ended, left = again) = invariant.create(
-                P = function (name) { At(MemberClosed(arguments, cell, front, ids, part, F = F), w) },
+                P = function (name) { At(MemberClosed(F, arguments, cell, front, ids, part), w) },
                 Left = function (name) { Stake(name, 1) },
-                Kept = (kept: At(MemberClosed(arguments, cell, front, ids, part, F = F), w)),
+                Kept = (kept: At(MemberClosed(F, arguments, cell, front, ids, part), w)),
                 kind = .Atomic,
                 fill = function (name = own) { },
                 level = level_of(F, arguments),
@@ -8669,9 +8669,9 @@ member_stepped_from = function (
                 ),
             );
             (name = m, handle = parked, left = again) = invariant.create(
-                P = function (name) { MemberAsleep(arguments, cell, front, ids, part, s, wake, thread, F = F) },
+                P = function (name) { MemberAsleep(F, arguments, cell, front, ids, part, s, wake, thread) },
                 Left = function (name) { Stake(name, 1) },
-                Kept = (kept: MemberAsleep(arguments, cell, front, ids, part, s, wake, thread, F = F)),
+                Kept = (kept: MemberAsleep(F, arguments, cell, front, ids, part, s, wake, thread)),
                 kind = .Local(thread),
                 fill = function (kept = (kept = held)) { (inside = held) },
                 level = level_of(F, arguments),
@@ -8706,7 +8706,7 @@ step_member = function (
     capturable: Capturable(F.Arguments),
     v: View = _,
     n: Name = _,
-    fact: Invariant(n, At(MemberStarted(arguments, cell, front, ids, part, F = F), v), .Atomic, level_of(F, arguments)),
+    fact: Invariant(n, At(MemberStarted(F, arguments, cell, front, ids, part), v), .Atomic, level_of(F, arguments)),
     word: Pointer(Array(u8, size(TaskCell(F = F)))),
     same: Equal(word, memory.retype(U = Array(u8, size(TaskCell(F = F))), at = cell)),
     thread: ThreadId = _,
@@ -8715,10 +8715,10 @@ step_member = function (
     gives: NoMask(F.Output(arguments)) = _,
     slots: NoMask(F.Slots(arguments)) = _,
     holds: function (at: Pointer(Frame(F.State(arguments), F.Slots(arguments))), state: ghost F.State(arguments)) -> NoMask(F.SlotAccess(arguments, at, state)) = _,
-    asleep: function (s: Name, wake: Name, t: ThreadId) -> depth(MemberAsleep(arguments, cell, front, ids, part, s, wake, t, F = F)) < level_of(F, arguments),
+    asleep: function (s: Name, wake: Name, t: ThreadId) -> depth(MemberAsleep(F, arguments, cell, front, ids, part, s, wake, t)) < level_of(F, arguments),
     mirror: Name = _,
     h: Name = _,
-    record: Invariant(h, MemberRecord(arguments, cell, front, ids, part, mirror, F = F), .Atomic, record_level),
+    record: Invariant(h, MemberRecord(F, arguments, cell, front, ids, part, mirror), .Atomic, record_level),
     lasts: Permanent(h),
     woken: Woken(n, v, mirror, thread),
 ) -> Result((
@@ -8823,15 +8823,15 @@ make_member_step = function (
     capturable: Capturable(F.Arguments),
     v: View = _,
     n: Name = _,
-    fact: Invariant(n, At(MemberStarted(arguments, cell, front, ids, part, F = F), v), .Atomic, level_of(F, arguments)),
+    fact: Invariant(n, At(MemberStarted(F, arguments, cell, front, ids, part), v), .Atomic, level_of(F, arguments)),
     plain: NoMask(F.State(arguments)) = _,
     gives: NoMask(F.Output(arguments)) = _,
     slots: NoMask(F.Slots(arguments)) = _,
     holds: function (at: Pointer(Frame(F.State(arguments), F.Slots(arguments))), state: ghost F.State(arguments)) -> NoMask(F.SlotAccess(arguments, at, state)) = _,
-    asleep: function (s: Name, wake: Name, t: ThreadId) -> depth(MemberAsleep(arguments, cell, front, ids, part, s, wake, t, F = F)) < level_of(F, arguments),
+    asleep: function (s: Name, wake: Name, t: ThreadId) -> depth(MemberAsleep(F, arguments, cell, front, ids, part, s, wake, t)) < level_of(F, arguments),
     mirror: Name = _,
     h: Name = _,
-    record: Invariant(h, MemberRecord(arguments, cell, front, ids, part, mirror, F = F), .Atomic, record_level),
+    record: Invariant(h, MemberRecord(F, arguments, cell, front, ids, part, mirror), .Atomic, record_level),
     lasts: Permanent(h),
 ) -> StepOf(
     memory.retype(U = Array(u8, size(TaskCell(F = F))), at = cell),
@@ -8839,7 +8839,7 @@ make_member_step = function (
     v,
     mirror,
 ) {
-    function (word, how, same = here, thread = t, root = mask) {
+    function (word, here, how, thread = t, root = mask) {
         step_member(cell, front, ids, part, capturable, fact, word, same = here, asleep, record, lasts, woken = how)
     }
 };
@@ -8874,9 +8874,9 @@ member_prepare = function (
     holds: function (at: Pointer(Frame(F.State(arguments), F.Slots(arguments))), state: ghost F.State(arguments)) -> NoMask(F.SlotAccess(arguments, at, state)) = _,
     capturable: Capturable(F.Arguments),
     deep: function (cell: Pointer(TaskCell(F = F)), front: Pointer(GroupFront(capacity)), ids: GroupIds, part: Part)
-        -> depth(MemberStarted(arguments, cell, front, ids, part, F = F)) < level_of(F, arguments),
+        -> depth(MemberStarted(F, arguments, cell, front, ids, part)) < level_of(F, arguments),
     asleep: function (cell: Pointer(TaskCell(F = F)), front: Pointer(GroupFront(capacity)), ids: GroupIds, part: Part, s: Name, wake: Name, t: ThreadId)
-        -> depth(MemberAsleep(arguments, cell, front, ids, part, s, wake, t, F = F)) < level_of(F, arguments),
+        -> depth(MemberAsleep(F, arguments, cell, front, ids, part, s, wake, t)) < level_of(F, arguments),
     thread: ThreadId = _,
     root: Mask(thread, .Top) = _,
     done: List(Event) = _,
@@ -8892,7 +8892,7 @@ member_prepare = function (
     stake: Stake(n, 1),
     words: Words(cell.header.pointer),
     h: Name,
-    kept: MemberKept(arguments, cell, front, ids, part, words.mirror, h, F = F),
+    kept: MemberKept(F, arguments, cell, front, ids, part, words.mirror, h),
     run: RunOf(memory.retype(U = Array(u8, size(TaskCell(F = F))), at = cell), n, view(first), words.mirror),
     step: StepOf(
         memory.retype(U = Array(u8, size(TaskCell(F = F))), at = cell),
@@ -8926,20 +8926,20 @@ member_prepare = function (
     (id = sid, w = first, cell = begun, seen = whole, publishing_appends_message_to_chain = kept) = atomic.share(
         at = cell.header.link.pointer,
         rule = start_rule,
-        P = MemberStarted(arguments, cell, front, ids, part, F = F),
+        P = MemberStarted(F, arguments, cell, front, ids, part),
         publish = .MemberStarted(state = initial, own = (slots = held, filled = full), fresh = none, host = theirs, words, right),
     );
     (name = n, handle = fact, left = stake) = invariant.create(
-        P = function (name) { At(MemberStarted(arguments, cell, front, ids, part, F = F), view(first)) },
+        P = function (name) { At(MemberStarted(F, arguments, cell, front, ids, part), view(first)) },
         Left = function (name) { Stake(name, 1) },
-        Kept = (kept: At(MemberStarted(arguments, cell, front, ids, part, F = F), view(first))),
+        Kept = (kept: At(MemberStarted(F, arguments, cell, front, ids, part), view(first))),
         kind = .Atomic,
         fill = function (name = own) { },
         level = level_of(F, arguments),
-        deep = function (name) { stamp_stays_below_level(MemberStarted(arguments, cell, front, ids, part, F = F), view(first), level_of(F, arguments), deep(cell, front, ids, part)) },
+        deep = function (name) { stamp_stays_below_level(MemberStarted(F, arguments, cell, front, ids, part), view(first), level_of(F, arguments), deep(cell, front, ids, part)) },
     );
     (name = h, handle = recorded, left = record_stake) = invariant.create(
-        P = function (name) { MemberRecord(arguments, cell, front, ids, part, made, F = F) },
+        P = function (name) { MemberRecord(F, arguments, cell, front, ids, part, made) },
         Left = function (name) { Stake(name, 1) },
         Kept = (half: RecordHalf(made, .Fresh)),
         kind = .Atomic,
@@ -9073,7 +9073,7 @@ public seat_empty = tracked function (
     cell: ghost Pointer(TaskCell(F = F)),
     m: Option(Member(F.Arguments)),
     none: m == .None,
-    seat: SeatOf(front, ids, cell, m, F = F),
+    seat: SeatOf(F, front, ids, cell, m),
 ) -> (access: Access(cell, .Uninitialized)) {
     .Reflexivity = none;
     (access = seat)
@@ -9102,7 +9102,7 @@ rewritten_word_keeps_masked = function (
     v: u64,
     worth: v == taken_mask(chunk(reseat(l, s, x), i)),
 ) -> Masked(reseat(l, s, x), update(cells, i, .Initialized(v)), 0) {
-    rewritten_word_keeps_masked_past_offset(i, masked, inside, s, _, _, x, v, word_mask_moves_to_equal_index(v, reseat(l, s, x), _, worth, a = i, b = i + 0))
+    rewritten_word_keeps_masked_past_offset(i, masked, inside, s, _, _, x, v, word_mask_moves_to_equal_index(v, reseat(l, s, x), i, _, worth, b = i + 0))
 };
 
 // ---- Spawning into a group -------------------------------------------------
@@ -9114,7 +9114,7 @@ rewritten_word_keeps_masked = function (
 // taken out, half of what it kept, and the fact of the record of the member
 // in the cell `cell`.
 public Placing = tracked type (
-    F: Machine = _,
+    F: Machine,
     n: Natural = _,
     at: Pointer(GroupCell(F, n)),
     members: List(Option(F.Arguments)),
@@ -9128,9 +9128,9 @@ public Placing = tracked type (
 ) {
     Placing(
         h: Name,
-        record: MemberKept(arguments, cell, at.front.pointer, ids, part_half(kept), mirror, h, F = F),
+        record: MemberKept(F, arguments, cell, at.front.pointer, ids, part_half(kept), mirror, h),
         slots: ghost List(Option(Member(F.Arguments))),
-        front: Front(at, slots, F = F, n = n),
+        front: Front(F, at, slots, n = n),
         words: WordsFact(at.front.pointer, ids),
         right: Right(at.front.pointer, ids, part_half(kept)),
         named: arguments_of(slots) == members,
@@ -9139,7 +9139,7 @@ public Placing = tracked type (
         inside: s < length(slots),
         zero: taken_at(slots, s) == 0,
         none: seat_at(slots, s) == .None,
-        rest: Without(at.front.pointer, ids, at.seats.pointer, slots, s, F = F, count = n),
+        rest: Without(F, at.front.pointer, ids, at.seats.pointer, slots, s, count = n),
     ),
 };
 
@@ -9163,9 +9163,9 @@ public place = function (
     holds: function (at: Pointer(Frame(F.State(arguments), F.Slots(arguments))), state: ghost F.State(arguments)) -> NoMask(F.SlotAccess(arguments, at, state)) = _,
     capturable: Capturable(F.Arguments) = _,
     deep: function (cell: Pointer(TaskCell(F = F)), front: Pointer(GroupFront(n)), ids: GroupIds, part: Part)
-        -> depth(MemberStarted(arguments, cell, front, ids, part, F = F)) < level_of(F, arguments) = _,
+        -> depth(MemberStarted(F, arguments, cell, front, ids, part)) < level_of(F, arguments) = _,
     asleep: function (cell: Pointer(TaskCell(F = F)), front: Pointer(GroupFront(n)), ids: GroupIds, part: Part, s: Name, wake: Name, t: ThreadId)
-        -> depth(MemberAsleep(arguments, cell, front, ids, part, s, wake, t, F = F)) < level_of(F, arguments) = _,
+        -> depth(MemberAsleep(F, arguments, cell, front, ids, part, s, wake, t)) < level_of(F, arguments) = _,
     thread: ThreadId = _,
     root: Mask(thread, .Top) = _,
     done: List(Event) = _,
@@ -9201,7 +9201,7 @@ public place = function (
             ),
             ender: Ender(words.mirror, cell.header.waiter.pointer),
             waiter: Waiter(words.mirror, cell.header.waiter.pointer),
-            placing: Placing(at, members, arguments, capturable, s, ids, kept, cell, words.mirror, F = F, n = n),
+            placing: Placing(F, at, members, arguments, capturable, s, ids, kept, cell, words.mirror, n = n),
         ),
         (fut: Future(F, arguments), group: Group(at, members)),
     ),
@@ -9343,7 +9343,7 @@ public placed = function (
     ids: GroupIds,
     kept: Part,
     mirror: Name = _,
-    placing: Placing(at, members, arguments, capturable, s, ids, kept, cell, mirror, F = F, n = n),
+    placing: Placing(F, at, members, arguments, capturable, s, ids, kept, cell, mirror, n = n),
     held: Promised(mirror, cell.header.pointer),
 ) -> (group: Group(at, reseat(members, s, .Some(value = arguments)))) {
     .Placing(
@@ -9464,8 +9464,8 @@ seat_held = tracked function (
     m: Option(Member(F.Arguments)),
     held: Member(F.Arguments),
     is: m == .Some(value = held),
-    seat: SeatOf(front, ids, cell, m, F = F),
-) -> (seat: Promised(held.mirror, cell.header.pointer), kept: MemberKept(held.arguments, cell, front, ids, held.part, held.mirror, held.h, F = F)) {
+    seat: SeatOf(F, front, ids, cell, m),
+) -> (seat: Promised(held.mirror, cell.header.pointer), kept: MemberKept(F, held.arguments, cell, front, ids, held.part, held.mirror, held.h)) {
     .Reflexivity = is;
     (promised = p, kept = k) = seat;
     (seat = p, kept = k)
@@ -9481,8 +9481,8 @@ seat_back = tracked function (
     held: Member(F.Arguments),
     is: m == .Some(value = held),
     seat: Promised(held.mirror, cell.header.pointer),
-    kept: MemberKept(held.arguments, cell, front, ids, held.part, held.mirror, held.h, F = F),
-) -> (seat: SeatOf(front, ids, cell, m, F = F)) {
+    kept: MemberKept(F, held.arguments, cell, front, ids, held.part, held.mirror, held.h),
+) -> (seat: SeatOf(F, front, ids, cell, m)) {
     .Reflexivity = is;
     (seat = (promised = seat, kept))
 };
@@ -9491,7 +9491,7 @@ seat_back = tracked function (
 // what is left of the member's cell but its result, and the member's part
 // of the right, joined to what the group keeps.
 public Joining = tracked type (
-    F: Machine = _,
+    F: Machine,
     n: Natural = _,
     at: Pointer(GroupCell(F, n)),
     members: List(Option(F.Arguments)),
@@ -9501,7 +9501,7 @@ public Joining = tracked type (
 ) {
     Joining(
         slots: ghost List(Option(Member(F.Arguments))),
-        front: Front(at, slots, F = F, n = n),
+        front: Front(F, at, slots, n = n),
         ids: GroupIds,
         words: WordsFact(at.front.pointer, ids),
         old: Part,
@@ -9514,7 +9514,7 @@ public Joining = tracked type (
         is: seat_at(slots, s) == .Some(value = held),
         same_arguments: held.arguments == arguments,
         at_seat: Equal(cell, memory.at_cell(at.seats.pointer, s)),
-        rest: Without(at.front.pointer, ids, at.seats.pointer, slots, s, F = F, count = n),
+        rest: Without(F, at.front.pointer, ids, at.seats.pointer, slots, s, count = n),
         cshell: Shell(cell, .Uninitialized, T = TaskCell(F, arguments)) = _,
         header: Access(cell.header.pointer, .Uninitialized) = _,
         frame: Shell(cell.frame.pointer, .Uninitialized, T = Frame(F.State(arguments), F.Slots(arguments))) = _,
@@ -9526,7 +9526,7 @@ public Joining = tracked type (
 // What a group holds while the promise of seat `s` is out as a task: the
 // group with that seat taken out.
 public Away = tracked type (
-    F: Machine = _,
+    F: Machine,
     n: Natural = _,
     at: Pointer(GroupCell(F, n)),
     members: List(Option(F.Arguments)),
@@ -9537,7 +9537,7 @@ public Away = tracked type (
 ) {
     Away(
         slots: ghost List(Option(Member(F.Arguments))),
-        front: Front(at, slots, F = F, n = n),
+        front: Front(F, at, slots, n = n),
         words: WordsFact(at.front.pointer, ids),
         kept: Part,
         right: Right(at.front.pointer, ids, kept),
@@ -9547,13 +9547,13 @@ public Away = tracked type (
         inside: s < length(slots),
         is: seat_at(slots, s) == .Some(value = m),
         at_seat: Equal(cell, memory.at_cell(at.seats.pointer, s)),
-        rest: Without(at.front.pointer, ids, at.seats.pointer, slots, s, F = F, count = n),
-        facts: MemberKept(m.arguments, cell, at.front.pointer, ids, m.part, m.mirror, m.h, F = F),
+        rest: Without(F, at.front.pointer, ids, at.seats.pointer, slots, s, count = n),
+        facts: MemberKept(F, m.arguments, cell, at.front.pointer, ids, m.part, m.mirror, m.h),
     ),
 };
 
 // What `next` gives.
-public Next = type (F: Machine = _, n: Natural = _, at: Pointer(GroupCell(F, n)), members: List(Option(F.Arguments))) {
+public Next = type (F: Machine, n: Natural = _, at: Pointer(GroupCell(F, n)), members: List(Option(F.Arguments))) {
     // Seat `s` ended: its result, at the arguments it held, and the rest of
     // its cell in the Joining.
     public Answered(
@@ -9563,7 +9563,7 @@ public Next = type (F: Machine = _, n: Natural = _, at: Pointer(GroupCell(F, n))
         there: seat_at(members, s) == .Some(value = arguments),
         value: ghost F.Output(arguments),
         result: Access(cell.result.pointer, .Initialized(value), T = F.Output(arguments)),
-        joining: Joining(at, members, s, cell, arguments, F = F, n = n),
+        joining: Joining(F, at, members, s, cell, arguments, n = n),
     ),
     // No seat is live.
     public Drained(group: Group(at, members), empty: AllFree(members)),
@@ -9580,7 +9580,7 @@ public Next = type (F: Machine = _, n: Natural = _, at: Pointer(GroupCell(F, n))
         ids: GroupIds,
         m: ghost Member(F.Arguments),
         task: Child(m.mirror, cell.header.pointer),
-        away: Away(at, members, s, cell, ids, m, F = F, n = n),
+        away: Away(F, at, members, s, cell, ids, m, n = n),
     ),
 };
 
@@ -9609,8 +9609,8 @@ seats_at = tracked function (
     from: List(Option(Member(F.Arguments))),
     to: List(Option(Member(F.Arguments))),
     same: from == to,
-    seats: Seats(front, ids, base, from, F = F, count = count),
-) -> (seats: Seats(front, ids, base, to, F = F, count = count)) {
+    seats: Seats(F, front, ids, base, from, count = count),
+) -> (seats: Seats(F, front, ids, base, to, count = count)) {
     .Reflexivity = same;
     (seats)
 };
@@ -9626,7 +9626,7 @@ public rejoined = function (
     cell: ghost Pointer(TaskCell(F = F)),
     ids: GroupIds,
     m: ghost Member(F.Arguments),
-    away: Away(at, members, s, cell, ids, m, F = F, n = n),
+    away: Away(F, at, members, s, cell, ids, m, n = n),
     held: Promised(m.mirror, cell.header.pointer),
 ) -> (group: Group(at, members)) {
     .Away(
@@ -9660,7 +9660,7 @@ unjoined = function (
     at: Pointer(GroupCell(F, n)),
     members: ghost List(Option(F.Arguments)),
     l: List(Option(Member(F.Arguments))),
-    front: Front(at, l, F = F, n = n),
+    front: Front(F, at, l, n = n),
     ids: GroupIds,
     words: WordsFact(at.front.pointer, ids),
     kept: Part,
@@ -9674,10 +9674,10 @@ unjoined = function (
     is: seat_at(l, s) == .Some(value = m),
     cell: ghost Pointer(TaskCell(F = F)),
     at_seat: Equal(cell, memory.at_cell(at.seats.pointer, s)),
-    rest: Without(at.front.pointer, ids, at.seats.pointer, l, s, F = F, count = n),
+    rest: Without(F, at.front.pointer, ids, at.seats.pointer, l, s, count = n),
     promised: Promised(m.mirror, cell.header.pointer),
-    facts: MemberKept(m.arguments, cell, at.front.pointer, ids, m.part, m.mirror, m.h, F = F),
-) -> (next: Next(at, members, F = F, n = n)) {
+    facts: MemberKept(F, m.arguments, cell, at.front.pointer, ids, m.part, m.mirror, m.h),
+) -> (next: Next(F, at, members, n = n)) {
     (seat = still) = seat_back(F, front = at.front.pointer, ids, cell, m = seat_at(l, s), held = m, is, seat = promised, kept = facts);
     (seat = home) = seat_moved(F, front = at.front.pointer, ids, from = cell, to = memory.at_cell(at.seats.pointer, s), m = seat_at(l, s), same = at_seat, seat = still);
     (seats = put) = put_seat(F, front = at.front.pointer, ids, count = n, base = at.seats.pointer, l, s, x = seat_at(l, s), rest, seat = home, inside = inside);
@@ -9716,7 +9716,7 @@ public next = function (
     root: Mask(thread, .Top) = _,
     done: List(Event) = _,
     host: Host(done) = _,
-) -> (host: Host(append(_, done)) = _, root: Mask(thread, .Top) = _, next: Next(at, members, F = F, n = n)) {
+) -> (host: Host(append(_, done)) = _, root: Mask(thread, .Top) = _, next: Next(F, at, members, n = n)) {
     .Group(slots = l, front = front, ids = ids, words = shared, kept = kept, right = right, named = named, long = long, sum = sum, seats = seats) = group;
     .Front(cells = cells, live = live, masked = masked, length_field_counts_items = length_field_counts_items, some = some) = front;
     (words) = words_of(n);
@@ -9784,7 +9784,7 @@ public next = function (
             )
         }
     };
-            front_back: Front(at, l, F = F, n = n) = .Front(cells, masked, length_field_counts_items, some, live = still);
+            front_back: Front(F, at, l, n = n) = .Front(cells, masked, length_field_counts_items, some, live = still);
             (in_list, held) = live_seat_is_inside_and_held(l, s, read_word_bit_is_seat_taken);
             (value = m, is = is) = live_seat_holds_value(held);
             (seat = here, rest = others) = take_seat(F, front = at.front.pointer, ids, count = n, base = at.seats.pointer, l, s, seats);
@@ -10020,7 +10020,7 @@ public release = function (
     s: u64,
     cell: Pointer(TaskCell(F = F)),
     arguments: ghost F.Arguments,
-    joining: Joining(at, members, s, cell, arguments, F = F, n = n),
+    joining: Joining(F, at, members, s, cell, arguments, n = n),
     result: Access(cell.result.pointer, .Uninitialized, T = F.Output(arguments)),
 ) -> (group: Group(at, reseat(members, s, .None))) {
     .Joining(
@@ -10234,23 +10234,23 @@ public wait_next = function (head: Pointer(GroupHead), wg: Name, wid: Name, part
 };
 
 // A group whose right to `waiter` is lent to a driver for a wait.
-public Lent = tracked type (F: Machine = _, n: Natural = _, at: Pointer(GroupCell(F, n)), members: List(Option(F.Arguments)), ids: GroupIds, kept: Part) {
+public Lent = tracked type (F: Machine, n: Natural = _, at: Pointer(GroupCell(F, n)), members: List(Option(F.Arguments)), ids: GroupIds, kept: Part) {
     Lent(
         slots: ghost List(Option(Member(F.Arguments))),
-        front: Front(at, slots, F = F, n = n),
+        front: Front(F, at, slots, n = n),
         words: WordsFact(at.front.pointer, ids),
         stake: Stake(ids.g, kept),
-        ended: EndSeen(kept, at.front.ended.pointer, ids.eids, w = end_words(n)),
+        ended: EndSeen(kept, end_words(n), at.front.ended.pointer, ids.eids),
         named: arguments_of(slots) == members,
         long: length(slots) == n,
         sum: total(kept, slots) == 1,
-        seats: Seats(at.front.pointer, ids, at.seats.pointer, slots, F = F, count = n),
+        seats: Seats(F, at.front.pointer, ids, at.seats.pointer, slots, count = n),
     ),
 };
 
 // Takes the right to `waiter` out of the group, for `wait_next`.
 public lend_waiter = function (F: constant Machine, n: constant Natural, at: Pointer(GroupCell(F, n)), members: ghost List(Option(F.Arguments)), group: Group(at, members))
-    -> (ids: GroupIds, kept: Part, loan: WaiterLoan(at.front.head.pointer, ids.wg, ids.wid, kept), lent: Lent(at, members, ids, kept, F = F, n = n)) {
+    -> (ids: GroupIds, kept: Part, loan: WaiterLoan(at.front.head.pointer, ids.wg, ids.wid, kept), lent: Lent(F, at, members, ids, kept, n = n)) {
     .Group(slots = l, front = front, ids = ids, words = shared, kept = kept, right = (stake = whole, ended = seens, wstake = wwhole, waiter = waiting), named = named, long = long, sum = sum, seats = seats) = group;
     (ids, kept, loan = .WaiterLoan(fact = shared.waits, stake = wwhole, seen = waiting), lent = .Lent(slots = l, front, words = shared, stake = whole, ended = seens, named, long, sum, seats))
 };
@@ -10263,7 +10263,7 @@ public unlend_waiter = function (
     members: ghost List(Option(F.Arguments)),
     ids: GroupIds,
     kept: Part,
-    lent: Lent(at, members, ids, kept, F = F, n = n),
+    lent: Lent(F, at, members, ids, kept, n = n),
     loan: WaiterLoan(at.front.head.pointer, ids.wg, ids.wid, kept),
 ) -> (group: Group(at, members)) {
     .Lent(slots = l, front = front, words = shared, stake = whole, ended = seens, named = named, long = long, sum = sum, seats = seats) = lent;
@@ -10321,7 +10321,7 @@ public stop_all = function (
         (to = limit) = convert(x = at.front.head.count, sign = .Unsigned, width = .Bits64);
         (words) = words_of(n);
         (found, live = still) = find_live(place = at.front.live.pointer, masked, words, from, live);
-        front_back: Front(at, l, F = F, n = n) = .Front(cells, masked, length_field_counts_items, some, live = still);
+        front_back: Front(F, at, l, n = n) = .Front(cells, masked, length_field_counts_items, some, live = still);
         .Seat(s, inside = inside, bit = live_one) = found else {
             .Nowhere {
                 (group = .Group(slots = l, front = front_back, ids, words = shared, kept, right, named, long, seats, sum = sum))

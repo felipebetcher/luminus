@@ -1059,7 +1059,7 @@ public niche_value_reads_from_window = function (
     size: Natural,
     records: List(Content(Byte)),
     word: List(Content(Byte)),
-    apart: Bool = _,
+    apart: Bool,
     Held: ghost Type = _,
     long: length(word) == width,
     fits: niche + width <= size,
@@ -1227,7 +1227,7 @@ public value_reads_from_its_window = function (
             inside = window_of_fit_part_matches_part(_, _, drop(at, bytes), chosen, at_most_yes_gives_at_most(_, _, p2.left), window);
             long: length(word) == width =
                 transitivity(contents_keep_length(digits(taken, width)), length_of_digits_is_count(taken));
-            niche_value_reads_from_window(is_held(constructors, value, held), bytes, at, niche, _, records, word, long, at_most_yes_gives_at_most(_, _, p3.left), p3.right, function (fits, slice) { self(constructors, value, bytes, at, 0, size, fits, slice) }, inside, apart = apart_in(constructors, value, 0, size), Held = Reads(constructors, value, bytes, at))
+            niche_value_reads_from_window(is_held(constructors, value, held), bytes, at, niche, _, records, word, apart_in(constructors, value, 0, size), long, at_most_yes_gives_at_most(_, _, p3.left), p3.right, function (fits, slice) { self(constructors, value, bytes, at, 0, size, fits, slice) }, inside, Held = Reads(constructors, value, bytes, at))
         }
     }
 };
@@ -1579,7 +1579,7 @@ public niche_value_is_exact_window = function (
     size: Natural,
     records: List(Content(Byte)),
     word: List(Content(Byte)),
-    apart: Bool = _,
+    apart: Bool,
     Held: ghost Type = _,
     Free: ghost Type = _,
     long: length(word) == width,
@@ -1776,7 +1776,7 @@ public value_is_exact_window = function (
             chosen = pick(is_held(constructors, value, held), records, append(replicate(niche, .Uninitialized), word));
             long: length(word) == width =
                 transitivity(contents_keep_length(digits(taken, width)), length_of_digits_is_count(taken));
-            here: fit(size, chosen) == take(size, drop(at, bytes)) = niche_value_is_exact_window(is_held(constructors, value, held), bytes, at, niche, _, records, word, long, at_most_yes_gives_at_most(_, _, p3.left), p3.right, function (fits, seen, pad) { self(constructors, value, bytes, at, 0, size, fits, seen, pad) }, read, pads.inside, apart = apart_in(constructors, value, 0, size), Held = Reads(constructors, value, bytes, at), Free = PadsIn(constructors, value, bytes, at, 0, size));
+            here: fit(size, chosen) == take(size, drop(at, bytes)) = niche_value_is_exact_window(is_held(constructors, value, held), bytes, at, niche, _, records, word, apart_in(constructors, value, 0, size), long, at_most_yes_gives_at_most(_, _, p3.left), p3.right, function (fits, seen, pad) { self(constructors, value, bytes, at, 0, size, fits, seen, pad) }, read, pads.inside, Held = Reads(constructors, value, bytes, at), Free = PadsIn(constructors, value, bytes, at, 0, size));
             part_and_blank_fill_room(bytes, at, _, at_most_yes_gives_at_most(_, _, p2.left), length_of_fit_is_count(chosen, count = size), here, pads.after)
         }
     }
@@ -1968,24 +1968,24 @@ public length_of_numbers_is_length = function (values: List(u8)) -> length(numbe
 
 // The integer of a sign and a width whose bytes are `values`, the lowest
 // first (lang.md 3.5). It is erased: it names the value bytes are read as.
-public external from_numbers: ghost function (sign: Sign = _, width: Width = _, values: List(u8)) -> FixedInteger(sign, width);
+public external from_numbers: ghost function (sign: Sign, width: Width = _, values: List(u8)) -> FixedInteger(sign, width);
 
 public external bytes_from_numbers: function (
     sign: Sign,
     width: Width,
     values: List(u8),
     long: length(values) == natural_total_quotient(bits(width), 8),
-) -> fixed_integer_bytes(from_numbers(values, sign = sign, width = width)) == numbers(values);
+) -> fixed_integer_bytes(from_numbers(sign, values, width = width)) == numbers(values);
 
 // The address `of` at another type: the same word. It is erased: it names
 // the address bytes are read as, and owes no bound, which `Valid` asks.
-public external address_as: ghost function (U: Type = _, T: Type = _, of: Pointer(U)) -> Pointer(T);
+public external address_as: ghost function (U: Type = _, T: Type, of: Pointer(U)) -> Pointer(T);
 
 public external address_as_number: function (U: Type = _, T: Type, of: Pointer(U))
-    -> natural(address(at = address_as(of, T = T))) == natural(address(at = of));
+    -> natural(address(at = address_as(T, of))) == natural(address(at = of));
 
 public external address_as_pieces: function (U: Type = _, T: Type, of: Pointer(U))
-    -> pieces(address_as(of, T = T)) == pieces(of);
+    -> pieces(address_as(T, of)) == pieces(of);
 
 // ---- Reading bytes as a value -----------------------------------------------
 // The steps a proof of `Valid` the checker writes is made of (lang.md 3.5):
@@ -2024,7 +2024,7 @@ public slice_commutes_with_numbers = function (values: List(u8), at: Natural, co
 
 // Numbers written out, read as an integer.
 public numbers_read_as_integer = function (sign: Sign, width: Width, values: List(u8), long: length(values) == natural_total_quotient(bits(width), 8))
-    -> contents(numbers(values)) == contents(fixed_integer_bytes(from_numbers(values, sign = sign, width = width))) {
+    -> contents(numbers(values)) == contents(fixed_integer_bytes(from_numbers(sign, values, width = width))) {
     congruence(function (bytes) { contents(bytes) }, symmetry(bytes_from_numbers(sign, width, values, long)))
 };
 
@@ -2035,7 +2035,7 @@ public numbers_at_read_as_integer = function (
     values: List(u8),
     at: Natural,
     inside: at + natural_total_quotient(bits(width), 8) <= length(numbers(values)),
-) -> take(natural_total_quotient(bits(width), 8), drop(at, contents(numbers(values)))) == contents(fixed_integer_bytes(from_numbers(take(natural_total_quotient(bits(width), 8), drop(at, values)), sign = sign, width = width))) {
+) -> take(natural_total_quotient(bits(width), 8), drop(at, contents(numbers(values)))) == contents(fixed_integer_bytes(from_numbers(sign, take(natural_total_quotient(bits(width), 8), drop(at, values)), width = width))) {
     count = natural_total_quotient(bits(width), 8);
     length_field_counts_items = length_of_numbers_is_length(values);
     left = length_of_drop_is_difference(values, at);
@@ -2072,7 +2072,7 @@ public number_at_reads_as_byte = function (values: List(u8), at: Natural, inside
 
 // The pieces of an address, read as the address at another type.
 public pieces_of_retyped_address_are_same = function (U: Type = _, T: Type, of: Pointer(U))
-    -> contents(pieces(of)) == contents(pieces(address_as(of, T = T))) {
+    -> contents(pieces(of)) == contents(pieces(address_as(T, of))) {
     congruence(function (bytes) { contents(bytes) }, symmetry(address_as_pieces(T, of)))
 };
 
@@ -2084,7 +2084,7 @@ public retyped_address_is_bounded = function (
     of: Pointer(U),
     low: 0 < natural(address(at = of)),
     high: address(at = of) + size(T) < power_of_two(64),
-) -> BoundedScalar(.Address, address_rep(address_as(of, T = T))) {
+) -> BoundedScalar(.Address, address_rep(address_as(T, of))) {
     same = address_as_number(T, of);
     (_, _)
 };
@@ -2097,7 +2097,7 @@ public retyped_smaller_address_keeps_bound = function (
     of: Pointer(U),
     bound: BoundedScalar(.Address, address_rep(of)),
     fits: size(T) <= size(U),
-) -> BoundedScalar(.Address, address_rep(address_as(of, T = T))) {
+) -> BoundedScalar(.Address, address_rep(address_as(T, of))) {
     same = address_as_number(T, of);
     (_, _)
 };
@@ -2279,7 +2279,7 @@ public niche_value_reads_alike_from_same_bytes = function (
     width: Natural,
     size: Natural,
     word: List(Content(Byte)),
-    apart: Bool = _,
+    apart: Bool,
     Held: ghost Type = _,
     Moved: ghost Type = _,
     fits: niche + width <= size,
@@ -2524,9 +2524,9 @@ public value_reads_alike_from_same_bytes = function (
             p3 = both_yes_gives_each_yes(p2.right);
             inside = same_bytes_hold_for_shorter_count(size, _, bytes, other, at, there, at_most_yes_gives_at_most(_, _, p2.left), same);
             word = contents(digits(niche_number(choice(constructors, value), held, low), width));
-            niche_value_reads_alike_from_same_bytes(is_held(constructors, value, held), bytes, other, at, there, niche, width, _, word, at_most_yes_gives_at_most(_, _, p3.left), p3.right, function (fits, shared, got) {
+            niche_value_reads_alike_from_same_bytes(is_held(constructors, value, held), bytes, other, at, there, niche, width, _, word, apart_in(constructors, value, 0, size), at_most_yes_gives_at_most(_, _, p3.left), p3.right, function (fits, shared, got) {
                     self(constructors, value, bytes, other, at, there, 0, size, fits, shared, got)
-                }, inside, read, apart = apart_in(constructors, value, 0, size), Held = Reads(constructors, value, bytes, at), Moved = Reads(constructors, value, other, there))
+                }, inside, read, Held = Reads(constructors, value, bytes, at), Moved = Reads(constructors, value, other, there))
         }
     }
 };
@@ -2695,7 +2695,7 @@ public unaligned_alignment_is_one = function (T: free Type) -> align(Unaligned(T
 public external pack: function (T: free Type = _, item: T) -> Unaligned(T);
 public external unpack: function (T: free Type = _, item: Unaligned(T)) -> T;
 
-public external unpack_pack: function (T: free Type = _, item: T = _) -> unpack(item = pack(item)) == item;
+public external unpack_pack: function (T: free Type, item: T = _) -> unpack(item = pack(item)) == item;
 public external pack_unpack: function (T: free Type = _, item: Unaligned(T) = _)
     -> pack(item = unpack(item)) == item;
 

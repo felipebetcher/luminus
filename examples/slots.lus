@@ -122,7 +122,7 @@ with_slot = function (slot: u64, value: Variable(u64), rest: VariableMap(u64, u6
 // What they have at that slot, and at another.
 here = function (slot: u64, value: Variable(u64), rest: VariableMap(u64, u64)) -> logical.map_lookup(keys, with_slot(slot, value, rest), slot) == logical.option_join(owned, .Some(value), logical.map_lookup(keys, rest, slot)) {
     joined = logical.lookup_in_join_is_join_of_lookups(owned, keys, logical.map_singleton(keys, slot, value), rest, slot);
-    alone = logical.lookup_in_singleton_at_key_is_value(keys, slot, value = value);
+    alone = logical.lookup_in_singleton_at_key_is_value(keys, slot, value);
     entry = logical.map_lookup(keys, rest, slot);
     transitivity(joined, congruence(function (e) { logical.option_join(owned, e, entry) }, alone))
 };
@@ -346,7 +346,7 @@ fresh = function (slot: u64) -> Fine(4, slot, logical.map_lookup(keys, start_own
         .Yes(proof = one) {
             two: u64 = 2;
             inside: natural(two) < 4 = _;
-            alone = logical.lookup_in_singleton_at_key_is_value(keys, two, value = held);
+            alone = logical.lookup_in_singleton_at_key_is_value(keys, two, held);
             at_two = cast(
                 Family = function (e) { Fine(4, two, e) },
                 value = inside,

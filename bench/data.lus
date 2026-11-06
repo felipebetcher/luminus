@@ -24,7 +24,7 @@ public next = function (x: u64) -> u64 {
 // ---- Lemmas ------------------------------------------------------------------
 
 // A list followed by no empty cell is the list.
-public no_spare = function (T: Type = _, cells: List(Content(T)) = _, k: Natural = _, none: k == 0)
+public no_spare = function (T: Type = _, cells: List(Content(T)), k: Natural = _, none: k == 0)
     -> append(cells, [.Uninitialized; k]) == cells {
     match none { .Reflexivity { append_with_empty_right_is_itself() } }
 };
@@ -36,7 +36,7 @@ public snoc_at = function (
     T: Type = _,
     items: List(T),
     item: T,
-    i: Natural = _,
+    i: Natural,
     at: i == length(items),
     spare: Natural = _,
     rest: Natural = _,
@@ -93,7 +93,7 @@ public random_u64 = function (
     ) {
         .Yes = i < count else {
             .No {
-                spare = no_spare(_, cells = contents(xs), k = truncated_difference(count, i));
+                spare = no_spare(contents(xs), _, k = truncated_difference(count, i));
                 filled: Filled(cells) = filled_of(xs, _, transitivity(cells_ok, spare), _);
                 (cells)
             }
@@ -102,7 +102,7 @@ public random_u64 = function (
         mutable values[i] = value;
         after = i + 1;
         grown = length_of_append_is_sum_of_lengths(xs, .Prepend(value, .Nil));
-        added = snoc_at(xs, value, _, _, i = i, spare = truncated_difference(count, i), rest = truncated_difference(count, after));
+        added = snoc_at(xs, value, i, _, _, spare = truncated_difference(count, i), rest = truncated_difference(count, after));
         step = congruence(function (c) { update(c, i, .Initialized(value)) }, cells_ok, A = List(Content(u64)), B = List(Content(u64)));
         self(i = after, x = value, xs = with_last(xs, value), cells_ok = transitivity(step, added))
     }
@@ -128,7 +128,7 @@ public random_u8 = function (
     ) {
         .Yes = i < count else {
             .No {
-                spare = no_spare(_, cells = contents(xs), k = truncated_difference(count, i));
+                spare = no_spare(contents(xs), _, k = truncated_difference(count, i));
                 filled: Filled(cells) = filled_of(xs, _, transitivity(cells_ok, spare), _);
                 (cells)
             }
@@ -139,7 +139,7 @@ public random_u8 = function (
         mutable values[i] = value;
         after = i + 1;
         grown = length_of_append_is_sum_of_lengths(xs, .Prepend(value, .Nil));
-        added = snoc_at(xs, value, _, _, i = i, spare = truncated_difference(count, i), rest = truncated_difference(count, after));
+        added = snoc_at(xs, value, i, _, _, spare = truncated_difference(count, i), rest = truncated_difference(count, after));
         step = congruence(function (c) { update(c, i, .Initialized(value)) }, cells_ok, A = List(Content(u8)), B = List(Content(u8)));
         self(i = after, x = y, xs = with_last(xs, value), cells_ok = transitivity(step, added))
     }
@@ -165,7 +165,7 @@ public random_u32 = function (
     ) {
         .Yes = i < count else {
             .No {
-                spare = no_spare(_, cells = contents(xs), k = truncated_difference(count, i));
+                spare = no_spare(contents(xs), _, k = truncated_difference(count, i));
                 filled: Filled(cells) = filled_of(xs, _, transitivity(cells_ok, spare), _);
                 (cells)
             }
@@ -176,7 +176,7 @@ public random_u32 = function (
         mutable values[i] = value;
         after = i + 1;
         grown = length_of_append_is_sum_of_lengths(xs, .Prepend(value, .Nil));
-        added = snoc_at(xs, value, _, _, i = i, spare = truncated_difference(count, i), rest = truncated_difference(count, after));
+        added = snoc_at(xs, value, i, _, _, spare = truncated_difference(count, i), rest = truncated_difference(count, after));
         step = congruence(function (c) { update(c, i, .Initialized(value)) }, cells_ok, A = List(Content(u32)), B = List(Content(u32)));
         self(i = after, x = y, xs = with_last(xs, value), cells_ok = transitivity(step, added))
     }

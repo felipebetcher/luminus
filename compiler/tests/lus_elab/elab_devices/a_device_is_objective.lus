@@ -4,7 +4,7 @@ memory = std.memory;
 device = std.device;
 (Device) = std.device;
 public external UART0: Pointer(u64);
-public need = function (P: tracked Type = _, objective: Objective(P)) -> Unit {
+public need = function (P: tracked Type, objective: Objective(P)) -> Unit {
     .Unit
 };
-public probe = function () -> Unit { need(_, P = Device(UART0)) };
+public probe = function () -> Unit { need(Device(UART0), _) };

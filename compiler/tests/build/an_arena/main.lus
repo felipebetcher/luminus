@@ -40,7 +40,7 @@ Info = ghost type {
     Info(lo: Natural, k: Natural, cell: Natural),
 };
 
-info_eq = ghost function (a: Info = _, b: Info = _) -> Decision(a == b) {
+info_eq = ghost function (a: Info, b: Info = _) -> Decision(a == b) {
     .Info(la, ka, ca) = a;
     .Info(lb, kb, cb) = b;
     match decide_natural_equal(a = la, b = lb) {
@@ -409,7 +409,7 @@ empty_pieces_are_unit_of_join = function (a: Pieces = _) -> pieces_join(.Pieces(
 // the parts held of it are 1 at most.
 Out = ghost type (chunks: List(Chunk), infos: Map(Natural, Agreed(Info)), i: Natural, q: Part) {
     Out(
-        info: Info = _,
+        info: Info,
         less_or_equal: q <= 1,
         known: map_lookup(natural_key, infos, i) == .Some(value = .Known(info)),
         away: chunk_at(chunks, i) == .Some(value = .Away(info)),
@@ -420,9 +420,9 @@ Out = ghost type (chunks: List(Chunk), infos: Map(Natural, Agreed(Info)), i: Nat
 // chunk, and the chunks lie as the words do.
 Fine = ghost type (chunks: List(Chunk), infos: Map(Natural, Agreed(Info)), parts: Map(Natural, Part)) {
     Fine(
-        outs: function (i: Natural = _, q: Part = _, held: map_lookup(natural_key, parts, i) == .Some(value = q))
+        outs: function (i: Natural, q: Part = _, held: map_lookup(natural_key, parts, i) == .Some(value = q))
             -> Out(chunks, infos, i, q),
-        keys: function (i: Natural, a: Agreed(Info) = _, known: map_lookup(natural_key, infos, i) == .Some(value = a))
+        keys: function (i: Natural, a: Agreed(Info), known: map_lookup(natural_key, infos, i) == .Some(value = a))
             -> i < length(chunks),
         laid: Laid(chunks, 0),
     ),
@@ -441,7 +441,7 @@ Sound = function (state: Pieces) -> ghost Type {
 // and gives its fragment at part 1. `Give` takes a fragment at part 1 back,
 // and the chunk is back.
 Moves = ghost type (from: Pieces, to: Pieces) {
-    Carve(chunks: List(Chunk) = _, info: Info, placed: info.lo == span(chunks), wide: 0 < info.k): Self(
+    Carve(chunks: List(Chunk), info: Info, placed: info.lo == span(chunks), wide: 0 < info.k): Self(
         .Pieces(.Held(chunks), .Nothing, .Nothing),
         .Pieces(
             .Held(with_last(chunks, .Away(info))),
@@ -449,7 +449,7 @@ Moves = ghost type (from: Pieces, to: Pieces) {
             map_singleton(natural_key, length(chunks), 1),
         ),
     ),
-    Give(chunks: List(Chunk) = _, i: Natural, info: Info): Self(
+    Give(chunks: List(Chunk), i: Natural, info: Info): Self(
         .Pieces(
             .Held(chunks),
             map_singleton(natural_key, i, .Known(info)),
@@ -604,7 +604,7 @@ carve_keeps = function (
                     .Fine(before, known_before, laid) = invariant_holds;
                     grown = length_of_append_is_sum_of_lengths(chunks, .Prepend(.Away(info), .Nil));
                     .Fine(
-                        function (held, i = j, q = q) {
+                        function (j, held, q = q) {
                             joined = logical.lookup_in_join_is_join_of_lookups(
                                 part_joins,
                                 natural_key,
@@ -720,7 +720,7 @@ same_place = function (a: Info = _, x: Option(Agreed(Info)), b: Info = _, met: l
             match v {
                 .Free { congruence(function (o) { place_or(o, a) }, met) }
                 .Known(c) {
-                    match info_eq(a = a, b = c) {
+                    match info_eq(a, b = c) {
                         .Yes(proof = same) {
                             joined = logical.agreed_join_of_equal_is_known(info_eq, same);
                             _
@@ -757,9 +757,9 @@ away_in = function (
                 .Free {
                     .Fine(before, _, _) = holds;
                     joined = logical.lookup_in_join_is_join_of_lookups(part_joins, natural_key, map_singleton(natural_key, i, 1), parts, i);
-                    one = logical.lookup_in_singleton_at_key_is_value(natural_key, i, F = Part, value = 1);
+                    one = logical.lookup_in_singleton_at_key_is_value(natural_key, i, 1, F = Part);
                     .Filled(some, value = q) = join_some_left(part_joins, map_lookup(natural_key, parts, i), one);
-                    .Out(_, known, away, info = got) = before(transitivity(joined, some), i = i);
+                    .Out(got, _, known, away) = before(i, transitivity(joined, some));
                     known_joined = logical.lookup_in_join_is_join_of_lookups(
                         info_joins,
                         natural_key,
@@ -767,7 +767,7 @@ away_in = function (
                         infos,
                         i,
                     );
-                    k1 = logical.lookup_in_singleton_at_key_is_value(natural_key, i, F = Agreed(Info), value = .Known(info));
+                    k1 = logical.lookup_in_singleton_at_key_is_value(natural_key, i, .Known(info), F = Agreed(Info));
                     step = congruence_with(
                         function (kept) { Option(Agreed(Info)) },
                         function (kept) { Option(Agreed(Info)) },
@@ -808,7 +808,7 @@ give_keeps = function (
                 .Free {
                     .Fine(before, known_before, laid) = invariant_holds;
                     .Fine(
-                        function (held, i = j, q = q) {
+                        function (j, held, q = q) {
                             joined = logical.lookup_in_join_is_join_of_lookups(
                                 part_joins,
                                 natural_key,
@@ -891,8 +891,8 @@ book: Law(Pieces) = .Law(
     empty_pieces_are_unit_of_join,
     function (from, to, rest, step, invariant_holds) {
         match step {
-            .Carve(info, placed, wide, chunks = chunks) { carve_keeps(chunks, info, placed, wide, rest, invariant_holds) }
-            .Give(i, info, chunks = chunks) { give_keeps(chunks, i, info, rest, invariant_holds) }
+            .Carve(chunks, info, placed, wide) { carve_keeps(chunks, info, placed, wide, rest, invariant_holds) }
+            .Give(chunks, i, info) { give_keeps(chunks, i, info, rest, invariant_holds) }
         }
     },
 );
@@ -957,9 +957,9 @@ out_in = function (
                 .Held(chunks) {
                     .Fine(before, _, _) = holds;
                     joined = logical.lookup_in_join_is_join_of_lookups(part_joins, natural_key, map_singleton(natural_key, i, p), parts, i);
-                    one = logical.lookup_in_singleton_at_key_is_value(natural_key, i, value = p);
+                    one = logical.lookup_in_singleton_at_key_is_value(natural_key, i, p);
                     .Filled(some, value = q) = join_some_left(part_joins, map_lookup(natural_key, parts, i), one);
-                    .Out(_, known, away, info = got) = before(transitivity(joined, some), i = i);
+                    .Out(got, _, known, away) = before(i, transitivity(joined, some));
                     known_joined = logical.lookup_in_join_is_join_of_lookups(
                         info_joins,
                         natural_key,
@@ -967,7 +967,7 @@ out_in = function (
                         infos,
                         i,
                     );
-                    k1 = logical.lookup_in_singleton_at_key_is_value(natural_key, i, F = Agreed(Info), value = .Known(info));
+                    k1 = logical.lookup_in_singleton_at_key_is_value(natural_key, i, .Known(info), F = Agreed(Info));
                     step = congruence_with(
                         function (kept) { Option(Agreed(Info)) },
                         function (kept) { Option(Agreed(Info)) },
@@ -1545,12 +1545,12 @@ Owned = tracked type (instance: Id, T: Type = _, at: Pointer(T), part: Part) {
 
 // No slot is out of an arena that carved nothing.
 nothing_out: Sound(.Pieces(.Held(.Nil), .Nothing, .Nothing)) = .Fine(
-    function (held, i = j, q = q) {
-        empty = logical.lookup_in_empty_map_is_none(natural_key, j, F = Part);
+    function (j, held, q = q) {
+        empty = logical.lookup_in_empty_map_is_none(Part, natural_key, j);
         absurd()
     },
-    function (j, known, a = a) {
-        empty = logical.lookup_in_empty_map_is_none(natural_key, j, F = Agreed(Info));
+    function (j, a, known) {
+        empty = logical.lookup_in_empty_map_is_none(Agreed(Info), natural_key, j);
         absurd()
     },
     .End,
@@ -1994,7 +1994,7 @@ arena_free = function (T: linear Type, instance: Id = _, state: State(instance),
         equal = symmetry(sized_cell),
     );
     (holds = back) = give_back(lo = 0, chunks, i, info, away, holds, front = front_cell);
-    (token = given) = logical.step(law = book, by = .Give(i, info, chunks = chunks), token = checked);
+    (token = given) = logical.step(law = book, by = .Give(chunks, i, info), token = checked);
     .Given(fewer, same) = given_back(away);
     less = out - 1;
     (
@@ -2151,10 +2151,10 @@ arena: Allocator = .Allocator(
     resize = arena_resize,
     deallocate = arena_free,
     deallocate_array = arena_free_array,
+    split = arena_split,
     join = arena_join,
     leak = arena_leak,
     home = function (here) { .Id(heap_instance, nowhere) },
-    split = arena_split,
 );
 
 main = function (host: Host(.Nil)) -> Exited {

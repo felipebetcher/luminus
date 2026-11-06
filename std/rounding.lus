@@ -124,7 +124,7 @@ high_half_fits_in_half_width = function (
     fits: n < power_of_two(power_of_two(.Successor(k1))),
 ) -> natural_total_quotient(n, power_of_two(power_of_two(k1))) < power_of_two(power_of_two(k1)) {
     H = power_of_two(power_of_two(k1));
-    split = quotient_and_remainder_rebuild_dividend(H, power_of_two_is_positive(power_of_two(k1)), a = n);
+    split = quotient_and_remainder_rebuild_dividend(n, H, power_of_two_is_positive(power_of_two(k1)));
     square = power_of_two_of_sum_is_product(power_of_two(k1), power_of_two(k1));
     high = natural_total_quotient(n, H);
     small: high * H < H * H = _;
@@ -144,7 +144,7 @@ length_below_step_bounds_high_number = function (
     above: power_of_two(length_below(.Successor(k1), n)) <= 2 * n,
 ) {
     H = power_of_two(power_of_two(k1));
-    split = quotient_and_remainder_rebuild_dividend(H, power_of_two_is_positive(power_of_two(k1)), a = n);
+    split = quotient_and_remainder_rebuild_dividend(n, H, power_of_two_is_positive(power_of_two(k1)));
     high = natural_total_quotient(n, H);
     Lh = length_below(k1, high);
     step: length_below(.Successor(k1), n) == power_of_two(k1) + Lh = transitivity(
@@ -177,7 +177,7 @@ public length_below_bounds_number = function (k: Natural, n: Natural, some: 0 < 
         .Successor(k1) {
             match natural_total_quotient(n, power_of_two(power_of_two(k1))) {
                 .Zero {
-                    split = quotient_and_remainder_rebuild_dividend(power_of_two(power_of_two(k1)), power_of_two_is_positive(power_of_two(k1)), a = n);
+                    split = quotient_and_remainder_rebuild_dividend(n, power_of_two(power_of_two(k1)), power_of_two_is_positive(power_of_two(k1)));
                     none: natural_total_quotient(n, power_of_two(power_of_two(k1))) == 0 = _;
                     rest = self(k1, n, some, _);
                     length_below_step_bounds_low_number(k1, n, none, rest.below, rest.above)
@@ -214,7 +214,7 @@ length_fuel_step_bounds_low_number = function (
     below: n < power_of_two(length_fuel(k, .Successor(rest), n)),
     above: power_of_two(length_fuel(k, .Successor(rest), n)) <= 2 * n,
 ) {
-    split = quotient_and_remainder_rebuild_dividend(power_of_two(power_of_two(k)), power_of_two_is_positive(power_of_two(k)), a = n);
+    split = quotient_and_remainder_rebuild_dividend(n, power_of_two(power_of_two(k)), power_of_two_is_positive(power_of_two(k)));
     inner = length_below_bounds_number(k, n, some, _);
     step: length_fuel(k, .Successor(rest), n) == length_below(k, n) = congruence(
         function (h: Natural) -> Natural {
@@ -241,7 +241,7 @@ high_part_leaves_enough_fuel = function (
 ) -> natural_total_quotient(n, power_of_two(power_of_two(k))) <= rest {
     H = power_of_two(power_of_two(k));
     high = natural_total_quotient(n, H);
-    split = quotient_and_remainder_rebuild_dividend(H, power_of_two_is_positive(power_of_two(k)), a = n);
+    split = quotient_and_remainder_rebuild_dividend(n, H, power_of_two_is_positive(power_of_two(k)));
     wide = power_of_two_of_positive_is_at_least_two(power_of_two(k), power_of_two_is_positive(k));
     twice = natural_product_keeps_less_or_equal(2, H, high, wide);
     turn = natural_product_is_commutative(H, high);
@@ -261,7 +261,7 @@ length_fuel_step_bounds_high_number = function (
     above: power_of_two(length_fuel(k, .Successor(rest), n)) <= 2 * n,
 ) {
     H = power_of_two(power_of_two(k));
-    split = quotient_and_remainder_rebuild_dividend(H, power_of_two_is_positive(power_of_two(k)), a = n);
+    split = quotient_and_remainder_rebuild_dividend(n, H, power_of_two_is_positive(power_of_two(k)));
     high = natural_total_quotient(n, H);
     Lh = length_fuel(k, rest, high);
     step: length_fuel(k, .Successor(rest), n) == power_of_two(k) + Lh = transitivity(
@@ -676,7 +676,7 @@ public shifts_keep_at_most_with_room = function (
 // Over Natural, with binary_logarithm(n, d) written u - v: u + bias <= field + v, and
 // the two are equal where the field is above 1.
 
-field_is_biased_logarithm_at_least_one = function (precision: Precision, n: Natural, d: Natural, y: Integer = _, at: binary_logarithm(n, d) + .NonNegative(bias(precision)) == y)
+field_is_biased_logarithm_at_least_one = function (precision: Precision, n: Natural, d: Natural, y: Integer, at: binary_logarithm(n, d) + .NonNegative(bias(precision)) == y)
     -> field_of(precision, n, d) == magnitude(integer_maximum(y, 1)) {
     congruence(function (h: Integer) -> Natural { magnitude(integer_maximum(h, 1)) }, at)
 };
@@ -684,11 +684,11 @@ field_is_biased_logarithm_at_least_one = function (precision: Precision, n: Natu
 public field_is_at_least_one = function (precision: Precision, n: Natural, d: Natural) -> 1 <= field_of(precision, n, d) {
     match binary_logarithm(n, d) + .NonNegative(bias(precision)) {
         .NonNegative(a) {
-            step = field_is_biased_logarithm_at_least_one(precision, n, d, _, y = .NonNegative(a));
+            step = field_is_biased_logarithm_at_least_one(precision, n, d, .NonNegative(a), _);
             _
         }
         .Negative(p) {
-            step = field_is_biased_logarithm_at_least_one(precision, n, d, _, y = .Negative(p));
+            step = field_is_biased_logarithm_at_least_one(precision, n, d, .Negative(p), _);
             _
         }
     }
@@ -698,11 +698,11 @@ public field_is_at_least_biased_logarithm = function (precision: Precision, n: N
     -> u + bias(precision) <= field_of(precision, n, d) + v {
     match binary_logarithm(n, d) + .NonNegative(bias(precision)) {
         .NonNegative(a) {
-            step = field_is_biased_logarithm_at_least_one(precision, n, d, _, y = .NonNegative(a));
+            step = field_is_biased_logarithm_at_least_one(precision, n, d, .NonNegative(a), _);
             _
         }
         .Negative(p) {
-            step = field_is_biased_logarithm_at_least_one(precision, n, d, _, y = .Negative(p));
+            step = field_is_biased_logarithm_at_least_one(precision, n, d, .Negative(p), _);
             _
         }
     }
@@ -719,11 +719,11 @@ public field_above_one_is_biased_logarithm = function (
 ) -> u + bias(precision) == field_of(precision, n, d) + v {
     match binary_logarithm(n, d) + .NonNegative(bias(precision)) {
         .NonNegative(a) {
-            step = field_is_biased_logarithm_at_least_one(precision, n, d, _, y = .NonNegative(a));
+            step = field_is_biased_logarithm_at_least_one(precision, n, d, .NonNegative(a), _);
             _
         }
         .Negative(p) {
-            step = field_is_biased_logarithm_at_least_one(precision, n, d, _, y = .Negative(p));
+            step = field_is_biased_logarithm_at_least_one(precision, n, d, .Negative(p), _);
             _
         }
     }
@@ -742,7 +742,7 @@ public normal_field_is_biased_logarithm = function (
 ) -> u + bias(precision) == field_of(precision, n, d) + v {
     match binary_logarithm(n, d) + .NonNegative(bias(precision)) {
         .NonNegative(a) {
-            step = field_is_biased_logarithm_at_least_one(precision, n, d, _, y = .NonNegative(a));
+            step = field_is_biased_logarithm_at_least_one(precision, n, d, .NonNegative(a), _);
             _
         }
         .Negative(p) { absurd() }
@@ -864,7 +864,7 @@ public scaled_ratio_above_field_one_has_all_digits = function (precision: Precis
 // which a hole does not take apart where they are no constructors: the three
 // below name its three cases.
 
-nearest_increment_unfolds = function (negative: Natural, q: Natural, r: Natural, D: Natural, h: Natural = _, at: truncated_difference(2 * r, D) == h)
+nearest_increment_unfolds = function (negative: Natural, q: Natural, r: Natural, D: Natural, h: Natural, at: truncated_difference(2 * r, D) == h)
     -> round_increment(.Nearest, negative, q, r, D) == match h {
             .Zero {
                 match truncated_difference(D, 2 * r) {
@@ -892,12 +892,12 @@ nearest_increment_unfolds = function (negative: Natural, q: Natural, r: Natural,
 
 public nearest_rounds_up_past_half = function (negative: Natural, q: Natural, r: Natural, D: Natural, above: D < 2 * r)
     -> round_increment(.Nearest, negative, q, r, D) == 1 {
-    nearest_increment_unfolds(negative, q, r, D, _, h = .Successor(truncated_difference(2 * r, .Successor(D))))
+    nearest_increment_unfolds(negative, q, r, D, .Successor(truncated_difference(2 * r, .Successor(D))), _)
 };
 
 public nearest_rounds_down_below_half = function (negative: Natural, q: Natural, r: Natural, D: Natural, below: 2 * r < D)
     -> round_increment(.Nearest, negative, q, r, D) == 0 {
-    first = nearest_increment_unfolds(negative, q, r, D, _, h = 0);
+    first = nearest_increment_unfolds(negative, q, r, D, 0, _);
     more: truncated_difference(D, 2 * r) == .Successor(truncated_difference(D, .Successor(2 * r))) = _;
     second = congruence(
         function (k: Natural) -> Natural {
@@ -913,7 +913,7 @@ public nearest_rounds_down_below_half = function (negative: Natural, q: Natural,
 
 public nearest_tie_rounds_to_even = function (negative: Natural, q: Natural, r: Natural, D: Natural = _, tie: 2 * r == D)
     -> round_increment(.Nearest, negative, q, r, D) == natural_total_remainder(q, 2) {
-    first = nearest_increment_unfolds(negative, q, r, D, _, h = 0);
+    first = nearest_increment_unfolds(negative, q, r, D, 0, _);
     none: truncated_difference(D, 2 * r) == 0 = _;
     second = congruence(
         function (k: Natural) -> Natural {
@@ -1073,7 +1073,7 @@ public increment_reads_only_ratio = function (
                         .Zero {
                             tie1: 2 * r1 == D1 = _;
                             scaled = congruence(function (m) { m * D2 }, tie1);
-                            tie2 = natural_positive_factor_cancels_from_equality(D1, _, pos1, a = 2 * r2, b = D2);
+                            tie2 = natural_positive_factor_cancels_from_equality(2 * r2, D1, _, pos1, b = D2);
                             transitivity(nearest_tie_rounds_to_even(negative, q, r1, tie1), symmetry(nearest_tie_rounds_to_even(negative, q, r2, tie2)))
                         }
                         .Successor(_) {
@@ -1149,7 +1149,7 @@ public increment_reads_only_ratio = function (
 // where they are below those of an infinity, and the overflow where they are
 // not: a match on that comparison, which each of the two below names.
 
-rounded_magnitude_unfolds = function (precision: Precision, mode: Mode, negative: Natural, n: Natural, d: Natural, h: Natural = _, at: truncated_difference(exponent_top(precision) * power_of_two(fraction_bits(precision)), truncated_difference(field_of(precision, n, d), 1) * power_of_two(fraction_bits(precision)) + { natural_total_quotient(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))) + round_increment(mode, negative, natural_total_quotient(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), natural_total_remainder(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))) }) == h)
+rounded_magnitude_unfolds = function (precision: Precision, mode: Mode, negative: Natural, n: Natural, d: Natural, h: Natural, at: truncated_difference(exponent_top(precision) * power_of_two(fraction_bits(precision)), truncated_difference(field_of(precision, n, d), 1) * power_of_two(fraction_bits(precision)) + { natural_total_quotient(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))) + round_increment(mode, negative, natural_total_quotient(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), natural_total_remainder(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))) }) == h)
     -> round_magnitude(precision, mode, negative, n, d) == match match h { .Zero { Natural.Zero } .Successor(_) { Natural.Successor(.Zero) } } {
             .Zero { overflow(precision, mode, negative) }
             .Successor(_) { truncated_difference(field_of(precision, n, d), 1) * power_of_two(fraction_bits(precision)) + { natural_total_quotient(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))) + round_increment(mode, negative, natural_total_quotient(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), natural_total_remainder(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))) } }
@@ -1167,12 +1167,12 @@ rounded_magnitude_unfolds = function (precision: Precision, mode: Mode, negative
 
 public rounded_magnitude_bits_are_kept_digits = function (precision: Precision, mode: Mode, negative: Natural, n: Natural, d: Natural, fits: truncated_difference(field_of(precision, n, d), 1) * power_of_two(fraction_bits(precision)) + { natural_total_quotient(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))) + round_increment(mode, negative, natural_total_quotient(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), natural_total_remainder(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))) } < exponent_top(precision) * power_of_two(fraction_bits(precision)))
     -> round_magnitude(precision, mode, negative, n, d) == truncated_difference(field_of(precision, n, d), 1) * power_of_two(fraction_bits(precision)) + { natural_total_quotient(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))) + round_increment(mode, negative, natural_total_quotient(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), natural_total_remainder(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))) } {
-    rounded_magnitude_unfolds(precision, mode, negative, n, d, _, h = .Successor(truncated_difference(exponent_top(precision) * power_of_two(fraction_bits(precision)), .Successor(truncated_difference(field_of(precision, n, d), 1) * power_of_two(fraction_bits(precision)) + { natural_total_quotient(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))) + round_increment(mode, negative, natural_total_quotient(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), natural_total_remainder(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))) }))))
+    rounded_magnitude_unfolds(precision, mode, negative, n, d, .Successor(truncated_difference(exponent_top(precision) * power_of_two(fraction_bits(precision)), .Successor(truncated_difference(field_of(precision, n, d), 1) * power_of_two(fraction_bits(precision)) + { natural_total_quotient(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))) + round_increment(mode, negative, natural_total_quotient(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), natural_total_remainder(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))) }))), _)
 };
 
 public rounded_magnitude_past_top_overflows = function (precision: Precision, mode: Mode, negative: Natural, n: Natural, d: Natural, past: exponent_top(precision) * power_of_two(fraction_bits(precision)) <= truncated_difference(field_of(precision, n, d), 1) * power_of_two(fraction_bits(precision)) + { natural_total_quotient(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))) + round_increment(mode, negative, natural_total_quotient(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), natural_total_remainder(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))) })
     -> round_magnitude(precision, mode, negative, n, d) == overflow(precision, mode, negative) {
-    rounded_magnitude_unfolds(precision, mode, negative, n, d, _, h = 0)
+    rounded_magnitude_unfolds(precision, mode, negative, n, d, 0, _)
 };
 
 // ---- The value of the bits -------------------------------------------------
@@ -1181,7 +1181,7 @@ public rounded_magnitude_past_top_overflows = function (precision: Precision, mo
 
 public assembled_bits_give_back_their_fields = function (
     precision: Precision,
-    e: Natural = _,
+    e: Natural,
     f: Natural = _,
     small: f < power_of_two(fraction_bits(precision)),
     fits: e * power_of_two(fraction_bits(precision)) + f < exponent_top(precision) * power_of_two(fraction_bits(precision)),
@@ -1349,7 +1349,7 @@ public value_of_kept_digits_at_field = function (
                     whole: K == power_of_two(.Successor(fraction_bits(precision))) = _;
                     e = Natural.Successor(F);
                     same: truncated_difference(F, 1) * power_of_two(fraction_bits(precision)) + K == e * power_of_two(fraction_bits(precision)) + 0 = _;
-                    fields = assembled_bits_give_back_their_fields(precision, power_of_two_is_positive(fraction_bits(precision)), _, e = e);
+                    fields = assembled_bits_give_back_their_fields(precision, e, power_of_two_is_positive(fraction_bits(precision)), _);
                     exponent = transitivity(congruence(function (k) { exponent_field(precision, k) }, same), fields.exponent);
                     fraction = transitivity(congruence(function (k) { fraction_field(precision, k) }, same), fields.fraction);
                     sign = transitivity(congruence(function (k) { sign_bit(precision, k) }, same), fields.sign);
@@ -1371,7 +1371,7 @@ public value_of_kept_digits_at_field = function (
                     // the hidden digit.
                     f = truncated_difference(K, power_of_two(fraction_bits(precision)));
                     same: truncated_difference(F, 1) * power_of_two(fraction_bits(precision)) + K == F * power_of_two(fraction_bits(precision)) + f = _;
-                    fields = assembled_bits_give_back_their_fields(precision, _, _, e = F, f = f);
+                    fields = assembled_bits_give_back_their_fields(precision, F, _, _, f = f);
                     exponent = transitivity(congruence(function (k) { exponent_field(precision, k) }, same), fields.exponent);
                     fraction = transitivity(congruence(function (k) { fraction_field(precision, k) }, same), fields.fraction);
                     sign = transitivity(congruence(function (k) { sign_bit(precision, k) }, same), fields.sign);
@@ -1398,7 +1398,7 @@ public value_of_subnormal_kept_digits = function (precision: Precision, K: Natur
         .Single { _ }
         .Double { _ }
     };
-    fields = assembled_bits_give_back_their_fields(precision, small, fits, e = 0);
+    fields = assembled_bits_give_back_their_fields(precision, 0, small, fits);
     digits = subnormal_digits_are_fraction_field(precision, K, fields.exponent);
     significand_value: significand(precision, K) == K = _;
     first = unsigned_value_is_scaled_significand(precision, K, fields.sign);
@@ -1414,7 +1414,7 @@ public value_of_subnormal_kept_digits = function (precision: Precision, K: Natur
 public kept_most = function (precision: Precision, mode: Mode, negative: Natural, n: Natural, d: Natural, some_n: 0 < n, some_d: 0 < d)
     -> natural_total_quotient(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))) + round_increment(mode, negative, natural_total_quotient(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), natural_total_remainder(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))) <= power_of_two(.Successor(fraction_bits(precision))) {
     positive = natural_product_of_positives_is_positive(d, power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision))), some_d, power_of_two_is_positive(truncated_difference(field_of(precision, n, d), point_of(precision))));
-    split = quotient_and_remainder_rebuild_dividend(d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision))), positive, a = n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))));
+    split = quotient_and_remainder_rebuild_dividend(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision))), positive);
     high = scaled_ratio_fits_in_digits(precision, n, d, some_n, some_d);
     bit = increment_is_at_most_one(mode, negative, natural_total_quotient(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), natural_total_remainder(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision))));
     turn = natural_product_is_commutative(power_of_two(.Successor(fraction_bits(precision))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision))));
@@ -1433,7 +1433,7 @@ public full_ratio_keeps_hidden_digit = function (
     full: d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision))) * power_of_two(fraction_bits(precision)) <= n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))),
 ) -> power_of_two(fraction_bits(precision)) <= natural_total_quotient(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))) + round_increment(mode, negative, natural_total_quotient(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), natural_total_remainder(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))) {
     positive = natural_product_of_positives_is_positive(d, power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision))), some_d, power_of_two_is_positive(truncated_difference(field_of(precision, n, d), point_of(precision))));
-    split = quotient_and_remainder_rebuild_dividend(d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision))), positive, a = n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))));
+    split = quotient_and_remainder_rebuild_dividend(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision))), positive);
     turn = natural_product_is_commutative(power_of_two(fraction_bits(precision)), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision))));
     small = common_factor_cancels_from_less(power_of_two(fraction_bits(precision)), .Successor(natural_total_quotient(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision))))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision))), _);
     _
@@ -1534,7 +1534,7 @@ scaled_kept = function (precision: Precision, mode: Mode, negative: Natural, n: 
 nearest_kept_digits_are_within_half = function (precision: Precision, negative: Natural, n: Natural, d: Natural, some_d: 0 < d)
     -> RationalLessOrEqual(rational_absolute(rational_difference(rational_fraction(.NonNegative(natural_total_quotient(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))) + round_increment(.Nearest, negative, natural_total_quotient(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), natural_total_remainder(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision))))), 1), rational_fraction(.NonNegative(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d)))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))))), rational_fraction(1, 2)) {
     positive_b = natural_product_of_positives_is_positive(d, power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision))), some_d, power_of_two_is_positive(truncated_difference(field_of(precision, n, d), point_of(precision))));
-    split = quotient_and_remainder_rebuild_dividend(d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision))), positive_b, a = n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))));
+    split = quotient_and_remainder_rebuild_dividend(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision))), positive_b);
     close = nearest_increment_is_within_half(negative, natural_total_quotient(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), natural_total_remainder(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision))), split.below);
     spread = natural_product_distributes_over_left_sum(natural_total_quotient(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), round_increment(.Nearest, negative, natural_total_quotient(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), natural_total_remainder(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision))));
     negated = rational_negation_of_fraction_negates_top(.NonNegative(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d)))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision))));
@@ -2287,7 +2287,7 @@ representable_ratio_leaves_no_remainder = function (
             left = transitivity(shift_twice_is_shift_by_sum(n, truncated_difference(point_of(precision), field_of(precision, n, d)), field_of(precision, n, d)), congruence(function (k) { n * power_of_two(k) }, up));
             right = transitivity(product_swaps_last_two_factors(M, d, power_of_two(field_of(precision, n, d))), congruence(function (k) { k * d }, whole));
             same: n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))) * power_of_two(field_of(precision, n, d)) == M * d * power_of_two(field_of(precision, n, d)) = transitivity(left, transitivity(rep, symmetry(right)));
-            first = natural_positive_factor_cancels_from_equality(power_of_two(field_of(precision, n, d)), same, power_of_two_is_positive(field_of(precision, n, d)), a = n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), b = M * d);
+            first = natural_positive_factor_cancels_from_equality(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), power_of_two(field_of(precision, n, d)), same, power_of_two_is_positive(field_of(precision, n, d)), b = M * d);
             transitivity(first, congruence(function (k) { M * k }, symmetry(b_is)))
         }
         .Successor(t1) {
@@ -2304,7 +2304,7 @@ representable_ratio_leaves_no_remainder = function (
             right5 = product_swaps_last_two_factors(M, d, power_of_two(field_of(precision, n, d)));
             right6 = congruence(function (k) { k * d }, whole);
             same: n * power_of_two(point_of(precision)) == M * { d * power_of_two(.Successor(t1)) } * power_of_two(point_of(precision)) = _;
-            first = natural_positive_factor_cancels_from_equality(power_of_two(point_of(precision)), same, power_of_two_is_positive(point_of(precision)), a = n, b = M * { d * power_of_two(.Successor(t1)) });
+            first = natural_positive_factor_cancels_from_equality(n, power_of_two(point_of(precision)), same, power_of_two_is_positive(point_of(precision)), b = M * { d * power_of_two(.Successor(t1)) });
             transitivity(t_is, first)
         }
     }
@@ -2426,8 +2426,8 @@ public division_reads_only_ratio = function (
     quotient: natural_total_quotient(t1, b1) == natural_total_quotient(t2, b2),
     remainder: natural_total_remainder(t1, b1) * b2 == natural_total_remainder(t2, b2) * b1,
 ) {
-    one = quotient_and_remainder_rebuild_dividend(b1, pos1, a = t1);
-    two = quotient_and_remainder_rebuild_dividend(b2, pos2, a = t2);
+    one = quotient_and_remainder_rebuild_dividend(t1, b1, pos1);
+    two = quotient_and_remainder_rebuild_dividend(t2, b2, pos2);
     D = b1 * b2;
     // t1 b2 = q1 D + r1 b2, and t2 b1 = q2 D + r2 b1.
     a1 = congruence(function (k) { k * b2 }, one.same);
@@ -3332,7 +3332,7 @@ public flipping_sign_bit_negates_value = function (precision: Precision, b: Natu
             at = transitivity(parts.whole, turn);
             negative = setting_sign_bit_negates_value(precision, u, parts.low);
             of_b = transitivity(congruence(function (k) { value(precision, k) }, at), negative.value);
-            back = transitivity(symmetry(rational_negation_twice_is_itself(x = value(precision, u))), congruence(function (v) { rational_negation(v) }, symmetry(of_b)));
+            back = transitivity(symmetry(rational_negation_twice_is_itself(value(precision, u))), congruence(function (v) { rational_negation(v) }, symmetry(of_b)));
             (
                 transitivity(congruence(function (k) { value(precision, k) }, parts.shape), back),
                 transitivity(
@@ -5426,7 +5426,7 @@ integer_square_root_step_adds_zero_bit = function (
 integer_square_root_step_adds_one_bit = function (
     k1: Natural,
     x: Natural,
-    z: Natural = _,
+    z: Natural,
     high: natural_total_quotient(x, 4) < { integer_square_root(k1, natural_total_quotient(x, 4)) + 1 } * { integer_square_root(k1, natural_total_quotient(x, 4)) + 1 },
     at: truncated_difference(x + 1, { 2 * integer_square_root(k1, natural_total_quotient(x, 4)) + 1 } * { 2 * integer_square_root(k1, natural_total_quotient(x, 4)) + 1 }) == .Successor(z),
 ) -> (
@@ -5458,7 +5458,7 @@ public integer_square_root_bounds_number = function (k: Natural, x: Natural, fit
             rest = self(k1, natural_total_quotient(x, 4), quarter_fits_in_two_fewer_bits(k1, x, fits));
             match truncated_difference(x + 1, { 2 * r + 1 } * { 2 * r + 1 }) {
                 .Zero { integer_square_root_step_adds_zero_bit(k1, x, rest.low, _) }
-                .Successor(z) { integer_square_root_step_adds_one_bit(k1, x, rest.high, _, z = z) }
+                .Successor(z) { integer_square_root_step_adds_one_bit(k1, x, z, rest.high, _) }
             }
         }
     }
@@ -5869,7 +5869,7 @@ kept_bits_scale_is_next_field = function (
     f = truncated_difference(K, power_of_two(fb));
     unfold: .Successor(G) * power_of_two(fb) == power_of_two(fb) + G * power_of_two(fb) = .Reflexivity;
     same: b == .Successor(G) * power_of_two(fb) + f = _;
-    fields = assembled_bits_give_back_their_fields(precision, _, _, e = .Successor(G), f = f);
+    fields = assembled_bits_give_back_their_fields(precision, .Successor(G), _, _, f = f);
     exponent = transitivity(congruence(function (k) { exponent_field(precision, k) }, same), fields.exponent);
     digits = normal_significand_adds_hidden_digit(precision, b, exponent);
     transitivity(digits.scale, exponent)
@@ -5886,7 +5886,7 @@ carried_kept_bits_scale_skips_field = function (
     b = G * power_of_two(fb) + K;
     unfold: .Successor(.Successor(G)) * power_of_two(fb) == power_of_two(fb) + { power_of_two(fb) + G * power_of_two(fb) } = .Reflexivity;
     same: b == .Successor(.Successor(G)) * power_of_two(fb) + 0 = _;
-    fields = assembled_bits_give_back_their_fields(precision, power_of_two_is_positive(fb), _, e = .Successor(.Successor(G)));
+    fields = assembled_bits_give_back_their_fields(precision, .Successor(.Successor(G)), power_of_two_is_positive(fb), _);
     exponent = transitivity(congruence(function (k) { exponent_field(precision, k) }, same), fields.exponent);
     digits = normal_significand_adds_hidden_digit(precision, b, exponent);
     transitivity(digits.scale, exponent)
@@ -6410,7 +6410,7 @@ root_kept_up = function (
     clear: a < sign_place(precision),
     finite: Finite(precision, a),
     nonzero: class_of(precision, a) != .Zero,
-    z: Natural = _,
+    z: Natural,
     at: truncated_difference(truncated_difference(root_square(precision, a), root_floor(precision, a) * root_floor(precision, a)), root_floor(precision, a)) == .Successor(z),
 ) -> (
     finite: Finite(precision, root_bits(precision, a)),
@@ -6495,7 +6495,7 @@ public root_midpoint = function (
     q = root_floor(precision, a);
     match truncated_difference(truncated_difference(root_square(precision, a), q * q), q) {
         .Zero { root_kept_floor(precision, a, clear, finite, nonzero, _) }
-        .Successor(z) { root_kept_up(precision, a, clear, finite, nonzero, _, z = z) }
+        .Successor(z) { root_kept_up(precision, a, clear, finite, nonzero, z, _) }
     }
 };
 

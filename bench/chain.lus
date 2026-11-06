@@ -17,7 +17,7 @@ chain = std.chain;
 report = bench.report;
 
 // A list of length zero is empty.
-nil_of = function (items: List(u64) = _, none: length(items) == 0) -> items == .Nil {
+nil_of = function (items: List(u64), none: length(items) == 0) -> items == .Nil {
     match items {
         .Nil { .Reflexivity }
         .Prepend(head, tail) { absurd() }
@@ -40,7 +40,7 @@ rest_of = function (items: List(u64)) -> List(u64) {
     }
 };
 
-unfold = function (items: List(u64) = _, some: 0 < length(items))
+unfold = function (items: List(u64), some: 0 < length(items))
     -> items == .Prepend(first_of(items), rest_of(items)) {
     match items {
         .Nil { absurd() }
@@ -90,12 +90,12 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
         ) {
             .Yes = 0 < n else {
                 .No {
-                    empty = cast(Family = function (l) { Stack(l) }, value = stack, equal = nil_of(_, items = items));
+                    empty = cast(Family = function (l) { Stack(l) }, value = stack, equal = nil_of(items, _));
                     chain.deallocate(stack = empty);
                     sum
                 }
             };
-            whole = cast(Family = function (l) { Stack(l) }, value = stack, equal = unfold(_, items = items));
+            whole = cast(Family = function (l) { Stack(l) }, value = stack, equal = unfold(items, _));
             less = shorter(items, _);
             (got, stack = rest) = chain.pop(stack = whole);
             self(n = n - 1, stack = rest, sum = wrapping_sum(a = sum, b = got).sum, items = rest_of(items))

@@ -123,10 +123,10 @@ kept: Allocator = .Allocator(
     resize,
     deallocate = take_back,
     deallocate_array = take_back_array,
+    split,
     join,
     leak,
     home = function (here) { heap_instance },
-    split = split,
 );
 
 main = function (host: Host(.Nil)) -> (host: Host(_)) {

@@ -204,7 +204,7 @@ items_from_inside_start_with_item = function (T: Type = _, items: List(T), index
 // A claim of an order of lists holds of two lists equal to the two it holds of.
 less_of_equal_lists = function (
     T: Type = _,
-    order: Order(List(T)) = _,
+    order: Order(List(T)),
     a: List(T) = _,
     b: List(T) = _,
     c: List(T) = _,
@@ -290,7 +290,7 @@ decide_order_from = function (
                 .Yes {
                     right_goes_on = items_from_inside_start_with_item(R, index, _);
                     first: orders.list(item.order).Less(List.Nil, List.Prepend(nth(R, index, _), drop(.Successor(index), R))) = .Unit;
-                    (comparison = .Less(proof = less_of_equal_lists(first, symmetry(left_ends), symmetry(right_goes_on), order = orders.list(item.order))))
+                    (comparison = .Less(proof = less_of_equal_lists(orders.list(item.order), first, symmetry(left_ends), symmetry(right_goes_on))))
                 }
             }
         }
@@ -300,7 +300,7 @@ decide_order_from = function (
                 .No {
                     right_ends = items_from_end_are_none(R, index, _);
                     first: orders.list(item.order).Less(List.Nil, List.Prepend(nth(L, index, _), drop(.Successor(index), L))) = .Unit;
-                    (comparison = .Greater(proof = less_of_equal_lists(first, symmetry(right_ends), symmetry(left_goes_on), order = orders.list(item.order))))
+                    (comparison = .Greater(proof = less_of_equal_lists(orders.list(item.order), first, symmetry(right_ends), symmetry(left_goes_on))))
                 }
                 .Yes {
                     right_goes_on = items_from_inside_start_with_item(R, index, _);
@@ -312,24 +312,24 @@ decide_order_from = function (
                                 List.Prepend(nth(L, index, _), drop(.Successor(index), L)),
                                 List.Prepend(nth(R, index, _), drop(.Successor(index), R)),
                             ) = .Left(orders.equal_right_keeps_less(
+                                item.order,
                                 nth(L, index, _),
                                 orders.equal_left_keeps_less(b, smaller, at_left, order = item.order),
                                 at_right,
-                                order = item.order,
                             ));
-                            (comparison = .Less(proof = less_of_equal_lists(here, symmetry(left_goes_on), symmetry(right_goes_on), order = orders.list(item.order))))
+                            (comparison = .Less(proof = less_of_equal_lists(orders.list(item.order), here, symmetry(left_goes_on), symmetry(right_goes_on))))
                         }
                         .Greater(proof = larger) {
                             here: orders.list(item.order).Less(
                                 List.Prepend(nth(R, index, _), drop(.Successor(index), R)),
                                 List.Prepend(nth(L, index, _), drop(.Successor(index), L)),
                             ) = .Left(orders.equal_right_keeps_less(
+                                item.order,
                                 nth(R, index, _),
                                 orders.equal_left_keeps_less(a, larger, at_right, order = item.order),
                                 at_left,
-                                order = item.order,
                             ));
-                            (comparison = .Greater(proof = less_of_equal_lists(here, symmetry(right_goes_on), symmetry(left_goes_on), order = orders.list(item.order))))
+                            (comparison = .Greater(proof = less_of_equal_lists(orders.list(item.order), here, symmetry(right_goes_on), symmetry(left_goes_on))))
                         }
                         .Equal(proof = tie) {
                             same_item: nth(L, index, _) == nth(R, index, _) = transitivity(symmetry(at_left), transitivity(tie, at_right));
@@ -348,12 +348,12 @@ decide_order_from = function (
                             );
                             match rest {
                                 .Less(proof = smaller) {
-                                    tail = less_of_equal_lists(smaller, left_next, right_next, order = orders.list(item.order));
+                                    tail = less_of_equal_lists(orders.list(item.order), smaller, left_next, right_next);
                                     here: orders.list(item.order).Less(
                                         List.Prepend(nth(L, index, _), drop(.Successor(index), L)),
                                         List.Prepend(nth(R, index, _), drop(.Successor(index), R)),
                                     ) = .Right((same_item, tail));
-                                    (comparison = .Less(proof = less_of_equal_lists(here, symmetry(left_goes_on), symmetry(right_goes_on), order = orders.list(item.order))))
+                                    (comparison = .Less(proof = less_of_equal_lists(orders.list(item.order), here, symmetry(left_goes_on), symmetry(right_goes_on))))
                                 }
                                 .Equal(proof = same) {
                                     tail: drop(.Successor(index), L) == drop(.Successor(index), R) =
@@ -362,12 +362,12 @@ decide_order_from = function (
                                     (comparison = .Equal(proof = transitivity(left_goes_on, transitivity(whole, symmetry(right_goes_on)))))
                                 }
                                 .Greater(proof = larger) {
-                                    tail = less_of_equal_lists(larger, right_next, left_next, order = orders.list(item.order));
+                                    tail = less_of_equal_lists(orders.list(item.order), larger, right_next, left_next);
                                     here: orders.list(item.order).Less(
                                         List.Prepend(nth(R, index, _), drop(.Successor(index), R)),
                                         List.Prepend(nth(L, index, _), drop(.Successor(index), L)),
                                     ) = .Right((symmetry(same_item), tail));
-                                    (comparison = .Greater(proof = less_of_equal_lists(here, symmetry(right_goes_on), symmetry(left_goes_on), order = orders.list(item.order))))
+                                    (comparison = .Greater(proof = less_of_equal_lists(orders.list(item.order), here, symmetry(right_goes_on), symmetry(left_goes_on))))
                                 }
                             }
                         }

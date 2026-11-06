@@ -452,7 +452,7 @@ public rational_sum_is_commutative = function (x: Rational, y: Rational) -> rati
     )
 };
 
-public rational_sum_with_zero_is_itself = function (x: Rational = _) -> rational_sum(x, .Zero) == x {
+public rational_sum_with_zero_is_itself = function (x: Rational) -> rational_sum(x, .Zero) == x {
     tops: rational_top(x) * Integer.NonNegative(1) + 0 * Integer.NonNegative(rational_bottom(x)) == rational_top(x) = _;
     bottoms: rational_bottom(x) * 1 == rational_bottom(x) = _;
     transitivity(
@@ -875,7 +875,7 @@ public rational_bottom_of_negation_is_bottom = function (x: Rational) -> rationa
     }
 };
 
-public rational_negation_twice_is_itself = function (x: Rational = _) -> rational_negation(rational_negation(x)) == x {
+public rational_negation_twice_is_itself = function (x: Rational) -> rational_negation(rational_negation(x)) == x {
     match x {
         .Zero { .Reflexivity }
         .Positive(p) { .Reflexivity }
@@ -1024,7 +1024,7 @@ public rational_absolute_passes_nonnegative_factor = function (x: Rational, w: R
 // product of two such rationals is at or above zero.
 public rational_adding_nonnegative_does_not_decrease = function (x: Rational, z: Rational, at_least: RationalLessOrEqual(.Zero, z)) -> RationalLessOrEqual(x, rational_sum(x, z)) {
     step = rational_sum_keeps_less_or_equal(.Zero, z, x, at_least);
-    left = transitivity(rational_sum_is_commutative(.Zero, x), rational_sum_with_zero_is_itself(x = x));
+    left = transitivity(rational_sum_is_commutative(.Zero, x), rational_sum_with_zero_is_itself(x));
     right = rational_sum_is_commutative(z, x);
     cast(
         Family = function (b) { RationalLessOrEqual(x, b) },

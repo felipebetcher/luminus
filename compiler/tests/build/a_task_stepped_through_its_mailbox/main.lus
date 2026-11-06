@@ -159,7 +159,7 @@ by_hand = function (
     // The first wake: the task asks its first sleep, with the driver's half
     // of the task's mirror, which the words carry.
     .Words(fresh = fresh_half) = words;
-    .Ok(value = (stepped = one)) = step(at = word, woken = .First(saw, stake = whole, fresh = fresh_half), same = .Reflexivity, thread = thread) else {
+    .Ok(value = (stepped = one)) = step(at = word, same = .Reflexivity, woken = .First(saw, stake = whole, fresh = fresh_half), thread = thread) else {
         .Error(reason) { .Error(reason) }
     };
     .WaitSleep(box, operation = operation, bound = bound, access = asked, parking = .Parking(s = s, wake = wake, fill = fill, answer = a1, half = h1, ticket = t1, m = m, parked = p1, stake = k1)) = one else {
@@ -175,7 +175,7 @@ by_hand = function (
     .Unstopped = still1;
     (half = g1, waking = w1) = driver.answer(kind = .Sleep, operation, bound, box, s, wake, fill, fact = a1, half = h1, ticket = t1, empty = e1, reply = r1);
     // The second wake: the task asks its second sleep.
-    .Ok(value = (stepped = two)) = step(at = word, woken = .Again(s, wake, half = g1, ticket = w1, m, parked = p1, stake = k1), same = .Reflexivity, thread = thread) else {
+    .Ok(value = (stepped = two)) = step(at = word, same = .Reflexivity, woken = .Again(s, wake, half = g1, ticket = w1, m, parked = p1, stake = k1), thread = thread) else {
         .Error(reason) { .Error(reason) }
     };
     .WaitSleep(box = box2, operation = op2, bound = bound2, access = asked2, parking = .Parking(s = s2, wake = wake2, fill = fill2, answer = a2, half = h2, ticket = t2, m = m2, parked = p2, stake = k2)) = two else {
@@ -191,7 +191,7 @@ by_hand = function (
     .Unstopped = still2;
     (half = g2, waking = w2) = driver.answer(kind = .Sleep, operation = op2, bound = bound2, box = box2, s = s2, wake = wake2, fill = fill2, fact = a2, half = h2, ticket = t2, empty = e2, reply = r2);
     // The third wake: the task ends.
-    .Ok(value = (stepped = three)) = step(at = word, woken = .Again(s = s2, wake = wake2, half = g2, ticket = w2, m = m2, parked = p2, stake = k2), same = .Reflexivity, thread = thread) else {
+    .Ok(value = (stepped = three)) = step(at = word, same = .Reflexivity, woken = .Again(s = s2, wake = wake2, half = g2, ticket = w2, m = m2, parked = p2, stake = k2), thread = thread) else {
         .Error(reason) { .Error(reason) }
     };
     .Ended(task = ended_task) = three else {

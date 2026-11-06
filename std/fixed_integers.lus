@@ -1063,7 +1063,7 @@ public division_of_fixed_integer = function (sign: constant Sign, width: constan
 
 public remainder_of_fixed_integer = function (sign: constant Sign, width: constant Width) -> Remainder(FixedInteger(sign, width)) {
     .Remainder(
-        remainder = function (a, b, owes = owes) { exact_remainder(a, b, owes) },
+        remainder = function (a, b, owes) { exact_remainder(a, b, owes) },
         Owes = function (a, b) { (nonzero: NotZero(b), divides: Divides(a, b)) },
     )
 };

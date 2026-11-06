@@ -42,7 +42,7 @@ places = function (
     ) {
         .Yes = i < count else {
             .No {
-                spare = data.no_spare(_, cells = contents(xs), k = truncated_difference(count, i));
+                spare = data.no_spare(contents(xs), _, k = truncated_difference(count, i));
                 filled: Filled(cells) = data.filled_of(xs, _, transitivity(cells_ok, spare), _);
                 (cells)
             }
@@ -54,7 +54,7 @@ places = function (
         mutable values[i] = value;
         after = i + 1;
         grown = length_of_append_is_sum_of_lengths(xs, .Prepend(value, .Nil));
-        added = data.snoc_at(xs, value, _, _, i = i, spare = truncated_difference(count, i), rest = truncated_difference(count, after));
+        added = data.snoc_at(xs, value, i, _, _, spare = truncated_difference(count, i), rest = truncated_difference(count, after));
         step = congruence(function (c) { update(c, i, .Initialized(value)) }, cells_ok, A = List(Content(Place(count))), B = List(Content(Place(count))));
         self(i = after, xs = with_last(xs, value), cells_ok = transitivity(step, added))
     }

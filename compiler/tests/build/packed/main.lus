@@ -42,8 +42,8 @@ main = function (host: Host(.Nil)) -> Exited {
     // Two loads at alignment 1.
     length = bytes.unpack(item = packet.length);
     time = bytes.unpack(item = packet.stamp);
-    same_length = bytes.unpack_pack(T = u32, item = 30);
-    same_time = bytes.unpack_pack(T = u64, item = 11);
+    same_length = bytes.unpack_pack(u32, item = 30);
+    same_time = bytes.unpack_pack(u64, item = 11);
     (to = wide) = convert(x = length, sign = .Unsigned, width = .Bits64);
     (to = kind) = convert(x = packet.kind, sign = .Unsigned, width = .Bits64);
     // 30 + 11 + 1.

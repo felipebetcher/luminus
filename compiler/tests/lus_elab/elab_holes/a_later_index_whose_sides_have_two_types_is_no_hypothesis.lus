@@ -1,12 +1,12 @@
 public Tag = type (n: Natural) {
     T(k: Natural = _): Self(.Successor(k)),
 };
-public Pair = type (n: Natural = _, t: Tag(n)) {
-    Mk(m: Natural = _): Self(.T, n = .Successor(m)),
+public Pair = type (n: Natural, t: Tag(n)) {
+    Mk(m: Natural): Self(.Successor(m), .T),
 };
-public f = function (a: Natural, b: Natural, t: Tag(a + b) = _, x: Pair(t, n = a + b)) -> Natural {
+public f = function (a: Natural, b: Natural, t: Tag(a + b) = _, x: Pair(a + b, t)) -> Natural {
     match x {
-        .Mk(m = m) {
+        .Mk(m) {
             fact: m < a + b = _;
             m
         }

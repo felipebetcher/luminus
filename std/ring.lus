@@ -428,7 +428,7 @@ try_now = function (
         }
         .Sleep {
             halted = halted_by(stop, bound = box.bound);
-            .Reflexivity = every_sleep_operation_is_sleep(operation = asked);
+            .Reflexivity = every_sleep_operation_is_sleep(asked);
             .Go = halted else {
                 .Halt {
                     memory.forget(at = box.operation.pointer);
@@ -443,7 +443,7 @@ try_now = function (
         // that did would wait for the next pass of the loop.
         .Yield {
             halted = halted_by(stop, bound = box.bound);
-            .Reflexivity = every_yield_operation_is_yield(operation = asked);
+            .Reflexivity = every_yield_operation_is_yield(asked);
             .Go = halted else {
                 .Halt {
                     memory.forget(at = box.operation.pointer);
@@ -485,14 +485,14 @@ try_now = function (
                                             (tried)
                                         }
                                         .Error {
-                                            (tried = .Waiting(laid = driver.join_lies_again_with_promise_back(.Asked, back = back), now = .Join(mirror, head, place, here, key, held = back)))
+                                            (tried = .Waiting(laid = driver.join_lies_again_with_promise_back(.Asked, back), now = .Join(mirror, head, place, here, key, held = back)))
                                         }
                                     }
                                 }
                             }
                         }
                         .None {
-                            (tried = .Waiting(laid = driver.join_lies_again_with_promise_back(.Asked, back = back), now = .Join(mirror, head, place, here, key, held = back)))
+                            (tried = .Waiting(laid = driver.join_lies_again_with_promise_back(.Asked, back), now = .Join(mirror, head, place, here, key, held = back)))
                         }
                     }
                 }
@@ -546,7 +546,7 @@ retry = function (
 ) -> (root: Mask(thread, .Top) = _, host: Host(append(_, done)) = _, tried: Tried(kind, box, asked, bound)) {
     match kind {
         .Sleep {
-            .Reflexivity = every_sleep_operation_is_sleep(operation = now);
+            .Reflexivity = every_sleep_operation_is_sleep(now);
             .Reflexivity = laid;
             match clock < box.bound.until {
                 .Yes {
@@ -561,7 +561,7 @@ retry = function (
             }
         }
         .Yield {
-            .Reflexivity = every_yield_operation_is_yield(operation = now);
+            .Reflexivity = every_yield_operation_is_yield(now);
             .Reflexivity = laid;
             memory.forget(at = box.operation.pointer);
             memory.forget(at = box.bound.pointer);
@@ -599,7 +599,7 @@ retry = function (
                     (result = found, held = back) = join_once(place, here, expected = mine, mine, other = 0, was_open = above_one_differs_from_one(mine, low));
                     match found {
                         .None {
-                            (tried = .Waiting(laid = driver.join_lies_again_with_promise_back(laid, back = back), now = .Join(mirror, head, place, here, key, held = back)))
+                            (tried = .Waiting(laid = driver.join_lies_again_with_promise_back(laid, back), now = .Join(mirror, head, place, here, key, held = back)))
                         }
                         .Some(value = joined) {
                             match joined {
@@ -620,7 +620,7 @@ retry = function (
                                             (tried)
                                         }
                                         .Error {
-                                            (tried = .Waiting(laid = driver.join_lies_again_with_promise_back(laid, back = back), now = .Join(mirror, head, place, here, key, held = back)))
+                                            (tried = .Waiting(laid = driver.join_lies_again_with_promise_back(laid, back), now = .Join(mirror, head, place, here, key, held = back)))
                                         }
                                     }
                                 }
@@ -733,7 +733,7 @@ give_up = function (
             }
         }
         .Sleep {
-            .Reflexivity = every_sleep_operation_is_sleep(operation = now);
+            .Reflexivity = every_sleep_operation_is_sleep(now);
             .Reflexivity = laid;
             memory.forget(at = box.operation.pointer);
             memory.forget(at = box.bound.pointer);
@@ -745,7 +745,7 @@ give_up = function (
             (tried)
         }
         .Yield {
-            .Reflexivity = every_yield_operation_is_yield(operation = now);
+            .Reflexivity = every_yield_operation_is_yield(now);
             .Reflexivity = laid;
             memory.forget(at = box.operation.pointer);
             memory.forget(at = box.bound.pointer);
@@ -1087,13 +1087,13 @@ fill = function (T: free Type = _, n: Natural = _, place: Pointer(Array(T, n)), 
     ) {
         .Yes = i < count else {
             .No {
-                full = filled_prefix_without_spare_is_full(value, _, _, k = i, n = count, spare = truncated_difference(count, i));
+                full = filled_prefix_without_spare_is_full(value, i, _, _, n = count, spare = truncated_difference(count, i));
                 (access)
             }
         };
         mutable place[i] = value;
         next = i + 1;
-        step = writing_next_cell_grows_filled_prefix(value, _, _, k = i, next = next, spare = truncated_difference(count, i), rest = truncated_difference(count, next));
+        step = writing_next_cell_grows_filled_prefix(value, next, _, _, k = i, spare = truncated_difference(count, i), rest = truncated_difference(count, next));
         self(i = next)
     }
 };
@@ -2017,7 +2017,7 @@ submit_parked = function (
         // A yield is answered at once: the task goes to the back of the
         // seats to visit, after every task queued before it.
         .Yield {
-            .Reflexivity = every_yield_operation_is_yield(operation = now);
+            .Reflexivity = every_yield_operation_is_yield(now);
             .Reflexivity = laid;
             memory.forget(at = box.operation.pointer);
             memory.forget(at = box.bound.pointer);
@@ -2037,7 +2037,7 @@ submit_parked = function (
                         .Yes {
                             (
                                 counts,
-                                tried = .Waiting(laid = driver.wait_lies_again_with_loan_back(laid, back = lent), now = .JoinNext(group, wg = wg, wid = wid, part = part, loan = lent)),
+                                tried = .Waiting(laid = driver.wait_lies_again_with_loan_back(laid, lent), now = .JoinNext(group, wg = wg, wid = wid, part = part, loan = lent)),
                                 until,
                                 group = on_group,
                                 flight = 0,
@@ -2334,7 +2334,7 @@ perform = function (
         // Whether a spawn asked next finds a seat.
         .Room {
             .No = again else { .Yes { .Ok(value = (counts, tasks, tried = .Waiting(laid))) } };
-            .Reflexivity = every_room_operation_is_room(operation = now);
+            .Reflexivity = every_room_operation_is_room(now);
             .Reflexivity = laid;
             memory.forget(at = box.operation.pointer);
             memory.forget(at = box.bound.pointer);
@@ -2476,7 +2476,7 @@ begin = function (
         // before it. A stopped task's yield that is not shielded ends
         // `.Cancelled`.
         .Yield {
-            .Reflexivity = every_yield_operation_is_yield(operation = asked);
+            .Reflexivity = every_yield_operation_is_yield(asked);
             halted = halted_by(stop, bound = box.bound);
             memory.forget(at = box.operation.pointer);
             memory.forget(at = box.bound.pointer);
@@ -2495,7 +2495,7 @@ begin = function (
         // again before any other (`asked_room`), so that a spawn it asks
         // next finds the seat.
         .Room {
-            .Reflexivity = every_room_operation_is_room(operation = asked);
+            .Reflexivity = every_room_operation_is_room(asked);
             memory.forget(at = box.operation.pointer);
             memory.forget(at = box.bound.pointer);
             (tasks = length_field_counts_items, space) = free_of(tasks);
@@ -2652,7 +2652,7 @@ settle = function (
         }
         .WaitYield(box, operation = operation, bound = bound, access = asked, parking = .Parking(s = s, wake = wake, fill = fill, answer = answer, half = half, ticket = ticket, m = m, parked = parked, stake = stake)) {
             (stop, ender = looked) = driver.stopped(word = head.waiter.pointer, ender);
-            .Reflexivity = every_yield_operation_is_yield(operation = operation);
+            .Reflexivity = every_yield_operation_is_yield(operation);
             (until = limit, same = yielding, empty = empty) = driver.asked_yield(operation, bound, box, access = asked);
             reply: driver.YieldReply(operation, bound) = match halted_by(stop, bound = limit) {
                 .Go { .Yield(result = .Ok(value = .Unit)) }
@@ -2758,7 +2758,7 @@ resume = function (
         .Answered(reply = reply, access = full) {
             (tasks = timed) = set_until(tasks, i, until = never);
             (half = back_half, waking = waking) = driver.answer_written(kind, operation = asked, bound, box, reply, s, wake, fill, fact = answer, half, ticket, access = full);
-            .Ok(value = (stepped)) = step(at = cell, woken = .Again(s, wake, half = back_half, ticket = waking, m, parked, stake), same = .Reflexivity) else {
+            .Ok(value = (stepped)) = step(at = cell, same = .Reflexivity, woken = .Again(s, wake, half = back_half, ticket = waking, m, parked, stake)) else {
                 .Error(reason) { .Error(reason) }
             };
             settle(ring, counts, tasks = timed, i, size, cell, n, first, mirror, step, head, ender, stepped)
@@ -2840,11 +2840,11 @@ visit = function (
     match seat {
         .Free { .Ok(value = (counts, tasks = out, over = 0, joiner = 0)) }
         .Fresh(cell, step, head, size = size, n = n, first = first, mirror = mirror, ender = ender, saw = saw, stake = stake, fresh = given) {
-            .Ok(value = (stepped)) = step(at = cell, woken = .First(saw, stake, fresh = given), same = .Reflexivity) else { .Error(reason) { .Error(reason) } };
+            .Ok(value = (stepped)) = step(at = cell, same = .Reflexivity, woken = .First(saw, stake, fresh = given)) else { .Error(reason) { .Error(reason) } };
             settle(ring, counts, tasks = out, i, size, cell, n, first, mirror, step, head, ender, stepped)
         }
         .Woke(cell, step, head, size = size, n = n, first = first, mirror = mirror, ender = ender, s = s, wake = wake, half = half, ticket = ticket, m = m, parked = parked, stake = stake) {
-            .Ok(value = (stepped)) = step(at = cell, woken = .Again(s, wake, half, ticket, m, parked, stake), same = .Reflexivity) else {
+            .Ok(value = (stepped)) = step(at = cell, same = .Reflexivity, woken = .Again(s, wake, half, ticket, m, parked, stake)) else {
                 .Error(reason) { .Error(reason) }
             };
             settle(ring, counts, tasks = out, i, size, cell, n, first, mirror, step, head, ender, stepped)
@@ -3703,7 +3703,7 @@ run_loop = function (
                     // as `settle` answers one; any other request is begun
                     // where it lies, and its reply written there.
                     .Yield {
-                        .Reflexivity = every_yield_operation_is_yield(operation = operation);
+                        .Reflexivity = every_yield_operation_is_yield(operation);
                         (empty = cleared) = driver.asked_yield(operation, bound, box, access = asked);
                         (access = replied) = driver.reply_in(kind = .Yield, operation, bound, box, reply = .Yield(result = .Ok(value = .Unit)), empty = cleared);
                         // Where no pass is under way, the one after

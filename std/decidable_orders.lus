@@ -142,7 +142,7 @@ equality_decide = function (T: free Type = _, decidable_order: constant Decidabl
         .Equal(proof = same) { .Yes }
         .Greater(proof = greater) {
             .No(refutation = function (same) {
-                decidable_order.order.irreflexive(b, orders.equal_right_keeps_less(b, greater, same, order = decidable_order.order))
+                decidable_order.order.irreflexive(b, orders.equal_right_keeps_less(decidable_order.order, b, greater, same))
             })
         }
     }

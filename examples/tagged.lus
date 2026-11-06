@@ -51,7 +51,7 @@ main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     plain_number = seen - tag;
     (to = back) = memory.with_address(at = tagged, a = plain_number);
     // `back` is `at`: the two steps end at the number that `at` has.
-    is_at = memory.moving_back_to_own_number_restores_address(tagged_number, plain_number, _, _, _, _, _, at = at);
+    is_at = memory.moving_back_to_own_number_restores_address(at, tagged_number, plain_number, _, _, _, _, _);
     value = back.dereference;
     match value == 42 {
         .Yes { puts(text = "the cell is read through the address"); }

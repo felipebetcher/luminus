@@ -789,7 +789,7 @@ public natural_positive_factor_cancels_from_less_or_equal = function (a: Natural
     }
 };
 
-public natural_positive_factor_cancels_from_equality = function (a: Natural = _, b: Natural = _, c: Natural, same: a * c == b * c, positive: 0 < c) -> a == b {
+public natural_positive_factor_cancels_from_equality = function (a: Natural, b: Natural = _, c: Natural, same: a * c == b * c, positive: 0 < c) -> a == b {
     one: a <= b = natural_positive_factor_cancels_from_less_or_equal(a, b, c, _, positive);
     two: b <= a = natural_positive_factor_cancels_from_less_or_equal(b, a, c, _, positive);
     _
@@ -827,7 +827,7 @@ counting_division_keeps_invariant = function (a: Natural, d: Natural, q: Natural
 };
 
 // a is the quotient times b, and the remainder below b.
-public quotient_and_remainder_rebuild_dividend = function (a: Natural = _, b: Natural, positive: 0 < b) -> (
+public quotient_and_remainder_rebuild_dividend = function (a: Natural, b: Natural, positive: 0 < b) -> (
     same: natural_total_quotient(a, b) * b + natural_total_remainder(a, b) == a,
     below: natural_total_remainder(a, b) < b,
 ) {
@@ -845,7 +845,7 @@ public quotient_and_remainder_are_unique = function (a: Natural = _, b: Natural,
     quotient: natural_total_quotient(a, b) == q,
     remainder: natural_total_remainder(a, b) == r,
 ) {
-    known = quotient_and_remainder_rebuild_dividend(b, _, a = a);
+    known = quotient_and_remainder_rebuild_dividend(a, b, _);
     match truncated_difference(natural_total_quotient(a, b), q) {
         .Zero {
             match truncated_difference(q, natural_total_quotient(a, b)) {
@@ -875,7 +875,7 @@ public common_factor_keeps_quotient_scales_remainder = function (k: Natural, t: 
     quotient: natural_total_quotient(k * t, k * b) == natural_total_quotient(t, b),
     remainder: natural_total_remainder(k * t, k * b) == k * natural_total_remainder(t, b),
 ) {
-    known = quotient_and_remainder_rebuild_dividend(b, positive, a = t);
+    known = quotient_and_remainder_rebuild_dividend(t, b, positive);
     whole = congruence(function (n) { k * n }, known.same);
     spread = natural_product_distributes_over_right_sum(k, natural_total_quotient(t, b) * b, natural_total_remainder(t, b));
     first = natural_product_is_associative(natural_total_quotient(t, b), k, b);
@@ -1488,7 +1488,7 @@ public PartialOrder = ghost type (T: Type) {
         LessOrEqual: function (a: T, b: T) -> proposition Type = function (a, b) { Or(Less(a, b), a == b) },
         irreflexive: function (a: T, less: Less(a, a)) -> Empty,
         transitive: function (a: T, b: T, c: T, ab: Less(a, b), bc: Less(b, c)) -> Less(a, c),
-        to_less_or_equal: function (a: T = _, b: T = _, either: Or(Less(a, b), a == b)) -> LessOrEqual(a, b),
+        to_less_or_equal: function (a: T, b: T = _, either: Or(Less(a, b), a == b)) -> LessOrEqual(a, b),
         from_less_or_equal: function (a: T, b: T, at_most: LessOrEqual(a, b)) -> Or(Less(a, b), a == b),
     ),
 };
@@ -1539,7 +1539,7 @@ public Division = type (T: Type) {
 public Remainder = type (T: Type) {
     public Remainder(
         Owes: function (a: T, b: T) -> ghost Type = function (a, b) { Unit },
-        remainder: function (a: T, b: T, owes: Owes(a, b) = _) -> T,
+        remainder: function (a: T, b: T, owes: Owes(a, b)) -> T,
     ),
 };
 
@@ -1617,7 +1617,7 @@ public division_of_natural: Division(Natural) = .Division(
     Owes = function (a, b) { b != 0 },
 );
 public remainder_of_natural: Remainder(Natural) = .Remainder(
-    remainder = function (a, b, owes = nonzero) { a % b },
+    remainder = function (a, b, nonzero) { a % b },
     Owes = function (a, b) { b != 0 },
 );
 
@@ -1629,7 +1629,7 @@ public division_of_integer: Division(Integer) = .Division(
     Owes = function (a, b) { b != 0 },
 );
 public remainder_of_integer: Remainder(Integer) = .Remainder(
-    remainder = function (a, b, owes = nonzero) { a % b },
+    remainder = function (a, b, nonzero) { a % b },
     Owes = function (a, b) { b != 0 },
 );
 
@@ -1671,7 +1671,7 @@ public quotient = function (T: Type, division: constant Division(T), a: T, b: T,
     division.quotient(a, b, owes = owes)
 };
 public remainder = function (T: Type, remainder: constant Remainder(T), a: T, b: T, owes: remainder.Owes(a, b)) -> T {
-    remainder.remainder(a, b, owes = owes)
+    remainder.remainder(a, b, owes)
 };
 
 // ---- Depth -----------------------------------------------------------------
@@ -1792,7 +1792,7 @@ public lexicographic_pairs_are_accessible = function (
     all_b: function (b: B = _) -> Accessible(less_b, b),
     objective_a: Objective(A),
     objective_b: Objective(B),
-    pair: (first: A, second: B) = _,
+    pair: (first: A, second: B),
 ) -> Accessible(function (small, big) { Lexicographic(less_a, less_b, small, big) }, pair) {
     (first, second) = pair;
     lexicographic_accessible(all_b, all_a(), all_b(), objective_a, objective_b)
@@ -2686,7 +2686,7 @@ public writing_next_cell_grows_filled_prefix = function (
     T: Type = _,
     item: T,
     k: Natural = _,
-    next: Natural = _,
+    next: Natural,
     grown: next == .Successor(k),
     spare: Natural = _,
     rest: Natural = _,
@@ -2698,14 +2698,14 @@ public writing_next_cell_grows_filled_prefix = function (
         .Zero { .Reflexivity }
         .Successor(k1) {
             prepend_same(
-                self(item, .Reflexivity, .Reflexivity, next = .Successor(k1), rest = rest),
+                self(item, .Successor(k1), .Reflexivity, .Reflexivity, rest = rest),
             )
         }
     }
 };
 
 // The same array once no empty cell is left: `n` cells that hold `item`.
-public filled_prefix_without_spare_is_full = function (T: Type = _, item: T, k: Natural = _, n: Natural = _, full: k == n, spare: Natural = _, none: spare == 0)
+public filled_prefix_without_spare_is_full = function (T: Type = _, item: T, k: Natural, n: Natural = _, full: k == n, spare: Natural = _, none: spare == 0)
     -> append(replicate(k, Content.Initialized(item)), replicate(spare, .Uninitialized)) == replicate(n, .Initialized(item)) {
     .Reflexivity = full;
     .Reflexivity = none;

@@ -12,7 +12,7 @@ Rd = type {
 
 // The read before, and the same read with its buffer at a new content.
 Laid = ghost type (was: Rd, now: Rd) {
-    Laid(size: u64 = _, n: Natural = _, whole: size == n = _, buffer: Pointer(Array(u8, n)) = _, before: Array(u8, n) = _, access: ghost Access(buffer, before) = _, after: Array(u8, n) = _, got: ghost Access(buffer, after) = _):
+    Laid(size: u64, n: Natural = _, whole: size == n = _, buffer: Pointer(Array(u8, n)) = _, before: Array(u8, n) = _, access: ghost Access(buffer, before) = _, after: Array(u8, n) = _, got: ghost Access(buffer, after) = _):
         Self(
             .Rd(size, n, whole, buffer, before, access),
             .Rd(size, n, whole, buffer, before = after, access = got),
@@ -33,7 +33,7 @@ read_in = function (operation: Pointer(Rd), asked: ghost Rd, access: Access(oper
         .Rd(size, n = n, whole = sized, before = before) {
             buffer = operation.buffer;
             (after = later, access = got) = lend(buffer);
-            (out = .Lent(laid = .Laid(size = size, n = n, whole = sized, buffer = buffer, before = before, access = asked.access, after = later, got = got)))
+            (out = .Lent(laid = .Laid(size, n = n, whole = sized, buffer = buffer, before = before, access = asked.access, after = later, got = got)))
         }
     }
 };

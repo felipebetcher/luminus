@@ -315,7 +315,7 @@ above_of_keeps_ratio = function (fuel: Natural, t: Natural, b: Natural, positive
     match fuel {
         .Zero { absurd() }
         .Successor(less) {
-            known = quotient_and_remainder_rebuild_dividend(b, positive, a = t);
+            known = quotient_and_remainder_rebuild_dividend(t, b, positive);
             match natural_total_remainder(t, b) {
                 .Zero {
                     step = above_of_exact_division_is_last(less, t, b, _);
@@ -378,7 +378,7 @@ above_of_keeps_ratio = function (fuel: Natural, t: Natural, b: Natural, positive
 
 public part_fraction_keeps_ratio = function (t: Natural, b: Natural, above: 0 < t, positive: 0 < b)
     -> part_top(part_fraction(t, b)) * b == t * part_bottom(part_fraction(t, b)) {
-    known = quotient_and_remainder_rebuild_dividend(b, positive, a = t);
+    known = quotient_and_remainder_rebuild_dividend(t, b, positive);
     match natural_total_remainder(t, b) {
         .Zero {
             step = part_fraction_of_exact_division_is_whole(t, b, _);
@@ -438,7 +438,7 @@ above_of_ignores_enough_fuel = function (f: Natural, g: Natural, t: Natural, b: 
             match g {
                 .Zero { absurd() }
                 .Successor(g1) {
-                    known = quotient_and_remainder_rebuild_dividend(b, positive, a = t);
+                    known = quotient_and_remainder_rebuild_dividend(t, b, positive);
                     match natural_total_remainder(t, b) {
                         .Zero { transitivity(above_of_exact_division_is_last(f1, t, b, _), symmetry(above_of_exact_division_is_last(g1, t, b, _))) }
                         .Successor(r) {
@@ -472,7 +472,7 @@ above_of_ignores_common_factor = function (f: Natural, k: Natural, t: Natural, b
         .Zero { .Reflexivity }
         .Successor(f1) {
             scaled = common_factor_keeps_quotient_scales_remainder(k, t, b, factor, positive);
-            known = quotient_and_remainder_rebuild_dividend(b, positive, a = t);
+            known = quotient_and_remainder_rebuild_dividend(t, b, positive);
             match natural_total_remainder(t, b) {
                 .Zero {
                     none: natural_total_remainder(t, b) == 0 = _;
@@ -519,7 +519,7 @@ above_of_ignores_common_factor = function (f: Natural, k: Natural, t: Natural, b
 public part_fraction_ignores_common_factor = function (k: Natural, t: Natural, b: Natural, factor: 0 < k, positive: 0 < b)
     -> part_fraction(k * t, k * b) == part_fraction(t, b) {
     scaled = common_factor_keeps_quotient_scales_remainder(k, t, b, factor, positive);
-    known = quotient_and_remainder_rebuild_dividend(b, positive, a = t);
+    known = quotient_and_remainder_rebuild_dividend(t, b, positive);
     match natural_total_remainder(t, b) {
         .Zero {
             none: natural_total_remainder(t, b) == 0 = _;
@@ -564,7 +564,7 @@ public part_fraction_ignores_common_factor = function (k: Natural, t: Natural, b
 
 // `above_of` gives back the rational above 1 whose fraction it is given:
 // each step finds the term it was built from.
-above_of_its_fraction_is_itself = function (a: Above = _, f: Natural, enough: above_fraction(a).bottom <= f)
+above_of_its_fraction_is_itself = function (a: Above, f: Natural, enough: above_fraction(a).bottom <= f)
     -> above_of(f, above_fraction(a).top, above_fraction(a).bottom) == a {
     match f {
         .Zero { inner = above_fraction_is_above_one(a); absurd() }
@@ -585,7 +585,7 @@ above_of_its_fraction_is_itself = function (a: Above = _, f: Natural, enough: ab
                             named: B == .Successor(b1) = _;
                             left: natural_total_remainder(.Successor(n) * T + B, T) == .Successor(b1) = _;
                             whole: truncated_difference(natural_total_quotient(.Successor(n) * T + B, T), 1) == n = _;
-                            back = self(f1, _, a = rest);
+                            back = self(rest, f1, _);
                             transitivity(
                                 above_of_inexact_division_is_more(f1, .Successor(n) * T + B, T, left),
                                 transitivity(
@@ -621,7 +621,7 @@ public part_fraction_rebuilds_part = function (p: Part = _) -> part_fraction(par
                 .Successor(b1) {
                     named: B == .Successor(b1) = _;
                     left: natural_total_remainder(w * T + B, T) == .Successor(b1) = _;
-                    back = above_of_its_fraction_is_itself(T, _, a = rest);
+                    back = above_of_its_fraction_is_itself(rest, T, _);
                     transitivity(
                         part_fraction_of_inexact_division_is_fraction(w * T + B, T, left),
                         transitivity(
@@ -1068,7 +1068,7 @@ public external with_address_twice: function (
 // the one it had, is the address it was.
 public moving_back_to_own_number_restores_address = function (
     T: Type = _,
-    at: Pointer(T) = _,
+    at: Pointer(T),
     a: u64,
     b: u64,
     first: natural(a) != 0,
@@ -1397,7 +1397,7 @@ public Allocator = free type {
             p: Part,
             q: Part,
             allocation: Owned(instance, at, p + q),
-        ) -> (left: Owned(instance, at, p), right: Owned(instance, at, q)) = _,
+        ) -> (left: Owned(instance, at, p), right: Owned(instance, at, q)),
         join: tracked function (
             instance: Instance,
             T: Type,
@@ -1466,10 +1466,10 @@ public malloc: Allocator = .Allocator(
     resize = resize_array,
     deallocate,
     deallocate_array,
+    split = heap_split,
     join = heap_join,
     leak = heap_leak,
     home = function (here) { heap_instance },
-    split = heap_split,
 );
 
 // The state of malloc in the checker's memory. Both run in the checker only:

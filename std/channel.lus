@@ -533,13 +533,13 @@ public waiting_after = function (spins: u64) -> Waiting {
 // A content that holds a value. `Full` says that too, and that the value is
 // filled, which a read owes and takes from `Solid` where it reads.
 public Held = ghost type (T: Type = _, content: Content(T)) {
-    Held(value: T = _): Self(.Initialized(value)),
+    Held(value: T): Self(.Initialized(value)),
 };
 
 // A content that holds a value is full where every value of its type is.
 held_content_of_solid_type_is_full = function (T: Type = _, content: Content(T) = _, held: Held(content), solid: Solid(T)) -> Full(content) {
     match held {
-        .Held(value = v) { .Full(solid(v)) }
+        .Held(v) { .Full(solid(v)) }
     }
 };
 
@@ -2585,7 +2585,7 @@ one_cell_at_index_is_its_content = function (
     (cell, same = cell_at) = memory.index(at = at.slots.pointer, i = j_now, inside = inside_j);
     at_j = cast(Family = function (k) { Message(at.slots.pointer, k) }, value = message, equal = symmetry(slot));
     (item = item, access = holding) = unpack_full(slots = at.slots.pointer, k = j_now, cell, cell_at, message = at_j);
-    (got = value, access = emptied) = memory.move_out(at = cell, full = held_content_of_solid_type_is_full(.Held(value = item), solid), access = holding);
+    (got = value, access = emptied) = memory.move_out(at = cell, full = held_content_of_solid_type_is_full(.Held(item), solid), access = holding);
     (access = empty_j) = repack_empty(slots = at.slots.pointer, k = j_now, cell, cell_at, access = emptied);
     empty = cast(Family = function (k) { Access(at_cell(at.slots.pointer, k), .Uninitialized, T = T) }, value = empty_j, equal = slot);
     // The cell goes under the view the thread has seen, joined with the view
