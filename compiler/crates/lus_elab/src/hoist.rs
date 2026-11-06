@@ -532,7 +532,7 @@ fn variable_path<'r>(
 
 /// Whether a type is a function type that acts, under the variables in
 /// scope (rule 6 of `lang.md` 1.3).
-fn acts_by_type<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>) -> bool {
+pub(crate) fn acts_by_type<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>) -> bool {
     let types = |level: Lvl| ctx.local_at(level).map(|local| local.ty);
     lus_core::check::action::acts_by_type(ctx.cx(), ctx.depth(), &types, ty).unwrap_or(false)
 }

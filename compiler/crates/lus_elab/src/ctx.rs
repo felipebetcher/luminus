@@ -368,6 +368,11 @@ pub struct Local<'r> {
     /// True for a parameter that is a key (`lang.md` 2.15): closed, though
     /// it is a variable.
     pub key: bool,
+    /// A binder its function's type calls through, held at `linear` or
+    /// `free`: a function value whose calls are terms, which every call of
+    /// the function gives what may stand in a type (rule 6 of `lang.md`
+    /// 1.3). Evaluation reads it as it reads a key.
+    pub known: bool,
     /// For a local of type `constant T` (`lang.md` 2.15), a constant, which a
     /// write gives a new value in the checker: its value as written, before
     /// a literal where a type names it is the list of its full cells
@@ -2457,6 +2462,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             kind: LocalKind::Bound,
             anonymous: None,
             key: false,
+            known: false,
             constant: None,
             in_program,
             in_hand: in_program,
@@ -2626,7 +2632,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
     fn tell_program(&mut self) {
         self.cx.leave_program(Lvl(0));
         for local in &self.locals {
-            if local.in_program {
+            if local.in_program && !local.known {
                 self.cx.hold_in_program(local.level);
             }
         }
@@ -2665,6 +2671,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             kind: LocalKind::Defined(value),
             anonymous: None,
             key: false,
+            known: false,
             constant: None,
             in_program: false,
             in_hand: false,
@@ -2710,6 +2717,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             kind: LocalKind::SelfFunction(what),
             anonymous: None,
             key: false,
+            known: false,
             constant: None,
             in_program: false,
             in_hand: false,
@@ -2756,6 +2764,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             kind: LocalKind::SelfLoop(data),
             anonymous: None,
             key: false,
+            known: false,
             constant: None,
             in_program: false,
             in_hand: false,
@@ -2795,6 +2804,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             kind: LocalKind::FromModule(target),
             anonymous: None,
             key: false,
+            known: false,
             constant: None,
             in_program: false,
             in_hand: false,
@@ -3390,7 +3400,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
         }
         self.cx.leave_program(level);
         for local in &self.locals {
-            if local.kind.binds() && local.level.0 > level.0 && local.in_program {
+            if local.kind.binds() && local.level.0 > level.0 && local.in_program && !local.known {
                 self.cx.hold_in_program(local.level);
             }
         }
@@ -4119,7 +4129,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
                 ),
             };
             self.depth = Lvl(self.depth.0.saturating_add(1));
-            if local.in_program {
+            if local.in_program && !local.known {
                 self.cx.hold_in_program(local.level);
             }
             if local.tracked {
@@ -5912,6 +5922,21 @@ impl<'s, 'r> Ctx<'s, 'r> {
             .find(|local| local.level == level)
         {
             local.written_at = Some(origin);
+        }
+    }
+
+    /// Says that the binder at `level` is one its function's type calls
+    /// through: a call through it is a term (rule 6 of `lang.md` 1.3). It
+    /// stays in the program, and in hand.
+    pub fn set_known(&mut self, level: Lvl) {
+        if let Some(local) = self
+            .locals
+            .iter_mut()
+            .rev()
+            .find(|local| local.level == level)
+        {
+            local.known = true;
+            self.tell_program();
         }
     }
 

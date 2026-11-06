@@ -131,6 +131,72 @@ pub fn fill_actions<'r>(cx: &mut Cx<'r>, group: &[GlobalId]) -> Result<(), CoreE
     )
 }
 
+/// Which binders of a function type its own type calls through: for each
+/// binder of `telescope`, whether a binder after it, or `result`, holds a call
+/// whose callee is that binder (rule 6 of `lang.md` 1.3). A call of a field
+/// of it is none: a field of class `ghost`, as `F.Output` of a machine, runs
+/// nothing whatever the other fields hold. It reads the text of the type,
+/// under each binder it crosses.
+///
+/// # Cost
+///
+/// One walk of the type of each binder after the first and of the result,
+/// each part reached once for each way to reach it.
+///
+/// # Mirrors
+///
+/// `lus_kernel::action::called_through` reads the same of a type.
+///
+/// # Called by
+///
+/// `crate::check::usage`, `lus_elab::function`.
+pub fn called_through<'r>(
+    cx: &Cx<'r>,
+    telescope: crate::ids::TelescopeId,
+    result: TermId,
+) -> Result<Vec<bool>, CoreError> {
+    let binders = cx
+        .store()
+        .telescope(telescope)
+        .ok_or(CoreError::BadId)?
+        .to_vec();
+    let mut called = vec![false; binders.len()];
+    let mut roots: Vec<(TermId, u32)> = binders
+        .iter()
+        .enumerate()
+        .skip(1)
+        .map(|(place, binder)| (binder.ty, u32::try_from(place).unwrap_or(u32::MAX)))
+        .collect();
+    roots.push((result, u32::try_from(binders.len()).unwrap_or(u32::MAX)));
+    for (root, scope) in roots {
+        // Each part with how many binders of its own it stands under.
+        let mut todo = vec![(root, 0u32, 0u32)];
+        while let Some((term, under, depth)) = todo.pop() {
+            if depth >= MAX_DEPTH {
+                return Err(CoreError::TooDeep);
+            }
+            let node = cx.store().term(term).ok_or(CoreError::BadId)?;
+            if let Term::App(callee, _) = node {
+                if let Some(Term::Var(ix)) = cx.store().term(callee)
+                    && let Some(from_inside) = ix.0.checked_sub(under)
+                    && from_inside < scope
+                    && let Some(flag) = called.get_mut((scope - 1 - from_inside) as usize)
+                {
+                    *flag = true;
+                }
+            }
+            for child in children(cx.store(), cx.signature(), node)?.iter() {
+                todo.push((
+                    child.term,
+                    under.saturating_add(child.binders),
+                    depth.saturating_add(1),
+                ));
+            }
+        }
+    }
+    Ok(called)
+}
+
 /// Whether a function of this type is an action by its type alone: it runs
 /// or is tracked, and a binder or the result is declared used once, through
 /// every `Pi` of a curried type. A `ghost function` counts nothing and is none;

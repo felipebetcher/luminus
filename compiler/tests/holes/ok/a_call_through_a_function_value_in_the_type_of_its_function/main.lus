@@ -1,0 +1,37 @@
+// A binder of a function that runs, whose type takes and gives nothing used
+// once, is a function value whose calls are terms where the type of its
+// function calls through it: in that type, and in the body (rule 6 of
+// lang.md 1.3). Every call of the function gives it what may stand in that
+// type: a definition or a lambda that runs no action and ends, or a binder
+// the type of its own function calls through.
+
+// `apply` says what it gives back: the call through `k` it made is the
+// call its type names.
+apply = function (k: function (x: u64) -> u64, x: u64) -> (value: u64, same: value == k(x)) {
+    value = k(x);
+    (value)
+};
+
+// A declared function may state what it gives, and what it is given.
+public external make: function (k: function (x: u64) -> u64) -> (value: u64, same: value == k(x = 1));
+public external checked: function (k: function (x: u64) -> u64, kept: k(x = 1) == 1) -> u64;
+
+identity = function (x: u64) -> u64 { x };
+
+// A definition that is no action is given, and the fact reads it.
+given = function (x: u64) -> u64 {
+    (value, same = same) = apply(k = identity, x);
+    fact: value == x = _;
+    value
+};
+
+// A binder that the type of its own function calls through is given on.
+passed = function (f: function (x: u64) -> u64, x: u64) -> (value: u64, same: value == f(x)) {
+    apply(k = f, x)
+};
+
+// A lambda that runs no action is given.
+lambda = function (x: u64) -> u64 {
+    (value) = apply(k = function (y: u64) -> u64 { y }, x);
+    value
+};

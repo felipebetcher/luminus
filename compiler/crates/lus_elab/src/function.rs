@@ -160,7 +160,7 @@ pub fn infer_function_of_class<'r>(
     let checker_ran = ctx.set_checker_body(checker_runs || ctx.checker_body());
     let around = ctx.enter_body(signature.tracked);
     let first_parameter = ctx.locals_len();
-    open_signature(ctx, &signature);
+    open_signature_of(ctx, &signature, self_as == SelfAs::Definition);
     let result_ty = signature.result_ty;
     // A function's body runs where it is called: nothing changed around it
     // is unbound in it, and nothing it changes is unbound after it.
@@ -331,7 +331,11 @@ pub fn signature_of_class<'r>(
     let was = ctx.set_position(Position::Erased);
     // The binders are no part of a result that is being read around them.
     let outside = ctx.set_parameters(None);
-    let made = binders_and_result(ctx, expr, &list, data.result, level, written);
+    // A function type, and a definition at the top level or a declared
+    // function, has a type of its own whose calls through a binder are
+    // terms (rule 6 of `lang.md` 1.3); a lambda has none.
+    let own_type = data.body.is_none() || ctx.is_own_function(id);
+    let made = binders_and_result(ctx, expr, &list, (data.result, own_type), level, written);
     ctx.set_parameters(outside);
     ctx.set_position(was);
     let (mut binders, entries, locals, result, result_ty, class, pending, hidden) = made?;
@@ -502,7 +506,7 @@ fn binders_and_result<'r>(
     ctx: &mut Ctx<'_, 'r>,
     expr: ExprId,
     list: &[AstBinder],
-    written_result: Option<ExprId>,
+    (written_result, own_type): (Option<ExprId>, bool),
     level: LevelId,
     written: PiClass,
 ) -> Elab<'r, Signed<'r>> {
@@ -513,7 +517,16 @@ fn binders_and_result<'r>(
     let mut locals = Vec::with_capacity(list.len());
     let mut pending = None;
     let mut hidden = Vec::new();
-    for binder in list {
+    // A binder the type calls through is known before the types that call
+    // through it are read (rule 6 of `lang.md` 1.3).
+    let called = match own_type {
+        true => ctx
+            .ast()
+            .map(|ast| called_in_text(ast, list, written_result))
+            .unwrap_or_default(),
+        false => Vec::new(),
+    };
+    for (place, binder) in list.iter().enumerate() {
         // Each `_` in the place of an argument of the parameter's type is a
         // binder with no name in front of the parameter, which the call
         // finds by unification (`lang.md` 2.3).
@@ -536,11 +549,18 @@ fn binders_and_result<'r>(
         pending = pending.or(made.pending.take());
         let name = made.binder.name;
         let mark = made.mark();
+        let known = called.get(place).copied().unwrap_or(false)
+            && !made.binder.key
+            && matches!(made.entry.class, Class4::One | Class4::Many)
+            && !crate::hoist::acts_by_type(ctx, &made.value);
         let level = ctx.push_bound(Some(binder.name.sym), name, made.value, Some(mark));
         // A key is no variable of the program in the binders after it and
         // in the result either (`lang.md` 2.15).
         if made.binder.key {
             ctx.set_key(level);
+        }
+        if known {
+            ctx.set_known(level);
         }
         locals.push(SignatureLocal {
             sym: Some(binder.name.sym),
@@ -590,6 +610,23 @@ fn result_type<'r>(
 
 /// Brings the binders of a signature back into scope, as they were.
 pub fn open_signature<'r>(ctx: &mut Ctx<'_, 'r>, signature: &FunctionSignature<'r>) {
+    open_signature_of(ctx, signature, false);
+}
+
+/// [`open_signature`], where `own` says that the function is a definition at
+/// the top level: a binder its declared type calls through is a function
+/// value whose calls are terms in the body too (rule 6 of `lang.md` 1.3). A
+/// lambda has no type of its own, so none of its binders is one.
+pub fn open_signature_of<'r>(ctx: &mut Ctx<'_, 'r>, signature: &FunctionSignature<'r>, own: bool) {
+    let called = match own {
+        true => lus_core::check::action::called_through(
+            ctx.cx(),
+            signature.telescope,
+            signature.result,
+        )
+        .unwrap_or_default(),
+        false => Vec::new(),
+    };
     // A key is closed inside the body (`lang.md` 2.15), so the local keeps
     // what the binder says.
     let binders: Vec<(bool, Origin)> = ctx
@@ -605,12 +642,17 @@ pub fn open_signature<'r>(ctx: &mut Ctx<'_, 'r>, signature: &FunctionSignature<'
         })
         .collect();
     for (at, local) in signature.locals.iter().enumerate() {
+        let known = called.get(at).copied().unwrap_or(false)
+            && matches!(local.mark, Mark::Many | Mark::One)
+            && !crate::hoist::acts_by_type(ctx, &local.ty);
         let level = ctx.push_bound(local.sym, local.name, local.ty, Some(local.mark));
         let Some((key, written_at)) = binders.get(at).copied() else {
             continue;
         };
         if key {
             ctx.set_key(level);
+        } else if known {
+            ctx.set_known(level);
         }
         if !written_at.is_checker() {
             ctx.set_written_at(level, written_at);
@@ -686,6 +728,40 @@ pub fn result_is_const(ast: &Ast, written: ExprId) -> bool {
     ast.function(id)
         .and_then(|data| data.result)
         .is_some_and(|result| under_const(ast, result).is_some())
+}
+
+/// Which binders of a written signature its own type calls through: a binder
+/// after it, or the result, holds a call whose callee is its name (rule 6 of
+/// `lang.md` 1.3). It is read off the text, so
+/// that it is known before the types that hold the calls are elaborated, and
+/// it is what [`lus_core::check::action::called_through`] reads of the type
+/// those give.
+fn called_in_text(ast: &Ast, list: &[AstBinder], result: Option<ExprId>) -> Vec<bool> {
+    let mut called = vec![false; list.len()];
+    for (place, binder) in list.iter().enumerate() {
+        let mut todo: Vec<NodeId> = list
+            .iter()
+            .skip(place.saturating_add(1))
+            .map(|later| NodeId::Expr(later.ty))
+            .collect();
+        todo.extend(result.map(NodeId::Expr));
+        while let Some(node) = todo.pop() {
+            if let NodeId::Expr(at) = node
+                && let Expr::Call { head, .. } = *ast.expr(at)
+            {
+                if let Expr::Name(name) = *ast.expr(head)
+                    && name.sym == binder.name.sym
+                {
+                    if let Some(flag) = called.get_mut(place) {
+                        *flag = true;
+                    }
+                    break;
+                }
+            }
+            todo.extend(ast.children(node));
+        }
+    }
+    called
 }
 
 /// Why a result `constant U` anywhere but on the type of a definition at the

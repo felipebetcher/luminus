@@ -1,0 +1,7 @@
+hole compiler/tests/holes/ok/a_call_through_a_function_value_in_the_type_of_its_function/main.lus:12:5
+  goal k(x) == k(x)
+  decided
+hole compiler/tests/holes/ok/a_call_through_a_function_value_in_the_type_of_its_function/main.lus:24:24
+  goal identity(x) == x
+  hypothesis same: identity(x) == identity(x)
+  decided

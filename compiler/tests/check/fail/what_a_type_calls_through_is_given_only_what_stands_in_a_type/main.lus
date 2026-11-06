@@ -1,0 +1,58 @@
+// A binder that the type of its function calls through is a function value
+// whose calls are terms, so every call of the function gives it what may
+// stand in that type (rule 6 of lang.md 1.3). An action, a function value
+// that is not known, and one that may not end are none of it. A binder that
+// the type of its own function does not call through is a function value
+// that is not known, and so is a call of another function given one.
+
+apply = function (k: function (x: u64) -> u64, x: u64) -> (value: u64, same: value == k(x)) {
+    value = k(x);
+    (value)
+};
+
+identity = function (x: u64) -> u64 { x };
+
+// Its local has an address, so `noisy` is an action, a new value at each call.
+noisy = function (x: u64) -> u64 {
+    cell = x;
+    p = cell.pointer;
+    x
+};
+
+spin = function (x: u64) -> u64 {
+    loop (y: u64 = x) unbounded { self(y) }
+};
+
+choose = function (b: u64) -> (f: function (x: u64) -> u64) {
+    match b == 0 { .Yes { (f = identity) } .No { (f = identity) } }
+};
+
+an_action = function (x: u64) -> u64 {
+    (value) = apply(k = noisy, x);   //~ ERROR LUS4021
+    value
+};
+
+not_known = function (x: u64, b: u64) -> u64 {
+    (f) = choose(b);
+    (value) = apply(k = f, x);   //~ ERROR LUS4021
+    value
+};
+
+a_plain_binder = function (f: function (x: u64) -> u64, x: u64) -> u64 {
+    (value) = apply(k = f, x);   //~ ERROR LUS4021
+    value
+};
+
+may_not_end = function (x: u64) -> u64 {
+    (value) = apply(k = spin, x);   //~ ERROR LUS5003
+    value
+};
+
+h = function (k: function (x: u64) -> u64) -> u64 { a = k(x = 1); a };
+
+// `given` calls `h` given `k` in its type, and calls through `k` nowhere
+// there: `k` is not known.
+given = function (k: function (x: u64) -> u64) -> (value: u64, same: h(k) == h(k)) {
+    //~^ ERROR LUS4021
+    (value = 0, same = .Reflexivity)
+};

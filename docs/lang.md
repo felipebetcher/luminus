@@ -612,8 +612,36 @@ position that runs or is tracked is reported at the mention (LUS4002).
    erased, so the function is only mentioned.
 
    A call through a function value that is not known is no term: it is bound
-   in front of its statement (section 2.7), and its result is a new value. A
-   function value held at `ghost` is closed, so a call through it is a term,
+   in front of its statement (section 2.7), and its result is a new value.
+
+   **A binder its function's type calls through.** A binder held at `linear`
+   or `free` of a definition at the top level, of a declared function or of a
+   function type, whose type takes and gives nothing used once, is a function
+   value whose calls are terms where the type of its function calls through
+   it: the type of a binder after it, or the result, holds a call whose
+   callee is that binder. A call of a field of it is none: a field of class
+   `ghost`, as `F.Output` of a machine, runs nothing whatever the other
+   fields hold, and is a term already. A call through it stands in that
+   type and in the body of the definition, and a binding of one is that call:
+
+   ```
+   apply = function (k: function (x: u64) -> u64, x: u64) -> (value: u64, same: value == k(x)) {
+       value = k(x);
+       (value)                    // `same` is `.Reflexivity`: `value` is `k(x)`
+   };
+   ```
+
+   The binder stands in that type, so each call of the function gives it what
+   may stand in a type: a definition or a lambda that runs no action and
+   ends, a function value held at `ghost`, or a binder its own function's
+   type calls through; never an action, a function value that is not known,
+   nor one that may not end (LUS4021, LUS5003). So `apply(k =
+   identity, x)` gives `same: value == identity(x)`, which computes to `value
+   == x`. A lambda has no type of its own, so a binder of one is no such
+   binder, and neither is one the body alone calls through. A call of another
+   function given the binder, `h(k)` in the type, is no call through it.
+
+   A function value held at `ghost` is closed, so a call through it is a term,
    unless its type takes or gives a value used once: `Equal(f(a), f(b))` in
    the type of `congruence` of the prelude, with `f: ghost function (x: A) -> B`, is
    one. So is a field of class `ghost` read off a value whose other fields hold
@@ -6407,7 +6435,8 @@ variables. A binding is transparent (section 2.7), so a name bound to a closed
 term is closed, and a pattern on a closed value form binds closed names; a name
 bound to a call that is no term is a new value, and is not closed, and neither
 is a field read off it. A key is not a variable of the program, and neither is
-any other binder of type `constant T`.
+any other binder of type `constant T`, nor a binder the type of its function
+calls through (rule 6 of 1.3): each call gives it what may stand in that type.
 
 A block is read once, as typing reads it (section 2.7). Each name is in scope
 from its binding on: the name of a new value as a variable, and any other name
@@ -14771,7 +14800,7 @@ A dump of the core, `lus dump core`, writes every call by its name.
 | LUS4018 | there is no access here | The request, and where the token went: "there is no access to `b` here: `read_b` went to `spawn` at line 12, and comes back at the `join`". An access to the cell of a local that the result asks: "it went to the `}` of `x`" (section 2.10). A token of any other type that no candidate answers is the same error. So are a read through an address and a second `deallocate`, after a `deallocate` (section 4.6). So is a record asked whole one of whose fields is not here, and a cell asked `.Uninitialized` that holds a value. |
 | LUS4019 | an access is not whole | The address, the part that is asked, and where each part went: "`data` needs part 1: 1/2 is here, 1/2 went to `keep_half` at line 8". The cell of a local whose access is not whole at its `}`. A content that is cut below 1 and holds a token with no part, and a split by part of an access whose type does not split: "the content holds a `Prophecy`" (sections 2.10, 3.7 and 4.6). Any other token that has a part and is asked whole: `unshare` asks the whole `Seen` (section 4.10). An empty cell taken as its bytes, or empty bytes taken as the cell, below part 1 (section 4.6). |
 | LUS4020 | several tokens answer a request | The request and the candidates that answer it. The call names the one it means: `access = mine`. |
-| LUS4021 | a call that takes or gives a value used once stands where nothing is counted | The call, and where it stands: a type, a binding written `ghost`, an erased function, the value of a top-level definition (section 2.2). A call through a function value that is not known is the same, unless the value is held at `ghost` and its type neither takes nor gives a value used once. So is a call of an action that runs in the body of a tracked function (rule 6 of 1.3). |
+| LUS4021 | a call that takes or gives a value used once stands where nothing is counted | The call, and where it stands: a type, a binding written `ghost`, an erased function, the value of a top-level definition (section 2.2). A call through a function value that is not known is the same, unless the value is held at `ghost`, or is a binder its function's type calls through, and its type neither takes nor gives a value used once. So is a call of an action that runs in the body of a tracked function (rule 6 of 1.3), and an action or a function value that is not known given to a binder the type of the callee calls through: "what is given to `k` holds an action, or a function value that is not known, and the type of the callee calls through `k`". |
 | LUS4022 | a value that holds tokens is opened outside its module | The request, the content it would open, and the module that sees its constructor: "the access to the buffer is inside a `ArrayList`, which only `array_list.lus` opens". A `tracked` value that the search would open or build outside the module of its constructor is the same error (section 4.6), and so is a path to a field of a record in a cell outside that module. So is a cut or a mend by field of a `Device` there (section 4.6). The message names the token it is about: "the access to `p`", or "the `Device` of `p`" for a `Device`. |
 | LUS4023 | tokens differ where paths meet | The token, and the two paths with what each leaves: the branches of a `match`, or a `self` of a loop against its entry, or an exit against its entry for a captured token that the value of the loop does not take. "Carry it as a state" for a token that a loop changes, and for a local with no address from outside that its body rebinds. "Give it in the value of the branch" for a content that names what only a branch has (sections 2.6 and 2.14). |
 | LUS4024 | more than one instruction while an atomic invariant is open | The statement, and where the `Opened` that is still held there was given: the `open` of the `.Atomic` or the `.Sequential` invariant, or the binder of an `Opened` that came in as a parameter. The statement is a second atomic instruction, a call that runs, a read or a write of a cell, the frame of a local cell, a `match` on a value in the program, or a loop. The count is one for every such `Opened` held, and a tracked call that takes one and gives one keeps it. A call that runs and takes or gives such an `Opened` is refused where it stands, and a function that runs with one among its binders or in its result where it is declared: at the binder, or at the function. An `Opened` whose kind is not forced follows the rule. A call of a tracked or an erased function, a constructor, `prophecy.resolve`, a statement on an erased or a tracked value, a binding with a pattern that one constructor fits, a list literal, `x.pointer` of a local and the address of a field are not refused. A machine operation in an argument of the instruction is a call that runs (section 4.8). |

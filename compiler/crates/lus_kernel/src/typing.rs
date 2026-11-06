@@ -82,6 +82,10 @@ pub enum Closedness {
     /// A key: never a runtime variable, and a value form at each instance,
     /// so another key may be given it (`lang.md` 2.15).
     Key,
+    /// A binder its function's type calls through: a runtime variable, and
+    /// a function value whose calls are terms, which every call of the
+    /// function gives what may stand in that type (rule 6 of `lang.md` 1.3).
+    Called,
     /// Closed when this term, read among the locals below this level, is: a
     /// binding of that value, which is transparent (`lang.md` 2.7), or a name
     /// a pattern binds from that scrutinee.
@@ -1051,8 +1055,17 @@ fn type_of_term<S: Terms>(
                 .and_then(|ty| class::kind_of_function(kernel, cx, &ty))
                 .unwrap_or(None);
             let kind = read.unwrap_or(Kind::Runs);
-            let (inner, mut levels) =
-                open_telescope(kernel, cx, telescope, kind, Binds::Function, at)?;
+            // A binder the type calls through is a function value whose
+            // calls are terms (rule 6 of `lang.md` 1.3).
+            let called = crate::action::called_through(kernel, telescope, body);
+            let (inner, mut levels) = open_telescope_called(
+                kernel,
+                cx,
+                (telescope, &called),
+                kind,
+                Binds::Function,
+                at,
+            )?;
             let inner = held_by_kind(kernel, cx, &inner, read)?;
             levels.push((is_type(kernel, &inner.erased(), body)?, place(kernel, body)));
             if !gives_const(kernel, telescope) {
@@ -1698,14 +1711,30 @@ fn open_telescope<S: Terms>(
     of: Binds,
     at: Origin,
 ) -> Result<(Context, Vec<(Level, Origin)>), Refusal> {
+    open_telescope_called(kernel, cx, (telescope, &[]), kind, of, at)
+}
+
+/// [`open_telescope`], where `called` says which binders the type of the
+/// function calls through (`crate::action::called_through`): such a binder
+/// held in the program, whose type takes and gives nothing used once, is a
+/// function value whose calls are terms (rule 6 of `lang.md` 1.3).
+fn open_telescope_called<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    (telescope, called): (TelescopeId, &[bool]),
+    kind: Kind,
+    of: Binds,
+    at: Origin,
+) -> Result<(Context, Vec<(Level, Origin)>), Refusal> {
     let Some(list) = kernel.store.telescope(telescope) else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
     let list = list.to_vec();
     let mut inner = cx.clone();
     let mut levels = Vec::with_capacity(list.len());
-    for binder in list {
-        let (level, next) = open_binder(kernel, &inner, &binder, kind, of)?;
+    for (at_binder, binder) in list.into_iter().enumerate() {
+        let calls = called.get(at_binder).copied().unwrap_or(false);
+        let (level, next) = open_binder(kernel, &inner, &binder, kind, (of, calls))?;
         levels.push((level, place(kernel, binder.ty)));
         inner = next;
     }
@@ -1719,7 +1748,7 @@ fn open_binder<S: Terms>(
     cx: &Context,
     binder: &Binder,
     kind: Kind,
-    of: Binds,
+    (of, calls): (Binds, bool),
 ) -> Result<(Level, Context), Refusal> {
     let level = is_type(kernel, &cx.erased(), binder.ty)?;
     let ty = eval(kernel, cx.env(), binder.ty)?;
@@ -1749,6 +1778,12 @@ fn open_binder<S: Terms>(
         Closedness::Key
     } else if binder.written == Written::Ghost || held_at_zero {
         Closedness::Closed
+    } else if calls
+        && kind == Kind::Runs
+        && matches!(counted, Class::One | Class::Many)
+        && !class::takes_or_gives_once_in(kernel, cx, &ty)?
+    {
+        Closedness::Called
     } else {
         Closedness::ByType
     };
@@ -2530,7 +2565,21 @@ fn lam_type<S: Terms>(
     let asked = cx.asked.clone();
     let cx = &cx.opening(None);
     written_in_place(kernel, cx, telescope, kind, None, at)?;
-    let (inner, _) = open_telescope(kernel, cx, telescope, kind, Binds::Function, at)?;
+    // A binder the declared type of the definition calls through is a
+    // function value whose calls are terms; a lambda that is no definition
+    // has no type of its own (rule 6 of `lang.md` 1.3).
+    let called = match own_body(kernel, telescope, body) {
+        true => asked_calls(kernel, asked.as_ref(), telescope, at)?,
+        false => Vec::new(),
+    };
+    let (inner, _) = open_telescope_called(
+        kernel,
+        cx,
+        (telescope, &called),
+        kind,
+        Binds::Function,
+        at,
+    )?;
     let inner = match kind {
         Kind::Tracked => inner.tracked_function(),
         Kind::Runs | Kind::Erased => inner,
@@ -2587,6 +2636,40 @@ fn lam_type<S: Terms>(
 /// is expected, so a list there is a value of it by its length (`lang.md`
 /// 2.10), which its own type never says. `None` for any other result: the
 /// type of the body is found and compared, as the type of any term is.
+/// Whether the function with this telescope and body is the value of the
+/// definition being checked: the one function with a type of its own.
+pub(crate) fn own_body<S: Terms>(kernel: &Kernel<'_, S>, telescope: TelescopeId, body: TermId) -> bool {
+    kernel
+        .signature
+        .global(kernel.global)
+        .and_then(|decl| decl.body)
+        .is_some_and(|value| kernel.store.term(value) == Some(Term::Lam(telescope, body)))
+}
+
+/// Which binders of a function the type it is given calls through, where
+/// that type is a function type of as many binders whose result is a term:
+/// none where it is not given one (`crate::action::called_through`).
+fn asked_calls<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    asked: Option<&Value>,
+    telescope: TelescopeId,
+    at: Origin,
+) -> Result<Vec<bool>, Refusal> {
+    let Some(asked) = asked else {
+        return Ok(Vec::new());
+    };
+    let asked = whnf(kernel, asked)?;
+    let ValueKind::Pi(given, crate::value::Closure::Term { term, .. }, _) = asked.kind() else {
+        return Ok(Vec::new());
+    };
+    if given.rest.is_some()
+        || eval::binder_count(kernel, given, at)? != kernel.store.telescope_len(telescope) as usize
+    {
+        return Ok(Vec::new());
+    }
+    Ok(crate::action::called_through(kernel, given.id, *term))
+}
+
 fn array_asked<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -2713,6 +2796,14 @@ fn app_type<S: Terms>(
         Some(Kind::Erased) => cx.erased(),
         _ => cx.clone(),
     };
+    // The binders the type of the callee calls through (rule 6 of `lang.md`
+    // 1.3): what each is given stands in that type.
+    let called = match (closure, telescope.rest) {
+        (crate::value::Closure::Term { term, .. }, None) => {
+            crate::action::called_through(kernel, telescope.id, *term)
+        }
+        _ => Vec::new(),
+    };
     let mut values = Vec::with_capacity(args.len());
     for (number, (binder, &arg)) in list.iter().zip(args).enumerate() {
         let expected = binder_type(kernel, telescope, binder, &values)?;
@@ -2784,6 +2875,26 @@ fn app_type<S: Terms>(
             if !is_value_form(kernel, cx, arg, Forms::Key)? && !is_over_keys(kernel, cx, arg)? {
                 return Err(kernel.refuse_at(arg, Why::Const));
             }
+        }
+        // What a binder the type of the callee calls through is given stands
+        // in that type: a call through it is a term there. So it is closed,
+        // holds no action, and names nothing that may not end, which typing
+        // it as in a type refuses (rule 6 of `lang.md` 1.3, 2.8).
+        if !binder.key
+            && cx.position() == Position::Runtime
+            && kind == Some(Kind::Runs)
+            && called.get(number).copied().unwrap_or(false)
+            && matches!(class, Class::One | Class::Many)
+            && !class::takes_or_gives_once_in(kernel, cx, &expected)?
+        {
+            let value = eval(kernel, cx.env(), arg)?;
+            if !is_closed(kernel, cx, arg)?
+                || crate::action::computes_to_action(kernel, &value)?
+                || crate::action::holds_action(kernel, cx, arg)?
+            {
+                return Err(kernel.refuse_at(arg, Why::Action));
+            }
+            type_of(kernel, &cx.erased(), arg)?;
         }
         let value = value_at(kernel, &arg_cx, arg, &expected)?;
         if let Some((site, _, _)) = &mut site {
@@ -3249,7 +3360,10 @@ pub fn is_closed<S: Terms>(
                 continue;
             }
             let closedness = cx.closedness(lvl);
-            if matches!(closedness, Closedness::Closed | Closedness::Key) {
+            if matches!(
+                closedness,
+                Closedness::Closed | Closedness::Key | Closedness::Called
+            ) {
                 continue;
             }
             // A variable held at `ghost` or `tracked` is no variable of the
@@ -3323,7 +3437,7 @@ fn is_over_keys<S: Terms>(
             match cx.closedness(lvl) {
                 Closedness::Key => return Ok(true),
                 Closedness::As(value, below) => todo.push((value, below, 0)),
-                Closedness::Closed | Closedness::ByType => {}
+                Closedness::Closed | Closedness::ByType | Closedness::Called => {}
             }
             continue;
         }
@@ -3544,7 +3658,9 @@ pub fn is_value_form<S: Terms>(
                 match cx.closedness(lvl) {
                     Closedness::Key => {}
                     Closedness::As(value, below) => todo.push((value, below)),
-                    Closedness::Closed | Closedness::ByType => return Ok(false),
+                    Closedness::Closed | Closedness::ByType | Closedness::Called => {
+                        return Ok(false);
+                    }
                 }
             }
             Term::App(head, args) => {
@@ -4106,7 +4222,7 @@ fn open_scope<S: Terms>(
         let Some(cx) = kernel.scopes.contexts.get(node).cloned() else {
             return Err(kernel.refuse(at, Why::Malformed));
         };
-        let (_, inner) = open_binder(kernel, &cx, binder, Kind::Erased, Binds::Function)?;
+        let (_, inner) = open_binder(kernel, &cx, binder, Kind::Erased, (Binds::Function, false))?;
         let child = kernel.scopes.contexts.len();
         kernel.scopes.contexts.push(inner);
         kernel.scopes.children.insert((node, *binder), child);
