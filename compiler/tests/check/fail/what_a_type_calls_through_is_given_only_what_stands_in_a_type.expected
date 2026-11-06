@@ -37,4 +37,14 @@ error[LUS4021]: a call that takes or gives a value used once stands where nothin
    = definition: h
 note: a call that is no term stands in code only: bind it where the program runs, and name what it gives
   --> compiler/tests/check/fail/what_a_type_calls_through_is_given_only_what_stands_in_a_type/main.lus:55:70
-5 errors
+
+error[LUS3002]: an equality hole fails: this hole has to prove `first` equal to `second`
+  --> compiler/tests/check/fail/what_a_type_calls_through_is_given_only_what_stands_in_a_type/main.lus:66:5
+   |
+66 |     (first, second)   //~ ERROR LUS3002
+   |     ^^^^^^^^^^^^^^^
+   = left: first
+   = right: second
+   = hypotheses: 
+   = difference: at = the whole type, left = first, right = second
+6 errors
