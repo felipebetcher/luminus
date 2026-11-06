@@ -689,10 +689,137 @@ pub fn result_is_const(ast: &Ast, written: ExprId) -> bool {
 }
 
 /// Why a result `constant U` anywhere but on the type of a definition at the
-/// top level or of a declared function is LUS2018 (`lang.md` 2.15).
+/// top level, of a declared function or of a local function a block binds is
+/// LUS2018 (`lang.md` 2.15).
 const CONST_RESULT_ON_A_DEFINITION: &str = "a result `constant U` stands only on the type of a \
-     definition at the top level or of a declared function, since the checker never runs a \
-     function value: write this function at the top level";
+     definition at the top level, of a declared function or of a local function a block binds \
+     by its name, since the checker never runs a function value: bind this function to a name, \
+     or write it at the top level";
+
+/// The function a block binds by its name, `name = function (...) -> constant
+/// U { ... };`, whose result is `constant U`: such a local function is the
+/// checker's (`lang.md` 2.15).
+pub fn local_checker_function(ast: &Ast, value: ExprId) -> Option<FunctionId> {
+    let Expr::Function(id) = *ast.expr(value) else {
+        return None;
+    };
+    let data = ast.function(id)?;
+    data.body?;
+    data.result
+        .and_then(|result| under_const(ast, result))
+        .map(|_| id)
+}
+
+/// A local function whose result is `constant U`, made a definition at the
+/// top level whose name the block binds (`lang.md` 2.15). It names no local of
+/// the scope, as a definition at the top level names none: the checker runs
+/// it apart from the scope. It is elaborated where it is written, as any
+/// local function, and its holes are decided at its end, so that what it is
+/// stands whole when a call of it runs. The name then stands for the
+/// definition, as a name a block binds from a module does: no term holds it.
+///
+/// # Cost
+///
+/// One walk of the names its text writes, one elaboration of the function,
+/// one decision of each hole it holds, one [`zonk`] of its term and of its
+/// type, and one walk of each for the variables it names.
+///
+/// # Called by
+///
+/// `crate::block::one_statement`.
+pub fn lift_checker_function<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    (name, value, id): (lus_syntax::ast::Ident, ExprId, FunctionId),
+) -> Elab<'r, ()> {
+    if let Some(ast) = ctx.ast() {
+        let own: Vec<Symbol> = ast
+            .function(id)
+            .map(|data| {
+                ast.binders(data.params)
+                    .iter()
+                    .map(|binder| binder.name.sym)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let named = ast
+            .bare_names(vec![NodeId::Expr(value)])
+            .find(|found| !own.contains(&found.sym) && ctx.lookup_local(found.sym).is_some());
+        if let Some(found) = named {
+            return Err(names_a_local(ctx, found));
+        }
+    }
+    let first_site = ctx.hole_sites().len();
+    let allowed = ctx.allow_own_function(id);
+    let made = infer_function(ctx, value, id, SelfAs::Local);
+    if allowed {
+        ctx.forget_own_function(id);
+    }
+    let (term, ty) = made?;
+    let holes: Vec<lus_core::ids::MetaId> = ctx
+        .hole_sites()
+        .get(first_site..)
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|site| site.meta)
+        .collect();
+    for hole in holes {
+        ctx.decide_hole_here(hole)?;
+    }
+    let depth = ctx.depth();
+    let term = zonk(ctx.cx_mut(), depth, term)?;
+    let ty = ctx.quote(&ty)?;
+    let ty = zonk(ctx.cx_mut(), depth, ty)?;
+    for part in [term, ty] {
+        if let Some(unknown) = has_unsolved_meta(ctx.cx(), part) {
+            return Err(ElabError::Unsolved(unknown));
+        }
+        let named = lus_core::strict::variables_named(ctx.cx(), part, depth)?;
+        if !named.is_empty() {
+            let at = ctx.expr_loc(value);
+            return Err(ElabError::of(Diagnostic::new(
+                codes::PREFIX_DOES_NOT_FIT,
+                at,
+                "a local function whose result is `constant U` holds a proof or a type \
+                     that reads a local of the scope: the checker runs it apart from the \
+                     scope, so give what it reads to it as a binder"
+                    .to_string(),
+            )));
+        }
+    }
+    let text = ctx.name(name.sym);
+    let global = ctx.declare_global(
+        None,
+        GlobalDecl {
+            name: text,
+            ty,
+            body: Some(term),
+            unfold: Unfold::Transparent,
+            kind: GlobalKind::Def,
+        },
+    );
+    ctx.cx_mut().signature_mut().set_runs_in_checker(global)?;
+    ctx.push_from_module(name.sym, text, crate::ctx::FromModule::Global(global));
+    Ok(())
+}
+
+/// A local function whose result is `constant U` names a local of the scope
+/// (LUS2018, `lang.md` 2.15).
+fn names_a_local<'r>(ctx: &Ctx<'_, 'r>, found: lus_syntax::ast::Ident) -> ElabError<'r> {
+    let text = ctx.text(found.sym).to_string();
+    let at = ctx.loc_of_span(found.span);
+    ElabError::of(
+        Diagnostic::new(
+            codes::PREFIX_DOES_NOT_FIT,
+            at,
+            format!(
+                "a local function whose result is `constant U` names `{text}`, a local of the \
+                 scope: the checker runs it apart from the scope, so give `{text}` to it as a \
+                 binder"
+            ),
+        )
+        .with_data("local", Data::str(&text)),
+    )
+}
 
 /// The function a written type or value is, under a class written before
 /// `function`.

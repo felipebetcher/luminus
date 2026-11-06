@@ -5924,6 +5924,22 @@ impl<'s, 'r> Ctx<'s, 'r> {
         self.own_functions.contains(&function)
     }
 
+    /// Lets a result `constant U` stand on a local function that a block binds
+    /// and that is made a definition at the top level (`lang.md` 2.15), while
+    /// it is elaborated. Gives back whether it was not allowed before.
+    pub fn allow_own_function(&mut self, function: FunctionId) -> bool {
+        if self.own_functions.contains(&function) {
+            return false;
+        }
+        self.own_functions.push(function);
+        true
+    }
+
+    /// Takes back what [`Ctx::allow_own_function`] allowed.
+    pub fn forget_own_function(&mut self, function: FunctionId) {
+        self.own_functions.retain(|own| *own != function);
+    }
+
     /// Says where the source wrote the type of the parameter at that level.
     ///
     /// # Cost

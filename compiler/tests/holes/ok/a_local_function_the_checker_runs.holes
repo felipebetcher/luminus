@@ -1,0 +1,8 @@
+hole compiler/tests/holes/ok/a_local_function_the_checker_runs/main.lus:11:73
+  goal Fits(Sum, n, 1)
+  hypothesis small: n < 100
+  decided
+hole compiler/tests/holes/ok/a_local_function_the_checker_runs/main.lus:19:75
+  goal Fits(Sum, n, n)
+  hypothesis small: n < 1000
+  decided
