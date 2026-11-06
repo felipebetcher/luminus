@@ -8757,12 +8757,13 @@ public excluded_middle = function (P: proposition Type) -> Or(P, Not(P)) { ... }
   value to the program, costs nothing when the program runs, and no layout
   depends on it.
 - `excluded_middle` is proved from `choice` with no other assumption, by
-  Diaconescu's argument over the quotient of `Bool` by "`a == b`, or `P`".
-  A member chosen in the class of `.Yes` and one in the class of `.No` are
-  as their classes, or `P` holds. Where they are as their classes, `P` would
-  make the two classes one, and so the two members one, and `.Yes == .No`
-  is `Empty`. The equality of two classes is `Equivalent` of the relation,
-  computed (section 1.5).
+  Diaconescu's argument as Lean proves it, a choice among propositions. A
+  proposition chosen that is `Unit` or of which `P` holds, and one chosen
+  that is `Empty` or of which `P` holds, are as they were asked, or `P`
+  holds. Where they are as they were asked, `P` would make the two
+  predicates one, since two propositions are equal where each implies the
+  other and two functions where they are at every argument (section 1.5),
+  so the two choices would be one, and `Unit == Empty` is a refutation.
 - `excluded_middle` gives a proof: a `match` on the `Or` gives a proof (rule
   4 of 1.3). It decides no data, and a `Decision` still comes from a test
   that runs.
