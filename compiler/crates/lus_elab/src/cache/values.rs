@@ -181,6 +181,31 @@ pub(crate) fn entity_of(outside: Outside) -> Option<Entity> {
     }
 }
 
+/// Counts a scheme of levels (`lang.md` 1.4) into `hasher`, and what it
+/// names into `named` in its order: its levels and the copies it makes.
+fn hash_scheme(
+    hasher: &mut Hasher,
+    named: &mut Vec<Entity>,
+    scheme: Option<&lus_core::instance::Scheme>,
+) {
+    let Some(scheme) = scheme else {
+        hasher.u8(0);
+        return;
+    };
+    hasher
+        .u8(1)
+        .u64(scheme.own.len() as u64)
+        .u64(scheme.edges.len() as u64)
+        .u64(scheme.inner.len() as u64);
+    named.extend(scheme.own.iter().map(|level| Entity::Level(*level)));
+    for &(from, to, strict) in &scheme.edges {
+        hasher.u8(u8::from(strict));
+        named.push(Entity::Level(from));
+        named.push(Entity::Level(to));
+    }
+    named.extend(scheme.inner.iter().map(|copy| Entity::Global(*copy)));
+}
+
 /// The text of a name of the run.
 pub(crate) fn name_text(ctx: &Ctx<'_, '_>, name: Name) -> String {
     ctx.text_of(name)
@@ -236,10 +261,26 @@ impl Run<'_, '_, '_> {
                 // The shape of the type is kept once its statement ended; the
                 // flags are read each time, since the passes mark actions
                 // after the statement.
-                let (shape, named) = self.type_shape(id)?;
+                let (shape, mut named) = self.type_shape(id)?;
                 let mut hasher = Hasher::new("luminus cache 1 decl");
                 hasher.hash(&shape);
                 std::hash::Hash::hash(&decl_flags(signature, id, &decl), &mut hasher);
+                // Its levels are read by each mention of it (`lang.md` 1.4).
+                hash_scheme(&mut hasher, &mut named, signature.scheme(id));
+                hash_scheme(&mut hasher, &mut named, signature.mention_scheme(id));
+                match signature.instance(id) {
+                    None => {
+                        hasher.u8(0);
+                    }
+                    Some(instance) => {
+                        hasher.u8(1).u64(instance.levels.len() as u64);
+                        named.push(Entity::Global(instance.base));
+                        for &(from, to) in &instance.levels {
+                            named.push(Entity::Level(from));
+                            named.push(Entity::Level(to));
+                        }
+                    }
+                }
                 Some((hasher.finish_hash(), named))
             }
             (Of::Body, Entity::Global(id)) => {
@@ -293,6 +334,7 @@ impl Run<'_, '_, '_> {
                     .text(&format!("{:?} {:?} {:?}", decl.class, decl.tagged, decl.claim))
                     .text(&self.ctx.text_of(decl.name))
                     .u64(decl.ctors.len() as u64);
+                hash_scheme(&mut hasher, &mut named, signature.former_scheme(id));
                 Some((hasher.finish_hash(), named))
             }
             (Of::Ctor, Entity::Ctor(id)) => {

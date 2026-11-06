@@ -167,11 +167,25 @@ fn entry_refs(entry: &mut Entry) -> Vec<&mut Ref> {
         refs.push(from);
         refs.push(to);
     }
-    refs.extend(entry.types.iter_mut().map(|made| &mut made.level));
+    for made in &mut entry.types {
+        refs.push(&mut made.level);
+        if let Some(former) = &mut made.former {
+            former.refs(&mut refs);
+        }
+    }
     if let Some(whole) = &mut entry.whole {
         for global in &mut whole.globals {
             refs.extend(global.cell.as_mut().map(|(_, _, access)| access));
             refs.extend(global.device.as_mut());
+            for scheme in [&mut global.scheme, &mut global.mention]
+                .into_iter()
+                .flatten()
+            {
+                scheme.refs(&mut refs);
+            }
+            if let Some(instance) = &mut global.instance {
+                instance.refs(&mut refs);
+            }
             if let Some(((_, ty), (_, body))) = &mut global.shapes {
                 refs.extend(ty.iter_mut());
                 refs.extend(body.iter_mut());
@@ -1606,9 +1620,150 @@ pub(crate) struct GlobalOut {
     cell: Option<(u32, u32, Ref)>,
     /// The global of its device.
     device: Option<Ref>,
+    /// Its scheme of levels, as a definition polymorphic in them.
+    scheme: Option<SchemeOut>,
+    /// The scheme its mentions are read under.
+    mention: Option<SchemeOut>,
+    /// What it is a copy of at levels of its own.
+    instance: Option<InstanceOut>,
     /// The shape of its type and what a read of its body finds, each with
     /// what it names: a run that takes the statement reads them off this.
     shapes: Option<(KeptShape, KeptShape)>,
+}
+
+/// A scheme of levels (`lus_core::instance::Scheme`) with what it names by
+/// reference: its levels and the copies it makes.
+#[derive(Clone, Debug)]
+pub(crate) struct SchemeOut {
+    own: Vec<Ref>,
+    edges: Vec<(Ref, Ref, bool)>,
+    inner: Vec<Ref>,
+}
+
+lus_image::image_struct!(SchemeOut { own, edges, inner });
+
+/// What a copy at levels of its own is a copy of
+/// (`lus_core::instance::Instance`), by reference.
+#[derive(Clone, Debug)]
+pub(crate) struct InstanceOut {
+    base: Ref,
+    levels: Vec<(Ref, Ref)>,
+}
+
+lus_image::image_struct!(InstanceOut { base, levels });
+
+impl SchemeOut {
+    /// Every reference it holds, to change.
+    fn refs<'a>(&'a mut self, refs: &mut Vec<&'a mut Ref>) {
+        refs.extend(self.own.iter_mut());
+        for (from, to, _) in &mut self.edges {
+            refs.push(from);
+            refs.push(to);
+        }
+        refs.extend(self.inner.iter_mut());
+    }
+
+    /// The scheme by the ids of this run.
+    fn resolved(
+        &self,
+        binding: &slots::Binding,
+        starts: [u32; 4],
+        limits: [u32; 4],
+    ) -> Option<lus_core::instance::Scheme> {
+        let id = |reference| resolved(binding, starts, limits, reference);
+        let mut edges = Vec::with_capacity(self.edges.len());
+        for (from, to, strict) in &self.edges {
+            edges.push((LevelId::new(id(from)?), LevelId::new(id(to)?), *strict));
+        }
+        Some(lus_core::instance::Scheme {
+            own: self
+                .own
+                .iter()
+                .map(|level| id(level).map(LevelId::new))
+                .collect::<Option<_>>()?,
+            edges,
+            inner: self
+                .inner
+                .iter()
+                .map(|copy| id(copy).map(GlobalId::new))
+                .collect::<Option<_>>()?,
+        })
+    }
+
+    /// The scheme by reference, as `reference` names what it holds.
+    fn of(
+        scheme: &lus_core::instance::Scheme,
+        reference: &mut dyn FnMut(Outside) -> Option<Ref>,
+    ) -> Option<SchemeOut> {
+        let mut edges = Vec::with_capacity(scheme.edges.len());
+        for &(from, to, strict) in &scheme.edges {
+            edges.push((
+                reference(Outside::Level(from))?,
+                reference(Outside::Level(to))?,
+                strict,
+            ));
+        }
+        Some(SchemeOut {
+            own: scheme
+                .own
+                .iter()
+                .map(|level| reference(Outside::Level(*level)))
+                .collect::<Option<_>>()?,
+            edges,
+            inner: scheme
+                .inner
+                .iter()
+                .map(|copy| reference(Outside::Global(*copy)))
+                .collect::<Option<_>>()?,
+        })
+    }
+}
+
+impl InstanceOut {
+    /// Every reference it holds, to change.
+    fn refs<'a>(&'a mut self, refs: &mut Vec<&'a mut Ref>) {
+        refs.push(&mut self.base);
+        for (from, to) in &mut self.levels {
+            refs.push(from);
+            refs.push(to);
+        }
+    }
+
+    /// The instance by the ids of this run.
+    fn resolved(
+        &self,
+        binding: &slots::Binding,
+        starts: [u32; 4],
+        limits: [u32; 4],
+    ) -> Option<lus_core::instance::Instance> {
+        let id = |reference| resolved(binding, starts, limits, reference);
+        let mut levels = Vec::with_capacity(self.levels.len());
+        for (from, to) in &self.levels {
+            levels.push((LevelId::new(id(from)?), LevelId::new(id(to)?)));
+        }
+        Some(lus_core::instance::Instance {
+            base: GlobalId::new(id(&self.base)?),
+            levels,
+        })
+    }
+
+    /// The instance by reference, as `reference` names what it holds.
+    fn of(
+        instance: &lus_core::instance::Instance,
+        reference: &mut dyn FnMut(Outside) -> Option<Ref>,
+    ) -> Option<InstanceOut> {
+        let mut levels = Vec::with_capacity(instance.levels.len());
+        for &(from, to) in &instance.levels {
+            levels.push((
+                reference(Outside::Level(from))?,
+                reference(Outside::Level(to))?,
+            ));
+        }
+        Some(InstanceOut {
+            base: reference(Outside::Global(instance.base))?,
+            levels,
+        })
+    }
 }
 
 /// A shape or what a read finds, with what it names as an entry names it.
@@ -1630,6 +1785,9 @@ lus_image::image_struct!(GlobalOut {
     objective,
     cell,
     device,
+    scheme,
+    mention,
+    instance,
     shapes
 });
 
@@ -1668,6 +1826,8 @@ pub(crate) struct TypeOut {
     claim: bool,
     of_item: bool,
     is_pub: bool,
+    /// The scheme a mention of it is read under.
+    former: Option<SchemeOut>,
 }
 
 lus_image::image_struct!(TypeOut {
@@ -1679,7 +1839,8 @@ lus_image::image_struct!(TypeOut {
     tagged,
     claim,
     of_item,
-    is_pub
+    is_pub,
+    former
 });
 
 /// A constructor a statement made: its type by its place among the types
@@ -1968,6 +2129,9 @@ struct HeldGlobal {
     objective: Option<bool>,
     cell: Option<lus_core::signature::StaticCell>,
     device: Option<GlobalId>,
+    scheme: Option<lus_core::instance::Scheme>,
+    mention: Option<lus_core::instance::Scheme>,
+    instance: Option<lus_core::instance::Instance>,
 }
 
 /// Where the time of the cache went in a run.
@@ -3006,10 +3170,15 @@ fn apply_whole(
     }
     let mut type_levels = Vec::with_capacity(entry.types.len());
     for made in &entry.types {
-        type_levels.push(resolved(binding, starts, limits, &made.level)?);
+        let former = match &made.former {
+            Some(former) => Some(former.resolved(binding, starts, limits)?),
+            None => None,
+        };
+        type_levels.push((resolved(binding, starts, limits, &made.level)?, former));
     }
     let mut cells = Vec::new();
     let mut devices = Vec::new();
+    let mut levels_of = Vec::with_capacity(whole.globals.len());
     for (at, made) in whole.globals.iter().enumerate() {
         if let Some((_, _, access)) = &made.cell {
             cells.push((at, resolved(binding, starts, limits, access)?));
@@ -3017,6 +3186,15 @@ fn apply_whole(
         if let Some(device) = &made.device {
             devices.push((at, resolved(binding, starts, limits, device)?));
         }
+        let scheme = |scheme: &Option<SchemeOut>| match scheme {
+            Some(scheme) => scheme.resolved(binding, starts, limits).map(Some),
+            None => Some(None),
+        };
+        let instance = match &made.instance {
+            Some(instance) => Some(instance.resolved(binding, starts, limits)?),
+            None => None,
+        };
+        levels_of.push((scheme(&made.scheme)?, scheme(&made.mention)?, instance));
     }
     let mut knowns = Vec::with_capacity(whole.knowns.len());
     for (known, reference) in &whole.knowns {
@@ -3113,6 +3291,20 @@ fn apply_whole(
             .signature_mut()
             .set_device(GlobalId::new(globals + count_of(at)), GlobalId::new(device))
             .ok()?;
+    }
+    // What the end of the statement read of its levels (`lang.md` 1.4).
+    for (at, (scheme, mention, instance)) in levels_of.into_iter().enumerate() {
+        let id = GlobalId::new(globals + count_of(at));
+        let signature = ctx.cx_mut().signature_mut();
+        if let Some(scheme) = scheme {
+            signature.set_scheme(id, scheme);
+        }
+        if let Some(scheme) = mention {
+            signature.set_mention_scheme(id, scheme);
+        }
+        if let Some(instance) = instance {
+            signature.set_instance(id, instance);
+        }
     }
     // A name of the table is noted where the statement noted it: the name
     // of a type or constructor as its type is made, from the definition
@@ -3317,6 +3509,9 @@ fn record_whole(
             objective: signature.objective_by_name(id),
             cell: signature.static_cell(id).copied(),
             device: signature.device_of(id),
+            scheme: signature.scheme(id).cloned(),
+            mention: signature.mention_scheme(id).cloned(),
+            instance: signature.instance(id).cloned(),
         });
     }
     read_set::resume(was);
@@ -3771,7 +3966,11 @@ fn load(
     }
     let mut type_levels = Vec::with_capacity(entry.types.len());
     for made in &entry.types {
-        type_levels.push(resolved(binding, starts, limits, &made.level)?);
+        let former = match &made.former {
+            Some(former) => Some(former.resolved(binding, starts, limits)?),
+            None => None,
+        };
+        type_levels.push((resolved(binding, starts, limits, &made.level)?, former));
     }
     // Each place of the statement gets one origin, where the statement
     // stands now.
@@ -3865,7 +4064,7 @@ fn make_types(
     entry: &Entry,
     imported: &lus_core::store::portable::Imported,
     (first_type, first_ctor): (u32, u32),
-    levels: &[u32],
+    levels: &[(u32, Option<lus_core::instance::Scheme>)],
 ) -> Option<()> {
     let state = ctx.cache()?;
     let mut syms = Vec::with_capacity(entry.ctors.len());
@@ -3874,7 +4073,7 @@ fn make_types(
     }
     let module = ctx.module();
     let item = state.current()?.item;
-    for (at, (made, level)) in entry.types.iter().zip(levels).enumerate() {
+    for (at, (made, (level, former))) in entry.types.iter().zip(levels).enumerate() {
         let name = ctx.made_name(&made.name);
         let id = ctx
             .cx_mut()
@@ -3897,6 +4096,11 @@ fn make_types(
                 .signature_mut()
                 .set_type_con_tagged(id, width)
                 .ok()?;
+        }
+        if let Some(former) = former {
+            ctx.cx_mut()
+                .signature_mut()
+                .set_former_scheme(id, former.clone());
         }
     }
     for (at, made) in entry.ctors.iter().enumerate() {
@@ -4695,6 +4899,7 @@ fn entry_of(
     // telescopes in the piece.
     let mut types = Vec::new();
     let mut type_levels = Vec::new();
+    let mut type_formers = Vec::new();
     for at in pending.type_cons.0..pending.type_cons.1 {
         let id = TypeConId::new(at);
         let decl = ctx.cx().signature().type_con(id)?.clone();
@@ -4705,6 +4910,7 @@ fn entry_of(
             return None;
         };
         type_levels.push(decl.level);
+        type_formers.push(ctx.cx().signature().former_scheme(id).cloned());
         types.push(TypeOut {
             name: ctx.text_of(decl.name),
             params: export.telescope(decl.params).ok()?,
@@ -4715,6 +4921,7 @@ fn entry_of(
             claim: decl.claim,
             of_item: ctx.type_of_item(pending.item) == Some(id),
             is_pub: info.is_pub,
+            former: None,
         });
     }
     let mut ctors = Vec::new();
@@ -4849,8 +5056,12 @@ fn entry_of(
             place,
         ));
     }
-    for (made, level) in types.iter_mut().zip(type_levels) {
+    for ((made, level), former) in types.iter_mut().zip(type_levels).zip(&type_formers) {
         made.level = reference(&mut recorder, ctx, starts, ends, Outside::Level(level))?;
+        if let Some(former) = former {
+            let mut named = |outside| reference(&mut recorder, ctx, starts, ends, outside);
+            made.former = Some(SchemeOut::of(former, &mut named)?);
+        }
     }
     let mut whole_out = None;
     if let Some(whole) = &pending.whole {
@@ -4899,6 +5110,21 @@ fn entry_of(
                 )?),
                 None => None,
             };
+            let (scheme, mention, instance) = {
+                let mut named =
+                    |outside| reference(&mut recorder, ctx, starts, ends, outside);
+                let mut scheme_of = |scheme: &Option<lus_core::instance::Scheme>| match scheme {
+                    Some(scheme) => SchemeOut::of(scheme, &mut named).map(Some),
+                    None => Some(None),
+                };
+                let scheme = scheme_of(&global.scheme)?;
+                let mention = scheme_of(&global.mention)?;
+                let instance = match &global.instance {
+                    Some(instance) => Some(InstanceOut::of(instance, &mut named)?),
+                    None => None,
+                };
+                (scheme, mention, instance)
+            };
             globals.push(GlobalOut {
                 name: ctx.text_of(global.decl.name),
                 ty: *ty,
@@ -4915,6 +5141,9 @@ fn entry_of(
                 objective: global.objective,
                 cell,
                 device,
+                scheme,
+                mention,
+                instance,
                 shapes,
             });
         }

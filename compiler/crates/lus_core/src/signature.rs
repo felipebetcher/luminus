@@ -2148,6 +2148,7 @@ impl Signature {
 
     /// The scheme of a definition polymorphic in its levels, if it is one.
     pub fn scheme(&self, id: GlobalId) -> Option<&crate::instance::Scheme> {
+        crate::read_set::note(|| crate::read_set::Read::Decl(id));
         self.schemes.get(&id)
     }
 
@@ -2159,13 +2160,14 @@ impl Signature {
     /// What `id` is a copy of at levels of its own, if it is one
     /// (`lang.md` 1.4).
     pub fn instance(&self, id: GlobalId) -> Option<&crate::instance::Instance> {
+        crate::read_set::note(|| crate::read_set::Read::Decl(id));
         self.instances.get(&id)
     }
 
     /// The definition `id` stands for at its own levels: itself, or what it is
     /// a copy of.
     pub fn base_of(&self, id: GlobalId) -> GlobalId {
-        self.instances.get(&id).map_or(id, |instance| instance.base)
+        self.instance(id).map_or(id, |instance| instance.base)
     }
 
     /// Keeps the scheme of an `external`, or of the name of a `type`, whose
@@ -2177,6 +2179,7 @@ impl Signature {
     /// The scheme a mention of the global `id` is read under, if its
     /// mentions stand at levels of their own (`lang.md` 1.4).
     pub fn mention_scheme(&self, id: GlobalId) -> Option<&crate::instance::Scheme> {
+        crate::read_set::note(|| crate::read_set::Read::Decl(id));
         self.mentions.get(&id)
     }
 
@@ -2188,6 +2191,7 @@ impl Signature {
     /// The scheme a mention of the former `id`, or of one of its
     /// constructors, is read under, if it has one (`lang.md` 1.4).
     pub fn former_scheme(&self, id: TypeConId) -> Option<&crate::instance::Scheme> {
+        crate::read_set::note(|| crate::read_set::Read::TypeCon(id));
         self.formers.get(&id)
     }
 
