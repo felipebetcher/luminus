@@ -1,6 +1,36 @@
 //! Helpers for the tests of the compiler: snapshot files, the `//~` markers of
 //! a failing file, the path of the repository, the Luminus programs of the
 //! tests and the test programs of the runtime IR.
+//!
+//! # Snapshots
+//!
+//! A snapshot is a file that holds what the compiler gave, and that a test
+//! compares what it gives now with ([`snapshot`]): the text of a failing case
+//! (`.expected`), the holes of a case (`.holes`), a dump of the core
+//! (`.core`, `.check`), the runtime IR (`.rir`), a parse tree (`.ast`), the
+//! LLVM IR (`.ll`), an assembly (`.s`). `LUS_BLESS=1` in the environment is
+//! the one switch for all of them: each test that compares a snapshot writes
+//! what came out instead, and passes. One run over every test,
+//!
+//! ```text
+//! LUS_BLESS=1 cargo nextest run --workspace --cargo-profile checked --no-fail-fast
+//! ```
+//!
+//! writes every snapshot again, so that a change that moves many messages
+//! costs that run and a reading of `git diff`, each change against the source
+//! it came from. `--no-fail-fast` keeps a test that fails for another reason
+//! from stopping the run before the rest is written, and `-E` narrows it to
+//! the suites a change reaches. A file is written only when its text changes,
+//! so the files `git status` lists are the files the run changed.
+//!
+//! The switch writes what the compiler says, never what a test states:
+//!
+//! - the `//~` marks of a failing case, which are what the case claims;
+//! - what a program of `build/` or `rir/` prints when it runs, its
+//!   `.expected`, which is the answer both the interpreter and the built
+//!   program are held to, so that writing it from one run would accept a
+//!   miscompile;
+//! - an expectation written in Rust.
 
 pub mod generate;
 pub mod memory_files;
@@ -15,16 +45,16 @@ use std::path::{Path, PathBuf};
 const BLESS_HINT: &str = "run the test again with LUS_BLESS=1 to write the file";
 
 /// Compares `actual` with the file at `path` and panics when they differ.
-/// With `LUS_BLESS=1` in the environment it writes the file instead and passes.
+/// With `LUS_BLESS=1` in the environment it writes the file instead, when
+/// its text is not already `actual`, and passes.
 pub fn snapshot(path: &Path, actual: &str) {
-    if blessing() {
-        if let Err(message) = write_snapshot(path, actual) {
-            panic!("{message}");
-        }
-        return;
-    }
     let expected = fs::read_to_string(path).ok();
-    if let Err(message) = compare(path, expected.as_deref(), actual) {
+    let done = if blessing() {
+        bless(path, expected.as_deref(), actual)
+    } else {
+        compare(path, expected.as_deref(), actual)
+    };
+    if let Err(message) = done {
         panic!("{message}");
     }
 }
@@ -89,6 +119,14 @@ pub fn read_bytes(path: &Path) -> Vec<u8> {
 /// True when the run is asked to write the snapshot files.
 fn blessing() -> bool {
     std::env::var("LUS_BLESS").is_ok_and(|value| value == "1")
+}
+
+/// Writes a snapshot whose text is not `actual`, and leaves one that is.
+fn bless(path: &Path, expected: Option<&str>, actual: &str) -> Result<(), String> {
+    if expected == Some(actual) {
+        return Ok(());
+    }
+    write_snapshot(path, actual)
 }
 
 /// Writes a snapshot file, and the directories above it if they are missing.
@@ -193,6 +231,19 @@ mod tests {
         assert!(write_snapshot(&path, "tree\n").is_ok());
         assert_eq!(fs::read_to_string(&path).ok().as_deref(), Some("tree\n"));
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_blessed_snapshot_is_written_only_when_its_text_changes() {
+        // The parent of `path` is a file, so a write there fails: a bless
+        // that passes did not write.
+        let base = temp_path("parent");
+        assert!(write_snapshot(&base, "a file\n").is_ok());
+        let path = base.join("x.ast");
+        assert_eq!(bless(&path, Some("same\n"), "same\n"), Ok(()));
+        assert!(bless(&path, Some("old\n"), "new\n").is_err());
+        assert!(bless(&path, None, "new\n").is_err());
+        let _ = fs::remove_file(&base);
     }
 
     #[test]
