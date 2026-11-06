@@ -1,0 +1,8 @@
+error[LUS4018]: there is no access here: no `Access(at_offset(at, k + 1), _)` is in scope for `rest`: `at_offset(at_offset(at, k), 1)` is at that address with `truncated_difference(truncated_difference(n, k), 1)` cells, and the request writes `m`; 3.1 does not prove the two counts equal
+  --> compiler/tests/check/fail/a_range_whose_count_nothing_bounds/main.lus:18:5
+   |
+18 |     look(at, k = k, m = m);   //~ ERROR LUS4018
+   |     ^^^^^^^^^^^^^^^^^^^^^^
+   = binder: rest
+   = request: Access(at_offset(at, k + 1), _)
+1 error

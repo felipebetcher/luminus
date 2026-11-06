@@ -1,0 +1,11 @@
+error[LUS4018]: there is no access here: no `Access(at_cell(at'2, k), _)` is in scope for `cell`: `at[k].cell.access` was used at line 18, `at[k]` went to `placed` at line 18, `placed(at[k]).access` was used at line 18, `at[k]` went to `as_cell` at line 18, `at[k]` went to `as_array` at line 18
+  --> compiler/tests/check/fail/two_requests_of_one_call_that_ask_one_cell/main.lus:18:5
+   |
+18 |     look(at, k = k);   //~ ERROR LUS4018
+   |     ^^^^^^^^^^^^^^^
+   = binder: cell
+   = request: Access(at_cell(at'2, k), _)
+   = went: `at[k].cell.access` was used at line 18, `at[k]` went to `placed` at line 18, `placed(at[k]).access` was used at line 18, `at[k]` went to `as_cell` at line 18, `at[k]` went to `as_array` at line 18
+note: the checker wrote the move that answers it in front of this statement once already, and another request of the statement took those cells back: the two ask cells in common
+  --> compiler/tests/check/fail/two_requests_of_one_call_that_ask_one_cell/main.lus:18:5
+1 error

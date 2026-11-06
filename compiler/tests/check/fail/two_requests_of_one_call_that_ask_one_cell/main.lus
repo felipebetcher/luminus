@@ -1,0 +1,19 @@
+// A callee asks the cell at `k` and the range of two cells that starts at
+// `k`: the two hold that cell in common. The cut that answers the first
+// is undone by the mend that answers the second, so the checker writes no
+// move of the array twice in front of one statement: the request is
+// refused, with a note that the two ask cells in common (lang.md 4.6).
+
+(Pointer, Access, at_cell, at_offset) = std.memory;
+
+public external look: function (
+    n: Natural, at: Pointer(Array(u64, n)), k: Natural, inside: k + 2 <= n,
+    c: Content(u64), d: ghost Array(u64, 2),
+    cell: Access(at_cell(at, k), c),
+    rest: Access(at_offset(at, k, count = 2), d),
+) -> (cell, rest);
+
+public f = function (n: Natural, at: Pointer(Array(u64, n)), cells: ghost Array(u64, n), access: Access(at, cells), k: Natural, inside: k + 2 <= n)
+    -> (now: ghost Array(u64, n), access: Access(at, now)) {
+    look(at, k = k);   //~ ERROR LUS4018
+};
