@@ -148,8 +148,8 @@ advance = function (
 // fails. `sent` is how many went, in every outcome.
 public write_all = async function (
     file: Descriptor,
-    waits: Waits,
-    nonblocking: Free(waits),
+    waits: Waits = _,
+    nonblocking: Free(waits) = _,
     size: u64,
     buffer: Pointer(Array(u8, size)),
     cells: ghost Array(u8, size),
@@ -222,8 +222,8 @@ grown = function (
 // no byte is the end of the stream, `.Closed`.
 public read_exact = async function (
     file: Descriptor,
-    waits: Waits,
-    nonblocking: Free(waits),
+    waits: Waits = _,
+    nonblocking: Free(waits) = _,
     size: u64,
     buffer: Pointer(Array(u8, size)),
     before: ghost Array(u8, size),

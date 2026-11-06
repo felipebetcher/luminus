@@ -26,7 +26,7 @@ public next = function (x: u64) -> u64 {
 // A list followed by no empty cell is the list.
 public no_spare = function (T: Type = _, cells: List(Content(T)) = _, k: Natural = _, none: k == 0)
     -> append(cells, [.Uninitialized; k]) == cells {
-    match none { .Reflexivity { append_with_empty_right_is_itself(list = cells) } }
+    match none { .Reflexivity { append_with_empty_right_is_itself() } }
 };
 
 // A write to the first empty cell, at an index that is the length of what is
@@ -42,7 +42,7 @@ public snoc_at = function (
     rest: Natural = _,
     room: spare == .Successor(rest),
 ) -> update(append(contents(items), [.Uninitialized; spare]), i, .Initialized(item)) == append(contents(with_last(items, item)), [.Uninitialized; rest]) {
-    match at { .Reflexivity { writing_next_spare_cell_appends_item(items, item, room, spare = spare, rest = rest) } }
+    match at { .Reflexivity { writing_next_spare_cell_appends_item(items, item, room) } }
 };
 
 // An array that holds the values of a list is full.
@@ -55,9 +55,9 @@ public filled_of = function (
     whole: Equal(cells, contents(xs), T = List(Content(T))),
     solid: Solid(T),
 ) -> Filled(cells) {
-    same = equal_contents_give_equal_arrays(whole, a = cells, b = contents(xs));
+    same = equal_contents_give_equal_arrays(whole, a = cells);
     full: Filled(contents(xs), T = Array(T, n)) = _;
-    cast(value = full, Family = function (x) { Filled(x) }, equal = symmetry(same))
+    cast(Family = function (x) { Filled(x) }, value = full, equal = symmetry(same))
 };
 
 // A remainder is below its divisor. The checker reads `natural_total_remainder` by a literal; by
@@ -78,7 +78,7 @@ public rem_below = function (a: Natural, b: Natural, some: 0 < b) -> natural_tot
 public random_u64 = function (
     count: u64,
     values: Pointer(Array(u64, count)),
-    access: Access(values, [.Uninitialized; count]),
+    access: Access(values, [.Uninitialized; count]) = _,
     seed: u64,
 ) -> (cells: ghost Array(u64, count), filled: Filled(cells), access: Access(values, cells)) {
     loop (
@@ -113,7 +113,7 @@ public random_u64 = function (
 public random_u8 = function (
     count: u64,
     values: Pointer(Array(u8, count)),
-    access: Access(values, [.Uninitialized; count]),
+    access: Access(values, [.Uninitialized; count]) = _,
     seed: u64,
 ) -> (cells: ghost Array(u8, count), filled: Filled(cells), access: Access(values, cells)) {
     loop (
@@ -135,7 +135,7 @@ public random_u8 = function (
         };
         y = next(x);
         (result = high) = shift_right(a = y, b = 56);
-        (to = value) = convert(x = high, sign = .Unsigned, width = .Bits8);
+        (to = value) = convert(sign = .Unsigned, width = .Bits8, x = high);
         mutable values[i] = value;
         after = i + 1;
         grown = length_of_append_is_sum_of_lengths(xs, .Prepend(value, .Nil));
@@ -150,7 +150,7 @@ public random_u8 = function (
 public random_u32 = function (
     count: u64,
     values: Pointer(Array(u32, count)),
-    access: Access(values, [.Uninitialized; count]),
+    access: Access(values, [.Uninitialized; count]) = _,
     seed: u64,
 ) -> (cells: ghost Array(u32, count), filled: Filled(cells), access: Access(values, cells)) {
     loop (
@@ -172,7 +172,7 @@ public random_u32 = function (
         };
         y = next(x);
         (result = high) = shift_right(a = y, b = 32);
-        (to = value) = convert(x = high, sign = .Unsigned, width = .Bits32);
+        (to = value) = convert(sign = .Unsigned, width = .Bits32, x = high);
         mutable values[i] = value;
         after = i + 1;
         grown = length_of_append_is_sum_of_lengths(xs, .Prepend(value, .Nil));

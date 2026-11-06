@@ -703,10 +703,10 @@ public external not: function (sign: constant Sign = _, width: constant Width = 
 
 // The three counts of the bits of `a`. Each has the type of `a`, so it is a
 // count of a shift of `a` as it stands. `count_leading_zeros` and `count_trailing_zeros` of zero are the width.
-public external count_ones: function (sign: constant Sign, width: constant Width, a: MachineInteger(sign, width))
+public external count_ones: function (sign: constant Sign = _, width: constant Width = _, a: MachineInteger(sign, width))
     -> (count: MachineInteger(sign, width), same: integer(count) == .NonNegative(ones(bits(width), pattern(a))));
 
-public external count_leading_zeros: function (sign: constant Sign, width: constant Width, a: MachineInteger(sign, width)) -> (
+public external count_leading_zeros: function (sign: constant Sign = _, width: constant Width = _, a: MachineInteger(sign, width)) -> (
     count: MachineInteger(sign, width),
     same: integer(count) == .NonNegative(leading_zeros(bits(width), pattern(a))),
 );
@@ -722,7 +722,7 @@ public external swap_bytes: function (sign: constant Sign = _, width: constant W
     same: pattern(result) == reverse_digits(8, natural_total_quotient(bits(width), 8), pattern(a)),
 );
 
-public external reverse_bits: function (sign: constant Sign, width: constant Width, a: MachineInteger(sign, width))
+public external reverse_bits: function (sign: constant Sign = _, width: constant Width = _, a: MachineInteger(sign, width))
     -> (
     result: MachineInteger(sign, width),
     same: pattern(result) == reverse_digits(1, bits(width), pattern(a)),
@@ -746,8 +746,8 @@ external machine_integer_maximum: function (
 // one end come back at the other. The bits of `b` are its count, so on a
 // signed type -1 turns by the width less one.
 public external rotate_left: function (
-    sign: constant Sign,
-    width: constant Width,
+    sign: constant Sign = _,
+    width: constant Width = _,
     a: MachineInteger(sign, width),
     b: MachineInteger(sign, width),
 ) -> (
@@ -756,8 +756,8 @@ public external rotate_left: function (
 );
 
 public external rotate_right: function (
-    sign: constant Sign,
-    width: constant Width,
+    sign: constant Sign = _,
+    width: constant Width = _,
     a: MachineInteger(sign, width),
     b: MachineInteger(sign, width),
 ) -> (
@@ -768,7 +768,7 @@ public external rotate_right: function (
 // The whole product of two unsigned values, in two words: `low` holds its low
 // bits and `high` the bits above them. Neither is ever lost.
 public external wide_product: function (
-    width: constant Width,
+    width: constant Width = _,
     a: MachineInteger(.Unsigned, width),
     b: MachineInteger(.Unsigned, width),
 ) -> (
@@ -781,11 +781,11 @@ public external wide_product: function (
 // and the carry out, 0 or 1. A sum of many words is a chain of them, the carry
 // out of one the carry of the next.
 public external sum_with_carry: function (
-    width: constant Width,
+    width: constant Width = _,
     a: MachineInteger(.Unsigned, width),
     b: MachineInteger(.Unsigned, width),
     carry: MachineInteger(.Unsigned, width),
-    bit: natural(carry) <= 1,
+    bit: natural(carry) <= 1 = _,
 ) -> (
     sum: MachineInteger(.Unsigned, width),
     carry_out: MachineInteger(.Unsigned, width),
@@ -795,11 +795,11 @@ public external sum_with_carry: function (
 // The difference a - b - borrow, with a borrow of 0 or 1, modulo pow2 of the
 // width, and the borrow out: 1 where the difference is below zero.
 public external difference_with_borrow: function (
-    width: constant Width,
+    width: constant Width = _,
     a: MachineInteger(.Unsigned, width),
     b: MachineInteger(.Unsigned, width),
     borrow: MachineInteger(.Unsigned, width),
-    bit: natural(borrow) <= 1,
+    bit: natural(borrow) <= 1 = _,
 ) -> (
     difference: MachineInteger(.Unsigned, width),
     borrow_out: MachineInteger(.Unsigned, width),

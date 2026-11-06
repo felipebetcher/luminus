@@ -79,11 +79,11 @@ move = function (
     back_names: Names,
     sending: Out(out, out_names),
     side: Side(back, back_names),
-    thread: ThreadId,
-    root: Mask(thread, .Top),
-    done: List(Event),
-    host: Host(done),
-) -> (moved: Moved(out, out_names, back, back_names), root, host: Host(append(_, done))) {
+    thread: ThreadId = _,
+    root: Mask(thread, .Top) = _,
+    done: List(Event) = _,
+    host: Host(done) = _,
+) -> (moved: Moved(out, out_names, back, back_names), root = _, host: Host(append(_, done)) = _) {
     waiting = channel.waiting_after(spins);
     sends_at: u64 = match serves == 1 {
         .Yes { 0 }
@@ -96,7 +96,7 @@ move = function (
                     match sending {
                         .Shut(closed = shut_out) { (moved = .Go(round = r, next = 2, spins, outs = .Shut(closed = shut_out), ins = side, wait = .Now)) }
                         .Open(sender = open) {
-                            (result = sent, sender = kept) = channel.try_send(at = out, item = r, waiting, sender = open);
+                            (result = sent, sender = kept) = channel.try_send(at = out, sender = open, item = r, waiting);
                             match sent {
                                 .Sent {
                                     match phase == 0 {
@@ -119,7 +119,7 @@ move = function (
                     match side {
                         .Gone(drained = all) { (moved = .Go(round = r, next = 2, spins, outs = sending, ins = .Gone(drained = all), wait = .Now)) }
                         .Live(receiver = live) {
-                            match channel.try_receive(at = back, waiting, receiver = live).result {
+                            match channel.try_receive(at = back, receiver = live, waiting).result {
                                 .Got(value, receiver = kept) {
                                     match phase == 0 {
                                         .Yes { (moved = .Go(round = r, next = 1, spins = 0, outs = sending, ins = .Live(receiver = kept), wait = .Now)) }
@@ -150,7 +150,7 @@ move = function (
                     match side {
                         .Gone(drained = all) { (moved = .Over(played = r, closed = shut_out, drained = all)) }
                         .Live(receiver = live) {
-                            match channel.try_receive(at = back, waiting, receiver = live).result {
+                            match channel.try_receive(at = back, receiver = live, waiting).result {
                                 .Got(value, receiver = kept) { (moved = .Go(round = r, next = phase, spins = 0, outs = .Shut(closed = shut_out), ins = .Live(receiver = kept), wait = .Now)) }
                                 .Empty(receiver = kept) {
                                     (wait, spins = later) = idle(waiting, sleep = .Item, spins);
@@ -183,24 +183,24 @@ play = async function (
         r: u64 = 0,
         phase: u64 = 0,
         spins: u64 = 0,
-        sending: Out(out, out_names) = .Open(sender = sender),
-        side: Side(back, back_names) = .Live(receiver = receiver),
+        sending: Out(out, out_names) = .Open(sender),
+        side: Side(back, back_names) = .Live(receiver),
         space: Listen(out.sender_bell.pointer) = space,
         items: Listen(back.receiver_bell.pointer) = items,
         ran: List(Event) = .Nil,
         host: Host(append(ran, done)),
     ) unbounded {
-        match move(serves, r, phase, spins, out, back, sending, side, out_names = out_names, back_names = back_names).moved {
-            .Over(played, closed = shut_out, drained = all) { (played, closed = shut_out, space = space, drained = all, items = items) }
+        match move(serves, r, phase, spins, out, out_names, back, back_names, sending, side).moved {
+            .Over(played, closed = shut_out, drained = all) { (played, closed = shut_out, space, drained = all, items) }
             .Go(round = r, next = phase, spins, outs = sending, ins = side, wait) {
                 match wait {
                     .Now { self(r, phase, spins, sending, side) }
                     .Room {
-                        .Notify(listen = heard) = driver.notify(ev = out.sender_bell.pointer, bound = driver.no_bound, listen = space).await;
+                        .Notify(listen = heard) = driver.notify(ev = out.sender_bell.pointer, listen = space, bound = driver.no_bound).await;
                         self(r, phase, spins, sending, side, space = heard)
                     }
                     .Item {
-                        .Notify(listen = heard) = driver.notify(ev = back.receiver_bell.pointer, bound = driver.no_bound, listen = items).await;
+                        .Notify(listen = heard) = driver.notify(ev = back.receiver_bell.pointer, listen = items, bound = driver.no_bound).await;
                         self(r, phase, spins, sending, side, items = heard)
                     }
                     .Turn {
@@ -232,10 +232,10 @@ start = async function () -> u64 {
             0
         }
     };
-    (names = pi, sender = ping_tx, space = ping_space, receiver = ping_rx, items = ping_items) = channel.make(at = ping, capacity = 1, access = ping_cell);
-    (names = po, sender = pong_tx, space = pong_space, receiver = pong_rx, items = pong_items) = channel.make(at = pong, capacity = 1, access = pong_cell);
+    (names = pi, sender = ping_tx, space = ping_space, receiver = ping_rx, items = ping_items) = channel.make(at = ping, access = ping_cell, capacity = 1);
+    (names = po, sender = pong_tx, space = pong_space, receiver = pong_rx, items = pong_items) = channel.make(at = pong, access = pong_cell, capacity = 1);
     (made = a_made, state = after_a) = memory.allocate(
-        T = TaskCell(play, (serves = 1, out = ping, back = pong, out_names = pi, sender = ping_tx, space = ping_space, back_names = po, receiver = pong_rx, items = pong_items)),
+        T = TaskCell(play, (serves = 1, out = ping, out_names = pi, sender = ping_tx, space = ping_space, back = pong, back_names = po, receiver = pong_rx, items = pong_items)),
         state = after_pong,
     );
     .Some(value = (at = a, access = a_cell, allocation = a_owned)) = a_made else {
@@ -249,7 +249,7 @@ start = async function () -> u64 {
         }
     };
     (made = b_made, state = after_b) = memory.allocate(
-        T = TaskCell(play, (serves = 0, out = pong, back = ping, out_names = po, sender = pong_tx, space = pong_space, back_names = pi, receiver = ping_rx, items = ping_items)),
+        T = TaskCell(play, (serves = 0, out = pong, out_names = po, sender = pong_tx, space = pong_space, back = ping, back_names = pi, receiver = ping_rx, items = ping_items)),
         state = after_a,
     );
     .Some(value = (at = b, access = b_cell, allocation = b_owned)) = b_made else {
@@ -266,23 +266,23 @@ start = async function () -> u64 {
     close_heap();
     (run = a_run, step = a_step, sid = a_sid, first = a_first, begun = a_begun, seen = a_seen, n = a_n, stake = a_stake, words = a_words, fact = a_fact, ender = a_ender, waiter = a_waiter) =
         driver.prepare(
-            fut = play(serves = 1, out = ping, back = pong, out_names = pi, sender = ping_tx, space = ping_space, back_names = po, receiver = pong_rx, items = pong_items),
-            at = a,
             F = play,
-            arguments = (serves = 1, out = ping, back = pong, out_names = pi, sender = ping_tx, space = ping_space, back_names = po, receiver = pong_rx, items = pong_items),
+            arguments = (serves = 1, out = ping, out_names = pi, sender = ping_tx, space = ping_space, back = pong, back_names = po, receiver = pong_rx, items = pong_items),
+            fut = play(serves = 1, out = ping, out_names = pi, sender = ping_tx, space = ping_space, back = pong, back_names = po, receiver = pong_rx, items = pong_items),
+            at = a,
             cell = a_cell,
         );
-    .Spawn(key = a_key, held = a_promised) = driver.spawn(at = a, run = a_run, step = a_step, sid = a_sid, first = a_first, begun = a_begun, seen = a_seen, n = a_n, stake = a_stake, words = a_words, ender = a_ender, waiter = a_waiter).await;
+    .Spawn(key = a_key, held = a_promised) = driver.spawn(at = a, sid = a_sid, first = a_first, begun = a_begun, seen = a_seen, n = a_n, stake = a_stake, run = a_run, step = a_step, words = a_words, ender = a_ender, waiter = a_waiter).await;
     (task = a_task) = driver.spawned(at = a, key = a_key, held = a_promised);
     (run = b_run, step = b_step, sid = b_sid, first = b_first, begun = b_begun, seen = b_seen, n = b_n, stake = b_stake, words = b_words, fact = b_fact, ender = b_ender, waiter = b_waiter) =
         driver.prepare(
-            fut = play(serves = 0, out = pong, back = ping, out_names = po, sender = pong_tx, space = pong_space, back_names = pi, receiver = ping_rx, items = ping_items),
-            at = b,
             F = play,
-            arguments = (serves = 0, out = pong, back = ping, out_names = po, sender = pong_tx, space = pong_space, back_names = pi, receiver = ping_rx, items = ping_items),
+            arguments = (serves = 0, out = pong, out_names = po, sender = pong_tx, space = pong_space, back = ping, back_names = pi, receiver = ping_rx, items = ping_items),
+            fut = play(serves = 0, out = pong, out_names = po, sender = pong_tx, space = pong_space, back = ping, back_names = pi, receiver = ping_rx, items = ping_items),
+            at = b,
             cell = b_cell,
         );
-    .Spawn(key = b_key, held = b_promised) = driver.spawn(at = b, run = b_run, step = b_step, sid = b_sid, first = b_first, begun = b_begun, seen = b_seen, n = b_n, stake = b_stake, words = b_words, ender = b_ender, waiter = b_waiter).await;
+    .Spawn(key = b_key, held = b_promised) = driver.spawn(at = b, sid = b_sid, first = b_first, begun = b_begun, seen = b_seen, n = b_n, stake = b_stake, run = b_run, step = b_step, words = b_words, ender = b_ender, waiter = b_waiter).await;
     (task = b_task) = driver.spawned(at = b, key = b_key, held = b_promised);
     .Join(result = a_joined, held = a_back) = driver.join(task = a_task, bound = driver.forever).await;
     .Join(result = b_joined, held = b_back) = driver.join(task = b_task, bound = driver.forever).await;
@@ -304,13 +304,13 @@ start = async function () -> u64 {
     }
 };
 
-main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     open_heap();
     .Some(value = (rt = here)) = driver.open(D = workers).made else { .None { .Error(reason = exit(status = 1)) } };
     .Some(value = (at = cell)) = memory.allocate(T = TaskCell(start, .Arguments)).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Ok(value = (rt = after)) = driver.block_on(fut = start(), at = cell, rt = here, D = workers) else {
+    .Ok(value = (rt = after)) = driver.block_on(D = workers, fut = start(), at = cell, rt = here) else {
         .Error(reason) { .Error(reason) }
     };
     match cell.result == rounds {
@@ -318,7 +318,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
         .No { puts(text = "pingpong: another count of rounds"); }
     };
     memory.deallocate(at = cell);
-    driver.close(rt = after, D = workers);
+    driver.close(D = workers, rt = after);
     close_heap();
     .Ok(value = { })
 };

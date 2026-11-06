@@ -56,7 +56,7 @@ shorter = function (items: List(u64), some: 0 < length(items))
     }
 };
 
-main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     open_heap();
     inputs: Array(u64, 2) = [1000000, 15];
     count = inputs[0];
@@ -65,14 +65,14 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
         .Yes = p < passes else { .No { .Ok(value = total) } };
         // The numbers below `count`, the last on top. `items` is found from
         // the type of the stack at each turn.
-        full: Result((items: List(u64), long: length(items) == count, stack: Stack(items)), Exited) = loop (
+        full: Result((items: List(u64), long: length(items) == count = _, stack: Stack(items)), Exited) = loop (
             k: u64 = 0,
             items: List(u64),
             long: length(items) == k,
             k_ok: natural(k) <= natural(count),
             stack: Stack(items) = chain.empty(),
         ) {
-            .Yes = k < count else { .No { .Ok(value = (stack, items = items)) } };
+            .Yes = k < count else { .No { .Ok(value = (items, stack)) } };
             match chain.push(stack, item = k).pushed {
                 .Ok(value = longer) { self(k = k + 1, stack = longer) }
                 .Error { .Error(reason = exit(status = 1)) }
@@ -90,12 +90,12 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
         ) {
             .Yes = 0 < n else {
                 .No {
-                    empty = cast(value = stack, Family = function (l) { Stack(l) }, equal = nil_of(_, items = items));
+                    empty = cast(Family = function (l) { Stack(l) }, value = stack, equal = nil_of(_, items = items));
                     chain.deallocate(stack = empty);
                     sum
                 }
             };
-            whole = cast(value = stack, Family = function (l) { Stack(l) }, equal = unfold(_, items = items));
+            whole = cast(Family = function (l) { Stack(l) }, value = stack, equal = unfold(_, items = items));
             less = shorter(items, _);
             (got, stack = rest) = chain.pop(stack = whole);
             self(n = n - 1, stack = rest, sum = wrapping_sum(a = sum, b = got).sum, items = rest_of(items))

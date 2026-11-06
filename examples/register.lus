@@ -21,7 +21,7 @@ device = std.device;
 
 external environ: Pointer(u64);
 
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     before = device.read(at = environ).got;
     device.write(at = environ, value = before);
     after = device.read(at = environ).got;

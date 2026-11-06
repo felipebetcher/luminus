@@ -19,10 +19,10 @@ driver = std.driver;
 // the look reads it there and wakes the sleep. Its result says nothing of
 // which: `next` looks again.
 public join_next = async function (
-    F: constant Machine,
-    n: constant Natural,
+    F: constant Machine = _,
+    n: constant Natural = _,
     at: Pointer(GroupCell(F, n)),
-    members: ghost List(Option(F.Arguments)),
+    members: ghost List(Option(F.Arguments)) = _,
     group: Group(at, members),
     bound: Bound,
 ) -> (result: Result(Unit, Stopped), group: Group(at, members)) {

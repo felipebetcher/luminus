@@ -16,9 +16,9 @@ report = bench.report;
 scramble = function (
     count: u64,
     values: Pointer(Array(u64, count)),
-    given: ghost Array(u64, count),
-    given_filled: Filled(given),
-    whole: Access(values, given),
+    given: ghost Array(u64, count) = _,
+    given_filled: Filled(given) = _,
+    whole: Access(values, given) = _,
     seed: u64,
 ) -> (cells: ghost Array(u64, count), filled: Filled(cells), access: Access(values, cells)) {
     loop (
@@ -41,15 +41,15 @@ scramble = function (
 // the children (lang.md 2.14).
 sift = function (
     count: u64,
-    small: count < power_of_two(62),
+    small: count < power_of_two(62) = _,
     values: Pointer(Array(u64, count)),
-    given: ghost Array(u64, count),
-    given_filled: Filled(given),
-    whole: Access(values, given),
+    given: ghost Array(u64, count) = _,
+    given_filled: Filled(given) = _,
+    whole: Access(values, given) = _,
     start: u64,
     end: u64,
-    end_ok: natural(end) <= natural(count),
-    start_ok: natural(start) < natural(end),
+    end_ok: natural(end) <= natural(count) = _,
+    start_ok: natural(start) < natural(end) = _,
 ) -> (cells: ghost Array(u64, count), filled: Filled(cells), access: Access(values, cells)) {
     loop (
         root: u64 = start,
@@ -61,7 +61,7 @@ sift = function (
     ) {
         child = 2 * root + 1;
         .Yes = child < end else { .No { (cells) } };
-        larger: (index: u64, inside: natural(index) < natural(end), below: natural(root) < natural(index)) =
+        larger: (index: u64, inside: natural(index) < natural(end) = _, below: natural(root) < natural(index) = _) =
             match child + 1 < end {
                 .Yes {
                     match values[child] < values[child + 1] {
@@ -86,11 +86,11 @@ sift = function (
 
 heap_sort = function (
     count: u64,
-    small: count < power_of_two(62),
+    small: count < power_of_two(62) = _,
     values: Pointer(Array(u64, count)),
     given: ghost Array(u64, count),
     given_filled: Filled(given),
-    whole: Access(values, given),
+    whole: Access(values, given) = _,
 ) -> (cells: ghost Array(u64, count), filled: Filled(cells), access: Access(values, cells)) {
     // The heap: each cell from the last parent to the first goes down.
     heap: (cells: ghost Array(u64, count), filled: Filled(cells), access: Access(values, cells)) = loop (
@@ -124,23 +124,23 @@ heap_sort = function (
     }
 };
 
-main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     open_heap();
     inputs: Array(u64, 2) = [65536, 150];
     count = inputs[0];
     passes = inputs[1];
-    .Some(value = (at = values)) = memory.allocate_array(count, T = u64).made else {
+    .Some(value = (at = values)) = memory.allocate_array(T = u64, count).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     (cells = start, filled = start_filled) = data.random_u64(count, values, seed = 1);
-    done: (total: u64, cells: ghost Array(u64, count), filled: Filled(cells), access: Access(values, cells)) = loop (
+    done: (total: u64, cells: ghost Array(u64, count), filled: Filled(cells) = _, access: Access(values, cells) = _) = loop (
         p: u64 = 0,
         total: u64 = 0,
         cells: ghost Array(u64, count) = start,
         filled: Filled(cells) = start_filled,
         access: Access(values, cells),
     ) {
-        .Yes = p < passes else { .No { (total, cells = cells) } };
+        .Yes = p < passes else { .No { (total, cells) } };
         (cells = mixed, filled = mixed_filled) = scramble(count, values, seed = p);
         (cells = sorted, filled = sorted_filled) = heap_sort(count, values, given = mixed, given_filled = mixed_filled);
         a = values[p * 7919 % count];

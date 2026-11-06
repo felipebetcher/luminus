@@ -31,7 +31,7 @@ class_of = function (x: u64) -> Class {
 classes = function (
     count: u64,
     values: Pointer(Array(Class, count)),
-    access: Access(values, [.Uninitialized; count]),
+    access: Access(values, [.Uninitialized; count]) = _,
     seed: u64,
 ) -> (cells: ghost Array(Class, count), filled: Filled(cells), access: Access(values, cells)) {
     loop (
@@ -63,7 +63,7 @@ classes = function (
 };
 
 // The price of a parcel of a class, in cents.
-price_of = function (class: Class) -> (price: u64, price_ok: natural(price) <= 11) {
+price_of = function (class: Class) -> (price: u64, price_ok: natural(price) <= 11 = _) {
     match class {
         .Letter { (price = 3) }
         .Small { (price = 5) }
@@ -77,13 +77,13 @@ price_of = function (class: Class) -> (price: u64, price_ok: natural(price) <= 1
 // wrap.
 postage = function (
     count: u64,
-    small: count < power_of_two(32),
+    small: count < power_of_two(32) = _,
     values: Pointer(Array(Class, count)),
     cells: ghost Array(Class, count),
     filled: Filled(cells),
-    read: Access(values, cells),
+    read: Access(values, cells) = _,
     from: u64,
-    from_ok: natural(from) <= natural(count),
+    from_ok: natural(from) <= natural(count) = _,
 ) -> (total: u64, read) {
     loop (
         i: u64 = from,
@@ -98,18 +98,18 @@ postage = function (
     }
 };
 
-main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     open_heap();
     inputs: Array(u64, 2) = [65536, 2000];
     count = inputs[0];
     passes = inputs[1];
-    .Some(value = (at = values)) = memory.allocate_array(count, T = Class).made else {
+    .Some(value = (at = values)) = memory.allocate_array(T = Class, count).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     (cells = cells, filled = filled) = classes(count, values, seed = 1);
     total: u64 = loop (r: u64 = 0, total: u64 = 0) {
         .Yes = r < passes else { .No { total } };
-        (total = price) = postage(count, values, from = r % 8, cells = cells, filled = filled);
+        (total = price) = postage(count, values, cells, filled, from = r % 8);
         self(r = r + 1, total = wrapping_sum(a = total, b = price).sum)
     };
     memory.deallocate_array(at = values);

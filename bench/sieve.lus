@@ -18,7 +18,7 @@ ones = function (
     flags: Pointer(Array(u8, count)),
     cells: ghost Array(u8, count),
     filled: Filled(cells),
-    access: Access(flags, cells),
+    access: Access(flags, cells) = _,
 ) -> (cells: ghost Array(u8, count), filled: Filled(cells), access: Access(flags, cells)) {
     loop (
         i: u64 = 0,
@@ -36,18 +36,18 @@ ones = function (
 // found. The block is full when the sieve starts, and each write keeps it so.
 sieve = function (
     count: u64,
-    small: count < power_of_two(63),
-    big: 2 <= natural(count),
+    small: count < power_of_two(63) = _,
+    big: 2 <= natural(count) = _,
     flags: Pointer(Array(u8, count)),
     given: ghost Array(u8, count),
     given_filled: Filled(given),
-    whole: Access(flags, given),
+    whole: Access(flags, given) = _,
 ) -> (
     primes: u64,
-    primes_ok: natural(primes) <= natural(count),
+    primes_ok: natural(primes) <= natural(count) = _,
     cells: ghost Array(u8, count),
-    filled: Filled(cells),
-    access: Access(flags, cells),
+    filled: Filled(cells) = _,
+    access: Access(flags, cells) = _,
 ) {
     (cells = cells, filled = filled) = ones(count, flags, cells = given, filled = given_filled);
     crossed: (cells: ghost Array(u8, count), filled: Filled(cells), access: Access(flags, cells)) = loop crossing (
@@ -93,16 +93,16 @@ sieve = function (
     }
 };
 
-main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     open_heap();
     inputs: Array(u64, 2) = [2097152, 150];
     count = inputs[0];
     passes = inputs[1];
-    .Some(value = (at = flags)) = memory.allocate_array(count, T = u8).made else {
+    .Some(value = (at = flags)) = memory.allocate_array(T = u8, count).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     (cells = start, filled = start_filled) = data.random_u8(count, values = flags, seed = 1);
-    done: (total: u64, cells: ghost Array(u8, count), filled: Filled(cells), access: Access(flags, cells)) = loop (
+    done: (total: u64, cells: ghost Array(u8, count), filled: Filled(cells) = _, access: Access(flags, cells) = _) = loop (
         r: u64 = 0,
         total: u64 = 0,
         total_ok: total <= r * count,
@@ -110,7 +110,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
         filled: Filled(cells) = start_filled,
         access: Access(flags, cells),
     ) {
-        .Yes = r < passes else { .No { (total, cells = cells) } };
+        .Yes = r < passes else { .No { (total, cells) } };
         (primes, cells = after, filled = after_filled) = sieve(count, flags, given = cells, given_filled = filled);
         self(r = r + 1, total = total + primes, cells = after, filled = after_filled)
     };

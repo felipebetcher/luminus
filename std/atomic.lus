@@ -723,7 +723,7 @@ public external store: function (
     cell: Cell(at, id, rule, old, w) = _,
     seen: Seen(at, id, part) = _,
     turn: Turn(at, id, w) = _,
-    saw: In(before),
+    saw: In(before) = _,
     did: Did(order, released, thread) = _,
     mask: Mask(thread, bound) = _,
 ) -> (
@@ -969,8 +969,8 @@ public external sequential_unshare: tracked function (
     at: Pointer(u64),
     id: Name = _,
     value: ghost u64 = _,
-    cell: SequentialCell(at, id, value),
-    seen: Seen(at, id, 1),
+    cell: SequentialCell(at, id, value) = _,
+    seen: Seen(at, id, 1) = _,
 ) -> (access: Access(at, value));
 
 // Each instruction takes the SequentialCell, a part of the Seen and a view that the
@@ -987,8 +987,8 @@ public external sequential_load: function (
     thread: ThreadId = _,
     bound: Bound = _,
     before: View = _,
-    cell: SequentialCell(at, id, value),
-    seen: Seen(at, id, part),
+    cell: SequentialCell(at, id, value) = _,
+    seen: Seen(at, id, part) = _,
     saw: In(before),
     mask: Mask(thread, bound) = _,
 ) -> (
@@ -1013,8 +1013,8 @@ public external sequential_store: function (
     thread: ThreadId = _,
     bound: Bound = _,
     before: View = _,
-    cell: SequentialCell(at, id, old),
-    seen: Seen(at, id, part),
+    cell: SequentialCell(at, id, old) = _,
+    seen: Seen(at, id, part) = _,
     saw: In(before),
     mask: Mask(thread, bound) = _,
 ) -> (
@@ -1053,8 +1053,8 @@ public external sequential_compare_exchange: function (
     thread: ThreadId = _,
     bound: Bound = _,
     before: View = _,
-    cell: SequentialCell(at, id, value),
-    seen: Seen(at, id, part),
+    cell: SequentialCell(at, id, value) = _,
+    seen: Seen(at, id, part) = _,
     saw: In(before),
     mask: Mask(thread, bound) = _,
 ) -> (
@@ -1083,8 +1083,8 @@ public external sequential_read_modify_write: function (
     bound: Bound = _,
     before: View = _,
     fits: ReadModifyWriteFits(operation, value, by) = _,
-    cell: SequentialCell(at, id, value),
-    seen: Seen(at, id, part),
+    cell: SequentialCell(at, id, value) = _,
+    seen: Seen(at, id, part) = _,
     saw: In(before),
     mask: Mask(thread, bound) = _,
 ) -> (

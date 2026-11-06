@@ -702,14 +702,14 @@ start = tracked function (
 public new = function (
     T: free Type,
     value: T,
-    state: Heap,
-    thread: ThreadId,
-    bound: Bound,
-    shallow: depth(T) < 1,
-    plain: NoMask(T),
-    objective: Objective(T),
-    above: Below(1, bound),
-    mask: Mask(thread, bound),
+    state: Heap = _,
+    thread: ThreadId = _,
+    bound: Bound = _,
+    shallow: depth(T) < 1 = _,
+    plain: NoMask(T) = _,
+    objective: Objective(T) = _,
+    above: Below(1, bound) = _,
+    mask: Mask(thread, bound) = _,
 ) -> (state = _, mask = _, made: Option(Arc(value))) {
     .Some(value = (at = block)) = memory.allocate(T = Block(T)).made else {
         .None { (made = .None) }
@@ -732,11 +732,11 @@ public new = function (
 // type that is known leaves to the checker (lang.md 3.1).
 
 public get = function (
-    T: free Type,
+    T: free Type = _,
     arc: Pointer(Arc(T = T)),
-    held: ghost Arc(T = T),
-    access: Access(arc, held),
-    solid: Solid(T),
+    held: ghost Arc(T = T) = _,
+    access: Access(arc, held) = _,
+    solid: Solid(T) = _,
 ) -> (got: T, same: got == held.value = _, access = _) {
     (got = arc.block.value)
 };
@@ -938,14 +938,14 @@ one_more = tracked function (
 // each exchange that fails gives the value it found for the next turn. Every
 // value a handle reads is above zero (`read_under_handle_is_positive`), so no turn tests it.
 public clone = function (
-    T: free Type,
-    objective: Objective(T),
-    value: ghost T,
+    T: free Type = _,
+    objective: Objective(T) = _,
+    value: ghost T = _,
     arc: Arc(value),
-    thread: ThreadId,
-    bound: Bound,
-    above: Below(1, bound),
-    mask: Mask(thread, bound),
+    thread: ThreadId = _,
+    bound: Bound = _,
+    above: Below(1, bound) = _,
+    mask: Mask(thread, bound) = _,
 ) -> (first: Arc(value), second: Option(Arc(value)), mask = _) {
     // The handle and its parts go into scope with no name.
     .Arc(block, id = cell_id, handles = count_id, name = invariant_holds, q = mine, shared = fact) = arc;
@@ -1238,15 +1238,15 @@ finish = tracked function (
 // and the whole Allocation. It ends the invariant, turns the count back into a cell
 // that is not atomic, and frees the block.
 public drop = function (
-    T: free Type,
-    objective: Objective(T),
-    value: ghost T,
+    T: free Type = _,
+    objective: Objective(T) = _,
+    value: ghost T = _,
     arc: Arc(value),
-    state: Heap,
-    thread: ThreadId,
-    bound: Bound,
-    above: Below(1, bound),
-    mask: Mask(thread, bound),
+    state: Heap = _,
+    thread: ThreadId = _,
+    bound: Bound = _,
+    above: Below(1, bound) = _,
+    mask: Mask(thread, bound) = _,
 ) -> (state = _, mask = _) {
     .Arc(block, handles = count_id, name = invariant_holds, q = mine, shared = fact) = arc;
     (inside = (state = count, w = last)) = invariant.open(handle = fact, above = above);

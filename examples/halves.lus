@@ -31,15 +31,15 @@ threads = std.threads;
 // checked: one that does not fit a u64 ends the program. The Host is captured
 // by the loop for that, and comes back as it was where the loop ends.
 sum_of = function (
-    n: Natural,
-    items: List(u64),
+    n: Natural = _,
+    items: List(u64) = _,
     values: Pointer(Array(u64, n)),
-    long: length(items) == n,
-    read: Access(values, items),
+    long: length(items) == n = _,
+    read: Access(values, items) = _,
     count: u64,
-    count_ok: count == n,
-    done: List(Event),
-    host: Host(done),
+    count_ok: count == n = _,
+    done: List(Event) = _,
+    host: Host(done) = _,
 ) -> Result((total: u64, read: Access(values, items), host: Host(done)), Exited) {
     loop (i: u64 = 0, total: u64 = 0) {
         .Yes = i < count else {
@@ -56,9 +56,9 @@ sum_of = function (
 // to it.
 Half = (
     values: Pointer(Array(u64, 4)),
-    items: List(u64),
-    long: length(items) == 4,
-    read: Access(values, items),
+    items: List(u64) = _,
+    long: length(items) == 4 = _,
+    read: Access(values, items) = _,
 );
 
 // What it gives back: the sum, and the access as it took it, or the Exited
@@ -70,7 +70,7 @@ Summed = function (state: Half) -> Type {
 // Where the sum stops the program, the Host and the Mask are not given back:
 // that path never gets to its end (lang.md 2.6).
 sum_half = function (state: Half, thread: ThreadId, done: List(Event), host: Host(done), root: Mask(thread, .Top), may: Blocking)
-    -> (host: Host(append(_, done)), root, may, result: Summed(state)) {
+    -> (host: Host(append(_, done)) = _, root = _, may = _, result: Summed(state)) {
     // The access goes into scope with no name.
     (values) = state;
     .Ok(value = (total)) = sum_of(values, count = 4) else {

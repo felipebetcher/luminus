@@ -17,19 +17,19 @@
 (Access) = std.memory;
 memory = std.memory;
 
-public counter = memory.static(value = 0, T = u64);
+public counter = memory.static(T = u64, value = 0);
 
 // `value` is what the cell holds, found from the access. `now` is what it
 // holds after, found from the access that the write left.
 bump = function (
-    value: ghost u64,
-    room: .Successor(value) < power_of_two(64),
-    access: Access(counter, value),
-) -> (now: ghost u64, next: natural(now) == .Successor(value), access: Access(counter, now)) {
+    value: ghost u64 = _,
+    room: .Successor(value) < power_of_two(64) = _,
+    access: Access(counter, value) = _,
+) -> (now: ghost u64 = _, next: natural(now) == .Successor(value) = _, access: Access(counter, now) = _) {
     mutable counter.dereference = counter.dereference + 1;
 };
 
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     bump();
     bump();
     bump();

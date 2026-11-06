@@ -17,9 +17,9 @@ report = bench.report;
 // zeros, so it is full, and each write keeps it so (lang.md 3.1).
 fill_table = function (
     table: Pointer(Array(u32, 256)),
-    cells: ghost Array(u32, 256),
-    filled: Filled(cells),
-    access: Access(table, cells),
+    cells: ghost Array(u32, 256) = _,
+    filled: Filled(cells) = _,
+    access: Access(table, cells) = _,
 ) -> (cells: ghost Array(u32, 256), filled: Filled(cells), access: Access(table, cells)) {
     loop (
         n: u32 = 0,
@@ -35,7 +35,7 @@ fill_table = function (
                 .No { self(k = k + 1, c = shift_right(a = c, b = 1).result) }
             }
         };
-        (to = at) = convert(x = n, sign = .Unsigned, width = .Bits64);
+        (to = at) = convert(sign = .Unsigned, width = .Bits64, x = n);
         mutable table[at] = c;
         self(n = n + 1)
     }
@@ -46,43 +46,43 @@ crc32 = function (
     values: Pointer(Array(u8, count)),
     cells: ghost Array(u8, count),
     filled: Filled(cells),
-    read: Access(values, cells),
+    read: Access(values, cells) = _,
     table: Pointer(Array(u32, 256)),
     entries: ghost Array(u32, 256),
     full: Filled(entries),
-    look: Access(table, entries),
-) -> (crc: u32, read, look) {
+    look: Access(table, entries) = _,
+) -> (crc: u32, read = _, look = _) {
     loop (i: u64 = 0, crc: u32 = 4294967295) {
         .Yes = i < count else { .No { (crc = xor(a = crc, b = 4294967295).result) } };
-        (to = byte) = convert(x = values[i], sign = .Unsigned, width = .Bits32);
-        (to = at) = convert(x = { xor(a = crc, b = byte).result } % 256, sign = .Unsigned, width = .Bits64);
+        (to = byte) = convert(sign = .Unsigned, width = .Bits32, x = values[i]);
+        (to = at) = convert(sign = .Unsigned, width = .Bits64, x = { xor(a = crc, b = byte).result } % 256);
         self(i = i + 1, crc = xor(a = table[at], b = shift_right(a = crc, b = 8).result).result)
     }
 };
 
-main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     open_heap();
     table: Array(u32, 256) = [0; 256];
     (cells = entries, filled = full) = fill_table(table = table.pointer);
     inputs: Array(u64, 2) = [1048576, 150];
     count = inputs[0];
     passes = inputs[1];
-    .Some(value = (at = values)) = memory.allocate_array(count, T = u8).made else {
+    .Some(value = (at = values)) = memory.allocate_array(T = u8, count).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     (cells = cells, filled = filled) = data.random_u8(count, values, seed = 1);
     // Each pass writes one byte, so no two passes sum the same bytes.
-    done: (total: u64, cells: ghost Array(u8, count), filled: Filled(cells), access: Access(values, cells)) = loop (
+    done: (total: u64, cells: ghost Array(u8, count), filled: Filled(cells) = _, access: Access(values, cells) = _) = loop (
         r: u64 = 0,
         total: u64 = 0,
         cells: ghost Array(u8, count),
         filled: Filled(cells),
         access: Access(values, cells),
     ) {
-        .Yes = r < passes else { .No { (total, cells = cells) } };
-        (crc) = crc32(count, values, table = table.pointer, cells = cells, filled = filled, entries = entries, full = full);
-        (to = wide) = convert(x = crc, sign = .Unsigned, width = .Bits64);
-        (to = byte) = convert(x = r % 256, sign = .Unsigned, width = .Bits8);
+        .Yes = r < passes else { .No { (total, cells) } };
+        (crc) = crc32(count, values, cells, filled, table = table.pointer, entries, full);
+        (to = wide) = convert(sign = .Unsigned, width = .Bits64, x = crc);
+        (to = byte) = convert(sign = .Unsigned, width = .Bits8, x = r % 256);
         mutable values[r] = byte;
         self(r = r + 1, total = wrapping_sum(a = wrapping_product(a = total, b = 31).product, b = wide).sum)
     };

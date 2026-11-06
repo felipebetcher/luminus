@@ -78,7 +78,7 @@ public new = function (
     instance: A.Instance = A.home(.Unit),
     state: A.State(instance),
     capacity: u64,
-    fits: A.Fits(T),
+    fits: A.Fits(T) = _,
 ) -> (state, made: Option(ArrayList(.Nil, T = T, A = A, instance = instance))) {
     (state = left, made = got) = A.allocate_array(T, instance, state, count = capacity, fits);
     .Some(value = (at = buffer)) = got else {
@@ -545,14 +545,14 @@ resize_to = function (
 // its fields as that path left them.
 
 public grow = function (
-    T: linear Type,
-    A: constant Allocator,
-    instance: A.Instance,
+    T: linear Type = _,
+    A: constant Allocator = _,
+    instance: A.Instance = _,
     state: A.State(instance),
     vector: Pointer(ArrayList(T = T, A = A, instance = instance)),
-    held: ghost ArrayList(T = T, A = A, instance = instance),
-    access: Access(vector, held),
-    fits: A.Fits(T),
+    held: ghost ArrayList(T = T, A = A, instance = instance) = _,
+    access: Access(vector, held) = _,
+    fits: A.Fits(T) = _,
 ) -> (
     state,
     after: ghost ArrayList(held.items, A = A, instance = instance) = _,
@@ -580,14 +580,14 @@ public grow = function (
 // `+` sees both. The cell at `count` is the first empty one, so the store drops
 // nothing, and writing_next_spare_cell_appends_item says what the block holds after it.
 public push = function (
-    T: linear Type,
-    A: ghost Allocator,
-    instance: A.Instance,
+    T: linear Type = _,
+    A: ghost Allocator = _,
+    instance: A.Instance = _,
     vector: Pointer(ArrayList(T = T, A = A, instance = instance)),
-    held: ghost ArrayList(T = T, A = A, instance = instance),
-    access: Access(vector, held),
+    held: ghost ArrayList(T = T, A = A, instance = instance) = _,
+    access: Access(vector, held) = _,
     item: T,
-    room: natural(held.count) < natural(held.capacity),
+    room: natural(held.count) < natural(held.capacity) = _,
 ) -> (
     after: ghost ArrayList(with_last(held.items, item), A = A, instance = instance) = _,
     access: Access(vector, after) = _,
@@ -657,12 +657,12 @@ public reserve = function (
 // ArrayList is mended with no items, its block is asked empty.
 
 public clear = function (
-    T: free Type,
-    A: ghost Allocator,
-    instance: A.Instance,
+    T: free Type = _,
+    A: ghost Allocator = _,
+    instance: A.Instance = _,
     vector: Pointer(ArrayList(T = T, A = A, instance = instance)),
-    held: ghost ArrayList(T = T, A = A, instance = instance),
-    access: Access(vector, held),
+    held: ghost ArrayList(T = T, A = A, instance = instance) = _,
+    access: Access(vector, held) = _,
 ) -> (
     after: ghost ArrayList(.Nil, T = T, A = A, instance = instance) = _,
     access: Access(vector, after) = _,
@@ -676,9 +676,9 @@ public clear = function (
 // `length_ok` says that len is 0: cap empty cells, which is what `deallocate_array`
 // wants.
 public deallocate = function (
-    T: linear Type,
-    A: constant Allocator,
-    instance: A.Instance,
+    T: linear Type = _,
+    A: constant Allocator = _,
+    instance: A.Instance = _,
     state: A.State(instance),
     vector: ArrayList(.Nil, T = T, A = A, instance = instance),
 ) -> (state) {
@@ -749,16 +749,16 @@ Rest = function (
 // trade names `held`, whose items are of `T`, and a trade may be the content
 // of an invariant (lang.md 2.5). A call decides it at its `T`.
 public lend = function (
-    T: linear Type,
-    A: ghost Allocator,
-    instance: A.Instance,
+    T: linear Type = _,
+    A: ghost Allocator = _,
+    instance: A.Instance = _,
     vector: Pointer(ArrayList(T = T, A = A, instance = instance)),
-    held: ghost ArrayList(T = T, A = A, instance = instance),
-    access: Access(vector, held),
+    held: ghost ArrayList(T = T, A = A, instance = instance) = _,
+    access: Access(vector, held) = _,
     index: u64,
-    in_bounds: index < length(held.items),
-    plain: NoMask(T),
-    objective: Objective(T),
+    in_bounds: index < length(held.items) = _,
+    plain: NoMask(T) = _,
+    objective: Objective(T) = _,
 ) -> (
     element: Pointer(T),
     same: Equal(element, at_cell(held.buffer, index)),

@@ -32,7 +32,7 @@ read_and_drop = function (
     host: Host(done),
     root: Mask(thread, .Top),
     may: Blocking,
-) -> (host: Host(append(_, done)), root, may, result: Read(state)) {
+) -> (host: Host(append(_, done)) = _, root = _, may = _, result: Read(state)) {
     (handle) = state;
     open_heap();
     (got) = arc.get(arc = handle.pointer);
@@ -44,7 +44,7 @@ read_and_drop = function (
 // The handle that `clone` made. Nothing bounds the count of an Arc, so `clone`
 // gives none where the count is full, and the program ends there: the result
 // says so, and main passes the Exited on (lang.md 4.2).
-handle_or_end = function (value: ghost u64, second: Option(Arc(value)), done: List(Event), host: Host(done))
+handle_or_end = function (value: ghost u64 = _, second: Option(Arc(value)), done: List(Event) = _, host: Host(done) = _)
     -> Result((handle: Arc(value), host: Host(done)), Exited) {
     .Some(value = handle) = second else {
         .None { .Error(reason = exit(status = 1)) }
@@ -56,7 +56,7 @@ main = function (host: Host(.Nil)) -> Exited {
     open_heap();
     // With no memory the program ends there, as it does where a count is
     // full.
-    .Some(value = one) = arc.new(value = 7, T = u64).made else {
+    .Some(value = one) = arc.new(T = u64, value = 7).made else {
         .None {
             close_heap();
             exit(status = 1)

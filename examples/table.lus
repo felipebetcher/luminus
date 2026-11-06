@@ -23,7 +23,7 @@
 // access, which the read of `cells` after it finds.
 powers = function () -> constant Array(u64, 8) {
     cells: Array(u64, 8) = [0; 8];
-    done: (items: ghost Array(u64, 8), filled: Filled(items), access: Access(cells.pointer, items)) = loop (
+    done: (items: ghost Array(u64, 8) = _, filled: Filled(items) = _, access: Access(cells.pointer, items) = _) = loop (
         i: u64 = 0,
         items: ghost Array(u64, 8) = [0; 8],
         filled: Filled(items) = _,
@@ -42,7 +42,7 @@ powers = function () -> constant Array(u64, 8) {
 table = powers();
 
 // The power of two at `index`: one load.
-power = function (index: u64, inside: natural(index) < 8) -> u64 {
+power = function (index: u64, inside: natural(index) < 8 = _) -> u64 {
     entry = table.pointer;
     entry[index]
 };
@@ -64,7 +64,7 @@ exponent = function (wanted: u64) -> Option(u64) {
 
 // The two inputs are read from an array in the frame, so neither call is a
 // closed computation: both run.
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     inputs: Array(u64, 2) = [5, 32];
     high = power(index = inputs[0]);
     match high == 32 {

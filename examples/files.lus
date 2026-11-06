@@ -21,19 +21,19 @@ external File: ghost Type;
 external Open: function (file: Pointer(File)) -> tracked Type;
 
 external fopen: function (
-    done: List(Event),
-    host: Host(done),
+    done: List(Event) = _,
+    host: Host(done) = _,
     path: Pointer(Text),
-    path_bytes: ghost Text,
-    path_read: Access(path, path_bytes, part = _),
+    path_bytes: ghost Text = _,
+    path_read: Access(path, path_bytes, part = _) = _,
     mode: Pointer(Text),
-    mode_bytes: ghost Text,
-    mode_read: Access(mode, mode_bytes, part = _),
+    mode_bytes: ghost Text = _,
+    mode_read: Access(mode, mode_bytes, part = _) = _,
 ) -> (host: Host(append(_, done)), path_read, mode_read, made: Option((file: Pointer(File), open: Open(file))));
 
-external fclose: function (done: List(Event), host: Host(done), file: Pointer(File), open: Open(file)) -> (host: Host(append(_, done)), status: i32);
+external fclose: function (done: List(Event) = _, host: Host(done) = _, file: Pointer(File), open: Open(file) = _) -> (host: Host(append(_, done)), status: i32);
 
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     .Some(value = (file)) = fopen(path = "/dev/null", mode = "r").made else {
         .None { puts(text = "cannot open /dev/null"); }
     };

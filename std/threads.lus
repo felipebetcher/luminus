@@ -88,14 +88,14 @@ public Running = type (R: Type) {
 // call decides it at its `S`.
 public start = function (
     S: Type = _,
-    R: function (state: S) -> Type,
+    R: function (state: S) -> Type = _,
     state: S,
     plain: NoMask(S) = _,
     run: function (state: S, thread: ThreadId = _, done: List(Event) = _, host: Host(done) = _, root: Mask(thread, .Top) = _, may: Blocking = _)
         -> (host: Host(append(_, done)), root, may, result: R(state)),
     thread: ThreadId = _,
     done: List(Event) = _,
-    host: Host(done),
+    host: Host(done) = _,
     root: Mask(thread, .Top) = _,
     may: Blocking = _,
 ) -> (host: Host(append(_, done)) = _, root = _, may = _, running: Running(R(state))) {
@@ -109,7 +109,7 @@ public start = function (
 };
 
 // What the work gave: the result of the thread, joined, or the one of here.
-public finish = function (R: Type, running: Running(R), done: List(Event), host: Host(done), may: Blocking)
+public finish = function (R: Type = _, running: Running(R), done: List(Event) = _, host: Host(done) = _, may: Blocking = _)
     -> (may = _, host: Host(append(_, done)) = _, result: R) {
     match running {
         .Started(thread = made) {

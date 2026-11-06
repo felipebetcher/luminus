@@ -28,9 +28,9 @@ Link = function (n: Natural) -> Type {
 // `count` successors from `seed`, whole. The loop is the one of data.lus.
 links = function (
     count: u64,
-    some: 0 < natural(count),
+    some: 0 < natural(count) = _,
     values: Pointer(Array(Link(count), count)),
-    access: Access(values, [.Uninitialized; count]),
+    access: Access(values, [.Uninitialized; count]) = _,
     seed: u64,
 ) -> (cells: ghost Array(Link(count), count), filled: Filled(cells), access: Access(values, cells)) {
     loop (
@@ -71,28 +71,28 @@ round = function (
     weight: Pointer(Array(u64, count)),
     w: ghost Array(u64, count),
     w_filled: Filled(w),
-    w_read: Access(weight, w),
+    w_read: Access(weight, w) = _,
     next: Pointer(Array(Link(count), count)),
     s: ghost Array(Link(count), count),
     s_filled: Filled(s),
-    s_read: Access(next, s),
+    s_read: Access(next, s) = _,
     weight2: Pointer(Array(u64, count)),
     w2: ghost Array(u64, count),
     w2_filled: Filled(w2),
-    w2_access: Access(weight2, w2),
+    w2_access: Access(weight2, w2) = _,
     next2: Pointer(Array(Link(count), count)),
     s2: ghost Array(Link(count), count),
     s2_filled: Filled(s2),
-    s2_access: Access(next2, s2),
+    s2_access: Access(next2, s2) = _,
 ) -> (
-    w_read,
-    s_read,
+    w_read = _,
+    s_read = _,
     w2: ghost Array(u64, count),
-    w2_filled: Filled(w2),
-    w2_access: Access(weight2, w2),
+    w2_filled: Filled(w2) = _,
+    w2_access: Access(weight2, w2) = _,
     s2: ghost Array(Link(count), count),
-    s2_filled: Filled(s2),
-    s2_access: Access(next2, s2),
+    s2_filled: Filled(s2) = _,
+    s2_access: Access(next2, s2) = _,
 ) {
     loop (
         i: u64 = 0,
@@ -103,7 +103,7 @@ round = function (
         s2_filled: Filled(s2),
         s2_access: Access(next2, s2),
     ) {
-        .Yes = i < count else { .No { (w2 = w2, s2 = s2) } };
+        .Yes = i < count else { .No { (w2, s2) } };
         (to = k) = next[i];
         mutable weight2[i] = wrapping_sum(a = weight[i], b = weight[k]).sum;
         mutable next2[i] = next[k];
@@ -114,20 +114,20 @@ round = function (
 // `turns` turns over `count` nodes, and the weight of one node after each,
 // added up.
 jumps = function (
-    did: List(Event),
-    host: Host(did),
-    state: Heap,
+    did: List(Event) = _,
+    host: Host(did) = _,
+    state: Heap = _,
     count: u64,
-    some: 0 < natural(count),
-    small: count < power_of_two(32),
+    some: 0 < natural(count) = _,
+    small: count < power_of_two(32) = _,
     turns: u64,
 ) -> Result((host: Host(append(_, did)), state: Heap, total: u64), Exited) {
     // Each block holds two generations, one in each half.
     size = 2 * count;
-    .Some(value = (at = weights)) = memory.allocate_array(count = size, T = u64).made else {
+    .Some(value = (at = weights)) = memory.allocate_array(T = u64, count = size).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Some(value = (at = successors)) = memory.allocate_array(count = size, T = Link(count)).made else {
+    .Some(value = (at = successors)) = memory.allocate_array(T = Link(count), count = size).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     (piece = weight) = memory.slice(at = weights, from = 0, count);
@@ -153,13 +153,13 @@ jumps = function (
     done: (
         total: u64,
         w: ghost Array(u64, count),
-        w_access: Access(weight, w),
+        w_access: Access(weight, w) = _,
         s: ghost Array(Link(count), count),
-        s_access: Access(next, s),
+        s_access: Access(next, s) = _,
         w2: ghost Array(u64, count),
-        w2_access: Access(weight2, w2),
+        w2_access: Access(weight2, w2) = _,
         s2: ghost Array(Link(count), count),
-        s2_access: Access(next2, s2),
+        s2_access: Access(next2, s2) = _,
     ) = loop (
         r: u64 = 0,
         total: u64 = 0,
@@ -176,16 +176,16 @@ jumps = function (
         s2_filled: Filled(s2) = s1_filled,
         s2_access: Access(next2, s2),
     ) {
-        .Yes = r < turns else { .No { (total, w = w, s = s, w2 = w2, s2 = s2) } };
+        .Yes = r < turns else { .No { (total, w, s, w2, s2) } };
         (w2 = high_w, w2_filled = high_w_filled, s2 = high_s, s2_filled = high_s_filled) = round(
-            count, weight, next, weight2, next2,
-            w = w, w_filled = w_filled, s = s, s_filled = s_filled,
-            w2 = w2, w2_filled = w2_filled, s2 = s2, s2_filled = s2_filled,
+            count, weight, w, w_filled, next,
+            s, s_filled, weight2, w2,
+            w2_filled, next2, s2, s2_filled,
         );
         (w2 = low_w, w2_filled = low_w_filled, s2 = low_s, s2_filled = low_s_filled) = round(
-            count, weight = weight2, next = next2, weight2 = weight, next2 = next,
-            w = high_w, w_filled = high_w_filled, s = high_s, s_filled = high_s_filled,
-            w2 = w, w2_filled = w_filled, s2 = s, s2_filled = s_filled,
+            count, weight = weight2, w = high_w, w_filled = high_w_filled, next = next2,
+            s = high_s, s_filled = high_s_filled, weight2 = weight, w2 = w,
+            w2_filled = w_filled, next2 = next, s2 = s, s2_filled = s_filled,
         );
         at = r % count;
         inside = data.rem_below(r, count, some);
@@ -203,7 +203,7 @@ jumps = function (
     .Ok(value = (total))
 };
 
-main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     open_heap();
     inputs: Array(u64, 2) = [65536, 500];
     .Ok(value = (total)) = jumps(count = inputs[0], turns = inputs[1]) else { .Error(reason) { .Error(reason) } };

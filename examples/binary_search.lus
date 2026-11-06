@@ -95,17 +95,17 @@ public Sorted = proposition type (T: Type = _, less: function (a: T, b: T) -> pr
 //   right   mid + 1 is above lower and not above upper
 
 public binary_search = function (
-    T: free Type,
-    items: List(T),
+    T: free Type = _,
+    items: List(T) = _,
     values: Pointer(Array(T, length(items))),
-    read: Access(values, items),
+    read: Access(values, items) = _,
     count: u64,
-    count_ok: count == length(items),
+    count_ok: count == length(items) = _,
     key: T,
-    decidable_order: constant DecidableOrder(T),
+    decidable_order: constant DecidableOrder(T) = _,
     sorted: Sorted(decidable_order.order.Less, items),
-    solid: Solid(T),
-) -> (found: Found(items, key), read) {
+    solid: Solid(T) = _,
+) -> (found: Found(items, key), read = _) {
     place: Found(items, key) = loop (
         lower: u64 = 0,
         upper = count,

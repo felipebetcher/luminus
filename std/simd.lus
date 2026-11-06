@@ -171,8 +171,8 @@ public pick = function (holds: Bool, a: Natural, b: Natural) -> Natural {
 
 // Every lane `x`.
 public external splat: function (
-    sign: constant Sign,
-    width: constant Width,
+    sign: constant Sign = _,
+    width: constant Width = _,
     lanes: constant Lanes,
     x: MachineInteger(sign, width),
 ) -> (
@@ -182,23 +182,23 @@ public external splat: function (
 
 // Lane `i`, below the count.
 public external extract: function (
-    sign: constant Sign,
-    width: constant Width,
-    lanes: constant Lanes,
+    sign: constant Sign = _,
+    width: constant Width = _,
+    lanes: constant Lanes = _,
     v: Vector(sign, width, lanes),
     i: u64,
-    inside: i < count(lanes),
+    inside: i < count(lanes) = _,
 ) -> (x: MachineInteger(sign, width), same: pattern(x) == lane(v, i));
 
 // `v` with lane `i` made `x`, and every other lane as it was.
 public external insert: function (
-    sign: constant Sign,
-    width: constant Width,
-    lanes: constant Lanes,
+    sign: constant Sign = _,
+    width: constant Width = _,
+    lanes: constant Lanes = _,
     v: Vector(sign, width, lanes),
     i: u64,
     x: MachineInteger(sign, width),
-    inside: i < count(lanes),
+    inside: i < count(lanes) = _,
 ) -> (
     result: Vector(sign, width, lanes),
     at: lane(result, i) == pattern(x),
@@ -256,14 +256,14 @@ public indices_below = function (cells: List(Content(u32)), bound: Natural) -> B
 // `count(out)` lanes, as many as the indices, and the count of `a` and `b`
 // where the call does not name `out`.
 public external shuffle: function (
-    sign: constant Sign,
-    width: constant Width,
-    lanes: constant Lanes,
+    sign: constant Sign = _,
+    width: constant Width = _,
+    lanes: constant Lanes = _,
     out: constant Lanes = lanes,
     a: Vector(sign, width, lanes),
     b: Vector(sign, width, lanes),
     indices: constant Array(u32, count(out)),
-    inside: indices_below(indices, count(lanes) + count(lanes)) == .Yes,
+    inside: indices_below(indices, count(lanes) + count(lanes)) == .Yes = _,
 ) -> (
     result: Vector(sign, width, out),
     same: function (i: Natural, below: i < count(out))
@@ -275,9 +275,9 @@ public external shuffle: function (
 // sub_wrap and mul_wrap of machine.lus give it.
 
 public external wrapping_sum: function (
-    sign: constant Sign,
-    width: constant Width,
-    lanes: constant Lanes,
+    sign: constant Sign = _,
+    width: constant Width = _,
+    lanes: constant Lanes = _,
     a: Vector(sign, width, lanes),
     b: Vector(sign, width, lanes),
 ) -> (
@@ -287,9 +287,9 @@ public external wrapping_sum: function (
 );
 
 public external wrapping_difference: function (
-    sign: constant Sign,
-    width: constant Width,
-    lanes: constant Lanes,
+    sign: constant Sign = _,
+    width: constant Width = _,
+    lanes: constant Lanes = _,
     a: Vector(sign, width, lanes),
     b: Vector(sign, width, lanes),
 ) -> (
@@ -298,9 +298,9 @@ public external wrapping_difference: function (
 );
 
 public external wrapping_product: function (
-    sign: constant Sign,
-    width: constant Width,
-    lanes: constant Lanes,
+    sign: constant Sign = _,
+    width: constant Width = _,
+    lanes: constant Lanes = _,
     a: Vector(sign, width, lanes),
     b: Vector(sign, width, lanes),
 ) -> (
@@ -311,9 +311,9 @@ public external wrapping_product: function (
 
 // The lesser and the greater of each pair of lanes, by the values at the sign.
 public external lanes_minimum: function (
-    sign: constant Sign,
-    width: constant Width,
-    lanes: constant Lanes,
+    sign: constant Sign = _,
+    width: constant Width = _,
+    lanes: constant Lanes = _,
     a: Vector(sign, width, lanes),
     b: Vector(sign, width, lanes),
 ) -> (
@@ -322,9 +322,9 @@ public external lanes_minimum: function (
 );
 
 public external lanes_maximum: function (
-    sign: constant Sign,
-    width: constant Width,
-    lanes: constant Lanes,
+    sign: constant Sign = _,
+    width: constant Width = _,
+    lanes: constant Lanes = _,
     a: Vector(sign, width, lanes),
     b: Vector(sign, width, lanes),
 ) -> (
@@ -335,9 +335,9 @@ public external lanes_maximum: function (
 // ---- Bits ------------------------------------------------------------------
 
 public external and: function (
-    sign: constant Sign,
-    width: constant Width,
-    lanes: constant Lanes,
+    sign: constant Sign = _,
+    width: constant Width = _,
+    lanes: constant Lanes = _,
     a: Vector(sign, width, lanes),
     b: Vector(sign, width, lanes),
 ) -> (
@@ -347,9 +347,9 @@ public external and: function (
 );
 
 public external or: function (
-    sign: constant Sign,
-    width: constant Width,
-    lanes: constant Lanes,
+    sign: constant Sign = _,
+    width: constant Width = _,
+    lanes: constant Lanes = _,
     a: Vector(sign, width, lanes),
     b: Vector(sign, width, lanes),
 ) -> (
@@ -359,9 +359,9 @@ public external or: function (
 );
 
 public external xor: function (
-    sign: constant Sign,
-    width: constant Width,
-    lanes: constant Lanes,
+    sign: constant Sign = _,
+    width: constant Width = _,
+    lanes: constant Lanes = _,
     a: Vector(sign, width, lanes),
     b: Vector(sign, width, lanes),
 ) -> (
@@ -372,9 +372,9 @@ public external xor: function (
 
 // Every bit flipped.
 public external not: function (
-    sign: constant Sign,
-    width: constant Width,
-    lanes: constant Lanes,
+    sign: constant Sign = _,
+    width: constant Width = _,
+    lanes: constant Lanes = _,
     a: Vector(sign, width, lanes),
 ) -> (
     result: Vector(sign, width, lanes),
@@ -388,9 +388,9 @@ public external not: function (
 // width. A shift right of a signed lane keeps its sign: it is the quotient by
 // pow2 of the count, rounded down.
 public external shift_left: function (
-    sign: constant Sign,
-    width: constant Width,
-    lanes: constant Lanes,
+    sign: constant Sign = _,
+    width: constant Width = _,
+    lanes: constant Lanes = _,
     a: Vector(sign, width, lanes),
     b: Vector(sign, width, lanes),
     shifts: function (i: Natural, below: i < count(lanes)) -> lane(b, i) < bits(width),
@@ -401,9 +401,9 @@ public external shift_left: function (
 );
 
 public external shift_right: function (
-    sign: constant Sign,
-    width: constant Width,
-    lanes: constant Lanes,
+    sign: constant Sign = _,
+    width: constant Width = _,
+    lanes: constant Lanes = _,
     a: Vector(sign, width, lanes),
     b: Vector(sign, width, lanes),
     shifts: function (i: Natural, below: i < count(lanes)) -> lane(b, i) < bits(width),
@@ -414,9 +414,9 @@ public external shift_right: function (
 
 // The bits of each lane of `a` turned by the lane of `b`, modulo the width.
 public external rotate_left: function (
-    sign: constant Sign,
-    width: constant Width,
-    lanes: constant Lanes,
+    sign: constant Sign = _,
+    width: constant Width = _,
+    lanes: constant Lanes = _,
     a: Vector(sign, width, lanes),
     b: Vector(sign, width, lanes),
 ) -> (
@@ -425,9 +425,9 @@ public external rotate_left: function (
 );
 
 public external rotate_right: function (
-    sign: constant Sign,
-    width: constant Width,
-    lanes: constant Lanes,
+    sign: constant Sign = _,
+    width: constant Width = _,
+    lanes: constant Lanes = _,
     a: Vector(sign, width, lanes),
     b: Vector(sign, width, lanes),
 ) -> (
@@ -437,9 +437,9 @@ public external rotate_right: function (
 
 // The counts of the bits of each lane. `count_leading_zeros` and `count_trailing_zeros` of zero are the width.
 public external count_ones: function (
-    sign: constant Sign,
-    width: constant Width,
-    lanes: constant Lanes,
+    sign: constant Sign = _,
+    width: constant Width = _,
+    lanes: constant Lanes = _,
     a: Vector(sign, width, lanes),
 ) -> (
     counts: Vector(sign, width, lanes),
@@ -448,9 +448,9 @@ public external count_ones: function (
 );
 
 public external count_leading_zeros: function (
-    sign: constant Sign,
-    width: constant Width,
-    lanes: constant Lanes,
+    sign: constant Sign = _,
+    width: constant Width = _,
+    lanes: constant Lanes = _,
     a: Vector(sign, width, lanes),
 ) -> (
     counts: Vector(sign, width, lanes),
@@ -459,9 +459,9 @@ public external count_leading_zeros: function (
 );
 
 public external count_trailing_zeros: function (
-    sign: constant Sign,
-    width: constant Width,
-    lanes: constant Lanes,
+    sign: constant Sign = _,
+    width: constant Width = _,
+    lanes: constant Lanes = _,
     a: Vector(sign, width, lanes),
 ) -> (
     counts: Vector(sign, width, lanes),
@@ -471,9 +471,9 @@ public external count_trailing_zeros: function (
 
 // The bytes of each lane in the other order, and its bits in the other order.
 public external swap_bytes: function (
-    sign: constant Sign,
-    width: constant Width,
-    lanes: constant Lanes,
+    sign: constant Sign = _,
+    width: constant Width = _,
+    lanes: constant Lanes = _,
     a: Vector(sign, width, lanes),
 ) -> (
     result: Vector(sign, width, lanes),
@@ -482,9 +482,9 @@ public external swap_bytes: function (
 );
 
 public external reverse_bits: function (
-    sign: constant Sign,
-    width: constant Width,
-    lanes: constant Lanes,
+    sign: constant Sign = _,
+    width: constant Width = _,
+    lanes: constant Lanes = _,
     a: Vector(sign, width, lanes),
 ) -> (
     result: Vector(sign, width, lanes),
@@ -500,9 +500,9 @@ public external reverse_bits: function (
 // selects bitwise.
 
 public external lanes_less: function (
-    sign: constant Sign,
-    width: constant Width,
-    lanes: constant Lanes,
+    sign: constant Sign = _,
+    width: constant Width = _,
+    lanes: constant Lanes = _,
     a: Vector(sign, width, lanes),
     b: Vector(sign, width, lanes),
 ) -> (
@@ -511,9 +511,9 @@ public external lanes_less: function (
 );
 
 public external lanes_equal: function (
-    sign: constant Sign,
-    width: constant Width,
-    lanes: constant Lanes,
+    sign: constant Sign = _,
+    width: constant Width = _,
+    lanes: constant Lanes = _,
     a: Vector(sign, width, lanes),
     b: Vector(sign, width, lanes),
 ) -> (
@@ -526,10 +526,10 @@ public external lanes_equal: function (
 // `b` where it is clear. The mask has the width and the count of `a` and `b`,
 // of either sign.
 public external select: function (
-    mask_sign: constant Sign,
-    sign: constant Sign,
-    width: constant Width,
-    lanes: constant Lanes,
+    mask_sign: constant Sign = _,
+    sign: constant Sign = _,
+    width: constant Width = _,
+    lanes: constant Lanes = _,
     mask: Vector(mask_sign, width, lanes),
     a: Vector(sign, width, lanes),
     b: Vector(sign, width, lanes),
@@ -596,9 +596,9 @@ public greatest_lanes = function (
 
 // The sum of the lanes, modulo pow2 of the width.
 public external reduce_sum: function (
-    sign: constant Sign,
-    width: constant Width,
-    lanes: constant Lanes,
+    sign: constant Sign = _,
+    width: constant Width = _,
+    lanes: constant Lanes = _,
     v: Vector(sign, width, lanes),
 ) -> (
     sum: MachineInteger(sign, width),
@@ -606,37 +606,37 @@ public external reduce_sum: function (
 );
 
 public external reduce_and: function (
-    sign: constant Sign,
-    width: constant Width,
-    lanes: constant Lanes,
+    sign: constant Sign = _,
+    width: constant Width = _,
+    lanes: constant Lanes = _,
     v: Vector(sign, width, lanes),
 ) -> (result: MachineInteger(sign, width), same: pattern(result) == bits_lanes(.And, v, count(lanes)));
 
 public external reduce_or: function (
-    sign: constant Sign,
-    width: constant Width,
-    lanes: constant Lanes,
+    sign: constant Sign = _,
+    width: constant Width = _,
+    lanes: constant Lanes = _,
     v: Vector(sign, width, lanes),
 ) -> (result: MachineInteger(sign, width), same: pattern(result) == bits_lanes(.Or, v, count(lanes)));
 
 public external reduce_xor: function (
-    sign: constant Sign,
-    width: constant Width,
-    lanes: constant Lanes,
+    sign: constant Sign = _,
+    width: constant Width = _,
+    lanes: constant Lanes = _,
     v: Vector(sign, width, lanes),
 ) -> (result: MachineInteger(sign, width), same: pattern(result) == bits_lanes(.Xor, v, count(lanes)));
 
 public external reduce_minimum: function (
-    sign: constant Sign,
-    width: constant Width,
-    lanes: constant Lanes,
+    sign: constant Sign = _,
+    width: constant Width = _,
+    lanes: constant Lanes = _,
     v: Vector(sign, width, lanes),
 ) -> (least: MachineInteger(sign, width), same: least == least_lanes(v, count(lanes)));
 
 public external reduce_maximum: function (
-    sign: constant Sign,
-    width: constant Width,
-    lanes: constant Lanes,
+    sign: constant Sign = _,
+    width: constant Width = _,
+    lanes: constant Lanes = _,
     v: Vector(sign, width, lanes),
 ) -> (greatest: MachineInteger(sign, width), same: greatest == greatest_lanes(v, count(lanes)));
 
@@ -662,20 +662,20 @@ public cell_bits = function (sign: Sign = _, width: Width = _, cell: Content(Mac
 // Lane `j` is the bits of cell `i + j`. The cells read are full, and any part
 // of the access reads them.
 public external load_lanes: function (
-    sign: constant Sign,
-    width: constant Width,
+    sign: constant Sign = _,
+    width: constant Width = _,
     lanes: constant Lanes,
-    n: Natural,
+    n: Natural = _,
     at: Pointer(Array(MachineInteger(sign, width), n)),
-    cells: ghost Array(MachineInteger(sign, width), n),
-    part: Part,
+    cells: ghost Array(MachineInteger(sign, width), n) = _,
+    part: Part = _,
     i: u64,
-    fits: i + count(lanes) <= n,
+    fits: i + count(lanes) <= n = _,
     full: Filled(
         take(count(lanes), drop(i, cells)),
         T = Array(MachineInteger(sign, width), count(lanes)),
-    ),
-    access: Access(at, cells, part = part),
+    ) = _,
+    access: Access(at, cells, part = part) = _,
 ) -> (
     v: Vector(sign, width, lanes),
     same: function (j: Natural, below: j < count(lanes))
@@ -684,22 +684,22 @@ public external load_lanes: function (
 );
 
 public external load_lanes_aligned: function (
-    sign: constant Sign,
-    width: constant Width,
+    sign: constant Sign = _,
+    width: constant Width = _,
     lanes: constant Lanes,
-    n: Natural,
+    n: Natural = _,
     at: Pointer(Array(MachineInteger(sign, width), n)),
-    cells: ghost Array(MachineInteger(sign, width), n),
-    part: Part,
+    cells: ghost Array(MachineInteger(sign, width), n) = _,
+    part: Part = _,
     i: u64,
-    fits: i + count(lanes) <= n,
-    multiple: natural_total_remainder(i, count(lanes)) == 0,
-    aligned: Aligned(Vector(sign, width, lanes), at),
+    fits: i + count(lanes) <= n = _,
+    multiple: natural_total_remainder(i, count(lanes)) == 0 = _,
+    aligned: Aligned(Vector(sign, width, lanes), at) = _,
     full: Filled(
         take(count(lanes), drop(i, cells)),
         T = Array(MachineInteger(sign, width), count(lanes)),
-    ),
-    access: Access(at, cells, part = part),
+    ) = _,
+    access: Access(at, cells, part = part) = _,
 ) -> (
     v: Vector(sign, width, lanes),
     same: function (j: Natural, below: j < count(lanes))
@@ -713,15 +713,15 @@ public external load_lanes_aligned: function (
 // cells through it: those before `i` and after the lanes as they were, and
 // `written` by `filled` and `same`.
 public external store_lanes: function (
-    sign: constant Sign,
-    width: constant Width,
-    lanes: constant Lanes,
-    n: Natural,
+    sign: constant Sign = _,
+    width: constant Width = _,
+    lanes: constant Lanes = _,
+    n: Natural = _,
     at: Pointer(Array(MachineInteger(sign, width), n)),
-    cells: ghost Array(MachineInteger(sign, width), n),
+    cells: ghost Array(MachineInteger(sign, width), n) = _,
     i: u64,
-    fits: i + count(lanes) <= n,
-    access: Access(at, cells),
+    fits: i + count(lanes) <= n = _,
+    access: Access(at, cells) = _,
     v: Vector(sign, width, lanes),
 ) -> (
     written: ghost Array(MachineInteger(sign, width), count(lanes)),
@@ -735,17 +735,17 @@ public external store_lanes: function (
 );
 
 public external store_lanes_aligned: function (
-    sign: constant Sign,
-    width: constant Width,
-    lanes: constant Lanes,
-    n: Natural,
+    sign: constant Sign = _,
+    width: constant Width = _,
+    lanes: constant Lanes = _,
+    n: Natural = _,
     at: Pointer(Array(MachineInteger(sign, width), n)),
-    cells: ghost Array(MachineInteger(sign, width), n),
+    cells: ghost Array(MachineInteger(sign, width), n) = _,
     i: u64,
-    fits: i + count(lanes) <= n,
-    multiple: natural_total_remainder(i, count(lanes)) == 0,
-    aligned: Aligned(Vector(sign, width, lanes), at),
-    access: Access(at, cells),
+    fits: i + count(lanes) <= n = _,
+    multiple: natural_total_remainder(i, count(lanes)) == 0 = _,
+    aligned: Aligned(Vector(sign, width, lanes), at) = _,
+    access: Access(at, cells) = _,
     v: Vector(sign, width, lanes),
 ) -> (
     written: ghost Array(MachineInteger(sign, width), count(lanes)),

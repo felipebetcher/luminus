@@ -32,12 +32,12 @@ Counter = function (at: Pointer(u64)) -> tracked Type {
 Worker = (
     flag: Pointer(u64),
     counter: Pointer(u64),
-    id: Name,
-    name: Name,
-    book: Name,
-    shared: Invariant(name, mutex.Inside(Counter(counter), flag, id, book, 2), .Atomic, 1),
-    stake: Stake(name, 1/2),
-    seen: Seen(flag, id, 1/2),
+    id: Name = _,
+    name: Name = _,
+    book: Name = _,
+    shared: Invariant(name, mutex.Inside(Counter(counter), flag, id, book, 2), .Atomic, 1) = _,
+    stake: Stake(name, 1/2) = _,
+    seen: Seen(flag, id, 1/2) = _,
     ticket: mutex.Tickets(book, 2, 1),
 );
 
@@ -52,7 +52,7 @@ Back = function (state: Worker) -> Type {
 // A lock, a load, a checked add, a store and an unlock. A counter that is full
 // stays as it is.
 add_one = function (state: Worker, thread: ThreadId, done: List(Event), host: Host(done), root: Mask(thread, .Top), may: Blocking)
-    -> (host: Host(append(_, done)), root, may, result: Back(state)) {
+    -> (host: Host(append(_, done)) = _, root = _, may = _, result: Back(state) = _) {
     (flag, counter, shared = fact) = state;
     // The ticket goes into the mutex, and the access to the counter and the
     // guard are in scope, with no name. The lock waits on the other thread, so
@@ -75,8 +75,8 @@ main = function (host: Host(.Nil)) -> Exited {
     // The accesses to the two locals go into the mutex, which has a ticket for
     // each thread.
     (shared = fact, all = both) = mutex.make(
-        flag = flag.pointer,
         P = Counter(counter.pointer),
+        flag = flag.pointer,
         level = 1,
         tickets = 2,
     );
@@ -100,6 +100,6 @@ main = function (host: Host(.Nil)) -> Exited {
     // holds the mutex: the flag is a plain cell again, and what the mutex
     // protected is main's.
     (own = all) = logical.join(left = one_back, right = other_back);
-    mutex.cancel(flag = flag.pointer, shared = fact, all = all);
+    mutex.cancel(flag = flag.pointer, shared = fact, all);
     exit(status = counter)
 };

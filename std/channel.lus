@@ -1022,19 +1022,19 @@ share_inside = tracked function (
 };
 
 public make = function (
-    T: linear Type,
-    n: constant Natural,
+    T: linear Type = _,
+    n: constant Natural = _,
     at: Pointer(Channel(T, n)),
     access: Access(at, .Uninitialized),
     capacity: u64,
-    size: capacity == n,
-    some: 0 < n,
-    shallow: depth(T) < 1,
-    plain: NoMask(T),
-    thread: ThreadId,
-    bound: Bound,
-    above: Below(1, bound),
-    mask: Mask(thread, bound),
+    size: capacity == n = _,
+    some: 0 < n = _,
+    shallow: depth(T) < 1 = _,
+    plain: NoMask(T) = _,
+    thread: ThreadId = _,
+    bound: Bound = _,
+    above: Below(1, bound) = _,
+    mask: Mask(thread, bound) = _,
 ) -> (
     names: Names,
     sender: Sender(at, names),
@@ -1368,10 +1368,10 @@ clear_receiver_waits = function (
         value = 0,
         order = .Release,
         released = none,
-        saw = start,
         cell = flag0,
         seen = part,
         turn = mine,
+        saw = start,
     );
     invariant.close(handle = shared, inside = (rxw = flag, behind = behind, ahead = ahead, received = received, sendable = sendable));
     (held = back) = atomic.at_elimination(saw = here, kept = lent);
@@ -1476,10 +1476,10 @@ clear_sender_waits = function (
         value = 0,
         order = .Release,
         released = none,
-        saw = start,
         cell = flag0,
         seen = part,
         turn = mine,
+        saw = start,
     );
     invariant.close(handle = shared, inside = (txw = flag, behind = behind, ahead = ahead, received = received, sendable = sendable));
     (held = back) = atomic.at_elimination(saw = here, kept = lent);
@@ -1960,19 +1960,19 @@ most: u64 = 18446744073709551615;
 // Inlined into the step that sends, as `try_receive` is.
 #[inline]
 public try_send = function (
-    T: linear Type,
-    n: constant Natural,
+    T: linear Type = _,
+    n: constant Natural = _,
     at: Pointer(Channel(T, n)),
-    names: Names,
+    names: Names = _,
     sender: Sender(at, names),
     item: T,
     waiting: Waiting,
-    thread: ThreadId,
-    bound: Bound,
-    above: Below(1, bound),
-    mask: Mask(thread, bound),
-    done: List(Event),
-    host: Host(done),
+    thread: ThreadId = _,
+    bound: Bound = _,
+    above: Below(1, bound) = _,
+    mask: Mask(thread, bound) = _,
+    done: List(Event) = _,
+    host: Host(done) = _,
 ) -> (result: Sent(T), sender, mask = _, host: Host(append(_, done)) = _) {
     .Sender(
         shared = shared,
@@ -2822,19 +2822,19 @@ closing_end = function (
 // than the mutex channel did on one thread.
 #[inline]
 public try_receive = function (
-    T: linear Type,
-    n: constant Natural,
+    T: linear Type = _,
+    n: constant Natural = _,
     at: Pointer(Channel(T, n)),
-    names: Names,
+    names: Names = _,
     receiver: Receiver(at, names),
     waiting: Waiting,
-    solid: Solid(T),
-    thread: ThreadId,
-    bound: Bound,
-    above: Below(1, bound),
-    mask: Mask(thread, bound),
-    done: List(Event),
-    host: Host(done),
+    solid: Solid(T) = _,
+    thread: ThreadId = _,
+    bound: Bound = _,
+    above: Below(1, bound) = _,
+    mask: Mask(thread, bound) = _,
+    done: List(Event) = _,
+    host: Host(done) = _,
 ) -> (result: Received(at, names), mask = _, host: Host(append(_, done)) = _) {
     .Receiver(
         shared = shared,
@@ -3145,17 +3145,17 @@ close_stage = tracked function (
 // publishes it by a store of 1 in `shut` at .Release. Then it rings the
 // receiver where its flag is set, and clears its own.
 public close = function (
-    T: linear Type,
-    n: constant Natural,
+    T: linear Type = _,
+    n: constant Natural = _,
     at: Pointer(Channel(T, n)),
-    names: Names,
+    names: Names = _,
     sender: Sender(at, names),
-    thread: ThreadId,
-    bound: Bound,
-    above: Below(1, bound),
-    mask: Mask(thread, bound),
-    done: List(Event),
-    host: Host(done),
+    thread: ThreadId = _,
+    bound: Bound = _,
+    above: Below(1, bound) = _,
+    mask: Mask(thread, bound) = _,
+    done: List(Event) = _,
+    host: Host(done) = _,
 ) -> (closed: Closed(at, names), mask = _, host: Host(append(_, done)) = _) {
     .Sender(
         shared = shared,
@@ -3467,18 +3467,18 @@ no_message = tracked function (
 };
 
 public end = function (
-    T: linear Type,
-    n: constant Natural,
+    T: linear Type = _,
+    n: constant Natural = _,
     at: Pointer(Channel(T, n)),
-    names: Names,
+    names: Names = _,
     closed: Closed(at, names),
     drained: Drained(at, names),
     space: Listen(at.sender_bell.pointer),
     items: Listen(at.receiver_bell.pointer),
-    thread: ThreadId,
-    bound: Bound,
-    above: Below(1, bound),
-    mask: Mask(thread, bound),
+    thread: ThreadId = _,
+    bound: Bound = _,
+    above: Below(1, bound) = _,
+    mask: Mask(thread, bound) = _,
 ) -> (access: Access(at, .Uninitialized) = _, mask = _) {
     .Closed(
         shared = shared,
@@ -3775,18 +3775,18 @@ left_ring = tracked function (
 // are whole: no one else uses the channel, and its invariant is cancelled.
 // What is left in the ring goes, and the cell comes back empty.
 public abandon = function (
-    T: free Type,
-    n: constant Natural,
+    T: free Type = _,
+    n: constant Natural = _,
     at: Pointer(Channel(T, n)),
-    names: Names,
+    names: Names = _,
     sender: Sender(at, names),
     space: Listen(at.sender_bell.pointer),
     receiver: Receiver(at, names),
     items: Listen(at.receiver_bell.pointer),
-    thread: ThreadId,
-    bound: Bound,
-    above: Below(1, bound),
-    mask: Mask(thread, bound),
+    thread: ThreadId = _,
+    bound: Bound = _,
+    above: Below(1, bound) = _,
+    mask: Mask(thread, bound) = _,
 ) -> (access: Access(at, .Uninitialized) = _, mask = _) {
     .Sender(
         shared = shared,

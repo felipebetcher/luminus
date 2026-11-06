@@ -16,7 +16,7 @@ driver = std.driver;
 rounds: u64 = 100000;
 
 partner = async function (ping: Pointer(Bell), heard: Listen(ping)) -> (woke: u64, heard: Listen(ping)) {
-    .Notify(result = rang, listen = back) = driver.notify(ev = ping, bound = driver.no_bound, listen = heard).await;
+    .Notify(result = rang, listen = back) = driver.notify(ev = ping, listen = heard, bound = driver.no_bound).await;
     woke: u64 = match rang {
         .Ok { 1 }
         .Error { 0 }
@@ -50,8 +50,8 @@ round = async function () -> u64 {
     // rings before it.
     (ring = rung) = ring_bell(ev = ping, ring = bell);
     (run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, words = words, fact = sealed, ender = ender, waiter = waiter) =
-        driver.prepare(fut = partner(ping, heard = ear), at = cell, F = partner, arguments = (ping, heard = ear), cell = cell_access);
-    .Spawn(key, held = promised) = driver.spawn(at = cell, run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, words = words, ender = ender, waiter = waiter).await;
+        driver.prepare(F = partner, arguments = (ping, heard = ear), fut = partner(ping, heard = ear), at = cell, cell = cell_access);
+    .Spawn(key, held = promised) = driver.spawn(at = cell, sid, first, begun, seen, n, stake = whole, run, step, words, ender, waiter).await;
     (task) = driver.spawned(at = cell, key, held = promised);
     .Join(result = joined, held = back) = driver.join(task, bound = driver.forever).await;
     driver.ended(at = cell, fact = sealed, held = back, joined = driver.join_forever_gives_joined(joined));
@@ -74,13 +74,13 @@ play = async function () -> u64 {
     }
 };
 
-main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     open_heap();
     .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
     .Some(value = (at = root)) = memory.allocate(T = TaskCell(play, .Arguments)).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Ok(value = (rt = after)) = driver.block_on(fut = play(), at = root, rt = here, D = inline) else {
+    .Ok(value = (rt = after)) = driver.block_on(D = inline, fut = play(), at = root, rt = here) else {
         .Error(reason) { .Error(reason) }
     };
     total = root.result;
@@ -89,7 +89,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
         .Yes { puts(text = "pingpong: 100000 rounds"); }
         .No { puts(text = "pingpong: another count of rounds"); }
     };
-    driver.close(rt = after, D = inline);
+    driver.close(D = inline, rt = after);
     close_heap();
     .Ok(value = { })
 };

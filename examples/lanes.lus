@@ -33,7 +33,7 @@ memory = std.memory;
 
 // Lane 3 of a splat of `x` is `x`.
 spread = function (x: u32) -> (y: u32, same: natural(y) == natural(x)) {
-    (v, same = every) = splat(x, lanes = .X4);
+    (v, same = every) = splat(lanes = .X4, x);
     (x = y, same = got) = extract(v, i = 3);
     (y, same = transitivity(got, every(3, _)))
 };
@@ -55,7 +55,7 @@ commutes = function (a: u32x8, b: u32x8)
 // Eight lanes of `x` sum to eight times `x`, modulo pow2 of the width.
 doubled = function (x: u16)
     -> (sum: u16, same: sum == natural_total_remainder(8 * x, 65536)) {
-    (v, same = every) = splat(x, lanes = .X8);
+    (v, same = every) = splat(lanes = .X8, x);
     (sum, same = total) = reduce_sum(v);
     l0 = every(0, _);
     l1 = every(1, _);
@@ -95,7 +95,7 @@ steps: u32x4 = [1, 2, 3, 4];
 
 stepped = function (x: u32)
     -> (sum: u32x4, last: lane(sum, 3) == natural_total_remainder(x + 4, 4294967296)) {
-    (v, same = every) = splat(x, lanes = .X4);
+    (v, same = every) = splat(lanes = .X4, x);
     (sum, same = each) = wrapping_sum(a = v, b = steps);
     at = each(3, _);
     l3 = every(3, _);
@@ -112,7 +112,7 @@ woven = function (a: u32x4, b: u32x4) -> (c: u32x4, same: lane(c, 1) == lane(b, 
 // Lane 2 of the four lanes read from cell 4 is the bits of cell 6.
 read = function () -> (v: u32x4, same: lane(v, 2) == 7) {
     numbers: Array(u32, 8) = [1, 2, 3, 4, 5, 6, 7, 8];
-    (v, same = got) = load_lanes(at = numbers.pointer, i = 4, lanes = .X4);
+    (v, same = got) = load_lanes(lanes = .X4, at = numbers.pointer, i = 4);
     (v, same = got(2, _))
 };
 
@@ -121,7 +121,7 @@ read = function () -> (v: u32x4, same: lane(v, 2) == 7) {
 kept = function (v: u32x4) -> (w: u32x4, same: w == v) {
     numbers: Array(u32, 8) = [1, 2, 3, 4, 5, 6, 7, 8];
     (same = put) = store_lanes(at = numbers.pointer, i = 4, v);
-    (v = w, same = got) = load_lanes(at = numbers.pointer, i = 4, lanes = .X4);
+    (v = w, same = got) = load_lanes(lanes = .X4, at = numbers.pointer, i = 4);
     each = function (j: Natural, below: j < count(.X4)) -> lane(w, j) == lane(v, j) {
         read_lane = got(j, below);
         written_lane = put(j, below);
@@ -144,9 +144,9 @@ first_signed = function (v: i32x4) -> i32 {
 // With x = 6, y = 10, s = -8, t = -5 and b = 240, each operation gives the
 // value it is compared with, and `wrong` gives 0.
 wrong = function (x: u32, y: u32, s: i32, t: i64, b: u8) -> u64 {
-    (v = a) = splat(x, lanes = .X4);
-    (v = c) = splat(x = y, lanes = .X4);
-    (v = k, same = threes) = splat(x = 3, sign = .Unsigned, width = .Bits32, lanes = .X4);
+    (v = a) = splat(lanes = .X4, x);
+    (v = c) = splat(lanes = .X4, x = y);
+    (v = k, same = threes) = splat(lanes = .X4, x = 3, sign = .Unsigned, width = .Bits32);
     (result = mixed) = insert(v = a, i = 1, x = y);
     (difference = difference) = wrapping_difference(a, b = c);
     (product = product) = wrapping_product(a, b = c);
@@ -164,8 +164,8 @@ wrong = function (x: u32, y: u32, s: i32, t: i64, b: u8) -> u64 {
     (result = left) = shift_left(a, b = k, shifts = small);
     (result = turned_left) = rotate_left(a, b = k);
     (result = turned_right) = rotate_right(a, b = k);
-    (v = negative) = splat(x = s, lanes = .X4);
-    (v = ones, same = units) = splat(x = 1, sign = .Signed, width = .Bits32, lanes = .X4);
+    (v = negative) = splat(lanes = .X4, x = s);
+    (v = ones, same = units) = splat(lanes = .X4, x = 1, sign = .Signed, width = .Bits32);
     unit = function (i: Natural, below: i < count(.X4)) -> lane(ones, i) < 32 {
         unit_lane = units(i, below);
         _
@@ -186,9 +186,9 @@ wrong = function (x: u32, y: u32, s: i32, t: i64, b: u8) -> u64 {
     (result = odd) = reduce_xor(v = mixed);
     (least = lowest) = reduce_minimum(v = mixed);
     (greatest = highest) = reduce_maximum(v = mixed);
-    (v = wide) = splat(x = t, lanes = .X2);
+    (v = wide) = splat(lanes = .X2, x = t);
     (greatest = top) = reduce_maximum(v = wide);
-    (v = bytes) = splat(x = b, lanes = .X16);
+    (v = bytes) = splat(lanes = .X16, x = b);
     (counts = bits) = count_ones(a = bytes);
     (sum = bit_total) = reduce_sum(v = bits);
     (result = same_bytes) = swap_bytes(a = bytes);
@@ -238,11 +238,11 @@ wrong = function (x: u32, y: u32, s: i32, t: i64, b: u8) -> u64 {
 // lane 3 is index 1, lane 1 of the splat of `x`.
 moved = function (x: u32, y: u32) -> u64 {
     numbers: Array(u32, 8) = [1, 2, 3, 4, 5, 6, 7, 8];
-    (v = k) = splat(x, lanes = .X4);
+    (v = k) = splat(lanes = .X4, x);
     store_lanes(at = numbers.pointer, i = 2, v = k);
-    (v = head) = load_lanes(at = numbers.pointer, i = 0, lanes = .X4);
+    (v = head) = load_lanes(lanes = .X4, at = numbers.pointer, i = 0);
     (sum = first_sum) = reduce_sum(v = head);
-    (v = a) = splat(x = y, lanes = .X4);
+    (v = a) = splat(lanes = .X4, x = y);
     (result = mixed) = shuffle(a = k, b = a, indices = [3, 5, 0, 1]);
     (x = picked) = extract(v = mixed, i = 1);
     (x = kept_lane) = extract(v = mixed, i = 3);
@@ -250,23 +250,23 @@ moved = function (x: u32, y: u32) -> u64 {
     low = memory.address(at = numbers.pointer) % 16;
     match low == 0 {
         .Yes(proof = zero) {
-            (v = tail) = load_lanes_aligned(at = numbers.pointer, i = 4, lanes = .X4);
+            (v = tail) = load_lanes_aligned(lanes = .X4, at = numbers.pointer, i = 4);
             store_lanes_aligned(at = numbers.pointer, i = 0, v = tail);
-            (v = again) = load_lanes(at = numbers.pointer, i = 0, lanes = .X4);
+            (v = again) = load_lanes(lanes = .X4, at = numbers.pointer, i = 0);
             (sum = second_sum) = reduce_sum(v = again);
             or(a = shuffled_right, b = match xor(a = first_sum, b = second_sum).result == 52 { .Yes { 0 } .No { 4 } }).result
         }
         .No {
-            (v = tail) = load_lanes(at = numbers.pointer, i = 4, lanes = .X4);
+            (v = tail) = load_lanes(lanes = .X4, at = numbers.pointer, i = 4);
             store_lanes(at = numbers.pointer, i = 0, v = tail);
-            (v = again) = load_lanes(at = numbers.pointer, i = 0, lanes = .X4);
+            (v = again) = load_lanes(lanes = .X4, at = numbers.pointer, i = 0);
             (sum = second_sum) = reduce_sum(v = again);
             or(a = shuffled_right, b = match xor(a = first_sum, b = second_sum).result == 52 { .Yes { 0 } .No { 4 } }).result
         }
     }
 };
 
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     (y = y) = spread(x = 7);
     (sum = sum) = doubled(x = 3);
     unsigned: Array(u32, 2) = [6, 10];

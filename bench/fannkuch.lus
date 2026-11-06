@@ -25,11 +25,11 @@ report = bench.report;
 // The array starts as the identity.
 identity = function (
     n: u64,
-    small: natural(n) <= 15,
+    small: natural(n) <= 15 = _,
     perm1: Pointer(Array(u8, 256)),
-    given: ghost Array(u8, 256),
-    given_filled: Filled(given),
-    whole: Access(perm1, given),
+    given: ghost Array(u8, 256) = _,
+    given_filled: Filled(given) = _,
+    whole: Access(perm1, given) = _,
 ) -> (cells: ghost Array(u8, 256), filled: Filled(cells), access: Access(perm1, cells)) {
     loop (
         i: u64 = 0,
@@ -38,7 +38,7 @@ identity = function (
         access: Access(perm1, cells),
     ) {
         .Yes = i < n else { .No { (cells) } };
-        (to = item) = convert(x = i, sign = .Unsigned, width = .Bits8);
+        (to = item) = convert(sign = .Unsigned, width = .Bits8, x = i);
         mutable perm1[i] = item;
         self(i = i + 1)
     }
@@ -47,13 +47,13 @@ identity = function (
 // count[j - 1] = j for j from r down to 2.
 range_at_equal_count_is_same_range = function (
     n: u64,
-    small: natural(n) <= 15,
+    small: natural(n) <= 15 = _,
     r: u64,
-    r_ok: natural(r) <= natural(n),
+    r_ok: natural(r) <= natural(n) = _,
     count: Pointer(Array(u64, 16)),
-    given: ghost Array(u64, 16),
-    given_filled: Filled(given),
-    whole: Access(count, given),
+    given: ghost Array(u64, 16) = _,
+    given_filled: Filled(given) = _,
+    whole: Access(count, given) = _,
 ) -> (cells: ghost Array(u64, 16), filled: Filled(cells), access: Access(count, cells)) {
     loop (
         j: u64 = r,
@@ -72,16 +72,16 @@ range_at_equal_count_is_same_range = function (
 // reversed while the first item k is not 0.
 flips_of = function (
     n: u64,
-    small: natural(n) <= 15,
+    small: natural(n) <= 15 = _,
     perm1: Pointer(Array(u8, 256)),
-    from: ghost Array(u8, 256),
-    from_filled: Filled(from),
-    read: Access(perm1, from),
+    from: ghost Array(u8, 256) = _,
+    from_filled: Filled(from) = _,
+    read: Access(perm1, from) = _,
     perm: Pointer(Array(u8, 256)),
-    given: ghost Array(u8, 256),
-    given_filled: Filled(given),
-    whole: Access(perm, given),
-) -> (flips: u64, read, cells: ghost Array(u8, 256), filled: Filled(cells), access: Access(perm, cells)) {
+    given: ghost Array(u8, 256) = _,
+    given_filled: Filled(given) = _,
+    whole: Access(perm, given) = _,
+) -> (flips: u64, read = _, cells: ghost Array(u8, 256), filled: Filled(cells) = _, access: Access(perm, cells) = _) {
     copied: (cells: ghost Array(u8, 256), filled: Filled(cells), access: Access(perm, cells)) = loop (
         i: u64 = 0,
         cells: ghost Array(u8, 256),
@@ -99,8 +99,8 @@ flips_of = function (
         filled: Filled(cells) = start_filled,
         access: Access(perm, cells),
     ) unbounded {
-        (to = k) = convert(x = perm[0], sign = .Unsigned, width = .Bits64);
-        .No = k == 0 else { .Yes { (flips, cells = cells) } };
+        (to = k) = convert(sign = .Unsigned, width = .Bits64, x = perm[0]);
+        .No = k == 0 else { .Yes { (flips, cells) } };
         (result = half) = shift_right(a = k + 1, b = 1);
         loop (
             i: u64 = 0,
@@ -124,26 +124,26 @@ flips_of = function (
 // s reaches n.
 advance = function (
     n: u64,
-    small: natural(n) <= 15,
+    small: natural(n) <= 15 = _,
     r: u64,
-    r_low: 1 <= natural(r),
-    r_high: natural(r) <= natural(n),
+    r_low: 1 <= natural(r) = _,
+    r_high: natural(r) <= natural(n) = _,
     perm1: Pointer(Array(u8, 256)),
-    given: ghost Array(u8, 256),
-    given_filled: Filled(given),
-    whole: Access(perm1, given),
+    given: ghost Array(u8, 256) = _,
+    given_filled: Filled(given) = _,
+    whole: Access(perm1, given) = _,
     count: Pointer(Array(u64, 16)),
-    counts: ghost Array(u64, 16),
-    counts_filled: Filled(counts),
-    counts_access: Access(count, counts),
+    counts: ghost Array(u64, 16) = _,
+    counts_filled: Filled(counts) = _,
+    counts_access: Access(count, counts) = _,
 ) -> (
-    next: Option((r: u64, r_low: 1 <= natural(r), r_high: natural(r) <= natural(n))),
-    cells: ghost Array(u8, 256),
-    filled: Filled(cells),
-    access: Access(perm1, cells),
-    left: ghost Array(u64, 16),
-    left_filled: Filled(left),
-    left_access: Access(count, left),
+    next: Option((r: u64, r_low: 1 <= natural(r) = _, r_high: natural(r) <= natural(n) = _)),
+    cells: ghost Array(u8, 256) = _,
+    filled: Filled(cells) = _,
+    access: Access(perm1, cells) = _,
+    left: ghost Array(u64, 16) = _,
+    left_filled: Filled(left) = _,
+    left_access: Access(count, left) = _,
 ) {
     loop (
         s: u64 = r,
@@ -158,7 +158,7 @@ advance = function (
     ) {
         .Yes = s < n else { .No { (next = .None) } };
         first = perm1[0];
-        rotated: (cells: ghost Array(u8, 256), filled: Filled(cells), access: Access(perm1, cells)) = loop (
+        rotated: (cells: ghost Array(u8, 256), filled: Filled(cells) = _, access: Access(perm1, cells) = _) = loop (
             i: u64 = 0,
             i_ok: natural(i) <= natural(s),
             moved: ghost Array(u8, 256),
@@ -188,29 +188,29 @@ advance = function (
 // Every permutation from perm1, with perm and count as scratch.
 permute = function (
     n: u64,
-    small: natural(n) <= 15,
-    some: 1 <= natural(n),
+    small: natural(n) <= 15 = _,
+    some: 1 <= natural(n) = _,
     perm: Pointer(Array(u8, 256)),
-    p_in: ghost Array(u8, 256),
-    p_in_filled: Filled(p_in),
-    p_in_access: Access(perm, p_in),
+    p_in: ghost Array(u8, 256) = _,
+    p_in_filled: Filled(p_in) = _,
+    p_in_access: Access(perm, p_in) = _,
     perm1: Pointer(Array(u8, 256)),
-    p1_in: ghost Array(u8, 256),
-    p1_in_filled: Filled(p1_in),
-    p1_in_access: Access(perm1, p1_in),
+    p1_in: ghost Array(u8, 256) = _,
+    p1_in_filled: Filled(p1_in) = _,
+    p1_in_access: Access(perm1, p1_in) = _,
     count: Pointer(Array(u64, 16)),
-    c_in: ghost Array(u64, 16),
-    c_in_filled: Filled(c_in),
-    c_in_access: Access(count, c_in),
+    c_in: ghost Array(u64, 16) = _,
+    c_in_filled: Filled(c_in) = _,
+    c_in_access: Access(count, c_in) = _,
 ) -> (
     checksum: u64,
     most: u64,
-    p_end: ghost Array(u8, 256),
-    p_end_access: Access(perm, p_end),
-    p1_end: ghost Array(u8, 256),
-    p1_end_access: Access(perm1, p1_end),
-    c_end: ghost Array(u64, 16),
-    c_end_access: Access(count, c_end),
+    p_end: ghost Array(u8, 256) = _,
+    p_end_access: Access(perm, p_end) = _,
+    p1_end: ghost Array(u8, 256) = _,
+    p1_end_access: Access(perm1, p1_end) = _,
+    c_end: ghost Array(u64, 16) = _,
+    c_end_access: Access(count, c_end) = _,
 ) {
     loop (
         r: u64 = n,
@@ -248,7 +248,7 @@ permute = function (
     }
 };
 
-fannkuch = function (n: u64, small: natural(n) <= 15, some: 1 <= natural(n)) -> (checksum: u64, most: u64) {
+fannkuch = function (n: u64, small: natural(n) <= 15 = _, some: 1 <= natural(n) = _) -> (checksum: u64, most: u64) {
     perm: Array(u8, 256) = [0; 256];
     perm1: Array(u8, 256) = [0; 256];
     count: Array(u64, 16) = [0; 16];
@@ -257,7 +257,7 @@ fannkuch = function (n: u64, small: natural(n) <= 15, some: 1 <= natural(n)) -> 
     (checksum, most)
 };
 
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     inputs: Array(u64, 1) = [10];
     (checksum, most) = fannkuch(n = inputs[0]);
     report.print_hex(value = checksum);

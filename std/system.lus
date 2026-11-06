@@ -1279,7 +1279,7 @@ public pending_error = function (done: List(Event) = _, host: Host(done) = _, fi
 // `local_endpoint` gives. SO_REUSEADDR is set, so a port that a closed socket
 // held is taken again at once. A non-blocking listener's `accept` fails with
 // `.WouldBlock` where no connection waits.
-public listen_tcp = function (done: List(Event), host: Host(done), at: Endpoint, backlog: i32, mode: constant Waits, peer: OnPeer(mode))
+public listen_tcp = function (done: List(Event) = _, host: Host(done) = _, at: Endpoint, backlog: i32, mode: constant Waits, peer: OnPeer(mode) = _)
     -> (host: Host(append(_, done)) = _, result: Result(Opened(mode), Error)) {
     .Ok(value = .Opened(file)) = new_socket(mode, peer = peer).result else {
         .Error(reason) { (result = .Error(reason)) }

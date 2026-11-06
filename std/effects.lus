@@ -107,11 +107,11 @@ public put_back = tracked function (done: List(Event), ran: List(Event) = _, hos
 // does not have to count what is still allocated: an Allocation is used once, and
 // only a `free` or a `leak` takes one, so a main that returns has freed every
 // cell it allocated, or leaked it by name.
-public open_heap = tracked function (done: List(Event), host: Host(done)) -> (host = _, heap: Heap) {
+public open_heap = tracked function (done: List(Event) = _, host: Host(done) = _) -> (host = _, heap: Heap) {
     (heap = .Heap)
 };
 
-public close_heap = tracked function (done: List(Event), host: Host(done), heap: Heap) -> (host = _) {
+public close_heap = tracked function (done: List(Event) = _, host: Host(done) = _, heap: Heap = _) -> (host = _) {
     .Heap = heap;
 };
 

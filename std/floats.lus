@@ -148,17 +148,17 @@ public class_of = function (precision: Precision, b: Natural) -> Class {
 // `fabs` and `copy_sign` on the bits.
 
 // `x` with its sign bit flipped.
-public external negation: function (precision: constant Precision, x: Float(precision)) -> (
+public external negation: function (precision: constant Precision = _, x: Float(precision)) -> (
     result: Float(precision),
     same: bits_of(result) == natural_total_remainder(bits_of(x) + sign_place(precision), power_of_two(bits(width_of(precision)))),
 );
 
 // `x` with its sign bit cleared.
-public external absolute: function (precision: constant Precision, x: Float(precision))
+public external absolute: function (precision: constant Precision = _, x: Float(precision))
     -> (result: Float(precision), same: bits_of(result) == unsigned_bits(precision, bits_of(x)));
 
 // `x` with the sign bit of `y`.
-public external copy_sign: function (precision: constant Precision, x: Float(precision), y: Float(precision))
+public external copy_sign: function (precision: constant Precision = _, x: Float(precision), y: Float(precision))
     -> (
     result: Float(precision),
     same: bits_of(result) == unsigned_bits(precision, bits_of(x)) + sign_bit(precision, bits_of(y)) * sign_place(precision),
@@ -166,23 +166,23 @@ public external copy_sign: function (precision: constant Precision, x: Float(pre
 
 // Whether the sign bit of `x` is set: of -0.0 and of a NaN with its sign set
 // too.
-public external is_negative: function (precision: constant Precision, x: Float(precision))
+public external is_negative: function (precision: constant Precision = _, x: Float(precision))
     -> Decision(sign_bit(precision, bits_of(x)) == 1);
 
 // ---- The classes -----------------------------------------------------------
 // Each reads the fields, whatever the sign. The proof or the refutation is
 // free: Dec is a tag.
 
-public external is_nan: function (precision: constant Precision, x: Float(precision))
+public external is_nan: function (precision: constant Precision = _, x: Float(precision))
     -> Decision(class_of(precision, bits_of(x)) == .Nan);
 
-public external is_infinite: function (precision: constant Precision, x: Float(precision))
+public external is_infinite: function (precision: constant Precision = _, x: Float(precision))
     -> Decision(class_of(precision, bits_of(x)) == .Infinite);
 
-public external is_zero: function (precision: constant Precision, x: Float(precision))
+public external is_zero: function (precision: constant Precision = _, x: Float(precision))
     -> Decision(class_of(precision, bits_of(x)) == .Zero);
 
-public external is_subnormal: function (precision: constant Precision, x: Float(precision))
+public external is_subnormal: function (precision: constant Precision = _, x: Float(precision))
     -> Decision(class_of(precision, bits_of(x)) == .Subnormal);
 
 // ---- The order -------------------------------------------------------------
@@ -348,7 +348,7 @@ public rounded = function (precision: Precision, n: Integer) -> Natural {
 // `x` as an integer of the type the call names, rounded towards zero and
 // saturated at the ends of the range of the type; a NaN is zero.
 public external to_integer: function (
-    precision: constant Precision,
+    precision: constant Precision = _,
     sign: constant Sign,
     width: constant Width,
     x: Float(precision),
@@ -357,8 +357,8 @@ public external to_integer: function (
 // The float of the precision the call names nearest `n`, a tie to the even
 // one. Where `n` has at most `fraction_bits + 1` digits it is `n` exactly.
 public external from_integer: function (
-    sign: constant Sign,
-    width: constant Width,
+    sign: constant Sign = _,
+    width: constant Width = _,
     precision: constant Precision,
     n: MachineInteger(sign, width),
 ) -> (x: Float(precision), same: bits_of(x) == rounded(precision, n));
@@ -880,12 +880,12 @@ external float_quotient: function (precision: constant Precision, a: Float(preci
     same: Gives(precision, quotient_outcome(precision, bits_of(a), bits_of(b)), bits_of(quotient)),
 );
 
-public external square_root: function (precision: constant Precision, x: Float(precision))
+public external square_root: function (precision: constant Precision = _, x: Float(precision))
     -> (result: Float(precision), same: Gives(precision, root_outcome(precision, bits_of(x)), bits_of(result)));
 
 // a * b + c with one rounding.
 public external fused_multiply_add: function (
-    precision: constant Precision,
+    precision: constant Precision = _,
     a: Float(precision),
     b: Float(precision),
     c: Float(precision),
@@ -897,7 +897,7 @@ public external fused_multiply_add: function (
 // `x` at the precision the call names: `fpext` to a wider one, `fptrunc` to a
 // narrower one, which rounds to the nearest, and nothing to its own. It owes
 // nothing; of a NaN it gives any NaN.
-public external to_precision: function (from: constant Precision, precision: constant Precision, x: Float(from))
+public external to_precision: function (from: constant Precision = _, precision: constant Precision, x: Float(from))
     -> (result: Float(precision), same: Gives(precision, converted_outcome(from, precision, bits_of(x)), bits_of(result)));
 
 // ---- Instances ------------------------------------------------------------

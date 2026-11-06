@@ -20,8 +20,8 @@ report = bench.report;
 sorted = function (
     count: u64,
     values: Pointer(Array(u64, count)),
-    access: Access(values, [.Uninitialized; count]),
-    small: count < power_of_two(32),
+    access: Access(values, [.Uninitialized; count]) = _,
+    small: count < power_of_two(32) = _,
 ) -> (cells: ghost Array(u64, count), filled: Filled(cells), access: Access(values, cells)) {
     loop (
         i: u64 = 0,
@@ -56,9 +56,9 @@ find = function (
     values: Pointer(Array(u64, count)),
     cells: ghost Array(u64, count),
     filled: Filled(cells),
-    read: Access(values, cells),
+    read: Access(values, cells) = _,
     key: u64,
-) -> (index: u64, index_ok: natural(index) <= natural(count), read) {
+) -> (index: u64, index_ok: natural(index) <= natural(count) = _, read = _) {
     loop (
         lower: u64 = 0,
         upper = count,
@@ -74,12 +74,12 @@ find = function (
     }
 };
 
-main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     open_heap();
     inputs: Array(u64, 2) = [65536, 10000000];
     count = inputs[0];
     searches = inputs[1];
-    .Some(value = (at = values)) = memory.allocate_array(count, T = u64).made else {
+    .Some(value = (at = values)) = memory.allocate_array(T = u64, count).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     (cells = cells, filled = filled) = sorted(count, values);
@@ -92,7 +92,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     ) {
         .Yes = k < searches else { .No { total } };
         y = data.next(x);
-        (index) = find(count, values, key = { shift_right(a = y, b = 33).result } % 196610, cells = cells, filled = filled);
+        (index) = find(count, values, cells, filled, key = { shift_right(a = y, b = 33).result } % 196610);
         self(k = k + 1, x = y, total = total + index)
     };
     memory.deallocate_array(at = values);

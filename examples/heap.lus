@@ -7,12 +7,12 @@
 (Host, puts, open_heap, close_heap) = std.effects;
 array_list = std.array_list;
 
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     open_heap();
     // No memory: there is nothing to free, so the program says so and ends.
     // Nothing gives `T`, so the call writes it. The allocator is malloc, and
     // the Heap in scope is its state.
-    .Some(value = numbers) = array_list.new(capacity = 16, T = u64).made else {
+    .Some(value = numbers) = array_list.new(T = u64, capacity = 16).made else {
         .None {
             puts(text = "out of memory");
             close_heap();

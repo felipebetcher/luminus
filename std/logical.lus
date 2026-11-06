@@ -258,9 +258,9 @@ public step = tracked function (
 // holder. The persistent kinds below have such pieces: a value agreed on, a
 // lower bound, and a map of them.
 public duplicate = tracked function (
-    S: ghost Type,
+    S: ghost Type = _,
     law: Law(S),
-    name: Name,
+    name: Name = _,
     piece: S,
     twice: law.join(piece, piece) == piece,
     token: Token(law, name, piece),

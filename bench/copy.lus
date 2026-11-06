@@ -22,7 +22,7 @@ set = function (
     values: Pointer(Array(u64, count)),
     cells: ghost Array(u64, count),
     filled: Filled(cells),
-    access: Access(values, cells),
+    access: Access(values, cells) = _,
     value: u64,
 ) -> (cells: ghost Array(u64, count), filled: Filled(cells), access: Access(values, cells)) {
     loop (
@@ -44,11 +44,11 @@ copy = function (
     source: Pointer(Array(u64, count)),
     from: ghost Array(u64, count),
     from_filled: Filled(from),
-    read: Access(source, from),
+    read: Access(source, from) = _,
     target: Pointer(Array(u64, count)),
     cells: ghost Array(u64, count),
     filled: Filled(cells),
-    access: Access(target, cells),
+    access: Access(target, cells) = _,
 ) -> (read, cells: ghost Array(u64, count), filled: Filled(cells), access: Access(target, cells)) {
     loop (
         i: u64 = 0,
@@ -62,32 +62,32 @@ copy = function (
     }
 };
 
-main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     open_heap();
     inputs: Array(u64, 2) = [65536, 20000];
     count = inputs[0];
     passes = inputs[1];
-    .Some(value = (at = source)) = memory.allocate_array(count, T = u64).made else {
+    .Some(value = (at = source)) = memory.allocate_array(T = u64, count).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Some(value = (at = target)) = memory.allocate_array(count, T = u64).made else {
+    .Some(value = (at = target)) = memory.allocate_array(T = u64, count).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     (cells = from, filled = from_filled) = data.random_u64(count, values = source, seed = 1);
     (cells = start, filled = start_filled) = data.random_u64(count, values = target, seed = 2);
     // The access to the target changes, so it is a state, and it leaves the
     // loop in its value (lang.md 2.14).
-    done: (total: u64, cells: ghost Array(u64, count), filled: Filled(cells), access: Access(target, cells)) = loop (
+    done: (total: u64, cells: ghost Array(u64, count), filled: Filled(cells) = _, access: Access(target, cells) = _) = loop (
         r: u64 = 0,
         total: u64 = 0,
         cells: ghost Array(u64, count) = start,
         filled: Filled(cells) = start_filled,
         access: Access(target, cells),
     ) {
-        .Yes = r < passes else { .No { (total, cells = cells) } };
-        (cells = set_cells, filled = set_filled) = set(count, values = target, value = r, cells = cells, filled = filled);
+        .Yes = r < passes else { .No { (total, cells) } };
+        (cells = set_cells, filled = set_filled) = set(count, values = target, cells, filled, value = r);
         a = target[r % count];
-        (cells = copied, filled = copied_filled) = copy(count, source, target, from = from, from_filled = from_filled, cells = set_cells, filled = set_filled);
+        (cells = copied, filled = copied_filled) = copy(count, source, from, from_filled, target, cells = set_cells, filled = set_filled);
         b = target[{ r * 7 } % count];
         self(r = r + 1, total = xor(a = xor(a = total, b = a).result, b).result)
     };

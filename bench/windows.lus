@@ -27,18 +27,18 @@ Start = function (n: Natural, w: Natural) -> Type {
 starts = function (
     size: u64,
     width: u32,
-    room: natural(width) < natural(size),
-    small: size < power_of_two(32),
+    room: natural(width) < natural(size) = _,
+    small: size < power_of_two(32) = _,
     count: u64,
     values: Pointer(Array(Start(size, width), count)),
-    access: Access(values, [.Uninitialized; count]),
+    access: Access(values, [.Uninitialized; count]) = _,
     seed: u64,
 ) -> (
     cells: ghost Array(Start(size, width), count),
     filled: Filled(cells),
     access: Access(values, cells),
 ) {
-    (to = wide) = convert(x = width, sign = .Unsigned, width = .Bits64);
+    (to = wide) = convert(sign = .Unsigned, width = .Bits64, x = width);
     last = size - wide;
     some: 0 < natural(last) = _;
     loop (
@@ -62,7 +62,7 @@ starts = function (
         (result = high) = shift_right(a = y, b = 33);
         offset = high % last;
         below = data.rem_below(high, last, some);
-        (to = at) = convert(x = offset, sign = .Unsigned, width = .Bits32);
+        (to = at) = convert(sign = .Unsigned, width = .Bits32, x = offset);
         value: Start(size, width) = (at);
         mutable values[i] = value;
         after = i + 1;
@@ -77,55 +77,55 @@ starts = function (
 // a 32-bit word.
 sums = function (
     size: u64,
-    small: size < power_of_two(32),
+    small: size < power_of_two(32) = _,
     width: u32,
     values: Pointer(Array(u64, size)),
     v: ghost Array(u64, size),
     v_filled: Filled(v),
-    v_read: Access(values, v),
+    v_read: Access(values, v) = _,
     count: u64,
     table: Pointer(Array(Start(size, width), count)),
     t: ghost Array(Start(size, width), count),
     t_filled: Filled(t),
-    t_read: Access(table, t),
+    t_read: Access(table, t) = _,
 ) -> (total: u64, v_read, t_read) {
     loop (j: u64 = 0, total: u64 = 0) {
         .Yes = j < count else { .No { (total) } };
         (at = start) = table[j];
         sum: u64 = loop (i: u32 = 0, i_ok: natural(i) <= natural(width), sum: u64 = 0) {
             .Yes = i < width else { .No { sum } };
-            (to = at) = convert(x = start + i, sign = .Unsigned, width = .Bits64);
+            (to = at) = convert(sign = .Unsigned, width = .Bits64, x = start + i);
             self(i = i + 1, sum = wrapping_sum(a = sum, b = values[at]).sum)
         };
         self(j = j + 1, total = wrapping_sum(a = total, b = sum).sum)
     }
 };
 
-main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     open_heap();
     inputs: Array(u64, 3) = [65536, 4096, 2000];
     size = inputs[0];
     count = inputs[1];
     passes = inputs[2];
     width: u32 = 64;
-    .Some(value = (at = values)) = memory.allocate_array(count = size, T = u64).made else {
+    .Some(value = (at = values)) = memory.allocate_array(T = u64, count = size).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Some(value = (at = table)) = memory.allocate_array(count, T = Start(size, width)).made else {
+    .Some(value = (at = table)) = memory.allocate_array(T = Start(size, width), count).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     (cells = v, filled = v_filled) = data.random_u64(count = size, values, seed = 1);
     (cells = t, filled = t_filled) = starts(size, width, count, values = table, seed = 2);
     // Each pass adds the pass to one number, so no pass is the one before.
-    done: (total: u64, v: ghost Array(u64, size), v_access: Access(values, v)) = loop (
+    done: (total: u64, v: ghost Array(u64, size), v_access: Access(values, v) = _) = loop (
         r: u64 = 0,
         total: u64 = 0,
         v: ghost Array(u64, size) = v,
         v_filled: Filled(v) = v_filled,
         v_access: Access(values, v),
     ) {
-        .Yes = r < passes else { .No { (total, v = v) } };
-        (total = sum) = sums(size, width, values, count, table, v = v, v_filled = v_filled, t = t, t_filled = t_filled);
+        .Yes = r < passes else { .No { (total, v) } };
+        (total = sum) = sums(size, width, values, v, v_filled, count, table, t, t_filled);
         at = r % size;
         mutable values[at] = wrapping_sum(a = values[at], b = r).sum;
         self(r = r + 1, total = wrapping_sum(a = total, b = sum).sum)

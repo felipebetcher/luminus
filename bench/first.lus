@@ -19,9 +19,9 @@ first = function (
     values: Pointer(Array(u64, count)),
     cells: ghost Array(u64, count),
     filled: Filled(cells),
-    read: Access(values, cells),
+    read: Access(values, cells) = _,
     key: u64,
-) -> (index: u64, index_ok: natural(index) <= natural(count), read) {
+) -> (index: u64, index_ok: natural(index) <= natural(count) = _, read = _) {
     loop (i: u64 = 0, i_ok: natural(i) <= natural(count)) {
         .Yes = i < count else { .No { (index = count) } };
         .No = values[i] == key else { .Yes { (index = i) } };
@@ -29,12 +29,12 @@ first = function (
     }
 };
 
-main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     open_heap();
     inputs: Array(u64, 2) = [4096, 200000];
     count = inputs[0];
     searches = inputs[1];
-    .Some(value = (at = values)) = memory.allocate_array(count, T = u64).made else {
+    .Some(value = (at = values)) = memory.allocate_array(T = u64, count).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     (cells = cells, filled = filled) = data.random_u64(count, values, seed = 1);
@@ -48,7 +48,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
         .Yes = k < searches else { .No { total } };
         y = data.next(x);
         key = values[{ shift_right(a = y, b = 33).result } % count];
-        (index) = first(count, values, key, cells = cells, filled = filled);
+        (index) = first(count, values, cells, filled, key);
         self(k = k + 1, x = y, total = total + index)
     };
     memory.deallocate_array(at = values);

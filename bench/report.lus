@@ -5,7 +5,7 @@
 
 (Event, Host, puts) = std.effects;
 
-digit = function (done: List(Event), host: Host(done), n: u64) -> (host: Host(append(_, done))) {
+digit = function (done: List(Event) = _, host: Host(done) = _, n: u64) -> (host: Host(append(_, done)) = _) {
     .No = n == 0 else { .Yes { puts(text = "0"); } };
     .No = n == 1 else { .Yes { puts(text = "1"); } };
     .No = n == 2 else { .Yes { puts(text = "2"); } };
@@ -25,7 +25,7 @@ digit = function (done: List(Event), host: Host(done), n: u64) -> (host: Host(ap
 };
 
 // The digits from the highest.
-public print_hex = function (done: List(Event), host: Host(done), value: u64) -> (host: Host(append(_, done))) {
+public print_hex = function (done: List(Event) = _, host: Host(done) = _, value: u64) -> (host: Host(append(_, done)) = _) {
     loop (k: u64 = 0, ran: List(Event) = .Nil, host: Host(append(ran, done))) {
         .Yes = k < 16 else { .No { } };
         digit(n = { shift_right(a = value, b = 60 - 4 * k).result } % 16);

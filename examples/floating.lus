@@ -23,7 +23,7 @@
 
 round_trip = function (x: f64) -> (y: f64, same: Equal(y, x)) {
     (bits = b, same = read) = to_bits(x);
-    (x = y, same = made) = from_bits(bits = b, precision = .Double);
+    (x = y, same = made) = from_bits(precision = .Double, bits = b);
     (y, same = equal_bits_give_equal_naturals(transitivity(made, read)))
 };
 
@@ -53,15 +53,15 @@ no_number = function (x: f64, infinite: bits_of(x) == 9218868437227405312)
     (
         y,
         nan = cast(
-            value = same,
             Family = function (b) { Gives(.Double, difference_outcome(.Double, b, b), bits_of(y)) },
+            value = same,
             equal = infinite,
         ),
     )
 };
 
 // 1 for `.Yes` and 0 for `.No`, so that a type states which one a `Decision` is.
-answer = function (P: ghost Type, decided: Decision(P)) -> u64 {
+answer = function (P: ghost Type = _, decided: Decision(P)) -> u64 {
     match decided { .Yes { 1 } .No { 0 } }
 };
 
@@ -71,9 +71,9 @@ mean = function (a: f64, b: f64) -> f64 {
 };
 
 wrong = function (one: u64, nan: u64, tiny: u32, count: i64) -> u64 {
-    (x = x) = from_bits(bits = one, precision = .Double);
-    (x = y) = from_bits(bits = nan, precision = .Double);
-    (x = t) = from_bits(bits = tiny, precision = .Single);
+    (x = x) = from_bits(precision = .Double, bits = one);
+    (x = y) = from_bits(precision = .Double, bits = nan);
+    (x = t) = from_bits(precision = .Single, bits = tiny);
     (y = back) = round_trip(x);
     (result = minus) = negation(x);
     (y = plus) = magnitude(x = minus);
@@ -81,13 +81,13 @@ wrong = function (one: u64, nan: u64, tiny: u32, count: i64) -> u64 {
     (bits = back_bits) = to_bits(x = back);
     (bits = plus_bits) = to_bits(x = plus);
     (bits = sign_bits) = to_bits(x = with_sign);
-    (n = truncated) = to_integer(x = minus, sign = .Signed, width = .Bits64);
-    (x = made) = from_integer(n = count, precision = .Single);
+    (n = truncated) = to_integer(sign = .Signed, width = .Bits64, x = minus);
+    (x = made) = from_integer(precision = .Single, n = count);
     (bits = made_bits) = to_bits(x = made);
     // 1.0 at the other precision, and the least f32 above zero, a subnormal
     // number, widened to an f64, where it is a normal one.
-    (result = narrowed) = to_precision(x, precision = .Single);
-    (result = widened) = to_precision(x = t, precision = .Double);
+    (result = narrowed) = to_precision(precision = .Single, x);
+    (result = widened) = to_precision(precision = .Double, x = t);
     (bits = narrowed_bits) = to_bits(x = narrowed);
     (bits = widened_bits) = to_bits(x = widened);
     // 1 + 1, 1 * 1 - 1, 1 / 1, the root of 1, 1 * 1 + 1, and the mean of 1
@@ -133,16 +133,16 @@ wrong = function (one: u64, nan: u64, tiny: u32, count: i64) -> u64 {
     wrong
 };
 
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     // On literals each operation that gives a float or an integer computes,
     // and the checker holds its value: 2^24 + 3 is a tie between two
     // floats of `f32`, and goes to the even one, 2^24 + 4.
-    (x = tie) = constant from_integer(n = 16777219, sign = .Signed, width = .Bits32, precision = .Single);
+    (x = tie) = constant from_integer(precision = .Single, n = 16777219, sign = .Signed, width = .Bits32);
     rounded_up: bits_of(tie) == 1266679810 = _;
     (n = cut) = constant to_integer(
-        x = negation(x = from_bits(bits = 4611686018427387904, precision = .Double).x).result,
         sign = .Unsigned,
         width = .Bits8,
+        x = negation(x = from_bits(precision = .Double, bits = 4611686018427387904).x).result,
     );
     // -2.0 is below zero, and an unsigned type saturates at its lowest value.
     saturated_low: natural(cut) == 0 = _;
@@ -166,7 +166,7 @@ main = function (host: Host(.Nil)) -> (host: Host(_)) {
     zero: f64 = 0.0;
     zeros: Decision(minus_zero == zero) = constant { minus_zero == zero };
     are_same: natural(answer(decided = zeros)) == 1 = _;
-    nan: f64 = from_bits(bits = 9221120237041090561, precision = .Double).x;
+    nan: f64 = from_bits(precision = .Double, bits = 9221120237041090561).x;
     unordered: Decision(nan <= three_tenths) = constant { nan <= three_tenths };
     not_before: natural(answer(decided = unordered)) == 0 = _;
     infinite_class: Decision(class_of(.Double, bits_of(infinity)) == .Infinite) = constant is_infinite(x = infinity);
@@ -175,9 +175,9 @@ main = function (host: Host(.Nil)) -> (host: Host(_)) {
     no_nan: natural(answer(decided = nan_class)) == 0 = _;
     // A conversion computes on literals too: 0.1 rounds to the f32 nearest
     // it, which widens with no rounding to an f64 that is not 0.1.
-    narrowed: f32 = constant to_precision(x = tenth, precision = .Single).result;
+    narrowed: f32 = constant to_precision(precision = .Single, x = tenth).result;
     rounded_tenth: bits_of(narrowed) == 1036831949 = _;
-    widened: f64 = constant to_precision(x = narrowed, precision = .Double).result;
+    widened: f64 = constant to_precision(precision = .Double, x = narrowed).result;
     exact: bits_of(widened) == 4591870180174331904 = _;
 
     words: Array(u64, 2) = [4607182418800017408, 9221120237041090561];

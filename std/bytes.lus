@@ -2109,12 +2109,12 @@ public retyped_smaller_address_keeps_bound = function (
 // `n` of them: `long`, which is what the content of the access owes, and
 // `length_of_numbers_is_length` says the same of `values`.
 public external freeze_bytes: function (
-    n: Natural,
+    n: Natural = _,
     count: u64,
-    same: count == n,
-    cells: ghost Array(Byte, n),
+    same: count == n = _,
+    cells: ghost Array(Byte, n) = _,
     at: Pointer(Array(Byte, n)),
-    access: Access(at, cells),
+    access: Access(at, cells) = _,
 ) -> (
     values: List(u8),
     long: length(numbers(values)) == n,

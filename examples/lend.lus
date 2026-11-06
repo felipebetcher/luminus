@@ -16,9 +16,9 @@
 array_list = std.array_list;
 trade = std.trade;
 
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     open_heap();
-    .Some(value = numbers) = array_list.new(capacity = 16, T = u64).made else {
+    .Some(value = numbers) = array_list.new(T = u64, capacity = 16).made else {
         .None {
             puts(text = "out of memory");
             close_heap();

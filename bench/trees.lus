@@ -26,11 +26,11 @@ Node = type {
 Holds = tracked type (root: Option(Pointer(Node))) {
     Leaf: Self(.None),
     Branch(
-        p: ghost Pointer(Node),
-        left: ghost Option(Pointer(Node)),
-        right: ghost Option(Pointer(Node)),
-        access: Access(p, .Node(left, right)),
-        allocation: Allocation(p),
+        p: ghost Pointer(Node) = _,
+        left: ghost Option(Pointer(Node)) = _,
+        right: ghost Option(Pointer(Node)) = _,
+        access: Access(p, .Node(left, right)) = _,
+        allocation: Allocation(p) = _,
         lower: Self(left),
         upper: Self(right),
     ): Self(.Some(value = p)),
@@ -39,8 +39,8 @@ Holds = tracked type (root: Option(Pointer(Node))) {
 // A node, and below it two trees of `depth - 1`, down to nodes with no
 // children at depth 0. With no memory the program stops. The recursion
 // ends by `natural(depth)`, the measure the checker finds.
-make = function (done: List(Event), host: Host(done), state: Heap, depth: u64)
-    -> Result((host: Host(append(_, done)), state: Heap, tree: Option(Pointer(Node)), holds: Holds(tree)), Exited) {
+make = function (done: List(Event) = _, host: Host(done) = _, state: Heap = _, depth: u64)
+    -> Result((host: Host(append(_, done)) = _, state: Heap = _, tree: Option(Pointer(Node)), holds: Holds(tree)), Exited) {
     .Some(value = (at = p)) = memory.allocate(T = Node).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
@@ -74,7 +74,7 @@ check = function (tree: Option(Pointer(Node)), holds: Holds(tree)) -> (count: u6
 
 // Every node is freed: the children are read, the node freed, and then each
 // subtree.
-release = function (state: Heap, tree: Option(Pointer(Node)), holds: Holds(tree)) -> (state) {
+release = function (state: Heap = _, tree: Option(Pointer(Node)), holds: Holds(tree)) -> (state = _) {
     .Some(value = p) = tree else {
         .None { .Leaf = holds; }
     };
@@ -88,18 +88,18 @@ release = function (state: Heap, tree: Option(Pointer(Node)), holds: Holds(tree)
 
 // Each pass makes a tree, counts it and frees it, and the counts are added
 // up.
-passes_of = function (done: List(Event), host: Host(done), state: Heap, depth: u64, passes: u64)
+passes_of = function (done: List(Event) = _, host: Host(done) = _, state: Heap = _, depth: u64, passes: u64)
     -> Result((host: Host(append(_, done)), state: Heap, total: u64), Exited) {
     loop (p: u64 = 0, total: u64 = 0, ran: List(Event) = .Nil, host: Host(append(ran, done))) {
         .Yes = p < passes else { .No { .Ok(value = (total)) } };
         .Ok(value = (tree, holds = holds)) = make(depth) else { .Error(reason) { .Error(reason) } };
-        (count, holds = back) = check(tree, holds = holds);
+        (count, holds = back) = check(tree, holds);
         release(tree, holds = back);
         self(p = p + 1, total = wrapping_sum(a = total, b = count).sum)
     }
 };
 
-main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     open_heap();
     inputs: Array(u64, 2) = [16, 80];
     depth = inputs[0];

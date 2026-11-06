@@ -1032,8 +1032,8 @@ public external with_address: function (
     T: Type = _,
     at: Pointer(T),
     a: u64,
-    not_null: natural(a) != 0,
-    fits: a + size(T) < power_of_two(64),
+    not_null: natural(a) != 0 = _,
+    fits: a + size(T) < power_of_two(64) = _,
 ) -> (to: Pointer(T), same: address(at = to) == a);
 
 // The laws that bring an address back. An address at its own number is that
@@ -1043,7 +1043,7 @@ public external with_address_same: function (
     at: Pointer(T) = _,
     not_null: natural(address(at)) != 0,
     fits: address(at) + size(T) < power_of_two(64),
-) -> Equal(with_address(at, a = address(at), not_null, fits).to, at);
+) -> Equal(with_address(at, a = address(at), not_null = not_null, fits = fits).to, at);
 
 public external with_address_twice: function (
     T: Type = _,
@@ -1103,12 +1103,12 @@ public external Exposed: function (T: Type = _, at: Pointer(T)) -> ghost Type;
 // any address, so the access tells no address of a number from another, and
 // the number would give back no one address (lang.md 2.10).
 public external expose: function (
-    T: Type,
+    T: Type = _,
     at: Pointer(T),
-    content: Content(T),
-    part: Part,
-    sized: 0 < size(T),
-    access: Access(at, content, part = part),
+    content: Content(T) = _,
+    part: Part = _,
+    sized: 0 < size(T) = _,
+    access: Access(at, content, part = part) = _,
 ) -> (number: u64, same: number == address(at), exposed: Exposed(at), access);
 
 // The only way from a number to an address: the number of an address that was
@@ -1124,9 +1124,9 @@ public external from_exposed: function (
     at: ghost Pointer(T),
     content: Content(T) = _,
     part: Part = _,
-    exposed: Exposed(at),
-    same: natural(a) == natural(address(at)),
-    access: Access(at, content, part = part),
+    exposed: Exposed(at) = _,
+    same: natural(a) == natural(address(at)) = _,
+    access: Access(at, content, part = part) = _,
 ) -> (back: Pointer(T), is: Equal(back, at), access);
 
 // ---- The right to free -----------------------------------------------------
@@ -1277,8 +1277,8 @@ public external deallocate_array: function (
     instance: Name = _,
     state: Heap(instance = instance) = _,
     at: Pointer(Array(T, n)),
-    access: Access(at, [.Uninitialized; n]),
-    allocation: Allocation(at),
+    access: Access(at, [.Uninitialized; n]) = _,
+    allocation: Allocation(at) = _,
 ) -> (state);
 
 // C's `free`, for memory that an `external` of C gave with an Allocation(at, libc).

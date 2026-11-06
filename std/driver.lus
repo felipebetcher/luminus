@@ -3857,9 +3857,9 @@ public perform = function (
                     job: Job = .Job(size, n, v = view(first), mirror, cell, run, stake = whole, saw, head, ender, fresh = half);
                     (host = mine) = take_back(aside);
                     (running, host = after) = threads.start(
-                        R = function (state) { Exits },
                         state = job,
                         run = function (given, thread = t, done = d, host = h, root = r, may = m) { work(job = given, thread = t, host = h, root = r, may = m) },
+                        R = function (state) { Exits },
                         host = mine,
                     );
                     (aside = back) = put_back(done = spent, host = after);
@@ -5140,17 +5140,17 @@ public prepare = function (
     fut: Future(F, arguments),
     at: Pointer(TaskCell(F, arguments)),
     cell: Access(at, .Uninitialized),
-    plain: NoMask(F.State(arguments)),
-    gives: NoMask(F.Output(arguments)),
-    slots: NoMask(F.Slots(arguments)),
-    holds: function (at: Pointer(Frame(F.State(arguments), F.Slots(arguments))), state: ghost F.State(arguments)) -> NoMask(F.SlotAccess(arguments, at, state)),
-    capturable: Capturable(F.Arguments),
-    deep: depth(Started(at)) < level_of(F, arguments),
-    asleep: function (s: Name, wake: Name, t: ThreadId) -> depth(Asleep(at, s, wake, t)) < level_of(F, arguments),
-    thread: ThreadId,
-    root: Mask(thread, .Top),
-    done: List(Event),
-    host: Host(done),
+    plain: NoMask(F.State(arguments)) = _,
+    gives: NoMask(F.Output(arguments)) = _,
+    slots: NoMask(F.Slots(arguments)) = _,
+    holds: function (at: Pointer(Frame(F.State(arguments), F.Slots(arguments))), state: ghost F.State(arguments)) -> NoMask(F.SlotAccess(arguments, at, state)) = _,
+    capturable: Capturable(F.Arguments) = _,
+    deep: depth(Started(at)) < level_of(F, arguments) = _,
+    asleep: function (s: Name, wake: Name, t: ThreadId) -> depth(Asleep(at, s, wake, t)) < level_of(F, arguments) = _,
+    thread: ThreadId = _,
+    root: Mask(thread, .Top) = _,
+    done: List(Event) = _,
+    host: Host(done) = _,
 ) -> (
     host: Host(.Prepend(.Spawned, done)),
     root: Mask(thread, .Top) = _,
@@ -5221,8 +5221,8 @@ public prepare = function (
 // the Task, `.Spawn(task)`. On `inline` the task has ended by then. `run` is
 // what `prepare` made; the rest is found.
 public spawn = function (
-    F: constant Machine,
-    arguments: ghost F.Arguments,
+    F: constant Machine = _,
+    arguments: ghost F.Arguments = _,
     at: Pointer(TaskCell(F, arguments)),
     sid: Name,
     first: Write,
@@ -5288,8 +5288,8 @@ public spawn = function (
 // The task a `.Spawn` reply gave, at the cell it runs in, at the task's
 // mirror (lang.md 2.5, 3.4).
 public spawned = function (
-    F: constant Machine,
-    arguments: ghost F.Arguments,
+    F: constant Machine = _,
+    arguments: ghost F.Arguments = _,
     at: Pointer(TaskCell(F, arguments)),
     mirror: Name = _,
     key: u64,
@@ -5303,7 +5303,7 @@ public spawned = function (
 // asks once the task has ended, or why it gave up waiting. It takes the task
 // at the mirror of the reply that gave it, so what a state keeps of the task
 // is the request's as it is.
-public join = function (mirror: Name, head: ghost Pointer(Header), task: Child(mirror, head), bound: Bound)
+public join = function (mirror: Name = _, head: ghost Pointer(Header) = _, task: Child(mirror, head), bound: Bound)
     -> (want: Request, same: want == .Request(operation = .Join(mirror, head, place = task.place, here = task.here, key = task.key, held = task.held), bound)) {
     .Child(place, key, here = here, held = held) = task;
     (want = .Request(operation = .Join(mirror, head, place, here, key, held), bound), same = .Reflexivity)
@@ -5332,18 +5332,18 @@ moved = tracked function (T: Type = _, a: Pointer(T), b: Pointer(T), same: Equal
 // whose fact `prepare` gave as `fact`. The result stays in the cell, where
 // the caller, who knows F, reads it (lang.md 4.11).
 public ended = function (
-    F: constant Machine,
-    arguments: ghost F.Arguments,
+    F: constant Machine = _,
+    arguments: ghost F.Arguments = _,
     at: Pointer(TaskCell(F, arguments)),
-    capturable: Capturable(F.Arguments),
+    capturable: Capturable(F.Arguments) = _,
     mirror: Name = _,
     fact: (h: Name, record: Invariant(h, TaskRecord(at, mirror), .Atomic, record_level), lasts: Permanent(h)),
     held: Promised(mirror, at.header.pointer),
     joined: Joined(at.header.pointer, held.waiter.id, held.lane),
-    thread: ThreadId,
-    root: Mask(thread, .Top),
-    done: List(Event),
-    host: Host(done),
+    thread: ThreadId = _,
+    root: Mask(thread, .Top) = _,
+    done: List(Event) = _,
+    host: Host(done) = _,
 ) -> (
     host: Host(append(_, done)) = _,
     root: Mask(thread, .Top) = _,
@@ -6768,7 +6768,7 @@ gather_ends = tracked function (k: Natural, base: ghost Pointer(Array(u64, k)), 
                     match never { }
                 }
             };
-            (access = full) = atomic.sequential_unshare(at = memory.at_cell(base, 0), cell, seen);
+            (access = full) = atomic.sequential_unshare(at = memory.at_cell(base, 0), cell = cell, seen = seen);
             (access = blank) = memory.forget(at = memory.at_cell(base, 0), access = full);
             memory.as_array(at = base, access = blank);
         }
@@ -6782,7 +6782,7 @@ gather_ends = tracked function (k: Natural, base: ghost Pointer(Array(u64, k)), 
                     match never { }
                 }
             };
-            (access = full) = atomic.sequential_unshare(at = memory.at_cell(base, 0), cell, seen);
+            (access = full) = atomic.sequential_unshare(at = memory.at_cell(base, 0), cell = cell, seen = seen);
             (access = blank) = memory.forget(at = memory.at_cell(base, 0), access = full);
             (access = there) = moved(a = memory.at_cell(base, 0), b = memory.at_cell(memory.at_offset(base, 0, count = 1), 0), same = symmetry(memory.cell_of_offset_range_is_shifted_cell(base, 0, 1, 0)), access = blank);
             (access = first) = memory.as_array(at = memory.at_offset(base, 0), access = there);
@@ -7335,12 +7335,12 @@ public open_group = function (
     F: constant Machine,
     n: constant Natural,
     at: Pointer(GroupCell(F, n)),
-    cell: Access(at, .Uninitialized),
+    cell: Access(at, .Uninitialized) = _,
     count: u32,
-    length_field_counts_items: count == n,
-    some: 0 < n,
-    thread: ThreadId,
-    root: Mask(thread, .Top),
+    length_field_counts_items: count == n = _,
+    some: 0 < n = _,
+    thread: ThreadId = _,
+    root: Mask(thread, .Top) = _,
 ) -> (root: Mask(thread, .Top) = _, group: Group(at, empty_seats(n))) {
     mutable at.front.head.waiter = 0;
     mutable at.front.head.start = 0;
@@ -7405,11 +7405,11 @@ public close_group = function (
     F: constant Machine,
     n: constant Natural,
     at: Pointer(GroupCell(F, n)),
-    members: ghost List(Option(F.Arguments)),
+    members: ghost List(Option(F.Arguments)) = _,
     group: Group(at, members),
     empty: AllFree(members),
-    thread: ThreadId,
-    root: Mask(thread, .Top),
+    thread: ThreadId = _,
+    root: Mask(thread, .Top) = _,
 ) -> (root: Mask(thread, .Top) = _, cell: Access(at, .Uninitialized) = _) {
     .Group(slots = slots, front = front, ids = ids, words = shared, kept = kept, right = (stake = whole, ended = seens, wstake = wwhole, waiter = waiting), named = named, long = long, sum = sum, seats = seats) = group;
     .Front(live = live) = front;
@@ -7474,7 +7474,7 @@ load_ended = function (
     (inside = (ended = flags), stake = back) = invariant.open(handle = words.ends, stake = whole);
     (v = v, cell = taken, rest = left) = take_end(k = end_words(n), base = front.ended.pointer, eids = ids.eids, j, ends = flags);
     (cell = moved_cell) = cell_moved(a = memory.at_cell(front.ended.pointer, j), b = place, same = symmetry(at_word), cell = taken);
-    (got = value, cell = after, seen = lent, saw = loaded) = atomic.sequential_load(at = place, cell = moved_cell, seen = here, saw = nothing);
+    (got = value, cell = after, seen = lent, saw = loaded) = atomic.sequential_load(at = place, saw = nothing, cell = moved_cell, seen = here);
     (cell = again) = cell_moved(a = place, b = memory.at_cell(front.ended.pointer, j), same = at_word, cell = after);
     (ends = flags_back) = put_end(k = end_words(n), base = front.ended.pointer, eids = ids.eids, j, rest = left, cell = again);
     invariant.close(handle = words.ends);
@@ -7509,7 +7509,7 @@ update_ended = function (
     (inside = (ended = flags), stake = back) = invariant.open(handle = words.ends, stake = whole);
     (v = v, cell = taken, rest = left) = take_end(k = end_words(n), base = front.ended.pointer, eids = ids.eids, j, ends = flags);
     (cell = moved_cell) = cell_moved(a = memory.at_cell(front.ended.pointer, j), b = place, same = symmetry(at_word), cell = taken);
-    (old, cell = after, seen = lent, saw = done) = atomic.sequential_read_modify_write(at = place, by, operation, cell = moved_cell, seen = here, saw = nothing, fits = fits(v));
+    (old, cell = after, seen = lent, saw = done) = atomic.sequential_read_modify_write(at = place, by, operation, saw = nothing, fits = fits(v), cell = moved_cell, seen = here);
     (cell = again) = cell_moved(a = place, b = memory.at_cell(front.ended.pointer, j), same = at_word, cell = after);
     (ends = flags_back) = put_end(k = end_words(n), base = front.ended.pointer, eids = ids.eids, j, rest = left, cell = again);
     invariant.close(handle = words.ends);
@@ -8288,7 +8288,7 @@ member_end = function (
             (inside = (ended = flags), stake = stake_back) = invariant.open(handle = there.ends, stake = moved_stake);
             (v = v, cell = taken, rest = left) = take_end(k = end_words(capacity), base = group.ended.pointer, eids = ids.eids, j = word, ends = flags);
             (cell = moved_cell) = cell_moved(a = memory.at_cell(group.ended.pointer, word), b = place, same = symmetry(at_word), cell = taken);
-            (old, cell = after, seen = lent, saw = done) = atomic.sequential_read_modify_write(at = place, by = bit, operation = .Or, cell = moved_cell, seen = here, saw = nothing);
+            (old, cell = after, seen = lent, saw = done) = atomic.sequential_read_modify_write(at = place, by = bit, operation = .Or, saw = nothing, cell = moved_cell, seen = here);
             (cell = back) = cell_moved(a = place, b = memory.at_cell(group.ended.pointer, word), same = at_word, cell = after);
             (ends = flags_back) = put_end(k = end_words(capacity), base = group.ended.pointer, eids = ids.eids, j = word, rest = left, cell = back);
             invariant.close(handle = there.ends);
@@ -8324,7 +8324,7 @@ member_end = function (
     (stake = marked_stake, ended = marked_ended, wstake = marked_wstake, waiter = marked_waiter) = marked;
     (saw = later) = atomic.in_none();
     (inside = (waiter = word_waiter), stake = wstake_back) = invariant.open(handle = there.waits, stake = marked_wstake);
-    (got = found, seen = lent_w, saw = here_w) = atomic.sequential_load(at = group.head.waiter.pointer, cell = word_waiter, seen = marked_waiter, saw = later);
+    (got = found, seen = lent_w, saw = here_w) = atomic.sequential_load(at = group.head.waiter.pointer, saw = later, cell = word_waiter, seen = marked_waiter);
     invariant.close(handle = there.waits);
     (held = waiter_read) = atomic.at_elimination(saw = here_w, kept = lent_w);
     // Only the member whose swap takes `sleeper` wakes, so a sleep costs one
@@ -8337,7 +8337,7 @@ member_end = function (
                 .Yes {
                     (inside = (waiter = word_swap), stake = wstake_swap) = invariant.open(handle = there.waits, stake = wstake_back);
                     (ok = swapped, seen = lent_s, saw = here_s) =
-                        atomic.sequential_compare_exchange(at = group.head.waiter.pointer, expected = sleeper, desired = 0, cell = word_swap, seen = waiter_read, saw = here_w);
+                        atomic.sequential_compare_exchange(at = group.head.waiter.pointer, expected = sleeper, desired = 0, saw = here_w, cell = word_swap, seen = waiter_read);
                     invariant.close(handle = there.waits);
                     (held = swapped_back) = atomic.at_elimination(saw = here_s, kept = lent_s);
                     match swapped {
@@ -8981,7 +8981,7 @@ member_prepare = function (
 // Hands a prepared member to the driver: a `.Spawn` request, as `spawn`.
 public member_spawn = function (
     F: constant Machine,
-    capacity: constant Natural,
+    capacity: constant Natural = _,
     cell: Pointer(TaskCell(F = F)),
     front: ghost Pointer(GroupFront(capacity)),
     ids: GroupIds,
@@ -9153,23 +9153,23 @@ public place = function (
     F: constant Machine,
     n: constant Natural,
     at: Pointer(GroupCell(F, n)),
-    members: ghost List(Option(F.Arguments)),
-    arguments: ghost F.Arguments,
+    members: ghost List(Option(F.Arguments)) = _,
+    arguments: ghost F.Arguments = _,
     fut: Future(F, arguments),
     group: Group(at, members),
-    plain: NoMask(F.State(arguments)),
-    gives: NoMask(F.Output(arguments)),
-    slots: NoMask(F.Slots(arguments)),
-    holds: function (at: Pointer(Frame(F.State(arguments), F.Slots(arguments))), state: ghost F.State(arguments)) -> NoMask(F.SlotAccess(arguments, at, state)),
-    capturable: Capturable(F.Arguments),
+    plain: NoMask(F.State(arguments)) = _,
+    gives: NoMask(F.Output(arguments)) = _,
+    slots: NoMask(F.Slots(arguments)) = _,
+    holds: function (at: Pointer(Frame(F.State(arguments), F.Slots(arguments))), state: ghost F.State(arguments)) -> NoMask(F.SlotAccess(arguments, at, state)) = _,
+    capturable: Capturable(F.Arguments) = _,
     deep: function (cell: Pointer(TaskCell(F = F)), front: Pointer(GroupFront(n)), ids: GroupIds, part: Part)
-        -> depth(MemberStarted(arguments, cell, front, ids, part, F = F)) < level_of(F, arguments),
+        -> depth(MemberStarted(arguments, cell, front, ids, part, F = F)) < level_of(F, arguments) = _,
     asleep: function (cell: Pointer(TaskCell(F = F)), front: Pointer(GroupFront(n)), ids: GroupIds, part: Part, s: Name, wake: Name, t: ThreadId)
-        -> depth(MemberAsleep(arguments, cell, front, ids, part, s, wake, t, F = F)) < level_of(F, arguments),
-    thread: ThreadId,
-    root: Mask(thread, .Top),
-    done: List(Event),
-    host: Host(done),
+        -> depth(MemberAsleep(arguments, cell, front, ids, part, s, wake, t, F = F)) < level_of(F, arguments) = _,
+    thread: ThreadId = _,
+    root: Mask(thread, .Top) = _,
+    done: List(Event) = _,
+    host: Host(done) = _,
 ) -> (
     host: Host(append(_, done)) = _,
     root: Mask(thread, .Top) = _,
@@ -9334,9 +9334,9 @@ public placed = function (
     F: constant Machine,
     n: constant Natural,
     at: Pointer(GroupCell(F, n)),
-    members: ghost List(Option(F.Arguments)),
-    arguments: ghost F.Arguments,
-    capturable: Capturable(F.Arguments),
+    members: ghost List(Option(F.Arguments)) = _,
+    arguments: ghost F.Arguments = _,
+    capturable: Capturable(F.Arguments) = _,
     s: u64,
     cell: ghost Pointer(TaskCell(F = F)),
     at_seat: Equal(cell, memory.at_cell(at.seats.pointer, s)),
@@ -9621,7 +9621,7 @@ public rejoined = function (
     F: Machine,
     n: Natural,
     at: ghost Pointer(GroupCell(F, n)),
-    members: ghost List(Option(F.Arguments)),
+    members: ghost List(Option(F.Arguments)) = _,
     s: ghost u64,
     cell: ghost Pointer(TaskCell(F = F)),
     ids: GroupIds,
@@ -9710,12 +9710,12 @@ public next = function (
     F: constant Machine,
     n: constant Natural,
     at: Pointer(GroupCell(F, n)),
-    members: ghost List(Option(F.Arguments)),
+    members: ghost List(Option(F.Arguments)) = _,
     group: Group(at, members),
-    thread: ThreadId,
-    root: Mask(thread, .Top),
-    done: List(Event),
-    host: Host(done),
+    thread: ThreadId = _,
+    root: Mask(thread, .Top) = _,
+    done: List(Event) = _,
+    host: Host(done) = _,
 ) -> (host: Host(append(_, done)) = _, root: Mask(thread, .Top) = _, next: Next(at, members, F = F, n = n)) {
     .Group(slots = l, front = front, ids = ids, words = shared, kept = kept, right = right, named = named, long = long, sum = sum, seats = seats) = group;
     .Front(cells = cells, live = live, masked = masked, length_field_counts_items = length_field_counts_items, some = some) = front;
@@ -10016,7 +10016,7 @@ public release = function (
     F: constant Machine,
     n: constant Natural,
     at: Pointer(GroupCell(F, n)),
-    members: ghost List(Option(F.Arguments)),
+    members: ghost List(Option(F.Arguments)) = _,
     s: u64,
     cell: Pointer(TaskCell(F = F)),
     arguments: ghost F.Arguments,
@@ -10197,14 +10197,14 @@ public armed_mask = function (
     (stake = whole, ended = seens, wstake = wwhole, waiter = waiting) = right;
     (saw = nothing) = atomic.in_none();
     (inside = (waiter = word_waiter), stake = whole_seen) = invariant.open(handle = shared.waits, stake = wwhole);
-    (got = found_word, seen = lent_w, saw = loaded_w) = atomic.sequential_load(at = at.front.head.waiter.pointer, cell = word_waiter, seen = waiting, saw = nothing);
+    (got = found_word, seen = lent_w, saw = loaded_w) = atomic.sequential_load(at = at.front.head.waiter.pointer, saw = nothing, cell = word_waiter, seen = waiting);
     invariant.close(handle = shared.waits);
     (held = waiter_read) = atomic.at_elimination(saw = loaded_w, kept = lent_w);
     waiter_set: Seen(at.front.head.waiter.pointer, ids.wid, kept) = match found_word == sleeper {
         .Yes { waiter_read }
         .No {
             (inside = (waiter = word_set), stake = whole_set) = invariant.open(handle = shared.waits, stake = whole_seen);
-            (seen = lent_s, saw = stored) = atomic.sequential_store(at = at.front.head.waiter.pointer, value = sleeper, cell = word_set, seen = waiter_read, saw = loaded_w);
+            (seen = lent_s, saw = stored) = atomic.sequential_store(at = at.front.head.waiter.pointer, value = sleeper, saw = loaded_w, cell = word_set, seen = waiter_read);
             invariant.close(handle = shared.waits);
             (held = set_back) = atomic.at_elimination(saw = stored, kept = lent_s);
             set_back
@@ -10288,7 +10288,7 @@ public park_waiter = function (
     .WaiterLoan(fact = fact, stake = whole, seen = waiting) = loan;
     (saw = nothing) = atomic.in_none();
     (inside = (waiter = word), stake = back) = invariant.open(handle = fact, stake = whole);
-    (ok = swapped, seen = lent, saw = here) = atomic.sequential_compare_exchange(at = head.waiter.pointer, expected = sleeper, desired = key, cell = word, seen = waiting, saw = nothing);
+    (ok = swapped, seen = lent, saw = here) = atomic.sequential_compare_exchange(at = head.waiter.pointer, expected = sleeper, desired = key, saw = nothing, cell = word, seen = waiting);
     invariant.close(handle = fact);
     (held = seen_back) = atomic.at_elimination(saw = here, kept = lent);
     parked: u64 = match swapped {
@@ -10450,13 +10450,13 @@ public default_tasks: u64 = 1048576;
 // spawn on a full loop waits for a task to end (lang.md 4.11).
 public open = function (
     D: constant Driver,
-    thread: ThreadId,
-    root: Mask(thread, .Top),
-    may: Blocking,
-    heap: Heap,
+    thread: ThreadId = _,
+    root: Mask(thread, .Top) = _,
+    may: Blocking = _,
+    heap: Heap = _,
     tasks: constant u64 = default_tasks,
-    done: List(Event),
-    host: Host(done),
+    done: List(Event) = _,
+    host: Host(done) = _,
 ) -> (root = _, may = _, heap = _, host: Host(append(_, done)) = _, made: Option((instance: Name, rt: Loop(D, instance, thread)))) {
     (name = instance, own = held) = logical.make(algebra = names);
     logical.forget(own = held);
@@ -10467,7 +10467,7 @@ public open = function (
 // Closes it. Every Task is linear and `block_on` returns once its root has
 // ended, so no task is left on the loop (lang.md 4.11). A loop may hold a
 // descriptor of the system, which a call with the Host closes.
-public close = function (D: constant Driver, instance: Name, thread: ThreadId, rt: Loop(D, instance, thread), heap: Heap, done: List(Event), host: Host(done))
+public close = function (D: constant Driver, instance: Name = _, thread: ThreadId = _, rt: Loop(D, instance, thread), heap: Heap = _, done: List(Event) = _, host: Host(done) = _)
     -> (heap = _, host: Host(append(_, done)) = _) {
     .Loop(inner = state) = rt;
     D.close(rt = state);
@@ -10480,19 +10480,19 @@ public close = function (D: constant Driver, instance: Name, thread: ThreadId, r
 // this Host, with what the task did (lang.md 4.2, 4.11).
 public block_on = function (
     D: constant Driver,
-    instance: Name,
-    thread: ThreadId,
-    F: constant Machine,
-    arguments: ghost F.Arguments,
+    instance: Name = _,
+    thread: ThreadId = _,
+    F: constant Machine = _,
+    arguments: ghost F.Arguments = _,
     fut: Future(F, arguments),
     at: Pointer(TaskCell(F, arguments)),
-    cell: Access(at, .Uninitialized),
+    cell: Access(at, .Uninitialized) = _,
     rt: Loop(D, instance, thread),
-    root: Mask(thread, .Top),
-    may: Blocking,
-    send: D.Send(F.State(arguments)),
-    done: List(Event),
-    host: Host(done),
+    root: Mask(thread, .Top) = _,
+    may: Blocking = _,
+    send: D.Send(F.State(arguments)) = _,
+    done: List(Event) = _,
+    host: Host(done) = _,
 ) -> Result(
     (
         rt: Loop(D, instance, thread),

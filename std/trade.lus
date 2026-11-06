@@ -62,11 +62,11 @@ public external make: tracked function (
 //
 //   trade.use();
 public external use: tracked function (
-    Give: tracked Type,
-    Get: tracked Type,
-    bound: Natural,
-    trade: Trade(Give, Get, bound = bound),
-    give: Give,
+    Give: tracked Type = _,
+    Get: tracked Type = _,
+    bound: Natural = _,
+    trade: Trade(Give, Get, bound = bound) = _,
+    give: Give = _,
 ) -> (get: Get);
 
 // An atomic update: the state it speaks of, and the trade that takes what the
