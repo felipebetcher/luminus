@@ -1,8 +1,0 @@
-error[LUS2025]: a constructor with nothing to give its type: nothing here gives `.Unit` its type: write `Unit.Unit`, or declare the type of the binding
-  --> compiler/tests/elab/fail/a_constructor_against_an_unknown/main.lus:11:6
-   |
-11 |     .Unit,   //~ ERROR LUS2025
-   |      ^^^^
-   = name: Unit
-   = types: Unit
-1 error

@@ -1,9 +1,0 @@
-error[LUS4001]: usage of `name` does not match its type: `spun` is used 0 times, and its binder says `linear`
-  --> compiler/tests/check/fail/a_binding_that_may_not_end_and_is_never_used/main.lus:10:5
-   |
-10 |     spun: Heap = loop () unbounded { self() };   //~ ERROR LUS4001
-   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = path: spun
-   = mark: linear
-   = count: 0 times
-1 error

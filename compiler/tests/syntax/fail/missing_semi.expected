@@ -1,8 +1,0 @@
-error[LUS0001]: syntax error: found `=`, expected `;`
- --> compiler/tests/syntax/fail/missing_semi.lus:7:7
-  |
-7 | total = 2;   //~ ERROR LUS0001
-  |       ^
-  = found: `=`
-  = expected: `;`
-1 error

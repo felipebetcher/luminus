@@ -1,9 +1,0 @@
-error[LUS4002]: an erased definition is used at runtime
-  --> compiler/tests/check/fail/an_erased_axiom_used_at_runtime/main.lus:10:11
-   |
-10 |     match seed {   //~ ERROR LUS4002
-   |           ^^^^
-   = definition: seed
-note: a ghost constant
-  --> compiler/tests/check/fail/an_erased_axiom_used_at_runtime/main.lus:7:14
-1 error

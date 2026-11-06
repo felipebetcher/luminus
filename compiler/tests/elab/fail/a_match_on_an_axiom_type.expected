@@ -1,8 +1,0 @@
-error[LUS2013]: a match on a value whose type has no constructors to look at: `Proof(0)` is declared with `extern`, so there is nothing to look at
- --> compiler/tests/elab/fail/a_match_on_an_axiom_type/main.lus:9:11
-  |
-9 |     match proof {   //~ ERROR LUS2013
-  |           ^^^^^
-  = declared: extern
-  = type: Proof(0)
-1 error

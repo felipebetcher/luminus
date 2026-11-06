@@ -1,9 +1,0 @@
-error[LUS2024]: an unknown constructor: `.Unit` is no constructor of `Nat`: it has `.Zero`, `.Succ`
- --> compiler/tests/elab/fail/a_constructor_of_another_type/main.lus:8:6
-  |
-8 |     .Unit,   //~ ERROR LUS2024
-  |      ^^^^
-  = name: Unit
-  = expected: Nat
-  = constructors: Zero, Succ
-1 error

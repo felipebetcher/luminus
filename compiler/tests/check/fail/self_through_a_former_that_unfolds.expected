@@ -1,9 +1,0 @@
-error[LUS5004]: a type mentions itself where it is not strictly positive
- --> compiler/tests/check/fail/self_through_a_former_that_unfolds/main.lus:8:12
-  |
-8 |     Bad(f: Not(Self)),   //~ ERROR LUS5004
-  |            ^^^^^^^^^
-  = field: f
-  = occurrence: Bad
-  = rule: to the left of an arrow
-1 error
