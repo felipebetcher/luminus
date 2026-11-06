@@ -1,0 +1,15 @@
+error[LUS2006]: universe levels form a cycle: the universe levels of these definitions need each other around a cycle
+  --> compiler/tests/elab/fail/an_invariant_holds_no_type/main.lus:10:55
+   |
+10 | probe = function (name: Name, handle: Invariant(name, Holder, .Atomic, 1)) -> u64 { 0 };   //~ ERROR LUS2006
+   |                                                       ^^^^^^
+   = definitions: probe
+note: `probe` needs a level above this one
+  --> compiler/tests/elab/fail/an_invariant_holds_no_type/main.lus:10:55
+note: `probe` needs a level at least this high
+  --> compiler/tests/elab/fail/an_invariant_holds_no_type/main.lus:10:55
+note: `probe` needs a level at least this high
+  --> compiler/tests/elab/fail/an_invariant_holds_no_type/main.lus:10:39
+note: `probe` needs a level at least this high
+  --> compiler/tests/elab/fail/an_invariant_holds_no_type/main.lus:10:55
+1 error
