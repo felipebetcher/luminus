@@ -281,7 +281,7 @@ fn called_by<S: Terms>(
 /// local bound to a value (2.7, 2.15). A key is a closed value that is not
 /// known here, so it is read by its type: it holds an action where a value
 /// of the type of the part read off it may hold one.
-fn holds_action<S: Terms>(
+pub(crate) fn holds_action<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
     term: TermId,
@@ -340,7 +340,7 @@ fn holds_action<S: Terms>(
                             return Ok(true);
                         }
                     }
-                    Closedness::ByType | Closedness::Closed => {}
+                    Closedness::ByType | Closedness::Closed | Closedness::Called => {}
                 }
                 continue;
             }
@@ -453,7 +453,7 @@ fn field_of_constructor<S: Terms>(
 /// value holds nothing this way: the name of a function that is no action
 /// holds none, and a lambda written in the argument is read by what it
 /// names ([`holds_action`]).
-fn computes_to_action<S: Terms>(
+pub(crate) fn computes_to_action<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     value: &Value,
 ) -> Result<bool, Refusal> {
@@ -841,6 +841,65 @@ pub(crate) fn is_term<S: Terms>(
         values.push(value);
     }
     Ok(true)
+}
+
+/// Which binders of a function type its own type calls through: for each
+/// binder of `telescope`, whether the type of a binder after it, or `result`,
+/// holds a call whose callee is that binder; a call of a field of it is none.
+/// Such a binder held in the program is a function value whose calls are
+/// terms, and every call of the function gives it what may stand in that
+/// type (rule 6 of `lang.md` 1.3).
+///
+/// # Mirrors
+///
+/// [`lus_core::check::action::called_through`].
+///
+/// # Called by
+///
+/// `crate::typing`.
+pub(crate) fn called_through<S: Terms>(
+    kernel: &Kernel<'_, S>,
+    telescope: TelescopeId,
+    result: TermId,
+) -> Vec<bool> {
+    let store = kernel.store;
+    let Some(list) = store.telescope(telescope) else {
+        return Vec::new();
+    };
+    let count = list.len();
+    let mut called = vec![false; count];
+    // Each root with how many binders of the telescope stand around it.
+    let mut roots: Vec<(TermId, usize)> = list
+        .iter()
+        .enumerate()
+        .skip(1)
+        .map(|(place, binder)| (binder.ty, place))
+        .collect();
+    roots.push((result, count));
+    for (root, around) in roots {
+        // Each part with how many binders of its own stand around it.
+        let mut todo: Vec<(TermId, usize)> = vec![(root, 0)];
+        while let Some((term, inside)) = todo.pop() {
+            let Some(node) = store.term(term) else {
+                continue;
+            };
+            if let Term::App(callee, _) = node
+                && let Some(Term::Var(Ix(index))) = store.term(callee)
+                && let Some(outside) = (index as usize).checked_sub(inside)
+                && outside < around
+                && let Some(flag) = called.get_mut(around - 1 - outside)
+            {
+                *flag = true;
+            }
+            let Ok(parts) = lus_core::children::children(store, kernel.signature, node) else {
+                continue;
+            };
+            for part in parts.iter() {
+                todo.push((part.term, inside.saturating_add(part.binders as usize)));
+            }
+        }
+    }
+    called
 }
 
 /// True when `term` is a call that is no term, or a built-in form of memory

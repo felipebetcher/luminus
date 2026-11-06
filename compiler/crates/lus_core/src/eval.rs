@@ -3190,6 +3190,18 @@ pub enum Code {
     Action,
 }
 
+/// What a value holds of code, as a call through it reads it: closed where
+/// every code address it holds is closed and no action, open where one is a
+/// function value that is not known, and an action where one is an action
+/// (`lang.md` 1.3).
+///
+/// # Called by
+///
+/// `crate::check::usage::Walk::app`.
+pub fn code_of<'r>(cx: &Cx<'r>, value: &Value<'r>) -> Result<Code, CoreError> {
+    code_in(cx, value, 0)
+}
+
 /// What a value given for a binder that may hold a code address holds: a
 /// definition that is no action, a lambda or a local function whose body
 /// runs no action, and a declared function that is no action are closed. A

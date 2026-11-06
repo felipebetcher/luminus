@@ -138,6 +138,15 @@ impl UsageError {
 /// mentions (`lang.md` section 8, LUS4002).
 const DEFINITION: &str = "definition";
 
+/// The datum that names the binder an argument is given to.
+const BINDER: &str = "binder";
+
+/// Where an argument for a binder the type of its callee calls through
+/// stands (rule 6 of `lang.md` 1.3).
+const CALLED_IN_A_TYPE: &str = "the type of the callee calls through this binder, so what it is \
+     given stands in that type: give a definition or a lambda that runs no action, or a binder \
+     whose own type calls through it";
+
 /// What LUS4002 says of a `ghost function` used as a value (`lang.md` 2.2).
 const NO_ADDRESS: &str = "a `ghost function` produces no code, so it has no address to be a value \
      at runtime";
@@ -337,8 +346,11 @@ fn check_declared<'r>(
     walk.checker = checker;
     let origin = walk.origin_of(ty);
     walk.standing = origin;
+    // A binder the type calls through is a function value whose calls are
+    // terms (rule 6 of `lang.md` 1.3).
+    let called = super::action::called_through(walk.cx, telescope, result)?;
     let read = walk
-        .open_telescope(telescope, origin, 0)
+        .open_telescope_called(telescope, origin, &called, 0)
         .and_then(|_| walk.erased_position(result, 0));
     let errors = walk.errors;
     cx.leave_program(Lvl(0));
@@ -626,6 +638,18 @@ impl<'a, 'r> Walk<'a, 'r> {
     }
 
     // ---- the scope ---------------------------------------------------------
+
+    /// Whether a function of this type takes or gives a value used once
+    /// (rule 6 of `lang.md` 1.3), read under the locals in scope.
+    fn acts(&self, ty: &Value<'r>) -> Result<bool, CoreError> {
+        let locals = &self.locals;
+        super::action::acts_by_type(
+            self.cx,
+            locals.depth(),
+            &|level| locals.ty(level).cloned(),
+            ty,
+        )
+    }
 
     /// Brings a variable into scope at its class. `slots` and `locals` grow
     /// together, so the index of a slot is the level of its binder.
@@ -1508,6 +1532,37 @@ impl<'a, 'r> Walk<'a, 'r> {
                 )? {
                     return Err(CoreError::Malformed);
                 }
+            }
+        }
+        // An argument for a binder the type of the callee calls through
+        // stands in that type: a call through it is a term there, so it
+        // holds no action, no function value that is not known, and nothing
+        // that may not end (rule 6 of `lang.md` 1.3).
+        if !builds && kind == PiClass::Computed {
+            let called = super::action::called_through(self.cx, closure.telescope, closure.body)?;
+            for ((arg, value), (binder, place)) in
+                args.iter().zip(&values).zip(opened.iter().zip(0usize..))
+            {
+                if !called.get(place).copied().unwrap_or(false) || binder.key {
+                    continue;
+                }
+                let declared = class_at(self.cx, &self.locals, binder.written, &binder.ty)?;
+                if !declared.in_program() {
+                    continue;
+                }
+                if crate::eval::code_of(self.cx, value)? == crate::eval::Code::Closed {
+                    self.erased_position(*arg, rec)?;
+                    continue;
+                }
+                let at = self.origin_of(*arg);
+                let at = match at.is_checker() {
+                    true => self.standing,
+                    false => at,
+                };
+                let error = CheckError::new(at, CheckCode::ActionNotInCode)
+                    .with(BINDER, Datum::Name(binder.name))
+                    .note(CALLED_IN_A_TYPE);
+                self.push_error(UsageError { error, kind: None });
             }
         }
         for (arg, binder) in args.iter().zip(&opened) {
@@ -2608,7 +2663,20 @@ impl<'a, 'r> Walk<'a, 'r> {
         if !self.captures_freely(node, expected, rec)? {
             self.facts_captured((telescope, body), (here, 0), origin, rec)?;
         }
-        let classes = self.open_telescope(telescope, origin, rec)?;
+        // A binder the declared type of the definition calls through is a
+        // function value whose calls are terms; a lambda that is no
+        // definition has no type of its own (rule 6 of `lang.md` 1.3).
+        let called = match &expected {
+            Some((closure, PiClass::Computed))
+                if definition
+                    && self.cx.store().telescope_len(closure.telescope)
+                        == self.cx.store().telescope_len(telescope) =>
+            {
+                super::action::called_through(self.cx, closure.telescope, closure.body)?
+            }
+            _ => Vec::new(),
+        };
+        let classes = self.open_telescope_called(telescope, origin, &called, rec)?;
         // A lambda that runs is no definition, unless it is the one the
         // global is: nothing of it is chosen at compile time. An erased or
         // a tracked one is never compiled (`lang.md` 2.15).
@@ -3562,6 +3630,21 @@ impl<'a, 'r> Walk<'a, 'r> {
         origin: Origin,
         rec: u32,
     ) -> Result<Vec<Class>, CoreError> {
+        self.open_telescope_called(telescope, origin, &[], rec)
+    }
+
+    /// [`Walk::open_telescope`], where `called` says which binders the type
+    /// of the function calls through. Such a binder held at `linear` or
+    /// `free`, whose type takes and gives nothing used once, is a function
+    /// value whose calls are terms: each call of the function gives it what
+    /// may stand in that type (rule 6 of `lang.md` 1.3).
+    fn open_telescope_called(
+        &mut self,
+        telescope: TelescopeId,
+        origin: Origin,
+        called: &[bool],
+        rec: u32,
+    ) -> Result<Vec<Class>, CoreError> {
         let binders = self
             .cx
             .store()
@@ -3569,7 +3652,7 @@ impl<'a, 'r> Walk<'a, 'r> {
             .ok_or(CoreError::BadId)?
             .to_vec();
         let mut classes = Vec::with_capacity(binders.len());
-        for binder in &binders {
+        for (place, binder) in binders.iter().enumerate() {
             self.erased_position(binder.ty, rec)?;
             let env = *self.locals.env();
             let ty = eval_at(self.cx, &env, binder.ty, rec)?;
@@ -3578,6 +3661,10 @@ impl<'a, 'r> Walk<'a, 'r> {
             if class.in_program() && !binder.key {
                 self.not_in_program(&ty, binder.ty, stands, rec)?;
             }
+            let pure = called.get(place).copied().unwrap_or(false)
+                && class.in_program()
+                && !binder.key
+                && !self.acts(&ty)?;
             let level = self.push_binder(ty, (class, binder.name, stands));
             // A key is no variable of the program (`lang.md` 2.15).
             if binder.key {
@@ -3585,6 +3672,9 @@ impl<'a, 'r> Walk<'a, 'r> {
                 if let Some(slot) = self.slots.get_mut(level.0 as usize) {
                     slot.key = true;
                 }
+            }
+            if pure {
+                self.cx.leave_program(level);
             }
             classes.push(class);
         }

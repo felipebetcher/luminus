@@ -1546,9 +1546,10 @@ fn a_call_given_a_key_of_functions_of_their_arguments_is_a_term() {
 }
 
 /// `g = function (f: <0> function (x: u64) -> u64, same: Equal(u64, f(1), f(1)))
-/// -> u64 { 0 }`: a call through a function value that is not known is no
-/// term, so it cannot stand in a type. A function held at `ghost` is closed, so a
-/// call through it is a term.
+/// -> u64 { 0 }`: the type of `g` calls through `f`, so `f` is a function
+/// value whose calls are terms there, and every call of `g` gives it what may
+/// stand in a type (rule 6 of `lang.md` 1.3). A function held at `ghost` is
+/// closed, so a call through it is a term too.
 fn call_through_a_parameter(written: Written) -> (Tk, GlobalId) {
     let mut tk = Tk::new();
     let u64 = tk.t.u64_ty;
@@ -1570,9 +1571,8 @@ fn call_through_a_parameter(written: Written) -> (Tk, GlobalId) {
 }
 
 #[test]
-fn a_call_through_a_function_value_not_known_in_a_type_is_refused() {
-    let (tk, g) = call_through_a_parameter(Written::None);
-    tk.refused(g, Why::Action);
+fn a_call_through_a_binder_the_type_calls_through_is_a_term() {
+    call_through_a_parameter(Written::None).0.accepted();
 }
 
 #[test]
@@ -1584,8 +1584,8 @@ fn a_call_through_a_function_held_at_zero_is_a_term() {
 /// <result> { <body> }`: an erased function holds every binder at `ghost`, so
 /// the type of a binder may call through an earlier one, which is closed
 /// (`lang.md` 1.2, rule 6 of 1.3). With a fact for a result and no binder
-/// used once `g` is erased; with `u64` for a result it runs, and the call
-/// through `f` is no term.
+/// used once `g` is erased; with `u64` for a result it runs, and its type
+/// calls through `f`, so the call through `f` is a term there too.
 fn call_in_a_later_binder(erased: bool) -> (Tk, GlobalId) {
     let mut tk = Tk::new();
     let (u64, fact_ty) = (tk.t.u64_ty, tk.t.fact_ty);
@@ -1618,9 +1618,8 @@ fn a_call_through_a_binder_in_the_type_of_a_later_one_is_a_term_in_an_erased_fun
 }
 
 #[test]
-fn a_call_through_a_binder_in_the_type_of_a_later_one_is_no_term_in_a_function_that_runs() {
-    let (tk, g) = call_in_a_later_binder(false);
-    tk.refused(g, Why::Action);
+fn a_call_through_a_binder_in_the_type_of_a_later_one_is_a_term_in_a_function_that_runs() {
+    call_in_a_later_binder(false).0.accepted();
 }
 
 /// `Box = free type { mk(more: <field>) }` and `f = function (b: Box) -> u64 {
