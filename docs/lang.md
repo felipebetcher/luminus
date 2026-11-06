@@ -670,9 +670,32 @@ of each sort and for the copies it names, and it is checked as a definition.
 A statement is checked with each definition it mentions at the levels that
 definition was checked at. When the statement closes a cycle through a `<`,
 it is checked again with each mention of a definition that has a scheme made
-a new copy of it, and a cycle then is LUS2006. A type former and its
-constructors have one level at every use. Levels are erased with the types:
-a copy runs as the definition it copies.
+a new copy of it, and a cycle then is LUS2006. Levels are erased with the
+types: a copy runs as the definition it copies.
+
+A top-level `type`, its constructors and an `external` are polymorphic in
+their levels too, and nothing of them is copied: a mention names no level,
+so each mention stands at levels of its own. The own levels of an
+`external` are the levels made in its statement that its type names. Those
+of a `type` are the levels made in its statement that its parameters, its
+indices and its sort name, and those that the fields and the results of its
+constructors name. A level that a field or a result names is **kept**: it
+is one level at every mention, since the values of the type are read at
+it. Every other own level is **free**. The scheme of a `type` or of an
+`external` is what the check of its statement said of its free levels, read
+as the scheme of a definition is, a kept level among the other levels. Each
+mention of the `external`, of the name of the `type`, of its former or of
+one of its constructors stands at a new level for each free level, under
+the scheme, and at each kept level as it is. A mention inside the statement
+stands at its own levels: `Self`, and a `type` in a block, as a local. So
+two mentions of a `type` at the same arguments are one type at any levels:
+their constructors and their fields are the same. `List(u64)` and
+`List(Type)` share no level, and `Holder = type { Holder(T: Type) }` holds
+types of one level at every mention, so no `Holder` holds `Holder`. A
+`type` declared ahead, and a statement that made another former or another
+definition but copies, keep one level for each own level. An `external`
+is one value at every level its mentions stand at, and what its type says
+holds at each.
 
 A mark on `Type` does not change its level. Two sorts are compared by level
 alone, and whether `X` belongs to `c Type` is decided by the class of `X`
