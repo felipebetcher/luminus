@@ -2799,6 +2799,30 @@ struct Stop {
     /// and its bound erased by that kind, `fo#k` and `fb#k`, and `fq#k`, the
     /// equation of the request to them (`lang.md` 2.5).
     unseen: bool,
+    /// The erased locals the stop reaches by their definitions, with no
+    /// field (see [`Defined`]).
+    defined: Vec<Defined>,
+    /// Whether the child's arguments hold a type and `args` names them:
+    /// the state keeps no `fa#k` and no `fg#k`, and every part reads them
+    /// as that term (`lang.md` 2.5, 4.11).
+    args_defined: bool,
+}
+
+/// An erased local whose type holds a type, and whose definition reads only
+/// the keys, the arguments and what the state keeps, or a parameter whose
+/// type holds a type: the state holds no field of it, and the step binds it
+/// again to its definition, or to its argument, where it resumes. A field
+/// that holds a type would put the state above the lowest level, where a
+/// driver keeps it (`lang.md` 1.4, 2.5, 4.11).
+#[derive(Clone, Copy)]
+struct Defined {
+    /// The level of the local.
+    level: u32,
+    /// The name the code after the stop reads it by, where one reaches it.
+    user: Option<Symbol>,
+    /// Its definition, under as many binders as its level; none for a
+    /// parameter, which is read through the arguments.
+    value: Option<TermId>,
 }
 
 /// The arguments of the child of an `await` on a future, as the state names
@@ -2832,11 +2856,13 @@ fn erased_fields(tree: &Gen, at: usize, stop: &Stop) -> BTreeSet<Symbol> {
         }
     }
     if stop.child.is_some() {
-        out.insert(tree.sym(&format!("fa#{at}")));
+        if !stop.args_defined {
+            out.insert(tree.sym(&format!("fa#{at}")));
+        }
         out.insert(tree.sym(&format!("fs#{at}")));
         out.insert(tree.sym(&format!("fw#{at}")));
     }
-    if stop.args.is_some() {
+    if stop.args.is_some() && !stop.args_defined {
         out.insert(tree.sym(&format!("fg#{at}")));
     }
     if stop.unseen {
@@ -2925,6 +2951,18 @@ struct Lowering<'g, 'a, 'c, 's, 'r> {
     /// For each parameter, whether its type is of class `ghost`, read off
     /// [`Lowering::param_types`] where it names no binder before it.
     params_erased: Vec<bool>,
+    /// For each parameter, whether its type is of class `ghost`, so that a
+    /// binding of it is erased with no mark.
+    params_zero: Vec<bool>,
+    /// For each parameter, whether its type holds a type: the state reads
+    /// it through the arguments, and holds no field of it (see
+    /// [`Lowering::param_defined`]).
+    params_defined: Vec<bool>,
+    /// The parameters [`Lowering::param_defined`] says that no binding of
+    /// the body hides: the code of the step and of its parts reads each as
+    /// its argument, `arguments#.p`, where the program names it, as the
+    /// types of `.Start` do, and binds no local of it.
+    through_defined: BTreeSet<Symbol>,
     /// Whether a field of the frame is used once, which the state is then.
     frame_runs_once: bool,
     /// The numbers of the `await`s on a future: the machine has a slot for
@@ -3235,6 +3273,7 @@ fn build_parts<'s, 'r>(
     // of class `ghost`, read with the binders before it in scope, as the
     // signature was checked. The scope is left as it was.
     let mut params_erased = Vec::with_capacity(param_types.len());
+    let mut params_zero = Vec::with_capacity(param_types.len());
     let scope = ctx.locals_len();
     for (at, ty) in all_types.iter().enumerate() {
         let (Some(ty), Some(binder)) = (ty, all_params.get(at)) else {
@@ -3247,13 +3286,15 @@ fn build_parts<'s, 'r>(
             let written = plain_binders
                 .get(at)
                 .map_or(lus_core::term::Written::None, |binder| binder.written);
+            let zero = crate::roles::class_here(ctx, &value)
+                .is_ok_and(|class| class == lus_core::class::Class4::Zero);
             let erased = match written {
                 lus_core::term::Written::Ghost => true,
-                lus_core::term::Written::None => crate::roles::class_here(ctx, &value)
-                    .is_ok_and(|class| class == lus_core::class::Class4::Zero),
+                lus_core::term::Written::None => zero,
                 lus_core::term::Written::Once | lus_core::term::Written::Tracked => false,
             };
             params_erased.push(erased);
+            params_zero.push(zero);
         }
         let name = ctx.name(binder.name.sym);
         ctx.push_bound(Some(binder.name.sym), name, value, None);
@@ -3328,6 +3369,9 @@ fn build_parts<'s, 'r>(
             .collect(),
         param_types,
         params_erased,
+        params_zero,
+        params_defined: Vec::new(),
+        through_defined: BTreeSet::new(),
         frame_runs_once: false,
         futures: awaits
             .iter()
@@ -3356,6 +3400,23 @@ fn build_parts<'s, 'r>(
         ops: Vec::new(),
         asked: None,
     };
+    // A parameter whose type holds a type is read through the arguments,
+    // which index the state, so the state is typed by them (`lang.md` 2.5,
+    // 4.11).
+    lowering.params_defined = lowering
+        .param_types
+        .iter()
+        .map(|ty| ty.is_some_and(|ty| lowering.holds_a_type(ty)))
+        .collect();
+    if lowering.params_defined.contains(&true) {
+        lowering.by_args = true;
+        let hidden = bound_in(src, body);
+        lowering.through_defined = (0..lowering.params.len())
+            .filter(|index| lowering.param_defined(*index))
+            .filter_map(|index| lowering.params.get(index).copied())
+            .filter(|param| !hidden.contains(param))
+            .collect();
+    }
     lowering.find_kinds(&awaits)?;
     let defs = lowering.parts(&name_text, &data, body, result)?;
     let (tree, cores) = tree.finish(&[]);
@@ -3813,6 +3874,9 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         // The step: the start, then each state reached, as they are reached,
         // and the parts of the code after each `await` reached and of each
         // loop called, whose code reaches more.
+        // The body reads a parameter that holds a type, and every erased
+        // one beside it, as its argument where nothing hides it.
+        self.tree.through_args = self.through_defined.clone();
         let start = self.start_branch(body, &param_syms)?;
         let mut branches = vec![start];
         let mut done = BTreeSet::new();
@@ -3838,6 +3902,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
                 (None, made),
             );
         }
+        self.tree.through_args.clear();
         // In the order of the frame's constructors.
         let start_branch = branches.remove(0);
         let mut ordered: Vec<(usize, (PatId, ExprId))> = Vec::new();
@@ -4003,6 +4068,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         // The parameters are the arguments the task started with.
         let all: Vec<Option<Symbol>> = self.params.iter().map(|param| Some(*param)).collect();
         self.held_refls(&all, &mut out);
+        self.bind_defined_params(&mut out);
         let (stmts, tail) = block_parts(self.tree.src, body);
         let tail = self.lower(
             &stmts,
@@ -4012,6 +4078,40 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         )?;
         let body = self.tree.block(&out, Some(tail));
         Ok((pat, body))
+    }
+
+    /// `p = arguments#.p;` for each parameter that no state holds a field
+    /// of (see [`Lowering::param_defined`]) and that a binding of the body
+    /// hides, so that the body cannot read it through the arguments.
+    fn bind_defined_params(&mut self, out: &mut Vec<StmtId>) {
+        for index in 0..self.params.len() {
+            if !self.param_defined(index)
+                || self
+                    .params
+                    .get(index)
+                    .is_some_and(|param| self.through_defined.contains(param))
+            {
+                continue;
+            }
+            let (Some(param), Some(level)) = (
+                self.params.get(index).copied(),
+                self.param_levels.get(index).copied(),
+            ) else {
+                continue;
+            };
+            let zero = self.params_zero.get(index).copied().unwrap_or(false);
+            let ty = match self.param_types.get(index).copied().flatten() {
+                Some(ty) if !zero => {
+                    let reach = self.params_reach();
+                    let ty = self.core_of(ty, level, reach);
+                    Some(self.tree.marked(Mark::Zero, ty))
+                }
+                _ => None,
+            };
+            let value = self.arg_of(param);
+            let pat = self.tree.pat_name(param);
+            out.push(self.tree.let_stmt(pat, ty, value, None));
+        }
     }
 
     /// `.Reflexivity = held#.field;`: an equation of what is held, matched.
@@ -5257,12 +5357,14 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             });
         }
         if let Some(at) = at.filter(|_| stop.child.is_some()) {
-            let args = self.args_name(at);
-            let value = self.tree.name(&args);
-            erased.push(self.tree.arg(Some(&format!("fa#{at}")), value));
+            if !stop.args_defined {
+                let args = self.args_name(at);
+                let value = self.tree.name(&args);
+                erased.push(self.tree.arg(Some(&format!("fa#{at}")), value));
+            }
             let value = self.tree.name(&format!("after#{at}"));
             erased.push(self.tree.arg(Some(&format!("fs#{at}")), value));
-            if stop.args.is_some() {
+            if stop.args.is_some() && !stop.args_defined {
                 let value = self.tree.ctor("Reflexivity");
                 erased.push(self.tree.arg(Some(&format!("fg#{at}")), value));
             }
@@ -5359,7 +5461,16 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         let mut binders = self.piece_binders(&names, &stop, Some(at))?;
         let reach = self.part_reach(&stop)?;
         let value_ty = match stop.child {
-            Some(machine) => self.child_part(machine, &reach, "Output", &format!("fa#{at}")),
+            Some(machine) => {
+                let args = match self
+                    .child_args_term(&stop, &reach)
+                    .filter(|_| stop.args_defined)
+                {
+                    Some(term) => term,
+                    None => self.tree.name(&format!("fa#{at}")),
+                };
+                self.child_part_at(machine, &reach, "Output", args)
+            }
             None => {
                 let want = stop.want.ok_or(ElabError::Core(CoreError::BadId))?;
                 let want = self.core_of(want, stop.want_level, reach);
@@ -5377,7 +5488,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         self.open_cells(&stop, &mut out);
         let by = self.bind_kept(&stop, &mut out)?;
         // The child's arguments are the values the parent passed.
-        if stop.args.is_some() {
+        if stop.args.is_some() && !stop.args_defined {
             out.push(self.refl(&format!("fg#{at}")));
         }
         for name in self.held_names(&self.param_fields(&stop)) {
@@ -5602,15 +5713,25 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         // The arguments and the state of the child a future awaits,
         // erased: its frame is in a slot (`lang.md` 2.5).
         if let (Some(at), Some(machine)) = (at, stop.child) {
-            let args = self.child_args_type(machine, &reach);
-            let args = self.tree.marked(Mark::Zero, args);
-            let name = self.tree.sym(&format!("fa#{at}"));
-            fields.push(self.tree.binder_of(name, args));
-            let state = self.child_part(machine, &reach, "State", &format!("fa#{at}"));
+            let defined = match stop.args_defined {
+                true => self.child_args_term(stop, &reach),
+                false => None,
+            };
+            let args = match defined {
+                Some(term) => term,
+                None => {
+                    let args = self.child_args_type(machine, &reach);
+                    let args = self.tree.marked(Mark::Zero, args);
+                    let name = self.tree.sym(&format!("fa#{at}"));
+                    fields.push(self.tree.binder_of(name, args));
+                    self.tree.name(&format!("fa#{at}"))
+                }
+            };
+            let state = self.child_part_at(machine, &reach, "State", args);
             let state = self.tree.marked(Mark::Zero, state);
             let name = self.tree.sym(&format!("fs#{at}"));
             fields.push(self.tree.binder_of(name, state));
-            if let Some(args) = &stop.args {
+            if let Some(args) = stop.args.as_ref().filter(|_| !stop.args_defined) {
                 let mut by = (*reach).clone();
                 for (named, alias) in &args.through {
                     if let Some(how) = reach.get(alias) {
@@ -6153,13 +6274,15 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         // The child's arguments are bound as `ra#k`: the part after the
         // `await` binds `a#k` where it starts a later child of the callee.
         if stop.child.is_some() {
-            let field = self.tree.sym(&format!("fa#{at}"));
-            let args = self.tree.sym(&format!("ra#{at}"));
-            fields.push((field, self.tree.pat_name(args)));
+            if !stop.args_defined {
+                let field = self.tree.sym(&format!("fa#{at}"));
+                let args = self.tree.sym(&format!("ra#{at}"));
+                fields.push((field, self.tree.pat_name(args)));
+            }
             let field = self.tree.sym(&format!("fs#{at}"));
             let state = self.tree.sym(&format!("s#{at}"));
             fields.push((field, self.tree.pat_name(state)));
-            if stop.args.is_some() {
+            if stop.args.is_some() && !stop.args_defined {
                 let field = self.tree.sym(&format!("fg#{at}"));
                 fields.push((field, self.tree.pat_name(field)));
             }
@@ -6219,11 +6342,23 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             let name = self.text(eq.field).to_string();
             out.push(self.refl(&name));
         }
-        // The child's arguments are the values the parent passed.
-        if stop.args.is_some() {
+        // The child's arguments are the values the parent passed: the
+        // equation the state keeps, or the term itself where it keeps none.
+        if stop.args.is_some() && !stop.args_defined {
             out.push(self.refl(&format!("fg#{at}")));
         }
         self.linked(&stop, &binders, &mut out)?;
+        if stop.args_defined
+            && let Some(machine) = stop.child
+        {
+            let reach = self.reach_by(&stop, &binders);
+            if let Some(term) = self.child_args_term(&stop, &reach) {
+                let ty = self.child_args_type(machine, &reach);
+                let ty = self.tree.marked(Mark::Zero, ty);
+                let pat = self.tree.pat_named(&format!("ra#{at}"));
+                out.push(self.tree.let_stmt(pat, Some(ty), term, None));
+            }
+        }
         let kept = self.param_fields(&stop);
         if !in_state {
             self.held_refls(&kept, &mut out);
@@ -6452,6 +6587,30 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             let value = self.core_of(eq.value, eq.level, reach.clone());
             let pat = self.tree.pat_name(user);
             out.push(self.tree.let_stmt(pat, None, value, None));
+        }
+        // A local reached by its definition is bound to it, and a
+        // parameter to its argument, erased, as the state would have kept
+        // them. A parameter is read through the arguments there too.
+        let mut through_args = (*reach).clone();
+        through_args.extend((*self.params_reach()).clone());
+        let reach = Rc::new(through_args);
+        for defined in &stop.defined {
+            let Some(user) = defined.user else {
+                continue;
+            };
+            let ty = match stop.seen.locals.get(&defined.level) {
+                Some(local) if !local.zero && !self.declared_zero(local.ty) => {
+                    let ty = self.core_of(local.ty, defined.level, reach.clone());
+                    Some(self.tree.marked(Mark::Zero, ty))
+                }
+                _ => None,
+            };
+            let value = match defined.value {
+                Some(value) => self.core_of(value, defined.level, reach.clone()),
+                None => self.arg_of(user),
+            };
+            let pat = self.tree.pat_name(user);
+            out.push(self.tree.let_stmt(pat, ty, value, None));
         }
         Ok(())
     }
@@ -7474,6 +7633,58 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             }
             _ => None,
         };
+        // An erased local whose type holds a type is reached by its
+        // definition where that reads only the keys and what the state may
+        // keep: the state keeps what the definition reads, and no field of
+        // the local (`lang.md` 2.5).
+        let mut defined = Vec::new();
+        let candidates: Vec<u32> = kept
+            .iter()
+            .filter(|(level, how)| **how == How::Erased && **level >= keys)
+            .map(|(level, _)| *level)
+            .collect();
+        for level in candidates {
+            let Some(local) = seen.locals.get(&level) else {
+                continue;
+            };
+            let (Some(value), Some(user)) = (
+                local.value,
+                local.sym.filter(|sym| visible(&seen, level, *sym)),
+            ) else {
+                continue;
+            };
+            if looped.contains(&user) || !self.holds_a_type(local.ty) {
+                continue;
+            }
+            let read = self.through_values(&seen, value, level)?;
+            let reached = read.iter().all(|at| {
+                *at < keys
+                    || kept.contains_key(at)
+                    || seen.locals.get(at).is_some_and(|other| {
+                        !excluded(other)
+                            && !seen.cells.contains(at)
+                            && !in_frame(at)
+                            && other.sym.is_some_and(|sym| {
+                                visible(&seen, *at, sym)
+                                    && !self.tree.interner.get(sym).contains('#')
+                            })
+                    })
+            });
+            if !reached {
+                continue;
+            }
+            for at in read {
+                if at >= keys {
+                    kept.entry(at).or_insert(How::Erased);
+                }
+            }
+            kept.remove(&level);
+            defined.push(Defined {
+                level,
+                user: Some(user),
+                value: Some(value),
+            });
+        }
         // What the types of what is kept name, erased. A fact below is kept
         // where it names only kept values, and these are kept values: so
         // they are reached first (`lang.md` 2.5).
@@ -7531,6 +7742,28 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             &excluded,
             node,
         )?;
+        // The child's arguments, where they hold a type and the state names
+        // them, are that term, and no field keeps them (`lang.md` 2.5).
+        let args_defined = args
+            .as_ref()
+            .is_some_and(|args| self.args_hold_a_type(args.term));
+        // A parameter whose type holds a type is read through the
+        // arguments, and no field keeps it (`lang.md` 2.5).
+        for (index, level) in self.param_levels.clone().into_iter().enumerate() {
+            if !self.param_defined(index) || kept.remove(&level).is_none() {
+                continue;
+            }
+            let user = seen
+                .locals
+                .get(&level)
+                .and_then(|local| local.sym)
+                .filter(|sym| visible(&seen, level, *sym) && !self.through_defined.contains(sym));
+            defined.push(Defined {
+                level,
+                user,
+                value: None,
+            });
+        }
         let mut fields = Vec::new();
         for (index, (level, how)) in kept.iter().enumerate() {
             let Some(local) = seen.locals.get(level) else {
@@ -7639,6 +7872,8 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             child,
             args,
             unseen: false,
+            defined,
+            args_defined,
         })
     }
 
@@ -8092,6 +8327,151 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
 
     /// Whether a field of a stop is of a type of class `ghost`: by its head, or
     /// by the class of the local it keeps, as the plain function saw it.
+    /// Whether a value of a type holds a type: the type is a sort, a
+    /// function or a tuple with one in a binder or its result, or a type
+    /// one of whose constructors has a field that holds one, its
+    /// parameters aside, which raise no level (`lang.md` 1.4). A value of
+    /// it stands above the lowest level. Read off the terms, and no for
+    /// what does not show it, as a variable or a `match`.
+    ///
+    /// Cost: linear in the declarations it reaches, each read once.
+    fn holds_a_type(&self, ty: TermId) -> bool {
+        let mut formers = BTreeSet::new();
+        let mut globals = BTreeSet::new();
+        self.holds_a_type_in(ty, &mut formers, &mut globals, 0)
+    }
+
+    /// Whether the arguments of a child, a tuple of the values given, hold a
+    /// type: whether the tuple's type does.
+    fn args_hold_a_type(&self, term: TermId) -> bool {
+        match self.ctx.cx().store().term(term) {
+            Some(Term::Tuple(ty, _)) => self.holds_a_type(ty),
+            _ => false,
+        }
+    }
+
+    /// The child's arguments of a stop as the term the state names them by,
+    /// under `reach`, each local read by another through its alias.
+    fn child_args_term(&mut self, stop: &Stop, reach: &Rc<BTreeMap<u32, Reach>>) -> Option<ExprId> {
+        let args = stop.args.as_ref()?;
+        let mut by = (**reach).clone();
+        by.extend((*self.params_reach()).clone());
+        for (named, alias) in &args.through {
+            if let Some(how) = by.get(alias).cloned() {
+                by.insert(*named, how);
+            }
+        }
+        Some(self.core_of(args.term, args.level, Rc::new(by)))
+    }
+
+    fn holds_a_type_in(
+        &self,
+        ty: TermId,
+        formers: &mut BTreeSet<lus_core::ids::TypeConId>,
+        globals: &mut BTreeSet<GlobalId>,
+        rec: u32,
+    ) -> bool {
+        if rec >= MAX_DEPTH {
+            return false;
+        }
+        let cx = self.ctx.cx();
+        let store = cx.store();
+        let binders = |telescope| -> Vec<TermId> {
+            store
+                .telescope(telescope)
+                .map(|list| list.iter().map(|binder| binder.ty).collect())
+                .unwrap_or_default()
+        };
+        let head = match store.term(ty) {
+            Some(Term::Sort(..)) => return true,
+            Some(Term::Pi(telescope, result, _)) => {
+                let mut inner = binders(telescope);
+                inner.push(result);
+                return inner
+                    .into_iter()
+                    .any(|one| self.holds_a_type_in(one, formers, globals, rec + 1));
+            }
+            Some(Term::TupleTy(telescope, _)) => {
+                return binders(telescope)
+                    .into_iter()
+                    .any(|one| self.holds_a_type_in(one, formers, globals, rec + 1));
+            }
+            Some(Term::App(head, _)) => head,
+            // A field of a record a global defines, as `F.Arguments` of the
+            // machine of a child: the value the record gives it.
+            Some(Term::Proj(base, index, _)) => {
+                let base = match store.term(base) {
+                    Some(Term::App(head, _)) => head,
+                    _ => base,
+                };
+                let Some(Term::Global(id)) = store.term(base) else {
+                    return false;
+                };
+                if !globals.insert(id) {
+                    return false;
+                }
+                let Some(body) = cx.signature().global(id).and_then(|decl| decl.body) else {
+                    return false;
+                };
+                let body = match store.term(body) {
+                    Some(Term::Lam(_, inner)) => inner,
+                    _ => body,
+                };
+                let Some(Term::App(made, given)) = store.term(body) else {
+                    return false;
+                };
+                let Some(Term::Ctor(ctor)) = store.term(made) else {
+                    return false;
+                };
+                let params = cx
+                    .signature()
+                    .ctor(ctor)
+                    .and_then(|ctor| cx.signature().type_con(ctor.type_con))
+                    .and_then(|decl| store.telescope(decl.params))
+                    .map_or(0, <[_]>::len);
+                let at = params.saturating_add(index as usize);
+                let Some(field) = store.terms(given).get(at).copied() else {
+                    return false;
+                };
+                return self.holds_a_type_in(field, formers, globals, rec + 1);
+            }
+            _ => ty,
+        };
+        match store.term(head) {
+            Some(Term::TypeCon(id)) => {
+                if !formers.insert(id) {
+                    return false;
+                }
+                let fields: Vec<TermId> = cx
+                    .signature()
+                    .type_con(id)
+                    .map(|decl| decl.ctors.clone())
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter_map(|ctor| cx.signature().ctor(ctor).map(|ctor| ctor.fields))
+                    .flat_map(binders)
+                    .collect();
+                fields
+                    .into_iter()
+                    .any(|one| self.holds_a_type_in(one, formers, globals, rec + 1))
+            }
+            Some(Term::Global(id)) => {
+                if !globals.insert(id) {
+                    return false;
+                }
+                let Some(body) = cx.signature().global(id).and_then(|decl| decl.body) else {
+                    return false;
+                };
+                let body = match store.term(body) {
+                    Some(Term::Lam(_, inner)) => inner,
+                    _ => body,
+                };
+                self.holds_a_type_in(body, formers, globals, rec + 1)
+            }
+            _ => false,
+        }
+    }
+
     fn zero_field(&self, stop: &Stop, field: &Field) -> bool {
         self.declared_zero(field.ty)
             || stop
@@ -8865,10 +9245,12 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         };
         let mut copied = Vec::with_capacity(params.len());
         for (at, binder) in params.iter().enumerate() {
-            self.tree.through_args = equated
-                .iter()
-                .filter(|index| **index < at)
-                .filter_map(|index| self.params.get(*index).copied())
+            if self.param_defined(at) {
+                continue;
+            }
+            self.tree.through_args = (0..at)
+                .filter(|index| equated.contains(index) || self.param_defined(*index))
+                .filter_map(|index| self.params.get(index).copied())
                 .collect();
             let ty = self.copy_expr(binder.ty);
             self.tree.through_args.clear();
@@ -9092,9 +9474,22 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
 
     fn equated_in(&self, values: &[Option<Symbol>]) -> Vec<usize> {
         (0..self.params.len())
-            .filter(|index| self.param_equated(*index))
+            .filter(|index| self.param_equated(*index) && !self.param_defined(*index))
             .filter(|index| values.get(*index).is_some_and(Option::is_some))
             .collect()
+    }
+
+    /// Whether no state holds a field of the parameter numbered `index`:
+    /// one that holds a type, which would put the state above the lowest
+    /// level, where a driver keeps it, and, where the function has one,
+    /// every erased one beside it. Every part reads it through the
+    /// arguments, `arguments#.p`, which index the state (`lang.md` 1.4,
+    /// 2.5, 4.11).
+    fn param_defined(&self, index: usize) -> bool {
+        let holds = self.params_defined.get(index).copied().unwrap_or(false);
+        let erased =
+            self.params_erased.get(index).copied().unwrap_or(false) && !self.param_is_token(index);
+        self.by_args && (holds || (erased && self.params_defined.contains(&true)))
     }
 
     /// `Equal((p = value, ...), (p = arguments#.p, ...), T = (p: P, ...))`: the
@@ -9229,9 +9624,11 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
                 .map(|field| (field.field, self.tree.pat_name(field.field)))
                 .collect();
             if stop.child.is_some() {
-                let field = self.tree.sym(&format!("fa#{at}"));
-                let args = self.tree.sym(&format!("a#{at}"));
-                fields.push((field, self.tree.pat_name(args)));
+                if !stop.args_defined {
+                    let field = self.tree.sym(&format!("fa#{at}"));
+                    let args = self.tree.sym(&format!("a#{at}"));
+                    fields.push((field, self.tree.pat_name(args)));
+                }
                 let field = self.tree.sym(&format!("fs#{at}"));
                 let state = self.tree.sym(&format!("s#{at}"));
                 fields.push((field, self.tree.pat_name(state)));
@@ -9341,15 +9738,31 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         // `linear` at most, as `Machine.Output` says (`lang.md` 4.11).
         let sort = self.tree.expr(Expr::Type);
         let sort = self.tree.marked(Mark::One, sort);
+        // A parameter the body reads through the arguments is read so in
+        // the result's type too, and is bound by no local, whose type the
+        // backend would read where it lays the result out (`lang.md` 5).
+        let hidden = bound_in(self.tree.src, result);
+        let through: BTreeSet<Symbol> = self
+            .through_defined
+            .iter()
+            .copied()
+            .filter(|param| !hidden.contains(param))
+            .collect();
         let mut stmts = Vec::new();
         for param in self.params.clone() {
+            if through.contains(&param) {
+                continue;
+            }
             let pat = self.tree.pat_name(param);
             let base = self.tree.name("args#");
             let field = Ident::new(param, self.tree.span);
             let value = self.tree.expr(Expr::Path { base, field });
             stmts.push(self.tree.let_stmt(pat, None, value, None));
         }
-        let result = self.copy_expr(result)?;
+        self.tree.through_args = through;
+        let result = self.copy_expr(result);
+        self.tree.through_args.clear();
+        let result = result?;
         let body = self.tree.block(&stmts, Some(result));
         let mut binders = self.key_binders(true)?;
         if self.keys_in_args() {
@@ -9628,6 +10041,9 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         let params = self.params.clone();
         let mut fields = Vec::with_capacity(params.len());
         for (index, param) in params.iter().enumerate() {
+            if self.param_defined(index) {
+                continue;
+            }
             let field = Ident::new(*param, self.tree.span);
             let base = self.tree.name("args#");
             let value = self.tree.expr(Expr::Path { base, field });
@@ -9677,10 +10093,15 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
 
     /// The same, with `extra` bound before the parameters: fields that run.
     fn start_pattern_with(&mut self, params: &[Symbol], extra: &[(Symbol, PatId)]) -> PatId {
-        let fields: Vec<(usize, (Symbol, PatId))> = params
+        let kept: Vec<(usize, Symbol)> = params
             .iter()
             .enumerate()
-            .map(|(index, sym)| (index, (*sym, self.tree.pat_name(*sym))))
+            .filter(|(index, _)| !self.param_defined(*index))
+            .map(|(index, sym)| (index, *sym))
+            .collect();
+        let fields: Vec<(usize, (Symbol, PatId))> = kept
+            .into_iter()
+            .map(|(index, sym)| (index, (sym, self.tree.pat_name(sym))))
             .collect();
         let mut fields = self.runs_first(fields);
         for (at, field) in extra.iter().enumerate() {
@@ -10257,9 +10678,20 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         part: &str,
         args: &str,
     ) -> ExprId {
+        let args = self.tree.name(args);
+        self.child_part_at(machine, reach, part, args)
+    }
+
+    /// [`Lowering::child_part`] at the arguments `args` stands for.
+    fn child_part_at(
+        &mut self,
+        machine: (TermId, u32),
+        reach: &Rc<BTreeMap<u32, Reach>>,
+        part: &str,
+        args: ExprId,
+    ) -> ExprId {
         let f = self.core_of(machine.0, machine.1, reach.clone());
         let family = self.tree.field(f, part);
-        let args = self.tree.name(args);
         let arg = self.tree.arg(None, args);
         self.tree.call(family, &[arg])
     }
@@ -10488,9 +10920,11 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
                 branches.push((pat, self.tree.block(&stmts, Some(held))));
                 continue;
             };
-            let field = self.tree.sym(&format!("fa#{at}"));
-            let args = self.tree.sym(&format!("a#{at}"));
-            fields.push((field, self.tree.pat_name(args)));
+            if !stop.args_defined {
+                let field = self.tree.sym(&format!("fa#{at}"));
+                let args = self.tree.sym(&format!("a#{at}"));
+                fields.push((field, self.tree.pat_name(args)));
+            }
             let field = self.tree.sym(&format!("fs#{at}"));
             let state = self.tree.sym(&format!("s#{at}"));
             fields.push((field, self.tree.pat_name(state)));
@@ -10501,8 +10935,17 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
                 .tree
                 .pat_ctor_with(&ctor, &fields, &erased_fields(self.tree, at, &stop));
             let reach = self.field_reach(&stop)?;
+            let mut stmts = self.frame_addresses_in_kids();
+            // The child's arguments that no field keeps are their term.
+            if stop.args_defined
+                && let Some(term) = self.child_args_term(&stop, &reach)
+            {
+                let ty = self.child_args_type(machine, &reach);
+                let ty = self.tree.marked(Mark::Zero, ty);
+                let pat = self.tree.pat_named(&format!("a#{at}"));
+                stmts.push(self.tree.let_stmt(pat, Some(ty), term, None));
+            }
             let held = self.slot_tokens(machine, &reach, at, &slots, &stop)?;
-            let stmts = self.frame_addresses_in_kids();
             branches.push((pat, self.tree.block(&stmts, Some(held))));
         }
         // The state taken apart by a `match`, as each branch of the frame is:

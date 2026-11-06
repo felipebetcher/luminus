@@ -1,0 +1,44 @@
+// A parent awaits a child at a family, with a proof typed by it. The
+// parent takes the family as a key, so its step is compiled once for each
+// family, as every binder of a family is (lang.md 5); the child takes it as
+// an argument. No state holds a field that is a family: the child reads
+// `P` and its proof through the arguments it started with, and the
+// parent's state names the child's arguments by the term over its own, so
+// neither state is above the lowest level (lang.md 2.5, 4.11). The child
+// keeps its proof across an `await`.
+
+(Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(Pointer) = std.memory;
+(TaskCell) = std.driver;
+(inline) = std.inline;
+memory = std.memory;
+driver = std.driver;
+
+Three = function (y: u64) -> ghost Type { y == 3 };
+
+child = async function (n: u64, P: function (x: u64) -> ghost Type, proof: P(n)) -> u64 {
+    .Sleep(result = slept) = driver.sleep_until(until = 0).await;
+    kept: P(n) = proof;
+    n
+};
+
+parent = async function (P: constant function (x: u64) -> ghost Type, n: u64, proof: P(n)) -> u64 {
+    child(n, P, proof).await
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
+    open_heap();
+    .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
+    .Some(value = (at = root)) = memory.allocate(T = TaskCell(parent(P = Three), (n = 3, proof = .Reflexivity))).made else { .None { .Error(reason = exit(status = 1)) } };
+    .Ok(value = (rt = again)) = driver.block_on(D = inline, fut = parent(P = Three, n = 3, proof = .Reflexivity), at = root, rt = here) else {
+        .Error(reason) { .Error(reason) }
+    };
+    match root.result == 3 {
+        .Yes { puts(text = "the parent ended with 3"); }
+        .No { puts(text = "the parent gave another result"); }
+    };
+    memory.deallocate(at = root);
+    driver.close(D = inline, rt = again);
+    close_heap();
+    .Ok(value = { })
+};
