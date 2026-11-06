@@ -1,9 +1,0 @@
-error[LUS3001]: an arithmetic hole fails: `at` is asked whole, and its constructor fixes another index than its cell has: this hole has to prove `natural(n) == natural(held.count)`, and these numbers break it
-  --> compiler/tests/holes/fail/a_mend_owes_the_equation_of_the_index/main.lus:15:81
-   |
-15 |     -> (written: ghost Counted(size), write: Access(at, .Initialized(written))) {   //~ ERROR LUS3001
-   |                                                                                 ^^^^^^^^^^^^^^^^^^^^^
-   = goal: natural(n) == natural(held.count)
-   = hypotheses: 
-   = counterexample: natural(n) = 0, natural(held.count) = 1
-1 error

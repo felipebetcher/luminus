@@ -1,8 +1,0 @@
-error[LUS2020]: an entry is not written as the callee asks: missing `value = ...`
- --> compiler/tests/elab/fail/a_constructor_before_a_local/main.lus:8:5
-  |
-8 |     .Some   //~ ERROR LUS2020
-  |     ^^^^^
-  = entry: value
-  = rule: missing
-1 error

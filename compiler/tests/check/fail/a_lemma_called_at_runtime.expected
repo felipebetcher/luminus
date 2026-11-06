@@ -1,9 +1,0 @@
-error[LUS4002]: an erased definition is used at runtime
-  --> compiler/tests/check/fail/a_lemma_called_at_runtime/main.lus:12:5
-   |
-12 |     twice(x)   //~ ERROR LUS4002
-   |     ^^^^^
-   = definition: twice
-note: a `ghost function`
-  --> compiler/tests/check/fail/a_lemma_called_at_runtime/main.lus:7:9
-1 error

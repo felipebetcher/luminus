@@ -1,9 +1,0 @@
-error[LUS4001]: usage of `name` does not match its type: `second` is used 0 times, and its binder says `linear`
-  --> compiler/tests/check/fail/an_owned_field_dropped_by_a_pattern_binding/main.lus:10:5
-   |
-10 |     (first, second) = held;   //~ ERROR LUS4001
-   |     ^^^^^^^^^^^^^^^
-   = path: second
-   = mark: linear
-   = count: 0 times
-1 error

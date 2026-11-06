@@ -1,9 +1,0 @@
-error[LUS4002]: an erased definition is used at runtime
-  --> compiler/tests/check/fail/an_erased_definition_used_at_runtime/main.lus:15:5
-   |
-15 |     lost(.Zero, x)   //~ ERROR LUS4002
-   |     ^^^^
-   = definition: lost
-note: a `ghost function`
-  --> compiler/tests/check/fail/an_erased_definition_used_at_runtime/main.lus:7:8
-1 error

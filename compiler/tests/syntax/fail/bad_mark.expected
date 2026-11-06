@@ -1,8 +1,0 @@
-error[LUS0001]: syntax error: found `u64`, expected `,` or `)`
- --> compiler/tests/syntax/fail/bad_mark.lus:6:26
-  |
-6 | weighed = function (a: 2 u64) -> u64 { a };   //~ ERROR LUS0001
-  |                          ^^^
-  = found: `u64`
-  = expected: `,`, `)`
-1 error

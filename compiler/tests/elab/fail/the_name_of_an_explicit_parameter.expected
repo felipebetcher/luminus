@@ -1,8 +1,0 @@
-error[LUS2020]: an entry is not written as the callee asks: `add` takes its arguments by position: write the value of `a` in its place
- --> compiler/tests/elab/fail/the_name_of_an_explicit_parameter/main.lus:6:30
-  |
-6 | bad: Nat = add(.Zero, .Zero, a = .Zero);   //~ ERROR LUS2020
-  |                              ^
-  = entry: a
-  = rule: by position
-1 error

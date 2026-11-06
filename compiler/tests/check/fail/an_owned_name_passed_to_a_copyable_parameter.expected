@@ -1,9 +1,0 @@
-error[LUS2019]: a class argument does not fit: `Heap` is of class `linear`, and a type of `free Type` stands here
-  --> compiler/tests/check/fail/an_owned_name_passed_to_a_copyable_parameter/main.lus:14:5
-   |
-14 |     twice(x = heap)   //~ ERROR LUS2019
-   |     ^^^^^^^^^^^^^^^
-   = argument: Heap
-   = class: linear
-   = wanted: free
-1 error
