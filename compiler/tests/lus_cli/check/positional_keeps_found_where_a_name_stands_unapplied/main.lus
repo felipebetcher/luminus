@@ -1,0 +1,13 @@
+// The call writes `q`, and `choose` stands unapplied where a function of one
+// binder is asked, a call the checker writes, which leaves it out: `q` keeps
+// its `= _`.
+Pick = ghost type { L, R };
+Is = ghost type (q: Pick) { Is };
+
+choose = function (q: Pick = _, p: Is(q)) -> Pick { q };
+
+apply = function (f: function (p: Is(.L)) -> Pick) -> Pick { f(.Is) };
+
+used = function () -> Pick { apply(choose) };
+
+direct = function () -> Pick { choose(.Is, q = .L) };

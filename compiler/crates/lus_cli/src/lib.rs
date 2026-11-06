@@ -307,7 +307,11 @@ enum OneFile {
 /// declared `= _` that every call of the runs writes (`crate::fix`).
 fn check_files(check: &Check, _settings: Settings, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let runs = match &check.runs {
-        None => vec![(check.roots.clone(), check.paths.clone())],
+        None => vec![Run {
+            roots: check.roots.clone(),
+            paths: check.paths.clone(),
+            read_only: false,
+        }],
         Some(file) => match runs_in(file) {
             Ok(runs) => runs,
             Err(reason) => {
@@ -317,8 +321,8 @@ fn check_files(check: &Check, _settings: Settings, out: &mut dyn Write, err: &mu
         },
     };
     if check.runs.is_some() {
-        for (roots, _) in &runs {
-            if let Some(status) = refuse_roots(roots, check.format, out, err) {
+        for run in &runs {
+            if let Some(status) = refuse_roots(&run.roots, check.format, out, err) {
                 return status;
             }
         }
@@ -339,7 +343,7 @@ fn check_files(check: &Check, _settings: Settings, out: &mut dyn Write, err: &mu
     let mut made: Vec<Checked> = Vec::with_capacity(runs.len());
     let mut changed: Option<std::collections::BTreeSet<std::path::PathBuf>> = None;
     loop {
-        for (at, (roots, paths)) in runs.iter().enumerate() {
+        for (at, Run { roots, paths, .. }) in runs.iter().enumerate() {
             let again = match (&changed, made.get(at)) {
                 (Some(changed), Some(run)) => {
                     run.gathered.read.iter().any(|path| changed.contains(path))
@@ -355,11 +359,14 @@ fn check_files(check: &Check, _settings: Settings, out: &mut dyn Write, err: &mu
                 None => made.push(run),
             }
         }
+        // A run read only gives the places it reads, and none of its fixes.
         let mut fixes: Vec<fix::Fix> = match check.fix {
             Fixing::No => Vec::new(),
             Fixing::Every | Fixing::Only(_) => made
                 .iter()
-                .flat_map(|run| run.gathered.fixes.iter().cloned())
+                .zip(&runs)
+                .filter(|(_, run)| !run.read_only)
+                .flat_map(|(made, _)| made.gathered.fixes.iter().cloned())
                 .collect(),
         };
         if fixes.is_empty() && check.positional {
@@ -415,8 +422,15 @@ fn check_files(check: &Check, _settings: Settings, out: &mut dyn Write, err: &mu
     }
 }
 
-/// One run of `lus check`: its roots and its paths.
-type Run = (Vec<Root>, Vec<String>);
+/// One run of `lus check`: its roots and its paths, and whether `--fix`
+/// only reads it.
+struct Run {
+    roots: Vec<Root>,
+    paths: Vec<String>,
+    /// A run `--fix` applies none of the fixes of, though `--positional`
+    /// reads its places: a program kept for the errors it has.
+    read_only: bool,
+}
 
 /// What one run of `lus check` wrote, the status it ends with, and what
 /// `--fix` reads of it.
@@ -490,8 +504,9 @@ fn check_run(
 }
 
 /// The runs of a file of `--runs`: one on each line, its roots as `--root
-/// NAME=DIR` and then its paths, the words split at spaces. A blank line and
-/// one that starts with `#` are no run.
+/// NAME=DIR` and then its paths, the words split at spaces, with
+/// `--read-only` for a run whose fixes `--fix` does not apply. A blank line
+/// and one that starts with `#` are no run.
 fn runs_in(file: &str) -> Result<Vec<Run>, String> {
     let text = std::fs::read_to_string(file).map_err(|error| error.to_string())?;
     let mut runs = Vec::new();
@@ -502,12 +517,13 @@ fn runs_in(file: &str) -> Result<Vec<Run>, String> {
         }
         let wrong = || {
             format!(
-                "line {}: a run is `--root NAME=DIR`... and its paths",
+                "line {}: a run is `--read-only`, `--root NAME=DIR`... and its paths",
                 number + 1
             )
         };
         let mut roots = Vec::new();
         let mut paths = Vec::new();
+        let mut read_only = false;
         let mut words = line.split_whitespace();
         while let Some(word) = words.next() {
             match word {
@@ -515,6 +531,7 @@ fn runs_in(file: &str) -> Result<Vec<Run>, String> {
                     let value = words.next().ok_or_else(wrong)?;
                     roots.push(args::root_named(value).ok_or_else(wrong)?);
                 }
+                "--read-only" => read_only = true,
                 option if option.starts_with('-') => return Err(wrong()),
                 path => paths.push(path.to_string()),
             }
@@ -522,7 +539,11 @@ fn runs_in(file: &str) -> Result<Vec<Run>, String> {
         if paths.is_empty() {
             return Err(wrong());
         }
-        runs.push((roots, paths));
+        runs.push(Run {
+            roots,
+            paths,
+            read_only,
+        });
     }
     Ok(runs)
 }

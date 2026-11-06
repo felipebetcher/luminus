@@ -1,0 +1,9 @@
+// One value of `Out` writes `tok`, and the value of one entry leaves it out:
+// `tok` keeps its `= _`.
+Tok = tracked type { Tok };
+
+Out = (got: Bit, tok: Tok = _);
+
+kept = function (b: Bit, tok: Tok = _) -> Out { (got = b) };
+
+given = function (b: Bit, tok: Tok = _) -> Out { (got = b, tok = tok) };

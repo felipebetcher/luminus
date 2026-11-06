@@ -1,0 +1,13 @@
+// The constructor value writes `old` and `new`, and the pattern leaves them
+// out: both keep their `= _`.
+Steps = ghost type (from: Bit, to: Bit) {
+    Step(old: Bit = _, new: Bit = _): Self(old, new),
+};
+
+seen = ghost function (from: Bit = _, to: Bit = _, step: Steps(from, to)) -> Bit {
+    match step {
+        .Step { to }
+    }
+};
+
+made = ghost function (a: Bit, b: Bit) -> Bit { seen(.Step(old = a, new = b)) };

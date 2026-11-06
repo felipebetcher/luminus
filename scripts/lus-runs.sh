@@ -16,7 +16,9 @@
 # lus_testkit::programs). A folder that holds `main.lus` is one program;
 # any other `*.lus` is one, but in a folder a `roots` line names, which is
 # a library. Where no `roots` file stands above a program, its folder is the
-# root `case` and the library the root `std`.
+# root `case` and the library the root `std`. A program that marks the errors
+# it expects, `//~`, is kept for them: its run is `--read-only`, so `--fix`
+# applies none of its fixes, and `--positional` still reads its places.
 set -eu
 cd "$(git rev-parse --show-toplevel)"
 
@@ -83,6 +85,13 @@ find compiler/tests -name '*.lus' | sort | while read -r file; do
         done < "$governing"
     else
         roots="--root case=$dir --root std=std "
+    fi
+    marked="$file"
+    if [ "$(basename "$file")" = main.lus ]; then
+        marked="$dir"
+    fi
+    if grep -rqF --include='*.lus' '//~' "$marked"; then
+        roots="--read-only $roots"
     fi
     echo "$roots$file"
 done
