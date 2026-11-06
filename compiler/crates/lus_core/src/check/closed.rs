@@ -508,8 +508,8 @@ struct Info {
     form: bool,
     /// It reaches what never reduces, so it runs as written.
     reaches: bool,
-    /// It reads an erased variable where it runs: closed, and still no
-    /// value, so a pattern on it binds nothing known.
+    /// It reads an erased variable, or names an erased global, where it runs:
+    /// closed, and still no value, so a pattern on it binds nothing known.
     ghostly: bool,
     /// The closed computations inside it, when it is not one itself.
     found: Vec<Computation>,
@@ -766,12 +766,14 @@ impl<'r> Walk<'_, 'r> {
                 // runs as written (rule 6 of `lang.md` 1.3, and 2.15).
                 let reaches =
                     self.cx.signature().is_action(id) || self.table.blocked(self.cx, id)?;
-                // A definition erased by its type, mentioned where the program
+                // A global erased by its type, mentioned where the program
                 // runs, is the error of usage (LUS4002), and no value the
-                // checker computes.
+                // checker computes: a definition, and an `external` such as
+                // `choice` of `classical.lus` too, which has no equation and
+                // which `no_equation` leaves out since it runs nowhere
+                // (`lang.md` 1.2, 2.15).
                 let decl = *self.cx.signature().global(id).ok_or(CoreError::BadId)?;
-                let ghostly = decl.kind == GlobalKind::Def
-                    && super::erased::erased_by_type(self.cx, decl.ty)?;
+                let ghostly = super::erased::erased_by_type(self.cx, decl.ty)?;
                 Ok(Info {
                     reaches,
                     ghostly,
