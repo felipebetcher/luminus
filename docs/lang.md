@@ -12434,8 +12434,8 @@ as `Guarded` of `mutex.lus`, over the rule of its flag:
 
 ```
 public Guarded = tracked type (P: tracked Type, book: Name, tickets: Natural, state: u64) {
-    Free(inner: P, zero: state == 0),
-    Taken(ticket: Tickets(book, tickets, 1), busy: Equal(rule(state), .Held)),
+    Free(inner: P = _, zero: state == 0 = _),
+    Taken(ticket: Tickets(book, tickets, 1) = _, busy: rule(state) == .Held = _),
 };
 ```
 
