@@ -320,7 +320,10 @@ fn check_kept(check: &Check, settings: Settings, out: &mut dyn Write, err: &mut 
     // A check that writes its fixes, or that is many runs, is no one check
     // to keep whole: each definition of each run still reads the cache.
     let whole = check.fix == Fixing::No && check.runs.is_none();
-    let key = cache.as_ref().filter(|_| whole).and_then(|_| runs::key(check));
+    let key = cache
+        .as_ref()
+        .filter(|_| whole)
+        .and_then(|_| runs::key(check));
     let (Some(cache), Some(key)) = (cache.clone(), key) else {
         let status = check_files(check, settings, &DiskFiles, cache.clone(), out, err);
         return verified(cache.as_deref(), status, err);

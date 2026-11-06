@@ -317,10 +317,7 @@ fn an_operator_in_a_branch_body_is_bound_in_front_of_that_body() {
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = body(&out, "pick");
     // The binding stands inside the branch and not in front of the `match`.
-    assert!(
-        at(&body, "Yes(") < at(&body, "fixed_integer_sum"),
-        "{body}"
-    );
+    assert!(at(&body, "Yes(") < at(&body, "fixed_integer_sum"), "{body}");
 }
 
 #[test]
@@ -370,11 +367,7 @@ fn an_operator_in_the_last_expression_is_bound_after_the_statements() {
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = body(&out, "grow");
     assert!(
-        at(&body, "c: u64 = b")
-            < at(
-                &body,
-                "fixed_integer_sum(Unsigned, Bits64, a, c, _, Unit)"
-            ),
+        at(&body, "c: u64 = b") < at(&body, "fixed_integer_sum(Unsigned, Bits64, a, c, _, Unit)"),
         "{body}"
     );
 }
@@ -390,10 +383,7 @@ fn a_block_with_no_statement_is_bound_in_front_of_the_statement_it_stands_in() {
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = body(&out, "use_it");
     assert!(
-        at(
-            &body,
-            "fixed_integer_sum(Unsigned, Bits64, a, b, _, Unit)"
-        ) < at(&body, "total: u64 ="),
+        at(&body, "fixed_integer_sum(Unsigned, Bits64, a, b, _, Unit)") < at(&body, "total: u64 ="),
         "{body}"
     );
     assert!(body.contains("twice(sum)"), "{body}");
@@ -411,11 +401,7 @@ fn a_block_with_a_statement_is_a_hoist_point_of_its_own() {
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = body(&out, "use_it");
     assert!(
-        at(&body, "c: u64 = b")
-            < at(
-                &body,
-                "fixed_integer_sum(Unsigned, Bits64, a, c, _, Unit)"
-            ),
+        at(&body, "c: u64 = b") < at(&body, "fixed_integer_sum(Unsigned, Bits64, a, c, _, Unit)"),
         "{body}"
     );
 }

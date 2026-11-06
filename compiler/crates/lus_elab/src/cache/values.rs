@@ -331,7 +331,10 @@ impl Run<'_, '_, '_> {
                 hasher
                     .hash(&params)
                     .hash(&indices)
-                    .text(&format!("{:?} {:?} {:?}", decl.class, decl.tagged, decl.claim))
+                    .text(&format!(
+                        "{:?} {:?} {:?}",
+                        decl.class, decl.tagged, decl.claim
+                    ))
                     .text(&self.ctx.text_of(decl.name))
                     .u64(decl.ctors.len() as u64);
                 hash_scheme(&mut hasher, &mut named, signature.former_scheme(id));

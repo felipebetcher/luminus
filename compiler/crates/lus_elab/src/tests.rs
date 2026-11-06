@@ -157,7 +157,10 @@ fn two_spellings_of_one_path_are_one_module() {
         &["src/a.lus", "./src/a.lus", "src/deep/../a.lus"],
     );
     assert!(session.diagnostics().is_empty(), "{:?}", codes(&session));
-    assert_eq!(names(&session), vec!["std.prelude", "std.fixed_integers", "src.a"]);
+    assert_eq!(
+        names(&session),
+        vec!["std.prelude", "std.fixed_integers", "src.a"]
+    );
 }
 
 #[test]
@@ -403,7 +406,10 @@ fn a_cycle_of_one_is_reported_at_the_path() {
     assert_eq!(pointed(&session, diag), "src.a");
     assert_eq!(because(&session, "src.a"), "src.a");
     // A module on a cycle comes after the ones that are ordered.
-    assert_eq!(names(&session), vec!["std.prelude", "std.fixed_integers", "src.a"]);
+    assert_eq!(
+        names(&session),
+        vec!["std.prelude", "std.fixed_integers", "src.a"]
+    );
 }
 
 #[test]
@@ -589,7 +595,10 @@ fn a_file_of_the_command_line_that_cannot_be_read_is_kept_aside() {
     };
     assert_eq!(error.path, "src/no.lus");
     assert_eq!(error.reason, "not found");
-    assert_eq!(names(&session), vec!["std.prelude", "std.fixed_integers", "src.a"]);
+    assert_eq!(
+        names(&session),
+        vec!["std.prelude", "std.fixed_integers", "src.a"]
+    );
 }
 
 /// Files in memory where a second directory leads to the files of the first,

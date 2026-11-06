@@ -60,8 +60,8 @@ use crate::eval::{
 };
 use crate::eval::{OpenBinder, open_telescope};
 use crate::ids::{
-    CtorId, DecidedId, FixId, GlobalId, IdMap, Ix, LevelId, Lvl, MatchId, MetaId, Name,
-    Origin, TelescopeId, TermId,
+    CtorId, DecidedId, FixId, GlobalId, IdMap, Ix, LevelId, Lvl, MatchId, MetaId, Name, Origin,
+    TelescopeId, TermId,
 };
 use crate::level::LevelGraph;
 use crate::library::Known;

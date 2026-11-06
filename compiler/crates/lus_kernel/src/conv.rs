@@ -35,8 +35,8 @@ use num_bigint::BigUint;
 use crate::eval::{
     self, begin, binder_count, binder_type, binders, end, enter, fresh, leave, open, whnf,
 };
-use crate::typing::{Context, Local};
 use crate::fx::FxMap;
+use crate::typing::{Context, Local};
 use crate::value::few;
 use crate::value::{Closure, Elim, Env, Few, Telescope, Value, ValueKind};
 use crate::{Kernel, Refusal, Why, bound};

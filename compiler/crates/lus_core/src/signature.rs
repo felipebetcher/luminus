@@ -968,9 +968,8 @@ impl Signature {
         {
             return (*known, false);
         }
-        let ((height, holds), reads) = crate::read_set::capture(|| {
-            self.height_of(store, id, (&mut *asking, &mut *unsettled))
-        });
+        let ((height, holds), reads) =
+            crate::read_set::capture(|| self.height_of(store, id, (&mut *asking, &mut *unsettled)));
         match (holds, cell) {
             (true, Some(cell)) => cell.keep(height, reads),
             (true, None) => {}

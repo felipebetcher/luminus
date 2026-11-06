@@ -442,7 +442,10 @@ fn map_declared(op: &mut Op, f: &mut impl FnMut(Origin) -> Origin) {
 /// writes it: that of its place in `origins`, else the checker's.
 fn declared_origin(declared: Origin, origins: &[Origin]) -> Origin {
     match declared.0.checked_sub(1) {
-        Some(place) => origins.get(place as usize).copied().unwrap_or(Origin::CHECKER),
+        Some(place) => origins
+            .get(place as usize)
+            .copied()
+            .unwrap_or(Origin::CHECKER),
         None => Origin::CHECKER,
     }
 }
@@ -931,12 +934,13 @@ impl<'a> Export<'a> {
         }
         mapped?;
         let place = self.place;
-        map_declared(&mut op, &mut |origin| {
-            match place.and_then(|place| place(origin)) {
+        map_declared(
+            &mut op,
+            &mut |origin| match place.and_then(|place| place(origin)) {
                 Some(found) => Origin(self.place_index(found) + 1),
                 None => Origin::CHECKER,
-            }
-        });
+            },
+        );
         let at = self.push(op, start)?;
         if slot == Slot::Term
             && let Some(place) = self.place

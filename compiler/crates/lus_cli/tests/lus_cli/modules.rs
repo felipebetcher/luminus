@@ -240,7 +240,11 @@ fn the_modules_of_the_library_are_the_corpus_snapshot() {
         .collect();
     assert_eq!(heads.len(), 58, "{heads:?}");
     assert_eq!(heads.first().copied(), Some("std.prelude"), "{heads:?}");
-    assert_eq!(heads.get(1).copied(), Some("std.fixed_integers"), "{heads:?}");
+    assert_eq!(
+        heads.get(1).copied(),
+        Some("std.fixed_integers"),
+        "{heads:?}"
+    );
     // The roots come first, by name.
     let roots = out.lines().filter(|line| line.starts_with("root ")).count();
     assert_eq!(roots, 2, "{out}");

@@ -591,7 +591,11 @@ public flip = function (b: Bit) -> Bit {
     fn written(name: &str, text: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("lus-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        for (file, text) in [("prelude.lus", ""), ("fixed_integers.lus", ""), ("a.lus", text)] {
+        for (file, text) in [
+            ("prelude.lus", ""),
+            ("fixed_integers.lus", ""),
+            ("a.lus", text),
+        ] {
             let path = dir.join(file);
             if let Some(parent) = path.parent() {
                 let _ = std::fs::create_dir_all(parent);

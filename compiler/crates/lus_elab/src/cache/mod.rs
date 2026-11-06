@@ -5111,8 +5111,7 @@ fn entry_of(
                 None => None,
             };
             let (scheme, mention, instance) = {
-                let mut named =
-                    |outside| reference(&mut recorder, ctx, starts, ends, outside);
+                let mut named = |outside| reference(&mut recorder, ctx, starts, ends, outside);
                 let mut scheme_of = |scheme: &Option<lus_core::instance::Scheme>| match scheme {
                     Some(scheme) => SchemeOut::of(scheme, &mut named).map(Some),
                     None => Some(None),

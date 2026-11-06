@@ -97,10 +97,15 @@ fn the_names_the_checker_knows_are_found_in_the_library() {
     lus_testkit::with_big_stack(|| {
         let root = lus_testkit::repo_root();
         let library = root.join("std").to_string_lossy().to_string();
-        let inputs: Vec<String> = ["prelude.lus", "fixed_integers.lus", "effects.lus", "memory.lus"]
-            .iter()
-            .map(|name| format!("{library}/{name}"))
-            .collect();
+        let inputs: Vec<String> = [
+            "prelude.lus",
+            "fixed_integers.lus",
+            "effects.lus",
+            "memory.lus",
+        ]
+        .iter()
+        .map(|name| format!("{library}/{name}"))
+        .collect();
         let mut session = load(&DiskFiles, &[("std".to_string(), library)], &inputs);
         collect(&mut session);
         let run = top::elaborate(&session);
