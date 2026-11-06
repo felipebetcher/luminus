@@ -7,5 +7,5 @@ open = function (T: Type = _, b: Box(T)) -> Two { .A };
 
 pick = function (b: Box(Two)) -> Two {
     made = choose(t = .A);
-    open(b)
+    open(b, T = Two)
 };
