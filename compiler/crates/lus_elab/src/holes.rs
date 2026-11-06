@@ -3454,7 +3454,12 @@ impl<'r> Decide<'_, 'r> {
                 };
             }
             Valid::No(fails) => (true, fails),
-            Valid::Open(fails) => (false, fails),
+            Valid::Open(fails) => {
+                if let Some(split) = self.open_tag(cx, levels, scope, (ty, bytes), &fails)? {
+                    return Ok(Ok(split));
+                }
+                (false, fails)
+            }
             Valid::Length(_) | Valid::Bounds(_) | Valid::Filled(_) => {
                 return Err(CoreError::Malformed);
             }
@@ -3466,6 +3471,132 @@ impl<'r> Decide<'_, 'r> {
             (decided, false),
             &fails,
         )?))
+    }
+
+    /// The proof of `Valid(T, bytes)` where the tag is one byte, the number
+    /// of a `u8` of the scope that no fact fixes (`lang.md` 3.5): a `match`
+    /// on `t == i` for the number `i` of each constructor, from the first,
+    /// whose branch `.Yes` takes the equation apart, so that the bytes there
+    /// are closed and read as at any closed tag. Each branch `.No` knows one
+    /// more number below `t`, by `tag_after` of `bytes.lus`, and past the
+    /// last constructor that contradicts the facts in scope, by `tag_past`.
+    /// `None` where the reading stopped elsewhere, or where a branch, the
+    /// first bound or the last one is not proved.
+    ///
+    /// # Cost
+    ///
+    /// One proof of `Valid` for each constructor, at closed bytes, and one
+    /// goal of 3.1 for each, all under the binders of the hole.
+    fn open_tag(
+        &self,
+        cx: &mut Cx<'r>,
+        levels: &mut LevelGraph,
+        scope: &Scope<'r>,
+        (ty, bytes): (&Value<'r>, &Value<'r>),
+        fails: &Fails<'r>,
+    ) -> Result<Option<TermId>, CoreError> {
+        if scope.depth != scope.arity || !matches!(fails.why, Why::NotTag(Found::NotKnown)) {
+            return Ok(None);
+        }
+        let Some(byte) = fails.byte else {
+            return Ok(None);
+        };
+        let builtins = *cx.signature().builtins();
+        let Some(level) = tag_variable(cx, bytes, byte)? else {
+            return Ok(None);
+        };
+        let Some(t_ty) = scope.types.get(level.0 as usize).copied() else {
+            return Ok(None);
+        };
+        let byte_type = lus_core::integer::IntegerType {
+            sign: Sign::Unsigned,
+            width: Width::W8,
+        };
+        if integer_at(cx, &t_ty, 0)? != Integer::Closed(byte_type) {
+            return Ok(None);
+        }
+        let Value::TypeCon(former, _) = force_at_with(cx, *ty, 0, Unfolding::Yes)? else {
+            return Ok(None);
+        };
+        let count = cx
+            .signature()
+            .type_con(former)
+            .map_or(0, |decl| decl.ctors.len());
+        if count == 0 || count > 256 {
+            return Ok(None);
+        }
+        let (Some(after), Some(past), Some(past_last)) = (
+            builtins.global(Known::BytesTagAfter),
+            builtins.global(Known::BytesTagPast),
+            builtins.global(Known::BytesTagPastLast),
+        ) else {
+            return Ok(None);
+        };
+        let literal = |i: usize| Value::Integer(byte_type, u64::try_from(i).unwrap_or(u64::MAX));
+        let t = Value::var(level);
+        let mut prover = Proves {
+            decide: self,
+            scope,
+        };
+        // What the lemmas owe that no branch gives: `0 <= t`, `t < count`, and
+        // `i + 1 == j` at each step, each a goal of 3.1 under the binders of
+        // the hole.
+        let owed = |cx: &mut Cx<'r>, lemma: GlobalId, args: &[Value<'r>], place: usize| {
+            lemma_binder(cx, lemma, args, place)
+        };
+        // A binder the type at `place` does not read.
+        let unit = Value::var(level);
+        let Some(goal) = owed(cx, after, &[t, literal(0), literal(1)], 3)? else {
+            return Ok(None);
+        };
+        let Some(first) =
+            lus_core::valid_proof::Prover::arithmetic(&mut prover, cx, levels, &goal)?
+        else {
+            return Ok(None);
+        };
+        let below = match count < 256 {
+            true => {
+                let Some(goal) = owed(cx, past, &[t, literal(count), unit], 3)? else {
+                    return Ok(None);
+                };
+                match lus_core::valid_proof::Prover::arithmetic(&mut prover, cx, levels, &goal)? {
+                    Some(proof) => Some(proof),
+                    None => return Ok(None),
+                }
+            }
+            false => None,
+        };
+        let mut steps = Vec::with_capacity(count);
+        let mut proofs = Vec::with_capacity(count);
+        for i in 0..count {
+            let at_i = with_level(cx, scope.depth, bytes, level, literal(i))?;
+            match self.valid_body(cx, levels, scope, (ty, &at_i))? {
+                Ok(proof) => proofs.push(proof),
+                Err(_) => return Ok(None),
+            }
+            if i.saturating_add(1) < 256 {
+                let Some(goal) =
+                    owed(cx, after, &[t, literal(i), literal(i.saturating_add(1))], 5)?
+                else {
+                    return Ok(None);
+                };
+                match lus_core::valid_proof::Prover::arithmetic(&mut prover, cx, levels, &goal)? {
+                    Some(proof) => steps.push(proof),
+                    None => return Ok(None),
+                }
+            }
+        }
+        let read = OpenTag {
+            level,
+            t_ty,
+            byte_type,
+            count,
+            lemmas: (after, past, past_last),
+            proofs,
+            steps,
+            below,
+        };
+        Ok(Some(read.split(cx, scope, 0, scope.depth, first)?))
     }
 
     /// The proof at an array over numbers, `Valid(Array(E, n),
@@ -3991,9 +4122,18 @@ impl<'r> Decide<'_, 'r> {
                         "is not known to be a number"
                     }
                 };
+                // A tag of one byte may also be the number of a variable that
+                // a fact keeps below the count (`lang.md` 3.5).
+                let or = match found {
+                    Found::NotKnown => {
+                        ", or one `bytes.number(n = t)` of a `u8` that a fact in scope keeps below \
+                         the count of the constructors"
+                    }
+                    _ => "",
+                };
                 format!(
                     "{byte} {is}{stands}: the bytes of a tag are `bytes.number`s that make \
-                     the number of one constructor"
+                     the number of one constructor{or}"
                 )
             }
             Why::NoConstructor(number, count) => {
@@ -10831,6 +10971,297 @@ fn differing<'r>(
         [of, left, right] => Some((*of, *left, *right)),
         _ => None,
     })
+}
+
+/// What the proof at a tag that is the number of a variable is made of
+/// (`lang.md` 3.5): the variable, its type, the count of the constructors,
+/// the lemmas of `bytes.lus`, the proof at each number, the proof of each
+/// step of `tag_after`, and of `t < count`. Each proof is a term under the
+/// binders of the hole.
+struct OpenTag<'r> {
+    level: Lvl,
+    t_ty: Value<'r>,
+    byte_type: lus_core::integer::IntegerType,
+    count: usize,
+    lemmas: (GlobalId, GlobalId, GlobalId),
+    proofs: Vec<TermId>,
+    steps: Vec<TermId>,
+    below: Option<TermId>,
+}
+
+impl<'r> OpenTag<'r> {
+    /// The `match` on `t == i` under `depth` binders, where `above` proves
+    /// `i <= t`: the proof at `i` where it is, and the next one where it is
+    /// not.
+    fn split(
+        &self,
+        cx: &mut Cx<'r>,
+        scope: &Scope<'r>,
+        i: usize,
+        depth: Lvl,
+        above: TermId,
+    ) -> Result<TermId, CoreError> {
+        let builtins = *cx.signature().builtins();
+        let (Some(decision_type), Some(eq), Some(refl)) = (
+            builtins.type_con(Known::PreludeDecision),
+            builtins.type_con(Known::PreludeEq),
+            builtins.ctor(Known::PreludeEqCtorRefl),
+        ) else {
+            return Err(CoreError::Malformed);
+        };
+        // `Decision` takes `.Yes` and `.No`, in that order.
+        let Some([yes, no]) = cx
+            .signature()
+            .type_con(decision_type)
+            .and_then(|decl| <[CtorId; 2]>::try_from(decl.ctors.as_slice()).ok())
+        else {
+            return Err(CoreError::Malformed);
+        };
+        let (after, past, past_last) = self.lemmas;
+        let base = scope.depth;
+        let goal = scope.goal;
+        let literal =
+            |n: usize| Value::Integer(self.byte_type, u64::try_from(n).unwrap_or(u64::MAX));
+        let said = equation(cx, &self.t_ty, &Value::var(self.level), &literal(i));
+        let Some(decision) = decision_of(cx, depth, &said)? else {
+            return Err(CoreError::Malformed);
+        };
+        // A branch of `Decision` stands under its field, at `depth`, and the
+        // hypothesis that the decision is that constructor of it (`lang.md`
+        // 2.6), so its body is two binders down.
+        let field = depth;
+        let body_depth = Lvl(depth.0.saturating_add(2));
+        let by = |at: Lvl| at.0.saturating_sub(base.0);
+        let variable = |cx: &mut Cx<'r>, at: Lvl, of: Lvl| {
+            let index = at.0.saturating_sub(of.0).saturating_sub(1);
+            cx.store_mut().add(Term::Var(Ix(index)), Origin::CHECKER)
+        };
+        let applied = |cx: &mut Cx<'r>, head: GlobalId, args: &[TermId]| {
+            let head = cx.store_mut().add(Term::Global(head), Origin::CHECKER);
+            let args = cx.store_mut().add_terms(args);
+            cx.store_mut().add(Term::App(head, args), Origin::CHECKER)
+        };
+        let identity: Vec<Value<'r>> = (0..depth.0).map(|at| Value::var(Lvl(at))).collect();
+        let env = Env::empty().extend(cx.region(), identity);
+        let decided_value = eval_at(cx, &env, decision, 0)?;
+        let decision_ty = Value::TypeCon(decision_type, cx.region().run(vec![said]));
+        let taken_as = |cx: &mut Cx<'r>,
+                        ctor: CtorId|
+         -> Result<lus_core::ids::TelescopeId, CoreError> {
+            let built = Value::Ctor(ctor, cx.region().run(vec![said, Value::var(field)]));
+            let says = equation(cx, &decision_ty, &decided_value, &built);
+            let says = quote(cx, Lvl(field.0.saturating_add(1)), &says, QuoteMode::Folded)?;
+            Ok(cx
+                .store_mut()
+                .add_telescope(&[Binder::new(NO_NAME, says, Written::Ghost, false)]))
+        };
+        // `.Yes`: the equation taken apart, and there the proof at `i`. The
+        // branch of `.Reflexivity` stands under its hypothesis.
+        let refl_depth = Lvl(body_depth.0.saturating_add(1));
+        let proved = Self::weakened(cx, self.proofs[i], base, by(refl_depth))?;
+        let none = cx.store_mut().add_names(&[]);
+        let reflexive = Value::Ctor(
+            refl,
+            cx.region().run(vec![self.t_ty, Value::var(self.level)]),
+        );
+        let says = equation(cx, &said, &Value::var(field), &reflexive);
+        let says = quote(cx, body_depth, &says, QuoteMode::Folded)?;
+        let refl_hypothesis =
+            cx.store_mut()
+                .add_telescope(&[Binder::new(NO_NAME, says, Written::Ghost, false)]);
+        let refl_branch = cx.store_mut().add_branches(&[BranchData {
+            ctor: Some(refl),
+            names: none,
+            hypotheses: refl_hypothesis,
+            body: proved,
+        }]);
+        let motive = quote(cx, refl_depth, &goal, QuoteMode::Folded)?;
+        let of = quote(cx, body_depth, &said, QuoteMode::Folded)?;
+        let equation_var = variable(cx, body_depth, field);
+        let taken = cx.store_mut().add_match(MatchData {
+            scrutinee: equation_var,
+            type_con: Some(eq),
+            motive_name: NO_NAME,
+            motive,
+            branches: refl_branch,
+            default: None,
+            on_a_binding: false,
+            place: None,
+            of: Some(of),
+            respects: None,
+        });
+        let taken = cx.store_mut().add(Term::Match(taken), Origin::CHECKER);
+        // `.No`: one more number below `t`, or past the last constructor.
+        let t = variable(cx, body_depth, self.level);
+        let refuted = variable(cx, body_depth, field);
+        let above_below = Self::weakened(cx, above, depth, 2)?;
+        let otherwise = if i.saturating_add(1) == self.count {
+            let contradiction = match self.below {
+                // The last refutation lifts the bound to the count.
+                Some(below) => {
+                    let this = quote(cx, body_depth, &literal(i), QuoteMode::Folded)?;
+                    let count = quote(cx, body_depth, &literal(self.count), QuoteMode::Folded)?;
+                    let step = Self::weakened(cx, self.steps[i], base, by(body_depth))?;
+                    let above_count =
+                        applied(cx, after, &[t, this, count, above_below, refuted, step]);
+                    let below = Self::weakened(cx, below, base, by(body_depth))?;
+                    applied(cx, past, &[t, count, above_count, below])
+                }
+                None => applied(cx, past_last, &[t, above_below, refuted]),
+            };
+            no_branch(cx, body_depth, contradiction, &goal)?
+        } else {
+            let this = quote(cx, body_depth, &literal(i), QuoteMode::Folded)?;
+            let next = quote(
+                cx,
+                body_depth,
+                &literal(i.saturating_add(1)),
+                QuoteMode::Folded,
+            )?;
+            let step = Self::weakened(cx, self.steps[i], base, by(body_depth))?;
+            let above_next = applied(cx, after, &[t, this, next, above_below, refuted, step]);
+            self.split(cx, scope, i.saturating_add(1), body_depth, above_next)?
+        };
+        let one = cx.store_mut().add_names(&[NO_NAME]);
+        let yes_hypothesis = taken_as(cx, yes)?;
+        let no_hypothesis = taken_as(cx, no)?;
+        let branches = cx.store_mut().add_branches(&[
+            BranchData {
+                ctor: Some(yes),
+                names: one,
+                hypotheses: yes_hypothesis,
+                body: taken,
+            },
+            BranchData {
+                ctor: Some(no),
+                names: one,
+                hypotheses: no_hypothesis,
+                body: otherwise,
+            },
+        ]);
+        let motive = quote(cx, Lvl(depth.0.saturating_add(1)), &goal, QuoteMode::Folded)?;
+        let decided = cx.store_mut().add_match(MatchData {
+            scrutinee: decision,
+            type_con: Some(decision_type),
+            motive_name: NO_NAME,
+            motive,
+            branches,
+            default: None,
+            on_a_binding: false,
+            place: None,
+            of: None,
+            respects: None,
+        });
+        Ok(cx.store_mut().add(Term::Match(decided), Origin::CHECKER))
+    }
+
+    /// A term under `depth` binders, under `by` more.
+    fn weakened(cx: &mut Cx<'r>, term: TermId, depth: Lvl, by: u32) -> Result<TermId, CoreError> {
+        match by {
+            0 => Ok(term),
+            _ => lus_core::weaken::weaken(cx, term, depth, by),
+        }
+    }
+}
+
+/// The type of the binder at `place` of the type of the global `lemma`, at
+/// the first arguments `args`. `None` where its type is no function type of
+/// that many binders.
+fn lemma_binder<'r>(
+    cx: &mut Cx<'r>,
+    lemma: GlobalId,
+    args: &[Value<'r>],
+    place: usize,
+) -> Result<Option<Value<'r>>, CoreError> {
+    let Some(ty) = cx.signature().global(lemma).map(|decl| decl.ty) else {
+        return Ok(None);
+    };
+    let ty = eval_at(cx, &Env::empty(), ty, 0)?;
+    let Value::Pi(closure, _) = force_at_with(cx, ty, 0, Unfolding::Yes)? else {
+        return Ok(None);
+    };
+    let len = cx.store().telescope_len(closure.telescope) as usize;
+    if place >= len || args.len() > place {
+        return Ok(None);
+    }
+    let mut given: Vec<Value<'r>> = args.to_vec();
+    while given.len() < len {
+        given.push(Value::var(Lvl(0)));
+    }
+    let opened = open_telescope(cx, &closure, &given, 0)?;
+    Ok(opened.get(place).map(|binder| binder.ty))
+}
+
+/// The level of the variable whose number is the content at `byte` of a
+/// list of bytes: `.Initialized(number(t))` with `t` a variable. `None` for
+/// any other content, and where the list is not written out that far.
+fn tag_variable<'r>(cx: &Cx<'r>, bytes: &Value<'r>, byte: u64) -> Result<Option<Lvl>, CoreError> {
+    let builtins = *cx.signature().builtins();
+    let (Some(prepend), Some(initialized), Some(number)) = (
+        builtins.ctor(Known::PreludeListCtorCons),
+        builtins.ctor(Known::PreludeContentCtorInit),
+        builtins.global(Known::BytesNumber),
+    ) else {
+        return Ok(None);
+    };
+    let mut at = *bytes;
+    let mut left = byte;
+    let content = loop {
+        let Value::Ctor(id, args) = force_at_with(cx, at, 0, Unfolding::Yes)? else {
+            return Ok(None);
+        };
+        let ([_, head, tail], true) = (args.as_ref(), id == prepend) else {
+            return Ok(None);
+        };
+        if left == 0 {
+            break *head;
+        }
+        left = left.saturating_sub(1);
+        at = *tail;
+    };
+    let Value::Ctor(id, args) = force_at_with(cx, content, 0, Unfolding::Yes)? else {
+        return Ok(None);
+    };
+    let ([_, inner], true) = (args.as_ref(), id == initialized) else {
+        return Ok(None);
+    };
+    let Value::Rigid(Head::Global(head), spine) = force_at_with(cx, *inner, 0, Unfolding::No)?
+    else {
+        return Ok(None);
+    };
+    let [Elim::App(given)] = spine.as_ref() else {
+        return Ok(None);
+    };
+    let [t] = given.as_ref() else {
+        return Ok(None);
+    };
+    if head != number {
+        return Ok(None);
+    }
+    Ok(match force_at_with(cx, *t, 0, Unfolding::Yes)? {
+        Value::Rigid(Head::Var(level), spine) if spine.is_empty() => Some(level),
+        _ => None,
+    })
+}
+
+/// A value under `depth` binders with the variable at `level` given the
+/// value `with`.
+fn with_level<'r>(
+    cx: &mut Cx<'r>,
+    depth: Lvl,
+    value: &Value<'r>,
+    level: Lvl,
+    with: Value<'r>,
+) -> Result<Value<'r>, CoreError> {
+    let term = quote(cx, depth, value, QuoteMode::Folded)?;
+    let values: Vec<Value<'r>> = (0..depth.0)
+        .map(|at| match at == level.0 {
+            true => with,
+            false => Value::var(Lvl(at)),
+        })
+        .collect();
+    let env = Env::empty().extend(cx.region(), values);
+    eval_at(cx, &env, term, 0)
 }
 
 /// What proves the goals of a proof of `Valid` that are not the builder's

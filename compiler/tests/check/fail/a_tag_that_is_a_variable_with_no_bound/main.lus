@@ -1,0 +1,11 @@
+// A tag that is the number of a variable is read one constructor at a time
+// (lang.md 3.5), and the facts in scope refute what is past the last one.
+// Here no fact bounds the tag, so 2 is a tag that names no constructor, and
+// the bytes are no value.
+
+bytes = std.bytes;
+
+Two = type { A(x: u8), B(y: u8) };
+
+two = function (t: u8, x: u8)
+    -> bytes.Valid(Two, [.Initialized(bytes.number(n = t)), .Initialized(bytes.number(n = x))]) { _ };   //~ ERROR LUS3005

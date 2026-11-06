@@ -1108,6 +1108,12 @@ table! {
     /// `piece` of `bytes.lus`, one byte of an address.
     BytesPiece: "bytes" "piece" Global;
     ///
+    /// `tag_after`, `tag_past` and `tag_past_last` of `bytes.lus`: a tag
+    /// that is the number of a variable, read one constructor at a time.
+    BytesTagAfter: "bytes" "tag_after" Global;
+    BytesTagPast: "bytes" "tag_past" Global;
+    BytesTagPastLast: "bytes" "tag_past_last" Global;
+    ///
     /// `machine_integer_bytes` of `bytes.lus`, the bytes of an integer: what `rep`
     /// gives of one.
     BytesIntegerBytes: "bytes" "machine_integer_bytes" Global;
