@@ -14,7 +14,7 @@ orders = std.orders;
 // the instance calls with the keys it closes over: a `match` written inside
 // such a lambda is not yet read back where the checker computes the
 // instance.
-reversed_decide = function (T: free Type, decidable_order: constant DecidableOrder(T), a: T, b: T)
+reversed_decide = function (T: free Type = _, decidable_order: constant DecidableOrder(T), a: T, b: T)
     -> Comparison(decidable_order.order.Less(b, a), a == b, decidable_order.order.Less(a, b))
 {
     match decidable_order.decide(a, b) {
@@ -27,14 +27,14 @@ reversed_decide = function (T: free Type, decidable_order: constant DecidableOrd
 // The opposite order: a descending sort, a heap of the largest.
 public reversed = function (T: free Type, decidable_order: constant DecidableOrder(T)) -> DecidableOrder(T) {
     .DecidableOrder(
-        decide = function (a, b) { reversed_decide(a, b, decidable_order = decidable_order) },
-        order = orders.reversed(order = decidable_order.order),
+        order = orders.reversed(decidable_order.order),
+        decide = function (a, b) { reversed_decide(decidable_order, a, b) },
     )
 };
 
 by_key_decide = function (
-    T: free Type,
-    K: free Type,
+    T: free Type = _,
+    K: free Type = _,
     key: constant function (value: T) -> K,
     key_order: constant DecidableOrder(K),
     injective: function (a: T = _, b: T = _, same: key(value = a) == key(value = b)) -> a == b,
@@ -62,22 +62,22 @@ public by_key = function (
     injective: function (a: T = _, b: T = _, same: key(value = a) == key(value = b)) -> a == b,
 ) -> DecidableOrder(T) {
     .DecidableOrder(
-        decide = function (a, b) { by_key_decide(a, b, key = key, key_order = key_order, injective = injective) },
-        order = orders.by_key(key, injective, key_order = key_order.order),
+        order = orders.by_key(key, key_order.order, injective),
+        decide = function (a, b) { by_key_decide(key, key_order, injective, a, b) },
     )
 };
 
 pair_decide = function (
-    A: free Type,
-    B: free Type,
+    A: free Type = _,
+    B: free Type = _,
     first: constant DecidableOrder(A),
     second: constant DecidableOrder(B),
     a: (first: A, second: B),
     b: (first: A, second: B),
 ) -> Comparison(
-    orders.pair(first = first.order, second = second.order).Less(a, b),
+    orders.pair(first.order, second.order).Less(a, b),
     a == b,
-    orders.pair(first = first.order, second = second.order).Less(b, a),
+    orders.pair(first.order, second.order).Less(b, a),
 ) {
     match first.decide(a = a.first, b = b.first) {
         .Less(proof = smaller) { .Less(proof = .Left(smaller)) }
@@ -100,10 +100,10 @@ public pair = function (
     second: constant DecidableOrder(B),
 ) -> DecidableOrder((first: A, second: B)) {
     .DecidableOrder(
+        order = orders.pair(first.order, second.order),
         decide = function (a, b) {
-            pair_decide(a, b, first = first, second = second)
+            pair_decide(first, second, a, b)
         },
-        order = orders.pair(first = first.order, second = second.order),
     )
 };
 
@@ -118,7 +118,6 @@ public from = function (
     transitive: function (a: T, b: T, c: T, ab: Less(a, b), bc: Less(b, c)) -> Less(a, c),
 ) -> DecidableOrder(T) {
     .DecidableOrder(
-        decide,
         order = .Order(
             Less,
             irreflexive,
@@ -127,19 +126,20 @@ public from = function (
             function (a, b, no_less) { no_less },
             function (a, b, at_most) { at_most },
         ),
+        decide,
     )
 };
 
 // Whether two values are equal, read off the `.Equal` case of the order: in
 // the other two cases a value below the other is not it.
-equality_decide = function (T: free Type, decidable_order: constant DecidableOrder(T), a: T, b: T) -> Decision(a == b) {
+equality_decide = function (T: free Type = _, decidable_order: constant DecidableOrder(T), a: T, b: T) -> Decision(a == b) {
     match decidable_order.decide(a, b) {
         .Less(proof = less) {
             .No(refutation = function (same) {
                 decidable_order.order.irreflexive(b, orders.equal_left_keeps_less(b, less, same, order = decidable_order.order))
             })
         }
-        .Equal(proof = same) { .Yes(proof = same) }
+        .Equal(proof = same) { .Yes }
         .Greater(proof = greater) {
             .No(refutation = function (same) {
                 decidable_order.order.irreflexive(b, orders.equal_right_keeps_less(b, greater, same, order = decidable_order.order))
@@ -151,7 +151,7 @@ equality_decide = function (T: free Type, decidable_order: constant DecidableOrd
 // The equality an order decides, for a function that asks only whether two
 // values are one.
 public equality = function (T: free Type, decidable_order: constant DecidableOrder(T)) -> DecidableEquality(T) {
-    .DecidableEquality(decide = function (a, b) { equality_decide(a, b, decidable_order = decidable_order) })
+    .DecidableEquality(decide = function (a, b) { equality_decide(decidable_order, a, b) })
 };
 
 // The comparison of two values held in memory, as a container keyed by data

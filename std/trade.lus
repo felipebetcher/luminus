@@ -50,10 +50,10 @@ public external make: tracked function (
     Get: tracked Type,
     bound: Natural = 0,
     Kept: tracked Type,
-    shallow: depth(Kept) < .Successor(bound),
-    plain: NoMask(Kept),
-    kept: Kept,
-    step: tracked function (kept: Kept, give: Give) -> (get: Get),
+    shallow: depth(Kept) < .Successor(bound) = _,
+    plain: NoMask(Kept) = _,
+    kept: Kept = _,
+    step: tracked function (kept: Kept = _, give: Give = _) -> (get: Get = _),
 ) -> (trade: Trade(Give, Get, bound = bound));
 
 // Uses a trade: it takes the trade and a `Give`, and gives the `Get`. A call

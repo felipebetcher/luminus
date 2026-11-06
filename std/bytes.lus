@@ -115,8 +115,8 @@ public length_of_fit_is_count = function (count: Natural = _, bytes: List(Conten
         .Zero { .Reflexivity }
         .Successor(rest) {
             match bytes {
-                .Nil { congruence(function (n) { .Successor(n) }, self(.Nil, count = rest)) }
-                .Prepend(_, tail) { congruence(function (n) { .Successor(n) }, self(tail, count = rest)) }
+                .Nil { congruence(function (n) { .Successor(n) }, self(.Nil)) }
+                .Prepend(_, tail) { congruence(function (n) { .Successor(n) }, self(tail)) }
             }
         }
     }
@@ -292,7 +292,7 @@ public to_bytes = function (T: Type = _, item: T) -> List(Content(Byte)) {
 };
 
 public length_of_bytes_is_size = function (T: Type = _, item: T) -> length(to_bytes(item)) == size(T) {
-    length_of_fit_is_count(serialize(layout(T), rep(item), 0), count = size(T))
+    length_of_fit_is_count(serialize(layout(T), rep(item), 0))
 };
 
 // The bytes of the content of a cell: those of its value, and size(T) bytes
@@ -562,7 +562,7 @@ public equal_yes_gives_equal = function (a: Natural = _, b: Natural = _, yes: eq
         .Successor(a1) {
             match b {
                 .Zero { match yes { } }
-                .Successor(b1) { congruence(function (n) { .Successor(n) }, self(yes, a = a1, b = b1)) }
+                .Successor(b1) { congruence(function (n) { .Successor(n) }, self(yes)) }
             }
         }
     }
@@ -813,14 +813,14 @@ public fit_within_left_ignores_right = function (
 public fit_to_own_length_is_itself = function (bytes: List(Content(Byte)) = _) -> fit(length(bytes), bytes) == bytes {
     match bytes {
         .Nil { .Reflexivity }
-        .Prepend(byte, tail) { congruence(function (rest) { .Prepend(byte, rest) }, self(bytes = tail)) }
+        .Prepend(byte, tail) { congruence(function (rest) { .Prepend(byte, rest) }, self()) }
     }
 };
 
 public fit_to_exact_length_is_itself = function (m: Natural = _, bytes: List(Content(Byte)) = _, long: length(bytes) == m)
     -> fit(m, bytes) == bytes {
     .Reflexivity = long;
-    fit_to_own_length_is_itself(bytes = bytes)
+    fit_to_own_length_is_itself()
 };
 
 // What follows the first `m` items, where the first list has `m`.
@@ -832,14 +832,14 @@ public drop_of_left_length_is_right = function (
     long: length(left) == m,
 ) -> drop(m, append(left, right)) == right {
     .Reflexivity = long;
-    dropping_left_length_gives_right(left, right = right)
+    dropping_left_length_gives_right(left)
 };
 
 // `count` bytes of a number are `count` bytes.
 public length_of_digits_is_count = function (n: Natural, count: Natural = _) -> length(digits(n, count)) == count {
     match count {
         .Zero { .Reflexivity }
-        .Successor(rest) { congruence(function (k) { .Successor(k) }, self(natural_total_quotient(n, 256), count = rest)) }
+        .Successor(rest) { congruence(function (k) { .Successor(k) }, self(natural_total_quotient(n, 256))) }
     }
 };
 
@@ -922,7 +922,7 @@ public window_matches_second_part = function (
         congruence(function (list) { take(truncated_difference(n, k), list) }, symmetry(drop_twice_is_drop_of_sum(at, k, bytes))),
         transitivity(
             window_matches_after_prefix(k, n, drop(at, bytes), append(first, second), fits, window),
-            congruence(function (list) { fit(truncated_difference(n, k), list) }, drop_of_left_length_is_right(first, long, right = second)),
+            congruence(function (list) { fit(truncated_difference(n, k), list) }, drop_of_left_length_is_right(first, long)),
         ),
     )
 };
@@ -952,25 +952,23 @@ public length_of_serialize_is_size = function (
     has: sized(layout) == .Yes,
 ) -> length(serialize(layout, value, at)) == size_of(layout) {
     match layout {
-        .Scalar(kind, size, _) { length_of_fit_is_count(contents(scalar_word(kind, value)), count = size) }
+        .Scalar(kind, size, _) { length_of_fit_is_count(contents(scalar_word(kind, value))) }
         .Array(element, count) {
             length_of_fit_is_count(
                 cells_bytes(function (item) { serialize(element, item, 0) }, size_of(element), value),
-                count = count * size_of(element),
             )
         }
-        .Unaligned(inner) { length_of_fit_is_count(serialize(inner, value, 0), count = size_of(inner)) }
-        .Record(fields, size, _) { length_of_fit_is_count(serialize(fields, value, 0), count = size) }
+        .Unaligned(inner) { length_of_fit_is_count(serialize(inner, value, 0)) }
+        .Record(fields, size, _) { length_of_fit_is_count(serialize(fields, value, 0)) }
         .Field(_, _, _) { match has { } }
         .Erased(_) { match has { } }
         .End { match has { } }
         .Tagged(constructors, tag, start, size, _) {
             length_of_fit_is_count(
                 append(fit(start, contents(digits(choice(constructors, value), tag))), serialize(constructors, value, 0)),
-                count = size,
             )
         }
-        .Untagged(constructors, size, _) { length_of_fit_is_count(serialize(constructors, value, 0), count = size) }
+        .Untagged(constructors, size, _) { length_of_fit_is_count(serialize(constructors, value, 0)) }
         .Choice(_, _) { match has { } }
         .Last(_) { match has { } }
         .Niche(constructors, held, niche, width, low, size, _) {
@@ -983,7 +981,6 @@ public length_of_serialize_is_size = function (
                         contents(digits(niche_number(choice(constructors, value), held, low), width)),
                     ),
                 ),
-                count = size,
             )
         }
     }
@@ -1074,7 +1071,7 @@ public niche_value_reads_from_window = function (
         .Yes { chain(laid, window) }
         .No {
             before: niche <= size = _;
-            past = window_matches_second_part(size, bytes, at, replicate(niche, .Uninitialized), word, before, length_of_replicate_is_count(.Uninitialized, T = Content(Byte), count = niche), window);
+            past = window_matches_second_part(size, bytes, at, replicate(niche, .Uninitialized), word, before, length_of_replicate_is_count(.Uninitialized, count = niche), window);
             inside: width <= truncated_difference(size, niche) = _;
             got = shorter_window_still_matches(width, truncated_difference(size, niche), drop(at + niche, bytes), word, inside, past);
             transitivity(got, fit_to_exact_length_is_itself(long))
@@ -1099,7 +1096,7 @@ public value_reads_from_its_window = function (
     match layout {
         .Scalar(kind, size, _) {
             parts = both_yes_gives_each_yes(laid);
-            .Reflexivity = equal_yes_gives_equal(parts.left, a = from, b = 0);
+            .Reflexivity = equal_yes_gives_equal(parts.left, a = from);
             rest = both_yes_gives_each_yes(parts.right);
             word = contents(scalar_word(kind, value));
             long = transitivity(contents_keep_length(scalar_word(kind, value)), equal_yes_gives_equal(rest.right));
@@ -1107,7 +1104,7 @@ public value_reads_from_its_window = function (
         }
         .Array(element, count) {
             p1 = both_yes_gives_each_yes(laid);
-            .Reflexivity = equal_yes_gives_equal(p1.left, a = from, b = 0);
+            .Reflexivity = equal_yes_gives_equal(p1.left, a = from);
             p2 = both_yes_gives_each_yes(p1.right);
             p3 = both_yes_gives_each_yes(p2.right);
             p4 = both_yes_gives_each_yes(p3.right);
@@ -1135,14 +1132,14 @@ public value_reads_from_its_window = function (
         }
         .Unaligned(inner) {
             parts = both_yes_gives_each_yes(laid);
-            .Reflexivity = equal_yes_gives_equal(parts.left, a = from, b = 0);
+            .Reflexivity = equal_yes_gives_equal(parts.left, a = from);
             rest = both_yes_gives_each_yes(parts.right);
             inside = window_of_fit_part_matches_part(_, _, drop(at, bytes), serialize(inner, value, 0), at_most_yes_gives_at_most(_, _, rest.left), window);
             self(inner, value, bytes, at, 0, size_of(inner), rest.right, inside)
         }
         .Record(fields, size, _) {
             parts = both_yes_gives_each_yes(laid);
-            .Reflexivity = equal_yes_gives_equal(parts.left, a = from, b = 0);
+            .Reflexivity = equal_yes_gives_equal(parts.left, a = from);
             rest = both_yes_gives_each_yes(parts.right);
             inside = window_of_fit_part_matches_part(_, _, drop(at, bytes), serialize(fields, value, 0), at_most_yes_gives_at_most(_, _, rest.left), window);
             self(fields, value, bytes, at, 0, size, rest.right, inside)
@@ -1181,7 +1178,7 @@ public value_reads_from_its_window = function (
         .End { .Unit }
         .Tagged(constructors, tag, start, size, _) {
             p1 = both_yes_gives_each_yes(laid);
-            .Reflexivity = equal_yes_gives_equal(p1.left, a = from, b = 0);
+            .Reflexivity = equal_yes_gives_equal(p1.left, a = from);
             p2 = both_yes_gives_each_yes(p1.right);
             p3 = both_yes_gives_each_yes(p2.right);
             p4 = both_yes_gives_each_yes(p3.right);
@@ -1191,14 +1188,14 @@ public value_reads_from_its_window = function (
             lead = fit(start, word);
             records = serialize(constructors, value, 0);
             inside = window_of_fit_part_matches_part(_, _, drop(at, bytes), append(lead, records), at_most_yes_gives_at_most(_, _, p2.left), window);
-            lead_long: length(lead) == start = length_of_fit_is_count(word, count = start);
+            lead_long: length(lead) == start = length_of_fit_is_count(word);
             tag_fits: tag <= size = _;
             tag_covered: tag <= length(lead) = _;
             first: take(tag, drop(at, bytes)) == fit(tag, lead) =
                 window_matches_first_part(tag, size, drop(at, bytes), lead, records, tag_fits, tag_covered, inside);
             word_long: length(word) == tag = transitivity(
                 contents_keep_length(digits(choice(constructors, value), tag)),
-                length_of_digits_is_count(choice(constructors, value), count = tag),
+                length_of_digits_is_count(choice(constructors, value)),
             );
             read_tag = transitivity(first, transitivity(fit_of_fit_is_shorter_fit(tag, start, word, before), fit_to_exact_length_is_itself(word_long)));
             after = window_matches_second_part(size, bytes, at, lead, records, inner, lead_long, inside);
@@ -1207,7 +1204,7 @@ public value_reads_from_its_window = function (
         .Untagged(_, _, _) { match laid { } }
         .Choice(record, rest) {
             parts = both_yes_gives_each_yes(laid);
-            .Reflexivity = equal_yes_gives_equal(parts.left, a = from, b = 0);
+            .Reflexivity = equal_yes_gives_equal(parts.left, a = from);
             match value {
                 .Ok(value = this) { self(record, this, bytes, at, 0, room, parts.right, window) }
                 .Error(reason = other) { self(rest, other, bytes, at, 0, room, parts.right, window) }
@@ -1215,12 +1212,12 @@ public value_reads_from_its_window = function (
         }
         .Last(record) {
             parts = both_yes_gives_each_yes(laid);
-            .Reflexivity = equal_yes_gives_equal(parts.left, a = from, b = 0);
+            .Reflexivity = equal_yes_gives_equal(parts.left, a = from);
             self(record, value, bytes, at, 0, room, parts.right, window)
         }
         .Niche(constructors, held, niche, width, low, size, _) {
             p1 = both_yes_gives_each_yes(laid);
-            .Reflexivity = equal_yes_gives_equal(p1.left, a = from, b = 0);
+            .Reflexivity = equal_yes_gives_equal(p1.left, a = from);
             p2 = both_yes_gives_each_yes(p1.right);
             p3 = both_yes_gives_each_yes(p2.right);
             taken = niche_number(choice(constructors, value), held, low);
@@ -1229,7 +1226,7 @@ public value_reads_from_its_window = function (
             chosen = pick(is_held(constructors, value, held), records, append(replicate(niche, .Uninitialized), word));
             inside = window_of_fit_part_matches_part(_, _, drop(at, bytes), chosen, at_most_yes_gives_at_most(_, _, p2.left), window);
             long: length(word) == width =
-                transitivity(contents_keep_length(digits(taken, width)), length_of_digits_is_count(taken, count = width));
+                transitivity(contents_keep_length(digits(taken, width)), length_of_digits_is_count(taken));
             niche_value_reads_from_window(is_held(constructors, value, held), bytes, at, niche, _, records, word, long, at_most_yes_gives_at_most(_, _, p3.left), p3.right, function (fits, slice) { self(constructors, value, bytes, at, 0, size, fits, slice) }, inside, apart = apart_in(constructors, value, 0, size), Held = Reads(constructors, value, bytes, at))
         }
     }
@@ -1425,7 +1422,7 @@ public take_of_sum_is_two_takes = function (T: Type = _, k: Natural, m: Natural,
                         .Successor(_) { .Reflexivity }
                     }
                 }
-                .Prepend(head, tail) { prepend_same(self(k1, m, tail), head = head) }
+                .Prepend(head, tail) { prepend_same(self(k1, m, tail)) }
             }
         }
     }
@@ -1472,7 +1469,7 @@ public exact_window_then_blank_is_exact = function (
     blank: Blank(bytes, p + k, m),
 ) -> fit(k + m, first) == take(k + m, drop(p, bytes)) {
     joined = exact_windows_join(bytes, p, .Nil, m, long, head, transitivity(fit_of_nothing_is_uninitialized(m), symmetry(blank)));
-    transitivity(congruence(function (list) { fit(k + m, list) }, symmetry(append_with_empty_right_is_itself(list = first))), joined)
+    transitivity(congruence(function (list) { fit(k + m, list) }, symmetry(append_with_empty_right_is_itself())), joined)
 };
 
 // A window at a place and of a length written another way.
@@ -1638,7 +1635,7 @@ public value_is_exact_window = function (
     match layout {
         .Scalar(kind, size, _) {
             parts = both_yes_gives_each_yes(laid);
-            .Reflexivity = equal_yes_gives_equal(parts.left, a = from, b = 0);
+            .Reflexivity = equal_yes_gives_equal(parts.left, a = from);
             rest = both_yes_gives_each_yes(parts.right);
             word = contents(scalar_word(kind, value));
             long = transitivity(contents_keep_length(scalar_word(kind, value)), equal_yes_gives_equal(rest.right));
@@ -1647,7 +1644,7 @@ public value_is_exact_window = function (
         }
         .Array(element, count) {
             p1 = both_yes_gives_each_yes(laid);
-            .Reflexivity = equal_yes_gives_equal(p1.left, a = from, b = 0);
+            .Reflexivity = equal_yes_gives_equal(p1.left, a = from);
             p2 = both_yes_gives_each_yes(p1.right);
             p3 = both_yes_gives_each_yes(p2.right);
             p4 = both_yes_gives_each_yes(p3.right);
@@ -1676,7 +1673,7 @@ public value_is_exact_window = function (
         }
         .Unaligned(inner) {
             parts = both_yes_gives_each_yes(laid);
-            .Reflexivity = equal_yes_gives_equal(parts.left, a = from, b = 0);
+            .Reflexivity = equal_yes_gives_equal(parts.left, a = from);
             rest = both_yes_gives_each_yes(parts.right);
             serial = serialize(inner, value, 0);
             here: fit(size_of(inner), serial) == take(size_of(inner), drop(at, bytes)) =
@@ -1685,7 +1682,7 @@ public value_is_exact_window = function (
         }
         .Record(fields, size, _) {
             parts = both_yes_gives_each_yes(laid);
-            .Reflexivity = equal_yes_gives_equal(parts.left, a = from, b = 0);
+            .Reflexivity = equal_yes_gives_equal(parts.left, a = from);
             rest = both_yes_gives_each_yes(parts.right);
             serial = serialize(fields, value, 0);
             here: fit(size, serial) == take(size, drop(at, bytes)) =
@@ -1730,7 +1727,7 @@ public value_is_exact_window = function (
         .End { transitivity(fit_of_nothing_is_uninitialized(truncated_difference(room, from)), symmetry(pads)) }
         .Tagged(constructors, tag, start, size, _) {
             p1 = both_yes_gives_each_yes(laid);
-            .Reflexivity = equal_yes_gives_equal(p1.left, a = from, b = 0);
+            .Reflexivity = equal_yes_gives_equal(p1.left, a = from);
             p2 = both_yes_gives_each_yes(p1.right);
             p3 = both_yes_gives_each_yes(p2.right);
             p4 = both_yes_gives_each_yes(p3.right);
@@ -1741,7 +1738,7 @@ public value_is_exact_window = function (
             records = serialize(constructors, value, 0);
             word_long: length(word) == tag = transitivity(
                 contents_keep_length(digits(choice(constructors, value), tag)),
-                length_of_digits_is_count(choice(constructors, value), count = tag),
+                length_of_digits_is_count(choice(constructors, value)),
             );
             padded = exact_window_then_blank_is_exact(bytes, at, truncated_difference(start, tag), word_long, symmetry(read.tag), pads.gap);
             tag_count: tag + truncated_difference(start, tag) == start = _;
@@ -1757,7 +1754,7 @@ public value_is_exact_window = function (
         .Untagged(_, _, _) { match laid { } }
         .Choice(record, rest) {
             parts = both_yes_gives_each_yes(laid);
-            .Reflexivity = equal_yes_gives_equal(parts.left, a = from, b = 0);
+            .Reflexivity = equal_yes_gives_equal(parts.left, a = from);
             match value {
                 .Ok(value = this) { self(record, this, bytes, at, 0, room, parts.right, read, pads) }
                 .Error(reason = other) { self(rest, other, bytes, at, 0, room, parts.right, read, pads) }
@@ -1765,12 +1762,12 @@ public value_is_exact_window = function (
         }
         .Last(record) {
             parts = both_yes_gives_each_yes(laid);
-            .Reflexivity = equal_yes_gives_equal(parts.left, a = from, b = 0);
+            .Reflexivity = equal_yes_gives_equal(parts.left, a = from);
             self(record, value, bytes, at, 0, room, parts.right, read, pads)
         }
         .Niche(constructors, held, niche, width, low, size, _) {
             p1 = both_yes_gives_each_yes(laid);
-            .Reflexivity = equal_yes_gives_equal(p1.left, a = from, b = 0);
+            .Reflexivity = equal_yes_gives_equal(p1.left, a = from);
             p2 = both_yes_gives_each_yes(p1.right);
             p3 = both_yes_gives_each_yes(p2.right);
             taken = niche_number(choice(constructors, value), held, low);
@@ -1778,7 +1775,7 @@ public value_is_exact_window = function (
             records = serialize(constructors, value, 0);
             chosen = pick(is_held(constructors, value, held), records, append(replicate(niche, .Uninitialized), word));
             long: length(word) == width =
-                transitivity(contents_keep_length(digits(taken, width)), length_of_digits_is_count(taken, count = width));
+                transitivity(contents_keep_length(digits(taken, width)), length_of_digits_is_count(taken));
             here: fit(size, chosen) == take(size, drop(at, bytes)) = niche_value_is_exact_window(is_held(constructors, value, held), bytes, at, niche, _, records, word, long, at_most_yes_gives_at_most(_, _, p3.left), p3.right, function (fits, seen, pad) { self(constructors, value, bytes, at, 0, size, fits, seen, pad) }, read, pads.inside, apart = apart_in(constructors, value, 0, size), Held = Reads(constructors, value, bytes, at), Free = PadsIn(constructors, value, bytes, at, 0, size));
             part_and_blank_fill_room(bytes, at, _, at_most_yes_gives_at_most(_, _, p2.left), length_of_fit_is_count(chosen, count = size), here, pads.after)
         }
@@ -1800,7 +1797,7 @@ public read_and_padded_bytes_are_serialize = function (
     window: fit(size_of(layout), serialize(layout, value, 0)) == take(size_of(layout), bytes) =
         value_is_exact_window(layout, value, bytes, 0, 0, size_of(layout), laid, read, pads);
     past: length(bytes) <= size_of(layout) = _;
-    transitivity(window, take_past_end_is_whole_list(size_of(layout), past, list = bytes))
+    transitivity(window, take_past_end_is_whole_list(size_of(layout), past))
 };
 
 // Bytes of a whole type that read as a value and are .Uninitialized where its
@@ -1836,22 +1833,22 @@ size_is_at_most_byte_array_size = function (T: Type) -> size(T) <= size(Array(By
     _
 };
 
-public bytes_of = function (T: Type, at: Pointer(T)) -> Pointer(Array(Byte, size(T))) {
-    retype(at, U = Array(Byte, size(T)), fits = byte_array_size_is_at_most_size(T))
+public bytes_of = function (T: Type = _, at: Pointer(T)) -> Pointer(Array(Byte, size(T))) {
+    retype(U = Array(Byte, size(T)), at, fits = byte_array_size_is_at_most_size(T))
 };
 
 public value_at = function (T: Type, raw: Pointer(Array(Byte, size(T)))) -> Pointer(T) {
-    retype(at = raw, U = T, fits = size_is_at_most_byte_array_size(T))
+    retype(U = T, at = raw, fits = size_is_at_most_byte_array_size(T))
 };
 
 public value_at_of_bytes_is_itself = function (T: Type = _, at: Pointer(T) = _)
-    -> Equal(value_at(raw = bytes_of(at), T = T), at) {
-    transitivity(retype_retype(Array(Byte, size(T)), T, at, byte_array_size_is_at_most_size(T), size_is_at_most_byte_array_size(T), _), retype_same(_, at = at))
+    -> Equal(value_at(T, raw = bytes_of(at)), at) {
+    transitivity(retype_retype(Array(Byte, size(T)), T, at, byte_array_size_is_at_most_size(T), size_is_at_most_byte_array_size(T), _), retype_same(_))
 };
 
 public bytes_of_value_at_is_itself = function (T: Type, raw: Pointer(Array(Byte, size(T))) = _)
-    -> Equal(bytes_of(at = value_at(raw, T = T)), raw) {
-    transitivity(retype_retype(T, Array(Byte, size(T)), raw, size_is_at_most_byte_array_size(T), byte_array_size_is_at_most_size(T), _), retype_same(_, at = raw))
+    -> Equal(bytes_of(at = value_at(T, raw)), raw) {
+    transitivity(retype_retype(T, Array(Byte, size(T)), raw, size_is_at_most_byte_array_size(T), byte_array_size_is_at_most_size(T), _), retype_same(_))
 };
 
 // The bytes of a cell are at the address of the cell: the two addresses have
@@ -1867,8 +1864,8 @@ public address_of_bytes_is_address = function (T: Type = _, at: Pointer(T))
 public bytes_keep_alignment = function (T: Type = _, at: Pointer(T), aligned: Aligned(T, at))
     -> Aligned(T, bytes_of(at)) {
     cast(
-        value = aligned,
         Family = function (number) { natural_total_remainder(natural(number), align(T)) == 0 },
+        value = aligned,
         equal = symmetry(address_of_bytes_is_address(at)),
     )
 };
@@ -1891,10 +1888,10 @@ public bytes_keep_alignment = function (T: Type = _, at: Pointer(T), aligned: Al
 // The whole access to a cell is the whole access to its bytes, whatever the
 // cell holds.
 public external as_bytes: tracked function (
-    T: Type,
+    T: Type = _,
     at: Pointer(T),
-    content: Content(T),
-    access: Access(at, content),
+    content: Content(T) = _,
+    access: Access(at, content) = _,
 ) -> (bytes: Access(bytes_of(at), content_bytes(content)));
 
 // The access to a cell that holds a value with no empty cell in it is the
@@ -1907,7 +1904,7 @@ public external as_full_bytes: tracked function (
     part: Part,
     filled: Filled(item),
     access: Access(at, .Initialized(item), part = part),
-) -> (bytes: Access(bytes_of(at), content_bytes(.Initialized(item), T = T), part = part));
+) -> (bytes: Access(bytes_of(at), content_bytes(.Initialized(item)), part = part));
 
 // The access to bytes that are a value of T, at an address aligned for T, is
 // the access to a cell of T that holds that value. Below part 1 the bytes are
@@ -1921,7 +1918,7 @@ public external as_value: tracked function (
     kept: Kept(T, bytes, part),
     aligned: Aligned(T, raw),
     access: Access(raw, bytes, part = part),
-) -> (cell: Access(value_at(raw, T = T), valid.value, part = part));
+) -> (cell: Access(value_at(T, raw), valid.value, part = part));
 
 // Bytes that nothing defined are an empty cell again, and owe no Valid. The
 // access is whole. The bytes give all of an empty cell where the layout of T
@@ -1931,8 +1928,8 @@ public external as_uninitialized: tracked function (
     raw: Pointer(Array(Byte, size(T))),
     whole: whole(layout(T)) == .Yes,
     aligned: Aligned(T, raw),
-    access: Access(raw, [.Uninitialized; size(T)]),
-) -> (cell: Access(value_at(raw, T = T), .Uninitialized));
+    access: Access(raw, [.Uninitialized; size(T)]) = _,
+) -> (cell: Access(value_at(T, raw), .Uninitialized));
 
 // ---- Copying and freezing --------------------------------------------------
 
@@ -2309,7 +2306,6 @@ public niche_value_reads_alike_from_same_bytes = function (
                 same,
                 p2 = at,
                 q2 = there,
-                n2 = niche + truncated_difference(size, niche),
             );
             past = same_bytes_hold_past_prefix(niche, truncated_difference(size, niche), bytes, other, at, there, split);
             inside: width <= truncated_difference(size, niche) = _;
@@ -2339,22 +2335,22 @@ public value_reads_alike_from_same_bytes = function (
     match layout {
         .Scalar(kind, size, _) {
             parts = both_yes_gives_each_yes(laid);
-            .Reflexivity = equal_yes_gives_equal(parts.left, a = from, b = 0);
+            .Reflexivity = equal_yes_gives_equal(parts.left, a = from);
             rest = both_yes_gives_each_yes(parts.right);
             here = same_bytes_hold_for_shorter_count(size, _, bytes, other, at, there, at_most_yes_gives_at_most(_, _, rest.left), same);
             transitivity(symmetry(here), read)
         }
         .Array(element, count) {
             p1 = both_yes_gives_each_yes(laid);
-            .Reflexivity = equal_yes_gives_equal(p1.left, a = from, b = 0);
+            .Reflexivity = equal_yes_gives_equal(p1.left, a = from);
             p2 = both_yes_gives_each_yes(p1.right);
             p3 = both_yes_gives_each_yes(p2.right);
             p4 = both_yes_gives_each_yes(p3.right);
             long: length(value) == count = equal_yes_gives_equal(p3.left);
             bound: count * size_of(element) <= room = at_most_yes_gives_at_most(_, _, p2.left);
             fits: length(value) * size_of(element) <= room = cast(
-                value = bound,
                 Family = function (n) { n * size_of(element) <= room },
+                value = bound,
                 equal = symmetry(long),
             );
             all = same_bytes_hold_for_shorter_count(length(value) * size_of(element), room, bytes, other, at, there, fits, same);
@@ -2379,14 +2375,14 @@ public value_reads_alike_from_same_bytes = function (
         }
         .Unaligned(inner) {
             parts = both_yes_gives_each_yes(laid);
-            .Reflexivity = equal_yes_gives_equal(parts.left, a = from, b = 0);
+            .Reflexivity = equal_yes_gives_equal(parts.left, a = from);
             rest = both_yes_gives_each_yes(parts.right);
             inside = same_bytes_hold_for_shorter_count(size_of(inner), _, bytes, other, at, there, at_most_yes_gives_at_most(_, _, rest.left), same);
             self(inner, value, bytes, other, at, there, 0, size_of(inner), rest.right, inside, read)
         }
         .Record(fields, size, _) {
             parts = both_yes_gives_each_yes(laid);
-            .Reflexivity = equal_yes_gives_equal(parts.left, a = from, b = 0);
+            .Reflexivity = equal_yes_gives_equal(parts.left, a = from);
             rest = both_yes_gives_each_yes(parts.right);
             inside = same_bytes_hold_for_shorter_count(size, _, bytes, other, at, there, at_most_yes_gives_at_most(_, _, rest.left), same);
             self(fields, value, bytes, other, at, there, 0, size, rest.right, inside, read)
@@ -2409,7 +2405,6 @@ public value_reads_alike_from_same_bytes = function (
                 same,
                 p2 = from + at,
                 q2 = from + there,
-                n2 = truncated_difference(offset, from) + truncated_difference(room, offset),
             );
             body = same_bytes_hold_past_prefix(
                 truncated_difference(offset, from),
@@ -2436,7 +2431,6 @@ public value_reads_alike_from_same_bytes = function (
                 body_at,
                 p2 = at + offset,
                 q2 = there + offset,
-                n2 = size_of(part) + truncated_difference(room, end),
             );
             after = same_bytes_hold_past_prefix(
                 size_of(part),
@@ -2471,7 +2465,7 @@ public value_reads_alike_from_same_bytes = function (
         .End { .Unit }
         .Tagged(constructors, tag, start, size, _) {
             p1 = both_yes_gives_each_yes(laid);
-            .Reflexivity = equal_yes_gives_equal(p1.left, a = from, b = 0);
+            .Reflexivity = equal_yes_gives_equal(p1.left, a = from);
             p2 = both_yes_gives_each_yes(p1.right);
             p3 = both_yes_gives_each_yes(p2.right);
             p4 = both_yes_gives_each_yes(p3.right);
@@ -2490,7 +2484,6 @@ public value_reads_alike_from_same_bytes = function (
                 inside,
                 p2 = at,
                 q2 = there,
-                n2 = start + truncated_difference(size, start),
             );
             after = same_bytes_hold_past_prefix(start, truncated_difference(size, start), bytes, other, at, there, split);
             (
@@ -2513,7 +2506,7 @@ public value_reads_alike_from_same_bytes = function (
         .Untagged(_, _, _) { match laid { } }
         .Choice(record, rest) {
             parts = both_yes_gives_each_yes(laid);
-            .Reflexivity = equal_yes_gives_equal(parts.left, a = from, b = 0);
+            .Reflexivity = equal_yes_gives_equal(parts.left, a = from);
             match value {
                 .Ok(value = this) { self(record, this, bytes, other, at, there, 0, room, parts.right, same, read) }
                 .Error(reason = that) { self(rest, that, bytes, other, at, there, 0, room, parts.right, same, read) }
@@ -2521,12 +2514,12 @@ public value_reads_alike_from_same_bytes = function (
         }
         .Last(record) {
             parts = both_yes_gives_each_yes(laid);
-            .Reflexivity = equal_yes_gives_equal(parts.left, a = from, b = 0);
+            .Reflexivity = equal_yes_gives_equal(parts.left, a = from);
             self(record, value, bytes, other, at, there, 0, room, parts.right, same, read)
         }
         .Niche(constructors, held, niche, width, low, size, _) {
             p1 = both_yes_gives_each_yes(laid);
-            .Reflexivity = equal_yes_gives_equal(p1.left, a = from, b = 0);
+            .Reflexivity = equal_yes_gives_equal(p1.left, a = from);
             p2 = both_yes_gives_each_yes(p1.right);
             p3 = both_yes_gives_each_yes(p2.right);
             inside = same_bytes_hold_for_shorter_count(size, _, bytes, other, at, there, at_most_yes_gives_at_most(_, _, p2.left), same);
@@ -2679,7 +2672,7 @@ public array_of_plain_is_plain = function (T: free Type, n: Natural, sized: 0 < 
         room: 0 + size(Array(T, n)) <= length(values) = _;
         all = numbers_read_as_cells(each, values, 0, room, k = n);
         zeros: List(u8) = replicate(size(T), 0);
-        any = each(zeros, transitivity(length_of_numbers_is_length(zeros), length_of_replicate_is_count(0, count = size(T))));
+        any = each(zeros, transitivity(length_of_numbers_is_length(zeros), length_of_replicate_is_count(0)));
         keeps = array_of_whole_is_whole(layout(T), n, any.whole, sized);
         bytes_long = transitivity(contents_keep_length(numbers(values)), long);
         read_cells_make_valid_array(all.cells, all.long, keeps, bytes_long, all.filled, all.bounded, all.read)
@@ -2699,8 +2692,8 @@ public unaligned_alignment_is_one = function (T: free Type) -> align(Unaligned(T
 
 // A value as the same value at alignment 1, and back. Each runs, and is
 // nothing at runtime: the bits it is given.
-public external pack: function (T: free Type, item: T) -> Unaligned(T);
-public external unpack: function (T: free Type, item: Unaligned(T)) -> T;
+public external pack: function (T: free Type = _, item: T) -> Unaligned(T);
+public external unpack: function (T: free Type = _, item: Unaligned(T)) -> T;
 
 public external unpack_pack: function (T: free Type = _, item: T = _) -> unpack(item = pack(item)) == item;
 public external pack_unpack: function (T: free Type = _, item: Unaligned(T) = _)
@@ -2717,8 +2710,8 @@ public packing_keeps_bytes = function (T: free Type = _, item: T) -> to_bytes(pa
 public every_address_is_aligned_for_unaligned = function (T: free Type, U: Type = _, raw: Pointer(U)) -> Aligned(Unaligned(T), raw) {
     whole: natural_total_remainder(address(at = raw), 1) == 0 = _;
     cast(
-        value = whole,
         Family = function (k) { natural_total_remainder(address(at = raw), k) == 0 },
+        value = whole,
         equal = symmetry(unaligned_alignment_is_one(T)),
     )
 };

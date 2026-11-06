@@ -83,10 +83,10 @@ public external align_word: function (T: Type) -> (n: u64, same: n == align(T));
 // below `address`). Nothing else is known of it: the address of a field and the
 // address of its record are two addresses, at any type, even where their
 // numbers are one.
-public external retype: function (T: Type, U: Type, at: Pointer(T), fits: size(U) <= size(T)) -> Pointer(U);
+public external retype: function (T: Type = _, U: Type, at: Pointer(T), fits: size(U) <= size(T) = _) -> Pointer(U);
 
 public external retype_same: function (T: Type = _, at: Pointer(T) = _, fits: size(T) <= size(T))
-    -> Equal(retype(at, U = T, fits = fits), at);
+    -> Equal(retype(U = T, at, fits = fits), at);
 
 public external retype_retype: function (
     T: Type = _,
@@ -97,8 +97,8 @@ public external retype_retype: function (
     second: size(V) <= size(U),
     both: size(V) <= size(T),
 ) -> Equal(
-    retype(at = retype(at, U = U, fits = first), U = V, fits = second),
-    retype(at, U = V, fits = both),
+    retype(U = V, at = retype(U, at, fits = first), fits = second),
+    retype(U = V, at, fits = both),
 );
 
 // ---- Parts -----------------------------------------------------------------
@@ -325,8 +325,8 @@ above_of_keeps_ratio = function (fuel: Natural, t: Natural, b: Natural, positive
                             product = congruence(function (n) { n * b }, back);
                             there: { truncated_difference(natural_total_quotient(t, b), 2) + 2 } * b == t * 1 = _;
                             cast(
-                                value = there,
                                 Family = function (a) { above_fraction(a).top * b == t * above_fraction(a).bottom },
+                                value = there,
                                 equal = symmetry(step),
                             )
                         }
@@ -364,8 +364,8 @@ above_of_keeps_ratio = function (fuel: Natural, t: Natural, b: Natural, positive
                             less_one: truncated_difference(natural_total_quotient(t, b), 1) == w = _;
                             named = transitivity(step, congruence(function (n) { Above.More(n, rest) }, less_one));
                             cast(
-                                value = there,
                                 Family = function (a) { above_fraction(a).top * b == t * above_fraction(a).bottom },
+                                value = there,
                                 equal = symmetry(named),
                             )
                         }
@@ -395,8 +395,8 @@ public part_fraction_keeps_ratio = function (t: Natural, b: Natural, above: 0 < 
                     named = transitivity(step, congruence(function (n) { Part.Whole(n) }, less_one));
                     there: .Successor(w) * b == t * 1 = _;
                     cast(
-                        value = there,
                         Family = function (p) { part_top(p) * b == t * part_bottom(p) },
+                        value = there,
                         equal = symmetry(named),
                     )
                 }
@@ -421,8 +421,8 @@ public part_fraction_keeps_ratio = function (t: Natural, b: Natural, above: 0 < 
             seven = natural_product_is_commutative(.Successor(r), T);
             there: { q * T + B } * b == t * T = _;
             cast(
-                value = there,
                 Family = function (p) { part_top(p) * b == t * part_bottom(p) },
+                value = there,
                 equal = symmetry(step),
             )
         }
@@ -447,7 +447,7 @@ above_of_ignores_enough_fuel = function (f: Natural, g: Natural, t: Natural, b: 
                                 above_of_inexact_division_is_more(f1, t, b, _, r = r),
                                 transitivity(
                                     congruence(function (a) { Above.More(truncated_difference(natural_total_quotient(t, b), 1), a) }, inner),
-                                    symmetry(above_of_inexact_division_is_more(g1, t, b, _, r = r)),
+                                    symmetry(above_of_inexact_division_is_more(g1, t, b, _)),
                                 ),
                             )
                         }
@@ -503,7 +503,7 @@ above_of_ignores_common_factor = function (f: Natural, k: Natural, t: Natural, b
                                     )),
                                     transitivity(
                                         congruence(function (n) { Above.More(truncated_difference(n, 1), above_of(f1, b, .Successor(r))) }, scaled.quotient),
-                                        symmetry(above_of_inexact_division_is_more(f1, t, b, _, r = r)),
+                                        symmetry(above_of_inexact_division_is_more(f1, t, b, _)),
                                     ),
                                 ),
                             )
@@ -552,7 +552,7 @@ public part_fraction_ignores_common_factor = function (k: Natural, t: Natural, b
                             congruence(function (a) { Part.Fraction(natural_total_quotient(k * t, k * b), a) }, rest),
                             transitivity(
                                 congruence(function (n) { Part.Fraction(n, above_of(b, b, .Successor(r))) }, scaled.quotient),
-                                symmetry(part_fraction_of_inexact_division_is_fraction(t, b, _, r = r)),
+                                symmetry(part_fraction_of_inexact_division_is_fraction(t, b, _)),
                             ),
                         ),
                     )
@@ -578,7 +578,7 @@ above_of_its_fraction_is_itself = function (a: Above = _, f: Natural, enough: ab
                     inner = above_fraction_is_above_one(rest);
                     T = above_fraction(rest).top;
                     B = above_fraction(rest).bottom;
-                    found = quotient_and_remainder_are_unique(T, inner.top, .Reflexivity, a = .Successor(n) * T + B, q = .Successor(n), r = B);
+                    found = quotient_and_remainder_are_unique(T, inner.top, .Reflexivity, q = .Successor(n));
                     match B {
                         .Zero { absurd() }
                         .Successor(b1) {
@@ -587,7 +587,7 @@ above_of_its_fraction_is_itself = function (a: Above = _, f: Natural, enough: ab
                             whole: truncated_difference(natural_total_quotient(.Successor(n) * T + B, T), 1) == n = _;
                             back = self(f1, _, a = rest);
                             transitivity(
-                                above_of_inexact_division_is_more(f1, .Successor(n) * T + B, T, left, r = b1),
+                                above_of_inexact_division_is_more(f1, .Successor(n) * T + B, T, left),
                                 transitivity(
                                     congruence(function (m) { Above.More(m, above_of(f1, T, .Successor(b1))) }, whole),
                                     congruence(function (c) { Above.More(n, c) }, transitivity(
@@ -615,7 +615,7 @@ public part_fraction_rebuilds_part = function (p: Part = _) -> part_fraction(par
             inner = above_fraction_is_above_one(rest);
             T = above_fraction(rest).top;
             B = above_fraction(rest).bottom;
-            found = quotient_and_remainder_are_unique(T, inner.top, .Reflexivity, a = w * T + B, q = w, r = B);
+            found = quotient_and_remainder_are_unique(T, inner.top, .Reflexivity, q = w);
             match B {
                 .Zero { absurd() }
                 .Successor(b1) {
@@ -623,7 +623,7 @@ public part_fraction_rebuilds_part = function (p: Part = _) -> part_fraction(par
                     left: natural_total_remainder(w * T + B, T) == .Successor(b1) = _;
                     back = above_of_its_fraction_is_itself(T, _, a = rest);
                     transitivity(
-                        part_fraction_of_inexact_division_is_fraction(w * T + B, T, left, r = b1),
+                        part_fraction_of_inexact_division_is_fraction(w * T + B, T, left),
                         transitivity(
                             congruence(function (m) { Part.Fraction(m, above_of(T, T, .Successor(b1))) }, found.quotient),
                             congruence(function (c) { Part.Fraction(w, c) }, transitivity(
@@ -676,14 +676,14 @@ parts_of_equal_cross_products_are_equal = function (a: Part = _, b: Part = _, cr
         part_bottom_is_positive(b),
         cross,
     );
-    transitivity(symmetry(part_fraction_rebuilds_part(p = a)), transitivity(same, part_fraction_rebuilds_part(p = b)))
+    transitivity(symmetry(part_fraction_rebuilds_part()), transitivity(same, part_fraction_rebuilds_part()))
 };
 
 // The entries of `decide` at two parts (lang.md 2.12): each decides the
 // claim on the cross products, which is the claim on the parts.
 decide_part_equal = ghost function (a: Part = _, b: Part = _) -> Decision(a == b) {
     match part_top(a) * part_bottom(b) == part_top(b) * part_bottom(a) {
-        .Yes(proof = cross) { .Yes(proof = parts_of_equal_cross_products_are_equal(cross, a = a, b = b)) }
+        .Yes(proof = cross) { .Yes(proof = parts_of_equal_cross_products_are_equal(cross)) }
         .No(refutation = differ) {
             .No(refutation = function (same) {
                 match same {
@@ -767,7 +767,7 @@ decide_order_of_part = ghost function (a: Part = _, b: Part = _) -> Comparison(a
         .Yes(proof = less) { .Less(proof = less) }
         .No(refutation = not_less) {
             match part_top(a) * part_bottom(b) == part_top(b) * part_bottom(a) {
-                .Yes(proof = cross) { .Equal(proof = parts_of_equal_cross_products_are_equal(cross, a = a, b = b)) }
+                .Yes(proof = cross) { .Equal(proof = parts_of_equal_cross_products_are_equal(cross)) }
                 .No(refutation = differ) {
                     greater: part_top(b) * part_bottom(a) < part_top(a) * part_bottom(b) = _;
                     .Greater(proof = greater)
@@ -834,26 +834,26 @@ public external Shell: function (
 // A read at a type of class `free`. It copies: any part of the access reads, and
 // the access comes back as it was.
 public external read: function (
-    T: free Type,
+    T: free Type = _,
     at: Pointer(T),
-    content: Content(T),
-    part: Part,
-    full: Full(content),
+    content: Content(T) = _,
+    part: Part = _,
+    full: Full(content) = _,
     access: Access(at, content, part = part),
 ) -> (got: T, same: .Initialized(got) == content, access);
 
 // A read at any other type. The value moves out, so it asks the whole access
 // and leaves the cell .Uninitialized.
 public external move_out: function (
-    T: linear Type,
+    T: linear Type = _,
     at: Pointer(T),
-    content: Content(T),
-    full: Full(content),
-    access: Access(at, content),
+    content: Content(T) = _,
+    full: Full(content) = _,
+    access: Access(at, content) = _,
 ) -> (got: T, same: .Initialized(got) == content, access: Access(at, .Uninitialized));
 
 // A write over .Uninitialized. Nothing is dropped: there was nothing in the cell.
-public external write: function (T: linear Type, at: Pointer(T), access: Access(at, .Uninitialized), value: T)
+public external write: function (T: linear Type = _, at: Pointer(T), access: Access(at, .Uninitialized), value: T)
     -> (access: Access(at, value));
 
 // The same three at an index: `x[i]` where a value is expected, and
@@ -863,22 +863,22 @@ public external write: function (T: linear Type, at: Pointer(T), access: Access(
 // content of class `free` is `forget_at` then `write_at`, and the two updates it
 // leaves are one by `second_update_overwrites_first` of the prelude.
 public external read_at: function (
-    T: free Type,
-    n: Natural,
+    T: free Type = _,
+    n: Natural = _,
     at: Pointer(Array(T, n)),
-    cells: ghost Array(T, n),
-    part: Part,
+    cells: ghost Array(T, n) = _,
+    part: Part = _,
     i: u64,
-    inside: i < n,
-    full: Full(content_at(cells, i)),
+    inside: i < n = _,
+    full: Full(content_at(cells, i)) = _,
     access: Access(at, cells, part = part),
 ) -> (got: T, same: .Initialized(got) == content_at(cells, i), access);
 
 public external move_out_at: function (
-    T: linear Type,
-    n: Natural,
+    T: linear Type = _,
+    n: Natural = _,
     at: Pointer(Array(T, n)),
-    cells: ghost Array(T, n),
+    cells: ghost Array(T, n) = _,
     i: u64,
     inside: i < n,
     full: Full(content_at(cells, i)),
@@ -892,13 +892,13 @@ public external move_out_at: function (
 // `empty` says of the cell at `i` what `write` asks of its access: nothing is
 // in it, so nothing is dropped.
 public external write_at: function (
-    T: linear Type,
-    n: Natural,
+    T: linear Type = _,
+    n: Natural = _,
     at: Pointer(Array(T, n)),
-    cells: ghost Array(T, n),
+    cells: ghost Array(T, n) = _,
     i: u64,
     inside: i < n,
-    empty: content_at(cells, i) == .Uninitialized,
+    empty: content_at(cells, i) == .Uninitialized = _,
     access: Access(at, cells),
     value: T,
 ) -> (access: Access(at, update(cells, i, value)));
@@ -932,22 +932,22 @@ element_fits_in_array_of_one = function (T: linear Type) -> size(T) <= size(Arra
 };
 
 public at_cell = ghost function (T: linear Type = _, n: Natural = _, at: Pointer(Array(T, n)), i: Natural) -> Pointer(T) {
-    retype(at = at_offset(at, i, count = 1), U = T, fits = element_fits_in_array_of_one(T))
+    retype(U = T, at = at_offset(at, i), fits = element_fits_in_array_of_one(T))
 };
 
-public external index: function (T: linear Type, n: Natural, at: Pointer(Array(T, n)), i: u64, inside: i < n)
+public external index: function (T: linear Type = _, n: Natural = _, at: Pointer(Array(T, n)), i: u64, inside: i < n = _)
     -> (cell: Pointer(T), same: Equal(cell, at_cell(at, i)));
 
 public external slice: function (
-    T: linear Type,
-    n: Natural,
+    T: linear Type = _,
+    n: Natural = _,
     at: Pointer(Array(T, n)),
     from: u64,
     count: u64,
-    fits: from + count <= n,
+    fits: from + count <= n = _,
 ) -> (
     piece: Pointer(Array(T, count)),
-    same: Equal(piece, at_offset(at, from, count = count)),
+    same: Equal(piece, at_offset(at, from)),
 );
 
 // The laws of addresses. A range of a range is a range of the array, a cell of
@@ -966,7 +966,7 @@ public external offset_of_offset: function (
     m: Natural,
     j: Natural,
     k: Natural,
-) -> Equal(at_offset(at_offset(at, i, count = m), j, count = k), at_offset(at, i + j, count = k));
+) -> Equal(at_offset(at_offset(at, i, count = m), j, count = k), at_offset(at, i + j));
 
 public cell_of_offset_range_is_shifted_cell = function (
     T: linear Type = _,
@@ -976,7 +976,7 @@ public cell_of_offset_range_is_shifted_cell = function (
     m: Natural,
     j: Natural,
 ) -> Equal(at_cell(at_offset(at, i, count = m), j), at_cell(at, i + j)) {
-    congruence(function (range) { retype(at = range, U = T, fits = element_fits_in_array_of_one(T)) }, offset_of_offset(at, i, m, j, 1))
+    congruence(function (range) { retype(U = T, at = range, fits = element_fits_in_array_of_one(T)) }, offset_of_offset(at, i, m, j, 1))
 };
 
 public external offset_whole: function (T: linear Type = _, n: Natural = _, at: Pointer(Array(T, n)) = _)
@@ -988,11 +988,11 @@ public external offset_whole: function (T: linear Type = _, n: Natural = _, at: 
 
 // The number of an address. It takes no token, so it is a function of its
 // argument, and it exposes nothing: it is no way back to the address.
-public external address: function (T: Type, at: Pointer(T)) -> u64;
+public external address: function (T: Type = _, at: Pointer(T)) -> u64;
 
 // The same address at another type has the same number.
 public external address_retype: function (T: Type = _, U: Type, at: Pointer(T), fits: size(U) <= size(T))
-    -> address(at = retype(at, U = U, fits = fits)) == address(at);
+    -> address(at = retype(U, at, fits = fits)) == address(at);
 
 // A range of an array starts `i` cells after the array: its number is the
 // array's and `i` times the size of a cell, whatever its count. It is the
@@ -1029,7 +1029,7 @@ external decide_address_not_equal: function (T: Type, a: Pointer(T), b: Pointer(
 // `not_null` alone a Pointer to a record at 2^64 - 8 would be made, and the
 // address of its field at offset 8 is zero.
 public external with_address: function (
-    T: Type,
+    T: Type = _,
     at: Pointer(T),
     a: u64,
     not_null: natural(a) != 0,
@@ -1043,7 +1043,7 @@ public external with_address_same: function (
     at: Pointer(T) = _,
     not_null: natural(address(at)) != 0,
     fits: address(at) + size(T) < power_of_two(64),
-) -> Equal(with_address(at, a = address(at), not_null = not_null, fits = fits).to, at);
+) -> Equal(with_address(at, a = address(at), not_null, fits).to, at);
 
 public external with_address_twice: function (
     T: Type = _,
@@ -1088,7 +1088,7 @@ public moving_back_to_own_number_restores_address = function (
     .Reflexivity = equal_naturals_give_equal_unsigned(b, address(at), same);
     transitivity(
         with_address_twice(at, a, b, first, first_fits, second, second_fits),
-        with_address_same(second, second_fits, at = at),
+        with_address_same(second, second_fits),
     )
 };
 
@@ -1119,11 +1119,11 @@ public external expose: function (
 // access also gives the bound of the number: `at` is not null and ends below
 // 2^64 (`placed` below), and `back` is `at`.
 public external from_exposed: function (
-    T: Type,
+    T: Type = _,
     a: u64,
     at: ghost Pointer(T),
-    content: Content(T),
-    part: Part,
+    content: Content(T) = _,
+    part: Part = _,
     exposed: Exposed(at),
     same: natural(a) == natural(address(at)),
     access: Access(at, content, part = part),
@@ -1174,11 +1174,11 @@ public external Allocation: function (T: Type = _, at: Pointer(T), by: Region = 
 // Allocation again, so the allocation is never freed: a leak is written, by name
 // (lang.md 4.2).
 public external leak: tracked function (
-    T: Type,
+    T: Type = _,
     at: Pointer(T),
     by: Region,
     part: Part,
-    allocation: Allocation(at, by = by, part = part),
+    allocation: Allocation(at, by = by, part = part) = _,
 );
 
 // By part, as an access is: an Allocation is split into two of the same allocation
@@ -1186,22 +1186,22 @@ public external leak: tracked function (
 // the checker, as `split_part` and `join_part` below are. An Allocation holds
 // nothing, so there is nothing to ask of T.
 public external split_allocation: tracked function (
-    T: Type,
+    T: Type = _,
     at: Pointer(T),
     by: Region,
     p: Part,
     q: Part,
-    allocation: Allocation(at, by = by, part = p + q),
+    allocation: Allocation(at, by = by, part = p + q) = _,
 ) -> (left: Allocation(at, by = by, part = p), right: Allocation(at, by = by, part = q));
 
 public external join_allocation: tracked function (
-    T: Type,
+    T: Type = _,
     at: Pointer(T),
     by: Region,
     p: Part,
     q: Part,
-    left: Allocation(at, by = by, part = p),
-    right: Allocation(at, by = by, part = q),
+    left: Allocation(at, by = by, part = p) = _,
+    right: Allocation(at, by = by, part = q) = _,
 ) -> (allocation: Allocation(at, by = by, part = p + q));
 
 // ---- The C allocator -------------------------------------------------------
@@ -1213,10 +1213,10 @@ public external join_allocation: tracked function (
 // a count whose size in bytes does not fit in 64 bits. In the program `made` is
 // one word, the address or zero.
 
-public external allocate: function (T: linear Type, instance: Name, state: Heap(instance = instance), fits: Unit)
+public external allocate: function (T: linear Type, instance: Name = _, state: Heap(instance = instance) = _, fits: Unit = _)
     -> (state, made: Option((at: Pointer(T), access: Access(at, .Uninitialized), allocation: Allocation(at))));
 
-public external allocate_array: function (T: linear Type, instance: Name, state: Heap(instance = instance), count: u64, fits: Unit)
+public external allocate_array: function (T: linear Type, instance: Name = _, state: Heap(instance = instance) = _, count: u64, fits: Unit = _)
     -> (
         state,
         made: Option((
@@ -1263,19 +1263,19 @@ public external resize_array: function (
 // that holds a value used once is not freed. deallocate_array asks every cell of its
 // array .Uninitialized.
 public external deallocate: function (
-    T: linear Type,
-    instance: Name,
-    state: Heap(instance = instance),
+    T: linear Type = _,
+    instance: Name = _,
+    state: Heap(instance = instance) = _,
     at: Pointer(T),
-    access: Access(at, .Uninitialized),
-    allocation: Allocation(at),
+    access: Access(at, .Uninitialized) = _,
+    allocation: Allocation(at) = _,
 ) -> (state);
 
 public external deallocate_array: function (
-    T: linear Type,
-    n: Natural,
-    instance: Name,
-    state: Heap(instance = instance),
+    T: linear Type = _,
+    n: Natural = _,
+    instance: Name = _,
+    state: Heap(instance = instance) = _,
     at: Pointer(Array(T, n)),
     access: Access(at, [.Uninitialized; n]),
     allocation: Allocation(at),
@@ -1294,15 +1294,15 @@ public external deallocate_libc: function (
 // target is overwritten. It leaves the source .Uninitialized: the values moved. The
 // two arrays are whole arrays or ranges that `slice` gave.
 public external move_array: function (
-    T: linear Type,
-    n: Natural,
+    T: linear Type = _,
+    n: Natural = _,
     count: u64,
-    same: count == n,
-    cells: ghost Array(T, n),
+    same: count == n = _,
+    cells: ghost Array(T, n) = _,
     source: Pointer(Array(T, n)),
     target: Pointer(Array(T, n)),
-    from: Access(source, cells),
-    to: Access(target, [.Uninitialized; n]),
+    from: Access(source, cells) = _,
+    to: Access(target, [.Uninitialized; n]) = _,
 ) -> (from: Access(source, [.Uninitialized; n]), to: Access(target, cells));
 
 // ---- Allocators ------------------------------------------------------------
@@ -1348,16 +1348,16 @@ public Allocator = free type {
                 )),
             ),
         resize: function (
-            T: linear Type,
-            n: Natural,
+            T: linear Type = _,
+            n: Natural = _,
             instance: Instance,
             state: State(instance),
             at: Pointer(Array(T, n)),
-            cells: ghost Array(T, n),
+            cells: ghost Array(T, n) = _,
             count: u64,
-            spare: drop(count, cells) == [.Uninitialized; truncated_difference(n, count)],
-            access: Access(at, cells),
-            allocation: Owned(instance, at, 1),
+            spare: drop(count, cells) == [.Uninitialized; truncated_difference(n, count)] = _,
+            access: Access(at, cells) = _,
+            allocation: Owned(instance, at, 1) = _,
             fits: Fits(T),
         ) -> (
             state,
@@ -1374,21 +1374,21 @@ public Allocator = free type {
             ),
         ),
         deallocate: function (
-            T: linear Type,
+            T: linear Type = _,
             instance: Instance,
             state: State(instance),
             at: Pointer(T),
-            access: Access(at, .Uninitialized),
-            allocation: Owned(instance, at, 1),
+            access: Access(at, .Uninitialized) = _,
+            allocation: Owned(instance, at, 1) = _,
         ) -> (state),
         deallocate_array: function (
-            T: linear Type,
-            n: Natural,
+            T: linear Type = _,
+            n: Natural = _,
             instance: Instance,
             state: State(instance),
             at: Pointer(Array(T, n)),
-            access: Access(at, [.Uninitialized; n]),
-            allocation: Owned(instance, at, 1),
+            access: Access(at, [.Uninitialized; n]) = _,
+            allocation: Owned(instance, at, 1) = _,
         ) -> (state),
         split: tracked function (
             instance: Instance,
@@ -1409,11 +1409,11 @@ public Allocator = free type {
         ) -> (allocation: Owned(instance, at, p + q)),
         leak: tracked function (instance: Instance, T: Type, at: Pointer(T), part: Part, allocation: Owned(instance, at, part)),
         plain: function (instance: Instance, T: Type = _, at: Pointer(T), part: Part, plain: NoMask(T))
-            -> NoMask(Owned(instance, at, part)),
-        objective: function (instance: Instance, T: Type = _, at: Pointer(T), part: Part) -> Objective(Owned(instance, at, part)),
+            -> NoMask(Owned(instance, at, part)) = _,
+        objective: function (instance: Instance, T: Type = _, at: Pointer(T), part: Part) -> Objective(Owned(instance, at, part)) = _,
         shallow: function (instance: Instance, T: Type = _, at: Pointer(T), part: Part)
-            -> depth(Owned(instance, at, part)) < .Successor(depth(T)),
-        objective_instance: Objective(Instance),
+            -> depth(Owned(instance, at, part)) < .Successor(depth(T)) = _,
+        objective_instance: Objective(Instance) = _,
         home: function (here: Unit) -> Instance,
     ),
 };
@@ -1436,7 +1436,7 @@ heap_split = tracked function (
     q: Part,
     allocation: Allocation(at, by = heap, part = p + q),
 ) -> (left: Allocation(at, by = heap, part = p), right: Allocation(at, by = heap, part = q)) {
-    split_allocation(at, by = heap, p = p, q = q)
+    split_allocation(at, by = heap, p, q)
 };
 
 heap_join = tracked function (
@@ -1448,24 +1448,24 @@ heap_join = tracked function (
     left: Allocation(at, by = heap, part = p),
     right: Allocation(at, by = heap, part = q),
 ) -> (allocation: Allocation(at, by = heap, part = p + q)) {
-    join_allocation(at, by = heap, p = p, q = q)
+    join_allocation(at, by = heap, p, q)
 };
 
 heap_leak = tracked function (instance: Name, T: Type, at: Pointer(T), part: Part, allocation: Allocation(at, by = heap, part = part)) {
-    leak(at, by = heap, part = part)
+    leak(at, by = heap, part)
 };
 
 // The one instance of the library.
 public malloc: Allocator = .Allocator(
+    Instance = Name,
+    State = HeapState,
+    Owned = HeapAllocation,
+    Fits = HeapFits,
     allocate,
     allocate_array,
     resize = resize_array,
     deallocate,
     deallocate_array,
-    Instance = Name,
-    State = HeapState,
-    Owned = HeapAllocation,
-    Fits = HeapFits,
     split = heap_split,
     join = heap_join,
     leak = heap_leak,
@@ -1523,25 +1523,25 @@ public external alloca: function (T: linear Type, count: u64)
 // .Uninitialized is asked: before a `free`, at the end of a cell. It is a change of
 // the content, as a write is, and not an equation.
 public external forget: tracked function (
-    T: free Type,
+    T: free Type = _,
     at: Pointer(T),
-    content: Content(T),
-    access: Access(at, content),
+    content: Content(T) = _,
+    access: Access(at, content) = _,
 ) -> (access: Access(at, .Uninitialized));
 
 // An array that is .Uninitialized is n cells that are .Uninitialized, and back. Both take the
 // whole access: two parts of one cell never spell its content two ways, which
 // `agree` below would make an equation between .Uninitialized and a list.
 public external spread: tracked function (
-    T: linear Type,
-    n: Natural,
+    T: linear Type = _,
+    n: Natural = _,
     at: Pointer(Array(T, n)),
-    access: Access(at, .Uninitialized),
+    access: Access(at, .Uninitialized) = _,
 ) -> (access: Access(at, [.Uninitialized; n]));
 
 public external gather: tracked function (
-    T: linear Type,
-    n: Natural,
+    T: linear Type = _,
+    n: Natural = _,
     at: Pointer(Array(T, n)),
     access: Access(at, [.Uninitialized; n]),
 ) -> (access: Access(at, .Uninitialized));
@@ -1552,21 +1552,21 @@ public external gather: tracked function (
 // `splits`, which the checker decides by looking at T (Splits in prelude.lus).
 // An access below part 1 never holds a token that cannot be shared.
 public external split_part: tracked function (
-    T: Type,
+    T: Type = _,
     at: Pointer(T),
-    content: Content(T),
+    content: Content(T) = _,
     p: Part,
     q: Part,
-    splits: Splits(T),
-    access: Access(at, content, part = p + q),
+    splits: Splits(T) = _,
+    access: Access(at, content, part = p + q) = _,
 ) -> (left: Access(at, content, part = p), right: Access(at, content, part = q));
 
 public external join_part: tracked function (
-    T: Type,
+    T: Type = _,
     at: Pointer(T),
-    content: Content(T),
-    p: Part,
-    q: Part,
+    content: Content(T) = _,
+    p: Part = _,
+    q: Part = _,
     left: Access(at, content, part = p),
     right: Access(at, content, part = q),
 ) -> (access: Access(at, content, part = p + q));
@@ -1576,47 +1576,47 @@ public external join_part: tracked function (
 // its content, and mended from them. This is the iterated separating
 // conjunction of ATS's array_v, stated once.
 public external cut: tracked function (
-    T: linear Type,
-    n: Natural,
+    T: linear Type = _,
+    n: Natural = _,
     at: Pointer(Array(T, n)),
-    cells: ghost Array(T, n),
-    part: Part,
+    cells: ghost Array(T, n) = _,
+    part: Part = _,
     k: Natural,
-    within: k <= n,
-    access: Access(at, cells, part = part),
+    within: k <= n = _,
+    access: Access(at, cells, part = part) = _,
 ) -> (
     left: Access(at_offset(at, 0, count = k), take(k, cells), part = part),
     right: Access(at_offset(at, k, count = truncated_difference(n, k)), drop(k, cells), part = part),
 );
 
 public external mend: tracked function (
-    T: linear Type,
-    n: Natural,
+    T: linear Type = _,
+    n: Natural = _,
     at: Pointer(Array(T, n)),
     k: Natural,
-    within: k <= n,
-    front: ghost Array(T, k),
-    back: ghost Array(T, truncated_difference(n, k)),
-    part: Part,
-    left: Access(at_offset(at, 0, count = k), front, part = part),
-    right: Access(at_offset(at, k, count = truncated_difference(n, k)), back, part = part),
+    within: k <= n = _,
+    front: ghost Array(T, k) = _,
+    back: ghost Array(T, truncated_difference(n, k)) = _,
+    part: Part = _,
+    left: Access(at_offset(at, 0, count = k), front, part = part) = _,
+    right: Access(at_offset(at, k, count = truncated_difference(n, k)), back, part = part) = _,
 ) -> (access: Access(at, append(front, back), part = part));
 
 // By cell: the access to an array of one cell is the access to that cell, and
 // back.
 public external as_cell: tracked function (
-    T: linear Type,
+    T: linear Type = _,
     at: Pointer(Array(T, 1)),
-    content: Content(T),
-    part: Part,
-    access: Access(at, [content], part = part),
+    content: Content(T) = _,
+    part: Part = _,
+    access: Access(at, [content], part = part) = _,
 ) -> (access: Access(at_cell(at, 0), content, part = part));
 
 public external as_array: tracked function (
-    T: linear Type,
+    T: linear Type = _,
     at: Pointer(Array(T, 1)),
-    content: Content(T),
-    part: Part,
+    content: Content(T) = _,
+    part: Part = _,
     access: Access(at_cell(at, 0), content, part = part),
 ) -> (access: Access(at, [content], part = part));
 
@@ -1630,7 +1630,7 @@ public forget_at = tracked function (
     i: Natural,
     inside: i < n,
     access: Access(at, cells),
-) -> (access: Access(at, update(cells, i, .Uninitialized))) {
+) -> (access: Access(at, update(cells, i, .Uninitialized)) = _) {
     forget(at = at_cell(at, i));
 };
 
@@ -1684,12 +1684,12 @@ public external apart: tracked function (
     T: Type,
     a: Pointer(T),
     b: Pointer(T),
-    x: Content(T),
-    y: Content(T),
-    p: Part,
-    q: Part,
+    x: Content(T) = _,
+    y: Content(T) = _,
+    p: Part = _,
+    q: Part = _,
     above: 1 < p + q,
-    sized: 0 < size(T),
+    sized: 0 < size(T) = _,
     left: Access(a, x, part = p),
     right: Access(b, y, part = q),
 ) -> (left, right, fact: Not(Equal(a, b)));
@@ -1711,43 +1711,43 @@ offset_into_range_meets_later_start = function (
         0,
         count = 1,
     ),
-    at_offset(at_offset(at, j, count = k), 0, count = 1),
+    at_offset(at_offset(at, j, count = k), 0),
 ) {
     inner = offset_of_offset(at_offset(at, i, count = m), truncated_difference(j, i), truncated_difference(m, truncated_difference(j, i)), 0, 1);
     outer = offset_of_offset(at, i, m, truncated_difference(j, i) + 0, 1);
     there = offset_of_offset(at, j, k, 0, 1);
     transitivity(
         transitivity(inner, outer),
-        transitivity(congruence(function (z) { at_offset(at, z, count = 1) }, _), symmetry(there)),
+        transitivity(congruence(function (z) { at_offset(at, z) }, _), symmetry(there)),
     )
 };
 
 // Two arrays, neither of them empty, whose parts sum above 1 do not start at
 // one address: the pieces of their first cells are apart.
 arrays_with_parts_above_whole_start_apart = tracked function (
-    T: linear Type,
-    m: Natural,
-    k: Natural,
+    T: linear Type = _,
+    m: Natural = _,
+    k: Natural = _,
     a: Pointer(Array(T, m)),
     b: Pointer(Array(T, k)),
     x: ghost Array(T, m),
     y: ghost Array(T, k),
-    p: Part,
-    q: Part,
+    p: Part = _,
+    q: Part = _,
     above: 1 < p + q,
     sized: 0 < size(T),
-    first: 0 < m,
-    second: 0 < k,
+    first: 0 < m = _,
+    second: 0 < k = _,
     left: Access(a, x, part = p),
     right: Access(b, y, part = q),
-) -> (left, right, fact: Not(Equal(at_offset(a, 0, count = 1), at_offset(b, 0, count = 1)))) {
-    (left = one, right = ones) = cut(at = a, cells = x, part = p, k = 1, access = left);
-    (left = other, right = others) = cut(at = b, cells = y, part = q, k = 1, access = right);
+) -> (left = _, right = _, fact: Not(Equal(at_offset(a, 0, count = 1), at_offset(b, 0)))) {
+    (left = one, right = ones) = cut(at = a, k = 1, cells = x, part = p, access = left);
+    (left = other, right = others) = cut(at = b, k = 1, cells = y, part = q, access = right);
     (left = one_back, right = other_back, fact = differ) = apart(
-        a = at_offset(a, 0, count = 1),
-        b = at_offset(b, 0, count = 1),
         T = Array(T, 1),
-        above = above,
+        a = at_offset(a, 0),
+        b = at_offset(b, 0),
+        above,
         left = one,
         right = other,
     );
@@ -1758,8 +1758,8 @@ arrays_with_parts_above_whole_start_apart = tracked function (
 // twice. The range of the first from there and the second start at one
 // address by the laws of addresses, and `arrays_with_parts_above_whole_start_apart` says that they do not.
 meet_apart = tracked function (
-    T: linear Type,
-    n: Natural,
+    T: linear Type = _,
+    n: Natural = _,
     at: Pointer(Array(T, n)),
     i: Natural,
     m: Natural,
@@ -1772,27 +1772,27 @@ meet_apart = tracked function (
     above: 1 < p + q,
     sized: 0 < size(T),
     second: 0 < k,
-    starts: i <= j,
-    meet: j < i + m,
+    starts: i <= j = _,
+    meet: j < i + m = _,
     left: Access(at_offset(at, i, count = m), x, part = p),
     right: Access(at_offset(at, j, count = k), y, part = q),
-) -> (left, right, never: Empty) {
+) -> (left = _, right, never: Empty) {
     (left = front, right = rest) = cut(
-        at = at_offset(at, i, count = m),
+        at = at_offset(at, i),
+        k = truncated_difference(j, i),
         cells = x,
         part = p,
-        k = truncated_difference(j, i),
         access = left,
     );
     (left = rest_back, right = right_back, fact = differ) = arrays_with_parts_above_whole_start_apart(
         a = at_offset(at_offset(at, i, count = m), truncated_difference(j, i), count = truncated_difference(m, truncated_difference(j, i))),
         b = at_offset(at, j, count = k),
         x = drop(truncated_difference(j, i), x),
-        y = y,
-        above = above,
-        sized = sized,
+        y,
+        above,
+        sized,
         left = rest,
-        right = right,
+        right,
     );
     (right = right_back, never = differ(offset_into_range_meets_later_start(at, i, m, j, k, starts)))
 };
@@ -1822,7 +1822,7 @@ public held_ranges_do_not_overlap = tracked function (
     second: 0 < k,
     left: Access(at_offset(at, i, count = m), x, part = p),
     right: Access(at_offset(at, j, count = k), y, part = q),
-) -> (left, right, fact: function (meet: j < i + m) -> j + k <= i) {
+) -> (left = _, right = _, fact: function (meet: j < i + m) -> j + k <= i) {
     match j + k <= i {
         .Yes(proof = before) { (fact = function (meet) { before }) }
         .No(refutation = after) {
@@ -1833,25 +1833,25 @@ public held_ranges_do_not_overlap = tracked function (
                         .Yes(proof = starts) {
                             (left = back, right = other, never = contra) = meet_apart(
                                 at,
-                                i = i,
-                                m = m,
-                                j = j,
-                                k = k,
-                                x = x,
-                                y = y,
-                                p = p,
-                                q = q,
-                                above = above,
-                                sized = sized,
-                                second = second,
+                                i,
+                                m,
+                                j,
+                                k,
+                                x,
+                                y,
+                                p,
+                                q,
+                                above,
+                                sized,
+                                second,
+                                left,
+                                right,
                                 starts = starts,
-                                left = left,
-                                right = right,
                             );
                             (
+                                fact = function (meet) { absurd(e = contra) },
                                 left = back,
                                 right = other,
-                                fact = function (meet) { absurd(e = contra) },
                             )
                         }
                         .No(refutation = later) {
@@ -1867,15 +1867,15 @@ public held_ranges_do_not_overlap = tracked function (
                                 p = q,
                                 q = p,
                                 above = turned,
-                                sized = sized,
+                                sized,
                                 second = first,
                                 left = right,
                                 right = left,
                             );
                             (
+                                fact = function (meet) { absurd(e = contra) },
                                 left = back,
                                 right = other,
-                                fact = function (meet) { absurd(e = contra) },
                             )
                         }
                     }
@@ -1887,13 +1887,13 @@ public held_ranges_do_not_overlap = tracked function (
 
 // Two accesses at one address hold the same content.
 public external agree: tracked function (
-    T: Type,
+    T: Type = _,
     at: Pointer(T),
-    x: Content(T),
-    y: Content(T),
-    p: Part,
-    q: Part,
-    sized: 0 < size(T),
+    x: Content(T) = _,
+    y: Content(T) = _,
+    p: Part = _,
+    q: Part = _,
+    sized: 0 < size(T) = _,
     left: Access(at, x, part = p),
     right: Access(at, y, part = q),
 ) -> (left, right, fact: x == y);
@@ -1926,11 +1926,11 @@ public Aligned = function (T: Type, U: Type = _, at: Pointer(U)) -> ghost Type {
 // (lang.md 2.10), given as facts the arithmetic reads. It asks no `sized`: a
 // cell of no size is at such an address too.
 public external placed: tracked function (
-    T: Type,
+    T: Type = _,
     at: Pointer(T),
-    content: Content(T),
-    part: Part,
-    access: Access(at, content, part = part),
+    content: Content(T) = _,
+    part: Part = _,
+    access: Access(at, content, part = part) = _,
 ) -> (
     access,
     aligned: Aligned(T, at),

@@ -49,13 +49,13 @@ public Node = type {
 Holds = tracked type (A: Allocator, instance: A.Instance, head: Option(Pointer(Node)), items: List(u64)) {
     Nil: Self(A, instance, .None, .Nil),
     Prepend(
-        p: ghost Pointer(Node),
-        item: ghost u64,
-        next: ghost Option(Pointer(Node)),
-        tail: List(u64),
-        access: Access(p, .Node(item, next)),
-        allocation: A.Owned(instance, p, 1),
-        rest: Self(A, instance, next, tail),
+        p: ghost Pointer(Node) = _,
+        item: ghost u64 = _,
+        next: ghost Option(Pointer(Node)) = _,
+        tail: List(u64) = _,
+        access: Access(p, .Node(item, next)) = _,
+        allocation: A.Owned(instance, p, 1) = _,
+        rest: Self(A, instance, next, tail) = _,
     ): Self(A, instance, .Some(value = p), .Prepend(item, tail)),
 };
 
@@ -65,7 +65,7 @@ Holds = tracked type (A: Allocator, instance: A.Instance, head: Option(Pointer(N
 // (lang.md 4.1).
 
 public Stack = type (items: List(u64), A: Allocator = malloc, instance: A.Instance = A.home(.Unit)) {
-    Stack(head: Option(Pointer(Node)), nodes: Holds(A, instance, head, items)),
+    Stack(head: Option(Pointer(Node)), nodes: Holds(A, instance, head, items) = _),
 };
 
 // Nothing is allocated: an empty Stack is one zero word, and the chain of no
@@ -94,7 +94,7 @@ public push = function (
     // The state goes to the allocator and comes back. On success the access
     // to the new cell, .Uninitialized, and its right to free are in scope (lang.md
     // 2.7).
-    (state = left, made = cell) = A.allocate(state, T = Node, instance = instance, fits = fits);
+    (state = left, made = cell) = A.allocate(T = Node, instance, state, fits);
     .Some(value = (at = p)) = cell else {
         .None { (state = left, pushed = .Error(reason = (stack, item))) }
     };
@@ -114,13 +114,13 @@ public push = function (
 // a free.
 
 public pop = function (
-    item: ghost u64,
-    rest: List(u64),
+    item: ghost u64 = _,
+    rest: List(u64) = _,
     A: constant Allocator,
     instance: A.Instance,
     state: A.State(instance),
     stack: Stack(.Prepend(item, rest), A = A, instance = instance),
-) -> (state, got: u64, same: got == item, stack: Stack(rest, A = A, instance = instance)) {
+) -> (state, got: u64, same: got == item = _, stack: Stack(rest, A = A, instance = instance)) {
     .Stack(head, nodes = chain) = stack;
     // The test that runs gives `p` to the program. A chain that holds an item
     // does not start at .None: no constructor of Holds has both.
@@ -139,7 +139,7 @@ public pop = function (
     next = p.next;
     // The access is mended from its two fields. A Node is of class `free`, so its
     // content is forgotten where `free` asks .Uninitialized (lang.md 2.10).
-    (state = freeing_appends_cell_to_free_chain) = A.deallocate(state, at = p, instance = instance);
+    (state = freeing_appends_cell_to_free_chain) = A.deallocate(instance, state, at = p);
     // The rest of the chain is in scope, and starts at `next`.
     (state = freeing_appends_cell_to_free_chain, got, stack = .Stack(head = next))
 };
@@ -177,7 +177,7 @@ public drain = function (
         // built in the call, so nothing else fixes its allocator, and the
         // call gives `A`.
         .Prepend as whole = chain;
-        (state = popped, stack = left) = pop(state, stack = .Stack(head), A = A, instance = instance);
+        (state = popped, stack = left) = pop(A, instance, state, stack = .Stack(head));
         self(stack = left, state = popped)
     };
     drained

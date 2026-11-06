@@ -44,12 +44,12 @@ public external Host: function (done: List(Event)) -> tracked Type;
 // no access (lang.md 4.6). Its type writes its event, so it stands where a
 // function of that trace is asked, and where one whose trace is found is.
 public external puts: function (
-    done: List(Event),
-    host: Host(done),
+    done: List(Event) = _,
+    host: Host(done) = _,
     text: Pointer(Text),
-    bytes: ghost Text,
-    part: Part,
-    read: Access(text, bytes, part = part),
+    bytes: ghost Text = _,
+    part: Part = _,
+    read: Access(text, bytes, part = part) = _,
 ) -> (host: Host(.Prepend(.Put(bytes), done)), read);
 
 // ---- A Host of its own -----------------------------------------------------
@@ -71,10 +71,10 @@ public external puts: function (
 // are `public` so that a runtime written in Luminus forks and joins as
 // `threads.lus` does.
 
-public external fork_host: tracked function (done: List(Event), host: Host(done))
+public external fork_host: tracked function (done: List(Event) = _, host: Host(done) = _)
     -> (host: Host(.Prepend(.Spawned, done)), child: Host(.Nil));
 
-public external join_host: tracked function (done: List(Event), did: List(Event), host: Host(done), child: Host(did))
+public external join_host: tracked function (done: List(Event) = _, did: List(Event) = _, host: Host(done) = _, child: Host(did))
     -> (host: Host(.Prepend(.Joined(did), done)));
 
 // ---- A Host set aside ------------------------------------------------------
@@ -88,17 +88,17 @@ public external join_host: tracked function (done: List(Event), did: List(Event)
 
 public Aside = tracked type (done: List(Event)) { Aside(ran: List(Event), host: Host(append(ran, done))) };
 
-public set_aside = tracked function (done: List(Event), host: Host(done)) -> (aside: Aside(done)) {
-    (aside = .Aside(ran = .Nil, host = host))
+public set_aside = tracked function (done: List(Event) = _, host: Host(done)) -> (aside: Aside(done)) {
+    (aside = .Aside(ran = .Nil, host))
 };
 
-public take_back = tracked function (done: List(Event), aside: Aside(done)) -> (host: Host(append(_, done))) {
+public take_back = tracked function (done: List(Event) = _, aside: Aside(done)) -> (host: Host(append(_, done))) {
     .Aside(host = back) = aside;
     (host = back)
 };
 
-public put_back = tracked function (done: List(Event), ran: List(Event), host: Host(append(ran, done))) -> (aside: Aside(done)) {
-    (aside = .Aside(ran = ran, host = host))
+public put_back = tracked function (done: List(Event), ran: List(Event) = _, host: Host(append(ran, done))) -> (aside: Aside(done)) {
+    (aside = .Aside(ran, host))
 };
 
 // Memory is a token opened from the Host. There is one allocator behind every
@@ -107,11 +107,11 @@ public put_back = tracked function (done: List(Event), ran: List(Event), host: H
 // does not have to count what is still allocated: an Allocation is used once, and
 // only a `free` or a `leak` takes one, so a main that returns has freed every
 // cell it allocated, or leaked it by name.
-public open_heap = tracked function (done: List(Event), host: Host(done)) -> (host, heap: Heap) {
+public open_heap = tracked function (done: List(Event), host: Host(done)) -> (host = _, heap: Heap) {
     (heap = .Heap)
 };
 
-public close_heap = tracked function (done: List(Event), host: Host(done), heap: Heap) -> (host) {
+public close_heap = tracked function (done: List(Event), host: Host(done), heap: Heap) -> (host = _) {
     .Heap = heap;
 };
 
@@ -142,4 +142,4 @@ public external Blocking: tracked Type;
 
 public Exited = tracked type { };
 
-public external exit: function (done: List(Event), host: Host(done), status: u64) -> Exited;
+public external exit: function (done: List(Event) = _, host: Host(done) = _, status: u64) -> Exited;

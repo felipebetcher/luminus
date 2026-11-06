@@ -28,21 +28,21 @@ system = std.system;
 
 public Stream = free type (T: free Type) {
     public Stream(
-        Open: function (stream: T, waits: Waits) -> tracked Type,
+        Open: function (stream: T, waits: Waits) -> tracked Type = _,
         read: function (
-            done: List(Event),
-            host: Host(done),
+            done: List(Event) = _,
+            host: Host(done) = _,
             stream: T,
             waits: Waits,
-            open: Open(stream, waits),
-            may: May(waits),
-            n: Natural,
+            open: Open(stream, waits) = _,
+            may: May(waits) = _,
+            n: Natural = _,
             buffer: Pointer(Array(u8, n)),
-            before: ghost Array(u8, n),
-            access: Access(buffer, before),
+            before: ghost Array(u8, n) = _,
+            access: Access(buffer, before) = _,
             size: u64,
-            whole: size == n,
-            full: Filled(before),
+            whole: size == n = _,
+            full: Filled(before) = _,
         ) -> (
             host: Host(append(_, done)),
             open,
@@ -56,20 +56,20 @@ public Stream = free type (T: free Type) {
             result: Result(Came(fresh), Error),
         ),
         write: function (
-            done: List(Event),
-            host: Host(done),
+            done: List(Event) = _,
+            host: Host(done) = _,
             stream: T,
             waits: Waits,
-            open: Open(stream, waits),
-            may: May(waits),
-            n: Natural,
+            open: Open(stream, waits) = _,
+            may: May(waits) = _,
+            n: Natural = _,
             buffer: Pointer(Array(u8, n)),
-            cells: ghost Array(u8, n),
-            part: Part,
-            access: Access(buffer, cells, part = part),
+            cells: ghost Array(u8, n) = _,
+            part: Part = _,
+            access: Access(buffer, cells, part = part) = _,
             count: u64,
-            within: count <= n,
-            full: Filled(cells),
+            within: count <= n = _,
+            full: Filled(cells) = _,
         ) -> (host: Host(append(_, done)), open, may, access, result: Result(Wrote(count), Error)),
         flush: function (
             done: List(Event),
@@ -96,7 +96,7 @@ flush_descriptor = function (
     waits: Waits,
     open: system.Open(stream, waits),
     may: May(waits),
-) -> (host: Host(append(_, done)), open, may, result: Result(Unit, Error)) {
+) -> (host: Host(append(_, done)) = _, open = _, may = _, result: Result(Unit, Error)) {
     (result = .Ok(value = .Unit))
 };
 
@@ -136,13 +136,13 @@ public Memory = type { public Memory(size: u64, data: Pointer(Array(u8, size)), 
 // operations take any mode, and ask nothing of it.
 public Held = tracked type (stream: Memory, waits: Waits) {
     Held(
-        places: ghost Span,
-        record: Access(stream.span, places),
-        ordered: natural(places.start) <= natural(places.end),
-        inside: natural(places.end) <= natural(stream.size),
-        cells: ghost Array(u8, stream.size),
-        full: Filled(cells),
-        data: Access(stream.data, cells),
+        places: ghost Span = _,
+        record: Access(stream.span, places) = _,
+        ordered: natural(places.start) <= natural(places.end) = _,
+        inside: natural(places.end) <= natural(stream.size) = _,
+        cells: ghost Array(u8, stream.size) = _,
+        full: Filled(cells) = _,
+        data: Access(stream.data, cells) = _,
     ),
 };
 
@@ -163,13 +163,13 @@ public hold = tracked function (
 
 public release = tracked function (stream: Memory, waits: Waits, open: Held(stream, waits)) -> (
     places: ghost Span,
-    record: Access(stream.span, places),
+    record: Access(stream.span, places) = _,
     cells: ghost Array(u8, stream.size),
     full: Filled(cells),
-    data: Access(stream.data, cells),
+    data: Access(stream.data, cells) = _,
 ) {
     .Held(places = places, cells = cells, full = full) = open;
-    (places = places, cells = cells, full = full)
+    (places, cells, full)
 };
 
 // A store past the bytes that came, at the first of the cells left, adds
@@ -186,7 +186,7 @@ store_after_received_adds_byte = function (
             match got {
                 .Nil { .Reflexivity }
                 .Prepend(head, tail) {
-                    prepend_same(self(tail, byte, rest, inside), head = .Initialized(head))
+                    prepend_same(self(tail, byte, rest, inside))
                 }
             }
         }
@@ -208,15 +208,15 @@ read_memory = function (
     whole: size == n,
     full: Filled(before),
 ) -> (
-    host: Host(append(_, done)),
+    host: Host(append(_, done)) = _,
     open,
-    may,
+    may = _,
     fresh: List(u8),
-    within: length(fresh) <= n,
-    after: ghost Array(u8, n),
+    within: length(fresh) <= n = _,
+    after: ghost Array(u8, n) = _,
     access: Access(buffer, after),
-    still: Filled(after),
-    prefix: take(length(fresh), after) == contents(fresh),
+    still: Filled(after) = _,
+    prefix: take(length(fresh), after) == contents(fresh) = _,
     result: Result(Came(fresh), Error),
 ) {
     .Held = open;
@@ -250,8 +250,8 @@ read_memory = function (
     mutable at.start = start + count;
     first = taking_left_length_gives_left(drop(length(fresh), before), left = contents(fresh));
     same = contents_keep_length(fresh);
-    came: Came(fresh) = .Came(count, long = long);
-    (result = .Ok(value = came), open = .Held, fresh = fresh, access = read.access)
+    came: Came(fresh) = .Came(count, long);
+    (open = .Held, fresh, access = read.access, result = .Ok(value = came))
 };
 
 write_memory = function (
@@ -269,7 +269,7 @@ write_memory = function (
     count: u64,
     within: count <= n,
     full: Filled(cells),
-) -> (host: Host(append(_, done)), open, may, access, result: Result(Wrote(count), Error)) {
+) -> (host: Host(append(_, done)) = _, open, may = _, access = _, result: Result(Wrote(count), Error)) {
     .Held = open;
     at = stream.span;
     end = at.end;
@@ -278,15 +278,15 @@ write_memory = function (
     .No = taken == 0 else {
         .Yes {
             match count == 0 {
-                .Yes { (result = .Ok(value = .Wrote(written = 0)), open = .Held) }
-                .No { (result = .Error(reason = .NoSpaceLeft), open = .Held) }
+                .Yes { (open = .Held, result = .Ok(value = .Wrote(written = 0))) }
+                .No { (open = .Held, result = .Error(reason = .NoSpaceLeft)) }
             }
         }
     };
     stored: (
-        now: ghost Array(u8, stream.size),
-        filled: Filled(now),
-        stored: Access(data, now),
+        now: ghost Array(u8, stream.size) = _,
+        filled: Filled(now) = _,
+        stored: Access(data, now) = _,
     ) = loop (
         i: u64 = 0,
         below: natural(i) <= natural(taken),
@@ -302,7 +302,7 @@ write_memory = function (
         self(i = i + 1)
     };
     mutable at.end = end + taken;
-    (result = .Ok(value = .Wrote(written = taken)), open = .Held(data = stored.stored))
+    (open = .Held(data = stored.stored), result = .Ok(value = .Wrote(written = taken)))
 };
 
 flush_memory = function (
@@ -312,7 +312,7 @@ flush_memory = function (
     waits: Waits,
     open: Held(stream, waits),
     may: May(waits),
-) -> (host: Host(append(_, done)), open, may, result: Result(Unit, Error)) {
+) -> (host: Host(append(_, done)) = _, open = _, may = _, result: Result(Unit, Error)) {
     (result = .Ok(value = .Unit))
 };
 
@@ -332,29 +332,29 @@ public of_memory: Stream(Memory) = .Stream(
 // the error. A write that takes no byte of what is left is `.NoSpaceLeft`, as
 // a full memory stream says: Rust's `write_all` makes `WriteZero` of it.
 public write_all = function (
-    done: List(Event),
-    host: Host(done),
-    T: free Type,
+    done: List(Event) = _,
+    host: Host(done) = _,
+    T: free Type = _,
     S: constant Stream(T),
     stream: T,
     waits: constant Waits,
-    open: S.Open(stream, waits),
-    may: May(waits),
-    n: Natural,
+    open: S.Open(stream, waits) = _,
+    may: May(waits) = _,
+    n: Natural = _,
     buffer: Pointer(Array(u8, n)),
-    cells: ghost Array(u8, n),
-    part: Part,
-    access: Access(buffer, cells, part = part),
+    cells: ghost Array(u8, n) = _,
+    part: Part = _,
+    access: Access(buffer, cells, part = part) = _,
     count: u64,
-    within: count <= n,
-    full: Filled(cells),
+    within: count <= n = _,
+    full: Filled(cells) = _,
 ) -> (
-    host: Host(append(_, done)),
-    open,
-    may,
-    access,
+    host: Host(append(_, done)) = _,
+    open = _,
+    may = _,
+    access = _,
     written: u64,
-    below: natural(written) <= natural(count),
+    below: natural(written) <= natural(count) = _,
     result: Result(natural(written) == natural(count), Error),
 ) {
     loop (
@@ -368,7 +368,7 @@ public write_all = function (
         };
         rest = count - sent;
         (piece) = slice(at = buffer, from = sent, count = rest);
-        (result = wrote) = S.write(stream, buffer = piece, count = rest, waits = waits);
+        (result = wrote) = S.write(stream, waits, buffer = piece, count = rest);
         match wrote {
             .Error(reason) { (written = sent, result = .Error(reason)) }
             .Ok(value = .Wrote(written)) {
@@ -416,16 +416,16 @@ public copy = function (
     full: Filled(before),
     limit: u64,
 ) -> (
-    host: Host(append(_, done)),
-    reader_open,
-    reader_may,
-    writer_open,
-    writer_may,
-    after: ghost Array(u8, n),
-    access: Access(buffer, after),
-    still: Filled(after),
+    host: Host(append(_, done)) = _,
+    reader_open = _,
+    reader_may = _,
+    writer_open = _,
+    writer_may = _,
+    after: ghost Array(u8, n) = _,
+    access: Access(buffer, after) = _,
+    still: Filled(after) = _,
     moved: u64,
-    below: natural(moved) <= natural(limit),
+    below: natural(moved) <= natural(limit) = _,
     result: Result(Unit, Failure),
 ) {
     loop (
@@ -442,7 +442,7 @@ public copy = function (
         };
         (minimum = asked) = minimum(a = limit - moved, b = size);
         (piece) = slice(at = buffer, from = 0, count = asked);
-        (result = got) = R.read(stream = reader, buffer = piece, size = asked, waits = reader_waits);
+        (result = got) = R.read(stream = reader, waits = reader_waits, buffer = piece, size = asked);
         match got {
             .Error(reason) {
                 (moved, result = .Error(reason = .ReadFailed(error = reason)))
@@ -451,7 +451,7 @@ public copy = function (
                 .No = count == 0 else {
                     .Yes { (moved, result = .Ok(value = .Unit)) }
                 };
-                (result = sent) = write_all(stream = writer, buffer, count, S = W, waits = writer_waits);
+                (result = sent) = write_all(S = W, stream = writer, waits = writer_waits, buffer, count);
                 match sent {
                     .Error(reason) {
                         (moved, result = .Error(reason = .WriteFailed(error = reason)))

@@ -73,7 +73,7 @@ public f64 = Float(.Double);
 
 public external bits_of: function (precision: Precision = _, x: Float(precision)) -> Natural;
 
-public external to_bits: function (precision: constant Precision, x: Float(precision))
+public external to_bits: function (precision: constant Precision = _, x: Float(precision))
     -> (bits: MachineInteger(.Unsigned, width_of(precision)), same: bits == bits_of(x));
 
 public external from_bits: function (

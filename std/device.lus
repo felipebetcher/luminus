@@ -38,16 +38,16 @@ public Device = tracked type (T: Type = _, at: Pointer(T), part: Part = 1) { Dev
 // leaves to the checker. A register is read at no Pointer and at no type with a
 // tag.
 public external read: function (
-    T: free Type,
+    T: free Type = _,
     at: Pointer(T),
-    part: Part,
-    device: Device(at, part = part),
-    plain: Plain(T),
+    part: Part = _,
+    device: Device(at, part = part) = _,
+    plain: Plain(T) = _,
 ) -> (got: T, device);
 
 // Any part writes: a write leaves nothing that another holder of the Device
 // relies on.
-public external write: function (T: free Type, at: Pointer(T), part: Part, device: Device(at, part = part), value: T)
+public external write: function (T: free Type = _, at: Pointer(T), part: Part = _, device: Device(at, part = part) = _, value: T)
     -> (device);
 
 // By part, as an access is: a Device is split into two of the same register

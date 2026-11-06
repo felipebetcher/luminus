@@ -153,9 +153,9 @@ public view_less_or_equal_is_reflexive = tracked function (a: View) -> (less_or_
 };
 
 public natural_less_or_equal_is_transitive = tracked function (
-    a: View,
-    b: View,
-    c: View,
+    a: View = _,
+    b: View = _,
+    c: View = _,
     left: ViewLessOrEqual(a, b),
     right: ViewLessOrEqual(b, c),
 ) -> (less_or_equal: ViewLessOrEqual(a, c)) {
@@ -225,9 +225,9 @@ public right_view_is_at_most_join = tracked function (a: View, b: View) -> (less
 };
 
 public external in_none: tracked function () -> (saw: In(none));
-public external in_mono: tracked function (a: View, b: View, less_or_equal: ViewLessOrEqual(a, b), saw: In(b))
+public external in_mono: tracked function (a: View = _, b: View = _, less_or_equal: ViewLessOrEqual(a, b) = _, saw: In(b))
     -> (saw: In(a));
-public external in_join: tracked function (a: View, b: View, left: In(a), right: In(b))
+public external in_join: tracked function (a: View = _, b: View = _, left: In(a), right: In(b))
     -> (saw: In(join(a, b)));
 
 // Sees(v) is In(v) held as a token: its thread has seen `v`. A fact is copied
@@ -236,48 +236,48 @@ public external in_join: tracked function (a: View, b: View, left: In(a), right:
 // invariant, and each of those synchronizes. So a value that crosses to a
 // task keeps what its thread has seen in a Sees. It is not objective.
 public external Sees: function (v: View) -> tracked Type;
-public external sees_introduction: tracked function (v: View, saw: In(v)) -> (sees: Sees(v));
-public external sees_elimination: tracked function (v: View, sees: Sees(v)) -> (sees, saw: In(v));
-public external sees_forget: tracked function (v: View, sees: Sees(v));
+public external sees_introduction: tracked function (v: View = _, saw: In(v)) -> (sees: Sees(v));
+public external sees_elimination: tracked function (v: View = _, sees: Sees(v)) -> (sees, saw: In(v));
+public external sees_forget: tracked function (v: View = _, sees: Sees(v));
 
 // at_introduction puts a token under a stamp, at a view that the thread has seen.
 // at_elimination takes it out, for a thread that has seen the view. at_mono moves a
 // stamp to a larger view.
-public external at_introduction: tracked function (P: tracked Type, held: P)
+public external at_introduction: tracked function (P: tracked Type, held: P = _)
     -> (v: View, saw: In(v), kept: At(P, v));
-public external at_elimination: tracked function (P: tracked Type, v: View, saw: In(v), kept: At(P, v))
+public external at_elimination: tracked function (P: tracked Type = _, v: View = _, saw: In(v) = _, kept: At(P, v) = _)
     -> (held: P);
 public external at_mono: tracked function (
-    P: tracked Type,
-    a: View,
-    b: View,
-    less_or_equal: ViewLessOrEqual(a, b),
-    kept: At(P, a),
+    P: tracked Type = _,
+    a: View = _,
+    b: View = _,
+    less_or_equal: ViewLessOrEqual(a, b) = _,
+    kept: At(P, a) = _,
 ) -> (kept: At(P, b));
 
 public external at_pair: tracked function (
-    P: tracked Type,
-    Q: tracked Type,
-    v: View,
+    P: tracked Type = _,
+    Q: tracked Type = _,
+    v: View = _,
     left: At(P, v),
     right: At(Q, v),
 ) -> (kept: At((left: P, right: Q), v));
 
 public external at_unpair: tracked function (
-    P: tracked Type,
-    Q: tracked Type,
-    v: View,
-    kept: At((left: P, right: Q), v),
+    P: tracked Type = _,
+    Q: tracked Type = _,
+    v: View = _,
+    kept: At((left: P, right: Q), v) = _,
 ) -> (left: At(P, v), right: At(Q, v));
 
 // What is objective goes under any stamp, and comes out of any. `objective` is
 // decided by looking at P (lang.md 3.8).
-public external at_plain: tracked function (P: tracked Type, v: View, objective: Objective(P), held: P)
+public external at_plain: tracked function (P: tracked Type, v: View = _, objective: Objective(P) = _, held: P = _)
     -> (kept: At(P, v));
 public external at_objective: tracked function (
-    P: tracked Type,
-    v: View,
-    objective: Objective(P),
+    P: tracked Type = _,
+    v: View = _,
+    objective: Objective(P) = _,
     kept: At(P, v),
 ) -> (held: P);
 
@@ -285,11 +285,11 @@ public external at_objective: tracked function (
 // lambda, and captures no token: what it needs is in `kept`. Nothing fixes `Q`
 // but the call, so it writes it.
 public external at_step: tracked function (
-    P: tracked Type,
-    Q: tracked Type,
-    v: View,
-    kept: At(P, v),
-    step: tracked function (held: P) -> (got: Q),
+    P: tracked Type = _,
+    Q: tracked Type = _,
+    v: View = _,
+    kept: At(P, v) = _,
+    step: tracked function (held: P = _) -> (got: Q),
 ) -> (kept: At(Q, v));
 
 // What a thread will have seen once it acquires, and what it has released,
@@ -314,13 +314,13 @@ public external releases_join: tracked function (
 // What is under a stamp is pending for a thread that will have seen the view
 // once it acquires. What is objective is taken with no fence.
 public pending_at = tracked function (
-    P: tracked Type,
-    v: View,
-    thread: ThreadId,
-    will: Acquires(v, thread),
-    kept: At(P, v),
+    P: tracked Type = _,
+    v: View = _,
+    thread: ThreadId = _,
+    will: Acquires(v, thread) = _,
+    kept: At(P, v) = _,
 ) -> (pending: Pending(P, thread)) {
-    (pending = (v = v, will = will, kept = kept))
+    (pending = (v, will, kept))
 };
 
 public pending_objective = tracked function (
@@ -330,7 +330,7 @@ public pending_objective = tracked function (
     pending: Pending(P, thread),
 ) -> (held: P) {
     (v = seen, kept = stamped) = pending;
-    at_objective(P = P, v = seen, objective = objective, kept = stamped)
+    at_objective(kept = stamped, objective = objective)
 };
 
 // Two pending are pending at the join of their views, which the thread will
@@ -344,12 +344,12 @@ public pending_pair = tracked function (
 ) -> (pending: Pending((left: P, right: Q), thread)) {
     (v = a, will = left_will, kept = left_kept) = left;
     (v = b, will = right_will, kept = right_kept) = right;
-    (will = both) = acquires_join(a = a, b = b, thread = thread, left = left_will, right = right_will);
-    (less_or_equal = left_less_or_equal) = left_view_is_at_most_join(a = a, b = b);
-    (less_or_equal = right_less_or_equal) = right_view_is_at_most_join(a = a, b = b);
+    (will = both) = acquires_join(a, b, thread, left = left_will, right = right_will);
+    (less_or_equal = left_less_or_equal) = left_view_is_at_most_join(a, b);
+    (less_or_equal = right_less_or_equal) = right_view_is_at_most_join(a, b);
     (kept = left_up) = at_mono(P = P, a = a, b = join(a, b), less_or_equal = left_less_or_equal, kept = left_kept);
     (kept = right_up) = at_mono(P = Q, a = b, b = join(a, b), less_or_equal = right_less_or_equal, kept = right_kept);
-    (kept = paired) = at_pair(P = P, Q = Q, v = join(a, b), left = left_up, right = right_up);
+    (kept = paired) = at_pair(left = left_up, right = right_up);
     (pending = (v = join(a, b), will = both, kept = paired))
 };
 
@@ -361,7 +361,7 @@ public pending_unpair = tracked function (
 ) -> (left: Pending(P, thread), right: Pending(Q, thread)) {
     (v = seen, will = will, kept = paired) = pending;
     (left = left_kept, right = right_kept) = at_unpair(P = P, Q = Q, v = seen, kept = paired);
-    (left = (v = seen, will = will, kept = left_kept), right = (v = seen, will = will, kept = right_kept))
+    (left = (v = seen, will, kept = left_kept), right = (v = seen, will, kept = right_kept))
 };
 
 // Every thread will have seen `none` once it acquires. A fence(.Sequential)
@@ -379,7 +379,7 @@ public external releases_in: tracked function (
     thread: ThreadId,
     bound: Bound,
     did: Releases(v, thread),
-    mask: Mask(thread, bound),
+    mask: Mask(thread, bound) = _,
 ) -> (saw: In(v), mask);
 
 public released_at = tracked function (
@@ -389,7 +389,7 @@ public released_at = tracked function (
     did: Releases(v, thread),
     kept: At(P, v),
 ) -> (released: Released(P, thread)) {
-    (released = (v = v, did = did, kept = kept))
+    (released = (v, did, kept))
 };
 
 public released_view = tracked function (
@@ -398,9 +398,9 @@ public released_view = tracked function (
     bound: Bound,
     released: Released(P, thread),
     mask: Mask(thread, bound),
-) -> (v: View, saw: In(v), did: Releases(v, thread), kept: At(P, v), mask) {
+) -> (v: View, saw: In(v), did: Releases(v, thread), kept: At(P, v), mask = _) {
     (v = seen, did = done, kept = stamped) = released;
-    (saw = shown) = releases_in(v = seen, thread = thread, bound = bound, did = done);
+    (saw = shown) = releases_in(v = seen, thread, bound, did = done);
     (v = seen, saw = shown, did = done, kept = stamped)
 };
 
@@ -412,9 +412,9 @@ public released_objective = tracked function (
     objective: Objective(P),
     held: P,
 ) -> (released: Released(P, thread)) {
-    (did = nothing) = released_none(thread = thread);
-    (kept = stamped) = at_plain(P = P, v = none, objective = objective, held = held);
-    released_at(P = P, v = none, thread = thread, did = nothing, kept = stamped)
+    (did = nothing) = released_none(thread);
+    (kept = stamped) = at_plain(P, v = none, objective = objective, held = held);
+    released_at(P, v = none, thread, did = nothing, kept = stamped)
 };
 
 // Two released are released at the join of their views, which the thread
@@ -428,12 +428,12 @@ public released_pair = tracked function (
 ) -> (released: Released((left: P, right: Q), thread)) {
     (v = a, did = left_did, kept = left_kept) = left;
     (v = b, did = right_did, kept = right_kept) = right;
-    (did = both) = releases_join(a = a, b = b, thread = thread, left = left_did, right = right_did);
-    (less_or_equal = left_less_or_equal) = left_view_is_at_most_join(a = a, b = b);
-    (less_or_equal = right_less_or_equal) = right_view_is_at_most_join(a = a, b = b);
+    (did = both) = releases_join(a, b, thread, left = left_did, right = right_did);
+    (less_or_equal = left_less_or_equal) = left_view_is_at_most_join(a, b);
+    (less_or_equal = right_less_or_equal) = right_view_is_at_most_join(a, b);
     (kept = left_up) = at_mono(P = P, a = a, b = join(a, b), less_or_equal = left_less_or_equal, kept = left_kept);
     (kept = right_up) = at_mono(P = Q, a = b, b = join(a, b), less_or_equal = right_less_or_equal, kept = right_kept);
-    (kept = paired) = at_pair(P = P, Q = Q, v = join(a, b), left = left_up, right = right_up);
+    (kept = paired) = at_pair(left = left_up, right = right_up);
     (released = (v = join(a, b), did = both, kept = paired))
 };
 
@@ -460,11 +460,11 @@ public external fence: function (
     order: constant MemoryOrder,
     P: tracked Type = Unit,
     Q: tracked Type = Unit,
-    thread: ThreadId,
-    bound: Bound,
+    thread: ThreadId = _,
+    bound: Bound = _,
     pending: tracked match Reads(order) { .Yes { Pending(P, thread) } .No { Unit } },
-    held: tracked match Writes(order) { .Yes { Q } .No { Unit } },
-    mask: Mask(thread, bound),
+    held: tracked match Writes(order) { .Yes { Q } .No { Unit } } = _,
+    mask: Mask(thread, bound) = _,
 ) -> (
     got: tracked match Reads(order) { .Yes { P } .No { Unit } },
     released: tracked match Writes(order) { .Yes { Released(Q, thread) } .No { Unit } },
@@ -542,11 +542,11 @@ public TurnOf = function (
 // thread has seen. A call writes `rule` and `P`.
 public external share: tracked function (
     at: Pointer(u64),
-    value: ghost u64,
+    value: ghost u64 = _,
     rule: function (value: u64) -> Phase,
     P: tracked Type,
-    access: Access(at, value),
-    publish: P,
+    access: Access(at, value) = _,
+    publish: P = _,
 ) -> (
     id: Name,
     w: Write,
@@ -563,12 +563,12 @@ public external share: tracked function (
 // to the cell.
 public external unshare: tracked function (
     at: Pointer(u64),
-    id: Name,
-    rule: function (value: u64) -> Phase,
-    value: ghost u64,
-    w: Write,
-    cell: Cell(at, id, rule, value, w),
-    seen: Seen(at, id, 1),
+    id: Name = _,
+    rule: function (value: u64) -> Phase = _,
+    value: ghost u64 = _,
+    w: Write = _,
+    cell: Cell(at, id, rule, value, w) = _,
+    seen: Seen(at, id, 1) = _,
 ) -> (access: Access(at, value));
 
 // By part, as an access is: a Seen is split into two of the same cell whose
@@ -576,7 +576,7 @@ public external unshare: tracked function (
 // checker (lang.md 4.6).
 public external split_seen: tracked function (
     at: Pointer(u64),
-    id: Name,
+    id: Name = _,
     p: Part,
     q: Part,
     seen: Seen(at, id, p + q),
@@ -584,9 +584,9 @@ public external split_seen: tracked function (
 
 public external join_seen: tracked function (
     at: Pointer(u64),
-    id: Name,
-    p: Part,
-    q: Part,
+    id: Name = _,
+    p: Part = _,
+    q: Part = _,
     left: Seen(at, id, p),
     right: Seen(at, id, q),
 ) -> (seen: Seen(at, id, p + q));
@@ -594,26 +594,26 @@ public external join_seen: tracked function (
 // The whole Seen has seen the last write.
 public external whole_seen: tracked function (
     at: Pointer(u64),
-    id: Name,
-    rule: function (value: u64) -> Phase,
-    value: ghost u64,
-    w: Write,
-    cell: Cell(at, id, rule, value, w),
-    seen: Seen(at, id, 1),
+    id: Name = _,
+    rule: function (value: u64) -> Phase = _,
+    value: ghost u64 = _,
+    w: Write = _,
+    cell: Cell(at, id, rule, value, w) = _,
+    seen: Seen(at, id, 1) = _,
 ) -> (cell, seen, saw: In(view(w)));
 
 // A load gives the value of some write, which need not be the last. A write of
 // a .Final value is the last, and its value is the state.
 public external wrote_last: tracked function (
     at: Pointer(u64),
-    id: Name,
-    rule: function (value: u64) -> Phase,
-    value: ghost u64,
-    w: Write,
-    r: Write,
-    got: ghost u64,
-    cell: Cell(at, id, rule, value, w),
-    wrote: Wrote(id, r, got),
+    id: Name = _,
+    rule: function (value: u64) -> Phase = _,
+    value: ghost u64 = _,
+    w: Write = _,
+    r: Write = _,
+    got: ghost u64 = _,
+    cell: Cell(at, id, rule, value, w) = _,
+    wrote: Wrote(id, r, got) = _,
 ) -> (
     cell,
     fact: function (final: rule(got) == .Final) -> (same: r == w, value: got == value),
@@ -622,13 +622,13 @@ public external wrote_last: tracked function (
 // A Turn is of the last write, whose value is .Held.
 public external turn_last: tracked function (
     at: Pointer(u64),
-    id: Name,
-    rule: function (value: u64) -> Phase,
-    value: ghost u64,
-    w: Write,
-    r: Write,
-    cell: Cell(at, id, rule, value, w),
-    turn: Turn(at, id, r),
+    id: Name = _,
+    rule: function (value: u64) -> Phase = _,
+    value: ghost u64 = _,
+    w: Write = _,
+    r: Write = _,
+    cell: Cell(at, id, rule, value, w) = _,
+    turn: Turn(at, id, r) = _,
 ) -> (cell, turn, same: r == w, held: rule(value) == .Held);
 
 // ---- What an order gives ---------------------------------------------------
@@ -679,18 +679,18 @@ public Acquired = function (order: MemoryOrder, seen: View, now: View, thread: T
 public external load: function (
     at: Pointer(u64),
     order: constant MemoryOrder,
-    id: Name,
-    rule: function (value: u64) -> Phase,
-    value: ghost u64,
-    w: Write,
-    part: Part,
-    thread: ThreadId,
-    bound: Bound,
-    before: View,
-    cell: Cell(at, id, rule, value, w),
-    seen: Seen(at, id, part),
-    saw: In(before),
-    mask: Mask(thread, bound),
+    id: Name = _,
+    rule: function (value: u64) -> Phase = _,
+    value: ghost u64 = _,
+    w: Write = _,
+    part: Part = _,
+    thread: ThreadId = _,
+    bound: Bound = _,
+    before: View = _,
+    cell: Cell(at, id, rule, value, w) = _,
+    seen: Seen(at, id, part) = _,
+    saw: In(before) = _,
+    mask: Mask(thread, bound) = _,
 ) -> (
     got: u64,
     r: Write,
@@ -711,21 +711,21 @@ public external store: function (
     at: Pointer(u64),
     value: u64,
     order: constant MemoryOrder,
-    id: Name,
-    rule: function (value: u64) -> Phase,
-    old: ghost u64,
-    w: Write,
-    part: Part,
-    thread: ThreadId,
-    bound: Bound,
-    before: View,
+    id: Name = _,
+    rule: function (value: u64) -> Phase = _,
+    old: ghost u64 = _,
+    w: Write = _,
+    part: Part = _,
+    thread: ThreadId = _,
+    bound: Bound = _,
+    before: View = _,
     released: View,
-    cell: Cell(at, id, rule, old, w),
-    seen: Seen(at, id, part),
-    turn: Turn(at, id, w),
+    cell: Cell(at, id, rule, old, w) = _,
+    seen: Seen(at, id, part) = _,
+    turn: Turn(at, id, w) = _,
     saw: In(before),
-    did: Did(order, released, thread),
-    mask: Mask(thread, bound),
+    did: Did(order, released, thread) = _,
+    mask: Mask(thread, bound) = _,
 ) -> (
     next: Write,
     now: View,
@@ -798,21 +798,21 @@ public external compare_exchange: function (
     desired: u64,
     success: constant MemoryOrder,
     failure: constant MemoryOrder,
-    id: Name,
-    rule: function (value: u64) -> Phase,
-    value: ghost u64,
-    w: Write,
-    part: Part,
-    thread: ThreadId,
-    bound: Bound,
-    before: View,
-    released: View,
-    open: rule(expected) == .Open,
-    cell: Cell(at, id, rule, value, w),
-    seen: Seen(at, id, part),
-    saw: In(before),
-    did: Did(success, released, thread),
-    mask: Mask(thread, bound),
+    id: Name = _,
+    rule: function (value: u64) -> Phase = _,
+    value: ghost u64 = _,
+    w: Write = _,
+    part: Part = _,
+    thread: ThreadId = _,
+    bound: Bound = _,
+    before: View = _,
+    released: View = _,
+    open: rule(expected) == .Open = _,
+    cell: Cell(at, id, rule, value, w) = _,
+    seen: Seen(at, id, part) = _,
+    saw: In(before) = _,
+    did: Did(success, released, thread) = _,
+    mask: Mask(thread, bound) = _,
 ) -> (
     found: u64,
     ok: Decision(found == expected),
@@ -883,23 +883,23 @@ public external read_modify_write: function (
     by: u64,
     operation: constant ReadModifyWrite,
     order: constant MemoryOrder,
-    id: Name,
-    rule: function (value: u64) -> Phase,
-    value: ghost u64,
-    w: Write,
-    part: Part,
-    thread: ThreadId,
-    bound: Bound,
-    before: View,
+    id: Name = _,
+    rule: function (value: u64) -> Phase = _,
+    value: ghost u64 = _,
+    w: Write = _,
+    part: Part = _,
+    thread: ThreadId = _,
+    bound: Bound = _,
+    before: View = _,
     released: View,
     open: rule(value) == .Open,
     count_rule_is_never_held: function (any: u64) -> rule(any) != .Held,
-    fits: ReadModifyWriteFits(operation, value, by),
-    cell: Cell(at, id, rule, value, w),
-    seen: Seen(at, id, part),
-    saw: In(before),
+    fits: ReadModifyWriteFits(operation, value, by) = _,
+    cell: Cell(at, id, rule, value, w) = _,
+    seen: Seen(at, id, part) = _,
+    saw: In(before) = _,
     did: Did(order, released, thread),
-    mask: Mask(thread, bound),
+    mask: Mask(thread, bound) = _,
 ) -> (
     old: u64,
     same: old == value,
@@ -960,15 +960,15 @@ public external SequentialCell: function (at: Pointer(u64), id: Name, value: u64
 
 // Makes a cell sequential. It takes the whole access to the cell, and gives a
 // new name, the SequentialCell and the whole Seen of the cell.
-public external sequential_share: tracked function (at: Pointer(u64), value: ghost u64, access: Access(at, value))
+public external sequential_share: tracked function (at: Pointer(u64), value: ghost u64 = _, access: Access(at, value) = _)
     -> (id: Name, cell: SequentialCell(at, id, value), seen: Seen(at, id, 1));
 
 // Ends a sequential cell: the SequentialCell and the whole Seen give the access back,
 // with the state in it.
 public external sequential_unshare: tracked function (
     at: Pointer(u64),
-    id: Name,
-    value: ghost u64,
+    id: Name = _,
+    value: ghost u64 = _,
     cell: SequentialCell(at, id, value),
     seen: Seen(at, id, 1),
 ) -> (access: Access(at, value));
@@ -981,16 +981,16 @@ public external sequential_unshare: tracked function (
 // A load. It gives the state of the cell.
 public external sequential_load: function (
     at: Pointer(u64),
-    id: Name,
-    value: ghost u64,
-    part: Part,
-    thread: ThreadId,
-    bound: Bound,
-    before: View,
+    id: Name = _,
+    value: ghost u64 = _,
+    part: Part = _,
+    thread: ThreadId = _,
+    bound: Bound = _,
+    before: View = _,
     cell: SequentialCell(at, id, value),
     seen: Seen(at, id, part),
     saw: In(before),
-    mask: Mask(thread, bound),
+    mask: Mask(thread, bound) = _,
 ) -> (
     got: u64,
     same: got == value,
@@ -1007,16 +1007,16 @@ public external sequential_load: function (
 public external sequential_store: function (
     at: Pointer(u64),
     value: u64,
-    id: Name,
-    old: ghost u64,
-    part: Part,
-    thread: ThreadId,
-    bound: Bound,
-    before: View,
+    id: Name = _,
+    old: ghost u64 = _,
+    part: Part = _,
+    thread: ThreadId = _,
+    bound: Bound = _,
+    before: View = _,
     cell: SequentialCell(at, id, old),
     seen: Seen(at, id, part),
     saw: In(before),
-    mask: Mask(thread, bound),
+    mask: Mask(thread, bound) = _,
 ) -> (
     now: View,
     cell: SequentialCell(at, id, value),
@@ -1030,9 +1030,9 @@ public external sequential_store: function (
 // value expected, and the state the cell had where it did not.
 public swapped = function (
     value: u64,
-    expected: ghost u64,
+    expected: ghost u64 = _,
     desired: u64,
-    found: ghost u64,
+    found: ghost u64 = _,
     ok: Decision(found == expected),
 ) -> u64 {
     match ok {
@@ -1047,16 +1047,16 @@ public external sequential_compare_exchange: function (
     at: Pointer(u64),
     expected: u64,
     desired: u64,
-    id: Name,
-    value: ghost u64,
-    part: Part,
-    thread: ThreadId,
-    bound: Bound,
-    before: View,
+    id: Name = _,
+    value: ghost u64 = _,
+    part: Part = _,
+    thread: ThreadId = _,
+    bound: Bound = _,
+    before: View = _,
     cell: SequentialCell(at, id, value),
     seen: Seen(at, id, part),
     saw: In(before),
-    mask: Mask(thread, bound),
+    mask: Mask(thread, bound) = _,
 ) -> (
     found: u64,
     ok: Decision(found == expected),
@@ -1076,17 +1076,17 @@ public external sequential_read_modify_write: function (
     at: Pointer(u64),
     by: u64,
     operation: constant ReadModifyWrite,
-    id: Name,
-    value: ghost u64,
-    part: Part,
-    thread: ThreadId,
-    bound: Bound,
-    before: View,
-    fits: ReadModifyWriteFits(operation, value, by),
+    id: Name = _,
+    value: ghost u64 = _,
+    part: Part = _,
+    thread: ThreadId = _,
+    bound: Bound = _,
+    before: View = _,
+    fits: ReadModifyWriteFits(operation, value, by) = _,
     cell: SequentialCell(at, id, value),
     seen: Seen(at, id, part),
     saw: In(before),
-    mask: Mask(thread, bound),
+    mask: Mask(thread, bound) = _,
 ) -> (
     old: u64,
     same: old == value,
@@ -1119,7 +1119,7 @@ public external RiseCell: function (at: Pointer(u64), id: Name, value: u64, w: W
 
 // Makes the cell a rising cell, as `share` does an atomic cell, with the Turn
 // of its first write.
-public external rise_share: tracked function (at: Pointer(u64), value: ghost u64, P: tracked Type, access: Access(at, value), publish: P)
+public external rise_share: tracked function (at: Pointer(u64), value: ghost u64 = _, P: tracked Type, access: Access(at, value) = _, publish: P = _)
     -> (
     id: Name,
     w: Write,
@@ -1135,9 +1135,9 @@ public external rise_share: tracked function (at: Pointer(u64), value: ghost u64
 // the Turn: no write is left to make.
 public external rise_unshare: tracked function (
     at: Pointer(u64),
-    id: Name,
-    value: ghost u64,
-    w: Write,
+    id: Name = _,
+    value: ghost u64 = _,
+    w: Write = _,
     cell: RiseCell(at, id, value, w),
     seen: Seen(at, id, 1),
     turn: Turn(at, id, w),
@@ -1146,9 +1146,9 @@ public external rise_unshare: tracked function (
 // The holder of the whole Seen has seen the last write.
 public external rise_whole_seen: tracked function (
     at: Pointer(u64),
-    id: Name,
-    value: ghost u64,
-    w: Write,
+    id: Name = _,
+    value: ghost u64 = _,
+    w: Write = _,
     cell: RiseCell(at, id, value, w),
     seen: Seen(at, id, 1),
 ) -> (cell, seen, saw: In(view(w)));
@@ -1157,12 +1157,12 @@ public external rise_whole_seen: tracked function (
 // state.
 public external rise_turn_last: tracked function (
     at: Pointer(u64),
-    id: Name,
-    value: ghost u64,
-    w: Write,
-    r: Write,
-    mine: ghost u64,
-    cell: RiseCell(at, id, value, w),
+    id: Name = _,
+    value: ghost u64 = _,
+    w: Write = _,
+    r: Write = _,
+    mine: ghost u64 = _,
+    cell: RiseCell(at, id, value, w) = _,
     turn: Turn(at, id, r),
     wrote: Wrote(id, r, mine),
 ) -> (cell, turn, same: r == w, value: mine == value);
@@ -1170,11 +1170,11 @@ public external rise_turn_last: tracked function (
 // A write of the cell wrote at most the state: the state only rises.
 public external rise_below: tracked function (
     at: Pointer(u64),
-    id: Name,
-    value: ghost u64,
-    w: Write,
-    r: Write,
-    got: ghost u64,
+    id: Name = _,
+    value: ghost u64 = _,
+    w: Write = _,
+    r: Write = _,
+    got: ghost u64 = _,
     cell: RiseCell(at, id, value, w),
     wrote: Wrote(id, r, got),
 ) -> (cell, below: natural(got) <= natural(value));
@@ -1184,17 +1184,17 @@ public external rise_below: tracked function (
 // are one write.
 public external risen: tracked function (
     at: Pointer(u64),
-    id: Name,
-    value: ghost u64,
-    w: Write,
-    r1: Write,
-    v1: ghost u64,
-    r2: Write,
-    v2: ghost u64,
+    id: Name = _,
+    value: ghost u64 = _,
+    w: Write = _,
+    r1: Write = _,
+    v1: ghost u64 = _,
+    r2: Write = _,
+    v2: ghost u64 = _,
     cell: RiseCell(at, id, value, w),
     first: Wrote(id, r1, v1),
     second: Wrote(id, r2, v2),
-    less_or_equal: natural(v1) <= natural(v2),
+    less_or_equal: natural(v1) <= natural(v2) = _,
 ) -> (cell, less_or_equal: ViewLessOrEqual(view(r1), view(r2)));
 
 // A load, as `load` of a Cell: the value of some write `r`, which is at most
@@ -1202,17 +1202,17 @@ public external risen: tracked function (
 public external rise_load: function (
     at: Pointer(u64),
     order: constant MemoryOrder,
-    id: Name,
-    value: ghost u64,
-    w: Write,
-    part: Part,
-    thread: ThreadId,
-    bound: Bound,
-    before: View,
-    cell: RiseCell(at, id, value, w),
+    id: Name = _,
+    value: ghost u64 = _,
+    w: Write = _,
+    part: Part = _,
+    thread: ThreadId = _,
+    bound: Bound = _,
+    before: View = _,
+    cell: RiseCell(at, id, value, w) = _,
     seen: Seen(at, id, part),
     saw: In(before),
-    mask: Mask(thread, bound),
+    mask: Mask(thread, bound) = _,
 ) -> (
     got: u64,
     r: Write,
@@ -1236,20 +1236,20 @@ public external rise_store: function (
     at: Pointer(u64),
     value: u64,
     order: constant MemoryOrder,
-    id: Name,
-    old: ghost u64,
-    w: Write,
-    part: Part,
-    thread: ThreadId,
-    bound: Bound,
-    before: View,
-    cell: RiseCell(at, id, old, w),
+    id: Name = _,
+    old: ghost u64 = _,
+    w: Write = _,
+    part: Part = _,
+    thread: ThreadId = _,
+    bound: Bound = _,
+    before: View = _,
+    cell: RiseCell(at, id, old, w) = _,
     seen: Seen(at, id, part),
-    turn: Turn(at, id, w),
+    turn: Turn(at, id, w) = _,
     saw: In(before),
-    grows: natural(old) < natural(value),
+    grows: natural(old) < natural(value) = _,
     knows: ViewLessOrEqual(view(w), before),
-    mask: Mask(thread, bound),
+    mask: Mask(thread, bound) = _,
 ) -> (
     next: Write,
     now: View,

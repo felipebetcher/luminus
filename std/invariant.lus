@@ -100,16 +100,16 @@ public external Opened: function (name: Name, kind: Kind, thread: ThreadId, boun
 // parts in scope has (lang.md 4.6).
 
 public external split_stake: tracked function (
-    name: Name,
+    name: Name = _,
     p: Part,
     q: Part,
     stake: Stake(name, p + q),
 ) -> (left: Stake(name, p), right: Stake(name, q));
 
 public external join_stake: tracked function (
-    name: Name,
-    p: Part,
-    q: Part,
+    name: Name = _,
+    p: Part = _,
+    q: Part = _,
     left: Stake(name, p),
     right: Stake(name, q),
 ) -> (stake: Stake(name, p + q));
@@ -173,18 +173,18 @@ public external create: tracked function (
     Left: function (name: Name) -> tracked Type,
     Kept: tracked Type,
     kind: Kind,
-    level: Natural,
-    thread: ThreadId,
-    bound: Bound,
-    deep: function (name: Name) -> depth(P(name)) < level,
-    plain: function (name: Name) -> NoMask(P(name)),
-    above: Below(level, bound),
-    runs: Runs(kind, thread),
-    objective: Owed(kind, function (name: Name) -> Objective(P(name))),
-    kept: Kept,
-    fill: tracked function (name: Name, stake: Stake(name, 1), kept: Kept)
-        -> (inside: P(name), left: Left(name)),
-    mask: Mask(thread, bound),
+    level: Natural = _,
+    thread: ThreadId = _,
+    bound: Bound = _,
+    deep: function (name: Name) -> depth(P(name)) < level = _,
+    plain: function (name: Name) -> NoMask(P(name)) = _,
+    above: Below(level, bound) = _,
+    runs: Runs(kind, thread) = _,
+    objective: Owed(kind, function (name: Name) -> Objective(P(name))) = _,
+    kept: Kept = _,
+    fill: tracked function (name: Name = _, stake: Stake(name, 1) = _, kept: Kept = _)
+        -> (inside: P(name) = _, left: Left(name) = _),
+    mask: Mask(thread, bound) = _,
 ) -> (name: Name, handle: Invariant(name, P(name), kind, level), left: Left(name), mask);
 
 // Opens an invariant. It takes the fact, any part of the Stake, which it gives
@@ -200,51 +200,51 @@ public external create: tracked function (
 // number of instructions. Under the Opened of a .Sequential(cells) invariant
 // the one instruction is over a sequential cell at an address of `cells`.
 public external open: tracked function (
-    name: Name,
-    P: tracked Type,
-    kind: Kind,
-    level: Natural,
-    thread: ThreadId,
-    bound: Bound,
+    name: Name = _,
+    P: tracked Type = _,
+    kind: Kind = _,
+    level: Natural = _,
+    thread: ThreadId = _,
+    bound: Bound = _,
     handle: Invariant(name, P, kind, level),
-    above: Below(level, bound),
-    runs: Runs(kind, thread),
-    stake: Stake(name, _),
-    mask: Mask(thread, bound),
+    above: Below(level, bound) = _,
+    runs: Runs(kind, thread) = _,
+    stake: Stake(name, _) = _,
+    mask: Mask(thread, bound) = _,
 ) -> (inside: P, opened: Opened(name, kind, thread, bound), stake, mask: Mask(thread, .At(level)));
 
 // The same, of an invariant that lasts for ever: the fact Permanent opens it,
 // and no Stake is taken. Where no Stake answers the request of `open`, the
 // checker writes this call (lang.md 4.8).
 public external open_permanent: tracked function (
-    name: Name,
-    P: tracked Type,
-    kind: Kind,
-    level: Natural,
-    thread: ThreadId,
-    bound: Bound,
+    name: Name = _,
+    P: tracked Type = _,
+    kind: Kind = _,
+    level: Natural = _,
+    thread: ThreadId = _,
+    bound: Bound = _,
     handle: Invariant(name, P, kind, level),
-    above: Below(level, bound),
-    runs: Runs(kind, thread),
+    above: Below(level, bound) = _,
+    runs: Runs(kind, thread) = _,
     permanent: Permanent(name),
-    mask: Mask(thread, bound),
+    mask: Mask(thread, bound) = _,
 ) -> (inside: P, opened: Opened(name, kind, thread, bound), mask: Mask(thread, .At(level)));
 
 // Closes an invariant. It takes the fact, which says what the content is, with
 // the Opened, a content of that type and the Mask at the level. It gives the
 // Mask at the bound that the Opened records. `objective` is that of `create`.
 public external close: tracked function (
-    name: Name,
-    P: tracked Type,
-    kind: Kind,
-    level: Natural,
-    thread: ThreadId,
-    bound: Bound,
+    name: Name = _,
+    P: tracked Type = _,
+    kind: Kind = _,
+    level: Natural = _,
+    thread: ThreadId = _,
+    bound: Bound = _,
     handle: Invariant(name, P, kind, level),
-    objective: Owed(kind, Objective(P)),
-    opened: Opened(name, kind, thread, bound),
-    inside: P,
-    mask: Mask(thread, .At(level)),
+    objective: Owed(kind, Objective(P)) = _,
+    opened: Opened(name, kind, thread, bound) = _,
+    inside: P = _,
+    mask: Mask(thread, .At(level)) = _,
 ) -> (mask: Mask(thread, bound));
 
 // Ends an invariant. It takes the fact, the whole Stake, and a Mask whose
@@ -252,19 +252,19 @@ public external close: tracked function (
 // nobody opens the invariant again. An invariant that is open is not
 // cancelled: the Mask held while it is open is at its level, and not above.
 public external cancel: tracked function (
-    name: Name,
-    P: tracked Type,
-    kind: Kind,
-    level: Natural,
-    thread: ThreadId,
-    bound: Bound,
+    name: Name = _,
+    P: tracked Type = _,
+    kind: Kind = _,
+    level: Natural = _,
+    thread: ThreadId = _,
+    bound: Bound = _,
     handle: Invariant(name, P, kind, level),
-    above: Below(level, bound),
-    runs: Runs(kind, thread),
-    stake: Stake(name, 1),
-    mask: Mask(thread, bound),
+    above: Below(level, bound) = _,
+    runs: Runs(kind, thread) = _,
+    stake: Stake(name, 1) = _,
+    mask: Mask(thread, bound) = _,
 ) -> (inside: P, mask);
 
 // Gives the whole Stake up for the fact, bare: nobody cancels the invariant
 // again. Only this makes an invariant last for ever.
-public external make_permanent: tracked function (name: Name, stake: Stake(name, 1)) -> Permanent(name);
+public external make_permanent: tracked function (name: Name = _, stake: Stake(name, 1) = _) -> Permanent(name);

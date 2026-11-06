@@ -57,30 +57,30 @@ public external Own: function (M: ghost Type = _, algebra: Algebra(M), name: Nam
 
 // A new ghost state, from a value that is valid.
 public external make: tracked function (
-    M: ghost Type,
+    M: ghost Type = _,
     algebra: Algebra(M),
-    value: M,
-    valid: algebra.Valid(value),
+    value: M = _,
+    valid: algebra.Valid(value) = _,
 ) -> (name: Name, own: Own(algebra, name, value));
 
 // An Own of the join of two values is cut into the Own of each. A call writes
 // `a` and `b`: nothing is found under the join.
 public external cut: tracked function (
-    M: ghost Type,
-    algebra: Algebra(M),
-    name: Name,
-    a: M,
-    b: M,
-    own: Own(algebra, name, algebra.join(a, b)),
+    M: ghost Type = _,
+    algebra: Algebra(M) = _,
+    name: Name = _,
+    a: M = _,
+    b: M = _,
+    own: Own(algebra, name, algebra.join(a, b)) = _,
 ) -> (left: Own(algebra, name, a), right: Own(algebra, name, b));
 
 // Two Own of one ghost state are joined.
 public external join: tracked function (
-    M: ghost Type,
-    algebra: Algebra(M),
-    name: Name,
-    a: M,
-    b: M,
+    M: ghost Type = _,
+    algebra: Algebra(M) = _,
+    name: Name = _,
+    a: M = _,
+    b: M = _,
     left: Own(algebra, name, a),
     right: Own(algebra, name, b),
 ) -> (own: Own(algebra, name, algebra.join(a, b)));
@@ -89,11 +89,11 @@ public external join: tracked function (
 // out of it there: `objective` says that the fact holds for every thread too.
 // The checker decides it at each algebra and each value (lang.md 3.8).
 public external valid: tracked function (
-    M: ghost Type,
-    algebra: Algebra(M),
-    name: Name,
-    value: M,
-    objective: Objective(algebra.Valid(value)),
+    M: ghost Type = _,
+    algebra: Algebra(M) = _,
+    name: Name = _,
+    value: M = _,
+    objective: Objective(algebra.Valid(value)) = _,
     own: Own(algebra, name, value),
 ) -> (own, fact: algebra.Valid(value));
 
@@ -101,24 +101,24 @@ public external valid: tracked function (
 // with `a` is valid with `b`: what the other holders have stays valid. `a`
 // alone is `a` with its core, so there is one case.
 public external update: tracked function (
-    M: ghost Type,
-    algebra: Algebra(M),
-    name: Name,
-    a: M,
-    b: M,
+    M: ghost Type = _,
+    algebra: Algebra(M) = _,
+    name: Name = _,
+    a: M = _,
+    b: M = _,
     framed: function (frame: M, valid: algebra.Valid(algebra.join(a, frame)))
         -> algebra.Valid(algebra.join(b, frame)),
-    own: Own(algebra, name, a),
+    own: Own(algebra, name, a) = _,
 ) -> (own: Own(algebra, name, b));
 
 // An Own is given up. Ghost state is no resource of the machine: nothing is
 // freed, and what the other holders have stays valid, since a part of what is
 // valid is valid (`valid_part`). Nothing else ends an Own.
 public external forget: tracked function (
-    M: ghost Type,
-    algebra: Algebra(M),
-    name: Name,
-    value: M,
+    M: ghost Type = _,
+    algebra: Algebra(M) = _,
+    name: Name = _,
+    value: M = _,
     own: Own(algebra, name, value),
 );
 
@@ -130,7 +130,7 @@ public copy = tracked function (
     name: Name,
     value: M,
     token: Own(algebra, name, value),
-) -> (token, core: Own(algebra, name, algebra.core(value))) {
+) -> (token, core: Own(algebra, name, algebra.core(value)) = _) {
     same = algebra.core_left(value);
     (right = whole) = cut(own = token);
     (token = whole)
@@ -181,7 +181,7 @@ part_of_valid_is_valid = function (S: ghost Type = _, law: Law(S) = _, a: S = _,
     .Admits(rest, holds) = admitted;
     .Admits(
         law.join(b, rest),
-        cast(value = holds, Family = law.Invariant, equal = law.associative(a, b, rest)),
+        cast(Family = law.Invariant, value = holds, equal = law.associative(a, b, rest)),
     )
 };
 
@@ -197,9 +197,9 @@ step_keeps_validity_beside_frame = function (
     admitted: Admits(law, law.join(from, frame)),
 ) -> Admits(law, law.join(to, frame)) {
     .Admits(rest, holds) = admitted;
-    before = cast(value = holds, Family = law.Invariant, equal = law.associative(from, frame, rest));
+    before = cast(Family = law.Invariant, value = holds, equal = law.associative(from, frame, rest));
     after = law.keeps(from, to, law.join(frame, rest), by, before);
-    .Admits(rest, cast(value = after, Family = law.Invariant, equal = symmetry(law.associative(to, frame, rest))))
+    .Admits(rest, cast(Family = law.Invariant, value = after, equal = symmetry(law.associative(to, frame, rest))))
 };
 
 // The algebra of a state machine. Its join is that of the pieces, and the core
@@ -227,10 +227,10 @@ public Token = function (S: ghost Type = _, law: Law(S), name: Name, piece: S) -
 };
 
 // A new state machine, from a whole state that the invariant holds of.
-public start = tracked function (S: ghost Type, law: Law(S), state: S, holds: law.Invariant(state))
-    -> (name: Name, token: Token(law, name, state)) {
+public start = tracked function (S: ghost Type = _, law: Law(S), state: S, holds: law.Invariant(state) = _)
+    -> (name: Name, token: Token(law, name, state) = _) {
     alone = transitivity(law.commutative(state, law.empty), law.unit(state));
-    whole = cast(value = holds, Family = law.Invariant);
+    whole = cast(Family = law.Invariant, value = holds);
     (name = made) = make(algebra = algebra(law), valid = .Admits(law.empty, whole));
     (name = made)
 };
@@ -239,14 +239,14 @@ public start = tracked function (S: ghost Type, law: Law(S), state: S, holds: la
 // thread has seen, so the lambda captures it, and the checker decides it at
 // each law (lang.md 2.5, 3.8).
 public step = tracked function (
-    S: ghost Type,
+    S: ghost Type = _,
     law: Law(S),
-    name: Name,
-    from: S,
-    to: S,
+    name: Name = _,
+    from: S = _,
+    to: S = _,
     by: law.Step(from, to),
-    stepped: Objective(law.Step(from, to)),
-    token: Token(law, name, from),
+    stepped: Objective(law.Step(from, to)) = _,
+    token: Token(law, name, from) = _,
 ) -> (token: Token(law, name, to)) {
     (own = moved) = update(
         framed = function (frame, valid) { step_keeps_validity_beside_frame(from, to, frame, by, valid) },
@@ -694,7 +694,7 @@ public at_least_joins: Joins(AtLeast) = .Joins(
 
 // The decision of equality of Unit, for a set of values agreed on.
 public equal_unit = ghost function (a: Unit, b: Unit) -> Decision(a == b) {
-    match a { .Unit { match b { .Unit { .Yes(proof = .Reflexivity) } } } }
+    match a { .Unit { match b { .Unit { .Yes } } } }
 };
 
 // ---- Keys ------------------------------------------------------------------
@@ -719,7 +719,7 @@ public equal_positive = ghost function (a: Positive = _, b: Positive = _) -> Dec
     match a {
         .One {
             match b {
-                .One { .Yes(proof = .Reflexivity) }
+                .One { .Yes }
                 .Even(_) { .No(refutation = function (same) { absurd() }) }
                 .Odd(_) { .No(refutation = function (same) { absurd() }) }
             }
@@ -904,7 +904,7 @@ public equal_positives_give_equal_naturals = function (
     b: Natural = _,
     same: positive_of_natural(a) == positive_of_natural(b),
 ) -> a == b {
-    equal_bits_give_equal_naturals(every_natural_is_accessible(n = a), every_natural_is_accessible(n = b), same)
+    equal_bits_give_equal_naturals(every_natural_is_accessible(), every_natural_is_accessible(), same)
 };
 
 equal_positives_give_equal_integers = function (
@@ -1251,7 +1251,7 @@ join_is_node_of_joined_views = function (K: Type = _, F: ghost Type = _, joins: 
         map_join(joins, right_of(a), right_of(b)),
     ) {
     match a {
-        .Nothing { symmetry(node_of_views_is_map(map = b)) }
+        .Nothing { symmetry(node_of_views_is_map()) }
         .Nodes(n) {
             match n {
                 .Right(_) { .Reflexivity }
@@ -1353,18 +1353,18 @@ public option_join_is_commutative = function (F: ghost Type = _, joins: Joins(F)
 nothing_is_right_unit_of_tree_join = function (K: Type = _, F: ghost Type = _, joins: Joins(F), n: Node(F) = _)
     -> join_node(joins, n, .Nothing, K = K) == .Nodes(n) {
     match n {
-        .Right(r) { equal_parts_give_equal_nodes(.Reflexivity, .Reflexivity, self(joins, n = r), l1 = .Nothing, o1 = .None) }
+        .Right(r) { equal_parts_give_equal_nodes(.Reflexivity, .Reflexivity, self(joins), l1 = .Nothing, o1 = .None) }
         .Here(_) { .Reflexivity }
         .HereRight(x, r) {
-            equal_parts_give_equal_nodes(.Reflexivity, .Reflexivity, self(joins, n = r), l1 = .Nothing, o1 = .Some(value = x))
+            equal_parts_give_equal_nodes(.Reflexivity, .Reflexivity, self(joins), l1 = .Nothing, o1 = .Some(value = x))
         }
-        .Left(l) { equal_parts_give_equal_nodes(self(joins, n = l), .Reflexivity, .Reflexivity, o1 = .None, r1 = .Nothing) }
-        .LeftRight(l, r) { equal_parts_give_equal_nodes(self(joins, n = l), .Reflexivity, self(joins, n = r), o1 = .None) }
+        .Left(l) { equal_parts_give_equal_nodes(self(joins, n = l), .Reflexivity, .Reflexivity) }
+        .LeftRight(l, r) { equal_parts_give_equal_nodes(self(joins, n = l), .Reflexivity, self(joins)) }
         .LeftHere(l, x) {
-            equal_parts_give_equal_nodes(self(joins, n = l), .Reflexivity, .Reflexivity, o1 = .Some(value = x), r1 = .Nothing)
+            equal_parts_give_equal_nodes(self(joins, n = l), .Reflexivity, .Reflexivity)
         }
         .LeftHereRight(l, x, r) {
-            equal_parts_give_equal_nodes(self(joins, n = l), .Reflexivity, self(joins, n = r), o1 = .Some(value = x))
+            equal_parts_give_equal_nodes(self(joins, n = l), .Reflexivity, self(joins))
         }
     }
 };
@@ -1373,7 +1373,7 @@ nothing_is_right_unit_of_map_join = function (K: Type = _, F: ghost Type = _, jo
     -> map_join(joins, a, .Nothing) == a {
     match a {
         .Nothing { .Reflexivity }
-        .Nodes(n) { nothing_is_right_unit_of_tree_join(joins, n = n) }
+        .Nodes(n) { nothing_is_right_unit_of_tree_join(joins) }
     }
 };
 
@@ -1540,7 +1540,7 @@ public map_join_is_associative = function (
 public map_join_is_commutative = function (K: Type = _, F: ghost Type = _, joins: Joins(F), a: Map(K, F), b: Map(K, F))
     -> map_join(joins, a, b) == map_join(joins, b, a) {
     match a {
-        .Nothing { symmetry(nothing_is_right_unit_of_map_join(joins, a = b)) }
+        .Nothing { symmetry(nothing_is_right_unit_of_map_join(joins)) }
         .Nodes(n) { tree_join_is_commutative(joins, n, b) }
     }
 };
@@ -1560,7 +1560,7 @@ tree_join_with_itself_is_itself = function (
 ) -> join_node(joins, n, .Nodes(n), K = K) == .Nodes(n) {
     match n {
         .Right(r) {
-            equal_parts_give_equal_nodes(.Reflexivity, .Reflexivity, self(joins, twice, n = r), l1 = .Nothing, o1 = .None)
+            equal_parts_give_equal_nodes(.Reflexivity, .Reflexivity, self(joins, twice), l1 = .Nothing, o1 = .None)
         }
         .Here(x) {
             same = twice(x = x);
@@ -1572,25 +1572,25 @@ tree_join_with_itself_is_itself = function (
             same = twice(x = x);
             both = option_join(joins, .Some(value = x), .Some(value = x));
             middle: both == .Some(value = x) = _;
-            equal_parts_give_equal_nodes(.Reflexivity, middle, self(joins, twice, n = r), l1 = .Nothing)
+            equal_parts_give_equal_nodes(.Reflexivity, middle, self(joins, twice), l1 = .Nothing)
         }
         .Left(l) {
-            equal_parts_give_equal_nodes(self(joins, twice, n = l), .Reflexivity, .Reflexivity, o1 = .None, r1 = .Nothing)
+            equal_parts_give_equal_nodes(self(joins, twice, n = l), .Reflexivity, .Reflexivity)
         }
         .LeftRight(l, r) {
-            equal_parts_give_equal_nodes(self(joins, twice, n = l), .Reflexivity, self(joins, twice, n = r), o1 = .None)
+            equal_parts_give_equal_nodes(self(joins, twice, n = l), .Reflexivity, self(joins, twice))
         }
         .LeftHere(l, x) {
             same = twice(x = x);
             both = option_join(joins, .Some(value = x), .Some(value = x));
             middle: both == .Some(value = x) = _;
-            equal_parts_give_equal_nodes(self(joins, twice, n = l), middle, .Reflexivity, r1 = .Nothing)
+            equal_parts_give_equal_nodes(self(joins, twice, n = l), middle, .Reflexivity)
         }
         .LeftHereRight(l, x, r) {
             same = twice(x = x);
             both = option_join(joins, .Some(value = x), .Some(value = x));
             middle: both == .Some(value = x) = _;
-            equal_parts_give_equal_nodes(self(joins, twice, n = l), middle, self(joins, twice, n = r))
+            equal_parts_give_equal_nodes(self(joins, twice, n = l), middle, self(joins, twice))
         }
     }
 };
@@ -1604,7 +1604,7 @@ public map_join_with_itself_is_itself = function (
 ) -> map_join(joins, a, a) == a {
     match a {
         .Nothing { .Reflexivity }
-        .Nodes(n) { tree_join_with_itself_is_itself(joins, twice, n = n) }
+        .Nodes(n) { tree_join_with_itself_is_itself(joins, twice) }
     }
 };
 
@@ -1642,8 +1642,8 @@ find_in_single_at_key_is_value = function (K: Type, F: ghost Type = _, at: Posit
     -> find(.Nodes(single(at, value)), at, K = K) == .Some(value) {
     match at {
         .One { .Reflexivity }
-        .Even(rest) { self(K, rest, value = value) }
-        .Odd(rest) { self(K, rest, value = value) }
+        .Even(rest) { self(K, rest) }
+        .Odd(rest) { self(K, rest) }
     }
 };
 
@@ -1660,21 +1660,21 @@ find_in_single_elsewhere_is_none = function (
         .One {
             match other {
                 .One { match differ(.Reflexivity) { } }
-                .Even(rest) { find_in_nothing_is_none(K, rest, F = F) }
-                .Odd(rest) { find_in_nothing_is_none(K, rest, F = F) }
+                .Even(rest) { find_in_nothing_is_none(K, rest) }
+                .Odd(rest) { find_in_nothing_is_none(K, rest) }
             }
         }
         .Even(a1) {
             match other {
                 .One { .Reflexivity }
                 .Even(rest) { self(K, a1, rest, value, _) }
-                .Odd(rest) { find_in_nothing_is_none(K, rest, F = F) }
+                .Odd(rest) { find_in_nothing_is_none(K, rest) }
             }
         }
         .Odd(a1) {
             match other {
                 .One { .Reflexivity }
-                .Even(rest) { find_in_nothing_is_none(K, rest, F = F) }
+                .Even(rest) { find_in_nothing_is_none(K, rest) }
                 .Odd(rest) { self(K, a1, rest, value, _) }
             }
         }
@@ -1696,7 +1696,7 @@ set = function (K: Type = _, F: ghost Type = _, map: Map(K, F), at: Positive, va
 find_after_set_is_value = function (K: Type = _, F: ghost Type = _, map: Map(K, F), at: Positive, value: Option(F) = _)
     -> find(set(map, at, value), at) == value {
     match at {
-        .One { value_of_node_is_value(left_of(map), right_of(map), o = value) }
+        .One { value_of_node_is_value(left_of(map), right_of(map)) }
         .Even(rest) {
             view = left_of_node_is_left(value_of(map), right_of(map), l = set(left_of(map), rest, value));
             inner = self(left_of(map), rest, value = value);
@@ -1736,7 +1736,7 @@ set_leaves_other_positions = function (
         }
         .Even(a1) {
             match other {
-                .One { value_of_node_is_value(set(left_of(map), a1, value), right_of(map), o = value_of(map)) }
+                .One { value_of_node_is_value(set(left_of(map), a1, value), right_of(map)) }
                 .Even(rest) {
                     view = left_of_node_is_left(value_of(map), right_of(map), l = set(left_of(map), a1, value));
                     inner = self(left_of(map), a1, rest, value, _);
@@ -1750,7 +1750,7 @@ set_leaves_other_positions = function (
         }
         .Odd(a1) {
             match other {
-                .One { value_of_node_is_value(left_of(map), set(right_of(map), a1, value), o = value_of(map)) }
+                .One { value_of_node_is_value(left_of(map), set(right_of(map), a1, value)) }
                 .Even(rest) {
                     view = left_of_node_is_left(value_of(map), set(right_of(map), a1, value), l = left_of(map));
                     _
@@ -1933,7 +1933,7 @@ same_entries_give_same_tree_below = function (
     match n {
         .Right(r) {
             left = same_entries_give_same_nothing_below(a, b, same, to_left, below_left_step_is_left_view(a, path, here), .Reflexivity);
-            right = self(a, b, same, to_right, below_right_step_is_right_view(a, path, here), n = r);
+            right = self(a, b, same, to_right, below_right_step_is_right_view(a, path, here));
             same_children_give_same_subtree(a, b, same, path, left, right)
         }
         .Here(_) {
@@ -1943,27 +1943,27 @@ same_entries_give_same_tree_below = function (
         }
         .HereRight(_, r) {
             left = same_entries_give_same_nothing_below(a, b, same, to_left, below_left_step_is_left_view(a, path, here), .Reflexivity);
-            right = self(a, b, same, to_right, below_right_step_is_right_view(a, path, here), n = r);
+            right = self(a, b, same, to_right, below_right_step_is_right_view(a, path, here));
             same_children_give_same_subtree(a, b, same, path, left, right)
         }
         .Left(l) {
-            left = self(a, b, same, to_left, below_left_step_is_left_view(a, path, here), n = l);
+            left = self(a, b, same, to_left, below_left_step_is_left_view(a, path, here));
             right = same_entries_give_same_nothing_below(a, b, same, to_right, below_right_step_is_right_view(a, path, here), .Reflexivity);
             same_children_give_same_subtree(a, b, same, path, left, right)
         }
         .LeftRight(l, r) {
-            left = self(a, b, same, to_left, below_left_step_is_left_view(a, path, here), n = l);
-            right = self(a, b, same, to_right, below_right_step_is_right_view(a, path, here), n = r);
+            left = self(a, b, same, to_left, below_left_step_is_left_view(a, path, here));
+            right = self(a, b, same, to_right, below_right_step_is_right_view(a, path, here));
             same_children_give_same_subtree(a, b, same, path, left, right)
         }
         .LeftHere(l, _) {
-            left = self(a, b, same, to_left, below_left_step_is_left_view(a, path, here), n = l);
+            left = self(a, b, same, to_left, below_left_step_is_left_view(a, path, here));
             right = same_entries_give_same_nothing_below(a, b, same, to_right, below_right_step_is_right_view(a, path, here), .Reflexivity);
             same_children_give_same_subtree(a, b, same, path, left, right)
         }
         .LeftHereRight(l, _, r) {
-            left = self(a, b, same, to_left, below_left_step_is_left_view(a, path, here), n = l);
-            right = self(a, b, same, to_right, below_right_step_is_right_view(a, path, here), n = r);
+            left = self(a, b, same, to_left, below_left_step_is_left_view(a, path, here));
+            right = self(a, b, same, to_right, below_right_step_is_right_view(a, path, here));
             same_children_give_same_subtree(a, b, same, path, left, right)
         }
     }
@@ -1989,7 +1989,7 @@ public map_singleton = function (K: Type = _, F: ghost Type = _, keys: Key(K), k
 
 public lookup_in_empty_map_is_none = function (K: Type = _, F: ghost Type = _, keys: Key(K), key: K)
     -> map_lookup(keys, .Nothing, key, F = F) == .None {
-    find_in_nothing_is_none(K, keys.at(key), F = F)
+    find_in_nothing_is_none(K, keys.at(key))
 };
 
 public lookup_in_join_is_join_of_lookups = function (
@@ -2007,7 +2007,7 @@ public lookup_in_join_is_join_of_lookups = function (
 
 public lookup_in_singleton_at_key_is_value = function (K: Type = _, F: ghost Type = _, keys: Key(K), key: K, value: F = _)
     -> map_lookup(keys, map_singleton(keys, key, value), key) == .Some(value) {
-    find_in_single_at_key_is_value(K, keys.at(key), value = value)
+    find_in_single_at_key_is_value(K, keys.at(key))
 };
 
 public lookup_in_singleton_elsewhere_is_none = function (
@@ -2039,7 +2039,7 @@ public map_delete = function (K: Type = _, F: ghost Type = _, keys: Key(K), map:
 
 public lookup_after_insert_is_value = function (K: Type = _, F: ghost Type = _, keys: Key(K), map: Map(K, F), key: K, value: F = _)
     -> map_lookup(keys, map_insert(keys, map, key, value), key) == .Some(value) {
-    find_after_set_is_value(map, keys.at(key), value = .Some(value))
+    find_after_set_is_value(map, keys.at(key))
 };
 
 public insert_leaves_other_keys = function (
@@ -2061,7 +2061,7 @@ public insert_leaves_other_keys = function (
 
 public lookup_after_delete_is_none = function (K: Type = _, F: ghost Type = _, keys: Key(K), map: Map(K, F), key: K)
     -> map_lookup(keys, map_delete(keys, map, key), key) == .None {
-    find_after_set_is_value(map, keys.at(key), value = .None)
+    find_after_set_is_value(map, keys.at(key))
 };
 
 public delete_leaves_other_keys = function (

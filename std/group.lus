@@ -26,13 +26,13 @@ public join_next = async function (
     group: Group(at, members),
     bound: Bound,
 ) -> (result: Result(Unit, Stopped), group: Group(at, members)) {
-    (mask = ended, live = seated, group = looked) = driver.ended_mask(at, F = F, n = n, members = members, group = group);
+    (mask = ended, live = seated, group = looked) = driver.ended_mask(F, at, members, group, n = n);
     .Yes = ended == 0 else { .No { (result = .Ok(value = .Unit), group = looked) } };
     .No = seated == 0 else { .Yes { (result = .Ok(value = .Unit), group = looked) } };
-    (mask = after, group = armed) = driver.armed_mask(at, F = F, n = n, members = members, group = looked);
+    (mask = after, group = armed) = driver.armed_mask(F, n, at, members, group = looked);
     .Yes = after == 0 else { .No { (result = .Ok(value = .Unit), group = armed) } };
-    (ids = ids, kept = kept, loan = loan, lent = lent) = driver.lend_waiter(at, F = F, n = n, members = members, group = armed);
-    .JoinNext(result, loan = back) = driver.wait_next(head = at.front.head.pointer, bound, wg = ids.wg, wid = ids.wid, part = kept, loan = loan).await;
-    (group = again) = driver.unlend_waiter(at, F = F, n = n, members = members, ids = ids, kept = kept, lent = lent, loan = back);
+    (ids = ids, kept = kept, loan = loan, lent = lent) = driver.lend_waiter(F, n, at, members, group = armed);
+    .JoinNext(result, loan = back) = driver.wait_next(head = at.front.head.pointer, wg = ids.wg, wid = ids.wid, part = kept, loan, bound).await;
+    (group = again) = driver.unlend_waiter(F, n, at, members, ids, kept, lent, loan = back);
     (result, group = again)
 };

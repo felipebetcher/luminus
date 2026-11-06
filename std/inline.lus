@@ -23,12 +23,12 @@ driver = std.driver;
 public Idle = free type { public Idle };
 
 open = function (instance: Name, thread: ThreadId, root: Mask(thread, .Top), may: Blocking, heap: Heap, tasks: u64, done: List(Event), host: Host(done))
-    -> (root, may, heap, host: Host(append(_, done)), made: Option(Idle)) {
+    -> (root = _, may = _, heap = _, host: Host(append(_, done)) = _, made: Option(Idle)) {
     (made = .Some(value = .Idle))
 };
 
 close = function (instance: Name, thread: ThreadId, rt: Idle, heap: Heap, done: List(Event), host: Host(done))
-    -> (heap, host: Host(append(_, done))) {
+    -> (heap = _, host: Host(append(_, done)) = _) {
     .Idle = rt;
 };
 
@@ -47,11 +47,11 @@ block_on = function (
     send: Unit,
     done: List(Event),
     host: Host(done),
-) -> Result((rt: Idle, root: Mask(thread, .Top), may: Blocking, host: Host(append(_, done)), ended: Ended(at)), Exited) {
-    .Ok(value = (ended = over)) = driver.drive_root(at, spawning = .Here, F = F, arguments = arguments, fresh = fresh) else {
+) -> Result((rt: Idle, root: Mask(thread, .Top) = _, may: Blocking = _, host: Host(append(_, done)) = _, ended: Ended(at)), Exited) {
+    .Ok(value = (ended = over)) = driver.drive_root(F, arguments, at, spawning = .Here, fresh) else {
         .Error(reason) { .Error(reason) }
     };
     .Ok(value = (rt, ended = over))
 };
 
-public inline: Driver = .Driver(open, close, block_on, Loop = function (instance, home) { Idle }, Send = function (S) { Unit });
+public inline: Driver = .Driver(Loop = function (instance, home) { Idle }, Send = function (S) { Unit }, open, close, block_on);

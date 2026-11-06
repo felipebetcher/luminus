@@ -81,8 +81,8 @@ Waiting = type { Waiting(mask: u64, mask_size: u32, least: u32, span: u64) };
 // `io_uring_setup(entries, params)`: the kernel reads the flags the
 // parameters hold and, where it makes the ring, writes them all.
 external setup: function (
-    done: List(Event),
-    host: Host(done),
+    done: List(Event) = _,
+    host: Host(done) = _,
     number: u64,
     entries: u64,
     params_at: u64,
@@ -92,8 +92,8 @@ external setup: function (
     sixth: u64,
     params: ghost Pointer(Params),
     at_params: params_at == address(at = params),
-    before: ghost Params,
-    access: Access(params, before),
+    before: ghost Params = _,
+    access: Access(params, before) = _,
     ...,
 ) -> (
     host: Host(append(_, done)),
@@ -111,9 +111,9 @@ external setup: function (
 // was given, none of which the program reaches but through this file. It
 // may wait on a peer, so it asks the thread's Blocking.
 external enter_ring: function (
-    done: List(Event),
-    host: Host(done),
-    may: Blocking,
+    done: List(Event) = _,
+    host: Host(done) = _,
+    may: Blocking = _,
     number: u64,
     ring: u64,
     submit: u64,
@@ -123,13 +123,13 @@ external enter_ring: function (
     size: u64,
     argument: ghost Pointer(Waiting),
     at_argument: argument_at == address(at = argument),
-    held: ghost Waiting,
-    part: Part,
-    argument_read: Access(argument, held, part = part),
+    held: ghost Waiting = _,
+    part: Part = _,
+    argument_read: Access(argument, held, part = part) = _,
     span: ghost Pointer(Span),
-    span_held: ghost Span,
-    span_part: Part,
-    span_read: Access(span, span_held, part = span_part),
+    span_held: ghost Span = _,
+    span_part: Part = _,
+    span_read: Access(span, span_held, part = span_part) = _,
     points: held.span == address(at = span),
     ...,
 ) -> (host: Host(append(_, done)), may, argument_read, span_read, result: i64) = "syscall";
@@ -161,8 +161,8 @@ Mapping = tracked type (T: linear Type, n: Natural, number: u64) {
 external map: function (
     T: linear Type,
     n: Natural,
-    done: List(Event),
-    host: Host(done),
+    done: List(Event) = _,
+    host: Host(done) = _,
     address: u64,
     length: u64,
     protection: i32,
@@ -174,17 +174,17 @@ external map: function (
 
 // `munmap`: the mapping is gone, and the program reaches the region no more.
 external unmap: function (
-    T: linear Type,
-    n: Natural,
-    done: List(Event),
-    host: Host(done),
+    T: linear Type = _,
+    n: Natural = _,
+    done: List(Event) = _,
+    host: Host(done) = _,
     at: Pointer(Array(T, n)),
     length: u64,
     lent: Access(at, [.Uninitialized; n], part = 1/2),
     device: Device(at),
 ) -> (host: Host(append(_, done)), status: i32) = "munmap";
 
-external close: function (done: List(Event), host: Host(done), descriptor: i32) -> (host: Host(append(_, done)), status: i32);
+external close: function (done: List(Event) = _, host: Host(done) = _, descriptor: i32) -> (host: Host(append(_, done)), status: i32);
 
 // What the kernel stored into the buffer of a read whose completion gave
 // `got`: the bytes `fresh`, into its first cells and none past them, inside
@@ -193,13 +193,13 @@ external close: function (done: List(Event), host: Host(done), descriptor: i32) 
 // Where the read failed or was cancelled the kernel may have stored some
 // first cells all the same.
 public external landed: tracked function (
-    done: List(Event),
-    host: Host(done),
+    done: List(Event) = _,
+    host: Host(done) = _,
     descriptor: i32,
-    n: Natural,
+    n: Natural = _,
     at: Pointer(Array(u8, n)),
-    before: ghost Array(u8, n),
-    access: Access(at, before),
+    before: ghost Array(u8, n) = _,
+    access: Access(at, before) = _,
     got: i64,
 ) -> (
     fresh: List(u8),
@@ -272,7 +272,7 @@ public Ring = type {
 };
 
 public Mapped = tracked type (ring: Ring) {
-    Mapped(rings: Device(ring.rings), lent: Access(ring.rings, [.Uninitialized; 3072], part = 1/2), entries: Device(ring.entries), given: Access(ring.entries, [.Uninitialized; 256], part = 1/2)),
+    Mapped(rings: Device(ring.rings) = _, lent: Access(ring.rings, [.Uninitialized; 3072], part = 1/2), entries: Device(ring.entries) = _, given: Access(ring.entries, [.Uninitialized; 256], part = 1/2)),
 };
 
 public Queue = type { Queue(tail: u32, pending: u32, seen: u32) };
@@ -282,13 +282,13 @@ public pending = function (queue: Queue) -> u32 { queue.pending };
 
 // The word of the parameters at `i`.
 param = function (params: Pointer(Params), cells: ghost Params, access: Access(params, cells), full: Filled(cells), i: u64, inside: natural(i) < 30)
-    -> (access, word: u32) {
+    -> (access = _, word: u32) {
     (word = params[i])
 };
 
 // Whether the kernel laid the ring out as this file reads it: the counts of
 // entries, the features, and the offsets of the words it reads.
-laid_out = function (params: Pointer(Params), cells: ghost Params, access: Access(params, cells), full: Filled(cells)) -> (access, laid: u64) {
+laid_out = function (params: Pointer(Params), cells: ghost Params = _, access: Access(params, cells) = _, full: Filled(cells)) -> (access = _, laid: u64) {
     sq = params[0];
     cq = params[1];
     features = params[5];
@@ -315,7 +315,7 @@ laid_out = function (params: Pointer(Params), cells: ghost Params, access: Acces
 };
 
 // A mapping that failed holds nothing.
-none_mapped = tracked function (T: linear Type, n: Natural, number: u64, mapped: Mapping(T, n, number), is: number == map_failed) {
+none_mapped = tracked function (T: linear Type = _, n: Natural = _, number: u64, mapped: Mapping(T, n, number), is: number == map_failed) {
     match mapped {
         .Failed { }
         .Region(mapped = not) { match not(is) { } }
@@ -323,22 +323,22 @@ none_mapped = tracked function (T: linear Type, n: Natural, number: u64, mapped:
 };
 
 // The region of a mapping that did not fail.
-successful_mapping_gives_region = tracked function (T: linear Type, n: Natural, number: u64, mapped: Mapping(T, n, number), failed: number != map_failed)
+successful_mapping_gives_region = tracked function (T: linear Type = _, n: Natural = _, number: u64, mapped: Mapping(T, n, number), failed: number != map_failed)
     -> (at: ghost Pointer(Array(T, n)), same: natural(number) == natural(address(at)), exposed: memory.Exposed(at), lent: Access(at, [.Uninitialized; n], part = 1/2), device: Device(at)) {
     match mapped {
         .Failed(is = is) { match failed(is) { } }
-        .Region(mapped = mapped, at = at, same = same, exposed = exposed, lent = lent, device = device) { (at = at, same = same, exposed = exposed, lent = lent, device = device) }
+        .Region(mapped = mapped, at = at, same = same, exposed = exposed, lent = lent, device = device) { (at, same, exposed, lent, device) }
     }
 };
 
-open_linux = function (done: List(Event), host: Host(done))
-    -> (host: Host(append(_, done)), made: Option((ring: Ring, mapped: Mapped(ring), queue: Queue))) {
+open_linux = function (done: List(Event) = _, host: Host(done) = _)
+    -> (host: Host(append(_, done)) = _, made: Option((ring: Ring, mapped: Mapped(ring), queue: Queue))) {
     params: Params = [0; 30];
     mutable params[2] = setup_flags;
     (result = made, still = kept) = setup(number = call_setup, entries = 256, params_at = address(at = params.pointer), third = 0, fourth = 0, fifth = 0, sixth = 0, params = params.pointer, at_params = .Reflexivity);
     filled = kept(_);
     .No = made < 0 else { .Yes { (made = .None) } };
-    (to = descriptor) = wrapping_convert(x = made, sign = .Signed, width = .Bits32);
+    (to = descriptor) = wrapping_convert(sign = .Signed, width = .Bits32, x = made);
     (laid) = laid_out(params = params.pointer, full = filled);
     .Yes = laid == 1 else {
         .No {
@@ -346,7 +346,7 @@ open_linux = function (done: List(Event), host: Host(done))
             (made = .None)
         }
     };
-    (number = at_rings, mapped = rings) = map(address = 0, length = words_size, protection, flags = sharing, descriptor, offset = rings_offset, T = u32, n = 3072, sized = .Reflexivity);
+    (number = at_rings, mapped = rings) = map(T = u32, n = 3072, address = 0, length = words_size, protection, flags = sharing, descriptor, offset = rings_offset, sized = .Reflexivity);
     .No(refutation = rings_mapped) = at_rings == map_failed else {
         .Yes(proof = failed) {
             none_mapped(number = at_rings, mapped = rings, is = failed);
@@ -354,7 +354,7 @@ open_linux = function (done: List(Event), host: Host(done))
             (made = .None)
         }
     };
-    (number = at_entries, mapped = entries) = map(address = 0, length = entries_size, protection, flags = sharing, descriptor, offset = entries_offset, T = Entry, n = 256, sized = .Reflexivity);
+    (number = at_entries, mapped = entries) = map(T = Entry, n = 256, address = 0, length = entries_size, protection, flags = sharing, descriptor, offset = entries_offset, sized = .Reflexivity);
     (at = r, same = r_same, exposed = r_exposed, lent = r_lent, device = r_device) = successful_mapping_gives_region(number = at_rings, mapped = rings, failed = rings_mapped);
     .No(refutation = entries_mapped) = at_entries == map_failed else {
         .Yes(proof = failed) {
@@ -369,14 +369,14 @@ open_linux = function (done: List(Event), host: Host(done))
     (back = r_at, access = r_back) = memory.from_exposed(a = at_rings, at = r, exposed = r_exposed, same = r_same, access = r_lent);
     (back = e_at, access = e_back) = memory.from_exposed(a = at_entries, at = e, exposed = e_exposed, same = e_same, access = e_lent);
     ring: Ring = .Ring(number = descriptor, rings = r_at, entries = e_at);
-    (made = .Some(value = (ring, queue = .Queue(tail = 0, pending = 0, seen = 0), mapped = .Mapped(rings = r_device, lent = r_back, entries = e_device, given = e_back))))
+    (made = .Some(value = (ring, mapped = .Mapped(lent = r_back, given = e_back, rings = r_device, entries = e_device), queue = .Queue(tail = 0, pending = 0, seen = 0))))
 };
 
 // A ring of 256 submissions and 512 completions, mapped, with nothing in it.
 // `.None` where the system has none: on macOS, on a kernel before 6.1, or
 // where a call fails.
-public open_ring = function (done: List(Event), host: Host(done))
-    -> (host: Host(append(_, done)), made: Option((ring: Ring, mapped: Mapped(ring), queue: Queue))) {
+public open_ring = function (done: List(Event) = _, host: Host(done) = _)
+    -> (host: Host(append(_, done)) = _, made: Option((ring: Ring, mapped: Mapped(ring), queue: Queue))) {
     match target {
         .Arm64Apple { (made = .None) }
         .X86_64Linux { open_linux() }
@@ -384,7 +384,7 @@ public open_ring = function (done: List(Event), host: Host(done))
 };
 
 // Unmaps the ring and closes it. The kernel cancels what it still holds.
-public close_ring = function (done: List(Event), host: Host(done), ring: Ring, mapped: Mapped(ring)) -> (host: Host(append(_, done))) {
+public close_ring = function (done: List(Event) = _, host: Host(done) = _, ring: Ring, mapped: Mapped(ring)) -> (host: Host(append(_, done)) = _) {
     .Mapped(rings = r_device, lent = r_lent, entries = e_device, given = e_lent) = mapped;
     unmap(at = ring.rings, length = words_size, lent = r_lent, device = r_device);
     unmap(at = ring.entries, length = entries_size, lent = e_lent, device = e_device);
@@ -392,24 +392,24 @@ public close_ring = function (done: List(Event), host: Host(done), ring: Ring, m
 };
 
 // The word at `i` of the region of the rings, loaded once.
-word = function (ring: Ring, mapped: Mapped(ring), i: u64, inside: natural(i) < 3072) -> (mapped, got: u32) {
+word = function (ring: Ring, mapped: Mapped(ring), i: u64, inside: natural(i) < 3072 = _) -> (mapped, got: u32) {
     .Mapped(rings = devices, lent = lent, entries = places, given = given) = mapped;
     got = device.read(at = ring.rings[i].pointer).got;
-    (got, mapped = .Mapped(lent = lent, entries = places, given = given))
+    (mapped = .Mapped(lent, given, entries = places), got)
 };
 
 // The word at `i` of the region of the rings, stored.
-put = function (ring: Ring, mapped: Mapped(ring), i: u64, inside: natural(i) < 3072, value: u32) -> (mapped) {
+put = function (ring: Ring, mapped: Mapped(ring), i: u64, inside: natural(i) < 3072 = _, value: u32) -> (mapped) {
     .Mapped(rings = devices, lent = lent, entries = places, given = given) = mapped;
     device.write(at = ring.rings[i].pointer, value);
-    (mapped = .Mapped(lent = lent, entries = places, given = given))
+    (mapped = .Mapped(lent, given, entries = places))
 };
 
 // The entry at `slot` of the submissions, stored.
-put_entry = function (ring: Ring, mapped: Mapped(ring), slot: u64, inside: natural(slot) < 256, value: Entry) -> (mapped) {
+put_entry = function (ring: Ring, mapped: Mapped(ring), slot: u64, inside: natural(slot) < 256 = _, value: Entry) -> (mapped) {
     .Mapped(rings = devices, lent = lent, entries = places, given = given) = mapped;
     device.write(at = ring.entries[slot].pointer, value);
-    (mapped = .Mapped(rings = devices, lent = lent, given = given))
+    (mapped = .Mapped(lent, given, rings = devices))
 };
 
 // ---- Submissions -----------------------------------------------------------
@@ -440,7 +440,7 @@ longest: u64 = 4294967295;
 length_of = function (size: u64) -> u32 {
     match size < longest {
         .Yes {
-            (to) = wrapping_convert(x = size, sign = .Unsigned, width = .Bits32);
+            (to) = wrapping_convert(sign = .Unsigned, width = .Bits32, x = size);
             to
         }
         .No { 4294967295 }
@@ -487,8 +487,8 @@ span_to = function (start: Instant, until: Instant) -> Span {
         .Yes { whole }
         .No { longest_wait }
     };
-    (to = s) = wrapping_convert(x = seconds, sign = .Signed, width = .Bits64);
-    (to = rest) = wrapping_convert(x = left % 1000000000, sign = .Signed, width = .Bits64);
+    (to = s) = wrapping_convert(sign = .Signed, width = .Bits64, x = seconds);
+    (to = rest) = wrapping_convert(sign = .Signed, width = .Bits64, x = left % 1000000000);
     .Span(seconds = s, nanoseconds = rest)
 };
 
@@ -497,15 +497,15 @@ span_to = function (start: Instant, until: Instant) -> Span {
 // `wait` at 0 waits for nothing. A signal or the end of the span ends the
 // wait with no error: the caller looks at the queue either way.
 public enter = function (
-    done: List(Event),
-    host: Host(done),
-    may: Blocking,
+    done: List(Event) = _,
+    host: Host(done) = _,
+    may: Blocking = _,
     ring: Ring,
-    mapped: Mapped(ring),
+    mapped: Mapped(ring) = _,
     queue: Queue,
     wait: u32,
     until: Instant,
-) -> (host: Host(append(_, done)), may, queue: Queue, result: Result(Unit, Error), mapped) {
+) -> (host: Host(append(_, done)) = _, may = _, queue: Queue, result: Result(Unit, Error), mapped = _) {
     start: Instant = match wait == 0 {
         .Yes { until }
         .No {
@@ -517,9 +517,9 @@ public enter = function (
     };
     span: Span = span_to(start, until);
     argument: Waiting = .Waiting(mask = 0, mask_size = 8, least = 0, span = address(at = span.pointer));
-    (to = submitting) = wrapping_convert(x = queue.pending, sign = .Unsigned, width = .Bits64);
-    (to = waiting) = wrapping_convert(x = wait, sign = .Unsigned, width = .Bits64);
-    (to = number) = wrapping_convert(x = ring.number, sign = .Unsigned, width = .Bits64);
+    (to = submitting) = wrapping_convert(sign = .Unsigned, width = .Bits64, x = queue.pending);
+    (to = waiting) = wrapping_convert(sign = .Unsigned, width = .Bits64, x = wait);
+    (to = number) = wrapping_convert(sign = .Unsigned, width = .Bits64, x = ring.number);
     (result = got) = enter_ring(
         number = call_enter,
         ring = number,
@@ -553,7 +553,7 @@ public enter = function (
         }
         .No {
             // The kernel took `got` entries, at most those that waited.
-            (to = taken) = wrapping_convert(x = got, sign = .Unsigned, width = .Bits32);
+            (to = taken) = wrapping_convert(sign = .Unsigned, width = .Bits32, x = got);
             left: u32 = match taken < queue.pending {
                 .Yes { queue.pending - taken }
                 .No { 0 }
@@ -564,8 +564,8 @@ public enter = function (
 };
 
 // The entries waiting handed to the kernel where `waiting` fill the queue.
-make_room = function (done: List(Event), host: Host(done), may: Blocking, ring: Ring, mapped: Mapped(ring), queue: Queue, waiting: u32)
-    -> (host: Host(append(_, done)), may, queue: Queue, result: Result(Unit, Error), mapped) {
+make_room = function (done: List(Event) = _, host: Host(done) = _, may: Blocking = _, ring: Ring, mapped: Mapped(ring), queue: Queue, waiting: u32)
+    -> (host: Host(append(_, done)) = _, may = _, queue: Queue, result: Result(Unit, Error), mapped = _) {
     match waiting < room {
         .Yes { (queue, result = .Ok(value = .Unit)) }
         .No { enter(ring, queue, wait = 0, until = 0, mapped = mapped) }
@@ -577,28 +577,28 @@ make_room = function (done: List(Event), host: Host(done), may: Blocking, ring: 
 // wait; where it is full still, the entry is not written, and the error is
 // given.
 public submit = function (
-    done: List(Event),
-    host: Host(done),
-    may: Blocking,
+    done: List(Event) = _,
+    host: Host(done) = _,
+    may: Blocking = _,
     ring: Ring,
-    mapped: Mapped(ring),
+    mapped: Mapped(ring) = _,
     queue: Queue,
     entry: Entry,
-) -> (host: Host(append(_, done)), may, queue: Queue, result: Result(Unit, Error), mapped) {
-    (got = taken, mapped = looked) = word(ring, i = submit_head, mapped = mapped);
+) -> (host: Host(append(_, done)) = _, may = _, queue: Queue, result: Result(Unit, Error), mapped) {
+    (got = taken, mapped = looked) = word(ring, mapped, i = submit_head);
     (difference = waiting) = wrapping_difference(a = queue.tail, b = taken);
-    (queue = room_made, result = flushed, mapped = flushed_mapped) = make_room(ring, queue, waiting, mapped = looked);
+    (queue = room_made, result = flushed, mapped = flushed_mapped) = make_room(ring, mapped = looked, queue, waiting);
     .Ok = flushed else { .Error(reason) { (queue = room_made, result = .Error(reason), mapped = flushed_mapped) } };
-    (got = taken_after, mapped = again) = word(ring, i = submit_head, mapped = flushed_mapped);
+    (got = taken_after, mapped = again) = word(ring, mapped = flushed_mapped, i = submit_head);
     (difference = still) = wrapping_difference(a = room_made.tail, b = taken_after);
     .Yes = still < room else { .No { (queue = room_made, result = .Error(reason = .Other(number = busy)), mapped = again) } };
-    (to = tail) = wrapping_convert(x = room_made.tail, sign = .Unsigned, width = .Bits64);
+    (to = tail) = wrapping_convert(sign = .Unsigned, width = .Bits64, x = room_made.tail);
     slot = tail % 256;
-    (mapped = written) = put_entry(ring, slot, value = entry, mapped = again);
-    (to = numbered) = wrapping_convert(x = slot, sign = .Unsigned, width = .Bits32);
-    (mapped = slotted) = put(ring, i = slots + slot, value = numbered, mapped = written);
+    (mapped = written) = put_entry(ring, mapped = again, slot, value = entry);
+    (to = numbered) = wrapping_convert(sign = .Unsigned, width = .Bits32, x = slot);
+    (mapped = slotted) = put(ring, mapped = written, i = slots + slot, value = numbered);
     (sum = next) = wrapping_sum(a = room_made.tail, b = 1);
-    (mapped = told) = put(ring, i = submit_tail, value = next, mapped = slotted);
+    (mapped = told) = put(ring, mapped = slotted, i = submit_tail, value = next);
     (
         queue = .Queue(tail = next, pending = wrapping_sum(a = room_made.pending, b = 1).sum, seen = room_made.seen),
         result = .Ok(value = .Unit),
@@ -614,19 +614,19 @@ public Completion = type { public Completion(key: u64, result: i32) };
 
 // The next completion of the queue, taken off it, or `.None` where there is
 // none. It makes no call.
-public reap = function (ring: Ring, mapped: Mapped(ring), queue: Queue) -> (queue: Queue, got: Option(Completion), mapped) {
-    (got = posted, mapped = looked) = word(ring, i = complete_tail, mapped = mapped);
+public reap = function (ring: Ring, mapped: Mapped(ring) = _, queue: Queue) -> (queue: Queue, got: Option(Completion), mapped) {
+    (got = posted, mapped = looked) = word(ring, mapped, i = complete_tail);
     .No = posted == queue.seen else { .Yes { (queue, got = .None, mapped = looked) } };
-    (to = seen) = wrapping_convert(x = queue.seen, sign = .Unsigned, width = .Bits64);
+    (to = seen) = wrapping_convert(sign = .Unsigned, width = .Bits64, x = queue.seen);
     at = first_completion + seen % 512 * 4;
-    (got = low, mapped = m1) = word(ring, i = at, mapped = looked);
-    (got = high, mapped = m2) = word(ring, i = at + 1, mapped = m1);
-    (got = result, mapped = m3) = word(ring, i = at + 2, mapped = m2);
+    (got = low, mapped = m1) = word(ring, mapped = looked, i = at);
+    (got = high, mapped = m2) = word(ring, mapped = m1, i = at + 1);
+    (got = result, mapped = m3) = word(ring, mapped = m2, i = at + 2);
     (sum = next) = wrapping_sum(a = queue.seen, b = 1);
-    (mapped = m4) = put(ring, i = complete_head, value = next, mapped = m3);
-    (to = wide_low) = wrapping_convert(x = low, sign = .Unsigned, width = .Bits64);
-    (to = wide_high) = wrapping_convert(x = high, sign = .Unsigned, width = .Bits64);
-    (to = signed) = wrapping_convert(x = result, sign = .Signed, width = .Bits32);
+    (mapped = m4) = put(ring, mapped = m3, i = complete_head, value = next);
+    (to = wide_low) = wrapping_convert(sign = .Unsigned, width = .Bits64, x = low);
+    (to = wide_high) = wrapping_convert(sign = .Unsigned, width = .Bits64, x = high);
+    (to = signed) = wrapping_convert(sign = .Signed, width = .Bits32, x = result);
     (
         queue = .Queue(tail = queue.tail, pending = queue.pending, seen = next),
         got = .Some(value = .Completion(key = or(a = shift_left(a = wide_high, b = 32).result, b = wide_low).result, result = signed)),
@@ -636,8 +636,8 @@ public reap = function (ring: Ring, mapped: Mapped(ring), queue: Queue) -> (queu
 
 // Whether the queue of completions holds one the program has not read. It
 // makes no call.
-public posted = function (ring: Ring, mapped: Mapped(ring), queue: Queue) -> (any: u64, mapped) {
-    (got = tail, mapped = looked) = word(ring, i = complete_tail, mapped = mapped);
+public posted = function (ring: Ring, mapped: Mapped(ring) = _, queue: Queue) -> (any: u64, mapped) {
+    (got = tail, mapped = looked) = word(ring, mapped, i = complete_tail);
     match tail == queue.seen {
         .Yes { (any = 0, mapped = looked) }
         .No { (any = 1, mapped = looked) }

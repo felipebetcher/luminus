@@ -6,7 +6,7 @@
 // hand. The builders of orders that run are in decidable_orders.lus.
 
 // The opposite order: a descending sort, a heap of the largest.
-public reversed = function (T: Type = _, order: Order(T) = _) -> Order(T) {
+public reversed = function (T: Type = _, order: Order(T)) -> Order(T) {
     .Order(
         function (a, b) { order.Less(b, a) },
         function (a, less) { order.irreflexive(a, less) },
@@ -30,7 +30,7 @@ public by_key = function (
     T: Type = _,
     K: Type = _,
     key: function (value: T) -> K,
-    key_order: Order(K) = _,
+    key_order: Order(K),
     injective: function (a: T = _, b: T = _, same: key(value = a) == key(value = b)) -> a == b,
 ) -> Order(T) {
     .Order(
@@ -67,7 +67,7 @@ public equal_left_keeps_less = function (T: Type = _, order: Order(T) = _, a: T 
 };
 
 // The order of pairs: the first values decide, and on a tie the second.
-public pair = function (A: Type = _, B: Type = _, first: Order(A) = _, second: Order(B) = _) -> Order((first: A, second: B)) {
+public pair = function (A: Type = _, B: Type = _, first: Order(A), second: Order(B)) -> Order((first: A, second: B)) {
     .Order(
         function (a, b) {
             Or(first.Less(a.first, b.first), (same: a.first == b.first, less: second.Less(a.second, b.second)))
@@ -138,7 +138,7 @@ either_refutes_reverse = function (T: Type = _, order: Order(T) = _, a: T = _, b
 // The partial order of a total order, for a lemma about partial orders. Its
 // `LessOrEqual` is the order's own, and the two laws that tie it to `Less` and
 // `Equal` come from `trichotomy`.
-public partial = function (T: Type = _, order: Order(T) = _) -> PartialOrder(T) {
+public partial = function (T: Type = _, order: Order(T)) -> PartialOrder(T) {
     .PartialOrder(
         order.Less,
         function (a, less) { order.irreflexive(a, less) },
@@ -237,7 +237,7 @@ list_less_is_transitive = function (
                                         .Right(other) {
                                             .Right((
                                                 transitivity(tie.same, other.same),
-                                                self(tie.less, other.less, item = item, a = a_tail, b = b_tail, c = c_tail),
+                                                self(tie.less, other.less, item = item, a = a_tail),
                                             ))
                                         }
                                     }
@@ -259,12 +259,12 @@ list_trichotomy = ghost function (T: Type = _, item: Order(T) = _, a: List(T) = 
         .Nil {
             match b {
                 .Nil { .Equal(proof = .Reflexivity) }
-                .Prepend(b_head, b_tail) { .Less(proof = .Unit) }
+                .Prepend(b_head, b_tail) { .Less }
             }
         }
         .Prepend(a_head, a_tail) {
             match b {
-                .Nil { .Greater(proof = .Unit) }
+                .Nil { .Greater }
                 .Prepend(b_head, b_tail) {
                     match item.trichotomy(a_head, b_head) {
                         .Less(proof = smaller) { .Less(proof = .Left(smaller)) }
@@ -292,12 +292,12 @@ list_trichotomy = ghost function (T: Type = _, item: Order(T) = _, a: List(T) = 
 };
 
 // The order of lists of `T`, lexicographic over the order of their items.
-public list = function (T: Type = _, item: Order(T) = _) -> Order(List(T)) {
+public list = function (T: Type = _, item: Order(T)) -> Order(List(T)) {
     .Order(
         function (a, b) { ListLess(a, b, item = item) },
         function (a, less) { list_less_is_irreflexive(less, item = item, a = a) },
-        function (a, b, c, ab, bc) { list_less_is_transitive(ab, bc, item = item, a = a, b = b, c = c) },
-        function (a, b) { list_trichotomy(item = item, a = a, b = b) },
+        function (a, b, c, ab, bc) { list_less_is_transitive(ab, bc, item = item, a = a) },
+        function (a, b) { list_trichotomy(item = item) },
         function (a, b, no_less) { no_less },
         function (a, b, at_most) { at_most },
         LessOrEqual = function (a, b) { Not(ListLess(b, a, item = item)) },

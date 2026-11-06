@@ -33,8 +33,8 @@ public Short = type { public Closed, public Full, public Stopped(why: Stopped) }
 // two are made one here, where no stop stands.
 
 // A range at one count is the range at a count equal to it.
-range_at_equal_count_is_same_range = function (n: Natural = _, buffer: Pointer(Array(u8, n)), from: Natural, s: Natural = _, t: Natural = _, same: s == t, piece: Pointer(Array(u8, s)) = _, at: Equal(piece, at_offset(buffer, from, count = s)))
-    -> Equal(cast(value = piece, Family = function (c: Natural) -> Type { Pointer(Array(u8, c)) }, equal = same), at_offset(buffer, from, count = t)) {
+range_at_equal_count_is_same_range = function (n: Natural = _, buffer: Pointer(Array(u8, n)), from: Natural, s: Natural = _, t: Natural = _, same: s == t, piece: Pointer(Array(u8, s)) = _, at: Equal(piece, at_offset(buffer, from)))
+    -> Equal(cast(Family = function (c: Natural) -> Type { Pointer(Array(u8, c)) }, value = piece, equal = same), at_offset(buffer, from)) {
     match same {
         .Reflexivity { at }
     }
@@ -55,21 +55,21 @@ cut_from = function (
     piece: Pointer(Array(u8, truncated_difference(size, from))),
     rest: u64,
     whole: rest == truncated_difference(size, from),
-    on: Equal(piece, at_offset(buffer, from, count = truncated_difference(size, from))),
+    on: Equal(piece, at_offset(buffer, from)),
     cells: ghost Array(u8, truncated_difference(size, from)),
     is: cells == drop(from, content),
-    filled: Filled(cells),
+    filled: Filled(cells) = _,
     front: Access(at_offset(buffer, 0, count = from), take(from, content)),
     lent: Access(piece, cells),
 ) {
     rest = size - from;
     (piece, same = sliced) = memory.slice(at = buffer, from, count = rest);
     length_field_counts_items: rest == truncated_difference(size, from) = _;
-    at = cast(value = piece, Family = function (c: Natural) -> Type { Pointer(Array(u8, c)) }, equal = length_field_counts_items);
+    at = cast(Family = function (c: Natural) -> Type { Pointer(Array(u8, c)) }, value = piece, equal = length_field_counts_items);
     on = range_at_equal_count_is_same_range(buffer, from, length_field_counts_items, sliced);
     (left = front, right = back) = memory.cut(at = buffer, k = from, access = access);
-    lent = cast(value = back, Family = function (a: Pointer(Array(u8, truncated_difference(size, from)))) -> tracked Type { Access(a, drop(from, content)) }, equal = symmetry(on));
-    (piece = at, rest, whole = length_field_counts_items, on = on, cells = drop(from, content), is = .Reflexivity, front = front, lent = lent)
+    lent = cast(Family = function (a: Pointer(Array(u8, truncated_difference(size, from)))) -> tracked Type { Access(a, drop(from, content)) }, value = back, equal = symmetry(on));
+    (piece = at, rest, whole = length_field_counts_items, on, cells = drop(from, content), is = .Reflexivity, front, lent)
 };
 
 // The front and a piece cut by `cut_from` mended into the whole buffer, at
@@ -82,13 +82,13 @@ mend_from = function (
     from: u64,
     within: natural(from) <= natural(size),
     piece: Pointer(Array(u8, truncated_difference(size, from))),
-    on: Equal(piece, at_offset(buffer, from, count = truncated_difference(size, from))),
+    on: Equal(piece, at_offset(buffer, from)),
     after: ghost Array(u8, truncated_difference(size, from)),
     still: Filled(after),
     front: Access(at_offset(buffer, 0, count = from), take(from, content)),
     lent: Access(piece, after),
-) -> (now: ghost Array(u8, size), same: now == append(take(from, content), after), filled: Filled(now), access: Access(buffer, now)) {
-    back = cast(value = lent, Family = function (a: Pointer(Array(u8, truncated_difference(size, from)))) -> tracked Type { Access(a, after) }, equal = on);
+) -> (now: ghost Array(u8, size), same: now == append(take(from, content), after), filled: Filled(now) = _, access: Access(buffer, now)) {
+    back = cast(Family = function (a: Pointer(Array(u8, truncated_difference(size, from)))) -> tracked Type { Access(a, after) }, value = lent, equal = on);
     (access = mended) = memory.mend(at = buffer, k = from, within = within, left = front, right = back);
     (now = append(take(from, content), after), same = .Reflexivity, access = mended)
 };
@@ -103,7 +103,7 @@ mend_back = function (
     from: u64,
     within: natural(from) <= natural(size),
     piece: Pointer(Array(u8, truncated_difference(size, from))),
-    on: Equal(piece, at_offset(buffer, from, count = truncated_difference(size, from))),
+    on: Equal(piece, at_offset(buffer, from)),
     cells: ghost Array(u8, truncated_difference(size, from)),
     is: cells == drop(from, content),
     still: Filled(cells),
@@ -111,9 +111,9 @@ mend_back = function (
     lent: Access(piece, cells),
 ) -> (access: Access(buffer, content)) {
     .Reflexivity = is;
-    (same = joined, access = mended) = mend_from(size, buffer, from, piece, content = content, full = full, within = within, on = on, after = cells, still = still, front = front, lent = lent);
+    (same = joined, access = mended) = mend_from(size, buffer, content, full, from, within, piece, on, after = cells, still, front, lent);
     .Reflexivity = joined;
-    (access = cast(value = mended, Family = function (c: Array(u8, size)) -> tracked Type { Access(buffer, c) }, equal = equal_contents_give_equal_arrays(take_then_drop_rebuild_list(from, items = content), n = size)))
+    (access = cast(Family = function (c: Array(u8, size)) -> tracked Type { Access(buffer, c) }, value = mended, equal = equal_contents_give_equal_arrays(take_then_drop_rebuild_list(from, items = content), n = size)))
 };
 
 // ---- write_all ----------------------------------------------------------------
@@ -122,7 +122,7 @@ mend_back = function (
 // `at` is `sent` again: the code after a stop names it, and not the state of
 // the loop.
 remaining = function (size: u64, count: u64, sent: u64, within: natural(count) <= natural(size), below: natural(sent) <= natural(count))
-    -> (at: u64, left: u64, since: natural(sent) <= natural(at), below: natural(at) <= natural(count), ends: at + left <= count, fits: left <= truncated_difference(size, at), inside: natural(at) <= natural(size)) {
+    -> (at: u64, left: u64, since: natural(sent) <= natural(at) = _, below: natural(at) <= natural(count) = _, ends: at + left <= count = _, fits: left <= truncated_difference(size, at) = _, inside: natural(at) <= natural(size) = _) {
     left = count - sent;
     (at = sent, left)
 };
@@ -131,15 +131,15 @@ remaining = function (size: u64, count: u64, sent: u64, within: natural(count) <
 // left: never past `count`, and past `start`, where the turn began.
 advance = function (
     count: u64,
-    start: ghost u64,
+    start: ghost u64 = _,
     sent: u64,
     left: u64,
     written: u64,
     since: natural(start) <= natural(sent),
     ends: sent + left <= count,
     wrote: natural(written) <= natural(left),
-    some: 0 < natural(written),
-) -> (next: u64, below: natural(next) <= natural(count), up: natural(start) < natural(next)) {
+    some: 0 < natural(written) = _,
+) -> (next: u64, below: natural(next) <= natural(count) = _, up: natural(start) < natural(next) = _) {
     (next = sent + written)
 };
 
@@ -159,26 +159,26 @@ public write_all = async function (
     bound: Bound,
     open: Open(file, waits),
     access: Access(buffer, cells),
-) -> (sent: u64, result: Result(Unit, Short), below: natural(sent) <= natural(count), open: Open(file, waits), access: Access(buffer, cells)) {
+) -> (sent: u64, result: Result(Unit, Short), below: natural(sent) <= natural(count) = _, open: Open(file, waits), access: Access(buffer, cells)) {
     loop (sent: u64 = 0, below: natural(sent) <= natural(count), ran: List(Event) = .Nil, host: Host(append(ran, done)), usable: Open(file, waits), whole: Access(buffer, cells)) {
         .Yes = sent < count else { .No { (sent, result = .Ok(value = .Unit), open = usable, access = whole) } };
-        (at, left, since = since, below = kept, ends = ends, fits = fits, inside = inside) = remaining(size, count, sent, within = within, below = below);
+        (at, left, since = since, below = kept, ends = ends, fits = fits, inside = inside) = remaining(size, count, sent, within, below);
         (piece, on = on, cells = part, is = is, filled = filled, front = front, lent = lent) =
-            cut_from(size, buffer, from = at, content = cells, full = full, access = whole, within = inside);
+            cut_from(size, buffer, content = cells, full, access = whole, from = at, within = inside);
         asked: Request = .Request(
-            operation = .Write(file, buffer = piece, count = left, waits = waits, open = usable, nonblocking = nonblocking, n = truncated_difference(size, at), cells = part, access = lent, within = fits, full = filled),
+            operation = .Write(file, waits, open = usable, nonblocking, n = truncated_difference(size, at), buffer = piece, cells = part, access = lent, count = left, within = fits, full = filled),
             bound,
         );
         reply = asked.await;
         .Write(result = went, open = back, access = given) = reply;
-        (access = again) = mend_back(size, buffer, from = at, piece, content = cells, full = full, within = inside, on = on, cells = part, is = is, still = filled, front = front, lent = given);
+        (access = again) = mend_back(size, buffer, content = cells, full, from = at, within = inside, piece, on, cells = part, is, still = filled, front, lent = given);
         .Ok(value = .Wrote(written, below = wrote)) = went else {
-            .Error(reason) { (sent = at, result = .Error(reason = .Stopped(why = reason)), below = kept, open = back, access = again) }
+            .Error(reason) { (sent = at, result = .Error(reason = .Stopped(why = reason)), open = back, access = again, below = kept) }
         };
         .Yes = 0 < written else {
-            .No { (sent = at, result = .Error(reason = .Closed), below = kept, open = back, access = again) }
+            .No { (sent = at, result = .Error(reason = .Closed), open = back, access = again, below = kept) }
         };
-        (next, below = under, up = up) = advance(count, sent = at, left, written, since = since, ends = ends, wrote = wrote);
+        (next, below = under, up = up) = advance(count, sent = at, left, written, since, ends, wrote);
         self(sent = next, below = under, usable = back, whole = again)
     }
 };
@@ -188,14 +188,14 @@ public write_all = async function (
 // The count read so far, again, and the buffer at a content of its own name:
 // the code after a stop names these, and not the states of the loop.
 place = function (size: u64, got: u64, below: natural(got) <= natural(size))
-    -> (at: u64, left: u64, since: natural(got) <= natural(at), below: natural(at) <= natural(size), ends: at + left == size) {
+    -> (at: u64, left: u64, since: natural(got) <= natural(at) = _, below: natural(at) <= natural(size) = _, ends: at + left == size = _) {
     left = size - got;
     (at = got, left)
 };
 
 hold = function (size: u64, buffer: Pointer(Array(u8, size)), content: ghost Array(u8, size), full: Filled(content), access: Access(buffer, content))
-    -> (now: ghost Array(u8, size), filled: Filled(now), access: Access(buffer, now)) {
-    (now = content, access = access)
+    -> (now: ghost Array(u8, size), filled: Filled(now) = _, access: Access(buffer, now)) {
+    (now = content, access)
 };
 
 // The count read after `count` more bytes came into the cells from `at`: no
@@ -208,10 +208,10 @@ grown = function (
     long: length(fresh) == count,
     fits: length(fresh) <= truncated_difference(size, at),
     inside: natural(at) <= natural(size),
-    start: ghost u64,
+    start: ghost u64 = _,
     since: natural(start) <= natural(at),
-    some: 0 < natural(count),
-) -> (got: u64, below: natural(got) <= natural(size), up: natural(start) < natural(got)) {
+    some: 0 < natural(count) = _,
+) -> (got: u64, below: natural(got) <= natural(size) = _, up: natural(start) < natural(got) = _) {
     (got = at + count)
 };
 
@@ -234,9 +234,9 @@ public read_exact = async function (
 ) -> (
     got: u64,
     result: Result(Unit, Short),
-    below: natural(got) <= natural(size),
+    below: natural(got) <= natural(size) = _,
     after: ghost Array(u8, size),
-    full: Filled(after),
+    full: Filled(after) = _,
     open: Open(file, waits),
     access: Access(buffer, after),
 ) {
@@ -251,34 +251,34 @@ public read_exact = async function (
         whole: Access(buffer, content),
     ) {
         .Yes = have < size else { .No { (got = have, result = .Ok(value = .Unit), after = content, open = usable, access = whole) } };
-        (at, left, since = since, below = kept) = place(size, got = have, below = below);
-        (now = held, filled = held_full, access = holding) = hold(size, buffer, content = content, full = full, access = whole);
+        (at, left, since = since, below = kept) = place(size, got = have, below);
+        (now = held, filled = held_full, access = holding) = hold(size, buffer, content, full, access = whole);
         (piece, rest, whole = length_field_counts_items, on = on, cells = cells, filled = filled, front = front, lent = lent) =
-            cut_from(size, buffer, from = at, content = held, full = held_full, access = holding, within = kept);
+            cut_from(size, buffer, content = held, full = held_full, access = holding, from = at, within = kept);
         asked: Request = .Request(
-            operation = .Read(file, buffer = piece, size = rest, waits = waits, open = usable, nonblocking = nonblocking, n = truncated_difference(size, at), before = cells, access = lent, whole = length_field_counts_items, full = filled),
+            operation = .Read(file, waits, open = usable, nonblocking, n = truncated_difference(size, at), buffer = piece, before = cells, access = lent, size = rest, whole = length_field_counts_items, full = filled),
             bound,
         );
         reply = asked.await;
         match reply {
             .Read(result = came, fresh = fresh, open = back, within = fits, after = now, access = given, still = still) {
                 (now = next, filled = next_full, access = again) =
-                    mend_from(size, buffer, from = at, piece, content = held, full = held_full, within = kept, on = on, after = now, still = still, front = front, lent = given);
+                    mend_from(size, buffer, content = held, full = held_full, from = at, within = kept, piece, on, after = now, still, front, lent = given);
                 .Ok(value = .Came(count = k, long = counted_k)) = came else {
                     .Error(reason) {
-                        (got = at, result = .Error(reason = .Stopped(why = .Failed(error = reason))), below = kept, after = next, full = next_full, open = back, access = again)
+                        (got = at, result = .Error(reason = .Stopped(why = .Failed(error = reason))), after = next, open = back, access = again, below = kept, full = next_full)
                     }
                 };
                 .Yes = 0 < k else {
-                    .No { (got = at, result = .Error(reason = .Closed), below = kept, after = next, full = next_full, open = back, access = again) }
+                    .No { (got = at, result = .Error(reason = .Closed), after = next, open = back, access = again, below = kept, full = next_full) }
                 };
-                (got = more, below = under, up = up) = grown(size, at, count = k, fresh = fresh, long = counted_k, fits = fits, inside = kept, since = since);
+                (got = more, below = under, up = up) = grown(size, at, count = k, fresh, long = counted_k, fits, inside = kept, since);
                 self(have = more, below = under, content = next, full = next_full, usable = back, whole = again)
             }
             .ReadStopped(why, open = back, after = left_at, access = given, still = left_full) {
                 (now = same, filled = same_full, access = again) =
-                    mend_from(size, buffer, from = at, piece, content = held, full = held_full, within = kept, on = on, after = left_at, still = left_full, front = front, lent = given);
-                (got = at, result = .Error(reason = .Stopped(why)), below = kept, after = same, full = same_full, open = back, access = again)
+                    mend_from(size, buffer, content = held, full = held_full, from = at, within = kept, piece, on, after = left_at, still = left_full, front, lent = given);
+                (got = at, result = .Error(reason = .Stopped(why)), after = same, open = back, access = again, below = kept, full = same_full)
             }
         }
     }
@@ -298,7 +298,7 @@ find = function (
     to: u64,
     ends: natural(to) <= natural(size),
     delimiter: u8,
-) -> (found: Option((at: u64, inside: natural(at) < natural(to))), access: Access(buffer, content)) {
+) -> (found: Option((at: u64, inside: natural(at) < natural(to) = _)), access: Access(buffer, content) = _) {
     loop (i: u64 = from) {
         .Yes = i < to else { .No { (found = .None) } };
         match buffer[i] == delimiter {
@@ -311,7 +311,7 @@ find = function (
 // The length of a line whose delimiter is at `at`, before `have`: the
 // delimiter is its last byte.
 line_of = function (have: u64, at: u64, inside: natural(at) < natural(have))
-    -> (line: u64, within: natural(line) <= natural(have)) {
+    -> (line: u64, within: natural(line) <= natural(have) = _) {
     (line = at + 1)
 };
 
@@ -338,9 +338,9 @@ public read_line = async function (
 ) -> (
     filled: u64,
     result: Result((line: u64, within: natural(line) <= natural(filled)), Short),
-    below: natural(filled) <= natural(size),
+    below: natural(filled) <= natural(size) = _,
     after: ghost Array(u8, size),
-    full: Filled(after),
+    full: Filled(after) = _,
     open: Open(file, waits),
     access: Access(buffer, after),
 ) {
@@ -355,42 +355,42 @@ public read_line = async function (
         usable: Open(file, waits),
         whole: Access(buffer, content),
     ) {
-        (found, access = looked) = find(size, buffer, from = scanned, to = have, delimiter, content = content, full = full, access = whole, ends = below);
+        (found, access = looked) = find(size, buffer, content, full, access = whole, from = scanned, to = have, ends = below, delimiter);
         .None = found else {
             .Some(value = (at, inside = before)) {
                 (line, within = within) = line_of(have, at, inside = before);
-                (filled = have, result = .Ok(value = (line, within = within)), after = content, open = usable, access = looked)
+                (filled = have, result = .Ok(value = (line, within)), after = content, open = usable, access = looked)
             }
         };
         .Yes = have < size else { .No { (filled = have, result = .Error(reason = .Full), after = content, open = usable, access = looked) } };
-        (at, left, since = since, below = kept) = place(size, got = have, below = below);
-        (now = kept_content, filled = kept_full, access = holding) = hold(size, buffer, content = content, full = full, access = looked);
+        (at, left, since = since, below = kept) = place(size, got = have, below);
+        (now = kept_content, filled = kept_full, access = holding) = hold(size, buffer, content, full, access = looked);
         (piece, rest, whole = length_field_counts_items, on = on, cells = cells, filled = filled, front = front, lent = lent) =
-            cut_from(size, buffer, from = at, content = kept_content, full = kept_full, access = holding, within = kept);
+            cut_from(size, buffer, content = kept_content, full = kept_full, access = holding, from = at, within = kept);
         asked: Request = .Request(
-            operation = .Read(file, buffer = piece, size = rest, waits = waits, open = usable, nonblocking = nonblocking, n = truncated_difference(size, at), before = cells, access = lent, whole = length_field_counts_items, full = filled),
+            operation = .Read(file, waits, open = usable, nonblocking, n = truncated_difference(size, at), buffer = piece, before = cells, access = lent, size = rest, whole = length_field_counts_items, full = filled),
             bound,
         );
         reply = asked.await;
         match reply {
             .Read(result = came, fresh = fresh, open = back, within = fits, after = now, access = given, still = still) {
                 (now = next, filled = next_full, access = again) =
-                    mend_from(size, buffer, from = at, piece, content = kept_content, full = kept_full, within = kept, on = on, after = now, still = still, front = front, lent = given);
+                    mend_from(size, buffer, content = kept_content, full = kept_full, from = at, within = kept, piece, on, after = now, still, front, lent = given);
                 .Ok(value = .Came(count = k, long = counted_k)) = came else {
                     .Error(reason) {
-                        (filled = at, result = .Error(reason = .Stopped(why = .Failed(error = reason))), below = kept, after = next, full = next_full, open = back, access = again)
+                        (filled = at, result = .Error(reason = .Stopped(why = .Failed(error = reason))), after = next, open = back, access = again, below = kept, full = next_full)
                     }
                 };
                 .Yes = 0 < k else {
-                    .No { (filled = at, result = .Error(reason = .Closed), below = kept, after = next, full = next_full, open = back, access = again) }
+                    .No { (filled = at, result = .Error(reason = .Closed), after = next, open = back, access = again, below = kept, full = next_full) }
                 };
-                (got = more, below = under, up = up) = grown(size, at, count = k, fresh = fresh, long = counted_k, fits = fits, inside = kept, since = since);
+                (got = more, below = under, up = up) = grown(size, at, count = k, fresh, long = counted_k, fits, inside = kept, since);
                 self(scanned = at, have = more, below = under, content = next, full = next_full, usable = back, whole = again)
             }
             .ReadStopped(why, open = back, after = left_at, access = given, still = left_full) {
                 (now = same, filled = same_full, access = again) =
-                    mend_from(size, buffer, from = at, piece, content = kept_content, full = kept_full, within = kept, on = on, after = left_at, still = left_full, front = front, lent = given);
-                (filled = at, result = .Error(reason = .Stopped(why)), below = kept, after = same, full = same_full, open = back, access = again)
+                    mend_from(size, buffer, content = kept_content, full = kept_full, from = at, within = kept, piece, on, after = left_at, still = left_full, front, lent = given);
+                (filled = at, result = .Error(reason = .Stopped(why)), after = same, open = back, access = again, below = kept, full = same_full)
             }
         }
     }

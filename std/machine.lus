@@ -132,7 +132,7 @@ public external integer_injective: function (
 sum_with_one_is_successor = function (n: Natural = _) -> n + 1 == Natural.Successor(n) {
     match n {
         .Zero { .Reflexivity }
-        .Successor(m) { congruence(function (k) { Natural.Successor(k) }, self(n = m)) }
+        .Successor(m) { congruence(function (k) { Natural.Successor(k) }, self()) }
     }
 };
 
@@ -142,11 +142,11 @@ sum_with_one_is_successor = function (n: Natural = _) -> n + 1 == Natural.Succes
 public unsigned_value_is_below_power_of_two = function (width: Width = _, x: MachineInteger(.Unsigned, width))
     -> x < power_of_two(bits(width)) {
     below = cast(
-        value = integer_range_high(x),
         Family = function (v: Integer) -> Type { v < .NonNegative(power_of_two(bits(width))) },
+        value = integer_range_high(x),
         equal = integer_natural(x),
     );
-    cast(value = below, Family = function (k) { k <= power_of_two(bits(width)) }, equal = sum_with_one_is_successor(n = x))
+    cast(Family = function (k) { k <= power_of_two(bits(width)) }, value = below, equal = sum_with_one_is_successor(n = x))
 };
 
 // integer_injective over nat on an unsigned type: two equal numbers are two equal
@@ -410,8 +410,8 @@ public ShiftedRight = function (
 
 // a + b, given that it fits.
 external machine_integer_sum: function (
-    sign: constant Sign,
-    width: constant Width,
+    sign: constant Sign = _,
+    width: constant Width = _,
     a: MachineInteger(sign, width),
     b: MachineInteger(sign, width),
     fits: Fits(.Sum, a, b),
@@ -420,8 +420,8 @@ external machine_integer_sum: function (
 
 // a - b, given that it fits: on an unsigned type, that b is not above a.
 external machine_integer_difference: function (
-    sign: constant Sign,
-    width: constant Width,
+    sign: constant Sign = _,
+    width: constant Width = _,
     a: MachineInteger(sign, width),
     b: MachineInteger(sign, width),
     fits: Fits(.Difference, a, b),
@@ -432,8 +432,8 @@ external machine_integer_difference: function (
 // atom to a hole: it takes a proof in scope that bounds it, or the program
 // calls mul_checked.
 external machine_integer_product: function (
-    sign: constant Sign,
-    width: constant Width,
+    sign: constant Sign = _,
+    width: constant Width = _,
     a: MachineInteger(sign, width),
     b: MachineInteger(sign, width),
     fits: Fits(.Product, a, b),
@@ -443,8 +443,8 @@ external machine_integer_product: function (
 // a / b and a % b. On a signed type the quotient is rounded towards zero and
 // the remainder has the sign of `a`.
 external machine_integer_quotient: function (
-    sign: constant Sign,
-    width: constant Width,
+    sign: constant Sign = _,
+    width: constant Width = _,
     a: MachineInteger(sign, width),
     b: MachineInteger(sign, width),
     not_zero: NotZero(b),
@@ -452,8 +452,8 @@ external machine_integer_quotient: function (
 ) -> (quotient: MachineInteger(sign, width), same: Is(.Quotient, quotient, a, b));
 
 external machine_integer_remainder: function (
-    sign: constant Sign,
-    width: constant Width,
+    sign: constant Sign = _,
+    width: constant Width = _,
     a: MachineInteger(sign, width),
     b: MachineInteger(sign, width),
     not_zero: NotZero(b),
@@ -464,8 +464,8 @@ external machine_integer_remainder: function (
 // nothing. Each equation is over `bitwise` of the prelude, which a hole reads
 // as an atom.
 public external and: function (
-    sign: constant Sign,
-    width: constant Width,
+    sign: constant Sign = _,
+    width: constant Width = _,
     a: MachineInteger(sign, width),
     b: MachineInteger(sign, width),
 ) -> (
@@ -474,8 +474,8 @@ public external and: function (
 );
 
 public external or: function (
-    sign: constant Sign,
-    width: constant Width,
+    sign: constant Sign = _,
+    width: constant Width = _,
     a: MachineInteger(sign, width),
     b: MachineInteger(sign, width),
 ) -> (
@@ -484,8 +484,8 @@ public external or: function (
 );
 
 public external xor: function (
-    sign: constant Sign,
-    width: constant Width,
+    sign: constant Sign = _,
+    width: constant Width = _,
     a: MachineInteger(sign, width),
     b: MachineInteger(sign, width),
 ) -> (
@@ -497,24 +497,24 @@ public external xor: function (
 // width. The bits that a shift left pushes past the width are lost. A shift right of a signed integer
 // keeps its sign: it is the quotient by pow2 of the count, rounded down.
 public external shift_left: function (
-    sign: constant Sign,
-    width: constant Width,
+    sign: constant Sign = _,
+    width: constant Width = _,
     a: MachineInteger(sign, width),
     b: MachineInteger(sign, width),
-    counts: Counts(b),
-    shifts: Shifts(b),
+    counts: Counts(b) = _,
+    shifts: Shifts(b) = _,
 ) -> (
     result: MachineInteger(sign, width),
     same: pattern(result) == natural_total_remainder(pattern(a) * power_of_two(shift(b)), power_of_two(bits(width))),
 );
 
 public external shift_right: function (
-    sign: constant Sign,
-    width: constant Width,
+    sign: constant Sign = _,
+    width: constant Width = _,
     a: MachineInteger(sign, width),
     b: MachineInteger(sign, width),
-    counts: Counts(b),
-    shifts: Shifts(b),
+    counts: Counts(b) = _,
+    shifts: Shifts(b) = _,
 ) -> (result: MachineInteger(sign, width), same: ShiftedRight(result, a, b));
 
 // One comparison. The proof or the refutation is free: Dec is a tag. `a > b`
@@ -553,8 +553,8 @@ external decide_machine_integer_not_equal: function (
 // called by name: no operator wraps.
 
 public external wrapping_sum: function (
-    sign: constant Sign,
-    width: constant Width,
+    sign: constant Sign = _,
+    width: constant Width = _,
     a: MachineInteger(sign, width),
     b: MachineInteger(sign, width),
 ) -> (
@@ -563,8 +563,8 @@ public external wrapping_sum: function (
 );
 
 public external wrapping_difference: function (
-    sign: constant Sign,
-    width: constant Width,
+    sign: constant Sign = _,
+    width: constant Width = _,
     a: MachineInteger(sign, width),
     b: MachineInteger(sign, width),
 ) -> (
@@ -573,8 +573,8 @@ public external wrapping_difference: function (
 );
 
 public external wrapping_product: function (
-    sign: constant Sign,
-    width: constant Width,
+    sign: constant Sign = _,
+    width: constant Width = _,
     a: MachineInteger(sign, width),
     b: MachineInteger(sign, width),
 ) -> (
@@ -589,15 +589,15 @@ public external wrapping_product: function (
 // the other with no rule of its own.
 
 public external checked_sum: function (
-    sign: constant Sign,
-    width: constant Width,
+    sign: constant Sign = _,
+    width: constant Width = _,
     a: MachineInteger(sign, width),
     b: MachineInteger(sign, width),
 ) -> Result((sum: MachineInteger(sign, width), same: Is(.Sum, sum, a, b)), Misses(.Sum, a, b));
 
 public external checked_difference: function (
-    sign: constant Sign,
-    width: constant Width,
+    sign: constant Sign = _,
+    width: constant Width = _,
     a: MachineInteger(sign, width),
     b: MachineInteger(sign, width),
 ) -> Result((difference: MachineInteger(sign, width), same: Is(.Difference, difference, a, b)), Misses(.Difference, a, b));
@@ -610,8 +610,8 @@ public external checked_product: function (
 ) -> Result((product: MachineInteger(sign, width), same: Is(.Product, product, a, b)), Misses(.Product, a, b));
 
 public external checked_quotient: function (
-    sign: constant Sign,
-    width: constant Width,
+    sign: constant Sign = _,
+    width: constant Width = _,
     a: MachineInteger(sign, width),
     b: MachineInteger(sign, width),
 ) -> Result(
@@ -698,7 +698,7 @@ public Maximum = function (
     }
 };
 
-public external not: function (sign: constant Sign, width: constant Width, a: MachineInteger(sign, width))
+public external not: function (sign: constant Sign = _, width: constant Width = _, a: MachineInteger(sign, width))
     -> (result: MachineInteger(sign, width), same: Complement(result, a));
 
 // The three counts of the bits of `a`. Each has the type of `a`, so it is a
@@ -711,13 +711,13 @@ public external count_leading_zeros: function (sign: constant Sign, width: const
     same: integer(count) == .NonNegative(leading_zeros(bits(width), pattern(a))),
 );
 
-public external count_trailing_zeros: function (sign: constant Sign, width: constant Width, a: MachineInteger(sign, width)) -> (
+public external count_trailing_zeros: function (sign: constant Sign = _, width: constant Width = _, a: MachineInteger(sign, width)) -> (
     count: MachineInteger(sign, width),
     same: integer(count) == .NonNegative(trailing_zeros(bits(width), pattern(a))),
 );
 
 // The bytes of `a` in the other order, and its bits in the other order.
-public external swap_bytes: function (sign: constant Sign, width: constant Width, a: MachineInteger(sign, width)) -> (
+public external swap_bytes: function (sign: constant Sign = _, width: constant Width = _, a: MachineInteger(sign, width)) -> (
     result: MachineInteger(sign, width),
     same: pattern(result) == reverse_digits(8, natural_total_quotient(bits(width), 8), pattern(a)),
 );
@@ -822,26 +822,26 @@ public external difference_with_borrow: function (
 // source. Its value is that of the source modulo pow2 of the width.
 
 public external convert: function (
-    from_sign: constant Sign,
-    from_width: constant Width,
+    from_sign: constant Sign = _,
+    from_width: constant Width = _,
     sign: constant Sign,
     width: constant Width,
     x: MachineInteger(from_sign, from_width),
-    fits: range_low(sign, width) <= x,
-    under: x < range_high(sign, width),
+    fits: range_low(sign, width) <= x = _,
+    under: x < range_high(sign, width) = _,
 ) -> (to: MachineInteger(sign, width), same: integer(to) == integer(x));
 
 public external checked_convert: function (
-    from_sign: constant Sign,
-    from_width: constant Width,
+    from_sign: constant Sign = _,
+    from_width: constant Width = _,
     sign: constant Sign,
     width: constant Width,
     x: MachineInteger(from_sign, from_width),
 ) -> Option((to: MachineInteger(sign, width), same: integer(to) == integer(x)));
 
 public external wrapping_convert: function (
-    from_sign: constant Sign,
-    from_width: constant Width,
+    from_sign: constant Sign = _,
+    from_width: constant Width = _,
     sign: constant Sign,
     width: constant Width,
     x: MachineInteger(from_sign, from_width),
@@ -947,7 +947,7 @@ neither_below_nor_equal_is_above = function (
         }
         .Signed {
             not_below: Not(integer(a) < integer(b)) = not_less;
-            apart: integer(a) != integer(b) = function (same) { differ(integer_injective(same, a = a, b = b)) };
+            apart: integer(a) != integer(b) = function (same) { differ(integer_injective(same)) };
             above: integer(b) < integer(a) = _;
             above
         }
@@ -956,8 +956,8 @@ neither_below_nor_equal_is_above = function (
 
 // At most two comparisons.
 decide_order_of_machine_integer = function (
-    sign: constant Sign,
-    width: constant Width,
+    sign: constant Sign = _,
+    width: constant Width = _,
     a: MachineInteger(sign, width),
     b: MachineInteger(sign, width),
 ) -> Comparison(a < b, a == b, b < a) {
@@ -989,7 +989,6 @@ public order_of_machine_integer = function (sign: constant Sign = _, width: cons
 public decidable_order_of_machine_integer = function (sign: constant Sign, width: constant Width)
     -> DecidableOrder(MachineInteger(sign, width)) {
     .DecidableOrder(
-        decide = function (a, b) { decide_order_of_machine_integer(a, b) },
         order = .Order(
             Less,
             function (a, less) { machine_integer_less_is_irreflexive(a, less) },
@@ -999,6 +998,7 @@ public decidable_order_of_machine_integer = function (sign: constant Sign, width
             function (a, b, at_most) { at_most_gives_not_below(a, b, at_most) },
             LessOrEqual = LessOrEqual,
         ),
+        decide = function (a, b) { decide_order_of_machine_integer(a, b) },
     )
 };
 
@@ -1009,14 +1009,14 @@ public decidable_equality_of_machine_integer = function (sign: constant Sign, wi
 
 public addition_of_machine_integer = function (sign: constant Sign, width: constant Width) -> Addition(MachineInteger(sign, width)) {
     .Addition(
-        sum = function (a, b, owes = (fits, under)) { machine_integer_sum(a, b, fits = fits, under = under).sum },
+        sum = function (a, b, owes = (fits, under)) { machine_integer_sum(a, b, fits, under).sum },
         Owes = function (a, b) { (fits: Fits(.Sum, a, b), under: Under(.Sum, a, b)) },
     )
 };
 
 public subtraction_of_machine_integer = function (sign: constant Sign, width: constant Width) -> Subtraction(MachineInteger(sign, width)) {
     .Subtraction(
-        difference = function (a, b, owes = (fits, under)) { machine_integer_difference(a, b, fits = fits, under = under).difference },
+        difference = function (a, b, owes = (fits, under)) { machine_integer_difference(a, b, fits, under).difference },
         Owes = function (a, b) { (fits: Fits(.Difference, a, b), under: Under(.Difference, a, b)) },
     )
 };
@@ -1024,7 +1024,7 @@ public subtraction_of_machine_integer = function (sign: constant Sign, width: co
 public multiplication_of_machine_integer = function (sign: constant Sign, width: constant Width)
     -> Multiplication(MachineInteger(sign, width)) {
     .Multiplication(
-        product = function (a, b, owes = (fits, under)) { machine_integer_product(a, b, fits = fits, under = under).product },
+        product = function (a, b, owes = (fits, under)) { machine_integer_product(a, b, fits, under).product },
         Owes = function (a, b) { (fits: Fits(.Product, a, b), under: Under(.Product, a, b)) },
     )
 };
@@ -1033,37 +1033,37 @@ public multiplication_of_machine_integer = function (sign: constant Sign, width:
 // divisor is not zero, and on a signed type the one quotient that does not
 // fit is not asked.
 exact_quotient = function (
-    sign: constant Sign,
-    width: constant Width,
+    sign: constant Sign = _,
+    width: constant Width = _,
     a: MachineInteger(sign, width),
     b: MachineInteger(sign, width),
     owes: (nonzero: NotZero(b), divides: Divides(a, b)),
 ) -> MachineInteger(sign, width) {
     (nonzero, divides) = owes;
-    machine_integer_quotient(a, b, not_zero = nonzero, divides = divides).quotient
+    machine_integer_quotient(a, b, not_zero = nonzero, divides).quotient
 };
 
 exact_remainder = function (
-    sign: constant Sign,
-    width: constant Width,
+    sign: constant Sign = _,
+    width: constant Width = _,
     a: MachineInteger(sign, width),
     b: MachineInteger(sign, width),
     owes: (nonzero: NotZero(b), divides: Divides(a, b)),
 ) -> MachineInteger(sign, width) {
     (nonzero, divides) = owes;
-    machine_integer_remainder(a, b, not_zero = nonzero, divides = divides).remainder
+    machine_integer_remainder(a, b, not_zero = nonzero, divides).remainder
 };
 
 public division_of_machine_integer = function (sign: constant Sign, width: constant Width) -> Division(MachineInteger(sign, width)) {
     .Division(
-        quotient = function (a, b, owes = owes) { exact_quotient(a, b, owes = owes) },
+        quotient = function (a, b, owes = owes) { exact_quotient(a, b, owes) },
         Owes = function (a, b) { (nonzero: NotZero(b), divides: Divides(a, b)) },
     )
 };
 
 public remainder_of_machine_integer = function (sign: constant Sign, width: constant Width) -> Remainder(MachineInteger(sign, width)) {
     .Remainder(
-        remainder = function (a, b, owes = owes) { exact_remainder(a, b, owes = owes) },
+        remainder = function (a, b, owes = owes) { exact_remainder(a, b, owes) },
         Owes = function (a, b) { (nonzero: NotZero(b), divides: Divides(a, b)) },
     )
 };

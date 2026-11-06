@@ -153,13 +153,13 @@ public rational_fraction_rebuilds_rational = function (x: Rational = _) -> ratio
         .Positive(p) {
             transitivity(
                 positive_fraction_is_positive_part(part_top(p), part_bottom(p), part_top_is_positive(p)),
-                congruence(function (q) { Rational.Positive(q) }, part_fraction_rebuilds_part(p = p)),
+                congruence(function (q) { Rational.Positive(q) }, part_fraction_rebuilds_part()),
             )
         }
         .Negative(p) {
             transitivity(
                 negative_fraction_is_negative_part(part_top(p), part_bottom(p), part_top_is_positive(p)),
-                congruence(function (q) { Rational.Negative(q) }, part_fraction_rebuilds_part(p = p)),
+                congruence(function (q) { Rational.Negative(q) }, part_fraction_rebuilds_part()),
             )
         }
     }
@@ -457,7 +457,7 @@ public rational_sum_with_zero_is_itself = function (x: Rational = _) -> rational
     bottoms: rational_bottom(x) * 1 == rational_bottom(x) = _;
     transitivity(
         congruence(function (n) { rational_fraction(n, rational_bottom(x) * 1) }, tops),
-        transitivity(congruence(function (m) { rational_fraction(rational_top(x), m) }, bottoms), rational_fraction_rebuilds_rational(x = x)),
+        transitivity(congruence(function (m) { rational_fraction(rational_top(x), m) }, bottoms), rational_fraction_rebuilds_rational()),
     )
 };
 
@@ -535,7 +535,7 @@ public rational_product_by_one_is_itself = function (x: Rational = _) -> rationa
     bottoms: rational_bottom(x) * 1 == rational_bottom(x) = _;
     transitivity(
         congruence(function (n) { rational_fraction(n, rational_bottom(x) * 1) }, tops),
-        transitivity(congruence(function (m) { rational_fraction(rational_top(x), m) }, bottoms), rational_fraction_rebuilds_rational(x = x)),
+        transitivity(congruence(function (m) { rational_fraction(rational_top(x), m) }, bottoms), rational_fraction_rebuilds_rational()),
     )
 };
 
@@ -627,7 +627,7 @@ public rational_product_distributes_over_sum = function (x: Rational, y: Rationa
 // x / y times y is x, for y not zero.
 public rational_product_with_inverse_is_one = function (x: Rational, some: x != .Zero) -> rational_product(x, rational_inverse(x)) == rational_of_integer(1) {
     match x {
-        .Zero { absurd(e = some(.Reflexivity)) }
+        .Zero { absurd() }
         .Positive(p) {
             T = part_top(p);
             B = part_bottom(p);
@@ -665,7 +665,7 @@ public rational_quotient_times_divisor_is_dividend = function (x: Rational = _, 
         rational_product_is_associative(x, rational_inverse(y), y),
         transitivity(
             congruence(function (v) { rational_product(x, v) }, transitivity(rational_product_is_commutative(rational_inverse(y), y), rational_product_with_inverse_is_one(y, some))),
-            rational_product_by_one_is_itself(x = x),
+            rational_product_by_one_is_itself(),
         ),
     )
 };
@@ -747,7 +747,7 @@ public rational_less_then_less_or_equal_gives_less = function (x: Rational, y: R
 public rational_less_or_equal_is_antisymmetric = function (x: Rational = _, y: Rational = _, xy: RationalLessOrEqual(x, y), yx: RationalLessOrEqual(y, x)) -> x == y {
     cross: rational_top(x) * .NonNegative(rational_bottom(y)) == rational_top(y) * .NonNegative(rational_bottom(x)) = _;
     same = equal_cross_products_give_equal_fractions(rational_top(x), rational_bottom(x), rational_top(y), rational_bottom(y), rational_bottom_is_positive(x), rational_bottom_is_positive(y), cross);
-    transitivity(symmetry(rational_fraction_rebuilds_rational(x = x)), transitivity(same, rational_fraction_rebuilds_rational(x = y)))
+    transitivity(symmetry(rational_fraction_rebuilds_rational()), transitivity(same, rational_fraction_rebuilds_rational()))
 };
 
 // The order is total: a decision of x <= y, and y < x where it fails.
@@ -1001,8 +1001,8 @@ public rational_absolute_passes_nonnegative_factor = function (x: Rational, w: R
             above: RationalLessOrEqual(.Zero, Rational.Positive(p)) = { some = part_top_is_positive(p); _ };
             low = rational_product_by_nonnegative_keeps_less_or_equal(.Zero, Rational.Positive(p), w, above, at_least);
             product: RationalLessOrEqual(.Zero, rational_product(Rational.Positive(p), w)) = cast(
-                value = low,
                 Family = function (z) { RationalLessOrEqual(z, rational_product(Rational.Positive(p), w)) },
+                value = low,
                 equal = rational_product_with_zero_first_is_zero(w),
             );
             rational_absolute_of_nonnegative_is_itself(product)
@@ -1011,8 +1011,8 @@ public rational_absolute_passes_nonnegative_factor = function (x: Rational, w: R
             below: RationalLessOrEqual(Rational.Negative(p), .Zero) = { some = part_top_is_positive(p); _ };
             high = rational_product_by_nonnegative_keeps_less_or_equal(Rational.Negative(p), .Zero, w, below, at_least);
             product: RationalLessOrEqual(rational_product(Rational.Negative(p), w), .Zero) = cast(
-                value = high,
                 Family = function (z) { RationalLessOrEqual(rational_product(Rational.Negative(p), w), z) },
+                value = high,
                 equal = rational_product_with_zero_first_is_zero(w),
             );
             transitivity(rational_absolute_of_nonpositive_is_negation(rational_product(Rational.Negative(p), w), product), symmetry(rational_negation_moves_out_of_product(Rational.Negative(p), w)))
@@ -1027,15 +1027,15 @@ public rational_adding_nonnegative_does_not_decrease = function (x: Rational, z:
     left = transitivity(rational_sum_is_commutative(.Zero, x), rational_sum_with_zero_is_itself(x = x));
     right = rational_sum_is_commutative(z, x);
     cast(
-        value = cast(value = step, Family = function (a) { RationalLessOrEqual(a, rational_sum(z, x)) }, equal = left),
         Family = function (b) { RationalLessOrEqual(x, b) },
+        value = cast(Family = function (a) { RationalLessOrEqual(a, rational_sum(z, x)) }, value = step, equal = left),
         equal = right,
     )
 };
 
 public rational_product_of_nonnegatives_is_nonnegative = function (x: Rational, y: Rational, left: RationalLessOrEqual(.Zero, x), right: RationalLessOrEqual(.Zero, y)) -> RationalLessOrEqual(.Zero, rational_product(x, y)) {
     step = rational_product_by_nonnegative_keeps_less_or_equal(.Zero, x, y, left, right);
-    cast(value = step, Family = function (a) { RationalLessOrEqual(a, rational_product(x, y)) }, equal = rational_product_with_zero_first_is_zero(y))
+    cast(Family = function (a) { RationalLessOrEqual(a, rational_product(x, y)) }, value = step, equal = rational_product_with_zero_first_is_zero(y))
 };
 
 // ---- The laws of the inverse -----------------------------------------------
@@ -1071,8 +1071,8 @@ public equal_fractions_give_equal_cross_products = function (
     same: rational_fraction(n1, d1) == rational_fraction(n2, d2),
 ) -> n1 * .NonNegative(d2) == n2 * .NonNegative(d1) {
     x = rational_fraction(n1, d1);
-    up: RationalLessOrEqual(x, rational_fraction(n2, d2)) = cast(value = rational_less_or_equal_is_reflexive(x), Family = function (v) { RationalLessOrEqual(x, v) }, equal = same);
-    down: RationalLessOrEqual(rational_fraction(n2, d2), x) = cast(value = rational_less_or_equal_is_reflexive(x), Family = function (v) { RationalLessOrEqual(v, x) }, equal = same);
+    up: RationalLessOrEqual(x, rational_fraction(n2, d2)) = cast(Family = function (v) { RationalLessOrEqual(x, v) }, value = rational_less_or_equal_is_reflexive(x), equal = same);
+    down: RationalLessOrEqual(rational_fraction(n2, d2), x) = cast(Family = function (v) { RationalLessOrEqual(v, x) }, value = rational_less_or_equal_is_reflexive(x), equal = same);
     one = fraction_less_or_equal_gives_cross_less_or_equal(n1, d1, n2, d2, pos1, pos2, up);
     two = fraction_less_or_equal_gives_cross_less_or_equal(n2, d2, n1, d1, pos2, pos1, down);
     _
@@ -1145,7 +1145,7 @@ public rational_half_at_most_double_gives_nonnegative = function (y: Rational, l
             top: rational_top(y) == .NonNegative(a) = _;
             spelled: rational_fraction(.NonNegative(a), rational_bottom(y)) == y = transitivity(congruence(function (t) { rational_fraction(t, rational_bottom(y)) }, symmetry(top)), whole);
             cross: 0 * Integer.NonNegative(rational_bottom(y)) <= Integer.NonNegative(a) * Integer.NonNegative(1) = _;
-            cast(value = cross_less_or_equal_gives_fraction_less_or_equal(0, 1, .NonNegative(a), rational_bottom(y), _, positive, cross), Family = function (v) { RationalLessOrEqual(.Zero, v) }, equal = spelled)
+            cast(Family = function (v) { RationalLessOrEqual(.Zero, v) }, value = cross_less_or_equal_gives_fraction_less_or_equal(0, 1, .NonNegative(a), rational_bottom(y), _, positive, cross), equal = spelled)
         }
         .Negative(p) {
             top: rational_top(y) == .Negative(p) = _;
@@ -1159,16 +1159,16 @@ public rational_half_at_most_double_gives_nonnegative = function (y: Rational, l
             left = transitivity(congruence(function (v) { rational_product(v, half) }, symmetry(turned)), rational_negation_moves_out_of_product(z, half));
             right = transitivity(congruence(function (v) { rational_product(v, two) }, symmetry(turned)), rational_negation_moves_out_of_product(z, two));
             negated: RationalLessOrEqual(rational_negation(rational_product(z, half)), rational_negation(rational_product(z, two))) = cast(
-                value = cast(value = less_or_equal, Family = function (v) { RationalLessOrEqual(v, rational_product(y, two)) }, equal = left),
                 Family = function (v) { RationalLessOrEqual(rational_negation(rational_product(z, half)), v) },
+                value = cast(Family = function (v) { RationalLessOrEqual(v, rational_product(y, two)) }, value = less_or_equal, equal = left),
                 equal = right,
             );
             flipped = rational_negation_reverses_less_or_equal(rational_product(z, half), rational_product(z, two), negated);
             m1 = rational_product_of_fractions_multiplies_parts(.NonNegative(n), d, 1, 2, positive, _);
             m2 = rational_product_of_fractions_multiplies_parts(.NonNegative(n), d, 2, 1, positive, _);
             spelled_less_or_equal: RationalLessOrEqual(rational_fraction(.NonNegative(n) * 2, d * 1), rational_fraction(.NonNegative(n) * 1, d * 2)) = cast(
-                value = cast(value = flipped, Family = function (v) { RationalLessOrEqual(v, rational_product(z, half)) }, equal = m2),
                 Family = function (v) { RationalLessOrEqual(rational_fraction(.NonNegative(n) * 2, d * 1), v) },
+                value = cast(Family = function (v) { RationalLessOrEqual(v, rational_product(z, half)) }, value = flipped, equal = m2),
                 equal = m1,
             );
             cross = fraction_less_or_equal_gives_cross_less_or_equal(.NonNegative(n) * 2, d * 1, .NonNegative(n) * 1, d * 2, _, _, spelled_less_or_equal);
