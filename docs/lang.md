@@ -686,6 +686,13 @@ the checker writes is a type of the program, and its constraints are in the
 graph: the type of a binding that the source left to inference, and the
 type of the cell of a local with an address.
 
+There is a **lowest level**, below every level. No `Type` stands for it: a
+level is put there only where this section says. The content `P` of
+`Invariant` of `invariant.lus` is at most the lowest level, at every mention
+of `Invariant` (section 4.8), so its level is the lowest one. A `<` into a
+level that is at most the lowest one is a cycle through a `<` (LUS2006): its
+smaller side would be below the lowest level.
+
 A top-level definition is polymorphic in its levels, and no level is
 written. Its own levels are the levels made in its statement that its type
 and its body name, or that a copy made in its statement names, and that no
@@ -10952,8 +10959,10 @@ public external Opened:    function (name: Name, kind: Kind, thread: ThreadId, b
   content of type `P`. A fact is copied, so any number of holders know the
   invariant. `Name` is the type of the names of `logical.lus` (section 4.9).
 - `P` is a `tracked Type`: the content is tokens and facts, and has no bytes
-  (rule 2 of 1.3). It is at the lowest level of section 1.4: no field of it
-  is a type.
+  (rule 2 of 1.3). It is at the lowest level of section 1.4, at every
+  mention of `Invariant`: no field of it is a type, nor a function that
+  gives one, at any depth. A content that holds one is LUS2006 where it is
+  given.
 - `Kind` says who opens the invariant, and for how long: `.Atomic`, any
   thread, around one atomic instruction; `.Local(thread)`, that thread only,
   across any number of instructions; `.Sequential(cells)`, any thread, around
