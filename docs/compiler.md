@@ -1474,11 +1474,15 @@ the nearest one above, names the library its programs are checked over, as
 `--root NAME=DIR` does, and the harness reads the same file. The module
 `lus_testkit::programs` states the layout.
 
-A snapshot is a file a test compares its output with. `LUS_BLESS=1` in the
-environment writes the files instead (`lus_testkit::snapshot`). Read each
-one before it is committed. A failing source file marks the errors it owes
-on their lines, `//~ ERROR LUS3001`, and the set found has to be exactly the
-set marked.
+A snapshot is a file a test compares what the compiler gives with.
+`LUS_BLESS=1` in the environment is the one switch that writes every kind of
+them instead (`lus_testkit::snapshot`), and only those whose text changed:
+`LUS_BLESS=1 cargo nextest run --workspace --cargo-profile checked
+--no-fail-fast` writes them all, and `git diff` is the review. Read each one
+before it is committed. It never writes a `//~` mark, what a program of
+`build/` or `rir/` prints when it runs, or an expectation written in Rust.
+A failing source file marks the errors it owes on their lines,
+`//~ ERROR LUS3001`, and the set found has to be exactly the set marked.
 
 A missing `clang` fails a test and never skips it. On a machine that is
 neither target, `backend.rs` returns without building.

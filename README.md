@@ -109,8 +109,9 @@ target/debug/lus build --root std=../std -o hello ../examples/hello.lus
 `compiler/check.sh` runs format, lints and every test. It needs
 [cargo-nextest](https://nexte.st), and runs the tests in the profile
 `checked`: `cargo nextest run --workspace --cargo-profile checked` runs
-them alone. `LUS_BLESS=1` in the environment writes the snapshot files
-again. `compiler/bench.sh` measures a check of the library: instructions,
+them alone. `LUS_BLESS=1` in the environment writes every snapshot file
+again: `LUS_BLESS=1 cargo nextest run --workspace --cargo-profile checked
+--no-fail-fast`, then read `git diff`. `compiler/bench.sh` measures a check of the library: instructions,
 time and the counts of the work, against a saved baseline.
 `bench/run.sh` measures the code `lus build` makes: each program of
 `bench/` built with the facts of its proofs, built with `--no-attributes`,
