@@ -100,6 +100,7 @@ pub struct LevelMark {
     levels: usize,
     edges: usize,
     bottom: Option<LevelId>,
+    lowered: usize,
 }
 
 /// The constraints between the universe levels of one program.
@@ -134,6 +135,15 @@ pub struct LevelGraph {
     /// The lowest level, once one was asked for: every level is at least it,
     /// with no edge written for that (`lang.md` 1.4).
     bottom: Option<LevelId>,
+    /// For each level, the places in `edges` of the constraints that enter
+    /// it, in the order they were added.
+    into: Vec<Vec<u32>>,
+    /// For each level, whether a path of constraints leads from it to the
+    /// lowest level: it is at most that level, so it is that level.
+    low: Vec<bool>,
+    /// The levels `low` holds, in the order they came to, each with how many
+    /// constraints the graph held then, so that a rewind takes them back.
+    lowered: Vec<(LevelId, u32)>,
 }
 
 impl LevelGraph {
@@ -150,6 +160,8 @@ impl LevelGraph {
     pub fn fresh(&mut self) -> LevelId {
         let id = LevelId::new(count(self.out.len()));
         self.out.push(Vec::new());
+        self.into.push(Vec::new());
+        self.low.push(false);
         id
     }
 
@@ -211,6 +223,7 @@ impl LevelGraph {
             levels: self.out.len(),
             edges: self.edges.len(),
             bottom: self.bottom,
+            lowered: self.lowered.len(),
         }
     }
 
@@ -237,10 +250,20 @@ impl LevelGraph {
             if let Some(list) = self.out.get_mut(edge.from.index() as usize) {
                 list.pop();
             }
+            if let Some(list) = self.into.get_mut(edge.to.index() as usize) {
+                list.pop();
+            }
         }
         self.edges.truncate(mark.edges);
         self.out.truncate(mark.levels);
         self.bottom = mark.bottom;
+        for (level, _) in self.lowered.drain(mark.lowered..) {
+            if let Some(slot) = self.low.get_mut(level.index() as usize) {
+                *slot = false;
+            }
+        }
+        self.into.truncate(mark.levels);
+        self.low.truncate(mark.levels);
     }
 
     /// The lowest level (`lang.md` 1.4): every level is at least it. It is
@@ -259,6 +282,7 @@ impl LevelGraph {
             None => {
                 let bottom = self.fresh();
                 self.bottom = Some(bottom);
+                self.lower(bottom);
                 bottom
             }
         }
@@ -362,36 +386,19 @@ impl LevelGraph {
     ///
     /// # Cost
     ///
-    /// Nothing without a lowest level. With one, a list of the edges that
-    /// enter each level, one search back from the lowest level and one
-    /// forward from the `<` it finds: linear in the levels and the edges.
+    /// Nothing without a lowest level. With one, a read of the edges for a
+    /// `<` into a level at most the lowest one, which the graph keeps, and
+    /// one search forward from that `<`: linear in the levels and the edges.
     fn check_bottom(&self) -> Result<(), LevelCycle> {
         let Some(bottom) = self.bottom else {
             return Ok(());
         };
-        let size = self.out.len();
-        let mut into: Vec<Vec<u32>> = vec![Vec::new(); size];
-        for edge in &self.edges {
-            if let Some(list) = into.get_mut(edge.to.index() as usize) {
-                list.push(edge.from.index());
-            }
-        }
-        let mut reaches = vec![false; size];
-        raise(&mut reaches, bottom.index() as usize);
-        let mut todo = vec![bottom.index()];
-        while let Some(at) = todo.pop() {
-            for &from in into.get(at as usize).map(Vec::as_slice).unwrap_or(&[]) {
-                if !flag(&reaches, from as usize) {
-                    raise(&mut reaches, from as usize);
-                    todo.push(from);
-                }
-            }
-        }
+        let reaches = &self.low;
         let strict = self
             .edges
             .iter()
             .copied()
-            .find(|edge| edge.strict && flag(&reaches, edge.to.index() as usize));
+            .find(|edge| edge.strict && flag(reaches, edge.to.index() as usize));
         let Some(strict) = strict else {
             return Ok(());
         };
@@ -438,7 +445,78 @@ impl LevelGraph {
         if let Some(list) = self.out.get_mut(a.index() as usize) {
             list.push(place);
         }
+        if let Some(list) = self.into.get_mut(b.index() as usize) {
+            list.push(place);
+        }
+        if flag(&self.low, b.index() as usize) {
+            self.lower(a);
+        }
         Ok(())
+    }
+
+    /// Marks `level` and every level a path of constraints leads from to it
+    /// as at most the lowest level, with how many constraints the graph
+    /// holds now.
+    ///
+    /// # Cost
+    ///
+    /// One search back over the constraints that enter the levels it marks:
+    /// each level is marked once, so over a run linear in the levels and
+    /// the constraints.
+    fn lower(&mut self, level: LevelId) {
+        let now = count(self.edges.len());
+        let mut todo = vec![level];
+        while let Some(at) = todo.pop() {
+            let index = at.index() as usize;
+            if flag(&self.low, index) {
+                continue;
+            }
+            raise(&mut self.low, index);
+            self.lowered.push((at, now));
+            for &place in self.into.get(index).map(Vec::as_slice).unwrap_or(&[]) {
+                if let Some(edge) = self.edges.get(place as usize) {
+                    todo.push(edge.from);
+                }
+            }
+        }
+    }
+
+    /// True when the constraints from `first_edge` on close a cycle through
+    /// the lowest level: a `<` among them into a level at most the lowest
+    /// one, or a `<` into a level they brought down to it (`lang.md` 1.4).
+    ///
+    /// # Cost
+    ///
+    /// A read of each constraint from `first_edge` on, and of the
+    /// constraints that enter each level brought down since.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::instance::closes_cycle`].
+    pub fn closes_through_bottom(&self, first_edge: usize) -> bool {
+        if self.bottom.is_none() {
+            return false;
+        }
+        let window = self.edges.get(first_edge..).unwrap_or(&[]);
+        if window
+            .iter()
+            .any(|edge| edge.strict && flag(&self.low, edge.to.index() as usize))
+        {
+            return true;
+        }
+        self.lowered
+            .iter()
+            .rev()
+            .take_while(|(_, then)| *then as usize >= first_edge)
+            .any(|(level, _)| {
+                self.into
+                    .get(level.index() as usize)
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[])
+                    .iter()
+                    .filter_map(|&place| self.edges.get(place as usize))
+                    .any(|edge| edge.strict)
+            })
     }
 
     /// True when this graph made `id`.
@@ -910,6 +988,28 @@ mod tests {
                 (bottom, field)
             ]
         );
+    }
+
+    #[test]
+    fn a_statement_that_brings_a_level_under_a_lt_down_closes_a_cycle() {
+        let mut graph = LevelGraph::new();
+        let ids = levels(&mut graph, 3);
+        let (field, low, pinned) = (at(&ids, 0), at(&ids, 1), at(&ids, 2));
+        let bottom = graph.bottom();
+        assert_eq!(graph.add_lt(field, low, Origin(1)), Ok(()));
+        let first = graph.edge_count() as usize;
+        assert!(!graph.closes_through_bottom(first));
+        assert_eq!(graph.add_le(pinned, bottom, Origin(2)), Ok(()));
+        assert!(
+            !graph.closes_through_bottom(first),
+            "nothing under a `<` is down"
+        );
+        let second = graph.edge_count() as usize;
+        assert_eq!(graph.add_le(low, pinned, Origin(3)), Ok(()));
+        assert!(graph.closes_through_bottom(second));
+        let mark = graph.mark();
+        graph.rewind(mark);
+        assert!(graph.check().is_err());
     }
 
     #[test]
