@@ -8254,13 +8254,26 @@ writes the proof as a term, which the kernel checks as it checks any term
   constructor, and any other `held`, whose record is then read. A tuple, a record
   and an array are made from their fields and cells. The tag is read from
   closed numbers: bytes that are full and whose numbers are not known choose
-  no constructor. No list of numbers is an address: a number becomes an
-  address by `with_address` or `from_exposed` only;
+  no constructor, but for a tag that is the number of a variable (below). No
+  list of numbers is an address: a number becomes an address by
+  `with_address` or `from_exposed` only;
 - `whole` and `read` by computation, with the lemmas that read a scalar made
   here back: `numbers_read_as_integer`, `numbers_at_read_as_integer` and `pieces_of_retyped_address_are_same`;
 - `long` by 3.1 (below);
 - `filled` as a hole of `Filled` is (section 3.1);
 - `bounded` by the bound of each address (below).
+
+A tag of one byte that is `bytes.number(n = t)`, with `t` a `u8` of the
+scope, is read one constructor at a time, from the first: the proof is a
+`match` on `t == i` for the number `i` of each constructor, whose `.Yes`
+takes the equation apart, so that the bytes there have a closed tag and are
+read as above. Each `.No` knows one more number below `t`, by `tag_after` of
+`bytes.lus`, and past the last constructor `tag_past` asks that the facts in
+scope keep `t` below the count of the constructors, a goal of 3.1. So with
+`below: t < 2` in scope, `[.Initialized(bytes.number(n = t)),
+.Initialized(bytes.number(n = x))]` is a value of `type { A(x: u8), B(y: u8) }`,
+and with no such fact it is not (LUS3005). A tag of more bytes, and a
+niche, are read from closed numbers only.
 
 At a function type no bytes are a value, and at a type whose layout is not
 known, a type variable, the hole is not decided. A fact in scope that is the

@@ -484,6 +484,14 @@ public Reads = function (layout: Layout, value: Rep(layout), bytes: List(Content
     }
 };
 
+// A tag that is the number of a variable is read one constructor at a
+// time, from the first (lang.md 3.5): where it is not `i` and is at least
+// `i`, it is at least `i + 1`, and once it is at least the count of the
+// constructors, or past the last byte, it names none.
+public tag_after = function (t: u8, i: u8, j: u8, above: i <= t, other: t != i, next: i + 1 == j) -> j <= t { _ };
+public tag_past = function (t: u8, count: u8, above: count <= t, below: t < count) -> Empty { absurd() };
+public tag_past_last = function (t: u8, above: 255 <= t, other: t != 255) -> Empty { absurd() };
+
 // Valid(T, bytes) says that `bytes` are a value of T: it holds the value,
 // which is filled and has every address bounded, and the bytes read as it by
 // the layout of T, which keeps every part of a value (lang.md 3.5). The

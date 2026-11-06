@@ -1,0 +1,16 @@
+// A tag of one byte that is the number of a variable (lang.md 3.5): the
+// checker takes each constructor in turn, where the tag is its number, and
+// past the last one the facts in scope refute the tag. So a program that
+// checked a tag it read proves the bytes a value without a proof by cases.
+
+bytes = std.bytes;
+
+Two = type { A(x: u8), B(y: u8) };
+
+Three = type { First, Second(x: u8), Third(y: u16) };
+
+two = function (t: u8, below: t < 2, x: u8)
+    -> bytes.Valid(Two, [.Initialized(bytes.number(n = t)), .Initialized(bytes.number(n = x))]) { _ };
+
+three = function (t: u8, below: t <= 2, x: u8, y: u8)
+    -> bytes.Valid(Three, [.Initialized(bytes.number(n = t)), .Uninitialized, .Initialized(bytes.number(n = x)), .Initialized(bytes.number(n = y))]) { _ };
