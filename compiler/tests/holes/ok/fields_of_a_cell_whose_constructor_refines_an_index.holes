@@ -1,0 +1,17 @@
+hole compiler/tests/holes/ok/fields_of_a_cell_whose_constructor_refines_an_index/main.lus:23:5
+  goal held.count == held.count
+  hypothesis at.count.same: at.count.got == held.count
+  hypothesis the `same` of `at.count` at line 23: held.count == held.count
+  decided
+hole compiler/tests/holes/ok/fields_of_a_cell_whose_constructor_refines_an_index/main.lus:30:106
+  goal n == n
+  decided
+hole compiler/tests/holes/ok/fields_of_a_cell_whose_constructor_refines_an_index/main.lus:51:101
+  goal n == n
+  decided
+hole compiler/tests/holes/ok/fields_of_a_cell_whose_constructor_refines_an_index/main.lus:67:6
+  goal c'3.count == size
+  hypothesis fits: c'3.count == size
+  hypothesis c.same: c.got == Counted(count = c'3.count, extra = e)
+  hypothesis the `same` of `c` at line 67: Counted(count = c'3.count, extra = e) == Counted(count = c'3.count, extra = e)
+  decided

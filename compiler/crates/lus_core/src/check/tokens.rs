@@ -16,8 +16,9 @@
 //! `free`. The usage pass says where a `Cell` and its frame mark may stand
 //! (`check::usage`).
 //!
-//! **A record in a cell.** A cell of a `type` of one constructor that
-//! refines no index, or of a tuple type, is the cells of its fields. A tuple
+//! **A record in a cell.** A cell of a `type` of one constructor, or of a
+//! tuple type, is the cells of its fields. The fields of a constructor stand
+//! under the parameters of its type, whatever index it refines. A tuple
 //! type whose last field is named `self`, with every other field erased, is
 //! a value with the parameters of its type left out (`lang.md` 2.3 and
 //! 2.13), a some-type: its cell is the cell of
@@ -827,12 +828,12 @@ fn record_of<'r>(
                 };
                 let params = cx.store().telescope_len(decl.params) as usize;
                 let ctor = *cx.signature().ctor(chosen).ok_or(CoreError::BadId)?;
+                // The fields stand under the parameters, which come first in
+                // the arguments, and never under an index: a constructor that
+                // refines one is cut as any other (`lang.md` 2.10).
                 let Some(given) = args.get(..params) else {
                     return Ok(None);
                 };
-                if !ctor.result_indices.is_empty() {
-                    return Ok(None);
-                }
                 let env = Env::empty().extend(cx.region(), given.iter().cloned());
                 (env, telescope(ctor.fields).ok_or(CoreError::BadId)?)
             }
