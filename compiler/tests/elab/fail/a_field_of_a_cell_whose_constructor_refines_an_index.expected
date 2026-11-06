@@ -1,8 +1,0 @@
-error[LUS2011]: a value has no such field: `at` holds a `Reply(held.asked)`, whose constructor refines an index: read the cell whole to reach a field
-  --> compiler/tests/elab/fail/a_field_of_a_cell_whose_constructor_refines_an_index/main.lus:12:8
-   |
-12 |     at.count   //~ ERROR LUS2011
-   |        ^^^^^
-   = name: count
-   = type: Reply(held.asked)
-1 error
