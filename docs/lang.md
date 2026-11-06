@@ -837,8 +837,13 @@ with `b`, along the pair of `.Reflexivity` and `e`.
 **Cast-Reflexivity.** Where `A` and `B` are convertible, `cast(A, B, e, x)` is
 convertible with `x`, whatever `e` is. The rule applies once the two types
 are found convertible, never before. At a `cast`, conversion tries the rule
-on either side and the congruence of two casts, and takes the first that
-holds.
+on either side, then computes either side as above, and then the congruence
+of two casts, and takes the first that holds. A cast computes with what waits
+on it: a projection or a `match` on a constructor under a cast that does not
+compute reads it as the indexed types below say. So with `same: Equal(a, b)`
+and `Plain = type (asked: Natural) { Plain(count: u64) }`,
+`cast(value = .Plain(count), Family = function (x: Natural) -> Type {
+Plain(x) }, equal = same).count` converts with `count`.
 
 **Indexed types.** A constructor whose result type fixes an index, as
 `Self(m, m)` does, holds the equality between the index it fixes and the
