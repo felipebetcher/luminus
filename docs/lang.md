@@ -7132,9 +7132,9 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   written does not count: two spellings of one value are one unknown.
 - **Hypotheses.** Every erased variable in scope whose type has one of the goal
   forms; every such field that a pattern matched with `_` or left out (section
-  2.6); the erased fields of a record in scope whose constructor refines no
-  index (section 2.10); the equations
-  that operators leave behind (section 2.12); the fact a statement `e;` leaves
+  2.6); the erased fields of a record in scope, a tuple or a type of one
+  constructor, whatever index the constructor refines (section 2.10); the
+  equations that operators leave behind (section 2.12); the fact a statement `e;` leaves
   (section 2.7); the facts the checker states of the tokens in scope (section
   4.6); and the hypotheses of each branch: its `Equal(e, .C(fields))` and the
   index equations that unification left open (section 2.6).
@@ -9565,11 +9565,10 @@ requests.
 
 - the `tracked` values in scope, named or not: a parameter, a variable that
   a pattern bound, a token that a statement left with no name (section 2.7);
-- the `tracked` fields of a local that holds a record whose constructor
-  refines no index, at any depth, since a record is its fields (section
-  2.10). A field is reached only where the
-  constructor of the record is visible (section 2.9); a tuple is always
-  open. With `done = loop (...) { ... };`, a
+- the `tracked` fields of a local that holds a record, at any depth, since
+  a record is its fields (section 2.10), whatever index its constructor
+  refines. A field is reached only where the constructor of the record is
+  visible (section 2.9); a tuple is always open. With `done = loop (...) { ... };`, a
   token in the value of the loop is found as a field of `done`. So a loop
   that is not the last expression of its block gives a token it changed back
   through its binding;
