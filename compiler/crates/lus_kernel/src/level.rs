@@ -4,9 +4,9 @@
 //! them. The graph must have no cycle through a strict step.
 
 use lus_core::store::Terms;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
-use lus_core::ids::{GlobalId, LevelId, Origin};
+use lus_core::ids::{GlobalId, LevelId, Origin, TermId, TypeConId};
 
 use crate::{Kernel, Refusal, Why};
 
@@ -33,8 +33,10 @@ pub struct Constraint {
     pub origin: Origin,
 }
 
-/// The level graph of one run of the kernel. There is no level polymorphism,
-/// so a level of the core is one node at every use.
+/// The level graph of one run of the kernel. A level of the core is one node
+/// at every use, but where a mention of a declaration stands at levels of its
+/// own: there [`Graph::mention`] gives each free level of the declaration a
+/// new node (`lang.md` 1.4).
 ///
 /// # Invariants
 ///
@@ -55,6 +57,47 @@ pub struct Graph {
     of_core: BTreeMap<LevelId, Level>,
     /// Every constraint, in the order typing found them.
     constraints: Vec<Constraint>,
+    /// For each node, whether it is the node of a level of the core. Every
+    /// other node is one the kernel made for a step of typing, which no term
+    /// names.
+    core: Vec<bool>,
+    /// The scheme of each declaration whose every mention stands at levels
+    /// of its own, read off its check (`lang.md` 1.4).
+    schemes: BTreeMap<Declared, Scheme>,
+}
+
+/// A declaration whose every mention stands at levels of its own: an
+/// `external` or the name of a `type`, or a type former, which its
+/// constructors share (`lang.md` 1.4).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Declared {
+    /// An `external`, or the name of a `type`.
+    Global(GlobalId),
+    /// A type former, and its constructors.
+    Former(TypeConId),
+}
+
+/// One end of an edge of a [`Scheme`]: a free level of the declaration,
+/// which each mention gives a new node, or a node every mention shares.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Point {
+    /// A free level of the declaration.
+    Own(LevelId),
+    /// A node as it is.
+    Node(Level),
+}
+
+/// What the check of a declaration whose every mention stands at levels of
+/// its own said of its free levels (`lang.md` 1.4): each constraint between
+/// two of them, or between one of them and another node, along a path
+/// through nodes the check made and no term names, strict when one step of
+/// it is.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Scheme {
+    /// The free levels, which a mention renames.
+    pub own: Vec<LevelId>,
+    /// `(from, to, strict)`: `from < to` when strict, `from <= to` otherwise.
+    pub edges: Vec<(Point, Point, bool)>,
 }
 
 impl Graph {
@@ -97,7 +140,124 @@ impl Graph {
         }
         let level = self.fresh();
         self.of_core.insert(id, level);
+        let at = level.0 as usize;
+        if self.core.len() <= at {
+            self.core.resize(at.saturating_add(1), false);
+        }
+        if let Some(slot) = self.core.get_mut(at) {
+            *slot = true;
+        }
         level
+    }
+
+    /// The scheme of `declared`, once its check gave it one.
+    pub fn scheme_of(&self, declared: Declared) -> Option<&Scheme> {
+        self.schemes.get(&declared)
+    }
+
+    /// How many nodes there are: a node made from now on is at this number
+    /// or above.
+    pub fn nodes(&self) -> u32 {
+        self.nodes
+    }
+
+    /// The scheme of a declaration whose check recorded the constraints
+    /// from `first` on and made the nodes from `made` on, with `own` its free
+    /// levels (`lang.md` 1.4). A node made since that is the node of no level
+    /// of the core stands in no term, so a path through such nodes is one
+    /// edge of the scheme.
+    ///
+    /// # Cost
+    ///
+    /// Two searches from each own level over the constraints from `first`
+    /// on, one forward and one backward, each through the nodes the check
+    /// made only: the own levels times those constraints, at most.
+    ///
+    /// # Called by
+    ///
+    /// `crate::note_scheme`.
+    pub fn scheme(&mut self, own: &[LevelId], first: usize, made: u32) -> Scheme {
+        let mine: BTreeMap<Level, LevelId> = own.iter().map(|&id| (self.of_core(id), id)).collect();
+        let core = &self.core;
+        let between = |node: Level| {
+            node.0 >= made
+                && !mine.contains_key(&node)
+                && !core.get(node.0 as usize).copied().unwrap_or(false)
+        };
+        let window = self.constraints.get(first..).unwrap_or(&[]);
+        let mut forward: BTreeMap<Level, Vec<(Level, bool)>> = BTreeMap::new();
+        let mut backward: BTreeMap<Level, Vec<(Level, bool)>> = BTreeMap::new();
+        for step in window {
+            forward
+                .entry(step.lower)
+                .or_default()
+                .push((step.upper, step.strict));
+            backward
+                .entry(step.upper)
+                .or_default()
+                .push((step.lower, step.strict));
+        }
+        let point = |node: Level| match mine.get(&node) {
+            Some(&id) => Point::Own(id),
+            None => Point::Node(node),
+        };
+        let mut found: BTreeMap<(Point, Point), bool> = BTreeMap::new();
+        for (&start, &id) in &mine {
+            for (end, strict) in ends(&forward, start, &between) {
+                let slot = found.entry((Point::Own(id), point(end))).or_insert(false);
+                *slot |= strict;
+            }
+            for (end, strict) in ends(&backward, start, &between) {
+                // A path between two own levels is found forward from the
+                // first.
+                if !mine.contains_key(&end) {
+                    let slot = found.entry((point(end), Point::Own(id))).or_insert(false);
+                    *slot |= strict;
+                }
+            }
+        }
+        Scheme {
+            own: own.to_vec(),
+            edges: found
+                .into_iter()
+                .map(|((from, to), strict)| (from, to, strict))
+                .collect(),
+        }
+    }
+
+    /// The nodes a mention of a declaration of scheme `scheme` stands at: a
+    /// new one for each free level, with the constraints of the scheme put on
+    /// them, asked for by `origin` in the check of `global` (`lang.md` 1.4).
+    ///
+    /// # Cost
+    ///
+    /// One [`Graph::fresh`] for each own level and one constraint for each
+    /// edge of the scheme.
+    ///
+    /// # Called by
+    ///
+    /// `crate::typing::global_type`, `crate::typing::type_con_type`,
+    /// `crate::typing::ctor_type`.
+    pub fn mention(
+        &mut self,
+        scheme: &Scheme,
+        global: GlobalId,
+        origin: Origin,
+    ) -> BTreeMap<LevelId, Level> {
+        let renamed: BTreeMap<LevelId, Level> =
+            scheme.own.iter().map(|&id| (id, self.fresh())).collect();
+        for &(from, to, strict) in &scheme.edges {
+            let node = |point: Point| match point {
+                Point::Own(id) => renamed.get(&id).copied().unwrap_or(Level(u32::MAX)),
+                Point::Node(node) => node,
+            };
+            let (lower, upper) = (node(from), node(to));
+            match strict {
+                true => self.less(lower, upper, global, origin),
+                false => self.at_most(lower, upper, global, origin),
+            }
+        }
+        renamed
     }
 
     /// Records `lower < upper`, asked for by `origin` in the check of `global`.
@@ -229,7 +389,8 @@ impl Graph {
         let component = strong_components(&successors);
         let strict = constraints.iter().find(|c| {
             c.strict && component.get(c.lower.0 as usize) == component.get(c.upper.0 as usize)
-        })?;
+        });
+        let strict = strict?;
         let within = component.get(strict.lower.0 as usize).copied();
         let nodes = path_within(
             &successors,
@@ -251,6 +412,33 @@ impl Graph {
             nodes: cycle,
         })
     }
+}
+
+/// The nodes past `start` along `next` that `between` does not hold, each
+/// with whether a path to it through nodes `between` holds goes through a
+/// strict step. A node reached both ways is given twice.
+fn ends(
+    next: &BTreeMap<Level, Vec<(Level, bool)>>,
+    start: Level,
+    between: &dyn Fn(Level) -> bool,
+) -> Vec<(Level, bool)> {
+    let mut seen: std::collections::BTreeSet<(Level, bool)> = std::collections::BTreeSet::new();
+    let mut queue: VecDeque<(Level, bool)> = VecDeque::from([(start, false)]);
+    let mut out = Vec::new();
+    while let Some((at, strict)) = queue.pop_front() {
+        for &(to, step) in next.get(&at).map(Vec::as_slice).unwrap_or(&[]) {
+            let strict = strict || step;
+            if !seen.insert((to, strict)) {
+                continue;
+            }
+            if between(to) {
+                queue.push_back((to, strict));
+            } else {
+                out.push((to, strict));
+            }
+        }
+    }
+    out
 }
 
 /// A cycle of the level graph that goes through a strict step.
@@ -442,6 +630,108 @@ pub fn check_levels<S: Terms>(kernel: &Kernel<'_, S>) -> Result<(), Refusal> {
             why: Why::Universe,
         }),
     }
+}
+
+/// Reads the scheme of the global `id` off its check, which recorded the
+/// constraints from `first` on and made the nodes from `made` on, where every
+/// mention of it stands at levels of its own (`lang.md` 1.4): an `external`,
+/// whose own levels are those its type names; or the name of a `type`, whose
+/// own levels are those its type, its value, the parameters and the indices
+/// of its former and its sort name, but those that a field or the result of a
+/// constructor names, which are kept: one level at every mention. The
+/// scheme of the name is the scheme of its former and of its constructors.
+/// A mention needs of its levels only what this check asked of them, so a
+/// level another declaration names too is renamed as well: that one stays
+/// at the levels it names.
+///
+/// # Cost
+///
+/// One walk of the type and the value of the global and of the telescopes
+/// of its former and of its constructors, then [`Graph::scheme`].
+///
+/// # Called by
+///
+/// `crate::Checking::module`.
+pub fn note_scheme<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId, first: usize, made: u32) {
+    let store = kernel.store;
+    let signature = kernel.signature;
+    let Some(decl) = signature.global(id).copied() else {
+        return;
+    };
+    let former = crate::bound_type_con(kernel, id);
+    if decl.kind != lus_core::signature::GlobalKind::Extern && former.is_none() {
+        return;
+    }
+    let mut named: Vec<TermId> = [Some(decl.ty), decl.body].into_iter().flatten().collect();
+    let mut fields: Vec<TermId> = Vec::new();
+    let mut sorts: Vec<LevelId> = Vec::new();
+    if let Some(former) = former.and_then(|former| signature.type_con(former)) {
+        sorts.push(former.level);
+        for telescope in [former.params, former.indices] {
+            named.extend(
+                store
+                    .telescope(telescope)
+                    .unwrap_or(&[])
+                    .iter()
+                    .map(|binder| binder.ty),
+            );
+        }
+        for ctor in former.ctors.iter().filter_map(|&ctor| signature.ctor(ctor)) {
+            fields.extend(
+                store
+                    .telescope(ctor.fields)
+                    .unwrap_or(&[])
+                    .iter()
+                    .map(|binder| binder.ty),
+            );
+            fields.extend(store.terms(ctor.result_indices).iter().copied());
+        }
+    }
+    let mut own = levels_named(kernel, &named);
+    own.extend(sorts);
+    let kept = levels_named(kernel, &fields);
+    let own: Vec<LevelId> = own
+        .into_iter()
+        .filter(|level| !kept.contains(level))
+        .collect();
+    if own.is_empty() {
+        return;
+    }
+    let scheme = kernel.levels.scheme(&own, first, made);
+    if let Some(former) = former {
+        kernel
+            .levels
+            .schemes
+            .insert(Declared::Former(former), scheme.clone());
+    }
+    kernel.levels.schemes.insert(Declared::Global(id), scheme);
+}
+
+/// The levels the sorts of `roots` stand at, each node read once.
+fn levels_named<S: Terms>(
+    kernel: &Kernel<'_, S>,
+    roots: &[TermId],
+) -> std::collections::BTreeSet<LevelId> {
+    use lus_core::term::Term;
+    let mut found = std::collections::BTreeSet::new();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut todo: Vec<TermId> = roots.to_vec();
+    while let Some(at) = todo.pop() {
+        if !seen.insert(at) {
+            continue;
+        }
+        let Some(term) = kernel.store.term(at) else {
+            continue;
+        };
+        if let Term::Sort(level, _) = term {
+            found.insert(level);
+        }
+        let _ =
+            lus_core::children::each_child(kernel.store, kernel.signature, term, &mut |child| {
+                todo.push(child.term);
+            });
+    }
+    found
 }
 
 #[cfg(test)]

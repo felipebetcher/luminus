@@ -6,7 +6,7 @@ use std::cell::{Cell, OnceCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use lus_core::ids::{Class, CtorId, DecidedId, FixId, GlobalId, Ix, Lvl, MatchId, StrId};
+use lus_core::ids::{Class, CtorId, DecidedId, FixId, GlobalId, Ix, LevelId, Lvl, MatchId, StrId};
 use lus_core::ids::{TelescopeId, TermId, TypeConId};
 use lus_core::integer::IntegerType;
 use lus_core::term::{Binder, PiClass, SortClass};
@@ -972,8 +972,20 @@ impl Telescope {
 /// variable is found in a number of steps that grows as the logarithm of its
 /// distance. Identity is the pointer of the last cell ([`Env::same`],
 /// [`Env::address`]), and the empty environment is the null pointer.
+///
+/// The second part is the levels of a mention of a declaration whose every
+/// mention stands at levels of its own (`lang.md` 1.4): what the type of
+/// the mention reads, in its parts too, is read at them. Every cell of one
+/// environment holds the same levels, so a closure made under it reads them
+/// too.
 #[derive(Clone, Debug, Default)]
-pub struct Env(Option<Rc<EnvCell>>);
+pub struct Env(Option<Rc<EnvCell>>, Option<Rc<Renaming>>);
+
+/// The levels a mention of a declaration stands at: each free level of the
+/// declaration, with the node of the kernel's graph the mention gives it
+/// (`lang.md` 1.4). A level not in it is read as it is.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Renaming(pub BTreeMap<LevelId, Level>);
 
 /// The variables bound last at once, and the ones bound before them.
 #[derive(Debug)]
@@ -1043,7 +1055,25 @@ impl Block {
 impl Env {
     /// The environment with no variable.
     pub fn new() -> Self {
-        Env(None)
+        Env(None, None)
+    }
+
+    /// The environment with no variable, under which a sort at a level of
+    /// `renaming` stands at the node it gives (`lang.md` 1.4).
+    pub fn renamed(renaming: BTreeMap<LevelId, Level>) -> Self {
+        Env(None, Some(Rc::new(Renaming(renaming))))
+    }
+
+    /// True when this environment reads a mention at levels of its own.
+    pub fn is_renamed(&self) -> bool {
+        self.1.is_some()
+    }
+
+    /// The node a sort at `level` stands at under this environment, where it
+    /// reads a mention at levels of its own; `None` where the level is read
+    /// as it is.
+    pub fn level(&self, level: LevelId) -> Option<Level> {
+        self.1.as_ref()?.0.get(&level).copied()
     }
 
     /// This environment with one more variable, bound last.
@@ -1072,16 +1102,19 @@ impl Env {
                     _ => self.clone(),
                 }
             }
-            None => Env::new(),
+            None => Env(None, self.1.clone()),
         };
-        Env(Some(Rc::new(EnvCell {
-            values,
-            rest: self.clone(),
-            jump,
-            len: self.len().saturating_add(count),
-            cells: self.cells().saturating_add(1),
-            reach: Cell::new(None),
-        })))
+        Env(
+            Some(Rc::new(EnvCell {
+                values,
+                rest: self.clone(),
+                jump,
+                len: self.len().saturating_add(count),
+                cells: self.cells().saturating_add(1),
+                reach: Cell::new(None),
+            })),
+            self.1.clone(),
+        )
     }
 
     /// Which variables the values of this environment may mention.
@@ -1196,14 +1229,14 @@ impl Env {
     /// `crate::typing::env_below`.
     pub fn first(&self, len: u32) -> Env {
         let Some(last) = len.checked_sub(1) else {
-            return Env::new();
+            return Env(None, self.1.clone());
         };
         if self.len() <= len {
             return self.clone();
         }
         let at = self.holding(last);
         let Some(cell) = at.0.as_deref() else {
-            return Env::new();
+            return Env(None, self.1.clone());
         };
         if cell.len == len {
             return at.clone();
@@ -1252,11 +1285,17 @@ impl Env {
     ///
     /// [`crate::eval::whnf_term`], [`crate::eval::eval`].
     pub fn same(&self, other: &Env) -> bool {
-        match (&self.0, &other.0) {
+        let levels = match (&self.1, &other.1) {
             (None, None) => true,
             (Some(one), Some(two)) => Rc::ptr_eq(one, two),
             _ => false,
-        }
+        };
+        levels
+            && match (&self.0, &other.0) {
+                (None, None) => true,
+                (Some(one), Some(two)) => Rc::ptr_eq(one, two),
+                _ => false,
+            }
     }
 }
 
