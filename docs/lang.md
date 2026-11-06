@@ -13162,27 +13162,41 @@ operation of a spawn would stand to the left of an arrow in itself (section
 2.4), so the access to the mail at the request goes out in its result and
 the access at the reply comes in through an invariant. The spawn's
 operation, its mail, the answer and what a step hands up are one cycle of
-forward declarations, where a field typed by a `match` on a kind not known
-is refused (section 2.4), so each kind has a constructor of its own there:
-`Waiting` is what a task waits on by its kind, `waiting(asked)` the one of
-an `Asking`, and the answer has one answered constructor for each kind:
+forward declarations, where a field is typed by a `match` on a kind not
+known, but not by one on a request, whose type holds the spawn's operation
+(section 2.4). So `Stepped` has a wait of each kind, and the answer takes
+the request in pieces, its kind, its operation, its bound and its mail. Its
+types are read through the kind by `OperationIn`, `MailIn`, `ReplyIn` and
+`RepliedIn`, which read as `OperationOf`, `MailOf`, `ReplyOf` and `RepliedOf`
+and convert to them: a definition of the cycle has one level, and those
+outside it stand at levels of their own at each mention (section 1.4).
 
 ```
-public Answer = tracked type (stop: Waiting, w: Name, f: Name) {
-    public Pending(asked: ghost Waiting, wake: Name, fill: Name, ticket: Tickets(wake, 1, 1)): Self(asked, wake, fill),
-    public Read(
-        operation: ghost ReadOperation,
-        bound: ghost Bound,
-        box: Pointer(ReadMail),
-        reply: ghost ReadReply(operation, bound),
-        access: Access(box, .Initialized(.Replied(reply, operation = operation, bound = bound))),
-        wake: Name,
-        fill: Name,
-        ticket: Tickets(fill, 1, 1),
-    ): Self(.Read(operation, bound, box), wake, fill),
-    ...    // one for each kind, in the order of `Waiting`
+public Answer = tracked type (
+    kind: OperationKind,
+    operation: ghost OperationIn(kind),
+    bound: Bound,
+    box: Pointer(MailIn(kind)),
+    w: Name,
+    f: Name,
+) {
+    public Pending(ticket: Tickets(w, 1, 1)),
+    public Replied(
+        reply: ghost ReplyIn(kind, operation, bound),
+        access: Access(box, RepliedIn(kind, operation, bound, reply)),
+        ticket: Tickets(f, 1, 1),
+    ),
 };
 ```
+
+The answer is the content of an invariant, so no field of it is a type
+(section 4.8). The request, whose operation holds the families of a spawn,
+is its index and no field of it, and the reply to a spawn, a join and a
+cancel names the task's families through the request it answers:
+`held: Promised(asked.Done, asked.head)`. A task that sleeps keeps the fact
+of its answer at what its state awaits, `AnswerAt(F.Awaiting(arguments, at,
+state), wake, fill)`, which is the answer at the request where the state
+awaits one, and reads the request back off its state when it wakes.
 
 - The driver wakes the step with `Woken`: `.First`, with the `In` that
   `whole_seen` gave and the `Stake` of the task's tokens, or `.Again`, with
