@@ -156,7 +156,7 @@ pub struct StoreStamp {
 /// `terms`, `origins`, `hashes` and `summaries` have one entry for each node
 /// and `TermId` indexes them. A summary is never more precise than what an
 /// overwrite may make of the node and the nodes below it. `shared` and
-/// `leaves` hold the ids of the live nodes an [`TermStore::natural_sum`] may give
+/// `leaves` hold the ids of the live nodes an [`TermStore::add`] may give
 /// back, each in one place only. A node made by [`TermStore::add_apart`], or
 /// one that holds a side list or a vector of its own, is in neither, but for
 /// a call or a list the checker made, which `shared` finds by the terms it
@@ -305,7 +305,7 @@ impl TermStore {
     ///
     /// # Called by
     ///
-    /// `lus_elab::ctx::Ctx::natural_sum`.
+    /// `lus_elab::ctx::Ctx::add`.
     pub fn add(&mut self, term: Term, origin: Origin) -> TermId {
         if let Some((kind, at)) = leaf_slot(term, origin) {
             if let Some(&Some(id)) = self.leaves[kind].get(at) {

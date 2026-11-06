@@ -240,7 +240,7 @@ pub struct TypeConDecl {
 ///
 /// # Invariants
 ///
-/// `number` is the position of the constructor in [`TypeConDecl::constructors`] of its
+/// `number` is the position of the constructor in [`TypeConDecl::ctors`] of its
 /// type, and [`Signature::add_ctor`] sets it. `fields` stands under the
 /// parameters of the type and `result_indices` under the parameters and the
 /// fields.

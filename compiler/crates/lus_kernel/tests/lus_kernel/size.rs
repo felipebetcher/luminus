@@ -2317,7 +2317,7 @@ fn le_is_read_by_its_own_name_alone() {
     let Some(decl) = m.fx.b.signature.global(m.fx.le).copied() else {
         panic!("the fixture declares `NaturalLessOrEqual`");
     };
-    let Some(body) = decl.body else {
+    let Some(body) = decl.body() else {
         panic!("`NaturalLessOrEqual` has a body");
     };
     let again = m.fx.define("LessOrEqualAgain", decl.ty, body, true);

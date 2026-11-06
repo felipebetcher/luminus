@@ -662,7 +662,7 @@ pub(crate) fn layout_value<S: Terms>(
 /// # Cost
 ///
 /// One [`whnf`] of `ty`. An array and an `Unaligned` are constant time. Any
-/// other type costs one [`closed_laid`], to its budget, and one [`assembled_bits_give_back_their_fields`],
+/// other type costs one [`closed_laid`], to its budget, and one [`fields_of`],
 /// which evaluates the type of each field and projects each field of the value:
 /// linear in the fields. A type of several constructors also wraps the record
 /// once for each constructor before the one chosen, and each wrapper writes the
@@ -1302,7 +1302,7 @@ pub(crate) type Constructors = (Vec<Value>, Vec<CtorId>);
 ///
 /// # Called by
 ///
-/// [`untagged`], [`built_alone`], [`assembled_bits_give_back_their_fields`], [`lay`],
+/// [`untagged`], [`built_alone`], [`fields_of`], [`lay`],
 /// `crate::cells::named_at`.
 pub(crate) fn constructors<S: Terms>(
     kernel: &Kernel<'_, S>,

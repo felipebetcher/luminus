@@ -1629,7 +1629,7 @@ pub fn token_at<'r>(
 /// # Cost
 ///
 /// For each field of the path, one [`Ctx::force`] of the type and
-/// [`crate::path::assembled_bits_give_back_their_fields`], which reads every field of the record at that
+/// [`crate::path::fields_of`], which reads every field of the record at that
 /// step, and one projection. So linear in the length of the path times the size of
 /// the records on it.
 ///
@@ -1805,7 +1805,7 @@ pub fn taken_apart<'r>(ctx: &mut Ctx<'_, 'r>, root: Lvl, fields: &[u32], at: Loc
 ///
 /// Goes through the aliases of the path, and for each field on it forces the
 /// type, copies the binders of the record, reads all its fields with
-/// [`crate::path::assembled_bits_give_back_their_fields`], asks [`held_in`] of the field and projects. Linear
+/// [`crate::path::fields_of`], asks [`held_in`] of the field and projects. Linear
 /// in the length of the path times the size of the records on it.
 ///
 /// # Called by
@@ -1987,7 +1987,7 @@ fn everything<'r>(ctx: &mut Ctx<'_, 'r>, request: &Request<'r>) -> Elab<'r, Scan
 ///
 /// # Cost
 ///
-/// One forcing of the type, and for a record one [`crate::path::assembled_bits_give_back_their_fields`]
+/// One forcing of the type, and for a record one [`crate::path::fields_of`]
 /// and a walk of each field. A declared `type` is compared by conversion with
 /// each value above it on the path that is of the same former; a tuple type
 /// is compared with none, so a chain of tuples `n` deep costs `n` steps and

@@ -395,7 +395,7 @@ pub(crate) struct Applied<'r> {
 /// # Cost
 ///
 /// Constant time for a constructor: two lookups in the signature and the store,
-/// and a clone of its fields. For a closed number, one [`crate::natural::predecessor`],
+/// and a clone of its fields. For a closed number, one [`crate::nat::pred`],
 /// which is linear in the digits, and one number cloned.
 ///
 /// # Called by

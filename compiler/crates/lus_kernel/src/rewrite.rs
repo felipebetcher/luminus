@@ -10,9 +10,8 @@
 //! rule, so each reading is a true equation.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
 
-use lus_core::ids::{GlobalId, Ix, Lvl, TermId};
+use lus_core::ids::{GlobalId, IdMap, Ix, Lvl, TermId};
 use lus_core::library::Known;
 use lus_core::signature::GlobalKind;
 use lus_core::store::Terms;
@@ -36,8 +35,8 @@ thread_local! {
     /// The rules of the signature last read, by the head of their left
     /// side, with the address of that signature and how many of its globals
     /// were read.
-    static RULES: RefCell<(usize, u32, HashMap<GlobalId, Vec<Rule>>)> =
-        RefCell::new((0, 0, HashMap::new()));
+    static RULES: RefCell<(usize, u32, IdMap<GlobalId, Vec<Rule>>)> =
+        RefCell::new((0, 0, IdMap::default()));
 }
 
 /// The rule the global `id` states, if any.
@@ -88,7 +87,7 @@ fn rules_at<S: Terms>(kernel: &Kernel<'_, S>, head: GlobalId) -> Vec<Rule> {
         // its body, so a global read once is read for good.
         let now = kernel.global.index().min(count);
         if table.0 != address || count < table.1 {
-            *table = (address, 0, HashMap::new());
+            *table = (address, 0, IdMap::default());
         }
         for index in table.1..now {
             if let Some((at, rule)) = rule_of(kernel, GlobalId::new(index)) {

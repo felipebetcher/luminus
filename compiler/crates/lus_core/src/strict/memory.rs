@@ -1175,7 +1175,7 @@ impl<'r> Run<'_, '_, 'r> {
     /// value on the way is taken apart once, so the first access into a value
     /// written as a whole costs its size, and later ones cost the length of the
     /// path. The read clones only the content at the place and builds the value
-    /// again (`node_of_views_is_map`), then counts its cells of arrays with `cells_of`,
+    /// again (`rebuild`), then counts its cells of arrays with `cells_of`,
     /// which walks the value; the write counts the value the same way. Both
     /// then walk the old and the new content with [`leaves`] to keep the count
     /// of the limit. So reading or writing a whole array of `n` cells costs
@@ -1587,7 +1587,7 @@ impl<'r> Run<'_, '_, 'r> {
     ///
     /// # Called by
     ///
-    /// [`crate::strict::Run::list_term`], [`Run::node_of_views_is_map`],
+    /// [`crate::strict::Run::list_term`], [`Run::rebuild`],
     /// [`Run::read_place`], [`Run::repeated`].
     pub(super) fn list_of(
         &mut self,

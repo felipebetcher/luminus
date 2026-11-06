@@ -6694,7 +6694,7 @@ struct Run<'r> {
 impl<'r> Run<'r> {
     /// Whether this run computes and some value of it went too deep, so that
     /// the closure is to be read again folded. A folded run that goes too
-    /// deep only leaves the value out, as [`Run::natural_sum`] says.
+    /// deep only leaves the value out, as [`Run::add`] says.
     fn cut(&self) -> bool {
         self.too_deep && !self.terms.is_folded()
     }

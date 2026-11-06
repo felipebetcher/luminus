@@ -373,7 +373,7 @@ impl Memory {
     /// Clones the whole content of the cell before it reads, a deep copy of every
     /// node of an array or a record (a value inside is shared), so linear in the size
     /// of the cell on every call, however small the place; then one step of
-    /// [`part_product`] for each step of the path, each cloning the part it reaches. A
+    /// [`part_of`] for each step of the path, each cloning the part it reaches. A
     /// read of one cell of an array of `n` costs `n`; `n` reads cost the square.
     ///
     /// # Mirrors

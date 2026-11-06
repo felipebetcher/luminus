@@ -2642,7 +2642,7 @@ pub(crate) fn whnf_to<S: Terms>(
 /// # Cost
 ///
 /// Constant time: a fixed number of lookups in the signature, among them
-/// [`fixed_integers`], which scans the lists of the machine externs.
+/// [`machine`], which scans the lists of the machine externs.
 ///
 /// # Called by
 ///
@@ -4071,7 +4071,7 @@ pub fn machine<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Option<Machine
     special(kernel, id).and_then(|special| special.machine)
 }
 
-/// [`fixed_integers`], read off the table of the names of the library.
+/// [`machine`], read off the table of the names of the library.
 fn machine_of(builtins: &lus_core::signature::Builtins, id: GlobalId) -> Option<Machine> {
     let named = |global: &Option<GlobalId>| *global == Some(id);
     let named_float = named;

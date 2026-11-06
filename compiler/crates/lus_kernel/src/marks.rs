@@ -120,7 +120,7 @@ impl Count {
     ///
     /// # Called by
     ///
-    /// [`Uses::natural_sum`].
+    /// [`Uses::add`].
     pub fn plus(self, other: Count) -> Count {
         match (self, other) {
             (Count::Zero, count) | (count, Count::Zero) => count,

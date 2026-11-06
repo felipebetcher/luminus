@@ -113,7 +113,7 @@ impl Fuels {
     ///
     /// # Cost
     ///
-    /// One [`Fuels::count`], so linear in the items that have fuels even where
+    /// One [`Fuels::len`], so linear in the items that have fuels even where
     /// the first one would answer.
     pub fn is_empty(&self) -> bool {
         self.len() == 0

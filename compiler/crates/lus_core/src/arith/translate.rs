@@ -531,7 +531,7 @@ impl Reading {
     ///
     /// # Cost
     ///
-    /// One [`Rational::times`] and one [`Rational::natural_sum`] for each unknown the
+    /// One [`Rational::times`] and one [`Rational::add`] for each unknown the
     /// term mentions.
     pub fn at(&self, values: &[Rational]) -> Option<Rational> {
         let mut total = self.0.constant.clone();
@@ -547,7 +547,7 @@ impl Reading {
     ///
     /// # Cost
     ///
-    /// Copies the terms of both readings, one [`Rational::natural_sum`] for each
+    /// Copies the terms of both readings, one [`Rational::add`] for each
     /// unknown, then makes every coefficient whole by the common multiple of
     /// the denominators.
     pub fn minus(&self, other: &Reading) -> Linear {

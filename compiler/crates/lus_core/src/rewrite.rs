@@ -15,9 +15,8 @@
 //! into constructors, the two results convert.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
 
-use crate::ids::{GlobalId, Ix, TermId};
+use crate::ids::{GlobalId, IdMap, Ix, TermId};
 use crate::library::Known;
 use crate::signature::{GlobalKind, Signature};
 use crate::store::TermStore;
@@ -112,7 +111,7 @@ thread_local! {
 struct Table {
     address: usize,
     scanned: u32,
-    rules: HashMap<GlobalId, Vec<Rule>>,
+    rules: IdMap<GlobalId, Vec<Rule>>,
     waiting: Vec<GlobalId>,
 }
 

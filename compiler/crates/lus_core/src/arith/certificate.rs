@@ -300,7 +300,7 @@ impl std::error::Error for CertificateError {}
 /// with `truncate` to the length the branch starts at, so a branch costs only
 /// what it derives, and a certificate that splits `n` times in a row costs no
 /// copy of the list. A step reads each fact it names with [`fact`], which
-/// copies that one fact. An `Sum` step sums its `p` parts with [`Linear::natural_sum`],
+/// copies that one fact. An `Sum` step sums its `p` parts with [`Linear::add`],
 /// which copies and sorts both terms each time, so it costs `p` times the size
 /// of the growing sum. `Divide` and `Split` are one pass over the terms of
 /// their fact. The path of a step is built only for an error. A path past

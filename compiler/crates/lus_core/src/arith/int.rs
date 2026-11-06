@@ -27,7 +27,7 @@ use crate::nat::BigUint;
 ///
 /// A number that fits in an `i128` is always held as one: the big form never
 /// holds one. So one number has one form, and the derived equality, hash and
-/// order are the number's. Every constructor goes through [`Integer::of_big`] or
+/// order are the number's. Every constructor goes through [`Int::of_big`] or
 /// builds the small form directly.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct Int(Repr);

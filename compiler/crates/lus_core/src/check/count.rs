@@ -350,7 +350,7 @@ impl Uses {
     ///
     /// # Called by
     ///
-    /// [`Tree::combine`] through [`combine_uses`], for [`How::Sum`].
+    /// [`Tree::combine`] through [`combine_uses`], for [`How::Add`].
     pub fn add(&self, other: &Uses) -> Uses {
         if let Some(kept) = self.beside_excused(other) {
             return kept;

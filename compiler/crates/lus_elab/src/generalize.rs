@@ -358,7 +358,7 @@ fn copy_at<'r>(
         .scheme(global)
         .map(|scheme| scheme.inner.clone())
         .unwrap_or_default();
-    let copy = ctx.declare_global(None, decl.clone().with_body(None))?;
+    let copy = ctx.declare_global(None, decl.with_body(None))?;
     let mut names = BTreeMap::from([(global, copy)]);
     for made in inner {
         let Some(instance) = ctx.cx().signature().instance(made).cloned() else {
