@@ -9815,7 +9815,11 @@ mutable data[0] = 1;                           // error: `data` needs part 1 (LU
 
 **Cutting and mending.** The checker cuts a token that covers what is asked,
 and mends the pieces that together cover it. It does so where a request
-needs it, and nothing is written:
+needs it, and nothing is written. It cuts and mends only where 3.1 proves
+the token cut or mended covers the cells asked: a mend that would not cover
+them answers nothing, so a request for cells past the end of what is held,
+or for a count that nothing in scope bounds, asks no move and is refused as
+it stands (LUS4018), with the piece at the address asked and its count:
 
 - **By field.** An access to a record whose constructor is visible is one
   access for each field in the program, at the same part, and the shell of
@@ -10318,8 +10322,17 @@ bound before it that gave a token: `(one = peek(at = p.a.pointer).got, all =
 peek_all(at = p).got)` cuts the access to `p` in front of `peek`, and
 mends it in front of `peek_all`.
 
-The checker writes at most 64 moves in front of one statement. It is a
-limit of the compiler, not of the language. A request that is not answered
+The moves of one statement end. The checker writes a move of an array in
+front of one statement once: a cut at one cell, a cut of one token at one
+count, or a mend at one address. A request that asks such a move again
+asks cells that another request of the statement took back from the first
+one, so the two ask cells in common and no order of moves answers both: it
+is refused with the error it has with no move, and a note that says the
+two ask cells in common.
+
+The checker writes at most 64 moves in front of one statement, counted over
+the whole statement, whatever binding a move writes the rest of it in. It is
+a limit of the compiler, not of the language. A request that is not answered
 when the limit is met is not decided, since the moves that answer it may be
 past it: the error is LUS9002, with what the request would be with no move
 and a note that says the limit was met.
