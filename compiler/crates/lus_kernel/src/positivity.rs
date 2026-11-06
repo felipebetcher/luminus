@@ -31,8 +31,8 @@ use crate::ending::{Edge, FormerTerm, Place, branch_fields, former_terms, parts,
 use crate::eval::{Depth, binders, eval, open, unfold_once};
 use crate::fx::FxSet;
 use crate::level::strong_components;
-use crate::value::{Few, few};
 use crate::value::{Closure, Elim, Env, Value, ValueKind};
+use crate::value::{Few, few};
 use crate::{Kernel, Refusal, Why};
 
 /// Checks the type former `id` and its entry in the table of positive
@@ -828,7 +828,11 @@ impl<S: Terms> Walker<'_, '_, S> {
     /// is computed at all, as the rules read every other head as it is.
     fn unfolded(&mut self, value: Value) -> Result<(Value, Vec<GlobalId>), Refusal> {
         let signature = self.kernel.signature;
-        let has_body = |id: &GlobalId| signature.global(*id).is_some_and(|decl| decl.body.is_some());
+        let has_body = |id: &GlobalId| {
+            signature
+                .global(*id)
+                .is_some_and(|decl| decl.body.is_some())
+        };
         let unfolds = match value.kind() {
             ValueKind::Global(id, _) => has_body(id),
             ValueKind::Fix(..) => true,
@@ -911,7 +915,12 @@ impl<S: Terms> Walker<'_, '_, S> {
     /// parameter and takes away those that fail, round after round, until a
     /// round takes none (`lang.md` 2.4).
     fn polarity_of(&mut self, id: GlobalId) -> Result<Vec<bool>, Refusal> {
-        if let Some(found) = self.tables.done.get(&id).or_else(|| self.tables.assumed.get(&id)) {
+        if let Some(found) = self
+            .tables
+            .done
+            .get(&id)
+            .or_else(|| self.tables.assumed.get(&id))
+        {
             return Ok(found.clone());
         }
         let arity = self.arity_of(id)?.unwrap_or(0);
