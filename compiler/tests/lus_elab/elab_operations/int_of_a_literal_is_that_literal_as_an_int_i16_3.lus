@@ -1,0 +1,2 @@
+public low: i16 = -7;
+public same: integer(low) == 7 = .Reflexivity;

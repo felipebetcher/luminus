@@ -1,0 +1,7 @@
+(Token, Fact, Part, Access, make, take, freeze, spend, pass, Box, List, Two) = std.tokens;
+leak = tracked function (tokens: tracked List(Token)) {
+    match tokens {
+        .Nil { }
+        .Prepend(head, tail) { self(tokens = tail); }
+    }
+};

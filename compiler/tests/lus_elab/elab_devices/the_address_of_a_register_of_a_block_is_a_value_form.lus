@@ -1,0 +1,13 @@
+memory = std.memory;
+(Pointer, Part, Access) = std.memory;
+(Host, Text, puts) = std.effects;
+device = std.device;
+(Device) = std.device;
+public external UART0: Pointer(u64);
+public Registers = type { Registers(status: u64, data: u64) };
+public external BLOCK: Pointer(Registers);
+public status_at = BLOCK.status.pointer;
+public same: Equal(status_at, BLOCK.status.pointer) = .Reflexivity;
+public data_at = function () -> Pointer(u64) {
+    BLOCK.data.pointer
+};

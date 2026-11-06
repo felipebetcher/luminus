@@ -1,0 +1,4 @@
+main = function (x: Option(u64) = _, a: u64 = _, b: u64 = _, h: x == .Some(value = a),
+                 k: x == .Some(value = b)) -> a == b {
+    _
+};

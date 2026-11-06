@@ -1,0 +1,8 @@
+public bad = function (n: u64) -> u64 {
+    loop outer (n) unbounded {
+        m: u64 = loop (m: u64 = n) unbounded {
+            outer(n = m)
+        };
+        m
+    }
+};

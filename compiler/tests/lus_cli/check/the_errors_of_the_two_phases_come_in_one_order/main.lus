@@ -1,0 +1,3 @@
+first: Unit = nowhere;
+second: Unit = Bit.on;
+third: Unit = missing;

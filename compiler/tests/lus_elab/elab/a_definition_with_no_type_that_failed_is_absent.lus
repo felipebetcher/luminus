@@ -1,0 +1,2 @@
+public bad = missing;
+public good: Natural = twice(bad, one);

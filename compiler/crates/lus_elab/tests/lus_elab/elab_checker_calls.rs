@@ -96,31 +96,11 @@ fn value_of(computed: &[(String, String)], written: &str) -> String {
         .unwrap_or_else(|| panic!("nothing computed `{written}`: {computed:?}"))
 }
 
-/// A function that fills an array in the checker's memory and gives it.
-const POWERS: &str = "(Access) = std.memory;
-
-powers = function () -> constant Array(u64, 8) {
-    cells: Array(u64, 8) = [0; 8];
-    done: (items: ghost Array(u64, 8), filled: Filled(items), access: Access(cells.pointer, items)) = loop (
-        i: u64 = 0,
-        items: ghost Array(u64, 8) = [0; 8],
-        filled: Filled(items) = _,
-        access: Access(cells.pointer, items),
-    ) {
-        .Yes = i < 8 else {
-            .No { }
-        };
-        (result = bit) = shift_left(a = 1, b = i);
-        mutable cells[i] = bit;
-        self(i = i + 1)
-    };
-    cells
-};
-";
-
 #[test]
 fn a_function_that_fills_an_array_in_a_loop_gives_the_array() {
-    let (errors, computed) = own(&format!("{POWERS}\ntable = powers();\n"));
+    let (errors, computed) = own(&lus_testkit::program!(
+        "a_function_that_fills_an_array_in_a_loop_gives_the_array"
+    ));
     assert_eq!(errors, Vec::<String>::new());
     assert_eq!(
         value_of(&computed, "powers()"),
@@ -132,18 +112,9 @@ fn a_function_that_fills_an_array_in_a_loop_gives_the_array() {
 fn a_function_the_checker_runs_reads_what_it_wrote() {
     // An element is written over, and the read after it gives what was
     // written.
-    let (errors, computed) = own("(Pointer) = std.memory;
-
-total = function () -> constant u64 {
-    cells: Array(u64, 4) = [1, 2, 3, 4];
-    first = cells[0];
-    mutable cells[1] = 8;
-    second = cells[1];
-    xor(a = first, b = second).result
-};
-
-sum = total();
-");
+    let (errors, computed) = own(&lus_testkit::program!(
+        "a_function_the_checker_runs_reads_what_it_wrote"
+    ));
     assert_eq!(errors, Vec::<String>::new());
     assert_eq!(value_of(&computed, "total()"), "9");
 }
@@ -152,35 +123,18 @@ sum = total();
 fn a_function_the_checker_runs_writes_at_an_index_of_an_array_moved_out() {
     // The array moved out is `.Uninitialized`, which a write at an index reads as
     // `[.Uninitialized; 3]` (`lang.md` 2.10): each element is written in its cell.
-    let (errors, computed) = own("memory = std.memory;
-
-refill = function () -> constant u64 {
-    cells: Array(u64, 3) = [1, 2, 3];
-    memory.move_out(at = cells.pointer);
-    memory.write_at(at = cells.pointer, i = 0, value = 7);
-    memory.write_at(at = cells.pointer, i = 1, value = 8);
-    mutable cells[2] = 9;
-    xor(a = xor(a = cells[0], b = cells[1]).result, b = cells[2]).result
-};
-
-mixed = refill();
-");
+    let (errors, computed) = own(&lus_testkit::program!(
+        "a_function_the_checker_runs_writes_at_an_index_of_an_array_moved_out"
+    ));
     assert_eq!(errors, Vec::<String>::new());
     assert_eq!(value_of(&computed, "refill()"), "6");
 }
 
 #[test]
 fn a_function_the_checker_runs_calls_another() {
-    let (errors, computed) = own(
-        "half = function (n: constant u64) -> constant u64 { n / 2 };
-quarter = function (n: constant u64) -> constant u64 {
-    once = half(n);
-    half(n = once)
-};
-
-three = quarter(n = 12);
-",
-    );
+    let (errors, computed) = own(&lus_testkit::program!(
+        "a_function_the_checker_runs_calls_another"
+    ));
     assert_eq!(errors, Vec::<String>::new());
     assert_eq!(value_of(&computed, "quarter(n = 12)"), "3");
     // The calls inside the body are part of what is run: nothing is
@@ -190,31 +144,27 @@ three = quarter(n = 12);
 
 #[test]
 fn a_binder_in_the_program_of_a_function_the_checker_runs_is_a_const() {
-    let errors = own("half = function (n: u64) -> constant u64 { n / 2 };\n").0;
+    let errors = own(&lus_testkit::program!(
+        "a_binder_in_the_program_of_a_function_the_checker_runs_is_a_const"
+    ))
+    .0;
     assert_eq!(
         errors,
         vec!["LUS2033: `half` runs in the checker: write `n: constant u64`".to_string()]
     );
     // An erased binder is the checker's already.
-    let errors = own("pick = function (n: Natural, m: constant u64) -> constant u64 { m };\n").0;
+    let errors = own(&lus_testkit::program!(
+        "a_binder_in_the_program_of_a_function_the_checker_runs_is_a_const_2"
+    ))
+    .0;
     assert_eq!(errors, Vec::<String>::new());
 }
 
 #[test]
 fn a_call_the_checker_runs_in_a_loop_that_runs_is_refused() {
-    let errors = own(
-        "half = function (n: constant u64) -> constant u64 { n / 2 };
-public run = function (count: u64) -> u64 {
-    loop (i: u64 = 0, total: u64 = 0) {
-        .Yes = i < count else {
-            .No { total }
-        };
-        step = half(n = 12);
-        self(i = i + 1, total = xor(a = total, b = step).result)
-    }
-};
-",
-    )
+    let errors = own(&lus_testkit::program!(
+        "a_call_the_checker_runs_in_a_loop_that_runs_is_refused"
+    ))
     .0;
     assert_eq!(errors.len(), 1, "{errors:?}");
     assert!(
@@ -227,11 +177,9 @@ public run = function (count: u64) -> u64 {
 
 #[test]
 fn a_call_the_checker_runs_that_reaches_an_extern_is_stuck_at_it() {
-    let errors = own("external mystery: function (n: u64) -> u64;
-ask = function (n: constant u64) -> constant u64 { mystery(n) };
-
-answer = ask(n = 4);
-")
+    let errors = own(&lus_testkit::program!(
+        "a_call_the_checker_runs_that_reaches_an_extern_is_stuck_at_it"
+    ))
     .0;
     assert_eq!(
         errors,
@@ -244,17 +192,9 @@ answer = ask(n = 4);
 
 #[test]
 fn a_call_the_checker_runs_is_cut_short_at_the_limit() {
-    let errors = own("count = function () -> constant u64 {
-    loop (i: u64 = 0) {
-        .Yes = i < 100000000 else {
-            .No { i }
-        };
-        self(i = i + 1)
-    }
-};
-
-many = count();
-")
+    let errors = own(&lus_testkit::program!(
+        "a_call_the_checker_runs_is_cut_short_at_the_limit"
+    ))
     .0;
     assert_eq!(
         errors,
@@ -267,15 +207,9 @@ many = count();
 
 #[test]
 fn an_address_of_the_checkers_memory_does_not_leave_it() {
-    let errors = own("(Pointer) = std.memory;
-
-leak = function () -> constant Pointer(u64) {
-    cell: u64 = 0;
-    cell.pointer
-};
-
-address = leak();
-")
+    let errors = own(&lus_testkit::program!(
+        "an_address_of_the_checkers_memory_does_not_leave_it"
+    ))
     .0;
     assert_eq!(errors.len(), 1, "{errors:?}");
     assert!(errors[0].starts_with("LUS2035"), "{errors:?}");
@@ -283,20 +217,9 @@ address = leak();
 
 #[test]
 fn the_address_of_a_field_reads_and_writes_that_field() {
-    let (errors, computed) = own("(Pointer) = std.memory;
-Point = type { Point(x: u64, y: u64) };
-
-sum = function () -> constant u64 {
-    p: Point = .Point(x = 1, y = 2);
-    at = p.pointer;
-    mutable at.x = 5;
-    first = at.x;
-    second = at.y;
-    xor(a = first, b = second).result
-};
-
-s = sum();
-");
+    let (errors, computed) = own(&lus_testkit::program!(
+        "the_address_of_a_field_reads_and_writes_that_field"
+    ));
     assert_eq!(errors, Vec::<String>::new());
     assert_eq!(value_of(&computed, "sum()"), "7");
 }
@@ -305,133 +228,55 @@ s = sum();
 fn a_record_is_built_field_by_field_in_a_cell_of_the_checker() {
     // The cell is empty, so its access is cut into empty fields, and the
     // record is whole once both are written (`lang.md` 2.10).
-    let (errors, computed) = own("memory = std.memory;
-Header = type { Header(length: u64, kind: u64) };
-
-build = function () -> constant u64 {
-    heap = memory.checker_heap();
-    .Some(value = (at)) = memory.allocate(T = Header).made else {
-        .None { memory.close_checker_heap(); 0 }
-    };
-    mutable at.length = 4;
-    mutable at.kind = 3;
-    header = at.dereference;
-    memory.deallocate(at);
-    memory.close_checker_heap();
-    xor(a = header.length, b = header.kind).result
-};
-
-s = build();
-");
+    let (errors, computed) = own(&lus_testkit::program!(
+        "a_record_is_built_field_by_field_in_a_cell_of_the_checker"
+    ));
     assert_eq!(errors, Vec::<String>::new());
     assert_eq!(value_of(&computed, "build()"), "7");
 }
 
 #[test]
 fn an_address_inside_a_cell_of_the_checker_does_not_leave_it() {
-    for leak in ["cells[1].pointer", "point.y.pointer"] {
-        let errors = own(&format!(
-            "(Pointer) = std.memory;
-Point = type {{ Point(x: u64, y: u64) }};
-
-leak = function () -> constant Pointer(u64) {{
-    cells: Array(u64, 2) = [1, 2];
-    point: Point = .Point(x = 1, y = 2);
-    {leak}
-}};
-
-address = leak();
-"
-        ))
-        .0;
-        assert_eq!(errors.len(), 1, "{leak}: {errors:?}");
-        assert!(errors[0].starts_with("LUS2035"), "{leak}: {errors:?}");
+    for case in 1..=2 {
+        let name = format!("an_address_inside_a_cell_of_the_checker_does_not_leave_it_case_{case}");
+        let errors = own(&lus_testkit::program!(&name)).0;
+        assert_eq!(errors.len(), 1, "{name}: {errors:?}");
+        assert!(errors[0].starts_with("LUS2035"), "{name}: {errors:?}");
     }
 }
 
 #[test]
 fn the_address_index_gives_reads_and_writes_that_element() {
-    let (errors, computed) = own("(Pointer) = std.memory;
-
-pick = function () -> constant u64 {
-    cells: Array(u64, 4) = [1, 2, 3, 4];
-    at = cells[2].pointer;
-    mutable at.dereference = 9;
-    xor(a = cells[2], b = cells[1]).result
-};
-
-s = pick();
-");
+    let (errors, computed) = own(&lus_testkit::program!(
+        "the_address_index_gives_reads_and_writes_that_element"
+    ));
     assert_eq!(errors, Vec::<String>::new());
     assert_eq!(value_of(&computed, "pick()"), "11");
 }
 
 #[test]
 fn the_address_slice_gives_is_a_range_of_the_array() {
-    let (errors, computed) = own("(Pointer) = std.memory;
-memory = std.memory;
-
-pick = function () -> constant u64 {
-    cells: Array(u64, 4) = [1, 2, 3, 4];
-    (piece) = memory.slice(at = cells.pointer, from = 1, count = 2);
-    mutable piece[0] = 8;
-    xor(a = piece[1], b = cells[1]).result
-};
-
-s = pick();
-");
+    let (errors, computed) = own(&lus_testkit::program!(
+        "the_address_slice_gives_is_a_range_of_the_array"
+    ));
     assert_eq!(errors, Vec::<String>::new());
     assert_eq!(value_of(&computed, "pick()"), "11");
 }
 
 #[test]
 fn a_cell_of_the_heap_is_allocated_and_freed_in_the_checker() {
-    let (errors, computed) = own("memory = std.memory;
-
-boxed = function () -> constant u64 {
-    heap = memory.checker_heap();
-    .Some(value = (at)) = memory.allocate(T = u64).made else {
-        .None { memory.close_checker_heap(); 0 }
-    };
-    mutable at.dereference = 7;
-    got = at.dereference;
-    memory.deallocate(at);
-    memory.close_checker_heap();
-    got
-};
-
-s = boxed();
-");
+    let (errors, computed) = own(&lus_testkit::program!(
+        "a_cell_of_the_heap_is_allocated_and_freed_in_the_checker"
+    ));
     assert_eq!(errors, Vec::<String>::new());
     assert_eq!(value_of(&computed, "boxed()"), "7");
 }
 
 #[test]
 fn move_array_moves_the_cells_of_one_array_of_the_heap_into_another() {
-    let (errors, computed) = own("(Pointer) = std.memory;
-memory = std.memory;
-
-moved = function () -> constant u64 {
-    heap = memory.checker_heap();
-    .Some(value = (at = from)) = memory.allocate_array(count = 2, T = u64).made else {
-        .None { memory.close_checker_heap(); 0 }
-    };
-    .Some(value = (at = to)) = memory.allocate_array(count = 2, T = u64).made else {
-        .None { memory.deallocate_array(at = from); memory.close_checker_heap(); 0 }
-    };
-    mutable from[0] = 5;
-    mutable from[1] = 6;
-    memory.move_array(count = 2, source = from, target = to);
-    first = to[0];
-    second = to[1];
-    memory.deallocate_array(at = from);
-    memory.deallocate_array(at = to);
-    memory.close_checker_heap();
-    xor(a = first, b = second).result
-};
-
-s = moved();
-");
+    let (errors, computed) = own(&lus_testkit::program!(
+        "move_array_moves_the_cells_of_one_array_of_the_heap_into_another"
+    ));
     assert_eq!(errors, Vec::<String>::new());
     assert_eq!(value_of(&computed, "moved()"), "3");
 }
@@ -439,37 +284,9 @@ s = moved();
 #[test]
 fn a_vec_grows_and_is_read_in_the_checker() {
     // The second `grow` finds the block full and resizes it.
-    let (errors, computed) = own("memory = std.memory;
-array_list = std.array_list;
-
-sum = function () -> constant u64 {
-    heap = memory.checker_heap();
-    .Some(value = numbers) = array_list.new(capacity = 1, T = u64).made else {
-        .None { memory.close_checker_heap(); 0 }
-    };
-    .Yes = array_list.grow(vector = numbers.pointer).room else {
-        .No { array_list.deallocate(vector = numbers); memory.close_checker_heap(); 0 }
-    };
-    array_list.push(vector = numbers.pointer, item = 7);
-    .Yes = array_list.grow(vector = numbers.pointer).room else {
-        .No {
-            array_list.clear(vector = numbers.pointer);
-            array_list.deallocate(vector = numbers);
-            memory.close_checker_heap();
-            0
-        }
-    };
-    array_list.push(vector = numbers.pointer, item = 8);
-    (got = first) = array_list.get(vector = numbers.pointer, index = 0);
-    (got = second) = array_list.get(vector = numbers.pointer, index = 1);
-    array_list.clear(vector = numbers.pointer);
-    array_list.deallocate(vector = numbers);
-    memory.close_checker_heap();
-    xor(a = first, b = second).result
-};
-
-s = sum();
-");
+    let (errors, computed) = own(&lus_testkit::program!(
+        "a_vec_grows_and_is_read_in_the_checker"
+    ));
     assert_eq!(errors, Vec::<String>::new());
     assert_eq!(value_of(&computed, "sum()"), "15");
 }
@@ -478,18 +295,7 @@ s = sum();
 fn alloca_is_computed_in_the_checker() {
     // The cell of an `alloca` is the cell of a local of `Array(T, n)`,
     // empty, and written cell by cell (`lang.md` 4.2).
-    let (errors, computed) = own("(Pointer) = std.memory;
-memory = std.memory;
-
-stack = function () -> constant u64 {
-    (at) = memory.alloca(count = 4, T = u64);
-    mutable at[0] = 3;
-    mutable at[2] = 5;
-    xor(a = at[0], b = at[2]).result
-};
-
-s = stack();
-");
+    let (errors, computed) = own(&lus_testkit::program!("alloca_is_computed_in_the_checker"));
     assert_eq!(errors, Vec::<String>::new());
     assert_eq!(value_of(&computed, "stack()"), "6");
 }
@@ -499,50 +305,11 @@ fn the_cell_of_an_alloca_ends_at_the_end_of_its_block() {
     // Twenty turns each take an `alloca` of a million cells apart: past the
     // bound of the checker's memory, two to the twenty-fourth cells, if the
     // cell of a turn did not end at the `}` of its body.
-    let (errors, computed) = own("(Pointer) = std.memory;
-memory = std.memory;
-
-churn = function () -> constant u64 {
-    loop (i: u64 = 0, last: u64 = 0) {
-        .Yes = i < 20 else {
-            .No { last }
-        };
-        (at) = memory.alloca(count = 1000000, T = u64);
-        mutable at[7] = i;
-        got = at[7];
-        self(i = i + 1, last = got)
-    }
-};
-
-s = churn();
-");
+    let (errors, computed) = own(&lus_testkit::program!(
+        "the_cell_of_an_alloca_ends_at_the_end_of_its_block"
+    ));
     assert_eq!(errors, Vec::<String>::new());
     assert_eq!(value_of(&computed, "churn()"), "19");
-}
-
-/// A loop whose body writes a local of a thousand cells whole, `turns`
-/// times.
-fn churn(turns: u64) -> String {
-    format!(
-        "(Pointer) = std.memory;
-
-big: Array(u64, 1000) = [0; 1000];
-
-churn = function () -> constant u64 {{
-    loop (i: u64 = 0, last: u64 = 0) {{
-        .Yes = i < {turns} else {{
-            .No {{ last }}
-        }};
-        cells: Array(u64, 1000) = big;
-        mutable cells[3] = i;
-        got = cells[3];
-        self(i = i + 1, last = got)
-    }}
-}};
-
-s = churn();
-"
-    )
 }
 
 #[test]
@@ -550,10 +317,10 @@ fn a_cell_written_whole_is_a_step() {
     // Each cell of an array written whole is a step (`lang.md` 2.15): four
     // thousand writes of a thousand cells fit in the limit, and twenty
     // thousand do not.
-    let (errors, computed) = own(&churn(4000));
+    let (errors, computed) = own(&lus_testkit::program!("a_cell_written_whole_is_a_step"));
     assert_eq!(errors, Vec::<String>::new());
     assert_eq!(value_of(&computed, "churn()"), "3999");
-    let errors = own(&churn(20000)).0;
+    let errors = own(&lus_testkit::program!("a_cell_written_whole_is_a_step_2")).0;
     assert_eq!(
         errors,
         vec![
@@ -569,27 +336,9 @@ fn a_cell_of_the_heap_ends_at_its_free() {
     // checker's memory, two to the twenty-fourth cells, if a cell freed did
     // not end. An empty cell allocated is built from no value, so it costs
     // no step of its own.
-    let (errors, computed) = own("(Pointer) = std.memory;
-memory = std.memory;
-
-churn = function () -> constant u64 {
-    heap = memory.checker_heap();
-    turned = loop (i: u64 = 0) {
-        .Yes = i < 20 else {
-            .No { i }
-        };
-        .Some(value = (at)) = memory.allocate_array(count = 1000000, T = u64).made else {
-            .None { i }
-        };
-        memory.deallocate_array(at);
-        self(i = i + 1)
-    };
-    memory.close_checker_heap();
-    turned
-};
-
-s = churn();
-");
+    let (errors, computed) = own(&lus_testkit::program!(
+        "a_cell_of_the_heap_ends_at_its_free"
+    ));
     assert_eq!(errors, Vec::<String>::new());
     assert_eq!(value_of(&computed, "churn()"), "20");
 }
@@ -599,29 +348,14 @@ fn a_cell_of_the_checker_holds_a_value_and_not_bytes() {
     // `retype`, and a view of the bytes of a cell, which is one, have no
     // equation in the checker's memory (`lang.md` 2.15).
     let stuck = "LUS2029: this call runs in the checker, and it is stuck at `retype`, an external with no equation";
-    let errors = own("memory = std.memory;
-
-cast = function () -> constant u64 {
-    cell: u64 = 7;
-    other = memory.retype(at = cell.pointer, U = u64);
-    7
-};
-
-s = cast();
-")
+    let errors = own(&lus_testkit::program!(
+        "a_cell_of_the_checker_holds_a_value_and_not_bytes"
+    ))
     .0;
     assert_eq!(errors, vec![stuck.to_string()]);
-    let errors = own("bytes = std.bytes;
-
-view = function () -> constant u8 {
-    cell: u64 = 7;
-    raw = bytes.bytes_of(at = cell.pointer);
-    first = raw[0];
-    bytes.value(b = first)
-};
-
-s = view();
-")
+    let errors = own(&lus_testkit::program!(
+        "a_cell_of_the_checker_holds_a_value_and_not_bytes_2"
+    ))
     .0;
     assert_eq!(errors, vec![stuck.to_string()]);
 }
@@ -636,24 +370,18 @@ const CONST_RESULT: &str = "LUS2018: a result `constant U` stands only on the ty
 
 #[test]
 fn a_local_function_whose_result_is_const_runs_in_the_checker() {
-    let errors = own("public run = function (x: u64) -> u64 {
-    total = function () -> constant u64 { 7 };
-    k = total();
-    xor(a = x, b = k).result
-};
-")
+    let errors = own(&lus_testkit::program!(
+        "a_local_function_whose_result_is_const_runs_in_the_checker"
+    ))
     .0;
     assert!(errors.is_empty(), "{errors:?}");
 }
 
 #[test]
 fn a_local_function_whose_result_is_const_names_no_local() {
-    let errors = own("public run = function (x: u64, n: constant u64) -> u64 {
-    total = function () -> constant u64 { n };
-    k = total();
-    xor(a = x, b = k).result
-};
-")
+    let errors = own(&lus_testkit::program!(
+        "a_local_function_whose_result_is_const_names_no_local"
+    ))
     .0;
     assert_eq!(
         errors,
@@ -667,24 +395,18 @@ fn a_local_function_whose_result_is_const_names_no_local() {
 
 #[test]
 fn a_parameter_whose_function_type_has_a_const_result_is_refused() {
-    let errors = own(
-        "public run = function (f: function (n: u64) -> constant u64, x: u64) -> u64 {
-    f(n = x)
-};
-",
-    )
+    let errors = own(&lus_testkit::program!(
+        "a_parameter_whose_function_type_has_a_const_result_is_refused"
+    ))
     .0;
     assert_eq!(errors, vec![CONST_RESULT.to_string()]);
 }
 
 #[test]
 fn a_function_a_definition_gives_back_with_a_const_result_is_refused() {
-    let errors = own(
-        "public make = function () -> function (n: u64) -> constant u64 {
-    function (n: u64) -> constant u64 { n }
-};
-",
-    )
+    let errors = own(&lus_testkit::program!(
+        "a_function_a_definition_gives_back_with_a_const_result_is_refused"
+    ))
     .0;
     assert_eq!(errors, vec![CONST_RESULT.to_string()]);
 }

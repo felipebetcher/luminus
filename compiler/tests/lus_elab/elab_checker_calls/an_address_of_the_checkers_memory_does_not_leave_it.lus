@@ -1,0 +1,8 @@
+(Pointer) = std.memory;
+
+leak = function () -> constant Pointer(u64) {
+    cell: u64 = 0;
+    cell.pointer
+};
+
+address = leak();

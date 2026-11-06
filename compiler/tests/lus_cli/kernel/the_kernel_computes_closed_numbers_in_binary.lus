@@ -1,0 +1,7 @@
+top: pow2(bits(.Bits64)) == 18446744073709551616 = .Reflexivity;
+high: integer_high(.Bits64) == 9223372036854775808 = .Reflexivity;
+far: integer_difference(.NonNeg(5), .NonNeg(18446744073709551616)) == .Neg(18446744073709551610) = .Reflexivity;
+product: natural_product(40, 40) == 1600 = .Reflexivity;
+quotient: div(1000, 3) == 333 = .Reflexivity;
+remainder: rem(1000, 3) == 1 = .Reflexivity;
+bits_of: bitwise(.Xor, 8, 202, 15) == 197 = .Reflexivity;

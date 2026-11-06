@@ -1,0 +1,1 @@
+Bad = type { Bad(f: function (x: Self) -> Natural) };

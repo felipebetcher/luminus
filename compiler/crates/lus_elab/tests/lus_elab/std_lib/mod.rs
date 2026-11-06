@@ -3,9 +3,9 @@
 //! elaborator, the passes over the core and the kernel.
 //!
 //! The library is `std/` at the root of the repository, every file of it,
-//! under the paths the checker knows its names by. A test may put more
-//! modules beside it, and a module beside replaces the file of `std/` at
-//! its path.
+//! under the paths the checker knows its names by. A program of several
+//! files puts more modules beside it, and a module beside replaces the file
+//! of `std/` at its path.
 //!
 //! A program that passes leaves the dump of its core in a snapshot, and a
 //! program that is refused leaves the text of its error: the code, the
@@ -14,7 +14,7 @@
 #![allow(dead_code)]
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use lus_core::ids::GlobalId;
 use lus_diag::text::render_text;
@@ -22,13 +22,6 @@ use lus_elab::{dump, passes, top};
 use lus_testkit::{repo_root, snapshot};
 
 use crate::elab_lib;
-
-/// The names of the library a test writes bare.
-const NAMES: &str = "\
-memory = std.memory;
-(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
-(Event, Host, Text, puts) = std.effects;
-";
 
 /// What one run left.
 pub struct Out {
@@ -43,22 +36,39 @@ pub struct Out {
     pub kernel: Vec<String>,
 }
 
-/// Elaborates one file after the names of the library, runs the passes over
-/// its core, and then the kernel when nothing was reported.
+/// Elaborates one file, runs the passes over its core, and then the kernel
+/// when nothing was reported.
 pub fn run(text: &str) -> Out {
-    run_beside(&[], text)
+    run_over(&[], text)
 }
 
-/// The same with more modules beside the library: each is a path under
-/// `lib/` and its text.
-pub fn run_beside(beside: &[(&str, &str)], text: &str) -> Out {
-    run_over(beside, &format!("{NAMES}{text}"))
+/// The same for a program of several files: `main.lus`, and modules beside
+/// the library, each a path under `lib/`.
+pub fn run_beside(files: &[(String, String)]) -> Out {
+    let mut main = None;
+    let mut beside = Vec::new();
+    for (path, text) in files {
+        match path.as_str() {
+            "main.lus" => main = Some(text.as_str()),
+            _ => beside.push((path.as_str(), text.as_str())),
+        }
+    }
+    let Some(main) = main else {
+        panic!("a program of several files with no main.lus");
+    };
+    run_over(&beside, main)
 }
 
-/// Elaborates `main.lus` as it is written, with no names of the library put
-/// in front of it.
-pub fn run_main(main: &str) -> Out {
-    run_over(&[], main)
+/// The modules of `dir/lib/`, which a program of `dir` puts beside the
+/// library, each under `lib/`, and `main.lus` holding `text`: a program of
+/// several files for [`run_beside`].
+pub fn beside(dir: &Path, text: &str) -> Vec<(String, String)> {
+    let mut files: Vec<(String, String)> = lus_testkit::programs::lus_files(&dir.join("lib"))
+        .into_iter()
+        .map(|(path, text)| (format!("lib/{path}"), text))
+        .collect();
+    files.push(("main.lus".to_string(), text.to_string()));
+    files
 }
 
 /// Every file of `std/`, each as a path under `lib/` and its text.
@@ -173,12 +183,9 @@ fn run_over(beside: &[(&str, &str)], main: &str) -> Out {
     })
 }
 
-/// Where the snapshots of one test file live.
+/// Where the snapshots of one test file live: beside its programs.
 pub fn snapshot_path(file: &str, name: &str) -> PathBuf {
-    repo_root()
-        .join("compiler/crates/lus_elab/tests/snapshots")
-        .join(file)
-        .join(name)
+    lus_testkit::programs::suite_dir("lus_elab", file).join(name)
 }
 
 /// A program that elaborates, that every pass accepts and that the kernel
@@ -202,18 +209,15 @@ pub fn accepted_but(file: &str, name: &str, text: &str, refusals: &[&str]) -> Ou
 /// A program with one error, of that code. What the error prints is the
 /// snapshot `name.txt`.
 pub fn refused(file: &str, name: &str, code: &str, text: &str) -> Out {
-    refused_beside(file, name, code, &[], text)
+    let out = run(text);
+    assert_eq!(out.codes, vec![code.to_string()], "{}", out.text);
+    snapshot(&snapshot_path(file, &format!("{name}.txt")), &out.text);
+    out
 }
 
-/// The same with more modules beside the library.
-pub fn refused_beside(
-    file: &str,
-    name: &str,
-    code: &str,
-    beside: &[(&str, &str)],
-    text: &str,
-) -> Out {
-    let out = run_beside(beside, text);
+/// The same for a program of several files ([`run_beside`]).
+pub fn refused_beside(file: &str, name: &str, code: &str, files: &[(String, String)]) -> Out {
+    let out = run_beside(files);
     assert_eq!(out.codes, vec![code.to_string()], "{}", out.text);
     snapshot(&snapshot_path(file, &format!("{name}.txt")), &out.text);
     out

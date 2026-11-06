@@ -1,0 +1,5 @@
+public stall = function (start: Unit) -> Unit {
+    loop (state: Unit = start) {
+        self(state = state)
+    }
+};

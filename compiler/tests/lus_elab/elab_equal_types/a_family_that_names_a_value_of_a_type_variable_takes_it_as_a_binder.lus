@@ -1,0 +1,9 @@
+public Tag = type (T: Type = _, item: T, n: Natural) { Tag(width: u64) };
+
+public width_of_tag = function (T: Type, item: ghost T, n: Natural, t: Tag(item, n)) -> u64 {
+    t.width
+};
+
+public probe = function (T: Type, item: ghost T, a: Natural, b: Natural, t: Tag(item, a + b)) -> u64 {
+    width_of_tag(t, item = item, n = b + a)
+};

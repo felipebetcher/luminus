@@ -1,0 +1,6 @@
+Tok = tracked type { Tok };
+step = tracked function (f: tracked function (tok: Tok) -> (tok: Tok)) -> u64 {
+    (tok = t) = f(tok = .Tok);
+    .Tok = t;
+    0
+};

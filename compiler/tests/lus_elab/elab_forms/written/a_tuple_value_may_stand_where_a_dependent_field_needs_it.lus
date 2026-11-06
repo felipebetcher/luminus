@@ -1,0 +1,1 @@
+public sized: (got: u64, same: got == one) = (got = one, same = .Reflexivity);

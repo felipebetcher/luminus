@@ -1,0 +1,11 @@
+check = function (x: linear Option(u64)) -> u64 {
+    match x {
+        .Some(value = v) {
+            match v == 3 {
+                .Yes { 1 }
+                .No { 0 }
+            }
+        }
+        .None { 0 }
+    }
+};

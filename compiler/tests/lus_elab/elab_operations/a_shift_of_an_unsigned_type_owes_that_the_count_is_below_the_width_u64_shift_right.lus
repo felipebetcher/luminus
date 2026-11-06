@@ -1,0 +1,3 @@
+public f = function (a: u64) -> u64 { shift_right(a, b = 3).result };
+public g = function (a: u64, b: u64, small: natural(b) < 64)
+    -> u64 { shift_right(a, b).result };

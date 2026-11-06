@@ -1,0 +1,10 @@
+public Unit = ghost type { public Unit };
+public external NoSize: function (T: Type) -> ghost Type;
+public Natural = type {
+    public Zero,
+    public Successor(predecessor: Self),
+};
+public Integer = type {
+    public NonNeg(value: Natural),
+    public Neg(predecessor: Natural),
+};

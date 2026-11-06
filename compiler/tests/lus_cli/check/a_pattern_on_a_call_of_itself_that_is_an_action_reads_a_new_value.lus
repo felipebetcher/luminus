@@ -1,0 +1,34 @@
+memory = std.memory;
+(Pointer, Access, Allocation, Heap) = std.memory;
+Node = type {
+    Node(left: Option(Pointer(Self)), right: Option(Pointer(Self))),
+};
+Holds = tracked type (root: Option(Pointer(Node))) {
+    Leaf: Self(.None),
+    Branch(
+        p: ghost Pointer(Node),
+        left: ghost Option(Pointer(Node)),
+        right: ghost Option(Pointer(Node)),
+        access: Access(p, .Node(left, right)),
+        allocation: Allocation(p),
+        lower: Self(left),
+        upper: Self(right),
+    ): Self(.Some(value = p)),
+};
+make = function (state: Heap, depth: u64) -> (state, tree: Option(Pointer(Node)), holds: Holds(tree)) {
+    .Some(value = (at = p)) = memory.allocate(T = Node).made else {
+        .None { (tree = .None, holds = .Leaf) }
+    };
+    match depth == 0 {
+        .Yes {
+            mutable p.dereference = .Node(left = .None, right = .None);
+            (tree = .Some(value = p), holds = .Branch(lower = .Leaf, upper = .Leaf))
+        }
+        .No {
+            (tree = l, holds = below_left) = self(depth = depth - 1);
+            (tree = r, holds = below_right) = self(depth = depth - 1);
+            mutable p.dereference = .Node(left = l, right = r);
+            (tree = .Some(value = p), holds = .Branch(lower = below_left, upper = below_right))
+        }
+    }
+};

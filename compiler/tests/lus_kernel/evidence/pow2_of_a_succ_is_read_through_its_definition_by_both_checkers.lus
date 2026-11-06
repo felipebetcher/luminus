@@ -1,0 +1,11 @@
+public twice = function (k: Natural) -> pow2(.Successor(k)) == pow2(k) + pow2(k) {
+    _
+};
+
+public under_succ = function (k: Natural, n: Natural, h: pow2(.Successor(k)) < n) -> .Successor(pow2(k) + pow2(k)) <= n {
+    _
+};
+
+public closed = function (n: Natural, h: pow2(2 + 1) <= n) -> 8 <= n {
+    _
+};

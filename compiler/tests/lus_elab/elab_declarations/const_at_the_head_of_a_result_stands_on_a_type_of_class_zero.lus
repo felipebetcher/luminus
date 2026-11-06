@@ -1,0 +1,6 @@
+(Natural, Unit, Empty) = std.prelude;
+(u64) = std.machine;
+external note: function (x: constant u64) -> constant Unit;
+quiet = function (x: constant u64) -> constant Unit { .Unit };
+silent = function (x: constant u64) -> constant Unit { };
+same = function (n: constant Natural) -> constant Natural { n };

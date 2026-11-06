@@ -1,0 +1,5 @@
+public external Holder: function (n: u64) -> ghost Type;
+public external one: Holder(1);
+public external two: Holder(2);
+public external cell: function (n: u64 = _, ok: natural(n) == 1, h: Holder(n)) -> Natural;
+public held: Natural = cell(.Reflexivity, two);

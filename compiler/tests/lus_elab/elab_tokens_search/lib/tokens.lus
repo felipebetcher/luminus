@@ -1,0 +1,43 @@
+public external Token: tracked Type;
+public external Other: tracked Type;
+public external Stake: function (n: Natural) -> tracked Type;
+public external make: tracked function () -> (token: Token);
+public external make_other: tracked function () -> (other: Other);
+public external take: tracked function (token: Token);
+public external both: tracked function (token: Token, other: Other);
+public external spend: function (token: Token, x: u64) -> u64;
+public external keep: function (x: u64, token: Token) -> (got: u64, token);
+public pass = tracked function (token: Token) -> (token) { (token) };
+public external stake: tracked function (n: Natural) -> (stake: Stake(n));
+public external claim: tracked function (n: Natural, stake: Stake(n));
+public external claim_next: tracked function (n: Natural, stake: Stake(.Successor(n)));
+public Pair = tracked type { public Pair(token: Token, other: Other) };
+public external take_pair: tracked function (pair: Pair);
+public Holds = tracked type (full: Bool) {
+    public Empty: Self(.False),
+    public Full(token: Token): Self(.True)
+};
+public external take_holds: tracked function (full: ghost Bool, holds: Holds(full));
+public Sealed = tracked type { Sealed(token: Token) };
+public external seal: tracked function (token: Token) -> (sealed: Sealed);
+public external take_sealed: tracked function (sealed: Sealed);
+public external say: function (token: Token, x: u64) -> (token);
+public external open: tracked function (token: Token) -> (token, other: Other);
+public external close: tracked function (token: Token, other: Other) -> (token);
+public external decide: function (x: u64) -> Bool;
+public external known: tracked function (token: Token, x: u64) -> (token, same: x == one);
+public external with: tracked function (token: Token, step: tracked function (token: Token) -> (other: Other))
+    -> (other: Other);
+public external swap: tracked function (token: Token) -> (other: Other);
+public external hold: tracked function (T: tracked Type, held: T) -> (held: T);
+public external Deal: function (Give: tracked Type) -> tracked Type;
+public external stash: tracked function (Kept: tracked Type, kept: Kept) -> (deal: Deal(Kept));
+public external settle: tracked function (Give: tracked Type, deal: Deal(Give), give: Give)
+    -> (other: Other);
+public external unpair: tracked function (P: tracked Type, Q: tracked Type, deal: Deal((left: P, right: Q)))
+    -> (left: Deal(P), right: Deal(Q));
+public external Seat: function (n: Natural) -> tracked Type;
+public external sit_next: tracked function (n: Natural, seat: Seat(.Successor(n)));
+public external Frozen: function (n: Natural) -> ghost Type;
+public external freeze: tracked function (n: Natural, stake: Stake(n)) -> Frozen(n);
+public external peek: function (n: Natural, frozen: Frozen(n), x: u64) -> u64;

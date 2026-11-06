@@ -1,0 +1,6 @@
+f = function (o: Option(Heap)) -> Option(Heap) {
+    match o {
+        .None { .None }
+        .Some(value) as whole { whole }
+    }
+};

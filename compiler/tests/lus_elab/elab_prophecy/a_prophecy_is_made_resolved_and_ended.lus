@@ -1,0 +1,14 @@
+prophecy = std.prophecy;
+invariant = std.invariant;
+(Prophecy) = std.prophecy;
+(Name) = std.logical;
+(Pointer, Access) = std.memory;
+(ThreadId, Bound, Below, Mask, Invariant, Stake) = std.invariant;
+foresee = function (x: u64)
+    -> (y: u64, future: List(u64), rest: List(u64), told: future == .Prepend(y, rest)) {
+    (values = future) = prophecy.new(V = u64);
+    y = x + 0;
+    (rest = later, same = said) = prophecy.resolve(value = y);
+    prophecy.end();
+    (y, future = future, rest = later, told = said)
+};

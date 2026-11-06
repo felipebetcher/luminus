@@ -81,20 +81,11 @@ fn path_text(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
-/// A function of `count` statements of one shape: a call on its input is
+/// The program `compared_COUNT`: a function of `count` statements of one shape: a call on its input is
 /// compared, and one branch of the `match` writes a line. The input keeps
 /// the call from being a closed computation (`lang.md` 2.15).
 fn compared(count: usize) -> String {
-    let mut text = String::from(
-        "(Event, Host, puts) = std.effects;\n\
-         id = function (x: u64) -> u64 { x };\n\
-         compare = function (done: List(Event), host: Host(done), n: u64) -> (host: Host(append(_, done))) {\n",
-    );
-    for _ in 0..count {
-        text.push_str("    match id(x = n) == 0 { .Yes { } .No { puts(text = \"wrong\"); } };\n");
-    }
-    text.push_str("};\n");
-    text
+    lus_testkit::program!(&format!("compared_{count}"))
 }
 
 /// The most calls each statement of [`compared`] may take, at twenty, forty,
@@ -136,16 +127,10 @@ fn checked_once_whatever_the_branches_before_it((count, most): (usize, u64)) {
     );
 }
 
-/// A function of `count` statements with a hole at each: every statement
+/// The program `decided_COUNT`: a function of `count` statements with a hole at each: every statement
 /// asks the checker for one more bound of the same number.
 fn decided(count: usize) -> String {
-    let mut text =
-        String::from("steps = function (start: u64, small: natural(start) < 1000) -> u64 {\n");
-    for at in 1..=count {
-        text.push_str(&format!("    p{at}: natural(start) < {} = _;\n", 1000 + at));
-    }
-    text.push_str("    start\n};\n");
-    text
+    lus_testkit::program!(&format!("decided_{count}"))
 }
 
 /// The most calls each statement of [`decided`] may take, at twenty, forty,
@@ -183,21 +168,12 @@ fn costs_what_it_reads_and_not_what_the_scope_holds((count, most): (usize, u64))
     );
 }
 
-/// A function of `count` statements that each bind a fact and ask for one
+/// The program `apart_COUNT`: a function of `count` statements that each bind a fact and ask for one
 /// more bound of `start`. A `natural_product` of two terms that are not literals is an
 /// atom of its own (`lang.md` 3.1), so the fact of a statement shares no
 /// atom with the goal of any hole, nor with the fact of another statement.
 fn apart(count: usize) -> String {
-    let mut text =
-        String::from("steps = function (start: u64, small: natural(start) < 1000) -> u64 {\n");
-    for at in 1..=count {
-        text.push_str(&format!(
-            "    q{at} = zero_is_at_most_every_natural(n = start * {{ start + {at} }});\n"
-        ));
-        text.push_str(&format!("    p{at}: natural(start) < {} = _;\n", 1000 + at));
-    }
-    text.push_str("    start\n};\n");
-    text
+    lus_testkit::program!(&format!("apart_{count}"))
 }
 
 /// The most calls each statement of [`apart`] may take, at one hundred and
@@ -228,102 +204,22 @@ fn costs_nothing_for_the_facts_that_share_no_atom_with_its_goal((count, most): (
     );
 }
 
-/// `ArrayList` and `grow` of `std/array_list.lus`: a record behind an address, the facts
-/// of five lemmas about its content in scope, and two branches that each
-/// store through two fields and mend the record.
-const GROW: &str = r#"
-memory = std.memory;
-(Pointer, Access, Allocator) = std.memory;
-
-public ArrayList = type (T: linear Type, items: List(T), A: Allocator = memory.malloc, instance: A.Instance = A.home(.Unit)) {
-    ArrayList(
-        count: u64,
-        capacity: u64,
-        buffer: Pointer(Array(T, capacity)),
-        length_ok: count == length(items),
-        capacity_ok: natural(count) <= natural(capacity),
-        buffer_access: Access(buffer, append(contents(items), [.Uninitialized; truncated_difference(capacity, count)])),
-        allocation: A.Owned(instance, buffer, 1),
-    ),
-};
-
-public grow = function (
-    T: linear Type,
-    A: constant Allocator,
-    instance: A.Instance,
-    state: A.State(instance),
-    vector: Pointer(ArrayList(T = T, A = A, instance = instance)),
-    held: ghost ArrayList(T = T, A = A, instance = instance),
-    access: Access(vector, held),
-    fits: A.Fits(T),
-) -> (
-    state,
-    after: ghost ArrayList(held.items, A = A, instance = instance),
-    access: Access(vector, after),
-    room: Maybe(natural(after.count) < natural(after.capacity)),
-) {
-    count = vector.count;
-    capacity = vector.capacity;
-    .No = count < capacity else {
-        .Yes { (state, room = .Yes) }
-    };
-    .Ok(value = (sum = double)) = checked_sum(a = capacity, b = capacity) else {
-        .Error { (state, room = .No) }
-    };
-    bigger = double + 1;
-    cells = append(contents(held.items), [.Uninitialized; truncated_difference(capacity, count)]);
-    nothing_dropped = drop_past_end_is_empty(cells, .Uninitialized, _, n = bigger);
-    all_kept = take_past_end_is_whole_list(_, list = cells, n = bigger);
-    regrouped = append_is_associative(
-        contents(held.items),
-        [.Uninitialized; truncated_difference(capacity, count)],
-        [.Uninitialized; truncated_difference(bigger, capacity)],
-    );
-    joined = replicate_splits_at_any_point(
-        .Uninitialized,
-        _,
-        T = Content(T),
-        count = truncated_difference(bigger, count),
-        first = truncated_difference(capacity, count),
-    );
-    buffer = vector.buffer;
-    (state = resized, made = moved) = A.resize(state, at = buffer, count = bigger, instance = instance, fits = fits);
-    match moved {
-        .Ok(value = (to)) {
-            mutable vector.capacity = bigger;
-            mutable vector.buffer = to;
-            (state = resized, room = .Yes)
-        }
-        .Error(reason = old) {
-            (state = given, made = got) = A.allocate_array(state = resized, count = bigger, T = T, instance = instance, fits = fits);
-            .Some(value = (at = fresh)) = got else {
-                .None { (state = given, room = .No) }
-            };
-            fresh_front = take_of_replicate_is_shorter_replicate(.Uninitialized, _, T = Content(T), m = capacity, n = bigger);
-            fresh_back = drop_of_replicate_is_shorter_replicate(capacity, bigger, .Uninitialized, T = Content(T));
-            (piece = front, same = front_at) = memory.slice(at = fresh, from = 0, count = capacity);
-            memory.move_array(count = capacity, source = buffer, target = front);
-            (state = taken) = A.deallocate_array(state = given, at = buffer, instance = instance);
-            mutable vector.capacity = bigger;
-            mutable vector.buffer = fresh;
-            (state = taken, room = .Yes)
-        }
-    }
-};
-"#;
-
 /// The most calls `grow` may take. It takes about 2,900,000, with the proofs
 /// of the lengths of the lists it gives for arrays (`lang.md` 2.10), and
 /// LUS9002 stops a definition at 10,000,000.
 const GROW_WORK: u64 = 3_300_000;
 
+/// The program `grow`: `ArrayList` and `grow` of `std/array_list.lus`: a record behind an address, the facts
+/// of five lemmas about its content in scope, and two branches that each
+/// store through two fields and mend the record.
+///
 /// Every request of `grow` for an access is answered in the scope of some
 /// thirty facts, under branches that defined names. What a goal reads of
 /// that scope is read once for the goal, and not once for each pair of
 /// numbers it compares: the definition stays far from the limit of
 /// LUS9002.
 fn a_definition_with_many_facts_in_scope_stays_within_the_work_of_one() {
-    let grow = check(GROW);
+    let grow = check(&lus_testkit::program!("grow"));
     assert!(
         !grow.codes.iter().any(|code| code == "LUS9002"),
         "{:?}",
@@ -332,20 +228,12 @@ fn a_definition_with_many_facts_in_scope_stays_within_the_work_of_one() {
     assert!(grow.work <= GROW_WORK, "`grow` took {} calls", grow.work);
 }
 
-/// A function that reads an element of a constant `count` times, at an
+/// The program `read_again_COUNT`: a function that reads an element of a constant `count` times, at an
 /// index it is given. Each read is answered through the `Frozen` of the
 /// constant, and its step of `lang.md` 3.1 is a decided proof
 /// (`lang.md` 2.15 and 4.6).
 fn read_again(count: usize) -> String {
-    let mut text = String::from(
-        "table: Array(u64, 2) = [0, 1];\n\
-         read = function (i: u64, below: natural(i) < 2) -> u64 {\n",
-    );
-    for read in 0..count {
-        text.push_str(&format!("    a{read} = table[i];\n"));
-    }
-    text.push_str("    a0\n};\n");
-    text
+    lus_testkit::program!(&format!("read_again_{count}"))
 }
 
 /// The most calls [`read_again`] may take at five, ten and twenty reads.

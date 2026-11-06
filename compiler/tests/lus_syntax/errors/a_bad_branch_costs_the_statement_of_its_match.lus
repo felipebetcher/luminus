@@ -1,0 +1,7 @@
+f = function (v: T) {
+    a = match v {
+        .A => 1
+        .B { 2 }
+    };
+    b = 3;
+};

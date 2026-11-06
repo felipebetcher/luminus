@@ -1,0 +1,10 @@
+out_of_order = function (n: Natural) -> Natural {
+    empty_len = length_of_replicate_is_count(.None, T = Option(Natural), count = n);
+    n
+};
+
+in_order = function (n: Natural) -> Natural {
+    none: Option(Natural) = .None;
+    empty_len = length_of_replicate_is_count(none, count = n);
+    n
+};

@@ -1,0 +1,16 @@
+memory = std.memory;
+(Pointer, Access) = std.memory;
+public peek = function (at: Pointer(u64), held: ghost u64, access: Access(at, held))
+    -> (count: u64, access) {
+    (count = at.dereference)
+};
+public keep = function (at: Pointer(u64), allocation: memory.Allocation(at)) -> u64 {
+    memory.leak(at);
+    0
+};
+public probe = function (p: Pointer(u64), q: Pointer(u64), r: Pointer(u64), x: ghost u64, y: ghost u64,
+                     tied: Equal(r, q), left: Access(p, x), right: Access(q, y))
+    -> (fact: Not(Equal(p, r)), left, right) {
+    fact: Not(Equal(p, r)) = _;
+    (fact)
+};

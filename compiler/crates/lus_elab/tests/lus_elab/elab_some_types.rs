@@ -20,144 +20,7 @@ use std::path::PathBuf;
 
 use lus_diag::text::render_text;
 use lus_elab::{dump, passes, top};
-use lus_testkit::{repo_root, snapshot};
-
-/// The prelude, as the library writes it.
-const PRELUDE: &str = "\
-public Unit = free type { public Unit };
-public Empty = type { };
-public Not = function (P: Type) -> Type {
-    function (proof: P) -> Empty
-};
-public Equal = type (T: Type = _, left: T, right: T) {
-    public Reflexivity: Self(left, left),
-};
-public Option = type (T: Type) {
-    public None,
-    public Some(value: T),
-};
-public Decision = free type (P: ghost Type) {
-    public Yes(proof: P),
-    public No(refutation: Not(P)),
-};
-public Natural = type {
-    public Zero,
-    public Successor(predecessor: Self),
-};
-public List = ghost type (T: Type) {
-    public Nil,
-    public Prepend(head: T, tail: Self(T)),
-};
-public length = function (T: Type = _, items: List(T)) -> Natural {
-    match items {
-        .Nil { .Zero }
-        .Prepend(_, tail) { .Successor(self(tail)) }
-    }
-};
-public Content = ghost type (T: Type) {
-    public Uninitialized,
-    public Initialized(value: T),
-};
-public Trivial = ghost type { public Trivial };
-public Filled = function (T: Type = _, value: T) -> ghost Type { Trivial };
-public Full = ghost type (T: Type = _, content: Content(T)) {
-    public Full(value: T = _, filled: Filled(value)): Self(.Initialized(value)),
-};
-";
-
-/// The machine: `u64`, its number, and the comparison a `match` runs.
-const MACHINE: &str = crate::machine!(
-    "\
-public external natural: function (width: Width = _, x: MachineInteger(.Unsigned, width)) -> Natural;
-public external equal: function (a: u64, b: u64) -> Decision(a == b);
-"
-);
-
-/// `memory.lus`, as far as the programs go. `at_cell` is an erased function
-/// that takes an address and gives one: it names an address in a type.
-const MEMORY: &str = "\
-public external Pointer: function (T: Type) -> free Type;
-public Above = ghost type { Last(n: Natural), More(n: Natural, rest: Self) };
-public Part = ghost type { Whole(n: Natural), Fraction(whole: Natural, rest: Above) };
-public external Access: function (T: Type = _, at: Pointer(T), content: Content(T), part: Part = 1)
-    -> tracked Type;
-public external Gave: function (T: tracked Type = _, token: ghost T, rest: Type) -> ghost Type;
-public external Shell: function (T: Type = _, at: Pointer(T), content: Content(T), part: Part = 1, taken: Type = Unit)
-    -> tracked Type;
-public external read: function (
-    T: free Type,
-    at: Pointer(T),
-    content: Content(T),
-    part: Part,
-    full: Full(content),
-    access: Access(at, content, part),
-) -> (got: T, same: .Initialized(got) == content, access);
-public external move_out: function (
-    T: linear Type,
-    at: Pointer(T),
-    content: Content(T),
-    full: Full(content),
-    access: Access(at, content),
-) -> (got: T, same: .Initialized(got) == content, access: Access(at, .Uninitialized));
-public external write: function (T: linear Type, at: Pointer(T), access: Access(at, .Uninitialized), value: T)
-    -> (access: Access(at, value));
-public external forget: tracked function (
-    T: free Type,
-    at: Pointer(T),
-    content: Content(T),
-    access: Access(at, content),
-) -> (access: Access(at, .Uninitialized));
-public external Region: ghost Type;
-public external heap: Region;
-public external at_cell: ghost function (T: linear Type = _, at: Pointer(T), i: Natural) -> Pointer(T);
-";
-
-/// A module of types with parameters to leave out.
-///
-/// `Shelf` is a record over the list of what it holds: `T` is found from
-/// `items`, `items` is the one positional parameter, and `id` has a default.
-/// `Rack` names its keeper: `id` is found from the type of `K`, which has a
-/// default. `Tagged` has a field that says which `items` it is of. `Pool`
-/// has no parameter to leave out, and `Stack` no parameter that is a type.
-///
-/// `Keeper` is a trait with a state: `State` is a field whose type is a
-/// marked sort, so `K.State` is a token type where `K` is a key.
-const SHELF: &str = "\
-(Region, heap) = std.memory;
-public Shelf = type (T: free Type = _, items: List(T), id: Region = heap) {
-    public Shelf(count: u64, length_ok: count == length(items)),
-};
-public Keeper = free type (id: Region) {
-    public Keeper(State: tracked Type, touch: function (state: State, x: u64) -> (state, got: u64)),
-};
-public external Plain: tracked Type;
-public external plain_touch: function (state: Plain, x: u64) -> (state, got: u64);
-public plain: Keeper(heap) = .Keeper(touch = plain_touch);
-public external other: Region;
-public external Odd: tracked Type;
-public external odd_touch: function (state: Odd, x: u64) -> (state, got: u64);
-public odd: Keeper(other) = .Keeper(touch = odd_touch);
-public Rack = type (T: free Type = _, items: List(T), id: Region = _, K: Keeper(id) = plain) {
-    public Rack(count: u64),
-};
-public Seen = ghost type (T: Type = _, items: List(T)) { public Seen };
-public Tagged = type (T: free Type = _, items: List(T)) {
-    public Tagged(first: u64, seen: Seen(items)),
-};
-public Pool = type (id: Region = heap) { public Pool(size: u64) };
-public Stack = type (items: List(u64), id: Region = heap) { public Stack(depth: u64) };
-public Pair = type (a: Natural, b: Natural) { public Pair(sum: u64) };
-public Wrap = type (T: Type, n: Natural) { public Wrap(inside: u64) };
-public external stir: function (id: Region, K: constant Keeper(id), state: K.State, x: u64)
-    -> (state, got: u64);
-";
-
-/// The names of the library a test writes bare.
-const NAMES: &str = "\
-memory = std.memory;
-(Pointer, Part, Access, Region, heap, at_cell) = std.memory;
-(Shelf, Keeper, Rack, Seen, Tagged, Pool, Stack, Pair, Wrap, stir, odd) = std.shelf;
-";
+use lus_testkit::snapshot;
 
 /// What one run left.
 struct Out {
@@ -172,14 +35,7 @@ struct Out {
 
 /// Elaborates one file over the library and runs the passes over its core.
 fn run(text: &str) -> Out {
-    let main = format!("{NAMES}{text}");
-    let session = elab_lib::session(&[
-        ("lib/prelude.lus", PRELUDE),
-        ("lib/machine.lus", MACHINE),
-        ("lib/memory.lus", MEMORY),
-        ("lib/shelf.lus", SHELF),
-        ("main.lus", &main),
-    ]);
+    let session = elab_lib::session(&elab_lib::over(&lus_testkit::suite_dir!(), text));
     let phase_one: Vec<String> = session
         .diagnostics()
         .iter()
@@ -207,11 +63,9 @@ fn run(text: &str) -> Out {
     }
 }
 
-/// Where the snapshots of this file live.
+/// Where the snapshots of this file live: beside its programs.
 fn snapshot_path(name: &str) -> PathBuf {
-    repo_root()
-        .join("compiler/crates/lus_elab/tests/snapshots/elab_some_types")
-        .join(name)
+    lus_testkit::suite_dir!().join(name)
 }
 
 /// A program that elaborates and that every pass accepts. Its core is the
@@ -241,12 +95,9 @@ fn refused(name: &str, code: &str, text: &str) -> Out {
 fn a_value_of_the_full_type_is_packed_where_the_some_type_is_expected() {
     let out = accepted(
         "a_value_of_the_full_type_is_packed_where_the_some_type_is_expected",
-        "public count = function (T: free Type = _, held: ghost Shelf(T = T)) -> Natural {\n\
-         \x20   length(held.items)\n\
-         };\n\
-         public demo = function (items: List(u64) = _, shelf: ghost Shelf(items)) -> Natural {\n\
-         \x20   count(shelf)\n\
-         };\n",
+        &lus_testkit::program!(
+            "a_value_of_the_full_type_is_packed_where_the_some_type_is_expected"
+        ),
     );
     assert!(
         out.dump
@@ -267,10 +118,7 @@ fn a_value_of_the_full_type_is_packed_where_the_some_type_is_expected() {
 fn a_parameter_left_out_is_reached_by_its_name() {
     let out = accepted(
         "a_parameter_left_out_is_reached_by_its_name",
-        "public same = function (T: free Type = _, held: ghost Shelf(T = T))\n\
-         \x20   -> held.count == length(held.items) {\n\
-         \x20   held.length_ok\n\
-         };\n",
+        &lus_testkit::program!("a_parameter_left_out_is_reached_by_its_name"),
     );
     assert!(out.dump.contains("length(T, held.items)"), "{}", out.dump);
 }
@@ -281,9 +129,7 @@ fn a_parameter_left_out_is_reached_by_its_name() {
 fn a_path_goes_through_a_some_type_to_the_value() {
     let out = accepted(
         "a_path_goes_through_a_some_type_to_the_value",
-        "public len_of = function (held: Shelf(T = u64)) -> u64 {\n\
-         \x20   held.count\n\
-         };\n",
+        &lus_testkit::program!("a_path_goes_through_a_some_type_to_the_value"),
     );
     assert!(out.dump.contains("{ held.self.count; }"), "{}", out.dump);
 }
@@ -293,10 +139,7 @@ fn a_path_goes_through_a_some_type_to_the_value() {
 fn a_pattern_goes_through_a_some_type_to_the_value() {
     let out = accepted(
         "a_pattern_goes_through_a_some_type_to_the_value",
-        "public len_of = function (held: Shelf(T = u64)) -> u64 {\n\
-         \x20   .Shelf(count) = held;\n\
-         \x20   count\n\
-         };\n",
+        &lus_testkit::program!("a_pattern_goes_through_a_some_type_to_the_value"),
     );
     assert!(out.dump.contains("match held.self as"), "{}", out.dump);
 }
@@ -308,9 +151,7 @@ fn a_pattern_goes_through_a_some_type_to_the_value() {
 fn a_constructor_goes_through_a_some_type_and_is_packed() {
     let out = accepted(
         "a_constructor_goes_through_a_some_type_and_is_packed",
-        "public tagged = function (items: List(u64), seen: Seen(items)) -> Tagged(T = u64) {\n\
-         \x20   .Tagged(first = 1, seen = seen)\n\
-         };\n",
+        &lus_testkit::program!("a_constructor_goes_through_a_some_type_and_is_packed"),
     );
     assert!(
         out.dump
@@ -326,12 +167,7 @@ fn a_constructor_goes_through_a_some_type_and_is_packed() {
 fn a_parameter_with_a_default_takes_it() {
     let out = accepted(
         "a_parameter_with_a_default_takes_it",
-        "public at_home = function (held: ghost Shelf(T = u64)) -> Natural {\n\
-         \x20   length(held.items)\n\
-         };\n\
-         public away = function (r: Region = _, held: ghost Shelf(T = u64, id = r)) -> Natural {\n\
-         \x20   length(held.items)\n\
-         };\n",
+        &lus_testkit::program!("a_parameter_with_a_default_takes_it"),
     );
     assert!(
         out.dump
@@ -355,9 +191,7 @@ fn a_parameter_with_a_default_takes_it() {
 fn an_implicit_parameter_that_a_written_one_fixes_is_not_packed() {
     let out = accepted(
         "an_implicit_parameter_that_a_written_one_fixes_is_not_packed",
-        "public count = function (held: ghost Rack(T = u64, K = odd)) -> Natural {\n\
-         \x20   length(held.items)\n\
-         };\n",
+        &lus_testkit::program!("an_implicit_parameter_that_a_written_one_fixes_is_not_packed"),
     );
     assert!(
         out.dump
@@ -373,9 +207,7 @@ fn an_implicit_parameter_that_a_written_one_fixes_is_not_packed() {
 fn a_some_type_of_a_some_type() {
     let out = accepted(
         "a_some_type_of_a_some_type",
-        "public outer = function (held: ghost Shelf(T = Shelf(T = u64))) -> Natural {\n\
-         \x20   length(held.items)\n\
-         };\n",
+        &lus_testkit::program!("a_some_type_of_a_some_type"),
     );
     assert!(
         out.dump.contains(
@@ -395,16 +227,7 @@ fn a_some_type_of_a_some_type() {
 fn the_address_of_a_local_is_a_ref_of_its_some_type() {
     let out = accepted(
         "the_address_of_a_local_is_a_ref_of_its_some_type",
-        "public external peek: function (\n\
-         \x20   vector: Pointer(Shelf(T = u64)),\n\
-         \x20   held: ghost Shelf(T = u64),\n\
-         \x20   part: Part,\n\
-         \x20   read: Access(vector, held, part),\n\
-         ) -> (count: u64, read);\n\
-         public demo = function (items: List(u64), shelf: Shelf(items)) -> u64 {\n\
-         \x20   (count = seen) = peek(vector = shelf.pointer);\n\
-         \x20   seen\n\
-         };\n",
+        &lus_testkit::program!("the_address_of_a_local_is_a_ref_of_its_some_type"),
     );
     assert!(
         out.dump
@@ -422,16 +245,7 @@ fn the_address_of_a_local_is_a_ref_of_its_some_type() {
 fn a_local_read_by_its_name_is_the_value_its_cell_holds() {
     let out = accepted(
         "a_local_read_by_its_name_is_the_value_its_cell_holds",
-        "public external peek: function (\n\
-         \x20   vector: Pointer(Shelf(T = u64)),\n\
-         \x20   held: ghost Shelf(T = u64),\n\
-         \x20   part: Part,\n\
-         \x20   read: Access(vector, held, part),\n\
-         ) -> (count: u64, read);\n\
-         public demo = function (items: List(u64), shelf: Shelf(items)) -> Shelf(T = u64) {\n\
-         \x20   (count = seen) = peek(vector = shelf.pointer);\n\
-         \x20   shelf\n\
-         };\n",
+        &lus_testkit::program!("a_local_read_by_its_name_is_the_value_its_cell_holds"),
     );
     assert!(out.dump.contains("= shelf.got.self;"), "{}", out.dump);
 }
@@ -443,12 +257,7 @@ fn a_local_read_by_its_name_is_the_value_its_cell_holds() {
 fn a_bare_former_is_a_type() {
     let out = accepted(
         "a_bare_former_is_a_type",
-        "public depth_of = function (stack: Stack) -> u64 {\n\
-         \x20   stack.depth\n\
-         };\n\
-         public size_of = function (pool: Pool) -> u64 {\n\
-         \x20   pool.size\n\
-         };\n",
+        &lus_testkit::program!("a_bare_former_is_a_type"),
     );
     assert!(
         out.dump
@@ -467,12 +276,7 @@ fn a_bare_former_is_a_type() {
 fn a_state_of_a_key_is_found_at_a_call() {
     let out = accepted(
         "a_state_of_a_key_is_found_at_a_call",
-        "public twice = function (id: Region, K: constant Keeper(id), state: K.State, x: u64)\n\
-         \x20   -> (state, got: u64) {\n\
-         \x20   (got = once) = stir(x, K = K);\n\
-         \x20   (got = again) = stir(x = once, K = K);\n\
-         \x20   (got = again)\n\
-         };\n",
+        &lus_testkit::program!("a_state_of_a_key_is_found_at_a_call"),
     );
     assert!(
         out.dump
@@ -489,17 +293,7 @@ fn a_state_of_a_key_is_found_at_a_call() {
 fn a_state_of_a_key_answers_no_request_for_an_access() {
     let out = accepted(
         "a_state_of_a_key_answers_no_request_for_an_access",
-        "public look = function (\n\
-         \x20   id: Region,\n\
-         \x20   K: constant Keeper(id),\n\
-         \x20   state: K.State,\n\
-         \x20   at: Pointer(u64),\n\
-         \x20   old: ghost u64,\n\
-         \x20   access: Access(at, old),\n\
-         ) -> (state, got: u64, access) {\n\
-         \x20   got = at.dereference;\n\
-         \x20   (got)\n\
-         };\n",
+        &lus_testkit::program!("a_state_of_a_key_answers_no_request_for_an_access"),
     );
     assert!(
         out.dump
@@ -516,11 +310,7 @@ fn a_state_of_a_key_answers_no_request_for_an_access() {
 fn an_erased_function_gives_an_address() {
     let out = accepted(
         "an_erased_function_gives_an_address",
-        "public external first: function (T: linear Type, at: Pointer(T))\n\
-         \x20   -> (cell: Pointer(T), same: Equal(cell, at_cell(at, 0)));\n\
-         public same_cell = function (at: Pointer(u64)) -> (cell: Pointer(u64), same: Equal(cell, at_cell(at, 0))) {\n\
-         \x20   first(at)\n\
-         };\n",
+        &lus_testkit::program!("an_erased_function_gives_an_address"),
     );
     assert!(out.dump.contains("at_cell(u64, at, 0)"), "{}", out.dump);
 }
@@ -532,19 +322,7 @@ fn an_erased_function_gives_an_address() {
 fn a_state_of_a_loop_is_a_local_with_an_address() {
     let out = accepted(
         "a_state_of_a_loop_is_a_local_with_an_address",
-        "public seven = function (at: Pointer(u64), old: ghost u64, access: Access(at, old))\n\
-         \x20   -> (access: Access(at, 7)) {\n\
-         \x20   mutable at.dereference = 7;\n\
-         };\n\
-         public demo = function (start: u64) -> u64 {\n\
-         \x20   loop (count: u64 = start, accessible: u64 = 0) {\n\
-         \x20       seven(at = accessible.pointer);\n\
-         \x20       match equal(a = count, b = 0) {\n\
-         \x20           .Yes { accessible }\n\
-         \x20           .No { accessible }\n\
-         \x20       }\n\
-         \x20   }\n\
-         };\n",
+        &lus_testkit::program!("a_state_of_a_loop_is_a_local_with_an_address"),
     );
     assert!(out.dump.contains("= cell(u64);"), "{}", out.dump);
     assert!(out.dump.contains("end(accessible"), "{}", out.dump);
@@ -556,21 +334,9 @@ fn a_state_of_a_loop_is_a_local_with_an_address() {
 fn a_parameter_of_a_function_that_calls_itself_is_a_local_with_an_address() {
     let out = accepted(
         "a_parameter_of_a_function_that_calls_itself_is_a_local_with_an_address",
-        "public seven = function (at: Pointer(u64), old: ghost u64, access: Access(at, old))\n\
-         \x20   -> (access: Access(at, 7)) {\n\
-         \x20   mutable at.dereference = 7;\n\
-         };\n\
-         public Steps = type { public Done, public More(step: u64, rest: Self) };\n\
-         public down = function (steps: Steps, x: u64) -> u64 {\n\
-         \x20   go = function (left: Steps, y: u64) -> u64 {\n\
-         \x20       seven(at = y.pointer);\n\
-         \x20       match left {\n\
-         \x20           .Done { y }\n\
-         \x20           .More(step, rest) { self(left = rest, y = step) }\n\
-         \x20       }\n\
-         \x20   };\n\
-         \x20   go(left = steps, y = x)\n\
-         };\n",
+        &lus_testkit::program!(
+            "a_parameter_of_a_function_that_calls_itself_is_a_local_with_an_address"
+        ),
     );
     assert!(out.dump.contains("= cell(u64);"), "{}", out.dump);
 }
@@ -584,7 +350,7 @@ fn a_parameter_and_a_field_of_one_name_are_refused() {
     let out = refused(
         "a_parameter_and_a_field_of_one_name_are_refused",
         "LUS2037",
-        "public Clash = type (count: Natural) { public Clash(count: u64) };\n",
+        &lus_testkit::program!("a_parameter_and_a_field_of_one_name_are_refused"),
     );
     assert!(
         out.text
@@ -601,9 +367,7 @@ fn a_positional_argument_beside_a_parameter_left_out_is_refused() {
     let out = refused(
         "a_positional_argument_beside_a_parameter_left_out_is_refused",
         "LUS2008",
-        "public half = function (pair: Pair(1)) -> u64 {\n\
-         \x20   pair.sum\n\
-         };\n",
+        &lus_testkit::program!("a_positional_argument_beside_a_parameter_left_out_is_refused"),
     );
     assert!(
         out.text.contains("this call takes 2 arguments and got 1"),
@@ -619,9 +383,7 @@ fn a_field_that_a_some_type_does_not_have_is_refused() {
     let out = refused(
         "a_field_that_a_some_type_does_not_have_is_refused",
         "LUS2011",
-        "public lost = function (held: ghost Shelf(T = u64)) -> Natural {\n\
-         \x20   length(held.nothing)\n\
-         };\n",
+        &lus_testkit::program!("a_field_that_a_some_type_does_not_have_is_refused"),
     );
     assert!(
         out.text
@@ -643,10 +405,7 @@ fn a_parameter_in_the_program_is_not_left_out() {
     let out = refused(
         "a_parameter_in_the_program_is_not_left_out",
         "LUS2020",
-        "public runs = function (n: u64) -> u64 { n };\n\
-         public calls = function () -> u64 {\n\
-         \x20   runs()\n\
-         };\n",
+        &lus_testkit::program!("a_parameter_in_the_program_is_not_left_out"),
     );
     assert!(out.text.contains("missing `n = ...`"), "{}", out.text);
 }
@@ -659,9 +418,7 @@ fn a_parameter_that_is_a_type_is_not_left_out() {
     let out = refused(
         "a_parameter_that_is_a_type_is_not_left_out",
         "LUS2008",
-        "public inside = function (wrap: Wrap()) -> u64 {\n\
-         \x20   wrap.inside\n\
-         };\n",
+        &lus_testkit::program!("a_parameter_that_is_a_type_is_not_left_out"),
     );
     assert!(
         out.text.contains("this call takes 2 arguments and got 0"),
@@ -671,9 +428,7 @@ fn a_parameter_that_is_a_type_is_not_left_out() {
     let out = refused(
         "a_bare_former_with_a_type_to_write_is_no_type",
         "LUS2001",
-        "public inside = function (wrap: Wrap) -> u64 {\n\
-         \x20   0\n\
-         };\n",
+        &lus_testkit::program!("a_parameter_that_is_a_type_is_not_left_out_2"),
     );
     assert!(out.text.contains("expected `Type`"), "{}", out.text);
 }
@@ -687,20 +442,14 @@ fn a_parameter_that_is_a_type_is_not_left_out() {
 fn a_parameter_that_is_a_type_written_by_name_leaves_the_others_out() {
     accepted(
         "a_parameter_that_is_a_type_written_by_name_leaves_the_others_out",
-        "public inside = function (wrap: Wrap(T = u64)) -> u64 {\n\
-         \x20   wrap.inside\n\
-         };\n\
-         public which = function (wrap: ghost Wrap(T = u64)) -> Natural { wrap.n };\n\
-         public packed = function (n: Natural, wrap: Wrap(u64, n)) -> u64 {\n\
-         \x20   inside(wrap)\n\
-         };\n",
+        &lus_testkit::program!("a_parameter_that_is_a_type_written_by_name_leaves_the_others_out"),
     );
     let out = refused(
         "every_positional_parameter_written_by_name_is_refused",
         "LUS2020",
-        "public inside = function (wrap: Wrap(T = u64, n = .Zero)) -> u64 {\n\
-         \x20   wrap.inside\n\
-         };\n",
+        &lus_testkit::program!(
+            "a_parameter_that_is_a_type_written_by_name_leaves_the_others_out_2"
+        ),
     );
     assert!(
         out.text.contains("takes its arguments by position"),
@@ -716,9 +465,7 @@ fn a_value_of_another_former_is_not_packed() {
     let out = refused(
         "a_value_of_another_former_is_not_packed",
         "LUS2001",
-        "public wrong = function (items: List(u64), stack: Stack(items)) -> Shelf(T = u64) {\n\
-         \x20   stack\n\
-         };\n",
+        &lus_testkit::program!("a_value_of_another_former_is_not_packed"),
     );
     assert!(
         out.text
@@ -736,12 +483,7 @@ fn a_value_of_another_former_is_not_packed() {
 fn a_tuple_with_an_erased_field_written_by_hand_is_a_record() {
     let out = accepted(
         "a_tuple_with_an_erased_field_written_by_hand_is_a_record",
-        "public Point = type { public Point(x: u64, y: u64) };\n\
-         public demo = function (p: Pointer((k: ghost u64, v: Point))) -> u64 {\n\
-         \x20   whole: Pointer(Point) = p.v.pointer;\n\
-         \x20   second: Pointer(u64) = p.v.y.pointer;\n\
-         \x20   0\n\
-         };\n",
+        &lus_testkit::program!("a_tuple_with_an_erased_field_written_by_hand_is_a_record"),
     );
     assert!(
         out.dump
@@ -764,12 +506,7 @@ fn a_tuple_with_an_erased_field_written_by_hand_is_a_record() {
 fn the_cell_of_a_field_that_names_another_is_of_a_some_type() {
     let out = accepted(
         "the_cell_of_a_field_that_names_another_is_of_a_some_type",
-        "public Rows = type (n: u64) { public Rows(count: u64) };\n\
-         public Buf = type { public Buf(capacity: u64, data: Rows(capacity)) };\n\
-         public demo = function (p: Pointer(Buf)) -> u64 {\n\
-         \x20   a = p.data.pointer;\n\
-         \x20   0\n\
-         };\n",
+        &lus_testkit::program!("the_cell_of_a_field_that_names_another_is_of_a_some_type"),
     );
     assert!(
         out.dump
@@ -784,15 +521,9 @@ fn the_cell_of_a_field_that_names_another_is_of_a_some_type() {
 /// the start of the body, written with the value, and ends with the branch.
 #[test]
 fn a_variable_of_a_branch_is_a_local_with_an_address() {
-    let out = run("public demo = function (found: Option(u64)) -> u64 {\n\
-         \x20   match found {\n\
-         \x20       .None { 0 }\n\
-         \x20       .Some(value) {\n\
-         \x20           at = value.pointer;\n\
-         \x20           value\n\
-         \x20       }\n\
-         \x20   }\n\
-         };\n");
+    let out = run(&lus_testkit::program!(
+        "a_variable_of_a_branch_is_a_local_with_an_address"
+    ));
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
     assert!(out.dump.contains("= cell(u64);"), "{}", out.dump);
     assert!(
@@ -806,13 +537,9 @@ fn a_variable_of_a_branch_is_a_local_with_an_address() {
 /// So is a parameter of a lambda, from the start of its body.
 #[test]
 fn a_parameter_of_a_lambda_is_a_local_with_an_address() {
-    let out = run("public demo = function (x: u64) -> u64 {\n\
-         \x20   f = function (y: u64) -> u64 {\n\
-         \x20       at = y.pointer;\n\
-         \x20       y\n\
-         \x20   };\n\
-         \x20   f(y = x)\n\
-         };\n");
+    let out = run(&lus_testkit::program!(
+        "a_parameter_of_a_lambda_is_a_local_with_an_address"
+    ));
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
     assert!(out.dump.contains("= cell(u64);"), "{}", out.dump);
     assert!(
@@ -831,9 +558,7 @@ fn a_constructor_that_fixes_no_parameter_left_out_is_refused() {
     let out = refused(
         "a_constructor_that_fixes_no_parameter_left_out_is_refused",
         "LUS2002",
-        "public empty = function () -> Stack {\n\
-         \x20   .Stack(depth = 0)\n\
-         };\n",
+        &lus_testkit::program!("a_constructor_that_fixes_no_parameter_left_out_is_refused"),
     );
     assert!(
         out.text

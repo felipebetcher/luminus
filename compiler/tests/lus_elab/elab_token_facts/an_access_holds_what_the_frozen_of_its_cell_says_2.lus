@@ -1,0 +1,7 @@
+memory = std.memory;
+(Pointer, Access) = std.memory;
+public probe = function (at: Pointer(u64), x: ghost u64, y: ghost u64, p: memory.Part, access: Access(at, x, part = p))
+    -> (fact: Equal(.Initialized(x), .Initialized(y), T = Content(u64)), access) {
+    fact: Equal(.Initialized(x), .Initialized(y), T = Content(u64)) = _;
+    (fact)
+};

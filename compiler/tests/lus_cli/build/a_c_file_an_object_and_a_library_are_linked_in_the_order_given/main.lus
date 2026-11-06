@@ -1,0 +1,11 @@
+(Event, Host) = std.effects;
+
+external from_source: function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done)));
+external from_object: function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done)));
+external from_library: function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done)));
+
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    from_source();
+    from_object();
+    from_library();
+};

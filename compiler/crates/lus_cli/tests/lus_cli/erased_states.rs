@@ -36,30 +36,6 @@ fn check(name: &str, text: &str) -> (u8, String) {
     })
 }
 
-/// A loop that fills a local array, with the content of the array as a state
-/// declared `ghost` that starts at `start`.
-fn fill(start: &str) -> String {
-    format!(
-        "(Access) = std.memory;\n\
-         \n\
-         fill = function (seed: u64) -> u64 {{\n\
-         \x20   cells: Array(u64, 8) = [0; 8];\n\
-         \x20   done: (items: ghost Array(u64, 8), access: Access(cells.pointer, items)) = loop (\n\
-         \x20       i: u64 = 0,\n\
-         \x20       items: ghost Array(u64, 8) = {start},\n\
-         \x20       access: Access(cells.pointer, items),\n\
-         \x20   ) {{\n\
-         \x20       .Yes = i < 8 else {{\n\
-         \x20           .No {{ }}\n\
-         \x20       }};\n\
-         \x20       mutable cells[i] = seed;\n\
-         \x20       self(i = i + 1)\n\
-         \x20   }};\n\
-         \x20   seed\n\
-         }};\n"
-    )
-}
-
 /// `[0; 8]` as the start of a state declared `ghost Array(u64, 8)` is the list
 /// of the contents of eight full cells: the content the access to the local
 /// array has, so the state `access` is found at the entry. At `self` the
@@ -68,7 +44,9 @@ fn fill(start: &str) -> String {
 fn an_array_literal_starts_an_erased_state_as_the_contents_of_its_cells() {
     let (status, err) = check(
         "an_array_literal_starts_an_erased_state_as_the_contents_of_its_cells",
-        &fill("[0; 8]"),
+        &lus_testkit::program!(
+            "an_array_literal_starts_an_erased_state_as_the_contents_of_its_cells"
+        ),
     );
     assert_eq!(err, "");
     assert_eq!(status, 0);
@@ -82,7 +60,7 @@ fn an_array_literal_starts_an_erased_state_as_the_contents_of_its_cells() {
 fn an_erased_state_that_starts_at_another_content_is_refused() {
     let (status, err) = check(
         "an_erased_state_that_starts_at_another_content_is_refused",
-        &fill("[1; 8]"),
+        &lus_testkit::program!("an_erased_state_that_starts_at_another_content_is_refused"),
     );
     assert_eq!(status, 1);
     assert!(err.contains("error[LUS3002]"), "{err}");
@@ -96,7 +74,7 @@ fn an_erased_state_that_starts_at_another_content_is_refused() {
 fn an_erased_state_that_starts_at_another_length_is_refused() {
     let (status, err) = check(
         "an_erased_state_that_starts_at_another_length_is_refused",
-        &fill("[0; 7]"),
+        &lus_testkit::program!("an_erased_state_that_starts_at_another_length_is_refused"),
     );
     assert_eq!(status, 1);
     assert!(err.contains("error[LUS3001]"), "{err}");
@@ -109,13 +87,7 @@ fn an_erased_state_that_starts_at_another_length_is_refused() {
 fn the_address_of_a_top_level_constant_is_a_value() {
     let (status, err) = check(
         "the_address_of_a_top_level_constant_is_a_value",
-        "(Pointer) = std.memory;\n\
-         \n\
-         limit: u64 = 4096;\n\
-         \n\
-         at = function (seed: u64) -> Pointer(u64) {\n\
-         \x20   limit.pointer\n\
-         };\n",
+        &lus_testkit::program!("the_address_of_a_top_level_constant_is_a_value"),
     );
     assert_eq!(status, 0, "{err}");
 }
@@ -126,15 +98,7 @@ fn the_address_of_a_top_level_constant_is_a_value() {
 fn a_free_of_a_constant_is_refused() {
     let (status, err) = check(
         "a_free_of_a_constant_is_refused",
-        "memory = std.memory;\n\
-         (Heap) = std.memory;\n\
-         \n\
-         limit: u64 = 4096;\n\
-         \n\
-         drop = function (heap: Heap) -> (heap) {\n\
-         \x20   at = limit.pointer;\n\
-         \x20   memory.deallocate(at);\n\
-         };\n",
+        &lus_testkit::program!("a_free_of_a_constant_is_refused"),
     );
     assert_eq!(status, 1);
     assert!(err.contains("error[LUS4018]"), "{err}");
@@ -150,13 +114,7 @@ fn a_free_of_a_constant_is_refused() {
 fn the_address_of_a_top_level_function_is_refused() {
     let (status, err) = check(
         "the_address_of_a_top_level_function_is_refused",
-        "(Pointer) = std.memory;\n\
-         \n\
-         double = function (n: u64) -> u64 { n };\n\
-         \n\
-         at = function (seed: u64) -> Pointer(u64) {\n\
-         \x20   double.pointer\n\
-         };\n",
+        &lus_testkit::program!("the_address_of_a_top_level_function_is_refused"),
     );
     assert_eq!(status, 1);
     assert!(err.contains("error[LUS2038]"), "{err}");

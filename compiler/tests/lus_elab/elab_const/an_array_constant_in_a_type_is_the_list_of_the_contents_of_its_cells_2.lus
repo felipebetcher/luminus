@@ -1,0 +1,2 @@
+table: Array(u64, 3) = [1, 2, 3];
+first: content_at(table, 0) == .Initialized(2) = _;

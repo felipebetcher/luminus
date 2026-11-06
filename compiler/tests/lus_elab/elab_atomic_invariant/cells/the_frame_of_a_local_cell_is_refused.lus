@@ -1,0 +1,13 @@
+(ThreadId, Name, Token, Mask, Invariant, Opened, open, close) = std.invariant;
+(load, store) = std.atomic;
+(Pointer, Part, Access, peek) = std.memory;
+Kept = u64;
+touch = function (cell: u64, name: Name, level: Natural, thread: ThreadId, bound: Natural,
+    shared: Invariant(name, .Atomic, level), top: Mask(thread, bound), p: Kept) -> (value: u64, p: Kept, mask: Mask(thread, bound)) {
+    (inside = held, opened = key, mask = low) = open(handle = shared, mask = top);
+    slot = cell;
+    (value = found, inside = after) = load(at = cell, inside = held);
+    (mask = back) = close(handle = shared, opened = key, inside = after, mask = low);
+    (count = seen) = peek(at = slot.pointer);
+    (value = found, p, mask = back)
+};

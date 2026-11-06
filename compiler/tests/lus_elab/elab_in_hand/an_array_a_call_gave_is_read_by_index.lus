@@ -1,0 +1,13 @@
+(Pointer, Access) = std.memory;
+memory = std.memory;
+bytes = std.bytes;
+(Event, Host) = std.effects;
+public external give: function (done: List(Event), host: Host(done)) -> (x: Array(u64, 3), host: Host(append(_, done)));
+public second = function (done: List(Event), host: Host(done)) -> (got: u64, host: Host(append(_, done))) {
+    xs = give().x;
+    (got = xs[1])
+};
+public pick = function (done: List(Event), host: Host(done), i: u64, inside: natural(i) < 3) -> (got: u64, host: Host(append(_, done))) {
+    xs = give().x;
+    (got = xs[i])
+};

@@ -1,0 +1,3 @@
+public x: Option(Natural) = .Some(value = .Zero);
+public p: Equal(.Successor(.Zero), 1, T = Natural) = .Reflexivity;
+public bad: Natural = .Unit;

@@ -1,0 +1,1 @@
+public bad = function (y: u32) -> i32 { y };

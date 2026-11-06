@@ -1,0 +1,9 @@
+(Pointer, Access) = std.memory;
+four = function (at: Pointer(Array(u64, loop (k: Natural = 2, accessible: Natural = .Zero) {
+        match k { .Zero { accessible } .Successor(j) { self(k = j, accessible = .Successor(accessible)) } } })),
+    held: ghost Array(u64, 2), a: Access(at, held)) -> (a) { (a) };
+five = function (n: u64) -> u64 {
+    zero: Array(u64, loop (k: Natural = 3, accessible: Natural = .Zero) {
+        match k { .Zero { accessible } .Successor(j) { self(k = j, accessible = .Successor(accessible)) } } }) = [0, 0, 0];
+    n
+};

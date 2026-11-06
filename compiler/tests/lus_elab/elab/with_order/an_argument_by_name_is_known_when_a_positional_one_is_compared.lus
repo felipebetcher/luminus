@@ -1,0 +1,4 @@
+public external same_zero: Equal(.Zero, .Zero, T = Natural);
+public moved = function (a_box: Boxed(.Zero)) -> Boxed(.Zero) {
+    cast(x = a_box, Family = function (n) { Boxed(n) }, e = same_zero)
+};

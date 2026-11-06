@@ -1,0 +1,7 @@
+public external lemma: function (a: Natural, b: Natural, proof: a <= b) -> u64;
+
+public external both: function (a: Natural, b: Natural) -> (low: a <= b, high: b <= a);
+public use_it = function (a: Natural, b: Natural) -> u64 {
+    (_, high) = both(a = a, b = b);
+    lemma(a = a, b = b)
+};

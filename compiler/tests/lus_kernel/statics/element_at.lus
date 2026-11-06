@@ -1,0 +1,15 @@
+(Event, Host) = std.effects;
+(Access, Pointer) = std.memory;
+memory = std.memory;
+
+public Pair = type { Pair(left: u64, right: u64) };
+public cell = memory.static(value = .Pair(left = 5, right = 6), T = Pair);
+public table: Array(u64, 4) = [1, 2, 4, 8];
+
+public element = function () -> Pointer(u64) {
+    table[3].pointer
+};
+public main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    at = cell.left.pointer;
+    mutable at.dereference = 9;
+};

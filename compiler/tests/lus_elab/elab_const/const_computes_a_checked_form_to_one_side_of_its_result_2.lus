@@ -1,0 +1,17 @@
+public checked = function (x: u64) -> u64 {
+    y: u8 = 250;
+    fits = constant { add_checked(a = y, b = 5) };
+    misses = constant { add_checked(a = y, b = 6) };
+    by_zero = constant { div_checked(a = y, b = 0) };
+    match fits {
+        .Ok {
+            match misses {
+                .Ok { x }
+                .Error { match by_zero { .Ok { x } .Error { 1 } } }
+            }
+        }
+        .Error { x }
+    }
+};
+public sides = constant { checked(x = 7) };
+public took: sides == 7 = .Reflexivity;

@@ -1,0 +1,7 @@
+public Bit = free type { public off, public on };
+main = function (b: Bit) -> Bit {
+    match b {
+        .off { .on }
+        .on { .off }
+    }
+};

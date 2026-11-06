@@ -1,0 +1,3 @@
+public Color = type { Red, Green };
+public Fruit = type { Red, Pear };
+public bad = .Red;

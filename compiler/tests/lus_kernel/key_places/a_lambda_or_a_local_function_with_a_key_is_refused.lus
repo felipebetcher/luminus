@@ -1,0 +1,4 @@
+f = function (n: u64) -> u64 {
+    same = function (m: u64) -> u64 { m };
+    same(m = n)
+};

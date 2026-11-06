@@ -1,0 +1,1 @@
+pick = function (n: Natural, m: constant u64) -> constant u64 { m };

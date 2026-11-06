@@ -1,0 +1,8 @@
+(Pointer, Access) = std.memory;
+external touch: function (at: Pointer(Array(u64, 2)), access: Access(at, contents([1, 2], T = u64)))
+    -> (access);
+touched = function () -> u64 {
+    x: Array(u64, 2) = [1, 2];
+    touch(at = x.pointer);
+    0
+};

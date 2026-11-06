@@ -1,0 +1,11 @@
+public count = function (lanes: Bool) -> Natural {
+    match lanes {
+        .Yes { 4 }
+        .No { 2 }
+    }
+};
+public g = function (lanes: constant Bool = .Yes, xs: constant Array(u32, count(lanes))) -> u32 { 7 };
+public use_it = function () -> u32 {
+    k: constant Array(u32, 4) = [1, 2, 3, 4];
+    g(xs = k)
+};

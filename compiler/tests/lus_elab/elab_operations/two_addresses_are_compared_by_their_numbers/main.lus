@@ -1,0 +1,3 @@
+(Pointer, address) = std.memory;
+public same = function (a: Pointer(u8), b: Pointer(u8))
+    -> Decision(address(at = a) == address(at = b)) { a == b };

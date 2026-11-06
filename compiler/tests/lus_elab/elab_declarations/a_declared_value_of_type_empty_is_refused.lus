@@ -1,0 +1,3 @@
+(Natural, Unit, Empty) = std.prelude;
+(u64) = std.machine;
+external impossible: Empty;

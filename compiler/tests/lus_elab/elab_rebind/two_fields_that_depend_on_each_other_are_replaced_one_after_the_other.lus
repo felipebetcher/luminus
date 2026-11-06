@@ -1,0 +1,5 @@
+go = function (v: ArrayList(Natural, 3)) -> ArrayList(Natural, four) {
+    mutable v.count = four;
+    mutable v.ok = four_is_four;
+    v
+};

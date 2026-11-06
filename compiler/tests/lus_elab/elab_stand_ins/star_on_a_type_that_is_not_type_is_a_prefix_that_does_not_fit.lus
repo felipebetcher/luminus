@@ -1,0 +1,1 @@
+public f = function (x: free u64) -> u64 { x };

@@ -1,0 +1,12 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+public Point = type { Point(x: u64, y: u64) };
+public Once = linear type { Once(word: u64) };
+public Kept = type { Kept(count: u64, inner: Once) };
+public take = function (state: Heap, p: Pointer(Kept), old: ghost Kept, access: Access(p, old), allocation: Allocation(p))
+    -> (state, got: u64) {
+    got = p.count;
+    memory.deallocate(at = p);
+    (got)
+};

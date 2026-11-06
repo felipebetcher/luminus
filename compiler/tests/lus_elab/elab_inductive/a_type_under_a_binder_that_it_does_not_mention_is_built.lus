@@ -1,0 +1,4 @@
+public f = function (T: Type) -> Type {
+    Color = type { Red };
+    Color
+};

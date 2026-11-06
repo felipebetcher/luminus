@@ -238,11 +238,9 @@ impl Out {
     }
 }
 
-/// Where the snapshots of this file live.
+/// Where the snapshots of this file live: beside its programs.
 fn snapshot_path(name: &str) -> PathBuf {
-    repo_root()
-        .join("compiler/crates/lus_elab/tests/snapshots/elab_in_place")
-        .join(name)
+    lus_testkit::suite_dir!().join(name)
 }
 
 /// One source elaborated against the real library, with the goal of every
@@ -420,21 +418,9 @@ fn proof_of(ctx: &Ctx, term: TermId) -> Proof {
 
 /// The goal `i < n + 1` asked twice: before the statement that binds the
 /// proof of `i < n`, and after it.
-const BEFORE_AND_AFTER: &str = "\
-public external use_it: function (i: u64) -> u64;
-public probe = function (i: u64, n: u64) -> u64 {
-    early: i < n + 1 = _;
-    .Yes(proof = low) = i < n else {
-        .No { 0 }
-    };
-    late: i < n + 1 = _;
-    use_it(i)
-};
-";
-
 #[test]
 fn a_goal_of_arithmetic_is_proved_from_the_hypotheses_bound_before_it() {
-    let out = run(BEFORE_AND_AFTER);
+    let out = run(&lus_testkit::program!("before_and_after"));
     let proof = out.proved_at(7);
     let decided = proof.decided.as_deref().expect("a decided term");
     // The goal is closed over the binders it reads of the scope at line 7,
@@ -449,7 +435,7 @@ fn a_goal_of_arithmetic_is_proved_from_the_hypotheses_bound_before_it() {
 
 #[test]
 fn the_same_goal_one_statement_earlier_is_refuted_with_its_counterexample() {
-    let out = run(BEFORE_AND_AFTER);
+    let out = run(&lus_testkit::program!("before_and_after"));
     let error = out.refuted_at(3);
     assert_eq!(error.code, "LUS3001");
     assert_eq!(error.field("goal"), "i < n + 1");
@@ -473,14 +459,7 @@ fn a_hole_whose_goal_holds_no_unknown_is_decided_where_it_stands() {
     // With no switch on: the goal of line 4 names `i` and `j`, which are in
     // scope, and nothing else.
     let out = run_with(
-        "\
-public external use_it: function (i: u64) -> u64;
-public probe = function (i: u64, j: u64) -> u64 {
-    .Yes = i < j else { .No { i } };
-    below: i < j = _;
-    use_it(i)
-};
-",
+        &lus_testkit::program!("a_hole_whose_goal_holds_no_unknown_is_decided_where_it_stands"),
         false,
         None,
     );
@@ -495,17 +474,7 @@ fn a_hole_whose_goal_holds_an_unknown_is_decided_at_the_end() {
     // The second number of the goal of line 6 is an unknown where the hole is
     // made, which the next statement fixes: the hole waits for the end.
     let out = run_with(
-        "\
-public external use_it: function (i: u64) -> u64;
-public probe = function (i: u64) -> u64 {
-    fact: NaturalLessOrEqual(
-        1,
-        _,
-    ) = _;
-    same: NaturalLessOrEqual(1, 3) = fact;
-    use_it(i)
-};
-",
+        &lus_testkit::program!("a_hole_whose_goal_holds_an_unknown_is_decided_at_the_end"),
         false,
         None,
     );
@@ -522,19 +491,9 @@ public probe = function (i: u64) -> u64 {
 
 #[test]
 fn a_goal_of_equality_is_proved_from_an_eq_in_scope() {
-    let out = run("\
-public external use_it: function (xs: List(u64)) -> u64;
-public probe = function (
-    xs: List(u64),
-    ys: List(u64),
-    zs: List(u64),
-    one: xs == ys,
-    two: ys == zs,
-) -> u64 {
-    same: xs == zs = _;
-    use_it(xs = xs)
-};
-");
+    let out = run(&lus_testkit::program!(
+        "a_goal_of_equality_is_proved_from_an_eq_in_scope"
+    ));
     assert_eq!(out.errors(), Vec::<String>::new());
     let proof = out.proved_at(9);
     // The closure leaves a chain over the two hypotheses and no `decided`
@@ -550,17 +509,9 @@ public probe = function (
 fn a_goal_that_mentions_an_unknown_waits_and_names_it() {
     // The second number of the goal is an unknown where the goal is asked:
     // the next statement fixes it.
-    let out = run("\
-public external use_it: function (i: u64) -> u64;
-public probe = function (i: u64) -> u64 {
-    fact: NaturalLessOrEqual(
-        1,
-        _,
-    ) = _;
-    same: NaturalLessOrEqual(1, 3) = fact;
-    use_it(i)
-};
-");
+    let out = run(&lus_testkit::program!(
+        "a_goal_that_mentions_an_unknown_waits_and_names_it"
+    ));
     assert_eq!(out.errors(), Vec::<String>::new());
     match out.at(6) {
         Answer::Waits {
@@ -587,16 +538,9 @@ public probe = function (i: u64) -> u64 {
 fn a_hypothesis_that_mentions_an_unknown_is_set_aside_and_reported() {
     // `known` states `i < m` for an `m` nothing has fixed at line 5, and it
     // is the one hypothesis the goal could rest on.
-    let out = run("\
-public external small: ghost function (i: u64, m: Natural) -> i < m;
-public external use_it: function (i: u64) -> u64;
-public probe = function (i: u64) -> u64 {
-    known = small(i, _);
-    wanted: natural(i) <= 12 = _;
-    fixes: natural(i) < 12 = known;
-    use_it(i)
-};
-");
+    let out = run(&lus_testkit::program!(
+        "a_hypothesis_that_mentions_an_unknown_is_set_aside_and_reported"
+    ));
     assert_eq!(out.errors(), Vec::<String>::new());
     match out.at(5) {
         Answer::Waits {
@@ -632,31 +576,20 @@ public probe = function (i: u64) -> u64 {
 /// `T` until line 10 fixes it. The goals at lines 8 and 9 do not mention it
 /// (`lang.md` 4.6): each is proved from `same`, with `made` set aside, and
 /// the read at line 9 finds the access to `b`.
-const UNDER_AN_UNKNOWN_BINDER: &str = "\
-(Event, Host) = std.effects;
-(Pointer, Access) = std.memory;
-public external fresh: function (T: Type, done: List(Event), host: Host(done)) -> (host: Host(append(_, done)), made: Option(T));
-public external keep: function (o: Option(u64)) -> u64;
-public probe = function (done: List(Event), host: Host(done), at: Pointer(u64), b: Pointer(u64), same: Equal(at, b), v: ghost u64,
-                      access: Access(b, .Initialized(v))) -> (host: Host(append(_, done)), got: u64, access) {
-    (made) = fresh();
-    back: Equal(b, at) = _;
-    got = at.dereference;
-    kept = keep(o = made);
-    (got)
-};
-";
-
 #[test]
 fn a_goal_that_does_not_mention_the_unknown_of_a_binder_is_proved_without_it() {
-    let out = run(UNDER_AN_UNKNOWN_BINDER);
+    let out = run(&lus_testkit::program!("under_an_unknown_binder"));
     assert_eq!(out.errors(), Vec::<String>::new());
     assert_eq!(out.proved_at(8).term, "sym(Pointer(u64), #16, #15, #14)");
 }
 
 #[test]
 fn a_read_under_a_binder_whose_type_is_not_known_yet_finds_its_access() {
-    let out = run_with(UNDER_AN_UNKNOWN_BINDER, false, None);
+    let out = run_with(
+        &lus_testkit::program!("under_an_unknown_binder"),
+        false,
+        None,
+    );
     assert_eq!(out.errors(), Vec::<String>::new());
 }
 
@@ -664,16 +597,9 @@ fn a_read_under_a_binder_whose_type_is_not_known_yet_finds_its_access() {
 
 #[test]
 fn a_goal_decided_in_place_and_its_hole_at_the_end_give_the_same_proof() {
-    let out = run("\
-public external use_it: function (i: u64) -> u64;
-public probe = function (i: u64, n: u64) -> u64 {
-    .Yes(proof = low) = i < n else {
-        .No { 0 }
-    };
-    late: i < n + 1 = _;
-    use_it(i)
-};
-");
+    let out = run(&lus_testkit::program!(
+        "a_goal_decided_in_place_and_its_hole_at_the_end_give_the_same_proof"
+    ));
     assert_eq!(out.errors(), Vec::<String>::new());
     let in_place = out.proved_at(6);
     assert!(in_place.decided.is_some(), "{in_place:#?}");
@@ -684,17 +610,9 @@ public probe = function (i: u64, n: u64) -> u64 {
 fn a_goal_under_a_branch_gives_the_same_proof_in_place_and_at_the_end() {
     // The branch defines `m`, so the goal is closed over the binders it
     // needs alone (`lang.md` 2.6), at both times.
-    let out = run("\
-public probe = ghost function (m: Natural) -> Natural {
-    match m {
-        .Zero { 0 }
-        .Successor(k) {
-            fact: k < m = _;
-            k
-        }
-    }
-};
-");
+    let out = run(&lus_testkit::program!(
+        "a_goal_under_a_branch_gives_the_same_proof_in_place_and_at_the_end"
+    ));
     assert_eq!(out.errors(), Vec::<String>::new());
     let in_place = out.proved_at(5);
     assert!(in_place.decided.is_some(), "{in_place:#?}");
@@ -703,34 +621,16 @@ public probe = ghost function (m: Natural) -> Natural {
 
 // ---- the budget --------------------------------------------------------------
 
-/// A goal over a chain of truncated `truncated_difference`s, each of which is a case split
-/// (`lang.md` 3.1).
-fn chain_of_subs(length: u32) -> String {
-    let mut chain = String::new();
-    let mut last = "a".to_string();
-    for at in 0..length {
-        let _ = writeln!(chain, "    d{at} = sub({last}, b);");
-        last = format!("d{at}");
-    }
-    format!(
-        "\
-public external use_it: function (i: u64) -> u64;
-public probe = function (i: u64, a: Natural, b: Natural) -> u64 {{
-{chain}    deep: {last} <= a = _;
-    use_it(i)
-}};
-"
-    )
-}
-
 /// What a goal that passes its budget gives: LUS9003, a limit of the
 /// compiler, and no answer.
 const PAST_THE_BUDGET: &str = "LUS9003 the compiler found its own data wrong: \
                                the search did more work than it allows itself";
 
+/// The program `chain_of_subs` states a goal over a chain of 24 truncated
+/// `truncated_difference`s, each of which is a case split (`lang.md` 3.1).
 #[test]
 fn a_goal_over_a_chain_of_subs_is_decided_with_the_budget_of_a_run() {
-    let text = chain_of_subs(24);
+    let text = lus_testkit::program!("chain_of_subs");
     let out = run(&text);
     assert_eq!(out.errors(), Vec::<String>::new());
     assert!(out.proved_at(27).decided.is_some());
@@ -738,7 +638,7 @@ fn a_goal_over_a_chain_of_subs_is_decided_with_the_budget_of_a_run() {
 
 #[test]
 fn a_goal_that_passes_the_budget_is_a_limit_of_the_compiler_where_it_is_asked() {
-    let text = chain_of_subs(24);
+    let text = lus_testkit::program!("chain_of_subs");
     let in_place = run_with(&text, true, Some(1_000));
     assert!(in_place.asked.is_empty(), "{:#?}", in_place.asked);
     assert_eq!(in_place.errors(), vec![PAST_THE_BUDGET.to_string()]);
@@ -746,7 +646,7 @@ fn a_goal_that_passes_the_budget_is_a_limit_of_the_compiler_where_it_is_asked() 
 
 #[test]
 fn a_goal_that_passes_the_budget_is_a_limit_of_the_compiler_at_the_end() {
-    let text = chain_of_subs(24);
+    let text = lus_testkit::program!("chain_of_subs");
     let at_the_end = run_with(&text, false, Some(1_000));
     assert_eq!(at_the_end.errors(), vec![PAST_THE_BUDGET.to_string()]);
 }
@@ -756,14 +656,9 @@ fn a_goal_that_passes_the_budget_is_a_limit_of_the_compiler_at_the_end() {
 /// the hole is the limit of the compiler, not a goal that fails.
 #[test]
 fn a_goal_of_terms_whose_equality_passes_the_budget_is_a_limit_of_the_compiler() {
-    let text = "\
-public external use_it: function (i: u64) -> u64;
-public probe = function (i: u64, a: Natural, b: Natural, none: b == 0) -> u64 {
-    d = sub(sub(a, b), b);
-    same: Option.Some(value = d) == Option.Some(value = a) = _;
-    use_it(i)
-};
-";
+    let text = &lus_testkit::program!(
+        "a_goal_of_terms_whose_equality_passes_the_budget_is_a_limit_of_the_compiler"
+    );
     let out = run(text);
     assert_eq!(out.errors(), Vec::<String>::new());
     let low = run_with(text, false, Some(1));

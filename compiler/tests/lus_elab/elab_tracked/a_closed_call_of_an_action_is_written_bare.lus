@@ -1,0 +1,5 @@
+(Token, Fact, Part, Access, make, take, freeze, spend, pass, Box, List, Two) = std.tokens;
+fresh = function () -> u64 {
+    (token = made) = make();
+    spend(x = one, token = made)
+};

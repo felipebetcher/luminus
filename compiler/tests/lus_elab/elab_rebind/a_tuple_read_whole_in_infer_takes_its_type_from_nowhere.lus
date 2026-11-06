@@ -1,0 +1,5 @@
+go = function (p: (first: Natural, second: Natural)) -> (first: Natural, second: Natural) {
+    mutable p.first = four;
+    q = p;
+    q
+};

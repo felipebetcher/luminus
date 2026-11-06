@@ -1,0 +1,11 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+public f = function (given: Option(Array(u64, 5000))) -> u64 {
+    data: Array(u64, 5000) = [6; 5000];
+    got = match given {
+        .Some(value = values) { values[4999] }
+        .None { 0 }
+    };
+    xor(a = got, b = data[0]).result
+};

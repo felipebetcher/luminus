@@ -1,0 +1,4 @@
+main = function (x: Option(u64), a: u64, h: x == .Some(value = a), k: x == .None) -> u64 {
+    absurd: Empty = _;
+    match absurd { }
+};

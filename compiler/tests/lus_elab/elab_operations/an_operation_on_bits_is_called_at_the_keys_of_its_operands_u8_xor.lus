@@ -1,0 +1,1 @@
+public f = function (a: u8, b: u8) -> u8 { xor(a, b).result };

@@ -1,0 +1,10 @@
+(Token, Other, Stake, make, make_other, take, both, spend, keep, pass, stake, claim, Pair, take_pair, Holds, take_holds, Sealed, seal, take_sealed, say, open, close, decide, known, claim_next, Deal, stash, settle, unpair, Seat, sit_next, with, swap, hold, Frozen, freeze, peek) = std.tokens;
+(one) = std.machine;
+split = tracked function (
+    plain: Deal(Token),
+    staked: Deal(Stake(.Zero)),
+    pair: Deal((left: Token, right: Other)),
+) -> (plain, staked, left: Deal(Token), right: Deal(Other)) {
+    (left = first, right = second) = unpair();
+    (left = first, right = second)
+};

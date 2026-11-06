@@ -1,0 +1,6 @@
+f = function (a: Natural, b: Natural, n: Natural, e: a + b == a + b) -> Natural {
+    match n {
+        .Zero { a }
+        .Successor(p) { told(_, _, e) }
+    }
+};

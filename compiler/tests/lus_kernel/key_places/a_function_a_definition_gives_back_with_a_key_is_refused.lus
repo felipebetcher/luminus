@@ -1,0 +1,2 @@
+Step = function (m: u64) -> u64;
+f = function (n: u64) -> Step { function (m) { m } };

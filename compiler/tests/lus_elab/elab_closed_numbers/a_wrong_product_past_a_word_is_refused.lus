@@ -1,0 +1,4 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+product: natural_product(18446744073709551616, 18446744073709551616) == 340282366920938463463374607431768211457 = .Reflexivity;

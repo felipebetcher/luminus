@@ -1,0 +1,10 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+public In = type { public In(a: u64, b: u64) };
+public S = type { public S(n: u64, items: Array(In, 3)) };
+public second = function (s: Pointer(S), v: S, access: Access(s, .Initialized(v)))
+    -> (got: u64, access: Access(s, .Initialized(v))) {
+    at = s.items[1].b.pointer;
+    (got = at.dereference)
+};

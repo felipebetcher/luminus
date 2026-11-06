@@ -1,0 +1,8 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+public Point = type { Point(x: u64, y: u64) };
+public get = function (p: Pointer(Point), old: ghost Point, access: Access(p, old)) -> (got: u64, access) {
+    value = p.x;
+    (got = value)
+};

@@ -1,0 +1,3 @@
+public same = function (items: List(u64) = _) -> append(items, .Nil) == items {
+    _
+};

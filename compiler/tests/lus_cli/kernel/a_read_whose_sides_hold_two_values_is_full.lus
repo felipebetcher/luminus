@@ -1,0 +1,13 @@
+(Pointer, Access) = std.memory;
+public two = function (
+    at: Pointer(Array(u64, 4)),
+    cells: ghost Array(u64, 4),
+    access: Access(at, cells),
+    i: u64, j: u64,
+    ii: natural(i) < 4, jj: natural(j) < 4,
+) -> (got: u64, now: ghost Array(u64, 4), access: Access(at, now)) {
+    mutable at[i] = 1;
+    mutable at[j] = 2;
+    got = at[i];
+    (got)
+};

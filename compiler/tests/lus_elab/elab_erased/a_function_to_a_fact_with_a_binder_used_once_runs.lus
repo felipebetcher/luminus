@@ -1,0 +1,3 @@
+Fd = linear type { Fd(raw: u64) };
+Proof = ghost type { Proof };
+lemma = function (state: Fd) -> Proof { .Proof };

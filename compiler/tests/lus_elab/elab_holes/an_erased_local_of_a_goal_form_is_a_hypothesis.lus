@@ -1,0 +1,5 @@
+public external lemma: function (a: Natural, b: Natural, proof: a <= b) -> u64;
+
+public use_it = function (a: Natural, b: Natural, known: a <= b, other: Natural) -> u64 {
+    lemma(a = a, b = b)
+};

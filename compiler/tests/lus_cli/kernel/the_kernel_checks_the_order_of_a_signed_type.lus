@@ -1,0 +1,17 @@
+(Ord) = std.ord;
+mine: Ord(i8) = .Ord(less = function (a, b) { a < b }, equal = function (a, b) { a == b });
+chain = function (a: i32, b: i32, c: i32, ab: integer(a) < integer(b),
+    bc: integer(b) <= integer(c)) -> Unit {
+    ac: integer(a) < integer(c) = _;
+    .Unit
+};
+bounds = function (x: i64) -> Unit {
+    low: integer_low(.Bits64) <= x = _;
+    high: x < integer_high(.Bits64) = _;
+    .Unit
+};
+unsigned = function (x: u16) -> Unit {
+    same: integer(x) == .NonNeg(x) = _;
+    high: integer(x) < 65536 = _;
+    .Unit
+};

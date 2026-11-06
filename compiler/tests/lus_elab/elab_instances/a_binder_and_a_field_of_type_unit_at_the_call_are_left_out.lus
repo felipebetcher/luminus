@@ -1,0 +1,11 @@
+(Unit, Natural) = std.prelude;
+(u64) = std.machine;
+(Token, Fact, Side, Pending, Released, Mask, fence, drop, bounded, fresh) = std.tokens;
+acquire = function (waiting: Pending(Token)) -> (got: Token) {
+    (got = out) = fence(order = .Left, pending = waiting);
+    (got = out)
+};
+release = function (mine: Token) -> (released: Released(Token)) {
+    (released = out) = fence(order = .Right, held = mine);
+    (released = out)
+};

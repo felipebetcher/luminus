@@ -1,0 +1,10 @@
+Two = type { Two(x: Natural, y: Natural) };
+Four = type { Four(l: Two, r: Two) };
+Six = type { Six(l: Two, m: Two, r: Two) };
+Deep = type { Deep(l: Four, r: Two) };
+g = function (a: Natural, b: Natural, c: Natural, d: Natural, e: Natural, f: Natural) -> Natural {
+    x: Six = .Six(.Two(a, b), .Two(c, d), .Two(e, f));
+    match x {
+        .Six(.Two(q, r), .Two(s, t), .Two(v, w)) { q }
+    }
+};

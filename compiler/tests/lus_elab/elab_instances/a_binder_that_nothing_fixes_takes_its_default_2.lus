@@ -1,0 +1,6 @@
+(Unit, Natural) = std.prelude;
+(u64) = std.machine;
+(Token, Fact, Side, Pending, Released, Mask, fence, drop, bounded, fresh) = std.tokens;
+other = tracked function (n: Natural) -> (mask: Mask(.Successor(n))) {
+    fresh();
+};

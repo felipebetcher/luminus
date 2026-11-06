@@ -1,0 +1,9 @@
+(Host) = std.effects;
+(size_word) = std.memory;
+bytes_of = function (count: u64) -> u64 {
+    (n) = size_word(T = Array(u64, count));
+    n
+};
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    n = bytes_of(count = 3);
+};

@@ -1,0 +1,7 @@
+f = ghost function (a: Natural, b: Natural) -> Natural {
+    g: function (u: Natural) -> Is(a + b) = match a + b {
+        .Zero { function (u) { .IsSucc(k = .Zero) } }
+        .Successor(j) { function (u) { .IsZero } }
+    };
+    .Zero
+};

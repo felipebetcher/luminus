@@ -1,0 +1,1 @@
+external both: function () -> (first: u64, second: u64);

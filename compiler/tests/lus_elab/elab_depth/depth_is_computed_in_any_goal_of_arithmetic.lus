@@ -1,0 +1,11 @@
+(Natural, NaturalLessOrEqual, NaturalLess, depth) = std.prelude;
+(u64) = std.machine;
+(ThreadId, Token, Bound, Mask, Invariant, Wrap, Both, keep, make) = std.invariant;
+one = function (t: ThreadId) -> 3 <= depth(Mask(t, .At(3))) { _ };
+none = function () -> depth(Token) <= 0 { _ };
+most = function (t: ThreadId) -> depth((a: Mask(t, .At(2)), b: Mask(t, .At(5)))) <= 5 { _ };
+least = function (t: ThreadId) -> 5 <= depth((a: Mask(t, .At(2)), b: Mask(t, .At(5)))) { _ };
+either = function (t: ThreadId, k: Natural = _, m: Natural)
+    -> k <= depth((a: Mask(t, .At(k)), b: Mask(t, .At(m)))) { _ };
+below = function (t: ThreadId, k: Natural = _, m: Natural = _, small: k <= 4, smaller: m <= 4)
+    -> depth((a: Mask(t, .At(k)), b: Mask(t, .At(m)))) <= 4 { _ };

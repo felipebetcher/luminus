@@ -17,158 +17,7 @@ use std::path::PathBuf;
 
 use lus_diag::text::render_text;
 use lus_elab::{dump, passes, top};
-use lus_testkit::{repo_root, snapshot};
-
-/// The prelude, as the library writes it.
-const PRELUDE: &str = "\
-public Unit = free type { public Unit };
-public Empty = type { };
-public Not = function (P: Type) -> Type {
-    function (proof: P) -> Empty
-};
-public Equal = type (T: Type = _, left: T, right: T) {
-    public Reflexivity: Self(left, left),
-};
-public sym = function (T: Type = _, a: T = _, b: T = _, equal: a == b) -> b == a {
-    match equal {
-        .Reflexivity { .Reflexivity }
-    }
-};
-public trans = function (T: Type = _, a: T = _, b: T = _, c: T = _, ab: a == b, bc: b == c) -> a == c {
-    match bc {
-        .Reflexivity { ab }
-    }
-};
-public cong = function (
-    A: Type = _,
-    B: Type = _,
-    f: ghost function (x: A) -> B,
-    a: A = _,
-    b: A = _,
-    equal: a == b,
-) -> f(a) == f(b) {
-    match equal {
-        .Reflexivity { .Reflexivity }
-    }
-};
-public cast = function (
-    T: Type,
-    from: ghost T,
-    to: ghost T,
-    Family: function (x: T) -> Type,
-    value: Family(from),
-    equal: from == to,
-) -> Family(to) {
-    match equal {
-        .Reflexivity { value }
-    }
-};
-public Option = type (T: Type) {
-    public None,
-    public Some(value: T),
-};
-public Natural = type {
-    public Zero,
-    public Successor(predecessor: Self),
-};
-public Content = ghost type (T: Type) {
-    public Uninitialized,
-    public Initialized(value: T),
-};
-public Trivial = ghost type { public Trivial };
-public Filled = function (T: Type = _, value: T) -> ghost Type { Trivial };
-public Full = ghost type (T: Type = _, content: Content(T)) {
-    public Full(value: T = _, filled: Filled(value)): Self(.Initialized(value)),
-};
-";
-
-/// The machine: `u64`, and a resource of one word.
-const MACHINE: &str = crate::machine!(
-    "\
-public external natural: function (width: Width = _, x: MachineInteger(.Unsigned, width)) -> Natural;
-"
-);
-
-/// `memory.lus`, as far as the programs go.
-const MEMORY: &str = "\
-public external Pointer: function (T: Type) -> free Type;
-public Above = ghost type { Last(n: Natural), More(n: Natural, rest: Self) };
-public Part = ghost type { Whole(n: Natural), Fraction(whole: Natural, rest: Above) };
-public external Access: function (T: Type = _, at: Pointer(T), content: Content(T), part: Part = 1)
-    -> tracked Type;
-public external Frozen: function (T: Type = _, at: Pointer(T), content: Content(T)) -> ghost Type;
-public external Gave: function (T: tracked Type = _, token: ghost T, rest: Type) -> ghost Type;
-public external Shell: function (T: Type = _, at: Pointer(T), content: Content(T), part: Part = 1, taken: Type = Unit)
-    -> tracked Type;
-public external read: function (
-    T: free Type,
-    at: Pointer(T),
-    content: Content(T),
-    part: Part,
-    full: Full(content),
-    access: Access(at, content, part),
-) -> (got: T, same: .Initialized(got) == content, access);
-public external move_out: function (
-    T: linear Type,
-    at: Pointer(T),
-    content: Content(T),
-    full: Full(content),
-    access: Access(at, content),
-) -> (got: T, same: .Initialized(got) == content, access: Access(at, .Uninitialized));
-public external write: function (T: linear Type, at: Pointer(T), access: Access(at, .Uninitialized), value: T)
-    -> (access: Access(at, value));
-public external Region: ghost Type;
-public external heap: Region;
-public external Heap: tracked Type;
-public external Allocation: function (T: Type = _, at: Pointer(T), by: Region = heap, part: Part = 1)
-    -> tracked Type;
-public external allocate: function (T: linear Type, state: Heap)
-    -> (state, made: Option((at: Pointer(T), access: Access(at, .Uninitialized), allocation: Allocation(at))));
-public external deallocate: function (
-    T: linear Type,
-    state: Heap,
-    at: Pointer(T),
-    access: Access(at, .Uninitialized),
-    allocation: Allocation(at),
-) -> (state);
-public external forget: tracked function (
-    T: free Type,
-    at: Pointer(T),
-    content: Content(T),
-    access: Access(at, content),
-) -> (access: Access(at, .Uninitialized));
-public external freeze: tracked function (
-    T: Type,
-    at: Pointer(T),
-    content: Content(T),
-    part: Part,
-    access: Access(at, content, part),
-) -> Frozen(at, content);
-";
-
-/// `effects.lus`, as far as the programs go, and a resource of one word.
-const EFFECTS: &str = "\
-(Pointer, Part, Access, Frozen) = std.memory;
-public external Host: tracked Type;
-public external Text: free Type;
-public external puts: function (
-    host: Host,
-    text: Pointer(Text),
-    bytes: ghost Text,
-    part: Part,
-    read: Access(text, bytes, part),
-) -> (host, read);
-public external named: function (text: Pointer(Text), bytes: ghost Text, frozen: Frozen(text, bytes)) -> u64;
-public external Thread: linear Type;
-public external join: function (thread: Thread) -> u64;
-";
-
-/// The names of the library a test writes bare.
-const NAMES: &str = "\
-memory = std.memory;
-(Pointer, Part, Access, Allocation, Frozen, Heap) = std.memory;
-(Host, Text, puts, named, Thread, join) = std.effects;
-";
+use lus_testkit::snapshot;
 
 /// What one run left.
 struct Out {
@@ -183,14 +32,7 @@ struct Out {
 
 /// Elaborates one file over the library and runs the passes over its core.
 fn run(text: &str) -> Out {
-    let main = format!("{NAMES}{text}");
-    let session = elab_lib::session(&[
-        ("lib/prelude.lus", PRELUDE),
-        ("lib/machine.lus", MACHINE),
-        ("lib/memory.lus", MEMORY),
-        ("lib/effects.lus", EFFECTS),
-        ("main.lus", &main),
-    ]);
+    let session = elab_lib::session(&elab_lib::over(&lus_testkit::suite_dir!(), text));
     let phase_one: Vec<String> = session
         .diagnostics()
         .iter()
@@ -218,11 +60,9 @@ fn run(text: &str) -> Out {
     }
 }
 
-/// Where the snapshots of this file live.
+/// Where the snapshots of this file live: beside its programs.
 fn snapshot_path(name: &str) -> PathBuf {
-    repo_root()
-        .join("compiler/crates/lus_elab/tests/snapshots/elab_tokens_cells")
-        .join(name)
+    lus_testkit::suite_dir!().join(name)
 }
 
 /// A program that elaborates and that every pass accepts. Its core is the
@@ -252,12 +92,7 @@ fn refused(name: &str, code: &str, text: &str) -> Out {
 fn a_local_with_an_address_is_written_through_it_and_read_by_name() {
     let out = accepted(
         "a_local_with_an_address_is_written_through_it_and_read_by_name",
-        "public demo = function () -> u64 {\n\
-         \x20   x: u64 = 1;\n\
-         \x20   p = x.pointer;\n\
-         \x20   mutable p.dereference = 7;\n\
-         \x20   x\n\
-         };\n",
+        &lus_testkit::program!("a_local_with_an_address_is_written_through_it_and_read_by_name"),
     );
     assert!(out.dump.contains("cell("), "{}", out.dump);
     assert!(out.dump.contains("end("), "{}", out.dump);
@@ -271,19 +106,7 @@ fn a_local_with_an_address_is_written_through_it_and_read_by_name() {
 fn two_locals_are_swapped_through_their_addresses() {
     let out = accepted(
         "two_locals_are_swapped_through_their_addresses",
-        "public swap = function (a: Pointer(u64), b: Pointer(u64), x: ghost u64, y: ghost u64, left: Access(a, x), right: Access(b, y))\n\
-         \x20   -> (left: Access(a, y), right: Access(b, x)) {\n\
-         \x20   first = a.dereference;\n\
-         \x20   second = b.dereference;\n\
-         \x20   mutable a.dereference = second;\n\
-         \x20   mutable b.dereference = first;\n\
-         };\n\
-         public demo = function () -> u64 {\n\
-         \x20   one: u64 = 1;\n\
-         \x20   two: u64 = 2;\n\
-         \x20   swap(a = one.pointer, b = two.pointer);\n\
-         \x20   one\n\
-         };\n",
+        &lus_testkit::program!("two_locals_are_swapped_through_their_addresses"),
     );
     assert!(
         out.dump
@@ -301,15 +124,7 @@ fn two_locals_are_swapped_through_their_addresses() {
 fn a_cell_is_allocated_written_read_and_freed() {
     let out = accepted(
         "a_cell_is_allocated_written_read_and_freed",
-        "public demo = function (state: Heap) -> (state, got: u64) {\n\
-         \x20   .Some(value = (at = cell)) = memory.allocate(T = u64).made else {\n\
-         \x20       .None { (got = 0) }\n\
-         \x20   };\n\
-         \x20   mutable cell.dereference = 7;\n\
-         \x20   seven = cell.dereference;\n\
-         \x20   memory.deallocate(at = cell);\n\
-         \x20   (got = seven)\n\
-         };\n",
+        &lus_testkit::program!("a_cell_is_allocated_written_read_and_freed"),
     );
     assert!(
         out.dump
@@ -326,12 +141,7 @@ fn a_cell_is_allocated_written_read_and_freed() {
 fn a_value_read_is_the_content_by_conversion() {
     let out = accepted(
         "a_value_read_is_the_content_by_conversion",
-        "public known = function () -> (got: u64, same: got == 7) {\n\
-         \x20   x: u64 = 7;\n\
-         \x20   p = x.pointer;\n\
-         \x20   value = p.dereference;\n\
-         \x20   (got = value, same = .Reflexivity)\n\
-         };\n",
+        &lus_testkit::program!("a_value_read_is_the_content_by_conversion"),
     );
     assert!(
         out.dump.contains("(value, Reflexivity(u64, 7))"),
@@ -347,14 +157,7 @@ fn a_value_read_is_the_content_by_conversion() {
 fn a_copyable_content_is_written_over_and_forgotten() {
     let out = accepted(
         "a_copyable_content_is_written_over_and_forgotten",
-        "public demo = function (state: Heap) -> (state) {\n\
-         \x20   .Some(value = (at = cell)) = memory.allocate(T = u64).made else {\n\
-         \x20       .None { }\n\
-         \x20   };\n\
-         \x20   mutable cell.dereference = 7;\n\
-         \x20   mutable cell.dereference = 8;\n\
-         \x20   memory.deallocate(at = cell);\n\
-         };\n",
+        &lus_testkit::program!("a_copyable_content_is_written_over_and_forgotten"),
     );
     assert!(
         out.dump
@@ -376,10 +179,7 @@ fn a_copyable_content_is_written_over_and_forgotten() {
 fn a_function_returns_the_address_of_its_local() {
     let out = accepted(
         "a_function_returns_the_address_of_its_local",
-        "public dangling = function () -> (at: Pointer(u64)) {\n\
-         \x20   x: u64 = 1;\n\
-         \x20   (at = x.pointer)\n\
-         };\n",
+        &lus_testkit::program!("a_function_returns_the_address_of_its_local"),
     );
     assert!(
         out.dump
@@ -395,7 +195,7 @@ fn a_function_returns_the_address_of_its_local() {
 fn a_part_literal_stands_in_a_signature() {
     let out = accepted(
         "a_part_literal_stands_in_a_signature",
-        "public half = function (at: Pointer(u64), x: ghost u64, read: Access(at, x, 1/2)) -> (read) { };\n",
+        &lus_testkit::program!("a_part_literal_stands_in_a_signature"),
     );
     assert!(
         out.dump
@@ -412,9 +212,7 @@ fn a_part_literal_stands_in_a_signature() {
 fn a_string_literal_comes_with_its_frozen() {
     let out = accepted(
         "a_string_literal_comes_with_its_frozen",
-        "public text = function () -> u64 {\n\
-         \x20   named(text = \"hello\")\n\
-         };\n",
+        &lus_testkit::program!("a_string_literal_comes_with_its_frozen"),
     );
     assert!(
         out.dump
@@ -431,11 +229,7 @@ fn a_string_literal_comes_with_its_frozen() {
 fn an_access_is_found_at_an_address_proved_the_same() {
     let out = accepted(
         "an_access_is_found_at_an_address_proved_the_same",
-        "public through = function (p: Pointer(u64), q: Pointer(u64), x: ghost u64, same: Equal(q, p), access: Access(p, x))\n\
-         \x20   -> (got: u64, access: Access(p, x)) {\n\
-         \x20   value = q.dereference;\n\
-         \x20   (got = value)\n\
-         };\n",
+        &lus_testkit::program!("an_access_is_found_at_an_address_proved_the_same"),
     );
     assert!(
         out.dump.contains("cast(Pointer(u64), p, q,"),
@@ -459,14 +253,7 @@ fn the_address_of_a_local_that_ended_reads_nothing() {
     let out = refused(
         "the_address_of_a_local_that_ended_reads_nothing",
         "LUS4018",
-        "public dangling = function () -> (at: Pointer(u64)) {\n\
-         \x20   x: u64 = 1;\n\
-         \x20   (at = x.pointer)\n\
-         };\n\
-         public caller = function () -> u64 {\n\
-         \x20   (at = p) = dangling();\n\
-         \x20   p.dereference\n\
-         };\n",
+        &lus_testkit::program!("the_address_of_a_local_that_ended_reads_nothing"),
     );
     assert!(
         out.text.contains("no `Access(p, _, _)` is in scope"),
@@ -481,14 +268,7 @@ fn a_read_of_an_empty_cell_is_refused() {
     let out = refused(
         "a_read_of_an_empty_cell_is_refused",
         "LUS4005",
-        "public empty = function (state: Heap) -> (state, got: u64) {\n\
-         \x20   .Some(value = (at = cell)) = memory.allocate(T = u64).made else {\n\
-         \x20       .None { (got = 0) }\n\
-         \x20   };\n\
-         \x20   seven = cell.dereference;\n\
-         \x20   memory.deallocate(at = cell);\n\
-         \x20   (got = seven)\n\
-         };\n",
+        &lus_testkit::program!("a_read_of_an_empty_cell_is_refused"),
     );
     assert!(
         out.text.contains("`cell.dereference` is uninit"),
@@ -504,15 +284,7 @@ fn a_read_after_free_is_refused() {
     let out = refused(
         "a_read_after_free_is_refused",
         "LUS4018",
-        "public after = function (state: Heap) -> (state, got: u64) {\n\
-         \x20   .Some(value = (at = cell)) = memory.allocate(T = u64).made else {\n\
-         \x20       .None { (got = 0) }\n\
-         \x20   };\n\
-         \x20   mutable cell.dereference = 7;\n\
-         \x20   memory.deallocate(at = cell);\n\
-         \x20   seven = cell.dereference;\n\
-         \x20   (got = seven)\n\
-         };\n",
+        &lus_testkit::program!("a_read_after_free_is_refused"),
     );
     assert!(
         out.text.contains("went to `deallocate` at line 9"),
@@ -527,13 +299,7 @@ fn a_double_free_is_refused() {
     let out = refused(
         "a_double_free_is_refused",
         "LUS4018",
-        "public twice = function (state: Heap) -> (state) {\n\
-         \x20   .Some(value = (at = cell)) = memory.allocate(T = u64).made else {\n\
-         \x20       .None { }\n\
-         \x20   };\n\
-         \x20   memory.deallocate(at = cell);\n\
-         \x20   memory.deallocate(at = cell);\n\
-         };\n",
+        &lus_testkit::program!("a_double_free_is_refused"),
     );
     assert!(
         out.text.contains("went to `deallocate` at line 8"),
@@ -549,12 +315,7 @@ fn an_alloc_left_at_the_end_is_refused() {
     let out = refused(
         "an_alloc_left_at_the_end_is_refused",
         "LUS4001",
-        "public left = function (state: Heap) -> (state) {\n\
-         \x20   .Some(value = (at = cell)) = memory.allocate(T = u64).made else {\n\
-         \x20       .None { }\n\
-         \x20   };\n\
-         \x20   mutable cell.dereference = 7;\n\
-         };\n",
+        &lus_testkit::program!("an_alloc_left_at_the_end_is_refused"),
     );
     assert!(out.text.contains("allocation` is a token"), "{}", out.text);
 }
@@ -565,9 +326,7 @@ fn the_address_of_a_call_is_refused() {
     let out = refused(
         "the_address_of_a_call_is_refused",
         "LUS2038",
-        "public call = function (thread: Thread) -> Pointer(u64) {\n\
-         \x20   join(thread).pointer\n\
-         };\n",
+        &lus_testkit::program!("the_address_of_a_call_is_refused"),
     );
     assert!(
         out.text.contains("keep the value in a variable first"),
@@ -582,7 +341,7 @@ fn a_part_written_with_a_zero_is_refused() {
     let out = refused(
         "a_part_written_with_a_zero_is_refused",
         "LUS2039",
-        "public zero = function (at: Pointer(u64), x: ghost u64, read: Access(at, x, 0/2)) -> (read) { };\n",
+        &lus_testkit::program!("a_part_written_with_a_zero_is_refused"),
     );
     assert!(out.text.contains("`0/2` is no part"), "{}", out.text);
 }
@@ -596,13 +355,7 @@ fn two_addresses_neither_the_same_nor_apart_are_refused() {
     let out = refused(
         "two_addresses_neither_the_same_nor_apart_are_refused",
         "LUS4008",
-        "public external slot: function (base: Pointer(u64), i: Natural) -> Pointer(u64);\n\
-         public other = function (base: Pointer(u64), i: u64, j: u64, x: ghost u64, access: Access(slot(base, i = i), x))\n\
-         \x20   -> (got: u64, access: Access(slot(base, i = i), x)) {\n\
-         \x20   q = slot(base, i = j);\n\
-         \x20   value = q.dereference;\n\
-         \x20   (got = value)\n\
-         };\n",
+        &lus_testkit::program!("two_addresses_neither_the_same_nor_apart_are_refused"),
     );
     assert!(
         out.text.contains("`natural(i) = 0`, `natural(j) = 1`"),
@@ -618,11 +371,7 @@ fn the_end_of_a_local_whose_access_went_away_is_refused() {
     let out = refused(
         "the_end_of_a_local_whose_access_went_away_is_refused",
         "LUS4019",
-        "public gone = function () -> u64 {\n\
-         \x20   x: u64 = 1;\n\
-         \x20   memory.freeze(at = x.pointer);\n\
-         \x20   3\n\
-         };\n",
+        &lus_testkit::program!("the_end_of_a_local_whose_access_went_away_is_refused"),
     );
     assert!(
         out.text.contains("went to `freeze` at line 6"),
@@ -638,10 +387,7 @@ fn a_write_over_a_value_used_once_is_refused() {
     let out = refused(
         "a_write_over_a_value_used_once_is_refused",
         "LUS4006",
-        "public drop = function (cell: Pointer(Thread), old: ghost Thread, access: Access(cell, old), thread: Thread)\n\
-         \x20   -> (access: Access(cell, thread)) {\n\
-         \x20   mutable cell.dereference = thread;\n\
-         };\n",
+        &lus_testkit::program!("a_write_over_a_value_used_once_is_refused"),
     );
     assert!(out.text.contains("it cannot be dropped"), "{}", out.text);
 }
@@ -654,11 +400,7 @@ fn a_write_over_a_value_used_once_is_refused() {
 fn a_field_through_an_address_is_read_through_a_cut() {
     let out = accepted(
         "a_field_through_an_address_is_read_through_a_cut",
-        "Point = type { Point(x: u64, y: u64) };\n\
-         get = function (p: Pointer(Point), old: ghost Point, access: Access(p, old)) -> (got: u64, access) {\n\
-         \x20   value = p.x;\n\
-         \x20   (got = value)\n\
-         };\n",
+        &lus_testkit::program!("a_field_through_an_address_is_read_through_a_cut"),
     );
     assert!(out.dump.contains("= cut(access)"), "{}", out.dump);
     assert!(

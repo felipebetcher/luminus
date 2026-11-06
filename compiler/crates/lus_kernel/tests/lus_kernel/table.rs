@@ -130,14 +130,18 @@ fn kernel_says(text: &str) -> Vec<(String, Why)> {
 /// declaration, whether or not the program holds a value of it.
 #[test]
 fn a_declared_copied_type_not_in_the_table_is_refused() {
-    let refused = kernel_says("public external Blob: free Type;\n");
+    let refused = kernel_says(&lus_testkit::program!(
+        "a_declared_copied_type_not_in_the_table_is_refused"
+    ));
     assert_eq!(refused, vec![("Blob".to_string(), Why::Table)]);
 }
 
 /// A declared former whose result is `linear Type` is read under its binders.
 #[test]
 fn a_declared_former_of_class_one_not_in_the_table_is_refused() {
-    let refused = kernel_says("public external Box: function (T: Type) -> linear Type;\n");
+    let refused = kernel_says(&lus_testkit::program!(
+        "a_declared_former_of_class_one_not_in_the_table_is_refused"
+    ));
     assert_eq!(refused, vec![("Box".to_string(), Why::Table)]);
 }
 
@@ -146,13 +150,7 @@ fn a_declared_former_of_class_one_not_in_the_table_is_refused() {
 /// declares, which the program here mentions.
 #[test]
 fn tokens_opaque_types_and_the_types_of_the_table_are_accepted() {
-    let text = "\
-(Pointer) = std.memory;
-public external Lock: tracked Type;
-public external Handle: ghost Type;
-public external Shared: function (T: Type) -> tracked Type;
-public external HANDLE: Pointer(Handle);
-public external FIRST: Pointer(Byte);
-";
+    let text =
+        &lus_testkit::program!("tokens_opaque_types_and_the_types_of_the_table_are_accepted");
     assert_eq!(kernel_says(text), Vec::new());
 }

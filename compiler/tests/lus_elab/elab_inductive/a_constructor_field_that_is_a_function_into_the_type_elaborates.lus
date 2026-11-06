@@ -1,0 +1,3 @@
+public Acc = ghost type (T: Type = _, less: function (small: T, big: T) -> ghost Type, x: T) {
+    public Acc(below: function (y: T = _, smaller: less(y, x)) -> Self(less, y)),
+};

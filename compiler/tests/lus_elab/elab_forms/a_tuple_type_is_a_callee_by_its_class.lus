@@ -1,0 +1,2 @@
+external t: function (p: (a: u64, n: Natural)) -> u64;
+external z: function (p: ghost (a: u64, b: u64)) -> Natural;

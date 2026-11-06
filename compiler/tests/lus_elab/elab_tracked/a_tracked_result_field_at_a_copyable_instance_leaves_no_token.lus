@@ -1,0 +1,6 @@
+(Token, Fact, Part, Access, make, take, freeze, spend, pass, Box, List, Two) = std.tokens;
+keep = tracked function (T: Type, x: tracked T) -> (x: tracked T) { };
+copyable = function (y: linear u64) -> u64 {
+    keep(T = u64, x = y);
+    y
+};

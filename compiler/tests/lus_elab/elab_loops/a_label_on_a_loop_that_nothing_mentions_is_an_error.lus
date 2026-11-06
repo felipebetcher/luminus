@@ -1,0 +1,3 @@
+public walk = function (n: u64) -> u64 {
+    loop go(n) unbounded { n }
+};

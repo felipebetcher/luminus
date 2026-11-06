@@ -1,0 +1,19 @@
+prophecy = std.prophecy;
+invariant = std.invariant;
+(Prophecy) = std.prophecy;
+(Name) = std.logical;
+(Pointer, Access) = std.memory;
+(ThreadId, Bound, Below, Mask, Invariant, Stake) = std.invariant;
+two = function (x: u64, y: u64) -> (
+    last: u64,
+    future: List(u64),
+    rest: List(u64),
+    told: future == .Prepend(x, .Prepend(y, rest)),
+) {
+    (values = future) = prophecy.new(V = u64);
+    (same = one) = prophecy.resolve(value = x);
+    (rest = later, same = other) = prophecy.resolve(value = y);
+    prophecy.end();
+    .Reflexivity = other;
+    (last = y, future = future, rest = later, told = one)
+};

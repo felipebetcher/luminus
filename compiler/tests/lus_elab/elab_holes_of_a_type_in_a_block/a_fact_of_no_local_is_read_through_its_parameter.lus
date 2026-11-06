@@ -1,0 +1,8 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+public external size_of: function (n: u64) -> u64;
+public f = function (ok: natural(size_of(n = 3)) < 10) -> Type {
+    Holder = type { Hold(cells: Array(u64, machine_integer_sum(a = size_of(n = 3), b = 1).sum)) };
+    Holder
+};

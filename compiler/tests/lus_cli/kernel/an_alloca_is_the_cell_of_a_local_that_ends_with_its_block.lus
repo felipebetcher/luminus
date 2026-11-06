@@ -1,0 +1,26 @@
+(alloca, Pointer) = std.memory;
+public bound = function (n: u64) -> u64 {
+    (at, access) = alloca(count = n, T = u64);
+    n
+};
+public statement = function (n: u64) -> u64 {
+    alloca(count = n / 2, T = u64);
+    n
+};
+public written = function (n: u64, some: 0 < natural(n)) -> u64 {
+    (at) = alloca(count = n, T = u64);
+    mutable at[0] = 7;
+    at[0]
+};
+public branch = function (n: u64) -> u64 {
+    match n == 0 {
+        .Yes { 0 }
+        .No {
+            at = alloca(count = n, T = u64).at;
+            n
+        }
+    }
+};
+public outlives = function (n: u64) -> Pointer(Array(u64, n)) {
+    alloca(count = n, T = u64).at
+};

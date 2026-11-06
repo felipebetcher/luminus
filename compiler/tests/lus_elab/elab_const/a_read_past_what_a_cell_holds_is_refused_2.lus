@@ -1,0 +1,8 @@
+memory = std.memory;
+public external past: function (i: u64) -> natural(i) < 4;
+f = function () -> constant u64 {
+    cells: Array(u64, 4) = [1, 2, 3, 4];
+    e = memory.index(at = cells.pointer, i = 4, inside = past(4)).cell;
+    5
+};
+k = f();

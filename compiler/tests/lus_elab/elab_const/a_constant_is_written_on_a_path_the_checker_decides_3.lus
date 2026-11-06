@@ -1,0 +1,1 @@
+public f = function (x: u64) -> u64 { n: constant u64 = 4; loop (i: u64 = 0) { .Yes = i < 3 else { .No { i } }; mutable n = 5; self(i = i + 1) } };

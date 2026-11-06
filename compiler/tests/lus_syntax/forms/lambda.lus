@@ -1,0 +1,3 @@
+f = function ((a, b), c, state = total, .Some(value = v), _) { a };
+g = function () { x };
+h = function (x) { x };

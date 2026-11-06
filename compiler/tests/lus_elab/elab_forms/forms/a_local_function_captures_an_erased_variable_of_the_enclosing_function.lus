@@ -1,0 +1,4 @@
+public outer = function (T: free Type, a: T) -> T {
+    inner = function (a: T) -> T { a };
+    inner(a)
+};

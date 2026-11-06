@@ -20,10 +20,10 @@ impl MemoryFiles {
     }
 
     /// A set that holds each path with its text.
-    pub fn with(files: &[(&str, &str)]) -> Self {
+    pub fn with<P: AsRef<str>, T: AsRef<str>>(files: &[(P, T)]) -> Self {
         let mut made = MemoryFiles::new();
         for (path, text) in files {
-            made.insert(path, text);
+            made.insert(path.as_ref(), text.as_ref());
         }
         made
     }

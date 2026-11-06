@@ -1,0 +1,1 @@
+public f: function (a: Natural) -> Natural = function (a, b) { a };

@@ -1,0 +1,3 @@
+public limit: u64 = constant { 4000 + 96 };
+public nested: u64 = constant { 4000 + 96 * 2 };
+public f = function (x: u64) -> u64 { here: u64 = constant { 4000 + 96 }; xor(a = here, b = x).result };

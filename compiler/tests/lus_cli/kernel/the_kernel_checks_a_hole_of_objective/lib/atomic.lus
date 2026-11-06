@@ -1,0 +1,5 @@
+public external View: ghost Type;
+public external Token: tracked Type;
+public external At: function (P: tracked Type, v: View) -> tracked Type;
+public external share: tracked function (P: tracked Type, objective: Objective(P), held: P)
+    -> (held: P);

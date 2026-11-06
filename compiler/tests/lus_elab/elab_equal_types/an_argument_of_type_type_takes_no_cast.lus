@@ -1,0 +1,9 @@
+public Box = type (T: Type) { Box(width: u64) };
+
+open_box = function (T: Type, b: Box(T)) -> u64 {
+    b.width
+};
+
+public probe = function (b: Box(Natural)) -> u64 {
+    open_box(b, T = Unit)
+};

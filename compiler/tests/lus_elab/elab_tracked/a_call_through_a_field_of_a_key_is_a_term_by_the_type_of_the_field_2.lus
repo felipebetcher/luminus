@@ -1,0 +1,14 @@
+(Token, Fact, Part, Access, make, take, freeze, spend, pass, Box, List, Two) = std.tokens;
+Kit = free type {
+    Kit(
+        State: tracked Type,
+        grab: function (state: State) -> (state, got: Token),
+        spend: function (token: Token, x: u64) -> u64,
+        double: function (x: u64) -> u64,
+    )
+};
+Is = type (x: u64) { Is };
+typed = function (K: constant Kit, y: u64) -> u64 {
+    proof: Is(K.double(x = y)) = .Is;
+    y
+};

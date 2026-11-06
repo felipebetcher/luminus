@@ -1,0 +1,16 @@
+public external ThreadId: ghost Type;
+public external first: ThreadId;
+public external Name: ghost Type;
+public Kind = ghost type { public Atomic, public Local(thread: ThreadId) };
+public external Token: tracked Type;
+public Bound = ghost type { public Top, public At(level: Natural) };
+public external Mask: function (thread: ThreadId, bound: Bound) -> tracked Type;
+public external Opened: function (name: Name, kind: Kind, thread: ThreadId, bound: Bound)
+    -> tracked Type;
+public external lower: tracked function (thread: ThreadId, mask: Mask(thread, .Top))
+    -> (mask: Mask(thread, .At(.Zero)));
+public external create: tracked function (
+    P: function (name: Name) -> tracked Type,
+    plain: function (name: Name) -> NoMask(P(name)),
+    token: Token,
+) -> (token: Token);

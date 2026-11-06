@@ -1,0 +1,7 @@
+(Token, Fact, Part, Access, make, take, freeze, spend, pass, Box, List, Two) = std.tokens;
+drain = tracked function (tokens: tracked List(Token)) {
+    match tokens {
+        .Nil { }
+        .Prepend(head, tail) { take(token = head); self(tokens = tail); }
+    }
+};

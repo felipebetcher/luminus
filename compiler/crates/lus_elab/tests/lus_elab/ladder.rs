@@ -99,22 +99,16 @@ fn the_same_step_gives_the_same_bytes_twice() {
     });
 }
 
-/// A type whose field types call functions with an implicit argument. Each
-/// call leaves a solved metavariable for the `T` of `length` and of `append`,
-/// which the end of the definition has to write out.
-const IMPLICIT_IN_A_FIELD: &str = "
-public Sized = ghost type (T: Type, n: Natural) {
-    public Whole(items: List(T), same: length(items) == length(items)): Self(T, length(items)),
-    public Joined(left: List(T), right: List(T)): Self(T, length(append(left, right))),
-};
-";
-
+/// The last step of the ladder, and a type whose field types call functions
+/// with an implicit argument. Each call leaves a solved metavariable for the
+/// `T` of `length` and of `append`, which the end of the definition has to
+/// write out.
 #[test]
 fn what_a_type_stores_holds_no_metavariable_when_its_definition_ends() {
     with_big_stack(|| {
-        let mut text = text_of("step8_list");
-        text.push_str(IMPLICIT_IN_A_FIELD);
-        let made = run(&text);
+        let made = run(&lus_testkit::program!(
+            "what_a_type_stores_holds_no_metavariable_when_its_definition_ends"
+        ));
         assert!(
             made.diagnostics.is_empty(),
             "{:#?}",

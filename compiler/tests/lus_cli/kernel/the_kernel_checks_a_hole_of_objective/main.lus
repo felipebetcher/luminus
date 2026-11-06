@@ -1,0 +1,7 @@
+(View, Token, At, share) = std.atomic;
+stamped = tracked function (v: View, held: At(Token, v)) -> (held: At(Token, v)) {
+    share(held = held)
+};
+generic = tracked function (P: tracked Type, known: Objective(P), held: P) -> (held: P) {
+    share(held = held)
+};

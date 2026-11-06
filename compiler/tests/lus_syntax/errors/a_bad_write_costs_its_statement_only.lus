@@ -1,0 +1,7 @@
+f = function () {
+    mutable g(x).f = 1;
+    mutable y.f = ;
+    mutable z.f = 1
+    k = 1;
+    k
+};

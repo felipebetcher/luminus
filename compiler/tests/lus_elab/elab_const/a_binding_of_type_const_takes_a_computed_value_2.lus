@@ -1,0 +1,1 @@
+public run = function () -> u64 { x: constant u64 = 4; x };

@@ -1,0 +1,5 @@
+public Natural = type { Zero, Successor(predecessor: Self) };
+public Odd = type (n: Natural) {
+    One: Self(.Successor(.Zero)),
+    Any,
+};

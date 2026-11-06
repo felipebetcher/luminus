@@ -1,0 +1,2 @@
+a = function (y: u64) -> u64 { x = f(y) };
+b = 1;

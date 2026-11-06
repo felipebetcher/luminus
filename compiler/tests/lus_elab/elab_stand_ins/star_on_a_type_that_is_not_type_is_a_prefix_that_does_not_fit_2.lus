@@ -1,0 +1,1 @@
+public f = function (T: Type, x: free T) -> T { x };

@@ -1,0 +1,1 @@
+public Nothing = type (T: Type, U: Type) { };

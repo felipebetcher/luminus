@@ -37,14 +37,6 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-/// Writes the two modules every module has without saying so. A run with the
-/// root `std` and no `prelude` or `machine` in it reports LUS1002 twice, so a
-/// directory a test gives as that root holds them both.
-fn write_lib(dir: &Path) {
-    write(&dir.join("prelude.lus"), b"");
-    write(&dir.join("machine.lus"), b"");
-}
-
 /// Writes a file and the directories above it.
 fn write(path: &Path, bytes: &[u8]) {
     if let Some(parent) = path.parent() {
@@ -79,44 +71,6 @@ fn snapshot_path(name: &str) -> PathBuf {
         .join("tests/snapshots/cli")
         .join(name)
 }
-
-/// A file with one character that starts no token, which the lexer reports.
-const ONE_LEXER_ERROR: &str = "x = @;\n";
-
-/// The text the token snapshot is taken from. It parses with no error. Only
-/// `dump tokens` reads it, so nothing checks it.
-const SMALL: &str = "public double = function (x: u64) -> u64 {\n    x + x;\n};\n";
-
-/// A file that parses and checks with the empty `prelude` and `machine` that
-/// `write_lib` writes, or with no root at all: it brings its own type and
-/// uses nothing else.
-///
-/// `Bit` is a `free type`, so `b` has class `free` and the `match` looks at a value
-/// that is there at runtime (`lang.md` 1.2 and 2.4).
-const CHECKS: &str = "\
-public Bit = free type { public off, public on };
-public flip = function (b: Bit) -> Bit {
-    match b {
-        .off { .on }
-        .on { .off }
-    }
-};
-";
-
-/// The text `dump ast` prints the tree of. It parses with no error.
-const TREE: &str = "public double = function (x: u64) -> u64 {\n    x + x\n};\n";
-
-/// A file with two errors of names, one on each of its last two lines:
-/// LUS1007 for the name defined twice, with a note at the first definition,
-/// and LUS1004 for the unknown name. It brings its own type, so it needs no
-/// library.
-const TWO_ERRORS: &str = "\
-// two errors, one of each kind the command has to print.
-Bit = free type { off, on };
-value: Bit = .on;
-value: Bit = .off;
-other: Bit = nowhere;
-";
 
 #[test]
 fn a_wrong_use_prints_the_usage_and_returns_two() {
@@ -168,7 +122,10 @@ fn binary(dir: &Path, args: &[&str]) -> (Option<i32>, String) {
 #[test]
 fn the_binary_refuses_a_root_with_no_name_or_a_name_that_is_no_identifier() {
     let dir = scratch("root_names");
-    write_lib(&dir.join("lib"));
+    lus_testkit::copy_program!(
+        "the_binary_refuses_a_root_with_no_name_or_a_name_that_is_no_identifier",
+        &dir
+    );
     // A root is `name=dir` and its name is the head of a path in the source,
     // so `lib` alone and `a.b=lib` are wrong uses.
     for root in ["lib", "a.b=lib", "=lib", "type=lib"] {
@@ -184,8 +141,10 @@ fn a_relative_input_under_an_absolute_root_is_named_by_that_root() {
     // one directory, so `std/machine.lus` is `std.machine`, which does not
     // import itself.
     let dir = scratch("absolute_root");
-    write_lib(&dir.join("std"));
-    write(&dir.join("std/array_list.lus"), b"");
+    lus_testkit::copy_program!(
+        "a_relative_input_under_an_absolute_root_is_named_by_that_root",
+        &dir
+    );
     let root = format!("std={}", dir.join("std").display());
     let (status, err) = binary(&dir, &["check", "--root", &root, "std"]);
     assert!(!err.contains("LUS1003"), "{err}");
@@ -195,9 +154,10 @@ fn a_relative_input_under_an_absolute_root_is_named_by_that_root() {
 #[test]
 fn two_roots_of_one_name_are_refused_at_the_command_line() {
     let dir = scratch("roots_of_one_name");
-    write_lib(&dir.join("one"));
-    write_lib(&dir.join("two"));
-    write(&dir.join("main.lus"), b"x = Type;\n");
+    lus_testkit::copy_program!(
+        "two_roots_of_one_name_are_refused_at_the_command_line",
+        &dir
+    );
     let one = format!("std={}", dir.join("one").display());
     let two = format!("std={}", dir.join("two").display());
     let main = dir.join("main.lus").to_string_lossy().into_owned();
@@ -225,7 +185,10 @@ fn two_roots_of_one_name_are_refused_at_the_command_line() {
 #[test]
 fn one_directory_under_two_names_is_refused_at_the_command_line() {
     let dir = scratch("one_directory_two_names");
-    write_lib(&dir.join("lib"));
+    lus_testkit::copy_program!(
+        "one_directory_under_two_names_is_refused_at_the_command_line",
+        &dir
+    );
     let std = format!("std={}", dir.join("lib").display());
     // The same directory, spelled with a trailing separator.
     let other = format!("other={}/", dir.join("lib").display());
@@ -256,8 +219,10 @@ fn one_directory_under_two_names_is_refused_at_the_command_line() {
 #[test]
 fn a_root_that_is_no_directory_is_refused_at_the_command_line() {
     let dir = scratch("root_is_no_directory");
-    write_lib(&dir.join("lib"));
-    write(&dir.join("main.lus"), b"x = Type;\n");
+    lus_testkit::copy_program!(
+        "a_root_that_is_no_directory_is_refused_at_the_command_line",
+        &dir
+    );
     let std = format!("std={}", dir.join("lib").display());
     let main = dir.join("main.lus").to_string_lossy().into_owned();
     let gone = dir.join("gone").to_string_lossy().into_owned();
@@ -281,8 +246,7 @@ fn a_root_that_is_no_directory_is_refused_at_the_command_line() {
 #[test]
 fn the_errors_of_the_roots_are_one_json_object_each() {
     let dir = scratch("roots_in_json");
-    write_lib(&dir.join("lib"));
-    write(&dir.join("main.lus"), b"x = Type;\n");
+    lus_testkit::copy_program!("the_errors_of_the_roots_are_one_json_object_each", &dir);
     let std = format!("std={}", dir.join("lib").display());
     let again = format!("std={}", dir.join("lib").display());
     let gone = format!("app={}", dir.join("gone").display());
@@ -324,7 +288,7 @@ fn check_of_a_file_with_no_root_checks_the_file() {
     // With no root there is no `std`, so no prelude either: the file is
     // checked with its own names, and nothing can reach it.
     let dir = scratch("no_root");
-    write(&dir.join("alone.lus"), b"size = Type;\nother = size;\n");
+    lus_testkit::copy_program!("check_of_a_file_with_no_root_checks_the_file", &dir);
     let (status, out, err) = call(&["check", &dir.join("alone.lus").to_string_lossy()]);
     assert_eq!(status, 0, "{err}{out}");
     assert!(out.is_empty(), "{out}");
@@ -334,14 +298,9 @@ fn check_of_a_file_with_no_root_checks_the_file() {
 #[test]
 fn dump_modules_prints_the_roots_by_name_and_the_deepest_names_a_file() {
     let dir = scratch("dump_roots");
-    write_lib(&dir.join("lib"));
-    write(
-        &dir.join("app/deep/array_list.lus"),
-        b"public new = Type;\n",
-    );
-    write(
-        &dir.join("app/main.lus"),
-        b"array_list = app.deep.array_list;\n",
+    lus_testkit::copy_program!(
+        "dump_modules_prints_the_roots_by_name_and_the_deepest_names_a_file",
+        &dir
     );
     let std = format!("std={}", dir.join("lib").display());
     let app = format!("app={}", dir.join("app").display());
@@ -410,10 +369,12 @@ fn a_file_that_is_not_there_gives_one_line_and_status_two() {
 #[test]
 fn a_file_that_is_not_utf8_gives_one_line_and_status_two() {
     let dir = scratch("not_utf8");
-    write_lib(&dir);
+    lus_testkit::copy_program!(
+        "a_file_that_is_not_utf8_gives_one_line_and_status_two",
+        &dir
+    );
     // A lone 0xff byte is no UTF-8 text.
     write(&dir.join("bad.lus"), &[b'x', b' ', 0xff, b'\n']);
-    write(&dir.join("good.lus"), CHECKS.as_bytes());
     let path = dir.to_string_lossy().into_owned();
 
     let (status, out, err) = call(&["check", &path]);
@@ -503,7 +464,7 @@ fn a_file_that_two_arguments_reach_is_read_once() {
 #[test]
 fn a_path_is_printed_the_way_it_was_reached() {
     let dir = scratch("printed");
-    write(&dir.join("one/two/bad.lus"), ONE_LEXER_ERROR.as_bytes());
+    lus_testkit::copy_program!("a_path_is_printed_the_way_it_was_reached", &dir);
     let Some(relative) = relative_to_cwd(&dir) else {
         // The test binary and its scratch directory share no directory.
         return;
@@ -534,9 +495,10 @@ fn a_path_is_printed_the_way_it_was_reached() {
 #[test]
 fn check_on_files_that_read_prints_nothing_and_returns_zero() {
     let dir = scratch("clean");
-    write_lib(&dir);
-    write(&dir.join("a.lus"), CHECKS.as_bytes());
-    write(&dir.join("deep/b.lus"), CHECKS.as_bytes());
+    lus_testkit::copy_program!(
+        "check_on_files_that_read_prints_nothing_and_returns_zero",
+        &dir
+    );
     let path = dir.to_string_lossy().into_owned();
 
     // Both files parse, so a clean run prints nothing at all: no count, no
@@ -552,8 +514,10 @@ fn check_on_files_that_read_prints_nothing_and_returns_zero() {
 #[test]
 fn timings_prints_the_time_of_each_phase_and_the_counts_to_standard_error() {
     let dir = scratch("timings");
-    write_lib(&dir);
-    write(&dir.join("a.lus"), CHECKS.as_bytes());
+    lus_testkit::copy_program!(
+        "timings_prints_the_time_of_each_phase_and_the_counts_to_standard_error",
+        &dir
+    );
     let path = dir.to_string_lossy().into_owned();
     let (status, out, err) = call(&["check", "--timings", &path]);
     assert_eq!(status, 0, "{err}");
@@ -620,8 +584,10 @@ fn timings_prints_the_time_of_each_phase_and_the_counts_to_standard_error() {
 #[test]
 fn the_json_form_is_one_object_on_each_line_and_the_text_form_is_not() {
     let dir = scratch("formats");
-    write_lib(&dir);
-    write(&dir.join("a.lus"), CHECKS.as_bytes());
+    lus_testkit::copy_program!(
+        "the_json_form_is_one_object_on_each_line_and_the_text_form_is_not",
+        &dir
+    );
     let path = dir.to_string_lossy().into_owned();
 
     let (status, json, _) = call(&["check", "--format", "json", &path]);
@@ -654,8 +620,7 @@ fn the_json_form_is_one_object_on_each_line_and_the_text_form_is_not() {
 #[test]
 fn the_count_of_errors_is_the_last_line_of_a_text_run() {
     let dir = scratch("count");
-    write_lib(&dir);
-    write(&dir.join("a.lus"), CHECKS.as_bytes());
+    lus_testkit::copy_program!("the_count_of_errors_is_the_last_line_of_a_text_run", &dir);
     let path = dir.to_string_lossy().into_owned();
 
     // A clean run says nothing at all.
@@ -666,7 +631,6 @@ fn the_count_of_errors_is_the_last_line_of_a_text_run() {
 
     // One error is `1 error`, and the count is the last line of standard
     // error while the errors themselves go to standard output.
-    write(&dir.join("one.lus"), "x = (1,);\n".as_bytes());
     let one = dir.join("one.lus").to_string_lossy().into_owned();
     let (status, out, err) = call(&["check", &one]);
     assert_eq!(status, 1);
@@ -678,9 +642,10 @@ fn the_count_of_errors_is_the_last_line_of_a_text_run() {
 fn dump_tokens_prints_one_token_on_each_line() {
     let dir = scratch("tokens");
     let file = dir.join("small.lus");
-    write(&file, SMALL.as_bytes());
+    lus_testkit::copy_program!("dump_tokens_prints_one_token_on_each_line", &dir);
     let mut interner = Interner::new();
-    let (_, diags) = parse(FileId::new(0), SMALL, &mut interner);
+    let small = lus_testkit::program!("dump_tokens_prints_one_token_on_each_line/small");
+    let (_, diags) = parse(FileId::new(0), &small, &mut interner);
     assert!(diags.is_empty(), "{diags:?}");
 
     let (status, out, err) = call(&["dump", "tokens", &file.to_string_lossy()]);
@@ -695,7 +660,10 @@ fn dump_tokens_prints_one_token_on_each_line() {
 fn dump_tokens_reports_the_errors_of_the_lexer_and_returns_one() {
     let dir = scratch("tokens_error");
     let file = dir.join("bad.lus");
-    write(&file, ONE_LEXER_ERROR.as_bytes());
+    lus_testkit::copy_program!(
+        "dump_tokens_reports_the_errors_of_the_lexer_and_returns_one",
+        &dir
+    );
     let path = file.to_string_lossy().into_owned();
 
     let (status, out, err) = call(&["dump", "tokens", &path]);
@@ -715,13 +683,14 @@ fn dump_tokens_reports_the_errors_of_the_lexer_and_returns_one() {
 fn dump_ast_prints_the_tree() {
     let dir = scratch("ast");
     let file = dir.join("small.lus");
-    write(&file, TREE.as_bytes());
+    lus_testkit::copy_program!("dump_ast_prints_the_tree", &dir);
 
     // What `dump ast` prints is what the printer makes of what the parser
     // gives, and nothing else.
     let mut interner = Interner::new();
-    let (ast, diags) = parse(FileId::new(0), TREE, &mut interner);
-    let tree = print_ast(&ast, TREE, &interner);
+    let small = lus_testkit::program!("dump_ast_prints_the_tree/small");
+    let (ast, diags) = parse(FileId::new(0), &small, &mut interner);
+    let tree = print_ast(&ast, &small, &interner);
     assert!(diags.is_empty(), "{diags:?}");
     assert!(tree.starts_with("(def (public) double"), "{tree}");
 
@@ -741,9 +710,8 @@ fn without_the_machine(path: &Path, text: &str) -> String {
 #[test]
 fn check_prints_the_errors_of_a_real_file_in_text_form() {
     let dir = scratch("end_to_end_text");
-    write_lib(&dir);
+    lus_testkit::copy_program!("check_prints_the_errors_of_a_real_file_in_text_form", &dir);
     let file = dir.join("two_errors.lus");
-    write(&file, TWO_ERRORS.as_bytes());
     let path = file.to_string_lossy().into_owned();
 
     let (status, out, err) = call(&["check", &path]);
@@ -759,9 +727,8 @@ fn check_prints_the_errors_of_a_real_file_in_text_form() {
 #[test]
 fn check_prints_the_errors_of_a_real_file_in_json_form() {
     let dir = scratch("end_to_end_json");
-    write_lib(&dir);
+    lus_testkit::copy_program!("check_prints_the_errors_of_a_real_file_in_json_form", &dir);
     let file = dir.join("two_errors.lus");
-    write(&file, TWO_ERRORS.as_bytes());
     let path = file.to_string_lossy().into_owned();
 
     let (status, out, err) = call(&["check", "--format", "json", &path]);
@@ -786,11 +753,9 @@ fn check_prints_the_errors_of_a_real_file_in_json_form() {
 #[test]
 fn the_run_has_three_exit_statuses() {
     let dir = scratch("statuses");
-    write_lib(&dir);
+    lus_testkit::copy_program!("the_run_has_three_exit_statuses", &dir);
     let clean = dir.join("clean.lus");
-    write(&clean, CHECKS.as_bytes());
     let bad = dir.join("bad.lus");
-    write(&bad, ONE_LEXER_ERROR.as_bytes());
 
     // 0: nothing went wrong.
     assert_eq!(call(&["check", &clean.to_string_lossy()]).0, 0);
@@ -814,18 +779,6 @@ fn the_run_has_three_exit_statuses() {
     );
 }
 
-/// A file that checks with the empty library `write_lib` writes and has a
-/// `main` of the wrong type: it takes a `Bit` and not the `Host`.
-const WRONG_MAIN: &str = "\
-public Bit = free type { public off, public on };
-main = function (b: Bit) -> Bit {
-    match b {
-        .off { .on }
-        .on { .off }
-    }
-};
-";
-
 /// The root of the real library, named `std`, and the path of one example, as
 /// the command is given them.
 fn example(name: &str) -> (String, String) {
@@ -842,9 +795,11 @@ fn example(name: &str) -> (String, String) {
 #[test]
 fn build_of_a_file_with_no_main_is_lus6005_and_writes_nothing() {
     let dir = scratch("build_no_main");
-    write_lib(&dir);
+    lus_testkit::copy_program!(
+        "build_of_a_file_with_no_main_is_lus6005_and_writes_nothing",
+        &dir
+    );
     let file = dir.join("a.lus");
-    write(&file, CHECKS.as_bytes());
     let out = dir.join("a");
     let (status, stdout, err) = call(&[
         "build",
@@ -872,9 +827,8 @@ fn build_of_a_file_with_no_main_is_lus6005_and_writes_nothing() {
 #[test]
 fn build_of_a_main_of_the_wrong_type_shows_its_type() {
     let dir = scratch("build_wrong_main");
-    write_lib(&dir);
+    lus_testkit::copy_program!("build_of_a_main_of_the_wrong_type_shows_its_type", &dir);
     let file = dir.join("a.lus");
-    write(&file, WRONG_MAIN.as_bytes());
     let out = dir.join("a");
     let (status, stdout, err) = call(&[
         "build",
@@ -899,9 +853,11 @@ fn build_of_a_main_of_the_wrong_type_shows_its_type() {
 #[test]
 fn build_of_a_file_with_a_check_error_prints_it_and_writes_nothing() {
     let dir = scratch("build_check_error");
-    write_lib(&dir);
+    lus_testkit::copy_program!(
+        "build_of_a_file_with_a_check_error_prints_it_and_writes_nothing",
+        &dir
+    );
     let file = dir.join("bad.lus");
-    write(&file, ONE_LEXER_ERROR.as_bytes());
     let out = dir.join("bad");
     let (status, stdout, err) = call(&[
         "build",
@@ -949,11 +905,9 @@ fn build_of_a_file_that_is_not_there_gives_status_two() {
 /// `std`. The build has to
 /// be refused by the lowering, and what it wrote to standard error is given
 /// back.
-fn refused_by_the_lowering(name: &str, files: &[(&str, &str)]) -> String {
+fn refused_by_the_lowering(name: &str, program: &str) -> String {
     let dir = scratch(name);
-    for (path, text) in files {
-        write(&dir.join(path), text.as_bytes());
-    }
+    lus_testkit::copy_program!(program, &dir);
     let (std, _) = example("hello.lus");
     let out = dir.join("out");
     let (status, stdout, err) = call(&[
@@ -988,7 +942,7 @@ fn names_everything(err: &str) {
 fn build_of_a_main_that_takes_no_world_shows_its_type() {
     let err = refused_by_the_lowering(
         "build_main_of_no_world",
-        &[("main.lus", "main = function () -> u64 {\n    7\n};\n")],
+        "build_of_a_main_that_takes_no_world_shows_its_type",
     );
     assert!(err.starts_with("error[LUS6005]: "), "{err}");
     assert!(err.contains("= type: function () -> u64\n"), "{err}");
@@ -1002,37 +956,11 @@ fn build_of_a_main_that_takes_no_world_shows_its_type() {
     names_everything(&err);
 }
 
-/// A record that holds an array of `2^66` words takes `2^64` bytes or more:
-/// it has no layout, and a field step into it is refused as such, not as a
-/// fault of the compiler.
-const TOO_LARGE: &str = "\
-(Pointer) = std.memory;
-(Host) = std.effects;
-public R = type { public R(a: Array(Array(u64, 8589934592), 8589934592), b: u64) };
-public field = function (at: Pointer(R)) -> Pointer(u64) { at.b.pointer };
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
-};
-";
-
-/// `size_word` of a type whose length runs: the type has no layout at the
-/// instance, and the build says so where it asks for its size (`lang.md` 5).
-const SIZE_OF_A_RUNNING_LENGTH: &str = "\
-(Host) = std.effects;
-(size_word) = std.memory;
-bytes_of = function (count: u64) -> u64 {
-    (n) = size_word(T = Array(u64, count));
-    n
-};
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
-    n = bytes_of(count = 3);
-};
-";
-
 #[test]
 fn build_of_the_size_word_of_a_type_whose_length_runs_is_lus6002() {
     let err = refused_by_the_lowering(
-        "build_size_word_runs",
-        &[("main.lus", SIZE_OF_A_RUNNING_LENGTH)],
+        "build_size_of_a_running_length",
+        "build_of_the_size_word_of_a_type_whose_length_runs_is_lus6002",
     );
     assert!(err.starts_with("error[LUS6002]: "), "{err}");
     assert!(
@@ -1045,7 +973,10 @@ fn build_of_the_size_word_of_a_type_whose_length_runs_is_lus6002() {
 
 #[test]
 fn build_of_a_type_of_2_to_the_64_bytes_or_more_is_lus6002() {
-    let err = refused_by_the_lowering("build_too_large", &[("main.lus", TOO_LARGE)]);
+    let err = refused_by_the_lowering(
+        "build_too_large",
+        "build_of_a_type_of_2_to_the_64_bytes_or_more_is_lus6002",
+    );
     assert!(err.starts_with("error[LUS6002]: "), "{err}");
     assert!(err.contains("`2^64` bytes or more"), "{err}");
     assert!(err.contains("= type: R\n"), "{err}");
@@ -1060,11 +991,9 @@ fn a_program_is_checked_for_the_machine_its_target_names() {
     // checked for the one named (`lang.md` 6).
     let dir = scratch("per_target");
     let file = dir.join("count.lus");
-    write(
-        &file,
-        b"(target) = std.target;\n\
-          Count = match target { .Arm64Apple { u32 } .X86_64Linux { u64 } };\n\
-          big: Count = 5000000000;\n",
+    lus_testkit::copy_program!(
+        "a_program_is_checked_for_the_machine_its_target_names",
+        &dir
     );
     let std = format!("std={}", lus_testkit::repo_root().join("std").display());
     let file = file.to_string_lossy().into_owned();

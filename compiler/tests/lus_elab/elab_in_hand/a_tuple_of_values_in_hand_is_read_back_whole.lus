@@ -1,0 +1,8 @@
+(Pointer, Access) = std.memory;
+memory = std.memory;
+bytes = std.bytes;
+probe = function (T: free Type, x: T, y: u64) -> (got: T, n: u64) {
+            pair: (got: T, n: u64) = (got = x, n = y);
+            at = pair.pointer;
+            at.dereference
+        };

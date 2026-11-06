@@ -1,0 +1,7 @@
+Tok = tracked type { Tok };
+Pair = type { Pair(f: function (x: u64) -> u64, tok: Tok) };
+pick = function (p: tracked Pair) -> (tok: Tok) {
+    .Pair(f, tok = tok) = p;
+    same: f(x = 1) == f(x = 1) = .Reflexivity;
+    (tok)
+};

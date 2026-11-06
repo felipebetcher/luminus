@@ -1,0 +1,11 @@
+(Pointer) = std.memory;
+local = function () -> Unit {
+    x: Array(u64, 2) = [1, 2];
+    same: contents([1, 2], T = u64) == x = .Reflexivity;
+    .Unit
+};
+param = function (x: Array(u64, 2), given: x == [1, 2])
+    -> contents([1, 2], T = u64) == x {
+    .Reflexivity = given;
+    .Reflexivity
+};

@@ -1,0 +1,1 @@
+external f: function (x: u64) -> ghost u64;

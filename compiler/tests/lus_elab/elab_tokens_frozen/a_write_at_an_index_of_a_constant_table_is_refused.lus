@@ -1,0 +1,9 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+table: Array(u64, 4) = [1, 2, 4, 8];
+
+public poke = function (seed: u64) {
+    entry = table.pointer;
+    mutable entry[0] = seed;
+};

@@ -1,0 +1,16 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+public In = type { public In(a: u64, b: u64) };
+public f = function () -> u64 {
+    g: Array(Array(In, 3), 3) = [[.In(a = 1, b = 2); 3]; 3];
+    r = g.pointer;
+    c = r[2][1].b.pointer;
+    d = r[0][2].a.pointer;
+    e = r[1][1].pointer;
+    mutable c.dereference = 5;
+    mutable d.dereference = 6;
+    x = e.dereference;
+    mutable r[2][2].a = x.a;
+    c.dereference
+};

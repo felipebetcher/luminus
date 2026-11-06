@@ -1,0 +1,11 @@
+(Pointer) = std.memory;
+
+total = function () -> constant u64 {
+    cells: Array(u64, 4) = [1, 2, 3, 4];
+    first = cells[0];
+    mutable cells[1] = 8;
+    second = cells[1];
+    xor(a = first, b = second).result
+};
+
+sum = total();

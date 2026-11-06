@@ -1,0 +1,1 @@
+public table: Array(u64, 8) = [0; 8];

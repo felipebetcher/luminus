@@ -1,0 +1,16 @@
+(Event, Host) = std.effects;
+(Pointer) = std.memory;
+(Device) = std.device;
+device = std.device;
+
+public Block = type { Block(status: u64, data: u64) };
+public external BLOCK: Pointer(Block);
+public external OTHER: Pointer(Block);
+
+reset = function (held: Device(BLOCK)) -> (held) {
+    device.write(at = BLOCK.status.pointer, value = 0);
+};
+
+public main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    device.write(at = BLOCK.data.pointer, value = 1);
+};

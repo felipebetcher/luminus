@@ -1,0 +1,1 @@
+public external both: (first: u64, second: u64);

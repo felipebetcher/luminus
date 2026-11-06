@@ -1,0 +1,19 @@
+public last = function (x: u64) -> u64 {
+    y = x;
+    loop (i: u64 = 0) {
+        .Yes = i < 3 else { .No { y } };
+        mutable y = i;
+        self(i = i + 1)
+    }
+};
+
+public Pair = type { public Pair(left: u64, right: u64) };
+
+public field = function (x: u64) -> u64 {
+    p = Pair.Pair(left = x, right = x);
+    loop (i: u64 = 0) {
+        .Yes = i < 3 else { .No { p.left } };
+        mutable p.left = i;
+        self(i = i + 1)
+    }
+};

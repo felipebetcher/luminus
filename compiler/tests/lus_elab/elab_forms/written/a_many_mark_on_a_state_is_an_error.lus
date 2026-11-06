@@ -1,0 +1,3 @@
+public g = function (n: u64) -> u64 {
+    loop (i: free u64 = n) unbounded { self(i) }
+};

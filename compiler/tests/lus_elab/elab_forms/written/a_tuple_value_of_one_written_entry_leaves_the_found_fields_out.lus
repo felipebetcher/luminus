@@ -1,0 +1,3 @@
+public f = function (x: u64, k: Natural) -> (got: u64, same: k == k) {
+    (got = x)
+};

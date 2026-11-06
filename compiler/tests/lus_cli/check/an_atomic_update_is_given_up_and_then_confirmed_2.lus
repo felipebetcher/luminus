@@ -1,0 +1,14 @@
+trade = std.trade;
+(AtomicUpdate) = std.trade;
+(Event, Host) = std.effects;
+
+external Post: tracked Type;
+external Done: tracked Type;
+external change: tracked function (state: Host(.Nil)) -> (post: Post);
+
+look = tracked function (update: AtomicUpdate(Host(.Nil), Post, Done)) -> (result: Done) {
+    .Update(state = held, confirm = back) = update;
+    again: AtomicUpdate(Host(.Nil), Post, Done) = .Update(state = held, confirm = back);
+    .Update(state = later, confirm = last) = again;
+    (post) = change(state = later);
+};

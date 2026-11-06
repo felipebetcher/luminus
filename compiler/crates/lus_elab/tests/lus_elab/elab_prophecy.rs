@@ -14,16 +14,6 @@ use lus_testkit::{repo_root, with_big_stack};
 /// The path the program of a test is read at.
 const MAIN: &str = "main.lus";
 
-/// The names of the library a test writes.
-const NAMES: &str = "\
-prophecy = std.prophecy;
-invariant = std.invariant;
-(Prophecy) = std.prophecy;
-(Name) = std.logical;
-(Pointer, Access) = std.memory;
-(ThreadId, Bound, Below, Mask, Invariant, Stake) = std.invariant;
-";
-
 /// The files of the disk, and one program that is not on it.
 struct WithMain {
     text: String,
@@ -60,7 +50,7 @@ struct Out {
 /// Checks one program over `std/`, and then its definitions by the kernel.
 fn run(text: &str) -> Out {
     let files = WithMain {
-        text: format!("{NAMES}{text}"),
+        text: text.to_string(),
     };
     let std = repo_root().join("std");
     with_big_stack(move || {
@@ -152,87 +142,34 @@ fn refused(text: &str, code: &str) -> String {
 /// value.
 #[test]
 fn a_prophecy_is_made_resolved_and_ended() {
-    accepted(
-        "\
-foresee = function (x: u64)
-    -> (y: u64, future: List(u64), rest: List(u64), told: future == .Prepend(y, rest)) {
-    (values = future) = prophecy.new(V = u64);
-    y = x + 0;
-    (rest = later, same = said) = prophecy.resolve(value = y);
-    prophecy.end();
-    (y, future = future, rest = later, told = said)
-};
-",
-    );
+    accepted(&lus_testkit::program!(
+        "a_prophecy_is_made_resolved_and_ended"
+    ));
 }
 
 /// Each `resolve` takes the `Prophecy` the one before it gave: two of them
 /// resolve the first two values, and the list says both.
 #[test]
 fn two_resolves_in_a_row_take_the_next_two_values() {
-    accepted(
-        "\
-two = function (x: u64, y: u64) -> (
-    last: u64,
-    future: List(u64),
-    rest: List(u64),
-    told: future == .Prepend(x, .Prepend(y, rest)),
-) {
-    (values = future) = prophecy.new(V = u64);
-    (same = one) = prophecy.resolve(value = x);
-    (rest = later, same = other) = prophecy.resolve(value = y);
-    prophecy.end();
-    .Reflexivity = other;
-    (last = y, future = future, rest = later, told = one)
-};
-",
-    );
+    accepted(&lus_testkit::program!(
+        "two_resolves_in_a_row_take_the_next_two_values"
+    ));
 }
 
 /// What is said before the `resolve` of what the list starts with holds of
 /// the value it is resolved with.
 #[test]
 fn what_was_said_of_the_first_value_holds_of_the_value_resolved() {
-    accepted(
-        "\
-first = ghost function (values: List(u64)) -> u64 {
-    match values {
-        .Nil { 0 }
-        .Prepend(head, _) { head }
-    }
-};
-
-kept = function (values: List(u64) = _, got: u64 = _, rest: List(u64) = _, told: values == .Prepend(got, rest))
-    -> first(values) == got {
-    .Reflexivity = told;
-    .Reflexivity
-};
-
-foresee = function (x: u64) -> (y: u64, will: ghost u64, same: will == y) {
-    (values = future) = prophecy.new(V = u64);
-    will: ghost u64 = first(future);
-    (same = said) = prophecy.resolve(value = x);
-    prophecy.end();
-    (y = x, will = will, same = kept(said))
-};
-",
-    );
+    accepted(&lus_testkit::program!(
+        "what_was_said_of_the_first_value_holds_of_the_value_resolved"
+    ));
 }
 
 /// One `Prophecy` given to two `resolve` is used twice (LUS4001).
 #[test]
 fn a_prophecy_resolved_twice_is_a_usage_error() {
     let shown = refused(
-        "\
-f = function (x: u64) -> (y: u64) {
-    (prophecy = seer) = prophecy.new(V = u64);
-    (prophecy = one) = prophecy.resolve(value = x, prophecy = seer);
-    (prophecy = two) = prophecy.resolve(value = x, prophecy = seer);
-    prophecy.end(prophecy = one);
-    prophecy.end(prophecy = two);
-    (y = x)
-};
-",
+        &lus_testkit::program!("a_prophecy_resolved_twice_is_a_usage_error"),
         "LUS4001",
     );
     assert!(shown.contains("`seer` is used more than once"), "{shown}");
@@ -242,13 +179,7 @@ f = function (x: u64) -> (y: u64) {
 #[test]
 fn a_prophecy_that_is_not_ended_is_a_leak() {
     let shown = refused(
-        "\
-f = function (x: u64) -> (y: u64) {
-    (values = future) = prophecy.new(V = u64);
-    (rest = later) = prophecy.resolve(value = x);
-    (y = x)
-};
-",
+        &lus_testkit::program!("a_prophecy_that_is_not_ended_is_a_leak"),
         "LUS4001",
     );
     assert!(shown.contains("used 0 times"), "{shown}");
@@ -258,14 +189,7 @@ f = function (x: u64) -> (y: u64) {
 #[test]
 fn a_prophecy_that_ended_is_not_resolved() {
     let shown = refused(
-        "\
-f = function (x: u64) -> (y: u64) {
-    (values = future) = prophecy.new(V = u64);
-    prophecy.end();
-    (rest = later) = prophecy.resolve(value = x);
-    (y = x)
-};
-",
+        &lus_testkit::program!("a_prophecy_that_ended_is_not_resolved"),
         "LUS4018",
     );
     assert!(shown.contains("went to `end`"), "{shown}");
@@ -276,14 +200,7 @@ f = function (x: u64) -> (y: u64) {
 #[test]
 fn a_prophecy_is_not_resolved_with_an_erased_binder() {
     refused(
-        "\
-f = function (x: ghost u64) -> (y: u64) {
-    (values = future) = prophecy.new(V = u64);
-    (rest = later) = prophecy.resolve(value = x);
-    prophecy.end();
-    (y = 1)
-};
-",
+        &lus_testkit::program!("a_prophecy_is_not_resolved_with_an_erased_binder"),
         "LUS4001",
     );
 }
@@ -293,21 +210,7 @@ f = function (x: ghost u64) -> (y: u64) {
 #[test]
 fn a_prophecy_is_not_resolved_with_what_it_says() {
     refused(
-        "\
-first = ghost function (values: List(u64)) -> u64 {
-    match values {
-        .Nil { 0 }
-        .Prepend(head, _) { head }
-    }
-};
-
-f = function (x: u64) -> (y: u64) {
-    (values = future) = prophecy.new(V = u64);
-    (rest = later) = prophecy.resolve(value = first(future));
-    prophecy.end();
-    (y = x)
-};
-",
+        &lus_testkit::program!("a_prophecy_is_not_resolved_with_what_it_says"),
         "LUS4002",
     );
 }
@@ -317,13 +220,7 @@ f = function (x: u64) -> (y: u64) {
 #[test]
 fn a_tracked_function_does_not_resolve() {
     let shown = refused(
-        "\
-f = tracked function (x: u64, name: Name, values: List(u64), seer: Prophecy(name, values))
-    -> (rest: List(u64), left: Prophecy(name, rest)) {
-    (rest = later, prophecy = left) = prophecy.resolve(value = x, prophecy = seer);
-    (rest = later, left = left)
-};
-",
+        &lus_testkit::program!("a_tracked_function_does_not_resolve"),
         "LUS4021",
     );
     assert!(shown.contains("a call of `resolve`"), "{shown}");
@@ -334,27 +231,7 @@ f = tracked function (x: u64, name: Name, values: List(u64), seer: Prophecy(name
 #[test]
 fn an_access_that_holds_a_prophecy_is_not_split() {
     let shown = refused(
-        "\
-Seer = linear type (name: Name, values: List(u64)) { Seer(n: u64, sight: Prophecy(name, values)) };
-
-half = tracked function (
-    name: Name,
-    values: List(u64),
-    at: Pointer(Seer(name, values)),
-    held: ghost Seer(name, values),
-    piece: Access(at, held, 1/2),
-) -> (piece) { };
-
-both = tracked function (
-    name: Name,
-    values: List(u64),
-    at: Pointer(Seer(name, values)),
-    held: ghost Seer(name, values),
-    access: Access(at, held),
-) -> (access) {
-    half(at);
-};
-",
+        &lus_testkit::program!("an_access_that_holds_a_prophecy_is_not_split"),
         "LUS4019",
     );
     assert!(shown.contains("the content holds a `Prophecy`"), "{shown}");
@@ -364,45 +241,16 @@ both = tracked function (
 /// thread opens, as it is (`lang.md` 3.8).
 #[test]
 fn a_prophecy_is_the_content_of_an_atomic_invariant() {
-    accepted(&kept_in(".Atomic"));
+    accepted(&lus_testkit::program!(
+        "a_prophecy_is_the_content_of_an_atomic_invariant"
+    ));
 }
 
 /// The content of a `.Local` invariant is any content: it holds a
 /// `Prophecy`.
 #[test]
 fn a_prophecy_is_the_content_of_a_local_invariant() {
-    accepted(&kept_in(".Local(thread)"));
-}
-
-/// A function that makes an invariant of that kind whose content is a
-/// `Prophecy`.
-fn kept_in(kind: &str) -> String {
-    format!(
-        "\
-Inside = function (seer: Name, values: List(u64)) -> tracked Type {{
-    (sight: Prophecy(seer, values))
-}};
-
-keep = tracked function (
-    seer: Name,
-    values: List(u64),
-    thread: ThreadId,
-    bound: Bound,
-    above: Below(1, bound),
-    sight: Prophecy(seer, values),
-    mask: Mask(thread, bound),
-) -> (name: Name, shared: Invariant(name, Inside(seer, values), {kind}, 1), stake: Stake(name, 1), mask) {{
-    (name = made, handle = fact) = invariant.create(
-        P = function (name) {{ Inside(seer, values) }},
-        Left = function (name) {{ Stake(name, 1) }},
-        Kept = (sight: Prophecy(seer, values)),
-        kind = {kind},
-        level = 1,
-        above = above,
-        fill = function () {{ }},
-    );
-    (name = made, shared = fact)
-}};
-"
-    )
+    accepted(&lus_testkit::program!(
+        "a_prophecy_is_the_content_of_a_local_invariant"
+    ));
 }

@@ -1,0 +1,7 @@
+memory = std.memory;
+(Pointer, Access) = std.memory;
+public Pair = type { public Pair(first: u64, second: u64) };
+public tag = function (at: Pointer(u64), room: natural(memory.address(at)) < 1000) -> (to: Pointer(u64)) {
+    (to) = memory.with_address(at, a = memory.address(at) + 1);
+    (to)
+};

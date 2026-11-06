@@ -1,0 +1,18 @@
+(Pointer, Part, Access, size, align, Aligned) = std.memory;
+bytes = std.bytes;
+(Valid) = std.bytes;
+public external fill: function (n: Natural, at: Pointer(Array(Byte, n)), cells: ghost Array(Byte, n),
+                           access: Access(at, cells))
+    -> (values: ghost Array(Byte, n), access: Access(at, values));
+public external fill_word: function (at: Pointer(Array(Byte, size(u64))),
+                                cells: ghost Array(Byte, size(u64)), access: Access(at, cells))
+    -> (values: ghost Array(Byte, size(u64)), valid: Valid(u64, values),
+        kept: bytes.Kept(u64, values, 1), access: Access(at, values));
+public external peek: function (at: Pointer(u64), held: ghost u64, part: Part, access: Access(at, held, part))
+    -> (count: u64, access);
+public again = function (word: Pointer(u64), v: ghost u64, access: Access(word, v))
+    -> (count: u64, access: Access(word, _)) {
+    (values) = fill_word(at = bytes.bytes_of(at = word));
+    (count) = peek(at = word);
+    (count)
+};

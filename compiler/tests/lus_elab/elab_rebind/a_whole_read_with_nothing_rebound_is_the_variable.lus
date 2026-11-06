@@ -1,0 +1,3 @@
+go = function (v: ArrayList(Natural, 3)) -> ArrayList(Natural, 3) {
+    v
+};

@@ -1,0 +1,6 @@
+memory = std.memory;
+(Pointer, Part, Access, Region, heap, at_cell) = std.memory;
+(Shelf, Keeper, Rack, Seen, Tagged, Pool, Stack, Pair, Wrap, stir, odd) = std.shelf;
+public outer = function (held: ghost Shelf(T = Shelf(T = u64))) -> Natural {
+    length(held.items)
+};

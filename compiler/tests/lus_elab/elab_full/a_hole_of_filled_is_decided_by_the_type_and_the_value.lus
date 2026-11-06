@@ -1,0 +1,10 @@
+(Pointer, Access) = std.memory;
+memory = std.memory;
+public Rec = type { public Rec(n: u64, rest: Array(u8, 4)), };
+public Plain = type { public Plain(n: u64, m: u32), };
+public Once = linear type { public Once(n: u64), };
+public one = function (v: ghost u64) -> Filled(v) { _ };
+public two = function (a: ghost u8) -> Filled([.Initialized(a), .Initialized(a)], T = Array(u8, 2)) { _ };
+public three = function () -> Solid(Plain) { _ };
+public four = function (T: Type = _, solid: Solid(T), v: ghost T) -> Filled(v) { _ };
+public five = function (v: ghost Array(u8, 2), filled: Filled(v)) -> Filled(v) { _ };

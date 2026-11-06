@@ -29,37 +29,13 @@ type NameOf<'a> = &'a dyn Fn(GlobalId) -> String;
 /// One change to the terms of the program.
 type Change<'a> = &'a (dyn Fn(&mut TermStore, &mut Signature, Find) + Sync);
 
-/// A loop of `turns` turns, each of which writes a local of a thousand
-/// cells whole, and which gives the number of the last turn.
-const CHURN: &str = "(Pointer) = std.memory;
-
-big: Array(u64, 1000) = [0; 1000];
-
-churn = function (turns: constant u64) -> constant u64 {
-    loop (i: u64 = 0, last: u64 = 0) {
-        .Yes = i < turns else {
-            .No { last }
-        };
-        cells: Array(u64, 1000) = big;
-        mutable cells[3] = i;
-        got = cells[3];
-        self(i = i + 1, last = got)
-    }
-};
-";
-
-/// The count of turns of the program as it is written.
+/// The count of turns of the first constant of the programs `churn_of_one`
+/// and `churn_of_three`. Each is a loop `churn` of `turns` turns, each of
+/// which writes a local of a thousand cells whole, and which gives the
+/// number of the last turn, and the constants after it, the first at
+/// `TURNS` turns and each next one at one turn more: `last`, or `first`,
+/// `second` and `third`.
 const TURNS: u64 = 7;
-
-/// The program with the constants `names`, the first at `TURNS` turns and
-/// each next one at one turn more.
-fn churned(names: &[&str]) -> String {
-    let mut text = CHURN.to_string();
-    for (more, name) in (0..).zip(names) {
-        text.push_str(&format!("{name} = churn(turns = {});\n", TURNS + more));
-    }
-    text
-}
 
 /// Elaborates the file `main.lus` holding `text` over the library of the
 /// repository, with no error, and gives `ask` the elaboration, the globals
@@ -248,7 +224,8 @@ fn checker_steps(name: &str, text: &str, names: &[&str]) -> Vec<u64> {
 /// checker counts its steps.
 fn most_turns() -> u64 {
     let names = ["first", "second", "third"];
-    let steps = checker_steps("length_field_counts_items", &churned(&names), &names);
+    let text = lus_testkit::program!("churn_of_three");
+    let steps = checker_steps("length_field_counts_items", &text, &names);
     let [first, second, third] = steps.as_slice() else {
         unreachable!("three constants");
     };
@@ -275,7 +252,7 @@ fn a_const_that_runs_past_the_limit_of_steps_is_refused_at_it() {
     // `lang.md` 2.15: a `constant` cut short at the limit is a limit of the
     // compiler, `Why::Limit`, and not a `constant` that computes to another
     // value than the one it carries.
-    let text = churned(&["last"]);
+    let text = lus_testkit::program!("churn_of_one");
     let names = ["churn", "last"];
     assert_eq!(
         kernel_says("written", &text, &names, &|_, _, _| {}),
@@ -296,7 +273,7 @@ fn a_const_that_ends_within_the_limit_of_steps_is_computed_to_its_end() {
     let names = ["churn", "last"];
     let accepted = kernel_says(
         "within",
-        &churned(&["last"]),
+        &lus_testkit::program!("churn_of_one"),
         &names,
         &|store, signature, find| {
             relit(store, signature, find("last"), false, TURNS, most);
@@ -341,14 +318,9 @@ fn kernel_steps(name: &str, text: &str, names: &[&str]) -> Vec<u64> {
 fn a_vector_const_takes_as_many_steps_in_the_kernel_as_in_the_checker() {
     // `lang.md` 2.15: a call of `splat` or `insert` that gives a value form
     // is one step, and its field one more. A binding is none.
-    let text = "(u32x4, u8x16) = std.simd;
-
-k: u32 = 7;
-b: u8 = 9;
-first: u32x4 = constant [k, 2, 3, 4];
-computed: u32x4 = constant [k, k + 1, 3, k * 2];
-wide: u8x16 = constant [b, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, b + 1];
-";
+    let text = &lus_testkit::program!(
+        "a_vector_const_takes_as_many_steps_in_the_kernel_as_in_the_checker"
+    );
     let names = ["first", "computed", "wide"];
     let checker = checker_steps("vector-checker", text, &names);
     let kernel = kernel_steps("vector-kernel", text, &names);
@@ -364,17 +336,8 @@ wide: u8x16 = constant [b, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, b + 1]
 fn a_float_const_takes_as_many_steps_in_the_kernel_as_in_the_checker() {
     // `lang.md` 2.11 and 2.15: a float literal is a value form, made once
     // where it is written, so a step of the checker reads it as it stands.
-    let text = "(f64) = std.floats;
-
-x: f64 = 1.5;
-summed: f64 = constant { 0.1 + 0.2 };
-chained: f64 = constant { x * 2.0 + x };
-nested: f64 = constant {
-    a = x + 0.25;
-    b = x - 0.25;
-    a * b / 2.0
-};
-";
+    let text =
+        &lus_testkit::program!("a_float_const_takes_as_many_steps_in_the_kernel_as_in_the_checker");
     let names = ["summed", "chained", "nested"];
     let checker = checker_steps("float-checker", text, &names);
     let kernel = kernel_steps("float-kernel", text, &names);

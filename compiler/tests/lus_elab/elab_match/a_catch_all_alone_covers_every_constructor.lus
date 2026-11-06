@@ -1,0 +1,5 @@
+f = function (n: Natural) -> Natural {
+    match n {
+        rest { rest }
+    }
+};

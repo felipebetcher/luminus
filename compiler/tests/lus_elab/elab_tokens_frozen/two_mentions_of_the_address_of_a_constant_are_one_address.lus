@@ -1,0 +1,11 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+limit: u64 = 4096;
+
+public get = function (seed: u64) -> u64 {
+    one = limit.pointer;
+    two = limit.pointer;
+    same: Equal(one, two) = .Reflexivity;
+    two.dereference
+};

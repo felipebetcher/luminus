@@ -1,0 +1,34 @@
+public external Pointer: function (T: Type) -> free Type;
+public Above = ghost type { Last(n: Natural), More(n: Natural, rest: Self) };
+public Part = ghost type { Whole(n: Natural), Fraction(whole: Natural, rest: Above) };
+public external Access: function (T: Type = _, at: Pointer(T), content: Content(T), part: Part = 1)
+    -> tracked Type;
+public external Gave: function (T: tracked Type = _, token: ghost T, rest: Type) -> ghost Type;
+public external Shell: function (T: Type = _, at: Pointer(T), content: Content(T), part: Part = 1, taken: Type = Unit)
+    -> tracked Type;
+public external read: function (
+    T: free Type,
+    at: Pointer(T),
+    content: Content(T),
+    part: Part,
+    full: Full(content),
+    access: Access(at, content, part),
+) -> (got: T, same: .Initialized(got) == content, access);
+public external move_out: function (
+    T: linear Type,
+    at: Pointer(T),
+    content: Content(T),
+    full: Full(content),
+    access: Access(at, content),
+) -> (got: T, same: .Initialized(got) == content, access: Access(at, .Uninitialized));
+public external write: function (T: linear Type, at: Pointer(T), access: Access(at, .Uninitialized), value: T)
+    -> (access: Access(at, value));
+public external forget: tracked function (
+    T: free Type,
+    at: Pointer(T),
+    content: Content(T),
+    access: Access(at, content),
+) -> (access: Access(at, .Uninitialized));
+public external Region: ghost Type;
+public external heap: Region;
+public external at_cell: ghost function (T: linear Type = _, at: Pointer(T), i: Natural) -> Pointer(T);

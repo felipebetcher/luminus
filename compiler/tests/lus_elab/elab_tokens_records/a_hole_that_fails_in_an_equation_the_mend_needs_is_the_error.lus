@@ -1,0 +1,21 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+public Point = type { Point(x: u64, y: u64) };
+public Stack = type (items: List(u64)) {
+    Stack(
+        count: u64,
+        capacity: u64,
+        buffer: Pointer(Array(u64, capacity)),
+        length_ok: count == length(items),
+        capacity_ok: natural(count) <= natural(capacity),
+        buffer_access: Access(buffer, append(contents(items), [.Uninitialized; sub(capacity, count)])),
+    ),
+};
+public set = function (s: Pointer(Stack), held: ghost Stack, access: Access(s, held), index: u64, value: u64,
+                   in_cap: natural(index) < natural(held.capacity))
+    -> (after: ghost Stack(set_nth(held.items, index, value)), access: Access(s, after)) {
+    mutable s.buffer[index] = value;
+    same_length = setting_element_keeps_length(held.items, index, value);
+    stored = update_inside_items_sets_element(held.items, [.Uninitialized; sub(held.capacity, held.count)], index, value, _);
+};

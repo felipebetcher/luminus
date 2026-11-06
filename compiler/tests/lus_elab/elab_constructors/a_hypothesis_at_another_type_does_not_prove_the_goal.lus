@@ -1,0 +1,4 @@
+main = function (T: Type = _, n: Natural = _, a: ghost Array(T, n) = _, b: ghost Array(T, n) = _,
+                 same: Equal(a, b, T = List(Content(T)))) -> a == b {
+    .Reflexivity
+};

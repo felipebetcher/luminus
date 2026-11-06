@@ -112,48 +112,33 @@ fn only(out: &Out) -> &Diagnostic {
 
 #[test]
 fn a_type_that_mentions_itself_to_the_left_of_an_arrow_is_refused() {
-    let out = main_file("Bad = type { Bad(f: function (x: Self) -> Natural) };\n");
+    let out = main_file(&lus_testkit::program!(
+        "a_type_that_mentions_itself_to_the_left_of_an_arrow_is_refused"
+    ));
     assert_eq!(only(&out).code.to_string(), "LUS5004");
 }
 
 #[test]
 fn a_loop_call_that_is_not_in_tail_position_is_refused() {
-    let out = main_file(
-        "same = function (x: u64) -> u64 {\n    x\n};\n\
-         bad = function (x: u64) -> u64 {\n\
-         \x20   loop (x) unbounded {\n\
-         \x20       same(x = self(x))\n\
-         \x20   }\n\
-         };\n",
-    );
+    let out = main_file(&lus_testkit::program!(
+        "a_loop_call_that_is_not_in_tail_position_is_refused"
+    ));
     assert_eq!(only(&out).code.to_string(), "LUS5002");
 }
 
 #[test]
 fn an_unbounded_loop_in_an_erased_argument_is_refused() {
-    let out = main_file(
-        "ignore = function (n: Natural, x: u64) -> u64 {\n    x\n};\n\
-         forever = function (x: u64) -> Natural {\n\
-         \x20   loop (x) unbounded {\n\
-         \x20       self(x)\n\
-         \x20   }\n\
-         };\n\
-         bad = function (x: u64) -> u64 {\n    ignore(x, n = forever(x))\n};\n",
-    );
+    let out = main_file(&lus_testkit::program!(
+        "an_unbounded_loop_in_an_erased_argument_is_refused"
+    ));
     assert_eq!(only(&out).code.to_string(), "LUS5003");
 }
 
 #[test]
 fn an_owned_name_used_twice_is_refused() {
-    let out = main_file(
-        "public external Heap: linear Type;\n\
-         keep = function (first: Heap, second: Heap) -> (left: Heap, right: Heap) {\n\
-         \x20   (left = first, right = second)\n\
-         };\n\
-         bad = function (held: Heap) -> (left: Heap, right: Heap) {\n\
-         \x20   keep(first = held, second = held)\n\
-         };\n",
-    );
+    let out = main_file(&lus_testkit::program!(
+        "an_owned_name_used_twice_is_refused"
+    ));
     let error = only(&out);
     assert_eq!(error.code.to_string(), "LUS4001");
     assert!(error.message.contains("`held`"), "{}", error.message);
@@ -161,16 +146,9 @@ fn an_owned_name_used_twice_is_refused() {
 
 #[test]
 fn a_program_that_is_right_reports_nothing() {
-    let out = main_file(
-        "add_one = function (n: Natural) -> Natural {\n    .successor(n)\n};\n\
-         twice = function (n: Natural) -> Natural {\n    add_one(add_one(n))\n};\n\
-         count = function (n: Natural) -> Natural {\n\
-         \x20   match n {\n\
-         \x20       .zero { .zero }\n\
-         \x20       .successor(n1) { .successor(self(n1)) }\n\
-         \x20   }\n\
-         };\n",
-    );
+    let out = main_file(&lus_testkit::program!(
+        "a_program_that_is_right_reports_nothing"
+    ));
     assert!(out.elaborated.is_empty(), "{:?}", out.elaborated);
     assert!(out.passes.is_empty(), "{:?}", out.codes());
 }
@@ -183,16 +161,9 @@ fn a_definition_that_two_passes_refuse_reports_the_first_of_them() {
     // and drops an owned name, which is LUS4001 at the binder. One definition
     // gives one error, the first in source order (`lang.md` section 8), and
     // the binder comes before the call.
-    let out = main_file(
-        "public external Heap: linear Type;\n\
-         Count = free type { Done, More(rest: Self) };\n\
-         bad = function (n: Count, held: Heap) -> Count {\n\
-         \x20   match n {\n\
-         \x20       .Done { .Done }\n\
-         \x20       .More(rest) { self(n, held) }\n\
-         \x20   }\n\
-         };\n",
-    );
+    let out = main_file(&lus_testkit::program!(
+        "a_definition_that_two_passes_refuse_reports_the_first_of_them"
+    ));
     assert_eq!(only(&out).code.to_string(), "LUS4001");
 }
 
@@ -201,10 +172,9 @@ fn a_definition_that_failed_before_the_passes_reports_nothing_more() {
     // `wrong` has no declared type and its value does not check, so it is
     // absent; `mentions_it` is listed as not checked and neither of them
     // reaches a pass (`lang.md` section 8).
-    let out = main_file(
-        "wrong = nowhere;\n\
-         mentions_it = function (held: Unit) -> Unit {\n    wrong\n};\n",
-    );
+    let out = main_file(&lus_testkit::program!(
+        "a_definition_that_failed_before_the_passes_reports_nothing_more"
+    ));
     assert_eq!(out.elaborated.len(), 1, "{:?}", out.elaborated);
     assert_eq!(
         out.elaborated.first().map(|diag| diag.code.to_string()),
@@ -226,21 +196,9 @@ fn a_cycle_of_forward_declarations_is_one_group() {
     // 2.8). `odd(n)` passes the parameter itself, so the cycle is refused.
     // Checked one by one, neither would recurse at all and nothing would be
     // reported, so this error is the group.
-    let out = main_file(
-        "odd: function (n: Natural) -> Natural;\n\
-         even = function (n: Natural) -> Natural {\n\
-         \x20   match n {\n\
-         \x20       .zero { .zero }\n\
-         \x20       .successor(n1) { odd(n) }\n\
-         \x20   }\n\
-         };\n\
-         odd = function (n: Natural) -> Natural {\n\
-         \x20   match n {\n\
-         \x20       .zero { .zero }\n\
-         \x20       .successor(n1) { even(n1) }\n\
-         \x20   }\n\
-         };\n",
-    );
+    let out = main_file(&lus_testkit::program!(
+        "a_cycle_of_forward_declarations_is_one_group"
+    ));
     assert_eq!(only(&out).code.to_string(), "LUS5001");
 }
 
@@ -250,15 +208,9 @@ fn a_group_runs_after_the_definitions_it_calls() {
     // `unbounded` loop (`lang.md` 2.8). The table is filled one group at a
     // time, so the answer for `caller` is only right when the group of
     // `forever` ran first.
-    let out = main_file(
-        "forever = function (x: u64) -> Natural {\n\
-         \x20   loop (x) unbounded {\n\
-         \x20       self(x)\n\
-         \x20   }\n\
-         };\n\
-         caller = function (x: u64) -> Natural {\n    forever(x)\n};\n\
-         plain = function (x: u64) -> u64 {\n    x\n};\n",
-    );
+    let out = main_file(&lus_testkit::program!(
+        "a_group_runs_after_the_definitions_it_calls"
+    ));
     assert!(out.elaborated.is_empty(), "{:?}", out.elaborated);
     assert_eq!(
         out.may_not_end,
@@ -372,15 +324,9 @@ fn an_empty_match_on_an_erased_value_is_a_refutation() {
     // A `match` with no branch looks at nothing, so rule 5 of `lang.md` 1.3
     // lets it stand on an erased value whatever its type has. This is `nth`
     // of the prelude, which refutes a proof that no constructor fits.
-    let out = main_file(
-        "NaturalLessOrEqual = type (m: Natural, n: Natural) {\n\
-         \x20   LessOrEqualReflexive: Self(m, m),\n\
-         \x20   LessOrEqualStep(k: Natural = _, rest: Self(m, k)): Self(m, .successor(k)),\n\
-         };\n\
-         refute = function (n: Natural, impossible: NaturalLessOrEqual(.successor(n), .zero), x: u64) -> u64 {\n\
-         \x20   match impossible { }\n\
-         };\n",
-    );
+    let out = main_file(&lus_testkit::program!(
+        "an_empty_match_on_an_erased_value_is_a_refutation"
+    ));
     assert!(out.elaborated.is_empty(), "{:?}", out.elaborated);
     assert_eq!(out.codes(), Vec::<String>::new());
 }
@@ -390,13 +336,9 @@ fn a_loop_with_no_state_calls_itself_by_its_bare_name() {
     // `loop spin() unbounded` is the `Fix` itself, so the name standing alone
     // in the body is that loop called with no argument (`lang.md` 2.14) and
     // not the name used as a value.
-    let out = main_file(
-        "forever = function (x: u64) -> u64 {\n\
-         \x20   loop spin() unbounded {\n\
-         \x20       spin()\n\
-         \x20   }\n\
-         };\n",
-    );
+    let out = main_file(&lus_testkit::program!(
+        "a_loop_with_no_state_calls_itself_by_its_bare_name"
+    ));
     assert!(out.elaborated.is_empty(), "{:?}", out.elaborated);
     assert_eq!(out.codes(), Vec::<String>::new());
 }
@@ -405,14 +347,9 @@ fn a_loop_with_no_state_calls_itself_by_its_bare_name() {
 fn an_error_of_a_pass_writes_a_term_under_the_names_of_its_binders() {
     // A pass hands over a term of the middle of a definition; the names of
     // the binders it stands under are the ones the source wrote.
-    let out = main_file(
-        "bad = function (n: Natural) -> Natural {\n\
-         \x20   match n {\n\
-         \x20       .zero { .zero }\n\
-         \x20       .successor(n1) { self(.successor(n1)) }\n\
-         \x20   }\n\
-         };\n",
-    );
+    let out = main_file(&lus_testkit::program!(
+        "an_error_of_a_pass_writes_a_term_under_the_names_of_its_binders"
+    ));
     let error = only(&out);
     assert_eq!(error.code.to_string(), "LUS5001");
     let shown: Vec<String> = error
@@ -446,12 +383,9 @@ fn the_names_around_an_error_are_read_from_a_nested_tuple_type_at_once() {
     // for the names reads it once. Reading it as a body of its own binders
     // would read it again at every level, and three levels of nesting would
     // take longer than anyone waits.
-    let out = main_file(
-        "bad = function (n: Natural) -> Natural {\n\
-         \x20   t: (a: (b: (c: Natural, d: Natural), e: Natural), f: Natural) = (((n, n), n), n);\n\
-         \x20   self(.successor(n))\n\
-         };\n",
-    );
+    let out = main_file(&lus_testkit::program!(
+        "the_names_around_an_error_are_read_from_a_nested_tuple_type_at_once"
+    ));
     let error = only(&out);
     assert_eq!(error.code.to_string(), "LUS5001");
     let shown: Vec<String> = error
@@ -475,18 +409,16 @@ fn a_loop_state_of_class_one_used_twice_is_refused() {
     // A state has the class of its type, whatever it was written with, and a
     // `Heap` is counted once in the body as anywhere else (`lang.md` 1.1 and
     // 2.14).
-    for state in ["h", "k: Heap = h", "k = h"] {
-        let used = state.split(':').next().unwrap_or(state);
-        let used = used.split('=').next().unwrap_or(used).trim();
-        let out = main_file(&format!(
-            "public external Heap: linear Type;\n\
-             keep = function (a: Heap, b: Heap) -> (a: Heap, b: Heap) {{ (a, b) }};\n\
-             bad = function (h: Heap) -> (a: Heap, b: Heap) {{\n\
-             \x20   loop ({state}) unbounded {{ keep(a = {used}, b = {used}) }}\n\
-             }};\n"
-        ));
+    // The state is written `h`, `k: Heap = h` and `k = h`, and used twice
+    // under the name it binds.
+    for (case, used) in ["h", "k", "k"].into_iter().enumerate() {
+        let name = format!(
+            "a_loop_state_of_class_one_used_twice_is_refused_case_{}",
+            case + 1
+        );
+        let out = main_file(&lus_testkit::program!(&name));
         let error = only(&out);
-        assert_eq!(error.code.to_string(), "LUS4001", "{state}");
+        assert_eq!(error.code.to_string(), "LUS4001", "{name}");
         assert!(
             error.message.contains(&format!("`{used}`")),
             "{}",

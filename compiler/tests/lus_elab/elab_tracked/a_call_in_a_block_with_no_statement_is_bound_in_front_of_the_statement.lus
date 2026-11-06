@@ -1,0 +1,6 @@
+(Token, Fact, Part, Access, make, take, freeze, spend, pass, Box, List, Two) = std.tokens;
+keep = function (a: u64, b: u64) -> u64 { a };
+grouped = function (f: function (y: u64) -> u64, v: u64) -> u64 {
+    kept = keep(a = v, b = { f(y = v) });
+    kept
+};

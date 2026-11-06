@@ -1,0 +1,10 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+(Name, Stake, keep_half, open, cancel, send) = std.invariant;
+(Seen, twice, unshare) = std.atomic;
+public external keep_alloc: tracked function (at: Pointer(u64), half: Allocation(at, part = 1/2));
+public look = tracked function (at: Pointer(u64), id: Name, seen: Seen(at, id, 1)) {
+    twice(at, id = id);
+    unshare(at, id = id);
+};

@@ -1,0 +1,4 @@
+public probe = function (n: Natural) -> Natural {
+    inner = function (k: Natural) -> Natural { apply(self, k) };
+    inner(n)
+};

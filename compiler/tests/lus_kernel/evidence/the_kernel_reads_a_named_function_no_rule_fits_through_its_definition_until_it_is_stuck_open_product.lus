@@ -1,0 +1,15 @@
+public open_product = function (a: Natural, b: Natural, n: Natural, h: a * b <= n) -> a * b <= n {
+    _
+};
+
+public open_power = function (w: Natural, n: Natural, h: pow2(w) <= n) -> pow2(w) <= n {
+    _
+};
+
+public product = function (k: Natural, s: Natural, n: Natural, h: .Successor(k) * s <= n) -> .Successor(k) * s <= n {
+    _
+};
+
+public power = function (k: Natural, n: Natural, h: pow2(.Successor(k)) <= n) -> pow2(.Successor(k)) <= n {
+    _
+};

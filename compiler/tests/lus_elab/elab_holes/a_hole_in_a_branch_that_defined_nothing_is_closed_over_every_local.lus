@@ -1,0 +1,4 @@
+public kept = function (n: Natural, m: Natural, small: m < n) -> Natural {
+    fact: m <= n = _;
+    n
+};

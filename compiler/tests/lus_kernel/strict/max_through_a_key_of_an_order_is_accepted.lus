@@ -1,0 +1,3 @@
+public pick = function (x: u64) -> u64 {
+    std.ord.machine_integer_maximum(a = x, b = 4, ord = std.ord.of_u64)
+};

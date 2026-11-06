@@ -1,0 +1,9 @@
+memory = std.memory;
+(Pointer, Access) = std.memory;
+public external differ: function (a: Pointer(u64), b: Pointer(u64), apart: Not(Equal(a, b))) -> u64;
+public probe = function (p: Pointer(u64), q: Pointer(u64), x: ghost u64, y: ghost u64,
+                     left: Access(p, x), right: Access(q, y))
+    -> (got: u64, left, right) {
+    r = differ(a = p, b = q);
+    (got = r)
+};

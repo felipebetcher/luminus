@@ -1,0 +1,7 @@
+public external decide_le: function (a: Natural, b: Natural) -> Decision(a <= b);
+public external lemma: function (a: Natural, b: Natural, proof: a <= b) -> u64;
+
+public probe = function (a: Natural, b: Natural) -> u64 {
+    .Yes(proof = small) = decide_le(a = a, b = b) else { .No { 0 } };
+    lemma(a = a, b = b)
+};

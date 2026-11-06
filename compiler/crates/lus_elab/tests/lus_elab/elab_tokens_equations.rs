@@ -21,27 +21,12 @@ use std_lib::{Out, accepted_but, refused};
 
 const FILE: &str = "elab_tokens_equations";
 
-/// The declarations every program here starts with.
-const ADDRESSES: &str = "\
-public external number: function (at: Pointer(u64)) -> u64;
-public external moved: function (at: Pointer(u64), a: u64, not_null: natural(a) != 0)
-    -> (to: Pointer(u64), same: number(at = to) == a);
-public external moved_back: function (
-    at: Pointer(u64) = _,
-    a: u64,
-    not_null: natural(a) != 0,
-    same: natural(a) == natural(number(at)),
-) -> Equal(moved(at, a, not_null = not_null).to, at);
-public external from_number: function (a: u64, at: ghost Pointer(u64), same: natural(a) == natural(number(at)))
-    -> (back: Pointer(u64), is: Equal(back, at));
-";
-
 fn passes(name: &str, text: &str, refusals: &[&str]) -> Out {
-    accepted_but(FILE, name, &format!("{ADDRESSES}{text}"), refusals)
+    accepted_but(FILE, name, text, refusals)
 }
 
 fn fails(name: &str, code: &str, text: &str) -> Out {
-    refused(FILE, name, code, &format!("{ADDRESSES}{text}"))
+    refused(FILE, name, code, text)
 }
 
 /// The equation is a binding with a name: `is` says that `q` is `p`, so the
@@ -50,19 +35,7 @@ fn fails(name: &str, code: &str, text: &str) -> Out {
 fn an_equation_bound_to_a_name_answers_the_request() {
     let out = passes(
         "an_equation_bound_to_a_name_answers_the_request",
-        "public through = function (\n\
-         \x20   p: Pointer(u64),\n\
-         \x20   a: u64,\n\
-         \x20   x: ghost u64,\n\
-         \x20   not_null: natural(a) != 0,\n\
-         \x20   same: natural(a) == natural(number(at = p)),\n\
-         \x20   access: Access(p, x),\n\
-         ) -> (got: u64, access: Access(p, x)) {\n\
-         \x20   (to = q) = moved(at = p, a, not_null = not_null);\n\
-         \x20   is = moved_back(a, not_null, same, at = p);\n\
-         \x20   value = q.dereference;\n\
-         \x20   (got = value)\n\
-         };\n",
+        &lus_testkit::program!("an_equation_bound_to_a_name_answers_the_request"),
         &[],
     );
     assert!(out.dump.contains("cast(Pointer(u64), p,"), "{}", out.dump);
@@ -75,13 +48,7 @@ fn an_equation_bound_to_a_name_answers_the_request() {
 fn an_equation_that_is_a_field_of_a_result_answers_the_request() {
     let out = passes(
         "an_equation_that_is_a_field_of_a_result_answers_the_request",
-        "public through = function (p: Pointer(u64), x: ghost u64, access: Access(p, x))\n\
-         \x20   -> (got: u64, access: Access(p, x)) {\n\
-         \x20   a = number(at = p);\n\
-         \x20   (back) = from_number(a, at = p);\n\
-         \x20   value = back.dereference;\n\
-         \x20   (got = value)\n\
-         };\n",
+        &lus_testkit::program!("an_equation_that_is_a_field_of_a_result_answers_the_request"),
         &[],
     );
     assert!(out.dump.contains("cast(Pointer(u64), p,"), "{}", out.dump);
@@ -93,19 +60,7 @@ fn an_equation_that_is_a_field_of_a_result_answers_the_request() {
 fn an_equation_whose_proof_holds_a_hole_answers_the_request() {
     let out = passes(
         "an_equation_whose_proof_holds_a_hole_answers_the_request",
-        "public through = function (\n\
-         \x20   p: Pointer(u64),\n\
-         \x20   a: u64,\n\
-         \x20   x: ghost u64,\n\
-         \x20   not_null: natural(a) != 0,\n\
-         \x20   same: natural(a) == natural(number(at = p)),\n\
-         \x20   access: Access(p, x),\n\
-         ) -> (got: u64, access: Access(p, x)) {\n\
-         \x20   (to = q) = moved(at = p, a, not_null = not_null);\n\
-         \x20   is = moved_back(a, not_null, _, at = p);\n\
-         \x20   value = q.dereference;\n\
-         \x20   (got = value)\n\
-         };\n",
+        &lus_testkit::program!("an_equation_whose_proof_holds_a_hole_answers_the_request"),
         &[],
     );
     assert!(out.dump.contains("cast(Pointer(u64), p,"), "{}", out.dump);
@@ -119,19 +74,7 @@ fn an_equation_whose_proof_holds_a_hole_answers_the_request() {
 fn two_holes_of_one_goal_are_one_proof_in_the_equation() {
     let out = passes(
         "two_holes_of_one_goal_are_one_proof_in_the_equation",
-        "public through = function (\n\
-         \x20   p: Pointer(u64),\n\
-         \x20   a: u64,\n\
-         \x20   x: ghost u64,\n\
-         \x20   above: 0 < natural(a),\n\
-         \x20   same: natural(a) == natural(number(at = p)),\n\
-         \x20   access: Access(p, x),\n\
-         ) -> (got: u64, access: Access(p, x)) {\n\
-         \x20   (to = q) = moved(at = p, a);\n\
-         \x20   is = moved_back(a, _, _, at = p);\n\
-         \x20   value = q.dereference;\n\
-         \x20   (got = value)\n\
-         };\n",
+        &lus_testkit::program!("two_holes_of_one_goal_are_one_proof_in_the_equation"),
         &[],
     );
     assert!(out.dump.contains("cast(Pointer(u64), p,"), "{}", out.dump);
@@ -145,30 +88,7 @@ fn two_holes_of_one_goal_are_one_proof_in_the_equation() {
 fn an_equation_under_a_field_of_a_call_answers_the_request() {
     let out = passes(
         "an_equation_under_a_field_of_a_call_answers_the_request",
-        "public external moved_twice: function (\n\
-         \x20   at: Pointer(u64) = _,\n\
-         \x20   a: u64,\n\
-         \x20   b: u64,\n\
-         \x20   first: natural(a) != 0,\n\
-         \x20   second: natural(b) != 0,\n\
-         \x20   same: natural(b) == natural(number(at)),\n\
-         ) -> Equal(moved(at = moved(at, a, not_null = first).to, a = b, not_null = second).to, at);\n\
-         public through = function (\n\
-         \x20   p: Pointer(u64),\n\
-         \x20   a: u64,\n\
-         \x20   b: u64,\n\
-         \x20   x: ghost u64,\n\
-         \x20   first: natural(a) != 0,\n\
-         \x20   second: natural(b) != 0,\n\
-         \x20   same: natural(b) == natural(number(at = p)),\n\
-         \x20   access: Access(p, x),\n\
-         ) -> (got: u64, access: Access(p, x)) {\n\
-         \x20   (to = tagged) = moved(at = p, a, not_null = first);\n\
-         \x20   (to = back) = moved(at = tagged, a = b, not_null = second);\n\
-         \x20   is = moved_twice(a, b, first, second, same, at = p);\n\
-         \x20   value = back.dereference;\n\
-         \x20   (got = value)\n\
-         };\n",
+        &lus_testkit::program!("an_equation_under_a_field_of_a_call_answers_the_request"),
         &[],
     );
     assert!(out.dump.contains("cast(Pointer(u64), p,"), "{}", out.dump);
@@ -182,18 +102,7 @@ fn a_hole_of_the_equation_that_fails_is_the_error() {
     let out = fails(
         "a_hole_of_the_equation_that_fails_is_the_error",
         "LUS3001",
-        "public through = function (\n\
-         \x20   p: Pointer(u64),\n\
-         \x20   a: u64,\n\
-         \x20   x: ghost u64,\n\
-         \x20   same: natural(a) == natural(number(at = p)),\n\
-         \x20   access: Access(p, x),\n\
-         ) -> (got: u64, access: Access(p, x)) {\n\
-         \x20   (to = q) = moved(at = p, a);\n\
-         \x20   is = moved_back(a, _, _, at = p);\n\
-         \x20   value = q.dereference;\n\
-         \x20   (got = value)\n\
-         };\n",
+        &lus_testkit::program!("a_hole_of_the_equation_that_fails_is_the_error"),
     );
     assert!(out.text.contains("natural(a) != 0"), "{}", out.text);
 }
@@ -206,13 +115,7 @@ fn an_address_with_no_equation_is_not_known_to_be_the_one_held() {
     let out = fails(
         "an_address_with_no_equation_is_not_known_to_be_the_one_held",
         "LUS4008",
-        "public through = function (a: u64, not_null: natural(a) != 0) -> (got: u64) {\n\
-         \x20   cell: u64 = 7;\n\
-         \x20   p = cell.pointer;\n\
-         \x20   (to = q) = moved(at = p, a, not_null = not_null);\n\
-         \x20   value = q.dereference;\n\
-         \x20   (got = value)\n\
-         };\n",
+        &lus_testkit::program!("an_address_with_no_equation_is_not_known_to_be_the_one_held"),
     );
     assert!(out.text.contains("is `q`"), "{}", out.text);
 }
@@ -224,14 +127,7 @@ fn an_address_with_no_equation_is_not_known_to_be_the_one_held() {
 fn a_branch_that_reads_through_a_whole_access_gives_it_back() {
     passes(
         "a_branch_that_reads_through_a_whole_access_gives_it_back",
-        "public peek = function (at: Pointer(u64), x: ghost u64, n: u64, access: Access(at, x))\n\
-         \x20   -> (value: u64, access) {\n\
-         \x20   value: u64 = match std.machine.equal(a = n, b = n) {\n\
-         \x20       .Yes { at.dereference }\n\
-         \x20       .No { n }\n\
-         \x20   };\n\
-         \x20   (value)\n\
-         };\n",
+        &lus_testkit::program!("a_branch_that_reads_through_a_whole_access_gives_it_back"),
         &[],
     );
 }

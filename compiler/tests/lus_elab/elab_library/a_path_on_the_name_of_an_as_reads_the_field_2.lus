@@ -1,0 +1,5 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+P = type { P(a: u64, b: u64) };
+g = function (p: P) -> u64 { .P(a = x, b = y) as whole = p; whole.b };

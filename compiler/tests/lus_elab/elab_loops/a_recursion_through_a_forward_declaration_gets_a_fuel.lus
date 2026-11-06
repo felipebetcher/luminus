@@ -1,0 +1,8 @@
+public count: function (n: u64) -> u64;
+
+public count = function (n: u64) -> u64 {
+    .Yes(proof = more) = 0 < n else { .No { 0 } };
+    count(n = n / 2)
+};
+
+public use_it = function (n: u64) -> u64 { count(n) };

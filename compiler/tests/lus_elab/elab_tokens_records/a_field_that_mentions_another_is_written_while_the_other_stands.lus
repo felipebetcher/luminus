@@ -1,0 +1,10 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+public Point = type { Point(x: u64, y: u64) };
+public Pair = type { Pair(n: u64, at: Pointer(Array(u64, n))) };
+public swap_in = function (p: Pointer(Pair), old: ghost Pair, access: Access(p, old), m: u64, to: Pointer(Array(u64, m)))
+    -> (access: Access(p, .Pair(n = m, at = to))) {
+    mutable p.at = to;
+    mutable p.n = m;
+};

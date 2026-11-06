@@ -1,0 +1,15 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+(Name, Stake, keep_half, open, cancel, send) = std.invariant;
+(Seen, twice, unshare) = std.atomic;
+public external keep_alloc: tracked function (at: Pointer(u64), half: Allocation(at, part = 1/2));
+public external Ticket: function (part: Part) -> tracked Type;
+public Held = tracked type (name: Name) {
+    public Held(q: Part, ticket: Ticket(q), stake: Stake(name, q)),
+};
+public halve = tracked function (name: Name, mine: Part,
+    ticket: Ticket(memory.part_half(mine)), stake: Stake(name, mine))
+    -> (held: Held(name), rest: Stake(name, memory.part_half(mine))) {
+    (held = .Held(ticket = ticket))
+};

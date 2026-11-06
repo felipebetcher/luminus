@@ -1,0 +1,10 @@
+(Token, Fact, Part, Access, make, take, freeze, spend, pass, Box, List, Two) = std.tokens;
+external Handle: linear Type;
+external open: function (x: u64) -> Handle;
+external close: function (h: Handle) -> u64;
+external both: function (x: u64) -> (h: Handle, n: u64);
+argument = function (x: u64) -> u64 { close(h = open(x)) };
+head = function (x: u64) -> u64 { close(h = both(x).h) };
+scrutinee = function (x: u64) -> u64 {
+    match both(x) { (h = held, n = count) { close(h = held) } }
+};

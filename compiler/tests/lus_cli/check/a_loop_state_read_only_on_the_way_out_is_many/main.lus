@@ -1,0 +1,14 @@
+public last = function (b: Bit, c: Bit) -> Bit {
+    loop (b, kept: Bit = c) unbounded {
+        match b {
+            .off { kept }
+            .on {
+                unused = match kept {
+                    .off { b }
+                    .on { b }
+                };
+                self(b = .off, kept = .on)
+            }
+        }
+    }
+};

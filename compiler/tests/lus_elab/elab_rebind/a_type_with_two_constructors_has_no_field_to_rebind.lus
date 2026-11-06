@@ -1,0 +1,4 @@
+go = function (o: Option(Natural)) -> Option(Natural) {
+    mutable o.value = four;
+    o
+};

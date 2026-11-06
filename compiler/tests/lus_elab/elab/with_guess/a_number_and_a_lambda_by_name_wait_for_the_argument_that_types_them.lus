@@ -1,0 +1,1 @@
+public a = keep_as(nat_copy, item = 3);

@@ -1,0 +1,6 @@
+(Objective) = std.prelude;
+(u64) = std.machine;
+(View, Token, In, ViewLe, At, Pair, Holds, share) = std.atomic;
+inside = tracked function (v: View, held: Holds(v)) -> (held: Holds(v)) {
+    share(held = held)
+};

@@ -1,0 +1,7 @@
+(Natural, Equal, Objective) = std.prelude;
+(u64, natural_sum) = std.machine;
+(View, Token, Fact, In, ViewLe, At, at_elimination, at_step) = std.atomic;
+(Inside, family, apply, run, lemma, Sealed, Open) = std.atomic;
+bad = tracked function (v: View, both: (less_or_equal: ViewLe(v, v), saw: In(v))) -> Fact {
+    lemma(f = function (n) { both.saw })
+};

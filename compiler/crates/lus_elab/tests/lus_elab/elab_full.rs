@@ -7,19 +7,7 @@
 //! The library is the one of `std/` at the root of the repository.
 
 use crate::std_lib;
-use std_lib::{Out, run_main};
-
-const NAMES: &str = "\
-(Pointer, Access) = std.memory;
-memory = std.memory;
-public Rec = type { public Rec(n: u64, rest: Array(u8, 4)), };
-public Plain = type { public Plain(n: u64, m: u32), };
-public Once = linear type { public Once(n: u64), };
-";
-
-fn run(text: &str) -> Out {
-    run_main(&format!("{NAMES}{text}"))
-}
+use std_lib::run;
 
 /// Every pass and the kernel accept the program.
 fn accepted(text: &str) {
@@ -43,12 +31,7 @@ fn refused(text: &str, said: &[&str]) {
 #[test]
 fn an_array_whose_cells_are_not_known_is_not_read_whole() {
     refused(
-        "public whole = function (at: Pointer(Array(u8, 4)), cells: ghost Array(u8, 4),\n\
-         \x20                      access: Access(at, cells))\n\
-         \x20   -> (got: Array(u8, 4), access) {\n\
-         \x20   got = at.dereference;\n\
-         \x20   (got)\n\
-         };\n",
+        &lus_testkit::program!("an_array_whose_cells_are_not_known_is_not_read_whole"),
         &[
             "`at.dereference` is not known to be full",
             "the cells of `cells` are not written out",
@@ -61,11 +44,7 @@ fn an_array_whose_cells_are_not_known_is_not_read_whole() {
 #[test]
 fn an_array_of_empty_cells_is_not_read_whole() {
     refused(
-        "public whole = function (at: Pointer(Array(u8, 4)), access: Access(at, [.Uninitialized; 4]))\n\
-         \x20   -> (got: Array(u8, 4), access) {\n\
-         \x20   got = at.dereference;\n\
-         \x20   (got)\n\
-         };\n",
+        &lus_testkit::program!("an_array_of_empty_cells_is_not_read_whole"),
         &["cell 0 of an array in it is `.Uninitialized`"],
     );
 }
@@ -74,20 +53,7 @@ fn an_array_of_empty_cells_is_not_read_whole() {
 /// or by a fact.
 #[test]
 fn an_array_stated_full_is_read_whole() {
-    accepted(
-        "public whole = function (at: Pointer(Array(u8, 4)), values: List(u8),\n\
-         \x20                      long: length(values) == 4, access: Access(at, contents(values)))\n\
-         \x20   -> (got: Array(u8, 4), access) {\n\
-         \x20   got = at.dereference;\n\
-         \x20   (got)\n\
-         };\n\
-         public said = function (at: Pointer(Array(u8, 4)), cells: ghost Array(u8, 4), filled: Filled(cells),\n\
-         \x20                     access: Access(at, cells))\n\
-         \x20   -> (got: Array(u8, 4), access) {\n\
-         \x20   got = at.dereference;\n\
-         \x20   (got)\n\
-         };\n",
-    );
+    accepted(&lus_testkit::program!("an_array_stated_full_is_read_whole"));
 }
 
 /// Writes over cells that are not known leave `update`s of them in the
@@ -97,25 +63,13 @@ fn an_array_stated_full_is_read_whole() {
 /// the writes reach every cell.
 #[test]
 fn an_array_updated_over_cells_not_known_is_read_whole_where_they_are_filled() {
-    accepted(
-        "public said = function (n: Natural, at: Pointer(Array(u8, n)), cells: ghost Array(u8, n), filled: Filled(cells),\n\
-         \x20                     access: Access(at, cells), i: u64, j: u64,\n\
-         \x20                     ii: i < n, jj: j < n)\n\
-         \x20   -> (got: Array(u8, n), access: Access(at, _)) {\n\
-         \x20   mutable at[i] = 1;\n\
-         \x20   mutable at[j] = 2;\n\
-         \x20   got = at.dereference;\n\
-         \x20   (got)\n\
-         };\n",
-    );
+    accepted(&lus_testkit::program!(
+        "an_array_updated_over_cells_not_known_is_read_whole_where_they_are_filled"
+    ));
     refused(
-        "public every = function (at: Pointer(Array(u8, 2)), cells: ghost Array(u8, 2), access: Access(at, cells))\n\
-         \x20   -> (got: Array(u8, 2), access: Access(at, _)) {\n\
-         \x20   mutable at[0] = 1;\n\
-         \x20   mutable at[1] = 2;\n\
-         \x20   got = at.dereference;\n\
-         \x20   (got)\n\
-         };\n",
+        &lus_testkit::program!(
+            "an_array_updated_over_cells_not_known_is_read_whole_where_they_are_filled_2"
+        ),
         &["the cells of `cells` are not written out"],
     );
 }
@@ -125,27 +79,14 @@ fn an_array_updated_over_cells_not_known_is_read_whole_where_they_are_filled() {
 #[test]
 fn a_record_with_an_array_field_is_read_whole_where_the_field_is_full() {
     refused(
-        "public whole = function (at: Pointer(Rec), held: ghost Rec, access: Access(at, held))\n\
-         \x20   -> (got: Rec, access) {\n\
-         \x20   got = at.dereference;\n\
-         \x20   (got)\n\
-         };\n",
+        &lus_testkit::program!(
+            "a_record_with_an_array_field_is_read_whole_where_the_field_is_full"
+        ),
         &["`held` is not written out", "a `Rec` holds an array"],
     );
-    accepted(
-        "public whole = function (at: Pointer(Rec), n: ghost u64, values: List(u8),\n\
-         \x20                      long: length(values) == 4,\n\
-         \x20                      access: Access(at, .Rec(n, rest = contents(values))))\n\
-         \x20   -> (got: Rec, access) {\n\
-         \x20   got = at.dereference;\n\
-         \x20   (got)\n\
-         };\n\
-         public plain = function (at: Pointer(Plain), held: ghost Plain, access: Access(at, held))\n\
-         \x20   -> (got: Plain, access) {\n\
-         \x20   got = at.dereference;\n\
-         \x20   (got)\n\
-         };\n",
-    );
+    accepted(&lus_testkit::program!(
+        "a_record_with_an_array_field_is_read_whole_where_the_field_is_full_2"
+    ));
 }
 
 /// `move_out` and the two reads at an index owe the same: an array of
@@ -153,27 +94,15 @@ fn a_record_with_an_array_field_is_read_whole_where_the_field_is_full() {
 #[test]
 fn a_move_and_a_read_at_an_index_owe_it_too() {
     refused(
-        "public moved = function (at: Pointer(Array(Once, 2)), cells: ghost Array(Once, 2),\n\
-         \x20                      access: Access(at, cells))\n\
-         \x20   -> (got: Array(Once, 2), access: Access(at, .Uninitialized)) {\n\
-         \x20   (got = at.dereference)\n\
-         };\n",
+        &lus_testkit::program!("a_move_and_a_read_at_an_index_owe_it_too"),
         &["the cells of `cells` are not written out"],
     );
     refused(
-        "public row = function (at: Pointer(Array(Array(u8, 2), 2)), first: ghost Array(u8, 2),\n\
-         \x20                    access: Access(at, [.Initialized(first), .Uninitialized]))\n\
-         \x20   -> (got: Array(u8, 2), access: Access(at, [.Initialized(first), .Uninitialized])) {\n\
-         \x20   (got = at[0])\n\
-         };\n",
+        &lus_testkit::program!("a_move_and_a_read_at_an_index_owe_it_too_2"),
         &["the cells of `first` are not written out"],
     );
     refused(
-        "public row = function (at: Pointer(Array(Array(Once, 2), 2)), first: ghost Array(Once, 2),\n\
-         \x20                    access: Access(at, [.Initialized(first), .Uninitialized]))\n\
-         \x20   -> (got: Array(Once, 2), access: Access(at, [.Uninitialized, .Uninitialized])) {\n\
-         \x20   (got = at[0])\n\
-         };\n",
+        &lus_testkit::program!("a_move_and_a_read_at_an_index_owe_it_too_3"),
         &["the cells of `first` are not written out"],
     );
 }
@@ -184,23 +113,19 @@ fn a_move_and_a_read_at_an_index_owe_it_too() {
 /// the value.
 #[test]
 fn a_hole_of_filled_is_decided_by_the_type_and_the_value() {
-    accepted(
-        "public one = function (v: ghost u64) -> Filled(v) { _ };\n\
-         public two = function (a: ghost u8) -> Filled([.Initialized(a), .Initialized(a)], T = Array(u8, 2)) { _ };\n\
-         public three = function () -> Solid(Plain) { _ };\n\
-         public four = function (T: Type = _, solid: Solid(T), v: ghost T) -> Filled(v) { _ };\n\
-         public five = function (v: ghost Array(u8, 2), filled: Filled(v)) -> Filled(v) { _ };\n",
-    );
+    accepted(&lus_testkit::program!(
+        "a_hole_of_filled_is_decided_by_the_type_and_the_value"
+    ));
     refused(
-        "public one = function (v: ghost Array(u8, 2)) -> Filled(v) { _ };\n",
+        &lus_testkit::program!("a_hole_of_filled_is_decided_by_the_type_and_the_value_2"),
         &["the cells of `v` are not written out"],
     );
     refused(
-        "public two = function () -> Solid(Rec) { _ };\n",
+        &lus_testkit::program!("a_hole_of_filled_is_decided_by_the_type_and_the_value_3"),
         &["a `Rec` holds an array"],
     );
     refused(
-        "public three = function (T: Type = _, v: ghost T) -> Filled(v) { _ };\n",
+        &lus_testkit::program!("a_hole_of_filled_is_decided_by_the_type_and_the_value_4"),
         &["the layout of `T` is not known"],
     );
 }
@@ -209,11 +134,9 @@ fn a_hole_of_filled_is_decided_by_the_type_and_the_value() {
 /// the element type says the rest, where `items` is not written out.
 #[test]
 fn contents_is_filled_where_a_fact_says_it_of_every_value() {
-    accepted(
-        "public six = function (T: Type = _, solid: Solid(T), items: ghost List(T),\n\
-         \x20   long: length(items) == 2)\n\
-         \x20   -> Filled(contents(items), T = Array(T, 2)) { _ };\n",
-    );
+    accepted(&lus_testkit::program!(
+        "contents_is_filled_where_a_fact_says_it_of_every_value"
+    ));
 }
 
 /// `Nest(u64)` holds `Nest(Array(u64, 1))` in `next`, which holds an array
@@ -222,16 +145,14 @@ fn contents_is_filled_where_a_fact_says_it_of_every_value() {
 #[test]
 fn a_former_met_again_at_other_arguments_is_not_decided() {
     refused(
-        "public Nest = type (X: Type) { public Stop(x: X), public More(next: Self(Array(X, 1))), };\n\
-         public one = function (v: ghost Nest(u64)) -> Filled(v) { _ };\n",
+        &lus_testkit::program!("a_former_met_again_at_other_arguments_is_not_decided"),
         &["the layout of `Nest(u64)` is not known: `Filled` of it does not compute"],
     );
     // At the same arguments it is a cycle, and adds no array, but a type
     // that holds itself has no layout (`lang.md` section 5), and `Filled`
     // is read through the layout.
     refused(
-        "public Chain = type (X: Type) { public End, public Link(x: X, next: Self(X)), };\n\
-         public one = function (v: ghost Chain(u64)) -> Filled(v) { _ };\n",
+        &lus_testkit::program!("a_former_met_again_at_other_arguments_is_not_decided_2"),
         &["the layout of `Chain(u64)` is not known"],
     );
 }
@@ -243,18 +164,12 @@ fn a_former_met_again_at_other_arguments_is_not_decided() {
 #[test]
 fn a_fact_at_another_type_says_nothing_of_the_cells() {
     refused(
-        "public bad = function (xs: List(Content(Array(u8, 1))), long: length(xs) == 1)\n\
-         \x20   -> Filled(xs, T = Array(Array(u8, 1), 1)) {\n\
-         \x20   known: Filled(xs) = _;\n\
-         \x20   _\n\
-         };\n",
+        &lus_testkit::program!("a_fact_at_another_type_says_nothing_of_the_cells"),
         &["the cells of `xs` are not written out"],
     );
-    accepted(
-        "public good = function (xs: List(Content(Array(u8, 1))), long: length(xs) == 1,\n\
-         \x20                     known: Filled(xs, T = Array(Array(u8, 1), 1)))\n\
-         \x20   -> Filled(append(xs, []), T = Array(Array(u8, 1), 1)) { _ };\n",
-    );
+    accepted(&lus_testkit::program!(
+        "a_fact_at_another_type_says_nothing_of_the_cells_2"
+    ));
 }
 
 // ---- a cell every branch left full ----------------------------------------------
@@ -264,25 +179,15 @@ fn a_fact_at_another_type_says_nothing_of_the_cells() {
 /// the `match`, and the content is `.Initialized` of it (`lang.md` 2.6).
 #[test]
 fn a_local_written_in_each_branch_of_a_match_on_a_call_is_full_after_it() {
-    accepted(
-        "public f = function (a: u64, b: u64) -> u64 {\n\
-         \x20   x: u64 = a;\n\
-         \x20   r = x.pointer;\n\
-         \x20   match b == 1 { .Yes { mutable x = 2; } .No { mutable x = 3; } };\n\
-         \x20   x\n\
-         };\n",
-    );
+    accepted(&lus_testkit::program!(
+        "a_local_written_in_each_branch_of_a_match_on_a_call_is_full_after_it"
+    ));
 }
 
 /// The same of a cell reached through an address.
 #[test]
 fn a_cell_written_in_each_branch_of_a_match_on_a_call_is_full_after_it() {
-    accepted(
-        "public f = function (b: u64, buffer: Pointer(u64), access: Access(buffer, .Uninitialized))\n\
-         \x20   -> (x: u64, access: Access(buffer, .Uninitialized)) {\n\
-         \x20   match b == 1 { .Yes { mutable buffer.dereference = 2; } .No { mutable buffer.dereference = 3; } };\n\
-         \x20   x = buffer.dereference;\n\
-         \x20   (x)\n\
-         };\n",
-    );
+    accepted(&lus_testkit::program!(
+        "a_cell_written_in_each_branch_of_a_match_on_a_call_is_full_after_it"
+    ));
 }

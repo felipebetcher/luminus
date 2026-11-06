@@ -1,0 +1,4 @@
+public deep = function (other: List(Natural) = _, big: other == replicate(16384, 0))
+    -> Equal(.Prepend(1, other), .Prepend(1, replicate(16384, 0)), T = List(Natural)) {
+    _
+};

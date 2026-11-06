@@ -1,0 +1,6 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+cell: Content(Natural) = .Initialized(7);
+first: content_at(replicate(100000, cell), 0) == .Initialized(7) = .Reflexivity;
+last: content_at(replicate(100000, cell), 99999) == .Initialized(7) = .Reflexivity;

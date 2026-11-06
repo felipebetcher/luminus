@@ -1,0 +1,30 @@
+prophecy = std.prophecy;
+invariant = std.invariant;
+(Prophecy) = std.prophecy;
+(Name) = std.logical;
+(Pointer, Access) = std.memory;
+(ThreadId, Bound, Below, Mask, Invariant, Stake) = std.invariant;
+Inside = function (seer: Name, values: List(u64)) -> tracked Type {
+    (sight: Prophecy(seer, values))
+};
+
+keep = tracked function (
+    seer: Name,
+    values: List(u64),
+    thread: ThreadId,
+    bound: Bound,
+    above: Below(1, bound),
+    sight: Prophecy(seer, values),
+    mask: Mask(thread, bound),
+) -> (name: Name, shared: Invariant(name, Inside(seer, values), .Local(thread), 1), stake: Stake(name, 1), mask) {
+    (name = made, handle = fact) = invariant.create(
+        P = function (name) { Inside(seer, values) },
+        Left = function (name) { Stake(name, 1) },
+        Kept = (sight: Prophecy(seer, values)),
+        kind = .Local(thread),
+        level = 1,
+        above = above,
+        fill = function () { },
+    );
+    (name = made, shared = fact)
+};

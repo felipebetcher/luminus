@@ -1,0 +1,7 @@
+a = Type;
+b = _;
+c = self;
+d = Self;
+ot_equal = "text";
+f = 12;
+g = name;

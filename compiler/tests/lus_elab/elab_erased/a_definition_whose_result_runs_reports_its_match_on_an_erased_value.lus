@@ -1,0 +1,5 @@
+Box = type { Box(inside: u64) };
+Two = type { Left, Right(x: u64) };
+pick = function (t: ghost Two, n: u64) -> Box {
+    match t { .Left { .Box(inside = n) } .Right(x) { .Box(inside = x) } }
+};

@@ -387,17 +387,11 @@ fn open_body_or_signature(lib: &mut Lib, global: GlobalId) -> (Scope<'static>, V
     }
 }
 
-const REFUTED: &str = "
-stop = function (e: Empty) -> u64 {
-    match e { }
-};
-";
-
 #[test]
 fn a_match_with_no_branch_is_refuted() {
     with_run(
         &["std/prelude.lus", "std/machine.lus"],
-        Some(REFUTED),
+        Some(&lus_testkit::program!("a_match_with_no_branch_is_refuted")),
         |lib| {
             let found = found_in(lib, "main", "stop");
             let empty = lib.type_con("Empty");
@@ -412,28 +406,13 @@ fn a_match_with_no_branch_is_refuted() {
     );
 }
 
-const BRANCH_FIELD: &str = "
-T = free type (n: Nat) {
-    A(p: Nat): Self(p),
-    B: Self(.Zero),
-};
-
-W = free type (x: T(.Zero)) {
-    Wrap(t: T(.Zero)): Self(t),
-};
-
-get = function (v: W(.B)) -> T(.Zero) {
-    match v {
-        .Wrap(t) { t }
-    }
-};
-";
-
 #[test]
 fn a_field_of_a_branch_is_asked_above_every_field() {
     with_run(
         &["std/prelude.lus", "std/machine.lus"],
-        Some(BRANCH_FIELD),
+        Some(&lus_testkit::program!(
+            "a_field_of_a_branch_is_asked_above_every_field"
+        )),
         |lib| {
             let found = found_in(lib, "main", "get");
             assert!(found.errors.is_empty(), "{:?}", found.errors);
@@ -450,17 +429,13 @@ fn a_field_of_a_branch_is_asked_above_every_field() {
     );
 }
 
-const FAMILY: &str = "
-fam = function (F: function (x: u64) -> Type, n: u64) -> u64 {
-    n
-};
-";
-
 #[test]
 fn a_binder_of_a_family_type_does_not_exist() {
     with_run(
         &["std/prelude.lus", "std/machine.lus"],
-        Some(FAMILY),
+        Some(&lus_testkit::program!(
+            "a_binder_of_a_family_type_does_not_exist"
+        )),
         |lib| {
             let fam = lib.def("main", "fam");
             let (scope, _) = open_body_or_signature(lib, fam);

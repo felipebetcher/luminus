@@ -1,0 +1,4 @@
+public compare = function (a: u64, b: u64) -> Decision(natural(a) < natural(b)) {
+    answer = a < b;
+    answer
+};

@@ -1,0 +1,7 @@
+(Pointer, Access) = std.memory;
+count = function (cell: Pointer(u64), access: Access(cell, .Initialized(7)), depth: u64) -> (access) {
+    match depth == 0 {
+        .Yes { (access) }
+        .No { self(cell, depth = depth - 1) }
+    }
+};

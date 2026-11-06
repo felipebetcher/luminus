@@ -1,0 +1,2 @@
+external f: function (n: Natural = .Zero, x: u64) -> u64;
+external g: function (n: Natural = .Zero) -> Natural;

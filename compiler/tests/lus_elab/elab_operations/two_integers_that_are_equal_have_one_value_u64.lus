@@ -1,0 +1,5 @@
+public f = function (a: u64, b: u64, same: a == b) -> u64 {
+    keep: natural(a) == natural(b) = _;
+    also: natural(a) <= natural(b) = _;
+    a
+};

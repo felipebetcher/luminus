@@ -1,0 +1,9 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+public Point = type { Point(x: u64, y: u64) };
+public move_right = function (p: Pointer(Point), old: ghost Point, write: Access(p, old),
+                       fits: old.x + 1 < pow2(64))
+    -> (x: ghost u64, moved: x == old.x + 1, write: Access(p, .Point(x, y = old.y))) {
+    mutable p.x = p.x + 1;
+};

@@ -1,0 +1,2 @@
+public three: u64 = 3;
+public less = constant { three < 4 };

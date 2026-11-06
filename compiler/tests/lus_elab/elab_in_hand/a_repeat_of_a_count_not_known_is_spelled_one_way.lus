@@ -1,0 +1,7 @@
+(Pointer, Access) = std.memory;
+memory = std.memory;
+bytes = std.bytes;
+public zero = function (n: u64, at: Pointer(Array(u64, n)), old: ghost Array(u64, n), access: Access(at, old))
+    -> (access: Access(at, [0; n])) {
+    mutable at.dereference = [0; n];
+};

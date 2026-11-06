@@ -1,0 +1,14 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+add_zero = function (x: Natural = _) -> x + 0 == x {
+    match x { .Zero { .Reflexivity } .Successor(y) { cong(function (n) { Natural.Successor(n) }, self(x = y)) } }
+};
+plus_zero = function (x: Natural) -> Natural { x + 0 };
+identifier = function (x: Natural) -> Natural { x };
+equal: plus_zero == identifier = function (x) { add_zero(x = x) };
+Pin = type (f: function (n: Natural) -> Natural) { At: Self(identifier) };
+back: identifier == plus_zero = sym(equal);
+moved: Pin(plus_zero) = cast(value = Pin.At, Family = function (f: function (n: Natural) -> Natural) -> Type { Pin(f) }, equal = back);
+read = function (p: Pin(plus_zero)) -> Natural { match p { .At { 3 } } };
+three: read(moved) == 3 = .Reflexivity;

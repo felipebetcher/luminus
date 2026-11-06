@@ -1,0 +1,9 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+limit: u64 = 4096;
+
+public poke = function (seed: u64) {
+    at = limit.pointer;
+    mutable at.dereference = seed;
+};

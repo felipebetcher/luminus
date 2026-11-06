@@ -1,0 +1,6 @@
+external make: function () -> Heap;
+external pair: function () -> Pair;
+f = function () -> Heap {
+    .Pair(n = m) = pair();
+    make()
+};

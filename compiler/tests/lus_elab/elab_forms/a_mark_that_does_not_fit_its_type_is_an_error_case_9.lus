@@ -1,0 +1,1 @@
+external f: function (n: ghost constant u64) -> Natural;

@@ -1,0 +1,4 @@
+apply = function (f: function (y: u64) -> u64, v: u64) -> u64 { f(y = v) };
+captures = function (k: u64) -> u64 {
+    apply(f = function (y) { k }, v = k)
+};

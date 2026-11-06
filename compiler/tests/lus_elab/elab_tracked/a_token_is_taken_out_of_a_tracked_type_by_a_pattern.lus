@@ -1,0 +1,8 @@
+(Token, Fact, Part, Access, make, take, freeze, spend, pass, Box, List, Two) = std.tokens;
+unbox = tracked function (box: Box) -> (token: Token) {
+    .Box(token = inside) = box;
+    (token = inside)
+};
+rebox = tracked function (token: Token, seal: u64) -> (box: Box) {
+    (box = .Box(seal, token = token))
+};

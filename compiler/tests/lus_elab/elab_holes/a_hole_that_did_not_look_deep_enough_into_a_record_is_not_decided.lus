@@ -1,0 +1,10 @@
+public external lemma: function (a: Natural, b: Natural, proof: a <= b) -> u64;
+
+public Four = type (limit: Natural) { public Four(fits: 0 <= limit) };
+public Three = type (limit: Natural) { public Three(down: Four(limit)) };
+public Two = type (limit: Natural) { public Two(down: Three(limit)) };
+public One = type (limit: Natural) { public One(down: Two(limit)) };
+
+public use_it = function (limit: Natural, box: One(limit)) -> u64 {
+    lemma(a = .Successor(limit), b = limit)
+};

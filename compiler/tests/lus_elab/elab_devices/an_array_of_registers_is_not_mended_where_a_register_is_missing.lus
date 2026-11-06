@@ -1,0 +1,11 @@
+memory = std.memory;
+(Pointer, Part, Access) = std.memory;
+(Host, Text, puts) = std.effects;
+device = std.device;
+(Device) = std.device;
+public external UART0: Pointer(u64);
+public external REGS: Pointer(Array(u64, 4));
+external keep: function (held: Device(REGS[3].pointer)) -> Unit;
+lose = function (held: Device(REGS)) -> (held) {
+    keep();
+};

@@ -1,0 +1,13 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+add_zero = function (x: Natural = _) -> x + 0 == x {
+    match x { .Zero { .Reflexivity } .Successor(y) { cong(function (n) { Natural.Successor(n) }, self(x = y)) } }
+};
+plus_zero = function (x: Natural) -> Natural { x + 0 };
+identifier = function (x: Natural) -> Natural { x };
+equal: plus_zero == identifier = function (x) { add_zero(x = x) };
+Boxed = type (h: function (n: Natural) -> Natural) { Box(n: Natural) };
+moved: Boxed(identifier) = cast(value = Boxed.Box(5), Family = function (h: function (n: Natural) -> Natural) -> Type { Boxed(h) }, equal = equal);
+read = function (b: Boxed(identifier)) -> Natural { match b { .Box(n) { n } } };
+five: read(moved) == 5 = .Reflexivity;

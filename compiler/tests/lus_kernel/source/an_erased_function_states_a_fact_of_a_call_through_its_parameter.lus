@@ -1,0 +1,8 @@
+memory = std.memory;
+(Pointer, Part, Access, Region, heap) = std.memory;
+(Keeper, Rack, Point, odd, plain) = std.shelf;
+public h = function (k: function (x: Natural) -> Natural) -> Natural { a = k(.Zero); a };
+public through = function (k: function (x: Natural) -> Natural) -> k(.Zero) == k(.Zero) {
+    .Reflexivity
+};
+public given = function (k: function (x: Natural) -> Natural) -> h(k) == h(k) { .Reflexivity };

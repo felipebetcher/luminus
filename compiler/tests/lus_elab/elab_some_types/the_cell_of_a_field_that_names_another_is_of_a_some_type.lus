@@ -1,0 +1,9 @@
+memory = std.memory;
+(Pointer, Part, Access, Region, heap, at_cell) = std.memory;
+(Shelf, Keeper, Rack, Seen, Tagged, Pool, Stack, Pair, Wrap, stir, odd) = std.shelf;
+public Rows = type (n: u64) { public Rows(count: u64) };
+public Buf = type { public Buf(capacity: u64, data: Rows(capacity)) };
+public demo = function (p: Pointer(Buf)) -> u64 {
+    a = p.data.pointer;
+    0
+};

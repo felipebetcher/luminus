@@ -1,0 +1,7 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap) = std.memory;
+(Host, Text, puts, named, Thread, join) = std.effects;
+public drop = function (cell: Pointer(Thread), old: ghost Thread, access: Access(cell, old), thread: Thread)
+    -> (access: Access(cell, thread)) {
+    mutable cell.dereference = thread;
+};

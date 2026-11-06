@@ -1,0 +1,6 @@
+zero: u64 = 0;
+
+public f = function (x: u64) -> u64 {
+    p: zero == loop (i: u64 = x) { self(i) } = .Reflexivity;
+    x
+};

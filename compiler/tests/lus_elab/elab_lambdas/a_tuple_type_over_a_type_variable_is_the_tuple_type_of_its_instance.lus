@@ -1,0 +1,14 @@
+(Natural, Equal, Objective) = std.prelude;
+(u64, natural_sum) = std.machine;
+(View, Token, Fact, In, ViewLe, At, at_elimination, at_step) = std.atomic;
+(Inside, family, apply, run, lemma, Sealed, Open) = std.atomic;
+external apart: tracked function (
+    P: tracked Type,
+    Q: tracked Type,
+    v: View,
+    kept: At((left: P, right: Q), v),
+) -> (left: At(P, v), right: At(Q, v));
+fine = tracked function (v: View, told: At((left: Token, right: Fact), v))
+    -> (left: At(Token, v), right: At(Fact, v)) {
+    apart(kept = told);
+};

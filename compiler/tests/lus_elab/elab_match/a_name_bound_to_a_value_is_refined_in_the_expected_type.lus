@@ -1,0 +1,8 @@
+f = ghost function (a: Natural, b: Natural) -> Natural {
+    x = a + b;
+    p: Is(x) = match x {
+        .Zero { .IsZero }
+        .Successor(k) { .IsSucc(k = k) }
+    };
+    .Zero
+};

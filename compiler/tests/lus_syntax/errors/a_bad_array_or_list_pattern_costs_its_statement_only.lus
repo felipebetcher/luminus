@@ -1,0 +1,6 @@
+f = function () {
+    a = [x; y; z];
+    [p] = q;
+    b = [x, y; z];
+    c = 1;
+};

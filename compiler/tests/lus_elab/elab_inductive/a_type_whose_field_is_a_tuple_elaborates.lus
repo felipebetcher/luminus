@@ -1,0 +1,1 @@
+public Both = type { Both(pair: (a: Natural, b: Natural)) };

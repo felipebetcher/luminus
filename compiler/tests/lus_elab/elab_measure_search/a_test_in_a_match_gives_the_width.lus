@@ -1,0 +1,8 @@
+public walk = function (limit: u64) -> u64 {
+    loop (i: u64 = 0) {
+        match i < limit {
+            .Yes(proof = below) { self(i = i + 1) }
+            .No { i }
+        }
+    }
+};

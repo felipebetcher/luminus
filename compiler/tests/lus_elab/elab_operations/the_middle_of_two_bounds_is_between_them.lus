@@ -1,0 +1,6 @@
+public mid = function (lower: u64, upper: u64, low: natural(lower) < natural(upper)) -> u64 {
+    mid = lower + { upper - lower } / 2;
+    above: natural(lower) <= natural(mid) = _;
+    below: natural(mid) < natural(upper) = _;
+    mid
+};

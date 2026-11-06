@@ -1,0 +1,15 @@
+needlt = function (m: Natural, n: Natural, p: m < n, x: u64) -> u64 {
+    0
+};
+
+public len_nat = function (x: u64) -> Natural {
+    x
+};
+
+public through_a_definition = function (x: u64) -> u64 {
+    needlt(x, m = len_nat(x), n = pow2(64))
+};
+
+public met_twice = function (x: u64, h: len_nat(x) <= len_nat(x)) -> u64 {
+    needlt(x, m = x, n = pow2(64))
+};

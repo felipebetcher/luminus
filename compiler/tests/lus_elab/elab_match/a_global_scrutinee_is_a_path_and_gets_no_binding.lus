@@ -1,0 +1,7 @@
+three: Natural = 3;
+f = function () -> Natural {
+    match three {
+        .Zero { 0 }
+        .Successor(p) { p }
+    }
+};

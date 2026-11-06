@@ -1,0 +1,9 @@
+public outer = function (n: u64) -> u64 {
+    go = function (index: u64) -> u64 {
+        .Yes(proof = more) = index < n else {
+            .No { index }
+        };
+        self(index = index + 1)
+    };
+    go(index = 0)
+};

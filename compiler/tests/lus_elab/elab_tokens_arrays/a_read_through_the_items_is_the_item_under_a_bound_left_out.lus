@@ -1,0 +1,12 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+public Holds = type (T: Type = _, items: List(T), key: T, index: u64) {
+    public Holds(in_bounds: index < length(items), same: nth(items, index, in_bounds) == key),
+};
+public get = function (T: free Type, solid: Solid(T), items: List(T), values: Pointer(Array(T, length(items))),
+                    read: Access(values, items, part = _), i: u64, inside: i < length(items))
+    -> (got: T, holds: Holds(items, got, i), read) {
+    v = values[i];
+    (got = v, holds = .Holds(_, .Reflexivity))
+};

@@ -103,37 +103,8 @@ fn no_action(signature: &mut Signature, find: Find, name: &str) {
     signature.unset_action(find(name));
 }
 
-/// The definitions of [`through_a_key`].
+/// The definitions of the programs whose `via` calls through a key.
 const DEFINED: [&str; 5] = ["make_tok", "take_tok", "table", "written", "via"];
-
-/// A record of two functions over a token, `make`, which gives one, and
-/// `take`, which takes one; two instances of it, `table` of two definitions
-/// and `written` of two functions written in place; and `via`, whose only
-/// calls are through the fields of its key `ops`.
-fn through_a_key() -> String {
-    "Tok = tracked type { Tok };\n\
-     Ops = free type {\n\
-     \x20   Ops(\n\
-     \x20       make: function (n: u64) -> (n: u64, tok: Tok),\n\
-     \x20       take: function (n: u64, tok: Tok) -> u64,\n\
-     \x20   ),\n\
-     };\n\
-     make_tok = function (n: u64) -> (n: u64, tok: Tok) { (n, tok = .Tok) };\n\
-     take_tok = function (n: u64, tok: Tok) -> u64 {\n\
-     \x20   .Tok = tok;\n\
-     \x20   n\n\
-     };\n\
-     table: Ops = .Ops(make = make_tok, take = take_tok);\n\
-     written: Ops = .Ops(\n\
-     \x20   make = function (n: u64) -> (n: u64, tok: Tok) { (n, tok = .Tok) },\n\
-     \x20   take = function (n: u64, tok: Tok) -> u64 { .Tok = tok; n },\n\
-     );\n\
-     via = function (n: u64, ops: constant Ops) -> u64 {\n\
-     \x20   (n = m, tok = t) = ops.make(n);\n\
-     \x20   ops.take(n = m, tok = t)\n\
-     };\n"
-        .to_string()
-}
 
 /// Asserts that the kernel accepts `name` with the table the checker
 /// wrote, and refuses it alone once the table misses it.
@@ -156,7 +127,14 @@ fn a_definition_that_calls_through_a_field_of_a_key_that_takes_a_token_is_an_act
     // give and take a value used once, so `via` is an action, as the same
     // body with `make_tok` and `take_tok` in their place is. A table that
     // reads `via` by the names it mentions alone misses it.
-    an_action_by_its_calls("via", &through_a_key(), &DEFINED, "via");
+    an_action_by_its_calls(
+        "via",
+        &lus_testkit::program!(
+            "a_definition_that_calls_through_a_field_of_a_key_that_takes_a_token_is_an_action"
+        ),
+        &DEFINED,
+        "via",
+    );
 }
 
 #[test]
@@ -164,15 +142,9 @@ fn a_definition_that_calls_through_a_parameter_that_gives_a_token_is_an_action()
     // `lang.md` 1.3, rule 6: the type of the callee says it, whatever its
     // head, so a call through a parameter is read as one through a field of
     // a key is.
-    let text = "Tok = tracked type { Tok };\n\
-                apply = function (\n\
-                \x20   n: u64,\n\
-                \x20   make: function (n: u64) -> (n: u64, tok: Tok),\n\
-                \x20   take: function (n: u64, tok: Tok) -> u64,\n\
-                ) -> u64 {\n\
-                \x20   (n = m, tok = t) = make(n);\n\
-                \x20   take(n = m, tok = t)\n\
-                };\n";
+    let text = &lus_testkit::program!(
+        "a_definition_that_calls_through_a_parameter_that_gives_a_token_is_an_action"
+    );
     an_action_by_its_calls("parameter", text, &["apply"], "apply");
 }
 
@@ -181,11 +153,9 @@ fn a_definition_that_calls_a_local_function_that_takes_a_token_is_an_action() {
     // `lang.md` 1.3, rule 6: a function written in the body and bound to a
     // local is a function value as a parameter is, and its type takes a
     // value used once.
-    let text = "Tok = tracked type { Tok };\n\
-                spend = function (n: u64) -> u64 {\n\
-                \x20   take = function (n: u64, tok: Tok) -> u64 { .Tok = tok; n };\n\
-                \x20   take(n, tok = .Tok)\n\
-                };\n";
+    let text = &lus_testkit::program!(
+        "a_definition_that_calls_a_local_function_that_takes_a_token_is_an_action"
+    );
     an_action_by_its_calls("local", text, &["spend"], "spend");
 }
 
@@ -193,14 +163,9 @@ fn a_definition_that_calls_a_local_function_that_takes_a_token_is_an_action() {
 fn a_call_through_a_parameter_that_takes_and_gives_nothing_used_once_reduces_in_a_type() {
     // `lang.md` 1.3, rule 6: `f` takes and gives no value used once, so
     // `twice` is no action, and `twice(flip, 1)` is `linear` in a type.
-    let text = "flip = function (x: u64) -> u64 { xor(a = x, b = 1).result };\n\
-                twice = function (f: function (x: u64) -> u64, n: u64) -> u64 {\n\
-                \x20   f(x = f(x = n))\n\
-                };\n\
-                used = function (n: u64) -> u64 {\n\
-                \x20   same: twice(f = flip, n = 1) == 1 = .Reflexivity;\n\
-                \x20   n\n\
-                };\n";
+    let text = &lus_testkit::program!(
+        "a_call_through_a_parameter_that_takes_and_gives_nothing_used_once_reduces_in_a_type"
+    );
     let refused = kernel_says("twice", text, &["flip", "twice", "used"], &|_, _, _| {});
     assert_eq!(refused, Vec::new());
 }
@@ -211,12 +176,9 @@ fn a_call_through_a_function_value_held_at_zero_is_no_mention_of_an_action() {
     // so `f` is held at `ghost` and the call through it in `step` runs nothing,
     // though the type of `f` takes and gives a token: `step` is no action,
     // and a table that says it is one is wrong.
-    let text = "Tok = tracked type { Tok };\n\
-                step = tracked function (f: tracked function (tok: Tok) -> (tok: Tok)) -> u64 {\n\
-                \x20   (tok = t) = f(tok = .Tok);\n\
-                \x20   .Tok = t;\n\
-                \x20   0\n\
-                };\n";
+    let text = &lus_testkit::program!(
+        "a_call_through_a_function_value_held_at_zero_is_no_mention_of_an_action"
+    );
     let refused = kernel_says("held-at-zero", text, &["step"], &|_, _, _| {});
     assert_eq!(refused, Vec::new());
     let wrong = kernel_says(
@@ -240,21 +202,9 @@ fn a_field_of_an_instance_that_gives_a_type_stands_in_a_type_beside_an_action() 
     // `lang.md` 1.3, rule 6: an instance is a value form, and its projection
     // is the one field. `kinds.Held(n)` is `Tok(n)` in the type of `spend`,
     // though `kinds` also holds `take_tok`, an action.
-    let text = "Tok = tracked type (n: u64) { Tok };\n\
-                Ops = free type {\n\
-                \x20   Ops(\n\
-                \x20       Held: function (n: u64) -> tracked Type,\n\
-                \x20       take: function (n: u64, tok: Held(n)) -> u64,\n\
-                \x20   ),\n\
-                };\n\
-                take_tok = function (n: u64, tok: Tok(n)) -> u64 {\n\
-                \x20   .Tok = tok;\n\
-                \x20   n\n\
-                };\n\
-                kinds: Ops = .Ops(take = take_tok);\n\
-                spend = function (n: u64, tok: kinds.Held(n)) -> u64 {\n\
-                \x20   kinds.take(n)\n\
-                };\n";
+    let text = &lus_testkit::program!(
+        "a_field_of_an_instance_that_gives_a_type_stands_in_a_type_beside_an_action"
+    );
     let refused = kernel_says("projection", text, &["kinds", "spend"], &|_, _, _| {});
     assert_eq!(refused, Vec::new());
 }

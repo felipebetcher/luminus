@@ -1,0 +1,1 @@
+public bad: u64 = (first = one, second = one);

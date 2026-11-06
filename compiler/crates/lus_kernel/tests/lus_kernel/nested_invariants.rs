@@ -8,50 +8,6 @@ use lus_core::ids::GlobalId;
 use lus_elab::{DiskFiles, collect, load};
 use lus_kernel::Why;
 
-/// The names of the library the program writes.
-const NAMES: &str = "\
-atomic = std.atomic;
-invariant = std.invariant;
-(Name) = std.logical;
-(Pointer, Part) = std.memory;
-(ThreadId, Bound, Below, Mask, Invariant, Stake) = std.invariant;
-(SequentialCell, Seen, View, In) = std.atomic;
-";
-
-/// Two `.Sequential` invariants, each over one sequential cell: the outer
-/// one, at level 2, holds the cell at `b` and lists `wide`, and the inner
-/// one, at level 1, holds the cell at `a` and lists `a` alone. `read` opens
-/// the outer one, then the inner one with the `Mask` the first `open` gave,
-/// runs one `sequential_load` at `at`, and closes both.
-fn under_two_sequential(wide: &str, at: &str, id: &str) -> String {
-    format!(
-        "{NAMES}\
-Inside = function (at: Pointer(u64), id: Name) -> tracked Type {{
-    (value: ghost u64, cell: SequentialCell(at, id, value))
-}};
-
-read = function (
-    a: Pointer(u64), b: Pointer(u64), ida: Name, idb: Name, outer: Name, inner: Name,
-    sa: Part, sb: Part, part: Part, thread: ThreadId, bound: Bound, above: Below(2, bound),
-    before: View,
-    wide: Invariant(outer, Inside(b, idb), .Sequential({wide}), 2),
-    narrow: Invariant(inner, Inside(a, ida), .Sequential(.Prepend(a, .Nil)), 1),
-    first: Stake(outer, sa), second: Stake(inner, sb),
-    seen: Seen({at}, {id}, part), saw: In(before),
-    mask: Mask(thread, bound),
-) -> (got: u64, first, second, seen, mask) {{
-    (inside = (value = far)) = invariant.open(handle = wide, above = above);
-    (inside = (value = near)) = invariant.open(handle = narrow);
-    (got, seen = lent, saw = here) = atomic.sequential_load(at = {at}, saw = saw);
-    invariant.close(handle = narrow, inside = (value = near));
-    invariant.close(handle = wide, inside = (value = far));
-    atomic.at_elimination(saw = here, kept = lent);
-    (got)
-}};
-"
-    )
-}
-
 /// What the checker reports of `text` over the library, and what the
 /// kernel refuses of the program's own definitions, each with the name of
 /// the definition. The kernel is asked whatever the checker said.
@@ -118,15 +74,14 @@ fn judged(name: &str, text: &str) -> (Vec<String>, Vec<(String, Why)>) {
     answer
 }
 
-/// Both lists of cells.
-const BOTH: &str = ".Prepend(a, .Prepend(b, .Nil))";
-
 /// `a` is listed by both invariants: the checker and the kernel accept the
 /// one instruction there.
 #[test]
 fn a_sequential_invariant_opens_inside_another_around_a_cell_both_list() {
-    let text = under_two_sequential(BOTH, "a", "ida");
-    assert_eq!(judged("both", &text), (Vec::new(), Vec::new()), "{text}");
+    let text = &lus_testkit::program!(
+        "a_sequential_invariant_opens_inside_another_around_a_cell_both_list"
+    );
+    assert_eq!(judged("both", text), (Vec::new(), Vec::new()), "{text}");
 }
 
 /// The one instruction at an address that one of the two does not list:
@@ -139,11 +94,14 @@ fn under_two_sequential_invariants_a_cell_one_of_them_does_not_list_is_refused()
         vec!["LUS4029".to_string()],
         vec![("read".to_string(), Why::Sequential)],
     );
-    for (tag, wide, at, id) in [
-        ("inner", BOTH, "b", "idb"),
-        ("outer", ".Prepend(b, .Nil)", "a", "ida"),
-    ] {
-        let text = under_two_sequential(wide, at, id);
-        assert_eq!(judged(tag, &text), expected, "{text}");
+    for tag in ["inner", "outer"] {
+        let name = format!(
+            "under_two_sequential_invariants_a_cell_one_of_them_does_not_list_is_refused_{tag}"
+        );
+        assert_eq!(
+            judged(tag, &lus_testkit::program!(&name)),
+            expected,
+            "{name}"
+        );
     }
 }

@@ -1,0 +1,8 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+public mixed = function (c: Option(u64), a: u64) -> u64 {
+    x: u64 = 1;
+    y: u64 = xor(a = match c { .Some { mutable x = a; a } .None { xor(a, b = 5).result } }, b = x).result;
+    y
+};

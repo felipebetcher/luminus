@@ -1,0 +1,6 @@
+public five: Integer = 5;
+public zero: Integer = 0;
+public minus_one: Integer = -1;
+public minus_three: Integer = -3;
+public minus_zero: Integer = -0;
+public far: Integer = -340282366920938463463374607431768211456;

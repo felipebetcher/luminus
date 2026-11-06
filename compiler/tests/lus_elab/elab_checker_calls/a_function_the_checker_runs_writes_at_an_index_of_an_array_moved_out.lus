@@ -1,0 +1,12 @@
+memory = std.memory;
+
+refill = function () -> constant u64 {
+    cells: Array(u64, 3) = [1, 2, 3];
+    memory.move_out(at = cells.pointer);
+    memory.write_at(at = cells.pointer, i = 0, value = 7);
+    memory.write_at(at = cells.pointer, i = 1, value = 8);
+    mutable cells[2] = 9;
+    xor(a = xor(a = cells[0], b = cells[1]).result, b = cells[2]).result
+};
+
+mixed = refill();

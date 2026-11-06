@@ -1,0 +1,3 @@
+public f = function (n: Natural) -> Natural {
+    match n { .Zero { .Zero } .Successor(k) { k } }
+};

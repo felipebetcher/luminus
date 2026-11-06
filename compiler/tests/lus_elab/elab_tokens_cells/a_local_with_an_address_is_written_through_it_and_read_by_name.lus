@@ -1,0 +1,9 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap) = std.memory;
+(Host, Text, puts, named, Thread, join) = std.effects;
+public demo = function () -> u64 {
+    x: u64 = 1;
+    p = x.pointer;
+    mutable p.dereference = 7;
+    x
+};

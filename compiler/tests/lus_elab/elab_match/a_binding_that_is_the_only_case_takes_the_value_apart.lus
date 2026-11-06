@@ -1,0 +1,4 @@
+f = function (a: Natural = _, b: Natural = _, e: a == b) -> a == b {
+    .Reflexivity = e;
+    same(x = a)
+};

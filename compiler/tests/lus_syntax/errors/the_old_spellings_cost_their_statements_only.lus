@@ -1,0 +1,3 @@
+import memory;
+axiom x: T;
+y = 1;

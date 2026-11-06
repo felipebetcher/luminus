@@ -1,0 +1,8 @@
+public external Heap: linear Type;
+Count = free type { Done, More(rest: Self) };
+bad = function (n: Count, held: Heap) -> Count {
+    match n {
+        .Done { .Done }
+        .More(rest) { self(n, held) }
+    }
+};

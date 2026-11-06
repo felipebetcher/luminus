@@ -1,0 +1,2 @@
+public X = Type;
+public Y = { Big = X; same: Big = Big; same };

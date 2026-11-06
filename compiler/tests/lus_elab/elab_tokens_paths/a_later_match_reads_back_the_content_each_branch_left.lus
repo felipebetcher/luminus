@@ -1,0 +1,12 @@
+(Token, Stake, make, take, say, spend, keep, halt, decide, stake, claim, raise, Maybe, drop_maybe, Slot, fill, drain, full_of_zero, not_full) = std.tokens;
+(one, Count, Three) = std.machine;
+back = tracked function (flag: Bool, slot: Slot(.Zero, .Uninitialized)) {
+    match flag {
+        .True { fill(value = .Zero); }
+        .False { }
+    };
+    match flag {
+        .True { full_of_zero(); }
+        .False { not_full(); }
+    };
+};

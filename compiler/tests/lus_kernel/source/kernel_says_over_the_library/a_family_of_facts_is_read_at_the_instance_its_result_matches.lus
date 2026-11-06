@@ -1,0 +1,7 @@
+g = function (F: function (n: Natural) -> Type, each: function (n: Natural) -> Splits(F(n)),
+    k: Natural) -> Splits((a: u64, x: F(.Successor(k)))) { _ };
+h = function (F: function (n: Natural) -> tracked Type,
+    each: function (n: Natural) -> Objective(F(n)), k: Natural)
+    -> Objective((a: ghost u64, x: F(k))) { _ };
+m = function (F: function (n: Natural) -> Type, each: function (n: Natural) -> NoMask(F(n)),
+    k: Natural) -> NoMask((a: u64, x: F(k))) { _ };

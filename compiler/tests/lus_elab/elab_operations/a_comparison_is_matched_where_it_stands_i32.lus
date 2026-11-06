@@ -1,0 +1,6 @@
+public pick = function (a: i32, b: i32) -> i32 {
+    match a < b {
+        .Yes { a }
+        .No { b }
+    }
+};

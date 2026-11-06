@@ -185,36 +185,6 @@ fn binary_search_finds_two_and_not_five_and_exits_with_the_index() {
     }
 }
 
-/// Two registers of two widths, declared values the linker resolves
-/// (`lang.md` 2.2, 4.2 and 5). `main` writes the first twice with one value,
-/// reads it once for nothing, then copies it to the second and says what it
-/// read.
-const REGISTERS: &str = "\
-(Host, puts) = std.effects;
-(Pointer) = std.memory;
-device = std.device;
-
-external PORT: Pointer(u64);
-external STATUS: Pointer(u32);
-
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
-    device.write(at = PORT, value = 7);
-    device.write(at = PORT, value = 7);
-    unused = device.read(at = PORT).got;
-    seen = device.read(at = PORT).got;
-    device.write(at = STATUS, value = 3);
-    state = device.read(at = STATUS).got;
-    match seen == 7 {
-        .Yes { puts(text = \"the port holds 7\"); }
-        .No { puts(text = \"the port holds something else\"); }
-    };
-    match state == 3 {
-        .Yes { puts(text = \"the status is 3\"); }
-        .No { puts(text = \"the status is something else\"); }
-    };
-};
-";
-
 /// The C file that defines the two symbols on a machine with no such
 /// hardware: two globals.
 const REGISTERS_C: &str = "\
@@ -253,6 +223,10 @@ fn accesses(ir: &str) -> ((usize, usize), (usize, usize), bool) {
     )
 }
 
+/// The program `registers`: two registers of two widths, declared values the linker resolves
+/// (`lang.md` 2.2, 4.2 and 5). `main` writes the first twice with one value,
+/// reads it once for nothing, then copies it to the second and says what it
+/// read.
 #[test]
 fn a_register_is_read_and_written_as_written_and_the_linker_gives_its_address() {
     let Some(target) = Target::host() else {
@@ -264,7 +238,8 @@ fn a_register_is_read_and_written_as_written_and_the_linker_gives_its_address() 
     };
     let dir = scratch("registers");
     let source = dir.join("registers.lus");
-    fs::write(&source, REGISTERS).unwrap_or_else(|error| panic!("{error}"));
+    fs::write(&source, lus_testkit::program!("registers"))
+        .unwrap_or_else(|error| panic!("{error}"));
     let c_file = dir.join("registers.c");
     fs::write(&c_file, REGISTERS_C).unwrap_or_else(|error| panic!("{error}"));
     let program = {
@@ -349,45 +324,6 @@ fn a_register_is_read_and_written_as_written_and_the_linker_gives_its_address() 
     }
 }
 
-/// A block of two registers of two widths behind one declared value
-/// (`lang.md` 4.2, 4.6 and 5). `main` reads what each register starts
-/// with, writes each, and reads each back: the `Device` of the block is
-/// cut by field, and each register is at its own address inside the block.
-const BLOCK: &str = "\
-(Host, puts) = std.effects;
-(Pointer) = std.memory;
-device = std.device;
-
-Block = type { Block(status: u32, data: u64) };
-
-external BLOCK: Pointer(Block);
-
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
-    first = device.read(at = BLOCK.status.pointer).got;
-    second = device.read(at = BLOCK.data.pointer).got;
-    device.write(at = BLOCK.status.pointer, value = 3);
-    device.write(at = BLOCK.data.pointer, value = 7);
-    state = device.read(at = BLOCK.status.pointer).got;
-    seen = device.read(at = BLOCK.data.pointer).got;
-    match first == 5 {
-        .Yes { puts(text = \"the status starts at 5\"); }
-        .No { puts(text = \"the status starts at something else\"); }
-    };
-    match second == 9 {
-        .Yes { puts(text = \"the data starts at 9\"); }
-        .No { puts(text = \"the data starts at something else\"); }
-    };
-    match state == 3 {
-        .Yes { puts(text = \"the status is 3\"); }
-        .No { puts(text = \"the status is something else\"); }
-    };
-    match seen == 7 {
-        .Yes { puts(text = \"the data is 7\"); }
-        .No { puts(text = \"the data is something else\"); }
-    };
-};
-";
-
 /// The C file that defines the block: one global, a struct of the two
 /// registers, with what each starts with. `left` says what the program
 /// left in it, read by C at the offsets C gives the fields.
@@ -400,6 +336,10 @@ __attribute__((destructor)) static void left(void) {
 }
 ";
 
+/// The program `block`: a block of two registers of two widths behind one declared value
+/// (`lang.md` 4.2, 4.6 and 5). `main` reads what each register starts
+/// with, writes each, and reads each back: the `Device` of the block is
+/// cut by field, and each register is at its own address inside the block.
 #[test]
 fn each_register_of_a_block_is_read_and_written_at_its_own_width_and_offset() {
     let Some(target) = Target::host() else {
@@ -411,7 +351,7 @@ fn each_register_of_a_block_is_read_and_written_at_its_own_width_and_offset() {
     };
     let dir = scratch("register_block");
     let source = dir.join("block.lus");
-    fs::write(&source, BLOCK).unwrap_or_else(|error| panic!("{error}"));
+    fs::write(&source, lus_testkit::program!("block")).unwrap_or_else(|error| panic!("{error}"));
     let c_file = dir.join("block.c");
     fs::write(&c_file, BLOCK_C).unwrap_or_else(|error| panic!("{error}"));
     let program = {
@@ -524,52 +464,6 @@ fn each_register_of_a_block_is_read_and_written_at_its_own_width_and_offset() {
     }
 }
 
-/// An array of four registers behind one declared value (`lang.md` 4.2,
-/// 4.6 and 5). `main` reads the last register, writes the third, reads it
-/// back at an index a function proves below four, and hands the `Device` of
-/// a range of two registers to a function that writes the second of them:
-/// the `Device` of the array is cut by range and by cell, and mended where
-/// the whole is asked.
-const ARRAY: &str = "\
-(Host, puts) = std.effects;
-(Pointer) = std.memory;
-memory = std.memory;
-device = std.device;
-(Device) = std.device;
-
-external REGS: Pointer(Array(u64, 4));
-
-poke = function (at: Pointer(Array(u64, 2)), held: Device(at)) -> (held) {
-    device.write(at = at[1].pointer, value = 9);
-};
-
-peek = function (i: u64, below: natural(i) < 4, held: Device(REGS)) -> (got: u64, held) {
-    seen = device.read(at = REGS[i].pointer).got;
-    (got = seen)
-};
-
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
-    last = device.read(at = REGS[3].pointer).got;
-    device.write(at = REGS[2].pointer, value = 7);
-    seven = peek(i = 2).got;
-    (piece) = memory.slice(at = REGS, from = 1, count = 2);
-    poke(at = piece);
-    nine = peek(i = 2).got;
-    match last == 13 {
-        .Yes { puts(text = \"the last register starts at 13\"); }
-        .No { puts(text = \"the last register starts at something else\"); }
-    };
-    match seven == 7 {
-        .Yes { puts(text = \"the third register is 7\"); }
-        .No { puts(text = \"the third register is something else\"); }
-    };
-    match nine == 9 {
-        .Yes { puts(text = \"the third register is 9\"); }
-        .No { puts(text = \"the third register is something else\"); }
-    };
-};
-";
-
 /// The C file that defines the array, with what each register starts
 /// with. `left` says what the program left in it.
 const ARRAY_C: &str = "\
@@ -580,6 +474,12 @@ __attribute__((destructor)) static void left(void) {
 }
 ";
 
+/// The program `array`: an array of four registers behind one declared value (`lang.md` 4.2,
+/// 4.6 and 5). `main` reads the last register, writes the third, reads it
+/// back at an index a function proves below four, and hands the `Device` of
+/// a range of two registers to a function that writes the second of them:
+/// the `Device` of the array is cut by range and by cell, and mended where
+/// the whole is asked.
 #[test]
 fn each_register_of_an_array_is_read_and_written_at_its_index() {
     let Some(target) = Target::host() else {
@@ -591,7 +491,7 @@ fn each_register_of_an_array_is_read_and_written_at_its_index() {
     };
     let dir = scratch("register_array");
     let source = dir.join("array.lus");
-    fs::write(&source, ARRAY).unwrap_or_else(|error| panic!("{error}"));
+    fs::write(&source, lus_testkit::program!("array")).unwrap_or_else(|error| panic!("{error}"));
     let c_file = dir.join("array.c");
     fs::write(&c_file, ARRAY_C).unwrap_or_else(|error| panic!("{error}"));
     let program = {

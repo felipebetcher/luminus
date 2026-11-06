@@ -1,0 +1,13 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+public statement = function (c: Option(u64), a: u64) -> u64 {
+    x: u64 = a;
+    { .Some(value = v) = c else { .None { } }; mutable x = v; };
+    x
+};
+public bound = function (c: Option(u64), a: u64) -> u64 {
+    x: u64 = a;
+    y: u64 = { .Some(value = v) = c else { .None { xor(a, b = 1).result } }; mutable x = v; xor(a = v, b = 2).result };
+    xor(a = x, b = y).result
+};

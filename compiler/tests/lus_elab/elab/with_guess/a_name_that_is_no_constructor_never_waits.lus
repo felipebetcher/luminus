@@ -1,0 +1,1 @@
+public a = keep(.Zero, item = nat_copy);

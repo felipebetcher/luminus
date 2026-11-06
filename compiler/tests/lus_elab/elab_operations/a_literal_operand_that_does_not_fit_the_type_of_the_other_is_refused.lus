@@ -1,0 +1,1 @@
+public f = function (a: u8) -> u8 { and(a = 256, b = a).result };

@@ -1,0 +1,7 @@
+(Natural) = std.prelude;
+public external ThreadId: ghost Type;
+public external first: ThreadId;
+public Bound = ghost type { public Top, public At(level: Natural) };
+public external Mask: function (thread: ThreadId, bound: Bound) -> tracked Type;
+public external pass: tracked function (thread: ThreadId, bound: Bound, mask: Mask(thread, bound))
+    -> (mask);

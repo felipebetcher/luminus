@@ -1,0 +1,6 @@
+public Counter = type { public Counter(seen: u64, left: u64) };
+
+public walk = function (start: u64, c: Counter) -> u64 {
+    mutable c.seen = start;
+    loop (c) unbounded { c.seen }
+};

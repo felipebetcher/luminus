@@ -1,0 +1,4 @@
+(ThreadId, Mask, Far, keep) = std.invariant;
+far = tracked function (t: ThreadId, held: Far(t, 3)) -> (held: Far(t, 3)) {
+    keep(level = 10, held = held)
+};

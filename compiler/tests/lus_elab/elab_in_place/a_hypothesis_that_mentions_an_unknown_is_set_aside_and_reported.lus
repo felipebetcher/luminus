@@ -1,0 +1,8 @@
+public external small: ghost function (i: u64, m: Natural) -> i < m;
+public external use_it: function (i: u64) -> u64;
+public probe = function (i: u64) -> u64 {
+    known = small(i, _);
+    wanted: natural(i) <= 12 = _;
+    fixes: natural(i) < 12 = known;
+    use_it(i)
+};

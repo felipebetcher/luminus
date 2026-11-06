@@ -1,0 +1,14 @@
+prophecy = std.prophecy;
+invariant = std.invariant;
+(Prophecy) = std.prophecy;
+(Name) = std.logical;
+(Pointer, Access) = std.memory;
+(ThreadId, Bound, Below, Mask, Invariant, Stake) = std.invariant;
+f = function (x: u64) -> (y: u64) {
+    (prophecy = seer) = prophecy.new(V = u64);
+    (prophecy = one) = prophecy.resolve(value = x, prophecy = seer);
+    (prophecy = two) = prophecy.resolve(value = x, prophecy = seer);
+    prophecy.end(prophecy = one);
+    prophecy.end(prophecy = two);
+    (y = x)
+};

@@ -1,0 +1,14 @@
+atomic = std.atomic;
+invariant = std.invariant;
+(Name) = std.logical;
+(Pointer, Part, Access) = std.memory;
+(ThreadId, Bound, Below, Mask, Invariant, Stake) = std.invariant;
+(SequentialCell, Seen, View, In) = std.atomic;
+read = function (at: Pointer(u64), id: Name, value: ghost u64, part: Part, thread: ThreadId, bound: Bound, before: View,
+    cell: SequentialCell(at, id, value), seen: Seen(at, id, part), saw: In(before),
+    mask: Mask(thread, bound),
+) -> (got: u64, cell, seen, mask) {
+    (got, seen = lent, saw = here) = atomic.load(at, order = .Acquire, saw = saw);
+    atomic.at_elimination(saw = here, kept = lent);
+    (got)
+};

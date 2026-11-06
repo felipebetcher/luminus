@@ -1,0 +1,3 @@
+public X = Type;
+public Z: X = X;
+public W: Z = Z;

@@ -1,0 +1,5 @@
+(Trade) = std.trade;
+Far = tracked type (n: Natural) {
+    Step(trade: Trade(Unit, Unit, n), other: Self(9)),
+};
+probe = function (n: Natural) -> tracked Type { Far(3) };

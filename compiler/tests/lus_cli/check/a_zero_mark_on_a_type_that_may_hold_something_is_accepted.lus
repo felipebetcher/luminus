@@ -1,0 +1,6 @@
+public f = function (held: ghost u64, x: u64, same: x == held) -> u64 { x };
+public g = function (T: Type, items: ghost List(T), x: u64) -> u64 { x };
+public h = function (n: Natural, items: List(u64), x: u64) -> u64 {
+    m: Natural = .Successor(n);
+    x
+};

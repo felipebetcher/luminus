@@ -1,0 +1,3 @@
+public probe = function (a: Natural = _, b: Natural = _, same: a == b) -> a == b {
+    .Reflexivity
+};

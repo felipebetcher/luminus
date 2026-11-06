@@ -1,0 +1,13 @@
+public trans = function (
+    a: i16,
+    b: i16,
+    c: i16,
+    ab: integer(a) < integer(b),
+    bc: integer(b) < integer(c),
+) -> i16 { keep: integer(a) < integer(c) = _; a };
+public total = function (
+    a: i16,
+    b: i16,
+    no_less: Not(integer(a) < integer(b)),
+    no_equal: a != b,
+) -> i16 { keep: integer(b) < integer(a) = _; a };

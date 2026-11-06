@@ -1,0 +1,4 @@
+(Token, Fact, Part, Access, make, take, freeze, spend, pass, Box, List, Two) = std.tokens;
+spin = function (n: u64) -> u64 {
+    loop (left: tracked u64 = n) unbounded { self(left = left) }
+};

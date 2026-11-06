@@ -1,0 +1,4 @@
+public use_it = function (n: u64, differ: n != 0) -> Natural {
+    small: 1 <= natural(n) = _;
+    .Zero
+};

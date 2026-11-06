@@ -1,0 +1,10 @@
+atomic = std.atomic;
+invariant = std.invariant;
+(Name) = std.logical;
+(Pointer, Part, Access) = std.memory;
+(ThreadId, Bound, Below, Mask, Invariant, Stake) = std.invariant;
+(SequentialCell, Seen, View, In) = std.atomic;
+drop = tracked function (at: Pointer(u64), access: Access(at, 0)) -> (id: Name, seen: Seen(at, id, 1)) {
+    (id = made) = atomic.sequential_share(at);
+    (id = made)
+};

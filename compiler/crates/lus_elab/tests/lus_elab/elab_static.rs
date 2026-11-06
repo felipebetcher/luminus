@@ -17,24 +17,15 @@ fn fails(name: &str, code: &str, text: &str) -> Out {
     refused(FILE, name, code, text)
 }
 
-/// The cell every program here has.
-const COUNTER: &str = "public counter = memory.static(value = 0, T = u64);\n";
-
 /// `main` writes the cell and reads it back with the access it holds from
 /// its first statement, and leaves that access at its `}`.
 #[test]
 fn a_static_cell_is_read_and_written_through_its_access_in_main() {
-    let text = format!(
-        "{COUNTER}\
-         public main = function (host: Host(.Nil)) -> (host: Host(_)) {{\n\
-         \x20   before = counter.dereference;\n\
-         \x20   mutable counter.dereference = 5;\n\
-         \x20   after = counter.dereference;\n\
-         }};\n"
-    );
+    let text =
+        &lus_testkit::program!("a_static_cell_is_read_and_written_through_its_access_in_main");
     let out = passes(
         "a_static_cell_is_read_and_written_through_its_access_in_main",
-        &text,
+        text,
     );
     assert!(
         out.dump.contains("static counter : Pointer(u64)"),
@@ -66,18 +57,8 @@ fn a_static_cell_is_read_and_written_through_its_access_in_main() {
 /// it would for any cell, and `main` passes on the one it holds.
 #[test]
 fn a_function_takes_the_access_and_gives_it_back() {
-    let text = format!(
-        "{COUNTER}\
-         fill = function (value: ghost u64, access: Access(counter, value))\n\
-         \x20   -> (access: Access(counter, 7)) {{\n\
-         \x20   mutable counter.dereference = 7;\n\
-         }};\n\
-         public main = function (host: Host(.Nil)) -> (host: Host(_)) {{\n\
-         \x20   fill();\n\
-         \x20   seven = counter.dereference;\n\
-         }};\n"
-    );
-    passes("a_function_takes_the_access_and_gives_it_back", &text);
+    let text = &lus_testkit::program!("a_function_takes_the_access_and_gives_it_back");
+    passes("a_function_takes_the_access_and_gives_it_back", text);
 }
 
 /// The call stands as the value of a definition at the top level and
@@ -87,9 +68,7 @@ fn a_call_of_static_inside_a_function_is_refused() {
     let out = fails(
         "a_call_of_static_inside_a_function_is_refused",
         "LUS2029",
-        "public make = function () -> Pointer(u64) {\n\
-         \x20   memory.static(value = 0, T = u64)\n\
-         };\n",
+        &lus_testkit::program!("a_call_of_static_inside_a_function_is_refused"),
     );
     assert!(out.text.contains("stuck at `static`"), "{}", out.text);
 }
@@ -101,7 +80,7 @@ fn a_call_of_static_inside_a_value_at_the_top_level_is_refused() {
     fails(
         "a_call_of_static_inside_a_value_at_the_top_level_is_refused",
         "LUS2029",
-        "public maybe: Option(Pointer(u64)) = .Some(value = memory.static(value = 0, T = u64));\n",
+        &lus_testkit::program!("a_call_of_static_inside_a_value_at_the_top_level_is_refused"),
     );
 }
 
@@ -111,12 +90,7 @@ fn a_call_of_static_inside_a_value_at_the_top_level_is_refused() {
 fn two_cells_are_two_addresses() {
     let out = passes(
         "two_cells_are_two_addresses",
-        "public left = memory.static(value = 0, T = u64);\n\
-         public right = memory.static(value = 0, T = u64);\n\
-         public main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
-         \x20   mutable left.dereference = 1;\n\
-         \x20   still = right.dereference;\n\
-         };\n",
+        &lus_testkit::program!("two_cells_are_two_addresses"),
     );
     assert!(
         out.dump
@@ -140,9 +114,7 @@ fn two_cells_are_not_equal_by_computation() {
     fails(
         "two_cells_are_not_equal_by_computation",
         "LUS2001",
-        "public left = memory.static(value = 0, T = u64);\n\
-         public right = memory.static(value = 0, T = u64);\n\
-         public same: Equal(left, right) = .Reflexivity;\n",
+        &lus_testkit::program!("two_cells_are_not_equal_by_computation"),
     );
 }
 
@@ -154,11 +126,7 @@ fn the_access_to_one_cell_does_not_read_another() {
     fails(
         "the_access_to_one_cell_does_not_read_another",
         "LUS4018",
-        "public left = memory.static(value = 0, T = u64);\n\
-         public right = memory.static(value = 0, T = u64);\n\
-         peek = function (value: ghost u64, access: Access(left, value)) -> (got: u64, access) {\n\
-         \x20   (got = right.dereference, access)\n\
-         };\n",
+        &lus_testkit::program!("the_access_to_one_cell_does_not_read_another"),
     );
 }
 
@@ -166,33 +134,22 @@ fn the_access_to_one_cell_does_not_read_another() {
 /// `main` holds the access, and a function is given it.
 #[test]
 fn a_write_with_no_access_in_scope_is_refused() {
-    let text = format!(
-        "{COUNTER}\
-         public reset = function (to: u64) -> u64 {{\n\
-         \x20   mutable counter.dereference = to;\n\
-         \x20   to\n\
-         }};\n"
-    );
+    let text = &lus_testkit::program!("a_write_with_no_access_in_scope_is_refused");
     fails(
         "a_write_with_no_access_in_scope_is_refused",
         "LUS4018",
-        &text,
+        text,
     );
 }
 
 /// A write asks the whole access: a part of it reads and does not write.
 #[test]
 fn a_write_through_a_part_of_the_access_is_refused() {
-    let text = format!(
-        "{COUNTER}\
-         public reset = function (value: ghost u64, read: Access(counter, value, 1/2)) -> (read) {{\n\
-         \x20   mutable counter.dereference = 0;\n\
-         }};\n"
-    );
+    let text = &lus_testkit::program!("a_write_through_a_part_of_the_access_is_refused");
     fails(
         "a_write_through_a_part_of_the_access_is_refused",
         "LUS4019",
-        &text,
+        text,
     );
 }
 
@@ -200,15 +157,11 @@ fn a_write_through_a_part_of_the_access_is_refused() {
 /// back, or the token is used zero times (`lang.md` 1.1).
 #[test]
 fn a_function_that_is_not_main_does_not_leave_the_access() {
-    let text = format!(
-        "{COUNTER}\
-         public drop = function (value: ghost u64, access: Access(counter, value)) {{\n\
-         }};\n"
-    );
+    let text = &lus_testkit::program!("a_function_that_is_not_main_does_not_leave_the_access");
     fails(
         "a_function_that_is_not_main_does_not_leave_the_access",
         "LUS4001",
-        &text,
+        text,
     );
 }
 
@@ -218,11 +171,7 @@ fn a_function_that_is_not_main_does_not_leave_the_access() {
 fn the_value_is_computed_by_the_checker() {
     let out = passes(
         "the_value_is_computed_by_the_checker",
-        "second = function (a: u64, b: u64) -> u64 { b };\n\
-         public steps = memory.static(value = second(a = 1, b = 2), T = u64);\n\
-         public main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
-         \x20   now = steps.dereference;\n\
-         };\n",
+        &lus_testkit::program!("the_value_is_computed_by_the_checker"),
     );
     assert!(
         out.dump
@@ -240,30 +189,16 @@ fn the_value_is_computed_by_the_checker() {
 
 // ---- an address inside a top-level address (`lang.md` 2.15) -------------------
 
-/// A record in a cell, a table and a record that are constants.
-const PLACES: &str = "\
-public Pair = type { Pair(left: u64, right: u64) };\n\
-public cell = memory.static(value = .Pair(left = 5, right = 6), T = Pair);\n\
-public table: Array(u64, 4) = [1, 2, 4, 8];\n\
-public pair: Pair = .Pair(left = 3, right = 4);\n";
-
 /// The address of a field of a cell of static memory is a value form: the
 /// field is written and read through it, the access to the cell is cut by
 /// field, and `main` leaves the pieces.
 #[test]
 fn a_field_of_a_static_cell_is_written_and_read_through_its_address() {
-    let text = format!(
-        "{PLACES}\
-         public main = function (host: Host(.Nil)) -> (host: Host(_)) {{\n\
-         \x20   at = cell.left.pointer;\n\
-         \x20   mutable at.dereference = 9;\n\
-         \x20   got = at.dereference;\n\
-         \x20   other = cell.right;\n\
-         }};\n"
-    );
+    let text =
+        &lus_testkit::program!("a_field_of_a_static_cell_is_written_and_read_through_its_address");
     let out = passes(
         "a_field_of_a_static_cell_is_written_and_read_through_its_address",
-        &text,
+        text,
     );
     assert!(
         out.dump.contains("Pointer(u64) = cell.left.pointer"),
@@ -276,18 +211,11 @@ fn a_field_of_a_static_cell_is_written_and_read_through_its_address() {
 /// `constant`, and a mention of it is the address.
 #[test]
 fn an_address_inside_a_static_cell_is_a_definition_at_the_top_level() {
-    let text = format!(
-        "{PLACES}\
-         public left_at = cell.left.pointer;\n\
-         public same: Equal(left_at, cell.left.pointer) = .Reflexivity;\n\
-         public main = function (host: Host(.Nil)) -> (host: Host(_)) {{\n\
-         \x20   mutable left_at.dereference = 9;\n\
-         \x20   got = left_at.dereference;\n\
-         }};\n"
-    );
+    let text =
+        &lus_testkit::program!("an_address_inside_a_static_cell_is_a_definition_at_the_top_level");
     let out = passes(
         "an_address_inside_a_static_cell_is_a_definition_at_the_top_level",
-        &text,
+        text,
     );
     assert!(out.dump.contains("left_at : Pointer(u64)"), "{}", out.dump);
 }
@@ -296,14 +224,8 @@ fn an_address_inside_a_static_cell_is_a_definition_at_the_top_level() {
 /// the constant, in any function, with no access passed.
 #[test]
 fn a_field_of_a_constant_is_read_through_its_address() {
-    let text = format!(
-        "{PLACES}\
-         public right_of = function () -> u64 {{\n\
-         \x20   at = pair.right.pointer;\n\
-         \x20   at.dereference\n\
-         }};\n"
-    );
-    let out = passes("a_field_of_a_constant_is_read_through_its_address", &text);
+    let text = &lus_testkit::program!("a_field_of_a_constant_is_read_through_its_address");
+    let out = passes("a_field_of_a_constant_is_read_through_its_address", text);
     assert!(
         out.dump.contains("pair.pointer.right.pointer"),
         "{}",
@@ -321,34 +243,9 @@ fn a_field_of_a_constant_is_read_through_its_address() {
 fn an_address_loaded_from_a_table_is_read_through_the_frozen_beside_it() {
     let out = passes(
         "an_address_loaded_from_a_table_is_read_through_the_frozen_beside_it",
-        "low: u64 = 10;\n\
-         high: u64 = 20;\n\
-         bounds: Array(Pointer(u64), 2) = [low.pointer, high.pointer];\n\
-         Bound = function (i: Natural) -> Type {\n\
-         \x20   (\n\
-         \x20       at: Pointer(u64),\n\
-         \x20       same: .Initialized(at) == content_at(contents([low.pointer, high.pointer]), i),\n\
-         \x20       value: u64,\n\
-         \x20       frozen: Frozen(at, .Initialized(value)),\n\
-         \x20   )\n\
-         };\n\
-         bound_frozen = ghost function (i: Natural, below: i < 2) -> Bound(i) {\n\
-         \x20   match i {\n\
-         \x20       .Zero { (at = low.pointer, value = low) }\n\
-         \x20       .Successor(j) {\n\
-         \x20           match j {\n\
-         \x20               .Zero { (at = high.pointer, value = high) }\n\
-         \x20               .Successor(_) { absurd() }\n\
-         \x20           }\n\
-         \x20       }\n\
-         \x20   }\n\
-         };\n\
-         public bound = function (index: u64, inside: natural(index) < 2) -> u64 {\n\
-         \x20   entry = bounds.pointer;\n\
-         \x20   at = entry[index];\n\
-         \x20   found: ghost Bound(index) = bound_frozen(index, inside);\n\
-         \x20   at.dereference\n\
-         };\n",
+        &lus_testkit::program!(
+            "an_address_loaded_from_a_table_is_read_through_the_frozen_beside_it"
+        ),
     );
     assert!(out.dump.contains("thaw("), "{}", out.dump);
 }
@@ -357,21 +254,12 @@ fn an_address_loaded_from_a_table_is_read_through_the_frozen_beside_it() {
 /// form, and two mentions of it are one address.
 #[test]
 fn an_element_of_a_constant_at_a_closed_index_is_read_through_its_address() {
-    let text = format!(
-        "{PLACES}\
-         public third_at = table[2].pointer;\n\
-         public same: Equal(third_at, table[2].pointer) = .Reflexivity;\n\
-         public third = function () -> u64 {{\n\
-         \x20   at = table[2].pointer;\n\
-         \x20   at.dereference\n\
-         }};\n\
-         public by_name = function () -> u64 {{\n\
-         \x20   third_at.dereference\n\
-         }};\n"
+    let text = &lus_testkit::program!(
+        "an_element_of_a_constant_at_a_closed_index_is_read_through_its_address"
     );
     let out = passes(
         "an_element_of_a_constant_at_a_closed_index_is_read_through_its_address",
-        &text,
+        text,
     );
     assert!(
         out.dump.contains("at_cell(u64, 4, table.pointer, 2)"),
@@ -384,15 +272,8 @@ fn an_element_of_a_constant_at_a_closed_index_is_read_through_its_address() {
 /// it finds no access, and its `Frozen` does not answer.
 #[test]
 fn a_field_of_a_constant_is_not_written() {
-    let text = format!(
-        "{PLACES}\
-         public spoil = function () -> u64 {{\n\
-         \x20   at = pair.right.pointer;\n\
-         \x20   mutable at.dereference = 0;\n\
-         \x20   0\n\
-         }};\n"
-    );
-    fails("a_field_of_a_constant_is_not_written", "LUS4018", &text);
+    let text = &lus_testkit::program!("a_field_of_a_constant_is_not_written");
+    fails("a_field_of_a_constant_is_not_written", "LUS4018", text);
 }
 
 /// A `Frozen` on a parameter answers a read of a field of its cell: the
@@ -400,16 +281,8 @@ fn a_field_of_a_constant_is_not_written() {
 /// again after the read (`lang.md` 4.6).
 #[test]
 fn a_field_is_read_through_a_frozen_on_a_parameter() {
-    let text = format!(
-        "{PLACES}\
-         public through = function (at: Pointer(Pair), value: ghost Pair, frozen: memory.Frozen(at, value))\n\
-         \x20   -> u64 {{\n\
-         \x20   left = at.left;\n\
-         \x20   right = at.right;\n\
-         \x20   right\n\
-         }};\n"
-    );
-    let out = passes("a_field_is_read_through_a_frozen_on_a_parameter", &text);
+    let text = &lus_testkit::program!("a_field_is_read_through_a_frozen_on_a_parameter");
+    let out = passes("a_field_is_read_through_a_frozen_on_a_parameter", text);
     assert!(out.dump.contains("freeze(Pair, at,"), "{}", out.dump);
 }
 
@@ -418,16 +291,10 @@ fn a_field_is_read_through_a_frozen_on_a_parameter() {
 /// to each cell, is answered by its `Frozen`.
 #[test]
 fn a_constant_is_read_where_the_access_to_a_cell_is_in_scope() {
-    let text = format!(
-        "{PLACES}\
-         public main = function (host: Host(.Nil)) -> (host: Host(_)) {{\n\
-         \x20   at = table[1].pointer;\n\
-         \x20   got = at.dereference;\n\
-         }};\n"
-    );
+    let text = &lus_testkit::program!("a_constant_is_read_where_the_access_to_a_cell_is_in_scope");
     passes(
         "a_constant_is_read_where_the_access_to_a_cell_is_in_scope",
-        &text,
+        text,
     );
 }
 
@@ -435,16 +302,10 @@ fn a_constant_is_read_where_the_access_to_a_cell_is_in_scope() {
 /// index owes what `index` of `memory.lus` owes (`lang.md` 2.10).
 #[test]
 fn an_element_past_the_end_of_a_constant_is_refused() {
-    let text = format!(
-        "{PLACES}\
-         public past = function () -> Pointer(u64) {{\n\
-         \x20   at = table[5].pointer;\n\
-         \x20   at\n\
-         }};\n"
-    );
+    let text = &lus_testkit::program!("an_element_past_the_end_of_a_constant_is_refused");
     fails(
         "an_element_past_the_end_of_a_constant_is_refused",
         "LUS3001",
-        &text,
+        text,
     );
 }

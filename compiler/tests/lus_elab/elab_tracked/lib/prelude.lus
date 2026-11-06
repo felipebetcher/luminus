@@ -1,0 +1,3 @@
+public Natural = type { public Zero, public Successor(predecessor: Self) };
+public Unit = free type { public Unit };
+public Equal = type (T: Type = _, left: T, right: T) { public Reflexivity: Self(left, left) };

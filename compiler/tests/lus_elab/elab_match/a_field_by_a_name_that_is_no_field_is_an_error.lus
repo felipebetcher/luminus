@@ -1,0 +1,6 @@
+f = function (m: Natural = _, n: Natural = _, p: m <= n) -> Natural {
+    match p {
+        .LessOrEqualReflexive { m }
+        .LessOrEqualStep(rest, j = j) { m }
+    }
+};

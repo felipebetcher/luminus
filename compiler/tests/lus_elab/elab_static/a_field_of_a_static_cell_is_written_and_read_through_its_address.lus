@@ -1,0 +1,13 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+public Pair = type { Pair(left: u64, right: u64) };
+public cell = memory.static(value = .Pair(left = 5, right = 6), T = Pair);
+public table: Array(u64, 4) = [1, 2, 4, 8];
+public pair: Pair = .Pair(left = 3, right = 4);
+public main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    at = cell.left.pointer;
+    mutable at.dereference = 9;
+    got = at.dereference;
+    other = cell.right;
+};

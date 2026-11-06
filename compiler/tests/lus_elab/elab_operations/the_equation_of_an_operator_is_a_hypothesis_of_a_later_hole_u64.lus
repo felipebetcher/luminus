@@ -1,0 +1,2 @@
+public f = function (a: u64, b: u64, room: a + b < 18446744073709551616)
+    -> u64 { a + b - b };

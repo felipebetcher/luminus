@@ -1,9 +1,10 @@
 //! Helpers for the tests of the compiler: snapshot files, the `//~` markers of
-//! a failing file, the path of the repository and the test programs of the
-//! runtime IR.
+//! a failing file, the path of the repository, the Luminus programs of the
+//! tests and the test programs of the runtime IR.
 
 pub mod generate;
 pub mod memory_files;
+pub mod programs;
 pub mod rir;
 
 use std::fmt::Write as _;

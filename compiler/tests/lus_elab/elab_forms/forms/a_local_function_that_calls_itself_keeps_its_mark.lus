@@ -1,0 +1,7 @@
+public g = function (n: Natural) -> u64 {
+    pick = ghost function (m: Natural) -> u64 {
+        match m { .Zero { one } .Successor(k) { self(k) } }
+    };
+    same: pick(n) == pick(n) = .Reflexivity;
+    one
+};

@@ -1,0 +1,17 @@
+bits = function (n: Natural) -> Natural {
+    match n {
+        .Zero { 0 }
+        .Successor(m) { .Successor(self(half(m))) }
+    }
+};
+
+two: bits(5) == 2 = .Reflexivity;
+
+count = function (from: u64) -> u64 {
+    loop (i: u64 = from, k: u64 = 0) {
+        .Yes = i < 5 else { .No { k } };
+        self(i = i + 1, k = xor(a = k, b = 1).result)
+    }
+};
+
+one: count(from = 0) == 1 = .Reflexivity;

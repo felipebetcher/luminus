@@ -1,0 +1,9 @@
+Tok = linear type { Tok };
+act = function (t: Tok) -> Tok { t };
+pick = function (n: u64) -> u64 {
+    d = Option.Some(value = function (t: Tok) -> Tok { x = act(t); x });
+    match d {
+        .Some(value = g) { 1 }
+        .None { 0 }
+    }
+};

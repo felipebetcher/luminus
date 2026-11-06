@@ -1,0 +1,10 @@
+count = function () -> constant u64 {
+    loop (i: u64 = 0) {
+        .Yes = i < 100000000 else {
+            .No { i }
+        };
+        self(i = i + 1)
+    }
+};
+
+many = count();

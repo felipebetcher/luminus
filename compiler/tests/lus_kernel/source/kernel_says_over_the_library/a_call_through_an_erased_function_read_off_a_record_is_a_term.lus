@@ -1,0 +1,7 @@
+Facts = type { Facts(n: u64, stays: function (k: u64) -> k == k) };
+same_of = function (k: u64) -> k == k { .Reflexivity };
+make = function (n: u64) -> Facts { .Facts(n, stays = same_of) };
+uses = function (n: u64) -> (k: u64, same: n == n) {
+    facts = make(n);
+    (k = facts.n, same = facts.stays(k = n))
+};

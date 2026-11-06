@@ -1,0 +1,11 @@
+(Pointer) = std.memory;
+memory = std.memory;
+
+pick = function () -> constant u64 {
+    cells: Array(u64, 4) = [1, 2, 3, 4];
+    (piece) = memory.slice(at = cells.pointer, from = 1, count = 2);
+    mutable piece[0] = 8;
+    xor(a = piece[1], b = cells[1]).result
+};
+
+s = pick();

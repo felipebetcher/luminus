@@ -1,0 +1,14 @@
+memory = std.memory;
+(Pointer, Part, Access) = std.memory;
+(Host, Text, puts) = std.effects;
+device = std.device;
+(Device) = std.device;
+public external UART0: Pointer(u64);
+(Plain) = std.bytes;
+public fetch = function (T: free Type, at: Pointer(T), held: Device(at), plain: Plain(T))
+    -> (got: T, held) {
+    device.read(at, plain = plain)
+};
+public main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    got = fetch(at = UART0).got;
+};

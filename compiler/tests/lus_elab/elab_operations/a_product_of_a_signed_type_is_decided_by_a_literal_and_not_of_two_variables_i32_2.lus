@@ -1,0 +1,2 @@
+public f = function (a: i32, b: i32, a_is: integer(a) == 2, b_is: integer(b) == 3)
+    -> i32 { a * b };

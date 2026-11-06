@@ -13,16 +13,6 @@ use lus_testkit::{repo_root, with_big_stack};
 /// The path the program of a test is read at.
 const MAIN: &str = "main.lus";
 
-/// The names of the library a test writes.
-const NAMES: &str = "\
-atomic = std.atomic;
-invariant = std.invariant;
-(Name) = std.logical;
-(Pointer, Part, Access) = std.memory;
-(ThreadId, Bound, Below, Mask, Invariant, Stake) = std.invariant;
-(SequentialCell, Seen, View, In) = std.atomic;
-";
-
 /// The files of the disk, and one program that is not on it.
 struct WithMain {
     text: String,
@@ -59,7 +49,7 @@ struct Out {
 /// Checks one program over `std/`, and then its definitions by the kernel.
 fn run(text: &str) -> Out {
     let files = WithMain {
-        text: format!("{NAMES}{text}"),
+        text: text.to_string(),
     };
     let std = repo_root().join("std");
     with_big_stack(move || {
@@ -146,46 +136,12 @@ fn refused(text: &str, code: &str) -> String {
     out.text
 }
 
-/// The binders of a function that runs one instruction on the sequential
-/// cell at `at`: the cell, a part of its `Seen`, a view and the `Mask`.
-const BINDERS: &str = "\
-    at: Pointer(u64), id: Name, value: ghost u64, part: Part, thread: ThreadId, bound: Bound, before: View,
-    cell: SequentialCell(at, id, value), seen: Seen(at, id, part), saw: In(before),
-    mask: Mask(thread, bound),";
-
 /// A load gives the state of the cell, a store by any thread leaves its
 /// value, and an add gives the state and leaves the sum.
 #[test]
 fn the_instructions_over_a_sequential_cell_name_its_state() {
-    accepted(&format!(
-        "\
-read = function ({BINDERS}
-) -> (got: u64, same: got == value, cell, seen, mask) {{
-    (got, same = read, seen = lent, saw = here) = atomic.sequential_load(at, saw = saw);
-    atomic.at_elimination(saw = here, kept = lent);
-    (got, same = read)
-}};
-
-write = function ({BINDERS}
-) -> (cell: SequentialCell(at, id, 7), seen, mask) {{
-    (seen = lent, saw = here) = atomic.sequential_store(at, value = 7, saw = saw);
-    atomic.at_elimination(saw = here, kept = lent);
-}};
-
-bump = function ({BINDERS}
-    small: natural(value) < 10,
-) -> (old: u64, same: old == value, new: ghost u64, cell: SequentialCell(at, id, new),
-      added: new == value + 1, seen, mask) {{
-    (old, same = was, new = sum, updated = grew, seen = lent, saw = here) = atomic.sequential_read_modify_write(
-        at,
-        by = 1,
-        operation = .Add,
-        saw = saw,
-    );
-    atomic.at_elimination(saw = here, kept = lent);
-    (old, same = was, new = sum, added = grew)
-}};
-"
+    accepted(&lus_testkit::program!(
+        "the_instructions_over_a_sequential_cell_name_its_state"
     ));
 }
 
@@ -193,21 +149,8 @@ bump = function ({BINDERS}
 /// the value desired where it found the one expected.
 #[test]
 fn a_compare_and_exchange_leaves_the_state_swapped() {
-    accepted(&format!(
-        "\
-take = function ({BINDERS}
-) -> (found: u64, ok: Decision(found == 0), same: found == value,
-      cell: SequentialCell(at, id, atomic.swapped(value, desired = 1, ok)), seen, mask) {{
-    (found, ok, same = was, seen = lent, saw = here) = atomic.sequential_compare_exchange(
-        at,
-        expected = 0,
-        desired = 1,
-        saw = saw,
-    );
-    atomic.at_elimination(saw = here, kept = lent);
-    (found, ok, same = was)
-}};
-"
+    accepted(&lus_testkit::program!(
+        "a_compare_and_exchange_leaves_the_state_swapped"
     ));
 }
 
@@ -216,16 +159,7 @@ take = function ({BINDERS}
 #[test]
 fn an_instruction_with_an_order_is_not_written_on_a_sequential_cell() {
     let shown = refused(
-        &format!(
-            "\
-read = function ({BINDERS}
-) -> (got: u64, cell, seen, mask) {{
-    (got, seen = lent, saw = here) = atomic.load(at, order = .Acquire, saw = saw);
-    atomic.at_elimination(saw = here, kept = lent);
-    (got)
-}};
-"
-        ),
+        &lus_testkit::program!("an_instruction_with_an_order_is_not_written_on_a_sequential_cell"),
         "LUS4018",
     );
     assert!(shown.contains("Cell"), "{shown}");
@@ -235,12 +169,7 @@ read = function ({BINDERS}
 #[test]
 fn a_sequential_cell_that_is_left_is_a_leak() {
     refused(
-        "\
-drop = tracked function (at: Pointer(u64), access: Access(at, 0)) -> (id: Name, seen: Seen(at, id, 1)) {
-    (id = made) = atomic.sequential_share(at);
-    (id = made)
-};
-",
+        &lus_testkit::program!("a_sequential_cell_that_is_left_is_a_leak"),
         "LUS4001",
     );
 }
@@ -250,25 +179,7 @@ drop = tracked function (at: Pointer(u64), access: Access(at, 0)) -> (id: Name, 
 #[test]
 fn an_access_that_holds_a_sequential_cell_is_not_split() {
     let shown = refused(
-        "\
-Box = linear type (at: Pointer(u64), id: Name, value: u64) { Box(n: u64, cell: SequentialCell(at, id, value)) };
-
-half = tracked function (
-    at: Pointer(u64), id: Name, value: ghost u64,
-    place: Pointer(Box(at, id, value)),
-    held: ghost Box(at, id, value),
-    piece: Access(place, held, 1/2),
-) -> (piece) { };
-
-both = tracked function (
-    at: Pointer(u64), id: Name, value: ghost u64,
-    place: Pointer(Box(at, id, value)),
-    held: ghost Box(at, id, value),
-    access: Access(place, held),
-) -> (access) {
-    half(at, place);
-};
-",
+        &lus_testkit::program!("an_access_that_holds_a_sequential_cell_is_not_split"),
         "LUS4019",
     );
     assert!(
@@ -277,49 +188,14 @@ both = tracked function (
     );
 }
 
-/// Two `.Sequential` invariants, each over one sequential cell: the outer
-/// one, at level 2, holds the cell at `b` and lists `wide`, and the inner
-/// one, at level 1, holds the cell at `a` and lists `a` alone. A function
-/// opens the outer one, then the inner one with the `Mask` the first `open`
-/// gave, runs one `sequential_load` at `at`, and closes both.
-fn under_two_sequential(wide: &str, at: &str, id: &str) -> String {
-    format!(
-        "\
-Inside = function (at: Pointer(u64), id: Name) -> tracked Type {{
-    (value: ghost u64, cell: SequentialCell(at, id, value))
-}};
-
-read = function (
-    a: Pointer(u64), b: Pointer(u64), ida: Name, idb: Name, outer: Name, inner: Name,
-    sa: Part, sb: Part, part: Part, thread: ThreadId, bound: Bound, above: Below(2, bound),
-    before: View,
-    wide: Invariant(outer, Inside(b, idb), .Sequential({wide}), 2),
-    narrow: Invariant(inner, Inside(a, ida), .Sequential(.Prepend(a, .Nil)), 1),
-    first: Stake(outer, sa), second: Stake(inner, sb),
-    seen: Seen({at}, {id}, part), saw: In(before),
-    mask: Mask(thread, bound),
-) -> (got: u64, first, second, seen, mask) {{
-    (inside = (value = far)) = invariant.open(handle = wide, above = above);
-    (inside = (value = near)) = invariant.open(handle = narrow);
-    (got, seen = lent, saw = here) = atomic.sequential_load(at = {at}, saw = saw);
-    invariant.close(handle = narrow, inside = (value = near));
-    invariant.close(handle = wide, inside = (value = far));
-    atomic.at_elimination(saw = here, kept = lent);
-    (got)
-}};
-"
-    )
-}
-
-/// Both lists of cells.
-const BOTH: &str = ".Prepend(a, .Prepend(b, .Nil))";
-
 /// A `.Sequential` invariant opened inside another shares its one
 /// instruction, which is at an address each of them lists (`lang.md` 4.8):
 /// `a`, which both list, passes through the checker and the kernel.
 #[test]
 fn a_sequential_invariant_opens_inside_another_around_a_cell_both_list() {
-    accepted(&under_two_sequential(BOTH, "a", "ida"));
+    accepted(&lus_testkit::program!(
+        "a_sequential_invariant_opens_inside_another_around_a_cell_both_list"
+    ));
 }
 
 /// The one instruction at an address that one of the two does not list is
@@ -327,8 +203,13 @@ fn a_sequential_invariant_opens_inside_another_around_a_cell_both_list() {
 /// outer one lists, and `a` where the outer one lists `b` alone.
 #[test]
 fn under_two_sequential_invariants_a_cell_one_of_them_does_not_list_is_refused() {
-    for (wide, at, id) in [(BOTH, "b", "idb"), (".Prepend(b, .Nil)", "a", "ida")] {
-        let shown = refused(&under_two_sequential(wide, at, id), "LUS4029");
+    for at in ["b", "a"] {
+        let shown = refused(
+            &lus_testkit::program!(&format!(
+                "under_two_sequential_invariants_a_cell_one_of_them_does_not_list_is_refused_{at}"
+            )),
+            "LUS4029",
+        );
         assert!(
             shown.contains("that is not one of the cells of the invariant"),
             "{shown}"
@@ -340,34 +221,9 @@ fn under_two_sequential_invariants_a_cell_one_of_them_does_not_list_is_refused()
 /// thread opens, of kind `.Atomic` or `.Sequential(cells)`.
 #[test]
 fn a_sequential_cell_is_the_content_of_an_invariant_that_any_thread_opens() {
-    for kind in [".Atomic", ".Sequential(.Prepend(at, .Nil))"] {
-        accepted(&format!(
-            "\
-Inside = function (at: Pointer(u64), id: Name) -> tracked Type {{
-    (value: ghost u64, cell: SequentialCell(at, id, value))
-}};
-
-keep = tracked function (
-    at: Pointer(u64),
-    id: Name,
-    thread: ThreadId,
-    bound: Bound,
-    above: Below(1, bound),
-    cell: SequentialCell(at, id, 0),
-    mask: Mask(thread, bound),
-) -> (name: Name, shared: Invariant(name, Inside(at, id), {kind}, 1), stake: Stake(name, 1), mask) {{
-    (name = made, handle = fact) = invariant.create(
-        P = function (name) {{ Inside(at, id) }},
-        Left = function (name) {{ Stake(name, 1) }},
-        Kept = (cell: SequentialCell(at, id, 0)),
-        kind = {kind},
-        level = 1,
-        above = above,
-        fill = function () {{ }},
-    );
-    (name = made, shared = fact)
-}};
-"
-        ));
+    for case in 1..=2 {
+        accepted(&lus_testkit::program!(&format!(
+            "a_sequential_cell_is_the_content_of_an_invariant_that_any_thread_opens_case_{case}"
+        )));
     }
 }

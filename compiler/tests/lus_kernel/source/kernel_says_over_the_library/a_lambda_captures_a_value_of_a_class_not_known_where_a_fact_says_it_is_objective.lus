@@ -1,0 +1,5 @@
+Keeps = ghost type (T: tracked Type) { public Keeps(plain: Objective(T)) };
+known = function (T: tracked Type, x: ghost T, plain: Objective(T))
+    -> { function (y: u64) -> T { x } } == { function (y: u64) -> T { x } } { .Reflexivity };
+field = function (T: tracked Type, x: ghost T, keeps: Keeps(T))
+    -> { function (y: u64) -> T { x } } == { function (y: u64) -> T { x } } { .Reflexivity };

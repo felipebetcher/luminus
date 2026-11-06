@@ -136,27 +136,22 @@ fn no_fact(store: &mut TermStore, signature: &Signature, name: GlobalId, number:
     }
 }
 
-/// A definition `name` over `T` of the sort `sort` that captures `item: 0
-/// T` in a lambda in its result type, with `extra` as its third binder.
-fn capturing(name: &str, sort: &str, extra: &str) -> String {
-    format!(
-        "{name} = function (T: {sort}, item: ghost T, {extra})\n\
-         \x20   -> {{ function (y: u64) -> T {{ item }} }} == {{ function (y: u64) -> T {{ item }} }} {{\n\
-         \x20   .Reflexivity\n\
-         }};\n"
-    )
-}
-
 #[test]
 fn a_value_of_a_type_variable_of_any_sort_is_captured_with_its_fact_only() {
     // `lang.md` 2.5: with `T: free Type`, `item: T` may be `(n: u64, seen:
     // In(v))` at a call, and so with `T: linear Type`.
-    for sort in ["free Type", "linear Type", "tracked Type", "Type"] {
-        let text = format!(
-            "Keeps = ghost type (T: Type) {{ public Keeps(plain: Objective(T)) }};\n{}{}",
-            capturing("known", sort, "plain: Objective(T)"),
-            capturing("field", sort, "keeps: Keeps(T)"),
-        );
+    for (case, sort) in ["free Type", "linear Type", "tracked Type", "Type"]
+        .into_iter()
+        .enumerate()
+    {
+        // `Keeps`, and the definitions `known` and `field` over `T` of the
+        // sort, which capture `item: ghost T` in a lambda in their result
+        // type, with `plain: Objective(T)` and `keeps: Keeps(T)` as their
+        // third binder.
+        let text = lus_testkit::program!(&format!(
+            "a_value_of_a_type_variable_of_any_sort_is_captured_with_its_fact_only_case_{}",
+            case + 1
+        ));
         let names = ["known", "field"];
         let tag = sort.replace(['*', ' '], "");
         assert_eq!(
@@ -189,12 +184,8 @@ fn a_type_that_holds_a_fact_of_a_thread_in_a_field_is_not_objective() {
     // `lang.md` 2.5, 3.8: the type is read through its fields, whatever its
     // class, so neither a pair with a number nor one with a token is
     // objective, and no fact in scope says otherwise of them.
-    let text = "\
-(View, In) = std.atomic;
-public Tok = linear type { public Tok };
-length_field_counts_items = function (v: View) -> Type { (n: u64, seen: In(v)) };
-owned = function (v: View) -> Type { (t: Tok, x: In(v)) };
-";
+    let text =
+        &lus_testkit::program!("a_type_that_holds_a_fact_of_a_thread_in_a_field_is_not_objective");
     assert_eq!(
         judged(
             text,
@@ -218,12 +209,9 @@ fn a_declared_token_held_at_zero_counts_as_objective_in_a_capture_only() {
     // `lang.md` 2.5: a `Host` captured is held at `ghost`, no resource and no
     // fact. A hole of `Objective` (3.8) keeps refusing it, and an `In`
     // beside it is a fact all the same.
-    let text = "\
-(View, In) = std.atomic;
-(Host) = std.effects;
-length_field_counts_items = function () -> Type { (n: u64, host: Host(.Nil)) };
-seen = function (v: View) -> Type { (host: Host(.Nil), seen: In(v)) };
-";
+    let text = &lus_testkit::program!(
+        "a_declared_token_held_at_zero_counts_as_objective_in_a_capture_only"
+    );
     let names = ["length_field_counts_items", "seen"];
     assert_eq!(judged(text, &names, objective::captured), vec![true, false]);
     assert_eq!(
@@ -231,24 +219,6 @@ seen = function (v: View) -> Type { (host: Host(.Nil), seen: In(v)) };
         vec![false, false]
     );
 }
-
-/// `rec`, a record of a number and of a declared token, held at `ghost`, is
-/// captured in the type of the binder of a lambda. With `Fact(v)` in the
-/// place of the number, the record is `(host: Host(.Nil), seen: Fact(v))`.
-const TOKENED: &str = "\
-(View, In) = std.atomic;
-(Host) = std.effects;
-Fact = function (v: View) -> ghost Type { v == v };
-Real = function (v: View) -> ghost Type { In(v) };
-kept = function (rec: ghost (n: u64, host: Host(.Nil)))
-    -> { function (y: rec == rec) -> u64 { 0 } } == { function (y: rec == rec) -> u64 { 0 } } {
-    .Reflexivity
-};
-faced = function (v: View, rec: ghost (host: Host(.Nil), seen: Fact(v)))
-    -> { function (y: rec == rec) -> u64 { 0 } } == { function (y: rec == rec) -> u64 { 0 } } {
-    .Reflexivity
-};
-";
 
 /// Makes the body of the definition `from` the body of `to`.
 fn same_body(store: &mut TermStore, signature: &Signature, from: GlobalId, to: GlobalId) {
@@ -268,12 +238,22 @@ fn a_record_of_a_token_is_captured_and_one_with_a_fact_is_not() {
     // record is read through its fields: an `In` there is a fact.
     let names = ["kept", "faced"];
     assert_eq!(
-        kernel_says("tokened", TOKENED, &names, &|_, _, _| {}),
+        kernel_says(
+            "tokened",
+            &lus_testkit::program!("tokened"),
+            &names,
+            &|_, _, _| {}
+        ),
         Vec::new()
     );
-    let faced = kernel_says("faced", TOKENED, &names, &|store, signature, find| {
-        same_body(store, signature, find("Fact"), find("Real"));
-    });
+    let faced = kernel_says(
+        "faced",
+        &lus_testkit::program!("tokened"),
+        &names,
+        &|store, signature, find| {
+            same_body(store, signature, find("Fact"), find("Real"));
+        },
+    );
     assert_eq!(faced, vec![("faced".to_string(), Why::Subjective)]);
 }
 
@@ -337,16 +317,6 @@ fn judged(text: &str, names: &[&str], judge: Judge) -> Vec<bool> {
     let _ = std::fs::remove_dir_all(&dir);
     answer
 }
-
-/// `seen` is a fact of the thread in scope around the lambda of `holed`,
-/// and the hole of its body is decided from `small` alone.
-const HOLED: &str = "\
-(View, In) = std.atomic;
-Below = function (n: u64) -> Type { function (y: u64) -> natural(n) < 5 };
-holed = function (v: View, seen: In(v), n: u64, small: natural(n) < 4) -> Below(n) {
-    function (y) { _ }
-};
-";
 
 /// Makes the hole in the body of `holed` a function of `v` and `seen` too,
 /// as a checker that abstracts every local of the site would give it, and
@@ -421,15 +391,30 @@ fn a_hole_in_a_lambda_mentions_what_its_goal_and_its_hypotheses_mention() {
     // `lang.md` 2.5: a hole decided inside a lambda mentions what its goal
     // and the hypotheses it holds mention, and nothing else of the scope.
     let names = ["holed"];
-    let unchanged = kernel_says("holed", HOLED, &names, &|_, _, _| {});
+    let unchanged = kernel_says(
+        "holed",
+        &lus_testkit::program!("holed"),
+        &names,
+        &|_, _, _| {},
+    );
     assert_eq!(unchanged, Vec::new());
-    let wide = kernel_says("wide", HOLED, &names, &|store, signature, find| {
-        widened(store, signature, find("holed"), false);
-    });
+    let wide = kernel_says(
+        "wide",
+        &lus_testkit::program!("holed"),
+        &names,
+        &|store, signature, find| {
+            widened(store, signature, find("holed"), false);
+        },
+    );
     assert_eq!(wide, Vec::new());
-    let holding = kernel_says("holding", HOLED, &names, &|store, signature, find| {
-        widened(store, signature, find("holed"), true);
-    });
+    let holding = kernel_says(
+        "holding",
+        &lus_testkit::program!("holed"),
+        &names,
+        &|store, signature, find| {
+            widened(store, signature, find("holed"), true);
+        },
+    );
     assert_eq!(holding, vec![("holed".to_string(), Why::Subjective)]);
 }
 
@@ -439,14 +424,9 @@ fn a_hole_in_a_lambda_that_names_a_field_of_a_local_mentions_that_field() {
     // and not `pair`, which holds an `In`. The checker reads the hole over
     // the whole of `pair` and reports LUS4028; the kernel is asked of the
     // core it wrote all the same.
-    let text = "\
-(View, In) = std.atomic;
-Below = function (n: u64) -> Type { function (y: u64) -> natural(n) < 5 };
-fielded = function (v: View, pair: (n: u64, seen: In(v)), small: natural(pair.n) < 4)
-    -> Below(pair.n) {
-    function (y) { _ }
-};
-";
+    let text = &lus_testkit::program!(
+        "a_hole_in_a_lambda_that_names_a_field_of_a_local_mentions_that_field"
+    );
     let names = ["fielded"];
     assert_eq!(
         kernel_says_past("fielded", text, &names, &|_, _, _| {}, &["LUS4028"]),

@@ -1,0 +1,12 @@
+Wrap = type { Wrap(inside: Natural) };
+Two = type { Left, Right(x: Natural) };
+lemma = function (t: Two, n: Natural) -> Wrap {
+    match t { .Left { .Wrap(n) } .Right(x) { .Wrap(x) } }
+};
+by_name = function (t: Two, n: Natural, v: u64) -> u64 {
+    w = lemma(t, n);
+    v
+};
+by_match = function (t: Two, n: Natural, v: u64) -> u64 {
+    match lemma(t, n) { .Wrap(inside) { v } }
+};

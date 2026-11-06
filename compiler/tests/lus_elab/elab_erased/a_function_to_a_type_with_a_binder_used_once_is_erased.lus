@@ -1,0 +1,5 @@
+Fd = linear type { Fd(raw: u64) };
+Read = function (state: Fd) -> Type { u64 };
+read = function (state: Fd) -> (state: Fd, got: Read(state)) {
+    (state, got = 7)
+};

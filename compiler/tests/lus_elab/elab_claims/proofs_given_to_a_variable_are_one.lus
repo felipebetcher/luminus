@@ -1,0 +1,5 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+same = function (P: proposition Type = _, h: function (p: P) -> Natural, one: P, two: P)
+    -> h(one) == h(two) { .Reflexivity };

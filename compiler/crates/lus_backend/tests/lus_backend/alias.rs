@@ -39,7 +39,7 @@ impl Files for WithMain {
 
 /// What the table says of every binder of each definition of `source`, by
 /// the name of the definition.
-fn told_of(source: &'static str) -> BTreeMap<String, Vec<Told>> {
+fn told_of(source: &str) -> BTreeMap<String, Vec<Told>> {
     with_big_stack(move || {
         let root = repo_root();
         let std = root.join("std").to_string_lossy().into_owned();
@@ -94,106 +94,6 @@ const READ: Told = Told {
     held: true,
 };
 
-const PROGRAM: &str = r#"
-(Ref, Access, Frozen) = std.memory;
-
-Box = type {
-    Box(p: Ref(u64)),
-};
-
-put = function (p: Ref(u64), old: ghost u64, w: Access(p, old), value: u64) -> (w: Access(p, value)) {
-    mut p.deref = value;
-};
-
-get = function (p: Ref(u64), value: ghost u64, r: Access(p, value, part = _)) -> (got: u64, r) {
-    (got = p.deref)
-};
-
-twice = function (p: Ref(u64), old: ghost u64, w: Access(p, old)) -> (w: Access(p, 5)) {
-    put(p, value = 4);
-    put(p, value = 5);
-};
-
-poke = function (
-    p: ghost Ref(u64),
-    old: ghost u64,
-    w: Access(p, old),
-    b: Ref(Box),
-    rb: Access(b, .Box(p), part = _),
-) -> (w: Access(p, 7), rb) {
-    q = b.p;
-    mut q.deref = 7;
-};
-
-both = function (
-    p: Ref(u64),
-    old: ghost u64,
-    w: Access(p, old),
-    b: Ref(Box),
-    rb: Access(b, .Box(p), part = _),
-) -> (x: u64, w: Access(p, 7), rb) {
-    mut p.deref = 1;
-    poke(b);
-    (x = p.deref)
-};
-
-keep = function (
-    p: Ref(u64),
-    value: ghost u64,
-    r: Access(p, value, part = _),
-    b: Ref(Box),
-    old: ghost Box,
-    wb: Access(b, old),
-) -> (got: u64, r, wb: Access(b, .Box(p))) {
-    mut b.deref = .Box(p);
-    (got = p.deref)
-};
-
-through = function (
-    p: Ref(u64),
-    value: ghost u64,
-    r: Access(p, value, part = _),
-    run: function (p: Ref(u64)) -> u64,
-) -> (got: u64, r) {
-    (got = run(p))
-};
-
-frozen = function (p: Ref(u64), value: ghost u64, fact: Frozen(p, value)) -> (got: u64) {
-    (got = p.deref)
-};
-
-untouched = function (p: Ref(u64)) -> u64 {
-    7
-};
-
-at = function (
-    items: List(u64),
-    values: Ref(Array(u64, length(items))),
-    r: Access(values, items, part = _),
-    i: u64,
-    inside: i < length(items),
-) -> (got: u64, r) {
-    (got = values[i])
-};
-
-// A write at an index is `forget_at`, `write_at` and a `cast` of the access.
-set = function (
-    n: u64,
-    values: Ref(Array(u64, n)),
-    cells: ghost Array(u64, n),
-    w: Access(values, cells),
-    i: u64,
-    inside: nat(i) < nat(n),
-) -> (w: Access(values, update(cells, i, .Init(3)))) {
-    mut values[i] = 3;
-};
-
-moved = function (p: Ref(u64), a: Content(u64), b: Content(u64), same: a == b, w: Access(p, a)) -> (w: Access(p, 9)) {
-    moved = cast(value = w, Family = function (x) { Access(p, x) }, eq = same);
-    mut p.deref = 9;
-};
-"#;
-
 /// What is said of the binder of that number of a definition.
 fn binder(told: &BTreeMap<String, Vec<Told>>, name: &str, number: usize) -> Told {
     let Some(binders) = told.get(name) else {
@@ -207,7 +107,9 @@ fn binder(told: &BTreeMap<String, Vec<Told>>, name: &str, number: usize) -> Told
 
 #[test]
 fn the_table_follows_the_token_and_not_the_signature() {
-    let told = told_of(PROGRAM);
+    let told = told_of(&lus_testkit::program!(
+        "the_table_follows_the_token_and_not_the_signature"
+    ));
 
     // A write and a read through the parameter, with its own access.
     assert_eq!(binder(&told, "put", 0), WRITTEN);

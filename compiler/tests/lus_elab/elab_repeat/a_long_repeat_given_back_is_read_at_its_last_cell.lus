@@ -1,0 +1,11 @@
+(Host, exit, Exited) = std.effects;
+
+make = function (seed: u64) -> Array(u64, 5000) {
+    [7; 5000]
+};
+
+main = function (host: Host(.Nil)) -> Exited {
+    inputs: Array(u64, 2) = [1, 2];
+    data: Array(u64, 5000) = make(seed = inputs[0]);
+    exit(status = data[4999])
+};

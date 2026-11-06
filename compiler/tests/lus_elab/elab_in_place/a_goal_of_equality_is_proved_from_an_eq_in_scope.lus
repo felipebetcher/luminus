@@ -1,0 +1,11 @@
+public external use_it: function (xs: List(u64)) -> u64;
+public probe = function (
+    xs: List(u64),
+    ys: List(u64),
+    zs: List(u64),
+    one: xs == ys,
+    two: ys == zs,
+) -> u64 {
+    same: xs == zs = _;
+    use_it(xs = xs)
+};

@@ -1,0 +1,1 @@
+external f: function (x: free u64) -> Natural;

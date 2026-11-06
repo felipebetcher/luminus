@@ -2,9 +2,11 @@
 //! phase 2 over files in memory, and the text of `dump.rs` or the diagnostics
 //! out.
 //!
-//! The prelude of a test is small and written by hand. `type` is source syntax, so
-//! a test that needs `Natural` and its constructors declares `Natural` with an
-//! `axiom` and [`with_nat`] puts the inductive type behind that name.
+//! The library of a test is small and written by hand, in
+//! `compiler/tests/lus_elab/lib/`: the root `std` of the `roots` there.
+//! `type` is source syntax, so a test that needs `Natural` and its
+//! constructors declares `Natural` with an `external` and [`with_nat`] puts
+//! the inductive type behind that name.
 
 #![allow(dead_code)]
 
@@ -22,34 +24,12 @@ use lus_elab::top::Elaboration;
 use lus_elab::{ReportedHole, collect, dump, holes, load, passes, top};
 use lus_syntax::intern::Symbol;
 use lus_testkit::memory_files::{self, MemoryFiles as Map};
+use std::path::{Path, PathBuf};
 
 /// True when the unifier solves metavariables. It does;
 /// the constant stays because the tests below it are the ones that need a
 /// solution and are worth finding as a group.
 pub const SOLVES: bool = true;
-
-/// The `prelude` a test gets when it asks for none.
-pub const PRELUDE: &str =
-    "public external Natural: ghost Type;\npublic external Unit: free Type;\n";
-
-/// A `machine` of a test: the integer types as `std/machine.lus` declares
-/// them, `MachineInteger` over its two keys and `u64` its definition (`lang.md`
-/// 2.11), then the text given.
-#[macro_export]
-macro_rules! machine {
-    ($($rest:literal),* $(,)?) => {
-        concat!(
-            "public Sign = ghost type { public Unsigned, public Signed };\n",
-            "public Width = ghost type { public Bits8, public Bits16, public Bits32, public Bits64 };\n",
-            "public external MachineInteger: function (sign: Sign, width: Width) -> free Type;\n",
-            "public u64 = MachineInteger(.Unsigned, .Bits64);\n",
-            $($rest),*
-        )
-    };
-}
-
-/// The `machine` a test gets when it asks for none.
-pub const MACHINE: &str = crate::machine!();
 
 /// What one run left: the errors, what was not checked, and the dump of the
 /// file that was given.
@@ -154,8 +134,26 @@ fn one_data(value: &Data) -> String {
     }
 }
 
-/// One file `main.lus`, with the prelude and the machine of [`PRELUDE`] and
-/// [`MACHINE`], and `Natural` behind its `axiom`.
+/// The files of the library of a test, each under `lib/`: those of the root
+/// `std` of the `roots` that `dir` reads, as [`lus_testkit::programs::roots`]
+/// finds it.
+pub fn library(dir: &Path) -> Vec<(String, String)> {
+    lus_testkit::programs::root_files(dir, "std", "lib")
+}
+
+/// The library of `dir` and one file `main.lus` that holds `text`.
+pub fn over(dir: &Path, text: &str) -> Vec<(String, String)> {
+    lus_testkit::programs::over(dir, text)
+}
+
+/// The directory whose `roots` names the library a test gets when it asks
+/// for none: `compiler/tests/lus_elab`.
+fn default_dir() -> PathBuf {
+    lus_testkit::programs::suite_dir("lus_elab", "lus_elab")
+}
+
+/// One file `main.lus` over the library of [`default_dir`], with `Natural`
+/// behind its `external`.
 pub fn main(text: &str) -> Out {
     files(&[("main.lus", text)])
 }
@@ -163,24 +161,34 @@ pub fn main(text: &str) -> Out {
 /// The same, with files of the caller's own. `main.lus` is the input and the
 /// file the dump is taken from; `lib/prelude.lus` and `lib/machine.lus` are
 /// the two silent modules, which the caller may give again.
-pub fn files(files: &[(&str, &str)]) -> Out {
+pub fn files<P: AsRef<str>, T: AsRef<str>>(files: &[(P, T)]) -> Out {
     run_files(files, true)
 }
 
 /// The same with nothing built by hand: the prelude the caller gives declares
 /// `Natural` and `Unit` as the library does, with `type`.
-pub fn as_written(files: &[(&str, &str)]) -> Out {
+pub fn as_written<P: AsRef<str>, T: AsRef<str>>(files: &[(P, T)]) -> Out {
     run_files(files, false)
+}
+
+/// The files of the library of [`default_dir`] in memory, and `files` over
+/// them: a file of the caller's at the path of one of the library replaces
+/// it.
+fn memory<P: AsRef<str>, T: AsRef<str>>(files: &[(P, T)]) -> Map {
+    let mut map = Map::new();
+    for (path, text) in library(&default_dir()) {
+        map.insert(&path, &text);
+    }
+    for (path, text) in files {
+        map.insert(path.as_ref(), text.as_ref());
+    }
+    map
 }
 
 /// A run over files, with `Natural` and `Unit` put behind the prelude's names by
 /// hand when `by_hand` is set.
-fn run_files(files: &[(&str, &str)], by_hand: bool) -> Out {
-    let mut map = Map::with(&[("lib/prelude.lus", PRELUDE), ("lib/machine.lus", MACHINE)]);
-    for (path, text) in files {
-        map.insert(path, text);
-    }
-    let memory = Memory { map };
+fn run_files<P: AsRef<str>, T: AsRef<str>>(files: &[(P, T)], by_hand: bool) -> Out {
+    let memory = Memory { map: memory(files) };
     let roots = vec![("std".to_string(), "lib".to_string())];
     let inputs = vec!["main.lus".to_string()];
     let mut session = load(&memory, &roots, &inputs);
@@ -266,12 +274,8 @@ fn types_are_clean(run: &mut Elaboration) -> bool {
 
 /// A session over files in memory, for a test that drives the elaborator
 /// itself. It is what [`files`] builds before it elaborates.
-pub fn session(files: &[(&str, &str)]) -> Session {
-    let mut map = Map::with(&[("lib/prelude.lus", PRELUDE), ("lib/machine.lus", MACHINE)]);
-    for (path, text) in files {
-        map.insert(path, text);
-    }
-    let memory = Memory { map };
+pub fn session<P: AsRef<str>, T: AsRef<str>>(files: &[(P, T)]) -> Session {
+    let memory = Memory { map: memory(files) };
     let roots = vec![("std".to_string(), "lib".to_string())];
     let inputs = vec!["main.lus".to_string()];
     let mut session = load(&memory, &roots, &inputs);
@@ -279,7 +283,7 @@ pub fn session(files: &[(&str, &str)]) -> Session {
     session
 }
 
-/// Puts an inductive `Natural` with `zero` and `successor` behind the `axiom Natural` of
+/// Puts an inductive `Natural` with `zero` and `successor` behind the `external Natural` of
 /// the prelude, and makes it the builtin. It is what the library builds from
 /// `type Natural { zero; successor(free predecessor: Natural); }`.
 pub fn with_nat(ctx: &mut Ctx, zero: Symbol, succ: Symbol) {
@@ -361,7 +365,7 @@ pub fn with_nat(ctx: &mut Ctx, zero: Symbol, succ: Symbol) {
     }
 }
 
-/// Puts an inductive `Unit` with one constructor behind the `axiom Unit` of
+/// Puts an inductive `Unit` with one constructor behind the `external Unit` of
 /// the prelude, so that a test has two types with constructors.
 pub fn with_unit(ctx: &mut Ctx, unit: Symbol) {
     let Some(module) = ctx.session().module_by_name("std.prelude") else {

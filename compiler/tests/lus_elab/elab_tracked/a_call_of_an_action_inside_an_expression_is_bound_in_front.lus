@@ -1,0 +1,5 @@
+(Token, Fact, Part, Access, make, take, freeze, spend, pass, Box, List, Two) = std.tokens;
+argument = function (x: u64) -> u64 { spend(x, token = make().token) };
+scrutinee = function (x: u64) -> u64 {
+    match make() { (token = held) { spend(x, token = held) } }
+};

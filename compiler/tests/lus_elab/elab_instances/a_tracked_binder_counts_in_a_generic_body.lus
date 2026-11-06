@@ -1,0 +1,7 @@
+(Unit, Natural) = std.prelude;
+(u64) = std.machine;
+(Token, Fact, Side, Pending, Released, Mask, fence, drop, bounded, fresh) = std.tokens;
+release = function (Q: tracked Type, mine: tracked Q) -> (released: Released(Q)) {
+    (released = out) = fence(order = .Right, held = mine);
+    (released = out)
+};

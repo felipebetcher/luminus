@@ -1,0 +1,4 @@
+Box1 = type { B(n: u64) };
+good = function (x: ghost Box1, k: u64) -> u64 {
+    match x { .B(n) { k } }
+};

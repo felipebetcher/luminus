@@ -1635,56 +1635,26 @@ fn through_the_checker(name: &str, text: &str) -> Result<(), Vec<Refusal>> {
 
 #[test]
 fn a_constant_decision_holds_the_proof_of_its_equation() {
-    let text = "\
-public three: u64 = 3;
-public less = constant { three < 4 };
-";
+    let text = &lus_testkit::program!("a_constant_decision_holds_the_proof_of_its_equation");
     assert_eq!(through_the_checker("constant-decision", text), Ok(()));
 }
 
 #[test]
 fn a_ghost_taken_from_a_decision_on_literals_is_its_proof() {
-    let text = "\
-public probe = function (x: u64) -> u64 {
-    three: u64 = 3;
-    four: u64 = 4;
-    pf: natural(three) < natural(four) = match less(a = three, b = four) {
-        .Yes(proof = proof) { proof }
-        .No { _ }
-    };
-    x
-};
-";
+    let text = &lus_testkit::program!("a_ghost_taken_from_a_decision_on_literals_is_its_proof");
     assert_eq!(through_the_checker("ghost-decision", text), Ok(()));
 }
 
 #[test]
 fn a_ghost_taken_from_eq_on_equal_literals_is_refl() {
-    let text = "\
-public probe = function (x: u64) -> u64 {
-    three: u64 = 3;
-    pf: Equal(three, 3, T = u64) = match equal(a = three, b = 3) {
-        .Yes(proof = proof) { proof }
-        .No { .Reflexivity }
-    };
-    x
-};
-";
+    let text = &lus_testkit::program!("a_ghost_taken_from_eq_on_equal_literals_is_refl");
     assert_eq!(through_the_checker("equal-refl", text), Ok(()));
 }
 
 #[test]
 fn a_constant_with_a_long_computation_in_a_ghost_field_is_checked() {
-    let text = "\
-down = function (n: Natural) -> Natural {
-    match n {
-        .Zero { .Zero }
-        .Successor(m) { self(m) }
-    }
-};
-
-public both: (x: u64, p: Natural) = constant (x = 3, p = down(20000000));
-";
+    let text =
+        &lus_testkit::program!("a_constant_with_a_long_computation_in_a_ghost_field_is_checked");
     assert_eq!(through_the_checker("ghost-loop", text), Ok(()));
 }
 
@@ -1811,11 +1781,7 @@ fn a_binding_that_may_not_end_is_run_even_when_it_is_erased() {
 fn max_through_a_key_of_an_order_is_accepted() {
     // `ord.less(a, b)` is of class `ghost`: the field `less` of `Ord(T)` gives a
     // `ghost Type`, and `Decision` asks for one (`lang.md` 4.7).
-    let text = "\
-public pick = function (x: u64) -> u64 {
-    std.ord.machine_integer_maximum(a = x, b = 4, ord = std.ord.of_u64)
-};
-";
+    let text = &lus_testkit::program!("max_through_a_key_of_an_order_is_accepted");
     assert_eq!(
         through_the_checker("ord-machine_integer_maximum", text),
         Ok(())

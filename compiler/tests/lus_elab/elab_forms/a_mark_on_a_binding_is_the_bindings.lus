@@ -1,0 +1,1 @@
+f = function (x: u64) -> u64 { y: ghost u64 = x; z: linear u64 = x; z };

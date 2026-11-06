@@ -1,0 +1,7 @@
+(Unit, Natural) = std.prelude;
+(u64) = std.machine;
+(Token, Fact, Side, Pending, Released, Mask, fence, drop, bounded, fresh) = std.tokens;
+Box = ghost type (n: Natural) { Box };
+count = function (n: Natural = .Zero, b: Box(n)) -> Natural { n };
+left_out = function (x: Box(.Successor(.Zero))) -> Box(count(x)) { x };
+written = function (x: Box(.Successor(.Zero))) -> Box(count(x, n = .Successor(.Zero))) { x };

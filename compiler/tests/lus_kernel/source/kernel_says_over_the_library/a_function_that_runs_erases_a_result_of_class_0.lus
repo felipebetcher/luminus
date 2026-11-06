@@ -1,0 +1,6 @@
+(Pointer, Access, Frozen) = std.memory;
+memory = std.memory;
+pin = function (at: Pointer(u64), c: Content(u64), t: Access(at, c)) -> Frozen(at, c) {
+    pinned = memory.freeze(at, access = t);
+    pinned
+};

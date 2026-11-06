@@ -1,0 +1,6 @@
+public one: Natural = .Successor(.Zero);
+public list: List(Natural) = .Prepend(head = one, tail = .Nil);
+public empty: ArrayList(Natural, .Zero) = .VNil;
+public two: ArrayList(Natural, .Successor(.Zero)) = .VCons(head = one, tail = .VNil);
+public proof: NaturalLessOrEqual(.Zero, .Successor(.Zero)) = .LessOrEqualStep(.LessOrEqualReflexive);
+public same: one == 1 = .Reflexivity;

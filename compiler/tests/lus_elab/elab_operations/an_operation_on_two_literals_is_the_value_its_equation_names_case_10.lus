@@ -1,0 +1,1 @@
+public same: xor(a = -1, b = 1, sign = .Signed, width = .Bits32).result == -2 = .Reflexivity;

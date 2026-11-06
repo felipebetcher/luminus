@@ -1,0 +1,2 @@
+public Natural = type { Zero, Successor(predecessor: Self) };
+public bad: Natural = 1;

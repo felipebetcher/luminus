@@ -1,0 +1,13 @@
+(Pointer, Access) = std.memory;
+memory = std.memory;
+bytes = std.bytes;
+public Counted = (count: u64, items: Array(u64, 5000));
+public external counted_of: function (count: u64) -> Counted;
+public direct = function (n: u64) -> u64 {
+    length_field_counts_items = counted_of(count = n);
+    xor(a = length_field_counts_items.count, b = length_field_counts_items.items[4999]).result
+};
+public any = function (n: u64, i: u64, inside: natural(i) < 5000) -> u64 {
+    length_field_counts_items = counted_of(count = n);
+    length_field_counts_items.items[i]
+};

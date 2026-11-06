@@ -1,0 +1,3 @@
+public f = function f(x: u64) -> u64 {
+    loop (y: u64 = x) unbounded { f(x = y) }
+};

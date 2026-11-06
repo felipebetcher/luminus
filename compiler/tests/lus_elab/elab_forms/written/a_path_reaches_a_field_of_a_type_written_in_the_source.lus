@@ -1,0 +1,3 @@
+public Holder = type { Held(content: u64, count: u64) };
+it: Holder = .Held(content = one, count = one);
+public n: u64 = it.count;

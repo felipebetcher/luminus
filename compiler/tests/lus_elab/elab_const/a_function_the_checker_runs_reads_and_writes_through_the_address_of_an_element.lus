@@ -1,0 +1,17 @@
+(Pointer) = std.memory;
+f = function () -> constant u64 {
+    cells: Array(u64, 4) = [1, 2, 3, 4];
+    e = cells[2].pointer;
+    v = e.dereference;
+    v
+};
+k = f();
+seen: k == 3 = .Reflexivity;
+g = function () -> constant u64 {
+    cells: Array(u64, 3) = [1, 2, 3];
+    e = cells[1].pointer;
+    mutable e.dereference = 9;
+    cells[0] + cells[1] + cells[2]
+};
+m = g();
+written: m == 13 = .Reflexivity;

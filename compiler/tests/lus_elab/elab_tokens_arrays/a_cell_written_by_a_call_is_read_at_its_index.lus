@@ -1,0 +1,12 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+public external seven: function (at: Pointer(u64), old: Content(u64), access: Access(at, old))
+    -> (access: Access(at, 7));
+public write = function (n: Natural, buffer: Pointer(Array(u64, n)), cells: ghost Array(u64, n), access: Access(buffer, cells),
+                      i: u64, inside: i < n)
+    -> (got: u64, same: got == 7, access: Access(buffer, update(cells, i, 7))) {
+    seven(at = buffer[i].pointer);
+    back = buffer[i];
+    (got = back, same = .Reflexivity)
+};

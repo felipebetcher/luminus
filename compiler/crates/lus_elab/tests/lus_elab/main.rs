@@ -2,7 +2,6 @@
 //! file, linked as one binary.
 
 mod elab_lib;
-mod machine_lib;
 mod std_lib;
 
 mod binder_order;

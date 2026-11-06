@@ -1,0 +1,4 @@
+public f = function (a: u8, b: u8) -> u8 {
+    keep: natural(a) <= natural(b) = _;
+    a
+};

@@ -121,110 +121,73 @@ fn consts(store: &TermStore, signature: &Signature, id: GlobalId) -> Vec<TermId>
         .collect()
 }
 
-/// A key of array type, read by the result type of its function, given a
-/// literal.
-const FIRST: &str = "\
-first = function (indices: constant Array(u32, 4))
-    -> (x: u32, same: .Initialized(x) == content_at(indices, 0)) {
-    (x = indices[0])
-};
-given = function () -> u32 {
-    (x) = first(indices = [7, 8, 9, 10]);
-    x
-};
-";
-
 #[test]
 fn a_key_given_a_literal_is_the_list_of_its_full_cells_in_the_result() {
     let names = ["first", "given"];
     assert_eq!(
-        kernel_says("literal", FIRST, &names, &|_, _, _| {}),
+        kernel_says(
+            "literal",
+            &lus_testkit::program!("first"),
+            &names,
+            &|_, _, _| {}
+        ),
         Vec::new()
     );
 }
-
-/// The same key given a constant bound to the literal.
-const BOUND: &str = "\
-first = function (indices: constant Array(u32, 4))
-    -> (x: u32, same: .Initialized(x) == content_at(indices, 0)) {
-    (x = indices[0])
-};
-bound = function () -> u32 {
-    k: constant Array(u32, 4) = [7, 8, 9, 10];
-    (x) = first(indices = k);
-    x
-};
-";
 
 #[test]
 fn a_constant_given_to_a_key_computes_to_its_literal() {
     let names = ["bound"];
     assert_eq!(
-        kernel_says("bound", BOUND, &names, &|_, _, _| {}),
+        kernel_says(
+            "bound",
+            &lus_testkit::program!("bound"),
+            &names,
+            &|_, _, _| {}
+        ),
         Vec::new()
     );
     // The value form the call carries is `[8, 8, 9, 10]`, which `k` does
     // not compute to.
-    let other = kernel_says("other-form", BOUND, &names, &|store, signature, find| {
-        let held = consts(store, signature, find("bound"));
-        let [node] = held.as_slice() else {
-            panic!("one `constant` in `bound`: {held:?}");
-        };
-        let Some(Term::Const(term, form)) = store.term(*node) else {
-            unreachable!("a `constant` was picked");
-        };
-        let Some(Term::List(elem, items)) = store.term(form) else {
-            panic!("the value form is a literal: {:?}", store.term(form));
-        };
-        let mut items = store.terms(items).to_vec();
-        let Some(Term::Integer(ty, number)) = store.term(items[0]) else {
-            unreachable!("the first item is a number");
-        };
-        items[0] = store.add(Term::Integer(ty, number + 1), Origin::CHECKER);
-        let items = store.add_terms(&items);
-        let list = store.add(Term::List(elem, items), Origin::CHECKER);
-        let origin = store.origin(*node).unwrap_or(Origin::CHECKER);
-        assert!(store.overwrite_shared(*node, Term::Const(term, list), origin));
-    });
+    let other = kernel_says(
+        "other-form",
+        &lus_testkit::program!("bound"),
+        &names,
+        &|store, signature, find| {
+            let held = consts(store, signature, find("bound"));
+            let [node] = held.as_slice() else {
+                panic!("one `constant` in `bound`: {held:?}");
+            };
+            let Some(Term::Const(term, form)) = store.term(*node) else {
+                unreachable!("a `constant` was picked");
+            };
+            let Some(Term::List(elem, items)) = store.term(form) else {
+                panic!("the value form is a literal: {:?}", store.term(form));
+            };
+            let mut items = store.terms(items).to_vec();
+            let Some(Term::Integer(ty, number)) = store.term(items[0]) else {
+                unreachable!("the first item is a number");
+            };
+            items[0] = store.add(Term::Integer(ty, number + 1), Origin::CHECKER);
+            let items = store.add_terms(&items);
+            let list = store.add(Term::List(elem, items), Origin::CHECKER);
+            let origin = store.origin(*node).unwrap_or(Origin::CHECKER);
+            assert!(store.overwrite_shared(*node, Term::Const(term, list), origin));
+        },
+    );
     assert_eq!(other, vec![("bound".to_string(), Why::Const)]);
 }
-
-/// A proof over the key, decided by computing on it, and an extern whose
-/// call is a term, bound by a pattern: the hypothesis of the `match` names
-/// the call, and the literal in it fits the array.
-const DECIDED: &str = "\
-below = function (cells: List(Content(u32)), bound: Natural) -> Bool {
-    match cells {
-        .Nil { .Yes }
-        .Prepend(cell, rest) {
-            match cell {
-                .Uninitialized { .No }
-                .Initialized(p) {
-                    match sub(bound, p) {
-                        .Zero { .No }
-                        .Successor(_) { self(rest, bound) }
-                    }
-                }
-            }
-        }
-    }
-};
-external pick: function (
-    indices: constant Array(u32, 4),
-    v: u64,
-    inside: below(indices, 8) == .Yes,
-) -> (got: u32, same: .Initialized(got) == content_at(indices, 1));
-picked = function (v: u64) -> u32 {
-    (got, same = fact) = pick(v, indices = [0, 4, 1, 5]);
-    got
-};
-";
 
 #[test]
 fn a_call_given_a_literal_names_it_in_a_proof_and_in_a_hypothesis() {
     let names = ["picked"];
     assert_eq!(
-        kernel_says("decided", DECIDED, &names, &|_, _, _| {}),
+        kernel_says(
+            "decided",
+            &lus_testkit::program!("decided"),
+            &names,
+            &|_, _, _| {}
+        ),
         Vec::new()
     );
 }

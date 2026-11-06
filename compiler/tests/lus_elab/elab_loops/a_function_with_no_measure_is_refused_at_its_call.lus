@@ -1,0 +1,6 @@
+public bad = function (n: Natural) -> Natural {
+    match n {
+        .Zero { .Zero }
+        .Successor(n1) { self(n) }
+    }
+};

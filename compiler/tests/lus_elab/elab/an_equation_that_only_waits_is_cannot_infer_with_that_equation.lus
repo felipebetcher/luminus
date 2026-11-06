@@ -1,0 +1,8 @@
+public Equal = ghost type (T: Type = _, a: T, b: T) { };
+public external h: function (x: Natural) -> Natural;
+public external same: function (y: Natural = _) -> Equal(y, y);
+public external cong: function (T: Type = _, U: Type = _, f: function (z: T) -> U,
+    a: T = _, b: T = _, e: Equal(a, b)) -> Equal(f(z = a), f(z = b));
+public g = function (x: Natural) -> Equal(h(x), h(x)) {
+    cong(_, same(y = x))
+};

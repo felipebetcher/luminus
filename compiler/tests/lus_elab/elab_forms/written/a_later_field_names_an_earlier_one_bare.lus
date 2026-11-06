@@ -1,0 +1,1 @@
+external sized: ghost (count: Natural = _, items: ArrayList(Natural, count));

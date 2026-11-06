@@ -1,0 +1,4 @@
+public use_it = function (a: Natural = _, b: Natural, c: Natural = _, d: Natural, same: a == c, less: b < d) -> Natural {
+    goes_down: Lexicographic(NaturalLess, NaturalLess, (first = a, second = b), (first = c, second = d)) = _;
+    a
+};

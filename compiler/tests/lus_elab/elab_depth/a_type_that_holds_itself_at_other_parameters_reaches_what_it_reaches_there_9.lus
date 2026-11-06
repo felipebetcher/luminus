@@ -1,0 +1,22 @@
+(Natural, NaturalLessOrEqual, NaturalLess, depth) = std.prelude;
+(ThreadId, Token, Mask, keep) = std.invariant;
+(Trade) = std.trade;
+Chain = tracked type (t: ThreadId, n: Natural) {
+    Halt,
+    Step(m: Trade(Natural, Natural, n), other: Self(t, n)),
+};
+Far = tracked type (t: ThreadId, n: Natural) {
+    Halt,
+    Step(m: Trade(Natural, Natural, n), other: Self(t, 9)),
+};
+Grows = tracked type (t: ThreadId, n: Natural) {
+    Halt,
+    Step(m: Trade(Natural, Natural, n), other: Self(t, .Successor(n))),
+};
+Given = tracked type (t: ThreadId, n: Natural) {
+    Halt,
+    Step(k: Natural, m: Trade(Natural, Natural, k), other: Self(t, n)),
+};
+between = tracked function (t: ThreadId, held: Far(t, 3)) -> (held: Far(t, 3)) {
+    keep(level = 9, held = held)
+};

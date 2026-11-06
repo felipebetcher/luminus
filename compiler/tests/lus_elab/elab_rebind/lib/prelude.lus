@@ -1,0 +1,28 @@
+public Natural = free type { public Zero, public Successor(predecessor: Self) };
+
+public Equal = type (T: Type = _, left: T, right: T) { public Reflexivity: Self(left, left) };
+
+public Option = type (T: free Type) { public None, public Some(value: T) };
+
+public Bag = type (T: free Type) { public Bag(size: Natural) };
+
+public ArrayList = type (T: free Type, n: Natural) {
+    public ArrayList(count: Natural, items: Bag(T), ok: count == n),
+};
+
+public Box = type (T: free Type, n: Natural) { public Box(inner: ArrayList(T, n), tag: Natural) };
+
+public Two = free type { public One, public Two };
+
+public Pair = type (A: free Type, B: free Type) { public Both(left: A, right: B) };
+
+public Outer = type { public Outer(inner: Pair(Two, Two), tail: Two) };
+
+public Holder = type { public Holder(inner: (first: Natural, second: Natural), tag: Natural) };
+
+public four: Natural = .Successor(predecessor = .Zero);
+public five: Natural = .Successor(predecessor = four);
+public external four_is_four: four == four;
+public a_bag: Bag(Natural) = .Bag(size = four);
+public external pair: function () -> (first: Natural, second: Natural);
+public external maybe: function () -> Option(Natural);

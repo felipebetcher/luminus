@@ -1,0 +1,18 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+threads = std.threads;
+(ThreadId, Mask) = std.invariant;
+(Blocking) = std.effects;
+go = function (
+    S: Type,
+    R: function (state: S) -> Type,
+    state: S,
+    done: List(Event),
+    host: Host(done),
+    run: function (state: S, thread: ThreadId, done: List(Event), host: Host(done), root: Mask(thread, .Top), may: Blocking)
+        -> (host: Host(append(_, done)), root, may, result: R(state)),
+) -> (host: Host(append(_, done)), made: Result(threads.Thread(R(state)), (back: S, same: back == state))) {
+    (made) = threads.spawn(state, run);
+    (made)
+};

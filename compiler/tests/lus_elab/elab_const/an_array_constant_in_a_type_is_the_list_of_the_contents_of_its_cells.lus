@@ -1,0 +1,6 @@
+table: Array(u64, 3) = [1, 2, 3];
+rep: Array(u64, 4) = [7; 4];
+first: content_at(table, 0) == .Initialized(1) = _;
+third: content_at(table, 2) == .Initialized(3) = _;
+long: length(table) == 3 = _;
+some: content_at(rep, 3) == .Initialized(7) = _;

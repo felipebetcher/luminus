@@ -1,0 +1,7 @@
+(Pointer, Access) = std.memory;
+memory = std.memory;
+bytes = std.bytes;
+public direct = function (i: u64, inside: natural(i) < 2) -> u64 {
+    rows: Array(Array(u64, 2), 2) = [[1, 2], [3, 4]];
+    rows[1][i]
+};

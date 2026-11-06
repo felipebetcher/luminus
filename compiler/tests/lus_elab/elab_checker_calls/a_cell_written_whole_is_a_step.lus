@@ -1,0 +1,17 @@
+(Pointer) = std.memory;
+
+big: Array(u64, 1000) = [0; 1000];
+
+churn = function () -> constant u64 {
+    loop (i: u64 = 0, last: u64 = 0) {
+        .Yes = i < 4000 else {
+            .No { last }
+        };
+        cells: Array(u64, 1000) = big;
+        mutable cells[3] = i;
+        got = cells[3];
+        self(i = i + 1, last = got)
+    }
+};
+
+s = churn();

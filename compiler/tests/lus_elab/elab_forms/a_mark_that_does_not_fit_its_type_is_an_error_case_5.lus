@@ -1,0 +1,1 @@
+external f: function (b: Box(ghost u64)) -> Natural;

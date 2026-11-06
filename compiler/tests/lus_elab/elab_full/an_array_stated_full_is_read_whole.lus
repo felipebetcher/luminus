@@ -1,0 +1,17 @@
+(Pointer, Access) = std.memory;
+memory = std.memory;
+public Rec = type { public Rec(n: u64, rest: Array(u8, 4)), };
+public Plain = type { public Plain(n: u64, m: u32), };
+public Once = linear type { public Once(n: u64), };
+public whole = function (at: Pointer(Array(u8, 4)), values: List(u8),
+                       long: length(values) == 4, access: Access(at, contents(values)))
+    -> (got: Array(u8, 4), access) {
+    got = at.dereference;
+    (got)
+};
+public said = function (at: Pointer(Array(u8, 4)), cells: ghost Array(u8, 4), filled: Filled(cells),
+                      access: Access(at, cells))
+    -> (got: Array(u8, 4), access) {
+    got = at.dereference;
+    (got)
+};

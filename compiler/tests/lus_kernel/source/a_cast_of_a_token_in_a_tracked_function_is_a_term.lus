@@ -1,0 +1,21 @@
+memory = std.memory;
+(Pointer, Part, Access, Region, heap) = std.memory;
+(Keeper, Rack, Point, odd, plain) = std.shelf;
+public Algebra = ghost type (M: ghost Type) {
+    public Algebra(
+        join: function (a: M, b: M) -> M,
+        core: function (a: M) -> M,
+        core_left: function (a: M) -> join(core(a), a) == a,
+    ),
+};
+public external Own: function (M: ghost Type, algebra: Algebra(M), value: M) -> tracked Type;
+public external cut: tracked function (M: ghost Type, algebra: Algebra(M), a: M, b: M,
+    own: Own(algebra, algebra.join(a, b)))
+    -> (left: Own(algebra, a), right: Own(algebra, b));
+public copy = tracked function (M: ghost Type, algebra: Algebra(M), value: M,
+    token: Own(algebra, value))
+    -> (token, core: Own(algebra, algebra.core(value))) {
+    same = algebra.core_left(a = value);
+    (left = copied, right = whole) = cut(a = algebra.core(value), b = value, own = token);
+    (token = whole, core = copied)
+};

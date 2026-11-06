@@ -1,0 +1,6 @@
+(Token, Fact, Part, Access, make, take, freeze, spend, pass, Box, List, Two) = std.tokens;
+Shown = type (fact: Fact) { Shown };
+typed = function (step: tracked function (token: Token) -> Fact, token: Token, y: u64) -> u64 {
+    proof: Shown(step(token = token)) = .Shown;
+    y
+};

@@ -1,0 +1,4 @@
+f = function (u: (got: Heap, left: Heap)) -> Heap {
+    (got = got) = u;
+    got
+};

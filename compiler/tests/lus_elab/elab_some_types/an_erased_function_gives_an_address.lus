@@ -1,0 +1,8 @@
+memory = std.memory;
+(Pointer, Part, Access, Region, heap, at_cell) = std.memory;
+(Shelf, Keeper, Rack, Seen, Tagged, Pool, Stack, Pair, Wrap, stir, odd) = std.shelf;
+public external first: function (T: linear Type, at: Pointer(T))
+    -> (cell: Pointer(T), same: Equal(cell, at_cell(at, 0)));
+public same_cell = function (at: Pointer(u64)) -> (cell: Pointer(u64), same: Equal(cell, at_cell(at, 0))) {
+    first(at)
+};

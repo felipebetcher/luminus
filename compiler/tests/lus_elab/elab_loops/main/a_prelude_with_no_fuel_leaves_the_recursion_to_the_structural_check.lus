@@ -1,0 +1,6 @@
+public walk = function (n: Natural, m: Natural) -> Natural {
+    match n {
+        .zero { m }
+        .successor(k) { self(m, k) }
+    }
+};

@@ -1,0 +1,6 @@
+public Natural = type { public Zero, public Successor(predecessor: Self) };
+public Unit = free type { public Unit };
+public Content = ghost type (T: Type) { public Uninitialized, public Initialized(value: T) };
+public Acc = ghost type (T: Type = _, less: function (small: T, big: T) -> ghost Type, x: T) {
+    public Acc(below: function (y: T = _, smaller: less(y, x)) -> Self(less, y)),
+};

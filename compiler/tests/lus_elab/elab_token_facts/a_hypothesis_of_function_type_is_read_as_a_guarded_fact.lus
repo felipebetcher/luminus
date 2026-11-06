@@ -1,0 +1,6 @@
+memory = std.memory;
+(Pointer, Access) = std.memory;
+public probe = function (a: Natural, b: Natural, c: Natural, rule: function (g: a < b) -> c <= a, below: a < b)
+    -> c <= b {
+    _
+};

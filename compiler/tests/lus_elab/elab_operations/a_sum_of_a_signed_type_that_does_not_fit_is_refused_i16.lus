@@ -1,0 +1,2 @@
+public f = function (a: i16, b: i16, a_low: 0 <= integer(a), b_low: 0 <= integer(b))
+    -> i16 { a + b };

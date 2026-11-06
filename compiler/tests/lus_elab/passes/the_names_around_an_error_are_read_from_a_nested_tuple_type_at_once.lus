@@ -1,0 +1,4 @@
+bad = function (n: Natural) -> Natural {
+    t: (a: (b: (c: Natural, d: Natural), e: Natural), f: Natural) = (((n, n), n), n);
+    self(.successor(n))
+};

@@ -1,0 +1,2 @@
+# harness: the files of lib/ sit beside the files of std/, under the root std
+std=../../../../../std

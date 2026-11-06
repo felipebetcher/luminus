@@ -1,0 +1,6 @@
+memory = std.memory;
+closes: u64 = constant {
+    heap = memory.checker_heap();
+    memory.close_checker_heap(heap = heap);
+    7
+};

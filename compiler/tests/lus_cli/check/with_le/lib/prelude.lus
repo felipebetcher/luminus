@@ -1,0 +1,4 @@
+public Natural = free type { public Zero, public Successor(before: Self) };
+public NaturalLessOrEqual = type (m: Natural, n: Natural) {
+    public view_less_or_equal_is_reflexive: Self(m, m),
+};

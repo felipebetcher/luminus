@@ -1,0 +1,7 @@
+memory = std.memory;
+(Pointer, Part, Access, Region, heap, at_cell) = std.memory;
+(Shelf, Keeper, Rack, Seen, Tagged, Pool, Stack, Pair, Wrap, stir, odd) = std.shelf;
+public same = function (T: free Type = _, held: ghost Shelf(T = T))
+    -> held.count == length(held.items) {
+    held.length_ok
+};

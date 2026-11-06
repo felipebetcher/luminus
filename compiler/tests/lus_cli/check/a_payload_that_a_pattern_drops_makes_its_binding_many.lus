@@ -1,0 +1,7 @@
+check = function (n: u64) -> u64 {
+    x: Option(u64) = .Some(value = n);
+    match x {
+        .Some { 1 }
+        .None { 0 }
+    }
+};

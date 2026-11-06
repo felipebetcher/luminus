@@ -1,0 +1,23 @@
+(Token, Stake, make, take, say, spend, keep, halt, decide, stake, claim, raise, Maybe, drop_maybe, Slot, fill, drain, full_of_zero, not_full) = std.tokens;
+(one, Count, Three) = std.machine;
+deep = function (n: Count, m: Count, x: u64, token: Token) -> (token) {
+    match decide(x) {
+        .True {
+            loop (n) {
+                match n {
+                    .Done { }
+                    .More(rest) {
+                        loop (m) {
+                            match m {
+                                .Done { }
+                                .More(rest = left) { say(x); self(m = left) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .False { }
+    };
+    say(x);
+};

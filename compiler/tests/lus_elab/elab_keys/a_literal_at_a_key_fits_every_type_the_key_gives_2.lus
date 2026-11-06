@@ -1,0 +1,3 @@
+public minus = function (sign: constant Sign) -> (x: MachineInteger(sign, .Bits32)) {
+    (x = -1)
+};

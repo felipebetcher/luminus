@@ -1,0 +1,1 @@
+G = function (T: Type) -> ghost Type { T };

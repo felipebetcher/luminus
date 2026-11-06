@@ -1,0 +1,1 @@
+public f = function (T: ghost Type = _, x: T) -> T { x };

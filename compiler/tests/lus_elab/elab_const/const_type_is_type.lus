@@ -1,0 +1,4 @@
+public same = function (T: constant Type, x: T) -> T { x };
+public many = function (T: free constant Type, x: T) -> T { x };
+public Kind: constant Type = Type;
+public user = function (x: u64) -> u64 { same(x) };

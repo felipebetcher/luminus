@@ -1,0 +1,8 @@
+(Pointer, Access) = std.memory;
+memory = std.memory;
+public Rec = type { public Rec(n: u64, rest: Array(u8, 4)), };
+public Plain = type { public Plain(n: u64, m: u32), };
+public Once = linear type { public Once(n: u64), };
+public good = function (xs: List(Content(Array(u8, 1))), long: length(xs) == 1,
+                      known: Filled(xs, T = Array(Array(u8, 1), 1)))
+    -> Filled(append(xs, []), T = Array(Array(u8, 1), 1)) { _ };

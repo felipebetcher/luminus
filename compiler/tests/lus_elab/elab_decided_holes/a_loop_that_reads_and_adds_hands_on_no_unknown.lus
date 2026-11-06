@@ -1,0 +1,22 @@
+memory = std.memory;
+(Pointer, Access) = std.memory;
+
+sum_of = function (
+    n: Natural,
+    items: List(u64),
+    values: Pointer(Array(u64, n)),
+    long: length(items) == n,
+    read: Access(values, items, part = _),
+    count: u64,
+    count_ok: count == n,
+) -> (total: Option(u64), read) {
+    loop (i: u64 = 0, total: u64 = 0) {
+        .Yes = i < count else {
+            .No { (total = .Some(value = total)) }
+        };
+        .Ok(value = (sum = next)) = add_checked(a = total, b = values[i]) else {
+            .Error { (total = .None) }
+        };
+        self(i = i + 1, total = next)
+    }
+};

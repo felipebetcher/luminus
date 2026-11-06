@@ -1,0 +1,2 @@
+public external Natural: ghost Type;
+public external Unit: free Type;

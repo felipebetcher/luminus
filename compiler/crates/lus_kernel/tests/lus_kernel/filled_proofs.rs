@@ -14,17 +14,6 @@ use lus_core::store::{Evidence, TermStore};
 use lus_core::term::{SOME_VALUE, Term};
 use lus_elab::{DiskFiles, collect, load};
 
-/// Holes of `Filled` at arrays: cells written out, a list of values, and
-/// two lists side by side.
-const PROGRAM: &str = "\
-public written = function (a: u64, b: u64) -> Filled([a, b], T = Array(u64, 2)) { _ };
-public listed = function (items: List(u64), long: length(items) == 3)
-    -> Filled(contents(items), T = Array(u64, 3)) { _ };
-public joined = function (left: List(u64), right: List(u64),
-                       one: length(left) == 1, two: length(right) == 2)
-    -> Filled(append(contents(left), contents(right)), T = Array(u64, 3)) { _ };
-";
-
 struct Program {
     store: TermStore,
     signature: Signature,
@@ -33,12 +22,15 @@ struct Program {
     names: Vec<String>,
 }
 
+/// The program `program`, elaborated over the library of the repository:
+/// holes of `Filled` at arrays, cells written out, a list of values, and two
+/// lists side by side.
 fn program() -> Program {
     let repo = lus_testkit::repo_root();
     let dir = std::env::temp_dir().join(format!("lus-filled-proofs-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("a scratch directory");
     let main: PathBuf = dir.join("main.lus");
-    std::fs::write(&main, PROGRAM).expect("the program written");
+    std::fs::write(&main, lus_testkit::program!("program")).expect("the program written");
     let roots = vec![(
         "std".to_string(),
         repo.join("std").to_string_lossy().into_owned(),

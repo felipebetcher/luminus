@@ -1,0 +1,10 @@
+(u64) = std.machine;
+(Token, Fact, give) = std.tokens;
+token = function (t: Token) -> (y: Token) {
+    (y = out) = give(x = t);
+    (y = out)
+};
+fact = function (t: Fact, x: u64) -> u64 {
+    (y = out) = give(x = t);
+    x
+};

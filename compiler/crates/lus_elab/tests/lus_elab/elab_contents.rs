@@ -22,25 +22,6 @@ use lus_decide::contents::{ContentNames, Scope, full, normalize, proof_of};
 use lus_elab::files::{DiskFiles, Files, ReadError};
 use lus_elab::{collect, load, top};
 
-/// The parameters every question stands under, and the hypotheses among
-/// them: `in_bounds`, `fits` and `in_left`.
-const PROBE: &str = "\
-probe = function (
-    T: Type = _,
-    items: List(T),
-    spare: Natural,
-    index: Natural = _,
-    x: T,
-    in_bounds: index < length(items),
-    j: Natural,
-    cut: Natural,
-    fits: cut <= length(items),
-    in_left: j < cut,
-) -> index == index {
-    .Reflexivity
-};
-";
-
 /// The parameters of `probe` in order, so that a test names them.
 const BINDERS: [&str; 10] = [
     "T",
@@ -262,7 +243,7 @@ fn with_prelude(test: impl FnOnce(&mut Fx<'_, '_>) + Send) {
         let path = format!("{library}/one_probe_of_the_contents.lus");
         let files = WithSource {
             path: path.clone(),
-            text: PROBE.to_string(),
+            text: lus_testkit::program!("probe"),
         };
         let mut session = load(&files, &[("std".to_string(), library)], &[path]);
         collect(&mut session);

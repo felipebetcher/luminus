@@ -1,0 +1,2 @@
+P = type { P(a: u64, b: u64) };
+public f = function (p: P) -> u64 { .P(a = x, a = y) = p; x };

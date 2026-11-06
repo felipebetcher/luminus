@@ -1,0 +1,6 @@
+(Event, Host, exit, Exited) = std.effects;
+(deallocate) = app.memory;
+
+main = function (host: Host(.Nil)) -> Exited {
+    exit(status = deallocate(x = 3))
+};

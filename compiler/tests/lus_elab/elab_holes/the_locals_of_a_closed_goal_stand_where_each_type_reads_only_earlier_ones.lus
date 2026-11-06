@@ -1,0 +1,10 @@
+public Vect = type (n: Natural) {
+    VNil: Self(.Zero),
+    VCons(k: Natural = _, head: Natural, tail: Self(k)): Self(.Successor(k)),
+};
+public same = function (n: Natural = _, v: Vect(n), zero: n == .Zero) -> Vect(n) {
+    match v {
+        .VNil { .VNil }
+        .VCons(x, t) { absurd() }
+    }
+};

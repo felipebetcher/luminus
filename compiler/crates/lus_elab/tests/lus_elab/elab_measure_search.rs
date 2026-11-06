@@ -144,20 +144,9 @@ fn body_of(out: &Out, name: &str) -> String {
 /// A test that leaves, then the states: `u64` ones in declaration order, the
 /// `Natural` one, the `List` one. The call passes every state on as it is, so no
 /// candidate goes down and LUS5005 lists them all.
-const EVERY_KIND: &str = "\
-public stall = function (limit: u64, items: List(u64)) -> Natural {
-    loop (i: u64 = 0, count: Natural = .Zero, rest: List(u64) = items, k: u64 = 0) {
-        .Yes(proof = below) = i < limit else {
-            .No { count }
-        };
-        self(i, k, count = count, rest = rest)
-    }
-};
-";
-
 #[test]
 fn the_candidates_come_in_the_order_of_the_list() {
-    let out = run(EVERY_KIND);
+    let out = run(&lus_testkit::program!("every_kind"));
     assert_eq!(
         out.tried(),
         vec![
@@ -172,63 +161,29 @@ fn the_candidates_come_in_the_order_of_the_list() {
 
 /// Both sides of the test go around, so it is no candidate: only the state
 /// is tried.
-const A_TEST_THAT_DOES_NOT_LEAVE: &str = "\
-public stall = function (limit: u64) -> u64 {
-    loop (i: u64 = 0) {
-        .Yes(proof = below) = i < limit else {
-            .No { self(i) }
-        };
-        self(i)
-    }
-};
-";
-
 #[test]
 fn a_test_whose_sides_both_go_around_is_no_candidate() {
-    let out = run(A_TEST_THAT_DOES_NOT_LEAVE);
+    let out = run(&lus_testkit::program!("a_test_that_does_not_leave"));
     assert_eq!(out.tried(), vec!["natural(i)"]);
 }
 
 /// The test is on `j`, which the body binds, so the measure cannot be written
 /// with it where the loop's head stands.
-const A_TEST_ON_A_NAME_OF_THE_BODY: &str = "\
-public stall = function (limit: u64) -> u64 {
-    loop (i: u64 = 0) {
-        j = i;
-        .Yes(proof = below) = j < limit else {
-            .No { j }
-        };
-        self(i)
-    }
-};
-";
-
 #[test]
 fn a_test_on_a_name_the_body_binds_is_no_candidate() {
-    let out = run(A_TEST_ON_A_NAME_OF_THE_BODY);
+    let out = run(&lus_testkit::program!(
+        "a_test_on_a_name_the_body_binds_is_no_candidate"
+    ));
     assert_eq!(out.tried(), vec!["natural(i)"]);
 }
 
 /// A state the body rebinds before the test is a name of the body there, and
 /// the test speaks of the new value and not of the state.
-const A_TEST_ON_A_REBOUND_STATE: &str = "\
-public stall = function (limit: u64) -> u64 {
-    loop (i: u64 = 0) {
-        .Yes(proof = small) = i < 10 else {
-            .No { i }
-        };
-        mutable i = i + 1;
-        .Yes(proof = below) = i < limit else {
-            .No { i }
-        };
-        self(i = 0)
-    }
-};
-";
-
 #[test]
 fn a_test_after_a_rebind_of_its_name_is_no_candidate() {
-    let out = run(A_TEST_ON_A_REBOUND_STATE);
+    let out = run(&lus_testkit::program!(
+        "a_test_after_a_rebind_of_its_name_is_no_candidate"
+    ));
     assert_eq!(
         out.tried(),
         vec!["sub(natural(10), natural(i))", "natural(i)"]
@@ -237,20 +192,9 @@ fn a_test_after_a_rebind_of_its_name_is_no_candidate() {
 
 /// A `match a < b` counts as the binding with exits does: its `.No` branch
 /// leaves.
-const A_TEST_IN_A_MATCH: &str = "\
-public walk = function (limit: u64) -> u64 {
-    loop (i: u64 = 0) {
-        match i < limit {
-            .Yes(proof = below) { self(i = i + 1) }
-            .No { i }
-        }
-    }
-};
-";
-
 #[test]
 fn a_test_in_a_match_gives_the_width() {
-    let out = run(A_TEST_IN_A_MATCH);
+    let out = run(&lus_testkit::program!("a_test_in_a_match_gives_the_width"));
     assert!(out.diagnostics.is_empty(), "{:#?}", out.shown());
     let body = body_of(&out, "walk");
     assert!(
@@ -268,17 +212,11 @@ fn a_test_in_a_match_gives_the_width() {
 }
 
 /// No test and no state of a kind the list knows.
-const NO_CANDIDATE: &str = "\
-public stall = function (start: Unit) -> Unit {
-    loop (state: Unit = start) {
-        self(state = state)
-    }
-};
-";
-
 #[test]
 fn a_loop_with_no_candidate_is_an_empty_list() {
-    let out = run(NO_CANDIDATE);
+    let out = run(&lus_testkit::program!(
+        "a_loop_with_no_candidate_is_an_empty_list"
+    ));
     assert_eq!(out.tried(), Vec::<String>::new());
     let [diag] = out.diagnostics.as_slice() else {
         panic!("{:#?}", out.shown());
@@ -295,7 +233,7 @@ fn a_loop_with_no_candidate_is_an_empty_list() {
 /// shows it.
 #[test]
 fn each_candidate_comes_with_its_counterexample() {
-    let out = run(A_TEST_THAT_DOES_NOT_LEAVE);
+    let out = run(&lus_testkit::program!("a_test_that_does_not_leave"));
     let [diag] = out.diagnostics.as_slice() else {
         panic!("{:#?}", out.shown());
     };
@@ -319,7 +257,7 @@ fn each_candidate_comes_with_its_counterexample() {
 /// LUS5005 says which states the structural check tried first.
 #[test]
 fn the_error_names_the_states_tried_for_structural_recursion() {
-    let out = run(EVERY_KIND);
+    let out = run(&lus_testkit::program!("every_kind"));
     let [diag] = out.diagnostics.as_slice() else {
         panic!("{:#?}", out.shown());
     };
@@ -336,27 +274,11 @@ fn the_error_names_the_states_tried_for_structural_recursion() {
 /// It is tried first and taken back, and nothing of it is left. The loop
 /// takes the list apart only through a call, so it is no piece of the list and
 /// the structural check refuses it.
-const A_CANDIDATE_TAKEN_BACK: &str = "\
-public rest_of = function (items: List(u64)) -> List(u64) {
-    match items {
-        .Nil { items }
-        .Prepend(head, tail) { tail }
-    }
-};
-
-public count_items = function (items: List(u64)) -> Natural {
-    loop (seen: Natural = .Zero, rest: List(u64) = items) {
-        match rest {
-            .Nil { seen }
-            .Prepend(head, tail) { self(seen = .Successor(seen), rest = rest_of(rest)) }
-        }
-    }
-};
-";
-
 #[test]
 fn a_candidate_that_failed_leaves_nothing_behind() {
-    let out = run(A_CANDIDATE_TAKEN_BACK);
+    let out = run(&lus_testkit::program!(
+        "a_candidate_that_failed_leaves_nothing_behind"
+    ));
     assert!(out.diagnostics.is_empty(), "{:#?}", out.shown());
     let body = body_of(&out, "count_items");
     // The fuel is the list's, and so is the measure every call goes below.
@@ -369,26 +291,9 @@ fn a_candidate_that_failed_leaves_nothing_behind() {
 
 /// Two loops that the checker finds a measure for, one inside the other. Each
 /// search is its own: the inner one judges its calls only.
-const TWO_SEARCHES: &str = "\
-public grid = function (rows: u64, cols: u64) -> u64 {
-    loop (row: u64 = 0) {
-        .Yes(proof = more_rows) = row < rows else {
-            .No { row }
-        };
-        done: u64 = loop (col: u64 = 0) {
-            .Yes(proof = more_cols) = col < cols else {
-                .No { col }
-            };
-            self(col = col + 1)
-        };
-        self(row = row + 1)
-    }
-};
-";
-
 #[test]
 fn two_loops_have_a_search_each() {
-    let out = run(TWO_SEARCHES);
+    let out = run(&lus_testkit::program!("two_loops_have_a_search_each"));
     assert!(out.diagnostics.is_empty(), "{:#?}", out.shown());
     let goals = out.goals();
     assert!(
@@ -409,18 +314,11 @@ fn two_loops_have_a_search_each() {
 
 /// A `function` asks for its measure as a loop does, and its parameters are
 /// the state.
-const A_FUNCTION: &str = "\
-public up = function (n: u64, limit: u64) -> u64 {
-    match n < limit {
-        .Yes(proof = more) { self(n = n + 1, limit) }
-        .No { n }
-    }
-};
-";
-
 #[test]
 fn a_function_asks_for_its_measure_as_a_loop_does() {
-    let out = run(A_FUNCTION);
+    let out = run(&lus_testkit::program!(
+        "a_function_asks_for_its_measure_as_a_loop_does"
+    ));
     assert!(out.diagnostics.is_empty(), "{:#?}", out.shown());
     assert!(
         out.goals().contains(
@@ -438,22 +336,11 @@ fn a_function_asks_for_its_measure_as_a_loop_does() {
 /// known while the outer one is sought. The first candidate of the outer
 /// loop does not go down at the jump, and the search sees it: it takes the
 /// second, `truncated_difference(natural(r), natural(0))` (`lang.md` 2.14).
-const A_JUMP_HALVING: &str = "\
-public f = function (n: u64) -> u64 {
-    loop rows (i: u64 = 0, r: u64 = n) {
-        .Yes(proof = more) = i < n else { .No { 0 } };
-        .Yes(proof = left) = 0 < r else { .No { 1 } };
-        loop (j: u64 = 0) {
-            .Yes(proof = inside) = j < r else { .No { rows(i, r = r / 2) } };
-            self(j = j + 1)
-        }
-    }
-};
-";
-
 #[test]
 fn a_jump_from_an_inner_loop_is_judged_before_the_inner_measure_is_known() {
-    let out = run(A_JUMP_HALVING);
+    let out = run(&lus_testkit::program!(
+        "a_jump_from_an_inner_loop_is_judged_before_the_inner_measure_is_known"
+    ));
     assert!(out.diagnostics.is_empty(), "{:#?}", out.shown());
     let goals = out.goals();
     assert!(
@@ -474,22 +361,11 @@ fn a_jump_from_an_inner_loop_is_judged_before_the_inner_measure_is_known() {
 /// The same jump passing `i` and `r` on as they are: no candidate of the
 /// outer loop goes down at it, and that is LUS5005 with all four tried, not
 /// a hole that fails once a candidate was taken.
-const A_JUMP_THAT_STAYS: &str = "\
-public f = function (n: u64) -> u64 {
-    loop rows (i: u64 = 0, r: u64 = n) {
-        .Yes(proof = more) = i < n else { .No { 0 } };
-        .Yes(proof = left) = 0 < r else { .No { 1 } };
-        loop (j: u64 = 0) {
-            .Yes(proof = inside) = j < r else { .No { rows(i, r) } };
-            self(j = j + 1)
-        }
-    }
-};
-";
-
 #[test]
 fn a_jump_from_an_inner_loop_that_does_not_go_down_rules_out_every_candidate() {
-    let out = run(A_JUMP_THAT_STAYS);
+    let out = run(&lus_testkit::program!(
+        "a_jump_from_an_inner_loop_that_does_not_go_down_rules_out_every_candidate"
+    ));
     assert_eq!(
         out.tried(),
         vec![
@@ -505,22 +381,11 @@ fn a_jump_from_an_inner_loop_that_does_not_go_down_rules_out_every_candidate() {
 /// more values than the search walks through. That fact shares no atom with
 /// the goals of `i`, so it is set aside and the measure is the test's
 /// (`lang.md` 3.1).
-const A_PRODUCT_BESIDE_THE_TEST: &str = "\
-public l = function (x0: u16, x1: u16) -> u16 {
-    loop (i: u64 = 0, accessible: u16 = x0) {
-        .Yes = i < 33 else { .No { accessible } };
-        (product = t1) = mul_wrap(a = accessible, b = 29);
-        match t1 == x1 {
-            .Yes { t1 }
-            .No { self(i = i + 1, accessible = t1) }
-        }
-    }
-};
-";
-
 #[test]
 fn a_fact_that_shares_no_atom_with_the_goal_is_set_aside() {
-    let out = run(A_PRODUCT_BESIDE_THE_TEST);
+    let out = run(&lus_testkit::program!(
+        "a_fact_that_shares_no_atom_with_the_goal_is_set_aside"
+    ));
     assert!(out.diagnostics.is_empty(), "{:#?}", out.shown());
     let body = body_of(&out, "l");
     assert!(

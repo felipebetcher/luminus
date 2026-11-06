@@ -1,0 +1,11 @@
+(Event, Host) = std.effects;
+memory = std.memory;
+
+public Ticket = linear type { public Ticket(number: u64) };
+
+public slot = memory.static(value = .Ticket(number = 0), T = Ticket);
+
+public main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    .Ticket = slot.dereference;
+    mutable slot.dereference = .Ticket(number = 7);
+};

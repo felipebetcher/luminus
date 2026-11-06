@@ -1,0 +1,9 @@
+memory = std.memory;
+(Pointer, Part, Access, Region, heap) = std.memory;
+(Keeper, Rack, Point, odd, plain) = std.shelf;
+public Twin = type (p: (a: Natural, b: Natural)) {
+    public Twin(x: Natural): Self((x, x)),
+};
+public same = function (m: Natural, n: Natural, t: Twin((m, n))) -> m == n {
+    match t { .Twin(x) { .Reflexivity } }
+};

@@ -2,58 +2,33 @@
 //! bindings of an operator go, what they leave in scope, and where an
 //! operator has no place to be bound in front of.
 //!
-//! The library of these tests is the one of `machine_lib`, with what `+`
-//! owes weakened (see [`machine`]).
+//! The library of these tests is the one of `elab_operations`, with what `+`
+//! owes weakened (see [`run`]).
 
 use crate::elab_lib;
-use crate::machine_lib;
 use elab_lib::{Out, as_written};
-use machine_lib::{MACHINE, PRELUDE};
 
-/// The machine module of `machine_lib`, where what a sum of an unsigned type
-/// owes is weakened to a bound that holds for every pair of numbers.
+/// One file of the caller's own over the library of this file's programs:
+/// the prelude of `machine_lib`, its machine module where what a sum of an
+/// unsigned type owes is weakened to a bound that holds for every pair of
+/// numbers, the module a string literal takes its type from, `effects`, and
+/// the module of the address it is, `memory` (`lang.md` 2.11).
 ///
 /// This file is about where the bindings of an operator go, and the programs
-/// below are written with no bound on their sums, so the real
+/// are written with no bound on their sums, so the real
 /// `a + b < power_of_two(64)` would be a counterexample in every one of them and no
 /// core term would come out (`lang.md` 3.1). The obligation is still an
 /// argument the operator leaves as a hole, which is what the bindings are
 /// read for.
-fn machine() -> String {
-    let real = "_ { natural_operation(operation, a, b) < pow2(bits(width)) }";
-    assert!(
-        MACHINE.contains(real),
-        "the machine module of `machine_lib` changed"
-    );
-    MACHINE.replace(real, "_ { a <= natural_operation(operation, a, b) }")
-}
-
-/// The module a string literal takes its type from.
-const EFFECTS: &str = "public external Text: free Type;\n";
-
-/// The module of the address a string literal is (`lang.md` 2.11).
-const MEMORY: &str = "public external Pointer: function (T: Type) -> free Type;\n";
-
-/// One file of the caller's own over that prelude and that machine.
 fn run(text: &str) -> Out {
-    let machine = machine();
-    as_written(&[
-        ("lib/prelude.lus", PRELUDE),
-        ("lib/machine.lus", &machine),
-        ("lib/effects.lus", EFFECTS),
-        ("lib/memory.lus", MEMORY),
-        ("main.lus", text),
-    ])
+    as_written(&elab_lib::over(&lus_testkit::suite_dir!(), text))
 }
 
-/// The same with no `effects` module in the run at all.
+/// The same over the library of `without_effects/`, with no `effects`
+/// module in the run at all.
 fn without_effects(text: &str) -> Out {
-    let machine = machine();
-    as_written(&[
-        ("lib/prelude.lus", PRELUDE),
-        ("lib/machine.lus", &machine),
-        ("main.lus", text),
-    ])
+    let dir = lus_testkit::suite_dir!().join("without_effects");
+    as_written(&elab_lib::over(&dir, text))
 }
 
 /// The body of one definition of the dump, as it was written out.
@@ -103,12 +78,9 @@ const MID: &str = "\
 
 #[test]
 fn the_mid_point_of_a_range_is_the_three_bindings_of_the_reference() {
-    let out = run("\
-public mid = function (lower: u64, upper: u64, ok: natural(lower) <= natural(upper)) -> u64 {
-    mid = lower + { upper - lower } / 2;
-    mid
-};
-");
+    let out = run(&lus_testkit::program!(
+        "the_mid_point_of_a_range_is_the_three_bindings_of_the_reference"
+    ));
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(body(&out, "mid"), MID);
     // Each `+` and each `-` owes its obligation, and `/` that its divisor
@@ -125,12 +97,9 @@ public mid = function (lower: u64, upper: u64, ok: natural(lower) <= natural(upp
 
 #[test]
 fn an_operator_of_one_value_is_a_binding_and_one_of_a_tuple_is_a_match() {
-    let out = run("\
-public compare = function (a: u64, b: u64) -> Decision(natural(a) < natural(b)) {
-    answer = a < b;
-    answer
-};
-");
+    let out = run(&lus_testkit::program!(
+        "an_operator_of_one_value_is_a_binding_and_one_of_a_tuple_is_a_match"
+    ));
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = body(&out, "compare");
     // `<` gives one value, so nothing takes it apart.
@@ -140,12 +109,9 @@ public compare = function (a: u64, b: u64) -> Decision(natural(a) < natural(b)) 
 
 #[test]
 fn the_value_and_the_equation_of_a_sum_are_both_bound() {
-    let out = run("\
-public grow = function (a: u64, b: u64) -> u64 {
-    sum = a + b;
-    sum
-};
-");
+    let out = run(&lus_testkit::program!(
+        "the_value_and_the_equation_of_a_sum_are_both_bound"
+    ));
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = body(&out, "grow");
     // The tuple is taken apart by a `match` with one branch, so the value and
@@ -168,12 +134,9 @@ fn an_operator_gives_its_keys_as_the_value_forms_its_operand_type_computes_to() 
     // A width written as a call is a key of the type all the same, and a key
     // that runs is a value form (`lang.md` 2.15): `equal` is given `Bits64`, and
     // not the call.
-    let out = run("\
-public wide = function () -> Width { .Bits64 };
-public same = function (a: MachineInteger(.Unsigned, wide()), b: MachineInteger(.Unsigned, wide())) -> Decision(a == b) {
-    a == b
-};
-");
+    let out = run(&lus_testkit::program!(
+        "an_operator_gives_its_keys_as_the_value_forms_its_operand_type_computes_to"
+    ));
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = body(&out, "same");
     assert!(body.contains("equal(Unsigned, Bits64, a, b)"), "{body}");
@@ -187,12 +150,9 @@ fn an_operator_that_is_the_whole_value_of_a_binding_takes_its_name() {
     // is `(sum = mid, same = e3) = machine_integer_sum(...);`, so the binding of the source
     // is the binding of the operator and the statement leaves none of its
     // own.
-    let out = run("\
-public grow = function (a: u64, b: u64) -> u64 {
-    total = a + b;
-    total
-};
-");
+    let out = run(&lus_testkit::program!(
+        "an_operator_that_is_the_whole_value_of_a_binding_takes_its_name"
+    ));
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = body(&out, "grow");
     assert!(
@@ -207,12 +167,9 @@ public grow = function (a: u64, b: u64) -> u64 {
 
 #[test]
 fn every_operator_that_is_the_whole_value_of_a_binding_takes_its_name() {
-    let out = run("\
-public scale = function (a: u64) -> u64 {
-    bigger = a * 2;
-    bigger
-};
-");
+    let out = run(&lus_testkit::program!(
+        "every_operator_that_is_the_whole_value_of_a_binding_takes_its_name"
+    ));
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = body(&out, "scale");
     assert!(body.contains("(bigger, same) with"), "{body}");
@@ -221,13 +178,9 @@ public scale = function (a: u64) -> u64 {
 
 #[test]
 fn an_operator_inside_a_larger_value_keeps_the_name_of_its_extern() {
-    let out = run("\
-public twice = function (a: u64) -> u64 { a };
-public use_it = function (a: u64, b: u64) -> u64 {
-    total = twice(a = a + b);
-    total
-};
-");
+    let out = run(&lus_testkit::program!(
+        "an_operator_inside_a_larger_value_keeps_the_name_of_its_extern"
+    ));
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = body(&out, "use_it");
     assert!(
@@ -244,12 +197,9 @@ public use_it = function (a: u64, b: u64) -> u64 {
 fn a_comparison_keeps_the_binding_the_source_wrote() {
     // `<` gives a `Decision`, which a binding may take apart, so its value is the
     // nameless local and the statement of the source stands.
-    let out = run("\
-public compare = function (a: u64, b: u64) -> Decision(natural(a) < natural(b)) {
-    answer = a < b;
-    answer
-};
-");
+    let out = run(&lus_testkit::program!(
+        "a_comparison_keeps_the_binding_the_source_wrote"
+    ));
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = body(&out, "compare");
     assert!(
@@ -262,14 +212,9 @@ public compare = function (a: u64, b: u64) -> Decision(natural(a) < natural(b)) 
 
 #[test]
 fn an_operator_in_a_match_scrutinee_is_bound_in_front_of_the_statement() {
-    let out = run("\
-public pick = function (a: u64, b: u64) -> u64 {
-    match a < b {
-        .Yes { a }
-        .No { b }
-    }
-};
-");
+    let out = run(&lus_testkit::program!(
+        "an_operator_in_a_match_scrutinee_is_bound_in_front_of_the_statement"
+    ));
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = body(&out, "pick");
     assert!(
@@ -280,12 +225,9 @@ public pick = function (a: u64, b: u64) -> u64 {
 
 #[test]
 fn an_operator_in_a_call_argument_is_bound_in_front_of_the_statement() {
-    let out = run("\
-public twice = function (a: u64) -> u64 { a };
-public use_it = function (a: u64, b: u64) -> u64 {
-    twice(a = a + b)
-};
-");
+    let out = run(&lus_testkit::program!(
+        "an_operator_in_a_call_argument_is_bound_in_front_of_the_statement"
+    ));
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = body(&out, "use_it");
     assert!(
@@ -299,10 +241,9 @@ public use_it = function (a: u64, b: u64) -> u64 {
 fn an_operator_in_the_value_of_a_definition_is_a_closed_computation() {
     // No variable of the program is in scope at the top level, so an
     // operator there depends on nothing (`lang.md` 2.2 and 2.15).
-    let out = run("\
-public one: u64 = 1;
-public two: u64 = one + one;
-");
+    let out = run(&lus_testkit::program!(
+        "an_operator_in_the_value_of_a_definition_is_a_closed_computation"
+    ));
     assert_eq!(out.codes(), vec!["LUS2028"]);
 }
 
@@ -312,25 +253,18 @@ public two: u64 = one + one;
 /// points at the value of the binding.
 #[test]
 fn a_closed_block_written_as_an_expression_is_named_whole() {
-    let out = run("\
-public f = function (a: u64) -> u64 {
-    b: u64 = { x: u64 = 3; x + 1 };
-    xor(a, b).result
-};
-");
+    let out = run(&lus_testkit::program!(
+        "a_closed_block_written_as_an_expression_is_named_whole"
+    ));
     assert_eq!(out.codes(), vec!["LUS2028"]);
     let message = &out.diagnostics[0].message;
     assert!(
         message.contains("write `constant { x: u64 = 3; x + 1 }`"),
         "{message}"
     );
-    let out = run("\
-public g = function (a: u64) -> u64 {
-    x: u64 = 3;
-    y = x + 1;
-    xor(a, b = y).result
-};
-");
+    let out = run(&lus_testkit::program!(
+        "a_closed_block_written_as_an_expression_is_named_whole_2"
+    ));
     assert_eq!(out.codes(), vec!["LUS2028"]);
     let message = &out.diagnostics[0].message;
     assert!(message.contains("write `constant { x + 1 }`"), "{message}");
@@ -340,12 +274,9 @@ public g = function (a: u64) -> u64 {
 /// first brace to the last, and `constant` takes it in braces of its own.
 #[test]
 fn a_closed_sum_of_grouped_operands_is_named_with_its_braces() {
-    let out = run("\
-public f = function (a: u64) -> u64 {
-    y: u64 = { 0 } + { 3 };
-    a + y
-};
-");
+    let out = run(&lus_testkit::program!(
+        "a_closed_sum_of_grouped_operands_is_named_with_its_braces"
+    ));
     assert_eq!(out.codes(), vec!["LUS2028"]);
     let message = &out.diagnostics[0].message;
     assert!(
@@ -358,22 +289,18 @@ public f = function (a: u64) -> u64 {
 /// for the type a later branch gives (`lang.md` 2.3 and 2.6).
 #[test]
 fn a_literal_in_a_first_branch_takes_the_type_a_later_branch_gives() {
-    let out = run("\
-public f = function (a: u64, x: u64) -> u64 {
-    y = match a < x { .Yes { 0 } .No { x } };
-    y
-};
-");
+    let out = run(&lus_testkit::program!(
+        "a_literal_in_a_first_branch_takes_the_type_a_later_branch_gives"
+    ));
     assert_eq!(out.codes(), Vec::<String>::new());
 }
 
 #[test]
 fn a_definition_with_no_declared_type_takes_the_type_of_its_value() {
     // The checker computes the sum, and the value settles the type.
-    let out = run("\
-public one: u64 = 1;
-public two = constant { one + one };
-");
+    let out = run(&lus_testkit::program!(
+        "a_definition_with_no_declared_type_takes_the_type_of_its_value"
+    ));
     assert_eq!(out.codes(), Vec::<String>::new());
     assert!(
         out.dump.contains("two : MachineInteger(Unsigned, Bits64)"),
@@ -384,14 +311,9 @@ public two = constant { one + one };
 
 #[test]
 fn an_operator_in_a_branch_body_is_bound_in_front_of_that_body() {
-    let out = run("\
-public pick = function (a: u64, b: u64, c: u64) -> u64 {
-    match a < b {
-        .Yes { a + c }
-        .No { b }
-    }
-};
-");
+    let out = run(&lus_testkit::program!(
+        "an_operator_in_a_branch_body_is_bound_in_front_of_that_body"
+    ));
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = body(&out, "pick");
     // The binding stands inside the branch and not in front of the `match`.
@@ -403,14 +325,9 @@ public pick = function (a: u64, b: u64, c: u64) -> u64 {
 
 #[test]
 fn an_operator_in_an_else_body_is_bound_in_front_of_that_body() {
-    let out = run("\
-public pick = function (a: u64, b: u64, c: u64) -> u64 {
-    .Yes = a < b else {
-        .No { b + c }
-    };
-    a
-};
-");
+    let out = run(&lus_testkit::program!(
+        "an_operator_in_an_else_body_is_bound_in_front_of_that_body"
+    ));
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = body(&out, "pick");
     assert!(
@@ -424,13 +341,9 @@ fn an_operator_in_the_first_value_of_a_loop_state_belongs_to_the_statement() {
     // The first value stands outside the loop, so its operator is bound in
     // front of the statement the loop is, and the loop starts at the
     // variable that value makes (`lang.md` 2.14).
-    let out = run("\
-public walk = function (a: u64, b: u64) -> u64 {
-    loop (upper: u64 = a + b) unbounded {
-        upper
-    }
-};
-");
+    let out = run(&lus_testkit::program!(
+        "an_operator_in_the_first_value_of_a_loop_state_belongs_to_the_statement"
+    ));
     assert_eq!(out.codes(), Vec::<String>::new());
     let made = body(&out, "walk");
     assert!(
@@ -451,12 +364,9 @@ public walk = function (a: u64, b: u64) -> u64 {
 fn an_operator_in_the_last_expression_is_bound_after_the_statements() {
     // `lang.md` 2.12: the operators of the last expression are bound in
     // front of it, after the block's own statements, so the sum sees `c`.
-    let out = run("\
-public grow = function (a: u64, b: u64) -> u64 {
-    c = b;
-    a + c
-};
-");
+    let out = run(&lus_testkit::program!(
+        "an_operator_in_the_last_expression_is_bound_after_the_statements"
+    ));
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = body(&out, "grow");
     assert!(
@@ -474,13 +384,9 @@ fn a_block_with_no_statement_is_bound_in_front_of_the_statement_it_stands_in() {
     // `{ a + b }` groups: it has no statement, so it is no hoist point of its
     // own, and the sum is bound in front of the call it is an argument of
     // (`lang.md` 2.12).
-    let out = run("\
-public twice = function (a: u64) -> u64 { a };
-public use_it = function (a: u64, b: u64) -> u64 {
-    total = twice(a = { a + b });
-    total
-};
-");
+    let out = run(&lus_testkit::program!(
+        "a_block_with_no_statement_is_bound_in_front_of_the_statement_it_stands_in"
+    ));
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = body(&out, "use_it");
     assert!(
@@ -499,13 +405,9 @@ public use_it = function (a: u64, b: u64) -> u64 {
 fn a_block_with_a_statement_is_a_hoist_point_of_its_own() {
     // A block with a statement inside an argument binds its own operators,
     // after that statement, and nothing of it goes in front of the call.
-    let out = run("\
-public twice = function (a: u64) -> u64 { a };
-public use_it = function (a: u64, b: u64) -> u64 {
-    total = twice(a = { c = b; a + c });
-    total
-};
-");
+    let out = run(&lus_testkit::program!(
+        "a_block_with_a_statement_is_a_hoist_point_of_its_own"
+    ));
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = body(&out, "use_it");
     assert!(
@@ -524,11 +426,9 @@ public use_it = function (a: u64, b: u64) -> u64 {
 fn a_comparison_in_a_type_is_its_claim() {
     // `a + a` in a claim is the sum of the numbers, and `<=` there is `NaturalLessOrEqual`
     // of them (`lang.md` 2.12).
-    let out = run("\
-public good = function (a: u64, ok: a + a <= a) -> u64 {
-    a
-};
-");
+    let out = run(&lus_testkit::program!(
+        "a_comparison_in_a_type_is_its_claim"
+    ));
     assert_eq!(out.codes(), Vec::<String>::new());
 }
 
@@ -536,23 +436,17 @@ public good = function (a: u64, ok: a + a <= a) -> u64 {
 fn an_operator_in_an_erased_argument_is_its_call_where_it_stands() {
     // `x` is written `ghost`, so its argument stands in an erased position
     // (`lang.md` 1.2), where the sum is its extern's call, erased with it.
-    let out = run("\
-public lemma = function (x: ghost u64, y: u64) -> u64 { y };
-public good = function (a: u64) -> u64 {
-    lemma(y = a, x = a + a)
-};
-");
+    let out = run(&lus_testkit::program!(
+        "an_operator_in_an_erased_argument_is_its_call_where_it_stands"
+    ));
     assert_eq!(out.codes(), Vec::<String>::new());
 }
 
 #[test]
 fn an_operator_in_the_declared_type_of_a_binding_is_a_claim_over_numbers() {
-    let out = run("\
-public good = function (a: u64, ok: a <= a) -> u64 {
-    same: a <= a = ok;
-    a
-};
-");
+    let out = run(&lus_testkit::program!(
+        "an_operator_in_the_declared_type_of_a_binding_is_a_claim_over_numbers"
+    ));
     assert_eq!(out.codes(), Vec::<String>::new());
 }
 
@@ -561,12 +455,9 @@ fn an_operator_as_the_erased_value_of_a_binding_is_not_bound_in_front() {
     // The binding is a statement that runs: a sum bound in front of it would
     // run for a value nothing uses, so it stands where it is written
     // (`lang.md` 2.12).
-    let out = run("\
-public good = function (a: u64) -> u64 {
-    p: ghost u64 = a + a;
-    a
-};
-");
+    let out = run(&lus_testkit::program!(
+        "an_operator_as_the_erased_value_of_a_binding_is_not_bound_in_front"
+    ));
     assert_eq!(out.codes(), Vec::<String>::new());
 }
 
@@ -575,37 +466,25 @@ fn an_operator_in_a_block_of_an_erased_position_is_bound_in_front_of_its_stateme
     // The block has statements of its own, erased with it, so each sum is
     // bound in front of one of them and nothing runs (`lang.md` 2.12): in
     // the erased value of a binding, and in a type.
-    let out = run("\
-public good = function (a: u64) -> u64 {
-    p: ghost u64 = { z: u64 = a + a; z + a };
-    a
-};
-public typed = function (a: u64, ok: natural({ z: u64 = a + a; z }) <= natural(a)) -> u64 {
-    a
-};
-");
+    let out = run(&lus_testkit::program!(
+        "an_operator_in_a_block_of_an_erased_position_is_bound_in_front_of_its_statement"
+    ));
     assert_eq!(out.codes(), Vec::<String>::new());
 }
 
 #[test]
 fn an_operand_that_is_not_a_machine_integer_is_a_type_mismatch() {
-    let out = run("\
-public bad = function (a: u64, n: Natural) -> u64 {
-    sum = a + n;
-    sum
-};
-");
+    let out = run(&lus_testkit::program!(
+        "an_operand_that_is_not_a_machine_integer_is_a_type_mismatch"
+    ));
     assert_eq!(out.codes(), vec!["LUS2001"]);
 }
 
 #[test]
 fn a_comparison_where_a_machine_integer_is_expected_is_a_type_mismatch() {
-    let out = run("\
-public bad = function (a: u64, b: u64) -> u64 {
-    answer = a < b;
-    answer
-};
-");
+    let out = run(&lus_testkit::program!(
+        "a_comparison_where_a_machine_integer_is_expected_is_a_type_mismatch"
+    ));
     assert_eq!(out.codes(), vec!["LUS2001"]);
     let found = out.field("found");
     assert!(
@@ -620,13 +499,9 @@ public bad = function (a: u64, b: u64) -> u64 {
 
 #[test]
 fn the_equation_of_a_sum_is_a_hypothesis_of_every_later_hole() {
-    let out = run("\
-public lemma = function (x: u64, y: u64, proof: natural(y) <= natural(x)) -> u64 { x };
-public use_it = function (a: u64, b: u64) -> u64 {
-    sum = a + b;
-    lemma(x = sum, y = a)
-};
-");
+    let out = run(&lus_testkit::program!(
+        "the_equation_of_a_sum_is_a_hypothesis_of_every_later_hole"
+    ));
     assert_eq!(out.codes(), Vec::<String>::new());
     // The obligation of `+` itself, and then the hole of the call.
     assert_eq!(
@@ -649,42 +524,35 @@ public use_it = function (a: u64, b: u64) -> u64 {
 
 #[test]
 fn a_string_literal_is_the_address_of_a_str_of_the_module_effects() {
-    let out = run("\
-Text = std.effects.Text;
-Pointer = std.memory.Pointer;
-
-public greeting: Pointer(Text) = \"hello\";
-");
+    let out = run(&lus_testkit::program!(
+        "a_string_literal_is_the_address_of_a_str_of_the_module_effects"
+    ));
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(body(&out, "greeting"), "\"hello\"");
 }
 
 #[test]
 fn the_escapes_of_a_string_literal_are_resolved() {
-    let out = run("\
-Text = std.effects.Text;
-Pointer = std.memory.Pointer;
-
-public lines: Pointer(Text) = \"a\\nb\\t\\\\\\\"\\x41\\0\";
-");
+    let out = run(&lus_testkit::program!(
+        "the_escapes_of_a_string_literal_are_resolved"
+    ));
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(body(&out, "lines"), "\"a\\nb\\t\\\\\\\"A\\0\"");
 }
 
 #[test]
 fn a_string_literal_where_a_machine_integer_is_expected_is_a_type_mismatch() {
-    let out = run("\
-Text = std.effects.Text;
-Pointer = std.memory.Pointer;
-
-public bad: u64 = \"hello\";
-");
+    let out = run(&lus_testkit::program!(
+        "a_string_literal_where_a_machine_integer_is_expected_is_a_type_mismatch"
+    ));
     assert_eq!(out.codes(), vec!["LUS2001"]);
 }
 
 #[test]
 fn a_string_literal_with_no_effects_module_in_the_run_has_no_type() {
-    let out = without_effects("public bad: Natural = \"hello\";\n");
+    let out = without_effects(&lus_testkit::program!(
+        "without_effects/a_string_literal_with_no_effects_module_in_the_run_has_no_type"
+    ));
     assert_eq!(out.codes(), vec!["LUS1004"]);
     assert_eq!(out.field("name"), vec!["Text".to_string()]);
     assert_eq!(out.field("where"), vec!["effects".to_string()]);

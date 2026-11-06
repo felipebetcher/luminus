@@ -1,0 +1,5 @@
+public external sized: ghost (count: Natural = _, items: ArrayList(Natural, count));
+public v: ArrayList(Natural, sized.count) = sized.items;
+public f: function (a: u64) -> u64 = function (a) { a };
+public g = function (a: u64) -> u64 { h = function h(a: u64) -> u64 { h(a) }; h(a) };
+public bad: Natural = sized.lens;

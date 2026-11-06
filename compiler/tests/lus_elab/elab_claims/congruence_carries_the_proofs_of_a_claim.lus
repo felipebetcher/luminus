@@ -1,0 +1,10 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+Small = proposition type (n: Natural) { Small };
+pick = function (n: Natural = _, proof: Small(n)) -> List(Natural) {
+    match n { .Zero { .Nil } .Successor(m) { .Prepend(m, .Nil) } }
+};
+same = function (i: Natural = _, j: Natural = _, p: Small(i), q: Small(j), e: i == j)
+    -> pick(p) == pick(q) { _ };
+also = function (i: Natural = _, p: Small(i), q: Small(i)) -> pick(p) == pick(q) { .Reflexivity };

@@ -1,0 +1,11 @@
+(Pointer) = std.memory;
+public read = function (n: constant u64) -> (got: u64, same: got == n) {
+    p = n.pointer;
+    (got = p.dereference)
+};
+public twice = function (n: constant u64) -> u64 {
+    p = n.pointer;
+    q = n.pointer;
+    one: Equal(p, q) = .Reflexivity;
+    p.dereference
+};

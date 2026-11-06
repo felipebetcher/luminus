@@ -1,0 +1,5 @@
+go = function (v: Outer, w: Pair(Two, Two), t: Two) -> Two {
+    mutable v.inner = w;
+    mutable v.inner.left = t;
+    v.inner.left
+};

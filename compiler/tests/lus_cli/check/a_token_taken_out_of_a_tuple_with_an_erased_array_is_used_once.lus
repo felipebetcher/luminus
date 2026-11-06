@@ -1,0 +1,27 @@
+(Pointer, Access) = std.memory;
+swapped = function (a0: Pointer(Array(u64, 4)), a0_access: Access(a0, [.Uninitialized; 4]),
+                    b0: Pointer(Array(u64, 4)), b0_access: Access(b0, [.Uninitialized; 4]))
+    -> (a: Pointer(Array(u64, 4)), b: Pointer(Array(u64, 4)), ac: ghost Array(u64, 4), a_access: Access(a, ac),
+        bc: ghost Array(u64, 4), b_access: Access(b, bc)) {
+    done: (
+        a: Pointer(Array(u64, 4)),
+        b: Pointer(Array(u64, 4)),
+        ac: ghost Array(u64, 4),
+        a_access: Access(a, ac),
+        bc: ghost Array(u64, 4),
+        b_access: Access(b, bc),
+    ) = loop (
+        r: u64 = 0,
+        a = a0,
+        b = b0,
+        a_access: Access(a, [.Uninitialized; 4]) = a0_access,
+        b_access: Access(b, [.Uninitialized; 4]) = b0_access,
+    ) {
+        .Yes = r < 10 else {
+            .No { (a, b, ac = [.Uninitialized; 4], a_access = a_access, bc = [.Uninitialized; 4], b_access = b_access) }
+        };
+        self(r = r + 1, a = b, b = a, a_access = b_access, b_access = a_access)
+    };
+    (a, b, ac = ac, a_access = x, bc = bc, b_access = z) = done;
+    (a, b, ac = ac, a_access = x, bc = bc, b_access = z)
+};

@@ -1,0 +1,11 @@
+(Host, exit, Exited) = std.effects;
+
+main = function (host: Host(.Nil)) -> Exited {
+    data: Array(u64, 100000) = [7; 100000];
+    mutable data[99999] = 3;
+    mutable data[5] = 4;
+    mutable data[99999] = 2;
+    (sum = some) = add_wrap(a = data[99999], b = data[5]);
+    (sum = status) = add_wrap(a = some, b = data[6]);
+    exit(status)
+};

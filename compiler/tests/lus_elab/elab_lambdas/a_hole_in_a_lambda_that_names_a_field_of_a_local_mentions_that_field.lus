@@ -1,0 +1,8 @@
+(Natural, Equal, Objective) = std.prelude;
+(u64, natural_sum) = std.machine;
+(View, Token, Fact, In, ViewLe, At, at_elimination, at_step) = std.atomic;
+(Inside, family, apply, run, lemma, Sealed, Open) = std.atomic;
+external proves: tracked function (x: Natural, f: function (y: Natural) -> x == x) -> Fact;
+open = tracked function (v: View, pair: (n: Natural, seen: In(v))) -> Fact {
+    proves(x = pair.n, f = function (y) { _ })
+};

@@ -4,7 +4,7 @@
 //! no `cast`.
 
 use crate::elab_lib;
-use elab_lib::{Out, PRELUDE, as_written, files, main};
+use elab_lib::{Out, as_written, files, main};
 
 /// The run reports one LUS1004, for `name` of `module`.
 fn lacks(out: &Out, name: &str, module: &str) {
@@ -15,30 +15,26 @@ fn lacks(out: &Out, name: &str, module: &str) {
 
 #[test]
 fn a_list_literal_needs_the_list_of_the_prelude() {
-    let out = main("public f = function (n: Natural) -> Natural { [n; n] };\n");
+    let out = main(&lus_testkit::program!(
+        "a_list_literal_needs_the_list_of_the_prelude"
+    ));
     lacks(&out, "List", "prelude");
 }
 
 #[test]
 fn the_step_ref_needs_the_ref_of_memory() {
-    let out =
-        main("public f = function (x: Natural) -> Natural {\n    p = x.pointer;\n    x\n};\n");
+    let out = main(&lus_testkit::program!(
+        "the_step_ref_needs_the_ref_of_memory"
+    ));
     lacks(&out, "Pointer", "memory");
 }
 
 /// The library has `Array` and no `Pointer`.
 #[test]
 fn a_write_through_an_index_needs_the_ref_of_memory() {
-    let prelude = format!(
-        "{PRELUDE}public external Array: function (T: linear Type, n: Natural) -> linear Type;\n"
-    );
-    let out = files(&[
-        ("lib/prelude.lus", &prelude),
-        (
-            "main.lus",
-            "public f = function (a: Array(Natural, 2), i: u64, n: Natural) -> Natural {\n    mutable a[i] = n;\n    n\n};\n",
-        ),
-    ]);
+    let out = files(&lus_testkit::program_files!(
+        "a_write_through_an_index_needs_the_ref_of_memory"
+    ));
     lacks(&out, "Pointer", "memory");
 }
 
@@ -47,27 +43,8 @@ fn a_write_through_an_index_needs_the_ref_of_memory() {
 /// prelude, which this library does not declare (`lang.md` 4.6).
 #[test]
 fn a_token_found_by_a_proof_of_its_argument_needs_the_cast_of_the_prelude() {
-    let out = as_written(&[
-        (
-            "lib/prelude.lus",
-            "public Unit = ghost type { public Unit };\n\
-             public Equal = type (T: Type = _, left: T, right: T) {\n\
-             \x20   public Reflexivity: Self(left, left),\n\
-             };\n\
-             public Natural = type {\n\
-             \x20   public Zero,\n\
-             \x20   public Successor(predecessor: Self),\n\
-             };\n",
-        ),
-        ("lib/machine.lus", ""),
-        (
-            "main.lus",
-            "public external Tok: function (n: Natural) -> tracked Type;\n\
-             public external spend: function (n: Natural, t: Tok(n)) -> Unit;\n\
-             public f = function (a: Natural, b: Natural, same: a == b, t: Tok(a)) -> Unit {\n\
-             \x20   spend(n = b)\n\
-             };\n",
-        ),
-    ]);
+    let out = as_written(&lus_testkit::program_files!(
+        "a_token_found_by_a_proof_of_its_argument_needs_the_cast_of_the_prelude"
+    ));
     lacks(&out, "cast", "prelude");
 }

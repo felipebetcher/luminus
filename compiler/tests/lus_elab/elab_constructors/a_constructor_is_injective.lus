@@ -1,0 +1,4 @@
+main = function (a: u64 = _, b: u64 = _, h: Option.Some(value = a) == Option.Some(value = b))
+    -> a == b {
+    _
+};

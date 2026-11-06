@@ -1,0 +1,20 @@
+public external Natural: ghost Type;
+public external Unit: free Type;
+public natural_sum = function (a: Natural, b: Natural) -> Natural {
+    match a {
+        .zero { b }
+        .successor(a1) { .successor(self(a1, b)) }
+    }
+};
+public half = function (n: Natural) -> Natural {
+    match n {
+        .zero { .zero }
+        .successor(n1) {
+            match n1 {
+                .zero { .zero }
+                .successor(n2) { .successor(self(n2)) }
+            }
+        }
+    }
+};
+public Equal = type (T: Type = _, left: T, right: T) { public Reflexivity: Self(left, left) };

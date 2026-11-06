@@ -1,0 +1,13 @@
+odd: function (n: Natural) -> Natural;
+even = function (n: Natural) -> Natural {
+    match n {
+        .zero { .zero }
+        .successor(n1) { odd(n) }
+    }
+};
+odd = function (n: Natural) -> Natural {
+    match n {
+        .zero { .zero }
+        .successor(n1) { even(n1) }
+    }
+};

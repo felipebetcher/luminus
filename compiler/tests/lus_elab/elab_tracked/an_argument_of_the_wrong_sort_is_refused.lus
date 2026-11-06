@@ -1,0 +1,4 @@
+(Token, Fact, Part, Access, make, take, freeze, spend, pass, Box, List, Two) = std.tokens;
+Holder = type (P: tracked Type) { Holder(inside: ghost P) };
+external fits: Holder(Token);
+external wrong: Holder(u64);

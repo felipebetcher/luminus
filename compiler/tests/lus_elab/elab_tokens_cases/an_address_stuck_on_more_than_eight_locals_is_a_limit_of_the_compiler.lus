@@ -1,0 +1,23 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+public external peek: function (at: Pointer(u64), c: Content(u64), access: Access(at, c, part = _))
+    -> (value: u64, access);
+pick = function (first: Pointer(u64), second: Pointer(u64), x: ghost u64, y: ghost u64,
+                 left: Access(first, x, part = _), right: Access(second, y, part = _),
+                 is_second: Decision(natural(x) < natural(y)))
+    -> (larger: Pointer(u64),
+        same: Equal(larger, match is_second { .Yes { second } .No { first } }),
+        left, right) {
+    match is_second {
+        .Yes { (larger = second, same = .Reflexivity) }
+        .No { (larger = first, same = .Reflexivity) }
+    }
+};
+public deep = function (first: Pointer(u64), second: Pointer(u64), x: ghost u64, y: ghost u64,
+                    left: Access(first, x), right: Access(second, y), d9: Decision(natural(x) < natural(y)), d8: Decision(natural(x) < natural(y)), d7: Decision(natural(x) < natural(y)), d6: Decision(natural(x) < natural(y)), d5: Decision(natural(x) < natural(y)), d4: Decision(natural(x) < natural(y)), d3: Decision(natural(x) < natural(y)), d2: Decision(natural(x) < natural(y)), d1: Decision(natural(x) < natural(y)),)
+    -> (value: u64, left, right) {
+    at = match d1 { .Yes { match d2 { .Yes { match d3 { .Yes { match d4 { .Yes { match d5 { .Yes { match d6 { .Yes { match d7 { .Yes { match d8 { .Yes { match d9 { .Yes { second } .No { first } } } .No { first } } } .No { first } } } .No { first } } } .No { first } } } .No { first } } } .No { first } } } .No { first } } } .No { first } };
+    (value = got) = peek(at);
+    (value = got)
+};

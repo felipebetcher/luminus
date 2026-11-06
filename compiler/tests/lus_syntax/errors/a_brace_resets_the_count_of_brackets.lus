@@ -1,0 +1,6 @@
+second = function (a: u64) -> u64 {
+    row = [a a;
+    a
+};
+
+third = 1;

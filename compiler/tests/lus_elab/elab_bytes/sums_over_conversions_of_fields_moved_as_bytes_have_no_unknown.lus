@@ -1,0 +1,26 @@
+(Pointer, Part, Access, size, align, Aligned) = std.memory;
+bytes = std.bytes;
+(Valid) = std.bytes;
+public external fill: function (n: Natural, at: Pointer(Array(Byte, n)), cells: ghost Array(Byte, n),
+                           access: Access(at, cells))
+    -> (values: ghost Array(Byte, n), access: Access(at, values));
+public external fill_word: function (at: Pointer(Array(Byte, size(u64))),
+                                cells: ghost Array(Byte, size(u64)), access: Access(at, cells))
+    -> (values: ghost Array(Byte, size(u64)), valid: Valid(u64, values),
+        kept: bytes.Kept(u64, values, 1), access: Access(at, values));
+public external peek: function (at: Pointer(u64), held: ghost u64, part: Part, access: Access(at, held, part))
+    -> (count: u64, access);
+(Host, exit, Exited) = std.effects;
+Entry = type { Entry(kind: u8, count: u64, flag: u8) };
+public main = function (host: Host(.Nil)) -> Exited {
+    first: Entry = .Entry(kind = 3, count = 40, flag = 1);
+    second: Entry = .Entry(kind = 0, count = 0, flag = 0);
+    bytes.copy_bytes(
+        count = 24,
+        source = bytes.bytes_of(at = first.pointer),
+        target = bytes.bytes_of(at = second.pointer),
+    );
+    (to = kind) = convert(x = second.kind, sign = .Unsigned, width = .Bits64);
+    (to = flag) = convert(x = second.flag, sign = .Unsigned, width = .Bits64);
+    exit(status = kind + second.count + flag)
+};

@@ -1,0 +1,7 @@
+memory = std.memory;
+(Pointer, Access) = std.memory;
+public probe = function (T: Type, at: Pointer(T), x: ghost T, access: Access(at, x, part = _))
+    -> (fact: memory.Aligned(T, at), access) {
+    fact: memory.Aligned(T, at) = _;
+    (fact)
+};

@@ -1,0 +1,11 @@
+(Pointer, Access) = std.memory;
+memory = std.memory;
+bytes = std.bytes;
+public four = function () -> Array(u8, 4) {
+    ys: Array(u8, 4) = [1, 2, 3, 4];
+    ys
+};
+public zeros = function () -> Array(u8, 4) {
+    zs: Array(u8, 4) = [0; 4];
+    zs
+};

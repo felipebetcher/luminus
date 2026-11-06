@@ -1,0 +1,7 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+public f = function (a: u64, x: u64) -> u64 {
+    y: u64 = match a == 1 { .Yes { 0 } .No { 1 } } % 3;
+    y
+};

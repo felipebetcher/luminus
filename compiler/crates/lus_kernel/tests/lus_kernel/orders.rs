@@ -121,12 +121,6 @@ fn flag() -> String {
         .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()))
 }
 
-/// `text` with `from` written as `to`, once.
-fn edited(text: &str, from: &str, to: &str) -> String {
-    assert_eq!(text.matches(from).count(), 1, "`{from}` once in the text");
-    text.replacen(from, to, 1)
-}
-
 /// The constructors of `MemoryOrder` of `atomic.lus`.
 fn orders(signature: &Signature) -> [CtorId; 5] {
     let builtins = signature.builtins();
@@ -229,45 +223,11 @@ fn a_store_at_an_order_that_acquires_is_refused() {
     assert_eq!(refused, vec![("set".to_string(), Why::Order)]);
 }
 
-/// `examples/flag.lus` with the order of the load a key of `wait`, which
-/// `main` gives through `waits`, whose key is passed on to `wait`.
+/// The program `keyed_flag`: `examples/flag.lus` with the order of the load
+/// a key of `wait`, which `main` gives through `waits`, whose key is passed
+/// on to `wait`.
 fn keyed_flag() -> String {
-    let text = edited(
-        &flag(),
-        "    mask: Mask(thread, bound),\n) -> (stake, seen, mask) {",
-        "    mask: Mask(thread, bound),\n    o: constant atomic.Order,\n) -> (stake, seen, mask) {",
-    );
-    let text = edited(
-        &text,
-        "atomic.load(at, order = .Acquire)",
-        "atomic.load(at, order = o)",
-    );
-    let text = edited(
-        &text,
-        "    wait(at = done.pointer);",
-        "    waits(at = done.pointer, o = .Acquire);",
-    );
-    let at = text.find("main = function").expect("`main` in the text");
-    let (before, after) = text.split_at(at);
-    format!(
-        "{before}waits = function (\n\
-         \x20   at: Pointer(u64),\n\
-         \x20   id: Name,\n\
-         \x20   name: Name,\n\
-         \x20   thread: ThreadId,\n\
-         \x20   bound: Bound,\n\
-         \x20   shared: Invariant(name, Flag(at, id), .Atomic, 1),\n\
-         \x20   above: Below(1, bound),\n\
-         \x20   stake: Stake(name, _),\n\
-         \x20   seen: Seen(at, id, _),\n\
-         \x20   mask: Mask(thread, bound),\n\
-         \x20   o: constant atomic.Order,\n\
-         ) -> (stake, seen, mask) {{\n\
-         \x20   wait(at, above = above, o = o)\n\
-         }};\n\
-         \n\
-         {after}"
-    )
+    lus_testkit::program!("keyed_flag")
 }
 
 #[test]

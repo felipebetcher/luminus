@@ -1,0 +1,19 @@
+(Host, exit, Exited) = std.effects;
+
+pick = function (o: Option(u64)) -> u64 {
+    match o {
+        .Some as whole {
+            xs: Array(u64, 2) = [1, 2];
+            ys: Array(Option(u64), 3) = [whole; 3];
+            zs: Array(Option(u64), 2) = [whole, .None];
+            xs[0]
+        }
+        .None { 0 }
+    }
+};
+
+main = function (host: Host(.Nil)) -> Exited {
+    inputs: Array(u64, 2) = [1, 2];
+    i = inputs[0];
+    exit(status = pick(o = .Some(value = i)))
+};

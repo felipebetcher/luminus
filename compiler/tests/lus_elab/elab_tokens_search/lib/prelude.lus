@@ -1,0 +1,14 @@
+public Natural = type { public Zero, public Successor(predecessor: Self) };
+public Unit = free type { public Unit };
+public Bool = free type { public False, public True };
+public Equal = type (T: Type = _, left: T, right: T) { public Reflexivity: Self(left, left) };
+public sym = function (T: Type = _, a: T = _, b: T = _, equal: a == b) -> b == a {
+    match equal { .Reflexivity { .Reflexivity } }
+};
+public trans = function (T: Type = _, a: T = _, b: T = _, c: T = _, ab: a == b, bc: b == c) -> a == c {
+    match bc { .Reflexivity { ab } }
+};
+public cong = function (A: Type = _, B: Type = _, f: ghost function (x: A) -> B, a: A = _, b: A = _, equal: a == b)
+    -> f(a) == f(b) {
+    match equal { .Reflexivity { .Reflexivity } }
+};

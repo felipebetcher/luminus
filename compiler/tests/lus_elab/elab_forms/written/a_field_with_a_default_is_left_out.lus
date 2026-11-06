@@ -1,0 +1,3 @@
+external k: Natural;
+external empty: ArrayList(Natural, k);
+public sized: ghost (count: Natural = _, items: ArrayList(Natural, count), more: Natural) = (empty, k);

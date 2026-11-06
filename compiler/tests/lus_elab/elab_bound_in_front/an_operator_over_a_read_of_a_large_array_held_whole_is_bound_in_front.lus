@@ -1,0 +1,14 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+public Cell = (x: u32, y: u64);
+public Mixed = type { public Pairs(head: u8, p: Array(Cell, 700)), public Bytes(b: Array(u8, 1366)) };
+public pick = function (m: Mixed) -> u64 {
+    match m {
+        .Pairs(head, p) {
+            (to = w) = convert(x = head, sign = .Unsigned, width = .Bits64);
+            xor(a = w, b = p[0].y).result
+        }
+        .Bytes { 0 }
+    }
+};

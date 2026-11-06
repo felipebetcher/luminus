@@ -1,0 +1,11 @@
+(Pointer, Access) = std.memory;
+memory = std.memory;
+bytes = std.bytes;
+(Valid, Unaligned) = std.bytes;
+public Pair = type { public Pair(low: u8, high: u32), };
+public Proved = type { public Proved(n: u64, small: natural(n) < 10), };
+public Held = type (at: Pointer(u64)) { public Held(n: u64, access: Access(at, .Initialized(n))), };
+public Shape = type { public Dot, public Line(length: u8), public Box(width: u32, height: u32), };
+public Link = type { public Null, public At(at: Pointer(u64)), };
+public Checked = type { public Sure(n: u8, small: natural(n) < 10), public Not, };
+public proof = function () -> Valid(Option(Pointer(u8)), bytes.to_bytes(Link.Null)) { _ };

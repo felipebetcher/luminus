@@ -1,0 +1,2 @@
+public Unit = ghost type { public Unit };
+public external Objective: function (P: tracked Type) -> ghost Type;

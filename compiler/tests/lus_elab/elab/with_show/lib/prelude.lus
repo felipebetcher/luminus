@@ -1,0 +1,25 @@
+public Natural = type { public Zero, public Successor(predecessor: Self) };
+public List = ghost type (T: Type) { public Nil, public Prepend(head: T, tail: Self(T)) };
+public Equal = type (T: Type = _, left: T, right: T) { public Reflexivity: Self(left, left) };
+public Colour = free type { public Red, public Blue };
+public Flag = free type { public Red, public Green };
+public natural_sum = function (a: Natural, b: Natural) -> Natural {
+    match a {
+        .Zero { b }
+        .Successor(a1) { .Successor(self(a1, b)) }
+    }
+};
+public length = function (T: Type = _, items: List(T)) -> Natural {
+    match items {
+        .Nil { .Zero }
+        .Prepend(_, tail) { .Successor(self(tail)) }
+    }
+};
+public append = function (T: Type = _, left: List(T), right: List(T)) -> List(T) {
+    match left {
+        .Nil { right }
+        .Prepend(head, tail) { .Prepend(head, self(tail, right)) }
+    }
+};
+public one = function (n: Natural) -> Natural { n };
+public other = function (n: Natural) -> Natural { .Successor(n) };

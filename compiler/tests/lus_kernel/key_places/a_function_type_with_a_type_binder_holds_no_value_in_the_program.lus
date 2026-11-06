@@ -1,0 +1,1 @@
+f = function (k: ghost function (T: Type, x: T) -> T, a: u64) -> u64 { a };

@@ -1,0 +1,13 @@
+(Valid, Reads, whole, BoundedRep, OnCells) = std.bytes;
+(size) = std.memory;
+public read_cells_make_valid_array = function (
+    T: free Type, n: Natural, bytes: List(Content(Byte)), cells: List(Content(T)),
+    long: length(cells) == n,
+    keeps: whole(layout(Array(T, n))) == .Yes,
+    bytes_long: length(bytes) == size(Array(T, n)),
+    filled: FilledCells(cells),
+    bounded: OnCells(function (cell) { BoundedRep(layout(T), cell) }, rep_cells(cells)),
+    read: Reads(layout(Array(T, n)), rep_cells(cells), bytes, 0),
+) -> Valid(Array(T, n), bytes) {
+    .Valid(cells, keeps, bytes_long, filled, bounded, read)
+};

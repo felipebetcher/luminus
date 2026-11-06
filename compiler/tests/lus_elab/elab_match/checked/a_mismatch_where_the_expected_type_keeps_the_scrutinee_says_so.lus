@@ -1,0 +1,6 @@
+f = ghost function (a: Natural, b: Natural, i: Is(a + b) = _) -> i == i {
+    match a + b {
+        .Zero { a }
+        .Successor(k) { .Reflexivity }
+    }
+};

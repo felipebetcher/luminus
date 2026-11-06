@@ -1,0 +1,6 @@
+memory = std.memory;
+(Pointer, Part, Access, Region, heap) = std.memory;
+(Keeper, Rack, Point, odd, plain) = std.shelf;
+public external f: function (T: linear Type, n: Natural, cells: List(Content(T)),
+    whole: length(cells) == n, m: Natural, more: List(Content(T)), other: length(more) == m,
+    at: Pointer(Array(T, n + m)), access: Access(at, append(cells, more))) -> (access);

@@ -1,0 +1,1 @@
+public same: shift_left(a = 200, b = 1, sign = .Unsigned, width = .Bits8).result == 144 = .Reflexivity;

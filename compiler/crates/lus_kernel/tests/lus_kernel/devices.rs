@@ -26,36 +26,6 @@ const BYTES: &str = include_str!("../../../../../std/bytes.lus");
 const GHOST: &str = include_str!("../../../../../std/logical.lus");
 const INVARIANT: &str = include_str!("../../../../../std/invariant.lus");
 
-/// Two registers, a function that takes the `Device` of one and gives it
-/// back, two functions that a test rewrites, and `main`.
-const PROGRAM: &str = "\
-(Event, Host, Blocking) = std.effects;
-(Pointer) = std.memory;
-(Device) = std.device;
-device = std.device;
-
-public external UART0: Pointer(u64);
-public external UART1: Pointer(u64);
-
-send = function (byte: u64, held: Device(UART0)) -> (held) {
-    device.write(at = UART0, value = byte);
-};
-
-keep = function (held: Device(UART0)) -> (held: Device(UART0)) {
-    (held)
-};
-
-second = function (may: ghost Blocking, host: Host(.Nil)) -> (host: Host(_)) {
-    (host)
-};
-
-public main = function (host: Host(.Nil)) -> (host: Host(_)) {
-    send(byte = 65);
-    seen = device.read(at = UART0).got;
-    device.write(at = UART1, value = seen);
-};
-";
-
 /// The files of a run, held in memory.
 struct Memory {
     map: MemoryFiles,
@@ -102,7 +72,7 @@ type Change<'a> = &'a (dyn Fn(&mut TermStore, &mut Signature, Find) + Sync);
 /// with the reason, once `change` has rewritten its terms. The elaborator
 /// and the passes over the core accept the program as it is written.
 fn kernel_says(change: Change) -> Vec<(String, Why)> {
-    kernel_says_of(PROGRAM, change)
+    kernel_says_of(&lus_testkit::program!("program"), change)
 }
 
 /// The same of the program `text`.
@@ -369,28 +339,6 @@ fn a_device_whose_value_is_another_register_s_is_refused() {
     );
 }
 
-/// Two blocks of two registers, and a function that writes one register of
-/// the first: the `Device` of the block is cut by field, and mended for
-/// the result.
-const BLOCKS: &str = "\
-(Event, Host) = std.effects;
-(Pointer) = std.memory;
-(Device) = std.device;
-device = std.device;
-
-public Block = type { Block(status: u64, data: u64) };
-public external BLOCK: Pointer(Block);
-public external OTHER: Pointer(Block);
-
-reset = function (held: Device(BLOCK)) -> (held) {
-    device.write(at = BLOCK.status.pointer, value = 0);
-};
-
-public main = function (host: Host(.Nil)) -> (host: Host(_)) {
-    device.write(at = BLOCK.data.pointer, value = 1);
-};
-";
-
 /// What stands in the place of a mend, given its address and its parts.
 type Mended<'a> = &'a dyn Fn(&mut TermStore, TermId, Vec<TermId>) -> (TermId, Vec<TermId>);
 
@@ -422,7 +370,10 @@ fn rewrite_mends(store: &mut TermStore, change: Mended) {
 /// (`lang.md` 4.6).
 #[test]
 fn a_device_cut_and_mended_by_field_is_accepted() {
-    assert_eq!(kernel_says_of(BLOCKS, &|_, _, _| {}), Vec::new());
+    assert_eq!(
+        kernel_says_of(&lus_testkit::program!("blocks"), &|_, _, _| {}),
+        Vec::new()
+    );
 }
 
 /// The mend takes the `Device` of every field in the program: one short
@@ -430,7 +381,7 @@ fn a_device_cut_and_mended_by_field_is_accepted() {
 /// of it.
 #[test]
 fn a_mend_of_a_device_with_a_field_missing_is_refused() {
-    let refused = kernel_says_of(BLOCKS, &|store, _, _| {
+    let refused = kernel_says_of(&lus_testkit::program!("blocks"), &|store, _, _| {
         rewrite_mends(store, &|_, at, parts| (at, parts[..1].to_vec()));
     });
     assert!(
@@ -443,7 +394,7 @@ fn a_mend_of_a_device_with_a_field_missing_is_refused() {
 /// register does not stand for another.
 #[test]
 fn a_mend_of_a_device_with_its_fields_in_another_order_is_refused() {
-    let refused = kernel_says_of(BLOCKS, &|store, _, _| {
+    let refused = kernel_says_of(&lus_testkit::program!("blocks"), &|store, _, _| {
         rewrite_mends(store, &|_, at, parts| {
             (at, parts.into_iter().rev().collect())
         });
@@ -458,7 +409,7 @@ fn a_mend_of_a_device_with_its_fields_in_another_order_is_refused() {
 /// of one block do not make the `Device` of another.
 #[test]
 fn a_mend_of_a_device_at_another_address_is_refused() {
-    let refused = kernel_says_of(BLOCKS, &|store, _, find| {
+    let refused = kernel_says_of(&lus_testkit::program!("blocks"), &|store, _, find| {
         let other = store.add(Term::Global(find("OTHER")), Origin::CHECKER);
         rewrite_mends(store, &|_, _, parts| (other, parts));
     });
@@ -472,11 +423,9 @@ fn a_mend_of_a_device_at_another_address_is_refused() {
 /// and nowhere else (`lang.md` 4.2).
 #[test]
 fn the_device_mentioned_in_a_type_is_refused() {
-    let text = format!(
-        "{PROGRAM}\nSame = ghost type {{ Same(held: ghost Device(UART0), same: held == held) }};\n"
-    );
-    assert_eq!(kernel_says_of(&text, &|_, _, _| {}), Vec::new());
-    let refused = kernel_says_of(&text, &|store, signature, find| {
+    let text = &lus_testkit::program!("the_device_mentioned_in_a_type_is_refused");
+    assert_eq!(kernel_says_of(text, &|_, _, _| {}), Vec::new());
+    let refused = kernel_says_of(text, &|store, signature, find| {
         let device = device_of(signature, find("UART0"));
         mention_in_former(store, signature, find("Same"), device);
     });
@@ -488,15 +437,7 @@ fn the_device_mentioned_in_a_type_is_refused() {
 /// `Mask` second is accepted as the other order is.
 #[test]
 fn the_tokens_main_holds_are_bound_in_any_order() {
-    let text = "\
-(Event, Host) = std.effects;
-(Mask) = std.invariant;
-(Pointer) = std.memory;
-(Device) = std.device;
-public external UART0: Pointer(u64);
-public main = function (host: Host(.Nil)) -> (host: Host(_)) {
-};
-";
+    let text = &lus_testkit::program!("the_tokens_main_holds_are_bound_in_any_order");
     assert_eq!(kernel_says_of(text, &|_, _, _| {}), Vec::new());
     let refused = kernel_says_of(text, &|store, signature, find| {
         let whole = signature
@@ -535,15 +476,7 @@ public main = function (host: Host(.Nil)) -> (host: Host(_)) {
 /// checker that was wrong would give it.
 #[test]
 fn a_mask_stored_in_a_field_is_refused() {
-    let text = "\
-(Event, Host) = std.effects;
-(ThreadId, Bound) = std.invariant;
-Keep = tracked type (thread: ThreadId, bound: Bound) {
-    Keep(m: Unit, t: thread == thread, b: bound == bound),
-};
-public main = function (host: Host(.Nil)) -> (host: Host(_)) {
-};
-";
+    let text = &lus_testkit::program!("a_mask_stored_in_a_field_is_refused");
     assert_eq!(kernel_says_of(text, &|_, _, _| {}), Vec::new());
     let refused = kernel_says_of(text, &|store, signature, find| {
         let body = signature

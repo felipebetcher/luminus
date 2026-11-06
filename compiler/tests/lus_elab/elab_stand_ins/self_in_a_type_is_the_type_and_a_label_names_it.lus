@@ -1,0 +1,1 @@
+public L = type (T: Type) { public nil, public cons(h: T, t: Self(T)) };

@@ -1,0 +1,19 @@
+public Sign = ghost type { public Unsigned, public Signed };
+public Width = ghost type { public Bits8, public Bits16, public Bits32, public Bits64 };
+public external MachineInteger: function (sign: Sign, width: Width) -> free Type;
+public u8 = MachineInteger(.Unsigned, .Bits8);
+public u16 = MachineInteger(.Unsigned, .Bits16);
+public u32 = MachineInteger(.Unsigned, .Bits32);
+public u64 = MachineInteger(.Unsigned, .Bits64);
+public i8 = MachineInteger(.Signed, .Bits8);
+public i16 = MachineInteger(.Signed, .Bits16);
+public i32 = MachineInteger(.Signed, .Bits32);
+public i64 = MachineInteger(.Signed, .Bits64);
+public external keep: function (sign: Sign, width: Width, x: MachineInteger(sign, width))
+    -> MachineInteger(sign, width);
+public external pick: function (
+    sign: Sign,
+    width: Width,
+    a: MachineInteger(sign, width),
+    b: MachineInteger(sign, width),
+) -> MachineInteger(sign, width);

@@ -1,0 +1,13 @@
+public first_zero = function (n: u64, m: u64) -> u64 {
+    found: u64 = loop rows (i: u64 = 0) {
+        .Yes(proof = more_rows) = i < n else { .No { n } };
+        loop (j: u64 = 0) {
+            .Yes(proof = more_cols) = j < m else { .No { rows(i = i + 1) } };
+            match j == i {
+                .Yes { i }
+                .No { self(j = j + 1) }
+            }
+        }
+    };
+    found
+};

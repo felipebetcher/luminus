@@ -1,0 +1,13 @@
+(Pointer, Access) = std.memory;
+memory = std.memory;
+bytes = std.bytes;
+Pair = type { Pair(first: u64, rest: Array(u64, 3)) };
+pair: Pair = .Pair(first = 1, rest = [2, 3, 4]);
+public written = function () -> u64 {
+    copy: Pair = .Pair(first = 1, rest = [2, 3, 4]);
+    copy.rest[1]
+};
+public copied = function (i: u64, inside: natural(i) < 3) -> u64 {
+    copy = pair;
+    copy.rest[i]
+};

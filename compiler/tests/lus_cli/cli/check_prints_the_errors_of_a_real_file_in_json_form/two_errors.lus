@@ -1,0 +1,5 @@
+// two errors, one of each kind the command has to print.
+Bit = free type { off, on };
+value: Bit = .on;
+value: Bit = .off;
+other: Bit = nowhere;

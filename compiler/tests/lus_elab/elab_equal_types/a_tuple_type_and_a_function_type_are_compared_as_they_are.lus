@@ -1,0 +1,3 @@
+public probe = function (a: u64, b: i64) -> (one: u64, two: Natural) {
+    (one = a, two = b)
+};

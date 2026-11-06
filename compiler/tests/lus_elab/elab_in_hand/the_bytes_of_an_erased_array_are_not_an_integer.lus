@@ -1,0 +1,7 @@
+(Pointer, Access) = std.memory;
+memory = std.memory;
+bytes = std.bytes;
+public word = function (cells: ghost Array(u8, 4)) -> u64 {
+    proof: bytes.Valid(u32, bytes.to_bytes(cells)) = _;
+    0
+};

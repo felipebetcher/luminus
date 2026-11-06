@@ -1,0 +1,6 @@
+(Pointer) = std.memory;
+public external Lock: tracked Type;
+public external Handle: ghost Type;
+public external Shared: function (T: Type) -> tracked Type;
+public external HANDLE: Pointer(Handle);
+public external FIRST: Pointer(Byte);

@@ -1,0 +1,8 @@
+public walk = function (count: u64, other: u64) -> u64 {
+    loop (x = count, other, same: x == x) unbounded {
+        match x < other {
+            .Yes { x }
+            .No { self(x, other) }
+        }
+    }
+};

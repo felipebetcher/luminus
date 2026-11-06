@@ -1,0 +1,14 @@
+(Token, Stake, make, take, say, spend, keep, halt, decide, stake, claim, raise, Maybe, drop_maybe, Slot, fill, drain, full_of_zero, not_full) = std.tokens;
+(one, Count, Three) = std.machine;
+Kept = tracked type { Kept(stake: Stake(.Zero)) };
+hold = function (n: Count, x: u64, token: Token, kept: Kept) -> (token, kept) {
+    .Kept = kept;
+    done: (stake: Stake(.Zero)) = loop (n, stake: Stake(.Zero)) {
+        match n {
+            .Done { }
+            .More(rest) { say(x); self(n = rest) }
+        }
+    };
+    say(x);
+    (kept = .Kept)
+};

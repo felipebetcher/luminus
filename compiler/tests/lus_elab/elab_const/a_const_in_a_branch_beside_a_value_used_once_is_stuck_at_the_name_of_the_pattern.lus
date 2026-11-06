@@ -1,0 +1,17 @@
+public Fd = linear type { Fd(raw: u64) };
+
+public held = function (fd: Fd, o: Option(u64)) -> (fd: Fd, n: u64) {
+    n = match o {
+        .Some(value) { constant machine_integer_quotient(a = value, b = 2).quotient }
+        .None { 0 }
+    };
+    (fd, n)
+};
+
+public plain = function (fd: Fd, o: Option(u64)) -> (fd: Fd, n: u64) {
+    n = match o {
+        .Some(value) { value / 2 }
+        .None { 0 }
+    };
+    (fd, n)
+};

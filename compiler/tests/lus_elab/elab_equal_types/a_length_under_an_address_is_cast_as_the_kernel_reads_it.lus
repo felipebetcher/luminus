@@ -1,0 +1,11 @@
+(Pointer) = std.memory;
+public join = function (T: Type, count: u64, capacity: u64, capacity_ok: natural(count) <= natural(capacity),
+                    joined: Pointer(Array(T, count + sub(capacity, count))))
+    -> Pointer(Array(T, capacity)) {
+    buffer: Pointer(Array(T, capacity)) = joined;
+    buffer
+};
+public erased = ghost function (T: Type = _, a: Natural, b: Natural, items: Array(T, a + b))
+    -> Array(T, b + a) {
+    items
+};

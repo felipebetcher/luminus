@@ -1,0 +1,20 @@
+(Natural, Equal, Flag) = std.prelude;
+(u64, work) = std.machine;
+(ThreadId, Name, Kind, Token, Held, Mask, Invariant, Opened, open, close, step, wrap, pass)
+    = std.invariant;
+(load, store, sequential_load, sequential_store) = std.atomic;
+(Prophecy, resolve) = std.prophecy;
+read = function (cell: u64, name: Name, level: Natural, thread: ThreadId, bound: Natural,
+    shared: Invariant(name, .Local(thread), level), top: Mask(thread, bound), inner: Name, deep: Natural, other: Invariant(inner, .Atomic, deep))
+    -> (value: u64, mask: Mask(thread, bound)) {
+    (inside = held, opened = key, mask = low) = open(handle = shared, mask = top);
+    (inside = more, opened = second, mask = lower) = open(handle = other, mask = low);
+    (value = found, inside = read) = load(at = cell, inside = held);
+    (mask = mid) = close(handle = other, opened = second, inside = more, mask = lower);
+    moved = work(a = found);
+    (inside = again, opened = third, mask = lowest) = open(handle = other, mask = mid);
+    (inside = after) = store(at = cell, value = moved, inside = read);
+    (mask = last) = close(handle = other, opened = third, inside = again, mask = lowest);
+    (mask = back) = close(handle = shared, opened = key, inside = after, mask = last);
+    (value = found, mask = back)
+};

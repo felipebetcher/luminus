@@ -1,0 +1,5 @@
+forever = function (x: u64) -> u64 {
+    loop spin() unbounded {
+        spin()
+    }
+};

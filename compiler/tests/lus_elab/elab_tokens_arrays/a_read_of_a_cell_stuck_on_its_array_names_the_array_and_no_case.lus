@@ -1,0 +1,9 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+public look = function (n: Natural, at: Pointer(Array(u64, n)), cells: ghost Array(u64, n), access: Access(at, cells),
+                     j: u64, inside: j < n, full: Full(content_at(cells, j)))
+    -> (got: u64, access: Access(at, _)) {
+    back = at[j];
+    (got = back)
+};

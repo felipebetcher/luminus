@@ -1,0 +1,8 @@
+(Pointer) = std.memory;
+(Event, Host, exit, Exited) = std.effects;
+public external UART0: Pointer(u64);
+public main = function (host: Host(.Nil)) -> Exited {
+    at = UART0.pointer;
+    port: Pointer(u64) = at.dereference;
+    exit(status = 0)
+};

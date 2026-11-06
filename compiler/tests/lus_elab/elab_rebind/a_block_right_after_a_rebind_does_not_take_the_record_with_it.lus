@@ -1,0 +1,5 @@
+go = function (p: Pair(Two, Two), t: Two) -> Two {
+    mutable p.left = t;
+    q = { t };
+    p.left
+};

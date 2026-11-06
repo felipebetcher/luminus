@@ -1,0 +1,7 @@
+(Pointer) = std.memory;
+
+limit: u64 = 4096;
+
+at = function (seed: u64) -> Pointer(u64) {
+    limit.pointer
+};

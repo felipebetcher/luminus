@@ -1,0 +1,4 @@
+go = function (n: Natural) -> Natural {
+    mutable n.count = four;
+    n
+};

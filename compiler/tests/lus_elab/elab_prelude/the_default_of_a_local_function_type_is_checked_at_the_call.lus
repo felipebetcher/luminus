@@ -1,0 +1,3 @@
+public f = function (g: function (x: u64, k: Natural = .Zero) -> u64) -> u64 {
+    g(x = 1)
+};

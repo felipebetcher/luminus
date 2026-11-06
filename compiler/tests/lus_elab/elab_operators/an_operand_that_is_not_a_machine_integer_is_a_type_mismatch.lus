@@ -1,0 +1,4 @@
+public bad = function (a: u64, n: Natural) -> u64 {
+    sum = a + n;
+    sum
+};

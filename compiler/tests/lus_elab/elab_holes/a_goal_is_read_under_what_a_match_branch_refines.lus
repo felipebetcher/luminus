@@ -1,0 +1,7 @@
+public trim = function (items: List(u64)) -> Natural {
+    got: (size: Natural, ok: size <= length(items)) = match items {
+        .Nil { (_, size = 0) }
+        .Prepend(head, tail) { (_, size = length(tail)) }
+    };
+    got.size
+};

@@ -1,0 +1,11 @@
+forever = function (x: u64) -> Natural {
+    loop (x) unbounded {
+        self(x)
+    }
+};
+caller = function (x: u64) -> Natural {
+    forever(x)
+};
+plain = function (x: u64) -> u64 {
+    x
+};

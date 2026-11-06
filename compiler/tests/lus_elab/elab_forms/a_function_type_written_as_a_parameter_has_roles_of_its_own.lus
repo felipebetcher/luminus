@@ -1,0 +1,1 @@
+external fold: function (f: function (accessible: u64, n: Natural) -> u64) -> u64;

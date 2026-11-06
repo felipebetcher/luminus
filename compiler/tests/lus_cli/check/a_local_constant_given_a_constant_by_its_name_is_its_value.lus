@@ -1,0 +1,10 @@
+public Pair = free type { public Pair(first: u64, rest: Array(u64, 3)) };
+public pair: Pair = .Pair(first = 1, rest = [2, 3, 4]);
+public first = function () -> u64 { p: constant Pair = pair; p.first };
+public unused = function () -> u64 { p: constant Pair = pair; 0 };
+public second = function () -> u64 { p: constant Pair = pair; p.rest[1] };
+public any = function (j: u64, inside: natural(j) < 3) -> u64 { p: constant Pair = pair; p.rest[j] };
+public written = function (j: u64, inside: natural(j) < 3) -> u64 {
+    p: constant Pair = .Pair(first = 1, rest = [2, 3, 4]);
+    p.rest[j]
+};

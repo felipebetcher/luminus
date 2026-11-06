@@ -1,0 +1,23 @@
+memory = std.memory;
+(Pointer, Part, Access) = std.memory;
+(Host, Text, puts) = std.effects;
+device = std.device;
+(Device) = std.device;
+public external UART0: Pointer(u64);
+public Block = type { Block(status: u64, data: u64) };
+public external BLOCK: Pointer(Block);
+register_first = function (p: Part, q: Part, one: Device(BLOCK.status.pointer, p), all: Device(BLOCK, q))
+    -> (one, all) {
+};
+block_first = function (q: Part, p: Part, all: Device(BLOCK, q), one: Device(BLOCK.status.pointer, p))
+    -> (all, one) {
+};
+reset = function (held: Device(BLOCK)) -> (held) {
+    device.write(at = BLOCK, value = .Block(status = 0, data = 0));
+};
+public main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    register_first();
+    reset();
+    block_first();
+    reset();
+};

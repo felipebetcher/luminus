@@ -1,0 +1,15 @@
+public rest_of = function (items: List(u64)) -> List(u64) {
+    match items {
+        .Nil { items }
+        .Prepend(head, tail) { tail }
+    }
+};
+
+public count_items = function (items: List(u64)) -> Natural {
+    loop (seen: Natural = .Zero, rest: List(u64) = items) {
+        match rest {
+            .Nil { seen }
+            .Prepend(head, tail) { self(seen = .Successor(seen), rest = rest_of(rest)) }
+        }
+    }
+};

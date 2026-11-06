@@ -1,0 +1,1 @@
+public flat = function (sign: Sign = _) -> NoSize(MachineInteger(sign, .Bits16)) { _ };

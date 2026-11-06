@@ -1,0 +1,28 @@
+atomic = std.atomic;
+invariant = std.invariant;
+(Name) = std.logical;
+(Pointer, Part) = std.memory;
+(ThreadId, Bound, Below, Mask, Invariant, Stake) = std.invariant;
+(SequentialCell, Seen, View, In) = std.atomic;
+Inside = function (at: Pointer(u64), id: Name) -> tracked Type {
+    (value: ghost u64, cell: SequentialCell(at, id, value))
+};
+
+read = function (
+    a: Pointer(u64), b: Pointer(u64), ida: Name, idb: Name, outer: Name, inner: Name,
+    sa: Part, sb: Part, part: Part, thread: ThreadId, bound: Bound, above: Below(2, bound),
+    before: View,
+    wide: Invariant(outer, Inside(b, idb), .Sequential(.Prepend(b, .Nil)), 2),
+    narrow: Invariant(inner, Inside(a, ida), .Sequential(.Prepend(a, .Nil)), 1),
+    first: Stake(outer, sa), second: Stake(inner, sb),
+    seen: Seen(a, ida, part), saw: In(before),
+    mask: Mask(thread, bound),
+) -> (got: u64, first, second, seen, mask) {
+    (inside = (value = far)) = invariant.open(handle = wide, above = above);
+    (inside = (value = near)) = invariant.open(handle = narrow);
+    (got, seen = lent, saw = here) = atomic.sequential_load(at = a, saw = saw);
+    invariant.close(handle = narrow, inside = (value = near));
+    invariant.close(handle = wide, inside = (value = far));
+    atomic.at_elimination(saw = here, kept = lent);
+    (got)
+};

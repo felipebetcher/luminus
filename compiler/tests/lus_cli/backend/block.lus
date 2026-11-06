@@ -1,0 +1,32 @@
+(Host, puts) = std.effects;
+(Pointer) = std.memory;
+device = std.device;
+
+Block = type { Block(status: u32, data: u64) };
+
+external BLOCK: Pointer(Block);
+
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    first = device.read(at = BLOCK.status.pointer).got;
+    second = device.read(at = BLOCK.data.pointer).got;
+    device.write(at = BLOCK.status.pointer, value = 3);
+    device.write(at = BLOCK.data.pointer, value = 7);
+    state = device.read(at = BLOCK.status.pointer).got;
+    seen = device.read(at = BLOCK.data.pointer).got;
+    match first == 5 {
+        .Yes { puts(text = "the status starts at 5"); }
+        .No { puts(text = "the status starts at something else"); }
+    };
+    match second == 9 {
+        .Yes { puts(text = "the data starts at 9"); }
+        .No { puts(text = "the data starts at something else"); }
+    };
+    match state == 3 {
+        .Yes { puts(text = "the status is 3"); }
+        .No { puts(text = "the status is something else"); }
+    };
+    match seen == 7 {
+        .Yes { puts(text = "the data is 7"); }
+        .No { puts(text = "the data is something else"); }
+    };
+};

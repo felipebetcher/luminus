@@ -1,0 +1,7 @@
+f = function (T: Type = _, n: Natural = _, v: ArrayList(T, n)) -> Natural {
+    m = match v {
+        .Nil { n }
+        .Prepend(head, tail) { n }
+    };
+    m
+};

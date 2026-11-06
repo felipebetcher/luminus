@@ -1,0 +1,10 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+public Pair = (a: Array(u64, 3000), b: Array(u64, 3000));
+public external pair_sum: function (pair: Pair) -> u64;
+public f = function (n: u64) -> u64 {
+    pair: Pair = (a = [3; 3000], b = [4; 3000]);
+    s = pair_sum(pair);
+    xor(a = s, b = pair.a[2999]).result
+};

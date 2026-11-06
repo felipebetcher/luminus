@@ -1,0 +1,10 @@
+(Pointer) = std.memory;
+memory = std.memory;
+
+stack = function () -> constant u64 {
+    (at) = memory.alloca(count = 4, T = u64);
+    mutable at[0] = 3;
+    at[0]
+};
+
+s = stack();

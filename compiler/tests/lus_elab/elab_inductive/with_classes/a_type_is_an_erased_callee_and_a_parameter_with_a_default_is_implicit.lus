@@ -1,0 +1,1 @@
+Equal = type (T: Type = _, left: T, right: T) { Reflexivity: Self(left, left) };

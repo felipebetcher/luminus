@@ -16,65 +16,7 @@ use std::path::PathBuf;
 
 use lus_diag::text::render_text;
 use lus_elab::{dump, passes, top};
-use lus_testkit::{repo_root, snapshot};
-
-/// The prelude, as the library writes it.
-const PRELUDE: &str = "public Natural = type { public Zero, public Successor(predecessor: Self) };\n\
-     public Unit = free type { public Unit };\n\
-     public Bool = free type { public False, public True };\n\
-     public Empty = type { };\n\
-     public Content = ghost type (T: Type) { public Uninitialized, public Initialized(value: T) };\n\
-     public Equal = type (T: Type = _, left: T, right: T) { public Reflexivity: Self(left, left) };\n";
-
-/// The machine: `u64` and one value of it, a number that runs, which a
-/// loop counts down, and a type with three constructors.
-const MACHINE: &str = crate::machine!(
-    "public one: u64 = 1;\n\
-     public Count = free type { public Done, public More(rest: Self) };\n\
-     public Three = free type { public A, public B, public C };\n"
-);
-
-/// The library of tokens.
-///
-/// `Token` is a declared type of class `tracked`, and `Stake(n)` one with
-/// an argument. `make` gives a token and `take` uses one up, both tracked.
-/// `say` runs and gives back the token it takes, as an effect does. `spend`
-/// runs and uses the token up, `keep` gives it back beside a value, and
-/// `halt` takes it and never returns. `decide` is a test that runs.
-///
-/// `stake` gives a `Stake(n)`, `claim` takes one, and `raise` takes one and
-/// gives the next. `Maybe` is a `tracked type` with two constructors, of
-/// which one holds a token, and `drop_maybe` takes one.
-///
-/// `Slot(id, content)` is a token whose type says what a cell holds, as an
-/// access does. `fill` takes one with any content and gives it back full,
-/// `drain` takes one with any content, `full_of_zero` one that holds zero
-/// and `not_full` one that holds nothing.
-const TOKENS: &str = "public external Token: tracked Type;\n\
-     public external Stake: function (n: Natural) -> tracked Type;\n\
-     public external make: tracked function () -> (token: Token);\n\
-     public external take: tracked function (token: Token);\n\
-     public external say: function (token: Token, x: u64) -> (token);\n\
-     public external spend: function (token: Token, x: u64) -> u64;\n\
-     public external keep: function (x: u64, token: Token) -> (got: u64, token);\n\
-     public external halt: function (token: Token) -> Empty;\n\
-     public external decide: function (x: u64) -> Bool;\n\
-     public external stake: tracked function (n: Natural) -> (stake: Stake(n));\n\
-     public external claim: tracked function (n: Natural, stake: Stake(n));\n\
-     public external raise: tracked function (n: Natural, stake: Stake(n)) -> (stake: Stake(.Successor(n)));\n\
-     public Maybe = tracked type { public No, public Yes(token: Token) };\n\
-     public external drop_maybe: tracked function (maybe: Maybe);\n\
-     public external Slot: function (id: Natural, content: Content(Natural)) -> tracked Type;\n\
-     public external fill: tracked function (id: Natural, was: Content(Natural), slot: Slot(id, was), value: Natural)\n\
-     \x20   -> (slot: Slot(id, .Initialized(value)));\n\
-     public external drain: tracked function (id: Natural, was: Content(Natural), slot: Slot(id, was));\n\
-     public external full_of_zero: tracked function (id: Natural, slot: Slot(id, .Initialized(.Zero)));\n\
-     public external not_full: tracked function (id: Natural, slot: Slot(id, .Uninitialized));\n";
-
-/// The names of the library a test writes bare.
-const NAMES: &str = "(Token, Stake, make, take, say, spend, keep, halt, decide, stake, claim, raise, \
-     Maybe, drop_maybe, Slot, fill, drain, full_of_zero, not_full) = std.tokens;\n\
-     (one, Count, Three) = std.machine;\n";
+use lus_testkit::snapshot;
 
 /// What one run left.
 struct Out {
@@ -89,13 +31,7 @@ struct Out {
 
 /// Elaborates one file over the library and runs the passes over its core.
 fn run(text: &str) -> Out {
-    let main = format!("{NAMES}{text}");
-    let session = elab_lib::session(&[
-        ("lib/prelude.lus", PRELUDE),
-        ("lib/machine.lus", MACHINE),
-        ("lib/tokens.lus", TOKENS),
-        ("main.lus", &main),
-    ]);
+    let session = elab_lib::session(&elab_lib::over(&lus_testkit::suite_dir!(), text));
     let phase_one: Vec<String> = session
         .diagnostics()
         .iter()
@@ -123,11 +59,9 @@ fn run(text: &str) -> Out {
     }
 }
 
-/// Where the snapshots of this file live.
+/// Where the snapshots of this file live: beside its programs.
 fn snapshot_path(name: &str) -> PathBuf {
-    repo_root()
-        .join("compiler/crates/lus_elab/tests/snapshots/elab_tokens_paths")
-        .join(name)
+    lus_testkit::suite_dir!().join(name)
 }
 
 /// A program that elaborates and that every pass accepts. Its core is the
@@ -157,13 +91,7 @@ fn refused(name: &str, code: &str, text: &str) -> Out {
 fn two_branches_that_use_a_token_give_it_back() {
     let out = accepted(
         "two_branches_that_use_a_token_give_it_back",
-        "both = function (x: u64, token: Token) -> (token) {\n\
-         \x20   match decide(x) {\n\
-         \x20       .True { say(x); }\n\
-         \x20       .False { say(x); say(x); }\n\
-         \x20   };\n\
-         \x20   say(x);\n\
-         };\n",
+        &lus_testkit::program!("two_branches_that_use_a_token_give_it_back"),
     );
     assert!(
         out.dump.contains("return (_'1: Unit, token'1: Token)"),
@@ -178,13 +106,7 @@ fn two_branches_that_use_a_token_give_it_back() {
 fn a_branch_that_leaves_a_token_alone_gives_it_as_it_was() {
     accepted(
         "a_branch_that_leaves_a_token_alone_gives_it_as_it_was",
-        "maybe = function (x: u64, token: Token) -> (token) {\n\
-         \x20   match decide(x) {\n\
-         \x20       .True { }\n\
-         \x20       .False { say(x); }\n\
-         \x20   };\n\
-         \x20   say(x);\n\
-         };\n",
+        &lus_testkit::program!("a_branch_that_leaves_a_token_alone_gives_it_as_it_was"),
     );
 }
 
@@ -195,14 +117,7 @@ fn a_branch_that_leaves_a_token_alone_gives_it_as_it_was() {
 fn a_branch_gives_the_token_it_makes_in_its_value() {
     let out = accepted(
         "a_branch_gives_the_token_it_makes_in_its_value",
-        "fresh = function (x: u64) -> u64 {\n\
-         \x20   held: (got: u64, token: Token) = match decide(x) {\n\
-         \x20       .True { make(); (got = x) }\n\
-         \x20       .False { make(); (got = one) }\n\
-         \x20   };\n\
-         \x20   take();\n\
-         \x20   held.got\n\
-         };\n",
+        &lus_testkit::program!("a_branch_gives_the_token_it_makes_in_its_value"),
     );
     assert!(out.dump.contains("take(held.token)"), "{}", out.dump);
 }
@@ -213,13 +128,7 @@ fn a_branch_gives_the_token_it_makes_in_its_value() {
 fn a_token_every_branch_makes_is_in_scope_after_the_match() {
     accepted(
         "a_token_every_branch_makes_is_in_scope_after_the_match",
-        "fresh = function (x: u64) -> u64 {\n\
-         \x20   match decide(x) {\n\
-         \x20       .True { make(); }\n\
-         \x20       .False { make(); }\n\
-         \x20   };\n\
-         \x20   spend(x)\n\
-         };\n",
+        &lus_testkit::program!("a_token_every_branch_makes_is_in_scope_after_the_match"),
     );
 }
 
@@ -230,13 +139,7 @@ fn a_token_every_branch_makes_is_in_scope_after_the_match() {
 fn a_branch_that_never_returns_agrees_with_one_that_falls_through() {
     accepted(
         "a_branch_that_never_returns_agrees_with_one_that_falls_through",
-        "stop = function (x: u64, token: Token) -> (token) {\n\
-         \x20   match decide(x) {\n\
-         \x20       .True { say(x); }\n\
-         \x20       .False { match halt() { } }\n\
-         \x20   };\n\
-         \x20   say(x);\n\
-         };\n",
+        &lus_testkit::program!("a_branch_that_never_returns_agrees_with_one_that_falls_through"),
     );
 }
 
@@ -246,14 +149,7 @@ fn a_branch_that_never_returns_agrees_with_one_that_falls_through() {
 fn a_branch_that_ends_in_self_stands_beside_one_that_leaves() {
     accepted(
         "a_branch_that_ends_in_self_stands_beside_one_that_leaves",
-        "turns = function (n: Count, x: u64, token: Token) -> (token) {\n\
-         \x20   loop (n) {\n\
-         \x20       match n {\n\
-         \x20           .Done { say(x); }\n\
-         \x20           .More(rest) { self(n = rest) }\n\
-         \x20       }\n\
-         \x20   }\n\
-         };\n",
+        &lus_testkit::program!("a_branch_that_ends_in_self_stands_beside_one_that_leaves"),
     );
 }
 
@@ -264,13 +160,7 @@ fn a_branch_that_ends_in_self_stands_beside_one_that_leaves() {
 fn an_exit_of_a_binding_uses_a_token_up() {
     accepted(
         "an_exit_of_a_binding_uses_a_token_up",
-        "early = function (x: u64, token: Token) -> u64 {\n\
-         \x20   .True = decide(x) else {\n\
-         \x20       .False { spend(x) }\n\
-         \x20   };\n\
-         \x20   say(x);\n\
-         \x20   spend(x)\n\
-         };\n",
+        &lus_testkit::program!("an_exit_of_a_binding_uses_a_token_up"),
     );
 }
 
@@ -280,19 +170,7 @@ fn an_exit_of_a_binding_uses_a_token_up() {
 fn a_branch_with_an_exit_of_its_own_leaves_the_token_at_each_end() {
     accepted(
         "a_branch_with_an_exit_of_its_own_leaves_the_token_at_each_end",
-        "twice = function (x: u64, token: Token) -> (token) {\n\
-         \x20   match decide(x) {\n\
-         \x20       .True {\n\
-         \x20           .True = decide(x) else {\n\
-         \x20               .False { say(x); }\n\
-         \x20           };\n\
-         \x20           say(x);\n\
-         \x20           say(x);\n\
-         \x20       }\n\
-         \x20       .False { }\n\
-         \x20   };\n\
-         \x20   say(x);\n\
-         };\n",
+        &lus_testkit::program!("a_branch_with_an_exit_of_its_own_leaves_the_token_at_each_end"),
     );
 }
 
@@ -304,15 +182,7 @@ fn a_branch_with_an_exit_of_its_own_leaves_the_token_at_each_end() {
 fn a_loop_reads_through_a_captured_token_at_every_turn() {
     let out = accepted(
         "a_loop_reads_through_a_captured_token_at_every_turn",
-        "each = function (n: Count, x: u64, token: Token) -> (token) {\n\
-         \x20   loop (n) {\n\
-         \x20       match n {\n\
-         \x20           .Done { }\n\
-         \x20           .More(rest) { say(x); self(n = rest) }\n\
-         \x20       }\n\
-         \x20   };\n\
-         \x20   say(x);\n\
-         };\n",
+        &lus_testkit::program!("a_loop_reads_through_a_captured_token_at_every_turn"),
     );
     // The token is a state of the loop, given at the entry.
     assert!(
@@ -329,14 +199,7 @@ fn a_loop_reads_through_a_captured_token_at_every_turn() {
 fn a_loop_carries_a_token_that_changes_as_a_state() {
     accepted(
         "a_loop_carries_a_token_that_changes_as_a_state",
-        "climb = tracked function (n: Natural, held: Stake(.Zero)) -> (top: Natural, stake: Stake(top)) {\n\
-         \x20   loop (n, level: Natural, stake: Stake(level)) {\n\
-         \x20       match n {\n\
-         \x20           .Zero { }\n\
-         \x20           .Successor(rest) { raise(); self(n = rest) }\n\
-         \x20       }\n\
-         \x20   }\n\
-         };\n",
+        &lus_testkit::program!("a_loop_carries_a_token_that_changes_as_a_state"),
     );
 }
 
@@ -347,14 +210,7 @@ fn a_loop_carries_a_token_that_changes_as_a_state() {
 fn the_value_of_a_loop_takes_a_captured_token_at_its_exits() {
     accepted(
         "the_value_of_a_loop_takes_a_captured_token_at_its_exits",
-        "count = function (n: Count, x: u64, token: Token) -> (token) {\n\
-         \x20   loop (n) {\n\
-         \x20       match n {\n\
-         \x20           .Done { }\n\
-         \x20           .More(rest) { say(x); self(n = rest) }\n\
-         \x20       }\n\
-         \x20   }\n\
-         };\n",
+        &lus_testkit::program!("the_value_of_a_loop_takes_a_captured_token_at_its_exits"),
     );
 }
 
@@ -364,12 +220,7 @@ fn the_value_of_a_loop_takes_a_captured_token_at_its_exits() {
 fn a_loop_with_no_exit_fits_any_tokens() {
     accepted(
         "a_loop_with_no_exit_fits_any_tokens",
-        "spin = function (x: u64, token: Token) -> Empty {\n\
-         \x20   loop () unbounded {\n\
-         \x20       say(x);\n\
-         \x20       self()\n\
-         \x20   }\n\
-         };\n",
+        &lus_testkit::program!("a_loop_with_no_exit_fits_any_tokens"),
     );
 }
 
@@ -380,20 +231,7 @@ fn a_loop_with_no_exit_fits_any_tokens() {
 fn a_match_in_a_loop_leaves_the_captured_token() {
     accepted(
         "a_match_in_a_loop_leaves_the_captured_token",
-        "nest = function (n: Count, x: u64, token: Token) -> (token) {\n\
-         \x20   loop (n) {\n\
-         \x20       match n {\n\
-         \x20           .Done { }\n\
-         \x20           .More(rest) {\n\
-         \x20               match decide(x) {\n\
-         \x20                   .True { say(x); }\n\
-         \x20                   .False { }\n\
-         \x20               };\n\
-         \x20               self(n = rest)\n\
-         \x20           }\n\
-         \x20       }\n\
-         \x20   }\n\
-         };\n",
+        &lus_testkit::program!("a_match_in_a_loop_leaves_the_captured_token"),
     );
 }
 
@@ -403,23 +241,10 @@ fn a_match_in_a_loop_leaves_the_captured_token() {
 fn a_token_only_a_branch_that_never_returns_uses_is_left() {
     let out = accepted(
         "a_token_only_a_branch_that_never_returns_uses_is_left",
-        "stop = function (x: u64, token: Token) -> (token) {\n\
-         \x20   match decide(x) {\n\
-         \x20       .True { }\n\
-         \x20       .False { match halt() { } }\n\
-         \x20   };\n\
-         \x20   say(x);\n\
-         };\n",
+        &lus_testkit::program!("a_token_only_a_branch_that_never_returns_uses_is_left"),
     );
     assert!(out.dump.contains("say(_.token, x)"), "{}", out.dump);
 }
-
-/// A token held in a value of one constructor, and a function that takes two
-/// tokens and never returns.
-const HELD: &str = "Held = tracked type { Held(inner: Token) };\n\
-     clash = function (left: Token, right: Token) -> Empty {\n\
-     \x20   match halt(token = left) { }\n\
-     };\n";
 
 /// The one branch of a `match` takes the scrutinee apart and ends in a
 /// `match` with no branch on a call that takes the field and a parameter.
@@ -430,12 +255,7 @@ const HELD: &str = "Held = tracked type { Held(inner: Token) };\n\
 fn a_match_whose_every_branch_never_returns_leaves_no_token() {
     accepted(
         "a_match_whose_every_branch_never_returns_leaves_no_token",
-        &format!(
-            "{HELD}\
-             both = function (held: Held, mine: Token) -> (kept: Token) {{\n\
-             \x20   match held {{ .Held(inner = other) {{ match clash(left = other, right = mine) {{ }} }} }}\n\
-             }};\n"
-        ),
+        &lus_testkit::program!("a_match_whose_every_branch_never_returns_leaves_no_token"),
     );
 }
 
@@ -449,18 +269,8 @@ fn a_match_whose_every_branch_never_returns_leaves_no_token() {
 fn a_branch_that_never_returns_after_a_take_apart_agrees_with_one_that_falls_through() {
     let out = accepted(
         "a_branch_that_never_returns_after_a_take_apart_agrees_with_one_that_falls_through",
-        &format!(
-            "{HELD}\
-             pick = function (x: u64, held: Held, token: Token) {{\n\
-             \x20   match decide(x) {{\n\
-             \x20       .True {{ }}\n\
-             \x20       .False {{\n\
-             \x20           match held {{ .Held(inner = other) {{ match halt(token = other) {{ }} }} }}\n\
-             \x20       }}\n\
-             \x20   }};\n\
-             \x20   take(token = token);\n\
-             \x20   take();\n\
-             }};\n"
+        &lus_testkit::program!(
+            "a_branch_that_never_returns_after_a_take_apart_agrees_with_one_that_falls_through"
         ),
     );
     assert!(out.dump.contains("take(token)"), "{}", out.dump);
@@ -472,14 +282,7 @@ fn a_branch_that_never_returns_after_a_take_apart_agrees_with_one_that_falls_thr
 fn branches_give_a_value_and_leave_a_token() {
     let out = accepted(
         "branches_give_a_value_and_leave_a_token",
-        "pick = function (x: u64, token: Token) -> (got: u64, token) {\n\
-         \x20   y: u64 = match decide(x) {\n\
-         \x20       .True { say(x); x }\n\
-         \x20       .False { one }\n\
-         \x20   };\n\
-         \x20   say(x = y);\n\
-         \x20   (got = y)\n\
-         };\n",
+        &lus_testkit::program!("branches_give_a_value_and_leave_a_token"),
     );
     assert!(
         out.dump.contains("return (_'1: u64, token'1: Token)"),
@@ -495,12 +298,7 @@ fn branches_give_a_value_and_leave_a_token() {
 fn the_branches_of_a_last_match_each_find_the_result() {
     accepted(
         "the_branches_of_a_last_match_each_find_the_result",
-        "last = function (x: u64, token: Token) -> (token) {\n\
-         \x20   match decide(x) {\n\
-         \x20       .True { say(x); }\n\
-         \x20       .False { }\n\
-         \x20   }\n\
-         };\n",
+        &lus_testkit::program!("the_branches_of_a_last_match_each_find_the_result"),
     );
 }
 
@@ -511,16 +309,7 @@ fn the_branches_of_a_last_match_each_find_the_result() {
 fn an_exit_of_a_binding_leaves_a_loop_with_its_captured_token() {
     accepted(
         "an_exit_of_a_binding_leaves_a_loop_with_its_captured_token",
-        "each = function (n: Count, x: u64, token: Token) -> (token) {\n\
-         \x20   loop (n) {\n\
-         \x20       .More(rest) = n else {\n\
-         \x20           .Done { }\n\
-         \x20       };\n\
-         \x20       say(x);\n\
-         \x20       self(n = rest)\n\
-         \x20   };\n\
-         \x20   say(x);\n\
-         };\n",
+        &lus_testkit::program!("an_exit_of_a_binding_leaves_a_loop_with_its_captured_token"),
     );
 }
 
@@ -531,16 +320,7 @@ fn an_exit_of_a_binding_leaves_a_loop_with_its_captured_token() {
 fn a_loop_bound_to_a_name_gives_its_captured_token_back() {
     let out = accepted(
         "a_loop_bound_to_a_name_gives_its_captured_token_back",
-        "sum = function (n: Count, x: u64, token: Token) -> (got: u64, token) {\n\
-         \x20   last: u64 = loop (n, y: u64 = x) {\n\
-         \x20       match n {\n\
-         \x20           .Done { y }\n\
-         \x20           .More(rest) { (got = z) = keep(x = y); self(n = rest, y = z) }\n\
-         \x20       }\n\
-         \x20   };\n\
-         \x20   say(x = last);\n\
-         \x20   (got = last)\n\
-         };\n",
+        &lus_testkit::program!("a_loop_bound_to_a_name_gives_its_captured_token_back"),
     );
     assert!(
         out.dump.contains("-> (_: u64, token'3: Token)"),
@@ -558,18 +338,9 @@ fn a_loop_bound_to_a_name_gives_its_captured_token_back() {
 fn a_token_in_the_value_of_a_loop_that_captures_is_found_under_its_binding() {
     let out = accepted(
         "a_token_in_the_value_of_a_loop_that_captures_is_found_under_its_binding",
-        "Kept = tracked type { Kept(stake: Stake(.Zero)) };\n\
-         hold = function (n: Count, x: u64, token: Token, kept: Kept) -> (token, kept) {\n\
-         \x20   .Kept = kept;\n\
-         \x20   done: (stake: Stake(.Zero)) = loop (n, stake: Stake(.Zero)) {\n\
-         \x20       match n {\n\
-         \x20           .Done { }\n\
-         \x20           .More(rest) { say(x); self(n = rest) }\n\
-         \x20       }\n\
-         \x20   };\n\
-         \x20   say(x);\n\
-         \x20   (kept = .Kept)\n\
-         };\n",
+        &lus_testkit::program!(
+            "a_token_in_the_value_of_a_loop_that_captures_is_found_under_its_binding"
+        ),
     );
     assert!(out.dump.contains("Kept(done.stake)"), "{}", out.dump);
 }
@@ -580,22 +351,7 @@ fn a_token_in_the_value_of_a_loop_that_captures_is_found_under_its_binding() {
 fn a_loop_in_a_loop_passes_the_captured_token_on() {
     accepted(
         "a_loop_in_a_loop_passes_the_captured_token_on",
-        "grid = function (n: Count, m: Count, x: u64, token: Token) -> (token) {\n\
-         \x20   loop (n) {\n\
-         \x20       match n {\n\
-         \x20           .Done { }\n\
-         \x20           .More(rest) {\n\
-         \x20               loop (m) {\n\
-         \x20                   match m {\n\
-         \x20                       .Done { }\n\
-         \x20                       .More(rest = left) { say(x); self(m = left) }\n\
-         \x20                   }\n\
-         \x20               };\n\
-         \x20               self(n = rest)\n\
-         \x20           }\n\
-         \x20       }\n\
-         \x20   }\n\
-         };\n",
+        &lus_testkit::program!("a_loop_in_a_loop_passes_the_captured_token_on"),
     );
 }
 
@@ -604,16 +360,7 @@ fn a_loop_in_a_loop_passes_the_captured_token_on() {
 fn a_loop_captures_a_token_that_is_a_field_of_a_record() {
     let out = accepted(
         "a_loop_captures_a_token_that_is_a_field_of_a_record",
-        "held = function (n: Count, x: u64, token: Token) -> (got: u64, token) {\n\
-         \x20   kept = keep(x);\n\
-         \x20   loop (n) {\n\
-         \x20       match n {\n\
-         \x20           .Done { }\n\
-         \x20           .More(rest) { say(x); self(n = rest) }\n\
-         \x20       }\n\
-         \x20   };\n\
-         \x20   (got = kept.got)\n\
-         };\n",
+        &lus_testkit::program!("a_loop_captures_a_token_that_is_a_field_of_a_record"),
     );
     assert!(out.dump.contains("= kept.token;"), "{}", out.dump);
 }
@@ -624,14 +371,7 @@ fn a_loop_captures_a_token_that_is_a_field_of_a_record() {
 fn branches_rebind_a_local_and_leave_a_token() {
     accepted(
         "branches_rebind_a_local_and_leave_a_token",
-        "both = function (x: u64, token: Token) -> (got: u64, token) {\n\
-         \x20   y = x;\n\
-         \x20   match decide(x) {\n\
-         \x20       .True { say(x); mutable y = one; }\n\
-         \x20       .False { }\n\
-         \x20   };\n\
-         \x20   (got = y)\n\
-         };\n",
+        &lus_testkit::program!("branches_rebind_a_local_and_leave_a_token"),
     );
 }
 
@@ -642,13 +382,7 @@ fn branches_rebind_a_local_and_leave_a_token() {
 fn branches_that_leave_two_contents_leave_the_token() {
     let out = accepted(
         "branches_that_leave_two_contents_leave_the_token",
-        "set = tracked function (flag: Bool, slot: Slot(.Zero, .Uninitialized)) {\n\
-         \x20   match flag {\n\
-         \x20       .True { fill(value = .Zero); }\n\
-         \x20       .False { }\n\
-         \x20   };\n\
-         \x20   drain();\n\
-         };\n",
+        &lus_testkit::program!("branches_that_leave_two_contents_leave_the_token"),
     );
     assert!(
         out.dump
@@ -665,14 +399,7 @@ fn branches_that_leave_two_contents_leave_the_token() {
 fn branches_on_a_call_leave_two_contents_in_the_tuple() {
     let out = accepted(
         "branches_on_a_call_leave_two_contents_in_the_tuple",
-        "set = function (x: u64, slot: Slot(.Zero, .Uninitialized)) -> u64 {\n\
-         \x20   match decide(x) {\n\
-         \x20       .True { fill(value = .Zero); }\n\
-         \x20       .False { }\n\
-         \x20   };\n\
-         \x20   drain();\n\
-         \x20   x\n\
-         };\n",
+        &lus_testkit::program!("branches_on_a_call_leave_two_contents_in_the_tuple"),
     );
     assert!(
         out.dump
@@ -689,16 +416,7 @@ fn branches_on_a_call_leave_two_contents_in_the_tuple() {
 fn a_later_match_reads_back_the_content_each_branch_left() {
     accepted(
         "a_later_match_reads_back_the_content_each_branch_left",
-        "back = tracked function (flag: Bool, slot: Slot(.Zero, .Uninitialized)) {\n\
-         \x20   match flag {\n\
-         \x20       .True { fill(value = .Zero); }\n\
-         \x20       .False { }\n\
-         \x20   };\n\
-         \x20   match flag {\n\
-         \x20       .True { full_of_zero(); }\n\
-         \x20       .False { not_full(); }\n\
-         \x20   };\n\
-         };\n",
+        &lus_testkit::program!("a_later_match_reads_back_the_content_each_branch_left"),
     );
 }
 
@@ -709,20 +427,7 @@ fn a_later_match_reads_back_the_content_each_branch_left() {
 fn a_loop_that_ends_a_branch_leaves_the_token_of_the_branch() {
     let out = accepted(
         "a_loop_that_ends_a_branch_leaves_the_token_of_the_branch",
-        "last = function (n: Count, x: u64, token: Token) -> (got: u64, token) {\n\
-         \x20   y: u64 = match decide(x) {\n\
-         \x20       .True {\n\
-         \x20           loop (n) {\n\
-         \x20               match n {\n\
-         \x20                   .Done { x }\n\
-         \x20                   .More(rest) { say(x); self(n = rest) }\n\
-         \x20               }\n\
-         \x20           }\n\
-         \x20       }\n\
-         \x20       .False { one }\n\
-         \x20   };\n\
-         \x20   (got = y)\n\
-         };\n",
+        &lus_testkit::program!("a_loop_that_ends_a_branch_leaves_the_token_of_the_branch"),
     );
     assert!(out.dump.contains("=> (x, token'2)"), "{}", out.dump);
 }
@@ -734,13 +439,7 @@ fn a_loop_that_ends_a_branch_leaves_the_token_of_the_branch() {
 fn branches_with_a_catch_all_leave_two_contents_in_the_tuple() {
     let out = accepted(
         "branches_with_a_catch_all_leave_two_contents_in_the_tuple",
-        "set = tracked function (which: Three, slot: Slot(.Zero, .Uninitialized)) {\n\
-         \x20   match which {\n\
-         \x20       .A { fill(value = .Zero); }\n\
-         \x20       _ { }\n\
-         \x20   };\n\
-         \x20   drain();\n\
-         };\n",
+        &lus_testkit::program!("branches_with_a_catch_all_leave_two_contents_in_the_tuple"),
     );
     assert!(
         out.dump
@@ -756,14 +455,9 @@ fn branches_with_a_catch_all_leave_two_contents_in_the_tuple() {
 fn branches_on_a_name_bound_to_a_value_leave_two_contents_in_the_tuple() {
     accepted(
         "branches_on_a_name_bound_to_a_value_leave_two_contents_in_the_tuple",
-        "set = tracked function (start: Bool, slot: Slot(.Zero, .Uninitialized)) {\n\
-         \x20   flag = start;\n\
-         \x20   match flag {\n\
-         \x20       .True { fill(value = .Zero); }\n\
-         \x20       .False { }\n\
-         \x20   };\n\
-         \x20   drain();\n\
-         };\n",
+        &lus_testkit::program!(
+            "branches_on_a_name_bound_to_a_value_leave_two_contents_in_the_tuple"
+        ),
     );
 }
 
@@ -773,27 +467,9 @@ fn branches_on_a_name_bound_to_a_value_leave_two_contents_in_the_tuple() {
 fn a_loop_in_a_loop_that_ends_a_branch_leaves_the_token_of_the_branch() {
     accepted(
         "a_loop_in_a_loop_that_ends_a_branch_leaves_the_token_of_the_branch",
-        "deep = function (n: Count, m: Count, x: u64, token: Token) -> (token) {\n\
-         \x20   match decide(x) {\n\
-         \x20       .True {\n\
-         \x20           loop (n) {\n\
-         \x20               match n {\n\
-         \x20                   .Done { }\n\
-         \x20                   .More(rest) {\n\
-         \x20                       loop (m) {\n\
-         \x20                           match m {\n\
-         \x20                               .Done { }\n\
-         \x20                               .More(rest = left) { say(x); self(m = left) }\n\
-         \x20                           }\n\
-         \x20                       }\n\
-         \x20                   }\n\
-         \x20               }\n\
-         \x20           }\n\
-         \x20       }\n\
-         \x20       .False { }\n\
-         \x20   };\n\
-         \x20   say(x);\n\
-         };\n",
+        &lus_testkit::program!(
+            "a_loop_in_a_loop_that_ends_a_branch_leaves_the_token_of_the_branch"
+        ),
     );
 }
 
@@ -804,27 +480,7 @@ fn a_loop_in_a_loop_that_ends_a_branch_leaves_the_token_of_the_branch() {
 fn a_loop_that_jumps_out_and_leaves_passes_the_captured_token_on() {
     accepted(
         "a_loop_that_jumps_out_and_leaves_passes_the_captured_token_on",
-        "rows = function (n: Count, m: Count, x: u64, token: Token) -> (token) {\n\
-         \x20   loop outer (n) {\n\
-         \x20       match n {\n\
-         \x20           .Done { }\n\
-         \x20           .More(rest) {\n\
-         \x20               loop (m) {\n\
-         \x20                   match m {\n\
-         \x20                       .Done { outer(n = rest) }\n\
-         \x20                       .More(rest = left) {\n\
-         \x20                           match decide(x) {\n\
-         \x20                               .True { say(x); self(m = left) }\n\
-         \x20                               .False { }\n\
-         \x20                           }\n\
-         \x20                       }\n\
-         \x20                   }\n\
-         \x20               }\n\
-         \x20           }\n\
-         \x20       }\n\
-         \x20   };\n\
-         \x20   say(x);\n\
-         };\n",
+        &lus_testkit::program!("a_loop_that_jumps_out_and_leaves_passes_the_captured_token_on"),
     );
 }
 
@@ -838,17 +494,7 @@ fn a_token_used_twice_in_a_branch_that_never_returns_is_refused() {
     refused(
         "a_token_used_twice_in_a_branch_that_never_returns_is_refused",
         "LUS4001",
-        &format!(
-            "{HELD}\
-             both = function (held: Held, mine: Token) -> (kept: Token) {{\n\
-             \x20   match held {{\n\
-             \x20       .Held(inner = other) {{\n\
-             \x20           take(token = other);\n\
-             \x20           match clash(left = other, right = mine) {{ }}\n\
-             \x20       }}\n\
-             \x20   }}\n\
-             }};\n"
-        ),
+        &lus_testkit::program!("a_token_used_twice_in_a_branch_that_never_returns_is_refused"),
     );
 }
 
@@ -859,13 +505,7 @@ fn a_branch_that_leaves_a_token_the_first_used_up_is_refused() {
     let out = refused(
         "a_branch_that_leaves_a_token_the_first_used_up_is_refused",
         "LUS4023",
-        "half = function (x: u64, token: Token) -> u64 {\n\
-         \x20   match decide(x) {\n\
-         \x20       .True { take(); }\n\
-         \x20       .False { }\n\
-         \x20   };\n\
-         \x20   x\n\
-         };\n",
+        &lus_testkit::program!("a_branch_that_leaves_a_token_the_first_used_up_is_refused"),
     );
     assert!(
         out.text.contains("this branch leaves `token`, a `Token`, which the branch that ends at line 5 does not leave: `token` went to `take` at line 5"),
@@ -882,13 +522,7 @@ fn a_branch_that_uses_up_a_token_the_first_leaves_is_refused() {
     let out = refused(
         "a_branch_that_uses_up_a_token_the_first_leaves_is_refused",
         "LUS4023",
-        "half = function (x: u64, token: Token) -> u64 {\n\
-         \x20   match decide(x) {\n\
-         \x20       .True { }\n\
-         \x20       .False { take(); }\n\
-         \x20   };\n\
-         \x20   x\n\
-         };\n",
+        &lus_testkit::program!("a_branch_that_uses_up_a_token_the_first_leaves_is_refused"),
     );
     assert!(
         out.text.contains("this branch does not leave `token`, a `Token`, which the branch that ends at line 5 leaves: `token` went to `take` at line 6"),
@@ -905,13 +539,7 @@ fn a_branch_that_leaves_a_token_the_other_does_not_is_refused() {
     let out = refused(
         "a_branch_that_leaves_a_token_the_other_does_not_is_refused",
         "LUS4023",
-        "more = function (x: u64) -> u64 {\n\
-         \x20   match decide(x) {\n\
-         \x20       .True { make(); }\n\
-         \x20       .False { }\n\
-         \x20   };\n\
-         \x20   x\n\
-         };\n",
+        &lus_testkit::program!("a_branch_that_leaves_a_token_the_other_does_not_is_refused"),
     );
     assert!(
         out.text.contains(
@@ -929,12 +557,7 @@ fn a_token_whose_type_names_its_branch_is_refused() {
     let out = refused(
         "a_token_whose_type_names_its_branch_is_refused",
         "LUS4023",
-        "bound = tracked function (n: Natural) {\n\
-         \x20   match n {\n\
-         \x20       .Zero { }\n\
-         \x20       .Successor(rest) { stake(n = rest); }\n\
-         \x20   };\n\
-         };\n",
+        &lus_testkit::program!("a_token_whose_type_names_its_branch_is_refused"),
     );
     assert!(
         out.text.contains("give it in the value of the branch"),
@@ -950,14 +573,7 @@ fn a_loop_that_changes_a_captured_token_is_refused() {
     let out = refused(
         "a_loop_that_changes_a_captured_token_is_refused",
         "LUS4023",
-        "climb = tracked function (n: Natural, held: Stake(.Zero)) {\n\
-         \x20   loop (n) {\n\
-         \x20       match n {\n\
-         \x20           .Zero { }\n\
-         \x20           .Successor(rest) { raise(); self(n = rest) }\n\
-         \x20       }\n\
-         \x20   }\n\
-         };\n",
+        &lus_testkit::program!("a_loop_that_changes_a_captured_token_is_refused"),
     );
     assert!(out.text.contains("carry it as a state"), "{}", out.text);
 }
@@ -970,19 +586,9 @@ fn a_loop_in_tail_position_of_a_branch_that_uses_a_captured_token_is_refused() {
     let out = refused(
         "a_loop_in_tail_position_of_a_branch_that_uses_a_captured_token_is_refused",
         "LUS4023",
-        "pick = function (n: Count, x: u64, token: Token) -> u64 {\n\
-         \x20   match decide(x) {\n\
-         \x20       .True {\n\
-         \x20           loop (n) {\n\
-         \x20               match n {\n\
-         \x20                   .Done { spend(x) }\n\
-         \x20                   .More(rest) { self(n = rest) }\n\
-         \x20               }\n\
-         \x20           }\n\
-         \x20       }\n\
-         \x20       .False { spend(x) }\n\
-         \x20   }\n\
-         };\n",
+        &lus_testkit::program!(
+            "a_loop_in_tail_position_of_a_branch_that_uses_a_captured_token_is_refused"
+        ),
     );
     assert!(out.text.contains("carry it as a state"), "{}", out.text);
 }
@@ -995,15 +601,7 @@ fn a_call_at_an_exit_that_uses_a_captured_token_up_is_refused() {
     let out = refused(
         "a_call_at_an_exit_that_uses_a_captured_token_up_is_refused",
         "LUS4023",
-        "pick = function (n: Count, x: u64, token: Token) -> u64 {\n\
-         \x20   y: u64 = loop (n) {\n\
-         \x20       match n {\n\
-         \x20           .Done { spend(x) }\n\
-         \x20           .More(rest) { self(n = rest) }\n\
-         \x20       }\n\
-         \x20   };\n\
-         \x20   y\n\
-         };\n",
+        &lus_testkit::program!("a_call_at_an_exit_that_uses_a_captured_token_up_is_refused"),
     );
     assert!(out.text.contains("carry it as a state"), "{}", out.text);
 }
@@ -1013,19 +611,7 @@ fn a_call_at_an_exit_that_uses_a_captured_token_up_is_refused() {
 fn a_loop_in_tail_position_of_a_branch_uses_a_token_it_carries() {
     accepted(
         "a_loop_in_tail_position_of_a_branch_uses_a_token_it_carries",
-        "pick = function (n: Count, x: u64, token: Token) -> u64 {\n\
-         \x20   match decide(x) {\n\
-         \x20       .True {\n\
-         \x20           loop (n, token: Token) {\n\
-         \x20               match n {\n\
-         \x20                   .Done { spend(x) }\n\
-         \x20                   .More(rest) { self(n = rest) }\n\
-         \x20               }\n\
-         \x20           }\n\
-         \x20       }\n\
-         \x20       .False { spend(x) }\n\
-         \x20   }\n\
-         };\n",
+        &lus_testkit::program!("a_loop_in_tail_position_of_a_branch_uses_a_token_it_carries"),
     );
 }
 
@@ -1036,21 +622,7 @@ fn two_exits_that_take_different_tokens_are_refused() {
     let out = refused(
         "two_exits_that_take_different_tokens_are_refused",
         "LUS4023",
-        "pick = function (n: Count, x: u64, token: Token) -> u64 {\n\
-         \x20   got: Maybe = loop (n) {\n\
-         \x20       match n {\n\
-         \x20           .Done { .No }\n\
-         \x20           .More(rest) {\n\
-         \x20               match decide(x) {\n\
-         \x20                   .True { .Yes }\n\
-         \x20                   .False { self(n = rest) }\n\
-         \x20               }\n\
-         \x20           }\n\
-         \x20       }\n\
-         \x20   };\n\
-         \x20   drop_maybe(maybe = got);\n\
-         \x20   x\n\
-         };\n",
+        &lus_testkit::program!("two_exits_that_take_different_tokens_are_refused"),
     );
     assert!(
         out.text.contains("every exit takes the same tokens"),
@@ -1066,13 +638,7 @@ fn a_content_that_names_its_branch_is_refused() {
     let out = refused(
         "a_content_that_names_its_branch_is_refused",
         "LUS4023",
-        "bound = tracked function (n: Natural, slot: Slot(.Zero, .Uninitialized)) {\n\
-         \x20   match n {\n\
-         \x20       .Zero { }\n\
-         \x20       .Successor(rest) { fill(value = rest); }\n\
-         \x20   };\n\
-         \x20   drain();\n\
-         };\n",
+        &lus_testkit::program!("a_content_that_names_its_branch_is_refused"),
     );
     assert!(
         out.text.contains("give it in the value of the branch"),

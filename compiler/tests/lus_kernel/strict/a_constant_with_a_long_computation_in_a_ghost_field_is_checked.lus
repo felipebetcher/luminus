@@ -1,0 +1,8 @@
+down = function (n: Natural) -> Natural {
+    match n {
+        .Zero { .Zero }
+        .Successor(m) { self(m) }
+    }
+};
+
+public both: (x: u64, p: Natural) = constant (x = 3, p = down(20000000));

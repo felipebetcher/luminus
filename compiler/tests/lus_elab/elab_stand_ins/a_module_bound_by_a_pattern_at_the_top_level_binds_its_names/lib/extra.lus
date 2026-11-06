@@ -1,0 +1,2 @@
+public one: Natural = .zero;
+public two: Natural = .zero;

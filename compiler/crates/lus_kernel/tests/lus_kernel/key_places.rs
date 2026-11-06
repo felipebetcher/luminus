@@ -156,12 +156,8 @@ fn keyed_says(name: &str, text: &str, of: &[Of]) -> (Refused, Refused) {
 #[test]
 fn a_key_of_a_definition_at_the_top_level_is_chosen_at_each_call() {
     // `lang.md` 2.15: `pick` is compiled once per value of `n`, here two.
-    let text = "pick = function (n: constant u64, x: u64) -> u64 { xor(a = n, b = x).result };\n\
-                f = function (a: u64) -> u64 {\n\
-                \x20   one = pick(x = a, n = 1);\n\
-                \x20   two = pick(x = a, n = 2);\n\
-                \x20   xor(a = one, b = two).result\n\
-                };\n";
+    let text =
+        &lus_testkit::program!("a_key_of_a_definition_at_the_top_level_is_chosen_at_each_call");
     assert_eq!(
         kernel_says("top", text, &["pick", "f"], &|_, _, _| {}),
         Vec::new()
@@ -172,14 +168,8 @@ fn a_key_of_a_definition_at_the_top_level_is_chosen_at_each_call() {
 fn a_lambda_or_a_local_function_with_a_key_is_refused() {
     // `lang.md` 2.15: such a function is compiled with the definition it
     // stands in, so nothing could choose.
-    let local = "f = function (n: u64) -> u64 {\n\
-                 \x20   same = function (m: u64) -> u64 { m };\n\
-                 \x20   same(m = n)\n\
-                 };\n";
-    let lambda = "f = function (n: u64) -> u64 {\n\
-                  \x20   same: function (m: u64) -> u64 = function (m) { m };\n\
-                  \x20   same(m = n)\n\
-                  };\n";
+    let local = &lus_testkit::program!("a_lambda_or_a_local_function_with_a_key_is_refused");
+    let lambda = &lus_testkit::program!("a_lambda_or_a_local_function_with_a_key_is_refused_2");
     assert_eq!(
         keyed_says("local", local, &[Of::Lam]),
         (Vec::new(), misplaced())
@@ -194,7 +184,7 @@ fn a_lambda_or_a_local_function_with_a_key_is_refused() {
 fn a_parameter_of_a_function_type_with_a_key_is_refused() {
     // `lang.md` 2.15: a call through `k` would be through a value, with no
     // copy of a definition behind it to choose.
-    let text = "f = function (k: function (m: u64) -> u64, n: u64) -> u64 { k(m = n) };\n";
+    let text = &lus_testkit::program!("a_parameter_of_a_function_type_with_a_key_is_refused");
     assert_eq!(
         keyed_says("parameter", text, &[Of::Pi]),
         (Vec::new(), misplaced())
@@ -203,10 +193,7 @@ fn a_parameter_of_a_function_type_with_a_key_is_refused() {
 
 #[test]
 fn a_binding_of_a_function_type_with_a_key_is_refused() {
-    let text = "f = function (n: u64) -> u64 {\n\
-                \x20   same: function (m: u64) -> u64 = function (m) { m };\n\
-                \x20   same(m = n)\n\
-                };\n";
+    let text = &lus_testkit::program!("a_binding_of_a_function_type_with_a_key_is_refused");
     assert_eq!(
         keyed_says("binding", text, &[Of::Pi]),
         (Vec::new(), misplaced())
@@ -216,13 +203,9 @@ fn a_binding_of_a_function_type_with_a_key_is_refused() {
 #[test]
 fn a_record_that_holds_a_function_type_with_a_key_at_depth_is_refused() {
     // `lang.md` 2.15: a field at any depth of a value in the program.
-    let text = "Inner = type { Inner(g: function (m: u64) -> u64) };\n\
-                Outer = type { Outer(inner: Inner) };\n\
-                f = function (o: Outer, n: u64) -> u64 {\n\
-                \x20   .Outer(inner) = o;\n\
-                \x20   .Inner(g) = inner;\n\
-                \x20   g(m = n)\n\
-                };\n";
+    let text = &lus_testkit::program!(
+        "a_record_that_holds_a_function_type_with_a_key_at_depth_is_refused"
+    );
     assert_eq!(
         keyed_says("record", text, &[Of::Pi]),
         (Vec::new(), misplaced())
@@ -231,8 +214,7 @@ fn a_record_that_holds_a_function_type_with_a_key_at_depth_is_refused() {
 
 #[test]
 fn a_function_a_definition_gives_back_with_a_key_is_refused() {
-    let text = "Step = function (m: u64) -> u64;\n\
-                f = function (n: u64) -> Step { function (m) { m } };\n";
+    let text = &lus_testkit::program!("a_function_a_definition_gives_back_with_a_key_is_refused");
     assert_eq!(
         keyed_says("curried", text, &[Of::Pi, Of::Lam]),
         (Vec::new(), misplaced())
@@ -267,7 +249,8 @@ fn made_to_run(store: &mut TermStore, text: Text) {
 fn a_function_type_with_a_type_binder_holds_no_value_in_the_program() {
     // `lang.md` 2.15: held at `ghost`, `k` is only mentioned; in the program, a
     // call through it would have to choose `T` with no definition to copy.
-    let text = "f = function (k: ghost function (T: Type, x: T) -> T, a: u64) -> u64 { a };\n";
+    let text =
+        &lus_testkit::program!("a_function_type_with_a_type_binder_holds_no_value_in_the_program");
     assert_eq!(
         kernel_says("type-binder", text, &["f"], &|_, _, _| {}),
         Vec::new()
@@ -324,10 +307,9 @@ fn the_function_of_an_inferred_fuel_passes_the_keys_of_its_definition_on() {
     // (2.8) makes the choices of `f` again and is compiled with `f`, once
     // per value of `k`. A call of it that gives `k` another value would
     // need another copy, which nothing makes.
-    let text = "f: function (x: u64, k: constant Natural) -> u64;\n\
-                f = function (x: u64, k: constant Natural) -> u64 {\n\
-                \x20   match x == 0 { .Yes { x } .No { f(x = x - 1, k = k) } }\n\
-                };\n";
+    let text = &lus_testkit::program!(
+        "the_function_of_an_inferred_fuel_passes_the_keys_of_its_definition_on"
+    );
     assert_eq!(kernel_says("fuel", text, &["f"], &|_, _, _| {}), Vec::new());
     let refused = kernel_says("fuel-changed", text, &["f"], &|store, signature, _| {
         key_changed_in_self_calls(store, signature, 1);

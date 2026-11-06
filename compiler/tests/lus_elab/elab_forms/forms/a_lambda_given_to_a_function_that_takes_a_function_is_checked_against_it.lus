@@ -1,0 +1,1 @@
+public g = function (a: u64) -> u64 { apply(f = function (a) { twice(a, b = a) }, a) };

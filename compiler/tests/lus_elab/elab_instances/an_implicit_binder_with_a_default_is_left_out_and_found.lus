@@ -1,0 +1,11 @@
+(Unit, Natural) = std.prelude;
+(u64) = std.machine;
+(Token, Fact, Side, Pending, Released, Mask, fence, drop, bounded, fresh) = std.tokens;
+Key = type (k: Natural) { Key };
+Tag = type (k: Natural = .Zero, key: Key(k)) { Tag };
+one = function (mine: Key(.Successor(.Zero)) = _, t: Tag(mine)) -> Tag(mine) {
+    t
+};
+given = function (mine: Key(.Successor(.Zero)) = _, t: Tag(mine, k = .Successor(.Zero))) -> Tag(mine) {
+    t
+};

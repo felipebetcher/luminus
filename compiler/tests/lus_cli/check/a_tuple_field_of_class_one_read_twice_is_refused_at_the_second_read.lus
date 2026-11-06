@@ -1,0 +1,17 @@
+pair = function (n: u64) -> (a: linear u64, b: linear u64) {
+    (a = n, b = n)
+};
+keep = function (value: linear u64) -> u64 {
+    value
+};
+check = function (n: u64) -> u64 {
+    (a, b) = pair(n);
+    match a == a {
+        .Yes { keep(value = b) }
+        .No { keep(value = b) }
+    }
+};
+once = function (n: u64) -> (a: linear u64, b: linear u64) {
+    (a, b) = pair(n);
+    (a = keep(value = a), b = keep(value = b))
+};

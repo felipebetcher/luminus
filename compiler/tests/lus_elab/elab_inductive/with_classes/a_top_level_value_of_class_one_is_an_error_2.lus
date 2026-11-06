@@ -1,0 +1,2 @@
+T = free type { A };
+x: T = .A;

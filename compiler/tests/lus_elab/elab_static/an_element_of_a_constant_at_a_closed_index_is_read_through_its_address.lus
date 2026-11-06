@@ -1,0 +1,16 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+public Pair = type { Pair(left: u64, right: u64) };
+public cell = memory.static(value = .Pair(left = 5, right = 6), T = Pair);
+public table: Array(u64, 4) = [1, 2, 4, 8];
+public pair: Pair = .Pair(left = 3, right = 4);
+public third_at = table[2].pointer;
+public same: Equal(third_at, table[2].pointer) = .Reflexivity;
+public third = function () -> u64 {
+    at = table[2].pointer;
+    at.dereference
+};
+public by_name = function () -> u64 {
+    third_at.dereference
+};

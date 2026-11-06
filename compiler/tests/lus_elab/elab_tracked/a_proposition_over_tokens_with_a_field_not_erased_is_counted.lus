@@ -1,0 +1,9 @@
+(Token, Fact, Part, Access, make, take, freeze, spend, pass, Box, List, Two) = std.tokens;
+All = ghost type (tokens: List(Token)) {
+    Done: Self(.Nil),
+    More(head: ghost Token = _, rest: List(Token) = _, more: Self(rest)): Self(.Prepend(head, rest)),
+};
+keep = tracked function (tokens: tracked List(Token), all: All(tokens))
+    -> (rest: tracked List(Token), one: All(rest)) {
+    (rest = tokens, one = all)
+};

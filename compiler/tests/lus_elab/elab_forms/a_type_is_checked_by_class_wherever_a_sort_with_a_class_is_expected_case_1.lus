@@ -1,0 +1,1 @@
+f = function (t: u64) -> u64 { X: ghost Type = Heap; t };

@@ -1,0 +1,15 @@
+memory = std.memory;
+
+boxed = function () -> constant u64 {
+    heap = memory.checker_heap();
+    .Some(value = (at)) = memory.allocate(T = u64).made else {
+        .None { memory.close_checker_heap(); 0 }
+    };
+    mutable at.dereference = 7;
+    got = at.dereference;
+    memory.deallocate(at);
+    memory.close_checker_heap();
+    got
+};
+
+s = boxed();

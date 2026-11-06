@@ -1,0 +1,16 @@
+(Token, Fact, Part, Access, make, take, freeze, spend, pass, Box, List, Two) = std.tokens;
+Pick = function (ok: Two) -> tracked Type {
+    match ok {
+        .Left { (a: Token, b: Token) }
+        .Right { (c: Token) }
+    }
+};
+settle = tracked function (ok: Two, outcome: tracked Pick(ok)) {
+    match ok {
+        .Left {
+            take(token = outcome.a);
+            take(token = outcome.b);
+        }
+        .Right { }
+    }
+};

@@ -1,0 +1,6 @@
+external a: free Type;
+external b: ghost Type;
+external c: linear Type;
+external e: Natural;
+external f: function (x: u64) -> u64;
+external g: ghost function (x: u64) -> u64;

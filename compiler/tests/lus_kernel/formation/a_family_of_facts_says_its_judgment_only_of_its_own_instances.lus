@@ -1,0 +1,2 @@
+probe = function (F: function (n: Natural) -> Type, G: function (n: Natural) -> Type,
+    each: function (n: Natural) -> Splits(F(n)), k: Natural) -> Type { (a: u64, x: F(.Successor(k))) };

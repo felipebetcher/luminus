@@ -1,0 +1,1 @@
+public f = { Color = type { Red }; x: Color = .Red; x };

@@ -1,0 +1,180 @@
+// flag.lus
+// A flag that one thread sets when it ends, and that another waits for.
+//
+// The flag is a local of main, made atomic. Its rule: 0 is .Held and every
+// other value is .Final (lang.md 4.10). So one thread writes it, the one that
+// holds the Turn, by a store, and after that write nobody writes. The Turn goes
+// to the thread that sets the flag, in the state it is spawned with. main reads
+// the flag in a loop until it is set, and needs no Turn for that.
+//
+// The Cell of the flag is in the content of an .Atomic invariant, which each
+// of the two opens around its one instruction. Each holds a half of the Stake
+// of the invariant and a half of the Seen of the flag. After the join main
+// holds both whole: it ends the invariant, and the flag is a plain cell again.
+// Where no thread can be made, `spawn` gives the state back, and main sets the
+// flag itself before it waits (lang.md 4.2).
+//
+// The program exits with the flag, 1.
+
+atomic = std.atomic;
+threads = std.threads;
+invariant = std.invariant;
+(Name) = std.logical;
+(Pointer, Access) = std.memory;
+(Event, Host, Blocking, exit, Exited) = std.effects;
+(ThreadId, Bound, Below, Mask, Invariant, Stake) = std.invariant;
+(Phase, Write, Cell, Seen, Turn, none) = std.atomic;
+
+// The rule of the flag.
+phase = function (value: u64) -> Phase {
+    match value == 0 {
+        .Yes { .Held }
+        .No { .Final }
+    }
+};
+
+// The content of the invariant: the flag, with its state and its last write.
+// The flag guards nothing.
+Flag = function (at: Pointer(u64), id: Name) -> tracked Type {
+    (value: ghost u64, w: Write, cell: Cell(at, id, phase, value, w))
+};
+
+// Makes the flag atomic and puts it in a new invariant. The first write is of
+// 0, which is .Held, so it leaves the Turn to its thread. Nothing here runs.
+start = tracked function (
+    at: Pointer(u64),
+    thread: ThreadId,
+    bound: Bound,
+    above: Below(1, bound),
+    access: Access(at, 0),
+    mask: Mask(thread, bound),
+) -> (
+    id: Name,
+    name: Name,
+    first: Write,
+    shared: Invariant(name, Flag(at, id), .Atomic, 1),
+    stake: Stake(name, 1),
+    seen: Seen(at, id, 1),
+    turn: Turn(at, id, first),
+    mask,
+) {
+    (id = flag_id, w = written, publishing_appends_message_to_chain = nothing) = atomic.share(
+        at,
+        rule = phase,
+        P = Unit,
+    );
+    // Nothing was published: what is under the stamp is a Unit.
+    atomic.at_objective(kept = nothing);
+    invariant.create(
+        P = function (name) { Flag(at, flag_id) },
+        Left = function (name) { Stake(name, 1) },
+        Kept = (cell: Cell(at, flag_id, phase, 0, written)),
+        kind = .Atomic,
+        level = 1,
+        above = above,
+        fill = function () { },
+    );
+    (id = flag_id)
+};
+
+// What the thread that sets the flag is spawned with: a half of what opens the
+// invariant, and the Turn.
+Setter = (
+    at: Pointer(u64),
+    id: Name,
+    name: Name,
+    first: Write,
+    shared: Invariant(name, Flag(at, id), .Atomic, 1),
+    stake: Stake(name, 1/2),
+    seen: Seen(at, id, 1/2),
+    turn: Turn(at, id, first),
+);
+
+Back = function (state: Setter) -> Type {
+    (stake: Stake(state.name, 1/2), seen: Seen(state.at, state.id, 1/2))
+};
+
+// One store of 1, at .Release. The Turn is of the last write of the flag,
+// which `turn_last` says, and a write of 1 leaves no Turn: 1 is .Final.
+set = function (state: Setter, thread: ThreadId, done: List(Event), host: Host(done), root: Mask(thread, .Top), may: Blocking)
+    -> (host: Host(append(_, done)), root, may, result: Back(state)) {
+    (at = flag, shared = fact) = state;
+    (saw = start_view) = atomic.in_none();
+    invariant.open(handle = fact);
+    (same = is_last) = atomic.turn_last(at = flag);
+    .Reflexivity = is_last;
+    // The one atomic instruction.
+    (seen = lent, saw = here, turn = spent) = atomic.store(
+        at = flag,
+        value = 1,
+        order = .Release,
+        released = none,
+        did = .Unit,
+    );
+    invariant.close(handle = fact);
+    // The part of the Seen is the thread's again, and what is left of the Turn
+    // is a Unit.
+    atomic.at_elimination(kept = lent);
+    atomic.at_objective(kept = spent);
+};
+
+// Loads the flag until it is not 0. The loop has no bound: it ends when the
+// other thread has set the flag.
+wait = function (
+    at: Pointer(u64),
+    id: Name,
+    name: Name,
+    thread: ThreadId,
+    bound: Bound,
+    shared: Invariant(name, Flag(at, id), .Atomic, 1),
+    above: Below(1, bound),
+    stake: Stake(name, _),
+    seen: Seen(at, id, _),
+    mask: Mask(thread, bound),
+    o: constant atomic.Order,
+) -> (stake, seen, mask) {
+    (saw = start_view) = atomic.in_none();
+    // The Stake, the Seen and the Mask are captured: each turn takes them and
+    // gives them back as they were.
+    loop () unbounded {
+        invariant.open(handle = shared, above = above);
+        // The one atomic instruction.
+        (got, saw = here) = atomic.load(at, order = o);
+        invariant.close(handle = shared);
+        atomic.at_elimination();
+        match got == 0 {
+            .Yes { self() }
+            .No { }
+        }
+    }
+};
+
+waits = function (
+    at: Pointer(u64),
+    id: Name,
+    name: Name,
+    thread: ThreadId,
+    bound: Bound,
+    shared: Invariant(name, Flag(at, id), .Atomic, 1),
+    above: Below(1, bound),
+    stake: Stake(name, _),
+    seen: Seen(at, id, _),
+    mask: Mask(thread, bound),
+    o: constant atomic.Order,
+) -> (stake, seen, mask) {
+    wait(at, above = above, o = o)
+};
+
+main = function (host: Host(.Nil)) -> Exited {
+    done: u64 = 0;
+    // The access to `done` goes into the atomic cell.
+    (shared = fact) = start(at = done.pointer);
+    (running = setter) = threads.start(state = (at = done.pointer), run = set);
+    waits(at = done.pointer, o = .Acquire);
+    threads.finish(running = setter);
+    // The two halves are back: the invariant ends, and the whole Seen gives
+    // the access to `done` again.
+    invariant.cancel(handle = fact);
+    atomic.unshare(at = done.pointer);
+    exit(status = done)
+};

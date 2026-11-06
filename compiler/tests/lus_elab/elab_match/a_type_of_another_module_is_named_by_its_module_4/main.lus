@@ -1,0 +1,6 @@
+f = function (s: std.shade.Shade) -> Natural {
+    match s {
+        .Lihgt { .Zero }
+        _ { .Zero }
+    }
+};

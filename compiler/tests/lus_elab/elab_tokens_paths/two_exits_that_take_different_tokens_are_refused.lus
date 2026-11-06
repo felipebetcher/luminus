@@ -1,0 +1,17 @@
+(Token, Stake, make, take, say, spend, keep, halt, decide, stake, claim, raise, Maybe, drop_maybe, Slot, fill, drain, full_of_zero, not_full) = std.tokens;
+(one, Count, Three) = std.machine;
+pick = function (n: Count, x: u64, token: Token) -> u64 {
+    got: Maybe = loop (n) {
+        match n {
+            .Done { .No }
+            .More(rest) {
+                match decide(x) {
+                    .True { .Yes }
+                    .False { self(n = rest) }
+                }
+            }
+        }
+    };
+    drop_maybe(maybe = got);
+    x
+};

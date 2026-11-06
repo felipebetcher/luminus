@@ -1,0 +1,9 @@
+(Natural, Unit, NoMask) = std.prelude;
+(u64) = std.machine;
+(Host) = std.effects;
+(ThreadId, first, Name, Kind, Token, Bound, Mask, Opened, lower, create) = std.invariant;
+(spawn) = std.threads;
+trade = std.trade;
+share = tracked function (thread: ThreadId, token: Token) -> (token: Token) {
+    create(P = function (name) { (open: Opened(name, .Atomic, thread, .At(.Zero))) });
+};

@@ -1,0 +1,34 @@
+public Unit = free type { public Unit };
+
+public Empty = type { };
+
+public Natural = type {
+    public Zero,
+    public Successor(predecessor: Self),
+};
+
+public Equal = type (T: Type = _, left: T, right: T) {
+    public Reflexivity: Self(left, left),
+};
+
+public NaturalLessOrEqual = type (m: Natural, n: Natural) {
+    public LessOrEqualReflexive: Self(m, m),
+    public LessOrEqualStep(k: Natural = _, rest: Self(m, k)): Self(m, .Successor(k)),
+};
+
+public Option = type (T: Type) {
+    public None,
+    public Some(value: T),
+};
+
+public List = type (T: Type) {
+    public Nil,
+    public Prepend(head: T, tail: Self(T)),
+};
+
+public ArrayList = type (T: Type, n: Natural) {
+    public VNil: Self(T, .Zero),
+    public VCons(k: Natural, head: T, tail: Self(T, k)): Self(T, .Successor(k)),
+};
+
+public external natural_sum: function (a: Natural, b: Natural) -> Natural;

@@ -1,0 +1,3 @@
+public big = function (width: constant Width) -> (x: MachineInteger(.Unsigned, width)) {
+    (x = 300)
+};

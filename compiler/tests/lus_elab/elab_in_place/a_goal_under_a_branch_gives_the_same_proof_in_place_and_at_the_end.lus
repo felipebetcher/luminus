@@ -1,0 +1,9 @@
+public probe = ghost function (m: Natural) -> Natural {
+    match m {
+        .Zero { 0 }
+        .Successor(k) {
+            fact: k < m = _;
+            k
+        }
+    }
+};

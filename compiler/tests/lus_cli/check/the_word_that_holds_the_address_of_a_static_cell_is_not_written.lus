@@ -1,0 +1,9 @@
+memory = std.memory;
+(Event, Host, exit, Exited) = std.effects;
+public counter = memory.static(value = 40, T = u64);
+public other = memory.static(value = 1, T = u64);
+public main = function (host: Host(.Nil)) -> Exited {
+    at = counter.pointer;
+    mutable at.dereference = other;
+    exit(status = 0)
+};

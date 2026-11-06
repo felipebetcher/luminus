@@ -1,0 +1,1 @@
+half = function (n: u64) -> constant u64 { n / 2 };

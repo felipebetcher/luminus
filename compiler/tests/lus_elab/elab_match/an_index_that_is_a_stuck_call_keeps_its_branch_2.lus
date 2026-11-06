@@ -1,0 +1,5 @@
+f = function (a: Natural, b: Natural, p: 0 <= a + b) -> Natural {
+    match p {
+        .LessOrEqualStep(rest) { a }
+    }
+};

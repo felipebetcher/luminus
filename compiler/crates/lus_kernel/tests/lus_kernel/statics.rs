@@ -23,38 +23,6 @@ const MEMORY: &str = include_str!("../../../../../std/memory.lus");
 const GHOST: &str = include_str!("../../../../../std/logical.lus");
 const EFFECTS: &str = include_str!("../../../../../std/effects.lus");
 
-/// A cell, a function that takes its access and gives it back, three
-/// functions that a test rewrites, and `main`.
-const PROGRAM: &str = "\
-(Event, Host, Blocking) = std.effects;
-(Access, Pointer) = std.memory;
-memory = std.memory;
-
-public counter = memory.static(value = 0, T = u64);
-
-fill = function (value: ghost u64, access: Access(counter, value)) -> (access: Access(counter, 7)) {
-    mutable counter.dereference = 7;
-};
-
-keep = function (access: Access(counter, 0)) -> (access: Access(counter, 0)) {
-    (access)
-};
-
-place = function (seed: u64) -> Pointer(u64) {
-    counter
-};
-
-second = function (may: ghost Blocking, host: Host(.Nil)) -> (host: Host(_)) {
-    (host)
-};
-
-public main = function (host: Host(.Nil)) -> (host: Host(_)) {
-    before = counter.dereference;
-    fill();
-    after = counter.dereference;
-};
-";
-
 /// The files of a run, held in memory.
 struct Memory {
     map: MemoryFiles,
@@ -101,7 +69,7 @@ type Change<'a> = &'a (dyn Fn(&mut TermStore, &mut Signature, Find) + Sync);
 /// with the reason, once `change` has rewritten its terms. The elaborator
 /// and the passes over the core accept the program as it is written.
 fn kernel_says(change: Change) -> Vec<(String, Why)> {
-    kernel_says_of(PROGRAM, &[], change)
+    kernel_says_of(&lus_testkit::program!("program"), &[], change)
 }
 
 /// The same of the program `text`, where the checker says exactly the
@@ -336,52 +304,6 @@ fn the_access_bound_by_a_second_function_of_the_type_of_main_is_refused() {
     assert_eq!(refused, vec![("second".to_string(), Why::Static)]);
 }
 
-/// A record in a cell, a table that is a constant, and the address of an
-/// element of the table.
-const PLACES: &str = "\
-(Event, Host) = std.effects;
-(Access, Pointer) = std.memory;
-memory = std.memory;
-
-public Pair = type { Pair(left: u64, right: u64) };
-public cell = memory.static(value = .Pair(left = 5, right = 6), T = Pair);
-public table: Array(u64, 4) = [1, 2, 4, 8];
-
-public element = function () -> Pointer(u64) {
-    table[3].pointer
-};
-";
-
-/// `main` writes a field of the cell through its address: the access is
-/// cut, and the shell and the accesses to the fields are left.
-const LEAVES_INSIDE: &str = "\
-public main = function (host: Host(.Nil)) -> (host: Host(_)) {
-    at = cell.left.pointer;
-    mutable at.dereference = 9;
-};
-";
-
-/// `main` is given a record that is in no cell of static memory, and cuts
-/// the access to it the same way.
-const LEAVES_OUTSIDE: &str = "\
-external give: function () -> (at: Pointer(Pair), access: Access(at, .Pair(left = 1, right = 2)));
-
-public main = function (host: Host(.Nil)) -> (host: Host(_)) {
-    (at) = give();
-    mutable at.left = 9;
-};
-";
-
-/// `main` is given a cell that is no cell of static memory, and keeps the
-/// access to it.
-const LEAVES_A_CELL_OUTSIDE: &str = "\
-external give: function () -> (at: Pointer(u64), access: Access(at, 7));
-
-public main = function (host: Host(.Nil)) -> (host: Host(_)) {
-    (at) = give();
-};
-";
-
 /// The first call of `at_cell` in `term`, in the order of the text.
 fn element_address(store: &TermStore, signature: &Signature, term: TermId) -> Option<TermId> {
     let node = store.term(term)?;
@@ -426,8 +348,8 @@ fn set_index(store: &mut TermStore, signature: &Signature, element: GlobalId, in
 
 /// What the kernel says of the element address with that index.
 fn element_at(index: u32) -> Vec<(String, Why)> {
-    let text = format!("{PLACES}{LEAVES_INSIDE}");
-    kernel_says_of(&text, &[], &move |store, signature, find| {
+    let text = &lus_testkit::program!("element_at");
+    kernel_says_of(text, &[], &move |store, signature, find| {
         set_index(store, signature, find("element"), index);
     })
 }
@@ -458,17 +380,18 @@ fn an_element_address_at_the_end_or_past_it_is_refused() {
 /// (`lang.md` 4.2).
 #[test]
 fn the_pieces_of_a_static_cell_are_left_by_main() {
-    let text = format!("{PLACES}{LEAVES_INSIDE}");
-    assert_eq!(kernel_says_of(&text, &[], &|_, _, _| {}), Vec::new());
+    let text = &lus_testkit::program!("the_pieces_of_a_static_cell_are_left_by_main");
+    assert_eq!(kernel_says_of(text, &[], &|_, _, _| {}), Vec::new());
 }
 
 /// The same pieces of a record that is in no cell of static memory are
 /// not left: the checker says so, and the kernel says so too.
 #[test]
 fn the_pieces_of_a_record_outside_static_memory_are_not_left_by_main() {
-    let text = format!("{PLACES}{LEAVES_OUTSIDE}");
+    let text =
+        &lus_testkit::program!("the_pieces_of_a_record_outside_static_memory_are_not_left_by_main");
     assert_eq!(
-        kernel_says_of(&text, &["LUS4001"], &|_, _, _| {}),
+        kernel_says_of(text, &["LUS4001"], &|_, _, _| {}),
         vec![("main".to_string(), Why::Marks)]
     );
 }
@@ -476,9 +399,9 @@ fn the_pieces_of_a_record_outside_static_memory_are_not_left_by_main() {
 /// Nor is the whole access to a cell that is no cell of static memory.
 #[test]
 fn an_access_outside_static_memory_is_not_left_by_main() {
-    let text = format!("{PLACES}{LEAVES_A_CELL_OUTSIDE}");
+    let text = &lus_testkit::program!("an_access_outside_static_memory_is_not_left_by_main");
     assert_eq!(
-        kernel_says_of(&text, &["LUS4001"], &|_, _, _| {}),
+        kernel_says_of(text, &["LUS4001"], &|_, _, _| {}),
         vec![("main".to_string(), Why::Marks)]
     );
 }
@@ -487,39 +410,13 @@ fn an_access_outside_static_memory_is_not_left_by_main() {
 /// and nowhere else (`lang.md` 4.2).
 #[test]
 fn the_access_mentioned_in_a_type_is_refused() {
-    let text = format!(
-        "{PROGRAM}\nSame = ghost type {{ Same(held: ghost Access(counter, 0), same: held == held) }};\n"
-    );
-    assert_eq!(kernel_says_of(&text, &[], &|_, _, _| {}), Vec::new());
-    let refused = kernel_says_of(&text, &[], &|store, signature, find| {
+    let text = &lus_testkit::program!("the_access_mentioned_in_a_type_is_refused");
+    assert_eq!(kernel_says_of(text, &[], &|_, _, _| {}), Vec::new());
+    let refused = kernel_says_of(text, &[], &|store, signature, find| {
         let access = cell_of(signature, find("counter")).access;
         mention_in_former(store, signature, find("Same"), access);
     });
     assert_eq!(refused, vec![("Same".to_string(), Why::Static)]);
-}
-
-/// A cell of static memory that holds a value used once, written in `main`.
-/// `taken` says whether `main` takes it out again before its `}`.
-fn holds_a_ticket(taken: bool) -> String {
-    let end = match taken {
-        true => "    .Ticket = slot.dereference;\n",
-        false => "",
-    };
-    format!(
-        "\
-(Event, Host) = std.effects;
-memory = std.memory;
-
-public Ticket = linear type {{ public Ticket(number: u64) }};
-
-public slot = memory.static(value = .Ticket(number = 0), T = Ticket);
-
-public main = function (host: Host(.Nil)) -> (host: Host(_)) {{
-    .Ticket = slot.dereference;
-    mutable slot.dereference = .Ticket(number = 7);
-{end}}};
-"
-    )
 }
 
 /// A cell of static memory does not end, so what it holds at the `}` of
@@ -528,7 +425,11 @@ public main = function (host: Host(.Nil)) -> (host: Host(_)) {{
 #[test]
 fn a_value_used_once_left_in_a_static_cell_by_main_is_refused() {
     assert_eq!(
-        kernel_says_of(&holds_a_ticket(false), &["LUS4006"], &|_, _, _| {}),
+        kernel_says_of(
+            &lus_testkit::program!("a_value_used_once_left_in_a_static_cell_by_main_is_refused"),
+            &["LUS4006"],
+            &|_, _, _| {}
+        ),
         vec![("main".to_string(), Why::Dies)]
     );
 }
@@ -538,7 +439,11 @@ fn a_value_used_once_left_in_a_static_cell_by_main_is_refused() {
 #[test]
 fn a_static_cell_emptied_by_main_is_left() {
     assert_eq!(
-        kernel_says_of(&holds_a_ticket(true), &[], &|_, _, _| {}),
+        kernel_says_of(
+            &lus_testkit::program!("a_static_cell_emptied_by_main_is_left"),
+            &[],
+            &|_, _, _| {}
+        ),
         Vec::new()
     );
 }

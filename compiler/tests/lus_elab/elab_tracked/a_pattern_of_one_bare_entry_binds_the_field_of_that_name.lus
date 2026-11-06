@@ -1,0 +1,8 @@
+(Token, Fact, Part, Access, make, take, freeze, spend, pass, Box, List, Two) = std.tokens;
+Is = type (x: u64) { Is };
+pair = function (x: u64) -> (got: u64, same: got == x) { (got = x, same = .Reflexivity) };
+first = function (x: u64) -> u64 { (got) = pair(x); got };
+facts = function (x: u64 = _) -> ghost (a: Is(x), b: Is(x)) { (.Is, .Is) };
+second = function (x: u64 = _) -> Is(x) { (b) = facts(x = x); b };
+named = function (x: u64) -> u64 { (got, same = held) as both = pair(x); got };
+local = function (token: Token) -> (token) { (take) = std.tokens; (token) };

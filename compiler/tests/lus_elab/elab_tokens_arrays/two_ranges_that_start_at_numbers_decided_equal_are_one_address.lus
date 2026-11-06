@@ -1,0 +1,12 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+public same = function (n: Natural = _, a: Pointer(Array(u64, n)), k: Natural, c: Natural)
+    -> Equal(at_offset(a, k + 1, count = c), at_offset(a, .Successor(k), count = c)) {
+    _
+};
+public inner = function (n: Natural = _, a: Pointer(Array(u64, n)), k: Natural, c: Natural)
+    -> Equal(at_offset(at_offset(a, k, count = sub(n, k)), 1, count = c), at_offset(a, .Successor(k), count = c)) {
+    law = memory.offset_of_offset(a, k, sub(n, k), 1, c);
+    _
+};

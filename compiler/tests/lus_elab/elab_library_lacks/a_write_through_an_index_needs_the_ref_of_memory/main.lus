@@ -1,0 +1,4 @@
+public f = function (a: Array(Natural, 2), i: u64, n: Natural) -> Natural {
+    mutable a[i] = n;
+    n
+};

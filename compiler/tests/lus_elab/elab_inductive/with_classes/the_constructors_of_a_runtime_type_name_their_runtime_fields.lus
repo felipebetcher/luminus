@@ -1,0 +1,3 @@
+Natural = type { Zero, Successor(predecessor: Self) };
+Option = type (T: Type) { None, Some(value: T) };
+Pair = type { Pair(h: Heap, n: Natural, g: ghost Heap) };

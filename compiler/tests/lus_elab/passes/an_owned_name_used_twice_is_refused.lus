@@ -1,0 +1,7 @@
+public external Heap: linear Type;
+keep = function (first: Heap, second: Heap) -> (left: Heap, right: Heap) {
+    (left = first, right = second)
+};
+bad = function (held: Heap) -> (left: Heap, right: Heap) {
+    keep(first = held, second = held)
+};

@@ -1,0 +1,7 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+public Pair = free type { public Pair(first: u64, rest: Array(u64, 3)) };
+pair: Pair = .Pair(first = 1, rest = [2, 3, 4]);
+public last = function () -> u64 { at = pair.rest[2].pointer; at.dereference };
+public nth = function (j: u64, inside: natural(j) < 3) -> u64 { at = pair.rest[j].pointer; at.dereference };

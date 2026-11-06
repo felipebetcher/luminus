@@ -1,0 +1,10 @@
+Grow = tracked type (n: Natural) {
+    Next(here: Unit, rest: Self(.Successor(n))),
+};
+Wide = tracked type (T: tracked Type) {
+    Next(here: T, rest: Self((a: T, b: T))),
+};
+Data = type (n: Natural) {
+    Next(here: u64, rest: Self(.Successor(n))),
+};
+probe = function (n: Natural) -> tracked Type { Grow(n) };

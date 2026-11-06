@@ -1,0 +1,6 @@
+public f = function (a: u8, small: natural(a) < 10) -> u8 {
+    low: 0 <= integer(a) = _;
+    high: integer(a) < 256 = _;
+    same: integer(a) < 10 = _;
+    a
+};

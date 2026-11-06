@@ -1,0 +1,11 @@
+(Pointer, Access) = std.memory;
+memory = std.memory;
+public Rec = type { public Rec(n: u64, rest: Array(u8, 4)), };
+public Plain = type { public Plain(n: u64, m: u32), };
+public Once = linear type { public Once(n: u64), };
+public f = function (a: u64, b: u64) -> u64 {
+    x: u64 = a;
+    r = x.pointer;
+    match b == 1 { .Yes { mutable x = 2; } .No { mutable x = 3; } };
+    x
+};

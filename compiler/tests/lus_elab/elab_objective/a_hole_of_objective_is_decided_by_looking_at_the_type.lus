@@ -1,0 +1,13 @@
+(Objective) = std.prelude;
+(u64) = std.machine;
+(View, Token, In, ViewLe, At, Pair, Holds, share) = std.atomic;
+stamped = tracked function (v: View, held: At(Token, v)) -> (held: At(Token, v)) {
+    share(held = held)
+};
+fields = tracked function (v: View, held: Pair(v)) -> (held: Pair(v)) {
+    share(held = held)
+};
+written = tracked function (v: View, held: Pair(v)) -> (held: Pair(v)) {
+    known: Objective(Pair(v)) = _;
+    share(held = held)
+};

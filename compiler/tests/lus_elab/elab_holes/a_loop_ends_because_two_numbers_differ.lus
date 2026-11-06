@@ -1,0 +1,8 @@
+public to_zero = function (n: u64) -> u64 {
+    loop (n) {
+        .No(refutation = differ) = n == 0 else {
+            .Yes { n }
+        };
+        self(n = n - 1)
+    }
+};

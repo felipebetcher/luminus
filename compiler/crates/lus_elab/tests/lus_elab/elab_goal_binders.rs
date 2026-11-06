@@ -120,16 +120,9 @@ fn run(text: &str) -> Out {
 /// branch defined, and it is still the field.
 #[test]
 fn a_field_of_a_tuple_type_is_not_the_local_of_its_number() {
-    let out = run("\
-(Host, puts) = std.effects;
-
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
-    bytes: Array(u8, 1) = [202];
-    longs: Array(u64, 1) = [300];
-    (to = wide) = convert(x = bytes[0], sign = .Unsigned, width = .Bits64);
-    (to = small) = convert(x = longs[0], sign = .Unsigned, width = .Bits16);
-};
-");
+    let out = run(&lus_testkit::program!(
+        "a_field_of_a_tuple_type_is_not_the_local_of_its_number"
+    ));
     assert_eq!(out.codes, Vec::<String>::new());
     assert_eq!(out.kernel, Vec::<String>::new());
 }

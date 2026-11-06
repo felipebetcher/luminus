@@ -1,0 +1,1 @@
+public f = function (x: u64, k: Natural = loop (n: Natural = .Successor(.Zero)) { self(n = n) }) -> u64 { x };

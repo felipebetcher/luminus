@@ -1,0 +1,9 @@
+(Natural, Unit, NoMask) = std.prelude;
+(u64) = std.machine;
+(Host) = std.effects;
+(ThreadId, first, Name, Kind, Token, Bound, Mask, Opened, lower, create) = std.invariant;
+(spawn) = std.threads;
+trade = std.trade;
+start = function (state: (count: u64, token: Token)) -> u64 {
+    spawn(state)
+};

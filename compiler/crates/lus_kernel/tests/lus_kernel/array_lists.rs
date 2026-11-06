@@ -192,52 +192,38 @@ fn renumber(store: &mut TermStore, signature: &Signature, term: TermId, from: u6
     assert!(store.overwrite_shared(holder, rebuilt, origin));
 }
 
-/// `x` is a local array given a literal, and its cell is written with it.
-/// The access that write leaves says the cell holds the literal, and
-/// `touch` asks it to hold `contents([1, 2])`.
-const TOUCHED: &str = "\
-(Pointer, Access) = std.memory;
-external touch: function (at: Pointer(Array(u64, 2)), access: Access(at, contents([1, 2], T = u64)))
-    -> (access);
-touched = function () -> u64 {
-    x: Array(u64, 2) = [1, 2];
-    touch(at = x.pointer);
-    0
-};
-";
-
 #[test]
 fn a_list_literal_bound_as_an_array_is_the_contents_of_its_items_in_a_type() {
     // `lang.md` 2.10: the content of the cell of `x` is `[1, 2]` as the
     // list of its cells, every one full, which is `contents([1, 2])`.
     let names = ["touched"];
     assert_eq!(
-        kernel_says("touched", TOUCHED, &names, &|_, _, _| {}),
+        kernel_says(
+            "touched",
+            &lus_testkit::program!("touched"),
+            &names,
+            &|_, _, _| {}
+        ),
         Vec::new()
     );
     // The literal is `[1, 3]`: the cell holds `contents([1, 3])`, which is
     // not what `touch` asks.
-    let other = kernel_says("other-item", TOUCHED, &names, &|store, signature, find| {
-        let x = bindings(store, signature, find("touched"))[0];
-        let Some(Term::Let(id)) = store.term(x) else {
-            unreachable!("a binding was picked");
-        };
-        let value = store.let_data(id).expect("the binding").value;
-        assert!(matches!(store.term(value), Some(Term::List(..))));
-        renumber(store, signature, value, 2, false);
-    });
+    let other = kernel_says(
+        "other-item",
+        &lus_testkit::program!("touched"),
+        &names,
+        &|store, signature, find| {
+            let x = bindings(store, signature, find("touched"))[0];
+            let Some(Term::Let(id)) = store.term(x) else {
+                unreachable!("a binding was picked");
+            };
+            let value = store.let_data(id).expect("the binding").value;
+            assert!(matches!(store.term(value), Some(Term::List(..))));
+            renumber(store, signature, value, 2, false);
+        },
+    );
     assert_eq!(other, vec![("touched".to_string(), Why::Mismatch)]);
 }
-
-/// A type names the local array `x`, given a literal, beside the list its
-/// items give.
-const NAMED: &str = "\
-named = function () -> Unit {
-    x: Array(u64, 2) = [1, 2];
-    fact: x == contents([1, 2], T = u64) = .Reflexivity;
-    .Unit
-};
-";
 
 #[test]
 fn a_list_literal_named_by_a_type_is_no_other_list() {
@@ -247,29 +233,33 @@ fn a_list_literal_named_by_a_type_is_no_other_list() {
     // proves nothing of them.
     let names = ["named"];
     assert_eq!(
-        kernel_says("named", NAMED, &names, &|_, _, _| {}),
+        kernel_says(
+            "named",
+            &lus_testkit::program!("named"),
+            &names,
+            &|_, _, _| {}
+        ),
         Vec::new()
     );
     for (tag, last) in [("value", false), ("items", true)] {
-        let refused = kernel_says(tag, NAMED, &names, &|store, signature, find| {
-            let fact = bindings(store, signature, find("named"))[1];
-            let Some(Term::Let(id)) = store.term(fact) else {
-                unreachable!("a binding was picked");
-            };
-            let ty = store.let_data(id).expect("the binding").ty;
-            renumber(store, signature, ty, 2, last);
-        });
+        let refused = kernel_says(
+            tag,
+            &lus_testkit::program!(&format!(
+                "a_list_literal_named_by_a_type_is_no_other_list_{tag}"
+            )),
+            &names,
+            &|store, signature, find| {
+                let fact = bindings(store, signature, find("named"))[1];
+                let Some(Term::Let(id)) = store.term(fact) else {
+                    unreachable!("a binding was picked");
+                };
+                let ty = store.let_data(id).expect("the binding").ty;
+                renumber(store, signature, ty, 2, last);
+            },
+        );
         assert_eq!(refused, vec![("named".to_string(), Why::Mismatch)], "{tag}");
     }
 }
-
-/// `append(cells, a)` of two erased arrays is the content of an array of
-/// `natural_sum(n, m)` cells. The checker carries the proof of its length.
-const JOINED: &str = "\
-(Pointer, Access) = std.memory;
-external joined: function (n: Natural, cells: ghost Array(u64, n), m: Natural, a: ghost Array(u64, m),
-    at: Pointer(Array(u64, n + m))) -> (access: Access(at, append(cells, a)));
-";
 
 /// The one list given with the proof of its length in the type of `id`:
 /// the form, the list and the proof.
@@ -301,41 +291,47 @@ fn an_array_in_scope_under_a_list_function_is_the_list_of_its_cells() {
     // carries the proof.
     let names = ["joined"];
     assert_eq!(
-        kernel_says("joined", JOINED, &names, &|_, _, _| {}),
+        kernel_says(
+            "joined",
+            &lus_testkit::program!("joined"),
+            &names,
+            &|_, _, _| {}
+        ),
         Vec::new()
     );
     // The list with no proof: nothing converts `length(append(cells, a))`
     // to `natural_sum(n, m)`.
-    let bare = kernel_says("bare", JOINED, &names, &|store, signature, find| {
-        let (at, list, _) = sized(store, signature, find("joined"));
-        let list = store.term(list).expect("the list");
-        assert!(store.overwrite_shared(at, list, Origin::CHECKER));
-    });
+    let bare = kernel_says(
+        "bare",
+        &lus_testkit::program!("joined"),
+        &names,
+        &|store, signature, find| {
+            let (at, list, _) = sized(store, signature, find("joined"));
+            let list = store.term(list).expect("the list");
+            assert!(store.overwrite_shared(at, list, Origin::CHECKER));
+        },
+    );
     assert_eq!(bare, vec![("joined".to_string(), Why::Mismatch)]);
     // The proof is of `append(cells, a)`, and the list is `append(cells,
     // cells)`.
-    let other = kernel_says("other-list", JOINED, &names, &|store, signature, find| {
-        let (_, list, _) = sized(store, signature, find("joined"));
-        let Some(Term::App(_, args)) = store.term(list) else {
-            panic!("the list is a call of `append`");
-        };
-        let [_, left, right] = *store.terms(args) else {
-            panic!("`append` takes three arguments");
-        };
-        let left = store.term(left).expect("the left list");
-        assert!(store.overwrite_shared(right, left, Origin::CHECKER));
-    });
+    let other = kernel_says(
+        "other-list",
+        &lus_testkit::program!("joined"),
+        &names,
+        &|store, signature, find| {
+            let (_, list, _) = sized(store, signature, find("joined"));
+            let Some(Term::App(_, args)) = store.term(list) else {
+                panic!("the list is a call of `append`");
+            };
+            let [_, left, right] = *store.terms(args) else {
+                panic!("`append` takes three arguments");
+            };
+            let left = store.term(left).expect("the left list");
+            assert!(store.overwrite_shared(right, left, Origin::CHECKER));
+        },
+    );
     assert_eq!(other, vec![("joined".to_string(), Why::Mismatch)]);
 }
-
-/// `a: ghost Array(u64, m)` is bound as an `Array(u64, n)`, and `same` proves
-/// the lengths equal.
-const GIVEN: &str = "\
-given = function (n: Natural, m: Natural, a: ghost Array(u64, m), same: m == n) -> Unit {
-    b: ghost Array(u64, n) = a;
-    .Unit
-};
-";
 
 /// The cast the checker wrote for the binding of `id`, and its arguments.
 fn cast_of(store: &TermStore, signature: &Signature, id: GlobalId) -> (TermId, Vec<TermId>) {
@@ -357,27 +353,42 @@ fn an_array_in_scope_given_at_another_length_is_cast_by_the_checker() {
     // of `a` with that proof.
     let names = ["given"];
     assert_eq!(
-        kernel_says("given", GIVEN, &names, &|_, _, _| {}),
+        kernel_says(
+            "given",
+            &lus_testkit::program!("given"),
+            &names,
+            &|_, _, _| {}
+        ),
         Vec::new()
     );
     // `a` with no cast is no value of `Array(u64, n)`.
-    let bare = kernel_says("uncast", GIVEN, &names, &|store, signature, find| {
-        let (cast, args) = cast_of(store, signature, find("given"));
-        let [_, _, _, _, value, _] = *args.as_slice() else {
-            panic!("`cast` takes six arguments");
-        };
-        assert_eq!(store.term(value), Some(Term::Var(Ix(1))));
-        assert!(store.overwrite_shared(cast, Term::Var(Ix(1)), Origin::CHECKER));
-    });
+    let bare = kernel_says(
+        "uncast",
+        &lus_testkit::program!("given"),
+        &names,
+        &|store, signature, find| {
+            let (cast, args) = cast_of(store, signature, find("given"));
+            let [_, _, _, _, value, _] = *args.as_slice() else {
+                panic!("`cast` takes six arguments");
+            };
+            assert_eq!(store.term(value), Some(Term::Var(Ix(1))));
+            assert!(store.overwrite_shared(cast, Term::Var(Ix(1)), Origin::CHECKER));
+        },
+    );
     assert_eq!(bare, vec![("given".to_string(), Why::Mismatch)]);
     // A cast to `m`, its own length, gives an `Array(u64, m)` still.
-    let own = kernel_says("own-length", GIVEN, &names, &|store, signature, find| {
-        let (_, args) = cast_of(store, signature, find("given"));
-        let [_, from, to, _, _, _] = *args.as_slice() else {
-            panic!("`cast` takes six arguments");
-        };
-        let from = store.term(from).expect("the length of `a`");
-        assert!(store.overwrite_shared(to, from, Origin::CHECKER));
-    });
+    let own = kernel_says(
+        "own-length",
+        &lus_testkit::program!("given"),
+        &names,
+        &|store, signature, find| {
+            let (_, args) = cast_of(store, signature, find("given"));
+            let [_, from, to, _, _, _] = *args.as_slice() else {
+                panic!("`cast` takes six arguments");
+            };
+            let from = store.term(from).expect("the length of `a`");
+            assert!(store.overwrite_shared(to, from, Origin::CHECKER));
+        },
+    );
     assert_eq!(own, vec![("given".to_string(), Why::Mismatch)]);
 }

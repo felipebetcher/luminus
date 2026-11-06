@@ -1,0 +1,5 @@
+(Token, Fact, Part, Access, make, take, freeze, spend, pass, Box, List, Two) = std.tokens;
+Fits = type (P: tracked Type) { Fits(inside: ghost P) };
+Proof = type (P: ghost Type) { Proof(inside: P) };
+external side: function (x: u64) -> Two;
+external shown: function (x: u64) -> Proof(match side(x) { .Left { Fact } .Right { Token } });

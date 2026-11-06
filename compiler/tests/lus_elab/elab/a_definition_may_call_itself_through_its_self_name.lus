@@ -1,0 +1,3 @@
+public twice_more = function (a: Natural, b: Natural) -> Natural {
+    self(a, b)
+};

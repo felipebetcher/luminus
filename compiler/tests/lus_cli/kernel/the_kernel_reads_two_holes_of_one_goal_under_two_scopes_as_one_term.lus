@@ -1,0 +1,14 @@
+(Pointer, Access) = std.memory;
+
+get = function (
+    T: free Type,
+    solid: Solid(T),
+    items: List(T),
+    values: Pointer(Array(T, length(items))),
+    read: Access(values, items, part = _),
+    i: u64,
+    ok: i < length(items),
+) -> (got: T, same: got == nth(items, i, ok), read) {
+    any_bound = element_ignores_bound_proof(items, i, ok, _);
+    (got = values[i])
+};

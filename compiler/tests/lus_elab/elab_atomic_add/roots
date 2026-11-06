@@ -1,0 +1,3 @@
+# harness: the files of lib/ join the files of std/ under the root std, and
+# harness: one at the path of a file of std/ replaces it.
+std=../../../../std

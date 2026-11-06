@@ -1,0 +1,6 @@
+public external use_it: function (i: u64) -> u64;
+public probe = function (i: u64, a: Natural, b: Natural, none: b == 0) -> u64 {
+    d = sub(sub(a, b), b);
+    same: Option.Some(value = d) == Option.Some(value = a) = _;
+    use_it(i)
+};

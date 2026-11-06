@@ -1,0 +1,32 @@
+(u64) = std.machine;
+public external ThreadId: ghost Type;
+public external Name: ghost Type;
+public Kind = ghost type {
+    public Atomic,
+    public Local(thread: ThreadId),
+    public Sequential(cells: List(u64)),
+};
+public external Token: tracked Type;
+public Held = tracked type { public Held(token: Token) };
+public external Mask: function (thread: ThreadId, bound: Natural) -> tracked Type;
+public external Invariant: function (name: Name, kind: Kind, level: Natural) -> ghost Type;
+public external Opened: function (name: Name, kind: Kind, thread: ThreadId, bound: Natural)
+    -> tracked Type;
+public external open: tracked function (
+    name: Name, kind: Kind, level: Natural, thread: ThreadId, bound: Natural,
+    handle: Invariant(name, kind, level),
+    mask: Mask(thread, bound),
+) -> (inside: Token, opened: Opened(name, kind, thread, bound), mask: Mask(thread, level));
+public external close: tracked function (
+    name: Name, kind: Kind, level: Natural, thread: ThreadId, bound: Natural,
+    handle: Invariant(name, kind, level),
+    opened: Opened(name, kind, thread, bound),
+    inside: Token,
+    mask: Mask(thread, level),
+) -> (mask: Mask(thread, bound));
+public external step: tracked function (inside: Token) -> (inside: Token);
+public external wrap: tracked function (inside: Token) -> (held: Held);
+public external pass: tracked function (
+    name: Name, kind: Kind, thread: ThreadId, bound: Natural,
+    opened: Opened(name, kind, thread, bound),
+) -> (opened: Opened(name, kind, thread, bound));

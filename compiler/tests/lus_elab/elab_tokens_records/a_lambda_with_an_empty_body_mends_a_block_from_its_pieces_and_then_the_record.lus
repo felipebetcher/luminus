@@ -1,0 +1,57 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+public Stack = type (items: List(u64)) {
+    Stack(
+        count: u64,
+        capacity: u64,
+        buffer: Pointer(Array(u64, capacity)),
+        length_ok: count == length(items),
+        capacity_ok: natural(count) <= natural(capacity),
+        buffer_access: Access(buffer, append(contents(items), [.Uninitialized; sub(capacity, count)])),
+    ),
+};
+public external Trade: function (Give: tracked Type, Get: tracked Type) -> tracked Type;
+public external make: tracked function (
+    Give: tracked Type,
+    Get: tracked Type,
+    Kept: tracked Type,
+    kept: Kept,
+    step: tracked function (kept: Kept, give: Give) -> (get: Get),
+) -> (trade: Trade(Give, Get));
+Rest = function (s: Pointer(Stack), held: ghost Stack, index: Natural, in_bounds: index < length(held.items))
+    -> tracked Type {
+    (
+        length_cell: Access(s.count.pointer, held.count),
+        capacity_cell: Access(s.capacity.pointer, held.capacity),
+        buffer_cell: Access(s.buffer.pointer, held.buffer),
+        shell: memory.Shell(s, held),
+        left: Access(
+            at_offset(held.buffer, 0, count = index),
+            take(index, append(contents(held.items), [.Uninitialized; sub(held.capacity, held.count)])),
+        ),
+        right: Access(
+            at_offset(held.buffer, .Successor(index), count = sub(sub(held.capacity, index), 1)),
+            drop(.Successor(index), append(contents(held.items), [.Uninitialized; sub(held.capacity, held.count)])),
+        ),
+    )
+};
+public lend = function (s: Pointer(Stack), held: ghost Stack, access: Access(s, held), index: u64,
+                     in_bounds: index < length(held.items))
+    -> (element: Pointer(u64), same: Equal(element, at_cell(held.buffer, index)),
+        piece: Access(element, nth(held.items, index, in_bounds)),
+        back: Trade(Access(element, nth(held.items, index, in_bounds)), Access(s, held))) {
+    buffer = s.buffer;
+    (cell = element, same = cell_at) = memory.index(at = buffer, i = index);
+    item: ghost u64 = nth(held.items, index, in_bounds);
+    cells = append(contents(held.items), [.Uninitialized; sub(held.capacity, held.count)]);
+    any_bound = element_ignores_bound_proof(held.items, index, in_bounds, _);
+    unchanged = writing_own_content_changes_nothing(index, c = cells);
+    make(
+        Give = Access(element, item),
+        Get = Access(s, held),
+        Kept = Rest(s, held, index, in_bounds),
+        step = function () { },
+    );
+    (element)
+};

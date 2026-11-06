@@ -1,0 +1,5 @@
+public differ = function (x: u16, y: u16, d: u16, other: x != y, nz: natural(d) != 0) -> u16 {
+    x / d
+};
+public equal = function (x: u16, y: u16, same: x == y, above: 0 < natural(y)) -> u16 { 7 / x };
+kept: function (n: Natural, p: n < 3) -> n < 5 = _;

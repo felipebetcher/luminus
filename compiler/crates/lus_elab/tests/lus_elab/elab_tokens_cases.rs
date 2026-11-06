@@ -18,34 +18,16 @@ use std_lib::{Out, accepted_but, refused};
 
 const FILE: &str = "elab_tokens_cases";
 
-/// The declarations every program here starts with.
-const PEEK: &str = "\
-public external peek: function (at: Pointer(u64), c: Content(u64), access: Access(at, c, part = _))
-    -> (value: u64, access);
-";
-
-/// The function of `lang.md` 4.6 that gives back the address of the larger
-/// of two cells, with a fact of which one it is.
-const PICK: &str = "\
-pick = function (first: Pointer(u64), second: Pointer(u64), x: ghost u64, y: ghost u64,
-                 left: Access(first, x, part = _), right: Access(second, y, part = _),
-                 is_second: Decision(natural(x) < natural(y)))
-    -> (larger: Pointer(u64),
-        same: Equal(larger, match is_second { .Yes { second } .No { first } }),
-        left, right) {
-    match is_second {
-        .Yes { (larger = second, same = .Reflexivity) }
-        .No { (larger = first, same = .Reflexivity) }
-    }
-};
-";
-
+/// A program that every pass accepts, where the kernel refuses exactly
+/// `refusals`. Each program starts with `peek`, and with `pick`, the
+/// function of `lang.md` 4.6 that gives back the address of the larger of
+/// two cells, with a fact of which one it is.
 fn passes(name: &str, text: &str, refusals: &[&str]) -> Out {
-    accepted_but(FILE, name, &format!("{PEEK}{PICK}{text}"), refusals)
+    accepted_but(FILE, name, text, refusals)
 }
 
 fn fails(name: &str, code: &str, text: &str) -> Out {
-    refused(FILE, name, code, &format!("{PEEK}{PICK}{text}"))
+    refused(FILE, name, code, text)
 }
 
 /// The address is a `match` on a parameter. Under `.Yes` it is `second`
@@ -58,15 +40,7 @@ fn fails(name: &str, code: &str, text: &str) -> Out {
 fn a_request_whose_address_is_a_match_is_answered_under_each_case() {
     let out = passes(
         "a_request_whose_address_is_a_match_is_answered_under_each_case",
-        "public larger = function (first: Pointer(u64), second: Pointer(u64), third: Pointer(u64),\n\
-         \x20                     x: ghost u64, y: ghost u64, z: ghost u64,\n\
-         \x20                     left: Access(first, x), right: Access(second, y),\n\
-         \x20                     other: Access(third, z), is_second: Decision(natural(x) < natural(y)))\n\
-         \x20   -> (value: u64, left, right, other) {\n\
-         \x20   at = match is_second { .Yes { second } .No { first } };\n\
-         \x20   (value = got) = peek(at);\n\
-         \x20   (value = got)\n\
-         };\n",
+        &lus_testkit::program!("a_request_whose_address_is_a_match_is_answered_under_each_case"),
         &[],
     );
     assert!(
@@ -85,14 +59,7 @@ fn a_request_whose_address_is_a_match_is_answered_under_each_case() {
 fn a_read_whose_address_is_a_match_reads_the_content_each_case_has() {
     let out = passes(
         "a_read_whose_address_is_a_match_reads_the_content_each_case_has",
-        "public larger = function (first: Pointer(u64), second: Pointer(u64), x: ghost u64, y: ghost u64,\n\
-         \x20                     left: Access(first, x, part = _), right: Access(second, y, part = _),\n\
-         \x20                     is_second: Decision(natural(x) < natural(y)))\n\
-         \x20   -> (value: u64, left, right) {\n\
-         \x20   at = match is_second { .Yes { second } .No { first } };\n\
-         \x20   got = at.dereference;\n\
-         \x20   (value = got)\n\
-         };\n",
+        &lus_testkit::program!("a_read_whose_address_is_a_match_reads_the_content_each_case_has"),
         &[],
     );
     assert!(
@@ -111,14 +78,9 @@ fn a_read_whose_address_is_a_match_reads_the_content_each_case_has() {
 fn an_address_an_equation_ties_to_a_match_is_answered_under_each_case() {
     let out = passes(
         "an_address_an_equation_ties_to_a_match_is_answered_under_each_case",
-        "public use_it = function (first: Pointer(u64), second: Pointer(u64), x: ghost u64, y: ghost u64,\n\
-         \x20                     left: Access(first, x), right: Access(second, y),\n\
-         \x20                     is_second: Decision(natural(x) < natural(y)))\n\
-         \x20   -> (value: u64, left, right) {\n\
-         \x20   (larger) = pick(first, second, is_second);\n\
-         \x20   (value = got) = peek(at = larger);\n\
-         \x20   (value = got)\n\
-         };\n",
+        &lus_testkit::program!(
+            "an_address_an_equation_ties_to_a_match_is_answered_under_each_case"
+        ),
         &[],
     );
     assert!(out.dump.contains("cast(Pointer(u64)"), "{}", out.dump);
@@ -129,14 +91,7 @@ fn an_address_an_equation_ties_to_a_match_is_answered_under_each_case() {
 fn the_read_of_the_example_finds_the_access_under_each_case() {
     passes(
         "the_read_of_the_example_finds_the_access_under_each_case",
-        "public use_it = function (a: Pointer(u64), b: Pointer(u64), x: ghost u64, y: ghost u64,\n\
-         \x20                     left: Access(a, x), right: Access(b, y),\n\
-         \x20                     is_second: Decision(natural(x) < natural(y)))\n\
-         \x20   -> (value: u64, left, right) {\n\
-         \x20   (larger) = pick(first = a, second = b, is_second);\n\
-         \x20   value = larger.dereference;\n\
-         \x20   (value)\n\
-         };\n",
+        &lus_testkit::program!("the_read_of_the_example_finds_the_access_under_each_case"),
         &[],
     );
 }
@@ -147,14 +102,7 @@ fn the_read_of_the_example_finds_the_access_under_each_case() {
 fn an_address_stuck_on_two_locals_is_split_on_each() {
     let out = passes(
         "an_address_stuck_on_two_locals_is_split_on_each",
-        "public three = function (p: Pointer(u64), q: Pointer(u64), r: Pointer(u64), x: ghost u64, y: ghost u64, z: ghost u64,\n\
-         \x20                    one: Access(p, x), two: Access(q, y), three: Access(r, z),\n\
-         \x20                    outer: Decision(natural(x) < natural(y)), inner: Decision(natural(y) < natural(z)))\n\
-         \x20   -> (value: u64, one, two, three) {\n\
-         \x20   at = match outer { .Yes { match inner { .Yes { r } .No { q } } } .No { p } };\n\
-         \x20   (value = got) = peek(at);\n\
-         \x20   (value = got)\n\
-         };\n",
+        &lus_testkit::program!("an_address_stuck_on_two_locals_is_split_on_each"),
         &[],
     );
     assert!(out.dump.contains("match inner"), "{}", out.dump);
@@ -169,14 +117,7 @@ fn a_read_whose_case_is_not_full_shows_that_case() {
     let out = fails(
         "a_read_whose_case_is_not_full_shows_that_case",
         "LUS4005",
-        "public larger = function (first: Pointer(u64), second: Pointer(u64), x: ghost u64,\n\
-         \x20                     left: Access(first, x), right: Access(second, .Uninitialized),\n\
-         \x20                     is_second: Decision(natural(x) < 5))\n\
-         \x20   -> (value: u64, left, right) {\n\
-         \x20   at = match is_second { .Yes { second } .No { first } };\n\
-         \x20   got = at.dereference;\n\
-         \x20   (value = got)\n\
-         };\n",
+        &lus_testkit::program!("a_read_whose_case_is_not_full_shows_that_case"),
     );
     assert!(
         out.text
@@ -197,13 +138,7 @@ fn a_read_whose_case_is_not_full_shows_that_case() {
 fn a_scrutinee_that_is_a_call_is_split_on_its_binding() {
     let out = passes(
         "a_scrutinee_that_is_a_call_is_split_on_its_binding",
-        "public larger = function (first: Pointer(u64), second: Pointer(u64), x: ghost u64, y: ghost u64,\n\
-         \x20                     left: Access(first, x), right: Access(second, y), n: u64, m: u64)\n\
-         \x20   -> (value: u64, left, right) {\n\
-         \x20   at = match n < m { .Yes { second } .No { first } };\n\
-         \x20   (value = got) = peek(at);\n\
-         \x20   (value = got)\n\
-         };\n",
+        &lus_testkit::program!("a_scrutinee_that_is_a_call_is_split_on_its_binding"),
         &[],
     );
     assert!(
@@ -226,14 +161,9 @@ fn a_scrutinee_that_is_a_call_is_split_on_its_binding() {
 fn a_scrutinee_that_is_a_name_bound_to_a_call_is_split_on_its_binding() {
     passes(
         "a_scrutinee_that_is_a_name_bound_to_a_call_is_split_on_its_binding",
-        "public larger = function (first: Pointer(u64), second: Pointer(u64), x: ghost u64, y: ghost u64,\n\
-         \x20                     left: Access(first, x), right: Access(second, y), n: u64, m: u64)\n\
-         \x20   -> (value: u64, left, right) {\n\
-         \x20   less = std.machine.less(a = n, b = m);\n\
-         \x20   at = match less { .Yes { second } .No { first } };\n\
-         \x20   got = at.dereference;\n\
-         \x20   (value = got)\n\
-         };\n",
+        &lus_testkit::program!(
+            "a_scrutinee_that_is_a_name_bound_to_a_call_is_split_on_its_binding"
+        ),
         &[],
     );
 }
@@ -247,18 +177,9 @@ fn a_scrutinee_that_is_a_name_bound_to_a_call_is_split_on_its_binding() {
 fn an_address_an_equation_ties_to_a_match_on_a_call_is_answered_under_each_case() {
     let out = passes(
         "an_address_an_equation_ties_to_a_match_on_a_call_is_answered_under_each_case",
-        "choose = function (first: Pointer(u64), second: Pointer(u64), n: u64, m: u64)\n\
-         \x20   -> (larger: Pointer(u64),\n\
-         \x20       same: Equal(larger, match std.machine.less(a = n, b = m) { .Yes { second } .No { first } })) {\n\
-         \x20   match n < m { .Yes { (larger = second, same = .Reflexivity) } .No { (larger = first, same = .Reflexivity) } }\n\
-         };\n\
-         public use_it = function (first: Pointer(u64), second: Pointer(u64), x: ghost u64, y: ghost u64,\n\
-         \x20                     left: Access(first, x), right: Access(second, y), n: u64, m: u64)\n\
-         \x20   -> (value: u64, left, right) {\n\
-         \x20   (larger) = choose(first, second, n, m);\n\
-         \x20   (value = got) = peek(at = larger);\n\
-         \x20   (value = got)\n\
-         };\n",
+        &lus_testkit::program!(
+            "an_address_an_equation_ties_to_a_match_on_a_call_is_answered_under_each_case"
+        ),
         &[],
     );
     assert!(
@@ -279,14 +200,7 @@ fn an_address_an_equation_ties_to_a_match_on_a_call_is_answered_under_each_case(
 fn an_address_stuck_on_a_local_then_on_a_call_is_split_on_each() {
     let out = passes(
         "an_address_stuck_on_a_local_then_on_a_call_is_split_on_each",
-        "public three = function (p: Pointer(u64), q: Pointer(u64), r: Pointer(u64), x: ghost u64, y: ghost u64, z: ghost u64,\n\
-         \x20                    one: Access(p, x), two: Access(q, y), three: Access(r, z),\n\
-         \x20                    outer: Decision(natural(x) < natural(y)), n: u64, m: u64)\n\
-         \x20   -> (value: u64, one, two, three) {\n\
-         \x20   at = match outer { .Yes { match n < m { .Yes { r } .No { q } } } .No { p } };\n\
-         \x20   (value = got) = peek(at);\n\
-         \x20   (value = got)\n\
-         };\n",
+        &lus_testkit::program!("an_address_stuck_on_a_local_then_on_a_call_is_split_on_each"),
         &[],
     );
     assert!(out.dump.contains("match outer"), "{}", out.dump);
@@ -299,14 +213,7 @@ fn an_address_stuck_on_a_local_then_on_a_call_is_split_on_each() {
 fn a_scrutinee_that_holds_a_function_is_split_on_its_binding() {
     let out = passes(
         "a_scrutinee_that_holds_a_function_is_split_on_its_binding",
-        "public external decide: function (test: function (v: u64) -> u64, v: u64) -> Decision(v == 0);\n\
-         public larger = function (first: Pointer(u64), second: Pointer(u64), x: ghost u64, y: ghost u64,\n\
-         \x20                     left: Access(first, x), right: Access(second, y), n: u64)\n\
-         \x20   -> (value: u64, left, right) {\n\
-         \x20   at = match decide(test = function (v: u64) -> u64 { v }, v = n) { .Yes { second } .No { first } };\n\
-         \x20   (value = got) = peek(at);\n\
-         \x20   (value = got)\n\
-         };\n",
+        &lus_testkit::program!("a_scrutinee_that_holds_a_function_is_split_on_its_binding"),
         &[],
     );
     assert!(out.dump.contains("match decide("), "{}", out.dump);
@@ -319,15 +226,9 @@ fn a_scrutinee_that_holds_a_function_is_split_on_its_binding() {
 fn a_scrutinee_that_holds_a_function_the_statement_writes_is_split_on() {
     passes(
         "a_scrutinee_that_holds_a_function_the_statement_writes_is_split_on",
-        "public external decide: function (test: function (v: u64) -> u64, v: u64) -> Decision(v == 0);\n\
-         public larger = function (first: Pointer(u64), second: Pointer(u64), x: ghost u64, y: ghost u64,\n\
-         \x20                     left: Access(first, x), right: Access(second, y), n: u64)\n\
-         \x20   -> (value: u64, left, right) {\n\
-         \x20   (value = got) = peek(at = match decide(test = function (v: u64) -> u64 { v }, v = n) {\n\
-         \x20       .Yes { second } .No { first }\n\
-         \x20   });\n\
-         \x20   (value = got)\n\
-         };\n",
+        &lus_testkit::program!(
+            "a_scrutinee_that_holds_a_function_the_statement_writes_is_split_on"
+        ),
         &[],
     );
 }
@@ -340,14 +241,7 @@ fn a_scrutinee_that_holds_a_function_the_statement_writes_is_split_on() {
 fn a_scrutinee_whose_call_takes_a_hole_is_split_on_its_binding() {
     passes(
         "a_scrutinee_whose_call_takes_a_hole_is_split_on_its_binding",
-        "public external decide: function (v: u64, small: natural(v) < 10) -> Decision(v == 0);\n\
-         public larger = function (first: Pointer(u64), second: Pointer(u64), x: ghost u64, y: ghost u64,\n\
-         \x20                     left: Access(first, x), right: Access(second, y), n: u64,\n\
-         \x20                     ok: natural(n) < 10)\n\
-         \x20   -> (value: u64, left, right) {\n\
-         \x20   (value = got) = peek(at = match decide(v = n) { .Yes { second } .No { first } });\n\
-         \x20   (value = got)\n\
-         };\n",
+        &lus_testkit::program!("a_scrutinee_whose_call_takes_a_hole_is_split_on_its_binding"),
         &[],
     );
 }
@@ -359,14 +253,7 @@ fn a_scrutinee_whose_call_takes_a_hole_is_split_on_its_binding() {
 fn a_scrutinee_that_calls_a_definition_is_split_on_its_binding() {
     passes(
         "a_scrutinee_that_calls_a_definition_is_split_on_its_binding",
-        "decide = function (v: u64) -> Decision(v == 0) { v == 0 };\n\
-         public larger = function (first: Pointer(u64), second: Pointer(u64), x: ghost u64, y: ghost u64,\n\
-         \x20                     left: Access(first, x), right: Access(second, y), n: u64)\n\
-         \x20   -> (value: u64, left, right) {\n\
-         \x20   at = match decide(v = n) { .Yes { second } .No { first } };\n\
-         \x20   (value = got) = peek(at);\n\
-         \x20   (value = got)\n\
-         };\n",
+        &lus_testkit::program!("a_scrutinee_that_calls_a_definition_is_split_on_its_binding"),
         &[],
     );
 }
@@ -379,14 +266,9 @@ fn a_scrutinee_that_calls_a_definition_is_split_on_its_binding() {
 fn a_scrutinee_that_holds_a_function_whose_body_binds_a_value_is_split_on() {
     let out = passes(
         "a_scrutinee_that_holds_a_function_whose_body_binds_a_value_is_split_on",
-        "public external decide: function (test: function (v: u64) -> u64, v: u64) -> Decision(v == 0);\n\
-         public larger = function (first: Pointer(u64), second: Pointer(u64), x: ghost u64, y: ghost u64,\n\
-         \x20                     left: Access(first, x), right: Access(second, y), n: u64)\n\
-         \x20   -> (value: u64, left, right) {\n\
-         \x20   at = match decide(test = function (v: u64) -> u64 { v + 0 }, v = n) { .Yes { second } .No { first } };\n\
-         \x20   (value = got) = peek(at);\n\
-         \x20   (value = got)\n\
-         };\n",
+        &lus_testkit::program!(
+            "a_scrutinee_that_holds_a_function_whose_body_binds_a_value_is_split_on"
+        ),
         &[],
     );
     assert!(out.dump.contains("= machine_integer_sum("), "{}", out.dump);
@@ -397,15 +279,9 @@ fn a_scrutinee_that_holds_a_function_whose_body_binds_a_value_is_split_on() {
 fn a_scrutinee_that_holds_such_a_function_the_statement_writes_is_split_on() {
     passes(
         "a_scrutinee_that_holds_such_a_function_the_statement_writes_is_split_on",
-        "public external decide: function (test: function (v: u64) -> u64, v: u64) -> Decision(v == 0);\n\
-         public larger = function (first: Pointer(u64), second: Pointer(u64), x: ghost u64, y: ghost u64,\n\
-         \x20                     left: Access(first, x), right: Access(second, y), n: u64)\n\
-         \x20   -> (value: u64, left, right) {\n\
-         \x20   (value = got) = peek(at = match decide(test = function (v: u64) -> u64 { v / 2 }, v = n) {\n\
-         \x20       .Yes { second } .No { first }\n\
-         \x20   });\n\
-         \x20   (value = got)\n\
-         };\n",
+        &lus_testkit::program!(
+            "a_scrutinee_that_holds_such_a_function_the_statement_writes_is_split_on"
+        ),
         &[],
     );
 }
@@ -416,15 +292,7 @@ fn a_scrutinee_that_holds_such_a_function_the_statement_writes_is_split_on() {
 fn a_scrutinee_bound_to_a_name_before_is_split_on_through_that_name() {
     passes(
         "a_scrutinee_bound_to_a_name_before_is_split_on_through_that_name",
-        "public external decide: function (test: function (v: u64) -> u64, v: u64) -> Decision(v == 0);\n\
-         public larger = function (first: Pointer(u64), second: Pointer(u64), x: ghost u64, y: ghost u64,\n\
-         \x20                     left: Access(first, x), right: Access(second, y), n: u64)\n\
-         \x20   -> (value: u64, left, right) {\n\
-         \x20   d = decide(test = function (v: u64) -> u64 { v + 0 }, v = n);\n\
-         \x20   at = match d { .Yes { second } .No { first } };\n\
-         \x20   (value = got) = peek(at);\n\
-         \x20   (value = got)\n\
-         };\n",
+        &lus_testkit::program!("a_scrutinee_bound_to_a_name_before_is_split_on_through_that_name"),
         &[],
     );
 }
@@ -433,23 +301,11 @@ fn a_scrutinee_bound_to_a_name_before_is_split_on_through_that_name() {
 /// the compiler (LUS9006).
 #[test]
 fn an_address_stuck_on_more_than_eight_locals_is_a_limit_of_the_compiler() {
-    let mut params = String::new();
-    let mut address = String::from("second");
-    for number in (1..=9).rev() {
-        params.push_str(&format!(" d{number}: Decision(natural(x) < natural(y)),"));
-        address = format!("match d{number} {{ .Yes {{ {address} }} .No {{ first }} }}");
-    }
     fails(
         "an_address_stuck_on_more_than_eight_locals_is_a_limit_of_the_compiler",
         "LUS9006",
-        &format!(
-            "public deep = function (first: Pointer(u64), second: Pointer(u64), x: ghost u64, y: ghost u64,\n\
-             \x20                   left: Access(first, x), right: Access(second, y),{params})\n\
-             \x20   -> (value: u64, left, right) {{\n\
-             \x20   at = {address};\n\
-             \x20   (value = got) = peek(at);\n\
-             \x20   (value = got)\n\
-             }};\n"
+        &lus_testkit::program!(
+            "an_address_stuck_on_more_than_eight_locals_is_a_limit_of_the_compiler"
         ),
     );
 }

@@ -1,0 +1,7 @@
+external drop_heap: function (h: Heap);
+f = function (o: Option(Heap)) -> Option(Heap) {
+    match o {
+        .None { .None }
+        .Some(value) as whole { drop_heap(h = value); whole }
+    }
+};

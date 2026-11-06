@@ -1,0 +1,2 @@
+public less = function (a: i16, b: i16) -> Decision(integer(a) < integer(b)) { a < b };
+public same = function (a: i16, b: i16) -> Decision(a == b) { a == b };

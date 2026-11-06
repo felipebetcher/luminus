@@ -1,0 +1,4 @@
+f = function (p: (a: Natural, b: Natural)) -> Natural {
+    (a, b) = p;
+    a
+};

@@ -1,0 +1,6 @@
+public up = function (n: u64, limit: u64) -> u64 {
+    match n < limit {
+        .Yes(proof = more) { self(n = n + 1, limit) }
+        .No { n }
+    }
+};

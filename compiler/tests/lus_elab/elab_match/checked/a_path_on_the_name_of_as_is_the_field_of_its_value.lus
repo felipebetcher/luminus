@@ -1,0 +1,9 @@
+f = function (p: Pair) -> Heap {
+    .Pair(n = m) as whole = p;
+    whole.h
+};
+g = function (p: Pair) -> Heap {
+    match p {
+        .Pair(h = k) as whole { whole.h }
+    }
+};

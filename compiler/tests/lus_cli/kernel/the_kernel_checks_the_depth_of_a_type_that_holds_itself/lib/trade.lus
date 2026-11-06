@@ -1,0 +1,1 @@
+public external Trade: function (Give: Type, Get: Type, bound: Natural) -> tracked Type;

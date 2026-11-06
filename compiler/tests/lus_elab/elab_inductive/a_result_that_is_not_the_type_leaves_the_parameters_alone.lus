@@ -1,0 +1,1 @@
+public Bad = type (T: Type) { Good(x: T), Wrong: Natural };

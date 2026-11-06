@@ -1,0 +1,7 @@
+half = function (n: constant u64) -> constant u64 { n / 2 };
+quarter = function (n: constant u64) -> constant u64 {
+    once = half(n);
+    half(n = once)
+};
+
+three = quarter(n = 12);

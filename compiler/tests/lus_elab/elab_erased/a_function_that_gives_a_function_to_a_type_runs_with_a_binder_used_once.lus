@@ -1,0 +1,3 @@
+Fd = linear type { Fd(raw: u64) };
+Curried: function (state: Fd) -> function (x: u64) -> Type =
+    function (state) { function (x) { u64 } };

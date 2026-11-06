@@ -1,0 +1,1 @@
+public x: ArrayList(Natural, .Zero) = .VNil;

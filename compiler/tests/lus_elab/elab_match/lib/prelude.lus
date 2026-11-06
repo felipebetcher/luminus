@@ -1,0 +1,28 @@
+public Natural = type { public Zero, public Successor(predecessor: Self) };
+public NaturalLessOrEqual = type (m: Natural, n: Natural) {
+    public LessOrEqualReflexive: Self(m, m),
+    public LessOrEqualStep(k: Natural = _, rest: Self(m, k)): Self(m, .Successor(k)),
+};
+public Is = type (n: Natural) { public IsZero: Self(.Zero), public IsSucc(k: Natural = _): Self(.Successor(k)) };
+public Option = type (T: Type) { public None, public Some(value: T) };
+public Color = free type { public Red, public Green, public Blue };
+public Fruit = free type { public Red, public Pear };
+public external Heap: linear Type;
+public Pair = type { public Pair(h: Heap, n: Natural, g: ghost Heap) };
+public natural_sum = function (a: Natural, b: Natural) -> Natural {
+    match a {
+        .Zero { b }
+        .Successor(a1) { .Successor(self(a1, b)) }
+    }
+};
+public Empty = type { };
+public Equal = type (T: Type = _, left: T, right: T) { public Reflexivity: Self(left, left) };
+public ArrayList = type (T: Type, count: Natural) {
+    public Nil: Self(T, .Zero),
+    public Prepend(k: Natural, head: T, tail: Self(T, k)): Self(T, .Successor(k)),
+};
+public up = function (n: Natural) -> Natural { .Successor(n) };
+public same = function (T: Type = _, x: T = _) -> x == x { .Reflexivity };
+public external node_of_views_is_map: function (T: Type = _, k: Natural = _, head: T, tail: ArrayList(T, k)) -> ArrayList(T, up(k));
+public external told: function (l: Natural, r: Natural, e: l + r == l + r) -> Natural;
+public external Copy: function (T: Type) -> ghost Type;

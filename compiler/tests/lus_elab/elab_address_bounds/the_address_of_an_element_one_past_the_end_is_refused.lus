@@ -1,0 +1,7 @@
+memory = std.memory;
+(Pointer, Access) = std.memory;
+public Pair = type { public Pair(first: u64, second: u64) };
+public last = function (at: Pointer(Array(Pair, 4))) -> (cell: Pointer(Pair)) {
+    (cell) = memory.index(at, i = 4);
+    (cell)
+};

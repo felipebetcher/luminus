@@ -1,0 +1,7 @@
+memory = std.memory;
+(Pointer, Access) = std.memory;
+public probe = function (at: Pointer(u64), x: ghost u64, access: Access(at, x))
+    -> (fact: memory.PartLessOrEqual(1, 1), access) {
+    fact: memory.PartLessOrEqual(1, 1) = _;
+    (fact)
+};

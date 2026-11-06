@@ -1464,6 +1464,16 @@ incremental state takes about 4 GB beside a target of 2 GB. When the disk
 runs short, deleting `compiler/target/checked/incremental` is safe: the
 next build is a cold one and writes it again.
 
+A program a test checks is a `.lus` file under `compiler/tests/`, never a
+Rust string, so a tool that edits `.lus` files reaches every program of the
+tests. The programs of the test module `SUITE` of the crate `PACKAGE` sit in
+`compiler/tests/PACKAGE/SUITE/`, one `NAME.lus` for each, named after its
+test, or a folder `NAME/` with a `main.lus` and the files beside it, with
+the snapshots of the test beside them. A `roots` file in a directory, or in
+the nearest one above, names the library its programs are checked over, as
+`--root NAME=DIR` does, and the harness reads the same file. The module
+`lus_testkit::programs` states the layout.
+
 A snapshot is a file a test compares its output with. `LUS_BLESS=1` in the
 environment writes the files instead (`lus_testkit::snapshot`). Read each
 one before it is committed. A failing source file marks the errors it owes
@@ -1488,6 +1498,7 @@ neither target, `backend.rs` returns without building.
 | `build/` | Programs, each a folder with a `main.lus`, with what they print and their status (`.expected`) and their runtime IR (`.rir`). `NAME.example` names a file of `examples/`; a `NAME.c` beside a case is linked with it. `build/fail/` holds programs `check` accepts and `build` refuses, marked with `//~` | `build.rs`, and `kernel.rs` | Each is built with and without `--no-attributes` and run: the two agree with the expected output |
 | `rir/` | Programs written by hand in the text form of the runtime IR, with their output, and C files some link with | `lus_backend/tests/run.rs`, and `interp.rs`, `rir_programs.rs`, `facts.rs`, `llvm.rs`, `abi.rs` in `lus_backend/tests/lus_backend/` | The emitter through `clang`, and the interpreter, give the same transcript, with the facts and without them |
 | `parity/` | A program around `binary_search` of `examples/`, and the functions cut from the assembly of it and of the C file | `lus_cli/tests/lus_cli/parity.rs` | Parity with C, below |
+| `lus_elab/`, `lus_kernel/`, `lus_cli/`, `lus_backend/`, `lus_syntax/` | The programs of the suites of each crate, by suite, beside their snapshots and the libraries they run over | the suite of the same name | What the suite says of it |
 
 **Suites in `compiler/crates/*/tests`**
 
@@ -1498,7 +1509,7 @@ neither target, `backend.rs` returns without building.
 | `lus_core` | by module: `eval`, `conv`, `typing`, `usage`, `recursion`, `positivity`, `ends`, `action`, `erased`, `class`, `objective`, `depth`, `nosize`, `filled`, `strict`, `memory`, `tokens`, `closed`, `translate`, `translate_int`, `index_unify`, `print`, `weaken`, `zonk`; across modules: `decided` and `written`, a form followed through every module that reads it | Core terms built with `lus_core::testing`, and snapshots of what `eval`, `conv`, `print` and `zonk` give. `layout`, `valid`, `order` and `chosen` are tested from source, in `lus_elab` and `lus_cli` |
 | `lus_core` | `arith`, `arith_rational`, `count` | The certificates of 3.1, written by hand step by step as the checker reads them, over integers and over rationals; and the tree of uses at the depth limit, on a stack of its own |
 | `lus_decide` | `omega`, `rationals`, `parts`, `closure`, `proof`, `computed`, `cells` | Every answer of a search is read back: a certificate through the checker, a counterexample against the problem, a proof term by its type |
-| `lus_elab` | `elab`, `elab_*.rs`, `unify`, `rollback`, `ladder`, `passes`, `binder_order` | Source elaborated over a small prelude written by hand in memory (`elab_lib`), over two small files for the operators (`machine_lib`), or over the real `std/` (`std_lib`), with snapshots of the core. A suite over `std/` runs the passes and then the kernel on the program, so each proof the checker writes is typed again by the kernel: `elab_valid`, `elab_bytes` and `elab_in_hand` hold those of `Valid` and `Kept`. `unify` solves equations built by hand; `rollback` holds that a rewind to a checkpoint leaves no trace |
+| `lus_elab` | `elab`, `elab_*.rs`, `unify`, `rollback`, `ladder`, `passes`, `binder_order` | Source elaborated over a small prelude written by hand (`compiler/tests/lus_elab/lib`, read by `elab_lib`), over two small files for the operators (`compiler/tests/lus_elab/machine_lib/lib`), or over the real `std/` (`std_lib`), with snapshots of the core. A suite over `std/` runs the passes and then the kernel on the program, so each proof the checker writes is typed again by the kernel: `elab_valid`, `elab_bytes` and `elab_in_hand` hold those of `Valid` and `Kept`. `unify` solves equations built by hand; `rollback` holds that a rewind to a checkpoint leaves no trace |
 | `lus_kernel` | by rule: `spine`, `matching`, `marks`, `ending`, `positivity`, `levels`, `size`, `cells`, `in_hand`, `memory`, `certificate`, `integers`, `parts`, `same_goal`, `cut_types`, and `strict` and `evidence`, which add programs on source | Each rule on core terms built with `lus_core::testing`: a term it accepts and one it refuses |
 | `lus_kernel` | `refuse/` | One program for each rule the kernel checks, built by hand to break exactly that rule, beside the same program with the rule kept. The refusal has to name the term. A wrong core never comes out of the elaborator on purpose, so these are core terms |
 | `lus_kernel` | on source, over `std/` or a small library: `source`, `formation`, `computed`, `atomic`, `nested_invariants`, `open_branches`, `statics`, `devices`, `table` | Programs elaborated by the real checker and asked of the kernel: what it accepts, and what it refuses for its reason |

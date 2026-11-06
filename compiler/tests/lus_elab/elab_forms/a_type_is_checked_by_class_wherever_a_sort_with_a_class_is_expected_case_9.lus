@@ -1,0 +1,2 @@
+R = type { R(T: free Type) };
+r: R = .R(Heap);

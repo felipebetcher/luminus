@@ -1,0 +1,12 @@
+public f = function (a: i16) -> i16 {
+    h = a / 2;
+    high: integer(h) <= 16383 = _;
+    low: -16384 <= integer(h) = _;
+    h
+};
+public g = function (a: i16, below: integer(a) < 0) -> i16 {
+    r = a % 4;
+    sign: integer(r) <= 0 = _;
+    least: -3 <= integer(r) = _;
+    r
+};

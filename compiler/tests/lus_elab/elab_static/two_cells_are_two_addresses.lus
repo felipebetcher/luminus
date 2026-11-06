@@ -1,0 +1,9 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+public left = memory.static(value = 0, T = u64);
+public right = memory.static(value = 0, T = u64);
+public main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    mutable left.dereference = 1;
+    still = right.dereference;
+};

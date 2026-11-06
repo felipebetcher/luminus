@@ -1,0 +1,9 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+public Grid = free type { public Grid(a: u64, rows: Array(Array(u64, 2), 2)) };
+public pair: Grid = .Grid(a = 1, rows = [[1, 2], [3, 4]]);
+public read = function () -> u64 {
+    at = pair.rows[1][0].pointer;
+    at.dereference
+};

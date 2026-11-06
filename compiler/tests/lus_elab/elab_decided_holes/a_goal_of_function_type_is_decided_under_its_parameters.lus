@@ -1,0 +1,2 @@
+public third = function (x: u16, small: natural(x) < 100) -> u16 { x / 3 };
+public padded = function (x: u16, small: natural(x) < 100, pad: u16) -> u16 { x / 3 };

@@ -1,0 +1,10 @@
+memory = std.memory;
+(Pointer, Part, Access, Region, heap) = std.memory;
+(Keeper, Rack, Point, odd, plain) = std.shelf;
+public once = function (k: function (x: Natural) -> Natural) -> Natural {
+    a = k(.Zero);
+    same: a == a = .Reflexivity;
+    b = { c = k(.Zero); c };
+    again: Equal(b, b) = .Reflexivity;
+    b
+};

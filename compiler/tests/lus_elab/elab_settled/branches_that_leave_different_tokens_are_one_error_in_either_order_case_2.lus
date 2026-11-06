@@ -1,0 +1,11 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+public external Tok: tracked Type;
+public external use_tok: function (t: Tok) -> u64;
+public p = function (c: Bool, t: Tok) -> u64 {
+    match c {
+        .Yes { 0 }
+        .No { use_tok() }
+    }
+};

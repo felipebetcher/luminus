@@ -1,0 +1,15 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+public both = function (a: Pointer(u64), b: Pointer(u64), x: ghost u64, y: ghost u64,
+                     left: Access(a, x, part = _), right: Access(b, y, part = _))
+    -> (first: u64, left, right) {
+    value = a.dereference;
+    (first = value)
+};
+public external keep_half: function (at: Pointer(u64), x: ghost u64, half: Access(at, x, 1/2));
+public all = function (p: Pointer(u64), x: ghost u64, one: Access(p, x, 1/4), other: Access(p, x, 1/2))
+    -> (got: u64, read: Access(p, x, 3/4)) {
+    value = p.dereference;
+    (got = value)
+};

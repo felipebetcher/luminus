@@ -1,0 +1,12 @@
+(Token, Stake, make, take, say, spend, keep, halt, decide, stake, claim, raise, Maybe, drop_maybe, Slot, fill, drain, full_of_zero, not_full) = std.tokens;
+(one, Count, Three) = std.machine;
+sum = function (n: Count, x: u64, token: Token) -> (got: u64, token) {
+    last: u64 = loop (n, y: u64 = x) {
+        match n {
+            .Done { y }
+            .More(rest) { (got = z) = keep(x = y); self(n = rest, y = z) }
+        }
+    };
+    say(x = last);
+    (got = last)
+};

@@ -1,0 +1,17 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+public store = function (n: Natural, a: Pointer(Array(u64, n)), access: Access(a, [0; n]),
+                      i0: u64, in0: i0 < n, i1: u64, in1: i1 < n, i2: u64, in2: i2 < n, i3: u64, in3: i3 < n, i4: u64, in4: i4 < n, i5: u64, in5: i5 < n, i6: u64, in6: i6 < n, i7: u64, in7: i7 < n, j: u64, inside: j < n)
+    -> (got: u64, access: Access(a, _)) {
+    mutable a[i0] = 0;
+    mutable a[i1] = 0;
+    mutable a[i2] = 0;
+    mutable a[i3] = 0;
+    mutable a[i4] = 0;
+    mutable a[i5] = 0;
+    mutable a[i6] = 0;
+    mutable a[i7] = 0;
+    back = a[j];
+    (got = back)
+};

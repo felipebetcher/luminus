@@ -1,0 +1,12 @@
+(Trade) = std.trade;
+Two = tracked type { Two(a: Trade(Unit, Unit, 3), b: Trade(Unit, Unit, 9)) };
+Three = tracked type {
+    Three(a: Trade(Unit, Unit, 2), b: Trade(Unit, Unit, 7), c: Trade(Unit, Unit, 5))
+};
+One = tracked type { One(a: Trade(Unit, Unit, 4)) };
+both = function (n: Natural) -> depth(Two) <= 9 { _ };
+three = function (n: Natural) -> depth(Three) == 7 { _ };
+single = function (n: Natural) -> depth(One) == 4 { _ };
+none = function (n: Natural) -> depth(Unit) == 0 { _ };
+sum = function (n: Natural) -> depth(Two) + depth(One) <= 13 { _ };
+generic = function (T: tracked Type, deep: depth(T) < 5) -> depth(T) <= 4 { _ };

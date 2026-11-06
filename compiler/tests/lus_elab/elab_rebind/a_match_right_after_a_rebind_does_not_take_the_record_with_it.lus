@@ -1,0 +1,8 @@
+go = function (p: Pair(Two, Two), t: Two) -> Two {
+    mutable p.left = t;
+    q = match t {
+        .One { t }
+        .Two { t }
+    };
+    p.left
+};

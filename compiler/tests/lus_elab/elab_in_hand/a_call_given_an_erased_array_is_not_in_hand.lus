@@ -1,0 +1,8 @@
+(Pointer, Access) = std.memory;
+memory = std.memory;
+bytes = std.bytes;
+public external same: function (a: Array(u64, 2)) -> Array(u64, 2);
+public erased = function (cells: ghost Array(u64, 2)) -> u64 {
+    fact: Filled(same(a = cells)) = _;
+    0
+};

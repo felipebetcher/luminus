@@ -75,21 +75,20 @@ pub fn leaf(case: &Path) -> String {
 }
 
 /// Runs one command over one case, with the arguments in front of the roots
-/// and the case and the real `std/` as the roots, and gives the exit status,
-/// standard output and standard error, all written the way the repository
-/// writes its paths.
+/// and the roots of the case's `roots` file, the case itself and the real
+/// `std/`, and gives the exit status, standard output and standard error,
+/// all written the way the repository writes its paths.
 ///
 /// The environment is passed and never read: a case that leaves a proof hole
 /// open reports it as an error here, whatever `LUS_OPEN_HOLES` says on the
 /// machine the tests run on.
 pub fn on_case(case: &Path, command: &str, before: &[&str]) -> (u8, String, String) {
-    let library = repo_root().join("std");
     let mut args = vec![command.to_string()];
     args.extend(before.iter().map(|arg| (*arg).to_string()));
-    args.push("--root".to_string());
-    args.push(format!("case={}", case.to_string_lossy()));
-    args.push("--root".to_string());
-    args.push(format!("std={}", library.to_string_lossy()));
+    for (name, dir) in lus_testkit::programs::roots(case) {
+        args.push("--root".to_string());
+        args.push(format!("{name}={}", dir.to_string_lossy()));
+    }
     args.push(case.join("main.lus").to_string_lossy().into_owned());
     let mut out = Vec::new();
     let mut err = Vec::new();

@@ -1,0 +1,3 @@
+external F: function (T: free Type) -> ghost Type;
+external G: function (T: ghost Type) -> ghost Type;
+x: ghost Type = F(Heap);

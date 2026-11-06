@@ -1,0 +1,2 @@
+public there = function (x: i32) -> MachineInteger(.Signed, .Bits32) { x };
+public back = function (x: MachineInteger(.Signed, .Bits32)) -> i32 { x };

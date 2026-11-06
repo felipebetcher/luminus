@@ -1,0 +1,12 @@
+(Token, Fact, Part, Access, make, take, freeze, spend, pass, Box, List, Two) = std.tokens;
+external Counted: function (n: Natural) -> tracked Type;
+Guard = tracked type (state: Natural) {
+    Live(out: Natural, count: Counted(out)),
+    Over(zero: state == .Zero),
+};
+keep = tracked function (state: Natural, guard: Guard(state)) -> (got: Guard(state)) {
+    match guard {
+        .Over as whole { (got = whole) }
+        .Live as whole { (got = whole) }
+    }
+};

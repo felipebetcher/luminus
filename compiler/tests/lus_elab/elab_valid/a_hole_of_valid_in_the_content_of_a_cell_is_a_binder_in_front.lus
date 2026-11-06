@@ -1,0 +1,33 @@
+(Pointer, Access) = std.memory;
+memory = std.memory;
+bytes = std.bytes;
+(Valid, Unaligned) = std.bytes;
+public Pair = type { public Pair(low: u8, high: u32), };
+public Proved = type { public Proved(n: u64, small: natural(n) < 10), };
+public Held = type (at: Pointer(u64)) { public Held(n: u64, access: Access(at, .Initialized(n))), };
+public Shape = type { public Dot, public Line(length: u8), public Box(width: u32, height: u32), };
+public Link = type { public Null, public At(at: Pointer(u64)), };
+public Checked = type { public Sure(n: u8, small: natural(n) < 10), public Not, };
+public external peek: function (at: Pointer(u64), held: ghost u64, part: memory.Part,
+                           access: Access(at, held, part))
+    -> (count: u64, same: count == held, access);
+public external fill: function (at: Pointer(u64), held: ghost u64, access: Access(at, held))
+    -> (values: List(u8), long: length(bytes.numbers(values)) == memory.size(u64),
+        access: Access(at, bytes.from_bytes(_, T = u64,
+                                            bytes = contents(bytes.numbers(values)))));
+public held = function (word: Pointer(u64), values: List(u8),
+                     long: length(bytes.numbers(values)) == memory.size(u64),
+                     access: Access(word, bytes.from_bytes(_, T = u64,
+                         bytes = contents(bytes.numbers(values)))))
+    -> (count: u64, access: Access(word, _)) {
+    (count, same = same) = peek(at = word);
+    .Reflexivity = same;
+    (count)
+};
+public filled = function (word: Pointer(u64), v: ghost u64, access: Access(word, v))
+    -> (count: u64, access: Access(word, _)) {
+    (values) = fill(at = word);
+    (count, same = same) = peek(at = word);
+    .Reflexivity = same;
+    (count)
+};

@@ -1,0 +1,4 @@
+a: Unit = on;
+b = nowhere;
+c: Unit = b;
+public d = function (x: Bit) -> Bit { x; };

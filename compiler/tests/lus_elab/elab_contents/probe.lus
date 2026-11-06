@@ -1,0 +1,14 @@
+probe = function (
+    T: Type = _,
+    items: List(T),
+    spare: Natural,
+    index: Natural = _,
+    x: T,
+    in_bounds: index < length(items),
+    j: Natural,
+    cut: Natural,
+    fits: cut <= length(items),
+    in_left: j < cut,
+) -> index == index {
+    .Reflexivity
+};

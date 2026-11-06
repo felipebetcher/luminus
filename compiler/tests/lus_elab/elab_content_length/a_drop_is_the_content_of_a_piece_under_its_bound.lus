@@ -1,0 +1,7 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+public Right = function (T: linear Type = _, n: Natural = _, at: Pointer(Array(T, n)), cells: ghost Array(T, n),
+                      k: Natural, m: Natural, whole: k + m == n) -> tracked Type {
+    (right: Access(at_offset(at, k, count = m), drop(k, cells)))
+};

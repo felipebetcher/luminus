@@ -1,0 +1,11 @@
+(Pointer, Access) = std.memory;
+memory = std.memory;
+public Rec = type { public Rec(n: u64, rest: Array(u8, 4)), };
+public Plain = type { public Plain(n: u64, m: u32), };
+public Once = linear type { public Once(n: u64), };
+public f = function (b: u64, buffer: Pointer(u64), access: Access(buffer, .Uninitialized))
+    -> (x: u64, access: Access(buffer, .Uninitialized)) {
+    match b == 1 { .Yes { mutable buffer.dereference = 2; } .No { mutable buffer.dereference = 3; } };
+    x = buffer.dereference;
+    (x)
+};

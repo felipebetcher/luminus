@@ -1,0 +1,2 @@
+public external sized: ghost (count: Natural = _, items: ArrayList(Natural, count));
+public v: ArrayList(Natural, sized.count) = sized.items;

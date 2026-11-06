@@ -1,0 +1,16 @@
+(Natural, Equal, Objective) = std.prelude;
+(u64, natural_sum) = std.machine;
+(View, Token, Fact, In, ViewLe, At, at_elimination, at_step) = std.atomic;
+(Inside, family, apply, run, lemma, Sealed, Open) = std.atomic;
+external Other: tracked Type;
+external under: tracked function (
+    P: tracked Type,
+    Q: tracked Type,
+    v: View,
+    kept: At(P, v),
+    step: tracked function (held: P) -> (got: Q),
+) -> (kept: At(Q, v));
+fine = tracked function (v: View, both: At((a: Token, b: Other), v))
+    -> (kept: At((b: Other, a: Token), v)) {
+    under(Q = (b: Other, a: Token), step = function () { });
+};

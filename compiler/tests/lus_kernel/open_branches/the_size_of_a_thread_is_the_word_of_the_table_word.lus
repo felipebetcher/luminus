@@ -1,0 +1,30 @@
+(Thread, join) = std.threads;
+(Event, Host, Blocking) = std.effects;
+(size) = std.memory;
+
+Pair = linear type { public Pair(thread: Thread(u64), count: u64) };
+
+hold = function (thread: Thread(u64), count: u64) -> Pair {
+    kept: Thread(u64) = thread;
+    .Pair(thread = kept, count)
+};
+
+parked = function (thread: Thread(u64), done: List(Event), host: Host(done), may: Blocking)
+    -> (may, host: Host(append(_, done)), result: u64) {
+    slot: Thread(u64) = thread;
+    spot = slot.pointer;
+    (result = got) = join(thread = slot);
+    (result = got)
+};
+
+ends = function (pair: Pair, done: List(Event), host: Host(done), may: Blocking)
+    -> (may, host: Host(append(_, done)), result: u64) {
+    .Pair(thread = made, count = n) = pair;
+    (result = got) = join(thread = made);
+    (result = got)
+};
+
+word = function () -> size(Thread(u64)) == 8 { .Reflexivity };
+paired = function () -> size(Pair) == 16 { .Reflexivity };
+maybe = function () -> size(Option(Thread(u64))) == 8 { .Reflexivity };
+laid = function () -> layout(Thread(u64)) == .Scalar(.Address, 8, 8) { .Reflexivity };

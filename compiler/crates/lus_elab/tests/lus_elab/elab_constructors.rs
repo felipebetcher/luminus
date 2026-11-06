@@ -133,108 +133,59 @@ fn refused(out: &Out, code: &str, says: &str) {
 /// of the field.
 #[test]
 fn a_constructor_is_injective() {
-    accepted(&with(
-        "\
-main = function (a: u64 = _, b: u64 = _, h: Option.Some(value = a) == Option.Some(value = b))
-    -> a == b {
-    _
-};
-",
-    ));
+    accepted(&with(&lus_testkit::program!("a_constructor_is_injective")));
 }
 
 /// The field of a field: the equation of two lists gives the one of their
 /// tails, and that one the one of the heads under it.
 #[test]
 fn a_field_written_with_a_constructor_gives_its_own_fields() {
-    accepted(&with(
-        "\
-main = function (a: u64 = _, b: u64 = _, c: u64 = _, d: u64 = _, rest: List(u64) = _, more: List(u64) = _,
-                 h: List.Prepend(a, .Prepend(c, rest)) == List.Prepend(b, .Prepend(d, more)))
-    -> (heads: c == d, tails: rest == more) {
-    (_, _)
-};
-",
-    ));
+    accepted(&with(&lus_testkit::program!(
+        "a_field_written_with_a_constructor_gives_its_own_fields"
+    )));
 }
 
 /// Two hypotheses say one value is two values of one constructor: the
 /// closure makes those equal, and the fields follow.
 #[test]
 fn two_constructors_that_the_hypotheses_make_equal_give_their_fields() {
-    accepted(&with(
-        "\
-main = function (x: Option(u64) = _, a: u64 = _, b: u64 = _, h: x == .Some(value = a),
-                 k: x == .Some(value = b)) -> a == b {
-    _
-};
-",
-    ));
+    accepted(&with(&lus_testkit::program!(
+        "two_constructors_that_the_hypotheses_make_equal_give_their_fields"
+    )));
 }
 
 /// Two constructors of one value are a contradiction, and it proves a goal
 /// of 3.2 and a goal of 3.1.
 #[test]
 fn two_different_constructors_prove_any_goal() {
-    accepted(&with(
-        "\
-equal = function (x: Option(u64) = _, a: u64 = _, c: u64 = _, d: u64 = _, h: x == .Some(value = a),
-                  k: x == .None) -> c == d {
-    _
-};
-
-below = function (x: Option(u64) = _, a: u64 = _, n: Natural, h: x == .Some(value = a),
-                  k: x == .None) -> n < 0 {
-    _
-};
-
-direct = function (a: u64 = _, n: Natural, h: Option.Some(value = a) == Option.None) -> n < 0 {
-    _
-};
-",
-    ));
+    accepted(&with(&lus_testkit::program!(
+        "two_different_constructors_prove_any_goal"
+    )));
 }
 
 /// A branch that the hypotheses contradict still writes its value: `Empty`
 /// is decided there, and the `match` on it has no branch.
 #[test]
 fn a_branch_under_a_contradiction_is_closed_by_a_match_on_empty() {
-    accepted(&with(
-        "\
-main = function (x: Option(u64), a: u64, h: x == .Some(value = a), k: x == .None) -> u64 {
-    absurd: Empty = _;
-    match absurd { }
-};
-",
-    ));
+    accepted(&with(&lus_testkit::program!(
+        "a_branch_under_a_contradiction_is_closed_by_a_match_on_empty"
+    )));
 }
 
 /// A function is not injective: equal results say nothing of the
 /// arguments.
 #[test]
 fn a_function_call_is_not_injective() {
-    let out = with(
-        "\
-external f: function (x: u64) -> Option(u64);
-main = function (a: u64 = _, b: u64 = _, h: f(x = a) == f(x = b)) -> a == b {
-    _
-};
-",
-    );
+    let out = with(&lus_testkit::program!("a_function_call_is_not_injective"));
     refused(&out, "LUS3002", "");
 }
 
 /// Two values of one constructor with other fields are no contradiction.
 #[test]
 fn one_constructor_is_no_contradiction() {
-    let out = with(
-        "\
-main = function (a: u64 = _, b: u64 = _, c: u64 = _, h: Option.Some(value = a) == Option.Some(value = b))
-    -> a == c {
-    _
-};
-",
-    );
+    let out = with(&lus_testkit::program!(
+        "one_constructor_is_no_contradiction"
+    ));
     refused(&out, "LUS3002", "");
 }
 
@@ -242,14 +193,9 @@ main = function (a: u64 = _, b: u64 = _, c: u64 = _, h: Option.Some(value = a) =
 /// holds: the kernel reads the same problem.
 #[test]
 fn a_field_equation_is_a_hypothesis_of_decided_arithmetic() {
-    accepted(&with(
-        "\
-main = function (n: u64 = _, m: u64 = _, h: Option.Some(value = n) == Option.Some(value = m))
-    -> natural(n) <= natural(m) {
-    _
-};
-",
-    ));
+    accepted(&with(&lus_testkit::program!(
+        "a_field_equation_is_a_hypothesis_of_decided_arithmetic"
+    )));
 }
 
 /// A hole of a function type stands under its parameters, so a parameter is
@@ -257,15 +203,9 @@ main = function (n: u64 = _, m: u64 = _, h: Option.Some(value = n) == Option.Som
 /// 3.1).
 #[test]
 fn a_parameter_of_the_goal_is_read_by_its_constructors() {
-    let out = with(
-        "\
-main = function (n: u64, m: u64) -> Unit {
-    step: function (h: Option.Some(value = n) == Option.Some(value = m))
-        -> natural(n) <= natural(m) = _;
-    .Unit
-};
-",
-    );
+    let out = with(&lus_testkit::program!(
+        "a_parameter_of_the_goal_is_read_by_its_constructors"
+    ));
     accepted(&out);
 }
 
@@ -274,26 +214,17 @@ main = function (n: u64, m: u64) -> Unit {
 /// constructor, and the kernel reads the problem the checker read.
 #[test]
 fn an_equation_between_integers_is_left_to_decided_arithmetic() {
-    accepted(&with(
-        "\
-main = function (x: i32) -> i32 {
-    x / 2 + x % 2
-};
-",
-    ));
+    accepted(&with(&lus_testkit::program!(
+        "an_equation_between_integers_is_left_to_decided_arithmetic"
+    )));
 }
 
 /// A hypothesis between two erased arrays at `List(Content(T))` proves
 /// nothing at `Array(T, n)`: the chain has the type of its steps.
 #[test]
 fn a_hypothesis_at_another_type_does_not_prove_the_goal() {
-    let out = with(
-        "\
-main = function (T: Type = _, n: Natural = _, a: ghost Array(T, n) = _, b: ghost Array(T, n) = _,
-                 same: Equal(a, b, T = List(Content(T)))) -> a == b {
-    .Reflexivity
-};
-",
-    );
+    let out = with(&lus_testkit::program!(
+        "a_hypothesis_at_another_type_does_not_prove_the_goal"
+    ));
     refused(&out, "LUS2001", "");
 }

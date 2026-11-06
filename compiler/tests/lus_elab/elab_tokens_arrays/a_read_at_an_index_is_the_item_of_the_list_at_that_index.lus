@@ -1,0 +1,9 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+public get = function (T: free Type, solid: Solid(T), items: List(T), values: Pointer(Array(T, length(items))),
+                    read: Access(values, items, part = _), i: u64, inside: i < length(items))
+    -> (got: T, bound: i < length(items), same: got == nth(items, i, bound), read) {
+    v = values[i];
+    (got = v, same = .Reflexivity)
+};

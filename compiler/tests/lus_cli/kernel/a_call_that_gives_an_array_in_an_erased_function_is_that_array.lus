@@ -1,0 +1,2 @@
+make = function (k: u64) -> Array(u64, 4) { [k; 4] };
+g = function (k: u64) { data: Array(u64, 4) = make(k); x: u64 = 1; };

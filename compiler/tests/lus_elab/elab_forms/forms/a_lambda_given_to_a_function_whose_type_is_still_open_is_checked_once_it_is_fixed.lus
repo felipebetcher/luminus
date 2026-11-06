@@ -1,0 +1,1 @@
+public g = function (x: u64) -> u64 { lift(f = function (x) { x }, x) };

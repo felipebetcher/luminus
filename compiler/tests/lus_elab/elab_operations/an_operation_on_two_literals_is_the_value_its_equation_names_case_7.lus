@@ -1,0 +1,1 @@
+public same: and(a = -4, b = 7, sign = .Signed, width = .Bits16).result == 4 = .Reflexivity;

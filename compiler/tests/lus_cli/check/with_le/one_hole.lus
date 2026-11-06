@@ -1,0 +1,4 @@
+public external needs_le: function (a: Natural, b: Natural, proof: a <= b) -> Natural;
+public probe = function (a: Natural, b: Natural, known: a <= b) -> Natural {
+    needs_le(a, b)
+};

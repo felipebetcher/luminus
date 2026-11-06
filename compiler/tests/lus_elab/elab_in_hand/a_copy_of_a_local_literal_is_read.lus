@@ -1,0 +1,8 @@
+(Pointer, Access) = std.memory;
+memory = std.memory;
+bytes = std.bytes;
+public second = function () -> u64 {
+    xs: Array(u64, 4) = [0; 4];
+    ys = xs;
+    ys[1]
+};

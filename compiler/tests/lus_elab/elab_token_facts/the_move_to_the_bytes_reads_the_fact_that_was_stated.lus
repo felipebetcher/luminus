@@ -1,0 +1,11 @@
+memory = std.memory;
+(Pointer, Access) = std.memory;
+bytes = std.bytes;
+public keep = function (at: Pointer(Array(Byte, 8)), cells: ghost Array(Byte, 8),
+                     access: Access(at, cells)) -> u64 {
+    pinned = memory.freeze(at);
+    0
+};
+public over = function (word: Pointer(u64), v: ghost u64, access: Access(word, v)) -> u64 {
+    keep(at = bytes.bytes_of(at = word))
+};

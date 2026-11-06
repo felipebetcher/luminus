@@ -1,0 +1,1 @@
+A = type { A(f: function (x: u64) -> Self) };

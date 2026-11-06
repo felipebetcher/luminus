@@ -1,0 +1,13 @@
+(Pointer, Access) = std.memory;
+memory = std.memory;
+bytes = std.bytes;
+(Event, Host, exit, Exited) = std.effects;
+public first = function (done: List(Event), host: Host(done), i: u64, table: constant Array(u32, 3)) -> (x: u64, host: Host(append(_, done))) {
+    (x = i, host = host)
+};
+public main = function (host: Host(.Nil)) -> Exited {
+    a = first(i = 1, table = [1, 2, 3]).x;
+    b = first(i = 2, table = [7; 3]).x;
+    (sum = status) = add_wrap(a, b);
+    exit(status)
+};

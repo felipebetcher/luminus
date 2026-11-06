@@ -1,0 +1,4 @@
+public bad = function (a: Natural, b: Natural, c: Natural,
+    d: Natural, e: Natural, f: Natural) -> Natural {
+    a + _
+};

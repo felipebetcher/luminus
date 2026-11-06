@@ -1,0 +1,8 @@
+memory = std.memory;
+(Pointer, Part, Access, Region, heap) = std.memory;
+(Keeper, Rack, Point, odd, plain) = std.shelf;
+public two_more = function (T: Type, rest: List(Content(T))) -> List(Content(T)) {
+    .Prepend(.Uninitialized, .Prepend(.Uninitialized, rest))
+};
+public external f: function (T: linear Type, n: Natural, cells: List(Content(T)),
+    whole: length(cells) == n, at: Pointer(Array(T, .Successor(n))), access: Access(at, two_more(cells))) -> (access);

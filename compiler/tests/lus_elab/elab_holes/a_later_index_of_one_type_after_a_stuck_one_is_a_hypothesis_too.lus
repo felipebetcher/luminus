@@ -1,0 +1,11 @@
+public Two = type (i: Natural, j: Natural) {
+    Mk(k: Natural = _): Self(.Successor(k), .Zero),
+};
+public f = function (a: Natural, b: Natural, c: Natural = _, x: Two(a + b, c)) -> Natural {
+    match x {
+        .Mk(k = k) {
+            fact: c < a + b = _;
+            k
+        }
+    }
+};
