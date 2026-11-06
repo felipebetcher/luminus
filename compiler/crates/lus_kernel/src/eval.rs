@@ -1299,6 +1299,44 @@ pub fn take_apart<S: Terms>(
                 .map(|branch| (branch.body, branch.hypotheses, fields))
         }
     };
+    run_branch(kernel, &data, taken, env, at)
+}
+
+/// The `match` `id`, under `env`, on the constructor `ctor` of the fields
+/// `fields`: its branch, or the catch-all where it has none (`lang.md` 2.6).
+///
+/// # Cost
+///
+/// As [`take_apart`] once it found the constructor.
+fn take_ctor<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    (id, env): (MatchId, &Env),
+    ctor: CtorId,
+    fields: Few<Value>,
+    at: Origin,
+) -> Result<Value, Refusal> {
+    let store = kernel.store;
+    let Some(data) = store.match_data(id) else {
+        return Err(kernel.refuse(at, Why::Malformed));
+    };
+    let taken = store
+        .branches(data.branches)
+        .iter()
+        .find(|branch| branch.ctor == Some(ctor))
+        .map(|branch| (branch.body, branch.hypotheses, fields));
+    run_branch(kernel, &data, taken, env, at)
+}
+
+/// The body of the branch `taken` of the `match` `data`, with its fields and
+/// then its hypotheses in the environment; the catch-all where no branch
+/// was taken.
+fn run_branch<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    data: &lus_core::term::MatchData,
+    taken: Option<(TermId, lus_core::ids::TelescopeId, Few<Value>)>,
+    env: &Env,
+    at: Origin,
+) -> Result<Value, Refusal> {
     match (taken, data.default) {
         (Some((body, hypotheses, fields)), _) => {
             step(kernel, at)?;
@@ -1566,7 +1604,7 @@ fn cast_each<S: Terms>(
 ///
 /// # Called by
 ///
-/// [`take_apart`].
+/// [`take_apart`], [`cast_computed`].
 pub(crate) fn cast_fields<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     from: &Value,
@@ -1607,6 +1645,58 @@ pub(crate) fn cast_fields<S: Terms>(
     }
     let cast = cast_each(kernel, (&source, &list), (&target, &list), fields)?;
     Ok(Some((*ctor, cast)))
+}
+
+/// What `cast(from, to, _, value)` with `spine` waiting on it computes to,
+/// where Cast-Reflexivity does not drop it, its two types in weak head
+/// normal form (`lang.md` 1.5). A cast that computes on the structure of its
+/// two types gives what it computes to, and the spine runs on that. On a
+/// constructor whose indices the cast does not fix, a projection is the field
+/// cast along the cast, and a `match` takes the branch of the constructor
+/// with its fields cast so, whatever the indices the cast gives it (`lang.md`
+/// 1.5, 2.6, 2.10). `None` where none applies, and the cast waits.
+///
+/// # Cost
+///
+/// One [`cast_step`]; where it does not compute and a projection or a `match`
+/// waits, one [`cast_fields`], and then the elimination and the rest of the
+/// spine, as [`replay`] runs them.
+///
+/// # Called by
+///
+/// [`step_at_head`], `crate::conv::casts`.
+pub(crate) fn cast_computed<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    (from, to): (&Value, &Value),
+    value: &Value,
+    spine: &[Elim],
+) -> Result<Option<Value>, Refusal> {
+    if let Some(computed) = cast_step(kernel, from, to, value)? {
+        return replay(kernel, computed, spine, Origin::CHECKER).map(Some);
+    }
+    let Some((first, rest)) = spine.split_first() else {
+        return Ok(None);
+    };
+    if matches!(first, Elim::App(_)) {
+        return Ok(None);
+    }
+    let Some((ctor, fields)) = cast_fields(kernel, from, to, value)? else {
+        return Ok(None);
+    };
+    let taken = match first {
+        Elim::Proj(field) => {
+            let Some(picked) = fields.get(*field as usize).cloned() else {
+                return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+            };
+            step(kernel, Origin::CHECKER)?;
+            picked
+        }
+        Elim::Match(id, env) => {
+            take_ctor(kernel, (*id, env), ctor, fields.into(), Origin::CHECKER)?
+        }
+        Elim::App(_) => return Ok(None),
+    };
+    replay(kernel, taken, rest, Origin::CHECKER).map(Some)
 }
 
 /// The four parts of a `cast`, by the run of terms that holds them: the
@@ -2692,34 +2782,19 @@ fn step_at_head<S: Terms>(
         },
         // Cast-Reflexivity (`lang.md` 1.5): a `cast` between two types that convert
         // is its value, whatever its proof. It is asked of the two types as
-        // they are, once neither computes further.
-        // Otherwise a cast between two function types, and one of a
-        // constructor between two applications of its type, compute on the
-        // structure of the two types (`lang.md` 1.5).
-        // Where neither applies, a projection of a constructor under the cast
-        // is its field cast along it, whatever the indices the cast gives it
-        // (`lang.md` 1.5, 2.10).
+        // they are, once neither computes further. Otherwise the cast computes
+        // as [`cast_computed`] says.
         ValueKind::Cast(from, to, cast, spine) => {
             let depth = from.reach().join_end(to.reach());
             let from = whnf(kernel, from)?;
             let to = whnf(kernel, to)?;
-            let reduced = match crate::conv::conv_fixed(kernel, depth, &from, &to)? {
-                true => Some(cast.clone()),
-                false => cast_step(kernel, &from, &to, cast)?,
-            };
-            match (reduced, spine.split_first()) {
-                (Some(reduced), _) => replay(kernel, reduced, spine, Origin::CHECKER)?,
-                (None, Some((Elim::Proj(field), rest))) => {
-                    let Some((_, fields)) = cast_fields(kernel, &from, &to, cast)? else {
-                        return Ok(None);
-                    };
-                    let Some(picked) = fields.get(*field as usize).cloned() else {
-                        return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
-                    };
-                    step(kernel, Origin::CHECKER)?;
-                    replay(kernel, picked, rest, Origin::CHECKER)?
+            if crate::conv::conv_fixed(kernel, depth, &from, &to)? {
+                replay(kernel, cast.clone(), spine, Origin::CHECKER)?
+            } else {
+                match cast_computed(kernel, (&from, &to), cast, spine)? {
+                    Some(computed) => computed,
+                    None => return Ok(None),
                 }
-                (None, _) => return Ok(None),
             }
         }
         _ => return Ok(None),

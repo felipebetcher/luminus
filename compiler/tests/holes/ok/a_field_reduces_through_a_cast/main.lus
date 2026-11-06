@@ -1,0 +1,32 @@
+// A value at an index equal to the one its constructor fixes and not
+// convertible with it is the constructor under a cast that does not compute
+// (lang.md 1.5). A path on it reads the field cast along the cast, and a
+// `match` the branch of that constructor (lang.md 2.10). So a type and a goal
+// that name the field through the cast are the ones that name the field.
+
+public Reply = type (asked: Natural) {
+    public Reply(k: Natural, count: Natural): Self(.Successor(k)),
+};
+
+// The result type names the field through the cast, and `cells` has the
+// type that names the field itself.
+public sized = function (k: Natural, b: Natural, count: Natural, same: .Successor(k) == b,
+                         cells: Array(u64, count))
+    -> Array(u64, cast(value = .Reply(k, count), Family = function (x: Natural) -> Type { Reply(x) }, equal = same).count) {
+    cells
+};
+
+// A goal of 3.1 on the field through the cast is decided from a fact on the
+// field.
+public bounded = function (k: Natural, b: Natural, count: Natural, same: .Successor(k) == b, small: count < 10)
+    -> (got: Natural, bounded: got < 10) {
+    reply: Reply(b) = cast(value = .Reply(k, count), Family = function (x: Natural) -> Type { Reply(x) }, equal = same);
+    (got = reply.count)
+};
+
+// A `match` on the cast takes the branch of the constructor under it.
+public matched = function (k: Natural, b: Natural, count: Natural, same: .Successor(k) == b)
+    -> (got: Natural, kept: got == count) {
+    reply: Reply(b) = cast(value = .Reply(k, count), Family = function (x: Natural) -> Type { Reply(x) }, equal = same);
+    (got = match reply { .Reply(_, count) { count } })
+};

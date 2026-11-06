@@ -1,0 +1,12 @@
+hole compiler/tests/holes/ok/a_projection_of_a_cast_that_does_not_drop/main.lus:13:5
+  goal cast(value = Plain(count)).count == count
+  hypothesis same: a == b
+  decided
+hole compiler/tests/holes/ok/a_projection_of_a_cast_that_does_not_drop/main.lus:22:5
+  goal cast(value = Counted(count)).count == count
+  hypothesis same: a == b
+  decided
+hole compiler/tests/holes/ok/a_projection_of_a_cast_that_does_not_drop/main.lus:29:5
+  goal { match cast(value = Plain(count)) { .Plain(count = count'1) { count'1 } } } == count
+  hypothesis same: a == b
+  decided

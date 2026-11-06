@@ -1,0 +1,9 @@
+hole compiler/tests/holes/ok/a_field_reduces_through_a_cast/main.lus:24:5
+  goal cast(value = Reply(k, count)).count < 10
+  hypothesis same: Successor(k) == b
+  hypothesis small: count < 10
+  decided
+hole compiler/tests/holes/ok/a_field_reduces_through_a_cast/main.lus:31:5
+  goal { match cast(value = Reply(k, count)) { .Reply(_, count'1) { count'1 } } } == count
+  hypothesis same: Successor(k) == b
+  decided
