@@ -719,9 +719,11 @@ so each mention stands at levels of its own. The own levels of an
 `external` are the levels made in its statement that its type names. Those
 of a `type` are the levels made in its statement that its parameters, its
 indices and its sort name, and those that the fields and the results of its
-constructors name. A level that a field or a result names is **kept**: it
-is one level at every mention, since the values of the type are read at
-it. Every other own level is **free**. The scheme of a `type` or of an
+constructors name. A level that a field or a result names outside a proof
+is **kept**: it is one level at every mention, since the values of the type
+are read at it. A proof is a decided hole, an `ap`, or the proof a `cast` is
+along: no rule reads one (section 1.5), so a level only a proof names keeps
+no level. Every other own level is **free**. The scheme of a `type` or of an
 `external` is what the check of its statement said of its free levels, read
 as the scheme of a definition is, a kept level among the other levels. Each
 mention of the `external`, of the name of the `type`, of its former or of
@@ -735,7 +737,12 @@ types of one level at every mention, so no `Holder` holds `Holder`. A
 `type` declared ahead, and a statement that made another former or another
 definition but copies, keep one level for each own level. An `external`
 is one value at every level its mentions stand at, and what its type says
-holds at each.
+holds at each. A name of the library that the checker knows is never
+copied. Where its body names its own levels, outside a proof, only in the
+types of the binders of the function it is, each mention of it stands at
+levels of its own under its scheme, as a mention of an `external` does:
+once the function is applied, no rule reads the type of one of its binders.
+Any other such name keeps one level for each own level.
 
 A mark on `Type` does not change its level. Two sorts are compared by level
 alone, and whether `X` belongs to `c Type` is decided by the class of `X`
