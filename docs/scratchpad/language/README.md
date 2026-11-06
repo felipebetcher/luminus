@@ -678,7 +678,8 @@ Rejected: every argument positional, which lets two values of one type be
 swapped unseen; classes deciding implicitness at a function that runs, which
 a reader cannot see in the declaration.
 
-Still to do, after this round:
+Still to do in this round, before the whole suite runs. The migration runs
+last, once every other branch is in, as it touches nearly every file:
 - The migration of `std/` to the rule above: `= _` on every binder a
   function that runs finds by its class today, and a binder every call
   writes made positional, from what the compiler sees of every call. A count
@@ -709,12 +710,17 @@ In this round:
 6. Level polymorphism, inferred per definition with no variable written
    (1.4, LUS2006). `std/` worked around its absence three times.
 7. Function extensionality: a theorem of `Equal`.
-8. Each said to be needed by no program yet: a spec over a call through a
-   function value (LUS4021), the bound of `natural(x)` at an open width (3.1),
-   positivity through a type function (LUS5004), a tag over one decided
-   pair (5), `Valid` of a tag that is not closed (3.5), ranges of two
-   counts (3.2), a local function with a `constant` result (LUS2018), an
-   invariant over a `Type` field (4.8).
+8. Each said to be needed by no program yet, and not lifted yet: `Valid` of
+   a tag that is not closed (3.5), ranges of two counts (3.2), an invariant
+   over a `Type` field (4.8). The rule of 4.8 is not checked today: a
+   content with a `Type` field is accepted.
+
+Defects found, to fix in this round:
+- A key `k: constant function (x: u64) -> u64` takes an action while a type
+  reads calls through `k` as terms: `passes_on(x, j = noisy)` is accepted.
+- A function the checker runs that calls itself reads its own `constant`
+  binder as a key at that call (LUS2030).
+- `first = k(x); second = k(x)` does not prove `first == second`.
 
 The rules of spelling stay: LUS2018, LUS2026, LUS2003, LUS2032, LUS2028,
 LUS1012, LUS2037, LUS4016 each keep one way to write a thing.
