@@ -100,7 +100,7 @@ use lus_diag::codes::{self, Code};
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::Loc;
 
-use crate::ctx::{Ctx, HoleSite};
+use crate::ctx::{Ctx, HoleSite, HoleSites};
 use crate::hypotheses::{fresh_env, value_of};
 use crate::unify::HoleSolver;
 
@@ -324,7 +324,7 @@ pub struct HoleError {
 /// [`crate::ctx::Ctx::attempt_sites`], `crate::ctx::Ctx::decide_holes`,
 /// [`crate::ctx::Ctx::cast_before`].
 pub struct Decide<'a, 'r> {
-    sites: &'a [HoleSite<'r>],
+    sites: HoleSites<'a, 'r>,
     found: &'a mut Vec<FoundHole>,
     texts: &'a [String],
     base: u32,
@@ -386,7 +386,7 @@ pub(crate) struct Binders<'r> {
 /// hypothesis. A proof that reads no hypothesis is a proof under any of
 /// them, so a goal it proves has the answer the scope would give, and only
 /// a goal it does not prove reads the hypotheses (`lang.md` 3.1).
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Stages {
     /// The goal alone, then the scope where that proves nothing.
     Both,
@@ -526,7 +526,7 @@ impl<'a, 'r> Decide<'a, 'r> {
     ///
     /// Constant time: it builds the struct with empty lists and no cache.
     pub(crate) fn new(
-        sites: &'a [HoleSite<'r>],
+        sites: HoleSites<'a, 'r>,
         found: &'a mut Vec<FoundHole>,
         texts: &'a [String],
         base: u32,
@@ -714,9 +714,10 @@ impl<'r> HoleSolver<'r> for Decide<'_, 'r> {
         // The site of the `_` says what was in scope and what a `match` branch
         // refined there. The meta that survived may be an earlier one that a
         // call made for a binder, and then its own binders are the scope.
-        let site = self.sites.iter().rev().find(|site| {
+        let site = self.sites.iter().rev().find_map(|(_, site)| {
             site.meta
                 .is_some_and(|made| resolves_to_meta(cx, made, meta))
+                .then_some(site)
         });
         let mine = site.filter(|site| same_scope(cx, site, meta, arity));
         let (decided, hole) = self.decide(cx, levels, closed, &parts, mine, true)?;
@@ -992,7 +993,13 @@ pub(crate) fn made_hypotheses<'r>(
     hypotheses: &[(TermId, Value<'r>)],
 ) -> Result<Vec<(TermId, Value<'r>)>, CoreError> {
     let mut found = Vec::new();
-    let decide = Decide::new(&[], &mut found, &[], 0, crate::tokens::Tries::default());
+    let decide = Decide::new(
+        HoleSites::none(),
+        &mut found,
+        &[],
+        0,
+        crate::tokens::Tries::default(),
+    );
     let scope = Scope::of_hypotheses(cx, locals, depth, goal, hypotheses)?;
     let mut made = decide.numbers_of_the_scope(cx, &scope)?;
     let mut read: Facts = hypotheses.to_vec();
@@ -3532,7 +3539,7 @@ impl<'r> Decide<'_, 'r> {
         ) else {
             return Ok(None);
         };
-        let literal = |i: usize| Value::Integer(byte_type, u64::try_from(i).unwrap_or(u64::MAX));
+        let literal = |i: usize| Value::integer(byte_type, u64::try_from(i).unwrap_or(u64::MAX));
         let t = Value::var(level);
         let mut prover = Proves {
             decide: self,
@@ -6182,7 +6189,7 @@ impl<'r> Decide<'_, 'r> {
         names: &[Name],
         value: &Value<'r>,
     ) -> Result<String, CoreError> {
-        let term = quote(cx, depth, value, QuoteMode::Folded)?;
+        let term = cx.printing(|cx| quote(cx, depth, value, QuoteMode::Folded))?;
         self.show_term_at(cx, depth, names, term)
     }
 
@@ -6205,7 +6212,7 @@ impl<'r> Decide<'_, 'r> {
         // twice.
         for _ in 0..MAX_REFINEMENTS {
             let value = eval_at(cx, &refining_env(cx, depth), term, 0)?;
-            let next = quote(cx, depth, &value, QuoteMode::Folded)?;
+            let next = cx.printing(|cx| quote(cx, depth, &value, QuoteMode::Folded))?;
             let shown = self.print(cx, names, next);
             if shown == text {
                 break;
@@ -8982,6 +8989,11 @@ fn closed_under_scope<'r>(cx: &mut Cx<'r>, scope: &Scope<'r>, proof: TermId) -> 
 /// earlier meta takes the very binders the site's meta takes, each at its own
 /// place; the hypotheses and the refinements the site holds are written of
 /// those binders and stand as they are.
+///
+/// # Cost
+///
+/// One force of the site's metavariable, and a scan of the binders it
+/// takes.
 fn same_scope<'r>(cx: &Cx<'r>, site: &HoleSite<'r>, meta: MetaId, arity: u32) -> bool {
     if site.arity != Lvl(arity) {
         return false;
@@ -9017,6 +9029,10 @@ fn same_scope<'r>(cx: &Cx<'r>, site: &HoleSite<'r>, meta: MetaId, arity: u32) ->
 /// True when this metavariable, applied to the context it is a function of,
 /// is that one. A meta stands for a function, so it has to be applied before
 /// its head can be seen.
+///
+/// # Cost
+///
+/// One force of the metavariable.
 fn resolves_to_meta<'r>(cx: &Cx<'r>, site: MetaId, meta: MetaId) -> bool {
     if site == meta {
         return true;
@@ -10235,6 +10251,7 @@ impl<'r> Decide<'_, 'r> {
                 place: None,
                 of: Some(of),
                 respects: None,
+                invert: None,
             });
             let term = cx.store_mut().add(Term::Match(id), Origin::CHECKER);
             found.push((
@@ -10360,6 +10377,7 @@ impl<'r> Decide<'_, 'r> {
                 place: None,
                 of: None,
                 respects: None,
+                invert: None,
             });
             let taken = cx.store_mut().add(Term::Match(id), Origin::CHECKER);
             let telescope =
@@ -10717,6 +10735,7 @@ fn no_branch<'r>(
         place: None,
         of,
         respects: None,
+        invert: None,
     });
     Ok(cx.store_mut().add(Term::Match(id), Origin::CHECKER))
 }
@@ -11021,7 +11040,7 @@ impl<'r> OpenTag<'r> {
         let base = scope.depth;
         let goal = scope.goal;
         let literal =
-            |n: usize| Value::Integer(self.byte_type, u64::try_from(n).unwrap_or(u64::MAX));
+            |n: usize| Value::integer(self.byte_type, u64::try_from(n).unwrap_or(u64::MAX));
         let said = equation(cx, &self.t_ty, &Value::var(self.level), &literal(i));
         let Some(decision) = decision_of(cx, depth, &said)? else {
             return Err(CoreError::Malformed);
@@ -11089,6 +11108,7 @@ impl<'r> OpenTag<'r> {
             place: None,
             of: Some(of),
             respects: None,
+            invert: None,
         });
         let taken = cx.store_mut().add(Term::Match(taken), Origin::CHECKER);
         // `.No`: one more number below `t`, or past the last constructor.
@@ -11151,6 +11171,7 @@ impl<'r> OpenTag<'r> {
             place: None,
             of: None,
             respects: None,
+            invert: None,
         });
         Ok(cx.store_mut().add(Term::Match(decided), Origin::CHECKER))
     }

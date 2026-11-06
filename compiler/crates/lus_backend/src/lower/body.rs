@@ -1258,7 +1258,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
             return Err(internal(origin, "a global the signature does not hold"));
         };
         let lambda = decl
-            .body
+            .body()
             .and_then(|body| self.cx.store().term(body))
             .is_some_and(|body| matches!(body, Term::Lam(..)));
         if Some(global) == main
@@ -1377,7 +1377,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
             .global(instance.global)
             .ok_or_else(|| internal(origin, "a global the signature does not hold"))?;
         let whole = decl
-            .body
+            .body()
             .ok_or_else(|| internal(origin, "a definition with no body"))?;
         let (body_term, names) = match self.cx.store().term(whole) {
             Some(Term::Lam(telescope, body)) => {
@@ -2317,7 +2317,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
             .cx
             .signature()
             .global(global)
-            .and_then(|decl| decl.body)
+            .and_then(|decl| decl.body())
         else {
             return Ok(false);
         };
@@ -2626,7 +2626,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
                     .locals()
                     .ty(Lvl(level))
                     .cloned()
-                    .unwrap_or(Value::Integer(IntegerType::U64, 0))
+                    .unwrap_or(Value::integer(IntegerType::U64, 0))
             })
             .collect();
         let env = *self.scope.env();
@@ -2860,7 +2860,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
             .cx
             .signature()
             .global(global)
-            .is_some_and(|decl| decl.kind == GlobalKind::Def && decl.body.is_some());
+            .is_some_and(|decl| decl.kind == GlobalKind::Def && decl.has_body());
         if !defined {
             return Ok(false);
         }
@@ -3031,7 +3031,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
             return self.finish_value(w, tail, Vec::new(), origin);
         }
         let body = decl
-            .body
+            .body()
             .and_then(|body| self.cx.store().term(body).map(|node| (body, node)));
         match (decl.kind, &ty, body) {
             // The address of a C function has C's convention, and a function
@@ -3254,7 +3254,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
             .cx
             .signature()
             .global(global)
-            .and_then(|decl| decl.body)
+            .and_then(|decl| decl.body())
             .and_then(|body| self.cx.store().term(body))
             .is_none_or(|body| matches!(body, Term::Lam(..)));
         let head = match self.cx.store().term(term) {
@@ -6241,7 +6241,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
             .signature()
             .global(global)
             .map_or(Origin::CHECKER, |decl| {
-                self.origin(decl.body.unwrap_or(decl.ty))
+                self.origin(decl.body().unwrap_or(decl.ty))
             })
     }
 
@@ -6269,7 +6269,7 @@ fn alias_target<'r>(cx: &Cx<'r>, global: GlobalId) -> GlobalId {
         if decl.kind != GlobalKind::Def {
             return at;
         }
-        match decl.body.and_then(|body| cx.store().term(body)) {
+        match decl.body().and_then(|body| cx.store().term(body)) {
             Some(Term::Global(next)) if next != at => at = next,
             _ => return at,
         }
@@ -6290,7 +6290,7 @@ fn alias_target_once<'r>(cx: &Cx<'r>, global: GlobalId) -> GlobalId {
     if decl.kind != GlobalKind::Def {
         return global;
     }
-    match decl.body.and_then(|body| cx.store().term(body)) {
+    match decl.body().and_then(|body| cx.store().term(body)) {
         Some(Term::Global(next)) => next,
         _ => global,
     }

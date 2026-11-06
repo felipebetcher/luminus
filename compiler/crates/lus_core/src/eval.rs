@@ -12,6 +12,7 @@
 //! that evaluation reads and quoting alone writes.
 
 use std::cell::{Cell, RefCell};
+use std::num::NonZeroU32;
 use std::rc::Rc;
 
 use crate::count;
@@ -21,7 +22,7 @@ use crate::ids::TypeConId;
 use crate::ids::{CtorId, DecidedId, FixId, GlobalId, Lvl, Mark, MatchId, MetaId, Name};
 use crate::ids::{IdMap, Ix, TelescopeId, TermId};
 use crate::integer::{IntegerType, Named, Operation, Width, literal_of};
-use crate::library::Known;
+use crate::library::{Found, Known};
 use crate::meta::MetaStore;
 use crate::nat::{self, BigUint};
 use crate::region::{Region, Thin};
@@ -53,10 +54,54 @@ struct Def<'r> {
 /// stack and the number it was pushed with. The stack cannot change
 /// below a place without changing what is at that place, so this pair stands
 /// for every definition that was in force.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+///
+/// A glued value keeps the stamp its value rests on beside the value, so the
+/// stamp is twelve bytes and its `Option` too: the place is kept plus one, and
+/// the number in two halves, at the alignment of a `u32`. The low half comes
+/// first in memory, so on a little-endian machine the two read back as one
+/// load of eight bytes. Stamps are only ever compared for equality.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(C)]
 pub struct DefStamp {
-    position: u32,
-    number: u64,
+    /// The place on the stack, plus one.
+    position: NonZeroU32,
+    /// The low half of the number.
+    low: u32,
+    /// The high half of the number.
+    high: u32,
+}
+
+impl DefStamp {
+    /// The stamp of the definition at `position` of the stack, pushed with
+    /// `number`. The stack never holds `u32::MAX` definitions, so the place
+    /// plus one does not overflow.
+    fn new(position: u32, number: u64) -> DefStamp {
+        DefStamp {
+            position: NonZeroU32::new(position.saturating_add(1)).unwrap_or(NonZeroU32::MAX),
+            low: number as u32,
+            high: (number >> 32) as u32,
+        }
+    }
+
+    /// The place on the stack.
+    fn position(self) -> u32 {
+        self.position.get() - 1
+    }
+
+    /// The number the definition was pushed with.
+    fn number(self) -> u64 {
+        u64::from(self.high) << 32 | u64::from(self.low)
+    }
+}
+
+/// The place as it is kept and the number whole.
+impl std::fmt::Debug for DefStamp {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.debug_struct("DefStamp")
+            .field("position", &self.position)
+            .field("number", &self.number())
+            .finish()
+    }
 }
 
 /// The work the decisions of holes did, counted so that `--timings` reads a
@@ -374,7 +419,16 @@ struct Globals<'r> {
 struct Layouts<'r> {
     stands: Stands,
     values: IdMap<Vec<crate::layout::Piece>, Kept<'r>>,
+    /// The shape of each forced type laid out, by its identity and the
+    /// local definitions in force: a type of one identity is one value of
+    /// the region, whose arguments force the same under the same
+    /// definitions, so its shape is found without a walk.
+    shapes: IdMap<ShapeKey, Vec<crate::layout::Piece>>,
 }
+
+/// What a shape is kept under: the identity of the forced type, the level
+/// past the local definitions, and the innermost definition in force.
+pub(crate) type ShapeKey = (crate::value::Identity, u32, Option<DefStamp>);
 
 /// One layout kept.
 struct Kept<'r> {
@@ -385,6 +439,8 @@ struct Kept<'r> {
     _ty: Value<'r>,
     /// The formers its layout read.
     read: Rc<[TypeConId]>,
+    /// What finding the layout read, which a later finding notes again.
+    reads: crate::read_set::Kept,
 }
 
 /// The name of the table each global is, by the global.
@@ -436,6 +492,9 @@ pub struct Cx<'r> {
     /// How many runs of [`Cx::without_names`] are open. While one is, no
     /// value is written as a name.
     names_off: Cell<u32>,
+    /// How many runs of [`Cx::printing`] are open. While one is, a quote
+    /// writes a call whose rule waits as what the rule gives.
+    printing: Cell<u32>,
     /// How many glued values were unfolded. It is a count and not a borrow, so
     /// a `Content` keeps `eval` on a shared reference.
     forces: Cell<u64>,
@@ -452,6 +511,10 @@ pub struct Cx<'r> {
     /// no limit.
     /// `None` is no limit, which is what a context is made with.
     work: Cell<Option<u64>>,
+    /// The least work left any call has left since [`Cx::watch_work`]:
+    /// how deep into the limit a computation went, which the work it gives
+    /// back does not show.
+    lowest: Cell<u64>,
     /// The number the next `push_def` takes. It only ever goes up.
     next_number: Cell<u64>,
     /// The variables of the program in scope, by level, the outermost
@@ -476,6 +539,9 @@ pub struct Cx<'r> {
     /// The name of the table each global is, by the global, for the version
     /// of the builtins it was read from.
     knowns: RefCell<Knowns>,
+    /// What the work of each cell of a `Lazy` filled while reads were noted
+    /// read, by the place the cell keeps.
+    lazy_reads: RefCell<Vec<crate::read_set::Deps>>,
     /// The module of the definition being checked, by its number in the run:
     /// the constructors it sees are those of that module and the exported
     /// ones (`lang.md` 2.9). `None` sees every constructor.
@@ -512,10 +578,12 @@ impl<'r> Cx<'r> {
             names_on: Cell::new(0),
             hidden: Cell::new(None),
             names_off: Cell::new(0),
+            printing: Cell::new(0),
             forces: Cell::new(0),
             def_reads: Cell::new(0),
             def_asks: Cell::new(0),
             work: Cell::new(None),
+            lowest: Cell::new(u64::MAX),
             next_number: Cell::new(0),
             program: Vec::new(),
             sizing: RefCell::new(Vec::new()),
@@ -524,6 +592,7 @@ impl<'r> Cx<'r> {
             layouts: RefCell::new(Layouts::default()),
             laid: RefCell::new(Vec::new()),
             knowns: RefCell::new(Knowns::default()),
+            lazy_reads: RefCell::new(Vec::new()),
             here: None,
             quoted: crate::quote::Quoted::default(),
             apart: RefCell::new(crate::conv::Apart::default()),
@@ -609,10 +678,12 @@ impl<'r> Cx<'r> {
             names_on: self.names_on,
             hidden: self.hidden,
             names_off: self.names_off,
+            printing: self.printing,
             forces: self.forces,
             def_reads: self.def_reads,
             def_asks: self.def_asks,
             work: self.work,
+            lowest: self.lowest,
             next_number: self.next_number,
             program: self.program,
             sizing: self.sizing,
@@ -621,6 +692,7 @@ impl<'r> Cx<'r> {
             layouts: RefCell::new(Layouts::default()),
             laid: self.laid,
             knowns: self.knowns,
+            lazy_reads: RefCell::new(Vec::new()),
             here: self.here,
             quoted: crate::quote::Quoted::default(),
             apart: RefCell::new(crate::conv::Apart::default()),
@@ -659,7 +731,12 @@ impl<'r> Cx<'r> {
     ///
     /// # Called by
     ///
-    /// [`builtin_call`], [`force_borrowed`].
+    /// [`builtin_call`], [`apply_at`], [`force_borrowed`], [`Cx::has_rule`].
+    fn rule_of(&self, id: GlobalId) -> Option<Rule> {
+        let knowns = self.knowns();
+        knowns.ruled.get(id.index() as usize).copied().flatten()
+    }
+
     /// Whether the rule of a global runs when its call is forced, and not
     /// when it is made: the orders of `Natural`, whose call is the proposition
     /// that every reader reads by its head (`lang.md` 3.1).
@@ -671,12 +748,9 @@ impl<'r> Cx<'r> {
         matches!(self.rule_of(id), Some(Rule::AtMost | Rule::Below))
     }
 
-    fn rule_of(&self, id: GlobalId) -> Option<Rule> {
-        self.knowns()
-            .ruled
-            .get(id.index() as usize)
-            .copied()
-            .flatten()
+    /// True when a rule of [`builtin_call`] is about the global.
+    pub(crate) fn has_rule(&self, id: GlobalId) -> bool {
+        self.rule_of(id).is_some()
     }
 
     /// The tables of [`Cx::known_of`] and [`Cx::rule_of`], built again when
@@ -690,8 +764,9 @@ impl<'r> Cx<'r> {
             } = &mut *knowns;
             by_global.clear();
             ruled.clear();
+            // What each global is, is noted where it is asked.
             for known in Known::ALL.iter().copied().rev() {
-                if let Some(global) = builtins.global(known) {
+                if let Some(Found::Global(global)) = builtins.found_unnoted(known) {
                     let at = global.index() as usize;
                     if by_global.len() <= at {
                         by_global.resize(at.saturating_add(1), None);
@@ -788,6 +863,15 @@ impl<'r> Cx<'r> {
     /// Constant: it moves the list.
     pub fn take_program(&mut self) -> Vec<Lvl> {
         std::mem::take(&mut self.program)
+    }
+
+    /// Whether a variable of the program is in scope.
+    ///
+    /// # Cost
+    ///
+    /// Constant.
+    pub fn has_program(&self) -> bool {
+        !self.program.is_empty()
     }
 
     /// Puts back the variables of the program [`Cx::take_program`] took.
@@ -1104,6 +1188,34 @@ impl<'r> Cx<'r> {
         made
     }
 
+    /// Runs `body` as a printer: each quote in it writes a glued call whose
+    /// rule waits in its cell as what the rule gives, the number a reader
+    /// expects, and keeps no term it writes for a quote outside. Evaluation
+    /// leaves a rule waiting where reading its arguments would run a call,
+    /// and only what is printed computes it.
+    ///
+    /// # Cost
+    ///
+    /// That of `body`, with no quote memo, plus one try of the rule of each
+    /// waiting call it writes ([`waiting_rule_value`]).
+    ///
+    /// # Called by
+    ///
+    /// [`crate::quote::printed_calls`], `lus_elab::error::Ctx::written_term`,
+    /// `lus_elab::dump::written`, `lus_elab::holes::Decide::show_at`,
+    /// `lus_elab::holes::Decide::show_term_at`.
+    pub fn printing<T>(&mut self, body: impl FnOnce(&mut Cx<'r>) -> T) -> T {
+        self.printing.set(self.printing.get().saturating_add(1));
+        let made = body(self);
+        self.printing.set(self.printing.get().saturating_sub(1));
+        made
+    }
+
+    /// True inside a run of [`Cx::printing`].
+    pub(crate) fn is_printing(&self) -> bool {
+        self.printing.get() > 0
+    }
+
     /// Writes every value out, never as a name, from here until the call of
     /// [`Cx::names_back_on`] it is paired with, for a read made through
     /// more than this context, as [`Cx::without_names`] is for one made
@@ -1312,12 +1424,42 @@ impl<'r> Cx<'r> {
     fn spend(&self) -> Result<(), CoreError> {
         match self.work.get() {
             None => Ok(()),
-            Some(0) => Err(CoreError::TooDeep),
+            Some(0) => {
+                self.lowest.set(0);
+                Err(CoreError::TooDeep)
+            }
             Some(left) => {
-                self.work.set(Some(left - 1));
+                let now = left - 1;
+                self.work.set(Some(now));
+                if now < self.lowest.get() {
+                    self.lowest.set(now);
+                }
                 Ok(())
             }
         }
+    }
+
+    /// Starts watching the least work left, from the work left now, and
+    /// gives the mark of the watch around it, which
+    /// [`Cx::watched_work`] takes back. Watches nest.
+    ///
+    /// # Cost
+    ///
+    /// Constant.
+    pub fn watch_work(&self) -> u64 {
+        self.lowest.replace(self.work_left())
+    }
+
+    /// The least work left since the [`Cx::watch_work`] that gave `was`,
+    /// which the watch around it reads as its own too.
+    ///
+    /// # Cost
+    ///
+    /// Constant.
+    pub fn watched_work(&self, was: u64) -> u64 {
+        let lowest = self.lowest.get();
+        self.lowest.set(was.min(lowest));
+        lowest
     }
 
     /// How many local definitions have been read. A `Lazy` notes it before and
@@ -1388,10 +1530,10 @@ impl<'r> Cx<'r> {
     /// Constant: it reads the innermost definition.
     pub(crate) fn def_stamp(&self) -> Option<DefStamp> {
         let last = self.defs.last()?;
-        Some(DefStamp {
-            position: count(self.defs.len()).saturating_sub(1),
-            number: last.number,
-        })
+        Some(DefStamp::new(
+            count(self.defs.len()).saturating_sub(1),
+            last.number,
+        ))
     }
 
     /// True while that very definition is still on the stack: the same number
@@ -1407,8 +1549,8 @@ impl<'r> Cx<'r> {
     pub fn def_is_live(&self, stamp: DefStamp) -> bool {
         self.ask_defs();
         self.defs
-            .get(stamp.position as usize)
-            .is_some_and(|def| def.number == stamp.number)
+            .get(stamp.position() as usize)
+            .is_some_and(|def| def.number == stamp.number())
     }
 
     /// How many glued values `force` has unfolded: the number of `Unfold`
@@ -1465,12 +1607,16 @@ impl<'r> Cx<'r> {
         let mut layouts = self.layouts.borrow_mut();
         if layouts.stands != stands {
             layouts.values.clear();
+            layouts.shapes.clear();
             layouts.stands = stands;
         }
-        let Kept { found, read, .. } = layouts.values.get(shape)?;
+        let Kept {
+            found, read, reads, ..
+        } = layouts.values.get(shape)?;
         if read
             .iter()
             .any(|former| self.sizing.borrow().contains(former))
+            || !crate::read_set::replay(reads)
         {
             return None;
         }
@@ -1489,12 +1635,13 @@ impl<'r> Cx<'r> {
         &self,
         shape: Vec<crate::layout::Piece>,
         (found, ty): (Option<crate::layout::Laid>, Value<'r>),
-        read: Rc<[TypeConId]>,
+        (read, reads): (Rc<[TypeConId]>, crate::read_set::Kept),
     ) {
         let stands = self.stands();
         let mut layouts = self.layouts.borrow_mut();
         if layouts.stands != stands {
             layouts.values.clear();
+            layouts.shapes.clear();
             layouts.stands = stands;
         }
         layouts.values.insert(
@@ -1503,8 +1650,73 @@ impl<'r> Cx<'r> {
                 found,
                 _ty: ty,
                 read,
+                reads,
             },
         );
+    }
+
+    /// The shape kept for a forced type of this identity, under the local
+    /// definitions in force now.
+    ///
+    /// # Cost
+    ///
+    /// One lookup and a copy of the shape.
+    pub(crate) fn kept_shape(&self, key: &ShapeKey) -> Option<Vec<crate::layout::Piece>> {
+        let layouts = self.layouts.borrow();
+        if layouts.stands != self.stands() {
+            return None;
+        }
+        layouts.shapes.get(key).cloned()
+    }
+
+    /// Keeps the shape found for a forced type of this identity.
+    ///
+    /// # Cost
+    ///
+    /// One hash of the key and a copy of the shape.
+    pub(crate) fn keep_shape(&self, key: ShapeKey, shape: &[crate::layout::Piece]) {
+        let stands = self.stands();
+        let mut layouts = self.layouts.borrow_mut();
+        if layouts.stands != stands {
+            layouts.values.clear();
+            layouts.shapes.clear();
+            layouts.stands = stands;
+        }
+        layouts.shapes.insert(key, shape.to_vec());
+    }
+
+    /// Keeps the reads the work of a cell of a `Lazy` made, and gives the
+    /// place the cell keeps them by.
+    ///
+    /// # Cost
+    ///
+    /// One push.
+    pub(crate) fn keep_lazy_reads(&self, reads: crate::read_set::Deps) -> u32 {
+        let mut kept = self.lazy_reads.borrow_mut();
+        // The two highest places say "not known" and "nothing"; past them a
+        // cell keeps no reads, and is filled again where reads are noted.
+        let at = u32::try_from(kept.len())
+            .ok()
+            .filter(|at| *at < u32::MAX - 1);
+        match at {
+            Some(at) => {
+                kept.push(reads);
+                at
+            }
+            None => u32::MAX,
+        }
+    }
+
+    /// Notes again the reads kept at `at`: false when there are none there.
+    ///
+    /// # Cost
+    ///
+    /// One [`crate::read_set::rest_on`].
+    pub(crate) fn replay_lazy_reads(&self, at: u32) -> bool {
+        match self.lazy_reads.borrow().get(at as usize) {
+            Some(reads) => crate::read_set::rest_on(reads),
+            None => false,
+        }
     }
 
     /// Says that a layout was cut short because its type held itself.
@@ -1675,7 +1887,7 @@ pub fn eval_at<'r>(
             .cloned()
             .map(|number| Value::Nat(cx.region().nat(number)))
             .ok_or(CoreError::BadId),
-        Term::Integer(ty, bits) => Ok(Value::Integer(ty, bits)),
+        Term::Integer(ty, bits) => Ok(Value::integer(ty, bits)),
         Term::Str(id) => Ok(Value::Str(id)),
         // A decided hole has nothing to compute: it is a rigid head with no
         // spine, and a `match` on it is stuck.
@@ -2221,7 +2433,7 @@ fn no_values<'r>() -> Args<'r> {
 /// [`eval_at`], [`builtin_call`].
 pub(crate) fn global_value<'r>(cx: &Cx<'r>, id: GlobalId) -> Result<Value<'r>, CoreError> {
     let decl = cx.signature.global(id).ok_or(CoreError::BadId)?;
-    match (decl.body, decl.unfold) {
+    match (decl.presence(), decl.unfold) {
         // A lemma never unfolds: its value is a proof, and no rule reads one
         // (`lang.md` 1.5).
         (Some(body), Unfold::Transparent)
@@ -2389,7 +2601,7 @@ fn closed_number<'r>(
         }
         let builtins = cx.signature.builtins();
         match force_at_with(cx, current, step, Unfolding::No)? {
-            Value::Nat(number) => return Ok(Some(nat::add(number, &layers))),
+            Value::Nat(number) => return Ok(Some(nat::add(&number, &layers))),
             Value::Ctor(id, args)
                 if builtins.ctor(Known::PreludeNatCtorZero) == Some(id) && args.is_empty() =>
             {
@@ -2413,7 +2625,7 @@ fn closed_number<'r>(
                     return Ok(None);
                 };
                 match builtin_call(cx, id, args, step)? {
-                    Some(Value::Nat(number)) => return Ok(Some(nat::add(number, &layers))),
+                    Some(Value::Nat(number)) => return Ok(Some(nat::add(&number, &layers))),
                     Some(_) => return Ok(None),
                     // A function the checker knows by name is not run: the
                     // body of `natural_sum` counts in unary.
@@ -2670,10 +2882,14 @@ pub fn apply<'r>(cx: &Cx<'r>, fun: Value<'r>, args: Args<'r>) -> Result<Value<'r
 /// ([`eval_at`]): the cost of the body, at every call. On a stuck value it
 /// pushes the call on the spine, which copies a spine of two or more
 /// ([`crate::value::Spine::push`]); on a glued call it builds a new cell and
-/// does not run it. A call of a global with an empty spine first tries the
-/// builtin rules ([`builtin_call`]) and asks whether the arguments are closed
+/// does not run it. A call of a global with an empty spine tries the builtin
+/// rules ([`builtin_call`]) and asks whether the arguments are closed
 /// ([`code_given`]), which forces the arguments that may hold a code address
-/// and reads the declared type of the global once, then keeps it.
+/// and reads the declared type of the global once, then keeps it. A stuck
+/// global tries its rule at once. A glued one tries it only where
+/// [`arguments_stand`] says reading the arguments runs no call, one
+/// [`force_at_with`] each without unfolding; elsewhere the cell of the call
+/// tries the rule when it is forced ([`crate::value::Lazy::get`]).
 ///
 /// # Mirrors
 ///
@@ -2743,12 +2959,22 @@ pub fn apply_at<'r>(
             if args.is_empty() && is_call_already(cx, &fix, &spine) {
                 return Ok(Value::Unfold(head, spine, work));
             }
+            // A rule is tried now only where reading its arguments runs no
+            // call. Otherwise it waits in the cell of the call, which tries
+            // it when the call's value is asked, and then the body.
+            let mut waits = None;
             if spine.is_empty()
                 && let UnfoldHead::Global(id) = &head
-                && !cx.rules_when_forced(*id)
-                && let Some(value) = builtin_call(cx, *id, &args, next)?
+                && let Some(rule) = cx.rule_of(*id)
             {
-                return Ok(value);
+                // An order of two numbers keeps its head until it is forced,
+                // so every reader of a proposition sees the order: the rule
+                // that computes it in binary runs when the call is unfolded.
+                if cx.rules_when_forced(*id) || !arguments_stand(cx, &args, next)? {
+                    waits = Some(*id);
+                } else if let Some(value) = rule_call(cx, *id, rule, &args, next)? {
+                    return Ok(value);
+                }
             }
             // A call that is no term never reduces: it stays the call as it
             // is written, stuck on its head (rule 6 of `lang.md` 1.3).
@@ -2767,15 +2993,11 @@ pub fn apply_at<'r>(
                 spine.push(cx.region(), Elim::App(args));
                 return Ok(Value::Unfold(head, spine, glued));
             }
-            // An order of two numbers keeps its head until it is forced, so
-            // every reader of a proposition sees the order: the rule that
-            // computes it in binary runs when the call is unfolded.
-            let glued = match &head {
-                UnfoldHead::Global(id) if spine.is_empty() && cx.rules_when_forced(*id) => {
-                    Lazy::new(cx.region(), Work::Rule(*id, work, args))
-                }
-                _ => Lazy::new(cx.region(), Work::Apply(work, args)),
+            let glued = match waits {
+                Some(id) => Work::Rule(id, work, args),
+                None => Work::Apply(work, args),
             };
+            let glued = Lazy::new(cx.region(), glued);
             spine.push(cx.region(), Elim::App(args));
             Ok(Value::Unfold(head, spine, glued))
         }
@@ -2858,7 +3080,9 @@ fn arguments_are_known<'r>(
 /// # Mirrors
 ///
 /// `lus_kernel::action::is_action_call` checks this again: a call that is no
-/// term gives a new value (`lang.md` 1.3).
+/// term gives a new value (`lang.md` 1.3). `lus_kernel::action::binds_action`
+/// checks the rest: a block, a branch or a tuple that binds such a call gives
+/// one too (`lang.md` 2.7).
 ///
 /// # Called by
 ///
@@ -3122,8 +3346,8 @@ fn code_flags<'s>(
         return Ok(None);
     }
     if cx.signature.code_binders(id).is_none() {
-        let found = code_binders(cx, id, depth)?;
-        cx.signature.keep_code_binders(id, found);
+        let (found, reads) = crate::read_set::capture(|| code_binders(cx, id, depth));
+        cx.signature.keep_code_binders(id, found?, reads);
     }
     Ok(cx.signature.code_binders(id))
 }
@@ -3454,6 +3678,83 @@ fn is_call_already<'r>(cx: &Cx<'r>, fix: &Option<FixId>, spine: &Spine<'r>) -> b
         })
 }
 
+/// True when reading the arguments runs no call: none is a glued call whose
+/// cell is still empty. A constant stands, since it takes no argument and
+/// every mention shares its value, and so does a local function waiting for
+/// its arguments. A rule tried on arguments that stand unfolds no call to
+/// read them, so [`apply_at`] tries it at once; on any others the rule waits
+/// in the cell of the call, and runs only when that call's value is asked.
+///
+/// # Cost
+///
+/// One [`force_at_with`] of each argument without unfolding, which sees
+/// through a binding, a solved meta and a variable with a definition, and
+/// one look at the cell of a glued call.
+///
+/// # Called by
+///
+/// [`apply_at`].
+fn arguments_stand<'r>(cx: &Cx<'r>, args: &[Value<'r>], depth: u32) -> Result<bool, CoreError> {
+    for arg in args {
+        let Value::Unfold(head, spine, work) = force_at_with(cx, *arg, depth, Unfolding::No)?
+        else {
+            continue;
+        };
+        let stands = match &head {
+            UnfoldHead::Global(_) => spine.is_empty(),
+            UnfoldHead::Fix(id, _) => fix_is_waiting(cx, *id, &spine),
+            // `force_at_with` reads through every binding.
+            UnfoldHead::Local(_) => false,
+        };
+        if !stands && work.peek(cx).is_none() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// What a glued call whose rule waits in its cell is when the rule fires
+/// now, with the eliminations after the call run on what it gives: the value
+/// the call would have been had its rule fired when it was made. `None` for
+/// any other value, and where the rule does not fire. A printer writes this
+/// ([`Cx::printing`]), and a reader that walks a value reads it, as the
+/// value the call was before its rule waited. The body of the global never
+/// runs here, and the cell is left as it was.
+///
+/// # Cost
+///
+/// A look at the cell of the call, one step for each elimination after it
+/// ([`crate::value::Lazy::made_on`]). Where the rule waits, one
+/// [`builtin_call`], which forces the arguments the rule reads, and, when it
+/// fires, one [`apply_spine`] of the eliminations after the call.
+///
+/// # Called by
+///
+/// `crate::quote::quote_in`, [`crate::quote::printed_calls`],
+/// `lus_elab::hypotheses::speaks_of`.
+pub fn waiting_rule_value<'r>(
+    cx: &Cx<'r>,
+    value: &Value<'r>,
+    depth: u32,
+) -> Result<Option<Value<'r>>, CoreError> {
+    let Value::Unfold(UnfoldHead::Global(id), spine, work) = value else {
+        return Ok(None);
+    };
+    let Some((Elim::App(args), rest)) = spine.split_first() else {
+        return Ok(None);
+    };
+    if !work
+        .made_on(rest.len())
+        .is_some_and(|call| call.waits_on_rule())
+    {
+        return Ok(None);
+    }
+    let Some(fired) = builtin_call(cx, *id, args, depth)? else {
+        return Ok(None);
+    };
+    apply_spine(cx, fired, Spine::of(cx.region(), rest), depth).map(Some)
+}
+
 /// The value of a stuck call of one of those globals, when its arguments are
 /// closed numbers now, with the eliminations that wait on it.
 ///
@@ -3494,7 +3795,7 @@ fn numbers_now<'r>(
 ///
 /// # Called by
 ///
-/// `crate::strict::Run::call_global`.
+/// `crate::strict::Run::call_global`, `crate::value::Lazy::run`.
 pub fn reduce_builtin<'r>(
     cx: &Cx<'r>,
     id: GlobalId,
@@ -3684,7 +3985,7 @@ fn offset_of<'r>(
         }
         step = step.saturating_add(1);
         match force_at_with(cx, current, step, Unfolding::No)? {
-            Value::Nat(number) => return Ok((None, nat::add(number, &offset))),
+            Value::Nat(number) => return Ok((None, nat::add(number.get(), &offset))),
             Value::Ctor(made, args)
                 if builtins.ctor(Known::PreludeNatCtorZero) == Some(made) && args.is_empty() =>
             {
@@ -3778,6 +4079,13 @@ fn machine_literal<'r>(
 /// unfolds the call as it would any other, with the arguments as they were
 /// written. When a builtin is not set, none of its rules fire.
 ///
+/// A glued call tries its rule when it is made only where reading its
+/// arguments runs no call ([`arguments_stand`]): forcing an argument that is
+/// a call runs it, and most such runs end on no number. Elsewhere its cell
+/// tries the rule when the call's value is asked
+/// ([`crate::value::Lazy::get`]), and a printer tries it to write what it
+/// gives ([`Cx::printing`]).
+///
 /// # Mirrors
 ///
 /// `lus_kernel::integers::int_value` checks this again: int of a literal has
@@ -3788,12 +4096,23 @@ fn builtin_call<'r>(
     args: &[Value<'r>],
     depth: u32,
 ) -> Result<Option<Value<'r>>, CoreError> {
-    let builtins = cx.signature.builtins();
     // A global no rule is about is left as it is called, and that is most
     // of the calls of a global the checker knows by name.
-    let Some(rule) = cx.rule_of(id) else {
-        return Ok(None);
-    };
+    match cx.rule_of(id) {
+        Some(rule) => rule_call(cx, id, rule, args, depth),
+        None => Ok(None),
+    }
+}
+
+/// [`builtin_call`] with the rule about the global already found.
+fn rule_call<'r>(
+    cx: &Cx<'r>,
+    id: GlobalId,
+    rule: Rule,
+    args: &[Value<'r>],
+    depth: u32,
+) -> Result<Option<Value<'r>>, CoreError> {
+    let builtins = cx.signature.builtins();
     let two = |cx: &Cx<'r>| -> Result<Option<(BigUint, BigUint)>, CoreError> {
         let [left, right] = args else {
             return Ok(None);
@@ -3950,7 +4269,7 @@ fn builtin_call<'r>(
             let mut current = *of;
             let number = loop {
                 match force_at(cx, current, depth)? {
-                    Value::Nat(number) => break nat::add(number, &layers),
+                    Value::Nat(number) => break nat::add(&number, &layers),
                     Value::Ctor(id, args)
                         if builtins.ctor(Known::PreludeNatCtorZero) == Some(id)
                             && args.is_empty() =>
@@ -3975,7 +4294,7 @@ fn builtin_call<'r>(
                 sign: crate::integer::Sign::Unsigned,
                 width: crate::integer::Width::W8,
             };
-            Ok(Some(Value::Integer(ty, low)))
+            Ok(Some(Value::integer(ty, low)))
         }
         // `natural(x)` and `integer(x)` of a literal are that literal as a `Natural` and as
         // an `Integer` (`lang.md` 2.11).
@@ -4253,7 +4572,7 @@ fn float_call<'r>(
             let Some(holds) = crate::float::decide(op, precision, &bits) else {
                 return Ok(None);
             };
-            let equations = cx.signature.builtins().equations;
+            let equations = cx.signature.builtins().equations();
             let no = op
                 .decided()
                 .and_then(|at| equations.float_no.get(at).copied().flatten());
@@ -4387,7 +4706,7 @@ fn operation_call<'r>(
         return Ok(None);
     };
     let (x, y) = (number(ty, a_bits), number(ty, b_bits));
-    let equations = cx.signature.builtins().equations;
+    let equations = cx.signature.builtins().equations();
     let bits = match operation {
         Operation::Lt => {
             let proof = match x < y {
@@ -4470,7 +4789,7 @@ fn mask_of(ty: IntegerType) -> u64 {
 
 /// A literal of the type with these bits, as a value.
 fn literal_value<'r>(ty: IntegerType, bits: u64) -> Value<'r> {
-    Value::Integer(ty, bits)
+    Value::integer(ty, bits)
 }
 
 /// What an operation that gives an integer gives on two literals of the
@@ -4634,7 +4953,7 @@ fn checked_call<'r>(
             pair_with_refl(cx, held, literal_value(ty, bits), depth)?,
         ),
         None => {
-            let misses = cx.signature.builtins().equations.misses;
+            let misses = cx.signature.builtins().equations().misses;
             (
                 error,
                 decided_proof(cx.region(), misses.get(form).copied().flatten(), args),
@@ -5016,7 +5335,7 @@ fn tuple_with_refl<'r>(
     }
     // The last value is never read: no binder stands under it.
     let mut given = values.clone();
-    given.push(Value::Integer(IntegerType::U64, 0));
+    given.push(Value::integer(IntegerType::U64, 0));
     let opened = open_telescope(cx, &closure, &given, depth)?;
     let Some(last) = opened.last() else {
         return Ok(None);
@@ -5134,7 +5453,7 @@ pub fn project_at<'r>(
         Value::Rigid(Head::Cast(cast), spine)
             if spine.is_empty()
                 && let Some(found) =
-                    field_under_cast(cx, cast, field, depth.saturating_add(1))? =>
+                    field_under_cast(cx, cast.get(), field, depth.saturating_add(1))? =>
         {
             Ok(found)
         }
@@ -5270,7 +5589,7 @@ pub fn match_value<'r>(
         // A closed number is `zero` or `successor` of the number before it.
         Value::Nat(value) => {
             let builtins = cx.signature.builtins();
-            let (ctor, fields) = match nat::pred(value) {
+            let (ctor, fields) = match nat::pred(&value) {
                 None => (builtins.ctor(Known::PreludeNatCtorZero), Vec::new()),
                 Some(before) => (
                     builtins.ctor(Known::PreludeNatCtorSucc),
@@ -5299,7 +5618,7 @@ pub fn match_value<'r>(
         // ones the constructor fixes (`lang.md` 1.5).
         Value::Rigid(Head::Cast(cast), spine)
             if spine.is_empty()
-                && let Some(taken) = under_cast(cx, &data, cast, &env, next)? =>
+                && let Some(taken) = under_cast(cx, &data, cast.get(), &env, next)? =>
         {
             Ok(taken)
         }
@@ -5504,7 +5823,16 @@ pub(crate) fn branch_of<'r>(
 /// The branch of this constructor, or the catch-all when it has none. The body
 /// stands under the fields of the constructor, not under the parameters of its
 /// type.
-fn take_branch<'r>(
+///
+/// # Cost
+///
+/// One look along the branches for the constructor's, then the proofs of its
+/// hypotheses ([`branch_proofs`]) and one [`eval_at`] of its body.
+///
+/// # Called by
+///
+/// [`match_value`], `crate::conv::Conversion::branch_by_its_indices`.
+pub(crate) fn take_branch<'r>(
     cx: &Cx<'r>,
     data: &MatchData,
     ctor: Option<CtorId>,
@@ -5975,12 +6303,12 @@ fn force_loop<'r>(
             // A list with the proof of its length is the list (`lang.md`
             // 2.10): the proof is carried for the types that name it.
             Value::Rigid(Head::Form(form), spine)
-                if through_lengths && matches!(form, FormValue::Sized(..)) =>
+                if through_lengths && matches!(*form, FormValue::Sized(..)) =>
             {
-                let FormValue::Sized(list, _) = form else {
+                let FormValue::Sized(list, _) = *form else {
                     return Err(CoreError::Malformed);
                 };
-                current = apply_spine(cx, *list, spine, step)?;
+                current = apply_spine(cx, list, spine, step)?;
             }
             other => return Ok(other),
         }
@@ -6262,7 +6590,8 @@ pub fn close_body<'r>(
 ///
 /// # Called by
 ///
-/// [`force_loop`], [`see_through_local`], `crate::quote::quote_in`.
+/// [`force_loop`], [`see_through_local`], [`waiting_rule_value`],
+/// `crate::quote::quote_in`.
 pub fn apply_spine<'r>(
     cx: &Cx<'r>,
     value: Value<'r>,
@@ -6287,6 +6616,15 @@ pub fn apply_spine<'r>(
 mod tests {
     use super::*;
     use crate::ids::Ix;
+
+    #[test]
+    fn a_stamp_and_its_option_are_twelve_bytes_and_keep_their_parts() {
+        assert_eq!(size_of::<Option<DefStamp>>(), 12);
+        let stamp = DefStamp::new(3, (7 << 32) | 9);
+        assert_eq!((stamp.position(), stamp.number()), (3, (7 << 32) | 9));
+        assert_ne!(stamp, DefStamp::new(3, 7 << 32));
+        assert_ne!(stamp, DefStamp::new(4, (7 << 32) | 9));
+    }
 
     #[test]
     fn a_context_hands_its_parts_back() {
@@ -6328,11 +6666,11 @@ mod tests {
         let region = crate::region::Region::new();
         let mut cx = Cx::empty(&region);
         assert!(cx.def(Lvl(0)).is_none());
-        cx.push_def(Lvl(0), Value::Integer(IntegerType::U64, 1));
+        cx.push_def(Lvl(0), Value::integer(IntegerType::U64, 1));
         assert_eq!(cx.def_count(), 1);
         assert!(matches!(
-            cx.def(Lvl(0)),
-            Some(Value::Integer(IntegerType::U64, 1))
+            cx.def(Lvl(0)).and_then(Value::as_integer),
+            Some((IntegerType::U64, 1))
         ));
         assert!(cx.pop_def());
         assert!(cx.def(Lvl(0)).is_none());
@@ -6343,16 +6681,16 @@ mod tests {
     fn the_innermost_definition_of_a_variable_wins() {
         let region = crate::region::Region::new();
         let mut cx = Cx::empty(&region);
-        cx.push_def(Lvl(2), Value::Integer(IntegerType::U64, 1));
-        cx.push_def(Lvl(2), Value::Integer(IntegerType::U64, 2));
+        cx.push_def(Lvl(2), Value::integer(IntegerType::U64, 1));
+        cx.push_def(Lvl(2), Value::integer(IntegerType::U64, 2));
         assert!(matches!(
-            cx.def(Lvl(2)),
-            Some(Value::Integer(IntegerType::U64, 2))
+            cx.def(Lvl(2)).and_then(Value::as_integer),
+            Some((IntegerType::U64, 2))
         ));
         cx.truncate_defs(1);
         assert!(matches!(
-            cx.def(Lvl(2)),
-            Some(Value::Integer(IntegerType::U64, 1))
+            cx.def(Lvl(2)).and_then(Value::as_integer),
+            Some((IntegerType::U64, 1))
         ));
         cx.truncate_defs(0);
         assert!(cx.def(Lvl(2)).is_none());
@@ -6389,7 +6727,7 @@ mod tests {
         assert_eq!(
             apply_at(
                 &cx,
-                Value::Integer(IntegerType::U64, 1),
+                Value::integer(IntegerType::U64, 1),
                 no_values(),
                 MAX_DEPTH
             )
@@ -6399,7 +6737,7 @@ mod tests {
         assert_eq!(
             project_at(
                 &cx,
-                Value::Integer(IntegerType::U64, 1),
+                Value::integer(IntegerType::U64, 1),
                 0,
                 Name(0),
                 MAX_DEPTH
@@ -6408,9 +6746,41 @@ mod tests {
             Some(CoreError::TooDeep)
         );
         assert_eq!(
-            force_at(&cx, Value::Integer(IntegerType::U64, 1), MAX_DEPTH).err(),
+            force_at(&cx, Value::integer(IntegerType::U64, 1), MAX_DEPTH).err(),
             Some(CoreError::TooDeep)
         );
+    }
+
+    #[test]
+    fn a_glued_value_read_in_another_run_notes_what_its_work_read() {
+        use crate::read_set::{self, Read};
+        use crate::signature::{GlobalDecl, GlobalKind};
+
+        let mut store = TermStore::new();
+        let seven = store.add(
+            Term::Integer(IntegerType::U64, 7),
+            crate::ids::Origin::CHECKER,
+        );
+        let mut signature = Signature::new();
+        let decl =
+            |body| GlobalDecl::new(Name(0), seven, body, Unfold::Transparent, GlobalKind::Def);
+        let inner = signature.add_global(decl(Some(seven)));
+        let named = store.add(Term::Global(inner), crate::ids::Origin::CHECKER);
+        let outer = signature.add_global(decl(Some(named)));
+        let term = store.add(Term::Global(outer), crate::ids::Origin::CHECKER);
+        let region = crate::region::Region::new();
+        let cx = Cx::new(&region, store, signature, MetaStore::new());
+        let value = eval(&cx, &Env::empty(), term).unwrap_or(Value::integer(IntegerType::U64, 0));
+        read_set::start();
+        assert!(force(&cx, value).is_ok());
+        let first = read_set::finish();
+        assert!(first.contains(&Read::Decl(inner)), "{first:?}");
+        // The cells keep their values: a later run reads what filling them
+        // read, the declaration of the global the outer body names.
+        read_set::start();
+        assert!(force(&cx, value).is_ok());
+        let again = read_set::finish();
+        assert_eq!(again, first);
     }
 
     #[test]
@@ -6423,30 +6793,30 @@ mod tests {
             crate::ids::Origin::CHECKER,
         );
         let mut signature = Signature::new();
-        let id = signature.add_global(GlobalDecl {
-            name: Name(0),
-            ty: body,
-            body: Some(body),
-            unfold: Unfold::Transparent,
-            kind: GlobalKind::Def,
-        });
+        let id = signature.add_global(GlobalDecl::new(
+            Name(0),
+            body,
+            Some(body),
+            Unfold::Transparent,
+            GlobalKind::Def,
+        ));
         let term = store.add(Term::Global(id), crate::ids::Origin::CHECKER);
         let region = crate::region::Region::new();
         let cx = Cx::new(&region, store, signature, MetaStore::new());
 
         assert_eq!(cx.forces(), 0);
-        let value = eval(&cx, &Env::empty(), term).unwrap_or(Value::Integer(IntegerType::U64, 0));
+        let value = eval(&cx, &Env::empty(), term).unwrap_or(Value::integer(IntegerType::U64, 0));
         // Evaluating a global glues it; nothing is unfolded yet.
         assert_eq!(cx.forces(), 0);
         assert!(matches!(
-            force(&cx, value),
-            Ok(Value::Integer(IntegerType::U64, 7))
+            force(&cx, value).as_ref().map(Value::as_integer),
+            Ok(Some((IntegerType::U64, 7)))
         ));
         assert_eq!(cx.forces(), 1);
         // The same value keeps its answer, so forcing it again is no work.
         assert!(matches!(
-            force(&cx, value),
-            Ok(Value::Integer(IntegerType::U64, 7))
+            force(&cx, value).as_ref().map(Value::as_integer),
+            Ok(Some((IntegerType::U64, 7)))
         ));
         assert_eq!(cx.forces(), 1);
     }
@@ -6463,13 +6833,8 @@ mod tests {
             crate::ids::Origin::CHECKER,
         );
         let mut signature = Signature::new();
-        let decl = |body| GlobalDecl {
-            name: Name(0),
-            ty: seven,
-            body,
-            unfold: Unfold::Transparent,
-            kind: GlobalKind::Def,
-        };
+        let decl =
+            |body| GlobalDecl::new(Name(0), seven, body, Unfold::Transparent, GlobalKind::Def);
         let id = signature.add_global(decl(Some(seven)));
         let later = signature.add_global(decl(None));
         let term = store.add(Term::Global(id), crate::ids::Origin::CHECKER);
@@ -6483,8 +6848,8 @@ mod tests {
 
         for _ in 0..3 {
             assert!(matches!(
-                seven_of(&cx, term),
-                Ok(Value::Integer(IntegerType::U64, 7))
+                seven_of(&cx, term).as_ref().map(Value::as_integer),
+                Ok(Some((IntegerType::U64, 7)))
             ));
         }
         assert_eq!(cx.forces(), 1);
@@ -6497,12 +6862,12 @@ mod tests {
         ));
         assert_eq!(cx.signature_mut().set_global_body(later, seven), Ok(()));
         assert!(matches!(
-            seven_of(&cx, forward),
-            Ok(Value::Integer(IntegerType::U64, 7))
+            seven_of(&cx, forward).as_ref().map(Value::as_integer),
+            Ok(Some((IntegerType::U64, 7)))
         ));
         assert!(matches!(
-            seven_of(&cx, term),
-            Ok(Value::Integer(IntegerType::U64, 7))
+            seven_of(&cx, term).as_ref().map(Value::as_integer),
+            Ok(Some((IntegerType::U64, 7)))
         ));
         assert_eq!(cx.forces(), 3);
     }
@@ -6514,16 +6879,18 @@ mod tests {
         assert_eq!(
             apply(
                 &cx,
-                Value::Integer(IntegerType::U64, 1),
-                region.run([Value::Integer(IntegerType::U64, 2)])
+                Value::integer(IntegerType::U64, 1),
+                region.run([Value::integer(IntegerType::U64, 2)])
             )
             .err(),
             Some(CoreError::Arity)
         );
         // With no argument it stays what it was.
         assert!(matches!(
-            apply(&cx, Value::Integer(IntegerType::U64, 1), no_values()),
-            Ok(Value::Integer(IntegerType::U64, 1))
+            apply(&cx, Value::integer(IntegerType::U64, 1), no_values())
+                .as_ref()
+                .map(Value::as_integer),
+            Ok(Some((IntegerType::U64, 1)))
         ));
     }
 
@@ -6547,7 +6914,10 @@ mod tests {
 
         // `answer()` is 7, and `answer` alone is the function.
         let called = eval(&cx, &env, call).and_then(|value| force(&cx, value));
-        assert!(matches!(called, Ok(Value::Integer(IntegerType::U64, 7))));
+        assert!(matches!(
+            called.as_ref().map(Value::as_integer),
+            Ok(Some((IntegerType::U64, 7)))
+        ));
         let alone = eval(&cx, &env, head).and_then(|value| force(&cx, value));
         assert!(matches!(alone, Ok(Value::Lam(_))));
         // A call of a function with no body is stuck with its `()` kept, so

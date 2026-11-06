@@ -487,11 +487,12 @@ fn shape_into<'r>(
             return Ok(true);
         }
         Value::Nat(n) => {
-            shape.push(Piece::Nat((*n).clone()));
+            shape.push(Piece::Nat((**n).clone()));
             return Ok(true);
         }
-        Value::Integer(ty, n) => {
-            shape.push(Piece::Integer(*ty, *n));
+        Value::Integer(..) => {
+            let (ty, n) = forced.as_integer().ok_or(CoreError::Malformed)?;
+            shape.push(Piece::Integer(ty, n));
             return Ok(true);
         }
         Value::Rigid(Head::Var(level), spine) => {
@@ -569,8 +570,23 @@ pub(crate) fn closed_laid<'r>(cx: &Cx<'r>, forced: &Value<'r>) -> Result<Option<
     // another layout a type that reads a former being laid out holds itself
     // and is cut: a layout is kept with the formers it read, and only one
     // that cut nothing is kept.
-    let Some(shape) = shape_of(cx, forced, 0)? else {
-        return laid_now(cx, forced);
+    // The shape of a value of the region is found once under the same
+    // local definitions: a walk forces each argument, and costs more than
+    // the layout it finds again.
+    let key = forced
+        .identity()
+        .map(|identity| (identity, cx.past_defs().0, cx.def_stamp()));
+    let shape = match key.as_ref().and_then(|key| cx.kept_shape(key)) {
+        Some(shape) => shape,
+        None => {
+            let Some(shape) = shape_of(cx, forced, 0)? else {
+                return laid_now(cx, forced);
+            };
+            if let Some(key) = key {
+                cx.keep_shape(key, &shape);
+            }
+            shape
+        }
     };
     if let Some(kept) = cx.kept_layout(&shape) {
         return Ok(kept);
@@ -582,7 +598,7 @@ pub(crate) fn closed_laid<'r>(cx: &Cx<'r>, forced: &Value<'r>) -> Result<Option<
     }
     let start = cx.laid.borrow().len();
     let cuts = cx.layout_cuts();
-    let found = laid_now(cx, forced);
+    let (found, reads) = crate::read_set::capture(|| laid_now(cx, forced));
     let mut read: Vec<TypeConId> = cx.laid.borrow().get(start..).unwrap_or_default().to_vec();
     if outermost {
         cx.laid.borrow_mut().truncate(start);
@@ -591,7 +607,7 @@ pub(crate) fn closed_laid<'r>(cx: &Cx<'r>, forced: &Value<'r>) -> Result<Option<
     if cx.layout_cuts() == cuts {
         read.sort_unstable();
         read.dedup();
-        cx.keep_layout(shape, (found.clone(), *forced), Rc::from(read));
+        cx.keep_layout(shape, (found.clone(), *forced), (Rc::from(read), reads));
     }
     Ok(found)
 }
@@ -1647,7 +1663,9 @@ impl<'r> Walk<'_, 'r> {
                     _ => Ok(None),
                 }
             }
-            Value::Rigid(Head::Form(FormValue::Frame(_)), _) => Ok(Some(Laid::erased())),
+            Value::Rigid(Head::Form(form), _) if matches!(**form, FormValue::Frame(_)) => {
+                Ok(Some(Laid::erased()))
+            }
             Value::Sort(..) => Ok(Some(Laid::erased())),
             // A type variable of a sort of class `ghost` or `tracked` holds types
             // that have no byte (`lang.md` 3.3, section 5).

@@ -2310,7 +2310,7 @@ fn count_of<'r>(ask: &mut Ask<'_, 'r>, depth: Lvl, length: &Value<'r>) -> Result
     for _ in 0..MAX_DEPTH {
         match current {
             Value::Nat(number) => {
-                return u64::try_from(number)
+                return u64::try_from(&*number)
                     .ok()
                     .and_then(|base| base.checked_add(layers))
                     .ok_or(LeafError::TooDeep);
@@ -2384,7 +2384,7 @@ mod tests {
     #[test]
     fn the_depth_above_the_fields_is_past_the_last() {
         let field = |level| Field {
-            ty: Value::Integer(lus_core::integer::IntegerType::U64, 0),
+            ty: Value::integer(lus_core::integer::IntegerType::U64, 0),
             mark: lus_core::ids::Mark::Many,
             level: Lvl(level),
             presence: Presence::Leaves,

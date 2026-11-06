@@ -112,7 +112,7 @@ fn walk(store: &TermStore, signature: &Signature, term: TermId, out: &mut Vec<Te
 fn consts(store: &TermStore, signature: &Signature, id: GlobalId) -> Vec<TermId> {
     let body = signature
         .global(id)
-        .and_then(|decl| decl.body)
+        .and_then(|decl| decl.body())
         .expect("the definition has a body");
     let mut all = Vec::new();
     walk(store, signature, body, &mut all);

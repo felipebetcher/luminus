@@ -32,7 +32,12 @@ fn main() {
     // one waits for it.
     let mut out = std::io::stdout();
     let mut err = std::io::stderr();
-    let status = lus_cli::run(&args, &mut out, &mut err);
+    // The executable checks with the cache the environment asks for.
+    let settings = lus_cli::Settings {
+        cache: true,
+        ..lus_cli::Settings::from_env()
+    };
+    let status = lus_cli::run_with(&args, settings, &mut out, &mut err);
     // `exit` runs no destructor, so the two streams are flushed by hand.
     let _ = out.flush();
     let _ = err.flush();

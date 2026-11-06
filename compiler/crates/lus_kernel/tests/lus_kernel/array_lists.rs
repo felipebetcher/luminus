@@ -142,7 +142,7 @@ fn picked(
 /// The body of the definition `id`, or its type where it has none.
 fn written(signature: &Signature, id: GlobalId) -> TermId {
     let decl = signature.global(id).expect("the definition is declared");
-    decl.body.unwrap_or(decl.ty)
+    decl.body().unwrap_or(decl.ty)
 }
 
 /// The bindings of the body of `id`, outermost first.

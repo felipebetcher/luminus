@@ -39,6 +39,12 @@
 //! Then each global was checked against what the kernel would read of it at
 //! the end. Otherwise the thread's answer is dropped and the kernel runs at
 //! the end, as it would with no thread.
+//!
+//! Each piece goes with the verdicts an earlier run kept for its globals
+//! (`lus_elab::verdicts::offers`), which the kernel takes in place of a
+//! check, and what the kernel checked and accepted is kept for a later run
+//! (`lus_elab::verdicts::keep`) once the thread's answer counts. A refusal
+//! is never kept.
 
 use std::panic;
 use std::sync::{Once, mpsc};
@@ -50,12 +56,16 @@ use lus_core::signature::Signature;
 use lus_core::store::{Reached, Roots, StoreCopy, StoreDelta, StoreMark};
 use lus_elab::Session;
 use lus_elab::top::{Declared, Elaboration};
-use lus_kernel::{Checking, Refusal};
+use lus_kernel::{Accepted, Checking, Offered, Refusal};
 
 use crate::BIG_STACK;
 
 /// What the kernel answers on a whole run.
 pub(crate) type Answer = Result<(), Vec<Refusal>>;
+
+/// What the thread gives back: its answer, `None` where it does not count,
+/// and what it checked and accepted.
+type Checked = (Option<Answer>, Vec<Accepted>);
 
 /// How many nodes the store grows by, at least, between two pieces handed
 /// over inside a module: a count, so that one program is cut alike on every
@@ -72,7 +82,7 @@ pub(crate) struct Pipeline {
     /// count, and then nothing more is sent.
     to_thread: Option<mpsc::Sender<Message>>,
     /// Where the answer comes back.
-    answer: Option<thread::JoinHandle<Option<Answer>>>,
+    answer: Option<thread::JoinHandle<Option<Checked>>>,
     /// Where the store stood when the last piece was copied.
     mark: StoreMark,
     /// Where the run stood then: the modules it had left and the globals
@@ -106,6 +116,10 @@ struct Module {
     declared: Declared,
     /// The globals of the module that are `main` (`lang.md` 4.2).
     mains: Vec<GlobalId>,
+    /// The verdicts an earlier run kept for globals of the piece.
+    /// The verdicts offered for the module, or `None` when the run keeps
+    /// none and the kernel checks as it does with no verdict.
+    offers: Option<Vec<Offered>>,
 }
 
 /// The run as it ended.
@@ -175,12 +189,21 @@ impl Pipeline {
     /// from the start, or a copy that would not be a prefix stops the
     /// thread: its answer would not count.
     pub(crate) fn left(&mut self, session: &Session, run: &mut Elaboration, piece: &Declared) {
-        if self.to_thread.is_none() {
+        if self.answer.is_none() {
             return;
         }
         let at = (run.declared().len(), piece.globals.1);
         let made_again = at < self.at;
         self.at = at;
+        // A thread that stopped at a refusal holds what it accepted of this
+        // run, which a run made again from the start does not have.
+        if made_again {
+            self.stop();
+            return;
+        }
+        if self.to_thread.is_none() {
+            return;
+        }
         let failed = !session.diagnostics().is_empty() || !run.diagnostics().is_empty();
         let roots = roots_of(run.ctx().cx().signature(), piece);
         let delta =
@@ -193,6 +216,15 @@ impl Pipeline {
             return;
         };
         self.mark = run.ctx().cx().store().mark();
+        let ids: Vec<GlobalId> = (piece.globals.0..piece.globals.1)
+            .map(GlobalId::new)
+            .collect();
+        let offers = lus_elab::verdicts::kept(run).then(|| {
+            lus_elab::verdicts::offers(run, &ids, lus_elab::verdicts::At::Sent)
+                .into_iter()
+                .map(offered)
+                .collect()
+        });
         let ctx = run.ctx();
         let globals = piece.globals.0..piece.globals.1;
         let module = Module {
@@ -207,52 +239,61 @@ impl Pipeline {
                 .map(|defined| defined.global)
                 .collect(),
             declared: *piece,
+            offers,
         };
         self.send(Message::Module(Box::new(module)));
     }
 
     /// The thread's answer on the run as it ended, or `None` where it does
-    /// not count and the kernel has to run on the whole run.
+    /// not count and the kernel has to run on the whole run. Where it counts,
+    /// what the thread checked and accepted is kept for a later run.
     pub(crate) fn end(
         mut self,
         run: &mut Elaboration,
         globals: &[GlobalId],
         mains: &[GlobalId],
     ) -> Option<Answer> {
-        self.to_thread.as_ref()?;
-        // What the passes added at the end is no part of what the kernel
-        // reads; what counts is that nothing copied changed.
-        if run
-            .ctx_mut()
-            .cx_mut()
-            .store_mut()
-            .delta_since(self.mark, &Roots::default(), &mut self.reached)
-            .is_none()
-        {
-            self.stop();
-            return None;
+        self.answer.as_ref()?;
+        // A thread that stopped at a refusal is only joined.
+        if self.to_thread.is_some() {
+            // What the passes added at the end is no part of what the
+            // kernel reads; what counts is that nothing copied changed.
+            if run
+                .ctx_mut()
+                .cx_mut()
+                .store_mut()
+                .delta_since(self.mark, &Roots::default(), &mut self.reached)
+                .is_none()
+            {
+                self.stop();
+                return None;
+            }
+            let end = End {
+                signature: run.ctx().cx().signature().clone(),
+                info: run.check_info().clone(),
+                globals: globals.to_vec(),
+                mains: mains.to_vec(),
+            };
+            self.send(Message::End(Box::new(end)));
         }
-        let end = End {
-            signature: run.ctx().cx().signature().clone(),
-            info: run.check_info().clone(),
-            globals: globals.to_vec(),
-            mains: mains.to_vec(),
-        };
-        self.send(Message::End(Box::new(end)));
         self.to_thread = None;
         // A panic of the thread says nothing the kernel run here would not
-        // say again, and the run reports that one.
-        self.answer.take()?.join().ok().flatten()
+        // say again, and the run reports that one. What the thread accepted
+        // is kept, though a refusal leaves its answer to the run.
+        let (answer, accepted) = self.answer.take()?.join().ok().flatten()?;
+        lus_elab::verdicts::keep(run, accepted.into_iter().map(found).collect());
+        answer
     }
 
-    /// Sends to the thread, and stops it if it is gone.
+    /// Sends to the thread. A thread gone stopped at a refusal, and is
+    /// joined at the end for what it accepted before.
     fn send(&mut self, message: Message) {
         let sent = self
             .to_thread
             .as_ref()
             .is_some_and(|to_thread| to_thread.send(message).is_ok());
         if !sent {
-            self.stop();
+            self.to_thread = None;
         }
     }
 
@@ -287,7 +328,7 @@ fn roots_in(signature: &Signature, globals: (u32, u32), type_cons: (u32, u32)) -
         let id = GlobalId::new(at);
         if let Some(decl) = signature.global(id) {
             roots.terms.push(decl.ty);
-            roots.terms.extend(decl.body);
+            roots.terms.extend(decl.body());
         }
         if let Some(cell) = signature.static_cell(id) {
             roots.terms.extend([cell.ty, cell.value]);
@@ -305,9 +346,27 @@ fn roots_in(signature: &Signature, globals: (u32, u32), type_cons: (u32, u32)) -
             }
         }
     }
-    let equations = signature.builtins().equations;
+    let equations = signature.builtins().equations();
     roots.decided.extend(equations.holes());
     roots
+}
+
+/// A verdict the elaborator's side offers, as the kernel takes it.
+pub(crate) fn offered(offer: lus_elab::verdicts::Offer) -> Offered {
+    Offered {
+        globals: offer.globals,
+        payload: offer.payload,
+        relocate: offer.relocate,
+    }
+}
+
+/// What the kernel accepted, as the elaborator's side keeps it.
+pub(crate) fn found(accepted: Accepted) -> lus_elab::verdicts::Found {
+    lus_elab::verdicts::Found {
+        globals: accepted.globals,
+        reads: accepted.reads,
+        payload: accepted.payload,
+    }
 }
 
 /// Keeps the hook of a panic quiet on the kernel's thread. Its answer is a
@@ -327,11 +386,19 @@ fn quiet_kernel_panics() {
 
 /// The thread: the copy of the core and the kernel, a module at a time.
 /// `None` when its answer would not be the kernel's on the whole run.
-fn check_as_left(from_main: &mpsc::Receiver<Message>) -> Option<Answer> {
+fn check_as_left(from_main: &mpsc::Receiver<Message>) -> Option<Checked> {
     let mut copy = Copy::default();
     loop {
         match from_main.recv().ok()? {
-            Message::Module(module) => copy.module(*module)?,
+            Message::Module(module) => {
+                if copy.module(*module).is_none() {
+                    // A refusal stops the thread: what it accepted before
+                    // stands, and the run checks the whole for its answer.
+                    // A copy that went apart from the run keeps nothing.
+                    let refused = copy.checking.refused() && !copy.store.missed();
+                    return refused.then_some((None, copy.accepted));
+                }
+            }
             Message::End(end) => return copy.end(*end),
         }
     }
@@ -352,6 +419,8 @@ struct Copy {
     globals: Vec<GlobalId>,
     /// The `main`s met so far.
     mains: Vec<GlobalId>,
+    /// What the kernel checked and accepted so far.
+    accepted: Vec<Accepted>,
 }
 
 impl Copy {
@@ -365,6 +434,7 @@ impl Copy {
             info,
             declared,
             mains,
+            offers,
         } = module;
         // Before the first global is checked, nothing read can have changed.
         let kept = self.globals.is_empty() || signature.extends(&self.signature);
@@ -377,23 +447,35 @@ impl Copy {
         let globals: Vec<GlobalId> = (declared.globals.0..declared.globals.1)
             .map(GlobalId::new)
             .collect();
-        let some_value = self.signature.builtins().some_value;
+        let some_value = self.signature.some_value();
         let some_value = |name: Name| Some(name) == some_value;
-        self.checking.module(
-            &self.store,
-            &self.signature,
-            &self.info,
-            &globals,
-            &some_value,
-            &self.mains,
-        );
+        match offers {
+            Some(offers) => self.checking.module_offered(
+                &self.store,
+                &self.signature,
+                &self.info,
+                &globals,
+                &some_value,
+                &self.mains,
+                offers,
+            ),
+            None => self.checking.module(
+                &self.store,
+                &self.signature,
+                &self.info,
+                &globals,
+                &some_value,
+                &self.mains,
+            ),
+        }
+        self.accepted.extend(self.checking.accepted());
         self.globals.extend(globals);
         (!self.checking.refused() && !self.store.missed()).then_some(())
     }
 
     /// The answer, when the run ended as the copy says and the kernel
-    /// refused nothing.
-    fn end(self, end: End) -> Option<Answer> {
+    /// refused nothing, and what the kernel checked and accepted.
+    fn end(self, end: End) -> Option<Checked> {
         let agrees = !self.store.missed()
             && end.signature.extends(&self.signature)
             && self.signature.global_count() == end.signature.global_count()
@@ -403,7 +485,7 @@ impl Copy {
         if !agrees {
             return None;
         }
-        let some_value = self.signature.builtins().some_value;
+        let some_value = self.signature.some_value();
         let some_value = |name: Name| Some(name) == some_value;
         let answer = self.checking.finish(
             &self.store,
@@ -412,7 +494,7 @@ impl Copy {
             &some_value,
             &self.mains,
         );
-        answer.is_ok().then_some(answer)
+        Some((answer.is_ok().then_some(answer), self.accepted))
     }
 }
 
@@ -523,7 +605,7 @@ later = function (b: Bit) -> Bit { b };
         like: &str,
     ) -> (Elaboration<'s, 'static>, Vec<Diagnostic>) {
         let mut passed = passes::Passed::default();
-        let mut run = elaborate_each(session, &mut |run, so_far, whole| {
+        let mut run = elaborate_each(session, None, &mut |run, so_far, whole| {
             swap_type(session, run, so_far, of, like);
             if !pipeline.wants(run, whole) {
                 return;
@@ -628,7 +710,7 @@ later = function (b: Bit) -> Bit { b };
         let mut pipeline = Pipeline::start_with(0);
         let mut passed = passes::Passed::default();
         let mut pieces: Vec<Declared> = Vec::new();
-        let mut run = elaborate_each(&session, &mut |run, so_far, whole| {
+        let mut run = elaborate_each(&session, None, &mut |run, so_far, whole| {
             if let Some(piece) = passes::part(run, &mut passed, so_far, whole) {
                 pieces.push(piece);
                 pipeline.left(&session, run, &piece);

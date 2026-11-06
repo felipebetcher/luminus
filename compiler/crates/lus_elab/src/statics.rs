@@ -87,7 +87,7 @@ pub fn define<'r>(
         None => {
             let ty = ctx.quote(ty)?;
             let ty = zonk(ctx.cx_mut(), depth, ty)?;
-            let global = ctx.declare_item(item, name, ty, GlobalKind::Extern);
+            let global = ctx.declare_item(item, name, ty, GlobalKind::Extern)?;
             ctx.set_definition_global(global);
             global
         }
@@ -111,14 +111,14 @@ pub fn define<'r>(
     let access_name = ctx.made_name(&text);
     let access = ctx.declare_global(
         None,
-        GlobalDecl {
-            name: access_name,
-            ty: token,
-            body: None,
-            unfold: Unfold::Transparent,
-            kind: GlobalKind::Extern,
-        },
-    );
+        GlobalDecl::new(
+            access_name,
+            token,
+            None,
+            Unfold::Transparent,
+            GlobalKind::Extern,
+        ),
+    )?;
     ctx.cx_mut().signature_mut().set_static(
         global,
         StaticCell {

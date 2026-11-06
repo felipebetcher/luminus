@@ -553,10 +553,7 @@ pub fn keys_at<'r>(
 /// `crate::eval::two_literals`, `crate::eval::named_literals`,
 /// `crate::eval::converted`, `crate::eval::conversion_call`.
 pub fn literal_of<'r>(value: &Value<'r>) -> Option<(IntegerType, u64)> {
-    match value {
-        Value::Integer(ty, bits) => Some((*ty, *bits)),
-        _ => None,
-    }
+    value.as_integer()
 }
 
 /// What `natural` of `fixed_integers.lus` takes before a value of this type: its width
@@ -739,6 +736,10 @@ fn width_of<'r>(builtins: &Builtins, value: &Value<'r>) -> Option<Width> {
         .find(|(_, known)| *known == Some(*ctor))
         .map(|(width, _)| width)
 }
+
+lus_image::image_struct!(IntegerType { sign, width });
+lus_image::image_enum!(Sign { 0 = Unsigned, 1 = Signed });
+lus_image::image_enum!(Width { 0 = W8, 1 = W16, 2 = W32, 3 = W64 });
 
 #[cfg(test)]
 mod tests {

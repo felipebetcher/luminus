@@ -321,7 +321,7 @@ fn function_of<'a>(
     if decl.kind != GlobalKind::Def {
         return None;
     }
-    match store.term(decl.body?)? {
+    match store.term(decl.body()?)? {
         Term::Lam(telescope, body) => Some((store.telescope(telescope)?, body)),
         _ => None,
     }

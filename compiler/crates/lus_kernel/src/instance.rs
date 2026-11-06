@@ -44,7 +44,7 @@ pub fn check<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Result<(), Refus
     let at = kernel.store.origin(copy.ty).unwrap_or(Origin::CHECKER);
     if signature.instance(instance.base).is_some()
         || (copy.kind, copy.unfold) != (base.kind, base.unfold)
-        || copy.body.is_some() != base.body.is_some()
+        || copy.body().is_some() != base.body().is_some()
     {
         return Err(refuse(at));
     }
@@ -54,7 +54,7 @@ pub fn check<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Result<(), Refus
         levels: &instance.levels,
     };
     let mut pairs = vec![(base.ty, copy.ty)];
-    pairs.extend(base.body.zip(copy.body));
+    pairs.extend(base.body().zip(copy.body()));
     let mut seen = BTreeSet::new();
     // A node the copy shares with the definition is one term with itself.
     while let Some((from, to)) = pairs.pop() {

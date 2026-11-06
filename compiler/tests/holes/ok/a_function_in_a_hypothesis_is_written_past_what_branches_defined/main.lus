@@ -1,0 +1,29 @@
+// The hole at the end reads `power`, whose proof holds a function. The hole
+// writes that proof under binders of its own, numbered from zero as the
+// locals the branches on `n` and `w` defined; the binder of the function is
+// no such local, and reads none of their definitions (lang.md 2.6). Read as
+// one, it was written `function (e) { 1 }`, and the kernel refused it.
+
+pub f = function (w: Nat, n: Nat, some: Lt(0, n), admit: Empty) -> Le(pow2(sub(sub(w, leading_zeros(w, n)), 1)), n) {
+    match n {
+        .Zero { absurd() }
+        .Succ(m) {
+            match w {
+                .Zero { absurd() }
+                .Succ(w1) {
+                    pos: Lt(0, pow2(w1)) = absurd();
+                    same: Eq(add(mul(div(n, pow2(w1)), pow2(w1)), rem(n, pow2(w1))), n) = absurd();
+                    match div(n, pow2(w1)) {
+                        .Zero {
+                            rest: Le(pow2(sub(sub(w1, leading_zeros(w1, n)), 1)), n) = absurd();
+                            exp: Eq(sub(sub(w1, leading_zeros(w1, n)), 1), sub(sub(.Succ(w1), leading_zeros(.Succ(w1), n)), 1)) = absurd();
+                            power = cong(function (e) { pow2(e) }, exp);
+                            _
+                        }
+                        .Succ(k) { absurd() }
+                    }
+                }
+            }
+        }
+    }
+};

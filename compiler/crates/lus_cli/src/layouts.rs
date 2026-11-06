@@ -662,7 +662,7 @@ mod tests {
             let Some(decl) = cx.signature().global(id) else {
                 continue;
             };
-            if decl.kind != GlobalKind::Def || decl.body.is_none() {
+            if decl.kind != GlobalKind::Def || decl.lacks_body() {
                 continue;
             }
             if matches!(cx.store().term(decl.ty), Some(Term::Sort(..))) {

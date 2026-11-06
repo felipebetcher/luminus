@@ -200,7 +200,8 @@ fn lowered(
     for input in session.input_errors() {
         output::io_error(err, &input.path, &input.reason);
     }
-    let (mut run, passed, pipeline) = elaborate_beside_kernel(&session);
+    // A program built is checked whole, with nothing taken from a cache.
+    let (mut run, passed, pipeline) = elaborate_beside_kernel(&session, None);
     clock.lap("types and holes");
     let mut passes = lus_elab::passes::finish(&mut run, passed);
     passes.extend(declared_layouts(&session, &run));

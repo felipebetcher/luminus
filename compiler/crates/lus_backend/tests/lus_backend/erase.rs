@@ -218,7 +218,12 @@ fn open_body(lib: &mut Lib, global: GlobalId) -> (Scope<'static>, TermId) {
         Ok(opened) => opened,
         Err(error) => panic!("the scope of a body: {error:?}"),
     };
-    let Some(body) = lib.cx.signature().global(global).and_then(|decl| decl.body) else {
+    let Some(body) = lib
+        .cx
+        .signature()
+        .global(global)
+        .and_then(|decl| decl.body())
+    else {
         panic!("a global with no body");
     };
     let inner = match lib.cx.store().term(body) {
@@ -723,7 +728,7 @@ fn a_type_argument_that_is_a_variable_of_class_zero_keeps_its_class() {
             None => value(cx, nat),
         };
         let proof = Value::var(scope.bind(arg, Mark::Erased, Presence::Erased));
-        let args = [arg, proof, Value::Integer(IntegerType::U64, 5)];
+        let args = [arg, proof, Value::integer(IntegerType::U64, 5)];
         let instance = match instances.instance_of(cx, levels, &scope, use_it, &args) {
             Ok(instance) => instance,
             Err(error) => panic!("{error:?}"),

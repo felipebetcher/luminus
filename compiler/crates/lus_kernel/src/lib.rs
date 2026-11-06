@@ -51,6 +51,9 @@ pub mod strict;
 pub mod typing;
 pub mod value;
 pub mod vectors;
+pub mod verdict;
+
+pub use verdict::{Accepted, Left, Offered};
 
 use lus_core::store::Terms;
 use std::collections::{BTreeMap, BTreeSet};
@@ -385,20 +388,25 @@ pub struct Kernel<'a, S: Terms = TermStore> {
     /// erased, tracked or runs (`lang.md` 1.2, 2.5). The type of a global
     /// is closed and the signature never changes, so it holds for the whole
     /// run.
-    pub function_kinds: BTreeMap<GlobalId, Option<lus_core::check::Kind>>,
+    pub function_kinds:
+        BTreeMap<GlobalId, (Option<lus_core::check::Kind>, lus_core::read_set::Kept)>,
     /// What typing learned in each branch of a `match`: the locals the
-    /// branch defines, by the body of the branch and the depth of the context
-    /// it stands in. The rules of recursion read it, since an equation of
-    /// indices can make a variable a piece (`lang.md` 2.6, 2.8).
+    /// branch defines, by the global whose typing met it, the body of the
+    /// branch and the depth of the context it stands in. The rules of
+    /// recursion read it, since an equation of indices can make a variable a
+    /// piece (`lang.md` 2.6, 2.8). A global reads what its own typing
+    /// learned, and the members of its cycle what theirs did: a body the
+    /// store shares between two globals is two branches.
     pub refinements: Refinements,
     /// The tracked functions typing met, each with the global it stands in
     /// and the context it was typed in. The check of uses counts the body of
     /// each, wherever it stands (`lang.md` 2.5).
     pub tracked_functions: Vec<(GlobalId, TermId, typing::Context)>,
     /// The bindings with nothing written whose value typing found to be a
-    /// call that is no term: each stands in code whatever the class of what
-    /// it gives (rule 6 of `lang.md` 1.3).
-    pub code_bindings: BTreeSet<LetId>,
+    /// call that is no term, each with the global whose typing found it:
+    /// each stands in code whatever the class of what it gives (rule 6 of
+    /// `lang.md` 1.3). A global reads what its own typing found.
+    pub code_bindings: BTreeSet<(GlobalId, LetId)>,
     /// The globals whose body typing found to call, where it runs, through
     /// a function value of a type that takes or gives a value used once:
     /// each such call is a mention of an action (rule 6 of `lang.md` 1.3).
@@ -423,12 +431,12 @@ pub struct Kernel<'a, S: Terms = TermStore> {
     /// loop that is an
     /// action never unfolds (rule 6 of `lang.md` 1.3, 2.14). It is read off
     /// the term when first asked, so no order of typing changes it.
-    pub(crate) loop_bodies: BTreeMap<FixId, (bool, Vec<u32>)>,
+    pub(crate) loop_bodies: BTreeMap<FixId, ((bool, Vec<u32>), lus_core::read_set::Kept)>,
     /// The declared type of each global asked so far, evaluated, by the
     /// index of the global. It is a closed term of a signature that never
     /// changes, so its value is the same at every mention, and is kept for
     /// the whole run.
-    pub(crate) declared_types: Vec<Option<value::Value>>,
+    pub(crate) declared_types: Vec<Option<(value::Value, lus_core::read_set::Kept)>>,
     /// The value of the name of each global met so far, with nothing
     /// applied, by the index of the global. A value never changes, so one
     /// value stands for every mention, and what `whnf` found of it is found
@@ -480,10 +488,10 @@ pub struct Kernel<'a, S: Terms = TermStore> {
     /// The decided holes whose evidence was checked, each once, over the
     /// binders of its own goal (`lang.md` 3): a hole stands applied to many
     /// arguments, and each instance proves its goal by substitution.
-    pub(crate) decided: BTreeSet<lus_core::ids::DecidedId>,
+    pub(crate) decided: BTreeMap<lus_core::ids::DecidedId, lus_core::read_set::Kept>,
     /// The decided holes whose goal was found a type once, over its own
     /// binders (`lang.md` 3): a goal that is one there is one at every site.
-    pub(crate) goals: BTreeSet<lus_core::ids::DecidedId>,
+    pub(crate) goals: BTreeMap<lus_core::ids::DecidedId, lus_core::read_set::Kept>,
     /// The scopes of goals opened in the check of the global at hand.
     pub(crate) scopes: typing::Scopes,
     /// The facts of the locals of the global at hand, as lambdas asked.
@@ -491,17 +499,34 @@ pub struct Kernel<'a, S: Terms = TermStore> {
     /// The classes [`class::class_of`] found last, each with the type and
     /// the context it was asked of, the latest used first. The values they
     /// hold keep their addresses.
-    pub(crate) last_classes: Vec<(value::Value, typing::Context, class::Class4)>,
+    pub(crate) last_classes: Vec<(
+        value::Value,
+        typing::Context,
+        class::Class4,
+        lus_core::read_set::Kept,
+    )>,
     /// The class [`class::class_of`] found of each type that mentions no
     /// variable, by the address of the type, which the entry keeps alive.
     /// Such a type reads nothing of its context, so its class is the same in
     /// every context, and it holds for the whole run.
-    pub(crate) closed_classes: fx::FxMap<usize, (value::Value, class::Class4)>,
+    pub(crate) closed_classes:
+        fx::FxMap<usize, (value::Value, class::Class4, lus_core::read_set::Kept)>,
     /// What evaluation learned of each term of the store it met: which
     /// variables it names, whether it makes a closure, and the value of one
     /// whose value is the same under any environment. Terms never change,
     /// so it holds for the whole run.
     pub(crate) terms: fx::FxMap<TermId, eval::TermFacts>,
+    /// What finding the facts of each term read, and what finding its value
+    /// read, kept only while reads are noted: a check that notes none pays
+    /// no room for them.
+    pub(crate) term_reads: fx::FxMap<TermId, [lus_core::read_set::Kept; 2]>,
+    /// The globals whose calls with keys a walk of the orders read where
+    /// an earlier check had typed them, since [`verdict::traced`] last
+    /// emptied it: what that check left is part of this one.
+    pub(crate) depends: BTreeSet<GlobalId>,
+    /// The globals a walk of the orders typed itself, since
+    /// [`verdict::traced`] last emptied it.
+    pub(crate) typed_here: BTreeSet<GlobalId>,
 }
 
 /// The answer of a kernel that was told no name: no field is the value of a
@@ -513,9 +538,9 @@ fn no_name(_: Name) -> bool {
 }
 
 /// The locals each branch of a `match` defines, as typing found them: by the
-/// body of the branch and the depth of its context, each local by level with
-/// the value it is defined to.
-pub type Refinements = BTreeMap<(TermId, Lvl), Vec<(Lvl, value::Value)>>;
+/// global whose typing met the branch, the body of the branch and the depth
+/// of its context, each local by level with the value it is defined to.
+pub type Refinements = BTreeMap<(GlobalId, TermId, Lvl), Vec<(Lvl, value::Value)>>;
 
 /// What a kernel keeps from one part of a program to the next: everything
 /// but what it reads, which [`Kernel::resume`] is given again.
@@ -524,29 +549,35 @@ struct Kept {
     cache: eval::Cache,
     global: GlobalId,
     formulas: class::Formulas,
-    function_kinds: BTreeMap<GlobalId, Option<lus_core::check::Kind>>,
+    function_kinds: BTreeMap<GlobalId, (Option<lus_core::check::Kind>, lus_core::read_set::Kept)>,
     refinements: Refinements,
     tracked_functions: Vec<(GlobalId, TermId, typing::Context)>,
-    code_bindings: BTreeSet<LetId>,
+    code_bindings: BTreeSet<(GlobalId, LetId)>,
     calls_through_once: BTreeSet<GlobalId>,
     key_calls: BTreeMap<GlobalId, Vec<order::KeyCall>>,
     typed: BTreeSet<GlobalId>,
     given: BTreeMap<lus_core::ids::Lvl, Option<value::Value>>,
-    loop_bodies: BTreeMap<FixId, (bool, Vec<u32>)>,
-    declared_types: Vec<Option<value::Value>>,
+    loop_bodies: BTreeMap<FixId, ((bool, Vec<u32>), lus_core::read_set::Kept)>,
+    declared_types: Vec<Option<(value::Value, lus_core::read_set::Kept)>>,
     global_values: Vec<Option<value::Value>>,
     in_evidence: u32,
     sorts_asked: BTreeMap<MatchId, SortClass>,
     sizing: Vec<TypeConId>,
     readings: Option<Vec<Option<lus_core::arith::problem::Problem>>>,
-    decided: BTreeSet<lus_core::ids::DecidedId>,
-    goals: BTreeSet<lus_core::ids::DecidedId>,
+    decided: BTreeMap<lus_core::ids::DecidedId, lus_core::read_set::Kept>,
+    goals: BTreeMap<lus_core::ids::DecidedId, lus_core::read_set::Kept>,
     scopes: typing::Scopes,
     local_facts: typing::LocalFacts,
-    last_classes: Vec<(value::Value, typing::Context, class::Class4)>,
-    closed_classes: fx::FxMap<usize, (value::Value, class::Class4)>,
+    last_classes: Vec<(
+        value::Value,
+        typing::Context,
+        class::Class4,
+        lus_core::read_set::Kept,
+    )>,
+    closed_classes: fx::FxMap<usize, (value::Value, class::Class4, lus_core::read_set::Kept)>,
     terms: fx::FxMap<TermId, eval::TermFacts>,
     lemmas: Vec<bool>,
+    term_reads: fx::FxMap<TermId, [lus_core::read_set::Kept; 2]>,
 }
 
 impl Kept {
@@ -572,14 +603,15 @@ impl Kept {
             sorts_asked: BTreeMap::new(),
             sizing: Vec::new(),
             readings: None,
-            decided: BTreeSet::new(),
-            goals: BTreeSet::new(),
+            decided: BTreeMap::new(),
+            goals: BTreeMap::new(),
             scopes: typing::Scopes::default(),
             local_facts: typing::LocalFacts::default(),
             last_classes: Vec::new(),
             closed_classes: fx::FxMap::default(),
             terms: fx::FxMap::default(),
             lemmas: Vec::new(),
+            term_reads: fx::FxMap::default(),
         }
     }
 }
@@ -643,9 +675,32 @@ impl<'a, S: Terms> Kernel<'a, S> {
             closed_classes: kept.closed_classes,
             terms: kept.terms,
             lemmas: kept.lemmas,
+            term_reads: kept.term_reads,
+            depends: BTreeSet::new(),
+            typed_here: BTreeSet::new(),
         };
         kernel.find_lemmas();
         kernel
+    }
+
+    /// Drops what the kernel keeps of the global at hand only: the values
+    /// `whnf` found under its environments, the values it was given, the
+    /// scopes of its goals and the facts of its locals. What is kept from
+    /// one global to the next stays, each answer with the reads that found
+    /// it, which a read of the answer notes again.
+    ///
+    /// # Cost
+    ///
+    /// The drop of each table, linear in what it holds.
+    ///
+    /// # Called by
+    ///
+    /// [`verdict::traced`].
+    pub(crate) fn start_global(&mut self) {
+        self.cache.clear();
+        self.given.clear();
+        self.scopes = typing::Scopes::default();
+        self.local_facts = typing::LocalFacts::default();
     }
 
     /// What this kernel keeps for the next part of the program.
@@ -678,6 +733,7 @@ impl<'a, S: Terms> Kernel<'a, S> {
             closed_classes: self.closed_classes,
             terms: self.terms,
             lemmas: self.lemmas,
+            term_reads: self.term_reads,
         }
     }
 
@@ -698,7 +754,7 @@ impl<'a, S: Terms> Kernel<'a, S> {
             let lemma = self
                 .signature
                 .global(id)
-                .is_some_and(|decl| decl.body.is_some())
+                .is_some_and(|decl| decl.body().is_some())
                 && eval::declared_type(self, id, Origin::CHECKER)
                     .and_then(|ty| claims::is_claim(self, &typing::Context::new(), &ty))
                     .unwrap_or(false);
@@ -729,7 +785,14 @@ impl<'a, S: Terms> Kernel<'a, S> {
 
     /// True when the global `id` is an action: a call of it is no term
     /// (rule 6 of `lang.md` 1.3).
+    ///
+    /// # Cost
+    ///
+    /// One lookup in the table read ahead, and a note of the read.
     pub fn is_action(&self, id: GlobalId) -> bool {
+        // The table is the signature's, read ahead: the read is noted as
+        // the signature notes it.
+        lus_core::read_set::note(|| lus_core::read_set::Read::Decl(id));
         self.actions.get(id.index() as usize) == Some(&true)
     }
 
@@ -801,6 +864,60 @@ pub fn check_program<S: Terms>(
     checking.finish(store, signature, info, some_value, mains)
 }
 
+/// As [`check_program`], taking each offered verdict as
+/// [`Checking::module_offered`] does, with what was checked and accepted. A
+/// refusal is never kept, and what was accepted beside it is. A refusal at
+/// the end of the check, or of a global taken, is placed by a check of the
+/// program again with no verdict taken.
+///
+/// # Cost
+///
+/// One [`Checking::new`], one [`Checking::module_offered`] over every global
+/// and one [`Checking::finish`]; one [`check_program`] more when the kernel
+/// refuses.
+pub fn check_program_offered<S: Terms>(
+    store: &S,
+    signature: &Signature,
+    info: &CheckInfo,
+    globals: &[GlobalId],
+    some_value: &dyn Fn(Name) -> bool,
+    mains: &[GlobalId],
+    offered: Vec<verdict::Offered>,
+) -> (Result<(), Vec<Refusal>>, Vec<verdict::Accepted>) {
+    let mut checking = Checking::new();
+    checking.module_offered(store, signature, info, globals, some_value, mains, offered);
+    let accepted = checking.accepted();
+    let taken = checking.taken.clone();
+    let of_globals = checking.refusals.len();
+    match checking.finish(store, signature, info, some_value, mains) {
+        Ok(()) => (Ok(()), accepted),
+        Err(refusals) => {
+            // What was accepted stands beside a refusal of another global:
+            // each check is of its own global, and the end of the check runs
+            // again in every run.
+            let refused: BTreeSet<GlobalId> =
+                refusals.iter().map(|refusal| refusal.global).collect();
+            let accepted = accepted
+                .into_iter()
+                .filter(|one| one.globals.iter().all(|global| !refused.contains(global)))
+                .collect();
+            // A refusal of a global checked here names its own places. One of
+            // the end of the check may name what a taken global left, which
+            // keeps no place, so the program is checked again with none
+            // taken for the answer.
+            let placed = refusals.len() == of_globals
+                && refused.iter().all(|global| !taken.contains(global));
+            match placed {
+                true => (Err(refusals), accepted),
+                false => (
+                    check_program(store, signature, info, globals, some_value, mains),
+                    accepted,
+                ),
+            }
+        }
+    }
+}
+
 /// The check of a program given a module at a time, in the order the
 /// elaborator left them, each with the core as it stood then. A global
 /// mentions only the globals of its module and of the modules before it, and
@@ -812,11 +929,17 @@ pub fn check_program<S: Terms>(
 /// signature hold every entry of the earlier one as it was. A caller that
 /// cannot say so checks the whole program at the end instead.
 ///
+/// A module may be given with verdicts an earlier run kept
+/// ([`Checking::module_offered`]): a global whose verdict is taken is not
+/// checked again, and leaves what its check left for the checks after it
+/// ([`verdict::Left`]). Each global checked then is checked on its own, and
+/// what it read and left is kept for a later run ([`Checking::accepted`]).
+///
 /// # Invariants
 ///
 /// `kept` is `None` only while [`Checking::module`] runs: it takes the kept
 /// state and puts it back. `globals` holds the globals given so far, in the
-/// order given.
+/// order given, those taken included. No global of `taken` is refused.
 pub struct Checking {
     /// What the kernel computed so far.
     kept: Option<Kept>,
@@ -824,6 +947,11 @@ pub struct Checking {
     globals: Vec<GlobalId>,
     /// The refusals so far, at most one for each global.
     refusals: Vec<Refusal>,
+    /// The globals whose verdict was taken in place of a check.
+    taken: BTreeSet<GlobalId>,
+    /// What was checked and accepted since [`Checking::accepted`] last gave
+    /// it.
+    accepted: Vec<verdict::Accepted>,
 }
 
 impl Default for Checking {
@@ -843,6 +971,8 @@ impl Checking {
             kept: Some(Kept::new()),
             globals: Vec::new(),
             refusals: Vec::new(),
+            taken: BTreeSet::new(),
+            accepted: Vec::new(),
         }
     }
 
@@ -878,16 +1008,124 @@ impl Checking {
         some_value: &dyn Fn(Name) -> bool,
         mains: &[GlobalId],
     ) {
+        self.check_module(store, signature, info, globals, some_value, mains, None);
+    }
+
+    /// As [`Checking::module`], taking each offered verdict whose globals
+    /// are one cycle of the module, whose answers of the checker and whose
+    /// `main`s are as they were, and whose dependencies were all taken in
+    /// this run, and checking the rest. The caller offers a verdict only
+    /// where every read it made reads the same now.
+    ///
+    /// Each global checked is checked on its own: what the kernel kept of
+    /// the globals before it only to spare work is kept with the reads that
+    /// found it, and its check notes them again where it reads it. Each
+    /// cycle whose members are all accepted is then given by
+    /// [`Checking::accepted`].
+    ///
+    /// # Cost
+    ///
+    /// That of [`Checking::module`], with the reads of each answer a memo
+    /// gives noted again in each global that asks it, and one [`cycles_of`] before typing when a
+    /// verdict is offered. Each offer costs the read of its bytes, the move
+    /// of its ids and a lookup of each answer of the checker it holds; a
+    /// taken global costs the constraints of levels its check left.
+    ///
+    /// # Called by
+    ///
+    /// [`check_program_offered`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn module_offered<S: Terms>(
+        &mut self,
+        store: &S,
+        signature: &Signature,
+        info: &CheckInfo,
+        globals: &[GlobalId],
+        some_value: &dyn Fn(Name) -> bool,
+        mains: &[GlobalId],
+        offered: Vec<verdict::Offered>,
+    ) {
+        self.check_module(
+            store,
+            signature,
+            info,
+            globals,
+            some_value,
+            mains,
+            Some(offered),
+        );
+    }
+
+    /// What was checked and accepted since the last call, one for each
+    /// cycle, or global in no cycle, whose members were all accepted. A
+    /// global taken from a verdict is not in it.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: the list is handed over.
+    pub fn accepted(&mut self) -> Vec<verdict::Accepted> {
+        std::mem::take(&mut self.accepted)
+    }
+
+    /// [`Checking::module`], and with `offered` what
+    /// [`Checking::module_offered`] adds.
+    #[allow(clippy::too_many_arguments)]
+    fn check_module<S: Terms>(
+        &mut self,
+        store: &S,
+        signature: &Signature,
+        info: &CheckInfo,
+        globals: &[GlobalId],
+        some_value: &dyn Fn(Name) -> bool,
+        mains: &[GlobalId],
+        offered: Option<Vec<verdict::Offered>>,
+    ) {
         let kept = self.kept.take().unwrap_or_else(Kept::new);
         let mut kernel = Kernel::resume(store, signature, info, kept);
         kernel.some_value = some_value;
         kernel.mains = mains;
+        let keeping = offered.is_some();
+        // An offer is matched against the cycles of the module, so they are
+        // found before typing. A module where that refuses a global takes
+        // nothing, and finds them after typing as a check with no offer
+        // does.
+        let mut early = None;
+        let mut taking = Vec::new();
+        if let Some(offered) = offered.filter(|offered| !offered.is_empty()) {
+            let mut none = Vec::new();
+            let cycles = cycles_of(&kernel, globals, &mut none);
+            if none.is_empty() {
+                taking = verdict::choose(
+                    &kernel,
+                    &cycles,
+                    globals,
+                    &self.refusals,
+                    &self.taken,
+                    offered,
+                );
+                early = Some(cycles);
+            }
+        }
+        let taken_at: BTreeMap<GlobalId, usize> = taking
+            .iter()
+            .enumerate()
+            .flat_map(|(at, take): (usize, &verdict::Taking)| {
+                take.globals().into_iter().map(move |id| (id, at))
+            })
+            .collect();
+        let mut runs: BTreeMap<GlobalId, verdict::Runs> = BTreeMap::new();
         let refusals = &mut self.refusals;
         let refused = |refusals: &[Refusal], id: GlobalId| refusals.iter().any(|r| r.global == id);
         // Typing comes first for every global: the rules of recursion of a
         // cycle read what typing learned in the branches of every member of
         // it.
         for &id in globals {
+            if let Some(&at) = taken_at.get(&id) {
+                if let Some(take) = taking.get_mut(at) {
+                    take.typed(&mut kernel.levels, id);
+                }
+                continue;
+            }
             if refused(refusals, id) {
                 continue;
             }
@@ -897,7 +1135,14 @@ impl Checking {
             }
             let first = kernel.levels.constraints().len();
             let made = kernel.levels.nodes();
-            match check_types(&mut kernel, id) {
+            let checked = if keeping {
+                let (checked, run) = verdict::traced(&mut kernel, |kernel| check_types(kernel, id));
+                runs.entry(id).or_default().typing = Some(run);
+                checked
+            } else {
+                check_types(&mut kernel, id)
+            };
+            match checked {
                 Ok(()) => {
                     level::pin_content(&mut kernel, id);
                     level::note_scheme(&mut kernel, id, first, made);
@@ -905,15 +1150,37 @@ impl Checking {
                 Err(refusal) => refusals.push(refusal),
             }
         }
-        let cycles = cycles_of(&kernel, globals, refusals);
+        let cycles = match early {
+            Some(cycles) => cycles,
+            None => cycles_of(&kernel, globals, refusals),
+        };
         for &id in globals {
+            if let Some(&at) = taken_at.get(&id) {
+                if let Some(take) = taking.get_mut(at) {
+                    take.rested(&mut kernel.levels, id);
+                }
+                continue;
+            }
             if refused(refusals, id) {
                 continue;
             }
-            if let Err(refusal) = check_rest(&mut kernel, &cycles, id) {
+            let checked = if keeping {
+                let (checked, run) =
+                    verdict::traced(&mut kernel, |kernel| check_rest(kernel, &cycles, id));
+                runs.entry(id).or_default().rest = Some(run);
+                checked
+            } else {
+                check_rest(&mut kernel, &cycles, id)
+            };
+            if let Err(refusal) = checked {
                 refusals.push(refusal);
             }
         }
+        if keeping {
+            let found = verdict::accepted(&kernel, &cycles, globals, refusals, &runs);
+            self.accepted.extend(found);
+        }
+        self.taken.extend(taken_at.keys().copied());
         self.globals.extend_from_slice(globals);
         self.kept = Some(kernel.keep());
     }
@@ -951,6 +1218,7 @@ impl Checking {
             kept,
             globals,
             mut refusals,
+            ..
         } = self;
         let mut kernel = Kernel::resume(store, signature, info, kept.unwrap_or_else(Kept::new));
         kernel.some_value = some_value;
@@ -1217,7 +1485,7 @@ pub fn mentions<S: Terms>(store: &S, signature: &Signature, id: GlobalId) -> Men
     let Some(decl) = signature.global(id) else {
         return Mentions::default();
     };
-    let terms: Vec<TermId> = [Some(decl.ty), decl.body].into_iter().flatten().collect();
+    let terms: Vec<TermId> = [Some(decl.ty), decl.body()].into_iter().flatten().collect();
     mentions_of(store, signature, terms)
 }
 
@@ -1278,13 +1546,48 @@ fn mentions_of<S: Terms>(store: &S, signature: &Signature, terms: Vec<TermId>) -
     found
 }
 
+/// Notes a read of what the tables of the checker say of the global `id`:
+/// its kind and whether it may not end. A verdict kept from this check holds
+/// only while they say the same.
+///
+/// # Cost
+///
+/// One read of a flag of the thread, and a bit set when reads are noted.
+pub(crate) fn note_info(id: GlobalId) {
+    lus_core::read_set::note(|| {
+        lus_core::read_set::Read::Derived(lus_core::read_set::Derived::Info, id)
+    });
+}
+
+/// The entry of `id` in the checker's table of what may not end, false past
+/// its end, with the read noted.
+///
+/// # Cost
+///
+/// One [`note_info`] and one index.
+pub(crate) fn listed_endless(info: &CheckInfo, id: GlobalId) -> bool {
+    note_info(id);
+    info.may_not_end.get(id.index() as usize) == Some(&true)
+}
+
+/// The entry of `id` in the checker's table of kinds, if it has one, with
+/// the read noted.
+///
+/// # Cost
+///
+/// One [`note_info`] and one index.
+pub(crate) fn listed_kind(info: &CheckInfo, id: GlobalId) -> Option<lus_core::check::Kind> {
+    note_info(id);
+    info.erased.get(id.index() as usize).copied()
+}
+
 /// The type former a global is bound to: its body is the former itself, or a
 /// function over the former's parameters that gives the former applied to
 /// them, as a `type` expression elaborates (`lang.md` 2.4).
 pub(crate) fn bound_type_con<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Option<TypeConId> {
     use lus_core::term::Term;
     let store = kernel.store;
-    let body = kernel.signature.global(id)?.body?;
+    let body = kernel.signature.global(id)?.body()?;
     let head = match store.term(body)? {
         Term::Lam(_, inner) => match store.term(inner)? {
             Term::App(head, _) => head,
@@ -1465,6 +1768,22 @@ mod tests {
             ),
             Ok(())
         );
+    }
+
+    #[test]
+    fn an_empty_program_passes_with_offers_and_keeps_nothing() {
+        let program = Program::new();
+        let (answer, accepted) = check_program_offered(
+            &program.store,
+            &program.signature,
+            &program.info,
+            &[],
+            &no_name,
+            &[],
+            Vec::new(),
+        );
+        assert_eq!(answer, Ok(()));
+        assert!(accepted.is_empty());
     }
 
     #[test]

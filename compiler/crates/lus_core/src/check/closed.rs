@@ -119,6 +119,17 @@ impl Table {
     /// some member reaches what never reduces. An answer that reaches a
     /// definition with no body yet is not kept, since the body may change it.
     fn facts<'r>(&mut self, cx: &Cx<'r>, id: GlobalId) -> Result<Facts, CoreError> {
+        crate::read_set::note(|| {
+            crate::read_set::Read::Derived(crate::read_set::Derived::Closed, id)
+        });
+        let was = crate::read_set::pause();
+        let found = self.facts_of(cx, id);
+        crate::read_set::resume(was);
+        found
+    }
+
+    /// What [`Table::facts`] answers, with nothing noted.
+    fn facts_of<'r>(&mut self, cx: &Cx<'r>, id: GlobalId) -> Result<Facts, CoreError> {
         if let Some(facts) = self.facts.get(&id) {
             return Ok(*facts);
         }
@@ -185,7 +196,7 @@ impl Table {
     /// mentions folded in, and what it mentions that has no final answer.
     fn pending<'r>(&self, cx: &Cx<'r>, id: GlobalId) -> Result<Pending, CoreError> {
         let decl = *cx.signature().global(id).ok_or(CoreError::BadId)?;
-        let mut node = match (decl.kind, decl.body) {
+        let mut node = match (decl.kind, decl.body()) {
             (GlobalKind::Extern, _) => Pending {
                 own: Facts {
                     may_not_end: false,
@@ -390,7 +401,7 @@ pub fn is_static_address<'r>(cx: &Cx<'r>, term: TermId) -> bool {
             Some(Term::Global(id)) => {
                 return cx.signature().global(id).is_some_and(|decl| {
                     decl.kind == GlobalKind::Extern
-                        && decl.body.is_none()
+                        && decl.lacks_body()
                         && !matches!(store.term(decl.ty), Some(Term::Pi(..)))
                 });
             }
@@ -466,7 +477,7 @@ pub fn is_static_address_value<'r>(
             Value::Rigid(Head::Global(id), spine) if spine.is_empty() => {
                 return Ok(cx.signature().global(*id).is_some_and(|decl| {
                     decl.kind == GlobalKind::Extern
-                        && decl.body.is_none()
+                        && decl.lacks_body()
                         && !matches!(cx.store().term(decl.ty), Some(Term::Pi(..)))
                 }));
             }

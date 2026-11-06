@@ -47,7 +47,7 @@ pub struct Rule {
 ///
 /// A few reads of the store: the type's telescope and its result.
 pub fn rule_of(signature: &Signature, store: &TermStore, id: GlobalId) -> Option<Rule> {
-    signature.global(id)?.body?;
+    signature.global(id)?.body()?;
     stated(signature, store, id)
 }
 

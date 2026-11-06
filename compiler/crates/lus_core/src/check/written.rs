@@ -29,14 +29,15 @@ use crate::term::{Binder, Form, Term};
 ///
 /// # Called by
 ///
-/// `lus_elab::top::universe_cycle`.
+/// `lus_elab::top::written_levels`, at the end of each statement, and
+/// `lus_elab::top::universe_cycle`, for a body no statement set.
 pub fn check_group<'r>(
     cx: &Cx<'r>,
     levels: &mut LevelGraph,
     group: &[GlobalId],
 ) -> Result<(), CoreError> {
     for &id in group {
-        let Some(body) = cx.signature().global(id).and_then(|decl| decl.body) else {
+        let Some(body) = cx.signature().global(id).and_then(|decl| decl.body()) else {
             continue;
         };
         let mut walk = Walk {

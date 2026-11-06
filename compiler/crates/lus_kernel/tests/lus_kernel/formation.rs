@@ -67,7 +67,7 @@ where
             let Some(decl) = cx.signature().global(probe).copied() else {
                 panic!("`probe` is not declared");
             };
-            let Some(body) = decl.body else {
+            let Some(body) = decl.body() else {
                 panic!("`probe` has no body");
             };
             let ty = eval(&mut kernel, &Env::new(), decl.ty)?;

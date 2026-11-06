@@ -11,6 +11,7 @@ workspace = true
 [dependencies]
 lus_core = { workspace = true }
 lus_decide = { workspace = true }
+lus_image = { workspace = true }
 num-bigint = { workspace = true }
 
 [dev-dependencies]

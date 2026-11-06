@@ -220,7 +220,7 @@ pub fn check_global<'r>(
     orders: &mut Orders,
     id: GlobalId,
 ) -> Result<Vec<CheckError>, CoreError> {
-    let Some(body) = cx.signature().global(id).ok_or(CoreError::BadId)?.body else {
+    let Some(body) = cx.signature().global(id).ok_or(CoreError::BadId)?.body() else {
         return Ok(Vec::new());
     };
     let mut walk = Walk {
@@ -468,7 +468,7 @@ impl<'r> Walk<'_, 'r> {
         let id = instance.0;
         let decl = *self.cx.signature().global(id).ok_or(CoreError::BadId)?;
         let Some(Term::Lam(telescope, body)) =
-            decl.body.and_then(|body| self.cx.store().term(body))
+            decl.body().and_then(|body| self.cx.store().term(body))
         else {
             return Ok(Vec::new());
         };
@@ -580,8 +580,10 @@ fn key_form<'r>(cx: &Cx<'r>, value: &Value<'r>, rec: u32) -> Result<Option<KeyFo
         Value::Ctor(id, args) => all(&args)?.map(|forms| KeyForm::Ctor(id, forms)),
         Value::TypeCon(id, args) => all(&args)?.map(|forms| KeyForm::TypeCon(id, forms)),
         Value::Tuple(_, fields) => all(&fields)?.map(KeyForm::Tuple),
-        Value::Nat(n) => Some(KeyForm::Nat(n.clone())),
-        Value::Integer(ty, bits) => Some(KeyForm::Integer(ty, bits)),
+        Value::Nat(n) => Some(KeyForm::Nat((*n).clone())),
+        forced @ Value::Integer(..) => forced
+            .as_integer()
+            .map(|(ty, bits)| KeyForm::Integer(ty, bits)),
         Value::Str(id) => Some(KeyForm::Str(id)),
         _ => None,
     })

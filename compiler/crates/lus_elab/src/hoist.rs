@@ -1075,6 +1075,7 @@ fn wrap<'r>(ctx: &mut Ctx<'_, 'r>, binding: &Binding, rest: TermId) -> Elab<'r, 
                 place: None,
                 of: None,
                 respects: None,
+                invert: None,
             });
             ctx.add(Term::Match(id), binding.origin)
         }

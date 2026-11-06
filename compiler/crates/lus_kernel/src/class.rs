@@ -552,31 +552,33 @@ pub fn class_of<S: Terms>(
     cx: &Context,
     ty: &Value,
 ) -> Result<Class4, Refusal> {
-    if let Some((_, class)) = kernel.closed_classes.get(&ty.address()) {
+    if let Some((_, class, reads)) = kernel.closed_classes.get(&ty.address())
+        && lus_core::read_set::replay(reads)
+    {
         return Ok(*class);
     }
     let kept = &mut kernel.last_classes;
-    if let Some(at) = kept
-        .iter()
-        .position(|(was, under, _)| was.same(ty) && under.same_locals(cx))
-    {
+    if let Some(at) = kept.iter().position(|(was, under, _, reads)| {
+        was.same(ty) && under.same_locals(cx) && lus_core::read_set::replay(reads)
+    }) {
         let found = kept.remove(at);
         let class = found.2;
         kept.insert(0, found);
         return Ok(class);
     }
-    let class = Walk::new(kernel, false).class_of(cx, ty)?;
+    let (class, reads) = lus_core::read_set::capture(|| Walk::new(kernel, false).class_of(cx, ty));
+    let class = class?;
     // A type that mentions no variable reads no local, so its class holds
     // in every context.
     if ty.known_reach().is_some_and(|reach| reach.within(Lvl(0))) {
         kernel
             .closed_classes
-            .insert(ty.address(), (ty.clone(), class));
+            .insert(ty.address(), (ty.clone(), class, reads));
         return Ok(class);
     }
     let kept = &mut kernel.last_classes;
     kept.truncate(CLASSES_KEPT - 1);
-    kept.insert(0, (ty.clone(), cx.clone(), class));
+    kept.insert(0, (ty.clone(), cx.clone(), class, reads));
     Ok(class)
 }
 
@@ -820,15 +822,20 @@ pub fn kind_of_global<S: Terms>(
     id: GlobalId,
     at: Origin,
 ) -> Result<Option<Kind>, Refusal> {
-    if let Some(&known) = kernel.function_kinds.get(&id) {
-        return Ok(known);
+    if let Some((known, reads)) = kernel.function_kinds.get(&id)
+        && lus_core::read_set::replay(reads)
+    {
+        return Ok(*known);
     }
-    let Some(decl) = kernel.signature.global(id).copied() else {
-        return Err(kernel.refuse(at, Why::Malformed));
-    };
-    let ty = crate::eval::eval(kernel, &Env::new(), decl.ty)?;
-    let kind = kind_of_function(kernel, &Context::new(), &ty)?;
-    kernel.function_kinds.insert(id, kind);
+    let (kind, reads) = lus_core::read_set::capture(|| {
+        let Some(decl) = kernel.signature.global(id).copied() else {
+            return Err(kernel.refuse(at, Why::Malformed));
+        };
+        let ty = crate::eval::eval(kernel, &Env::new(), decl.ty)?;
+        kind_of_function(kernel, &Context::new(), &ty)
+    });
+    let kind = kind?;
+    kernel.function_kinds.insert(id, (kind, reads));
     Ok(kind)
 }
 
@@ -1514,7 +1521,7 @@ impl<S: Terms> Walk<'_, '_, S> {
         // A declared type written as function types that end in a sort ends
         // in that sort at any arguments, so it is read off the terms.
         if let Some(sort) = written_sort(self.kernel, decl.ty, spine) {
-            return Ok(match decl.body {
+            return Ok(match decl.body() {
                 None => of_declared_sort(sort),
                 Some(_) => of_sort(sort),
             });
@@ -1523,7 +1530,7 @@ impl<S: Terms> Walk<'_, '_, S> {
         let head = Value::new(ValueKind::Global(id, Few::new()));
         // A projection of a declared value is read as a variable is: only
         // the declared type or former itself states its class.
-        let states = decl.body.is_none() && spine.iter().all(|elim| matches!(elim, Elim::App(_)));
+        let states = decl.lacks_body() && spine.iter().all(|elim| matches!(elim, Elim::App(_)));
         self.ending_sort(cx, &head, &ty, spine, states)
     }
 
@@ -1580,7 +1587,7 @@ impl<S: Terms> Walk<'_, '_, S> {
                         .kernel
                         .signature
                         .global(*head)
-                        .is_some_and(|decl| decl.body.is_some())
+                        .is_some_and(|decl| decl.has_body())
             }
             ValueKind::Fix(..) => true,
             _ => false,
@@ -1945,7 +1952,10 @@ impl<S: Terms> Walk<'_, '_, S> {
     /// is raised by its fields (`lang.md` 2.4).
     fn formula(&mut self, id: TypeConId) -> Result<Formula, Refusal> {
         let key = (id, self.through);
-        if let Some(formula) = self.kernel.formulas.get(&key) {
+        if let Some((formula, reads)) = self.kernel.formulas.get(&key)
+            && lus_core::read_set::replay(reads)
+        {
+            lus_core::read_set::note(|| lus_core::read_set::Read::TypeCon(id));
             return Ok(formula.clone());
         }
         if let Some(at) = self.in_progress.iter().position(|other| *other == id) {
@@ -1964,7 +1974,8 @@ impl<S: Terms> Walk<'_, '_, S> {
         let own = self.in_progress.len();
         let outer_touched = self.touched.take();
         self.in_progress.push(id);
-        let computed = self.formula_of_ctors(id, params, &ctors);
+        let (computed, reads) =
+            lus_core::read_set::capture(|| self.formula_of_ctors(id, params, &ctors));
         self.in_progress.pop();
         let touched = self.touched.take();
         // A formula that read a former further out than this one read it at
@@ -1977,7 +1988,7 @@ impl<S: Terms> Walk<'_, '_, S> {
         };
         let formula = computed?;
         if reached_out.is_none() {
-            self.kernel.formulas.insert(key, formula.clone());
+            self.kernel.formulas.insert(key, (formula.clone(), reads));
         }
         Ok(formula)
     }
@@ -2459,7 +2470,7 @@ fn simplify(formula: Formula) -> Formula {
 
 /// The formulas of the formers asked about so far, by former and by whether
 /// a `ghost type` is read by its fields, as inside a value held `tracked`.
-pub type Formulas = BTreeMap<(TypeConId, bool), Formula>;
+pub type Formulas = BTreeMap<(TypeConId, bool), (Formula, lus_core::read_set::Kept)>;
 
 #[cfg(test)]
 mod tests {

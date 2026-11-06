@@ -1,0 +1,15 @@
+error[LUS2001]: type mismatch: expected `Eq(cast(value = v), v)`, found `Eq(cast(value = v), cast(value = v))`
+ --> compiler/tests/elab/fail/a_cast_along_a_proof_of_two_values_waits_on_it/main.lus:8:5
+  |
+8 |     .Refl   //~ ERROR LUS2001
+  |     ^^^^^
+  = expected: Eq(cast(value = v), v)
+  = found: Eq(cast(value = v), cast(value = v))
+  = difference: at = argument 2, the scrutinee, expected = v, found = p
+note: the equation section 3.4 could not prove: `Eq(cast(value = v), v)`
+ --> compiler/tests/elab/fail/a_cast_along_a_proof_of_two_values_waits_on_it/main.lus:8:5
+note: this hole has to prove `Eq(cast(value = v), v)`, and these numbers break it
+ --> compiler/tests/elab/fail/a_cast_along_a_proof_of_two_values_waits_on_it/main.lus:8:5
+note: counterexample: a = 0, b = 0, cast(value = v) = 0, v = 1
+ --> compiler/tests/elab/fail/a_cast_along_a_proof_of_two_values_waits_on_it/main.lus:8:5
+1 error

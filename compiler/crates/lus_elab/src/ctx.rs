@@ -159,8 +159,11 @@ pub enum LocalKind<'r> {
     /// The self name of the enclosing function.
     SelfFunction(SelfFunction),
     /// The name of the enclosing `loop`, which is only legal as the callee of
-    /// a call (`lang.md` 2.14). Loop elaboration creates one.
-    SelfLoop(SelfLoopData<'r>),
+    /// a call (`lang.md` 2.14). Loop elaboration creates one. Its data is
+    /// the largest of any kind and few locals have it, so it is shared: it
+    /// takes eight bytes in every local, and a copy of a scope copies a
+    /// count.
+    SelfLoop(Rc<SelfLoopData<'r>>),
     /// A name a block binds to a module, or to a name of a module, which the
     /// resolver reads and no term holds (`lang.md` 2.9).
     FromModule(FromModule),
@@ -376,8 +379,10 @@ pub struct Local<'r> {
     /// For a local of type `constant T` (`lang.md` 2.15), a constant, which a
     /// write gives a new value in the checker: its value as written, before
     /// a literal where a type names it is the list of its full cells
-    /// (2.10). `.pointer` of it is the address of that value.
-    pub constant: Option<Value<'r>>,
+    /// (2.10). `.pointer` of it is the address of that value. Few locals are
+    /// constants, so the value sits in the region and the local holds a
+    /// reference to it.
+    pub constant: Option<lus_core::region::Ref<'r, Value<'r>>>,
     /// True for a variable of the program: a binder held at `linear` or `free` and
     /// no key (`lang.md` 2.15). Evaluation is told of each, since a function
     /// value stuck on one is not closed (rule 6 of `lang.md` 1.3).
@@ -822,6 +827,80 @@ pub struct Definition {
     pub global: Option<GlobalId>,
 }
 
+/// The kind of a node of a tree. Each kind numbers its nodes apart, so each
+/// has its own table of origins.
+#[derive(Clone, Copy, Debug)]
+enum NodeKind {
+    Expr,
+    Pat,
+    Stmt,
+}
+
+/// The tables of origins of one tree, one for each kind of node.
+type NodeTables = [Vec<Origin>; 3];
+
+impl NodeKind {
+    /// The table of this kind among those of a tree.
+    fn table(self, tables: &NodeTables) -> &Vec<Origin> {
+        let [exprs, pats, stmts] = tables;
+        match self {
+            NodeKind::Expr => exprs,
+            NodeKind::Pat => pats,
+            NodeKind::Stmt => stmts,
+        }
+    }
+
+    /// [`NodeKind::table`], to write.
+    fn table_mut(self, tables: &mut NodeTables) -> &mut Vec<Origin> {
+        let [exprs, pats, stmts] = tables;
+        match self {
+            NodeKind::Expr => exprs,
+            NodeKind::Pat => pats,
+            NodeKind::Stmt => stmts,
+        }
+    }
+}
+
+/// The key of a node of a tree: the tree ([`Ctx::tree_key`]), the kind of
+/// node and its index.
+type NodeKey = (u32, NodeKind, u32);
+
+/// The origin made for each node, one table for each tree and kind of node,
+/// at the index of the node. The indexes of a tree are dense, so a lookup is
+/// one hash of the tree and one index. [`Origin::CHECKER`], which no place in
+/// the source has, stands for a node given none yet.
+#[derive(Default)]
+struct NodeOrigins(IdMap<u32, NodeTables>);
+
+impl NodeOrigins {
+    fn get(&self, (tree, kind, index): NodeKey) -> Option<Origin> {
+        let tables = self.0.get(&tree)?;
+        let found = *kind.table(tables).get(index as usize)?;
+        (!found.is_checker()).then_some(found)
+    }
+
+    fn insert(&mut self, (tree, kind, index): NodeKey, origin: Origin) {
+        let table = kind.table_mut(self.0.entry(tree).or_default());
+        let at = index as usize;
+        if table.len() <= at {
+            table.resize(at + 1, Origin::CHECKER);
+        }
+        if let Some(slot) = table.get_mut(at) {
+            *slot = origin;
+        }
+    }
+
+    fn remove(&mut self, (tree, kind, index): NodeKey) {
+        let slot = self
+            .0
+            .get_mut(&tree)
+            .and_then(|tables| kind.table_mut(tables).get_mut(index as usize));
+        if let Some(slot) = slot {
+            *slot = Origin::CHECKER;
+        }
+    }
+}
+
 /// Where one `Origin` points: the place in the source, and the definition that
 /// was being elaborated, which is what a universe cycle names (LUS2006). A
 /// site made for a node of a tree holds the node's key, which a rewind that
@@ -830,7 +909,74 @@ pub struct Definition {
 struct OriginSite {
     loc: Loc,
     definition: Option<u32>,
-    key: Option<(u32, u8, u32)>,
+    key: Option<NodeKey>,
+}
+
+/// The sites of the holes a decision may still read: those of the statement
+/// being elaborated. A site is numbered in the whole run, and every method
+/// takes and gives that number. The sites of the statements before were
+/// decided with them and are gone with their regions; `before` counts them,
+/// and no number below it is ever asked for.
+#[derive(Clone, Copy)]
+pub struct HoleSites<'a, 'r> {
+    before: usize,
+    live: &'a [HoleSite<'r>],
+}
+
+impl<'a, 'r> HoleSites<'a, 'r> {
+    /// The sites `live`, the first of them numbered `before`.
+    pub(crate) fn new(before: usize, live: &'a [HoleSite<'r>]) -> HoleSites<'a, 'r> {
+        HoleSites { before, live }
+    }
+
+    /// No site, for a decision that reads none.
+    pub(crate) fn none() -> HoleSites<'a, 'r> {
+        HoleSites::new(0, &[])
+    }
+
+    /// How many sites the run has made.
+    pub fn len(&self) -> usize {
+        self.before + self.live.len()
+    }
+
+    /// True when the run has made no site.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The site numbered `at`, while its statement is elaborated.
+    pub fn get(&self, at: usize) -> Option<&'a HoleSite<'r>> {
+        debug_assert!(at >= self.before, "site {at} is of a statement before");
+        self.live.get(at - self.before)
+    }
+
+    /// The sites from the one numbered `first` on, each with its number.
+    ///
+    /// # Cost
+    ///
+    /// Constant to make; each site is one step of the iterator.
+    pub fn since(self, first: usize) -> impl DoubleEndedIterator<Item = (usize, &'a HoleSite<'r>)> {
+        debug_assert!(
+            first >= self.before,
+            "site {first} is of a statement before"
+        );
+        let live = self.live.get(first - self.before..).unwrap_or(&[]);
+        HoleSites::new(first, live).iter()
+    }
+
+    /// The sites of the statement, each with its number, in the order they
+    /// were made.
+    ///
+    /// # Cost
+    ///
+    /// Constant to make; each site is one step of the iterator.
+    pub fn iter(self) -> impl DoubleEndedIterator<Item = (usize, &'a HoleSite<'r>)> {
+        let before = self.before;
+        self.live
+            .iter()
+            .enumerate()
+            .map(move |(at, site)| (before + at, site))
+    }
 }
 
 /// A renaming from the context into the binders of a metavariable: which
@@ -844,32 +990,6 @@ pub(crate) struct Abstraction<'r> {
 }
 
 impl<'r> HoleSite<'r> {
-    /// The site over another region: what it read of its scope is left
-    /// behind, as [`HoleSite::forget_scope`] lets go of it.
-    ///
-    /// # Cost
-    ///
-    /// Constant: each part is moved or started empty.
-    fn rebrand<'q>(self) -> HoleSite<'q> {
-        HoleSite {
-            locals: Vec::new(),
-            defs: SavedDefs::default(),
-            env: Env::empty(),
-            defs_at: Vec::new(),
-            hypotheses: Vec::new(),
-            limits: Vec::new(),
-            uses: Vec::new(),
-            meta: self.meta,
-            origin: self.origin,
-            depth: self.depth,
-            arity: self.arity,
-            binders: self.binders,
-            asked_by: self.asked_by,
-            read: self.read,
-            settled: self.settled,
-        }
-    }
-
     /// Lets go of what the site copied of its scope, once the hole is
     /// decided for good: the locals, the definitions, the environment, the
     /// hypotheses and the uses. What says where the hole is and which
@@ -1046,6 +1166,9 @@ pub struct Checkpoint<'r> {
     /// Whether a request of the end being made was answered by an `Exited`:
     /// one answered since is undone with the request.
     stopped: bool,
+    /// How many bodies the cache saw begun: what it took or noted of a body
+    /// begun since is dropped with the body.
+    cache_bodies: u64,
 }
 
 /// An expression of the source, by its module and its place in the tree,
@@ -1056,6 +1179,18 @@ pub struct Checkpoint<'r> {
 pub struct SourceExpr {
     module: u32,
     expr: u32,
+}
+
+impl SourceExpr {
+    /// The tree and the place in it.
+    pub(crate) fn parts(self) -> (u32, u32) {
+        (self.module, self.expr)
+    }
+
+    /// The expression at `expr` of the tree `module`.
+    pub(crate) fn from_parts(module: u32, expr: u32) -> SourceExpr {
+        SourceExpr { module, expr }
+    }
 }
 
 /// A binder a call left out, by the metavariable that stands for it: what
@@ -1143,13 +1278,17 @@ pub struct Ctx<'s, 'r> {
     print_scopes: RefCell<Vec<(Vec<Name>, Rc<PrintScope>)>>,
     position: Position,
     origins: Vec<OriginSite>,
-    origin_of: BTreeMap<(u32, u8, u32), Origin>,
+    origin_of: NodeOrigins,
     definitions: Vec<Definition>,
     definition: Option<u32>,
     /// The first metavariable of the definition being elaborated. Every
     /// unknown an error or a dump of it shows is numbered from this one.
     meta_base: u32,
+    /// The sites of the holes of the statement being elaborated, numbered
+    /// from `sites_before` ([`HoleSites`]).
     hole_sites: Vec<HoleSite<'r>>,
+    /// How many sites the statements before made.
+    sites_before: usize,
     /// True when the goal of every hole the checker decides is asked where
     /// the hole is made too. Only a test sets it.
     asks_holes_in_place: bool,
@@ -1460,6 +1599,9 @@ pub struct Ctx<'s, 'r> {
     /// What the checker learned of each async function of the run, by its
     /// module and its `async` node (`lang.md` 2.5).
     machines: BTreeMap<(ModuleId, ExprId), crate::machine::Machine<'s>>,
+    /// What the run knows of its statements for the entries of bodies, when
+    /// the driver gave the run a cache ([`Ctx::use_cache`]).
+    cache: Option<Box<crate::cache::State>>,
 }
 
 impl<'s, 'r> Ctx<'s, 'r> {
@@ -1485,11 +1627,12 @@ impl<'s, 'r> Ctx<'s, 'r> {
             print_scopes: RefCell::new(Vec::new()),
             position: Position::Runtime,
             origins: Vec::new(),
-            origin_of: BTreeMap::new(),
+            origin_of: NodeOrigins::default(),
             definitions: Vec::new(),
             definition: None,
             meta_base: 0,
             hole_sites: Vec::new(),
+            sites_before: 0,
             first_hole_site: 0,
             found_holes: Vec::new(),
             holes_decided: false,
@@ -1591,11 +1734,12 @@ impl<'s, 'r> Ctx<'s, 'r> {
             by_text: BTreeMap::new(),
             lowered: None,
             machines: BTreeMap::new(),
+            cache: None,
         };
         // The core tells a some-type by the name of its value
         // (`lang.md` 2.13).
         let value = ctx.made_name(lus_core::term::SOME_VALUE);
-        ctx.cx.signature_mut().builtins_mut().some_value = Some(value);
+        ctx.cx.signature_mut().set_some_value(value);
         ctx
     }
 
@@ -1632,7 +1776,10 @@ impl<'s, 'r> Ctx<'s, 'r> {
             definitions: self.definitions,
             definition: self.definition,
             meta_base: self.meta_base,
-            hole_sites: self.hole_sites.into_iter().map(HoleSite::rebrand).collect(),
+            // A statement is elaborated in a region of its own, and its holes
+            // are decided before it ends: their sites go with the region.
+            hole_sites: Vec::new(),
+            sites_before: self.sites_before + self.hole_sites.len(),
             first_hole_site: self.first_hole_site,
             found_holes: self.found_holes,
             holes_decided: self.holes_decided,
@@ -1733,7 +1880,24 @@ impl<'s, 'r> Ctx<'s, 'r> {
             by_text: self.by_text,
             lowered: self.lowered,
             machines: self.machines,
+            cache: self.cache,
         }
+    }
+
+    /// Takes from and keeps into `cache` from here on: what the run knows
+    /// of its statements starts empty.
+    pub(crate) fn use_cache(&mut self, cache: std::rc::Rc<crate::cache::Cache>) {
+        self.cache = crate::cache::State::new(cache);
+    }
+
+    /// What the run knows of its statements for the entries of bodies.
+    pub(crate) fn cache(&self) -> Option<&crate::cache::State> {
+        self.cache.as_deref()
+    }
+
+    /// The same, to change.
+    pub(crate) fn cache_mut(&mut self) -> Option<&mut crate::cache::State> {
+        self.cache.as_deref_mut()
     }
 
     // ---- the session -------------------------------------------------------
@@ -2047,6 +2211,15 @@ impl<'s, 'r> Ctx<'s, 'r> {
         name
     }
 
+    /// How many async functions the run holds: a statement taken whole
+    /// adds none. The other tables a statement adds to beside the
+    /// signature are made again with what it made (the types, the facts
+    /// read of tokens), or read only inside it (the names of the `type`s of
+    /// its blocks).
+    pub(crate) fn machine_count(&self) -> usize {
+        self.machines.len()
+    }
+
     /// The name a binding the checker made carries. It prints as `_`.
     pub fn no_name(&self) -> Name {
         Name(0)
@@ -2110,6 +2283,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
     /// the scope.
     pub fn mark_constant(&mut self, written: Value<'r>) {
         self.scope_edits += 1;
+        let written = self.cx.region().alloc(written);
         if let Some(local) = self.last_local_mut() {
             local.constant = Some(written);
         }
@@ -2175,12 +2349,12 @@ impl<'s, 'r> Ctx<'s, 'r> {
     ///
     /// # Cost
     ///
-    /// One lookup of the span of the node and one lookup in a map by key:
-    /// logarithmic in the number of origins made. A node seen the first time
-    /// makes one origin.
+    /// Constant: one lookup of the span of the node and one of its origin
+    /// in the table of its tree. A node seen the first time makes one
+    /// origin.
     pub fn origin_of_expr(&mut self, expr: ExprId) -> Origin {
         let span = self.ast().map_or(Span::empty(0), |ast| ast.expr_span(expr));
-        let key = (self.tree_key(), 0, index_of(expr.index()));
+        let key = (self.tree_key(), NodeKind::Expr, index_of(expr.index()));
         self.origin(key, span)
     }
 
@@ -2188,12 +2362,12 @@ impl<'s, 'r> Ctx<'s, 'r> {
     ///
     /// # Cost
     ///
-    /// One lookup of the span of the node and one lookup in a map by key:
-    /// logarithmic in the number of origins made. A node seen the first time
-    /// makes one origin.
+    /// Constant: one lookup of the span of the node and one of its origin
+    /// in the table of its tree. A node seen the first time makes one
+    /// origin.
     pub fn origin_of_pat(&mut self, pat: PatId) -> Origin {
         let span = self.ast().map_or(Span::empty(0), |ast| ast.pat_span(pat));
-        let key = (self.tree_key(), 1, index_of(pat.index()));
+        let key = (self.tree_key(), NodeKind::Pat, index_of(pat.index()));
         self.origin(key, span)
     }
 
@@ -2201,12 +2375,12 @@ impl<'s, 'r> Ctx<'s, 'r> {
     ///
     /// # Cost
     ///
-    /// One lookup of the span of the node and one lookup in a map by key:
-    /// logarithmic in the number of origins made. A node seen the first time
-    /// makes one origin.
+    /// Constant: one lookup of the span of the node and one of its origin
+    /// in the table of its tree. A node seen the first time makes one
+    /// origin.
     pub fn origin_of_stmt(&mut self, stmt: StmtId) -> Origin {
         let span = self.ast().map_or(Span::empty(0), |ast| ast.stmt_span(stmt));
-        let key = (self.tree_key(), 2, index_of(stmt.index()));
+        let key = (self.tree_key(), NodeKind::Stmt, index_of(stmt.index()));
         self.origin(key, span)
     }
 
@@ -2296,9 +2470,9 @@ impl<'s, 'r> Ctx<'s, 'r> {
         self.module.index() | (tree << 16)
     }
 
-    fn origin(&mut self, key: (u32, u8, u32), span: Span) -> Origin {
-        if let Some(found) = self.origin_of.get(&key) {
-            return *found;
+    fn origin(&mut self, key: NodeKey, span: Span) -> Origin {
+        if let Some(found) = self.origin_of.get(key) {
+            return found;
         }
         let made = self.new_origin(span);
         if let Some(site) = self.origins.last_mut() {
@@ -2775,7 +2949,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             level,
             ty,
             mark: None,
-            kind: LocalKind::SelfLoop(data),
+            kind: LocalKind::SelfLoop(Rc::new(data)),
             anonymous: None,
             key: false,
             known: false,
@@ -5122,7 +5296,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
     /// are, the solutions, the rewrites of the store and the levels.
     fn hole_stamp(&self) -> HoleStamp {
         (
-            self.hole_sites.len(),
+            self.sites().len(),
             self.cx.metas().changes(),
             self.cx.store().rewrites(),
             self.levels.edge_count(),
@@ -5150,6 +5324,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
                 cx,
                 levels,
                 hole_sites,
+                sites_before,
                 tries,
                 found_holes,
                 hole_budget,
@@ -5162,14 +5337,20 @@ impl<'s, 'r> Ctx<'s, 'r> {
                 types,
                 ..
             } = self;
-            let mut holes = Decide::new(hole_sites, found_holes, texts, base, tries.clone())
-                .naming(crate::print::ModulePrefixes::of(
-                    session, *module, items, types,
-                ))
-                .within(*hole_budget)
-                .reporting(*reports_holes)
-                .keeping(hole_reads)
-                .searching(measures);
+            let mut holes = Decide::new(
+                HoleSites::new(*sites_before, hole_sites),
+                found_holes,
+                texts,
+                base,
+                tries.clone(),
+            )
+            .naming(crate::print::ModulePrefixes::of(
+                session, *module, items, types,
+            ))
+            .within(*hole_budget)
+            .reporting(*reports_holes)
+            .keeping(hole_reads)
+            .searching(measures);
             let solved = crate::unify::HoleSolver::solve(&mut holes, cx, levels, meta);
             self.put_back(here);
             if solved? {
@@ -5275,6 +5456,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             cx,
             levels,
             hole_sites,
+            sites_before,
             tries,
             found_holes,
             hole_budget,
@@ -5287,17 +5469,23 @@ impl<'s, 'r> Ctx<'s, 'r> {
             types,
             ..
         } = self;
-        let mut holes = Decide::new(hole_sites, found_holes, texts, base, tries.clone())
-            .naming(crate::print::ModulePrefixes::of(
-                session, *module, items, types,
-            ))
-            .within(*hole_budget)
-            .reporting(*reports_holes)
-            .quiet(quiet)
-            .keeping(hole_reads)
-            .staged(stages)
-            .reading_on(binders)
-            .searching(measures);
+        let mut holes = Decide::new(
+            HoleSites::new(*sites_before, hole_sites),
+            found_holes,
+            texts,
+            base,
+            tries.clone(),
+        )
+        .naming(crate::print::ModulePrefixes::of(
+            session, *module, items, types,
+        ))
+        .within(*hole_budget)
+        .reporting(*reports_holes)
+        .quiet(quiet)
+        .keeping(hole_reads)
+        .staged(stages)
+        .reading_on(binders)
+        .searching(measures);
         let answered = holes.ask(cx, levels, closed, site);
         let binders = holes.take_binders();
         self.put_back(here);
@@ -5333,6 +5521,11 @@ impl<'s, 'r> Ctx<'s, 'r> {
         self.reports_holes = true;
     }
 
+    /// Whether the decided holes are reported ([`Ctx::report_holes`]).
+    pub fn reports_holes(&self) -> bool {
+        self.reports_holes
+    }
+
     /// What each hole answered where it was made, in the order they were
     /// made, when [`Ctx::ask_holes_in_place`] was called.
     pub fn asked_in_place(&self) -> &[(Origin, Asked)] {
@@ -5352,9 +5545,14 @@ impl<'s, 'r> Ctx<'s, 'r> {
         crate::holes::decides_a_hole(&self.cx, ty, 0).is_some()
     }
 
-    /// Every `_` of the source, in the order they were written.
-    pub fn hole_sites(&self) -> &[HoleSite<'r>] {
-        &self.hole_sites
+    /// Every `_` of the statement being elaborated, in the order they were
+    /// written, numbered in the whole run.
+    pub fn hole_sites(&self) -> HoleSites<'_, 'r> {
+        self.sites()
+    }
+
+    fn sites(&self) -> HoleSites<'_, 'r> {
+        HoleSites::new(self.sites_before, &self.hole_sites)
     }
 
     /// Every proof hole the run decided or failed to decide, in the order
@@ -5521,7 +5719,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             .iter()
             .rev()
             .find(|local| local.level == level && local.kind.binds())
-            .and_then(|local| local.constant)
+            .and_then(|local| local.constant.map(|constant| *constant.get()))
     }
 
     /// Puts off a literal whose integer type is not fixed yet.
@@ -6067,9 +6265,15 @@ impl<'s, 'r> Ctx<'s, 'r> {
     pub fn written_at(&self, origin: Origin) -> Option<SourceExpr> {
         let at = usize::try_from(origin.0.checked_sub(1)?).ok()?;
         match self.origins.get(at)?.key? {
-            (module, 0, expr) => Some(SourceExpr { module, expr }),
+            (module, NodeKind::Expr, expr) => Some(SourceExpr { module, expr }),
             _ => None,
         }
+    }
+
+    /// The recursions the attempt being made gives a fuel, as
+    /// [`Ctx::set_fuelled`] set them.
+    pub(crate) fn fuelled_sites(&self) -> Vec<SourceExpr> {
+        self.fuelled.keys().copied().collect()
     }
 
     /// The expression of the tree being elaborated, the module's or one the
@@ -6132,6 +6336,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             cx,
             levels,
             hole_sites,
+            sites_before,
             tries,
             found_holes,
             hole_budget,
@@ -6144,13 +6349,19 @@ impl<'s, 'r> Ctx<'s, 'r> {
             types,
             ..
         } = self;
-        let mut holes = Decide::new(hole_sites, found_holes, texts, base, tries.clone())
-            .naming(crate::print::ModulePrefixes::of(
-                session, *module, items, types,
-            ))
-            .within(*hole_budget)
-            .reporting(*reports_holes)
-            .keeping(hole_reads);
+        let mut holes = Decide::new(
+            HoleSites::new(*sites_before, hole_sites),
+            found_holes,
+            texts,
+            base,
+            tries.clone(),
+        )
+        .naming(crate::print::ModulePrefixes::of(
+            session, *module, items, types,
+        ))
+        .within(*hole_budget)
+        .reporting(*reports_holes)
+        .keeping(hole_reads);
         Ok(holes.attempt(cx, levels, sites)?)
     }
 
@@ -6224,6 +6435,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             levels,
             unifier,
             hole_sites,
+            sites_before,
             tries,
             found_holes,
             hole_budget,
@@ -6236,13 +6448,19 @@ impl<'s, 'r> Ctx<'s, 'r> {
             types,
             ..
         } = self;
-        let mut holes = Decide::new(hole_sites, found_holes, texts, base, tries.clone())
-            .naming(crate::print::ModulePrefixes::of(
-                session, *module, items, types,
-            ))
-            .within(*hole_budget)
-            .reporting(*reports_holes)
-            .keeping(hole_reads);
+        let mut holes = Decide::new(
+            HoleSites::new(*sites_before, hole_sites),
+            found_holes,
+            texts,
+            base,
+            tries.clone(),
+        )
+        .naming(crate::print::ModulePrefixes::of(
+            session, *module, items, types,
+        ))
+        .within(*hole_budget)
+        .reporting(*reports_holes)
+        .keeping(hole_reads);
         let ended = unifier.decide(cx, levels, &mut AtEnd(&mut holes));
         // A hole that was not decided leaves its metavariable unsolved, so the
         // unifier answers `Unsolved` for the very hole that has a better error
@@ -6300,10 +6518,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             return None;
         }
         let mut sites: Vec<(Loc, usize)> = Vec::new();
-        for at in self.first_hole_site..self.hole_sites.len() {
-            let Some(site) = self.hole_sites.get(at) else {
-                continue;
-            };
+        for (at, site) in self.sites().since(self.first_hole_site) {
             if !matches!(site.asked_by, Some(AskedBy::Cast(_))) {
                 continue;
             }
@@ -6320,7 +6535,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
         sites.sort_by_key(|(loc, at)| (*loc, *at));
         let metas: Vec<MetaId> = sites
             .iter()
-            .filter_map(|(_, at)| self.hole_sites.get(*at).and_then(|site| site.meta))
+            .filter_map(|(_, at)| self.sites().get(*at).and_then(|site| site.meta))
             .collect();
         let base = self.meta_base;
         let first_hole = self.found_holes.len();
@@ -6328,6 +6543,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             cx,
             levels,
             hole_sites,
+            sites_before,
             tries,
             found_holes,
             hole_budget,
@@ -6340,13 +6556,19 @@ impl<'s, 'r> Ctx<'s, 'r> {
             types,
             ..
         } = self;
-        let mut holes = Decide::new(hole_sites, found_holes, texts, base, tries.clone())
-            .naming(crate::print::ModulePrefixes::of(
-                session, *module, items, types,
-            ))
-            .within(*hole_budget)
-            .reporting(*reports_holes)
-            .keeping(hole_reads);
+        let mut holes = Decide::new(
+            HoleSites::new(*sites_before, hole_sites),
+            found_holes,
+            texts,
+            base,
+            tries.clone(),
+        )
+        .naming(crate::print::ModulePrefixes::of(
+            session, *module, items, types,
+        ))
+        .within(*hole_budget)
+        .reporting(*reports_holes)
+        .keeping(hole_reads);
         // The error may leave a `match` branch with what it defined still in
         // force. The casts are decided as at the end of the definition, with
         // no such definition: what a branch says holds in it alone
@@ -6495,7 +6717,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             definition: self.definition,
             current: self.definition().copied(),
             meta_base: self.meta_base,
-            hole_sites: self.hole_sites.len(),
+            hole_sites: self.sites().len(),
             asked_in_place: self.asked_in_place.len(),
             first_hole_site: self.first_hole_site,
             found_holes: self.found_holes.len(),
@@ -6521,6 +6743,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             pending_units: self.pending_units.clone(),
             memory: self.memory.clone(),
             stopped: self.stopped.is_some(),
+            cache_bodies: self.cache.as_ref().map_or(0, |state| state.bodies()),
         }
     }
 
@@ -6670,9 +6893,13 @@ impl<'s, 'r> Ctx<'s, 'r> {
             pending_units,
             memory,
             stopped,
+            cache_bodies,
         } = checkpoint;
         if !stopped {
             self.stopped = None;
+        }
+        if let Some(state) = self.cache.as_deref_mut() {
+            state.rewound(cache_bodies);
         }
         self.tries.go_back(tries);
         self.spellings = spellings;
@@ -6740,7 +6967,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
         // its site, so the keys to drop are those of the sites dropped.
         for site in self.origins.drain(origins.min(self.origins.len())..) {
             if let Some(key) = site.key {
-                self.origin_of.remove(&key);
+                self.origin_of.remove(key);
             }
         }
         self.definitions.truncate(definitions);
@@ -6752,7 +6979,13 @@ impl<'s, 'r> Ctx<'s, 'r> {
             *slot = current;
         }
         self.meta_base = meta_base;
-        self.hole_sites.truncate(hole_sites);
+        // A checkpoint is taken in the region of its statement, so it never
+        // reaches back past the sites of the statements before.
+        debug_assert!(
+            hole_sites >= self.sites_before,
+            "a checkpoint reaches back past the sites of the statements before"
+        );
+        self.hole_sites.truncate(hole_sites - self.sites_before);
         self.asked_in_place.truncate(asked_in_place);
         self.first_hole_site = first_hole_site;
         self.found_holes.truncate(found_holes);
@@ -6954,12 +7187,12 @@ impl<'s, 'r> Ctx<'s, 'r> {
 
     /// The binders of the source by the place of their types, and the calls
     /// through a binder declared `= _` read so far.
-    pub(crate) fn sites(&self) -> &crate::edits::Sites {
+    pub(crate) fn binder_sites(&self) -> &crate::edits::Sites {
         &self.sites
     }
 
     /// The same, to add to.
-    pub(crate) fn sites_mut(&mut self) -> &mut crate::edits::Sites {
+    pub(crate) fn binder_sites_mut(&mut self) -> &mut crate::edits::Sites {
         &mut self.sites
     }
 
@@ -7127,7 +7360,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
         // and they read terms of its own (`lang.md` 2.15, section 8).
         self.const_sites.clear();
         self.key_sites.clear();
-        self.first_hole_site = self.hole_sites.len();
+        self.first_hole_site = self.sites().len();
         self.holes_decided = false;
         let at = u32::try_from(self.definitions.len().saturating_sub(1)).unwrap_or(u32::MAX);
         self.definition = Some(at);
@@ -7168,7 +7401,9 @@ impl<'s, 'r> Ctx<'s, 'r> {
         }
     }
 
-    /// Declares a global and links it to the item that writes it.
+    /// Declares a global and links it to the item that writes it. An error
+    /// is one of the signature, which made the global and then does not
+    /// know it.
     ///
     /// # Cost
     ///
@@ -7183,21 +7418,48 @@ impl<'s, 'r> Ctx<'s, 'r> {
     /// [`Ctx::declare_item`], `crate::devices::declare`,
     /// `crate::function::self_global`, `crate::inductive::self_global`,
     /// `crate::statics::define`.
-    pub fn declare_global(&mut self, item: Option<ItemRef>, decl: GlobalDecl) -> GlobalId {
+    pub fn declare_global(
+        &mut self,
+        item: Option<ItemRef>,
+        decl: GlobalDecl,
+    ) -> Result<GlobalId, CoreError> {
+        self.declare_global_as(item, decl, None)
+    }
+
+    /// The same, for a global whose being an action is known already, as
+    /// that of a statement made again from what an earlier run kept: the
+    /// type is not walked for it.
+    ///
+    /// # Cost
+    ///
+    /// As [`Ctx::declare_global`], with no walk of the type when `action` is
+    /// given.
+    ///
+    /// # Called by
+    ///
+    /// [`Ctx::declare_global`], `crate::cache::apply_whole`.
+    pub(crate) fn declare_global_as(
+        &mut self,
+        item: Option<ItemRef>,
+        decl: GlobalDecl,
+        action: Option<bool>,
+    ) -> Result<GlobalId, CoreError> {
         let global = self.cx.signature_mut().add_global(decl);
         // The constructors a definition sees are those of its module and the
         // ones exported (`lang.md` 2.9).
-        let _ = self
-            .cx
+        self.cx
             .signature_mut()
-            .set_module(global, self.module.index());
+            .set_module(global, self.module.index())?;
         // A function that takes or gives a token is an action by its type
         // alone (rule 6 of `lang.md` 1.3), and a call of it is no term from
         // here on: in its own body, and in whatever is elaborated after it.
         // A type that is not read yet says nothing; the definition is asked
         // again once it is whole.
-        if lus_core::check::action::action_by_type(&self.cx, decl.ty).unwrap_or(false) {
-            let _ = self.cx.signature_mut().set_action(global);
+        let action = action.unwrap_or_else(|| {
+            lus_core::check::action::action_by_type(&self.cx, decl.ty).unwrap_or(false)
+        });
+        if action {
+            self.cx.signature_mut().set_action(global)?;
         }
         // A function whose result is a claim never unfolds (`lang.md` 1.5).
         let lemma = lus_core::class::lemma_by_type(&self.cx, decl.ty).unwrap_or(false);
@@ -7208,7 +7470,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             }
             self.items.insert(global, item);
         }
-        global
+        Ok(global)
     }
 
     /// A global with a type and no body: an `external`, an `axiom` or a forward
@@ -7223,16 +7485,10 @@ impl<'s, 'r> Ctx<'s, 'r> {
         name: Name,
         ty: TermId,
         kind: GlobalKind,
-    ) -> GlobalId {
+    ) -> Result<GlobalId, CoreError> {
         self.declare_global(
             Some(item),
-            GlobalDecl {
-                name,
-                ty,
-                body: None,
-                unfold: Unfold::Transparent,
-                kind,
-            },
+            GlobalDecl::new(name, ty, None, Unfold::Transparent, kind),
         )
     }
 
@@ -7369,4 +7625,17 @@ fn origin_index(origin: Origin) -> usize {
 /// The index of a node of the tree as a number, for the table of origins.
 fn index_of(index: usize) -> u32 {
     u32::try_from(index).unwrap_or(u32::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_local_shares_the_data_of_a_loop() {
+        // The data of the name of a loop is behind a count, so the kind of a
+        // local is the value of a definition and its tag.
+        assert_eq!((size_of::<Value>(), size_of::<LocalKind>()), (28, 32));
+        assert_eq!(size_of::<Local>(), 224);
+    }
 }

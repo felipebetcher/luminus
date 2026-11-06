@@ -122,7 +122,7 @@ fn kernel_says_past(
 /// its body, a value of the first binder, a type: no fact.
 fn no_fact(store: &mut TermStore, signature: &Signature, name: GlobalId, number: usize) {
     let decl = signature.global(name).expect("the function is declared");
-    let body = decl.body.expect("the function has a body");
+    let body = decl.body().expect("the function has a body");
     let Some(Term::Pi(typed, _, _)) = store.term(decl.ty) else {
         panic!("the function has a function type");
     };
@@ -225,7 +225,7 @@ fn same_body(store: &mut TermStore, signature: &Signature, from: GlobalId, to: G
     let body = |id: GlobalId| {
         signature
             .global(id)
-            .and_then(|decl| decl.body)
+            .and_then(|decl| decl.body())
             .expect("the definition has a body")
     };
     let given = store.term(body(to)).expect("the body");
@@ -299,7 +299,7 @@ fn judged(text: &str, names: &[&str], judge: Judge) -> Vec<bool> {
                     .map(|defined| defined.global)
                     .expect("the function");
                 let decl = cx.signature().global(id).copied().expect("declared");
-                let body = decl.body.expect("a body");
+                let body = decl.body().expect("a body");
                 let ty = eval(&mut kernel, &Env::new(), decl.ty).expect("a type");
                 let ty = whnf(&mut kernel, &ty).expect("a type");
                 let ValueKind::Pi(telescope, _, _) = ty.kind() else {
@@ -323,7 +323,7 @@ fn judged(text: &str, names: &[&str], judge: Judge) -> Vec<bool> {
 /// with `holds`, a hypothesis that names `seen`.
 fn widened(store: &mut TermStore, signature: &Signature, holed: GlobalId, holds: bool) {
     let decl = signature.global(holed).expect("`holed` is declared");
-    let body = decl.body.expect("`holed` has a body");
+    let body = decl.body().expect("`holed` has a body");
     let Some(Term::Lam(outer, _)) = store.term(body) else {
         panic!("`holed` is a lambda");
     };

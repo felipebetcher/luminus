@@ -1781,6 +1781,8 @@ impl Known {
     }
 }
 
+lus_image::image_enum!(Found { 0 = Global(a0), 1 = Type(a0), 2 = Ctor(a0) });
+
 #[cfg(test)]
 mod tests {
     use super::*;

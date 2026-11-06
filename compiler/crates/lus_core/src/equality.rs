@@ -1214,7 +1214,7 @@ fn written<'r>(
         }
         Value::Nat(number) => {
             let builtins = cx.signature().builtins();
-            match nat::pred(number) {
+            match nat::pred(number.get()) {
                 None => builtins
                     .ctor(Known::PreludeNatCtorZero)
                     .map(|zero| (zero, Vec::new())),
@@ -1274,7 +1274,7 @@ fn former<'r>(cx: &Cx<'r>, value: Value<'r>, rec: u32) -> Result<Option<Former>,
         Value::Array(_) => Some(Former::Array),
         Value::Rigid(Head::Global(id), _) => {
             let decl = cx.signature().global(id).ok_or(CoreError::BadId)?;
-            match decl.body.is_none() && decl.kind != GlobalKind::Def {
+            match decl.body().is_none() && decl.kind != GlobalKind::Def {
                 true => Some(Former::Declared(id)),
                 false => None,
             }

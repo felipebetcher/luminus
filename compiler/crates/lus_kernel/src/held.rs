@@ -55,8 +55,8 @@ impl Held {
     /// True when the global `id` is a token of this kind.
     fn holds(self, signature: &Signature, id: GlobalId) -> bool {
         match self {
-            Held::Root => signature.builtins().first_root == Some(id),
-            Held::Blocking => signature.builtins().first_blocking == Some(id),
+            Held::Root => signature.builtins().first_root() == Some(id),
+            Held::Blocking => signature.builtins().first_blocking() == Some(id),
             Held::Access => signature.static_of_access(id).is_some(),
             Held::Device => signature.value_of_device(id).is_some(),
         }
@@ -132,7 +132,7 @@ fn start_of_main<S: Terms>(
     if !kernel.is_main(id) {
         return Ok(Vec::new());
     }
-    let Some(body) = signature.global(id).and_then(|decl| decl.body) else {
+    let Some(body) = signature.global(id).and_then(|decl| decl.body()) else {
         return Ok(Vec::new());
     };
     let Some(Term::Lam(telescope, mut at)) = store.term(body) else {
@@ -573,7 +573,7 @@ pub fn check_held<S: Terms>(
     let Some(decl) = signature.global(id).copied() else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
     };
-    let own: Vec<TermId> = [Some(decl.ty), decl.body].into_iter().flatten().collect();
+    let own: Vec<TermId> = [Some(decl.ty), decl.body()].into_iter().flatten().collect();
     let mentioned = globals_in(kernel, own.clone());
     for held in Held::ALL {
         let checked = check_kind(kernel, id, own.clone(), &mentioned, held);
@@ -598,9 +598,9 @@ fn check_kind<S: Terms>(
 ) -> Result<(), Refusal> {
     let mut more = Vec::new();
     match held {
-        Held::Root if kernel.signature.builtins().first_root.is_none() => return Ok(()),
+        Held::Root if kernel.signature.builtins().first_root().is_none() => return Ok(()),
         Held::Root => {}
-        Held::Blocking if kernel.signature.builtins().first_blocking.is_none() => return Ok(()),
+        Held::Blocking if kernel.signature.builtins().first_blocking().is_none() => return Ok(()),
         Held::Blocking => {}
         Held::Access => more = check_cell(kernel, id)?,
         Held::Device => check_device(kernel, id)?,
@@ -671,12 +671,12 @@ fn check_device<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Result<()
     // is defined.
     let declared =
         |kind: GlobalKind, body: Option<TermId>| kind == GlobalKind::Extern && body.is_none();
-    let (Some(body), GlobalKind::Def) = (decl.body, decl.kind) else {
+    let (Some(body), GlobalKind::Def) = (decl.body(), decl.kind) else {
         return Err(refuse(kernel));
     };
     if signature.device_of(value) != Some(id)
         || value == id
-        || !declared(at.kind, at.body)
+        || !declared(at.kind, at.body())
         || signature.static_cell(value).is_some()
         || signature.static_of_access(value).is_some()
         || signature.value_of_device(value).is_some()

@@ -1,0 +1,17 @@
+[package]
+name = "hashbench"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+blake3 = "1.8"
+xxhash-rust = { version = "0.8", features = ["xxh3"] }
+sha2 = "0.10"
+siphasher = "1"
+gxhash = "3"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+debug = false

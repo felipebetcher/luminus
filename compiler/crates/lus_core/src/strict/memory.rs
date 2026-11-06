@@ -524,7 +524,7 @@ impl<'r> Run<'_, '_, 'r> {
     /// A number the run gives an index, a count or a position.
     fn count_of(&mut self, id: GlobalId, value: Value<'r>) -> Result<usize, Stop> {
         match self.whnf(value)? {
-            Value::Integer(IntegerType::U64, number) => {
+            forced if let Some((IntegerType::U64, number)) = forced.as_integer() => {
                 usize::try_from(number).map_err(|_| Stop::CutShort(Limit::Cells))
             }
             Value::Rigid(Head::Var(level), _) if !is_symbol(level) => {
@@ -594,7 +594,7 @@ impl<'r> Run<'_, '_, 'r> {
         let Value::TupleTy(closure, _) = force(self.cx, *ty)? else {
             return Ok(None);
         };
-        let Some(self_name) = self.cx.signature().builtins().some_value else {
+        let Some(self_name) = self.cx.signature().some_value() else {
             return Ok(None);
         };
         let binders = self

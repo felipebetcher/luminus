@@ -746,7 +746,7 @@ fn former_of<S: Terms>(kernel: &Kernel<'_, S>, ty: &Value) -> Option<Former> {
         ValueKind::Array(..) => Former::Array,
         ValueKind::Global(id, _) => {
             let decl = kernel.signature.global(*id)?;
-            if decl.kind != GlobalKind::Extern || decl.body.is_some() {
+            if decl.kind != GlobalKind::Extern || decl.body().is_some() {
                 return None;
             }
             Former::Extern(*id)

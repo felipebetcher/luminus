@@ -1,0 +1,13 @@
+[package]
+name = "lus_image"
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+blake3 = { workspace = true }
+num-bigint = { workspace = true }

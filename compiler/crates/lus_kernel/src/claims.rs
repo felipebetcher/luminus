@@ -283,7 +283,7 @@ fn token_former<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Result<bo
     let Some(decl) = declared else {
         return Ok(false);
     };
-    if decl.kind != GlobalKind::Extern || decl.body.is_some() {
+    if decl.kind != GlobalKind::Extern || decl.body().is_some() {
         return Ok(false);
     }
     let mut ty = crate::eval::declared_type(kernel, id, Origin::CHECKER)?;

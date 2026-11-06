@@ -1,0 +1,8 @@
+hole compiler/tests/holes/ok/a_cast_along_a_proof_of_one_value_is_that_value/main.lus:11:5
+  goal Eq(cast(value = v), v)
+  hypothesis p: Eq(a, a)
+  decided
+hole compiler/tests/holes/ok/a_cast_along_a_proof_of_one_value_is_that_value/main.lus:16:5
+  goal Eq(cast(value = v), v)
+  hypothesis p: Eq(a, a)
+  decided

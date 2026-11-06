@@ -140,7 +140,7 @@ fn call_type<'r>(
     let Some(decl) = ctx.cx().signature().global(id).copied() else {
         return Ok(None);
     };
-    if decl.body.is_none() {
+    if decl.lacks_body() {
         return Ok(None);
     }
     let declared = ctx.eval_in(&Env::empty(), decl.ty)?;

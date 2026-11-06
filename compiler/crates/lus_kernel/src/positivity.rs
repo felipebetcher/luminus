@@ -79,6 +79,10 @@ pub fn check_positivity<S: Terms>(
         .filter(|param| positive_param(kernel.info, id, *param))
         .collect();
     let mut tables = Tables::default();
+    // Whether a global reaches a type of the cycle does not hang on the
+    // field asked about, so every field reads one table.
+    let mut reach = BTreeMap::new();
+    let mut reach_typed = BTreeMap::new();
     for ctor in &decl.ctors {
         let fields = signature.ctor(*ctor).ok_or(malformed)?.fields;
         let binders = store.telescope(fields).ok_or(malformed)?;
@@ -104,8 +108,8 @@ pub fn check_positivity<S: Terms>(
                 let mut walker = Walker {
                     kernel: &mut *kernel,
                     target,
-                    reach: BTreeMap::new(),
-                    reach_typed: BTreeMap::new(),
+                    reach: std::mem::take(&mut reach),
+                    reach_typed: std::mem::take(&mut reach_typed),
                     next: bound,
                     depth: Depth::default(),
                     skip_params: false,
@@ -119,6 +123,8 @@ pub fn check_positivity<S: Terms>(
                 let env = fresh_env(bound);
                 let answer = walker.positive(Item::Term(env, binder.ty));
                 tables = std::mem::take(&mut walker.tables);
+                reach = std::mem::take(&mut walker.reach);
+                reach_typed = std::mem::take(&mut walker.reach_typed);
                 if !answer? {
                     return Err(refused);
                 }
@@ -130,7 +136,11 @@ pub fn check_positivity<S: Terms>(
 
 /// The entry of the table of positive parameters for parameter `param` of
 /// `id`, false when the table has none.
+///
+/// The table is the checker's, so the read is noted as one of the checker's
+/// answers about the former.
 fn positive_param(info: &CheckInfo, id: TypeConId, param: u32) -> bool {
+    lus_core::read_set::note(|| lus_core::read_set::Read::TypeCon(id));
     info.positive_params
         .get(id.index() as usize)
         .and_then(|row| row.get(param as usize))
@@ -194,7 +204,7 @@ fn successors<S: Terms>(store: &S, signature: &Signature, node: Node) -> Option<
             }
         }
         Node::Global(id) => {
-            if let Some(body) = signature.global(id)?.body {
+            if let Some(body) = signature.global(id)?.body() {
                 mentions(store, signature, body, &mut out)?;
             }
         }
@@ -365,7 +375,7 @@ impl<S: Terms> Walker<'_, '_, S> {
                 .kernel
                 .signature
                 .global(id)
-                .is_some_and(|decl| decl.body.is_some())
+                .is_some_and(|decl| decl.body().is_some())
             && self.reaches(id)?)
     }
 
@@ -694,7 +704,7 @@ impl<S: Terms> Walker<'_, '_, S> {
                 return Ok(true);
             }
             let mut out = Vec::new();
-            if let Some(body) = signature.global(at).ok_or(malformed)?.body {
+            if let Some(body) = signature.global(at).ok_or(malformed)?.body() {
                 mentions(store, signature, body, &mut out).ok_or(malformed)?;
             }
             for node in out {
@@ -738,7 +748,7 @@ impl<S: Terms> Walker<'_, '_, S> {
             let decl = signature.global(at).ok_or(malformed)?;
             let mut out = Vec::new();
             mentions(store, signature, decl.ty, &mut out).ok_or(malformed)?;
-            if let Some(body) = decl.body {
+            if let Some(body) = decl.body() {
                 mentions(store, signature, body, &mut out).ok_or(malformed)?;
             }
             for node in out {
@@ -832,7 +842,7 @@ impl<S: Terms> Walker<'_, '_, S> {
                 match store.term(head).ok_or_else(|| self.malformed(head))? {
                     Term::TypeCon(id) => self.former(id, items),
                     Term::Global(id)
-                        if signature.global(id).is_some_and(|decl| decl.body.is_none()) =>
+                        if signature.global(id).is_some_and(|decl| decl.lacks_body()) =>
                     {
                         self.declared(id, items)
                     }
@@ -881,13 +891,8 @@ impl<S: Terms> Walker<'_, '_, S> {
     /// is computed at all, as the rules read every other head as it is.
     fn unfolded(&mut self, value: Value) -> Result<(Value, Vec<GlobalId>), Refusal> {
         let signature = self.kernel.signature;
-        let has_body = |id: &GlobalId| {
-            signature
-                .global(*id)
-                .is_some_and(|decl| decl.body.is_some())
-        };
         let unfolds = match value.kind() {
-            ValueKind::Global(id, _) => has_body(id),
+            ValueKind::Global(id, _) => signature.global(*id).is_some_and(|decl| decl.has_body()),
             ValueKind::Fix(..) => true,
             _ => false,
         };
@@ -898,7 +903,7 @@ impl<S: Terms> Walker<'_, '_, S> {
         let mut value = value;
         loop {
             if let ValueKind::Global(id, _) = value.kind()
-                && has_body(id)
+                && signature.global(*id).is_some_and(|decl| decl.has_body())
             {
                 if opened.contains(id) || self.inside.contains(id) {
                     return Ok((value, opened));
@@ -1095,9 +1100,7 @@ impl<S: Terms> Walker<'_, '_, S> {
                 None => Ok(false),
             },
             ValueKind::Global(id, spine)
-                if signature
-                    .global(*id)
-                    .is_some_and(|decl| decl.body.is_none()) =>
+                if signature.global(*id).is_some_and(|decl| decl.lacks_body()) =>
             {
                 match applied(spine) {
                     Some(args) => self.declared(*id, args),

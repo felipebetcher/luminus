@@ -10,7 +10,7 @@ use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, Unfolding, apply_at, eval_at, force_at, force_at_with, global_value};
 use crate::ids::{CtorId, GlobalId, TypeConId};
 use crate::library::Known;
-use crate::term::{Binder, Term};
+use crate::term::Binder;
 use crate::value::{Closure, Elim, Env, Head, UnfoldHead, Value};
 
 /// The value of the constant `id` as a type reads it: `value`, its value
@@ -37,16 +37,19 @@ pub(crate) fn named_constant<'r>(
     value: Value<'r>,
     depth: u32,
 ) -> Result<Value<'r>, CoreError> {
+    // A function names nothing, and that is all its body is read for.
+    if cx.signature().body_is_function(cx.store(), id) != Some(false) {
+        return Ok(value);
+    }
     let Some(decl) = cx.signature().global(id) else {
         return Ok(value);
     };
-    let (Some(body), Some(_)) = (
-        decl.body,
-        cx.signature().builtins().global(Known::PreludeContents),
-    ) else {
-        return Ok(value);
-    };
-    if matches!(cx.store().term(body), Some(Term::Lam(..) | Term::Fix(_))) {
+    if cx
+        .signature()
+        .builtins()
+        .global(Known::PreludeContents)
+        .is_none()
+    {
         return Ok(value);
     }
     let ty = eval_at(cx, &Env::empty(), decl.ty, depth)?;

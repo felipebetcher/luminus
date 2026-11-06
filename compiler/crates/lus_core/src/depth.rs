@@ -383,7 +383,7 @@ impl<'r> Rules<'r> for Depth<'r> {
             .signature()
             .global(id)
             .ok_or(CoreError::BadId)?
-            .body
+            .body()
             .is_some()
         {
             return bounded(walk, whole, rec);
@@ -514,7 +514,7 @@ impl<'r> Rules<'r> for Mentions<'_, 'r> {
             .signature()
             .global(id)
             .ok_or(CoreError::BadId)?
-            .body
+            .body()
             .is_some()
         {
             return Ok(unread(walk, whole));

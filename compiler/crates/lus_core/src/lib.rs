@@ -28,6 +28,7 @@ pub mod part;
 pub mod print;
 pub mod quote;
 pub mod quotient;
+pub mod read_set;
 pub mod region;
 pub mod rewrite;
 pub mod signature;

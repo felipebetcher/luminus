@@ -22,6 +22,7 @@ of our own where one exists, and a module with unsafe is run under Miri
 |---|---|
 | The backend prints LLVM IR as text and calls `clang` to optimize, assemble and link | No build dependency on LLVM. The `.ll` file can be read, which serves "what you read is what runs". Parity with C is a diff against what `clang` makes of the C file. Inlining, SROA and vectorization are bought, not rebuilt. Rejected: C, which has no guaranteed tail call, and `lang.md` 5 needs one for every recursion cycle; Cranelift, which has no place for `nuw` or `inbounds` and no vectorizer, so the proofs would buy nothing. |
 | The elaborator emits a fully explicit core, and a second checker, the kernel, reads it again | Every implicit argument, cast, written class, hypothesis of a branch, move of a token and decided hole is in the core term. So a checker that infers nothing can check the same terms (section 3.5). |
+| A cache of checking, by content, for every process of the machine | What a check made is kept in a store of this compiler (`lus_cache`), each part under a key of what it is and with a record of what it read, and a later check takes a part whose reads read the same. The phases stay as they are: a part taken is what the phase would have made. Section 3.10 |
 | Explicit phases, no query engine | No macros and no instance search, and an import is a path: a file is parsed alone, and a definition is elaborated once, in order. A query engine pays off for an editor, not for a batch compiler. |
 | No SMT solver | `lang.md` 3.1 promises a proof or a counterexample. A writer cannot tell a wrong proof from a solver that gave up. |
 | A search is not trusted; what it finds is checked | The arithmetic search gives a certificate, the equality search a term, the steps on contents a chain of lemmas of the prelude. The searches are a crate of their own, `lus_decide`; the checker of certificates is `lus_core::arith::certificate`, and the kernel has one of its own. |
@@ -29,7 +30,7 @@ of our own where one exists, and a module with unsafe is run under Miri
 | The checker knows the library by name | `Natural`, `Equal`, `Pointer`, `Access` and the rest are definitions of `std/`. `lus_core::library` is the one table of the 364 names of `std/` the compiler knows; the elaborator fills `Builtins` from it as the library defines each, and a rule whose name is not set does not fire. |
 | Same input, same output | Every limit is a count, never a time. The one clock is the time `lus run` gives the program it starts, a year. Diagnostics are ordered by module and position (section 5). |
 | Targets: macOS arm64 and Linux x86-64 | One of each instruction set and of each C ABI. `musttail` works on both. A build for the other target stops at the object file. |
-| Crates from outside: `num-bigint`, and in tests `serde_json` and `libtest-mimic` | The snapshot helper, the two outputs of a diagnostic and the argument parser are each a page, which is less than the cost of a dependency whose interface moves. No parser generator, no SMT binding, no e-graph library. |
+| Crates from outside: `num-bigint`, `libc` on 64-bit Linux and macOS, `blake3`, `rusqlite` with SQLite bundled, and in tests `serde_json` and `libtest-mimic` | The snapshot helper, the two outputs of a diagnostic and the argument parser are each a page, which is less than the cost of a dependency whose interface moves. No parser generator, no SMT binding, no e-graph library. `blake3` hashes what the cache of checking is keyed by: at 256 bits no collision is found by chance or by search, and it is several times faster than SHA-256 on a CPU without the SHA extensions. `rusqlite` holds the store of that cache (`lus_cache`). Every process of the machine shares one store: in WAL mode a reader never waits, and a writer writes one module at a time in a short transaction, which a crash rolls back whole. A file per entry reads a blob a few microseconds sooner, which over the few thousand rows of a run is nothing, and leaves no transaction: a module's entries would appear one by one, and a crash would leave part of them. SQLite is bundled so that every platform runs the same one. `libc` declares the calls that reserve and map the address space of the regions (`lus_core::region`), whose flags differ by system and architecture. |
 
 ## 2. Crates
 
@@ -41,8 +42,10 @@ Each crate is in `compiler/crates/`. The dependencies say who may know what.
 | `lus_syntax` | The interner, the lexer and its tokens, the AST and its printer, the scopes of the names a node binds, the parser | `lus_diag` |
 | `lus_core` | The core: terms, the store, the signature, values, evaluation, quoting, conversion, metavariables and their replacement (`zonk`), index unification, levels, classes, the layout of a type, the judgments on a type and the builders of their proofs, the strict evaluator, the translation of arithmetic and the checker of certificates, the table of the names of the library (`library`), the children of a term (`children`), the components of a graph (`components`), and the passes over the core (`check/`) | `num-bigint` |
 | `lus_decide` | The searches behind a decided hole: Omega (`omega`), Fourier-Motzkin (`fourier`), counterexamples (`model`), congruence closure (`closure`) and its proof terms (`proof`), the steps on contents (`contents`), `Full` (`full`), and the casts and functions of `congruence` it builds, closed over what they would capture (`closed`) | `lus_core`, `num-bigint` |
-| `lus_elab` | The module graph, the top-level names and the elaborator: source to core. It drives the passes and makes every diagnostic of the checker | `lus_core`, `lus_decide`, `lus_diag`, `lus_syntax`; `lus_testkit` under the feature `testing`, which opens files in memory to the tests of other crates |
+| `lus_elab` | The module graph, the top-level names and the elaborator: source to core. It drives the passes and makes every diagnostic of the checker, and keeps and takes what it made (section 3.10) | `lus_core`, `lus_decide`, `lus_diag`, `lus_syntax`, `lus_cache`, `lus_image`; `lus_testkit` under the feature `testing`, which opens files in memory to the tests of other crates |
 | `lus_kernel` | The second checker over the core | `lus_core`, `lus_decide`, `num-bigint` |
+| `lus_image` | The bytes of a state of the checker, written and read back by field, and the hash of a content: BLAKE3 at 256 bits, with a context for each kind of thing hashed | `blake3`, `num-bigint` |
+| `lus_cache` | The store of the cache of checking: rows of bytes under a key, pieces by the hash of their bytes, what is known of the files of a worktree, the locks of work in progress and the GC, in one SQLite file per compiler that every process of the machine shares. It knows bytes and hashes, never terms. An error of SQLite is a miss or a dropped write, never a failure of the run | `lus_image`, `rusqlite` |
 | `lus_backend` | The lowering, the runtime IR, the layout, the C ABI, LLVM IR and the `clang` driver | `lus_core` |
 | `lus_cli` | The command `lus` | every crate above but `lus_decide` |
 | `lus_testkit` | Snapshot files, the `//~` markers of a failing file, the path of the repository, files in memory, a thread with a large stack, and the programs of the differential test | nothing |
@@ -486,7 +489,10 @@ makes, where an address is a symbol and not a number, and where `read` and
 `write` of `memory.lus` have their equations.
 
 **Universe levels** are checked once, after the last module
-(`lus_core::level`).
+(`lus_core::level`). The levels of the types the checker wrote in a body
+join the graph at the end of the statement that set it
+(`lus_core::check::written`), so they are part of what the statement made
+and an entry of it keeps them, each at its place.
 
 ### 3.4 The core and its passes
 
@@ -507,7 +513,17 @@ whose summary answers. A node made apart may be overwritten, so its summary,
 and that of every node above it, says nothing. Evaluation (`eval`) is
 normalization by evaluation with glued values: a call of a definition
 keeps the call as written and its unfolding. Conversion (`conv`) is one
-traversal and is unification too.
+traversal and is unification too. The values of one definition live in a
+region of their own (`region`), given back whole when the definition ends.
+Every chunk of every region lies in one range of address space the process
+reserves once and maps page by page, so a part a value shares is a 32-bit
+offset into that range, as pointer compression in V8 keeps the heap: a
+value is 28 bytes aligned at four. A chunk given back is kept in memory for
+the next region up to 64 MB, and returned to the system past that. A closed
+number of more than 1024 bits is kept once in its region: the library's
+`length_of` divides by 2^65536, and a `div` the checker unfolds on a
+numerator that is not closed takes the predecessor of that divisor anew
+each time.
 A local function and a `loop` are one term, a `Fix`, and an `unbounded` one
 is opaque. The hypotheses of a branch are erased binders after its fields.
 The forms of memory the language has built in are `Term::Form` (section
@@ -1062,6 +1078,150 @@ for `--target`, else the default target.
 | 2 | a wrong use, a file that cannot be read or written, or `clang` could not do its part |
 | 3 | the compiler went wrong where no diagnostic could say so: a panic, or no LLVM IR for a lowered program. It prints `lus: internal error: REASON` |
 
+### 3.10 The cache of checking
+
+A check keeps what it made in the store of this compiler, and a later check
+takes it in place of making it again. The store is one SQLite file per
+compiler, shared by every process of the machine (`lus_cache`). The
+compiler is known by a hash of the sources that build what checks a program
+and the command that writes what a check found, of the script that makes
+the hash, and of the compiler, profile, features and flags that build them
+(`lus_elab/build.rs`), so two builds of the same sources share one store,
+and a build of other sources never meets what another kept.
+
+| Part | Key | Taken when |
+|---|---|---|
+| A whole `check` | the compiler, the arguments, the directory | every question the check asked of the file system has the same answer: the text of each file it read, what each path it asked of is, the files under each directory it listed. A file whose size, times and inode are those the store saw it with is not read again, but for one changed less than 2 s before the store saw it. What it wrote and its status are written again |
+| A top-level statement, whole | its tokens, without layout, and the name of its item | every read the statement made of what earlier statements made reads the same. What it left is made again: its levels, terms, globals with what the signature says of each, its type formers and constructors with what the context knows of them, the names of the table of builtins it declared, its fuels. A part of an async function reads what its plain function saw at each `await` and what building its tree read; the plain function keeps what it saw. One that defines what an earlier statement declared or changes the equations or the first thread is kept as its body only |
+| The body of a top-level definition | its tokens, without layout, and the name of its item | every read its elaboration made reads the same; its declaration is elaborated again |
+| The verdict of the kernel on a global or a cycle | the key of the statement that made the global, its place among the globals that statement made, the sum of the statement's entry, and what the passes say of it; for a global of a statement with no entry, the shapes of its type and body in place of the statement | every read the kernel made of other globals reads the same |
+| The statements of a module, as a record | the module alone: its name, its state, its text, the names of the modules its imports reach, and the options that change elaboration | a first attempt of the run: one given no fuels or actions by an earlier attempt, where the tables of the run hold as the module begins what they held then, every statement of another module whose things the bindings of its statements name made what it made then, and every module a name of its statements was looked up in, or whose items they name, has the names it had: its state and its names in order, each with whether it is `pub`, its kind or what it binds, whatever its definitions hold. What a statement made is the sum of its entry, or, with no entry or one that holds no body a later statement gave, a sum of what a read finds of each thing it made. Each statement is made again from the entry the record names, under the binding the record keeps, with no token lexed and no read checked but those of what `check::closed` derives of a global. A statement the record misses ends it for the rest of the module, and a statement not kept whole ends the record a run keeps |
+| The passes over a piece of a module, as a record | the prefix of its module, its ranges of globals and type formers, and whether the passes run over a part; and the groups of the whole module, under the sum of the bytes of the module's record and whether the passes run over parts | as for the record of a module: the groups of the globals are those the record keeps, with no edge read, and a group whose members were taken from the entries the record names takes the passes of those entries with no read checked. A module made from its record has the bodies that record's run had, so a piece of it takes the groups of the module that fall in it, with no edge read, and checks the reads of the passes of each: no group spans two pieces, since a cycle goes through a forward declaration and a piece waits for its definition |
+| The verdicts of a module, as a record | the prefix of the module; for the kernel run over the whole at the end, the prefix of the last module and the count of globals | as for the record of a module: a piece sent to the kernel's thread is offered each verdict whose globals all fall in it, under the binding the record keeps, with no read checked, and a global the record has no verdict for is offered one whose reads hold. The run cuts a module into pieces as the store grows, which taking a statement and elaborating it make differ, so the record is of the whole module and not of a piece |
+
+A read is noted where it is made (`lus_core::read_set`): the declaration,
+the body or whether there is a body of a global, a type former, a
+constructor, a name looked up and what it reached, a name of the table of
+builtins and each part of that table, a table of the signature, what
+`check::closed` and the tables of the passes say of a global. A record
+names a thing of the run by a slot, never by its id or its name. To check
+a record, its slots are bound to the things of the run read by read, one
+to one: a name binds a slot to what it reaches now, and a value read binds
+or checks the slots of what that value names. So the same text in another
+program takes the same entry, and two types declared alike stay two types.
+A value is the shape of the terms read: a hash of each node from its kind,
+its data and the hashes of what it holds, with a thing outside the term
+counted by its kind and its place among those of its kind in the order the
+term first names them, and a name by its text. The name of a statement's
+item is in its key: what it makes is named from it, as the symbol of an
+`extern` is, and the parts of an async function share the text of the
+function.
+
+A decided hole is not kept: checking the reads of a kept decision and
+taking its terms costs more than deciding the hole again, measured over
+the library and a project. A verdict is kept for every global the kernel
+accepted, beside a refusal of another. Each memo of the checker and of the
+kernel keeps what its answer rests on (`read_set::capture`): a set of the
+reads its work made and of the memos it read, kept once per thread for
+every memo that read alike, so a check that takes an answer found in
+another check notes what that answer read. Every run reads the names of
+the table of builtins whole, valued as they stood where its statement
+began, so what a global is to the table is no read of its own.
+
+What a read of a global finds is hashed by what the reader can tell
+apart. A name of a binder is for printing, so the hash of a body holds none,
+and the hash of a type holds none of its parameters: a call that gives its
+arguments by place or leaves them to the checker reads no name. A call that
+goes by a name, or by a bare variable of a binder's name, reads where the
+parameters have that name. The names a call of a global goes by are those of
+the parameters of its type, so a statement whose globals have parameters
+named as a global it read has them, and that it does not write itself, reads
+where that global's parameters, or the binders of the body it unfolded, have
+those names: `g = f` takes the parameters of `f` with their names. A name the
+checker makes, with `#`, is no name a call can write. Any other name a term
+of an entry holds is the one it held when the entry was written, so a
+message may print a binder by an older name.
+
+A record of a module holds because its statements read only the tables of
+the run, the things their bindings name and the names of the modules they
+look names up in: where each is as it was, they make what they made, and the
+binding a record keeps is the one their reads would bind again. It keeps
+each thing by what finds it in any run, the statement that made it and its
+place there, a module or an item by its module's name, a decided hole by
+the equation that holds it, so it holds wherever the run puts the module
+and whatever changed in the modules it does not read. What a statement made
+fixes what a read of its things finds, but for two: what `check::closed`
+derives of a global follows all the global mentions, through statements no
+binding names, so a statement made from a record reads it again; and the
+body a later statement gives a forward declaration is no part of the entry
+that declared it, so that statement is summed by what a read finds. A
+record is made as the run ends, once every entry is written and names what
+its binding holds. The records of the
+passes over a piece and of the verdicts of a module still hold under the
+prefix of the module: the same prefix makes the same things under the same
+ids. A record names
+each entry by its key and the sum of its row, and a row gone leaves the
+record to the checks of reads. A record written takes the place of the one
+before under its key, and one made again as it was read is not written.
+Every row carries an XXH3 sum of its bytes,
+which drops a row written wrong and names a row among those of one key. A
+record asks the rows it names by key and sum, up to 256 in one query, and
+reads of each only what it takes. A run that takes its statements reads
+most of the file, so the file is mapped whole, up to the 2 GiB SQLite
+maps, and a new file has pages of 16 KiB, which hold most rows whole. A
+writer waits up to 2 s by the clock for another, then drops its batch.
+The terms of a statement and the kernel's bytes of a verdict are rows of
+their own beside the row of their reads, which names them by their sum, so
+a record reads no read, and a check reads them only once the reads hold. The reads of the passes in an
+entry are read only when they are checked. An entry keeps what the passes
+found of each type former its statement made, when they went over it alone,
+with what they read and what the tables of the passes said of each other
+type former and constructor they read, which they read with no note: a run
+that takes the statement takes what they found when both read the same. A row a
+record takes is marked used as one a check finds is, and the rows of reads
+it stands for are marked with the record, once a day. The piece of an entry keeps its ops last, and each op
+goes into the store as it is read.
+
+| Variable | What it does |
+|---|---|
+| `LUS_CACHE` | `on` (the default of `lus check`), `off` or `verify`. `verify` takes nothing: it checks as with no cache and compares what it makes with what the cache would have given (each statement, verdict and group of the passes) and with what a whole check kept: a difference is said on standard error, and the status is 3 |
+| `LUS_CACHE_DIR` | The directory of the stores, in place of the user's cache directory |
+| `LUS_CACHE_FROM` | Stores of other machines, read only, asked after the local one |
+| `LUS_CACHE_SAY` | Says what a run took and wrote |
+| `LUS_CACHE_DEBUG` | Says why an entry was not taken |
+| `LUS_CACHE_RUNS=off` | Leave out whole checks, so the rest can be measured |
+
+The file holds one table of rows, each of a kind, a key, the sum of its
+bytes and the day it was last used, one row for each kind, key and sum. A
+row written again is used again, so that the GC keeps what a record just
+written names; a record of a module and a whole check keep only their latest
+row of a key. Once a day the GC removes the rows not used for 30 days, then
+the rows used longest ago while the rows pass 8 GiB, then the stores of
+other compilers and the files set aside as broken: those not written for 30
+days, then those written longest ago while the directory passes 8 GiB, but
+for one written in the last hour, which a process may still have open. A
+store on a network file system is not opened: WAL needs memory shared by
+every process of the file.
+
+No process waits long on another. A write waits 2 s for the writer before
+it, then drops its batch. A whole check takes a lock of its key when the
+store did not hold it, and one that finds the lock held waits for it 3 s at
+most, then asks the store again; the lock is held until what the check made
+is kept.
+
+What a store holds is read as untrusted, since `LUS_CACHE_FROM` names stores
+of other machines and a file may be damaged: a row whose bytes miss their
+sum is dropped, and a piece read back is malformed when an op names an op or
+a thing outside of another kind than its slot. A file is read again where the
+system gives no inode or ctime.
+
+Only `lus check` uses the cache: the driver opens it and hands it to the
+elaborator. `lus build`, `lus run`, `lus dump` and the tests take none, and
+a run that reports its holes takes nothing.
+
+A check that takes from the store writes what a check with no cache
+writes. The tests of the repository run with no store.
+
 ## 4. Memory, tokens and what is trusted
 
 ### 4.1 The forms of memory
@@ -1276,6 +1436,12 @@ definition or a lemma of the library that it types, or an `external` of
 | The orders each atomic instruction admits | `order` |
 | The strict evaluator of `constant`, with its memory and the allocators of `memory.lus` | `strict`, `memory` |
 
+A verdict taken from the store (section 3.10) is trusted as the kernel's
+own: the kernel accepted that global, in that state of what it read, in
+an earlier run of this compiler. The store is written only by this user's
+processes, and a store of another machine is read only. `LUS_CACHE=verify`
+checks again.
+
 It does not trust the search of `lus_decide`, which it calls for a goal of
 3.1 that no hole stands for (section 3.5): it runs the certificate the
 search proposes through its own checker.
@@ -1357,6 +1523,7 @@ a rule of the language.
 | Size of a source file | 2^32 - 1 bytes, since a span is a `u32` (`lus_diag::span`) | `lus_elab::files::MAX_BYTES` | the file is not read: "too large: a source file is at most 4294967295 bytes" |
 | Depth of evaluation, conversion, typing, a pass and a certificate | 10,000 | `lus_core::error::MAX_DEPTH` | LUS9002 |
 | Calls evaluated while one definition is checked | 10,000,000 | `lus_elab::ctx` | LUS9002 |
+| Values of the checker alive at once, in the regions of the definitions open | 16 GiB of address space on 64-bit Linux and macOS, 1 GiB of memory elsewhere | `lus_core::region::CAGE` | the compiler stops with an internal error |
 | Steps of one `constant` | 10,000,000 | `lus_core::strict` | LUS9005 |
 | Nesting of calls not in tail position in one `constant` | 2,000 | `lus_core::strict` | LUS9005 |
 | Cells and elements alive in the checker's memory | 2^24 | `lus_core::strict::memory` | LUS9005 |

@@ -194,7 +194,7 @@ impl Fx {
             fx.not_of(fact)
         });
         let add_misses = self.hole(|fx| fx.on_two(lt, 0, 1));
-        let equations = &mut self.b.signature.builtins_mut().equations;
+        let equations = &mut self.b.signature.builtins_mut().equations_mut();
         equations.lt_yes = Some(lt_yes);
         equations.lt_no = Some(lt_no);
         equations.eq_no = Some(eq_no);
@@ -575,8 +575,10 @@ fn ok<T>(result: Result<T, CoreError>) -> T {
 /// The fixed integer a run gave, and its steps.
 fn number(result: Result<(Value, u64), Stop>) -> (u64, u64) {
     match result {
-        Ok((Value::Integer(IntegerType::U64, number), steps)) => (number, steps),
-        Ok((other, _)) => panic!("no fixed integer: {other:?}"),
+        Ok((value, steps)) => match value.as_integer() {
+            Some((IntegerType::U64, number)) => (number, steps),
+            _ => panic!("no fixed integer: {value:?}"),
+        },
         Err(stop) => panic!("the run stopped: {stop:?}"),
     }
 }

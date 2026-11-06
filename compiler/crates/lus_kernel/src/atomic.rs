@@ -219,7 +219,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
         if self.passes_opened(&ty, self.kernel.store.origin(decl.ty))? {
             return Err(self.kernel.refuse_at(decl.ty, Why::Atomic));
         }
-        let Some(body) = decl.body else {
+        let Some(body) = decl.body() else {
             return Ok(());
         };
         self.tracked = self
@@ -514,7 +514,10 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
                 // value is a call that stands in code whatever it gives
                 // (`lang.md` 2.7, rule 6 of 1.3).
                 let tracked = scale == Class::Tracked;
-                let in_code = self.kernel.code_bindings.contains(&id);
+                let in_code = self
+                    .kernel
+                    .code_bindings
+                    .contains(&(self.kernel.global, id));
                 let runs = typing::binding_scale_in(
                     self.kernel,
                     cx,
@@ -525,7 +528,10 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
                     data.value,
                 )?;
                 self.walk(cx, data.value, times(scale, runs), state)?;
-                let value = eval(self.kernel, cx.env(), data.value)?;
+                let value = match action::bound_new_value(self.kernel, cx.env(), data.value, at)? {
+                    Some(value) => value,
+                    None => eval(self.kernel, cx.env(), data.value)?,
+                };
                 let inner = cx.push(Local {
                     ty,
                     definition: Some(value),

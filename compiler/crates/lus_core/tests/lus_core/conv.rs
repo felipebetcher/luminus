@@ -1734,8 +1734,8 @@ fn a_difference_says_where_it_is() {
     // A difference at the top of the two values, with no step at all.
     let answer = run.convert(
         2,
-        &Value::Integer(IntegerType::U64, 1),
-        &Value::Integer(IntegerType::U64, 2),
+        &Value::integer(IntegerType::U64, 1),
+        &Value::integer(IntegerType::U64, 2),
     );
     let text = run.difference(&answer, 2);
     cases.add("no step", &text);
@@ -2319,7 +2319,7 @@ mod machine {
                 fx.not_of(fact)
             });
             let add_misses = self.hole(|fx| fx.on_two(lt, 0, 1));
-            let equations = &mut self.p.b.signature.builtins_mut().equations;
+            let equations = &mut self.p.b.signature.builtins_mut().equations_mut();
             equations.lt_yes = Some(lt_yes);
             equations.lt_no = Some(lt_no);
             equations.eq_no = Some(eq_no);
@@ -2557,4 +2557,64 @@ fn the_higher_of_two_constants_unfolds_first() {
     let store = run.cx.store();
     let signature = run.cx.signature();
     assert!(signature.height(store, twice) > signature.height(store, run.p.add));
+}
+
+/// `Same(left)` indexed by `right`, with one constructor and no field,
+/// `Refl: Same(left, left)`, as `Eq` is; and `match p { Refl { v } }` in the
+/// scope `[a, b, p, v]`, keeping `args` as the arguments of `p`'s type.
+fn match_on_same(p: &mut Prelude, args: &[TermId]) -> TermId {
+    let left = p.b.binder(Mark::Many, "left", p.nat_ty);
+    let right = p.b.binder(Mark::Many, "right", p.nat_ty);
+    let same = p.b.declare_type("Same", &[left], &[right]);
+    let left_again = p.b.var(0);
+    let refl = p.b.declare_ctor(same, "Refl", &[], &[left_again]);
+    let scrutinee = p.b.var(1);
+    let value = p.b.var(0);
+    let motive = p.nat_ty;
+    let term = p.b.match_on(scrutinee, same, motive, &[(refl, value)]);
+    p.b.with_invert(term, args)
+}
+
+#[test]
+fn a_match_on_a_type_of_one_constructor_and_no_field_is_its_branch_once_the_indices_agree() {
+    let region = Region::new();
+    let mut p = Prelude::new(true);
+    // `p: Same(a, a)`: the indices are the constructor's.
+    let a = p.b.var(3);
+    let a_again = p.b.var(3);
+    let agree = match_on_same(&mut p, &[a, a_again]);
+    // `p: Same(a, b)`: they are not, while `a` and `b` are two variables.
+    let a = p.b.var(3);
+    let b = p.b.var(2);
+    let apart = match_on_same(&mut p, &[a, b]);
+    // The `match` with nothing kept of `p`'s type takes nothing from the rule.
+    let a = p.b.var(3);
+    let kept_nothing = {
+        let term = match_on_same(&mut p, &[a]);
+        let Some(Term::Match(id)) = p.b.store.term(term) else {
+            panic!("a match: {term:?}");
+        };
+        let Some(data) = p.b.store.match_data(id) else {
+            panic!("its data");
+        };
+        let id = p.b.store.add_match(lus_core::term::MatchData {
+            invert: None,
+            ..data
+        });
+        p.b.store.add(Term::Match(id), Origin::CHECKER)
+    };
+    let v = p.b.var(0);
+
+    let mut run = Run::of(p, &region);
+    let v = run.value(v, 4);
+    let agree = run.value(agree, 4);
+    let apart = run.value(apart, 4);
+    let kept_nothing = run.value(kept_nothing, 4);
+    assert!(
+        matches!(&agree, Value::Rigid(Head::Var(_), spine) if spine.len() == 1),
+        "the match waits on `p` when it is evaluated: {agree:?}"
+    );
+    assert_eq!(run.both_ways(4, &agree, &v), "equal");
+    assert_eq!(run.both_ways(4, &apart, &v), "different");
+    assert_eq!(run.both_ways(4, &kept_nothing, &v), "different");
 }

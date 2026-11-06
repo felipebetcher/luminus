@@ -184,7 +184,7 @@ pub fn declared_in_async<'r>(
 /// The binder of the source whose type is the smallest that holds `loc`.
 fn declared_at<'r>(ctx: &mut Ctx<'_, 'r>, loc: Loc) -> Option<Declared> {
     let session = ctx.session();
-    if !ctx.sites().by_file.contains_key(&loc.file) {
+    if !ctx.binder_sites().by_file.contains_key(&loc.file) {
         let module = session.module_of_file(loc.file)?;
         let ast = &session.module(module)?.ast;
         let mut found: Vec<Declared> = ast
@@ -209,9 +209,9 @@ fn declared_at<'r>(ctx: &mut Ctx<'_, 'r>, loc: Loc) -> Option<Declared> {
             })
             .collect();
         found.sort_by_key(|declared| (declared.ty.start, declared.ty.end));
-        ctx.sites_mut().by_file.insert(loc.file, found);
+        ctx.binder_sites_mut().by_file.insert(loc.file, found);
     }
-    let binders = ctx.sites().by_file.get(&loc.file)?;
+    let binders = ctx.binder_sites().by_file.get(&loc.file)?;
     let before = binders.partition_point(|declared| declared.ty.start <= loc.span.start);
     binders
         .get(..before)?

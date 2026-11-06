@@ -261,7 +261,7 @@ fn type_def<'r>(
         && let Some(item) = item
         && ctx.global_of_item(item).is_none()
     {
-        let global = ctx.declare_item(item, name, self_ty, GlobalKind::Def);
+        let global = ctx.declare_item(item, name, self_ty, GlobalKind::Def)?;
         ctx.set_definition_global(global);
     }
     made
@@ -285,7 +285,7 @@ fn type_body<'r>(
     let names_itself =
         data.label.is_some() || ctx.ast().is_some_and(|ast| mentions_self_type(ast, data));
     let global = if names_itself {
-        let global = self_global(ctx, item, name, self_ty);
+        let global = self_global(ctx, item, name, self_ty)?;
         let text = match data.label {
             Some(label) => ctx.name(label.sym),
             None => ctx.no_name(),
@@ -1099,7 +1099,7 @@ fn mentions_self_type(ast: &Ast, data: &TypeDefData) -> bool {
                 _ => {}
             }
         }
-        todo.extend(ast.children(node));
+        ast.children_into(node, &mut todo);
     }
     false
 }
@@ -1112,26 +1112,20 @@ fn self_global<'r>(
     item: Option<ItemRef>,
     name: Name,
     ty: TermId,
-) -> GlobalId {
+) -> Result<GlobalId, CoreError> {
     if item.is_some()
         && let Some(global) = ctx.definition().and_then(|definition| definition.global)
     {
-        return global;
+        return Ok(global);
     }
     let global = ctx.declare_global(
         item,
-        GlobalDecl {
-            name,
-            ty,
-            body: None,
-            unfold: Unfold::Transparent,
-            kind: GlobalKind::Def,
-        },
-    );
+        GlobalDecl::new(name, ty, None, Unfold::Transparent, GlobalKind::Def),
+    )?;
     if item.is_some() {
         ctx.set_definition_global(global);
     }
-    global
+    Ok(global)
 }
 
 /// The item of the top-level definition whose value this very expression is,
@@ -1170,7 +1164,11 @@ fn item_is_pub<'r>(ctx: &Ctx<'_, 'r>, item: ItemRef) -> bool {
 /// `top::note_builtin` reads the name of the definition, which is the name of
 /// the type; a constructor has no definition of its own, so the constructors
 /// of the type are found here by their names.
-fn builtins<'r>(ctx: &mut Ctx<'_, 'r>, type_con: TypeConId, ctors: &[CtorInfo]) -> Elab<'r, ()> {
+pub(crate) fn builtins<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    type_con: TypeConId,
+    ctors: &[CtorInfo],
+) -> Elab<'r, ()> {
     let Some(known) = top::note_builtin(ctx, Builtin::Type(type_con)) else {
         return Ok(());
     };
@@ -1229,7 +1227,7 @@ fn captured<'r>(
             {
                 syms.insert(name.sym);
             }
-            todo.extend(ast.children(node));
+            ast.children_into(node, &mut todo);
         }
     }
     let mut levels = BTreeSet::new();
@@ -1436,10 +1434,8 @@ fn constructors_and_holes<'r>(
     if base.0 > 0 {
         let holes: Vec<MetaId> = ctx
             .hole_sites()
-            .get(first_site..)
-            .unwrap_or(&[])
-            .iter()
-            .filter_map(|site| site.meta)
+            .since(first_site)
+            .filter_map(|(_, site)| site.meta)
             .collect();
         for hole in holes {
             ctx.decide_hole_here(hole)?;

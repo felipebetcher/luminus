@@ -306,7 +306,7 @@ fn with_a_solved_meta<'r>(region: &'r Region) -> (Cx<'r>, TermId, MetaId) {
     let goal = b.app(head, &[hole]);
     let term = b.decided(goal);
     let mut cx = b.take_cx(region);
-    let three = Value::Integer(IntegerType::U64, 3);
+    let three = Value::integer(IntegerType::U64, 3);
     let (store, signature, _) = cx.into_parts();
     cx = Cx::new(region, store, signature, metas);
     ok(lus_core::meta::solve_with_value(&mut cx, meta, three));

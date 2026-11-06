@@ -47,6 +47,12 @@
 pub mod address;
 pub mod block;
 pub mod bundled;
+mod cache;
+/// The cache a run takes from and keeps what it checked in, and the
+/// identity of the compiler it is kept for.
+pub mod kept {
+    pub use crate::cache::{Cache, SameVerdicts, identity};
+}
 pub mod call;
 pub mod cases;
 pub mod changes;
@@ -110,6 +116,7 @@ pub mod trace;
 pub mod tuple;
 pub mod unify;
 mod vector;
+pub mod verdicts;
 
 pub use ctx::{Ctx, ErasedAs, Local, LocalKind, Opened, OpenedField, Position, SelfFunction};
 pub use error::{Elab, ElabError, NotCheckedBecause};

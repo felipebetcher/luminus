@@ -2,7 +2,7 @@
 //! fills it as it goes; evaluation only reads it.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use crate::class::ClassFormula;
 use crate::count;
@@ -12,6 +12,7 @@ use crate::ids::TypeConId;
 use crate::ids::{Class, CtorId, DecidedId, GlobalId, LevelId, Name, TelescopeId, TermId};
 use crate::integer::{Named, Operation};
 use crate::library::{Found, Known};
+use crate::read_set::{Kept, Memo};
 use crate::store::TermStore;
 use crate::term::{Range, Term, Unfold};
 
@@ -31,6 +32,11 @@ pub enum GlobalKind {
 }
 
 /// A definition or a declaration.
+///
+/// Its body is read through [`GlobalDecl::body`], which notes the read
+/// (`crate::read_set`), so a reader that depends on a body says so wherever
+/// it reads it; [`GlobalDecl::has_body`] notes only that it asked whether
+/// there is one.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct GlobalDecl {
     /// The name, for printing only.
@@ -39,11 +45,117 @@ pub struct GlobalDecl {
     pub ty: TermId,
     /// Its body. `None` for an `external`, or a forward declaration whose
     /// definition has not come yet.
-    pub body: Option<TermId>,
+    body: Option<TermId>,
     /// `Opaque` for what may not end.
     pub unfold: Unfold,
     /// Which of the two it is.
     pub kind: GlobalKind,
+    /// The global it is, once the signature holds it.
+    id: Option<GlobalId>,
+}
+
+impl GlobalDecl {
+    /// A declaration, before the signature holds it.
+    ///
+    /// # Cost
+    ///
+    /// Constant.
+    pub fn new(
+        name: Name,
+        ty: TermId,
+        body: Option<TermId>,
+        unfold: Unfold,
+        kind: GlobalKind,
+    ) -> GlobalDecl {
+        GlobalDecl {
+            name,
+            ty,
+            body,
+            unfold,
+            kind,
+            id: None,
+        }
+    }
+
+    /// The same declaration with another body.
+    pub fn with_body(self, body: Option<TermId>) -> GlobalDecl {
+        GlobalDecl { body, ..self }
+    }
+
+    /// The global this declaration is, or `None` before the signature
+    /// holds it.
+    pub fn id(&self) -> Option<GlobalId> {
+        self.id
+    }
+
+    /// The body, noted as read.
+    ///
+    /// # Cost
+    ///
+    /// One load of the flag of the notes, and a note when reads are noted.
+    #[inline]
+    pub fn body(&self) -> Option<TermId> {
+        if let Some(id) = self.id() {
+            crate::read_set::body(id);
+        }
+        self.body
+    }
+
+    /// Whether there is a body, noted as read; the body itself is not.
+    #[inline]
+    pub fn has_body(&self) -> bool {
+        self.presence().is_some()
+    }
+
+    /// Whether there is no body, noted as [`GlobalDecl::has_body`] is.
+    #[inline]
+    pub fn lacks_body(&self) -> bool {
+        self.presence().is_none()
+    }
+
+    /// The body, for a reader that reads only whether there is one: noted
+    /// as [`GlobalDecl::has_body`] is. A reader of this crate that goes on
+    /// to read the body notes that read where it makes it, as evaluation
+    /// does when it unfolds the global.
+    ///
+    /// # Cost
+    ///
+    /// As [`GlobalDecl::body`].
+    #[inline]
+    pub(crate) fn presence(&self) -> Option<TermId> {
+        if let Some(id) = self.id() {
+            crate::read_set::note(|| crate::read_set::Read::HasBody(id));
+        }
+        self.body
+    }
+
+    /// Whether the body is a function, a `Lam` or a `Fix`, noted as that
+    /// read alone: a reader that asks only this depends on nothing else of
+    /// the body. `None` when there is no body.
+    ///
+    /// # Cost
+    ///
+    /// One lookup in `store`, and a note when reads are noted.
+    #[inline]
+    pub fn body_is_function<S: crate::store::Terms>(&self, store: &S) -> Option<bool> {
+        if let Some(id) = self.id() {
+            crate::read_set::note(|| {
+                crate::read_set::Read::Derived(crate::read_set::Derived::Function, id)
+            });
+        }
+        let body = self.body?;
+        Some(matches!(
+            store.term(body),
+            Some(Term::Lam(..) | Term::Fix(_))
+        ))
+    }
+
+    /// The body, not noted: for what copies, writes or prints the
+    /// signature, and reads no body to decide anything.
+    #[inline]
+    pub fn body_unnoted(&self) -> Option<TermId> {
+        self.body
+    }
 }
 
 /// Whether the calls of a function are inlined, as the attributes of its
@@ -182,8 +294,9 @@ impl Visible {
 /// `version` goes up on every [`Builtins::set`] and [`Builtins::clear`], so a
 /// reader that keeps a table over this one reads it again when `version`
 /// moves. A name that is not set makes none of the rules that need it fire.
-/// It is `Copy`, and a [`SignatureMark`] holds a copy of it, one slot for each
-/// name of the table.
+/// The signature and every [`SignatureMark`] taken while it stays the same
+/// share one table, which a change copies first: the table is a slot for
+/// each name, and a context that a checkpoint copies would copy it too.
 ///
 /// # Called by
 ///
@@ -195,21 +308,17 @@ pub struct Builtins {
     /// How many times the table changed: a reader that keeps a table of its
     /// own over this one reads it again when this moves.
     version: u32,
-    /// The name of the value among the fields of a some-type, `self`
-    /// (`lang.md` 2.3 and 2.13): a tuple type is one when its last field has
-    /// this name.
-    pub some_value: Option<Name>,
     /// The proofs the equations of the machine externs give on literals,
     /// which no term of the program holds (`lang.md` 2.15).
-    pub equations: Equations,
+    equations: Equations,
     /// The `Mask` of the first thread, which no name of a program
     /// reaches: it is in scope in `main` from its first statement, and
     /// `main` may leave it (`lang.md` 4.2 and 4.8).
-    pub first_root: Option<GlobalId>,
+    first_root: Option<GlobalId>,
     /// The `Blocking` of the first thread, which no name of a program
     /// reaches: it is in scope in `main` from its first statement, and
     /// `main` may leave it (`lang.md` 4.2).
-    pub first_blocking: Option<GlobalId>,
+    first_blocking: Option<GlobalId>,
 }
 
 impl Default for Builtins {
@@ -217,7 +326,6 @@ impl Default for Builtins {
         Builtins {
             found: [None; Known::COUNT],
             version: 0,
-            some_value: None,
             equations: Equations::default(),
             first_root: None,
             first_blocking: None,
@@ -226,8 +334,58 @@ impl Default for Builtins {
 }
 
 impl Builtins {
+    /// The proofs the equations of the machine externs give on literals,
+    /// noted as a read of the table `equations`.
+    pub fn equations(&self) -> Equations {
+        crate::read_set::note(|| crate::read_set::Read::Table(crate::read_set::Table::Equations));
+        self.equations
+    }
+
+    /// The `Mask` of the first thread, noted as a read of the table
+    /// `roots`.
+    pub fn first_root(&self) -> Option<GlobalId> {
+        crate::read_set::note(|| crate::read_set::Read::Table(crate::read_set::Table::Roots));
+        self.first_root
+    }
+
+    /// The `Blocking` of the first thread, noted as a read of the table
+    /// `roots`.
+    pub fn first_blocking(&self) -> Option<GlobalId> {
+        crate::read_set::note(|| crate::read_set::Read::Table(crate::read_set::Table::Roots));
+        self.first_blocking
+    }
+
+    /// The three parts of the table past its names, noted as nothing: for
+    /// what copies, writes or prints the table.
+    pub fn parts_unnoted(&self) -> (Equations, Option<GlobalId>, Option<GlobalId>) {
+        (self.equations, self.first_root, self.first_blocking)
+    }
+
+    /// The equations, to change.
+    pub fn equations_mut(&mut self) -> &mut Equations {
+        &mut self.equations
+    }
+
+    /// Sets the `Mask` of the first thread.
+    pub fn set_first_root(&mut self, id: Option<GlobalId>) {
+        self.first_root = id;
+    }
+
+    /// Sets the `Blocking` of the first thread.
+    pub fn set_first_blocking(&mut self, id: Option<GlobalId>) {
+        self.first_blocking = id;
+    }
+
+    /// What the library declared for a name of the table, noted as
+    /// nothing: for what copies or compares the table.
+    pub fn found_unnoted(&self, known: Known) -> Option<Found> {
+        self.found[known as usize]
+    }
+
     /// What the library declared for a name of the table, as the checker
-    /// reads it. `None` where the library declared nothing for it.
+    /// reads it. `None` where the library declared nothing for it. A run
+    /// reads the names of the table whole (`crate::read_set::start`), so
+    /// this notes nothing.
     pub fn found(&self, known: Known) -> Option<Found> {
         self.found[known as usize]
     }
@@ -496,6 +654,20 @@ enum Undo {
     Ctor(CtorId, CtorDecl),
 }
 
+/// An entry or a table of the signature a write touched.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum Touched {
+    /// A global, or a table of the signature by a global: its body, its
+    /// type, its flags, its module, its cell or its device.
+    Global(GlobalId),
+    /// A type former.
+    TypeCon(TypeConId),
+    /// A constructor.
+    Ctor(CtorId),
+    /// The table of builtins.
+    Builtins,
+}
+
 /// A point in the history of a [`Signature`], which it can be taken back to:
 /// how many globals, formers and constructors it held, the builtins, and how
 /// many changes to older entries it had written down.
@@ -510,13 +682,49 @@ enum Undo {
 /// # Called by
 ///
 /// [`Signature::mark`], [`Signature::rewind`].
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub struct SignatureMark {
     globals: usize,
     type_cons: usize,
     ctors: usize,
-    builtins: Builtins,
+    builtins: Shared,
+    some_value: Option<Name>,
     undo: usize,
+}
+
+/// The table of builtins as a signature and its marks hold it: one table
+/// that each of them points to, copied by the first change while another
+/// holds it. A signature made empty, as every context starts and as a
+/// signature is taken out of its context for a moment, points to the one
+/// empty table of the run and allocates nothing.
+#[derive(Clone, PartialEq, Eq, Debug)]
+struct Shared(Arc<Builtins>);
+
+impl Default for Shared {
+    fn default() -> Shared {
+        static EMPTY: OnceLock<Arc<Builtins>> = OnceLock::new();
+        Shared(Arc::clone(EMPTY.get_or_init(Arc::default)))
+    }
+}
+
+impl Shared {
+    /// The table, to be changed: copied first where another holds it.
+    fn make_mut(&mut self) -> &mut Builtins {
+        Arc::make_mut(&mut self.0)
+    }
+
+    /// True when the two point to one table, which then reads the same.
+    fn same(&self, other: &Shared) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl std::ops::Deref for Shared {
+    type Target = Builtins;
+
+    fn deref(&self) -> &Builtins {
+        &self.0
+    }
 }
 
 /// How many entries of each kind there were at the newest mark. A change to
@@ -548,10 +756,23 @@ struct Watch {
 /// [`crate::eval::Cx`], `lus_elab::ctx::Ctx`.
 #[derive(Clone, Default)]
 pub struct Signature {
+    /// What was written since [`Signature::open_journal`]: each entry and
+    /// table touched, once or more, in order. `None` when no journal is
+    /// open.
+    journal: Option<Vec<Touched>>,
     globals: Vec<GlobalDecl>,
     type_cons: Vec<TypeConDecl>,
     ctors: Vec<CtorDecl>,
-    builtins: Builtins,
+    /// Shared with every mark taken while it stays the same. It changes only
+    /// where the library declares a name of the table, so a mark copies a
+    /// pointer and not the table.
+    builtins: Shared,
+    /// The name of the value among the fields of a some-type, `self`
+    /// (`lang.md` 2.3 and 2.13): a tuple type is one when its last field has
+    /// this name. It is a name of the run, not a declaration of the library,
+    /// so it sits beside the table: a context sets it where it is made, and
+    /// the table it starts with stays the one empty table.
+    some_value: Option<Name>,
     /// The entries older than the newest mark as they were before each change
     /// since, oldest change first.
     undo: Vec<Undo>,
@@ -560,14 +781,14 @@ pub struct Signature {
     /// first time a class asks for it. Any change to a former, a constructor,
     /// the type or the body of a global, or the builtins empties every one: a
     /// formula reads all of those through the types of its fields.
-    formulas: Vec<OnceLock<ClassFormula>>,
+    formulas: Vec<Memo<ClassFormula>>,
     /// The same, as a value held `tracked` reads its fields: there a
     /// `ghost type` has the class its fields give (`lang.md` 2.4).
-    held_formulas: Vec<OnceLock<ClassFormula>>,
+    held_formulas: Vec<Memo<ClassFormula>>,
     /// The same, with only what is known counted: a field whose class only
     /// counts as one, by the sort of a variable or of a field, adds nothing
     /// (rule 2 of `lang.md` 1.3).
-    known_formulas: Vec<OnceLock<ClassFormula>>,
+    known_formulas: Vec<Memo<ClassFormula>>,
     /// The top-level definitions written `ghost T`: ghost constants, erased
     /// whatever the class of `T`, with no place in code (`lang.md` 1.2).
     ghosts: BTreeSet<GlobalId>,
@@ -610,17 +831,17 @@ pub struct Signature {
     /// may hold a code address: the arguments a call is read at to know
     /// whether it is a term. Computed the first time a call asks, and
     /// emptied with the class formulas, which it reads.
-    code_binders: Vec<OnceLock<Vec<bool>>>,
+    code_binders: Vec<Memo<Vec<bool>>>,
     /// For each global whose type is a function type, which of the binders
     /// of its first `Pi` hold their argument at `ghost`: the arguments of a call
     /// that stand in an erased position. Computed the first time a call
     /// asks, and emptied with the class formulas, which it reads.
-    erased_binders: Vec<OnceLock<Vec<bool>>>,
+    erased_binders: Vec<Memo<Vec<bool>>>,
     /// The definitional height of each global, computed the first time a
     /// conversion asks for it. A height reads the bodies and nothing else
     /// of the signature, so it is kept until a body is replaced or put
     /// back.
-    heights: Vec<OnceLock<u32>>,
+    heights: Vec<Memo<u32>>,
     /// The scheme of each definition that is polymorphic in its levels
     /// (`lang.md` 1.4).
     schemes: BTreeMap<GlobalId, crate::instance::Scheme>,
@@ -635,6 +856,24 @@ pub struct Signature {
 }
 
 impl Signature {
+    /// Starts writing down what each write touches, from nothing.
+    pub fn open_journal(&mut self) {
+        self.journal = Some(Vec::new());
+    }
+
+    /// What the writes since [`Signature::open_journal`] touched, and closes
+    /// the journal.
+    pub fn take_journal(&mut self) -> Vec<Touched> {
+        self.journal.take().unwrap_or_default()
+    }
+
+    /// Writes down that a write touched `what`, when a journal is open.
+    fn touch(&mut self, what: Touched) {
+        if let Some(journal) = &mut self.journal {
+            journal.push(what);
+        }
+    }
+
     /// A signature that holds nothing.
     pub fn new() -> Self {
         Signature::default()
@@ -655,11 +894,15 @@ impl Signature {
     /// `lus_elab::ctx::Ctx::declare_global`.
     pub fn add_global(&mut self, decl: GlobalDecl) -> GlobalId {
         let id = GlobalId::new(count(self.globals.len()));
-        self.globals.push(decl);
+        self.touch(Touched::Global(id));
+        self.globals.push(GlobalDecl {
+            id: Some(id),
+            ..decl
+        });
         self.compiles.push(Compile::default());
-        self.code_binders.push(OnceLock::new());
-        self.erased_binders.push(OnceLock::new());
-        self.heights.push(OnceLock::new());
+        self.code_binders.push(Memo::default());
+        self.erased_binders.push(Memo::default());
+        self.heights.push(Memo::default());
         id
     }
 
@@ -696,24 +939,39 @@ impl Signature {
 
     /// The same, with the globals whose height is being asked, and whether
     /// the height holds for good: it reads no definition whose body has not
-    /// come yet. Only such a height is kept, so giving a body forgets none.
+    /// come yet. Only such a height is kept, with the reads that found it:
+    /// the declaration and the body of each global it reaches. So giving a
+    /// body forgets none.
     fn height_asking(
         &self,
         store: &TermStore,
         id: GlobalId,
         asking: &mut Vec<GlobalId>,
     ) -> (u32, bool) {
-        if let Some(known) = self
-            .heights
-            .get(id.index() as usize)
-            .and_then(OnceLock::get)
-        {
+        let cell = self.heights.get(id.index() as usize);
+        if let Some(known) = cell.and_then(Memo::get) {
             return (*known, true);
         }
+        let ((height, holds), reads) =
+            crate::read_set::capture(|| self.height_of(store, id, asking));
+        if holds && let Some(cell) = cell {
+            cell.keep(height, reads);
+        }
+        (height, holds)
+    }
+
+    /// The height of `id` found by a walk of its body, and whether it holds
+    /// for good, as [`Signature::height_asking`] gives them.
+    fn height_of(
+        &self,
+        store: &TermStore,
+        id: GlobalId,
+        asking: &mut Vec<GlobalId>,
+    ) -> (u32, bool) {
         let Some(decl) = self.global(id) else {
             return (0, true);
         };
-        let body = match (decl.body, decl.unfold, decl.kind) {
+        let body = match (decl.body(), decl.unfold, decl.kind) {
             (Some(body), Unfold::Transparent, _) => body,
             (None, _, GlobalKind::Def) => return (0, false),
             _ => return (0, true),
@@ -745,16 +1003,35 @@ impl Signature {
             }
         }
         asking.pop();
-        let height = highest.saturating_add(1);
-        if holds && let Some(cell) = self.heights.get(id.index() as usize) {
-            let _ = cell.set(height);
-        }
-        (height, holds)
+        (highest.saturating_add(1), holds)
     }
 
     /// What is known about a global, or `None` when there is no such global.
+    ///
+    /// # Cost
+    ///
+    /// One lookup, and a note of the read when the reads of a statement are
+    /// noted. A place that reads the body notes that read itself.
     pub fn global(&self, id: GlobalId) -> Option<&GlobalDecl> {
+        crate::read_set::note(|| crate::read_set::Read::Decl(id));
         self.globals.get(id.index() as usize)
+    }
+
+    /// Whether the body of the global is a function, as
+    /// [`GlobalDecl::body_is_function`] says, with nothing else of the
+    /// global noted. `None` when there is no such global or no body.
+    ///
+    /// # Cost
+    ///
+    /// Two lookups, and a note when reads are noted.
+    pub fn body_is_function<S: crate::store::Terms>(
+        &self,
+        store: &S,
+        id: GlobalId,
+    ) -> Option<bool> {
+        self.globals
+            .get(id.index() as usize)?
+            .body_is_function(store)
     }
 
     /// Gives a body to a global that was declared without one. A forward
@@ -775,6 +1052,7 @@ impl Signature {
     ///
     /// `lus_elab::top::define`, `lus_elab::inductive::type_body`.
     pub fn set_global_body(&mut self, id: GlobalId, body: TermId) -> Result<(), CoreError> {
+        self.touch(Touched::Global(id));
         let decl = self
             .globals
             .get_mut(id.index() as usize)
@@ -835,6 +1113,7 @@ impl Signature {
     ///
     /// `lus_elab::statics::define`.
     pub fn set_global_declared(&mut self, id: GlobalId) -> Result<(), CoreError> {
+        self.touch(Touched::Global(id));
         let decl = self
             .globals
             .get_mut(id.index() as usize)
@@ -865,6 +1144,7 @@ impl Signature {
     ///
     /// `lus_elab::top::zonk_global_ty`.
     pub fn set_global_ty(&mut self, id: GlobalId, ty: TermId) -> Result<(), CoreError> {
+        self.touch(Touched::Global(id));
         let decl = self
             .globals
             .get_mut(id.index() as usize)
@@ -891,6 +1171,7 @@ impl Signature {
     ///
     /// `lus_elab::top::define`.
     pub fn set_ghost(&mut self, id: GlobalId) -> Result<(), CoreError> {
+        self.touch(Touched::Global(id));
         if self.globals.get(id.index() as usize).is_none() {
             return Err(CoreError::BadId);
         }
@@ -900,6 +1181,7 @@ impl Signature {
 
     /// True when the global is a definition written `ghost T`, a ghost constant.
     pub fn is_ghost(&self, id: GlobalId) -> bool {
+        crate::read_set::note(|| crate::read_set::Read::Decl(id));
         self.ghosts.contains(&id)
     }
 
@@ -914,6 +1196,7 @@ impl Signature {
     ///
     /// `lus_elab::ctx::Ctx::declare_global`.
     pub fn set_module(&mut self, id: GlobalId, module: u32) -> Result<(), CoreError> {
+        self.touch(Touched::Global(id));
         if self.globals.get(id.index() as usize).is_none() {
             return Err(CoreError::BadId);
         }
@@ -923,6 +1206,7 @@ impl Signature {
 
     /// The module the global is defined in, when the run said one.
     pub fn module(&self, id: GlobalId) -> Option<u32> {
+        crate::read_set::note(|| crate::read_set::Read::Decl(id));
         self.modules.get(&id).copied()
     }
 
@@ -939,6 +1223,7 @@ impl Signature {
     ///
     /// `lus_elab::top::mark_checker_function`.
     pub fn set_runs_in_checker(&mut self, id: GlobalId) -> Result<(), CoreError> {
+        self.touch(Touched::Global(id));
         if self.globals.get(id.index() as usize).is_none() {
             return Err(CoreError::BadId);
         }
@@ -948,6 +1233,7 @@ impl Signature {
 
     /// True when the global is a function whose result is `constant U`.
     pub fn runs_in_checker(&self, id: GlobalId) -> bool {
+        crate::read_set::note(|| crate::read_set::Read::Decl(id));
         self.checker_runs.contains(&id)
     }
 
@@ -963,6 +1249,7 @@ impl Signature {
     ///
     /// `lus_elab::top::mark_variadic`.
     pub fn set_variadic(&mut self, id: GlobalId, fixed: u32) -> Result<(), CoreError> {
+        self.touch(Touched::Global(id));
         if self.globals.get(id.index() as usize).is_none() {
             return Err(CoreError::BadId);
         }
@@ -978,6 +1265,7 @@ impl Signature {
     ///
     /// One insert into a table: logarithmic in its size.
     pub fn set_c_symbol(&mut self, id: GlobalId, symbol: Name) -> Result<(), CoreError> {
+        self.touch(Touched::Global(id));
         if self.globals.get(id.index() as usize).is_none() {
             return Err(CoreError::BadId);
         }
@@ -988,12 +1276,14 @@ impl Signature {
     /// The C symbol a declaration names after `=`, or `None` when it names
     /// none and its symbol is its name.
     pub fn c_symbol(&self, id: GlobalId) -> Option<Name> {
+        crate::read_set::note(|| crate::read_set::Read::Decl(id));
         self.c_symbols.get(&id).copied()
     }
 
     /// How many binders of a declared C function stand before its `...`, or
     /// `None` when it was written with none.
     pub fn variadic(&self, id: GlobalId) -> Option<u32> {
+        crate::read_set::note(|| crate::read_set::Read::Decl(id));
         self.variadic.get(&id).copied()
     }
 
@@ -1009,6 +1299,8 @@ impl Signature {
     ///
     /// `lus_elab::statics::define`.
     pub fn set_static(&mut self, id: GlobalId, cell: StaticCell) -> Result<(), CoreError> {
+        self.touch(Touched::Global(id));
+        self.touch(Touched::Global(cell.access));
         let count = self.globals.len();
         if id.index() as usize >= count || cell.access.index() as usize >= count {
             return Err(CoreError::BadId);
@@ -1021,16 +1313,19 @@ impl Signature {
     /// What the cell of static memory `id` was made with. `None` when the
     /// global is no such cell.
     pub fn static_cell(&self, id: GlobalId) -> Option<&StaticCell> {
+        crate::read_set::note(|| crate::read_set::Read::Decl(id));
         self.statics.get(&id)
     }
 
     /// The cell of static memory that the global `id` is the access to.
     pub fn static_of_access(&self, id: GlobalId) -> Option<GlobalId> {
+        crate::read_set::note(|| crate::read_set::Read::Decl(id));
         self.static_accesses.get(&id).copied()
     }
 
     /// Every cell of static memory, in the order they were declared.
     pub fn statics(&self) -> impl Iterator<Item = (GlobalId, &StaticCell)> {
+        crate::read_set::note(|| crate::read_set::Read::Table(crate::read_set::Table::Statics));
         self.statics.iter().map(|(id, cell)| (*id, cell))
     }
 
@@ -1047,6 +1342,8 @@ impl Signature {
     ///
     /// `lus_elab::devices::declare`.
     pub fn set_device(&mut self, value: GlobalId, device: GlobalId) -> Result<(), CoreError> {
+        self.touch(Touched::Global(value));
+        self.touch(Touched::Global(device));
         let count = self.globals.len();
         if value.index() as usize >= count || device.index() as usize >= count {
             return Err(CoreError::BadId);
@@ -1058,17 +1355,20 @@ impl Signature {
 
     /// The `Device` of the declared value `value`. `None` when it has none.
     pub fn device_of(&self, value: GlobalId) -> Option<GlobalId> {
+        crate::read_set::note(|| crate::read_set::Read::Decl(value));
         self.devices.get(&value).copied()
     }
 
     /// The declared value that the global `device` is the `Device` of.
     pub fn value_of_device(&self, device: GlobalId) -> Option<GlobalId> {
+        crate::read_set::note(|| crate::read_set::Read::Decl(device));
         self.device_values.get(&device).copied()
     }
 
     /// Every declared value that has a `Device`, with it, in the order the
     /// values were declared.
     pub fn devices(&self) -> impl Iterator<Item = (GlobalId, GlobalId)> {
+        crate::read_set::note(|| crate::read_set::Read::Table(crate::read_set::Table::Devices));
         self.devices.iter().map(|(value, device)| (*value, *device))
     }
 
@@ -1087,6 +1387,7 @@ impl Signature {
     ///
     /// [`crate::check::action::fill_actions`], `lus_elab::ctx::Ctx::declare_global`.
     pub fn set_action(&mut self, id: GlobalId) -> Result<(), CoreError> {
+        self.touch(Touched::Global(id));
         let at = id.index() as usize;
         if self.globals.get(at).is_none() {
             return Err(CoreError::BadId);
@@ -1135,7 +1436,12 @@ impl Signature {
     }
 
     /// Takes the global `id` out of the table of actions.
+    ///
+    /// # Cost
+    ///
+    /// Constant: one write.
     pub fn unset_action(&mut self, id: GlobalId) {
+        self.touch(Touched::Global(id));
         if let Some(slot) = self.actions.get_mut(id.index() as usize) {
             *slot = false;
         }
@@ -1155,6 +1461,7 @@ impl Signature {
     ///
     /// `lus_elab::top::item_statement`.
     pub fn set_compile(&mut self, id: GlobalId, compile: Compile) -> Result<(), CoreError> {
+        self.touch(Touched::Global(id));
         let slot = self
             .compiles
             .get_mut(id.index() as usize)
@@ -1170,6 +1477,7 @@ impl Signature {
     ///
     /// Constant time: one index.
     pub fn compile(&self, id: GlobalId) -> Compile {
+        crate::read_set::note(|| crate::read_set::Read::Decl(id));
         self.compiles
             .get(id.index() as usize)
             .copied()
@@ -1179,12 +1487,14 @@ impl Signature {
     /// Says whether a declared type of the library is objective, where its
     /// class alone does not say it (`lang.md` 3.8).
     pub fn set_objective(&mut self, id: GlobalId, objective: bool) {
+        self.touch(Touched::Global(id));
         self.objective.insert(id, objective);
     }
 
     /// Whether a declared type is objective, when the library says it by
     /// name.
     pub fn objective_by_name(&self, id: GlobalId) -> Option<bool> {
+        crate::read_set::note(|| crate::read_set::Read::Decl(id));
         self.objective.get(&id).copied()
     }
 
@@ -1194,6 +1504,7 @@ impl Signature {
     ///
     /// Constant time: one index.
     pub fn is_action(&self, id: GlobalId) -> bool {
+        crate::read_set::note(|| crate::read_set::Read::Decl(id));
         self.actions
             .get(id.index() as usize)
             .copied()
@@ -1208,6 +1519,7 @@ impl Signature {
     /// Scans the whole table of actions: linear in the number of globals, on every
     /// call.
     pub fn has_actions(&self) -> bool {
+        crate::read_set::note(|| crate::read_set::Read::Table(crate::read_set::Table::Actions));
         self.actions.contains(&true)
     }
 
@@ -1223,6 +1535,7 @@ impl Signature {
     ///
     /// `crate::eval::code_given_by`.
     pub fn code_binders(&self, id: GlobalId) -> Option<&[bool]> {
+        crate::read_set::note(|| crate::read_set::Read::Decl(id));
         Some(
             self.code_binders
                 .get(id.index() as usize)?
@@ -1231,11 +1544,12 @@ impl Signature {
         )
     }
 
-    /// Keeps which binders of a global may hold a code address. It takes a
-    /// shared borrow, as [`Signature::keep_class_formula`] does.
-    pub fn keep_code_binders(&self, id: GlobalId, binders: Vec<bool>) {
+    /// Keeps which binders of a global may hold a code address, with the
+    /// reads that found it. It takes a shared borrow, as
+    /// [`Signature::keep_class_formula`] does.
+    pub fn keep_code_binders(&self, id: GlobalId, binders: Vec<bool>, reads: Kept) {
         if let Some(cell) = self.code_binders.get(id.index() as usize) {
-            let _ = cell.set(binders);
+            cell.keep(binders, reads);
         }
     }
 
@@ -1251,6 +1565,7 @@ impl Signature {
     ///
     /// [`crate::check::action::erased_part`].
     pub fn erased_binders(&self, id: GlobalId) -> Option<&[bool]> {
+        crate::read_set::note(|| crate::read_set::Read::Decl(id));
         Some(
             self.erased_binders
                 .get(id.index() as usize)?
@@ -1261,9 +1576,9 @@ impl Signature {
 
     /// Keeps which binders of a global hold their argument at `ghost`, as
     /// [`Signature::keep_code_binders`] keeps the others.
-    pub fn keep_erased_binders(&self, id: GlobalId, binders: Vec<bool>) {
+    pub fn keep_erased_binders(&self, id: GlobalId, binders: Vec<bool>, reads: Kept) {
         if let Some(cell) = self.erased_binders.get(id.index() as usize) {
-            let _ = cell.set(binders);
+            cell.keep(binders, reads);
         }
     }
 
@@ -1288,6 +1603,7 @@ impl Signature {
     pub fn add_type_con(&mut self, mut decl: TypeConDecl) -> TypeConId {
         decl.ctors.clear();
         let id = TypeConId::new(count(self.type_cons.len()));
+        self.touch(Touched::TypeCon(id));
         self.type_cons.push(decl);
         self.forget_class_formulas();
         id
@@ -1295,6 +1611,7 @@ impl Signature {
 
     /// What is known about a type former.
     pub fn type_con(&self, id: TypeConId) -> Option<&TypeConDecl> {
+        crate::read_set::note(|| crate::read_set::Read::TypeCon(id));
         self.type_cons.get(id.index() as usize)
     }
 
@@ -1323,6 +1640,7 @@ impl Signature {
         params: TelescopeId,
         indices: TelescopeId,
     ) -> Result<(), CoreError> {
+        self.touch(Touched::TypeCon(id));
         let decl = self
             .type_cons
             .get_mut(id.index() as usize)
@@ -1349,6 +1667,7 @@ impl Signature {
     ///
     /// `lus_elab::inductive::type_body`.
     pub fn set_type_con_tagged(&mut self, id: TypeConId, width: u32) -> Result<(), CoreError> {
+        self.touch(Touched::TypeCon(id));
         let decl = self
             .type_cons
             .get_mut(id.index() as usize)
@@ -1381,6 +1700,7 @@ impl Signature {
     ///
     /// `lus_elab::inductive::add_constructors`.
     pub fn add_ctor(&mut self, mut decl: CtorDecl) -> Result<CtorId, CoreError> {
+        self.touch(Touched::TypeCon(decl.type_con));
         let owner = self
             .type_cons
             .get_mut(decl.type_con.index() as usize)
@@ -1392,12 +1712,14 @@ impl Signature {
         let id = CtorId::new(count(self.ctors.len()));
         owner.ctors.push(id);
         self.ctors.push(decl);
+        self.touch(Touched::Ctor(id));
         self.forget_class_formulas();
         Ok(id)
     }
 
     /// What is known about a constructor.
     pub fn ctor(&self, id: CtorId) -> Option<&CtorDecl> {
+        crate::read_set::note(|| crate::read_set::Read::Ctor(id));
         self.ctors.get(id.index() as usize)
     }
 
@@ -1420,6 +1742,7 @@ impl Signature {
         fields: TelescopeId,
         result_indices: Range<TermId>,
     ) -> Result<(), CoreError> {
+        self.touch(Touched::Ctor(id));
         let decl = self
             .ctors
             .get_mut(id.index() as usize)
@@ -1439,6 +1762,7 @@ impl Signature {
     ///
     /// One lookup and a write. It leaves the caches as they are.
     pub fn set_ctor_visible(&mut self, id: CtorId, visible: Visible) -> Result<(), CoreError> {
+        self.touch(Touched::Ctor(id));
         let decl = self
             .ctors
             .get_mut(id.index() as usize)
@@ -1460,43 +1784,46 @@ impl Signature {
     /// The class formula of a type former, when one was computed since the
     /// last change to the formers.
     pub fn class_formula(&self, id: TypeConId) -> Option<&ClassFormula> {
+        crate::read_set::note(|| crate::read_set::Read::TypeCon(id));
         self.formulas.get(id.index() as usize)?.get()
     }
 
-    /// Keeps the class formula of a type former. It takes a shared borrow, so
-    /// that a class can be asked for where evaluation only reads; a formula
-    /// that is already there stays.
-    pub fn keep_class_formula(&self, id: TypeConId, formula: ClassFormula) {
+    /// Keeps the class formula of a type former, with the reads that found
+    /// it. It takes a shared borrow, so that a class can be asked for where
+    /// evaluation only reads; a formula that is already there stays.
+    pub fn keep_class_formula(&self, id: TypeConId, formula: ClassFormula, reads: Kept) {
         if let Some(cell) = self.formulas.get(id.index() as usize) {
-            let _ = cell.set(formula);
+            cell.keep(formula, reads);
         }
     }
 
     /// The class formula of a type former as a value held `tracked` reads
     /// it, when one was computed since the last change to the formers.
     pub fn held_formula(&self, id: TypeConId) -> Option<&ClassFormula> {
+        crate::read_set::note(|| crate::read_set::Read::TypeCon(id));
         self.held_formulas.get(id.index() as usize)?.get()
     }
 
     /// Keeps the class formula of a type former as a value held `tracked`
     /// reads it, as [`Signature::keep_class_formula`] keeps the other.
-    pub fn keep_held_formula(&self, id: TypeConId, formula: ClassFormula) {
+    pub fn keep_held_formula(&self, id: TypeConId, formula: ClassFormula, reads: Kept) {
         if let Some(cell) = self.held_formulas.get(id.index() as usize) {
-            let _ = cell.set(formula);
+            cell.keep(formula, reads);
         }
     }
 
     /// The class formula of a type former with only what is known counted,
     /// when one was computed since the last change to the formers.
     pub fn known_formula(&self, id: TypeConId) -> Option<&ClassFormula> {
+        crate::read_set::note(|| crate::read_set::Read::TypeCon(id));
         self.known_formulas.get(id.index() as usize)?.get()
     }
 
     /// Keeps the class formula of a type former with only what is known
     /// counted, as [`Signature::keep_class_formula`] keeps the other.
-    pub fn keep_known_formula(&self, id: TypeConId, formula: ClassFormula) {
+    pub fn keep_known_formula(&self, id: TypeConId, formula: ClassFormula, reads: Kept) {
         if let Some(cell) = self.known_formulas.get(id.index() as usize) {
-            let _ = cell.set(formula);
+            cell.keep(formula, reads);
         }
     }
 
@@ -1504,13 +1831,13 @@ impl Signature {
     fn forget_class_formulas(&mut self) {
         self.formulas.clear();
         self.formulas
-            .resize_with(self.type_cons.len(), OnceLock::new);
+            .resize_with(self.type_cons.len(), Memo::default);
         self.held_formulas.clear();
         self.held_formulas
-            .resize_with(self.type_cons.len(), OnceLock::new);
+            .resize_with(self.type_cons.len(), Memo::default);
         self.known_formulas.clear();
         self.known_formulas
-            .resize_with(self.type_cons.len(), OnceLock::new);
+            .resize_with(self.type_cons.len(), Memo::default);
         self.forget_binder_classes();
     }
 
@@ -1521,17 +1848,17 @@ impl Signature {
         // its type.
         self.code_binders.clear();
         self.code_binders
-            .resize_with(self.globals.len(), OnceLock::new);
+            .resize_with(self.globals.len(), Memo::default);
         // So is whether a binder holds its argument at `ghost`.
         self.erased_binders.clear();
         self.erased_binders
-            .resize_with(self.globals.len(), OnceLock::new);
+            .resize_with(self.globals.len(), Memo::default);
     }
 
     /// Empties every cached height, one cell for each global.
     fn forget_heights(&mut self) {
         self.heights.clear();
-        self.heights.resize_with(self.globals.len(), OnceLock::new);
+        self.heights.resize_with(self.globals.len(), Memo::default);
     }
 
     // ---- builtins ----------------------------------------------------------
@@ -1544,7 +1871,8 @@ impl Signature {
     /// Writes each term, telescope, list and decided hole of the signature
     /// that stands past the mark of `tail` again from that mark: the store
     /// went back to the mark, and what a definition made that nothing reads
-    /// is gone (`TermStore::cut_back`).
+    /// is gone (`TermStore::cut_back`). The journal is not touched: the ids
+    /// move and every term holds what it held, which is all a read sees.
     ///
     /// # Cost
     ///
@@ -1577,10 +1905,16 @@ impl Signature {
             decl.fields = tail.telescope(store, decl.fields)?;
             decl.result_indices = tail.list(store, decl.result_indices, 0)?;
         }
-        for decided in self.builtins.equations.slots_mut() {
+        let mut equations = self.builtins.equations;
+        for decided in equations.slots_mut() {
             if let Some(id) = *decided {
                 *decided = Some(tail.decided(store, id)?);
             }
+        }
+        // Written back only where an id moved: a table a mark shares is
+        // copied by the write, and most definitions move none of these.
+        if equations != self.builtins.equations {
+            self.builtins.make_mut().equations = equations;
         }
         Ok(())
     }
@@ -1593,13 +1927,42 @@ impl Signature {
     ///
     /// [`Signature::forget_class_formulas`] on every call, even if the caller
     /// changes nothing: linear in the number of globals and type formers.
+    /// A table a mark still shares is copied first, one slot for each name
+    /// of [`Known`].
     ///
     /// # Called by
     ///
     /// `lus_elab::top::note_known`, `lus_elab::top::declare_first_root`.
     pub fn builtins_mut(&mut self) -> &mut Builtins {
+        self.touch(Touched::Builtins);
         self.forget_class_formulas();
-        &mut self.builtins
+        self.builtins.make_mut()
+    }
+
+    /// The name of the value among the fields of a some-type, `self`
+    /// (`lang.md` 2.3 and 2.13), once it is set, noted as a read of the table
+    /// `some value`.
+    pub fn some_value(&self) -> Option<Name> {
+        crate::read_set::note(|| crate::read_set::Read::Table(crate::read_set::Table::SomeValue));
+        self.some_value
+    }
+
+    /// Sets the name of the value among the fields of a some-type. It
+    /// empties every class formula, as a change of the builtins does: a
+    /// tuple type is told a some-type by this name.
+    ///
+    /// # Cost
+    ///
+    /// [`Signature::forget_class_formulas`]: linear in the number of globals
+    /// and type formers.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::ctx::Ctx::new`.
+    pub fn set_some_value(&mut self, name: Name) {
+        self.touch(Touched::Builtins);
+        self.forget_class_formulas();
+        self.some_value = Some(name);
     }
 
     // ---- going back --------------------------------------------------------
@@ -1610,8 +1973,8 @@ impl Signature {
     ///
     /// # Cost
     ///
-    /// Copies the table of builtins, one slot for each name of [`Known`], and reads
-    /// a few lengths. Nothing else is copied and no table is walked.
+    /// Shares the table of builtins, one count up, and reads a few lengths.
+    /// Nothing is copied and no table is walked.
     ///
     /// # Called by
     ///
@@ -1621,7 +1984,8 @@ impl Signature {
             globals: self.globals.len(),
             type_cons: self.type_cons.len(),
             ctors: self.ctors.len(),
-            builtins: self.builtins,
+            builtins: self.builtins.clone(),
+            some_value: self.some_value,
             undo: self.undo.len(),
         };
         self.watch = Watch {
@@ -1636,7 +2000,8 @@ impl Signature {
     ///
     /// # Cost
     ///
-    /// Reads a few lengths and compares the table of builtins.
+    /// Reads a few lengths, and compares the table of builtins only where the
+    /// mark does not share it.
     ///
     /// # Called by
     ///
@@ -1646,7 +2011,8 @@ impl Signature {
             || self.globals.len() != mark.globals
             || self.type_cons.len() != mark.type_cons
             || self.ctors.len() != mark.ctors
-            || self.builtins != mark.builtins
+            || (!self.builtins.same(&mark.builtins) && self.builtins != mark.builtins)
+            || self.some_value != mark.some_value
     }
 
     /// Takes back every entry added since `mark` and every change to an older
@@ -1677,6 +2043,14 @@ impl Signature {
             let Some(undo) = self.undo.pop() else {
                 break;
             };
+            // What a rewind puts back is a write too: a mark taken before
+            // the journal was opened takes back entries no write since
+            // touched.
+            self.touch(match &undo {
+                Undo::Global(id, _) => Touched::Global(*id),
+                Undo::TypeCon(id, _) => Touched::TypeCon(*id),
+                Undo::Ctor(id, _) => Touched::Ctor(*id),
+            });
             match undo {
                 Undo::Global(id, decl) => {
                     if let Some(slot) = self.globals.get_mut(id.index() as usize) {
@@ -1730,7 +2104,11 @@ impl Signature {
             .retain(|id, _| (id.index() as usize) < mark.globals);
         self.formers
             .retain(|id, _| (id.index() as usize) < mark.type_cons);
+        if !self.builtins.same(&mark.builtins) || self.some_value != mark.some_value {
+            self.touch(Touched::Builtins);
+        }
         self.builtins = mark.builtins;
+        self.some_value = mark.some_value;
         self.forget_class_formulas();
         // A global that stays has a body that names only globals that stay,
         // so its height holds unless a body was put back.
@@ -1820,7 +2198,7 @@ impl Signature {
             Found::Type(id) => id.index() as usize >= earlier.type_cons.len(),
             Found::Ctor(id) => id.index() as usize >= earlier.ctors.len(),
         };
-        let (mine, theirs) = (&self.builtins, &earlier.builtins);
+        let (mine, theirs) = (&*self.builtins, &*earlier.builtins);
         let builtins = mine
             .found
             .iter()
@@ -1830,7 +2208,7 @@ impl Signature {
             && set_since(mine.first_blocking, theirs.first_blocking, |id| {
                 !old_global(&id)
             })
-            && mine.some_value == theirs.some_value
+            && self.some_value == earlier.some_value
             && equations_extend(&mine.equations, &theirs.equations);
         builtins
             && self.globals.get(..globals) == Some(earlier.globals.as_slice())
@@ -1892,6 +2270,38 @@ fn same_keys_below<V: PartialEq>(
     now.iter().filter(|(id, _)| old(id)).eq(earlier.iter())
 }
 
+lus_image::image_struct!(Compile { inline, cold });
+lus_image::image_struct!(CtorDecl {
+    name,
+    type_con,
+    fields,
+    result_indices,
+    number,
+    visible
+});
+lus_image::image_struct!(GlobalDecl {
+    name,
+    ty,
+    body,
+    unfold,
+    kind,
+    id
+});
+lus_image::image_struct!(StaticCell { ty, value, access });
+lus_image::image_struct!(TypeConDecl {
+    name,
+    params,
+    indices,
+    level,
+    class,
+    ctors,
+    tagged,
+    claim
+});
+lus_image::image_enum!(GlobalKind { 0 = Def, 1 = Extern });
+lus_image::image_enum!(Inlining { 0 = Default, 1 = Always, 2 = Never });
+lus_image::image_enum!(Visible { 0 = Everywhere, 1 = Module(a0) });
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1930,19 +2340,53 @@ mod tests {
     }
 
     #[test]
+    fn asking_whether_a_body_is_a_function_reads_that_alone() {
+        use crate::read_set::{self, Derived, Read, Table};
+        let mut store = TermStore::new();
+        let mut signature = Signature::new();
+        let ty = a_term(&mut store);
+        let inner = a_term(&mut store);
+        let empty = store.add_telescope(&[]);
+        let function = store.add(Term::Lam(empty, inner), Origin::CHECKER);
+        let global = |signature: &mut Signature, body| {
+            signature.add_global(GlobalDecl::new(
+                Name(1),
+                ty,
+                body,
+                Unfold::Transparent,
+                GlobalKind::Def,
+            ))
+        };
+        let lam = global(&mut signature, Some(function));
+        let sort = global(&mut signature, Some(inner));
+        let none = global(&mut signature, None);
+        read_set::start();
+        assert_eq!(signature.body_is_function(&store, lam), Some(true));
+        assert_eq!(
+            read_set::finish(),
+            vec![
+                Read::Table(Table::Names),
+                Read::Derived(Derived::Function, lam)
+            ]
+        );
+        assert_eq!(signature.body_is_function(&store, sort), Some(false));
+        assert_eq!(signature.body_is_function(&store, none), None);
+    }
+
+    #[test]
     fn setting_a_body_twice_is_an_error_and_not_a_panic() {
         let mut store = TermStore::new();
         let mut signature = Signature::new();
         let ty = a_term(&mut store);
         let body = a_term(&mut store);
         let other = a_term(&mut store);
-        let id = signature.add_global(GlobalDecl {
-            name: Name(1),
+        let id = signature.add_global(GlobalDecl::new(
+            Name(1),
             ty,
-            body: None,
-            unfold: Unfold::Transparent,
-            kind: GlobalKind::Def,
-        });
+            None,
+            Unfold::Transparent,
+            GlobalKind::Def,
+        ));
         assert_eq!(signature.set_global_body(id, body), Ok(()));
         assert_eq!(
             signature.set_global_body(id, other),
@@ -1958,13 +2402,13 @@ mod tests {
         let mut signature = Signature::new();
         let ty = a_term(&mut store);
         let body = a_term(&mut store);
-        let older = signature.add_global(GlobalDecl {
-            name: Name(1),
+        let older = signature.add_global(GlobalDecl::new(
+            Name(1),
             ty,
-            body: None,
-            unfold: Unfold::Transparent,
-            kind: GlobalKind::Def,
-        });
+            None,
+            Unfold::Transparent,
+            GlobalKind::Def,
+        ));
         let nat = a_type(&mut signature, &mut store, 2);
         let zero = signature.add_ctor(a_ctor(nat, &mut store, 3)).ok();
         let mark = signature.mark();
@@ -1988,6 +2432,45 @@ mod tests {
         assert_eq!(signature.builtins().type_con(Known::PreludeNat), None);
         // The body can be given again, as if nothing had happened.
         assert_eq!(signature.set_global_body(older, body), Ok(()));
+    }
+
+    #[test]
+    fn the_journal_holds_every_entry_a_write_or_a_rewind_changed() {
+        let mut store = TermStore::new();
+        let mut signature = Signature::new();
+        let nat = a_type(&mut signature, &mut store, 1);
+        let zero = signature
+            .add_ctor(a_ctor(nat, &mut store, 2))
+            .expect("the type is there");
+        let empty = store.add_telescope(&[]);
+        // A mark older than the journal: what the rewind puts back was
+        // changed by writes the journal did not see.
+        let mark = signature.mark();
+        signature
+            .builtins_mut()
+            .set(Known::PreludeNat, Found::Type(nat));
+        assert_eq!(signature.set_type_con_tagged(nat, 1), Ok(()));
+        signature.open_journal();
+        assert_eq!(signature.set_type_con_telescopes(nat, empty, empty), Ok(()));
+        assert_eq!(
+            signature.set_ctor_telescopes(zero, empty, Range::empty()),
+            Ok(())
+        );
+        assert_eq!(
+            signature.take_journal(),
+            vec![Touched::TypeCon(nat), Touched::Ctor(zero)]
+        );
+        signature.open_journal();
+        signature.rewind(mark);
+        assert_eq!(
+            signature.take_journal(),
+            vec![
+                Touched::Ctor(zero),
+                Touched::TypeCon(nat),
+                Touched::TypeCon(nat),
+                Touched::Builtins
+            ]
+        );
     }
 
     #[test]
@@ -2068,13 +2551,13 @@ mod tests {
         let mut signature = Signature::new();
         let nat = a_type(&mut signature, &mut store, 1);
         assert_eq!(signature.class_formula(nat), None);
-        signature.keep_class_formula(nat, ClassFormula::Constant(Class::Many));
+        signature.keep_class_formula(nat, ClassFormula::Constant(Class::Many), None);
         assert_eq!(
             signature.class_formula(nat),
             Some(&ClassFormula::Constant(Class::Many))
         );
         // A formula that is there stays when another one is offered.
-        signature.keep_class_formula(nat, ClassFormula::Constant(Class::One));
+        signature.keep_class_formula(nat, ClassFormula::Constant(Class::One), None);
         assert_eq!(
             signature.class_formula(nat),
             Some(&ClassFormula::Constant(Class::Many))
@@ -2083,7 +2566,7 @@ mod tests {
         let _ = signature.add_ctor(a_ctor(nat, &mut store, 2));
         assert_eq!(signature.class_formula(nat), None);
         // A former the signature does not hold keeps nothing.
-        signature.keep_class_formula(TypeConId::new(7), ClassFormula::Constant(Class::Zero));
+        signature.keep_class_formula(TypeConId::new(7), ClassFormula::Constant(Class::Zero), None);
         assert_eq!(signature.class_formula(TypeConId::new(7)), None);
     }
 
@@ -2092,12 +2575,12 @@ mod tests {
         let mut store = TermStore::new();
         let mut signature = Signature::new();
         let first = a_type(&mut signature, &mut store, 1);
-        signature.keep_class_formula(first, ClassFormula::Constant(Class::Zero));
+        signature.keep_class_formula(first, ClassFormula::Constant(Class::Zero), None);
         let second = a_type(&mut signature, &mut store, 2);
         // The first may mention the second through a parameter, and nothing
         // tells the signature it does not.
         assert_eq!(signature.class_formula(first), None);
-        signature.keep_class_formula(second, ClassFormula::Constant(Class::One));
+        signature.keep_class_formula(second, ClassFormula::Constant(Class::One), None);
         assert_eq!(
             signature.class_formula(second),
             Some(&ClassFormula::Constant(Class::One))
@@ -2110,16 +2593,16 @@ mod tests {
         let mut signature = Signature::new();
         let nat = a_type(&mut signature, &mut store, 1);
         let ty = a_term(&mut store);
-        let id = signature.add_global(GlobalDecl {
-            name: Name(2),
+        let id = signature.add_global(GlobalDecl::new(
+            Name(2),
             ty,
-            body: None,
-            unfold: Unfold::Transparent,
-            kind: GlobalKind::Def,
-        });
+            None,
+            Unfold::Transparent,
+            GlobalKind::Def,
+        ));
         let kept = ClassFormula::Constant(Class::One);
-        signature.keep_class_formula(nat, kept.clone());
-        signature.keep_code_binders(id, vec![true]);
+        signature.keep_class_formula(nat, kept.clone(), None);
+        signature.keep_code_binders(id, vec![true], None);
         let body = a_term(&mut store);
         assert_eq!(signature.set_global_body(id, body), Ok(()));
         // A formula that read the global without its body was not kept.
@@ -2128,13 +2611,13 @@ mod tests {
         let other = a_term(&mut store);
         assert_eq!(signature.set_global_ty(id, other), Ok(()));
         assert_eq!(signature.class_formula(nat), None);
-        signature.keep_class_formula(nat, kept.clone());
+        signature.keep_class_formula(nat, kept.clone(), None);
         signature
             .builtins_mut()
             .set(Known::EffectsStr, Found::Global(id));
         assert_eq!(signature.class_formula(nat), None);
         // A body refused keeps what is there.
-        signature.keep_class_formula(nat, kept.clone());
+        signature.keep_class_formula(nat, kept.clone(), None);
         assert_eq!(
             signature.set_global_body(id, body),
             Err(CoreError::BodyAlreadySet)
@@ -2148,13 +2631,13 @@ mod tests {
         let mut signature = Signature::new();
         let ty = a_term(&mut store);
         let declare = |signature: &mut Signature| {
-            signature.add_global(GlobalDecl {
-                name: Name(1),
+            signature.add_global(GlobalDecl::new(
+                Name(1),
                 ty,
-                body: None,
-                unfold: Unfold::Transparent,
-                kind: GlobalKind::Extern,
-            })
+                None,
+                Unfold::Transparent,
+                GlobalKind::Extern,
+            ))
         };
         let plain = declare(&mut signature);
         let mark = signature.mark();
@@ -2177,13 +2660,13 @@ mod tests {
         let mut signature = Signature::new();
         let ty = a_term(&mut store);
         let declare = |signature: &mut Signature| {
-            signature.add_global(GlobalDecl {
-                name: Name(1),
+            signature.add_global(GlobalDecl::new(
+                Name(1),
                 ty,
-                body: None,
-                unfold: Unfold::Transparent,
-                kind: GlobalKind::Extern,
-            })
+                None,
+                Unfold::Transparent,
+                GlobalKind::Extern,
+            ))
         };
         let plain = declare(&mut signature);
         let mark = signature.mark();
@@ -2217,13 +2700,13 @@ mod tests {
         let mut signature = Signature::new();
         let ty = a_term(&mut store);
         let declare = |signature: &mut Signature| {
-            signature.add_global(GlobalDecl {
-                name: Name(1),
+            signature.add_global(GlobalDecl::new(
+                Name(1),
                 ty,
-                body: None,
-                unfold: Unfold::Transparent,
-                kind: GlobalKind::Extern,
-            })
+                None,
+                Unfold::Transparent,
+                GlobalKind::Extern,
+            ))
         };
         let plain = declare(&mut signature);
         assert!(!signature.has_actions());
@@ -2270,13 +2753,7 @@ mod tests {
         let mut store = TermStore::new();
         let mut earlier = Signature::new();
         let ty = a_term(&mut store);
-        let decl = GlobalDecl {
-            name: Name(1),
-            ty,
-            body: None,
-            unfold: Unfold::Transparent,
-            kind: GlobalKind::Def,
-        };
+        let decl = GlobalDecl::new(Name(1), ty, None, Unfold::Transparent, GlobalKind::Def);
         let old = earlier.add_global(decl);
         let mut later = earlier.clone();
         let new = later.add_global(decl);

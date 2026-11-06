@@ -209,6 +209,11 @@ impl fmt::Display for Rational {
     }
 }
 
+lus_image::image_struct!(Rational {
+    numerator,
+    denominator
+});
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -935,7 +935,10 @@ pub(crate) fn checked_type<S: Terms>(
                 return Err(kernel.refuse(at, Why::Malformed));
             };
             let ty = eval(kernel, &env, data.ty)?;
-            let value = eval(kernel, &env, data.value)?;
+            let value = match action::bound_new_value(kernel, &env, data.value, at)? {
+                Some(value) => value,
+                None => eval(kernel, &env, data.value)?,
+            };
             let inner = cx.push(Local {
                 ty,
                 definition: Some(value),
@@ -1854,7 +1857,7 @@ fn restates_definition<S: Terms>(kernel: &Kernel<'_, S>, id: FixId, chosen: &[us
     let Some(Term::Lam(outer, body)) = kernel
         .signature
         .global(kernel.global)
-        .and_then(|decl| decl.body)
+        .and_then(|decl| decl.body())
         .and_then(|body| store.term(body))
     else {
         return false;
@@ -1953,7 +1956,7 @@ fn is_definition_value<S: Terms>(kernel: &Kernel<'_, S>, telescope: TelescopeId)
     kernel
         .signature
         .global(kernel.global)
-        .and_then(|decl| decl.body)
+        .and_then(|decl| decl.body())
         .is_some_and(
             |body| matches!(store.term(body), Some(Term::Lam(first, _)) if first == telescope),
         )
@@ -1993,7 +1996,7 @@ pub(crate) fn global_type<S: Terms>(
     let Some(decl) = kernel.signature.global(id).copied() else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
-    if decl.kind == GlobalKind::Def && decl.body.is_none() {
+    if decl.kind == GlobalKind::Def && decl.lacks_body() {
         return Err(kernel.refuse(at, Why::NoBody));
     }
     eval::declared_type(kernel, id, at)
@@ -2281,11 +2284,17 @@ fn held_paths<S: Terms>(
 ) -> Result<Option<Held>, Refusal> {
     // A goal is closed, so what it names of its locals is read once: a hole
     // inside another hole's goal is met again at every lambda around both.
-    if let Some(known) = kernel.cache.held.get(&(id, count)) {
+    if let Some((known, reads)) = kernel.cache.held.get(&(id, count))
+        && lus_core::read_set::replay(reads)
+    {
         return Ok(known.clone());
     }
-    let found = read_held_paths(kernel, id, count)?;
-    kernel.cache.held.insert((id, count), found.clone());
+    let (found, reads) = lus_core::read_set::capture(|| read_held_paths(kernel, id, count));
+    let found = found?;
+    kernel
+        .cache
+        .held
+        .insert((id, count), (found.clone(), reads));
     Ok(found)
 }
 
@@ -2637,7 +2646,7 @@ pub(crate) fn own_body<S: Terms>(
     kernel
         .signature
         .global(kernel.global)
-        .and_then(|decl| decl.body)
+        .and_then(|decl| decl.body())
         .is_some_and(|value| kernel.store.term(value) == Some(Term::Lam(telescope, body)))
 }
 
@@ -3104,7 +3113,7 @@ fn let_body<S: Terms>(
         && (action::is_action_call(kernel, cx, data.value)?
             || action::calls_tracked(kernel, cx, data.value)?)
     {
-        kernel.code_bindings.insert(id);
+        kernel.code_bindings.insert((kernel.global, id));
     }
     let class = binding_scale(kernel, cx, data.written, &ty, data.value)?;
     // A binding in the program holds no function type with a binder chosen
@@ -3122,7 +3131,11 @@ fn let_body<S: Terms>(
     if matches!(forms::form_of(kernel, data.value), Some(Form::Cell(_))) {
         forms::frame_mark_ends(kernel, data.body)?;
     }
-    let value = value_at(kernel, &value_cx, data.value, &ty)?;
+    let at_value = place(kernel, data.value);
+    let value = match action::bound_new_value(kernel, value_cx.env(), data.value, at_value)? {
+        Some(value) => value,
+        None => value_at(kernel, &value_cx, data.value, &ty)?,
+    };
     // What a call that is no term gave has the type of its binding, which
     // says which of its fields are in the program (`lang.md` 2.10).
     if let ValueKind::Var(lvl, spine) = value.kind()
@@ -3279,7 +3292,7 @@ fn flows_in<S: Terms>(kernel: &Kernel<'_, S>, value: TermId) -> bool {
 /// [`crate::typing::binding_scale_in`].
 pub(crate) fn may_not_end<S: Terms>(kernel: &Kernel<'_, S>, term: TermId) -> bool {
     let store = kernel.store;
-    let table = &kernel.info.may_not_end;
+    let info = kernel.info;
     let mut todo = vec![term];
     let mut seen: FxSet<TermId> = FxSet::default();
     let mut parts = Vec::new();
@@ -3291,7 +3304,7 @@ pub(crate) fn may_not_end<S: Terms>(kernel: &Kernel<'_, S>, term: TermId) -> boo
             return true;
         };
         match node {
-            Term::Global(id) if table.get(id.index() as usize) == Some(&true) => return true,
+            Term::Global(id) if crate::listed_endless(info, id) => return true,
             Term::Fix(id)
                 if store.fix_data(id).map(|data| data.unfold) != Some(Unfold::Transparent) =>
             {
@@ -4053,7 +4066,7 @@ fn fix_type<S: Terms>(
     check(kernel, &body_cx, data.body, &result)?;
     if data.unfold == Unfold::Opaque {
         let global = kernel.global;
-        let may_not_end = kernel.info.may_not_end.get(global.index() as usize) == Some(&true);
+        let may_not_end = crate::listed_endless(kernel.info, global);
         if !may_not_end {
             return Err(kernel.refuse(at, Why::Ending(global)));
         }
@@ -4115,15 +4128,19 @@ pub(crate) fn decided_goal<S: Terms>(
 /// Whether the goal of a hole is a type over its own binders, found once
 /// for each hole (`lang.md` 3, "Who checks it").
 fn goal_typed_once<S: Terms>(kernel: &mut Kernel<'_, S>, id: DecidedId) -> bool {
-    if kernel.goals.contains(&id) {
+    if kernel
+        .goals
+        .get(&id)
+        .is_some_and(lus_core::read_set::replay)
+    {
         return true;
     }
     let Some(goal) = kernel.store.decided(id).map(|data| data.goal) else {
         return false;
     };
-    let typed = goal_is_type(kernel, goal).is_ok();
+    let (typed, reads) = lus_core::read_set::capture(|| goal_is_type(kernel, goal).is_ok());
     if typed {
-        kernel.goals.insert(id);
+        kernel.goals.insert(id, reads);
     }
     typed
 }
@@ -4289,14 +4306,14 @@ fn check_global_parts<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Res
     };
     let cx = Context::new();
     is_type(kernel, &cx.erased(), decl.ty)?;
-    let Some(body) = decl.body else {
+    let Some(body) = decl.body() else {
         return match decl.kind {
             GlobalKind::Def => Err(kernel.refuse_at(decl.ty, Why::NoBody)),
             GlobalKind::Extern => Ok(()),
         };
     };
     let ty = eval(kernel, &Env::new(), decl.ty)?;
-    let body_cx = match kernel.info.erased.get(id.index() as usize) {
+    let body_cx = match crate::listed_kind(kernel.info, id) {
         Some(Kind::Erased) => cx.erased(),
         Some(Kind::Tracked) => cx.tracked_function(),
         Some(Kind::Runs) | None => cx,

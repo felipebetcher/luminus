@@ -44,7 +44,7 @@ thread_local! {
 fn rule_of<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Option<(GlobalId, Rule)> {
     let computes = kernel.signature.builtins().global(Known::PreludeComputes)?;
     let decl = kernel.signature.global(id)?;
-    if decl.kind != GlobalKind::Def || decl.body.is_none() || id == computes {
+    if decl.kind != GlobalKind::Def || decl.body().is_none() || id == computes {
         return None;
     }
     let store = kernel.store;

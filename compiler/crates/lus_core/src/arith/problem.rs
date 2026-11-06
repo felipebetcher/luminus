@@ -317,6 +317,16 @@ fn at(index: usize) -> u32 {
     u32::try_from(index).unwrap_or(u32::MAX)
 }
 
+lus_image::image_struct!(Problem {
+    unknowns,
+    rational,
+    facts,
+    strict,
+    differ,
+    guarded
+});
+lus_image::image_struct!(Guarded { guard, then });
+
 #[cfg(test)]
 mod tests {
     use super::*;

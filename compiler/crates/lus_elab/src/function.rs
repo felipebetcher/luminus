@@ -176,7 +176,7 @@ pub fn infer_function_of_class<'r>(
     let (root, blocking) = match is_main {
         true => {
             let builtins = ctx.cx().signature().builtins();
-            (builtins.first_root, builtins.first_blocking)
+            (builtins.first_root(), builtins.first_blocking())
         }
         false => (None, None),
     };
@@ -832,10 +832,8 @@ pub fn lift_checker_function<'r>(
     let (term, ty) = made?;
     let holes: Vec<lus_core::ids::MetaId> = ctx
         .hole_sites()
-        .get(first_site..)
-        .unwrap_or(&[])
-        .iter()
-        .filter_map(|site| site.meta)
+        .since(first_site)
+        .filter_map(|(_, site)| site.meta)
         .collect();
     for hole in holes {
         ctx.decide_hole_here(hole)?;
@@ -864,14 +862,8 @@ pub fn lift_checker_function<'r>(
     let text = ctx.name(name.sym);
     let global = ctx.declare_global(
         None,
-        GlobalDecl {
-            name: text,
-            ty,
-            body: Some(term),
-            unfold: Unfold::Transparent,
-            kind: GlobalKind::Def,
-        },
-    );
+        GlobalDecl::new(text, ty, Some(term), Unfold::Transparent, GlobalKind::Def),
+    )?;
     ctx.cx_mut().signature_mut().set_runs_in_checker(global)?;
     ctx.push_from_module(name.sym, text, crate::ctx::FromModule::Global(global));
     Ok(())
@@ -1573,7 +1565,7 @@ fn mentions_self(ast: &Ast, expr: ExprId) -> bool {
                 _ => {}
             }
         }
-        todo.extend(ast.children(node));
+        ast.children_into(node, &mut todo);
     }
     false
 }
@@ -1592,14 +1584,14 @@ fn self_global<'r>(ctx: &mut Ctx<'_, 'r>, pi: TermId) -> Elab<'r, GlobalId> {
     }
     let global = ctx.declare_global(
         Some(definition.item),
-        GlobalDecl {
-            name: definition.name,
-            ty: pi,
-            body: None,
-            unfold: Unfold::Transparent,
-            kind: GlobalKind::Def,
-        },
-    );
+        GlobalDecl::new(
+            definition.name,
+            pi,
+            None,
+            Unfold::Transparent,
+            GlobalKind::Def,
+        ),
+    )?;
     ctx.set_definition_global(global);
     Ok(global)
 }

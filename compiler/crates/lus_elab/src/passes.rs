@@ -30,7 +30,7 @@ use lus_core::children::children;
 use lus_core::components::components;
 use lus_core::error::CoreError;
 use lus_core::eval::Cx;
-use lus_core::ids::{GlobalId, Lvl, Mark, Name, Origin, TelescopeId, TermId, TypeConId};
+use lus_core::ids::{GlobalId, IdSet, Lvl, Mark, Name, Origin, TelescopeId, TermId, TypeConId};
 use lus_core::level::LevelGraph;
 use lus_core::signature::GlobalKind;
 use lus_core::term::{BranchData, Term};
@@ -93,7 +93,10 @@ pub fn part<'r>(
     if !whole && waits(run, part) {
         return None;
     }
-    piece(run, passed, part)
+    crate::cache::passes_per_part(run.ctx_mut(), true);
+    let made = piece(run, passed, part);
+    crate::cache::passes_per_part(run.ctx_mut(), false);
+    made
 }
 
 /// Runs the passes over the modules left, and gives every error they found
@@ -114,7 +117,7 @@ fn waits<'r>(run: &Elaboration<'_, 'r>, part: &Declared) -> bool {
     (part.globals.0..part.globals.1).any(|at| {
         signature
             .global(GlobalId::new(at))
-            .is_some_and(|decl| decl.kind == GlobalKind::Def && decl.body.is_none())
+            .is_some_and(|decl| decl.kind == GlobalKind::Def && decl.lacks_body())
     })
 }
 
@@ -201,14 +204,40 @@ fn types_of<'r>(run: &mut Elaboration<'_, 'r>, module: &Declared, found: &mut Ve
     if ids.is_empty() {
         return;
     }
-    let edges = type_edges(run.ctx(), &ids);
+    // A type former taken from an entry, whose passes read what they read
+    // then, gets what they found then: the passes go over the others only.
+    // One may read what the passes found of one declared after it, so each
+    // round tries again what the one before could not take.
+    let mut left: BTreeSet<TypeConId> = ids.iter().copied().collect();
+    loop {
+        let before = left.len();
+        left.retain(|id| {
+            let (ctx, closed, info) = run.passing();
+            !crate::cache::take_passed_type(ctx, closed, info, *id)
+        });
+        if left.is_empty() {
+            return;
+        }
+        if left.len() == before {
+            break;
+        }
+    }
+    let edges = type_edges(run.ctx(), &ids, module.globals);
     for group in components(ids.len(), &edges) {
         let group: Vec<TypeConId> = group
             .iter()
             .filter_map(|at| ids.get(*at).copied())
             .collect();
+        if !group.iter().any(|id| left.contains(id)) {
+            continue;
+        }
         let at = type_loc(run.ctx(), group.first().copied());
         run.ctx().limit_work();
+        // What a type former passed alone reads is kept for its entry.
+        let noted = match group.as_slice() {
+            [one] => crate::cache::type_passes_begin(run.ctx(), *one),
+            _ => None,
+        };
         // Then which fields of each constructor only code that runs calls: a
         // record that holds what may not end there stands in an erased
         // position (`lang.md` 2.8).
@@ -217,6 +246,11 @@ fn types_of<'r>(run: &mut Elaboration<'_, 'r>, module: &Declared, found: &mut Ve
             positivity::check(ctx.cx(), &group, info)
                 .and_then(|errors| fill_code_only(ctx.cx(), &group, info).map(|()| errors))
         };
+        if let (Some(noted), [one]) = (noted, group.as_slice()) {
+            let clean = matches!(&outcome, Ok(errors) if errors.is_empty());
+            let (ctx, closed, info) = run.passing();
+            crate::cache::type_passes_end(ctx, closed, info, *one, noted, clean);
+        }
         match outcome {
             Ok(errors) => push(run, errors, None, at, found),
             Err(error) => found.push(Found {
@@ -242,20 +276,74 @@ fn globals_of<'r>(run: &mut Elaboration<'_, 'r>, module: &Declared, found: &mut 
     if ids.is_empty() {
         return;
     }
-    let edges = global_edges(run.ctx(), &ids);
-    for group in components(ids.len(), &edges) {
-        let group: Vec<GlobalId> = group
-            .iter()
-            .filter_map(|at| ids.get(*at).copied())
-            .collect();
-        one_group(run, &group, found);
+    // A piece an earlier run went over from the same sources has the
+    // groups it found then.
+    let groups = match crate::cache::passes_groups(run.ctx_mut(), module) {
+        Some(groups) => groups,
+        None => {
+            let edges = global_edges(run.ctx(), &ids);
+            components(ids.len(), &edges)
+                .iter()
+                .map(|group| {
+                    group
+                        .iter()
+                        .filter_map(|at| ids.get(*at).copied())
+                        .collect()
+                })
+                .collect()
+        }
+    };
+    for group in &groups {
+        one_group(run, group, found);
     }
+    crate::cache::passes_piece_done(run.ctx_mut());
+    // The passes went over every global and type former of the piece, so
+    // the entries of the statements that made them hold all they keep.
+    run.keep_passed((module.globals.1, module.type_cons.1));
 }
 
 /// The passes of one group, in the order they need each other: what a
 /// recursive call is allowed to be, then the table of what may not end and
 /// the table of actions, then the count of the uses, which reads both.
 fn one_group<'r>(run: &mut Elaboration<'_, 'r>, group: &[GlobalId], found: &mut Vec<Found>) {
+    // Bodies an earlier run made, each taken with what the passes found of
+    // its group: that is written in place of passing them again.
+    let taken: Option<Vec<crate::cache::Taken>> = group
+        .iter()
+        .map(|global| crate::cache::passes_taken(run.ctx_mut(), *global))
+        .collect();
+    if let Some(taken) = taken
+        && {
+            let (ctx, closed) = run.ctx_and_closed();
+            crate::cache::passes_recorded(ctx, group, &taken)
+                || taken
+                    .iter()
+                    .all(|taken| crate::cache::passes_hold(ctx, closed, taken, group))
+        }
+        && {
+            let (ctx, info) = run.checking();
+            group
+                .iter()
+                .zip(&taken)
+                .all(|(global, taken)| crate::cache::apply_passes(ctx, info, *global, taken))
+        }
+    {
+        crate::cache::passes_group_done(run.ctx_mut(), group, Some(&taken));
+        return;
+    }
+    crate::cache::passes_group_done(run.ctx_mut(), group, None);
+    let noted = crate::cache::passes_begin(run.ctx(), group);
+    let before = found.len();
+    passes_of(run, group, found);
+    if let Some(noted) = noted {
+        let (ctx, closed) = run.ctx_and_closed();
+        crate::cache::passes_end(ctx, closed, group, noted, found.len() == before);
+    }
+}
+
+/// The passes over one group of globals, a cycle of forward declarations
+/// or one definition.
+fn passes_of<'r>(run: &mut Elaboration<'_, 'r>, group: &[GlobalId], found: &mut Vec<Found>) {
     let member = group.first().and_then(|id| run.ctx().item_of_global(*id));
     let at = item_loc(run.ctx(), member);
     // Each group is counted apart, as each definition was.
@@ -393,7 +481,11 @@ fn global_edges<'r>(ctx: &Ctx<'_, 'r>, ids: &[GlobalId]) -> Vec<Vec<usize>> {
         .collect();
     ids.iter()
         .map(|id| {
-            let body = ctx.cx().signature().global(*id).and_then(|decl| decl.body);
+            let body = ctx
+                .cx()
+                .signature()
+                .global(*id)
+                .and_then(|decl| decl.body());
             let mut out = BTreeSet::new();
             if let Some(body) = body {
                 for term in nodes(ctx.cx(), body) {
@@ -415,8 +507,10 @@ fn global_edges<'r>(ctx: &Ctx<'_, 'r>, ids: &[GlobalId]) -> Vec<Vec<usize>> {
 /// A mention may stand behind a name: a forward declaration `Odd: Type;` is a
 /// global with no body while the fields of the other type are elaborated, and
 /// only later does that global become the type former. So the walk follows
-/// the body of every global it meets.
-fn type_edges<'r>(ctx: &Ctx<'_, 'r>, ids: &[TypeConId]) -> Vec<Vec<usize>> {
+/// the body of every global of the module it meets, `globals`; a global of
+/// another module comes from one this module imports, which cannot name a
+/// type former of this one.
+fn type_edges<'r>(ctx: &Ctx<'_, 'r>, ids: &[TypeConId], globals: (u32, u32)) -> Vec<Vec<usize>> {
     let places: BTreeMap<u32, usize> = ids
         .iter()
         .enumerate()
@@ -426,7 +520,7 @@ fn type_edges<'r>(ctx: &Ctx<'_, 'r>, ids: &[TypeConId]) -> Vec<Vec<usize>> {
         .map(|id| {
             let mut out = BTreeSet::new();
             for ty in field_types(ctx, *id) {
-                for other in type_cons_in(ctx, ty) {
+                for other in type_cons_in(ctx, ty, globals) {
                     if let Some(at) = places.get(&other.index()) {
                         out.insert(*at);
                     }
@@ -456,10 +550,11 @@ fn field_types<'r>(ctx: &Ctx<'_, 'r>, id: TypeConId) -> Vec<TermId> {
     out
 }
 
-/// Every type former a term mentions, through the body of any name it meets.
-fn type_cons_in<'r>(ctx: &Ctx<'_, 'r>, term: TermId) -> BTreeSet<TypeConId> {
+/// Every type former a term mentions, through the body of any name it meets
+/// among `globals`.
+fn type_cons_in<'r>(ctx: &Ctx<'_, 'r>, term: TermId, globals: (u32, u32)) -> BTreeSet<TypeConId> {
     let mut out = BTreeSet::new();
-    let mut seen: BTreeSet<u32> = BTreeSet::new();
+    let mut seen: IdSet<u32> = IdSet::default();
     let mut todo = vec![term];
     while let Some(root) = todo.pop() {
         for node in nodes(ctx.cx(), root) {
@@ -468,10 +563,11 @@ fn type_cons_in<'r>(ctx: &Ctx<'_, 'r>, term: TermId) -> BTreeSet<TypeConId> {
                     out.insert(id);
                 }
                 Term::Global(id) => {
-                    if !seen.insert(id.index()) {
+                    if !(globals.0..globals.1).contains(&id.index()) || !seen.insert(id.index()) {
                         continue;
                     }
-                    if let Some(body) = ctx.cx().signature().global(id).and_then(|decl| decl.body) {
+                    if let Some(body) = ctx.cx().signature().global(id).and_then(|decl| decl.body())
+                    {
                         todo.push(body);
                     }
                 }
@@ -487,7 +583,7 @@ fn type_cons_in<'r>(ctx: &Ctx<'_, 'r>, term: TermId) -> BTreeSet<TypeConId> {
 /// decided hole is read too; the default of a binder is not.
 fn nodes<'r>(cx: &Cx<'r>, root: TermId) -> Vec<Term> {
     let store = cx.store();
-    let mut seen: BTreeSet<u32> = BTreeSet::new();
+    let mut seen: IdSet<u32> = IdSet::default();
     let mut todo = vec![root];
     let mut out = Vec::new();
     while let Some(id) = todo.pop() {
@@ -617,7 +713,7 @@ fn usage_met<'r>(ctx: &Ctx<'_, 'r>, one: &Found) -> Option<(u32, u32, u32)> {
 fn furthest<'r>(ctx: &Ctx<'_, 'r>, term: TermId, at: Loc) -> u32 {
     let store = ctx.cx().store();
     let signature = ctx.cx().signature();
-    let mut seen: BTreeSet<TermId> = BTreeSet::new();
+    let mut seen: IdSet<TermId> = IdSet::default();
     let mut stack = vec![term];
     let mut end = 0;
     while let Some(next) = stack.pop() {
@@ -968,7 +1064,7 @@ fn names_around<'r>(ctx: &Ctx<'_, 'r>, error: &CheckError) -> Vec<Name> {
     // parameter of an `axiom` does, and the type is walked for it the same
     // way as the body.
     let mut found = Place::default();
-    for root in [decl.body, Some(decl.ty)].into_iter().flatten() {
+    for root in [decl.body(), Some(decl.ty)].into_iter().flatten() {
         let mut scope = Vec::new();
         if in_scope(ctx, root, &wanted, &mut scope, &mut found, 0) {
             return found.exact;

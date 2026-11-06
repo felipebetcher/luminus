@@ -299,7 +299,7 @@ fn put_as<'r>(ctx: &mut Ctx<'_, 'r>, node: TermId, term: TermId) -> Elab<'r, ()>
 /// Runs a term of the scope strictly to its value form (`lang.md` 2.15).
 fn run<'r>(ctx: &mut Ctx<'_, 'r>, table: &mut Table, term: TermId) -> Result<Value<'r>, Stop> {
     let depth = ctx.depth();
-    let mut types = vec![Value::Integer(IntegerType::U64, 0); depth.0 as usize];
+    let mut types = vec![Value::integer(IntegerType::U64, 0); depth.0 as usize];
     for local in ctx.locals() {
         if local.kind.binds()
             && let Some(slot) = types.get_mut(local.level.0 as usize)
@@ -647,6 +647,7 @@ fn is_parameter<'r>(ctx: &Ctx<'_, 'r>, sym: Symbol, loc: Loc) -> bool {
         .rev()
         .map(|stmt| NodeId::Stmt(*stmt))
         .collect();
+    let mut kids = Vec::new();
     while let Some(node) = todo.pop() {
         match node {
             NodeId::Stmt(stmt) => {
@@ -698,8 +699,8 @@ fn is_parameter<'r>(ctx: &Ctx<'_, 'r>, sym: Symbol, loc: Loc) -> bool {
             NodeId::Pat(_) | NodeId::FieldPat(_) => continue,
             NodeId::Binder(_) | NodeId::Arg(_) | NodeId::Ctor(_) | NodeId::State(_) => {}
         }
-        let children: Vec<NodeId> = ast.children(node).collect();
-        todo.extend(children.into_iter().rev());
+        ast.children_into(node, &mut kids);
+        todo.extend(kids.drain(..).rev());
     }
     found
 }
@@ -1047,7 +1048,7 @@ fn instances_of<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Vec<Strin
         let Some(decl) = ctx.cx().signature().global(id).copied() else {
             continue;
         };
-        if decl.body.is_none() {
+        if decl.lacks_body() {
             continue;
         }
         let Some(item) = ctx.item_of_global(id) else {
@@ -1205,6 +1206,7 @@ fn one_block(text: &str) -> bool {
 fn expression_block<'r>(ctx: &Ctx<'_, 'r>, root: ExprId, start: u32) -> Option<ExprId> {
     let ast = ctx.ast()?;
     let mut todo = vec![(NodeId::Expr(root), None)];
+    let mut kids = Vec::new();
     while let Some((node, parent)) = todo.pop() {
         if let NodeId::Expr(expr) = node
             && let Expr::Block { stmts, .. } = ast.expr(expr)
@@ -1224,7 +1226,8 @@ fn expression_block<'r>(ctx: &Ctx<'_, 'r>, root: ExprId, start: u32) -> Option<E
             };
             return (!body).then_some(expr);
         }
-        todo.extend(ast.children(node).map(|child| (child, Some(node))));
+        ast.children_into(node, &mut kids);
+        todo.extend(kids.drain(..).map(|child| (child, Some(node))));
     }
     None
 }

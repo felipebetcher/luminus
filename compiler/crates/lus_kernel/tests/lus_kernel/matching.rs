@@ -1432,3 +1432,134 @@ fn a_hypothesis_of_another_type_is_refused() {
     let found = verdict(&fx, global).map_err(|refusal| refusal.why);
     assert_eq!(found, Err(Why::Mismatch));
 }
+
+// ---- a match on a type of one constructor and no field ------------------------
+
+/// `kept = function (a: Nat, p: Eq(Nat, a, a), v: Nat) -> Eq(Nat, match p
+/// { refl { v } }, v) { refl(Nat, v) }`. The result type asks that the
+/// `match` be `v`, which the rule of `lang.md` 2.3 gives when the `match`
+/// keeps `p`'s type: `args` gives what it keeps, under `[a, p, v]`, or
+/// `None` for nothing.
+fn kept_by_its_indices(args: Option<fn(&mut Fx) -> Vec<TermId>>) -> (Fx, GlobalId) {
+    let mut fx = Fx::new();
+    let eq = fx.b.signature.builtins().type_con(Known::PreludeEq);
+    let Some(eq) = eq else {
+        panic!("the fixture has Eq");
+    };
+    let refl =
+        fx.b.signature
+            .type_con(eq)
+            .and_then(|decl| decl.ctors.first().copied());
+    let Some(refl) = refl else {
+        panic!("Eq has refl");
+    };
+    let nat = fx.nat_ty();
+    let a = fx.many("a", nat);
+    let a_in_p = fx.var(0);
+    let p_ty = fx.eq_of(nat, a_in_p, a_in_p);
+    let p = fx.erased("p", p_ty);
+    let v = fx.many("v", nat);
+    // Under [a, p, v].
+    let scrutinee = fx.var(1);
+    let v_in_branch = fx.var(0);
+    let matched = fx.b.match_on(scrutinee, eq, nat, &[(refl, v_in_branch)]);
+    let a_at_match = fx.var(2);
+    let p_at_match = fx.eq_of(nat, a_at_match, a_at_match);
+    let matched = fx.with_eq(matched, p_at_match);
+    let matched = match args {
+        Some(args) => {
+            let args = args(&mut fx);
+            fx.b.with_invert(matched, &args)
+        }
+        None => matched,
+    };
+    let v_in_result = fx.var(0);
+    let result = fx.eq_of(nat, matched, v_in_result);
+    let ty = fx.b.pi(&[a, p, v], result);
+    let v_in_body = fx.var(0);
+    let proof = fx.ctor_app(refl, &[nat, v_in_body]);
+    let body = fx.b.lam(&[a, p, v], proof);
+    let global = fx.define("kept", ty, body, true);
+    (fx, global)
+}
+
+#[test]
+fn a_match_on_a_proof_of_one_value_is_its_branch_and_keeps_the_type_it_has() {
+    // `p: Eq(Nat, a, a)` kept as it is: the `match` is `v`.
+    let (fx, global) = kept_by_its_indices(Some(|fx| {
+        let nat = fx.nat_ty();
+        let a = fx.var(2);
+        vec![nat, a, a]
+    }));
+    accepted(&fx, global);
+    // Kept as `Eq(Nat, a, v)`, which is not `p`'s type: refused where the
+    // `match` stands, so no rule reads indices `p` does not have.
+    let (fx, global) = kept_by_its_indices(Some(|fx| {
+        let nat = fx.nat_ty();
+        let a = fx.var(2);
+        let v = fx.var(0);
+        vec![nat, a, v]
+    }));
+    assert_eq!(
+        verdict(&fx, global).map_err(|refusal| refusal.why),
+        Err(Why::Mismatch)
+    );
+    // Nothing kept: the `match` waits on `p`, and is not `v`.
+    let (fx, global) = kept_by_its_indices(None);
+    assert_eq!(
+        verdict(&fx, global).map_err(|refusal| refusal.why),
+        Err(Why::Mismatch)
+    );
+}
+
+/// `lies = function (a: Nat, b: Nat, p: Eq(Nat, a, b), v: Nat) -> Eq(Nat,
+/// match p { refl { v } }, v) { refl(Nat, v) }`, where the `match` keeps
+/// `Eq(Nat, a, a)` as `p`'s type: if the kernel read the indices off that,
+/// the `match` would be `v` and the global would pass.
+fn lies_about_its_indices() -> (Fx, GlobalId) {
+    let mut fx = Fx::new();
+    let eq = fx.b.signature.builtins().type_con(Known::PreludeEq);
+    let Some(eq) = eq else {
+        panic!("the fixture has Eq");
+    };
+    let refl =
+        fx.b.signature
+            .type_con(eq)
+            .and_then(|decl| decl.ctors.first().copied());
+    let Some(refl) = refl else {
+        panic!("Eq has refl");
+    };
+    let nat = fx.nat_ty();
+    let a = fx.many("a", nat);
+    let b = fx.many("b", nat);
+    let (a_in_p, b_in_p) = (fx.var(1), fx.var(0));
+    let p_ty = fx.eq_of(nat, a_in_p, b_in_p);
+    let p = fx.erased("p", p_ty);
+    let v = fx.many("v", nat);
+    // Under [a, b, p, v].
+    let scrutinee = fx.var(1);
+    let v_in_branch = fx.var(0);
+    let matched = fx.b.match_on(scrutinee, eq, nat, &[(refl, v_in_branch)]);
+    let (a_at_match, b_at_match) = (fx.var(3), fx.var(2));
+    let p_at_match = fx.eq_of(nat, a_at_match, b_at_match);
+    let matched = fx.with_eq(matched, p_at_match);
+    let a_again = fx.var(3);
+    let matched = fx.b.with_invert(matched, &[nat, a_again, a_again]);
+    let v_in_result = fx.var(0);
+    let result = fx.eq_of(nat, matched, v_in_result);
+    let ty = fx.b.pi(&[a, b, p, v], result);
+    let v_in_body = fx.var(0);
+    let proof = fx.ctor_app(refl, &[nat, v_in_body]);
+    let body = fx.b.lam(&[a, b, p, v], proof);
+    let global = fx.define("lies", ty, body, true);
+    (fx, global)
+}
+
+#[test]
+fn a_match_that_keeps_indices_its_scrutinee_does_not_have_is_refused() {
+    let (fx, global) = lies_about_its_indices();
+    assert_eq!(
+        verdict(&fx, global).map_err(|refusal| refusal.why),
+        Err(Why::Mismatch)
+    );
+}

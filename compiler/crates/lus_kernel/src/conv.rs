@@ -23,6 +23,7 @@
 
 use lus_core::store::Terms;
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use lus_core::ids::{
     CtorId, DecidedId, FixId, GlobalId, Ix, Lvl, MatchId, Origin, TermId, TypeConId,
@@ -35,6 +36,7 @@ use crate::eval::{
     self, begin, binder_count, binder_type, binders, end, enter, fresh, leave, open, whnf,
 };
 use crate::typing::{Context, Local};
+use crate::fx::FxMap;
 use crate::value::few;
 use crate::value::{Closure, Elim, Env, Few, Telescope, Value, ValueKind};
 use crate::{Kernel, Refusal, Why, bound};
@@ -400,6 +402,18 @@ fn compare_values<S: Terms>(
 ) -> Result<Answer, Refusal> {
     let levels = kernel.cache.levels.len();
     let found = compare_forms(kernel, depth, left, right, mode)?;
+    // A `match` of a type with one constructor and no field is that
+    // constructor's branch once its indices are the constructor's
+    // (`lang.md` 2.3): read so where the two differ as they are.
+    if found == Answer::Different && mode == Mode::Unfold {
+        let left_taken = by_its_indices(kernel, depth, left)?;
+        let right_taken = by_its_indices(kernel, depth, right)?;
+        if left_taken.is_some() || right_taken.is_some() {
+            let left = left_taken.unwrap_or_else(|| left.clone());
+            let right = right_taken.unwrap_or_else(|| right.clone());
+            return compare(kernel, depth, &left, &right, mode);
+        }
+    }
     // Two numbers one by linear arithmetic (`lang.md` 1.5): the answer
     // rests on the atoms, and the levels the failed comparison found go.
     if found == Answer::Different && mode == Mode::Unfold {
@@ -453,6 +467,109 @@ fn full<S: Terms>(
     right: &Value,
 ) -> Result<Answer, Refusal> {
     compare(kernel, depth, left, right, Mode::Unfold)
+}
+
+/// `value` read as the branch of the first `match` it waits on that
+/// [`branch_by_its_indices`] takes, with the rest of its spine run on that
+/// branch; `None` where it waits on no such `match`.
+fn by_its_indices<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    depth: Lvl,
+    value: &Value,
+) -> Result<Option<Value>, Refusal> {
+    // The values met here are compared as they are, so a `match` they wait
+    // on is in their spine; one a call unfolds to is met where it unfolds.
+    let spine = match value.kind() {
+        ValueKind::Var(_, spine)
+        | ValueKind::Global(_, spine)
+        | ValueKind::Fix(_, _, spine)
+        | ValueKind::Decided(_, spine) => spine,
+        _ => return Ok(None),
+    };
+    if !spine.iter().any(|elim| matches!(elim, Elim::Match(..))) {
+        return Ok(None);
+    }
+    let spine = spine.clone();
+    for (place, elim) in spine.iter().enumerate() {
+        let Elim::Match(id, env) = elim else {
+            continue;
+        };
+        let Some(branch) = branch_by_its_indices(kernel, depth, *id, env)? else {
+            continue;
+        };
+        let rest = spine.get(place.saturating_add(1)..).unwrap_or_default();
+        return eval::replay(kernel, branch, rest, Origin::CHECKER).map(Some);
+    }
+    Ok(None)
+}
+
+/// The branch of the one constructor of a `match`'s scrutinee type, in
+/// `env`, where that constructor has no field and the indices the `match`
+/// keeps of its scrutinee's type are the constructor's (`lang.md` 2.3).
+/// The equalities of levels the indices asked for stay only where they
+/// are the constructor's.
+fn branch_by_its_indices<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    depth: Lvl,
+    id: MatchId,
+    env: &Env,
+) -> Result<Option<Value>, Refusal> {
+    let store = kernel.store;
+    let Some(data) = store.match_data(id) else {
+        return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+    };
+    let (Some(invert), Some(type_con)) = (data.invert, data.type_con) else {
+        return Ok(None);
+    };
+    let Some(decl) = kernel.signature.type_con(type_con) else {
+        return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+    };
+    let [ctor] = decl.ctors.as_slice() else {
+        return Ok(None);
+    };
+    let (ctor, params) = (*ctor, decl.params);
+    let Some(made) = kernel.signature.ctor(ctor).copied() else {
+        return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+    };
+    if store.telescope_len(made.fields) != 0 {
+        return Ok(None);
+    }
+    let arity = store.telescope_len(params) as usize;
+    let written = store.terms(invert);
+    let wanted = store.terms(made.result_indices);
+    if written.len() != arity.saturating_add(wanted.len()) {
+        return Ok(None);
+    }
+    let mut args = Vec::with_capacity(written.len());
+    for term in written {
+        args.push(eval::eval(kernel, env, *term)?);
+    }
+    let (given, indices) = args.split_at(arity);
+    let under = Env::new().extend(given);
+    let mut own = Vec::with_capacity(wanted.len());
+    for term in wanted {
+        own.push(eval::eval(kernel, &under, *term)?);
+    }
+    let levels = kernel.cache.levels.len();
+    for (index, constructor) in indices.iter().zip(&own) {
+        if compare(kernel, depth, index, constructor, Mode::Unfold)? != Answer::Equal {
+            kernel.cache.levels.truncate(levels);
+            return Ok(None);
+        }
+    }
+    let branch = store
+        .branches(data.branches)
+        .iter()
+        .find(|branch| branch.ctor == Some(ctor))
+        .copied();
+    match (branch, data.default) {
+        (Some(branch), _) => {
+            let proofs = crate::matching::proofs(kernel, env, branch.hypotheses, Origin::CHECKER)?;
+            eval::eval(kernel, &env.extend(&proofs), branch.body).map(Some)
+        }
+        (None, Some(default)) => eval::eval(kernel, env, default).map(Some),
+        (None, None) => Ok(None),
+    }
 }
 
 /// [`compare_values`], with every value read as it is.
@@ -605,7 +722,17 @@ fn unfold_lazily<S: Terms>(
     }
     let answer = structural(kernel, depth, &left, &right, Mode::Unfold)?;
     // Both sides are as far unfolded as they go, so nothing is left that
-    // only unfolding could tell.
+    // only unfolding could tell, but a `match` they now wait on may be its
+    // branch (`lang.md` 2.3).
+    if answer != Answer::Equal {
+        let left_taken = by_its_indices(kernel, depth, &left)?;
+        let right_taken = by_its_indices(kernel, depth, &right)?;
+        if left_taken.is_some() || right_taken.is_some() {
+            let left = left_taken.unwrap_or(left);
+            let right = right_taken.unwrap_or(right);
+            return compare(kernel, depth, &left, &right, Mode::Unfold);
+        }
+    }
     Ok(match answer {
         Answer::Unknown => Answer::Different,
         known => known,
@@ -1610,7 +1737,7 @@ fn match_envs<S: Terms>(
     else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
     };
-    let mut memo = BTreeMap::new();
+    let mut memo = FxMap::default();
     let mut read = BTreeMap::new();
     // The first part is the scrutinee, and the address and the access of a
     // `match` on an address come last.
@@ -1656,6 +1783,11 @@ fn match_envs<S: Terms>(
     Ok(Answer::Equal)
 }
 
+/// What a term reads of the variables it does not bind, by index: `None`
+/// when it reads none. The answer of a subterm is shared by every term that
+/// holds it, so a subterm met again costs a count and not a copy.
+type Reads = Option<Rc<BTreeMap<u32, Taken>>>;
+
 /// How the terms of a `match` read one variable they do not bind.
 #[derive(Clone)]
 enum Taken {
@@ -1674,13 +1806,14 @@ enum Taken {
 /// # Cost
 ///
 /// Linear in the distinct subterms of the term that `memo` does not hold
-/// yet; each answer is cloned into its parent's.
+/// yet; each answer is joined into its parent's, and one met again is
+/// shared, not copied.
 fn taken<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     id: TermId,
     node: Term,
-    memo: &mut BTreeMap<TermId, BTreeMap<u32, Taken>>,
-) -> Result<BTreeMap<u32, Taken>, Refusal> {
+    memo: &mut FxMap<TermId, Reads>,
+) -> Result<Reads, Refusal> {
     if let Some(known) = memo.get(&id) {
         return Ok(known.clone());
     }
@@ -1718,14 +1851,18 @@ fn taken<S: Terms>(
             }
         }
     }
+    let out = (!out.is_empty()).then(|| Rc::new(out));
     memo.insert(id, out.clone());
     Ok(out)
 }
 
 /// Adds to `out` what a part read, its indices taken out from under the
 /// `binders` it stands under: a variable read whole anywhere is read whole.
-fn join(out: &mut BTreeMap<u32, Taken>, read: &BTreeMap<u32, Taken>, binders: u32) {
-    for (ix, how) in read {
+fn join(out: &mut BTreeMap<u32, Taken>, read: &Reads, binders: u32) {
+    let Some(read) = read else {
+        return;
+    };
+    for (ix, how) in read.iter() {
         let Some(free) = ix.checked_sub(binders) else {
             continue;
         };

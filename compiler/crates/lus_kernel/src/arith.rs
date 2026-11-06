@@ -81,11 +81,16 @@ pub fn check_once<S: Terms>(
     id: DecidedId,
     at: Origin,
 ) -> Result<(), Refusal> {
-    if kernel.decided.contains(&id) {
+    if kernel
+        .decided
+        .get(&id)
+        .is_some_and(lus_core::read_set::replay)
+    {
         return Ok(());
     }
-    check_evidence(kernel, id, at)?;
-    kernel.decided.insert(id);
+    let (checked, reads) = lus_core::read_set::capture(|| check_evidence(kernel, id, at));
+    checked?;
+    kernel.decided.insert(id, reads);
     Ok(())
 }
 
@@ -1634,7 +1639,7 @@ fn translate<S: Terms>(
 
 /// Reads a type as a proposition of the fragment: `NaturalLessOrEqual`, `NaturalLess`, `Equal` at
 /// `Natural`, `FixedIntegerLessOrEqual`, `FixedIntegerLess`, `Equal` at `Integer`, `PartLessOrEqual`, `PartLess`, `Equal` at
-/// `Part`, and `Not` of one of those. The orders of `Integer` are functions
+/// `Part`, and `Not` of one of those, written or computed to. The orders of `Integer` are functions
 /// with a body, so each is read where its call stands, before it unfolds. An
 /// `Equal` at another type, and its `Not`, state no fact. What they say of
 /// numbers is stated by hypotheses the checker makes, each with its proof:
@@ -1652,15 +1657,23 @@ fn read_proposition<S: Terms>(
     ty: &Value,
 ) -> Result<Option<Prop>, Refusal> {
     let builtins = lus_core::signature::Signature::builtins(kernel.signature);
-    if is_not(kernel, ty)
-        && let ValueKind::Global(_, spine) = ty.kind()
+    // A head that is no goal form is computed one call at a time, and read
+    // as soon as it is one: `Misses(.Sum, a, b)` on an unsigned type is
+    // `Not(Fits(.Sum, a, b))`, and `Not` is read before it computes to a
+    // function type (`lang.md` 3.1).
+    let mut stops = orders(kernel).to_vec();
+    stops.push(builtins.global(Known::PreludeNot));
+    let normal = whnf_to(kernel, ty, &stops)?;
+    if is_not(kernel, &normal)
+        && let ValueKind::Global(_, spine) = normal.kind()
         && let [Elim::App(args)] = spine.as_slice()
         && let [inner] = args.as_slice()
     {
-        // `Not(Not(P))`, both written as calls, is `P`: a proposition of
-        // the fragment is decidable, so the two say the same (`lang.md` 3.1).
-        if is_not(kernel, inner)
-            && let ValueKind::Global(_, spine) = inner.kind()
+        // `Not(Not(P))` is `P`: a proposition of the fragment is decidable,
+        // so the two say the same (`lang.md` 3.1).
+        let twice = whnf_to(kernel, inner, &stops)?;
+        if is_not(kernel, &twice)
+            && let ValueKind::Global(_, spine) = twice.kind()
             && let [Elim::App(args)] = spine.as_slice()
             && let [claim] = args.as_slice()
         {
@@ -1671,8 +1684,6 @@ fn read_proposition<S: Terms>(
             Some(prop) => Some(Prop::Not(Box::new(prop))),
         });
     }
-    let orders = orders(kernel);
-    let normal = whnf_to(kernel, ty, &orders)?;
     let prop = match normal.kind() {
         ValueKind::Global(id, spine)
             if Some(*id) == builtins.global(Known::PreludeIntLe)

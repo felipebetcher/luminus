@@ -834,7 +834,7 @@ pub fn float<S: Terms>(
         let Some(result) = eval::result_type(kernel, id, args)? else {
             return Ok(None);
         };
-        let equations = kernel.signature.builtins().equations;
+        let equations = kernel.signature.builtins().equations();
         let hole = match (holds, op.comparison()) {
             (true, None) => return eval::decide_same(kernel, &result),
             (true, Some(at)) => equations.float_yes.get(at).copied().flatten(),

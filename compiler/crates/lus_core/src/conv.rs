@@ -56,11 +56,11 @@ use crate::children::branch_fields;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{
     Cx, DefStamp, Unfolding, apply_at, apply_spine, close_body, eval_at, force_at, force_at_with,
-    force_borrowed, repeat_of,
+    force_borrowed, repeat_of, take_branch,
 };
 use crate::eval::{OpenBinder, open_telescope};
 use crate::ids::{
-    CtorId, DecidedId, FixId, GlobalId, IdMap, IdSet, Ix, LevelId, Lvl, MatchId, MetaId, Name,
+    CtorId, DecidedId, FixId, GlobalId, IdMap, Ix, LevelId, Lvl, MatchId, MetaId, Name,
     Origin, TelescopeId, TermId,
 };
 use crate::level::LevelGraph;
@@ -247,7 +247,9 @@ impl<'r> FlexHandler<'r> for NoSolving {
 #[derive(Default)]
 pub struct Apart {
     under: Option<ApartUnder>,
-    pairs: IdSet<(TermId, TermId, Lvl)>,
+    /// Each pair found apart, with the reads of the comparison that found
+    /// it, which a later finding notes again.
+    pairs: IdMap<(TermId, TermId, Lvl), crate::read_set::Kept>,
 }
 
 /// What a pair kept in [`Apart`] was compared under.
@@ -318,11 +320,13 @@ pub fn converts_unsolved<'r>(
         mode: ConvMode::Full,
         origin: Origin::CHECKER,
     };
-    match convert(cx, levels, at, left, right, &mut NoSolving) {
+    let (answer, reads) =
+        crate::read_set::capture(|| convert(cx, levels, at, left, right, &mut NoSolving));
+    match answer {
         Ok(answer) if answer.is_equal() => Ok(true),
         Ok(_) => {
             if let Some((one, other)) = written {
-                note_apart(cx, depth, one, other);
+                note_apart(cx, depth, one, other, reads);
             }
             Ok(false)
         }
@@ -332,22 +336,33 @@ pub fn converts_unsolved<'r>(
 }
 
 /// Whether the values written `left` and `right` under `depth` binders were
-/// found not to convert, with nothing solved, under what stands now.
+/// found not to convert, with nothing solved, under what stands now, with
+/// the reads that found it noted again.
 fn known_apart<'r>(cx: &Cx<'r>, depth: Lvl, left: TermId, right: TermId) -> bool {
     let apart = cx.apart().borrow();
-    apart.under == Some(ApartUnder::now(cx)) && apart.pairs.contains(&(left, right, depth))
+    apart.under == Some(ApartUnder::now(cx))
+        && apart
+            .pairs
+            .get(&(left, right, depth))
+            .is_some_and(crate::read_set::replay)
 }
 
 /// Keeps that the values written `left` and `right` under `depth` binders
 /// do not convert, with nothing solved, under what stands now.
-fn note_apart<'r>(cx: &Cx<'r>, depth: Lvl, left: TermId, right: TermId) {
+fn note_apart<'r>(
+    cx: &Cx<'r>,
+    depth: Lvl,
+    left: TermId,
+    right: TermId,
+    reads: crate::read_set::Kept,
+) {
     let now = ApartUnder::now(cx);
     let mut apart = cx.apart().borrow_mut();
     if apart.under != Some(now) {
         apart.pairs.clear();
         apart.under = Some(now);
     }
-    apart.pairs.insert((left, right, depth));
+    apart.pairs.insert((left, right, depth), reads);
 }
 
 /// Whether two values are the same, where `at` says they stand.
@@ -620,6 +635,19 @@ impl<'r> Conversion<'_, 'r> {
     ) -> Result<Conv<'r>, CoreError> {
         let mark = self.mark();
         let found = self.values_as_they_are(at, left, right)?;
+        // A `match` of a type with one constructor and no field is that
+        // constructor's branch once its indices are the constructor's
+        // (`lang.md` 2.3). It is read so only where the two differ as they
+        // are, so a comparison that needs no such reading pays nothing for it.
+        if matches!(found, Conv::Different { .. }) && at.mode != ConvMode::Rigid {
+            let left_taken = self.taken_by_its_indices(at, left)?;
+            let right_taken = self.taken_by_its_indices(at, right)?;
+            if left_taken.is_some() || right_taken.is_some() {
+                let left = left_taken.unwrap_or(*left);
+                let right = right_taken.unwrap_or(*right);
+                return self.values(at.deeper()?, &left, &right);
+            }
+        }
         if !matches!(found, Conv::Different { .. }) {
             return Ok(found);
         }
@@ -874,6 +902,111 @@ impl<'r> Conversion<'_, 'r> {
             Value::TupleTy(closure, _) => self.telescope_names(closure.telescope),
             _ => nameless(index(count)),
         })
+    }
+
+    /// `value` read as the branch of the first `match` it waits on that
+    /// [`Conversion::branch_by_its_indices`] takes, with the rest of its
+    /// spine run on that branch; `None` where it waits on no such `match`.
+    fn taken_by_its_indices(
+        &mut self,
+        at: At,
+        value: &Value<'r>,
+    ) -> Result<Option<Value<'r>>, CoreError> {
+        // The values met here are compared as they are, so a `match` they
+        // wait on is in their spine; one a call unfolds to is met where
+        // conversion unfolds the call.
+        let spine = match value {
+            Value::Rigid(_, spine) | Value::Flex(_, spine) | Value::Unfold(_, spine, _) => *spine,
+            _ => return Ok(None),
+        };
+        let elims = spine.as_slice();
+        if !elims.iter().any(|elim| matches!(elim, Elim::Match(..))) {
+            return Ok(None);
+        }
+        for (place, elim) in elims.iter().enumerate() {
+            let Elim::Match(id, env) = elim else {
+                continue;
+            };
+            let Some(branch) = self.branch_by_its_indices(at, *id, env)? else {
+                continue;
+            };
+            let rest = Spine::of(
+                self.cx.region(),
+                elims.get(place.saturating_add(1)..).unwrap_or_default(),
+            );
+            return apply_spine(self.cx, branch, rest, at.rec).map(Some);
+        }
+        Ok(None)
+    }
+
+    /// The branch of the one constructor of the scrutinee's type, in `env`,
+    /// where that constructor has no field and the indices the `match` keeps
+    /// of the type it was checked at are the constructor's (`lang.md` 2.3).
+    /// The indices are compared with nothing solved, so one that holds an
+    /// unknown is not the constructor's and the `match` waits. What the
+    /// comparison asked of the universe levels joins this run's, to reach
+    /// the graph only if this run's answer is `Equal`.
+    fn branch_by_its_indices(
+        &mut self,
+        at: At,
+        id: MatchId,
+        env: &Env<'r>,
+    ) -> Result<Option<Value<'r>>, CoreError> {
+        let data = self.cx.store().match_data(id).ok_or(CoreError::BadId)?;
+        let (Some(invert), Some(type_con)) = (data.invert, data.type_con) else {
+            return Ok(None);
+        };
+        let signature = self.cx.signature();
+        let decl = signature.type_con(type_con).ok_or(CoreError::BadId)?;
+        let [ctor] = decl.ctors.as_slice() else {
+            return Ok(None);
+        };
+        let ctor = *ctor;
+        let params = decl.params;
+        let made = *signature.ctor(ctor).ok_or(CoreError::BadId)?;
+        let store = self.cx.store();
+        if store.telescope_len(made.fields) != 0 {
+            return Ok(None);
+        }
+        let arity = store.telescope_len(params) as usize;
+        let written: Vec<TermId> = store.terms(invert).to_vec();
+        let wanted: Vec<TermId> = store.terms(made.result_indices).to_vec();
+        if written.len() != arity.saturating_add(wanted.len()) {
+            return Ok(None);
+        }
+        let mut args = Vec::with_capacity(written.len());
+        for term in &written {
+            args.push(eval_at(self.cx, env, *term, at.rec)?);
+        }
+        let (given, indices) = args.split_at(arity);
+        let under = Env::empty().extend(self.cx.region(), given.iter().copied());
+        let mut own = Vec::with_capacity(wanted.len());
+        for term in &wanted {
+            own.push(eval_at(self.cx, &under, *term, at.rec)?);
+        }
+        let mut run = Conversion {
+            cx: &mut *self.cx,
+            levels: &mut *self.levels,
+            flex: &mut NoSolving,
+            path: Vec::new(),
+            under: Vec::new(),
+            pending: Vec::new(),
+            reading_bound: self.reading_bound,
+            same: IdMap::default(),
+            found: Vec::new(),
+            asked: 0,
+            apart: IdMap::default(),
+            quiet: true,
+            quiet_apart: IdMap::default(),
+        };
+        for (index, constructor) in indices.iter().zip(&own) {
+            if !run.values(at, index, constructor)?.is_equal() {
+                return Ok(None);
+            }
+        }
+        let asked = std::mem::take(&mut run.pending);
+        self.pending.extend(asked);
+        take_branch(self.cx, &data, Some(ctor), Vec::new(), env, at.rec).map(Some)
     }
 
     /// `value` read as the constructor of a branch, with the rest of its
@@ -3370,7 +3503,7 @@ mod tests {
     fn a_meta_with_no_handler_is_stuck() {
         let region = Region::new();
         let meta = Value::Flex(MetaId::new(3), Spine::new());
-        let answer = compare(&region, &meta, &Value::Integer(IntegerType::U64, 1));
+        let answer = compare(&region, &meta, &Value::integer(IntegerType::U64, 1));
         assert!(matches!(answer, Ok(Conv::Stuck(_))));
     }
 
@@ -3431,8 +3564,8 @@ mod tests {
             &mut cx,
             &mut levels,
             top(),
-            &Value::Integer(IntegerType::U64, 1),
-            &Value::Integer(IntegerType::U64, 1),
+            &Value::integer(IntegerType::U64, 1),
+            &Value::integer(IntegerType::U64, 1),
             &mut NoSolving,
             MAX_DEPTH,
         );

@@ -22,6 +22,7 @@ use lus_core::ids::{Class, FixId, GlobalId, Ix, Lvl, Origin, TelescopeId, TermId
 use lus_core::term::{FixKind, Form, PiClass, Term};
 
 use crate::eval::{binder_type, binders, eval, whnf};
+use crate::fx::FxSet;
 use crate::typing::{self, Closedness, Context, Position};
 use crate::value::{Env, Value, ValueKind};
 use crate::{Kernel, Refusal, Why, class, ending, forms, running};
@@ -69,7 +70,7 @@ pub fn check_action<S: Terms>(
     let Some(decl) = kernel.signature.global(id).copied() else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
     };
-    let place = decl.body.unwrap_or(decl.ty);
+    let place = decl.body().unwrap_or(decl.ty);
     let given = kernel.signature.is_action(id);
     let expected = is_action(kernel, cycles, id)?;
     if given == expected {
@@ -192,7 +193,7 @@ pub(crate) fn hides_action<S: Terms>(
                 }
                 // A definition that is no function is read by what it holds:
                 // the record of an instance holds the names of its fields.
-                if let Some(body) = kernel.signature.global(id).and_then(|decl| decl.body)
+                if let Some(body) = kernel.signature.global(id).and_then(|decl| decl.body())
                     && !matches!(store.term(body), Some(Term::Lam(..) | Term::Fix(_)))
                 {
                     todo.push(body);
@@ -252,8 +253,7 @@ pub(crate) fn kind_of<S: Terms>(
     id: GlobalId,
     ty: &Value,
 ) -> Result<Kind, Refusal> {
-    let entry = id.index() as usize;
-    if kernel.info.may_not_end.get(entry) == Some(&true) {
+    if crate::listed_endless(kernel.info, id) {
         return Ok(Kind::Runs);
     }
     if kernel.signature.is_ghost(id) {
@@ -261,14 +261,14 @@ pub(crate) fn kind_of<S: Terms>(
     }
     Ok(match class::kind_by_type(kernel, ty)? {
         Some(kind) => kind,
-        None => kernel.info.erased.get(entry).copied().unwrap_or_default(),
+        None => crate::listed_kind(kernel.info, id).unwrap_or_default(),
     })
 }
 
 /// True when the body of the global `id` binds a local with an address: the
 /// cell of a local stands in it (`lang.md` 2.10).
 fn binds_cell<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Result<bool, Refusal> {
-    let Some(body) = kernel.signature.global(id).and_then(|decl| decl.body) else {
+    let Some(body) = kernel.signature.global(id).and_then(|decl| decl.body()) else {
         return Ok(false);
     };
     binds_cell_in(kernel, body)
@@ -283,10 +283,10 @@ fn runs_loop_that_acts<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     id: GlobalId,
 ) -> Result<bool, Refusal> {
-    let Some(body) = kernel.signature.global(id).and_then(|decl| decl.body) else {
+    let Some(body) = kernel.signature.global(id).and_then(|decl| decl.body()) else {
         return Ok(false);
     };
-    if kernel.info.erased.get(id.index() as usize) == Some(&Kind::Erased) {
+    if crate::listed_kind(kernel.info, id) == Some(Kind::Erased) {
         return Ok(false);
     }
     Ok(running::mentions(kernel, body, 0, &[])?.acting_loop)
@@ -295,7 +295,7 @@ fn runs_loop_that_acts<S: Terms>(
 /// True when `body` binds a local with an address (`lang.md` 2.10).
 fn binds_cell_in<S: Terms>(kernel: &Kernel<'_, S>, body: TermId) -> Result<bool, Refusal> {
     let store = kernel.store;
-    let mut seen: BTreeSet<TermId> = BTreeSet::new();
+    let mut seen: FxSet<TermId> = FxSet::default();
     let mut todo = vec![body];
     let mut parts = Vec::new();
     while let Some(at) = todo.pop() {
@@ -336,10 +336,10 @@ fn called_by<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     id: GlobalId,
 ) -> Result<BTreeSet<GlobalId>, Refusal> {
-    let Some(body) = kernel.signature.global(id).and_then(|decl| decl.body) else {
+    let Some(body) = kernel.signature.global(id).and_then(|decl| decl.body()) else {
         return Ok(BTreeSet::new());
     };
-    if kernel.info.erased.get(id.index() as usize) == Some(&Kind::Erased) {
+    if crate::listed_kind(kernel.info, id) == Some(Kind::Erased) {
         return Ok(BTreeSet::new());
     }
     Ok(running::mentions(kernel, body, 0, &[])?.globals)
@@ -378,7 +378,7 @@ pub(crate) fn holds_action<S: Terms>(
                 }
                 // A function that is no action holds none: what it calls
                 // would make it one. Any other global is read through.
-                if let Some(body) = signature.global(id).and_then(|decl| decl.body)
+                if let Some(body) = signature.global(id).and_then(|decl| decl.body())
                     && !matches!(store.term(body), Some(Term::Lam(..) | Term::Fix(_)))
                 {
                     todo.push((body, Lvl(0), 0));
@@ -493,7 +493,7 @@ fn field_of_constructor<S: Terms>(
     for _ in 0..64 {
         match store.term(at)? {
             Term::Global(id) => {
-                at = kernel.signature.global(id)?.body?;
+                at = kernel.signature.global(id)?.body()?;
                 in_global = true;
             }
             Term::App(head, args) => {
@@ -606,10 +606,13 @@ pub(crate) fn loop_acts_at<S: Terms>(
         return Ok(false);
     }
     let (named, outside) = match kernel.loop_bodies.get(&id) {
-        Some(known) => known.clone(),
-        None => {
-            let read = read_loop_body(kernel, data.body, data.telescope, env.len())?;
-            kernel.loop_bodies.insert(id, read.clone());
+        Some((known, reads)) if lus_core::read_set::replay(reads) => known.clone(),
+        _ => {
+            let (read, reads) = lus_core::read_set::capture(|| {
+                read_loop_body(kernel, data.body, data.telescope, env.len())
+            });
+            let read = read?;
+            kernel.loop_bodies.insert(id, (read.clone(), reads));
             read
         }
     };
@@ -987,8 +990,8 @@ pub(crate) fn called_through<S: Terms>(
 ///
 /// [`lus_core::eval::gives_a_new_value`], a call that is no term, or a form of
 /// memory that makes or takes a token, gives a new value, rule 6 of `lang.md`
-/// 1.3 and 2.7. The core walks lets, tuples, constructors and branches to find
-/// such a call; this reads one term only, and typing reaches the inner ones.
+/// 1.3 and 2.7. This reads one term only; [`binds_action`] finds such a call
+/// below it.
 ///
 /// # Called by
 ///
@@ -1014,6 +1017,89 @@ pub(crate) fn is_action_call<S: Terms>(
     };
     let args = kernel.store.terms(args);
     Ok(!is_term(kernel, cx, fun, args)?)
+}
+
+/// True when `term`, the value of a binding, runs a call that is no term
+/// below its head: a block or a branch that binds one, or a tuple built of
+/// one. Such a binding gives its name a new value, as a binding of the call
+/// itself does (`lang.md` 2.7). Typing has checked every binding inside
+/// `term` already and put in `code_bindings` each one whose value stands in
+/// code, so the walk reads that set and needs no context.
+///
+/// # Cost
+///
+/// Walks the blocks, `match`es and tuples of `term` as a tree, with a stack
+/// of its own, and stops at the first binding in code. A part shared in two
+/// places is read at each. Every other node is a leaf.
+///
+/// # Mirrors
+///
+/// [`lus_core::eval::gives_a_new_value`], a binding whose value runs a call
+/// that is no term at any depth gives a new value, `lang.md` 2.7.
+///
+/// # Called by
+///
+/// [`bound_new_value`].
+pub(crate) fn binds_action<S: Terms>(kernel: &Kernel<'_, S>, term: TermId) -> bool {
+    let store = kernel.store;
+    let mut todo = vec![term];
+    while let Some(at) = todo.pop() {
+        match store.term(at) {
+            Some(Term::Let(id)) => {
+                if kernel.code_bindings.contains(&(kernel.global, id)) {
+                    return true;
+                }
+                if let Some(data) = store.let_data(id) {
+                    todo.push(data.value);
+                    todo.push(data.body);
+                }
+            }
+            Some(Term::Match(id)) => {
+                let Some(data) = store.match_data(id) else {
+                    continue;
+                };
+                todo.push(data.scrutinee);
+                todo.extend(
+                    store
+                        .branches(data.branches)
+                        .iter()
+                        .map(|branch| branch.body),
+                );
+                todo.extend(data.default);
+            }
+            Some(Term::Tuple(_, fields)) => todo.extend(store.terms(fields)),
+            _ => {}
+        }
+    }
+    false
+}
+
+/// The value a binding gives its name when [`binds_action`] says its value
+/// `term` runs a call that is no term below its head: a new value for `term`
+/// under `env`, one value for every read under values that convert
+/// (`lang.md` 2.7). `None` for any other binding, whose name is its value.
+/// Every walk that binds a name to its value asks this first, so that each
+/// sees one value where the call gives another at each run.
+///
+/// # Cost
+///
+/// One [`binds_action`], then one [`crate::eval::new_value_for`] where it says
+/// yes.
+///
+/// # Called by
+///
+/// `crate::typing::let_body`, `crate::typing::checked_type`,
+/// `crate::marks::Walk::count_term`, `crate::atomic::Walk::walk_term`.
+pub(crate) fn bound_new_value<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    env: &Env,
+    term: TermId,
+    at: Origin,
+) -> Result<Option<Value>, Refusal> {
+    if !binds_action(kernel, term) {
+        return Ok(None);
+    }
+    crate::eval::new_value_for(kernel, at, term, env).map(Some)
 }
 
 /// True when `term` is a call of a tracked function. Such a call is no term

@@ -12,6 +12,7 @@
 //! the compiler panic.
 
 mod compact;
+pub mod portable;
 mod summary;
 
 pub use compact::Tail;
@@ -1292,6 +1293,11 @@ impl TermStore {
                         }
                         todo.extend(data.of);
                         todo.extend(data.respects);
+                        // The copy keeps the `match` as it is, so it finds
+                        // the arguments it keeps by the place of their list.
+                        if let Some(invert) = data.invert {
+                            let _ = self.reach_list(invert, true, reached, delta, &mut todo);
+                        }
                         for branch in self.branches(data.branches) {
                             self.reach_telescope(branch.hypotheses, reached, delta, &mut todo);
                             todo.push(branch.body);
@@ -2179,6 +2185,12 @@ fn slice<T>(side: &[T], range: Range<T>) -> &[T] {
     let end = start.saturating_add(range.len as usize);
     side.get(start..end).unwrap_or(&[])
 }
+
+lus_image::image_enum!(Evidence { 0 = Refuted(a0), 1 = Splits, 2 = Objective, 3 = NoMask, 4 = Depth(a0), 5 = Term(a0) });
+lus_image::image_struct!(Refutation {
+    problem,
+    certificate
+});
 
 #[cfg(test)]
 mod tests {

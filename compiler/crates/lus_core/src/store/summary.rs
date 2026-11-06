@@ -280,6 +280,11 @@ impl TermStore {
                     if let Some(proof) = data.respects {
                         out.add(of(proof), 0);
                     }
+                    if let Some(invert) = data.invert {
+                        for &arg in self.terms(invert) {
+                            out.add(of(arg), 0);
+                        }
+                    }
                 }
                 Term::Cast(parts) | Term::Ap(parts) => list(&mut out, parts),
                 Term::Fix(id) => {
@@ -354,7 +359,7 @@ impl TermStore {
     ///
     /// # Called by
     ///
-    /// `crate::zonk::has_unsolved_meta`.
+    /// `crate::zonk::has_unsolved_meta`, `crate::quote::metas_of_term`.
     pub fn holds_no_meta(&self, id: TermId) -> bool {
         self.summary_of(id).holds_no_meta()
     }

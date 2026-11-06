@@ -25,6 +25,42 @@ use crate::term::{
     SortClass, Term, Unfold, Written,
 };
 
+/// The map of ids of one run into itself: each id stands for itself.
+pub struct Same;
+
+impl crate::ids::Relocate for Same {
+    fn global(&mut self, id: GlobalId) -> Option<GlobalId> {
+        Some(id)
+    }
+    fn type_con(&mut self, id: TypeConId) -> Option<TypeConId> {
+        Some(id)
+    }
+    fn ctor(&mut self, id: CtorId) -> Option<CtorId> {
+        Some(id)
+    }
+    fn level(&mut self, id: LevelId) -> Option<LevelId> {
+        Some(id)
+    }
+    fn term(&mut self, id: TermId) -> Option<TermId> {
+        Some(id)
+    }
+    fn telescope(&mut self, id: TelescopeId) -> Option<TelescopeId> {
+        Some(id)
+    }
+    fn let_id(&mut self, id: LetId) -> Option<LetId> {
+        Some(id)
+    }
+    fn match_id(&mut self, id: MatchId) -> Option<MatchId> {
+        Some(id)
+    }
+    fn fix(&mut self, id: FixId) -> Option<FixId> {
+        Some(id)
+    }
+    fn decided(&mut self, id: crate::ids::DecidedId) -> Option<crate::ids::DecidedId> {
+        Some(id)
+    }
+}
+
 /// One branch of a `match` a test writes.
 pub struct Arm<'a> {
     /// The constructor it takes, or `None` for the branch of a tuple.
@@ -54,7 +90,7 @@ impl Builder {
     pub fn new() -> Self {
         let mut builder = Builder::default();
         let value = builder.name(crate::term::SOME_VALUE);
-        builder.signature.builtins_mut().some_value = Some(value);
+        builder.signature.set_some_value(value);
         builder
     }
 
@@ -502,8 +538,25 @@ impl Builder {
             place: None,
             of: None,
             respects: None,
+            invert: None,
         });
         self.add(Term::Match(id))
+    }
+
+    /// The same `match` keeping `args` as the arguments of the type its
+    /// scrutinee was checked at, as the elaborator keeps them for a type of
+    /// one constructor with no field (`lang.md` 2.3). A term that is not a
+    /// `match` comes back as it was.
+    pub fn with_invert(&mut self, term: TermId, args: &[TermId]) -> TermId {
+        let Some(Term::Match(id)) = self.store.term(term) else {
+            return term;
+        };
+        let Some(data) = self.store.match_data(id) else {
+            return term;
+        };
+        let invert = Some(self.store.add_terms(args));
+        let made = self.store.add_match(MatchData { invert, ..data });
+        self.add(Term::Match(made))
     }
 
     /// The same `match` with one branch given hypotheses: erased binders in
@@ -708,13 +761,8 @@ impl Builder {
         kind: GlobalKind,
     ) -> GlobalId {
         let name = self.name(name);
-        self.signature.add_global(GlobalDecl {
-            name,
-            ty,
-            body,
-            unfold,
-            kind,
-        })
+        self.signature
+            .add_global(GlobalDecl::new(name, ty, body, unfold, kind))
     }
 
     /// The `Host` of `lang.md` 4.2 and the trace it is indexed by: `List`,

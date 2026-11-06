@@ -170,7 +170,7 @@ impl Prelude {
         let mut current = force(cx, value).ok()?;
         loop {
             match current {
-                Value::Nat(number) => return Some(total + number),
+                Value::Nat(number) => return Some(total + &*number),
                 Value::Ctor(ctor, ref args) if ctor == self.zero && args.is_empty() => {
                     return Some(total);
                 }
@@ -746,7 +746,7 @@ fn a_term_that_loops_stops_at_the_depth_limit() {
         let region = Region::new();
         let cx = p.b.take_cx(&region);
         let value = eval(&cx, &Env::empty(), term);
-        force(&cx, value.unwrap_or(Value::Integer(IntegerType::U64, 0))).err()
+        force(&cx, value.unwrap_or(Value::integer(IntegerType::U64, 0))).err()
     });
     assert_eq!(error, Some(CoreError::TooDeep));
 }
@@ -1218,6 +1218,56 @@ fn a_glued_argument_is_forced_before_the_binary_rule() {
     }
 }
 
+/// `same(n) = n`: a global whose call is glued, so reading one runs it.
+fn define_same(p: &mut Prelude) -> GlobalId {
+    let n = p.b.binder(Mark::Many, "n", p.nat_ty);
+    let ty = p.b.pi(&[n], p.nat_ty);
+    let body = p.b.var(0);
+    let value = p.b.lam(&[n], body);
+    p.b.define("same", ty, value)
+}
+
+#[test]
+fn a_rule_on_a_call_fires_when_its_own_call_is_forced() {
+    let region = Region::new();
+    // Reading `same(3)` runs a call, so making `add(same(3), 4)` tries no
+    // rule. Forcing it runs the rule, which reads `same(3)`, and not the
+    // body of `add`.
+    let mut p = Prelude::new(true);
+    let same = define_same(&mut p);
+    let three = p.b.nat_lit(3);
+    let inner = p.call(same, &[three]);
+    let four = p.b.nat_lit(4);
+    let sum = p.call(p.add, &[inner, four]);
+    let mut cx = p.b.take_cx(&region);
+    let value = ok(eval(&cx, &Env::empty(), sum));
+    assert_eq!(cx.forces(), 0);
+    assert_eq!(
+        p.show(&mut cx, &value, QuoteMode::Folded),
+        "add(same(3), 4)"
+    );
+    let forced = ok(force(&cx, value));
+    assert!(matches!(forced, Value::Nat(_)), "{forced:?}");
+    assert_eq!(p.show(&mut cx, &forced, QuoteMode::Folded), "7");
+    // The cell of the call and the cell of `same(3)`.
+    assert_eq!(cx.forces(), 2);
+}
+
+#[test]
+fn a_call_on_a_call_that_gives_no_number_is_made_unfolding_nothing() {
+    let region = Region::new();
+    let mut p = Prelude::new(true);
+    let same = define_same(&mut p);
+    let x = p.b.var(0);
+    let inner = p.call(same, &[x]);
+    let one = p.b.nat_lit(1);
+    let sum = p.call(p.add, &[inner, one]);
+    let cx = p.b.take_cx(&region);
+    let value = ok(eval(&cx, &context(&region, 1), sum));
+    assert!(matches!(value, Value::Unfold(..)), "{value:?}");
+    assert_eq!(cx.forces(), 0, "`same(x)` was run to try the rule");
+}
+
 #[test]
 fn a_call_on_a_variable_unfolds_as_any_global_does() {
     let region = Region::new();
@@ -1667,7 +1717,7 @@ fn succ_of_a_sum_with_an_unknown_is_one_step_and_not_a_million() {
         &cx,
         args.first()
             .copied()
-            .unwrap_or(Value::Integer(IntegerType::U64, 0)),
+            .unwrap_or(Value::integer(IntegerType::U64, 0)),
     ));
     assert!(
         matches!(&inner, Value::Ctor(id, _) if *id == binary.succ),
@@ -1724,16 +1774,16 @@ fn a_list_literal_is_the_list_of_the_prelude() {
     };
     assert_eq!(*first, m.cons);
     assert!(matches!(
-        outer.get(1),
-        Some(Value::Integer(IntegerType::U64, 1))
+        outer.get(1).and_then(Value::as_integer),
+        Some((IntegerType::U64, 1))
     ));
     let Some(Value::Ctor(second, inner)) = outer.get(2) else {
         panic!("the tail is no constructor");
     };
     assert_eq!(*second, m.cons);
     assert!(matches!(
-        inner.get(1),
-        Some(Value::Integer(IntegerType::U64, 2))
+        inner.get(1).and_then(Value::as_integer),
+        Some((IntegerType::U64, 2))
     ));
     assert!(matches!(inner.get(2), Some(Value::Ctor(id, _)) if *id == m.nil));
 }
@@ -1756,8 +1806,8 @@ fn a_repeat_literal_is_replicate() {
     };
     assert!(matches!(args.get(1), Some(Value::Nat(count)) if **count == big(3)));
     assert!(matches!(
-        args.get(2),
-        Some(Value::Integer(IntegerType::U64, 9))
+        args.get(2).and_then(Value::as_integer),
+        Some((IntegerType::U64, 9))
     ));
 }
 
@@ -1825,7 +1875,10 @@ fn the_cells_of_writes_over_a_repeat_are_read_as_written() {
         panic!("two writes over a repeat of a closed count have cells");
     };
     assert_eq!(cells.count, big(4));
-    assert!(matches!(cells.item, Value::Integer(IntegerType::U64, 9)));
+    assert!(matches!(
+        cells.item.as_integer(),
+        Some((IntegerType::U64, 9))
+    ));
     let writes: Vec<_> = cells
         .writes
         .iter()
@@ -1841,10 +1894,7 @@ fn the_cells_of_writes_over_a_repeat_are_read_as_written() {
 
 /// The bits of an integer literal, or `None` for any other value.
 fn literal_bits(value: &Value) -> Option<u64> {
-    match value {
-        Value::Integer(_, bits) => Some(*bits),
-        _ => None,
-    }
+    value.as_integer().map(|(_, bits)| bits)
 }
 
 #[test]
@@ -1856,8 +1906,8 @@ fn a_const_is_its_value_form() {
     let term = m.b.const_of(written, value_form);
     let cx = memory_cx(&region, &mut m);
     assert!(matches!(
-        forced(&cx, 0, term),
-        Value::Integer(IntegerType::U64, 5)
+        forced(&cx, 0, term).as_integer(),
+        Some((IntegerType::U64, 5))
     ));
 }
 
@@ -1914,8 +1964,8 @@ fn all_forced<'r>(region: &'r Region, fx: &mut machine::Fx, terms: &[TermId]) ->
 
 /// The fixed integer a value is, if it is one.
 fn word_of(value: &Value) -> Option<u64> {
-    match value {
-        Value::Integer(IntegerType::U64, number) => Some(*number),
+    match value.as_integer() {
+        Some((IntegerType::U64, number)) => Some(number),
         _ => None,
     }
 }
@@ -2302,7 +2352,7 @@ mod machine {
                 fx.not_of(fact)
             });
             let add_misses = self.hole(|fx| fx.on_two(lt, 0, 1));
-            let equations = &mut self.p.b.signature.builtins_mut().equations;
+            let equations = &mut self.p.b.signature.builtins_mut().equations_mut();
             equations.lt_yes = Some(lt_yes);
             equations.lt_no = Some(lt_no);
             equations.eq_no = Some(eq_no);

@@ -83,7 +83,7 @@ pub(crate) fn gather(
 ) -> Gathered {
     let mut gathered = Gathered {
         read: sources
-            .files()
+            .ids()
             .filter_map(|file| std::fs::canonicalize(sources.path(file)).ok())
             .collect(),
         ..Gathered::default()

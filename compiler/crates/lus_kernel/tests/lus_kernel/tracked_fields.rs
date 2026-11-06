@@ -116,7 +116,7 @@ fn kernel_says_past(
 /// and in its body: a parameter written `tracked` becomes one in the program.
 fn in_the_program(store: &mut TermStore, signature: &Signature, name: GlobalId) {
     let decl = signature.global(name).expect("the function is declared");
-    let body = decl.body.expect("the function has a body");
+    let body = decl.body().expect("the function has a body");
     let Some(Term::Pi(typed, result, class)) = store.term(decl.ty) else {
         panic!("the function has a function type");
     };

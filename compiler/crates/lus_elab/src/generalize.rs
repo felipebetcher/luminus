@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use lus_core::error::CoreError;
 use lus_core::ids::{GlobalId, Origin};
 use lus_core::instance::Instance;
-use lus_core::signature::{GlobalDecl, GlobalKind};
+use lus_core::signature::GlobalKind;
 
 use crate::ctx::Ctx;
 use crate::error::Elab;
@@ -97,7 +97,7 @@ pub fn close<'r>(ctx: &mut Ctx<'_, 'r>, item: ItemRef, window: Window) -> Elab<'
         mention_scheme(ctx, item, global, window)?;
         return Ok(Closed::Kept);
     }
-    let Some(body) = decl.body else {
+    let Some(body) = decl.body() else {
         return Ok(Closed::Kept);
     };
     let count = signature.global_count();
@@ -130,7 +130,7 @@ pub fn close<'r>(ctx: &mut Ctx<'_, 'r>, item: ItemRef, window: Window) -> Elab<'
     lus_core::instance::levels_of(store, signature, &[decl.ty, body], &mut named, &mut held)?;
     for &made in &inner {
         if let Some(copy) = signature.global(made) {
-            let roots: Vec<_> = [Some(copy.ty), copy.body].into_iter().flatten().collect();
+            let roots: Vec<_> = [Some(copy.ty), copy.body()].into_iter().flatten().collect();
             lus_core::instance::levels_of(store, signature, &roots, &mut named, &mut held)?;
         }
     }
@@ -190,7 +190,7 @@ fn known_scheme<'r>(
     let count = signature.global_count();
     for made in (window.globals..count).map(GlobalId::new) {
         if let Some(copy) = signature.global(made).filter(|_| made != global) {
-            let roots: Vec<_> = [Some(copy.ty), copy.body].into_iter().flatten().collect();
+            let roots: Vec<_> = [Some(copy.ty), copy.body()].into_iter().flatten().collect();
             let mut theirs = BTreeSet::new();
             lus_core::instance::levels_of(store, signature, &roots, &mut theirs, &mut kept)?;
             kept.extend(theirs);
@@ -255,7 +255,7 @@ fn mention_scheme<'r>(
         return Ok(());
     }
     let store = ctx.cx().store();
-    let mut roots: Vec<_> = [Some(decl.ty), decl.body].into_iter().flatten().collect();
+    let mut roots: Vec<_> = [Some(decl.ty), decl.body()].into_iter().flatten().collect();
     let mut fields = Vec::new();
     if let Some(id) = former {
         let (outer, inner) = lus_core::instance::former_parts(store, signature, id)?;
@@ -265,7 +265,7 @@ fn mention_scheme<'r>(
     let mut copies = Vec::new();
     for made in (window.globals..count).map(GlobalId::new) {
         if let Some(copy) = signature.global(made).filter(|_| made != global) {
-            copies.extend([Some(copy.ty), copy.body].into_iter().flatten());
+            copies.extend([Some(copy.ty), copy.body()].into_iter().flatten());
         }
     }
     // A level a decided hole names is read only in a proof, which no rule
@@ -358,7 +358,7 @@ fn copy_at<'r>(
         .scheme(global)
         .map(|scheme| scheme.inner.clone())
         .unwrap_or_default();
-    let copy = ctx.declare_global(None, GlobalDecl { body: None, ..decl });
+    let copy = ctx.declare_global(None, decl.clone().with_body(None))?;
     let mut names = BTreeMap::from([(global, copy)]);
     for made in inner {
         let Some(instance) = ctx.cx().signature().instance(made).cloned() else {
@@ -375,7 +375,7 @@ fn copy_at<'r>(
         );
     }
     let ty = lus_core::instance::rename(ctx.cx_mut(), decl.ty, levels, &names)?;
-    let body = match decl.body {
+    let body = match decl.body() {
         Some(body) => Some(lus_core::instance::rename(
             ctx.cx_mut(),
             body,

@@ -21,7 +21,8 @@
 
 use std::cell::RefCell;
 
-use crate::children::branch_fields;
+use crate::children::{branch_fields, children};
+use crate::count;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::force_at_with;
 use crate::eval::open_telescope;
@@ -30,6 +31,7 @@ use crate::ids::{DecidedId, FixId, FormId, IdMap, Ix, LetId, Lvl, MatchId, MetaI
 use crate::ids::{Origin, TelescopeId, TermId};
 use crate::library::Known;
 use crate::nat::BigUint;
+use crate::print::InBranch;
 use crate::term::{Binder, BranchData, FixData, Form, InPlace, LetData, MatchData, Range, Term};
 use crate::value::{Closure, Elim, Env, FormValue, Head, Identity, Spine};
 use crate::value::{UnfoldHead, Value};
@@ -56,7 +58,10 @@ pub enum QuoteMode {
 /// is a full normal form. A value quoted before at the same depth and mode is
 /// given back from the table of [`Quoted`] without a walk, as long as the metas
 /// and the definitions it rested on have not changed. A solved meta is applied
-/// to its spine and quoted again as its solution.
+/// to its spine and quoted again as its solution. Inside a run of
+/// [`Cx::printing`] the table is not used, and a glued call whose rule waits
+/// is written as what the rule gives ([`crate::eval::waiting_rule_value`]),
+/// which forces the arguments the rule reads.
 ///
 /// # Called by
 ///
@@ -92,6 +97,154 @@ pub fn quote_at<'r>(
     rec: u32,
 ) -> Result<TermId, CoreError> {
     quote_kept(cx, depth, value, mode, rec)
+}
+
+/// What a printer writes for each call of `term`, which stands under
+/// `depth` variables, whose rule waited when the call was made: the call, by
+/// its id, and the term of what the rule gives, as a rule that fired then
+/// gave it ([`Cx::printing`]). The term itself is not copied, so every node
+/// keeps its id and what a pass found of it; the printer writes the one in
+/// the place of the other ([`crate::print::WrittenAs`]). A call is read
+/// under fresh variables, so a rule that would read what a local definition
+/// of the context said does not see it.
+///
+/// # Cost
+///
+/// Walks the whole of `term` as a tree, through [`children`]. At each call
+/// of a global a rule is about, one [`eval_at`] of the call under fresh
+/// variables; where its rule waits, one try of it
+/// ([`crate::eval::waiting_rule_value`]), and where that fires, one
+/// [`quote_at`] of what it gives.
+///
+/// # Called by
+///
+/// `lus_elab::dump::written`, `lus_elab::error::Ctx::print_computed`.
+pub fn printed_calls<'r>(
+    cx: &mut Cx<'r>,
+    depth: Lvl,
+    term: TermId,
+) -> Result<IdMap<(InBranch, TermId), TermId>, CoreError> {
+    let mut found = IdMap::default();
+    cx.printing(|cx| printed_calls_at(cx, (depth, None), term, &mut found, 0))?;
+    Ok(found)
+}
+
+/// [`printed_calls`] in the innermost branch `branch`, counting from a depth
+/// a caller already reached.
+fn printed_calls_at<'r>(
+    cx: &mut Cx<'r>,
+    (depth, branch): (Lvl, InBranch),
+    term: TermId,
+    found: &mut IdMap<(InBranch, TermId), TermId>,
+    rec: u32,
+) -> Result<(), CoreError> {
+    if rec >= MAX_DEPTH {
+        return Err(CoreError::TooDeep);
+    }
+    let next = rec.saturating_add(1);
+    let node = cx.store().term(term).ok_or(CoreError::BadId)?;
+    if let Term::App(fun, _) = node
+        && let Some(Term::Global(id)) = cx.store().term(fun)
+        && cx.has_rule(id)
+    {
+        // A call that cannot be read or tried here is written as it is.
+        let env = cx.metas().fresh_env(cx.region(), depth);
+        if let Ok(call) = eval_at(cx, &env, term, rec)
+            && let Ok(Some(ruled)) = crate::eval::waiting_rule_value(cx, &call, rec)
+            && let Ok(written) = quote_at(cx, depth, &ruled, QuoteMode::Folded, next)
+        {
+            found.insert((branch, term), written);
+            return Ok(());
+        }
+    }
+    if let Term::Match(id) = node {
+        return printed_match_calls(cx, (depth, branch), id, found, next);
+    }
+    for child in children(cx.store(), cx.signature(), node)? {
+        let under = Lvl(depth.0.saturating_add(child.binders));
+        printed_calls_at(cx, (under, branch), child.term, found, next)?;
+    }
+    Ok(())
+}
+
+/// [`printed_calls`] of a `match`. A branch says what its hypotheses say of
+/// a variable of the context: `Zero with (_: Eq(Nat, b, Zero))` makes `b`
+/// zero there. The checker read each such equation as a definition while it
+/// checked the branch (`lang.md` 2.6), and a rule tried in the branch read
+/// it, so the calls of the branch are read under it here.
+fn printed_match_calls<'r>(
+    cx: &mut Cx<'r>,
+    (depth, outer): (Lvl, InBranch),
+    id: MatchId,
+    found: &mut IdMap<(InBranch, TermId), TermId>,
+    rec: u32,
+) -> Result<(), CoreError> {
+    let data = cx.store().match_data(id).ok_or(CoreError::BadId)?;
+    printed_calls_at(cx, (depth, outer), data.scrutinee, found, rec)?;
+    let motive_depth = Lvl(depth.0.saturating_add(1));
+    printed_calls_at(cx, (motive_depth, outer), data.motive, found, rec)?;
+    let branches = cx.store().branches(data.branches).to_vec();
+    for (at, branch) in branches.into_iter().enumerate() {
+        let here = Some((id, count(at)));
+        let fields = branch_fields(cx.store(), cx.signature(), &branch)?;
+        let hypotheses = cx
+            .store()
+            .telescope(branch.hypotheses)
+            .ok_or(CoreError::BadId)?
+            .to_vec();
+        let before = cx.def_count();
+        let mut under = Lvl(depth.0.saturating_add(fields));
+        let mut walked = Ok(());
+        for binder in hypotheses {
+            walked = walked
+                .and_then(|()| printed_calls_at(cx, (under, here), binder.ty, found, rec))
+                .and_then(|()| match binder.default {
+                    Some(default) => printed_calls_at(cx, (under, here), default, found, rec),
+                    None => Ok(()),
+                });
+            defined_by(cx, under, binder.ty, depth);
+            under = Lvl(under.0.saturating_add(1));
+        }
+        let walked =
+            walked.and_then(|()| printed_calls_at(cx, (under, here), branch.body, found, rec));
+        cx.truncate_defs(before);
+        walked?;
+    }
+    if let Some(default) = data.default {
+        printed_calls_at(cx, (depth, outer), default, found, rec)?;
+    }
+    if let Some(place) = data.place {
+        printed_calls_at(cx, (depth, outer), place.at, found, rec)?;
+        printed_calls_at(cx, (depth, outer), place.access, found, rec)?;
+    }
+    Ok(())
+}
+
+/// Gives a variable of the context, one below `outer`, the value an
+/// equation `Eq(T, x, v)` says it has, where `ty`, under `depth` fresh
+/// variables, is one. Anything else defines nothing.
+fn defined_by<'r>(cx: &mut Cx<'r>, depth: Lvl, ty: TermId, outer: Lvl) {
+    let Some(eq) = cx.signature().builtins().type_con(Known::PreludeEq) else {
+        return;
+    };
+    let env = cx.metas().fresh_env(cx.region(), depth);
+    let Ok(Value::TypeCon(id, args)) =
+        eval_at(cx, &env, ty, 0).and_then(|value| force_at_with(cx, value, 0, Unfolding::No))
+    else {
+        return;
+    };
+    let (true, [_, left, right]) = (id == eq, args.as_ref()) else {
+        return;
+    };
+    for (one, other) in [(left, right), (right, left)] {
+        if let Ok(Value::Rigid(Head::Var(level), spine)) = force_at_with(cx, *one, 0, Unfolding::No)
+            && spine.is_empty()
+            && level.0 < outer.0
+        {
+            cx.push_def(level, *other);
+            return;
+        }
+    }
 }
 
 /// The terms quoted lately, so that what is quoted again gives back the
@@ -306,7 +459,9 @@ impl<T: Clone> Kept<T> {
 /// what a term kept is checked against. `None` while a reading of the
 /// metas is open: it wants to see each one a quote asks for.
 fn kept_now<'r>(cx: &mut Cx<'r>) -> Option<Now> {
-    if cx.metas().reading() {
+    // A printer writes a waiting rule as what it gives, which no other quote
+    // does, so it neither keeps a term nor reads one kept.
+    if cx.metas().reading() || cx.is_printing() {
         return None;
     }
     let under = cx.quote_under();
@@ -451,11 +606,21 @@ fn scanned<'r>(cx: &mut Cx<'r>, depth: Lvl, value: &Value<'r>) -> Result<Vec<Met
 /// A term whose summary holds no meta, or that a walk of the solutions found
 /// with none unsolved ([`Quoted::is_clean`]), is not entered: it can name no
 /// unsolved meta.
+///
+/// # Cost
+///
+/// A walk of the term as a tree that does not enter a node whose summary in
+/// the store says it holds no meta, decided holes included: a term with no
+/// meta costs one read, and a shared part with none is not read again at
+/// each place.
 fn metas_of_term<'r>(cx: &Cx<'r>, term: TermId, rec: u32, found: &mut Vec<MetaId>) {
     if rec >= MAX_DEPTH
         || cx.store().holds_no_meta(term)
         || cx.quoted().is_clean(cx.quote_under(), term, rec)
     {
+        return;
+    }
+    if cx.store().holds_no_meta(term) {
         return;
     }
     let next = rec.saturating_add(1);
@@ -789,6 +954,14 @@ fn quote_in<'r, V: Vars<'r>, S: Sink<'r>>(
         // `Unfolded` reaches this only for a local function that is waiting
         // for its arguments, which `force` leaves as it is.
         Value::Unfold(head, spine, _) => {
+            // A printer writes a call whose rule waits as what the rule
+            // gives, as a rule that fired when the call was made gave it, and
+            // the call itself where the rule cannot be tried.
+            if cx.is_printing()
+                && let Ok(Some(ruled)) = crate::eval::waiting_rule_value(cx, value, rec)
+            {
+                return quote_in(cx, sink, vars, depth, &ruled, mode, next);
+            }
             let base = match head {
                 UnfoldHead::Global(id) => sink.term(cx, Term::Global(*id)),
                 UnfoldHead::Fix(id, env) => {
@@ -845,7 +1018,10 @@ fn quote_in<'r, V: Vars<'r>, S: Sink<'r>>(
             let id = sink.nat(cx, number);
             Ok(sink.term(cx, Term::Nat(id)))
         }
-        Value::Integer(ty, bits) => Ok(sink.term(cx, Term::Integer(*ty, *bits))),
+        Value::Integer(..) => {
+            let (ty, bits) = value.as_integer().ok_or(CoreError::Malformed)?;
+            Ok(sink.term(cx, Term::Integer(ty, bits)))
+        }
         Value::Str(id) => Ok(sink.term(cx, Term::Str(*id))),
         Value::Array(parts) => {
             let elem = quote_in(cx, sink, vars, depth, &parts.0, mode, next)?;
@@ -1725,6 +1901,18 @@ fn quote_match<'r, V: Vars<'r>, S: Sink<'r>>(
         }
         None => None,
     };
+    let invert = match data.invert {
+        Some(invert) => {
+            let written: Vec<TermId> = cx.store().terms(invert).to_vec();
+            let mut quoted = Vec::with_capacity(written.len());
+            for term in written {
+                let value = eval_at(cx, made_in, term, rec)?;
+                quoted.push(quote_in(cx, sink, vars, depth, &value, mode, next)?);
+            }
+            Some(sink.terms(cx, &quoted))
+        }
+        None => None,
+    };
     let made = sink.matching(
         cx,
         MatchData {
@@ -1738,6 +1926,7 @@ fn quote_match<'r, V: Vars<'r>, S: Sink<'r>>(
             place,
             of,
             respects,
+            invert,
         },
     );
     Ok(sink.term(cx, Term::Match(made)))
@@ -1756,9 +1945,9 @@ mod tests {
     /// part, and the context it was made in.
     fn applied_unknown(region: &Region) -> (Cx<'_>, Value<'_>) {
         let mut cx = Cx::empty(region);
-        let ty = Value::Integer(IntegerType::U64, 0);
+        let ty = Value::integer(IntegerType::U64, 0);
         let meta = cx.metas_mut().fresh(ty, MetaMode::Erased, Origin::CHECKER);
-        let args: Args = region.run([Value::Integer(IntegerType::U64, 1)]);
+        let args: Args = region.run([Value::integer(IntegerType::U64, 1)]);
         (cx, Value::Flex(meta, Spine::one(Elim::App(args))))
     }
 
@@ -1780,10 +1969,10 @@ mod tests {
         let region = Region::new();
         let (mut cx, value) = applied_unknown(&region);
         let first = quote(&mut cx, Lvl(0), &value, QuoteMode::Folded);
-        let ty = Value::Integer(IntegerType::U64, 0);
+        let ty = Value::integer(IntegerType::U64, 0);
         let other = cx.metas_mut().fresh(ty, MetaMode::Erased, Origin::CHECKER);
         let solved =
-            crate::meta::solve_with_value(&mut cx, other, Value::Integer(IntegerType::U64, 2));
+            crate::meta::solve_with_value(&mut cx, other, Value::integer(IntegerType::U64, 2));
         assert!(solved.is_ok());
         let before = cx.store().mark();
         let again = quote(&mut cx, Lvl(0), &value, QuoteMode::Folded);
@@ -1798,17 +1987,17 @@ mod tests {
     fn a_quote_that_found_every_meta_solved_outlives_a_solution_given_since() {
         let region = Region::new();
         let (mut cx, _) = applied_unknown(&region);
-        let ty = Value::Integer(IntegerType::U64, 0);
+        let ty = Value::integer(IntegerType::U64, 0);
         let solved = cx.metas_mut().fresh(ty, MetaMode::Erased, Origin::CHECKER);
         let given =
-            crate::meta::solve_with_value(&mut cx, solved, Value::Integer(IntegerType::U64, 2));
+            crate::meta::solve_with_value(&mut cx, solved, Value::integer(IntegerType::U64, 2));
         assert!(given.is_ok());
         let args: Args = region.run([Value::Flex(solved, Spine::new())]);
         let value = Value::Ctor(crate::ids::CtorId::new(0), args);
         let first = quote(&mut cx, Lvl(0), &value, QuoteMode::Folded);
         let other = cx.metas_mut().fresh(ty, MetaMode::Erased, Origin::CHECKER);
         let given =
-            crate::meta::solve_with_value(&mut cx, other, Value::Integer(IntegerType::U64, 3));
+            crate::meta::solve_with_value(&mut cx, other, Value::integer(IntegerType::U64, 3));
         assert!(given.is_ok());
         let again = quote(&mut cx, Lvl(0), &value, QuoteMode::Folded);
         assert!(first.is_ok());
@@ -1936,7 +2125,7 @@ mod tests {
     fn quoting_stops_at_the_depth_limit() {
         let region = Region::new();
         let mut cx = Cx::empty(&region);
-        let value = Value::Integer(IntegerType::U64, 1);
+        let value = Value::integer(IntegerType::U64, 1);
         assert_eq!(
             quote_at(&mut cx, Lvl(0), &value, QuoteMode::Folded, MAX_DEPTH).err(),
             Some(CoreError::TooDeep)

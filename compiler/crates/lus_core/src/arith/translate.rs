@@ -1008,23 +1008,19 @@ impl<'a, 'r> Translation<'a, 'r> {
         cx: &mut Cx<'r>,
         ty: &Value<'r>,
     ) -> Result<Option<Read<'r>>, CoreError> {
+        // `Not(Not(P))` is read as `P`: every proposition read here is
+        // decidable, so the two say the same (`lang.md` 3.1). A `Not` is found
+        // through the calls that compute to it ([`negated_of`]).
         let mut negated = false;
         let mut inner = *ty;
-        // `Not(Not(P))` is read as `P`: every proposition read here is
-        // decidable, so the two say the same (`lang.md` 3.1).
         for _ in 0..MAX_DEPTH {
-            let folded = force_at_with(cx, inner, 0, Unfolding::No)?;
-            let Some((id, args)) = global_call(cx.region(), &folded) else {
-                break;
-            };
-            let [only] = args.as_ref() else {
-                break;
-            };
-            if self.builtins.global(Known::PreludeNot) != Some(id) {
-                break;
+            match negated_of(cx, &self.builtins, &inner)? {
+                Some(only) => {
+                    negated = !negated;
+                    inner = only;
+                }
+                None => break,
             }
-            negated = !negated;
-            inner = *only;
         }
         // `NaturalLessOrEqual` is a definition by recursion on its arguments,
         // so it is read before anything unfolds it (`lang.md` 2.11).
@@ -2560,7 +2556,7 @@ fn shape_by_head<'r>(
             || builtins.global(Known::MemoryAlign) == Some(id))
         && let Value::Nat(number) = force_at(cx, *folded, 0)?
     {
-        return Ok(Some(Shape::Number(number.clone())));
+        return Ok(Some(Shape::Number((*number).clone())));
     }
     // A call of closed numbers is the number it computes to, before any
     // rule below reads it (`lang.md` 3.1): `truncated_difference(3, 5)` is `0` and no
@@ -2890,7 +2886,7 @@ fn closed_nat_at<'r>(
     let next = rec.saturating_add(1);
     let forced = force_at(cx, *value, 0)?;
     match &forced {
-        Value::Nat(number) => return Ok(Some((*number).clone())),
+        Value::Nat(number) => return Ok(Some((**number).clone())),
         Value::Ctor(id, args)
             if builtins.ctor(Known::PreludeNatCtorZero) == Some(*id) && args.is_empty() =>
         {
@@ -2961,7 +2957,7 @@ fn closed_int<'r>(
 /// read here as well, for a value that was built without going through it.
 fn number_shape<'r>(builtins: &Builtins, value: &Value<'r>) -> Option<Shape<'r>> {
     match value {
-        Value::Nat(number) => Some(Shape::Number((*number).clone())),
+        Value::Nat(number) => Some(Shape::Number((**number).clone())),
         Value::Ctor(id, args)
             if builtins.ctor(Known::PreludeNatCtorZero) == Some(*id) && args.is_empty() =>
         {
@@ -3144,6 +3140,58 @@ fn order_call<'r>(
     Err(CoreError::TooDeep)
 }
 
+/// The `P` of a type that is `Not(P)` as written, or a call that computes
+/// to `Not(P)`: a proposition whose head is no goal form is computed one
+/// call at a time, and read as soon as its head is one (`lang.md` 3.1). So
+/// the `Misses(.Sum, a, b)` an `.Error` of `checked_sum` carries is
+/// `Not(Fits(.Sum, a, b))` on an unsigned type. A call of an order of `Integer`
+/// or of parts is a goal form where it stands, and is read there as no
+/// `Not`. `None` where no `Not` stands.
+///
+/// # Cost
+///
+/// As [`order_call`]: one [`force_at_with`] without unfolding, then one more
+/// for each call unfolded, at most `MAX_DEPTH`, past which it gives
+/// `TooDeep`.
+///
+/// # Called by
+///
+/// [`Translation::read_prop`], `why_not`.
+fn negated_of<'r>(
+    cx: &Cx<'r>,
+    builtins: &Builtins,
+    ty: &Value<'r>,
+) -> Result<Option<Value<'r>>, CoreError> {
+    let Some(not) = builtins.global(Known::PreludeNot) else {
+        return Ok(None);
+    };
+    let orders = [
+        builtins.global(Known::PreludeIntLe),
+        builtins.global(Known::PreludeIntLt),
+        builtins.global(Known::MemoryPartLe),
+        builtins.global(Known::MemoryPartLt),
+    ];
+    let mut at = force_at_with(cx, *ty, 0, Unfolding::No)?;
+    for _ in 0..MAX_DEPTH {
+        if let Some((id, args)) = global_call(cx.region(), &at) {
+            if id == not {
+                return Ok(match args.as_ref() {
+                    [only] => Some(*only),
+                    _ => None,
+                });
+            }
+            if orders.contains(&Some(id)) {
+                return Ok(None);
+            }
+        }
+        let Value::Unfold(_, _, work) = &at else {
+            return Ok(None);
+        };
+        at = force_at_with(cx, work.get(cx, 0)?, 0, Unfolding::No)?;
+    }
+    Err(CoreError::TooDeep)
+}
+
 /// True when this type is `Integer` of the prelude, whose equations decided
 /// arithmetic reads (`lang.md` 3.1).
 ///
@@ -3226,16 +3274,10 @@ fn global_call<'r>(region: &'r Region, value: &Value<'r>) -> Option<(GlobalId, A
 
 /// Why a type is not of a goal form, in a sentence that needs no name.
 fn why_not<'r>(cx: &mut Cx<'r>, builtins: &Builtins, ty: &Value<'r>) -> Result<String, CoreError> {
-    let folded = force_at_with(cx, *ty, 0, Unfolding::No)?;
-    let mut negated = false;
-    let mut inner = *ty;
-    if let Some((id, args)) = global_call(cx.region(), &folded)
-        && builtins.global(Known::PreludeNot) == Some(id)
-        && let [only] = args.as_ref()
-    {
-        negated = true;
-        inner = *only;
-    }
+    let (negated, inner) = match negated_of(cx, builtins, ty)? {
+        Some(only) => (true, only),
+        None => (false, *ty),
+    };
     let forced = force_at(cx, inner, 0)?;
     let at_another_type = matches!(
         &forced,
@@ -3474,7 +3516,7 @@ mod tests {
         let region = Region::new();
         let mut cx = Cx::empty(&region);
         let mut levels = LevelGraph::new();
-        let hypotheses = [(TermId::new(0), Value::Integer(IntegerType::U64, 1))];
+        let hypotheses = [(TermId::new(0), Value::integer(IntegerType::U64, 1))];
         let translated = translate_empty(&mut cx, &mut levels, Lvl(0), &hypotheses);
         let Ok(translated) = translated else {
             panic!("the reading failed: {translated:?}");

@@ -120,6 +120,166 @@ pub struct Machine<'s> {
     /// Whether building the other parts failed: its error was reported for
     /// the first part that asked, and the others are not checked.
     failed: bool,
+    /// What building the tree of the other parts read of the signature: a
+    /// part that reads the tree reads it too.
+    parts_reads: Vec<lus_core::read_set::Read>,
+}
+
+/// Makes the machine of the async function at `key` when the run has none:
+/// a part taken whole from what an earlier run kept stands where its
+/// definition would have made it, so the machines after it keep their
+/// numbers.
+pub(crate) fn enter(ctx: &mut Ctx<'_, '_>, key: (ModuleId, ExprId)) {
+    ctx.machines_mut().entry(key).or_default();
+}
+
+/// The async function a statement is a part of, or the record of, by its
+/// module and the expression of the function, and whether it is the plain
+/// function.
+pub(crate) fn of_statement(ctx: &Ctx<'_, '_>, stmt: StmtId) -> Option<((ModuleId, ExprId), bool)> {
+    let Stmt::Def {
+        value: Some(value), ..
+    } = ctx.stmt(stmt)
+    else {
+        return None;
+    };
+    match ctx.expr(value) {
+        Expr::Machine { function, part } => {
+            Some(((ctx.module(), function), part == MachinePart::Plain))
+        }
+        Expr::Async(_) => Some(((ctx.module(), value), false)),
+        _ => None,
+    }
+}
+
+/// The async function whose plain function is the global `global`.
+pub(crate) fn of_plain(ctx: &Ctx<'_, '_>, global: GlobalId) -> Option<(ModuleId, ExprId)> {
+    let item = ctx.item_of_global(global)?;
+    let session = ctx.session();
+    let stmt = session
+        .items(item.module)
+        .get(item.index as usize)?
+        .definition;
+    let ast = &session.module(item.module)?.ast;
+    let Stmt::Def {
+        value: Some(value), ..
+    } = *ast.stmt(stmt)
+    else {
+        return None;
+    };
+    match ast.expr(value) {
+        Expr::Machine {
+            function,
+            part: MachinePart::Plain,
+        } => Some((item.module, *function)),
+        _ => None,
+    }
+}
+
+/// What the plain function of an async function saw, as an entry of a
+/// statement keeps it: each term by the place a map gives it, each name by
+/// its text, each site by its place in the statement.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct KeptSeen {
+    awaits: BTreeMap<usize, Seen<u32, String, (u32, u32)>>,
+    loops: BTreeMap<usize, Seen<u32, String, (u32, u32)>>,
+}
+
+lus_image::image_struct!(KeptSeen { awaits, loops });
+
+lus_image::image_struct!(Seen<T, N, P> {
+    depth,
+    locals,
+    unused,
+    want,
+    child,
+    args,
+    cells,
+    places,
+    frames
+});
+
+lus_image::image_struct!(SeenLocal<T, N> {
+    sym,
+    ty,
+    value,
+    held,
+    zero,
+    token,
+    origin
+});
+
+lus_image::image_struct!(SeenPlace<T, N, P> {
+    sym,
+    cell,
+    site,
+    ty,
+    held
+});
+
+lus_image::image_enum!(Held {
+    0 = Erased,
+    1 = Once,
+    2 = Many,
+    3 = Token
+});
+
+lus_image::image_enum!(CellHeld {
+    0 = Full,
+    1 = Empty,
+    2 = Other
+});
+
+/// What the plain function of the async function at `key` saw, kept:
+/// `term` places a term, `site` a span. `None` when the run has no machine
+/// for it, or a term or a site has no place.
+pub(crate) fn kept_seen(
+    ctx: &Ctx<'_, '_>,
+    key: (ModuleId, ExprId),
+    term: &mut dyn FnMut(TermId) -> Option<u32>,
+    site: &dyn Fn(Span) -> Option<(u32, u32)>,
+) -> Option<KeptSeen> {
+    let machine = ctx.machines().get(&key)?;
+    let text = |sym: &Symbol| Some(ctx.session().interner.get(*sym).to_string());
+    let site = |span: &Span| site(*span);
+    let mut kept = KeptSeen::default();
+    for (at, seen) in &machine.seen {
+        let image = seen.map(&mut |found| term(*found), &text, &site)?;
+        kept.awaits.insert(*at, image);
+    }
+    for (at, seen) in &machine.entries {
+        let image = seen.map(&mut |found| term(*found), &text, &site)?;
+        kept.loops.insert(*at, image);
+    }
+    Some(kept)
+}
+
+/// Makes again what the plain function of the async function at `key`
+/// saw, from what an entry kept: `term` gives the term at a place, `site`
+/// the span. The machine is made when the run has none.
+pub(crate) fn restore_seen(
+    ctx: &mut Ctx<'_, '_>,
+    key: (ModuleId, ExprId),
+    kept: &KeptSeen,
+    term: &dyn Fn(u32) -> Option<TermId>,
+    site: &dyn Fn((u32, u32)) -> Option<Span>,
+) -> Option<()> {
+    // A name the source wrote is in the table of names already.
+    let interner = &ctx.session().interner;
+    let sym = |text: &String| interner.find(text);
+    let site = |at: &(u32, u32)| site(*at);
+    let mut seen = BTreeMap::new();
+    for (at, image) in &kept.awaits {
+        seen.insert(*at, image.map(&mut |found| term(*found), &sym, &site)?);
+    }
+    let mut entries = BTreeMap::new();
+    for (at, image) in &kept.loops {
+        entries.insert(*at, image.map(&mut |found| term(*found), &sym, &site)?);
+    }
+    let machine = ctx.machines_mut().entry(key).or_default();
+    machine.seen = seen;
+    machine.entries = entries;
+    Some(())
 }
 
 /// Writes out what each `await` of the plain function of `function` saw,
@@ -200,27 +360,31 @@ enum Reach {
 
 /// What is in scope where an `await` of the plain function stands, written
 /// as terms of the plain function, before its unknowns are replaced.
-#[derive(Clone)]
-struct Seen {
+///
+/// A term is a `T`, a name an `N` and a site a `P`: in the run, a term, a
+/// symbol and a span; kept, a place a map gives the term, the text of the
+/// name and a place in the statement ([`KeptSeen`]).
+#[derive(Clone, Debug)]
+struct Seen<T = TermId, N = Symbol, P = Span> {
     /// How many locals were in scope, binding or not: the level the next
     /// one takes.
     depth: u32,
     /// The locals that bind, by their level.
-    locals: BTreeMap<u32, SeenLocal>,
+    locals: BTreeMap<u32, SeenLocal<T, N>>,
     /// The tokens nothing used yet, each as its local, how many fields into
     /// it, and its path as a message writes it, but the ones the driver gives
     /// a step: a `Host` and the `Mask` of the thread.
     unused: Vec<(u32, usize, String)>,
     /// The request, as the call that answers it in the plain function takes
     /// it, with how many binders it stands under there.
-    want: Option<(TermId, u32)>,
+    want: Option<(T, u32)>,
     /// For an `await` on a future: the machine, as the call of `child#` in
     /// the plain function names it, with how many binders it stands under.
-    child: Option<(TermId, u32)>,
+    child: Option<(T, u32)>,
     /// For an `await` on a future: the child's arguments, as the call of
     /// `child#` in the plain function names them, with how many binders they
     /// stand under.
-    args: Option<(TermId, u32)>,
+    args: Option<(T, u32)>,
     /// The levels of what the cells of the locals with an address gave. A
     /// cell is of the frame of the function that runs (`lang.md` 2.10): the
     /// state keeps the local by value, and the step gives it a cell of its
@@ -231,22 +395,86 @@ struct Seen {
     places: BTreeSet<u32>,
     /// The locals with an address a binding of the source made, by the
     /// level of their value: the ones whose cell the frame may hold.
-    frames: BTreeMap<u32, SeenPlace>,
+    frames: BTreeMap<u32, SeenPlace<T, N, P>>,
+}
+
+impl<T, N, P> Seen<T, N, P> {
+    /// The same, with each term, name and site written another way;
+    /// `None` when one of them cannot be.
+    fn map<U, M, Q>(
+        &self,
+        term: &mut dyn FnMut(&T) -> Option<U>,
+        name: &dyn Fn(&N) -> Option<M>,
+        site: &dyn Fn(&P) -> Option<Q>,
+    ) -> Option<Seen<U, M, Q>> {
+        let sym = |found: &Option<N>| match found {
+            Some(found) => name(found).map(Some),
+            None => Some(None),
+        };
+        let mut locals = BTreeMap::new();
+        for (level, local) in &self.locals {
+            let value = match &local.value {
+                Some(value) => Some(term(value)?),
+                None => None,
+            };
+            let local = SeenLocal {
+                sym: sym(&local.sym)?,
+                ty: term(&local.ty)?,
+                value,
+                held: local.held,
+                zero: local.zero,
+                token: local.token,
+                origin: local.origin.clone(),
+            };
+            locals.insert(*level, local);
+        }
+        let mut under = |found: &Option<(T, u32)>| match found {
+            Some((at, depth)) => term(at).map(|at| Some((at, *depth))),
+            None => Some(None),
+        };
+        let (want, child, args) = (under(&self.want)?, under(&self.child)?, under(&self.args)?);
+        let mut frames = BTreeMap::new();
+        for (level, place) in &self.frames {
+            let ty = match &place.ty {
+                Some(ty) => Some(term(ty)?),
+                None => None,
+            };
+            let place = SeenPlace {
+                sym: sym(&place.sym)?,
+                cell: place.cell,
+                site: site(&place.site)?,
+                ty,
+                held: place.held,
+            };
+            frames.insert(*level, place);
+        }
+        Some(Seen {
+            depth: self.depth,
+            locals,
+            unused: self.unused.clone(),
+            want,
+            child,
+            args,
+            cells: self.cells.clone(),
+            places: self.places.clone(),
+            frames,
+        })
+    }
 }
 
 /// A local with an address where an `await` stands, as the frame of the
 /// task may hold its cell (`lang.md` 2.10, 4.11).
-#[derive(Clone)]
-struct SeenPlace {
+#[derive(Clone, Debug)]
+struct SeenPlace<T = TermId, N = Symbol, P = Span> {
     /// Its name, or none for the cell of an `alloca`.
-    sym: Option<Symbol>,
+    sym: Option<N>,
     /// The level of what its cell gave.
     cell: u32,
     /// The statement that bound it.
-    site: Span,
+    site: P,
     /// The type of its cell, under as many binders as the level of its
     /// value, where it is the type of the local.
-    ty: Option<TermId>,
+    ty: Option<T>,
     /// What its cell holds there.
     held: CellHeld,
 }
@@ -264,14 +492,14 @@ enum CellHeld {
 }
 
 /// One local where an `await` stands.
-#[derive(Clone)]
-struct SeenLocal {
-    sym: Option<Symbol>,
+#[derive(Clone, Debug)]
+struct SeenLocal<T = TermId, N = Symbol> {
+    sym: Option<N>,
     /// Its type, under as many binders as its level.
-    ty: TermId,
+    ty: T,
     /// Its value, for a transparent binding, under as many binders as its
     /// level.
-    value: Option<TermId>,
+    value: Option<T>,
     held: Held,
     /// Whether its type is of class `ghost`, so that a field holds it erased
     /// with no mark (`lang.md` 1.2).
@@ -388,14 +616,10 @@ pub fn prepare<'s, 'r>(
     part: Part,
 ) -> Elab<'r, (&'s Ast, u32, Option<ExprId>, ExprId)> {
     let key = (ctx.module(), function);
-    let index = ctx.machines().keys().position(|known| *known == key);
-    let index = index.unwrap_or(ctx.machines().len());
+    let number = numbered(ctx, key);
     if !ctx.machines().contains_key(&key) {
         ctx.machines_mut().insert(key, Machine::default());
     }
-    let number = u32::try_from(index)
-        .unwrap_or(u32::MAX / 4)
-        .saturating_mul(3);
     let Some(src) = ctx.module_ast() else {
         return Err(never(ctx, function, "an async function in no module"));
     };
@@ -416,6 +640,29 @@ pub fn prepare<'s, 'r>(
             "a part of an async function with no definition",
         )),
     }
+}
+
+/// The first number of the trees of the machine at `key`: its place among
+/// the machines of the run, the next one when it has none yet, three
+/// numbers to each.
+fn numbered(ctx: &Ctx<'_, '_>, key: (ModuleId, ExprId)) -> u32 {
+    let index = ctx.machines().keys().position(|known| *known == key);
+    let index = index.unwrap_or(ctx.machines().len());
+    u32::try_from(index)
+        .unwrap_or(u32::MAX / 4)
+        .saturating_mul(3)
+}
+
+/// The number of the tree of the plain function of the machine at `key`,
+/// which a source expression of it names.
+pub(crate) fn plain_tree(ctx: &Ctx<'_, '_>, key: (ModuleId, ExprId)) -> u32 {
+    numbered(ctx, key).saturating_add(2)
+}
+
+/// The number of the tree of the parts of the machine at `key` but its
+/// plain function, which a source expression of one of them names.
+pub(crate) fn parts_tree(ctx: &Ctx<'_, '_>, key: (ModuleId, ExprId)) -> u32 {
+    numbered(ctx, key).saturating_add(3)
 }
 
 /// The tree of a part, built when it is first asked for: the plain
@@ -444,6 +691,15 @@ fn build_part<'s, 'r>(
             plain_of(ctx, key)
         }
         _ => {
+            // A part reads what the plain function saw, which the tree of
+            // the parts is built from.
+            if let Some(global) =
+                plain_item(ctx, function).and_then(|item| ctx.global_of_item(item))
+            {
+                lus_core::read_set::note(|| {
+                    lus_core::read_set::Read::Derived(lus_core::read_set::Derived::Seen, global)
+                });
+            }
             // A part that failed and left no type is the cause of what the
             // parts after it, which read it, would say: they are not
             // checked because of it (`lang.md` section 8).
@@ -467,7 +723,11 @@ fn build_part<'s, 'r>(
                 .get(&key)
                 .is_none_or(|known| known.parts.is_none())
             {
-                let made = build_parts(ctx, key, function, (src, root), number.saturating_add(3));
+                // What the build reads is noted apart, for each part that
+                // reads the tree after it.
+                lus_core::read_set::start();
+                let made = build_parts(ctx, key, function, (src, root), parts_tree(ctx, key));
+                let reads = lus_core::read_set::finish();
                 let made = match made {
                     Ok(made) => made,
                     Err(error) => {
@@ -479,7 +739,10 @@ fn build_part<'s, 'r>(
                 };
                 if let Some(known) = ctx.machines_mut().get_mut(&key) {
                     known.parts = Some(made);
+                    known.parts_reads = reads;
                 }
+            } else if let Some(known) = ctx.machines().get(&key) {
+                lus_core::read_set::note_all(&known.parts_reads);
             }
             parts_of(ctx, key)
         }
@@ -1926,7 +2189,7 @@ fn future_awaits<'r>(
         {
             bound.insert(name.sym);
         }
-        todo.extend(src.children(node));
+        src.children_into(node, &mut todo);
     }
     lus_syntax::ast::async_awaits(src, body)
         .into_iter()
@@ -2785,6 +3048,11 @@ struct Stop {
     /// them, so the child's result is at the parent's values where it
     /// resumes (`lang.md` 4.11).
     args: Option<ChildArgs>,
+    /// Each local the lowering bound for itself that a kept type names, by
+    /// its level, with the level of the name the program bound to it, which
+    /// the state keeps in its place: `reply#0` read as `first` where the
+    /// program wrote `first = reply#0`.
+    aliased: BTreeMap<u32, u32>,
     /// The facts the stop keeps that name the address of a cell in the
     /// frame, which only `SlotAccess` can state: a state is over the
     /// arguments, and names no frame (`lang.md` 4.11). Each is named
@@ -2916,7 +3184,7 @@ fn bound_in(src: &Ast, looped: ExprId) -> BTreeSet<Symbol> {
             }
             _ => {}
         }
-        todo.extend(src.children(node));
+        src.children_into(node, &mut todo);
     }
     out
 }
@@ -3137,7 +3405,7 @@ fn frame_cells_of<'r>(
         {
             continue;
         }
-        todo.extend(src.children(node));
+        src.children_into(node, &mut todo);
     }
     // A type of a cell names the keys and the parameters, which every part
     // reaches, and no other local.
@@ -3214,7 +3482,7 @@ fn build_parts<'s, 'r>(
     let checked = plain
         .and_then(|item| ctx.global_of_item(item))
         .and_then(|global| ctx.cx().signature().global(global))
-        .is_some_and(|decl| decl.body.is_some());
+        .is_some_and(|decl| decl.has_body());
     if seen.len() < awaits.len() || entries.len() < loops.len() || !checked {
         return Err(match plain {
             Some(item) => ElabError::NotChecked(crate::error::NotCheckedBecause::Item(item)),
@@ -3476,8 +3744,10 @@ fn performed<'r>(
 ) -> Elab<'r, Vec<(TermId, u32)>> {
     let body = plain_item(ctx, function)
         .and_then(|item| ctx.global_of_item(item))
-        .and_then(|global| ctx.cx().signature().global(global))
-        .and_then(|decl| decl.body);
+        .and_then(|global| {
+            lus_core::read_set::body(global);
+            ctx.cx().signature().global(global)?.body()
+        });
     let Some(body) = body else {
         return Ok(Vec::new());
     };
@@ -3640,8 +3910,11 @@ fn failed_before<'r>(
         };
         let no_body = ctx
             .global_of_item(item)
-            .and_then(|global| ctx.cx().signature().global(global))
-            .is_some_and(|decl| decl.body.is_none());
+            .and_then(|global| {
+                let decl = ctx.cx().signature().global(global)?;
+                Some(decl.lacks_body())
+            })
+            .is_some_and(|lacks| lacks);
         (ctx.is_absent(item) || no_body).then_some(item)
     })
 }
@@ -4654,6 +4927,7 @@ fn loop_name_after(src: &Ast, body: ExprId) -> Option<(ExprId, Ident)> {
     let mut parents: BTreeMap<NodeId, NodeId> = BTreeMap::new();
     let mut loops = Vec::new();
     let mut todo = vec![NodeId::Expr(body)];
+    let mut kids = Vec::new();
     while let Some(node) = todo.pop() {
         if let NodeId::Expr(id) = node
             && matches!(src.expr(id), Expr::Loop(_))
@@ -4661,7 +4935,8 @@ fn loop_name_after(src: &Ast, body: ExprId) -> Option<(ExprId, Ident)> {
         {
             loops.push(id);
         }
-        for child in src.children(node) {
+        src.children_into(node, &mut kids);
+        for child in kids.drain(..) {
             parents.insert(child, node);
             todo.push(child);
         }
@@ -4673,10 +4948,11 @@ fn loop_name_after(src: &Ast, body: ExprId) -> Option<(ExprId, Ident)> {
         while let Some(parent) = parents.get(&node).copied() {
             match parent {
                 NodeId::Expr(id) if matches!(src.expr(id), Expr::Block { .. }) => {
-                    let kids: Vec<NodeId> = src.children(parent).collect();
+                    src.children_into(parent, &mut kids);
                     if let Some(place) = kids.iter().position(|kid| *kid == node) {
-                        after.extend(kids.into_iter().skip(place + 1));
+                        after.extend(kids.iter().skip(place + 1).copied());
                     }
+                    kids.clear();
                 }
                 NodeId::Stmt(id) => {
                     if let Stmt::Let { pat, .. } = *src.stmt(id) {
@@ -4709,7 +4985,7 @@ fn loop_name_after(src: &Ast, body: ExprId) -> Option<(ExprId, Ident)> {
             {
                 first = Some(name);
             }
-            todo.extend(src.children(node));
+            src.children_into(node, &mut todo);
         }
         if let Some(name) = first {
             return Some((looped, name));
@@ -4730,15 +5006,15 @@ fn misplaced_in_loop(src: &Ast, looped: ExprId) -> Option<ExprId> {
 /// The first `await` under a node, in the order of the source.
 fn first_await(src: &Ast, node: lus_syntax::ast::NodeId) -> Option<ExprId> {
     let mut todo = vec![node];
+    let mut kids = Vec::new();
     while let Some(node) = todo.pop() {
         if let lus_syntax::ast::NodeId::Expr(id) = node
             && matches!(src.expr(id), Expr::Await(_))
         {
             return Some(id);
         }
-        let mut kids: Vec<_> = src.children(node).collect();
-        kids.reverse();
-        todo.extend(kids);
+        src.children_into(node, &mut kids);
+        todo.extend(kids.drain(..).rev());
     }
     None
 }
@@ -4759,7 +5035,7 @@ fn calls_a_loop(src: &Ast, node: ExprId) -> bool {
         {
             continue;
         }
-        todo.extend(src.children(node));
+        src.children_into(node, &mut todo);
     }
     false
 }
@@ -7481,7 +7757,18 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             (None, Some(want)) => self.through_values(&seen, want, want_level)?,
             _ => BTreeSet::new(),
         };
+        // A value of an `await` the request reads through the program's
+        // name for it is kept by that name, as a type that names it is (see
+        // `keep_named`).
+        let mut aliased = BTreeMap::new();
         for level in named_by_request {
+            let level = match self.named_alias(&seen, level) {
+                Some(alias) => {
+                    aliased.insert(level, alias);
+                    alias
+                }
+                None => level,
+            };
             let Some(local) = seen.locals.get(&level) else {
                 continue;
             };
@@ -7595,7 +7882,11 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
                         // A value the checker bound for itself and the
                         // program named, `first = reply#0`, is read by the
                         // program's name.
-                        if let Some(alias) = self.alias_of(&seen, at).filter(|alias| named(alias)) {
+                        if let Some(alias) = self
+                            .aliases_of(&seen, at)
+                            .into_iter()
+                            .find(|alias| named(alias))
+                        {
                             through.insert(at, alias);
                             continue;
                         }
@@ -7689,7 +7980,16 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         // where it names only kept values, and these are kept values: so
         // they are reached first (`lang.md` 2.5).
         let roots: Vec<u32> = kept.keys().copied().collect();
-        self.keep_named(&seen, &mut kept, &roots, keys, &in_frame, &excluded, node)?;
+        self.keep_named(
+            &seen,
+            &mut kept,
+            &mut aliased,
+            &roots,
+            keys,
+            &in_frame,
+            &excluded,
+            node,
+        )?;
         // The facts the checker holds of what is kept: each local whose type
         // is a fact of numbers or an equation of addresses that names only
         // kept values, so that the code after the stop is checked under what
@@ -7708,9 +8008,14 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             }
             let names = self.through_values(&seen, local.ty, *level)?;
             if names.is_empty()
-                || !names
-                    .iter()
-                    .all(|named| *named < keys || kept.contains_key(named) || in_frame(named))
+                || !names.iter().all(|named| {
+                    *named < keys
+                        || kept.contains_key(named)
+                        || in_frame(named)
+                        || self
+                            .named_alias(&seen, *named)
+                            .is_some_and(|alias| kept.contains_key(&alias))
+                })
             {
                 continue;
             }
@@ -7724,6 +8029,14 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             {
                 continue;
             }
+            for named in &names {
+                if let Some(alias) = self
+                    .named_alias(&seen, *named)
+                    .filter(|alias| !kept.contains_key(named) && kept.contains_key(alias))
+                {
+                    aliased.insert(*named, alias);
+                }
+            }
             match names.iter().any(in_frame) {
                 true => kids_levels.push(*level),
                 false => {
@@ -7736,6 +8049,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         self.keep_named(
             &seen,
             &mut kept,
+            &mut aliased,
             &kids_levels,
             keys,
             &in_frame,
@@ -7798,6 +8112,33 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
                 ty: local.ty,
             });
         }
+        // Two names the program gave one value of an `await`, `first =
+        // reply#0` and `second = first`, are one value. Where a stop keeps
+        // them, it reads the value by one of them, and keeps the definition
+        // of each other one as its equation to that one (`lang.md` 2.5).
+        let store = self.ctx.cx().store();
+        let roots: Vec<u32> = kept
+            .keys()
+            .filter_map(|level| {
+                let value = seen.locals.get(level)?.value?;
+                let Some(Term::Var(Ix(ix))) = store.term(value) else {
+                    return None;
+                };
+                level.checked_sub(ix.checked_add(1)?)
+            })
+            .collect();
+        for root in roots {
+            if aliased.contains_key(&root) || self.named_alias(&seen, root).is_none() {
+                continue;
+            }
+            if let Some(alias) = self
+                .aliases_of(&seen, root)
+                .into_iter()
+                .find(|alias| kept.contains_key(alias))
+            {
+                aliased.insert(root, alias);
+            }
+        }
         // The definition of each kept local bound to a value whose value
         // names only kept values, as an equation kept erased.
         let mut eqs = Vec::new();
@@ -7814,10 +8155,13 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
                 continue;
             }
             let names = self.through_values(&seen, value, field.level)?;
-            if !names
-                .iter()
-                .all(|named| *named < keys || kept.contains_key(named))
-            {
+            if !names.iter().all(|named| {
+                *named < keys
+                    || kept.contains_key(named)
+                    || aliased
+                        .get(named)
+                        .is_some_and(|alias| *alias != field.level && kept.contains_key(alias))
+            }) {
                 continue;
             }
             if eqs.len() >= MACHINE_LIMIT / 4 {
@@ -7871,6 +8215,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             want_level,
             child,
             args,
+            aliased,
             unseen: false,
             defined,
             args_defined,
@@ -7879,12 +8224,14 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
 
     /// Keeps erased what the types of the locals at `roots` name, and what
     /// the types of those name in turn, each with the kept local it is read
-    /// for, which an error names.
+    /// for, which an error names. A local the lowering bound for itself is
+    /// kept by the name the program bound to it, noted in `aliased`.
     #[allow(clippy::too_many_arguments)]
     fn keep_named(
         &self,
         seen: &Seen,
         kept: &mut BTreeMap<u32, How>,
+        aliased: &mut BTreeMap<u32, u32>,
         roots: &[u32],
         keys: u32,
         in_frame: &dyn Fn(&u32) -> bool,
@@ -7904,6 +8251,18 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         while let (Some(term), Some(depth), Some(owner)) = (todo.pop(), depths.pop(), owners.pop())
         {
             for level in self.through_values(seen, term, depth)? {
+                // The value of an `await` is bound to `reply#k`, a name only
+                // the part after it binds. A type of the program reads it
+                // where it was bound, `b = one(x = a).await` after `a =
+                // reply#0`, and a later stop keeps it: by the program's name,
+                // which every part that holds the value binds (`lang.md` 2.5).
+                let level = match self.named_alias(seen, level) {
+                    Some(alias) => {
+                        aliased.insert(level, alias);
+                        alias
+                    }
+                    None => level,
+                };
                 if kept.contains_key(&level)
                     || seen.cells.contains(&level)
                     || level < keys
@@ -7965,7 +8324,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
                 if node == NodeId::Expr(looped) {
                     return true;
                 }
-                todo.extend(src.children(node));
+                src.children_into(node, &mut todo);
             }
             false
         };
@@ -8410,7 +8769,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
                 if !globals.insert(id) {
                     return false;
                 }
-                let Some(body) = cx.signature().global(id).and_then(|decl| decl.body) else {
+                let Some(body) = cx.signature().global(id).and_then(|decl| decl.body()) else {
                     return false;
                 };
                 let body = match store.term(body) {
@@ -8459,7 +8818,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
                 if !globals.insert(id) {
                     return false;
                 }
-                let Some(body) = cx.signature().global(id).and_then(|decl| decl.body) else {
+                let Some(body) = cx.signature().global(id).and_then(|decl| decl.body()) else {
                     return false;
                 };
                 let body = match store.term(body) {
@@ -8501,7 +8860,10 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             Some(Term::Global(id)) => cx
                 .signature()
                 .global(id)
-                .and_then(|decl| decl.body)
+                .and_then(|decl| {
+                    lus_core::read_set::body(id);
+                    decl.body()
+                })
                 .and_then(|body| match store.term(body) {
                     Some(Term::Lam(_, inner)) => store.term(inner),
                     other => other,
@@ -8712,16 +9074,43 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         None
     }
 
-    /// A local whose value is the local at `level`, as `first = reply#0`
-    /// makes one: the name the program gave that value.
-    fn alias_of(&self, seen: &Seen, level: u32) -> Option<u32> {
+    /// The locals whose value is the local at `level`, as `first = reply#0`
+    /// makes one: the names the program gave that value, the innermost
+    /// first. `second = first` reads `reply#0` as well, and the code after
+    /// it writes `second`, so a stop keeps the value by the innermost name,
+    /// and every stop by the same one.
+    fn aliases_of(&self, seen: &Seen, level: u32) -> Vec<u32> {
         let store = self.ctx.cx().store();
-        seen.locals.iter().find_map(|(alias, local)| {
-            let value = local.value?;
-            let Some(Term::Var(Ix(ix))) = store.term(value) else {
-                return None;
-            };
-            (alias.checked_sub(ix.checked_add(1)?)? == level).then_some(*alias)
+        seen.locals
+            .iter()
+            .rev()
+            .filter_map(|(alias, local)| {
+                let value = local.value?;
+                let Some(Term::Var(Ix(ix))) = store.term(value) else {
+                    return None;
+                };
+                (alias.checked_sub(ix.checked_add(1)?)? == level).then_some(*alias)
+            })
+            .collect()
+    }
+
+    /// The local the program bound to the local at `level`, where the
+    /// lowering bound that one for itself: `first` for `reply#0` after
+    /// `first = reply#0`, the innermost of them (see [`Lowering::aliases_of`]).
+    /// A name with a `#` is bound only by the part that made it; the
+    /// program's name is bound by every part the value lives in.
+    fn named_alias(&self, seen: &Seen, level: u32) -> Option<u32> {
+        let made = seen.locals.get(&level)?.sym?;
+        if !self.tree.interner.get(made).contains('#') {
+            return None;
+        }
+        self.aliases_of(seen, level).into_iter().find(|alias| {
+            seen.locals
+                .get(alias)
+                .and_then(|local| local.sym)
+                .is_some_and(|user| {
+                    visible(seen, *alias, user) && !self.tree.interner.get(user).contains('#')
+                })
         })
     }
 
@@ -8789,6 +9178,19 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             }
         }
         Ok(out)
+    }
+}
+
+/// Each local a stop keeps by the program's name for it is read by the
+/// field of that name. Where that name is no field, the local is read as
+/// before, never by the name's value, which is the local itself.
+fn aliases_reach(stop: &Stop, reach: &mut BTreeMap<u32, Reach>) {
+    for (level, alias) in &stop.aliased {
+        if stop.fields.iter().any(|field| field.level == *alias)
+            && let Some(how) = reach.get(alias).cloned()
+        {
+            reach.insert(*level, how);
+        }
     }
 }
 
@@ -9048,6 +9450,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         for field in &stop.fields {
             reach.insert(field.level, Reach::Name(field.field));
         }
+        aliases_reach(stop, &mut reach);
         // A parameter the state keeps equal to its argument is read as the
         // argument: every part over the arguments names it so, and the step
         // makes the two one where it matches the equation (`lang.md` 4.11).
@@ -9075,6 +9478,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         for field in &stop.fields {
             reach.insert(field.level, Reach::Name(self.binder_name(field, true)));
         }
+        aliases_reach(stop, &mut reach);
         reach.extend((*self.params_reach()).clone());
         Ok(Rc::new(reach))
     }

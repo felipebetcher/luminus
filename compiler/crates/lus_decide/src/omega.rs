@@ -43,6 +43,7 @@
 //!   the dark shadow says whether a solution is left, the real shadow whether
 //!   the problem is refuted, and the splinters are what lies between the two.
 
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Deref;
 use std::rc::Rc;
@@ -225,13 +226,14 @@ impl Decided {
         budget: u64,
         solved: &mut Solved,
     ) -> Decision {
-        let asked = Asked::of(problem, goal, budget);
-        if let Some(found) = self.found.get(&asked) {
-            return found.clone();
+        // The key is the whole problem, so it is hashed once: the entry is
+        // where its decision is or goes.
+        match self.found.entry(Asked::of(problem, goal, budget)) {
+            Entry::Occupied(found) => found.get().clone(),
+            Entry::Vacant(place) => place
+                .insert(decide_remembering(problem, goal, budget, solved))
+                .clone(),
         }
-        let decision = decide_remembering(problem, goal, budget, solved);
-        self.found.insert(asked, decision.clone());
-        decision
     }
 }
 
@@ -311,15 +313,24 @@ pub fn decide_remembering(
     let mut aside: Option<String> = None;
     for component in components {
         let goals = component.goals;
-        let stated = (!goals).then(|| Statements::of(problem, &component, budget));
-        if let Some(found) = stated.as_ref().and_then(|stated| solved.found.get(stated)) {
-            for (unknown, value) in found {
-                if let Some(slot) = values.get_mut(unknown.0 as usize) {
-                    *slot = value.clone();
+        // What the component states is hashed once: the entry is where the
+        // solution found before is, or where the one found now goes.
+        let place = match (!goals).then(|| {
+            solved
+                .found
+                .entry(Statements::of(problem, &component, budget))
+        }) {
+            Some(Entry::Occupied(found)) => {
+                for (unknown, value) in found.get() {
+                    if let Some(slot) = values.get_mut(unknown.0 as usize) {
+                        *slot = value.clone();
+                    }
                 }
+                continue;
             }
-            continue;
-        }
+            Some(Entry::Vacant(place)) => Some(place),
+            None => None,
+        };
         match search_one(problem, component, budget) {
             Err(why) => {
                 if goals {
@@ -339,8 +350,8 @@ pub fn decide_remembering(
                 );
             }
             Ok(Answer::Model(found)) => {
-                if let Some(stated) = stated {
-                    solved.found.insert(stated, found.clone());
+                if let Some(place) = place {
+                    place.insert(found.clone());
                 }
                 for (unknown, value) in found {
                     if let Some(slot) = values.get_mut(unknown.0 as usize) {

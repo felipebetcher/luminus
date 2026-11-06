@@ -9,6 +9,7 @@ use std::cell::Cell;
 use lus_core::check::order::Order;
 use lus_core::check::typing::{Locals, type_of};
 use lus_core::error::CoreError;
+use lus_core::eval::{Unfolding, force_at_with};
 use lus_core::ids::{Lvl, Mark, Origin, TelescopeId, TermId};
 use lus_core::library::Known;
 use lus_core::meta::MetaMode;
@@ -60,10 +61,11 @@ impl<'r> Binders<'r> {
     ///
     /// # Cost
     ///
-    /// Forces each value that is an unknown once, then extends `env` by all of them:
-    /// linear in the number of values, and a new cell each call. A caller that asks
-    /// for the environment under each binder in turn ([`match_with`]) pays the
-    /// square of the number of binders.
+    /// Reads each value that is an unknown through its solution once, with no
+    /// glued call unfolded, then extends `env` by all of them: linear in the
+    /// number of values, and a new cell each call. A caller that asks for the
+    /// environment under each binder in turn ([`match_with`]) pays the square
+    /// of the number of binders.
     ///
     /// # Called by
     ///
@@ -73,8 +75,10 @@ impl<'r> Binders<'r> {
     pub fn under(&self, ctx: &Ctx<'_, 'r>, values: &[Value<'r>]) -> Elab<'r, Env<'r>> {
         let mut forced = Vec::with_capacity(values.len());
         for value in values {
+            // Only a variable is kept, so a solution is read as far as its
+            // head and no call in it runs.
             let seen = match value {
-                Value::Flex(..) => ctx.force(value)?,
+                Value::Flex(..) => force_at_with(ctx.cx(), *value, 0, Unfolding::No)?,
                 other => *other,
             };
             forced.push(match seen {
@@ -925,11 +929,11 @@ fn match_with<'r>(
         && !call.made
         && call.one_entry == OneEntry::No
         && !origin.is_checker()
-        && !ctx.sites().inside_a_claim(here)
+        && !ctx.binder_sites().inside_a_claim(here)
     {
         let parts = (binders, list.as_slice(), args, &plan);
         if found_anyway(ctx, parts, origin, what, call, &mut between)? {
-            ctx.sites_mut().claimed.push(here);
+            ctx.binder_sites_mut().claimed.push(here);
         }
     }
 
@@ -1779,7 +1783,7 @@ fn note_implicit_calls<'r>(
             written,
             entries,
         };
-        ctx.sites_mut().calls.push(note);
+        ctx.binder_sites_mut().calls.push(note);
     }
 }
 
@@ -1883,7 +1887,10 @@ fn build_units<'r>(
         let Some(meta) = metas.get(at) else {
             continue;
         };
-        if !matches!(ctx.force(meta)?, Value::Flex(..)) {
+        // An unknown seen through to a value that is no call is solved, as
+        // forcing it says, and nothing it was solved to is run.
+        let seen = force_at_with(ctx.cx(), *meta, 0, Unfolding::No)?;
+        if !matches!(seen, Value::Flex(..) | Value::Unfold(..)) {
             continue;
         }
         let ty = binder_type(ctx, binders, metas, at, *binder)?;
@@ -1891,10 +1898,20 @@ fn build_units<'r>(
             ctx.force(&ty)?,
             Value::TypeCon(id, ref args) if id == unit && args.is_empty()
         );
+        // A binder of a type known and other than `Unit` is left as it is
+        // whatever its unknown holds, so a call its unknown was solved to,
+        // as one of a lemma, is not run: the call reads nothing of the
+        // lemma's proof.
+        if !is_unit && crate::equal_types::is_known(ctx, &ty)? {
+            continue;
+        }
+        if !matches!(ctx.force(meta)?, Value::Flex(..)) {
+            continue;
+        }
         if is_unit {
             let value = Value::Ctor(ctor, ctx.cx().region().run(Vec::new()));
             ctx.unify(origin, &value, meta)?;
-        } else if !crate::equal_types::is_known(ctx, &ty)? {
+        } else {
             // The type waits for an unknown, as the sign of an operation
             // on literals does: it may be `Unit` once the definition fixed
             // it.
@@ -1997,8 +2014,8 @@ pub fn put_in_defaults<'r>(ctx: &mut Ctx<'_, 'r>, from: usize) -> Elab<'r, ()> {
 ///
 /// # Cost
 ///
-/// One force of the unknown and one of its type for each binder that waited,
-/// and a unification for each that is `Unit` now.
+/// One force of the type of each binder that waited, one of its unknown for
+/// each that is `Unit` now, and a unification for each of those that waits.
 ///
 /// # Called by
 ///
@@ -2016,11 +2033,13 @@ pub fn settle_units<'r>(ctx: &mut Ctx<'_, 'r>) -> Elab<'r, ()> {
         return Ok(());
     };
     for (meta, ty, origin) in ctx.take_pending_units() {
-        if !matches!(ctx.force(&meta)?, Value::Flex(..)) {
+        // The type first: an unknown of another type is left as it is, and
+        // nothing it was solved to is run.
+        if !matches!(ctx.force(&ty)?, Value::TypeCon(id, ref args) if id == unit && args.is_empty())
+        {
             continue;
         }
-        if matches!(ctx.force(&ty)?, Value::TypeCon(id, ref args) if id == unit && args.is_empty())
-        {
+        if matches!(ctx.force(&meta)?, Value::Flex(..)) {
             let value = Value::Ctor(ctor, ctx.cx().region().run(Vec::new()));
             ctx.unify(origin, &value, &meta)?;
         }
@@ -2487,12 +2506,8 @@ pub fn apply_binders<'r>(
 /// The list a value stands for: the list of a list that carries its length,
 /// and the value itself otherwise.
 fn list_of_sized<'a, 'r>(value: &'a Value<'r>) -> &'a Value<'r> {
-    match value {
-        Value::Rigid(Head::Form(lus_core::value::FormValue::Sized(list, _)), spine)
-            if spine.is_empty() =>
-        {
-            list
-        }
+    match value.as_form() {
+        Some(lus_core::value::FormValue::Sized(list, _)) => list,
         _ => value,
     }
 }
@@ -2665,6 +2680,16 @@ struct Plan {
 /// Reads the entries of a call against the roles of the binders, and
 /// reports the first one that is not written as the callee asks
 /// (`lang.md` 2.3).
+/// Notes that the call went by the name `sym` among the parameters of what
+/// it calls, when that is a global: where its parameters have that name is
+/// what the call depends on, and a hash of the type does not hold it.
+fn note_param(ctx: &Ctx<'_, '_>, call: &Call, sym: Symbol) {
+    if let Some(global) = call.global {
+        let name = ctx.session().interner.shared(sym);
+        lus_core::read_set::note(|| lus_core::read_set::Read::Param { global, name });
+    }
+}
+
 fn read_entries<'r>(
     ctx: &mut Ctx<'_, 'r>,
     list: &[Binder],
@@ -2696,6 +2721,7 @@ fn read_entries<'r>(
         };
         let is_hole = matches!(ctx.expr(arg.value), Expr::Hole);
         if let Some(name) = arg.name {
+            note_param(ctx, call, name.sym);
             let wanted = ctx.name(name.sym);
             let loc = ctx.loc_of_span(name.span);
             let text = ctx.text(name.sym).to_string();
@@ -2837,6 +2863,7 @@ fn read_entries<'r>(
                 }
                 let found = match pun_of(ctx, arg.value) {
                     Some(sym) => {
+                        note_param(ctx, call, sym);
                         let wanted = ctx.name(sym);
                         list.iter()
                             .position(|binder| binder.name == wanted)
@@ -3550,18 +3577,27 @@ fn array_parts<'r>(
     fun: TermId,
     matched: &Matched<'r>,
 ) -> Option<(TermId, TermId)> {
+    let [elem, len] = matched.terms.as_slice() else {
+        return None;
+    };
     let array = ctx
         .cx()
         .signature()
         .builtins()
         .global(Known::PreludeArray)?;
+    // A global whose body is a function is no name of the former, and the
+    // call reads no more of that body than this: a call of a lemma does not
+    // rest on its proof.
+    if let Some(Term::Global(id)) = ctx.cx().store().term(fun)
+        && ctx.cx().signature().body_is_function(ctx.cx().store(), id) == Some(true)
+    {
+        return None;
+    }
     let head = ctx.eval(fun).and_then(|head| ctx.force(&head)).ok()?;
     match head {
-        Value::Rigid(Head::Global(id), ref spine) if id == array && spine.is_empty() => {}
-        _ => return None,
-    }
-    match matched.terms.as_slice() {
-        [elem, len] => Some((*elem, *len)),
+        Value::Rigid(Head::Global(id), ref spine) if id == array && spine.is_empty() => {
+            Some((*elem, *len))
+        }
         _ => None,
     }
 }

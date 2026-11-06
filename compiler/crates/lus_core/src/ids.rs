@@ -31,6 +31,8 @@ macro_rules! define_id {
                     self.0.get() - 1
                 }
             }
+
+            lus_image::image_tuple!($name(0: id));
         )+
     };
 }
@@ -68,6 +70,41 @@ define_id! {
     /// A form of memory the checker has built in (`lang.md` 2.10).
     FormId,
 }
+
+/// A map of ids from one numbering to another: from the ids of a run to
+/// those a kept record is written in, or back into another run. A record
+/// that names an id the map does not reach cannot be moved, and `None`
+/// says so; the record is then neither kept nor taken.
+///
+/// Each kind of id has its own numbering, and a map answers each kind on
+/// its own.
+pub trait Relocate {
+    /// A global.
+    fn global(&mut self, id: GlobalId) -> Option<GlobalId>;
+    /// A type former.
+    fn type_con(&mut self, id: TypeConId) -> Option<TypeConId>;
+    /// A constructor.
+    fn ctor(&mut self, id: CtorId) -> Option<CtorId>;
+    /// A universe level.
+    fn level(&mut self, id: LevelId) -> Option<LevelId>;
+    /// A node of the store.
+    fn term(&mut self, id: TermId) -> Option<TermId>;
+    /// A telescope of the store.
+    fn telescope(&mut self, id: TelescopeId) -> Option<TelescopeId>;
+    /// A binding of the store.
+    fn let_id(&mut self, id: LetId) -> Option<LetId>;
+    /// A `match` of the store.
+    fn match_id(&mut self, id: MatchId) -> Option<MatchId>;
+    /// A local function of the store.
+    fn fix(&mut self, id: FixId) -> Option<FixId>;
+    /// A decided hole of the store.
+    fn decided(&mut self, id: DecidedId) -> Option<DecidedId>;
+}
+
+/// The bytes of a kept record, written once a map moves its ids: `None`
+/// when an id does not move. It is made on the thread that checked, and
+/// called on the one that keeps.
+pub type Relocated = Box<dyn FnOnce(&mut dyn Relocate) -> Option<Vec<u8>> + Send>;
 
 /// A hasher for keys made of ids and addresses: small numbers, which one
 /// multiply spreads well enough over a table. It is the hash of rustc's
@@ -112,6 +149,11 @@ impl Hasher for IdHasher {
         for &byte in words.remainder() {
             self.add(u64::from(byte));
         }
+    }
+
+    /// A flag or a small number is one word, not a run of bytes.
+    fn write_u8(&mut self, byte: u8) {
+        self.add(u64::from(byte));
     }
 
     fn write_u32(&mut self, word: u32) {
@@ -283,6 +325,13 @@ impl Class {
         }
     }
 }
+
+lus_image::image_tuple!(Name(0: name));
+lus_image::image_tuple!(Origin(0: origin));
+lus_image::image_tuple!(Ix(0: ix));
+lus_image::image_tuple!(Lvl(0: lvl));
+lus_image::image_enum!(Class { 0 = Zero, 1 = One, 2 = Many, 3 = Tracked });
+lus_image::image_enum!(Mark { 0 = Erased, 1 = One, 2 = Many, 3 = Tracked });
 
 #[cfg(test)]
 mod tests {

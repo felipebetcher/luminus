@@ -168,7 +168,8 @@ fn body_match<'r>(
     global: lus_core::ids::GlobalId,
 ) -> Option<lus_core::ids::MatchId> {
     let store = ctx.cx().store();
-    let body = ctx.cx().signature().global(global)?.body?;
+    lus_core::read_set::body(global);
+    let body = ctx.cx().signature().global(global)?.body()?;
     let Some(Term::Lam(_, inner)) = store.term(body) else {
         return None;
     };
@@ -650,6 +651,7 @@ fn cases<'r>(
         place: None,
         of: data.of,
         respects: data.respects,
+        invert: None,
     });
     let list = ctx.add(Term::Match(list), at.origin);
     let did = ctx.eval_in(&at.env, list)?;
@@ -693,6 +695,7 @@ fn cases<'r>(
         place: None,
         of: data.of,
         respects: data.respects,
+        invert: None,
     });
     let proof = ctx.add(Term::Match(proof), at.origin);
     Ok(Some((did, Some(proof))))

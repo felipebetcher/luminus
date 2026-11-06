@@ -1184,7 +1184,7 @@ fn written_names<'r>(ctx: &Ctx<'_, 'r>, data: &LoopData) -> Vec<Symbol> {
             }
             _ => {}
         }
-        todo.extend(ast.children(node));
+        ast.children_into(node, &mut todo);
     }
     found
 }
@@ -1220,7 +1220,7 @@ fn outer_rebinds<'r>(ctx: &mut Ctx<'_, 'r>, data: &LoopData, depth: Lvl) -> Elab
             }
             _ => {}
         }
-        todo.extend(ast.children(node));
+        ast.children_into(node, &mut todo);
     }
     targets.sort_by_key(|target| ctx.expr_loc(*target).span.start);
     for target in targets {
@@ -1288,7 +1288,7 @@ fn used_ones<'r>(ctx: &Ctx<'_, 'r>, data: &LoopData, depth: Lvl) -> Elab<'r, Vec
                 _ => {}
             }
         }
-        todo.extend(ast.children(node));
+        ast.children_into(node, &mut todo);
     }
     let mut found = Vec::new();
     for sym in named {
@@ -2217,7 +2217,7 @@ fn declare_signature<'r>(ctx: &mut Ctx<'_, 'r>, pi: TermId) -> Elab<'r, ()> {
     }
     let depth = ctx.depth();
     let pi = zonk(ctx.cx_mut(), depth, pi)?;
-    let global = ctx.declare_item(definition.item, definition.name, pi, GlobalKind::Def);
+    let global = ctx.declare_item(definition.item, definition.name, pi, GlobalKind::Def)?;
     ctx.set_definition_global(global);
     Ok(())
 }
@@ -2336,12 +2336,11 @@ pub fn call_of_self<'r>(
         // The decrease this call owes is what the search for the measure
         // judges each candidate by (`lang.md` 2.14).
         if let Some(search) = loop_data.search {
-            let owed: Vec<usize> = (before..ctx.hole_sites().len())
-                .filter(|at| {
-                    ctx.hole_sites()
-                        .get(*at)
-                        .is_some_and(|site| site.asked_by == Some(AskedBy::Measure))
-                })
+            let owed: Vec<usize> = ctx
+                .hole_sites()
+                .since(before)
+                .filter(|(_, site)| site.asked_by == Some(AskedBy::Measure))
+                .map(|(at, _)| at)
                 .collect();
             for at in owed {
                 ctx.note_search_site(search, at);
@@ -2728,6 +2727,7 @@ fn open_fuel<'r>(
         place: None,
         of: None,
         respects: None,
+        invert: None,
     });
     Ok(ctx.add(Term::Match(id), plan.origin))
 }

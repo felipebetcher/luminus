@@ -876,6 +876,7 @@ fn match_on_nat(run: &mut Run, level: Lvl) -> TermId {
         place: None,
         of: None,
         respects: None,
+        invert: None,
     });
     run.cx.store_mut().add(Term::Match(id), Origin::CHECKER)
 }
@@ -2387,7 +2388,7 @@ fn the_binders_of_a_callee_have_the_class_of_their_instance() {
     let num = run.value(m.num);
     let heap = run.value(m.heap);
     let nat = run.value(nat_ty);
-    let any = Value::Integer(IntegerType::U64, 0);
+    let any = Value::integer(IntegerType::U64, 0);
 
     // `x: T` is the class of what `T` is at the call; `y` is written `ghost` and
     // `z` is written `linear`, whatever the call gives.
@@ -2543,7 +2544,7 @@ fn the_type_of_a_field_comes_with_what_is_written_on_it() {
     );
     // A field of something that is neither a tuple nor a record.
     assert_eq!(
-        field_type(&run.cx, &base, &Value::Integer(IntegerType::U64, 1), 0).err(),
+        field_type(&run.cx, &base, &Value::integer(IntegerType::U64, 1), 0).err(),
         Some(CoreError::Malformed)
     );
 }

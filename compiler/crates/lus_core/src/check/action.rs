@@ -106,7 +106,7 @@ pub fn fill_actions<'r>(cx: &mut Cx<'r>, group: &[GlobalId]) -> Result<(), CoreE
             && !cx.signature().is_ghost(id)
             && !cx.signature().runs_in_checker(id)
             && !erased_by_type(cx, decl.ty)?;
-        bodies.extend(decl.body.filter(|_| open).map(|body| (id, body)));
+        bodies.extend(decl.body().filter(|_| open).map(|body| (id, body)));
     }
     close_over_group(
         cx,
@@ -511,8 +511,8 @@ pub(crate) fn erased_part<'r>(cx: &Cx<'r>, node: Term, at: usize) -> Result<bool
                 // for the next call of the same global.
                 Term::Global(id) => {
                     if cx.signature().erased_binders(id).is_none() {
-                        let found = erased_arguments(cx, id)?;
-                        cx.signature().keep_erased_binders(id, found);
+                        let (found, reads) = crate::read_set::capture(|| erased_arguments(cx, id));
+                        cx.signature().keep_erased_binders(id, found?, reads);
                     }
                     let flags = cx.signature().erased_binders(id).unwrap_or_default();
                     Ok(flags.get(arg).copied().unwrap_or(false))
@@ -583,7 +583,7 @@ fn projected(
     let value = match store.term(base).ok_or(CoreError::BadId)? {
         Term::Global(id) => {
             let decl = signature.global(id).ok_or(CoreError::BadId)?;
-            match (decl.kind, decl.body) {
+            match (decl.kind, decl.body()) {
                 (GlobalKind::Def, Some(body)) if !signature.is_action(id) => body,
                 _ => return Ok(None),
             }

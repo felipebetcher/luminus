@@ -327,7 +327,7 @@ pub fn check_global<'r>(
     // What the checker runs is compiled nowhere, so nothing in it is
     // chosen at compile time (`lang.md` 2.15).
     let checker = cx.signature().runs_in_checker(id);
-    let checked = match decl.body {
+    let checked = match decl.body() {
         Some(body) => check_typed(cx, levels, info, body, (Some(decl.ty), checker)),
         None => check_declared(cx, levels, info, (decl.ty, checker)),
     };
@@ -388,7 +388,7 @@ pub fn captures_in_erased<'r>(
     id: GlobalId,
 ) -> Result<Vec<UsageError>, CoreError> {
     let decl = *cx.signature().global(id).ok_or(CoreError::BadId)?;
-    let Some(body) = decl.body else {
+    let Some(body) = decl.body() else {
         return Ok(Vec::new());
     };
     let before = cx.set_here(cx.signature().module(id));
@@ -2122,8 +2122,8 @@ impl<'a, 'r> Walk<'a, 'r> {
         }
         // The `Mask` and the `Blocking` of the first thread are bound
         // around the body of `main` and nowhere else (`lang.md` 4.2, 4.8).
-        let first_root = self.cx.signature().builtins().first_root;
-        let first_blocking = self.cx.signature().builtins().first_blocking;
+        let first_root = self.cx.signature().builtins().first_root();
+        let first_blocking = self.cx.signature().builtins().first_blocking();
         // The access to each cell of static memory and the `Device` of each
         // declared value are bound there too (`lang.md` 4.2).
         let signature = self.cx.signature();
@@ -2440,7 +2440,7 @@ impl<'a, 'r> Walk<'a, 'r> {
             // The `Blocking` of the first thread ends with the thread
             // (`lang.md` 4.2).
             Value::Rigid(Head::Global(id), spine)
-                if builtins.first_blocking.is_some()
+                if builtins.first_blocking().is_some()
                     && Some(id) == builtins.global(Known::EffectsBlocking)
                     && spine.is_empty() =>
             {
@@ -2450,7 +2450,7 @@ impl<'a, 'r> Walk<'a, 'r> {
             // the thread is closed, and the mask ends with the thread
             // (`lang.md` 4.2).
             Value::Rigid(Head::Global(id), spine)
-                if builtins.first_root.is_some()
+                if builtins.first_root().is_some()
                     && Some(id) == builtins.global(Known::InvariantMask) =>
             {
                 let [Elim::App(args)] = spine.as_slice() else {
@@ -4408,14 +4408,11 @@ fn static_cell_of<'r>(
             Value::Rigid(Head::Global(cell), spine) if spine.is_empty() => {
                 return Ok(cx.signature().static_cell(*cell).map(|_| *cell));
             }
-            Value::Rigid(
-                Head::Form(
-                    crate::value::FormValue::Field(base, ..)
-                    | crate::value::FormValue::Arm(base, ..),
-                ),
-                spine,
-            ) if spine.is_empty() => *base,
-            Value::Rigid(Head::Form(_), spine) if spine.is_empty() => return Ok(None),
+            Value::Rigid(Head::Form(form), spine) if spine.is_empty() => match **form {
+                crate::value::FormValue::Field(base, ..)
+                | crate::value::FormValue::Arm(base, ..) => base,
+                _ => return Ok(None),
+            },
             // A cell, a range, or the same address at another type: each
             // names its base third.
             Value::Rigid(Head::Global(id), spine)

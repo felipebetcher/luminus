@@ -1742,7 +1742,7 @@ fn former_of<'r>(
     global: lus_core::ids::GlobalId,
 ) -> Option<lus_core::ids::TypeConId> {
     let store = ctx.cx().store();
-    let mut body = ctx.cx().signature().global(global)?.body?;
+    let mut body = ctx.cx().signature().global(global)?.body()?;
     if let Some(Term::Lam(_, inner)) = store.term(body) {
         body = inner;
     }

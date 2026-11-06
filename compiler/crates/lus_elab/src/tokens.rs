@@ -2084,8 +2084,9 @@ fn fields_of_node<'r>(
 /// Takes the text of the call from its source and lexes it once with
 /// `written_once`, so linear in the length of the text; where the text is not to
 /// be had it prints the whole core term of the call, which grows with the body
-/// before it (it names the tokens the call found by the calls that gave them).
-/// One [`Ctx::made_name`] either way.
+/// before it (it names the tokens the call found by the calls that gave them),
+/// and tries the rule of each call in it whose rule waited
+/// (`lus_core::quote::printed_calls`). One [`Ctx::made_name`] either way.
 ///
 /// # Called by
 ///
@@ -2105,7 +2106,7 @@ pub fn name_of_call<'r>(
         return ctx.made_name(&written);
     }
     let names = ctx.names();
-    let text = ctx.print(term, &names);
+    let text = ctx.print_computed(term, &names);
     ctx.made_name(&text)
 }
 
@@ -3353,10 +3354,11 @@ fn other_former<'r>(
 /// Whether a global with no body is a type former, and no function that
 /// gives a value.
 fn declared_former<'r>(ctx: &Ctx<'_, 'r>, global: GlobalId) -> bool {
-    let no_body = matches!(
-        ctx.cx().signature().global(global),
-        Some(lus_core::signature::GlobalDecl { body: None, .. })
-    );
+    let no_body = ctx
+        .cx()
+        .signature()
+        .global(global)
+        .is_some_and(|decl| decl.lacks_body());
     no_body && crate::roles::is_former(ctx, global, 0)
 }
 
@@ -3477,6 +3479,7 @@ fn stopped_trace<'r>(
         place: None,
         of,
         respects: None,
+        invert: None,
     });
     let term = ctx.add(Term::Match(id), request.origin);
     let value = ctx.eval(term)?;
@@ -3515,6 +3518,7 @@ fn stopped_answers<'r>(
             place: None,
             of: None,
             respects: None,
+            invert: None,
         });
         Ok(Term::Match(id))
     };

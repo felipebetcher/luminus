@@ -1,0 +1,42 @@
+// The type of `a` is `half.Output((x = x))`, which names `x`, so the state
+// of the last `await` keeps `x` erased. The cell of `a` in the frame of the
+// yield is then of a type with `x` left out, and the value of `a` packs at
+// the `x` its type is written at: the type computes to `u64`, which names
+// no `x` (lang.md 2.3, 2.10).
+
+(Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(TaskCell) = std.driver;
+(inline) = std.inline;
+memory = std.memory;
+driver = std.driver;
+
+half = async function (x: u64) -> u64 {
+    .Yield(result = yielded) = driver.yield_now().await;
+    x / 2
+};
+
+kept = async function (x: u64) -> u64 {
+    a = half(x).await;
+    .Yield(result = yielded) = driver.yield_now().await;
+    b = half(x).await;
+    a
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
+    .Some(value = (at = root)) = memory.alloc(T = TaskCell(kept, (x = 64))).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = after)) = driver.block_on(fut = kept(x = 64), at = root, rt = here, D = inline) else {
+        .Error(reason) { .Error(reason) }
+    };
+    match root.result == 32 {
+        .Yes { puts(text = "the half of 64 kept across a yield is 32"); }
+        .No { puts(text = "another value"); }
+    };
+    memory.free(at = root);
+    driver.close(rt = after, D = inline);
+    close_heap();
+    .Ok(value = { })
+};
