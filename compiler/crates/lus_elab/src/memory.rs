@@ -4859,8 +4859,8 @@ fn top_address<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Option<(Value<'r>, Va
 /// type: a term that is a global. `None` for a local and for anything else.
 fn top_global<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Option<(TermId, Value<'r>)> {
     let global = crate::names::global_named(ctx, expr)?;
-    let ty = crate::expr::global_type(ctx, global).ok()?;
     let origin = ctx.origin_of_expr(expr);
+    let ty = crate::expr::mention_type(ctx, global, origin).ok()?;
     Some((ctx.add(Term::Global(global), origin), ty))
 }
 

@@ -167,12 +167,27 @@ fn open_type<'r>(
         };
         binders.extend_from_slice(found);
     }
+    // The mention stands at levels of its own (`lang.md` 1.4).
+    let renamed = match ctx.cx().signature().former_scheme(type_con).cloned() {
+        Some(scheme) => {
+            let (_, levels) = ctx.core_mut();
+            lus_core::instance::mention(levels, &scheme, origin)?
+        }
+        None => std::collections::BTreeMap::new(),
+    };
     let was = ctx.set_position(Position::Erased);
     let made: Elab<Vec<Value>> = (|ctx: &mut Ctx<'_, 'r>| {
         let mut env = Env::empty();
         let mut args = Vec::with_capacity(binders.len());
         for binder in &binders {
-            let ty = ctx.eval_in(&env, binder.ty)?;
+            let declared = match renamed.is_empty() {
+                true => binder.ty,
+                false => {
+                    let names = std::collections::BTreeMap::new();
+                    lus_core::instance::rename(ctx.cx_mut(), binder.ty, &renamed, &names)?
+                }
+            };
+            let ty = ctx.eval_in(&env, declared)?;
             let (_, value) = ctx.fresh_meta(&ty, origin)?;
             env = env.push(ctx.cx().region(), value);
             args.push(value);

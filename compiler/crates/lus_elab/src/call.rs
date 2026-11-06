@@ -234,7 +234,7 @@ fn call<'r>(
     };
     let (fun, fun_ty) = match future {
         Some(global) => {
-            let ty = crate::expr::global_type(ctx, global)?;
+            let ty = crate::expr::mention_type(ctx, global, origin)?;
             (ctx.add(Term::Global(global), origin), ty)
         }
         None => (fun, fun_ty),
@@ -1742,7 +1742,7 @@ pub fn apply_named<'r>(
     origin: Origin,
     name: &str,
 ) -> Elab<'r, Applied<'r>> {
-    let fun_ty = crate::expr::global_type(ctx, global)?;
+    let fun_ty = crate::expr::mention_type(ctx, global, origin)?;
     let Value::Pi(closure, _) = ctx.force(&fun_ty)? else {
         return Err(ElabError::Core(CoreError::Malformed));
     };
