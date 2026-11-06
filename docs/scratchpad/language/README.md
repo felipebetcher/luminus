@@ -653,27 +653,41 @@ Which binders are implicit is no part of a function type: conversion
 ignores it, as Lean 4 and Rocq do, and a call reads the roles of the type
 it goes through.
 
+Decided after the merge, written into `lang.md` 2.3 with the checker and the
+migration, by `lus check --fix`:
+
+- **Implicit is `= _` everywhere.** A binder of any function, type or
+  constructor is left out where its declaration writes `= _` (the checker
+  finds it) or `= e` (a default); any other binder is written. A function
+  that runs marks its types, tokens, proofs and keys `= _` too, so that the
+  declaration says what a call leaves out with no class to know.
+- **How a binder is written stays as it is.** At a function that runs, a
+  constructor of a type that is not `ghost` and a `loop`, by name; at an
+  erased function, a type former and a constructor of a `ghost` type, by
+  position. An implicit binder a call writes goes by name after the others.
+- **One spelling, by four errors:** writing a `= _` binder the checker
+  finds there; writing a default's own value; `= _` on a binder nothing can
+  find (no later binder and no result fixes it where unification inverts,
+  and it is no proof, token or key the checker decides or searches); a
+  default on a binder that runs.
+- A binder that the result fixes may be `= _`: a lemma used against a goal
+  takes its arguments from it. Where no call has a goal, as at
+  `trichotomy`, the declaration writes the binder positional.
+
+Rejected: every argument positional, which lets two values of one type be
+swapped unseen; classes deciding implicitness at a function that runs, which
+a reader cannot see in the declaration.
+
 Still to do, after this round:
-- `std/` marks `= _` every binder the old rule left out. A binder every
-  call writes becomes positional, as the rule asks, by a rewrite of the
-  compiler that sees every call once every module checks: a count of the
-  calls the checker read missed the modules that failed, and made
+- The migration of `std/` to the rule above: `= _` on every binder a
+  function that runs finds by its class today, and a binder every call
+  writes made positional, from what the compiler sees of every call. A count
+  of the calls the checker read missed the modules that failed, and made
   positional binders those calls leave out.
 - `lus check --fix`: each error of spelling carries its fix as an edit, and
   the option applies them. The Luminus sources of the tests leave the
   strings of `lus_elab`'s tests for `.lus` files, a snapshot is written
   again by `--bless`, and most fixtures mark only the code and the line.
-- A cast put off now reads its types with no definition run, and the
-  driver's `within = within` is cast. Before that fix, its cast came to
-  nothing and the equation it held went back to the unifier, which in the
-  driver raised no error and left the term with no cast for the kernel to
-  refuse, where a file of a few lines of the same shape gets LUS2001. Why
-  the released equation raised nothing there is not known yet.
-- A decided hole writes a hypothesis at the type the decision read it at
-  only where that type is not its fact's, as for a binding that reads
-  another proof. Writing a local at its read type made the kernel refuse
-  the term inside a branch, and why is not known yet; no case that needs
-  it was found.
 
 ## Floats
 
