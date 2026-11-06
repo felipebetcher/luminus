@@ -746,15 +746,13 @@ fn called_in_text(ast: &Ast, list: &[AstBinder], result: Option<ExprId>) -> Vec<
         while let Some(node) = todo.pop() {
             if let NodeId::Expr(at) = node
                 && let Expr::Call { head, .. } = *ast.expr(at)
+                && let Expr::Name(name) = *ast.expr(head)
+                && name.sym == binder.name.sym
             {
-                if let Expr::Name(name) = *ast.expr(head)
-                    && name.sym == binder.name.sym
-                {
-                    if let Some(flag) = called.get_mut(place) {
-                        *flag = true;
-                    }
-                    break;
+                if let Some(flag) = called.get_mut(place) {
+                    *flag = true;
                 }
+                break;
             }
             todo.extend(ast.children(node));
         }

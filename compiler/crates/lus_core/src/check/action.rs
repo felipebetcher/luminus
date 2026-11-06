@@ -176,14 +176,13 @@ pub fn called_through<'r>(
                 return Err(CoreError::TooDeep);
             }
             let node = cx.store().term(term).ok_or(CoreError::BadId)?;
-            if let Term::App(callee, _) = node {
-                if let Some(Term::Var(ix)) = cx.store().term(callee)
-                    && let Some(from_inside) = ix.0.checked_sub(under)
-                    && from_inside < scope
-                    && let Some(flag) = called.get_mut((scope - 1 - from_inside) as usize)
-                {
-                    *flag = true;
-                }
+            if let Term::App(callee, _) = node
+                && let Some(Term::Var(ix)) = cx.store().term(callee)
+                && let Some(from_inside) = ix.0.checked_sub(under)
+                && from_inside < scope
+                && let Some(flag) = called.get_mut((scope - 1 - from_inside) as usize)
+            {
+                *flag = true;
             }
             for child in children(cx.store(), cx.signature(), node)?.iter() {
                 todo.push((

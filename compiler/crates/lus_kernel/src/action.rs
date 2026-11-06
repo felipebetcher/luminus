@@ -883,14 +883,13 @@ pub(crate) fn called_through<S: Terms>(
             let Some(node) = store.term(term) else {
                 continue;
             };
-            if let Term::App(callee, _) = node {
-                if let Some(Term::Var(Ix(index))) = store.term(callee)
-                    && let Some(outside) = (index as usize).checked_sub(inside)
-                    && outside < around
-                    && let Some(flag) = called.get_mut(around - 1 - outside)
-                {
-                    *flag = true;
-                }
+            if let Term::App(callee, _) = node
+                && let Some(Term::Var(Ix(index))) = store.term(callee)
+                && let Some(outside) = (index as usize).checked_sub(inside)
+                && outside < around
+                && let Some(flag) = called.get_mut(around - 1 - outside)
+            {
+                *flag = true;
             }
             let Ok(parts) = lus_core::children::children(store, kernel.signature, node) else {
                 continue;
