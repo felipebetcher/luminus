@@ -2922,6 +2922,9 @@ struct Lowering<'g, 'a, 'c, 's, 'r> {
     /// The type of each parameter, as the plain function declares it, under
     /// the binders before it: what is known of one where no `await` saw it.
     param_types: Vec<Option<TermId>>,
+    /// For each parameter, whether its type is of class `ghost`, read off
+    /// [`Lowering::param_types`] where it names no binder before it.
+    params_erased: Vec<bool>,
     /// Whether a field of the frame is used once, which the state is then.
     frame_runs_once: bool,
     /// The numbers of the `await`s on a future: the machine has a slot for
@@ -3182,9 +3185,9 @@ fn build_parts<'s, 'r>(
     }
     // The types of the parameters, read off the plain function's type: they
     // are its first binders.
-    let param_types: Vec<Option<TermId>> = {
+    let plain_binders: Vec<lus_core::term::Binder> = {
         let cx = ctx.cx();
-        let binders = plain
+        plain
             .and_then(|item| ctx.global_of_item(item))
             .and_then(|global| cx.signature().global(global))
             .and_then(|decl| match cx.store().term(decl.ty) {
@@ -3192,11 +3195,11 @@ fn build_parts<'s, 'r>(
                 _ => None,
             })
             .map(<[_]>::to_vec)
-            .unwrap_or_default();
-        (0..data.params.len as usize)
-            .map(|at| binders.get(at).map(|binder| binder.ty))
-            .collect()
+            .unwrap_or_default()
     };
+    let param_types: Vec<Option<TermId>> = (0..data.params.len as usize)
+        .map(|at| plain_binders.get(at).map(|binder| binder.ty))
+        .collect();
     let all_params: Vec<Binder> = src.binders(data.params).to_vec();
     let key_count = all_params
         .iter()
@@ -3224,7 +3227,38 @@ fn build_parts<'s, 'r>(
         };
         keys_erased.push(erased);
     }
+    let all_types = param_types.clone();
     let param_types = param_types.get(key_count..).unwrap_or_default().to_vec();
+    // Whether each parameter is erased by the class of its type, which is
+    // what tells a function that awaits nothing, where no `await` saw how
+    // it is held (`lang.md` 2.3): `ghost` written in front of it, or a type
+    // of class `ghost`, read with the binders before it in scope, as the
+    // signature was checked. The scope is left as it was.
+    let mut params_erased = Vec::with_capacity(param_types.len());
+    let scope = ctx.locals_len();
+    for (at, ty) in all_types.iter().enumerate() {
+        let (Some(ty), Some(binder)) = (ty, all_params.get(at)) else {
+            break;
+        };
+        let Ok(value) = ctx.eval(*ty) else {
+            break;
+        };
+        if at >= key_count {
+            let written = plain_binders
+                .get(at)
+                .map_or(lus_core::term::Written::None, |binder| binder.written);
+            let erased = match written {
+                lus_core::term::Written::Ghost => true,
+                lus_core::term::Written::None => crate::roles::class_here(ctx, &value)
+                    .is_ok_and(|class| class == lus_core::class::Class4::Zero),
+                lus_core::term::Written::Once | lus_core::term::Written::Tracked => false,
+            };
+            params_erased.push(erased);
+        }
+        let name = ctx.name(binder.name.sym);
+        ctx.push_bound(Some(binder.name.sym), name, value, None);
+    }
+    ctx.truncate_locals(scope);
     let mut zonked = BTreeMap::new();
     for (at, one) in seen {
         zonked.insert(at, zonk_seen(ctx, one)?);
@@ -3293,6 +3327,7 @@ fn build_parts<'s, 'r>(
             .map(|at| u32::try_from(at).unwrap_or(u32::MAX))
             .collect(),
         param_types,
+        params_erased,
         frame_runs_once: false,
         futures: awaits
             .iter()
@@ -9687,10 +9722,14 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         let Some(level) = self.param_levels.get(index) else {
             return true;
         };
+        // Where no `await` saw it, the class of its type says it.
+        let erased = self.params_erased.get(index).copied().unwrap_or(false);
         self.seen
             .values()
             .find_map(|seen| seen.locals.get(level))
-            .is_none_or(|local| matches!(local.held, Held::Once | Held::Many))
+            .map_or(!erased, |local| {
+                matches!(local.held, Held::Once | Held::Many)
+            })
     }
 
     /// `name#step`: the step, of the type of the field `step` of
