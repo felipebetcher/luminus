@@ -1007,7 +1007,7 @@ own and only the result is copied.
 ### 3.9 The command
 
 ```
-lus check [--root NAME=DIR]... [--target arm64-apple|x86_64-linux] [--format text|json] [--timings] PATH...
+lus check [--root NAME=DIR]... [--target arm64-apple|x86_64-linux] [--format text|json] [--timings] [--fix] [--fix-only CODES] [--positional] [--runs FILE] PATH...
 lus build [--root NAME=DIR]... [--target arm64-apple|x86_64-linux] [--no-attributes] [--emit-ir] [--timings] [-l NAME] [-L DIR]... -o OUT FILE [INPUT]...
 lus run [--root NAME=DIR]... [-l NAME] [-L DIR]... FILE [INPUT]...
 lus dump tokens FILE
@@ -1029,6 +1029,10 @@ these ten lines on standard error and ends with status 2; there is no
 |---|---|---|
 | `--root NAME=DIR` | all but `dump tokens`, `dump ast` | A root: `NAME` is the head of every path into `DIR`. `NAME` is an identifier. A root that is no directory, or that has the name or the directory of an earlier one, is LUS1013 and status 2 |
 | `--format text\|json` | `check` | Text is the head line, the source line and the carets. JSON is one object on each line |
+| `--fix` | `check` | Applies the edits the errors carry (`lang.md` 8) and checks again, until a round applies none or sixteen rounds have run, then prints what the last round found. A fix is all its edits or none; two that touch the same bytes wait a round; a file whose text on disk is not the one the run read is not written. One line on standard error for each file written, `fixed: PATH (N edits)` |
+| `--fix-only CODES` | `check` | `--fix` for the errors of these codes alone, written `LUS2052,LUS2054` |
+| `--positional` | `check`, with `--fix` | Once no error has a fix left, takes `= _` off each binder that every call of the runs writes, and writes those calls again to fit: by position at an erased callee, among the named entries at a counted one (`lang.md` 2.3). It reads the calls the checker elaborates, so the runs have to hold every module that calls what it changes |
+| `--runs FILE` | `check` | The runs, one on each line of `FILE`: the roots, `--root NAME=DIR`, and then the paths, of one check each, in place of those of the command line. A blank line and one that starts with `#` are no run. `--fix` and `--positional` read every run of a round before they write |
 | `--timings` | `check`, `build` | The time of each phase, on standard error. For `check`, also one count for each kind of work of the checker: statements elaborated, moves, walks of a `match` and the ones kept, token requests and the candidates compared, goals asked and the ones remembered, scopes read, holes decided at the end of a definition, hypotheses read into a problem of 3.1, atoms compared by conversion, goals read under every hypothesis after the rings, unfoldings; and at the end of the run the terms, argument entries and telescope binders of the store and those the signature reaches, the unknowns, the scope nodes and the name nodes. A count is the same on every machine, so a change to the checker is read off the counts, and the time says what they cost |
 | `--target` | `check`, `build`, `dump core`, `dump rir` | The machine to check and build for, which `std.target` names (`lang.md` 6). The default is this one when it is one of the two, else `arm64-apple`; the other dumps take the default |
 | `--no-attributes` | `build` | No fact a proof gave reaches LLVM |
@@ -1038,7 +1042,7 @@ these ten lines on standard error and ends with status 2; there is no
 | `-L DIR`, `-LDIR` | `build`, `run` | One more directory a library of `-l` is looked for in |
 | `INPUT` | `build`, `run` | A path that ends in `.c`, `.o` or `.a`: a C file `clang` compiles, an object, a static library. `-l`, `-L` and the inputs reach `clang` in the order given |
 
-`lus check` takes files and directories. It prints the diagnostics and what
+`lus check` takes files and directories, or the runs of `--runs`. It prints the diagnostics and what
 was not checked on standard output; in text the count of errors follows on
 standard error, and in JSON what was not checked is one object a line too
 and no count is printed. `lus build` and `lus run` take the one file that
@@ -1320,8 +1324,11 @@ data and an origin, which `lus_elab` maps to a place (section 2).
 in the session (`lang.md` 8), then by span and by code. `lus_diag::text`
 prints one with its source line and carets under the span, and
 `lus_diag::json` as one object on one line, with the fields `code`,
-`error`, `file`, `start`, `end`, `message`, `data` and `notes`; the writer
-is by hand.
+`error`, `file`, `start`, `end`, `message`, `data`, `notes` and `edits`; the writer
+is by hand. The edits of an error of spelling are made where the error is
+(`lus_elab::edits` finds a binder's declaration by the place its binder
+keeps, and writes the entries of a call again), and `lus_cli::fix` applies
+them for `--fix`.
 
 **LUS7001 is a refusal of the kernel.** The checker accepted a definition
 and the kernel did not. The program is not wrong: it is a fault of the

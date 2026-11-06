@@ -1450,76 +1450,72 @@ an erased callee (section 2.5). A `loop` is a counted callee wherever it
 stands (section 2.14). A module is neither: every field of it is named, in
 any order (section 2.9). Nothing marks a binder, and a binder has one name.
 
-**A call has two rules, one for each kind of callee.**
+**What a call leaves out.** A binder of a function, of a `type`, of a
+constructor or of a tuple type is **implicit** if and only if its
+declaration writes a default: `= _`, which the checker finds at each call
+that leaves the binder out, or `= e`, which the call then gets. Every other
+binder is **written**: each call writes it. Nothing else decides it: not the
+class of the binder, not where it occurs. So a function that runs writes
+`= _` on its types, tokens, proofs and keys that a call leaves out, and its
+declaration says what each call writes with no class to know.
 
-**A counted callee.** A binder that runs, declared `free` or `linear`, is
-**named**, in a tracked function too. Every other binder may be left out:
-the checker finds it, by unification with the other entries and the
-expected type, by a decision of section 3, from the table of instances
-(section 4.7), by the search for tokens (section 4.6), by a hypothesis in
-scope (below), or from its default. Where none of these fixes it, it is
-written by name: "cannot infer `name`; write `name = ...`" (LUS2002).
+**How a written binder is written** is read off the kind of the callee. At a
+counted callee it is **named**, `name = e`, whatever its class, a `tracked`
+function's too. At an erased callee it is **positional**: written by its
+value, in the order of the declaration. An implicit binder that a call
+writes goes by name, `name = e`, after the others.
 
-- A named binder is written `name = e`, or the bare `name` when the value is
-  the variable of that name. `name = name` written out is the error "write
-  `name`". A named binder is never left out: "missing `name = ...`".
-- A binder that does not run is left out, or written `name = e`: a token
-  where the search has to be told which one is meant, `access = mine`; a
-  value unification would not fix, `T = u64`. For a token `e` may be a
-  constructor, `nodes = .Prepend`, which builds the token where the search
-  would not (section 4.6): `.Prepend` of `Holds` in `chain.lus` is written
-  bare, since each of its fields is found. A bare name never fills such a
-  binder, so `k = k` gives it the variable of its own name.
-- `name = _` and `_` are errors: "leave it out", or write the value.
+```
+public get = function (
+    T: free Type = _,
+    A: ghost Allocator = _,
+    instance: A.Instance = _,
+    vector: Pointer(ArrayList(T = T, A = A, instance = instance)),
+    held: ghost ArrayList(T = T, A = A, instance = instance) = _,
+    read: Access(vector, held, part = _) = _,
+    index: u64,
+    in_bounds: index < length(held.items) = _,
+    solid: Solid(T) = _,
+) -> (got: T, same: got == nth(held.items, index, in_bounds) = _, read = _) { ... };
+
+(got = found, same = found_eq) = array_list.get(vector, index = mid);   // vector and index are written; the others are `= _`
+(made) = memory.allocate(T = u64);                                  // nothing gives T; the Heap and its instance are found
+memory.deallocate(at = cell);                                          // the Heap, the access and the Allocation are found
+memory.leak(at = table);                                         // a tracked function names `at`
+.Some(value = x)
+.Yes                                                             // proof is `= _`, found by 3.1
+.Yes(proof = in_range)
+```
+
+**A counted callee.** A written binder is `name = e`, or the bare `name` when
+the value is the variable of that name. `name = name` written out is the
+error "write `name`". A written binder is never left out: "missing `name =
+...`" (LUS2020), and for one that does not run, LUS2054, whose fix writes
+`= _` at its declaration, the one way to say that a call leaves it out. An
+implicit binder is left out, or written `name = e`: a token where the search
+has to be told which one is meant, `access = mine`; a value the checker
+would not find, `T = u64`. For a token `e` may be a constructor, `nodes =
+.Prepend`, which builds the token where the search would not (section 4.6):
+`.Prepend` of `Holds` in `chain.lus` is written bare, since each of its
+fields is `= _` and found. A bare name never fills an implicit binder, so
+`k = k` gives it the variable of its own name.
+
 - A tuple value of one written entry is `name = e`, or the bare `(name)`
   when the value is the variable of that name: `(got = vector.buffer[index])`
-  gives the one named field of `(got: T, same: Equal(got, ...), read)`, the
-  others left out, and `(element)` gives the field `element`. A tuple
-  pattern of one entry is `(name)` or `(name = pattern)`: `(got) =
+  gives the one field `got` of `(got: T, same: Equal(got, ...) = _, read =
+  _)`, the others left out, and `(element)` gives the field `element`. A
+  tuple pattern of one entry is `(name)` or `(name = pattern)`: `(got) =
   vec.get(vector, index = mid);` binds the field `got`, the others left out
   (section 2.13).
 - A constructor whose entries are all left out is written bare, `.Yes`, as
   `.None` is; `.Yes()` is the error "write `.Yes`". A function keeps its
   parentheses: `open_heap()`.
 
-```
-public get = function (
-    T: free Type,
-    A: ghost Allocator,
-    instance: A.Instance,
-    vector: Pointer(ArrayList(T = T, A = A, instance = instance)),
-    held: ghost ArrayList(T = T, A = A, instance = instance),
-    read: Access(vector, held, part = _),
-    index: u64,
-    in_bounds: index < length(held.items),
-    solid: Solid(T),
-) -> (got: T, same: got == nth(held.items, index, in_bounds), read) { ... };
+**An erased callee.** Every written binder is positional; every implicit
+one is left out, or written `name = e` after the positional entries.
 
-(got = found, same = found_eq) = array_list.get(vector, index = mid);   // vector and index run; the others are found
-(made) = memory.allocate(T = u64);                                  // nothing gives T; the Heap and its instance are found
-memory.deallocate(at = cell);                                          // the Heap, the access and the Allocation are found
-memory.leak(at = table);                                         // a tracked function names `at`, declared `free`
-.Some(value = x)
-.Yes                                                             // Decision is `free`; proof is `ghost`, found by 3.1
-.Yes(proof = in_range)
-```
-
-**An erased callee.** Every binder is **positional**: written by its
-value, in the order of the declaration. A binder with a default, `= e` or
-`= _`, is **implicit**: it is left out, or written by name after the
-positional entries. What is implicit is read off the declaration alone,
-never off where a binder occurs: a binder that a later type fixes, as `T`
-in `items: List(T)`, is implicit because its declaration writes `T: Type =
-_`, and positional where it writes `T: Type`.
-
-- A positional binder is written by its value, in the order of the
-  declaration. `_` in its place asks the checker, for this one call.
-- An implicit binder is left out, or written `name = e` after the
-  positional entries. Left out, `= e` puts `e` in (**Defaults**, below),
-  and `= _` has the checker find it at that call, as `_` in its place
-  would: by unification with the other entries and the expected type, by a
-  decision of section 3, from the table of instances (section 4.7), or by
-  the search (section 4.6).
+- `_` in the place of a positional binder asks the checker, for this one
+  call.
 - A `type`, a function whose result is a type, a constructor of a type of
   class `ghost`, a tuple of a tuple type of class `ghost`, and a value of an
   erased function type written as the type of a field or a binder,
@@ -1558,25 +1554,79 @@ Equal(a, b)                                // T is `= _`
 Option(u64), List(T), NaturalLess(a, b)          // no default: every binder positional
 ```
 
-**Order.** The named entries of a counted callee, or the positional ones of
-an erased callee, come first, in the order of the declaration: "`count` comes
-before `buffer`". The entries written of binders that could be left out come
-after them, in the order of the declaration: "`T` is erased; write it
-after `capacity`". A pattern follows the same order (section 2.6). A pattern on a
-module is in any order (section 2.9). An entry not written as the callee
-asks is LUS2020.
+**`_` at a call.** `_` in the place of a written binder that does not run
+asks the checker for it, at this call only, as `= _` would at every call:
+`nth(items, index, _)` at an erased callee, `name = _` at a counted one. In
+the place of a token it asks the search. In the place of a binder that runs it is
+LUS2021: what runs is written. `name = _` for an implicit binder of a
+counted callee asks what leaving it out asks, and is the error below; in a
+signature, at an erased callee, it is a binder with no name (below).
 
-The entries are checked in the order of the declaration, but an implicit or
-defaulted entry that is written is checked before the others, so that what
-it fixes is known to them. A found entry that is written, a token the
-program names, is checked in its place, as a found binder that is left out
+**One spelling.** Four errors keep one way to write a call and its
+declaration. Each carries its fix, an edit, where one exists (section 8):
+
+1. An entry for a `= _` binder that the checker finds there, from the
+   other entries, the expected type, a decision or the table: "leave it
+   out" (LUS2052). The checker tells it by checking the call again with the
+   entry left out: what it finds is compared with what is written, and
+   every other binder has to stand for the same local as before. The
+   checker asks it only of a call it can tell it of from the call alone: a
+   call that leaves no token to the search, which answers where the
+   statement ends; that has no lambda among its entries, which is checked
+   when its type is known; and whose result is no type, since in a type a
+   `match` refines the terms the type writes, and the term the checker finds
+   is another term of the same value. The fix takes the entry out.
+2. An entry that gives a default its own value at that call: "leave it out"
+   (LUS2052), with the same fix.
+3. `= _` on a binder of a function that nothing finds (LUS2053): no later
+   binder and no result mentions it, so unification has nowhere to invert,
+   a `match` that the arguments of a call may make reduce and the record of
+   a projection included; and it is no proof, token or key
+   that the checker decides or searches: its type is data, a sort or a
+   former that takes no value, and it is no key of the table. Every call
+   would write it, so it is written. The fix takes `= _` off. A type
+   former, a function whose result is a type, a constructor and a tuple
+   type are applied in the types the checker unifies, and their application
+   gives each binder back, so the error is that of a function whose result
+   is no type alone.
+4. A default on a binder that runs, `= _` included (LUS2022). The fix takes
+   the default off.
+
+The result counts among what fixes a binder: a lemma used against a goal
+takes its arguments from the goal, as `natural_less_or_equal_is_transitive`
+does above. Where no call has a goal, as at `trichotomy`, the declaration
+writes the binder positional: `trichotomy: ghost function (a: T, b: T)`.
+
+**Order.** The entries of written binders, named at a counted callee and
+positional at an erased one, come first, in the order of the declaration:
+"`count` comes before `buffer`". The entries of implicit binders come after
+them, in the order of the declaration: "`T` is erased; write it after
+`capacity`". Entries by name out of that order mean what they say: the error
+is LUS2020, the call is checked, and the fix writes them in order. A
+pattern on a runtime value takes its fields by name, those that run first
+and the others after them, each in the order of the declaration, whatever
+their defaults (section 2.6). A pattern on a module is in any order
+(section 2.9). An entry not written as the callee asks is LUS2020.
+
+The entries are checked in the order of the declaration, but an implicit
+entry that is written is checked before the others, so that what it fixes
+is known to them. A token the program names for a binder declared `= _` is checked in its place, as a found binder that is left out
 is answered where the call ends: an address the call writes before it is
 its address, and a token at an address proved the same is cast along that
 proof (section 3.4), as a token the search finds is (section 4.6).
 
-**What is left out.** A slot the entries do not fill is found, in this
-order. A token, a binder declared `tracked`, is answered by the search of
-section 4.6, and by nothing else. Any other binder is found by unification
+**A call the checker writes.** The checker writes calls of its own: the
+call that an operator stands for (section 2.12), the value the search builds
+(section 4.6), and what joins the parts of an async function (section 2.5).
+Such a call gives what it gives and leaves out the rest, and a written
+binder that does not run is found there as a `= _` one is: a token by the
+search, any other by what finds it. None of the errors of one spelling is
+the checker's own.
+
+**What is left out.** A slot the entries do not fill, an implicit binder
+the call leaves out or a written one given `_`, is found, in this order. A
+token, a binder declared `tracked`, is answered by the search of section 4.6,
+and by nothing else. Any other binder is found by unification
 with the other arguments, with the tokens the search found and with the
 expected type; then, when its type is a goal form, by the sections of 3;
 when its type is a trait of the table at a number, from the table of
@@ -1646,11 +1696,14 @@ leaves it out gets `e`. A default goes only on a binder that a call may
 leave out: one that does not run, a key (section 2.15), or any binder of an
 erased callee, a `type` included. On a binder that runs it is an error:
 "`u64` runs; a value that runs is written at the call" (LUS2022), `= _`
-included. The default `_`, `name: T = _`, says that the checker decides
-the binder at each call that leaves it out, as `_` in its place would: by
-unification, by a decision of section 3, or by a hypothesis in scope. It
-is how a former asks a fact of a call that no entry fixes, as
-`objective: Objective(T) = _` asks the objectivity of `T` (rule 4 of 1.3). `e` is elaborated
+included. A token takes `= _` and no other default: the search finds it, or
+the call names it. The default `_`, `name: T = _`, says that the checker
+decides the binder at each call that leaves it out, as `_` in its place
+would: by unification, by a decision of section 3, from the table, by the
+search, or by a hypothesis in scope. It is how a former asks a fact of a
+call that no entry fixes, as `objective: Objective(T) = _` asks the
+objectivity of `T` (rule 4 of 1.3). A bare entry of a result takes one as
+any field does: `-> (got: T, read = _)`. `e` is elaborated
 at the declaration under the binders before it, and only those. Its type is
 inferred there, and not checked against the binder's type, which may mention
 binders that only a call fixes. At each call that leaves it out, once the
@@ -1693,8 +1746,9 @@ name of its cycle of forward declarations, that leaves out a binder with a
 default does not get `e`: the checker finds it as it finds an implicit
 binder, or the message says to write it, `fuel = fuel.below(p)`.
 
-**Keys.** A key, `name: constant T`, is written at a call as an implicit binder
-is, and what is found or written has to be closed (section 2.15).
+**Keys.** A key, `name: constant T`, is written at a call as any binder is:
+by name where it has no default, and left out where it has `= _` or `= e`.
+What is found or written has to be closed (section 2.15).
 
 **`_` in a signature.** In the type of a parameter, `_` in the place of an
 argument of class `ghost` is a binder with no name, new at each occurrence:
@@ -1805,12 +1859,14 @@ parameters `value` packs, and is given where that type is asked: the address
 of the value at those parameters (section 2.10).
 
 **Lambdas.** A lambda's parameter list is positional (section 2.5). It lists
-the binders a call writes, the named ones of a counted callee or the
-positional ones of an erased one, and binds a found or an implicit one by
-name when it needs it: `function (smaller, y = pair) { ... }`. A found
-binder it does not bind is in scope with no name. A lambda for a tracked
+the binders a call writes, the written ones of its type, named at a counted
+callee and positional at an erased one, and binds an implicit one by name
+when it needs it: `function (smaller, y = pair) { ... }`. An implicit
+binder it does not bind is in scope with no name. A lambda that leaves out
+a written binder that does not run is LUS2054, with the fix that writes `=
+_` at the binder's declaration in the function type. A lambda for a tracked
 function type follows the same rule, and is `function () { ... }` when
-every binder of the type is found: the `step` of `trade.make` in `lend` of
+every binder of the type is implicit: the `step` of `trade.make` in `lend` of
 `array_list.lus` is `function () { }`, with `kept` and `give` in scope with no
 name (section 4.9). One that needs a token by name binds it: `function (kept
 = rest) { ... }`.
@@ -1902,7 +1958,8 @@ an erased position only: a proof, an index, a type, a positional slot of an
 erased callee. In a position that runs or is tracked it is an error, and the
 message shows the value unification would give: "write `head` here"
 (LUS2021). A token is never a hole: the search finds it, or the call names
-it. A hole whose type is a function into a goal form of section 3 is
+it. `_` as the entry of a call is the one exception: in the place of a
+token it asks the search, as `= _` would (above). A hole whose type is a function into a goal form of section 3 is
 decided under its parameters, which become atoms: `function (n) { _ }` may
 be written `_`. A hole whose type is `Unit` is `.Unit`. `_` in a pattern
 ignores a field (section 2.6).
@@ -6059,13 +6116,18 @@ function gives back several things, a value, a fact about it and a token:
   Equal(got, stored))` only mentions it, and `made: tracked (at: Pointer(T), access:
   Access(at, .Uninitialized))` owns it out of the program. A number is never applied,
   so `ghost (` is a mark and not a call.
-- **Values and patterns** follow the class of the tuple type, which is a callee
-  like any other (section 2.3). On a tuple type that is not of class `ghost`, a
-  field declared `linear` or `free` is named, a `tracked` field is found, and a field
-  declared `ghost` is implicit. On a tuple type of class `ghost` the fields are
-  positional, and the ones with a default, `= e` or `= _`, implicit. A tuple value takes its
-  type from the expected type where one exists (a result, an argument, a
-  binding with a declared type).
+- **Values** follow the rule of a call, a tuple type being a callee like any
+  other (section 2.3). A field is implicit if and only if it writes `= _` or
+  `= e`, a bare entry of a result included, `-> (got: T, read = _)`, and
+  every other field is written. A value of a tuple type that is not of class
+  `ghost` writes its written fields by name, as a constructor of a type that
+  is not `ghost` does; one of a tuple type of class `ghost`, by position. The
+  four errors of one spelling and `_` hold as at a call. A body that ends
+  with no value leaves every field of its result out, so each is `= _`. A
+  tuple value takes its type from the expected type where one exists (a
+  result, an argument, a binding with a declared type).
+- **Patterns** on a tuple take its fields as section 2.6 says, whatever
+  their defaults; `_` there ignores a field.
 - **A tuple with no type to take** makes its own from its fields: an exit
   of a loop with no expected type, a binding with no type. Each field is
   written by name, `name = e`, or as a bare local, `served`, which is the
@@ -6086,6 +6148,8 @@ function gives back several things, a value, a fact about it and a token:
   local held bare by two fields, which a later type names, and a field
   held as any other expression, its value named in a later type,
   `(bytes = natural(n), cells = cells)` with `cells: Array(u8, natural(n))`.
+  Such a tuple has no goal for `_`: a field given `_` is LUS2002, with the
+  type the fields would make written out, to declare.
 - **A loop's type** is made by an exit whose type names nothing bound
   inside the loop, since a value bound there is out of scope after it. The
   exits are read in order. One whose tuple type names a value bound inside
@@ -6103,11 +6167,10 @@ function gives back several things, a value, a fact about it and a token:
 - **A default** on a field is the default of a parameter (section 2.3):
   `(count: u64, fuel: Accessible(NaturalLess, natural(count)) = every_natural_is_accessible())`.
 - **Equality is structural**: the same types in the same order, with the same
-  marks, up to renaming of fields. Whether a field is found, named or implicit
-  follows from its mark and the class of its type, and is no part of the
-  type: `(left: P, right: Q)` at `Q = NaturalLess(0, n)` is `(left: P, right: NaturalLess(0,
-  n))`, whose `right` is implicit. Field names still serve for paths,
-  `result.got`, with the rules of 2.10.
+  marks, up to renaming of fields. A default, `= _` included, is no part of
+  the type, as it is no part of a function type (section 2.3): what a value
+  leaves out is read off the type it is checked against. Field names still
+  serve for paths, `result.got`, with the rules of 2.10.
 - **Not a resource.** Anyone can build a tuple. A resource stays a `type` with
   a private constructor (section 4.1); a tuple only carries resources.
 - **Layout.** The fields in the program, in order. Fields held at `ghost` or
@@ -6217,6 +6280,9 @@ has to reach this one (section 2.2).
   2.3): a state declared `linear` or `free` is written by name at every `self`,
   `self(lower = mid + 1, upper)`, a `tracked` state is found, or given as `name
   = e`, and a state declared `ghost` is left out and found, or given as `name = e`.
+  A state's `=` is where it starts, and no default, so its class says what
+  `self` leaves out; the errors of one spelling hold all the same: a state
+  that `self` gives what the checker finds there is LUS2052 (section 2.3).
   Any other value in tail position leaves the loop and is the value of the
   loop. There is no `break` and no `continue`: a binding with exits (section
   2.7) leaves early, and `a && b` of C, where `b` needs the proof of `a`, is
@@ -6734,8 +6800,8 @@ the function one the checker runs. A function the checker runs that has
 nothing to give is written `-> constant Unit`.
 
 **Keys.** A binder `name: constant T` of a function that runs is a **key**. At a
-call it is written as an implicit binder is: left out and found, or `name = e`
-(section 2.3). The term found or written has to be closed, and the checker
+call it is written as any binder is: by name, or left out where it is `= _`
+or has a default, and found (section 2.3). The term found or written has to be closed, and the checker
 computes it as `constant` computes: its value form is the key's value. A closed
 term that is stuck is an error at the call (LUS2029, naming the head), since no
 copy of the body could be compiled for it. So a key of class `linear` is a
@@ -15017,9 +15083,9 @@ A dump of the core, `lus dump core`, writes every call by its name.
 | LUS2017 | a declaration writes bare `Type` | The declaration: "declare the class", `ghost Type`, `tracked Type`, `linear Type` or `free Type`. |
 | LUS2018 | a prefix that does not fit, says nothing, or stands inside a larger type | The prefix, the type it stands on, and its class: `free Heap` and `linear Heap` do not fit, `tracked Heap`, `free u64` and `ghost Natural` say nothing, `tracked u64` says "write `ghost u64`", `Option(ghost Thread(R))` stands inside a larger type. So are `linear function` and `free function`, `ghost function` on a function that its result erases already, a binder of a type known to be used once in a `ghost function` that does not write `ghost`, `ghost` or `tracked` at the head of a result, a mark before `type` that a field used once does not allow, `constant` on a value form, on a term of class `ghost`, a proof or a `Natural`, or inside `constant`, `ghost` on a key, the type `constant T` anywhere but at the head of the type of a binder or of a result, and what is chosen at compile time anywhere but on a definition at the top level or a declared function: a key, a result `constant U`, or a `Type` or family binder of a function that runs, on a lambda, a local function or a function a definition gives back, but a result `constant U` on a local function a block binds by its name; such a local function that names a local of the scope: "`f` names `n`, a local of the scope: give `n` to it as a binder"; and a binder or a result in the program of a type that holds a function type with one (section 2.15). The type `constant T` on a key and at the head of a result stands on a type of any class: `-> constant Unit` is no error (section 2.15). The key of an async function after a parameter that is not one: "the key `T` of an async function stands after a parameter that is not one", fix "move `T` before the parameters that are not keys" (section 2.5). |
 | LUS2019 | a class argument does not fit | The argument, its class, and the class the binder asks for: a `T: free Type` given a type that is not `free`, a `T: linear Type` given a type that is not in the program, a `P: tracked Type` given one that is. A binder written `linear` whose type at the call is not in the program: "`x` is written `linear`, so its type is in the program at each call" (section 1.2). For a `match` where a sort is expected, the branch whose class the sort does not hold (rule 2 of 1.3). The result type of an async function that is a token alone: "the result of an async function is a value its frame holds, and this type holds no value of the program", fix "give the token back beside a value, `-> (value: T, token: P)`, or keep it outside the task and give the task what it needs" (section 2.5). |
-| LUS2020 | an entry is not written as the callee asks | The entry and the rule: "missing `name = ...`", "`base` comes before `count`", "`T` is erased; write it after `capacity`", "write `name`", "leave it out", "write `.Yes`", "`new` takes its arguments by name: write `capacity = 16`", "`natural_less_or_equal_is_transitive` takes its arguments by position". An entry that a call gives twice: "write it once". |
+| LUS2020 | an entry is not written as the callee asks | The entry and the rule: "missing `name = ...`" for a binder that runs, "`base` comes before `count`", "`T` is erased; write it after `capacity`", "write `name`", "write `name = name`", "write `.Yes`", "`new` takes its arguments by name: write `capacity = 16`", "`natural_less_or_equal_is_transitive` takes its arguments by position". An entry that a call gives twice: "write it once". The fix of entries out of order writes them in order; of an entry by name for a positional binder, the entries with its value in its place; of `name = name`, `name`; of a bare name for an implicit binder, `name = name`; of `.Yes()`, `.Yes`. Each of these leaves the call checked as it is written. |
 | LUS2021 | a hole in a runtime position | The hole, and the value unification gives: "write `head` here". A hole stands in an erased position only. A token is never a hole: the search finds it, or the call names it. |
-| LUS2022 | a default on a binder the call cannot leave out | The binder and its type: "`u64` runs; a value that runs is written at the call". At a call, a default that does not fit there: the binder and its value. An implicit binder may have a default (section 2.3). |
+| LUS2022 | a default on a binder the call cannot leave out | The binder and its type: "`u64` runs; a value that runs is written at the call", `= _` included, or "`Access(...)` is a token; a token is found where the call stands, or written there" for `= e` on a token. The fix takes the default off. At a call, a default that does not fit there: the binder and its value. An implicit binder may have a default (section 2.3). |
 | LUS2023 | a tuple type where a value is expected | The list: "a tuple value writes a field as `name = value`". |
 | LUS2024 | an unknown constructor | The constructor, and the constructors of the type. Where a tuple type is expected, `.None` for one: a tuple type has no constructors. |
 | LUS2025 | a constructor with nothing to give its type | The constructor: write `Type.name`, or declare the type of the binding. |
@@ -15047,6 +15113,9 @@ A dump of the core, `lus dump core`, writes every call by its name.
 | LUS2047 | a field of a proposition is not objective | The constructor, the field and its type, and the part of the type that is not objective, with what to write: declare the type a `ghost type`, or state the fact about the view value and hold the `In(v)` beside it, out of the proposition (section 1.3, rule 4). For a field whose type is a type parameter, the fix is the parameter `objective: Objective(T) = _` on the former, which a call leaves out (section 2.3). |
 | LUS2050 | a `match` on a quotient whose type depends on the class | The `match`: its type at two related values is two types, so no proof can say that the two values give one (section 2.6). |
 | LUS2051 | a lemma that states a rule is no rule of computation | The lemma, and why: its left side is no pattern over every parameter, its right side is not below its left side in the order of the rules, it overlaps another rule, named, or a pair it makes with a definition does not convert (section 1.5). |
+| LUS2052 | an entry that leaving out gives as well | The binder: "`name` is what the checker finds here: leave it out" for a binder declared `= _`, "`name` is given its default: leave it out", "`name = _` asks what leaving it out asks". The checker tells it by checking the call again without the entry. The fix takes the entry out. A call inside one that has this error asks it again once that one is fixed (section 2.3). |
+| LUS2053 | `= _` on a binder that nothing finds | The binder: no later binder and no result fixes it where unification inverts, and it is no proof, token or key the checker finds. The fix takes `= _` off (section 2.3). |
+| LUS2054 | a binder left out whose declaration writes no `= _` | The binders a call or a lambda leaves out that it writes and that do not run. The call is checked as if each were `= _`. The fix writes `= _` at each declaration, in whatever file it stands (section 2.3). |
 | LUS3001 | an arithmetic hole fails | The goal in normal form, the hypotheses that were read, by name, or by origin when they have none ("the proof of `i < n` bound by `_` at line N", the equation of a branch), and the counterexample: a number for each atom. A goal that is a function type to a proposition is decided under its parameters, and is shown as it was asked, with no parameter among the hypotheses: `NotZero(b)`, not the `Empty` left under them. A goal that 3.1 does not read as arithmetic: the goal and why. A `Lexicographic` that goes down by neither case: the counterexample of each (section 2.8). A list given as the content of an array: its length and the length the array owes. |
 | LUS3002 | an equality hole fails | The two normal forms, the first place where they differ, and the hypotheses that were read, by name or by origin. When the place is an argument that something depends on (section 3.2), the message says so. For a request that fixes the content of an access: the content that is asked and the content of the access found, or the field of a record asked whole whose cell holds another value (section 4.6). A `Not` of an equality that congruence closure proves no difference of: the note that a lemma proves it. |
 | LUS3003 | `NoSize` fails | The field that has a size, the two constructors whose results unify or may unify, or that the layout of the type is not known where the hole stands. |
@@ -15167,7 +15236,8 @@ the real output:
           "goal": "truncated_difference(upper, mid) < truncated_difference(upper, lower)",
           "hypotheses": ["upper_ok", "the proof of `lower < upper` bound by `.Yes` at line 113"],
           "counterexample": {"natural(lower)": "0", "natural(upper)": "1", "natural(mid)": "0"}},
- "notes": []}
+ "notes": [],
+ "edits": []}
 ```
 
 Lines and columns start at 1, a column counts bytes, and `offset` counts
@@ -15175,3 +15245,14 @@ bytes from 0. `data` has one field for each thing the table lists for that
 code. A number that may pass `2^53` is a string. `notes` are further
 positions, each with `file`, `start`, `end` and `message`: the earlier branch,
 the path that reaches a module, the `unbounded` loop.
+
+**Fixes.** An error of spelling, a second way to write what the language
+writes one way, carries its fix where one edit makes it the first way and
+keeps what the program means: `edits`, each with `file`, `start`, `end`
+and `replacement`, the bytes from `start` to `end` that give way to the
+replacement. An empty span inserts and an empty replacement deletes. The
+edits of one error are applied together or not at all, and may stand in
+another file than the error, as the `= _` that LUS2054 writes at a
+declaration. The text form shows each as a line, `= edit: std/prelude.lus:48:34:
+insert ` = _``, after the data. An error with no such edit, as "missing
+`name = ...`", has none. `lus check --fix` applies them.
