@@ -27,7 +27,7 @@ use lus_core::term::{Binder, FixKind, Form, PiClass, Range, SortClass, Term, Unf
 
 use crate::eval::{self, binder_type, binders, enter, eval, leave, open, whnf, whnf_term};
 use crate::fx::{FxMap, FxSet};
-use crate::level::Level;
+use crate::level::{Declared, Level};
 use crate::matching;
 use crate::strict;
 use crate::value::Few;
@@ -2011,17 +2011,19 @@ fn type_con_type<S: Terms>(
     };
     let (params, indices, level) = (decl.params, decl.indices, decl.level);
     let count = kernel.store.telescope_len(params) + kernel.store.telescope_len(indices);
-    let sort = Value::new(ValueKind::Sort(
-        kernel.levels.of_core(level),
-        SortClass::Any,
-    ));
+    let env = eval::mention(kernel, Declared::Former(id), at).unwrap_or_default();
+    let node = match env.level(level) {
+        Some(node) => node,
+        None => kernel.levels.of_core(level),
+    };
+    let sort = Value::new(ValueKind::Sort(node, SortClass::Any));
     if count == 0 {
         return Ok(sort);
     }
     let first = kernel.cache.placeholders(count);
     Ok(Value::new(ValueKind::Pi(
         Telescope {
-            env: Env::new(),
+            env,
             id: params,
             rest: Some(indices),
             implicit_first: false,
@@ -2087,7 +2089,8 @@ fn ctor_type<S: Terms>(
     let vars: Vec<Value> = (0..count)
         .map(|at| Value::var(Lvl(first.0.saturating_add(at))))
         .collect();
-    let env = Env::new().extend(&vars);
+    let root = eval::mention(kernel, Declared::Former(decl.type_con), at).unwrap_or_default();
+    let env = root.extend(&vars);
     let mut args: Vec<Value> = vars.iter().take(params as usize).cloned().collect();
     for &index in store.terms(decl.result_indices) {
         args.push(eval(kernel, &env, index)?);
@@ -2098,7 +2101,7 @@ fn ctor_type<S: Terms>(
     }
     Ok(Value::new(ValueKind::Pi(
         Telescope {
-            env: Env::new(),
+            env: root,
             id: owner_params,
             rest: Some(decl.fields),
             implicit_first: true,

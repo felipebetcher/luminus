@@ -895,8 +895,11 @@ impl Checking {
                 refusals.push(refusal);
                 continue;
             }
-            if let Err(refusal) = check_types(&mut kernel, id) {
-                refusals.push(refusal);
+            let first = kernel.levels.constraints().len();
+            let made = kernel.levels.nodes();
+            match check_types(&mut kernel, id) {
+                Ok(()) => level::note_scheme(&mut kernel, id, first, made),
+                Err(refusal) => refusals.push(refusal),
             }
         }
         let cycles = cycles_of(&kernel, globals, refusals);
@@ -1275,7 +1278,7 @@ fn mentions_of<S: Terms>(store: &S, signature: &Signature, terms: Vec<TermId>) -
 /// The type former a global is bound to: its body is the former itself, or a
 /// function over the former's parameters that gives the former applied to
 /// them, as a `type` expression elaborates (`lang.md` 2.4).
-fn bound_type_con<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Option<TypeConId> {
+pub(crate) fn bound_type_con<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Option<TypeConId> {
     use lus_core::term::Term;
     let store = kernel.store;
     let body = kernel.signature.global(id)?.body?;

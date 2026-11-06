@@ -24,7 +24,7 @@ use lus_core::term::{Binder, FixKind, Form, Term, Unfold, Written};
 use num_bigint::{BigInt, BigUint};
 
 use crate::fx::FxMap;
-use crate::level::Level;
+use crate::level::{Declared, Level};
 use crate::value::Few;
 use crate::value::few;
 use crate::value::{Closure, Elim, Env, FIRST_PLACEHOLDER, Spine};
@@ -439,7 +439,10 @@ pub fn eval<S: Terms>(
     {
         return Ok(value.clone());
     }
+    // A closed term has one value for the run, but under the levels of a
+    // mention (`lang.md` 1.4), whose sorts it reads at others.
     let shared = match kernel.terms.get(&term) {
+        _ if env.is_renamed() => false,
         Some(TermFacts {
             value: Some(value), ..
         }) if !kernel.cache.exhausted => return Ok(value.clone()),
@@ -617,8 +620,14 @@ fn eval_term<S: Terms>(
         Term::TypeCon(id) => Value::new(ValueKind::TypeCon(id, Few::new())),
         Term::Ctor(id) => make_ctor(kernel, id, Few::new(), at)?,
         Term::Meta(_) | Term::MetaIn(..) => return Err(kernel.refuse(at, Why::Meta)),
+        // A sort of a mention at levels of its own stands at the level the
+        // mention gives it (`lang.md` 1.4).
         Term::Sort(level, class) => {
-            Value::new(ValueKind::Sort(kernel.levels.of_core(level), class))
+            let at = match env.level(level) {
+                Some(at) => at,
+                None => kernel.levels.of_core(level),
+            };
+            Value::new(ValueKind::Sort(at, class))
         }
         Term::Pi(telescope, body, class) => Value::new(ValueKind::Pi(
             Telescope::of_term(env.clone(), telescope),
@@ -1818,6 +1827,14 @@ pub fn declared_type<S: Terms>(
     id: GlobalId,
     at: Origin,
 ) -> Result<Value, Refusal> {
+    // Each mention of a declaration whose every mention stands at levels of
+    // its own reads its type at new ones, so that type is never kept.
+    if let Some(env) = mention(kernel, Declared::Global(id), at) {
+        let Some(decl) = kernel.signature.global(id).copied() else {
+            return Err(kernel.refuse(at, Why::Malformed));
+        };
+        return eval(kernel, &env, decl.ty);
+    }
     let index = id.index() as usize;
     if let Some(Some(known)) = kernel.declared_types.get(index) {
         return Ok(known.clone());
@@ -1831,6 +1848,29 @@ pub fn declared_type<S: Terms>(
     }
     kernel.declared_types[index] = Some(ty.clone());
     Ok(ty)
+}
+
+/// The environment a mention of `declared` at `at` reads its type under: new
+/// nodes for its free levels, under its scheme, where every mention of it
+/// stands at levels of its own (`lang.md` 1.4); `None` where it has no
+/// scheme and its levels are read as they are.
+///
+/// # Cost
+///
+/// A lookup, and with a scheme one [`crate::level::Graph::mention`].
+///
+/// # Called by
+///
+/// [`declared_type`], `crate::typing::type_con_type`,
+/// `crate::typing::ctor_type`.
+pub(crate) fn mention<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    declared: Declared,
+    at: Origin,
+) -> Option<Env> {
+    let scheme = kernel.levels.scheme_of(declared)?.clone();
+    let global = kernel.global;
+    Some(Env::renamed(kernel.levels.mention(&scheme, global, at)))
 }
 
 /// The name of the global `id` with nothing applied: one value for every
