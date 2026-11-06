@@ -1,3 +1,0 @@
-# harness: the test copies the program into a directory of its own and runs
-# harness: the command there.
-std=std

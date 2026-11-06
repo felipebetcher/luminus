@@ -1,2 +1,0 @@
-public Unit = free type { public unit };
-public Bit = free type { public off, public on };

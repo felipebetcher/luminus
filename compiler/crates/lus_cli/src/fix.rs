@@ -9,11 +9,6 @@
 //! that two runs give is applied once. A file is written only where its
 //! text on disk is the text the run read, so a module the compiler writes
 //! itself, `std.target`, and a file changed meanwhile are left alone.
-//!
-//! `--positional` reads every call the runs made through a binder declared
-//! `= _`: a binder that every call writes gains nothing from `= _`, so once
-//! no error has a fix left, the `= _` comes off its declaration and every
-//! call that writes it is written again to fit (`lang.md` 2.3).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -22,7 +17,6 @@ use lus_diag::codes::Code;
 use lus_diag::diagnostic::{Diagnostic, Edit};
 use lus_diag::source::SourceMap;
 use lus_diag::span::Loc;
-use lus_elab::edits::ImplicitCall;
 
 /// How many times at most the runs are checked again: an edit that undoes
 /// another would otherwise go on for ever.
@@ -44,14 +38,12 @@ pub(crate) struct FileEdit {
 /// The edits of one error, applied together or not at all.
 pub(crate) type Fix = Vec<FileEdit>;
 
-/// What a round needs of one run: its fixes, its calls through a binder
-/// declared `= _`, and the text of every file it read, by path.
+/// What a round needs of one run: its fixes, and the text of every file
+/// it read, by path.
 #[derive(Default)]
 pub(crate) struct Gathered {
     /// The fixes of the errors, in the order of the errors.
     pub(crate) fixes: Vec<Fix>,
-    /// The calls through a binder declared `= _`, with their edits.
-    pub(crate) calls: Vec<Call>,
     /// The text each file had when the run read it.
     pub(crate) texts: BTreeMap<PathBuf, String>,
     /// Every file the run read, which says whether a round that wrote some
@@ -59,28 +51,9 @@ pub(crate) struct Gathered {
     pub(crate) read: BTreeSet<PathBuf>,
 }
 
-/// A call through a binder declared `= _`, at paths on disk.
-pub(crate) struct Call {
-    /// The binder: its file and the offset of its name.
-    binder: (PathBuf, usize),
-    /// The call: its file and offset.
-    call: (PathBuf, usize),
-    /// Whether the call writes the binder.
-    written: bool,
-    /// The edit that takes `= _` off the declaration.
-    declaration: Option<FileEdit>,
-    /// The entries of the call written again, where they change.
-    entries: Option<FileEdit>,
-}
-
-/// The fixes of the errors of one run, and its calls through a binder
-/// declared `= _`. `only` keeps the fixes of those codes alone.
-pub(crate) fn gather(
-    diags: &[Diagnostic],
-    calls: &[ImplicitCall],
-    sources: &SourceMap,
-    only: Option<&[Code]>,
-) -> Gathered {
+/// The fixes of the errors of one run. `only` keeps the fixes of those
+/// codes alone.
+pub(crate) fn gather(diags: &[Diagnostic], sources: &SourceMap, only: Option<&[Code]>) -> Gathered {
     let mut gathered = Gathered {
         read: sources
             .ids()
@@ -121,73 +94,7 @@ pub(crate) fn gather(
             gathered.fixes.push(fix);
         }
     }
-    for call in calls {
-        let (Some(binder), Some(at)) = (
-            file_edit(
-                &Edit {
-                    loc: call.binder,
-                    replacement: String::new(),
-                },
-                &mut gathered,
-            ),
-            file_edit(
-                &Edit {
-                    loc: call.call,
-                    replacement: String::new(),
-                },
-                &mut gathered,
-            ),
-        ) else {
-            continue;
-        };
-        let declaration = file_edit(&call.declaration, &mut gathered);
-        let entries = call
-            .entries
-            .as_ref()
-            .and_then(|edit| file_edit(edit, &mut gathered));
-        gathered.calls.push(Call {
-            binder: (binder.path, binder.start),
-            call: (at.path, at.start),
-            written: call.written,
-            declaration,
-            entries,
-        });
-    }
     gathered
-}
-
-/// The fixes that make written each binder declared `= _` that every call
-/// of the runs writes, one fix for each binder: the declaration loses its
-/// `= _`, and each call that writes it is written again. A binder that no
-/// call reaches, or that a call leaves out, keeps it.
-pub(crate) fn positional(calls: &[&Call]) -> Vec<Fix> {
-    let mut by_binder: BTreeMap<(PathBuf, usize), Vec<&Call>> = BTreeMap::new();
-    for call in calls {
-        by_binder.entry(call.binder.clone()).or_default().push(call);
-    }
-    let mut fixes = Vec::new();
-    for (_, calls) in by_binder {
-        if calls.is_empty() || calls.iter().any(|call| !call.written) {
-            continue;
-        }
-        let Some(declaration) = calls.iter().find_map(|call| call.declaration.clone()) else {
-            continue;
-        };
-        let mut fix = vec![declaration];
-        let mut seen = BTreeSet::new();
-        for call in &calls {
-            if !seen.insert(call.call.clone()) {
-                continue;
-            }
-            if let Some(entries) = &call.entries
-                && !fix.contains(entries)
-            {
-                fix.push(entries.clone());
-            }
-        }
-        fixes.push(fix);
-    }
-    fixes
 }
 
 /// What applying the fixes of a round did: for each file written, how many
@@ -308,20 +215,5 @@ mod tests {
         );
         assert_eq!(codes_named("2052"), None);
         assert_eq!(codes_named("LUS20520"), None);
-    }
-
-    #[test]
-    fn a_binder_one_call_leaves_out_keeps_its_found_default() {
-        let call = |written, at| Call {
-            binder: (PathBuf::from("a.lus"), 3),
-            call: (PathBuf::from("a.lus"), at),
-            written,
-            declaration: Some(edit(5, 9, "")),
-            entries: None,
-        };
-        let both = [call(true, 20), call(true, 40)];
-        assert_eq!(positional(&both.iter().collect::<Vec<_>>()).len(), 1);
-        let one_left_out = [call(true, 20), call(false, 40)];
-        assert!(positional(&one_left_out.iter().collect::<Vec<_>>()).is_empty());
     }
 }

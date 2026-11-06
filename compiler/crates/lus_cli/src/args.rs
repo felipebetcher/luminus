@@ -3,7 +3,7 @@
 //! ```text
 //! lus check [--root NAME=DIR]... [--target arm64-apple|x86_64-linux]
 //!           [--format text|json] [--timings] [--fix] [--fix-only CODES]
-//!           [--positional] [--runs FILE] PATH...
+//!           [--runs FILE] PATH...
 //! lus build [--root NAME=DIR]... [--target arm64-apple|x86_64-linux]
 //!           [--no-attributes] [--emit-ir] [--timings] [-l NAME] [-L DIR]...
 //!           -o OUT FILE [INPUT]...
@@ -88,9 +88,6 @@ pub(crate) struct Check {
     /// What `--fix` applies: nothing without it, every fix, or the fixes of
     /// the codes `--fix-only` names.
     pub(crate) fix: Fixing,
-    /// Whether `--positional` makes written each binder declared `= _` that
-    /// every call of the runs writes.
-    pub(crate) positional: bool,
     /// The file `--runs` names, whose lines are the roots and paths of one
     /// run each, in place of those of the command line.
     pub(crate) runs: Option<String>,
@@ -223,7 +220,6 @@ fn check(args: &[String]) -> Option<Command> {
     let mut timings = false;
     let mut target = None;
     let mut fix = Fixing::No;
-    let mut positional = false;
     let mut runs = None;
     let mut at = 0;
     while let Some(arg) = args.get(at) {
@@ -239,10 +235,6 @@ fn check(args: &[String]) -> Option<Command> {
             "--fix-only" if fix == Fixing::No => {
                 fix = Fixing::Only(crate::fix::codes_named(args.get(at + 1)?)?);
                 at += 2;
-            }
-            "--positional" => {
-                positional = true;
-                at += 1;
             }
             "--runs" if runs.is_none() => {
                 runs = Some(args.get(at + 1)?.clone());
@@ -271,13 +263,9 @@ fn check(args: &[String]) -> Option<Command> {
         }
     }
     // The runs of a file take their roots and paths from it, and the
-    // command line gives none; `--positional` applies fixes, so it goes
-    // with `--fix`.
+    // command line gives none.
     let given = !roots.is_empty() || !paths.is_empty();
     if (runs.is_some() && given) || (runs.is_none() && paths.is_empty()) {
-        return None;
-    }
-    if positional && fix == Fixing::No {
         return None;
     }
     Some(Command::Check(Check {
@@ -287,7 +275,6 @@ fn check(args: &[String]) -> Option<Command> {
         timings,
         target,
         fix,
-        positional,
         runs,
     }))
 }
@@ -624,12 +611,6 @@ mod tests {
             read(&["check", "--fix", "--fix-only", "LUS2052", "std"]),
             None
         );
-    }
-
-    #[test]
-    fn positional_goes_with_fix() {
-        assert!(checked(&["check", "--fix", "--positional", "std"]).positional);
-        assert_eq!(read(&["check", "--positional", "std"]), None);
     }
 
     #[test]

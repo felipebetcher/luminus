@@ -134,9 +134,6 @@ impl Fuels {
 pub struct Elaboration<'s, 'r> {
     ctx: Ctx<'s, 'r>,
     diagnostics: Vec<Diagnostic>,
-    /// The calls through a binder declared `= _`, each call of each binder
-    /// once, in the order of the definitions.
-    implicit_calls: Vec<crate::edits::ImplicitCall>,
     not_checked: Vec<NotChecked>,
     pub(crate) definitions: Vec<Defined>,
     declared: Vec<Declared>,
@@ -168,7 +165,6 @@ impl<'s> Elaboration<'s, 'static> {
         Elaboration {
             ctx: Ctx::new(session, Region::leaked()),
             diagnostics: Vec::new(),
-            implicit_calls: Vec::new(),
             not_checked: Vec::new(),
             definitions: Vec::new(),
             declared: Vec::new(),
@@ -196,7 +192,6 @@ impl<'s, 'r> Elaboration<'s, 'r> {
         Elaboration {
             ctx: self.ctx.rebrand(region),
             diagnostics: self.diagnostics,
-            implicit_calls: self.implicit_calls,
             not_checked: self.not_checked,
             definitions: self.definitions,
             declared: self.declared,
@@ -223,12 +218,6 @@ impl<'s, 'r> Elaboration<'s, 'r> {
     /// The errors of the run, in the order a run reports them.
     pub fn diagnostics(&self) -> &[Diagnostic] {
         &self.diagnostics
-    }
-
-    /// The calls through a binder declared `= _` that the run read, which
-    /// `lus check --positional` reads to find the binders every call writes.
-    pub fn implicit_calls(&self) -> &[crate::edits::ImplicitCall] {
-        &self.implicit_calls
     }
 
     /// The definitions that were not checked, in the order of the modules.
@@ -459,7 +448,6 @@ fn elaborate_once<'s>(
     let mut run = Elaboration {
         ctx: Ctx::new(session, Region::leaked()),
         diagnostics: Vec::new(),
-        implicit_calls: Vec::new(),
         not_checked: Vec::new(),
         definitions: Vec::new(),
         declared: Vec::new(),
@@ -754,8 +742,7 @@ fn item_statement<'r>(run: &mut Elaboration<'_, 'r>, item: ItemRef, stmt: StmtId
     }
     let spelled = run.ctx.take_spellings();
     run.diagnostics.extend(spelled);
-    let calls = run.ctx.take_implicit_calls();
-    run.implicit_calls.extend(calls);
+    run.ctx.forget_claims();
     run.ctx.end_definition();
 }
 
