@@ -1,0 +1,24 @@
+// In an argument of a declared former that is no `Type`, a call of a
+// definition stands for what it computes (lang.md 2.4): `Empty(kind)` opens
+// to a `match` on the field `kind`, and its branches build values of a
+// `Content` whose parameter, which holds `Node`, is not read. So `Box` and
+// `Node` are one cycle of declarations, and strictly positive.
+
+(Pointer, Access) = std.memory;
+
+Kind = free type { Number, Nested };
+
+Node: Type;
+
+MailOf = function (k: Kind) -> Type { match k { .Number { u64 } .Nested { Node } } };
+
+Empty = function (k: Kind) -> Content(MailOf(k)) { match k { .Number { .Initialized(0) } .Nested { .Uninitialized } } };
+
+Box = type { Box(kind: Kind, at: Pointer(MailOf(kind)), held: Access(at, Empty(kind))) };
+
+Node = type { Leaf, Inner(box: Box) };
+
+same = function (n: Natural) -> Natural {
+    fact: n <= n = _;
+    n
+};

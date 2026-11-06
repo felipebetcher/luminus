@@ -1,0 +1,3 @@
+hole compiler/tests/holes/ok/a_call_that_opens_to_a_match_in_an_argument_of_a_declared_former/main.lus:22:20
+  goal n <= n
+  decided
