@@ -54,6 +54,9 @@ pub(crate) struct Gathered {
     pub(crate) calls: Vec<Call>,
     /// The text each file had when the run read it.
     pub(crate) texts: BTreeMap<PathBuf, String>,
+    /// Every file the run read, which says whether a round that wrote some
+    /// files has to check it again.
+    pub(crate) read: BTreeSet<PathBuf>,
 }
 
 /// A call through a binder declared `= _`, at paths on disk.
@@ -78,7 +81,13 @@ pub(crate) fn gather(
     sources: &SourceMap,
     only: Option<&[Code]>,
 ) -> Gathered {
-    let mut gathered = Gathered::default();
+    let mut gathered = Gathered {
+        read: sources
+            .files()
+            .filter_map(|file| std::fs::canonicalize(sources.path(file)).ok())
+            .collect(),
+        ..Gathered::default()
+    };
     let mut paths: BTreeMap<lus_diag::span::FileId, Option<PathBuf>> = BTreeMap::new();
     let mut on_disk = |loc: Loc, gathered: &mut Gathered| -> Option<PathBuf> {
         let found = paths

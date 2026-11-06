@@ -334,11 +334,27 @@ fn check_files(check: &Check, _settings: Settings, out: &mut dyn Write, err: &mu
     let mut seen: std::collections::BTreeSet<(std::path::PathBuf, String)> =
         std::collections::BTreeSet::new();
     let mut cycle = false;
+    // A run that read no file the last round wrote says what it said: only
+    // the others are checked again.
+    let mut made: Vec<Checked> = Vec::with_capacity(runs.len());
+    let mut changed: Option<std::collections::BTreeSet<std::path::PathBuf>> = None;
     loop {
-        let made: Vec<Checked> = runs
-            .iter()
-            .map(|(roots, paths)| check_run(check, roots, paths, only))
-            .collect();
+        for (at, (roots, paths)) in runs.iter().enumerate() {
+            let again = match (&changed, made.get(at)) {
+                (Some(changed), Some(run)) => {
+                    run.gathered.read.iter().any(|path| changed.contains(path))
+                }
+                _ => true,
+            };
+            if !again {
+                continue;
+            }
+            let run = check_run(check, roots, paths, only);
+            match made.get_mut(at) {
+                Some(slot) => *slot = run,
+                None => made.push(run),
+            }
+        }
         let mut fixes: Vec<fix::Fix> = match check.fix {
             Fixing::No => Vec::new(),
             Fixing::Every | Fixing::Only(_) => made
@@ -391,6 +407,7 @@ fn check_files(check: &Check, _settings: Settings, out: &mut dyn Write, err: &mu
         cycle = applied.keys().all(|path| {
             std::fs::read_to_string(path).is_ok_and(|text| seen.contains(&(path.clone(), text)))
         });
+        changed = Some(applied.keys().cloned().collect());
         for (path, count) in applied {
             *written.entry(path).or_insert(0) += count;
         }
