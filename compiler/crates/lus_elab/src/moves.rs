@@ -3359,6 +3359,19 @@ fn sum<'r>(ctx: &mut Ctx<'_, 'r>, one: &Value<'r>, other: &Value<'r>) -> Elab<'r
     applied(ctx, add, vec![*one, *other])
 }
 
+/// Whether two addresses start at one place of one array by conversion,
+/// whatever their counts: one root, and one start. The search reads two
+/// counts by 3.1 only there, since a question of 3.1 reads the whole scope.
+pub(crate) fn starts_alike<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    one: &Value<'r>,
+    other: &Value<'r>,
+) -> Elab<'r, bool> {
+    let (one, other) = (inside(ctx, one)?, inside(ctx, other)?);
+    Ok(crate::call::converts_as_is(ctx, &one.root, &other.root)?
+        && crate::call::converts_as_is(ctx, &one.start, &other.start)?)
+}
+
 /// Where an address is inside the array it is in.
 fn inside<'r>(ctx: &mut Ctx<'_, 'r>, at: &Value<'r>) -> Elab<'r, Inside<'r>> {
     let mut current = written(ctx, at)?;
@@ -3415,8 +3428,9 @@ pub(crate) fn array_root<'r>(ctx: &mut Ctx<'_, 'r>, at: &Value<'r>) -> Elab<'r, 
 /// The count written at `asked` and the count of the range at `held`,
 /// where `held` is the range at `asked` with a count that is another term:
 /// one array, starts that 3.1 proves the same, and counts that do not
-/// convert. Such a range is named with the count its cut left (`lang.md`
-/// 3.2). `None` for any other two addresses.
+/// convert. The search found no proof that the two counts are equal
+/// (`lang.md` 3.2), so the error names both. `None` for any other two
+/// addresses.
 pub(crate) fn other_count<'r>(
     ctx: &mut Ctx<'_, 'r>,
     asked: &Value<'r>,
@@ -4225,6 +4239,7 @@ pub(crate) fn cast_token<'r>(
         Along::Argument(proof) => {
             return crate::equal_types::cast_along(ctx, origin, term, found, (place, to), proof);
         }
+        Along::Count(proof) => return recount_token(ctx, origin, term, found, to, proof),
         Along::Cells(lemma) => lemma,
     };
     let Some(block) = block_in(ctx, found)?.filter(|block| block.cells.is_some()) else {
@@ -4238,6 +4253,281 @@ pub(crate) fn cast_token<'r>(
     };
     let ty = with_cells(ctx, &block, &cells)?;
     Ok(Some((cast, ty)))
+}
+
+/// The parts of an access at a range of an array that a cast to another
+/// count reads: the type of its cells, their count, the arguments of the
+/// `at_offset` its address is written with, its content and its part.
+struct Piece<'r> {
+    elem: Value<'r>,
+    count: Value<'r>,
+    offset: Vec<Value<'r>>,
+    content: Value<'r>,
+    part: Value<'r>,
+}
+
+impl<'r> Piece<'r> {
+    /// The parts of `ty`, an access at an array whose address is written
+    /// `at_offset(base, from, count = count)`. `None` for any other.
+    fn of(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<Piece<'r>>> {
+        let Some((Taken::Access, args)) = Taken::of_type(ctx, ty)? else {
+            return Ok(None);
+        };
+        let [cell, at, content, part] = args.as_slice() else {
+            return Ok(None);
+        };
+        let Some((elem, count)) = array_of(ctx, cell)? else {
+            return Ok(None);
+        };
+        let Some(offset) = offset_of(ctx, at)? else {
+            return Ok(None);
+        };
+        Ok(Some(Piece {
+            elem,
+            count,
+            offset,
+            content: *content,
+            part: *part,
+        }))
+    }
+
+    /// Its address, the same range at the count `count`.
+    fn address(&self, ctx: &mut Ctx<'_, 'r>, count: &Value<'r>) -> Elab<'r, Value<'r>> {
+        address_at(ctx, &self.offset, count)
+    }
+
+    /// Its content at the count `count`; see [`content_at`].
+    fn content(
+        &self,
+        ctx: &Ctx<'_, 'r>,
+        count: &Value<'r>,
+        cells: Option<Value<'r>>,
+    ) -> Elab<'r, Option<Value<'r>>> {
+        content_at(ctx, &self.elem, &self.content, count, cells)
+    }
+
+    /// Its type at the count `count`, with the content `content`.
+    fn access(
+        &self,
+        ctx: &mut Ctx<'_, 'r>,
+        count: &Value<'r>,
+        content: Value<'r>,
+    ) -> Elab<'r, Value<'r>> {
+        let access = ctx
+            .cx()
+            .signature()
+            .builtins()
+            .global(Known::MemoryAccess)
+            .ok_or(ElabError::Core(CoreError::BadId))?;
+        let cell = Value::Array(ctx.cx().region().alloc((self.elem, *count)));
+        let at = self.address(ctx, count)?;
+        applied(ctx, access, vec![cell, at, content, self.part])
+    }
+}
+
+/// The content of an array of `elem` read at the count `count`: a full one
+/// with the list it holds, or with `cells` where given, and an empty one
+/// as it is. `None` for a content that is neither.
+pub(crate) fn content_at<'r>(
+    ctx: &Ctx<'_, 'r>,
+    elem: &Value<'r>,
+    content: &Value<'r>,
+    count: &Value<'r>,
+    cells: Option<Value<'r>>,
+) -> Elab<'r, Option<Value<'r>>> {
+    let builtins = *ctx.cx().signature().builtins();
+    let (Some(init), Some(uninit)) = (
+        builtins.ctor(Known::PreludeContentCtorInit),
+        builtins.ctor(Known::PreludeContentCtorUninit),
+    ) else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let cell = Value::Array(ctx.cx().region().alloc((*elem, *count)));
+    let full = match held_value(ctx, content)? {
+        Some(held) => cells.unwrap_or(held),
+        None if is_uninit(ctx, content)? => {
+            return Ok(Some(Value::Ctor(uninit, ctx.cx().region().run(vec![cell]))));
+        }
+        None => return Ok(None),
+    };
+    Ok(Some(Value::Ctor(
+        init,
+        ctx.cx().region().run(vec![cell, full]),
+    )))
+}
+
+/// The arguments of `at_offset` an address is written with, the count last.
+pub(crate) fn offset_of<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    at: &Value<'r>,
+) -> Elab<'r, Option<Vec<Value<'r>>>> {
+    let offset = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .global(Known::MemoryAtOffset);
+    let at = written(ctx, at)?;
+    Ok(match call_of(ctx, &at)? {
+        Some((id, args)) if Some(id) == offset && args.len() == 5 => Some(args),
+        _ => None,
+    })
+}
+
+/// The address `at_offset` with these arguments, at the count `count`.
+pub(crate) fn address_at<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    offset: &[Value<'r>],
+    count: &Value<'r>,
+) -> Elab<'r, Value<'r>> {
+    let at_offset = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .global(Known::MemoryAtOffset)
+        .ok_or(ElabError::Core(CoreError::BadId))?;
+    let mut args = offset.to_vec();
+    if let Some(last) = args.last_mut() {
+        *last = *count;
+    }
+    applied(ctx, at_offset, args)
+}
+
+/// A token at a range of an array, `Access(at_offset(base, from, count =
+/// m), content)`, as the token at that range at the count `to`, along a
+/// proof of `Equal(m, to)` (`lang.md` 3.2). It gives the term and its type.
+///
+/// A full content owes the length of its list at the count it is read at,
+/// so the family of the cast is over the tuple of the count and of that
+/// length, `(count: Natural, long: Equal(length(cells), count))`: the list
+/// stays as it is, and carries the proof of its length at `to`. The proof
+/// of the cast is the tuple of the proof of the counts and of `Unit`, the
+/// equality of two proofs of one proposition (`lang.md` 1.5). An empty
+/// content owes nothing, and is cast along the count alone. `None` where
+/// the token is no access at a range written so, a length is not proved,
+/// or the prelude has no `cast`.
+fn recount_token<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    origin: Origin,
+    term: TermId,
+    found: &Value<'r>,
+    to: &Value<'r>,
+    proof: TermId,
+) -> Elab<'r, Option<(TermId, Value<'r>)>> {
+    let Some(range) = Piece::of(ctx, found)? else {
+        return Ok(None);
+    };
+    let builtins = *ctx.cx().signature().builtins();
+    let (Some(eq), Some(nat), Some(length), Some(content), Some(unit), Some(one)) = (
+        builtins.type_con(Known::PreludeEq),
+        builtins.type_con(Known::PreludeNat),
+        builtins.global(Known::PreludeLength),
+        builtins.type_con(Known::PreludeContent),
+        builtins.type_con(Known::PreludeUnit),
+        builtins.ctor(Known::PreludeUnitCtorUnit),
+    ) else {
+        return Ok(None);
+    };
+    let nat = Value::TypeCon(nat, ctx.cx().region().run(Vec::new()));
+    let Some(cells) = held_value(ctx, &range.content)? else {
+        if range.content(ctx, to, None)?.is_none() {
+            return Ok(None);
+        }
+        let family = |ctx: &mut Ctx<'_, 'r>, count: &Value<'r>| -> Elab<'r, Value<'r>> {
+            let empty = range
+                .content(ctx, count, None)?
+                .ok_or(ElabError::Core(CoreError::Malformed))?;
+            range.access(ctx, count, empty)
+        };
+        let from = range.count;
+        let made =
+            crate::equal_types::cast_over(ctx, origin, term, &nat, (&from, to), &family, proof)?;
+        return match made {
+            Some(made) => Ok(Some((made, family(ctx, to)?))),
+            None => Ok(None),
+        };
+    };
+    let cell = Value::TypeCon(content, ctx.cx().region().run(vec![range.elem]));
+    let long = applied(ctx, length, vec![cell, cells])?;
+    let long_at = |ctx: &Ctx<'_, 'r>, count: Value<'r>| {
+        Value::TypeCon(eq, ctx.cx().region().run(vec![nat, long, count]))
+    };
+    let mut proofs = Vec::with_capacity(2);
+    for count in [range.count, *to] {
+        let crate::holes::Asked::Proved(proved) = ctx.ask_quietly(&long_at(ctx, count), origin)?
+        else {
+            return Ok(None);
+        };
+        proofs.push(proved);
+    }
+    // `(count: Natural, long: Equal(length(cells), count))`.
+    let depth = ctx.depth();
+    let under = Lvl(depth.0.saturating_add(1));
+    let names = [ctx.made_name("count"), ctx.made_name("long")];
+    let nat_term = ctx.quote(&nat)?;
+    let long_var = long_at(ctx, Value::var(depth));
+    let long_term = lus_core::quote::quote(
+        ctx.cx_mut(),
+        under,
+        &long_var,
+        lus_core::quote::QuoteMode::Folded,
+    )?;
+    let telescope = ctx.cx_mut().store_mut().add_telescope(&[
+        lus_core::term::Binder::new(names[0], nat_term, Written::None, false),
+        lus_core::term::Binder::new(names[1], long_term, Written::None, false),
+    ]);
+    let tuple = ctx.add(Term::TupleTy(telescope, None), origin);
+    let tuple_ty = ctx.eval(tuple)?;
+    let mut ends = Vec::with_capacity(2);
+    for (count, long) in [range.count, *to].into_iter().zip(proofs) {
+        let count = ctx.quote(&count)?;
+        let fields = ctx.cx_mut().store_mut().add_terms(&[count, long]);
+        let made = ctx.add(Term::Tuple(tuple, fields), origin);
+        ends.push(ctx.eval(made)?);
+    }
+    let [from, to_tuple] = <[Value<'r>; 2]>::try_from(ends).map_err(|_| CoreError::Malformed)?;
+    // `(Equal(m, to), Unit)`, the equality of the two tuples.
+    let counts = Value::TypeCon(eq, ctx.cx().region().run(vec![nat, range.count, *to]));
+    let counts = ctx.quote(&counts)?;
+    let unit = Value::TypeCon(unit, ctx.cx().region().run(Vec::new()));
+    let unit = lus_core::quote::quote(
+        ctx.cx_mut(),
+        under,
+        &unit,
+        lus_core::quote::QuoteMode::Folded,
+    )?;
+    let both = ctx.cx_mut().store_mut().add_telescope(&[
+        lus_core::term::Binder::new(names[0], counts, Written::None, false),
+        lus_core::term::Binder::new(names[1], unit, Written::None, false),
+    ]);
+    let both = ctx.add(Term::TupleTy(both, None), origin);
+    let one = ctx.add(Term::Ctor(one), origin);
+    let fields = ctx.cx_mut().store_mut().add_terms(&[proof, one]);
+    let proof = ctx.add(Term::Tuple(both, fields), origin);
+    let family = |ctx: &mut Ctx<'_, 'r>, tuple: &Value<'r>| -> Elab<'r, Value<'r>> {
+        let count = lus_core::eval::project(ctx.cx(), *tuple, 0, names[0])?;
+        let long = lus_core::eval::project(ctx.cx(), *tuple, 1, names[1])?;
+        let sized = lus_core::eval::form_value(
+            ctx.cx().region(),
+            lus_core::value::FormValue::Sized(cells, long),
+        );
+        let full = range
+            .content(ctx, &count, Some(sized))?
+            .ok_or(ElabError::Core(CoreError::Malformed))?;
+        range.access(ctx, &count, full)
+    };
+    let made = crate::equal_types::cast_over(
+        ctx,
+        origin,
+        term,
+        &tuple_ty,
+        (&from, &to_tuple),
+        &family,
+        proof,
+    )?;
+    match made {
+        Some(made) => Ok(Some((made, family(ctx, &to_tuple)?))),
+        None => Ok(None),
+    }
 }
 
 /// The type of the contents of the cells of an array of `elem`, and of
@@ -4576,16 +4866,18 @@ fn type_of<'r>(ctx: &mut Ctx<'_, 'r>, value: &Value<'r>) -> Elab<'r, Value<'r>> 
 const MAX_MENDS: u32 = 64;
 
 /// The unused token of `taken` in scope at an address, by conversion, or by
-/// a proof that its address is the one asked, which is given with it.
+/// a proof that its address is the one asked, which is given with it. An
+/// access at a range held at a count that 3.1 proves the one asked is read
+/// at that count first, and the proof of the counts is given too.
 fn found_at<'r>(
     ctx: &mut Ctx<'_, 'r>,
     taken: Taken,
     at: &Value<'r>,
     origin: Origin,
-) -> Elab<'r, Option<(Unused<'r>, Option<TermId>)>> {
+) -> Elab<'r, Option<FoundPiece<'r>>> {
     let former = taken.former(ctx).ok_or(ElabError::Core(CoreError::BadId))?;
     if let Some((token, _)) = token_at(ctx, (former, taken.arity()), at)? {
-        return Ok(Some((token, None)));
+        return Ok(Some((token, None, None)));
     }
     let Some(at_ty) = crate::memory::type_of_value(ctx, at) else {
         return Ok(None);
@@ -4598,34 +4890,101 @@ fn found_at<'r>(
             continue;
         };
         let held_ty = crate::memory::ref_of(ctx, *cell)?;
-        if !crate::call::converts_as_is(ctx, &held_ty, &at_ty)? {
+        if crate::call::converts_as_is(ctx, &held_ty, &at_ty)? {
+            if let Some(Some(proof)) =
+                crate::memory::same_or_proved(ctx, at, address, &at_ty, origin)?
+            {
+                return Ok(Some((token, None, Some(proof))));
+            }
             continue;
         }
-        if let Some(Some(proof)) = crate::memory::same_or_proved(ctx, at, address, &at_ty, origin)?
-        {
-            return Ok(Some((token, Some(proof))));
+        // A range held at another count that 3.1 proves the one of the
+        // piece is the piece at that count (`lang.md` 3.2).
+        if taken != Taken::Access {
+            continue;
+        }
+        let Some((address, count, recount)) = recounted(ctx, cell, (address, at), &at_ty, origin)?
+        else {
+            continue;
+        };
+        if let Some(proof) = crate::memory::same_or_proved(ctx, at, &address, &at_ty, origin)? {
+            return Ok(Some((token, Some((count, recount)), proof)));
         }
     }
     Ok(None)
 }
 
+/// A token in scope that is a piece of a mend: the token, the count it is
+/// cast to first with the proof, and the proof its address is cast along.
+type FoundPiece<'r> = (Unused<'r>, Option<(Value<'r>, TermId)>, Option<TermId>);
+
+/// The address a token at a range of an array has at the count of the
+/// pointer type `at_ty`, where its own count is another that 3.1 proves
+/// equal to it (`lang.md` 3.2): that address, the count, and the proof that
+/// the token's count is it. `None` where the token's address is no range
+/// written `at_offset`, or the counts are not so.
+fn recounted<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    cell: &Value<'r>,
+    (address, asked_at): (&Value<'r>, &Value<'r>),
+    at_ty: &Value<'r>,
+    origin: Origin,
+) -> Elab<'r, Option<(Value<'r>, Value<'r>, TermId)>> {
+    let Some(asked) = crate::memory::pointee(ctx, at_ty)? else {
+        return Ok(None);
+    };
+    let (Some((elem, count)), Some((held_elem, held_count))) =
+        (array_of(ctx, &asked)?, array_of(ctx, cell)?)
+    else {
+        return Ok(None);
+    };
+    if !crate::call::converts_as_is(ctx, &elem, &held_elem)?
+        || !crate::equal_types::is_known(ctx, &count)?
+        || !crate::equal_types::is_known(ctx, &held_count)?
+    {
+        return Ok(None);
+    }
+    let Some(offset) = offset_of(ctx, address)? else {
+        return Ok(None);
+    };
+    // A whole array is not read at another count: its count is the one of
+    // its type.
+    if offset_of(ctx, asked_at)?.is_none() || !starts_alike(ctx, asked_at, address)? {
+        return Ok(None);
+    }
+    let nat = nat_type(ctx)?;
+    let Rest4::Cast(Along::Argument(proof)) =
+        same_by_proof(ctx, &count, &held_count, &nat, origin)?
+    else {
+        return Ok(None);
+    };
+    Ok(Some((address_at(ctx, &offset, &count)?, count, proof)))
+}
+
 /// A piece of an array as a mend takes it: the token as it stands in
 /// scope, and the term and the type it is given as, at the address `at`
 /// (`lang.md` 4.6). A piece that a call gave back at another spelling of
-/// its address is cast along the proof that the two are one.
+/// its address is cast along the proof that the two are one, and one at
+/// another count to the count of the piece first (`lang.md` 3.2).
 fn piece_at<'r>(
     ctx: &mut Ctx<'_, 'r>,
     made: &Move<'r>,
     at: &Value<'r>,
-    (token, proof): &(Unused<'r>, Option<TermId>),
+    (token, count, proof): &FoundPiece<'r>,
 ) -> Elab<'r, (TermId, TermId, Value<'r>)> {
     let origin = made.at;
     let (path, _, ty) = crate::tokens::at_path(ctx, token.root, &token.steps, origin)?;
+    let (given, ty) = match count {
+        Some((count, recount)) => {
+            recount_token(ctx, origin, path, &ty, count, *recount)?.ok_or_else(|| made.error())?
+        }
+        None => (path, ty),
+    };
     let Some(proof) = *proof else {
-        return Ok((path, path, ty));
+        return Ok((path, given, ty));
     };
     let Some((cast, cast_ty)) =
-        crate::equal_types::cast_along(ctx, origin, path, &ty, (1, at), proof)?
+        crate::equal_types::cast_along(ctx, origin, given, &ty, (1, at), proof)?
     else {
         return Err(made.error());
     };

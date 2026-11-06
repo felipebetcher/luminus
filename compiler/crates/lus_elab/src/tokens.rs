@@ -2765,25 +2765,61 @@ fn access_answers<'r>(
     last: bool,
     fit: &mut Fit<'r>,
 ) -> Elab<'r, Answer> {
-    let mut found = Answer::Yes;
-    for (place, (asked, held)) in asked.iter().zip(held).enumerate().take(2) {
-        found = found.and(same_argument(
+    // A range held at a count that 3.1 proves equal to the one asked is
+    // the range asked (`lang.md` 3.2): the two addresses are compared at
+    // one count, and the content and the part at the count asked.
+    let recount = match fit.as_it_stands {
+        true => None,
+        false => recount(ctx, request, asked, held)?,
+    };
+    // The laws of addresses are stated where a cut stands, at the count
+    // the cut left, which either side may hold. So the address asked is
+    // read at the candidate's count first, and the candidate's at the count
+    // asked then.
+    let sides: Vec<Side> = match &recount {
+        None => vec![Side::AsIs],
+        Some(again) => again
+            .asked
+            .iter()
+            .map(|_| Side::Asked)
+            .chain(again.by_held.then_some(Side::Held))
+            .collect(),
+    };
+    let start = fit.clone();
+    let mut first = None;
+    let mut found = Answer::No;
+    for side in sides {
+        if first.is_some() {
+            *fit = start.clone();
+        }
+        found = address_answers(
             ctx,
             request,
-            (whole, place),
-            asked,
+            (whole, asked),
             held,
+            side,
+            &recount,
             last,
             fit,
-        )?);
-        // A cell of another type is another cell: its address is not asked.
-        if found == Answer::No {
+        )?;
+        if found == Answer::Yes {
             break;
+        }
+        if first.is_none() {
+            first = Some((found, fit.clone()));
         }
     }
     if found != Answer::Yes {
+        if let Some((answer, kept)) = first {
+            found = answer;
+            *fit = kept;
+        }
         return Ok(found);
     }
+    let held = match &recount {
+        Some(again) => &again.held[..],
+        None => held,
+    };
     let [cell, _, content, _] = held else {
         return Ok(Answer::No);
     };
@@ -2851,6 +2887,171 @@ fn access_answers<'r>(
         }
     }
     Ok(Answer::Yes)
+}
+
+/// How the address of a candidate is compared with the one asked.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Side {
+    /// As the two are.
+    AsIs,
+    /// The address asked read at the candidate's count, and the candidate
+    /// cast to the count asked after.
+    Asked,
+    /// The candidate cast to the count asked first.
+    Held,
+}
+
+/// Whether the cell and the address of a candidate are the ones a request
+/// for an `Access` asks, read as `side` says (`lang.md` 3.2 and 4.6).
+#[allow(clippy::too_many_arguments)]
+fn address_answers<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    request: &Request<'r>,
+    (whole, asked): (&Value<'r>, &[Value<'r>]),
+    held: &[Value<'r>],
+    side: Side,
+    recount: &Option<Recount<'r>>,
+    last: bool,
+    fit: &mut Fit<'r>,
+) -> Elab<'r, Answer> {
+    let (whole, asked, held) = match (side, recount) {
+        (
+            Side::Asked,
+            Some(Recount {
+                asked: Some((whole, read)),
+                ..
+            }),
+        ) => (whole, &read[..], held),
+        (Side::Held, Some(again)) => {
+            fit.casts
+                .push((0, again.count, crate::memory::Along::Count(again.proof)));
+            (whole, asked, &again.held[..])
+        }
+        _ => (whole, asked, held),
+    };
+    let before = fit.casts.len();
+    let mut found = Answer::Yes;
+    for (place, (asked, held)) in asked.iter().zip(held).enumerate().take(2) {
+        found = found.and(same_argument(
+            ctx,
+            request,
+            (whole, place),
+            asked,
+            held,
+            last,
+            fit,
+        )?);
+        // A cell of another type is another cell: its address is not asked.
+        if found == Answer::No {
+            break;
+        }
+    }
+    if let (Answer::Yes, Side::Asked, Some(again)) = (found, side, recount) {
+        // The candidate is cast to the address asked, read at its own
+        // count, and then to the count asked. An address that converts is
+        // not written as the range the cast reads.
+        if fit.casts.len() == before {
+            return Ok(Answer::No);
+        }
+        fit.casts
+            .push((0, again.count, crate::memory::Along::Count(again.proof)));
+    }
+    Ok(found)
+}
+
+/// A candidate at a range of an array held at another count than the one a
+/// request writes, which 3.1 proves equal to it (`lang.md` 3.2).
+struct Recount<'r> {
+    /// The count asked.
+    count: Value<'r>,
+    /// The proof that the candidate's count is the count asked.
+    proof: TermId,
+    /// The cell, the content and the part of the candidate at the count
+    /// asked, and its address there where it is a range written
+    /// `at_offset`, as it is otherwise.
+    held: Vec<Value<'r>>,
+    /// Whether the candidate's address is a range written `at_offset`.
+    by_held: bool,
+    /// Where the address asked is a range written `at_offset`, the type
+    /// asked and its arguments at the candidate's count.
+    asked: Option<(Value<'r>, Vec<Value<'r>>)>,
+}
+
+/// The candidate at a range of an array as it is at the count a request
+/// writes, where the two counts differ and 3.1 proves them equal
+/// (`lang.md` 3.2). An address that is a range written `at_offset` is read
+/// at the other count; one of the two is to be one. `None` where the two
+/// cells convert, or the candidate is not so.
+fn recount<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    request: &Request<'r>,
+    asked: &[Value<'r>],
+    held: &[Value<'r>],
+) -> Elab<'r, Option<Recount<'r>>> {
+    let ([wanted_cell, wanted_at, ..], [cell, at, content, part]) = (asked, held) else {
+        return Ok(None);
+    };
+    let (Value::Array(wanted), Value::Array(has)) = (ctx.force(wanted_cell)?, ctx.force(cell)?)
+    else {
+        return Ok(None);
+    };
+    let ((wanted_elem, count), (elem, held_count)) = (*wanted, *has);
+    if !crate::equal_types::is_known(ctx, &count)?
+        || !crate::equal_types::is_known(ctx, &held_count)?
+        || crate::call::converts_as_is(ctx, &count, &held_count)?
+        || !crate::call::converts_as_is(ctx, &wanted_elem, &elem)?
+    {
+        return Ok(None);
+    }
+    let asked_offset = crate::moves::offset_of(ctx, wanted_at)?;
+    let held_offset = crate::moves::offset_of(ctx, at)?;
+    if held_offset.is_none() && asked_offset.is_none()
+        || !crate::moves::starts_alike(ctx, wanted_at, at)?
+    {
+        return Ok(None);
+    }
+    let Some(recounted) = crate::moves::content_at(ctx, &elem, content, &count, None)? else {
+        return Ok(None);
+    };
+    let builtins = *ctx.cx().signature().builtins();
+    let (Some(nat), Some(access)) = (
+        builtins.type_con(Known::PreludeNat),
+        builtins.global(Known::MemoryAccess),
+    ) else {
+        return Ok(None);
+    };
+    let nat = Value::TypeCon(nat, ctx.cx().region().run(Vec::new()));
+    let crate::memory::Rest4::Cast(crate::memory::Along::Argument(proof)) =
+        crate::memory::same_by_proof(ctx, &count, &held_count, &nat, request.origin)?
+    else {
+        return Ok(None);
+    };
+    let at_count = Value::Array(ctx.cx().region().alloc((elem, count)));
+    let address = match &held_offset {
+        Some(offset) => crate::moves::address_at(ctx, offset, &count)?,
+        None => *at,
+    };
+    let held = vec![at_count, address, recounted, *part];
+    let asked = match asked_offset {
+        Some(offset) => {
+            let at_held = Value::Array(ctx.cx().region().alloc((wanted_elem, held_count)));
+            let mut read = vec![
+                at_held,
+                crate::moves::address_at(ctx, &offset, &held_count)?,
+            ];
+            read.extend_from_slice(&[*content, *part]);
+            let whole = crate::memory::applied(ctx, access, read.clone())?;
+            Some((whole, read))
+        }
+        None => None,
+    };
+    Ok(Some(Recount {
+        count,
+        proof,
+        held,
+        by_held: held_offset.is_some(),
+        asked,
+    }))
 }
 
 /// Whether a candidate answers a request for an `Allocation`, a `Stake` or a
@@ -3670,9 +3871,8 @@ fn no_token<'r>(
         true => crate::memory::ended_at(ctx, asked).ok().flatten(),
         false => None,
     };
-    // A range is named with the count its cut left (`lang.md` 3.2): a piece
-    // at the address asked with another count is no other address, and the
-    // error says which count to write.
+    // A piece at the address asked whose count 3.1 does not prove the one
+    // asked is no other address (`lang.md` 3.2): the error says both.
     let recount = match (full && went.is_empty(), &ended) {
         (true, None) => scan
             .candidates
@@ -3726,7 +3926,7 @@ fn no_token<'r>(
     }
     let message = match (went.is_empty(), ended, recount) {
         (true, None, Some((path, wanted, found))) => format!(
-            "no `{ty}` is in scope for {asks}: `{path}` is at that address with `{found}` cells, and the request writes `{wanted}`; two counts are compared by computation, so the range is named with the count it is held with"
+            "no `{ty}` is in scope for {asks}: `{path}` is at that address with `{found}` cells, and the request writes `{wanted}`; 3.1 does not prove the two counts equal"
         ),
         (true, Some(local), _) => format!(
             "no `{ty}` is in scope for {asks}: the cell of `{local}` ends before a call in tail position, and its accesses with it; bind what the call gives first, `x = f(...);`, and give `x`"

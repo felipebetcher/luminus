@@ -1,8 +1,9 @@
 // A callee asks the cell at `k` and the range after it, with the count of the
-// range written `truncated_difference(n, natural_sum(k, 1))`. The cut around the cell leaves the range
-// with `truncated_difference(truncated_difference(n, k), 1)` cells. The two counts are one number, but a range
-// is named with the count its cut left (lang.md 3.2, "The same address"), so
-// the request is not answered, and the error says which count to write.
+// range written `truncated_difference(n, k + 1)`. The cut around the cell leaves the range
+// with `truncated_difference(truncated_difference(n, k), 1)` cells. 3.1 proves the two counts
+// equal, so the range is the one asked, and the access is cast to the count the
+// callee writes (lang.md 3.2, "The same address"). The callee gives it back at
+// that count, and the mend at the end reads it at the count of the cut.
 
 (Pointer, Access, at_cell, at_offset) = std.memory;
 
@@ -15,5 +16,5 @@ public external look: function (
 
 public f = function (n: Natural, at: Pointer(Array(u64, n)), cells: ghost Array(u64, n), access: Access(at, cells), k: Natural, inside: k < n)
     -> (now: ghost Array(u64, n), access: Access(at, now)) {
-    look(at, k = k);   //~ ERROR LUS4018
+    look(at, k = k);
 };
