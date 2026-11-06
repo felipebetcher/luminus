@@ -29,7 +29,7 @@ hang_up = function (done: List(Event) = _, host: Host(done) = _, conn: Socket) -
 // Writes zeros over an empty buffer.
 zero = function (room: Pointer(Array(u8, 32)), access: Access(room, .Uninitialized))
     -> (cells: ghost Array(u8, 32), full: Filled(cells) = _, access: Access(room, cells)) {
-    (access = zeroed) = memory.write(at = room, access, value = [0; 32]);
+    (access = zeroed) = memory.write(at = room, value = [0; 32], access = access);
     (cells = [0; 32], access = zeroed)
 };
 
@@ -159,7 +159,7 @@ serve = async function (
                         self(accepted, read, held = .Held(group = again))
                     }
                     .Drained(group = empty_group, empty = empty) {
-                        driver.close_group(F = handle, n = 10000, at = gc, group = empty_group, empty);
+                        driver.close_group(F = handle, n = 10000, at = gc, group = empty_group, empty = empty);
                         system.close_descriptor(file = ear, open = usable);
                         open_heap();
                         memory.deallocate(at = gc, allocation = cell_alloc);
@@ -194,7 +194,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
         .No { puts(text = "parked: another count of reads gave bytes"); }
     };
     memory.deallocate(at = root);
-    driver.close(D = ring, rt = again);
+    driver.close(rt = again, D = ring);
     close_heap();
     .Ok(value = { })
 };

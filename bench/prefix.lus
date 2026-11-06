@@ -37,7 +37,7 @@ prefix = function (
         access: Access(sums, cells),
     ) {
         .Yes = i < count else { .No { (cells) } };
-        (to = value) = convert(sign = .Unsigned, width = .Bits64, x = values[i]);
+        (to = value) = convert(x = values[i], sign = .Unsigned, width = .Bits64);
         sum = total + value;
         mutable sums[i] = sum;
         self(i = i + 1, total = sum)
@@ -79,7 +79,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
         (cells = summed, filled = summed_filled) = prefix(count, values, from, from_filled, sums, cells, filled);
         at = r * 7919 % count;
         picked = sums[at];
-        (to = changed) = convert(sign = .Unsigned, width = .Bits32, x = r);
+        (to = changed) = convert(x = r, sign = .Unsigned, width = .Bits32);
         mutable values[at] = changed;
         self(r = r + 1, total = xor(a = total, b = picked).result)
     };

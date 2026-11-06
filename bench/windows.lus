@@ -38,7 +38,7 @@ starts = function (
     filled: Filled(cells),
     access: Access(values, cells),
 ) {
-    (to = wide) = convert(sign = .Unsigned, width = .Bits64, x = width);
+    (to = wide) = convert(x = width, sign = .Unsigned, width = .Bits64);
     last = size - wide;
     some: 0 < natural(last) = _;
     loop (
@@ -62,7 +62,7 @@ starts = function (
         (result = high) = shift_right(a = y, b = 33);
         offset = high % last;
         below = data.rem_below(high, last, some);
-        (to = at) = convert(sign = .Unsigned, width = .Bits32, x = offset);
+        (to = at) = convert(x = offset, sign = .Unsigned, width = .Bits32);
         value: Start(size, width) = (at);
         mutable values[i] = value;
         after = i + 1;
@@ -94,7 +94,7 @@ sums = function (
         (at = start) = table[j];
         sum: u64 = loop (i: u32 = 0, i_ok: natural(i) <= natural(width), sum: u64 = 0) {
             .Yes = i < width else { .No { sum } };
-            (to = at) = convert(sign = .Unsigned, width = .Bits64, x = start + i);
+            (to = at) = convert(x = start + i, sign = .Unsigned, width = .Bits64);
             self(i = i + 1, sum = wrapping_sum(a = sum, b = values[at]).sum)
         };
         self(j = j + 1, total = wrapping_sum(a = total, b = sum).sum)

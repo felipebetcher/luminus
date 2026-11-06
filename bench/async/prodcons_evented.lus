@@ -101,7 +101,7 @@ start = async function () -> u64 {
     };
     close_heap();
     (run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, words = words, fact = sealed, ender = ender, waiter = waiter) =
-        driver.prepare(F = produce, arguments = (at = ch, names, sender, space), fut = produce(at = ch, names, sender, space), at = child, cell);
+        driver.prepare(F = produce, arguments = (at = ch, names, sender, space), fut = produce(at = ch, names, sender, space), at = child, cell = cell);
     .Spawn(key, held = promised) = driver.spawn(at = child, sid, first, begun, seen, n, stake = whole, run, step, words, ender, waiter).await;
     (task) = driver.spawned(at = child, key, held = promised);
     (sum = total, drained = drained, items = items_back) = receive(at = ch, names, receiver, items).await;
@@ -133,7 +133,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
         .No { puts(text = "prodcons: the sum is wrong"); }
     };
     memory.deallocate(at = cell);
-    driver.close(D = evented, rt = after);
+    driver.close(rt = after, D = evented);
     close_heap();
     .Ok(value = { })
 };

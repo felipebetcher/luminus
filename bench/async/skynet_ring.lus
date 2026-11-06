@@ -89,7 +89,7 @@ mid = async function (base: u64) -> u64 {
                         self(item, sum, held = .Held(seated, group = again))
                     }
                     .Drained(group = empty_group, empty = empty) {
-                        driver.close_group(F = leaf, n = 10, at = gc, group = empty_group, empty);
+                        driver.close_group(F = leaf, n = 10, at = gc, group = empty_group, empty = empty);
                         open_heap();
                         memory.deallocate(at = gc, allocation = cell_alloc);
                         close_heap();
@@ -188,7 +188,7 @@ tree = async function () -> u64 {
                         match item < nodes {
                             .Yes { self(item, live = 0, sum, held = .Held(seated, group = empty_group)) }
                             .No {
-                                driver.close_group(F = mid, n = 10, at = gc, group = empty_group, empty);
+                                driver.close_group(F = mid, n = 10, at = gc, group = empty_group, empty = empty);
                                 open_heap();
                                 memory.deallocate(at = gc, allocation = cell_alloc);
                                 close_heap();
@@ -217,7 +217,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
         .Yes { puts(text = "skynet: the sum is right"); }
         .No { puts(text = "skynet: the sum is wrong"); }
     };
-    driver.close(D = ring, rt = after);
+    driver.close(rt = after, D = ring);
     close_heap();
     .Ok(value = { })
 };

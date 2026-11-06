@@ -93,7 +93,7 @@ many = async function (gc: Pointer(GroupCell(one, 1000000)), owned: Allocation(g
                         match item < total {
                             .Yes { self(item, live = 0, sum, held = .Held(seated, group = empty_group)) }
                             .No {
-                                driver.close_group(F = one, n = 1000000, at = gc, group = empty_group, empty);
+                                driver.close_group(F = one, n = 1000000, at = gc, group = empty_group, empty = empty);
                                 open_heap();
                                 memory.deallocate(at = gc, allocation = cell_alloc);
                                 close_heap();
@@ -125,7 +125,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
         .No { puts(text = "many: the sum is wrong"); }
     };
     memory.deallocate(at = root);
-    driver.close(D = evented, rt = again);
+    driver.close(rt = again, D = evented);
     close_heap();
     .Ok(value = { })
 };

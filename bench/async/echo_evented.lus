@@ -29,7 +29,7 @@ hang_up = function (done: List(Event) = _, host: Host(done) = _, conn: Socket) -
 // Writes zeros over an empty buffer.
 zero = function (room: Pointer(Array(u8, 32)), access: Access(room, .Uninitialized))
     -> (cells: ghost Array(u8, 32), full: Filled(cells) = _, access: Access(room, cells)) {
-    (access = zeroed) = memory.write(at = room, access, value = [0; 32]);
+    (access = zeroed) = memory.write(at = room, value = [0; 32], access = access);
     (cells = [0; 32], access = zeroed)
 };
 
@@ -60,10 +60,10 @@ handle = async function (conn: Socket) -> (served: u64, conn: Socket) {
         kept: Allocation(room) = owned,
     ) unbounded {
         (got, result = came, below = under, after = heard, full = heard_full, open = read_open, access = read_access) =
-            io.read_exact(file, size = 32, buffer = room, before = content, full, bound = driver.no_bound, open = usable, access = whole).await;
+            io.read_exact(file, size = 32, buffer = room, before = content, bound = driver.no_bound, open = usable, full = full, access = whole).await;
         .Ok = came else { .Error { (served, after = heard, open = read_open, access = read_access, allocation = kept) } };
         (result = went, open = wrote_open, access = wrote_access) =
-            io.write_all(file, size = 32, buffer = room, cells = heard, full = heard_full, count = got, within = under, bound = driver.no_bound, open = read_open, access = read_access).await;
+            io.write_all(file, size = 32, buffer = room, cells = heard, count = got, bound = driver.no_bound, open = read_open, full = heard_full, within = under, access = read_access).await;
         .Ok = went else { .Error { (served, after = heard, open = wrote_open, access = wrote_access, allocation = kept) } };
         self(served = wrapping_sum(a = served, b = 1).sum, content = heard, full = heard_full, usable = wrote_open, whole = wrote_access)
     };
@@ -183,7 +183,7 @@ serve = async function (
                         match accepted < conns {
                             .Yes { self(accepted, live = 0, closed, held = .Held(group = empty_group)) }
                             .No {
-                                driver.close_group(F = handle, n = 64, at = gc, group = empty_group, empty);
+                                driver.close_group(F = handle, n = 64, at = gc, group = empty_group, empty = empty);
                                 system.close_descriptor(file = ear, open = usable);
                                 open_heap();
                                 memory.deallocate(at = gc, allocation = cell_alloc);
@@ -220,7 +220,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
         .No { puts(text = "echo: another count of connections served"); }
     };
     memory.deallocate(at = root);
-    driver.close(D = evented, rt = again);
+    driver.close(rt = again, D = evented);
     close_heap();
     .Ok(value = { })
 };

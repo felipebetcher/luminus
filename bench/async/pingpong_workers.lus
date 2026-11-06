@@ -87,7 +87,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
         .Yes { puts(text = "pingpong: 20000 rounds"); }
         .No { puts(text = "pingpong: another count of rounds"); }
     };
-    driver.close(D = workers, rt = after);
+    driver.close(rt = after, D = workers);
     close_heap();
     .Ok(value = { })
 };

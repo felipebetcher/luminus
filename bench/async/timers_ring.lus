@@ -97,7 +97,7 @@ timers = async function (t0: Instant, gc: Pointer(GroupCell(one, 64)), owned: Al
                         match item < total {
                             .Yes { self(item, live = 0, sum, held = .Held(seated, group = empty_group)) }
                             .No {
-                                driver.close_group(F = one, n = 64, at = gc, group = empty_group, empty);
+                                driver.close_group(F = one, n = 64, at = gc, group = empty_group, empty = empty);
                                 open_heap();
                                 memory.deallocate(at = gc, allocation = cell_alloc);
                                 close_heap();
@@ -130,7 +130,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
         .No { puts(text = "timers: another count fired"); }
     };
     memory.deallocate(at = root);
-    driver.close(D = ring, rt = again);
+    driver.close(rt = again, D = ring);
     close_heap();
     .Ok(value = { })
 };

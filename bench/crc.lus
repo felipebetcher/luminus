@@ -35,7 +35,7 @@ fill_table = function (
                 .No { self(k = k + 1, c = shift_right(a = c, b = 1).result) }
             }
         };
-        (to = at) = convert(sign = .Unsigned, width = .Bits64, x = n);
+        (to = at) = convert(x = n, sign = .Unsigned, width = .Bits64);
         mutable table[at] = c;
         self(n = n + 1)
     }
@@ -54,8 +54,8 @@ crc32 = function (
 ) -> (crc: u32, read = _, look = _) {
     loop (i: u64 = 0, crc: u32 = 4294967295) {
         .Yes = i < count else { .No { (crc = xor(a = crc, b = 4294967295).result) } };
-        (to = byte) = convert(sign = .Unsigned, width = .Bits32, x = values[i]);
-        (to = at) = convert(sign = .Unsigned, width = .Bits64, x = { xor(a = crc, b = byte).result } % 256);
+        (to = byte) = convert(x = values[i], sign = .Unsigned, width = .Bits32);
+        (to = at) = convert(x = { xor(a = crc, b = byte).result } % 256, sign = .Unsigned, width = .Bits64);
         self(i = i + 1, crc = xor(a = table[at], b = shift_right(a = crc, b = 8).result).result)
     }
 };
@@ -81,8 +81,8 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     ) {
         .Yes = r < passes else { .No { (total, cells) } };
         (crc) = crc32(count, values, cells, filled, table = table.pointer, entries, full);
-        (to = wide) = convert(sign = .Unsigned, width = .Bits64, x = crc);
-        (to = byte) = convert(sign = .Unsigned, width = .Bits8, x = r % 256);
+        (to = wide) = convert(x = crc, sign = .Unsigned, width = .Bits64);
+        (to = byte) = convert(x = r % 256, sign = .Unsigned, width = .Bits8);
         mutable values[r] = byte;
         self(r = r + 1, total = wrapping_sum(a = wrapping_product(a = total, b = 31).product, b = wide).sum)
     };

@@ -135,7 +135,7 @@ public random_u8 = function (
         };
         y = next(x);
         (result = high) = shift_right(a = y, b = 56);
-        (to = value) = convert(sign = .Unsigned, width = .Bits8, x = high);
+        (to = value) = convert(x = high, sign = .Unsigned, width = .Bits8);
         mutable values[i] = value;
         after = i + 1;
         grown = length_of_append_is_sum_of_lengths(xs, .Prepend(value, .Nil));
@@ -172,7 +172,7 @@ public random_u32 = function (
         };
         y = next(x);
         (result = high) = shift_right(a = y, b = 32);
-        (to = value) = convert(sign = .Unsigned, width = .Bits32, x = high);
+        (to = value) = convert(x = high, sign = .Unsigned, width = .Bits32);
         mutable values[i] = value;
         after = i + 1;
         grown = length_of_append_is_sum_of_lengths(xs, .Prepend(value, .Nil));

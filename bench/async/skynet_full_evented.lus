@@ -89,7 +89,7 @@ n1 = async function (base: u64) -> u64 {
                         self(item, sum, held = .Held(seated, group = again))
                     }
                     .Drained(group = empty_group, empty = empty) {
-                        driver.close_group(F = leaf, n = 10, at = gc, group = empty_group, empty);
+                        driver.close_group(F = leaf, n = 10, at = gc, group = empty_group, empty = empty);
                         open_heap();
                         memory.deallocate(at = gc, allocation = cell_alloc);
                         close_heap();
@@ -173,7 +173,7 @@ n2 = async function (base: u64) -> u64 {
                         self(item, sum, held = .Held(seated, group = again))
                     }
                     .Drained(group = empty_group, empty = empty) {
-                        driver.close_group(F = n1, n = 10, at = gc, group = empty_group, empty);
+                        driver.close_group(F = n1, n = 10, at = gc, group = empty_group, empty = empty);
                         open_heap();
                         memory.deallocate(at = gc, allocation = cell_alloc);
                         close_heap();
@@ -257,7 +257,7 @@ n3 = async function (base: u64) -> u64 {
                         self(item, sum, held = .Held(seated, group = again))
                     }
                     .Drained(group = empty_group, empty = empty) {
-                        driver.close_group(F = n2, n = 10, at = gc, group = empty_group, empty);
+                        driver.close_group(F = n2, n = 10, at = gc, group = empty_group, empty = empty);
                         open_heap();
                         memory.deallocate(at = gc, allocation = cell_alloc);
                         close_heap();
@@ -341,7 +341,7 @@ n4 = async function (base: u64) -> u64 {
                         self(item, sum, held = .Held(seated, group = again))
                     }
                     .Drained(group = empty_group, empty = empty) {
-                        driver.close_group(F = n3, n = 10, at = gc, group = empty_group, empty);
+                        driver.close_group(F = n3, n = 10, at = gc, group = empty_group, empty = empty);
                         open_heap();
                         memory.deallocate(at = gc, allocation = cell_alloc);
                         close_heap();
@@ -425,7 +425,7 @@ n5 = async function (base: u64) -> u64 {
                         self(item, sum, held = .Held(seated, group = again))
                     }
                     .Drained(group = empty_group, empty = empty) {
-                        driver.close_group(F = n4, n = 10, at = gc, group = empty_group, empty);
+                        driver.close_group(F = n4, n = 10, at = gc, group = empty_group, empty = empty);
                         open_heap();
                         memory.deallocate(at = gc, allocation = cell_alloc);
                         close_heap();
@@ -509,7 +509,7 @@ tree = async function (base: u64) -> u64 {
                         self(item, sum, held = .Held(seated, group = again))
                     }
                     .Drained(group = empty_group, empty = empty) {
-                        driver.close_group(F = n5, n = 10, at = gc, group = empty_group, empty);
+                        driver.close_group(F = n5, n = 10, at = gc, group = empty_group, empty = empty);
                         open_heap();
                         memory.deallocate(at = gc, allocation = cell_alloc);
                         close_heap();
@@ -536,7 +536,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
         .Yes { puts(text = "skynet: the sum is right"); }
         .No { puts(text = "skynet: the sum is wrong"); }
     };
-    driver.close(D = evented, rt = after);
+    driver.close(rt = after, D = evented);
     close_heap();
     .Ok(value = { })
 };

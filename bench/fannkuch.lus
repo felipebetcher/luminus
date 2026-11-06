@@ -38,7 +38,7 @@ identity = function (
         access: Access(perm1, cells),
     ) {
         .Yes = i < n else { .No { (cells) } };
-        (to = item) = convert(sign = .Unsigned, width = .Bits8, x = i);
+        (to = item) = convert(x = i, sign = .Unsigned, width = .Bits8);
         mutable perm1[i] = item;
         self(i = i + 1)
     }
@@ -99,7 +99,7 @@ flips_of = function (
         filled: Filled(cells) = start_filled,
         access: Access(perm, cells),
     ) unbounded {
-        (to = k) = convert(sign = .Unsigned, width = .Bits64, x = perm[0]);
+        (to = k) = convert(x = perm[0], sign = .Unsigned, width = .Bits64);
         .No = k == 0 else { .Yes { (flips, cells) } };
         (result = half) = shift_right(a = k + 1, b = 1);
         loop (
