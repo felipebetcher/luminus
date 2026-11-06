@@ -1,0 +1,41 @@
+// A local family, `Q = pick(x)`, lives across an `await`. Its definition
+// is a term over `x`, which the state keeps, so the state holds no field of
+// it and stays at the lowest level; the step binds `Q` again to `pick(x)`
+// where it resumes (lang.md 2.5, 4.11).
+
+(Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(Pointer) = std.memory;
+(TaskCell) = std.driver;
+(inline) = std.inline;
+memory = std.memory;
+driver = std.driver;
+
+Family = function (y: u64) -> ghost Type;
+
+pick = function (x: u64) -> Family {
+    function (y: u64) -> ghost Type { x == y }
+};
+
+picked = async function (x: u64) -> u64 {
+    Q: Family = pick(x);
+    .Sleep(result = slept) = driver.sleep_until(until = 0).await;
+    same: Q(x) = .Reflexivity;
+    x
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
+    open_heap();
+    .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
+    .Some(value = (at = root)) = memory.allocate(T = TaskCell(picked, (x = 5))).made else { .None { .Error(reason = exit(status = 1)) } };
+    .Ok(value = (rt = again)) = driver.block_on(D = inline, fut = picked(x = 5), at = root, rt = here) else {
+        .Error(reason) { .Error(reason) }
+    };
+    match root.result == 5 {
+        .Yes { puts(text = "the task ended with 5"); }
+        .No { puts(text = "the task gave another result"); }
+    };
+    memory.deallocate(at = root);
+    driver.close(D = inline, rt = again);
+    close_heap();
+    .Ok(value = { })
+};
