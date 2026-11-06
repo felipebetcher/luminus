@@ -100,6 +100,48 @@ pub fn levels_of<S: Terms + ?Sized>(
     Ok(())
 }
 
+/// The levels the sorts of `roots` name outside a proof. A decided hole, an
+/// `ap` and the proof a cast is along are skipped: no rule reads a proof, and
+/// the equality a cast is along is at every level (`lang.md` 1.4, 1.5).
+///
+/// # Cost
+///
+/// One walk of the terms as a graph, each node read once.
+pub fn levels_read<S: Terms + ?Sized>(
+    store: &S,
+    signature: &Signature,
+    roots: &[TermId],
+) -> Result<BTreeSet<LevelId>, CoreError> {
+    let mut found = BTreeSet::new();
+    let mut seen: BTreeSet<TermId> = BTreeSet::new();
+    let mut todo: Vec<TermId> = roots.to_vec();
+    while let Some(id) = todo.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        let node = store.term(id).ok_or(CoreError::BadId)?;
+        match node {
+            Term::Sort(level, _) => {
+                found.insert(level);
+            }
+            Term::Decided(_) | Term::Ap(_) => {}
+            Term::Cast(range) => {
+                // From, to, the proof, the value: all but the proof.
+                let parts = store.terms(range);
+                todo.extend(
+                    parts
+                        .iter()
+                        .enumerate()
+                        .filter(|(at, _)| *at != 2)
+                        .map(|(_, &part)| part),
+                );
+            }
+            _ => each_child(store, signature, node, &mut |child| todo.push(child.term))?,
+        }
+    }
+    Ok(found)
+}
+
 /// The scheme of a definition whose check made the levels from
 /// `first_level` and the edges from `first_edge` of `graph`: `own` are its
 /// own levels, and `kept` the levels made since that some other term names,
@@ -319,6 +361,9 @@ fn rename_at<'r>(
 /// reach and the edges leaving those; when one of the new edges starts among
 /// them, the strongly connected components of what was reached.
 pub fn closes_cycle(graph: &LevelGraph, first_edge: usize) -> bool {
+    if graph.closes_through_bottom(first_edge) {
+        return true;
+    }
     let window = graph.edges().get(first_edge..).unwrap_or(&[]);
     let mut place: BTreeMap<LevelId, usize> = BTreeMap::new();
     let mut order: Vec<LevelId> = Vec::new();
@@ -361,9 +406,6 @@ pub fn closes_cycle(graph: &LevelGraph, first_edge: usize) -> bool {
     let of = |level: LevelId| place.get(&level).and_then(|&at| component.get(at).copied());
     let touched: BTreeSet<usize> = window.iter().filter_map(|edge| of(edge.from)).collect();
     inside.iter().any(|edge| {
-    if graph.closes_through_bottom(first_edge) {
-        return true;
-    }
         edge.strict
             && of(edge.from)
                 .is_some_and(|from| of(edge.to) == Some(from) && touched.contains(&from))
