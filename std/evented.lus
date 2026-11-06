@@ -1085,7 +1085,7 @@ Seat = type (thread: ThreadId) {
         laid: LaidOf(kind, asked, now),
         mail: Access(box, AskedOf(kind, now, bound)),
         fill: Name,
-        answer: Invariant(s, driver.Answer(driver.waiting(.Asking(kind, asked, bound, box)), wake, fill), .Local(thread), driver.answer_level),
+        answer: Invariant(s, driver.Answer(kind, asked, bound, box, wake, fill), .Local(thread), driver.answer_level),
         ticket: Tickets(fill, 1, 1),
     ),
 };
@@ -2488,7 +2488,7 @@ settle_asked = function (
     operation: ghost OperationOf(kind),
     bound: ghost driver.Bound,
     access: Access(box, AskedOf(kind, operation, bound)),
-    parking: driver.Parking(driver.waiting(.Asking(kind, operation, bound, box)), Parks, thread),
+    parking: driver.Parking(kind, operation, bound, box, Parks, thread),
 ) -> Result(
     (host: Host(append(_, done)), polls: Polls(held), root: Mask(thread, .Top), may: Blocking, g: ghost u64, grew: natural(f) <= natural(g), tasks: Tasks(places, g), over: u64, joiner: u64),
     Exited,
@@ -2700,7 +2700,7 @@ resume = function (
     bound: ghost driver.Bound,
     tried: Tried(kind, box, asked, bound),
     fill: Name,
-    answer: Invariant(s, driver.Answer(driver.waiting(.Asking(kind, asked, bound, box)), wake, fill), .Local(thread), driver.answer_level),
+    answer: Invariant(s, driver.Answer(kind, asked, bound, box, wake, fill), .Local(thread), driver.answer_level),
     ticket: Tickets(fill, 1, 1),
 ) -> Result(
     (host: Host(append(_, done)), polls: Polls(held), root: Mask(thread, .Top), may: Blocking, g: ghost u64, grew: natural(f) <= natural(g), tasks: Tasks(places, g), over: u64, joiner: u64),

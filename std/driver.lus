@@ -1359,31 +1359,18 @@ public YieldReply = type (asked: YieldOperation, by: Bound) {
     public Yield(bound: ghost Bound, result: Result(Unit, Stopped)): Self(.Yield, bound),
 };
 
+// The reply to a join and to a cancel names the task through the request:
+// it holds no type, so the content of an answer may hold it (lang.md 4.8).
 public JoinReply = type (asked: JoinOperation, by: Bound) {
     public Join(
-        Done: function (m: Name, w: View) -> ghost Type,
-        head: ghost Pointer(Header),
-        place: ghost Pointer(Header),
-        here: Equal(place, head),
-        given: ghost Promised(Done, head),
-        bound: ghost Bound,
         key: u64,
-        held: Promised(Done, head),
-        result: Result(Joined(head, held.waiter.id, held.lane), GaveUp(bound)),
-    ): Self(.Join(place, key, Done = Done, head = head, here = here, held = given), bound),
+        held: Promised(asked.Done, asked.head),
+        result: Result(Joined(asked.head, held.waiter.id, held.lane), GaveUp(by)),
+    ),
 };
 
 public CancelReply = type (asked: CancelOperation, by: Bound) {
-    public Cancel(
-        Done: function (m: Name, w: View) -> ghost Type,
-        head: ghost Pointer(Header),
-        place: ghost Pointer(Header),
-        here: Equal(place, head),
-        given: ghost Promised(Done, head),
-        bound: ghost Bound,
-        key: u64,
-        held: Promised(Done, head),
-    ): Self(.Cancel(place, key, Done = Done, head = head, here = here, held = given), bound),
+    public Cancel(key: u64, held: Promised(asked.Done, asked.head)),
 };
 
 public JoinNextReply = type (asked: JoinNextOperation, by: Bound) {
@@ -1426,175 +1413,116 @@ public JoinNextMail = type { public Asked(operation: JoinNextOperation, bound: B
 public CancelAllMail = type { public Asked(operation: CancelAllOperation, bound: Bound), public Replied(operation: ghost CancelAllOperation, bound: ghost Bound, reply: CancelAllReply(operation, bound)) };
 public RoomMail = type { public Asked(operation: RoomOperation, bound: Bound), public Replied(operation: ghost RoomOperation, bound: ghost Bound, reply: RoomReply(operation, bound)) };
 
-// What a task waits on, erased, by its kind: the operation, its bound, and
-// the mail it lies in. An answer is indexed by it.
-public Waiting = ghost type {
-    public Read(operation: ReadOperation, bound: Bound, box: Pointer(ReadMail)),
-    public Write(operation: WriteOperation, bound: Bound, box: Pointer(WriteMail)),
-    public Accept(operation: AcceptOperation, bound: Bound, box: Pointer(AcceptMail)),
-    public Connect(operation: ConnectOperation, bound: Bound, box: Pointer(ConnectMail)),
-    public Ready(operation: ReadyOperation, bound: Bound, box: Pointer(ReadyMail)),
-    public Notify(operation: NotifyOperation, bound: Bound, box: Pointer(NotifyMail)),
-    public Sleep(operation: SleepOperation, bound: Bound, box: Pointer(SleepMail)),
-    public Yield(operation: YieldOperation, bound: Bound, box: Pointer(YieldMail)),
-    public Spawn(operation: SpawnOperation, bound: Bound, box: Pointer(SpawnMail)),
-    public Join(operation: JoinOperation, bound: Bound, box: Pointer(JoinMail)),
-    public Cancel(operation: CancelOperation, bound: Bound, box: Pointer(CancelMail)),
-    public JoinNext(operation: JoinNextOperation, bound: Bound, box: Pointer(JoinNextMail)),
-    public CancelAll(operation: CancelAllOperation, bound: Bound, box: Pointer(CancelAllMail)),
-    public Room(operation: RoomOperation, bound: Bound, box: Pointer(RoomMail)),
+// The types of each kind, as `OperationIn`, `MailIn`, `ReplyIn` and
+// `RepliedIn` give them below, for the answer and `Parking`, which are in the
+// cycle of the spawn's operation. A definition of that cycle has one level
+// (lang.md 1.4), and those below stand at levels of their own at each
+// mention, so they are kept apart; the two read the same, and convert.
+
+public OperationIn = function (kind: OperationKind) -> Type {
+    match kind {
+        .Read { ReadOperation }
+        .Write { WriteOperation }
+        .Accept { AcceptOperation }
+        .Connect { ConnectOperation }
+        .Ready { ReadyOperation }
+        .Notify { NotifyOperation }
+        .Sleep { SleepOperation }
+        .Yield { YieldOperation }
+        .Spawn { SpawnOperation }
+        .Join { JoinOperation }
+        .Cancel { CancelOperation }
+        .JoinNext { JoinNextOperation }
+        .CancelAll { CancelAllOperation }
+        .Room { RoomOperation }
+    }
+};
+
+public MailIn = function (kind: OperationKind) -> Type {
+    match kind {
+        .Read { ReadMail }
+        .Write { WriteMail }
+        .Accept { AcceptMail }
+        .Connect { ConnectMail }
+        .Ready { ReadyMail }
+        .Notify { NotifyMail }
+        .Sleep { SleepMail }
+        .Yield { YieldMail }
+        .Spawn { SpawnMail }
+        .Join { JoinMail }
+        .Cancel { CancelMail }
+        .JoinNext { JoinNextMail }
+        .CancelAll { CancelAllMail }
+        .Room { RoomMail }
+    }
+};
+
+public ReplyIn = function (kind: OperationKind, operation: OperationIn(kind), bound: Bound) -> Type {
+    match kind {
+        .Read { ReadReply(operation, bound) }
+        .Write { WriteReply(operation, bound) }
+        .Accept { AcceptReply(operation, bound) }
+        .Connect { ConnectReply(operation, bound) }
+        .Ready { ReadyReply(operation, bound) }
+        .Notify { NotifyReply(operation, bound) }
+        .Sleep { SleepReply(operation, bound) }
+        .Yield { YieldReply(operation, bound) }
+        .Spawn { SpawnReply(operation, bound) }
+        .Join { JoinReply(operation, bound) }
+        .Cancel { CancelReply(operation, bound) }
+        .JoinNext { JoinNextReply(operation, bound) }
+        .CancelAll { CancelAllReply(operation, bound) }
+        .Room { RoomReply(operation, bound) }
+    }
+};
+
+// The content of the mail of a kind at the reply to a request.
+public RepliedIn = function (kind: OperationKind, operation: OperationIn(kind), bound: Bound, reply: ReplyIn(kind, operation, bound)) -> Content(MailIn(kind)) {
+    match kind {
+        .Read { .Initialized(.Replied(reply, operation = operation, bound = bound)) }
+        .Write { .Initialized(.Replied(reply, operation = operation, bound = bound)) }
+        .Accept { .Initialized(.Replied(reply, operation = operation, bound = bound)) }
+        .Connect { .Initialized(.Replied(reply, operation = operation, bound = bound)) }
+        .Ready { .Initialized(.Replied(reply, operation = operation, bound = bound)) }
+        .Notify { .Initialized(.Replied(reply, operation = operation, bound = bound)) }
+        .Sleep { .Initialized(.Replied(reply, operation = operation, bound = bound)) }
+        .Yield { .Initialized(.Replied(reply, operation = operation, bound = bound)) }
+        .Spawn { .Initialized(.Replied(reply, operation = operation, bound = bound)) }
+        .Join { .Initialized(.Replied(reply, operation = operation, bound = bound)) }
+        .Cancel { .Initialized(.Replied(reply, operation = operation, bound = bound)) }
+        .JoinNext { .Initialized(.Replied(reply, operation = operation, bound = bound)) }
+        .CancelAll { .Initialized(.Replied(reply, operation = operation, bound = bound)) }
+        .Room { .Initialized(.Replied(reply, operation = operation, bound = bound)) }
+    }
 };
 
 // What the invariant of an answer holds: nothing yet, or the mail of the
-// request `stop` at the reply. The step makes it at the request it hands up,
-// so its index is the request the task asked; the driver fills it, the step
-// takes it. A value held `tracked` has no tag, so two tickets of ghost state
-// say which it is: `Pending` holds the one of `wake`, which the driver takes
-// out and hands to the step, and an answered one the one of `fill`, which the
-// driver holds until it fills the answer. Each side, with its ticket in hand,
-// finds the content it expects (`pending`, `filled`).
-public Answer = tracked type (stop: Waiting, w: Name, f: Name) {
-    public Pending(asked: ghost Waiting, wake: Name, fill: Name, ticket: Tickets(wake, 1, 1)): Self(asked, wake, fill),
-    public Read(
-        operation: ghost ReadOperation,
-        bound: ghost Bound,
-        box: Pointer(ReadMail),
-        reply: ghost ReadReply(operation, bound),
-        access: Access(box, .Initialized(.Replied(reply, operation = operation, bound = bound))),
-        wake: Name,
-        fill: Name,
-        ticket: Tickets(fill, 1, 1),
-    ): Self(.Read(operation, bound, box), wake, fill),
-    public Write(
-        operation: ghost WriteOperation,
-        bound: ghost Bound,
-        box: Pointer(WriteMail),
-        reply: ghost WriteReply(operation, bound),
-        access: Access(box, .Initialized(.Replied(reply, operation = operation, bound = bound))),
-        wake: Name,
-        fill: Name,
-        ticket: Tickets(fill, 1, 1),
-    ): Self(.Write(operation, bound, box), wake, fill),
-    public Accept(
-        operation: ghost AcceptOperation,
-        bound: ghost Bound,
-        box: Pointer(AcceptMail),
-        reply: ghost AcceptReply(operation, bound),
-        access: Access(box, .Initialized(.Replied(reply, operation = operation, bound = bound))),
-        wake: Name,
-        fill: Name,
-        ticket: Tickets(fill, 1, 1),
-    ): Self(.Accept(operation, bound, box), wake, fill),
-    public Connect(
-        operation: ghost ConnectOperation,
-        bound: ghost Bound,
-        box: Pointer(ConnectMail),
-        reply: ghost ConnectReply(operation, bound),
-        access: Access(box, .Initialized(.Replied(reply, operation = operation, bound = bound))),
-        wake: Name,
-        fill: Name,
-        ticket: Tickets(fill, 1, 1),
-    ): Self(.Connect(operation, bound, box), wake, fill),
-    public Ready(
-        operation: ghost ReadyOperation,
-        bound: ghost Bound,
-        box: Pointer(ReadyMail),
-        reply: ghost ReadyReply(operation, bound),
-        access: Access(box, .Initialized(.Replied(reply, operation = operation, bound = bound))),
-        wake: Name,
-        fill: Name,
-        ticket: Tickets(fill, 1, 1),
-    ): Self(.Ready(operation, bound, box), wake, fill),
-    public Notify(
-        operation: ghost NotifyOperation,
-        bound: ghost Bound,
-        box: Pointer(NotifyMail),
-        reply: ghost NotifyReply(operation, bound),
-        access: Access(box, .Initialized(.Replied(reply, operation = operation, bound = bound))),
-        wake: Name,
-        fill: Name,
-        ticket: Tickets(fill, 1, 1),
-    ): Self(.Notify(operation, bound, box), wake, fill),
-    public Sleep(
-        operation: ghost SleepOperation,
-        bound: ghost Bound,
-        box: Pointer(SleepMail),
-        reply: ghost SleepReply(operation, bound),
-        access: Access(box, .Initialized(.Replied(reply, operation = operation, bound = bound))),
-        wake: Name,
-        fill: Name,
-        ticket: Tickets(fill, 1, 1),
-    ): Self(.Sleep(operation, bound, box), wake, fill),
-    public Yield(
-        operation: ghost YieldOperation,
-        bound: ghost Bound,
-        box: Pointer(YieldMail),
-        reply: ghost YieldReply(operation, bound),
-        access: Access(box, .Initialized(.Replied(reply, operation = operation, bound = bound))),
-        wake: Name,
-        fill: Name,
-        ticket: Tickets(fill, 1, 1),
-    ): Self(.Yield(operation, bound, box), wake, fill),
-    public Spawn(
-        operation: ghost SpawnOperation,
-        bound: ghost Bound,
-        box: Pointer(SpawnMail),
-        reply: ghost SpawnReply(operation, bound),
-        access: Access(box, .Initialized(.Replied(reply, operation = operation, bound = bound))),
-        wake: Name,
-        fill: Name,
-        ticket: Tickets(fill, 1, 1),
-    ): Self(.Spawn(operation, bound, box), wake, fill),
-    public Join(
-        operation: ghost JoinOperation,
-        bound: ghost Bound,
-        box: Pointer(JoinMail),
-        reply: ghost JoinReply(operation, bound),
-        access: Access(box, .Initialized(.Replied(reply, operation = operation, bound = bound))),
-        wake: Name,
-        fill: Name,
-        ticket: Tickets(fill, 1, 1),
-    ): Self(.Join(operation, bound, box), wake, fill),
-    public Cancel(
-        operation: ghost CancelOperation,
-        bound: ghost Bound,
-        box: Pointer(CancelMail),
-        reply: ghost CancelReply(operation, bound),
-        access: Access(box, .Initialized(.Replied(reply, operation = operation, bound = bound))),
-        wake: Name,
-        fill: Name,
-        ticket: Tickets(fill, 1, 1),
-    ): Self(.Cancel(operation, bound, box), wake, fill),
-    public JoinNext(
-        operation: ghost JoinNextOperation,
-        bound: ghost Bound,
-        box: Pointer(JoinNextMail),
-        reply: ghost JoinNextReply(operation, bound),
-        access: Access(box, .Initialized(.Replied(reply, operation = operation, bound = bound))),
-        wake: Name,
-        fill: Name,
-        ticket: Tickets(fill, 1, 1),
-    ): Self(.JoinNext(operation, bound, box), wake, fill),
-    public CancelAll(
-        operation: ghost CancelAllOperation,
-        bound: ghost Bound,
-        box: Pointer(CancelAllMail),
-        reply: ghost CancelAllReply(operation, bound),
-        access: Access(box, .Initialized(.Replied(reply, operation = operation, bound = bound))),
-        wake: Name,
-        fill: Name,
-        ticket: Tickets(fill, 1, 1),
-    ): Self(.CancelAll(operation, bound, box), wake, fill),
-    public Room(
-        operation: ghost RoomOperation,
-        bound: ghost Bound,
-        box: Pointer(RoomMail),
-        reply: ghost RoomReply(operation, bound),
-        access: Access(box, .Initialized(.Replied(reply, operation = operation, bound = bound))),
-        wake: Name,
-        fill: Name,
-        ticket: Tickets(fill, 1, 1),
-    ): Self(.Room(operation, bound, box), wake, fill),
+// request at the reply. It is indexed by the request, its kind, its
+// operation, its bound and its mail, and holds the reply and the access to
+// the mail, whose types read the request off the index: so it holds no type,
+// and the request no field of it (lang.md 4.8). The index is in pieces: the
+// answer is in one cycle of declarations with the spawn's operation, where a
+// field is typed by a `match` on a kind, but not on a request (lang.md 2.4).
+// The step makes it at the request it hands up; the driver fills it, the
+// step takes it. A value held `tracked` has no tag, so two tickets of ghost
+// state say which it is: `Pending` holds the one of `wake`, which the driver
+// takes out and hands to the step, and a filled one the one of `fill`, which
+// the driver holds until it fills the answer. Each side, with its ticket in
+// hand, finds the content it expects (`pending`, `filled`).
+public Answer = tracked type (
+    kind: OperationKind,
+    operation: ghost OperationIn(kind),
+    bound: Bound,
+    box: Pointer(MailIn(kind)),
+    w: Name,
+    f: Name,
+) {
+    public Pending(ticket: Tickets(w, 1, 1)),
+    public Replied(
+        reply: ghost ReplyIn(kind, operation, bound),
+        access: Access(box, RepliedIn(kind, operation, bound, reply)),
+        ticket: Tickets(f, 1, 1),
+    ),
 };
 
 // The level of the invariant of an answer: a reply reaches no Mask.
@@ -1606,7 +1534,10 @@ public answer_level: Natural = 1;
 // Both invariants are of the thread that steps the task, which steps it
 // again.
 public Parking = type (
-    stop: Waiting,
+    kind: OperationKind,
+    operation: ghost OperationIn(kind),
+    bound: Bound,
+    box: Pointer(MailIn(kind)),
     Parked: function (m: Name, s: Name, wake: Name, thread: ThreadId) -> ghost Type,
     thread: ThreadId,
 ) {
@@ -1614,7 +1545,7 @@ public Parking = type (
         s: Name,
         wake: Name,
         fill: Name,
-        answer: Invariant(s, Answer(stop, wake, fill), .Local(thread), answer_level),
+        answer: Invariant(s, Answer(kind, operation, bound, box, wake, fill), .Local(thread), answer_level),
         half: Stake(s, 1/2),
         ticket: Tickets(fill, 1, 1),
         m: Name,
@@ -1635,20 +1566,20 @@ public Stepped = type (
     // `wake`, where it is not 0, is the key of a task to wake: a member's
     // group's `waiter` at its end (lang.md 4.11).
     public Ended(wake: u64, task: Joinable(Done)),
-    public WaitRead(operation: ghost ReadOperation, bound: ghost Bound, box: Pointer(ReadMail), access: Access(box, .Initialized(.Asked(operation, bound))), parking: Parking(.Read(operation, bound, box), Parked, thread)),
-    public WaitWrite(operation: ghost WriteOperation, bound: ghost Bound, box: Pointer(WriteMail), access: Access(box, .Initialized(.Asked(operation, bound))), parking: Parking(.Write(operation, bound, box), Parked, thread)),
-    public WaitAccept(operation: ghost AcceptOperation, bound: ghost Bound, box: Pointer(AcceptMail), access: Access(box, .Initialized(.Asked(operation, bound))), parking: Parking(.Accept(operation, bound, box), Parked, thread)),
-    public WaitConnect(operation: ghost ConnectOperation, bound: ghost Bound, box: Pointer(ConnectMail), access: Access(box, .Initialized(.Asked(operation, bound))), parking: Parking(.Connect(operation, bound, box), Parked, thread)),
-    public WaitReady(operation: ghost ReadyOperation, bound: ghost Bound, box: Pointer(ReadyMail), access: Access(box, .Initialized(.Asked(operation, bound))), parking: Parking(.Ready(operation, bound, box), Parked, thread)),
-    public WaitNotify(operation: ghost NotifyOperation, bound: ghost Bound, box: Pointer(NotifyMail), access: Access(box, .Initialized(.Asked(operation, bound))), parking: Parking(.Notify(operation, bound, box), Parked, thread)),
-    public WaitSleep(operation: ghost SleepOperation, bound: ghost Bound, box: Pointer(SleepMail), access: Access(box, .Initialized(.Asked(operation, bound))), parking: Parking(.Sleep(operation, bound, box), Parked, thread)),
-    public WaitYield(operation: ghost YieldOperation, bound: ghost Bound, box: Pointer(YieldMail), access: Access(box, .Initialized(.Asked(operation, bound))), parking: Parking(.Yield(operation, bound, box), Parked, thread)),
-    public WaitSpawn(operation: ghost SpawnOperation, bound: ghost Bound, box: Pointer(SpawnMail), access: Access(box, .Initialized(.Asked(operation, bound))), parking: Parking(.Spawn(operation, bound, box), Parked, thread)),
-    public WaitJoin(operation: ghost JoinOperation, bound: ghost Bound, box: Pointer(JoinMail), access: Access(box, .Initialized(.Asked(operation, bound))), parking: Parking(.Join(operation, bound, box), Parked, thread)),
-    public WaitCancel(operation: ghost CancelOperation, bound: ghost Bound, box: Pointer(CancelMail), access: Access(box, .Initialized(.Asked(operation, bound))), parking: Parking(.Cancel(operation, bound, box), Parked, thread)),
-    public WaitJoinNext(operation: ghost JoinNextOperation, bound: ghost Bound, box: Pointer(JoinNextMail), access: Access(box, .Initialized(.Asked(operation, bound))), parking: Parking(.JoinNext(operation, bound, box), Parked, thread)),
-    public WaitCancelAll(operation: ghost CancelAllOperation, bound: ghost Bound, box: Pointer(CancelAllMail), access: Access(box, .Initialized(.Asked(operation, bound))), parking: Parking(.CancelAll(operation, bound, box), Parked, thread)),
-    public WaitRoom(operation: ghost RoomOperation, bound: ghost Bound, box: Pointer(RoomMail), access: Access(box, .Initialized(.Asked(operation, bound))), parking: Parking(.Room(operation, bound, box), Parked, thread)),
+    public WaitRead(operation: ghost ReadOperation, bound: ghost Bound, box: Pointer(ReadMail), access: Access(box, .Initialized(.Asked(operation, bound))), parking: Parking(.Read, operation, bound, box, Parked, thread)),
+    public WaitWrite(operation: ghost WriteOperation, bound: ghost Bound, box: Pointer(WriteMail), access: Access(box, .Initialized(.Asked(operation, bound))), parking: Parking(.Write, operation, bound, box, Parked, thread)),
+    public WaitAccept(operation: ghost AcceptOperation, bound: ghost Bound, box: Pointer(AcceptMail), access: Access(box, .Initialized(.Asked(operation, bound))), parking: Parking(.Accept, operation, bound, box, Parked, thread)),
+    public WaitConnect(operation: ghost ConnectOperation, bound: ghost Bound, box: Pointer(ConnectMail), access: Access(box, .Initialized(.Asked(operation, bound))), parking: Parking(.Connect, operation, bound, box, Parked, thread)),
+    public WaitReady(operation: ghost ReadyOperation, bound: ghost Bound, box: Pointer(ReadyMail), access: Access(box, .Initialized(.Asked(operation, bound))), parking: Parking(.Ready, operation, bound, box, Parked, thread)),
+    public WaitNotify(operation: ghost NotifyOperation, bound: ghost Bound, box: Pointer(NotifyMail), access: Access(box, .Initialized(.Asked(operation, bound))), parking: Parking(.Notify, operation, bound, box, Parked, thread)),
+    public WaitSleep(operation: ghost SleepOperation, bound: ghost Bound, box: Pointer(SleepMail), access: Access(box, .Initialized(.Asked(operation, bound))), parking: Parking(.Sleep, operation, bound, box, Parked, thread)),
+    public WaitYield(operation: ghost YieldOperation, bound: ghost Bound, box: Pointer(YieldMail), access: Access(box, .Initialized(.Asked(operation, bound))), parking: Parking(.Yield, operation, bound, box, Parked, thread)),
+    public WaitSpawn(operation: ghost SpawnOperation, bound: ghost Bound, box: Pointer(SpawnMail), access: Access(box, .Initialized(.Asked(operation, bound))), parking: Parking(.Spawn, operation, bound, box, Parked, thread)),
+    public WaitJoin(operation: ghost JoinOperation, bound: ghost Bound, box: Pointer(JoinMail), access: Access(box, .Initialized(.Asked(operation, bound))), parking: Parking(.Join, operation, bound, box, Parked, thread)),
+    public WaitCancel(operation: ghost CancelOperation, bound: ghost Bound, box: Pointer(CancelMail), access: Access(box, .Initialized(.Asked(operation, bound))), parking: Parking(.Cancel, operation, bound, box, Parked, thread)),
+    public WaitJoinNext(operation: ghost JoinNextOperation, bound: ghost Bound, box: Pointer(JoinNextMail), access: Access(box, .Initialized(.Asked(operation, bound))), parking: Parking(.JoinNext, operation, bound, box, Parked, thread)),
+    public WaitCancelAll(operation: ghost CancelAllOperation, bound: ghost Bound, box: Pointer(CancelAllMail), access: Access(box, .Initialized(.Asked(operation, bound))), parking: Parking(.CancelAll, operation, bound, box, Parked, thread)),
+    public WaitRoom(operation: ghost RoomOperation, bound: ghost Bound, box: Pointer(RoomMail), access: Access(box, .Initialized(.Asked(operation, bound))), parking: Parking(.Room, operation, bound, box, Parked, thread)),
 };
 
 
@@ -1747,31 +1678,10 @@ public SpawnOperation = type {
     ),
 };
 
+// The reply to a spawn names the task's families through the request: it
+// holds no type, so the content of an answer may hold it (lang.md 4.8).
 public SpawnReply = type (asked: SpawnOperation, by: Bound) {
-    public Spawn(
-        size: Natural,
-        cell: ghost Pointer(Array(u8, size)),
-        n: Name,
-        sid: Name,
-        first: Write,
-        Done: function (m: Name, w: View) -> ghost Type,
-        run: ghost RunOf(cell, n, view(first), Done),
-        Parked: function (m: Name, s: Name, wake: Name, thread: ThreadId) -> ghost Type,
-        step: ghost StepOf(cell, n, view(first), Done, Parked),
-        given: ghost Stake(n, 1),
-        head: ghost Pointer(Header),
-        begun: ghost Cell(head.link.pointer, sid, start_rule, 0, first),
-        seen: ghost Seen(head.link.pointer, sid, 1),
-        lent: ghost Words(head),
-        ender: ghost Ender(Done, head.waiter.pointer),
-        waiter: ghost Waiter(Done, head.waiter.pointer),
-        bound: ghost Bound,
-        key: u64,
-        held: Promised(Done, head),
-    ): Self(
-        .Spawn(cell, run, step, head, size = size, n = n, sid = sid, first = first, Done = Done, Parked = Parked, stake = given, begun = begun, seen = seen, words = lent, ender = ender, waiter = waiter),
-        bound,
-    ),
+    public Spawn(key: u64, held: Promised(asked.Done, asked.head)),
 };
 
 // One operation, with the tokens it needs, as a program writes it in a
@@ -1952,24 +1862,12 @@ public RepliedOf = function (kind: OperationKind, operation: OperationOf(kind), 
 // facts of a driver name a stop by it.
 public Asking = ghost type { public Asking(kind: OperationKind, operation: OperationOf(kind), bound: Bound, box: Pointer(MailOf(kind))) };
 
-// The same stop, by its kind, as an answer is indexed.
-public waiting = function (asked: Asking) -> Waiting {
-    .Asking(kind, operation, bound, box) = asked;
-    match kind {
-        .Read { .Read(operation, bound, box) }
-        .Write { .Write(operation, bound, box) }
-        .Accept { .Accept(operation, bound, box) }
-        .Connect { .Connect(operation, bound, box) }
-        .Ready { .Ready(operation, bound, box) }
-        .Notify { .Notify(operation, bound, box) }
-        .Sleep { .Sleep(operation, bound, box) }
-        .Yield { .Yield(operation, bound, box) }
-        .Spawn { .Spawn(operation, bound, box) }
-        .Join { .Join(operation, bound, box) }
-        .Cancel { .Cancel(operation, bound, box) }
-        .JoinNext { .JoinNext(operation, bound, box) }
-        .CancelAll { .CancelAll(operation, bound, box) }
-        .Room { .Room(operation, bound, box) }
+// The answer at what a state awaits: at its request, or none where it
+// awaits nothing. A spawned task keeps the fact of its answer at this.
+public AnswerAt = function (stop: Option(Asking), w: Name, f: Name) -> tracked Type {
+    match stop {
+        .Some(value = want) { Answer(want.kind, want.operation, want.bound, want.box, w, f) }
+        .None { Empty }
     }
 };
 
@@ -3064,9 +2962,11 @@ public Closed = tracked type (F: Machine = _, arguments: ghost F.Arguments = _, 
 };
 
 // What a spawned task keeps between two steps on a driver that steps it: the
-// cell as `Started` holds it, at the state it stopped in, which asked the
-// request that the answer `s` is at, with a half of the Stake of that answer.
-// The other half is the driver's, which fills the answer.
+// cell as `Started` holds it, at the state it stopped in, and the fact of the
+// answer `s` at what that state awaits, with a half of the Stake of that
+// answer. The other half is the driver's, which fills the answer. The
+// request is read off the state and is no field: it holds the families of a
+// spawn, and a content holds no type (lang.md 4.8).
 public Asleep = tracked type (F: Machine = _, arguments: ghost F.Arguments = _, at: Pointer(TaskCell(F, arguments)), s: Name, wake: Name, thread: ThreadId) {
     public Asleep(
         shell: Shell(at, .Uninitialized),
@@ -3077,10 +2977,8 @@ public Asleep = tracked type (F: Machine = _, arguments: ghost F.Arguments = _, 
         frame: Shell(at.frame.pointer, .Uninitialized),
         state: ghost F.State(arguments),
         own: Own(F, arguments, at.frame.pointer, at.result.pointer, state),
-        want: ghost Asking,
-        asks: F.Awaiting(arguments, at.frame.pointer, state) == .Some(value = want),
         fill: Name,
-        answer: Invariant(s, Answer(waiting(want), wake, fill), .Local(thread), answer_level),
+        answer: Invariant(s, AnswerAt(F.Awaiting(arguments, at.frame.pointer, state), wake, fill), .Local(thread), answer_level),
         half: Stake(s, 1/2),
         did: List(Event),
         host: Host(did),
@@ -4542,183 +4440,80 @@ public make_run = function (
 // The answer, once the step that holds the ticket of `wake` took it: filled,
 // since the content holds that ticket only while it is pending.
 filled = tracked function (
-    want: Asking,
+    kind: ghost OperationKind,
+    operation: ghost OperationOf(kind),
+    bound: ghost Bound,
+    box: ghost Pointer(MailOf(kind)),
     wake: Name,
     fill: Name,
     ticket: Tickets(wake, 1, 1),
-    inside: Answer(waiting(want), wake, fill),
-) -> (reply: ghost ReplyOf(want.kind, want.operation, want.bound), access: Access(want.box, RepliedOf(want.kind, want.operation, want.bound, reply))) {
-    .Asking(kind, operation, bound, box) = want;
-    match kind {
-        .Read {
-            match inside {
-                .Pending(ticket = other) { match twice(one = ticket, other = other) { } }
-                .Read(reply = r, access = full, ticket = spent) {
-                    logical.forget(own = spent);
-                    logical.forget(own = ticket);
-                    (reply = r, access = full)
-                }
-            }
-        }
-        .Write {
-            match inside {
-                .Pending(ticket = other) { match twice(one = ticket, other = other) { } }
-                .Write(reply = r, access = full, ticket = spent) {
-                    logical.forget(own = spent);
-                    logical.forget(own = ticket);
-                    (reply = r, access = full)
-                }
-            }
-        }
-        .Accept {
-            match inside {
-                .Pending(ticket = other) { match twice(one = ticket, other = other) { } }
-                .Accept(reply = r, access = full, ticket = spent) {
-                    logical.forget(own = spent);
-                    logical.forget(own = ticket);
-                    (reply = r, access = full)
-                }
-            }
-        }
-        .Connect {
-            match inside {
-                .Pending(ticket = other) { match twice(one = ticket, other = other) { } }
-                .Connect(reply = r, access = full, ticket = spent) {
-                    logical.forget(own = spent);
-                    logical.forget(own = ticket);
-                    (reply = r, access = full)
-                }
-            }
-        }
-        .Ready {
-            match inside {
-                .Pending(ticket = other) { match twice(one = ticket, other = other) { } }
-                .Ready(reply = r, access = full, ticket = spent) {
-                    logical.forget(own = spent);
-                    logical.forget(own = ticket);
-                    (reply = r, access = full)
-                }
-            }
-        }
-        .Notify {
-            match inside {
-                .Pending(ticket = other) { match twice(one = ticket, other = other) { } }
-                .Notify(reply = r, access = full, ticket = spent) {
-                    logical.forget(own = spent);
-                    logical.forget(own = ticket);
-                    (reply = r, access = full)
-                }
-            }
-        }
-        .Sleep {
-            match inside {
-                .Pending(ticket = other) { match twice(one = ticket, other = other) { } }
-                .Sleep(reply = r, access = full, ticket = spent) {
-                    logical.forget(own = spent);
-                    logical.forget(own = ticket);
-                    (reply = r, access = full)
-                }
-            }
-        }
-        .Yield {
-            match inside {
-                .Pending(ticket = other) { match twice(one = ticket, other = other) { } }
-                .Yield(reply = r, access = full, ticket = spent) {
-                    logical.forget(own = spent);
-                    logical.forget(own = ticket);
-                    (reply = r, access = full)
-                }
-            }
-        }
-        .Spawn {
-            match inside {
-                .Pending(ticket = other) { match twice(one = ticket, other = other) { } }
-                .Spawn(reply = r, access = full, ticket = spent) {
-                    logical.forget(own = spent);
-                    logical.forget(own = ticket);
-                    (reply = r, access = full)
-                }
-            }
-        }
-        .Join {
-            match inside {
-                .Pending(ticket = other) { match twice(one = ticket, other = other) { } }
-                .Join(reply = r, access = full, ticket = spent) {
-                    logical.forget(own = spent);
-                    logical.forget(own = ticket);
-                    (reply = r, access = full)
-                }
-            }
-        }
-        .Cancel {
-            match inside {
-                .Pending(ticket = other) { match twice(one = ticket, other = other) { } }
-                .Cancel(reply = r, access = full, ticket = spent) {
-                    logical.forget(own = spent);
-                    logical.forget(own = ticket);
-                    (reply = r, access = full)
-                }
-            }
-        }
-        .JoinNext {
-            match inside {
-                .Pending(ticket = other) { match twice(one = ticket, other = other) { } }
-                .JoinNext(reply = r, access = full, ticket = spent) {
-                    logical.forget(own = spent);
-                    logical.forget(own = ticket);
-                    (reply = r, access = full)
-                }
-            }
-        }
-        .CancelAll {
-            match inside {
-                .Pending(ticket = other) { match twice(one = ticket, other = other) { } }
-                .CancelAll(reply = r, access = full, ticket = spent) {
-                    logical.forget(own = spent);
-                    logical.forget(own = ticket);
-                    (reply = r, access = full)
-                }
-            }
-        }
-        .Room {
-            match inside {
-                .Pending(ticket = other) { match twice(one = ticket, other = other) { } }
-                .Room(reply = r, access = full, ticket = spent) {
-                    logical.forget(own = spent);
-                    logical.forget(own = ticket);
-                    (reply = r, access = full)
-                }
-            }
+    inside: Answer(kind, operation, bound, box, wake, fill),
+) -> (reply: ghost ReplyOf(kind, operation, bound), access: Access(box, RepliedOf(kind, operation, bound, reply))) {
+    match inside {
+        .Pending(ticket = other) { match twice(one = ticket, other = other) { } }
+        .Replied(reply = r, access = full, ticket = spent) {
+            logical.forget(own = spent);
+            logical.forget(own = ticket);
+            (reply = r, access = full)
         }
     }
+};
+
+// What a state awaits, where it holds an answer: a request, since there is
+// no answer at a state that awaits nothing.
+asked_of = function (stop: Option(Asking) = _, wake: Name = _, fill: Name = _, inside: ghost AnswerAt(stop, wake, fill))
+    -> (want: Asking, same: stop == .Some(value = want)) {
+    match stop {
+        .Some(value = want) { (want, .Reflexivity) }
+        .None { match inside { } }
+    }
+};
+
+// The answer at what a state awaits, at the request it awaits.
+answer_from = tracked function (
+    stop: Option(Asking),
+    want: Asking,
+    same: stop == .Some(value = want),
+    wake: Name,
+    fill: Name,
+    inside: AnswerAt(stop, wake, fill),
+) -> (inside: Answer(want.kind, want.operation, want.bound, want.box, wake, fill)) {
+    .Reflexivity = same;
+    (inside)
+};
+
+// The fact of an answer at a request, as the fact at a state that awaits
+// that request.
+answer_as = function (
+    stop: Option(Asking) = _,
+    want: Asking = _,
+    same: stop == .Some(value = want),
+    s: Name = _,
+    wake: Name = _,
+    fill: Name = _,
+    thread: ThreadId = _,
+    fact: Invariant(s, Answer(want.kind, want.operation, want.bound, want.box, wake, fill), .Local(thread), answer_level),
+) -> (fact: Invariant(s, AnswerAt(stop, wake, fill), .Local(thread), answer_level)) {
+    .Reflexivity = same;
+    (fact)
 };
 
 // The answer, once the driver that holds the ticket of `fill` opened it:
 // pending, since the content holds that ticket only once it is filled. It
 // gives the ticket of `wake`, which the driver hands to the step.
 pending = tracked function (
-    stop: Waiting,
+    kind: ghost OperationKind,
+    operation: ghost OperationOf(kind),
+    bound: ghost Bound,
+    box: ghost Pointer(MailOf(kind)),
     wake: Name,
     fill: Name,
     ticket: Tickets(fill, 1, 1),
-    inside: Answer(stop, wake, fill),
+    inside: Answer(kind, operation, bound, box, wake, fill),
 ) -> (ticket: Tickets(fill, 1, 1), waking: Tickets(wake, 1, 1)) {
     match inside {
         .Pending(ticket = w) { (ticket = ticket, waking = w) }
-        .Read(ticket = other) { match twice(one = ticket, other = other) { } }
-        .Write(ticket = other) { match twice(one = ticket, other = other) { } }
-        .Accept(ticket = other) { match twice(one = ticket, other = other) { } }
-        .Connect(ticket = other) { match twice(one = ticket, other = other) { } }
-        .Ready(ticket = other) { match twice(one = ticket, other = other) { } }
-        .Notify(ticket = other) { match twice(one = ticket, other = other) { } }
-        .Sleep(ticket = other) { match twice(one = ticket, other = other) { } }
-        .Yield(ticket = other) { match twice(one = ticket, other = other) { } }
-        .Spawn(ticket = other) { match twice(one = ticket, other = other) { } }
-        .Join(ticket = other) { match twice(one = ticket, other = other) { } }
-        .Cancel(ticket = other) { match twice(one = ticket, other = other) { } }
-        .JoinNext(ticket = other) { match twice(one = ticket, other = other) { } }
-        .CancelAll(ticket = other) { match twice(one = ticket, other = other) { } }
-        .Room(ticket = other) { match twice(one = ticket, other = other) { } }
+        .Replied(ticket = other) { match twice(one = ticket, other = other) { } }
     }
 };
 
@@ -4733,23 +4528,8 @@ answered = tracked function (
     fill: Name,
     access: Access(box, RepliedOf(kind, operation, bound, reply)),
     ticket: Tickets(fill, 1, 1),
-) -> (inside: Answer(waiting(.Asking(kind, operation, bound, box)), wake, fill)) {
-    match kind {
-        .Read { (inside = .Read(box, access = access, ticket = ticket)) }
-        .Write { (inside = .Write(box, access = access, ticket = ticket)) }
-        .Accept { (inside = .Accept(box, access = access, ticket = ticket)) }
-        .Connect { (inside = .Connect(box, access = access, ticket = ticket)) }
-        .Ready { (inside = .Ready(box, access = access, ticket = ticket)) }
-        .Notify { (inside = .Notify(box, access = access, ticket = ticket)) }
-        .Sleep { (inside = .Sleep(box, access = access, ticket = ticket)) }
-        .Yield { (inside = .Yield(box, access = access, ticket = ticket)) }
-        .Spawn { (inside = .Spawn(box, access = access, ticket = ticket)) }
-        .Join { (inside = .Join(box, access = access, ticket = ticket)) }
-        .Cancel { (inside = .Cancel(box, access = access, ticket = ticket)) }
-        .JoinNext { (inside = .JoinNext(box, access = access, ticket = ticket)) }
-        .CancelAll { (inside = .CancelAll(box, access = access, ticket = ticket)) }
-        .Room { (inside = .Room(box, access = access, ticket = ticket)) }
-    }
+) -> (inside: Answer(kind, operation, bound, box, wake, fill)) {
+    (inside = .Replied(reply = reply, access = access, ticket = ticket))
 };
 
 // What the driver does with a reply: writes it into the mail of the task
@@ -4766,7 +4546,7 @@ public answer = function (
     wake: Name,
     fill: Name,
     thread: ThreadId,
-    fact: Invariant(s, Answer(waiting(.Asking(kind, operation, bound, box)), wake, fill), .Local(thread), answer_level),
+    fact: Invariant(s, Answer(kind, operation, bound, box, wake, fill), .Local(thread), answer_level),
     half: Stake(s, 1/2),
     ticket: Tickets(fill, 1, 1),
     empty: Access(box, .Uninitialized),
@@ -4794,7 +4574,7 @@ public answer_written = tracked function (
     wake: Name,
     fill: Name,
     thread: ThreadId,
-    fact: Invariant(s, Answer(waiting(.Asking(kind, operation, bound, box)), wake, fill), .Local(thread), answer_level),
+    fact: Invariant(s, Answer(kind, operation, bound, box, wake, fill), .Local(thread), answer_level),
     half: Stake(s, 1/2),
     ticket: Tickets(fill, 1, 1),
     access: Access(box, RepliedOf(kind, operation, bound, reply)),
@@ -4818,7 +4598,7 @@ stepped_at = function (
     bound: ghost Bound,
     box: Pointer(MailOf(kind)),
     access: Access(box, AskedOf(kind, operation, bound)),
-    parking: Parking(waiting(.Asking(kind, operation, bound, box)), Parked, thread),
+    parking: Parking(kind, operation, bound, box, Parked, thread),
 ) -> Stepped(Done, Parked, thread) {
     match kind {
         .Read { .WaitRead(box, operation = operation, bound = bound, access = access, parking = parking) }
@@ -4898,7 +4678,7 @@ stepped_from = function (
             (name = wake, token = waking) = logical.start(law = mutex.issued(1), state = 1);
             (name = fill, token = filling) = logical.start(law = mutex.issued(1), state = 1);
             (name = s, handle = answer, left = whole) = invariant.create(
-                P = function (name) { Answer(waiting(.Asking(kind, operation, bound, box)), wake, fill) },
+                P = function (name) { Answer(kind, operation, bound, box, wake, fill) },
                 Left = function (name) { Stake(name, 1) },
                 Kept = (ticket: Tickets(wake, 1, 1)),
                 kind = .Local(thread),
@@ -4906,13 +4686,15 @@ stepped_from = function (
                 kept = (ticket = waking),
                 fill = function (kept = (ticket = t)) { (inside = .Pending(ticket = t)) },
             );
+            // The task keeps the answer at what its state awaits.
+            (fact = kept_answer) = answer_as(told, answer);
             (held = kept) = slept_at(
                 at = at,
                 back = cell,
                 s = s,
                 wake = wake,
                 is = is,
-                held = .Asleep(state = later, own = (filled = f, result = r, slots = k), want = .Asking(kind, operation, bound, box), asks = told, fill = fill, answer = answer, host = ran),
+                held = .Asleep(state = later, own = (filled = f, result = r, slots = k), fill = fill, answer = kept_answer, host = ran),
             );
             (name = m, handle = parked, left = again) = invariant.create(
                 P = function (name) { Asleep(at, s, wake, thread) },
@@ -4989,9 +4771,11 @@ step_task = function (
         }
         .Again(half = theirs, ticket = waking, parked = kept_fact, stake = whole) {
             (inside = kept) = invariant.cancel(handle = kept_fact, stake = whole);
-            (held = .Asleep(shell = sh, header = hd, bits = b, run = word_run, aligned = run_aligned, frame = fr, state = now, own = tokens, want = asked, asks = told, answer = answer, half = mine, did = did, host = child)) =
+            (held = .Asleep(shell = sh, header = hd, bits = b, run = word_run, aligned = run_aligned, frame = fr, state = now, own = tokens, answer = answer, half = mine, did = did, host = child)) =
                 asleep_at(at = at, back = cell, is = e, held = kept);
-            (inside = given) = invariant.cancel(handle = answer);
+            (inside = at_state) = invariant.cancel(handle = answer);
+            (asked, told) = asked_of(at_state);
+            (inside = given) = answer_from(same = told, inside = at_state);
             (reply = got, access = full) = filled(ticket = waking, inside = given);
             stepped_from(
                 cell,
@@ -6825,10 +6609,8 @@ public MemberAsleep = tracked type (
         frame: Shell(cell.frame.pointer, .Uninitialized, T = Frame(F.State(arguments), F.Slots(arguments))),
         state: ghost F.State(arguments),
         own: Own(F, arguments, cell.frame.pointer, cell.result.pointer, state),
-        want: ghost Asking,
-        asks: F.Awaiting(arguments, cell.frame.pointer, state) == .Some(value = want),
         fill: Name,
-        answer: Invariant(s, Answer(waiting(want), wake, fill), .Local(thread), answer_level),
+        answer: Invariant(s, AnswerAt(F.Awaiting(arguments, cell.frame.pointer, state), wake, fill), .Local(thread), answer_level),
         half: Stake(s, 1/2),
         did: List(Event),
         host: Host(did),
@@ -8464,7 +8246,7 @@ member_stepped_from = function (
             (name = wake, token = waking) = logical.start(law = mutex.issued(1), state = 1);
             (name = fill, token = filling) = logical.start(law = mutex.issued(1), state = 1);
             (name = s, handle = answer, left = whole) = invariant.create(
-                P = function (name) { Answer(waiting(.Asking(kind, operation, bound, box)), wake, fill) },
+                P = function (name) { Answer(kind, operation, bound, box, wake, fill) },
                 Left = function (name) { Stake(name, 1) },
                 Kept = (ticket: Tickets(wake, 1, 1)),
                 kind = .Local(thread),
@@ -8472,6 +8254,8 @@ member_stepped_from = function (
                 kept = (ticket = waking),
                 fill = function (kept = (ticket = t)) { (inside = .Pending(ticket = t)) },
             );
+            // The member keeps the answer at what its state awaits.
+            (fact = kept_answer) = answer_as(told, answer);
             (held = kept) = member_slept_at(
                 cell = cell,
                 back = seat,
@@ -8485,10 +8269,8 @@ member_stepped_from = function (
                     frame = frame,
                     state = later,
                     own = (filled = f, result = r, slots = k),
-                    want = .Asking(kind, operation, bound, box),
-                    asks = told,
                     fill = fill,
-                    answer = answer,
+                    answer = kept_answer,
                     host = ran,
                     words = words,
                     right = right,
@@ -8582,8 +8364,6 @@ step_member = function (
                 frame = fr,
                 state = now,
                 own = tokens,
-                want = asked,
-                asks = told,
                 answer = answer,
                 half = mine,
                 did = did,
@@ -8591,7 +8371,9 @@ step_member = function (
                 words = shared,
                 right = part_right,
             )) = member_asleep_at(cell = cell, back = seat, is = e, held = kept);
-            (inside = given) = invariant.cancel(handle = answer);
+            (inside = at_state) = invariant.cancel(handle = answer);
+            (asked, told) = asked_of(at_state);
+            (inside = given) = answer_from(same = told, inside = at_state);
             (reply = got, access = full) = filled(ticket = waking, inside = given);
             member_stepped_from(
                 seat,
