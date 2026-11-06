@@ -111,6 +111,7 @@ pub fn check_positivity<S: Terms>(
                     skip_params: false,
                     scope: scope.clone(),
                     walking: Vec::new(),
+                    opening: Vec::new(),
                     strict: None,
                     inside: Vec::new(),
                     tables: std::mem::take(&mut tables),
@@ -296,6 +297,9 @@ struct Walker<'k, 'a, S: Terms> {
     scope: BTreeMap<u32, InScope>,
     /// The stuck `match`es whose branches the walk stands in.
     walking: Vec<MatchId>,
+    /// The definitions the walk is reading as what they compute, inside an
+    /// argument of a declared former that is no `Type`.
+    opening: Vec<GlobalId>,
     /// Set while the walk reads what may not hold a self because it chooses
     /// a branch of a stuck `match`: the variables whose type holds what the
     /// walk asks about. A constructor of a self, and a global whose type or
@@ -342,6 +346,29 @@ impl<S: Terms> Walker<'_, '_, S> {
         value
     }
 
+    /// The definition a head names, where an argument of a declared former
+    /// that is no `Type` opens it: it has a body that reaches the cycle, and
+    /// is not being opened already.
+    fn opens(&mut self, head: TermId) -> Result<Option<GlobalId>, Refusal> {
+        let Some(Term::Global(id)) = self.store().term(head) else {
+            return Ok(None);
+        };
+        Ok(self.opens_global(id)?.then_some(id))
+    }
+
+    /// [`Walker::opens`] of a global.
+    fn opens_global(&mut self, id: GlobalId) -> Result<bool, Refusal> {
+        Ok(self.skip_params
+            && self.strict.is_none()
+            && !self.opening.contains(&id)
+            && self
+                .kernel
+                .signature
+                .global(id)
+                .is_some_and(|decl| decl.body.is_some())
+            && self.reaches(id)?)
+    }
+
     fn enter(&mut self, term: Option<TermId>) -> Result<(), Refusal> {
         if !self.depth.enter() {
             let origin = term
@@ -380,6 +407,22 @@ impl<S: Terms> Walker<'_, '_, S> {
             .store()
             .term(term)
             .ok_or_else(|| self.malformed(term))?;
+        // In an argument of a declared former that is no `Type`, a definition
+        // applied whose body reaches the cycle is read as what it computes: a
+        // `match` it stops at is read in its branches, and the parameters of a
+        // constructor are not read (`lang.md` 2.4). The binders the walk stands
+        // under are fresh variables there.
+        if let Term::App(head, _) = node
+            && self.opens(head)?.is_some()
+        {
+            let mut full = env.clone();
+            for _ in 0..local {
+                let fresh = self.fresh();
+                full = full.push(fresh);
+            }
+            let value = eval(self.kernel, &full, term)?;
+            return self.occurs_value_inner(&value);
+        }
         match node {
             Term::Var(ix) => match ix.0.checked_sub(local) {
                 None => Ok(false),
@@ -478,6 +521,16 @@ impl<S: Terms> Walker<'_, '_, S> {
                     .as_ref()
                     .is_some_and(|tainted| tainted.contains(&level.0));
                 Ok(is_target || tainted || self.occurs_spine(spine)?)
+            }
+            ValueKind::Global(id, spine) if !spine.is_empty() && self.opens_global(*id)? => {
+                let (opened, _) = self.unfolded(value.clone())?;
+                if matches!(opened.kind(), ValueKind::Global(same, _) if *same == *id) {
+                    return Ok(true);
+                }
+                self.opening.push(*id);
+                let found = self.occurs_value_inner(&opened);
+                self.opening.pop();
+                found
             }
             ValueKind::Global(id, spine) => Ok(self.reaches(*id)? || self.occurs_spine(spine)?),
             ValueKind::Sort(..)
@@ -1002,6 +1055,7 @@ impl<S: Terms> Walker<'_, '_, S> {
             skip_params: false,
             scope,
             walking: Vec::new(),
+            opening: Vec::new(),
             strict: None,
             inside: Vec::new(),
             tables: std::mem::take(&mut self.tables),
