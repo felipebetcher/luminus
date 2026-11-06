@@ -1,0 +1,8 @@
+// `Box` stands at levels of its own at each mention (lang.md 1.4), but
+// `Small` is a local, one type at one level. `holds: Small = Box(Small)`
+// asks a box of the values of `Small` to be one of them: `Small` would hold
+// a type a level above itself, and no level gives that.
+
+Box = type (T: Type) { Box(value: T) };
+
+bad = { Small = Type; holds: Small = Box(Small); holds };   //~ ERROR LUS2006

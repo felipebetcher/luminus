@@ -1,0 +1,26 @@
+// Each mention of a `type` stands at levels of its own (lang.md 1.4). `Small`
+// is a box of a number, and `big` a box of types that holds `Small`: the
+// mention of `Box` in `big` stands a level above the one in `Small`.
+// `Holder` holds a type, here `List(u64)`. Taking `h.pointer` gives `h` a
+// cell, whose type the checker writes: an `Access` to a `Holder`, whose
+// content holds a `List` of contents, at levels of its own too. Levels are
+// erased, and the program runs as it is written.
+
+(Host, puts) = std.effects;
+
+Box = type (T: Type) { Box(value: T) };
+Small = Box(u64);
+big: Box(Type) = .Box(value = Small);
+
+Holder = type { Holder(T: Type, n: u64) };
+
+probe = function (n: u64) -> u64 {
+    h: Holder = .Holder(n, T = List(u64));
+    at = h.pointer;
+    at.n
+};
+
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    seven = probe(n = 7);
+    puts(text = "a type at two levels");
+};
