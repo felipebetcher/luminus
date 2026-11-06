@@ -452,9 +452,8 @@ pub(crate) fn the_one_constructor<'r>(ctx: &Ctx<'_, 'r>, type_con: TypeConId) ->
 }
 
 /// Whether a type has exactly one constructor and that constructor refines
-/// an index. A path the program writes reads its fields, but its cell is not
-/// cut, and neither the search of `lang.md` 4.6 nor the hypotheses of 3.1 go
-/// into it on their own (`lang.md` 2.10, 3.1, 4.6).
+/// an index. A path reads its fields, but its cell is not cut (`lang.md`
+/// 2.10).
 pub(crate) fn refines_an_index<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>) -> bool {
     let Value::TypeCon(type_con, _) = ty else {
         return false;
@@ -469,22 +468,6 @@ pub(crate) fn refines_an_index<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>) -> bool {
     signature
         .ctor(only)
         .is_some_and(|ctor| !ctor.result_indices.is_empty())
-}
-
-/// The fields the checker reads on its own in a value of this type, for the
-/// hypotheses of `lang.md` 3.1: those of a tuple, or of a type of one
-/// constructor that refines no index. Through a path a field of one that
-/// refines an index is not tied to the indices of the value, so a binding
-/// puts its fields in reach (`lang.md` 2.10). `None` for any other type.
-pub(crate) fn searched_fields<'r>(
-    ctx: &mut Ctx<'_, 'r>,
-    forced: &Value<'r>,
-    base: &Value<'r>,
-) -> Elab<'r, Option<Vec<Field<'r>>>> {
-    if refines_an_index(ctx, forced) {
-        return Ok(None);
-    }
-    fields_of(ctx, forced, base)
 }
 
 /// LUS2045 on a field of a proof whose type is no claim (rule 4 of

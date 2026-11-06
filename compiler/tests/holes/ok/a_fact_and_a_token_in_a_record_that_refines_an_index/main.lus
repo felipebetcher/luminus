@@ -1,0 +1,33 @@
+// A path reads a field of a record whose one constructor refines an index
+// (lang.md 2.10), so the hypotheses of 3.1 and the search of 4.6 go into
+// such a record as into any other: an erased field is a hypothesis, and a
+// `tracked` field a candidate, at its path.
+
+(Pointer, Access) = std.memory;
+
+public Reply = type (asked: Natural) {
+    public Reply(k: Natural, count: u64, small: natural(count) < 10): Self(.Successor(k)),
+};
+
+// The fact of the record proves the goal on its field.
+public small_count = function (asked: Natural, reply: Reply(asked)) -> (count: u64, small: natural(count) < 10) {
+    (count = reply.count)
+};
+
+// So two records deep: a tuple that holds such a record.
+public small_in_pair = function (asked: Natural, pair: (first: Reply(asked), second: u64))
+    -> (count: u64, small: natural(count) < 10) {
+    (count = pair.first.count)
+};
+
+public Boxed = linear type (asked: Natural) {
+    public Boxed(k: Natural, at: Pointer(u64), read: Access(at, .Initialized(5))): Self(.Successor(k)),
+};
+
+// The read through the address asks `Access(boxed.at, _)`, and the field
+// `boxed.read` answers it; the access the read gives back is the result.
+public peek = function (asked: Natural, boxed: Boxed(asked))
+    -> (n: u64, at: Pointer(u64), read: Access(at, .Initialized(5))) {
+    n = boxed.at.dereference;
+    (n, at = boxed.at)
+};
