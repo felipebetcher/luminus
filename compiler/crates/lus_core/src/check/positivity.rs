@@ -884,15 +884,12 @@ impl<'r> Run<'_, 'r> {
                 if !table.get(place).copied().unwrap_or(false) {
                     continue;
                 }
-                match self.probe(id, Looking::Param(Lvl(count(place))))? {
-                    Some(_) => {
-                        if let Some(flag) = table.get_mut(place) {
-                            *flag = false;
-                        }
-                        self.tables.borrow_mut().assumed.insert(id, table.clone());
-                        changed = true;
+                if self.probe(id, Looking::Param(Lvl(count(place))))?.is_some() {
+                    if let Some(flag) = table.get_mut(place) {
+                        *flag = false;
                     }
-                    None => {}
+                    self.tables.borrow_mut().assumed.insert(id, table.clone());
+                    changed = true;
                 }
             }
             if !changed {

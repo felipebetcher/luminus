@@ -992,10 +992,6 @@ impl<S: Terms> Walker<'_, '_, S> {
         }
         let arity = u32::try_from(args.len()).unwrap_or(u32::MAX);
         let call = Value::new(ValueKind::Global(id, few![Elim::App(args.into())]));
-        let target = match target {
-            Target::Selves(selves) => Target::Selves(selves),
-            Target::Param(level) => Target::Param(level),
-        };
         let mut walker = Walker {
             kernel: &mut *self.kernel,
             target,
