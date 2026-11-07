@@ -957,14 +957,16 @@ fn quote_in<'r, V: Vars<'r>, S: Sink<'r>>(
             // A printer writes a call whose rule waits as what the rule
             // gives, as a rule that fired when the call was made gave it, and
             // the call itself where the rule cannot be tried. An order of two
-            // numbers is the proposition as written, `4 < 4` and not
-            // `Empty` (`lang.md` 3.1).
-            let order = matches!(head, UnfoldHead::Global(id) if cx.rules_when_forced(*id));
+            // numbers is the proposition as written where its rule decides
+            // it, `4 < 4` and not `Empty` (`lang.md` 3.1).
             if cx.is_printing()
-                && !order
                 && let Ok(Some(ruled)) = crate::eval::waiting_rule_value(cx, value, rec)
             {
-                return quote_in(cx, sink, vars, depth, &ruled, mode, next);
+                let decided = matches!(head, UnfoldHead::Global(id) if cx.rules_when_forced(*id))
+                    && matches!(ruled, Value::TypeCon(_, ref args) if args.is_empty());
+                if !decided {
+                    return quote_in(cx, sink, vars, depth, &ruled, mode, next);
+                }
             }
             let base = match head {
                 UnfoldHead::Global(id) => sink.term(cx, Term::Global(*id)),
