@@ -1123,7 +1123,14 @@ fn claim<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Elab<'r, (TermId, Value<'r>
             let [a, b] = terms.as_slice() else {
                 return Err(ElabError::Core(CoreError::Malformed));
             };
-            typed_claim(ctx, expr, op, (*a, *b), &ty, origin)?
+            // An operand whose type is still an unknown, as a binder of a
+            // lambda whose type waits on a later argument is, gives the
+            // generic order of the prelude, whose instance the table fills
+            // once the type is known (`lang.md` 2.12, 4.7).
+            match ctx.force(&ty)? {
+                Value::Flex(..) => generic_claim(ctx, op, (*a, *b), &ty, origin)?,
+                _ => typed_claim(ctx, expr, op, (*a, *b), &ty, origin)?,
+            }
         }
     };
     let ty = type_here(ctx, term)?;
@@ -1166,7 +1173,20 @@ fn untyped_claim<'r>(
     let [a, b] = terms.as_slice() else {
         return Err(ElabError::Core(CoreError::Malformed));
     };
-    let (a, b) = ((*a, ty), (*b, ty));
+    generic_claim(ctx, op, (*a, *b), &ty, origin)
+}
+
+/// A comparison of two operands of a type still to be found: the order of
+/// the prelude, `Less` or `LessOrEqual`, whose instance the table fills
+/// once the type is known (`lang.md` 4.7), or `Equal`.
+fn generic_claim<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    op: BinOp,
+    (a, b): (TermId, TermId),
+    ty: &Value<'r>,
+    origin: Origin,
+) -> Elab<'r, TermId> {
+    let (a, b) = ((a, *ty), (b, *ty));
     match op {
         BinOp::Lt => applied(ctx, Known::PreludeLess, &[a, b], origin),
         BinOp::Le => applied(ctx, Known::PreludeLessOrEqual, &[a, b], origin),
