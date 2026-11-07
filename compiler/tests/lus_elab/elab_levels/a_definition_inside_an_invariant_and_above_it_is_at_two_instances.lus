@@ -1,0 +1,17 @@
+(Name) = std.logical;
+(Invariant) = std.invariant;
+
+// A token over a type of any level: its level is the level of `T`.
+Held = function (T: Type) -> tracked Type {
+    (value: ghost T, count: Unit)
+};
+
+// The content of an invariant is at the lowest level, so `Held` is too here.
+small = function (n: Name, handle: Invariant(n, Held(u64), .Atomic, 1)) -> Unit {
+    .Unit
+};
+
+// Here `Held` holds a type, so it is above the level of `Type`.
+big = function (x: Held(Type)) -> (x: Held(Type)) {
+    (x)
+};

@@ -1,0 +1,16 @@
+// The body binds a proof about `Type`: levels that only the body names,
+// and that bound each other.
+kept = function () -> u64 {
+    same: Type == Type = .Reflexivity;
+    0
+};
+
+// A lemma never unfolds, so those levels are no part of its instance.
+proved = function () -> Unit == Unit {
+    same: Type == Type = .Reflexivity;
+    .Reflexivity
+};
+
+plain = function () -> Unit == Unit {
+    .Reflexivity
+};

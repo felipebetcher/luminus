@@ -2165,6 +2165,42 @@ impl<'s, 'r> Ctx<'s, 'r> {
         self.levels.fresh()
     }
 
+    /// The level of a function type or a tuple type whose parts were each put
+    /// at most at `level`, by the constraints from `first_edge` on: the
+    /// greatest of the levels of its parts (`lang.md` 1.4), made equal to
+    /// `level`. Where a constraint puts anything else above or below `level`,
+    /// `level` itself.
+    ///
+    /// # Cost
+    ///
+    /// A read of the constraints from `first_edge` on, and one
+    /// [`LevelGraph::max`].
+    pub fn greatest_below(
+        &mut self,
+        level: LevelId,
+        first_edge: u32,
+        origin: Origin,
+    ) -> Elab<'r, LevelId> {
+        let mut parts = Vec::new();
+        for edge in self
+            .levels
+            .edges()
+            .get(first_edge as usize..)
+            .unwrap_or(&[])
+        {
+            match (edge.from == level, edge.to == level) {
+                (false, true) if !edge.strict => parts.push(edge.from),
+                (false, false) => {}
+                _ => return Ok(level),
+            }
+        }
+        let greatest = self.levels.max(&parts, origin)?;
+        if greatest != level {
+            self.levels.add_le(level, greatest, origin)?;
+        }
+        Ok(greatest)
+    }
+
     /// `a <= b`, which a type at level `a` used where one at level `b` is
     /// expected records (`lang.md` 1.4).
     ///

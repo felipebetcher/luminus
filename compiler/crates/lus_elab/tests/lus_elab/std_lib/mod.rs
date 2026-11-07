@@ -34,6 +34,20 @@ pub struct Out {
     pub dump: String,
     /// What the kernel refuses of a run with no error, each as it prints.
     pub kernel: Vec<String>,
+    /// For each definition of `main.lus` with a scheme of levels, its name
+    /// and how many levels a mention of it writes (`lang.md` 1.4).
+    pub own_levels: Vec<(String, usize)>,
+}
+
+impl Out {
+    /// How many levels a mention of the definition `name` writes: none for
+    /// one with no scheme.
+    pub fn own_levels_of(&self, name: &str) -> usize {
+        self.own_levels
+            .iter()
+            .find(|(found, _)| found == name)
+            .map_or(0, |(_, count)| *count)
+    }
 }
 
 /// Elaborates one file, runs the passes over its core, and then the kernel
@@ -117,6 +131,19 @@ fn run_over(beside: &[(&str, &str)], main: &str) -> Out {
             Some(module) => dump::print_module(&mut run, module),
             None => String::new(),
         };
+        let main_module = session.module_by_name("main");
+        let own_levels = run
+            .declared()
+            .iter()
+            .filter(|declared| Some(declared.module) == main_module)
+            .flat_map(|declared| (declared.globals.0..declared.globals.1).map(GlobalId::new))
+            .filter_map(|global| {
+                let signature = run.ctx().cx().signature();
+                let scheme = signature.scheme(global)?;
+                let name = signature.global(global)?.name;
+                Some((run.ctx().text_of(name), scheme.own.len()))
+            })
+            .collect();
         let mut diagnostics = run.diagnostics().to_vec();
         diagnostics.extend(passes::run(&mut run));
         // The kernel checks the definitions of `main.lus`: the library is
@@ -179,6 +206,7 @@ fn run_over(beside: &[(&str, &str)], main: &str) -> Out {
                 .join("\n"),
             dump,
             kernel,
+            own_levels,
         }
     })
 }

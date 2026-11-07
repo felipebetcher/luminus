@@ -698,10 +698,22 @@ level that is at most the lowest one is a cycle through a `<` (LUS2006): its
 smaller side would be below the lowest level.
 
 A top-level definition is polymorphic in its levels, and no level is
-written. Its own levels are the levels made in its statement that its type
-and its body name outside a decided hole. Levels its statement made equal,
-around a cycle of `<=`, are one level: the terms name them all by one of
-them, a level made before the statement where one is among them. It has a
+written. At the end of its statement each level the statement made is
+named at the least it can be:
+
+- levels the statement made equal, around a cycle of `<=`, are one level:
+  the terms name them all by one of them, a level made before the
+  statement where one is among them;
+- a level that the statement bounds from below only by `<=`, and from above
+  by no level a term names or an earlier statement made, is the lowest
+  level where nothing bounds it from below, the one level that does where
+  one does, and the greatest of those levels where several do. A bound
+  from below is read through the levels no term names. A level that the
+  type of a binder of its type names stays a level of its own.
+
+Its own levels are then the levels made in its statement that its type and
+its body name outside a decided hole; those of a lemma, which never
+unfolds (section 1.5), are the ones its type names. It has a
 scheme when it has a body and own levels, was not declared ahead, is no
 cell of static memory and no access to one, is no name of the library the
 checker knows, and its statement made no other global and no `type`. The
@@ -711,12 +723,8 @@ through levels that the check made and that no term names, strict when
 one step of it is.
 
 Each mention of a definition with a scheme, outside its statement, writes
-an **instance**: one level for each own level that tells one mention from
-another. An own level that its statement bounds by no other level, or
-from which no path of its constraints reaches a level its type names,
-tells none apart: it is one level at every mention, and the scheme holds
-it as another level. Each other own level stands at a new level at each
-mention, under the constraints of the scheme. A mention inside the
+an **instance**: one level for each own level, a new level at each mention,
+under the constraints of the scheme. A mention inside the
 statement stands at the own levels. The type of a mention, and its body
 where it unfolds, are read with each own level at the level its instance
 gives it. Nothing is copied: levels are erased with the types, so every
@@ -762,11 +770,12 @@ levels of its own under its scheme, as a mention of an `external` does:
 once the function is applied, no rule reads the type of one of its binders.
 Any other such name keeps one level for each own level.
 
-A function type and a tuple type stand at a level of their own that is at
-least the level of each of their parameter or field types and of their
-result. It reads as the greatest of those levels, Lean's `max u v`, or as
-any level above it, since a type at one level is a type at every level
-above. So any constraint may name it, on either side.
+A function type and a tuple type stand at the greatest of the levels of
+their parameter or field types and of their result, `max` of them, as
+Lean's `max u v`: one level at or above each of them, which no other
+constraint holds down from below, the same for the same levels, and the
+lowest level for none. A type at one level is a type at every level above,
+so any constraint may name it, on either side.
 
 A mark on `Type` does not change its level. Two sorts are compared by level
 alone, and whether `X` belongs to `c Type` is decided by the class of `X`

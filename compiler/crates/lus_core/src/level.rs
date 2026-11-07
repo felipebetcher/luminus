@@ -11,7 +11,7 @@
 //! so a program with a long chain of levels is checked without a deep stack
 //! and the answer of two equal runs is the same.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 
 use crate::components::components;
 use crate::count;
@@ -134,6 +134,10 @@ pub struct LevelGraph {
     /// The lowest level, once one was asked for: every level is at least it,
     /// with no edge written for that (`lang.md` 1.4).
     bottom: Option<LevelId>,
+    /// The greatest of each set of levels asked for, by its levels, sorted:
+    /// one level at or above each of them, and nothing else below it
+    /// (`lang.md` 1.4).
+    maxes: BTreeMap<Vec<LevelId>, LevelId>,
 }
 
 impl LevelGraph {
@@ -241,6 +245,41 @@ impl LevelGraph {
         self.edges.truncate(mark.edges);
         self.out.truncate(mark.levels);
         self.bottom = mark.bottom;
+        let levels = count(mark.levels);
+        self.maxes.retain(|_, max| max.index() < levels);
+    }
+
+    /// The greatest of `inputs` (`lang.md` 1.4): the one input where there is
+    /// one, the lowest level where there is none, and otherwise one level at
+    /// or above each, which no other constraint holds down from below. The
+    /// same inputs give the same level.
+    ///
+    /// # Cost
+    ///
+    /// A sort of the inputs and one lookup; the first time, one level and one
+    /// constraint for each input.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::generalize::close`, [`crate::check::written`].
+    pub fn max(&mut self, inputs: &[LevelId], origin: Origin) -> Result<LevelId, CoreError> {
+        let mut inputs = inputs.to_vec();
+        inputs.sort();
+        inputs.dedup();
+        match inputs.as_slice() {
+            [] => return Ok(self.bottom()),
+            [one] => return Ok(*one),
+            _ => {}
+        }
+        if let Some(&max) = self.maxes.get(&inputs) {
+            return Ok(max);
+        }
+        let max = self.fresh();
+        for &input in &inputs {
+            self.add_le(input, max, origin)?;
+        }
+        self.maxes.insert(inputs, max);
+        Ok(max)
     }
 
     /// The lowest level (`lang.md` 1.4): every level is at least it. It is
@@ -916,6 +955,37 @@ mod tests {
                 (bottom, field)
             ]
         );
+    }
+
+    #[test]
+    fn the_greatest_of_levels_is_one_level_above_each() {
+        let mut graph = LevelGraph::new();
+        let ids = levels(&mut graph, 3);
+        let (a, b, c) = (at(&ids, 0), at(&ids, 1), at(&ids, 2));
+        assert_eq!(
+            graph.max(&[a], Origin(1)),
+            Ok(a),
+            "one level is its own greatest"
+        );
+        let bottom = graph.max(&[], Origin(1));
+        assert_eq!(bottom.ok(), graph.lowest(), "none is the lowest level");
+        let max = graph.max(&[b, a, a], Origin(1));
+        assert_eq!(
+            graph.max(&[a, b], Origin(2)),
+            max,
+            "the same levels, the same level"
+        );
+        let Ok(max) = max else {
+            panic!("the levels are in the graph")
+        };
+        let below: Vec<LevelId> = graph
+            .edges()
+            .iter()
+            .filter(|edge| edge.to == max)
+            .map(|edge| edge.from)
+            .collect();
+        assert_eq!(below, vec![a, b]);
+        assert_ne!(graph.max(&[a, c], Origin(3)), Ok(max));
     }
 
     #[test]

@@ -45,6 +45,7 @@ mod elab_instances;
 mod elab_integers;
 mod elab_keys;
 mod elab_lambdas;
+mod elab_levels;
 mod elab_library;
 mod elab_library_lacks;
 mod elab_loops;

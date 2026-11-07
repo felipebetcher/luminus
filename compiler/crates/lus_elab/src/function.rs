@@ -328,6 +328,7 @@ pub fn signature_of_class<'r>(
     let outer = ctx.locals_len();
     let around = *ctx.env();
     let level = ctx.fresh_level();
+    let first_edge = ctx.levels().edge_count();
     let was = ctx.set_position(Position::Erased);
     // The binders are no part of a result that is being read around them.
     let outside = ctx.set_parameters(None);
@@ -339,6 +340,7 @@ pub fn signature_of_class<'r>(
     ctx.set_parameters(outside);
     ctx.set_position(was);
     let (mut binders, entries, locals, result, result_ty, class, pending, hidden) = made?;
+    let level = ctx.greatest_below(level, first_edge, origin)?;
     let callee = match class {
         PiClass::Zero => Callee::Erased,
         // A tracked function is a counted callee, as one that runs is

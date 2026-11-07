@@ -46,12 +46,14 @@ pub fn infer_tuple_type_of_class<'r>(
     let written = ctx.binders(binders);
     let outer = ctx.locals_len();
     let level = ctx.fresh_level();
+    let first_edge = ctx.levels().edge_count();
     // Everything inside a type is erased.
     let was = ctx.set_position(Position::Erased);
     let made = fields(ctx, &written, level);
     ctx.set_position(was);
     ctx.truncate_locals(outer);
     let (mut binders, entries, hidden) = made?;
+    let level = ctx.greatest_below(level, first_edge, origin)?;
     // A tuple type is a callee for a tuple value and a tuple pattern: its
     // class is the one written, or the largest of its fields (`lang.md` 2.3).
     let callee = match class {

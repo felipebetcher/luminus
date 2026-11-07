@@ -1,0 +1,73 @@
+//! Levels of definitions (`lang.md` 1.4): a mention writes an instance of
+//! the own levels of a definition, and the end of a statement names each
+//! level at the least it can be before it reads the scheme.
+
+use crate::std_lib;
+
+/// The program checks with no error, and the kernel accepts it.
+fn clean(out: &std_lib::Out) {
+    assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
+    assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
+}
+
+#[test]
+fn a_definition_is_a_value_of_itself_at_two_instances() {
+    let out = std_lib::run(&lus_testkit::program!(
+        "a_definition_is_a_value_of_itself_at_two_instances"
+    ));
+    clean(&out);
+    assert!(out.own_levels_of("Z") > 0, "{:?}", out.own_levels);
+}
+
+#[test]
+fn a_definition_inside_an_invariant_and_above_it_is_at_two_instances() {
+    // `Held` stands at the lowest level in the content of an invariant and
+    // above the level of `Type` in `big`: two instances, where one level for
+    // both would be below itself.
+    let out = std_lib::run(&lus_testkit::program!(
+        "a_definition_inside_an_invariant_and_above_it_is_at_two_instances"
+    ));
+    clean(&out);
+    assert!(out.own_levels_of("Held") > 0, "{:?}", out.own_levels);
+}
+
+#[test]
+fn a_lemma_writes_no_level_its_body_alone_names() {
+    let out = std_lib::run(&lus_testkit::program!(
+        "a_lemma_writes_no_level_its_body_alone_names"
+    ));
+    clean(&out);
+    // A definition that unfolds is read at the levels of its body too.
+    assert!(out.own_levels_of("kept") > 0, "{:?}", out.own_levels);
+    assert_eq!(
+        out.own_levels_of("proved"),
+        out.own_levels_of("plain"),
+        "{:?}",
+        out.own_levels
+    );
+}
+
+#[test]
+fn a_level_bounded_only_from_below_is_its_least() {
+    let out = std_lib::run(&lus_testkit::program!(
+        "a_level_bounded_only_from_below_is_its_least"
+    ));
+    clean(&out);
+    // One bound and several: the level is that one, and their greatest.
+    assert_eq!(out.own_levels_of("one"), 0, "{:?}", out.own_levels);
+    assert_eq!(out.own_levels_of("several"), 0, "{:?}", out.own_levels);
+    // The level of the type of a binder stays a level of its own.
+    assert!(out.own_levels_of("pass") > 0, "{:?}", out.own_levels);
+}
+
+#[test]
+fn the_level_of_a_function_type_is_the_greatest_of_its_parts() {
+    // The function type in the body is at the level of `A`, so a mention of
+    // `arrow` writes that level and the level of its result, which is the
+    // same, and nothing more.
+    let out = std_lib::run(&lus_testkit::program!(
+        "the_level_of_a_function_type_is_the_greatest_of_its_parts"
+    ));
+    clean(&out);
+    assert_eq!(out.own_levels_of("arrow"), 1, "{:?}", out.own_levels);
+}

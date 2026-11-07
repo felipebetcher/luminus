@@ -147,7 +147,9 @@ impl<'r> Walk<'_, 'r> {
         })
     }
 
-    /// A level at least that of each binder's type, and of `result`.
+    /// The level of a function type or a tuple type: the greatest of the
+    /// levels of each binder's type and of `result` (`lang.md` 1.4). Where a
+    /// part has no level known here, a level at least those that are.
     fn above(
         &mut self,
         binders: &[Binder],
@@ -155,12 +157,21 @@ impl<'r> Walk<'_, 'r> {
         origin: Origin,
         rec: u32,
     ) -> Result<LevelId, CoreError> {
-        let upper = self.levels.fresh();
         let parts = binders.iter().map(|binder| binder.ty).chain(result);
+        let mut levels = Vec::new();
+        let mut all = true;
         for part in parts.collect::<Vec<TermId>>() {
-            if let Some(level) = self.level(part, origin, rec)? {
-                self.levels.add_le(level, upper, origin)?;
+            match self.level(part, origin, rec)? {
+                Some(level) => levels.push(level),
+                None => all = false,
             }
+        }
+        if all {
+            return self.levels.max(&levels, origin);
+        }
+        let upper = self.levels.fresh();
+        for level in levels {
+            self.levels.add_le(level, upper, origin)?;
         }
         Ok(upper)
     }

@@ -1,0 +1,8 @@
+// The function type in the body is at the greatest of the levels of `A`
+// and of `A`: the level of `A`, which a mention renames.
+arrow = function (A: Type) -> Type {
+    function (x: A) -> A
+};
+
+small = arrow(u64);
+big = arrow(Type);

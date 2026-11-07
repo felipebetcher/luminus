@@ -6,7 +6,7 @@
 //! step into a node that is at most the lowest one is such a cycle.
 
 use lus_core::store::Terms;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use lus_core::ids::{GlobalId, LevelId, Origin, TermId, TypeConId};
 
@@ -253,13 +253,20 @@ impl Graph {
     /// # Called by
     ///
     /// [`note_scheme`].
-    pub fn scheme(&mut self, own: &[LevelId], first: usize, made: u32) -> Scheme {
+    pub fn scheme(
+        &mut self,
+        own: &[LevelId],
+        through: &BTreeSet<LevelId>,
+        first: usize,
+        made: u32,
+    ) -> Scheme {
         let mine: BTreeMap<Level, LevelId> = own.iter().map(|&id| (self.of_core(id), id)).collect();
+        let through: BTreeSet<Level> = through.iter().map(|&id| self.of_core(id)).collect();
         let core = &self.core;
         let between = |node: Level| {
-            node.0 >= made
-                && !mine.contains_key(&node)
-                && !core.get(node.0 as usize).copied().unwrap_or(false)
+            !mine.contains_key(&node)
+                && (through.contains(&node)
+                    || (node.0 >= made && !core.get(node.0 as usize).copied().unwrap_or(false)))
         };
         let window = self.constraints.get(first..).unwrap_or(&[]);
         let mut forward: BTreeMap<Level, Vec<(Level, bool)>> = BTreeMap::new();
@@ -1046,7 +1053,9 @@ fn statement_parts<S: Terms>(
 ///   function it is, and at its own levels otherwise;
 /// - any other definition with a body, which is no cell of static memory
 ///   and no access to one, names those of its type and its body outside a
-///   decided hole, and a mention reads it at the instance it writes.
+///   decided hole, and a mention reads it at the instance it writes. A
+///   lemma never unfolds (`lang.md` 1.5): a level only its body names is no
+///   own level, and its scheme reads through it.
 ///
 /// # Cost
 ///
@@ -1067,6 +1076,7 @@ pub fn note_scheme<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId, first: us
     };
     let (named, fields, sort) = statement_parts(kernel, id);
     let later = later_names(kernel, id, &named);
+    let mut through = BTreeSet::new();
     let alone =
         |level: &LevelId| kernel.levels.named_by.get(level) == Some(&id) && !later.contains(level);
     let former = named_former(kernel, id);
@@ -1092,6 +1102,19 @@ pub fn note_scheme<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId, first: us
                 .into_iter()
                 .filter(|level| !held.contains(level) && alone(level))
                 .collect();
+            // A lemma never unfolds (`lang.md` 1.5): a level only its body
+            // names is no part of its instance, and its scheme reads through
+            // it.
+            let own = match kernel.is_lemma(id) {
+                false => own,
+                true => {
+                    let typed = levels_outside_holes(kernel, &[decl.ty]).0;
+                    let (typed, body): (Vec<LevelId>, Vec<LevelId>) =
+                        own.into_iter().partition(|level| typed.contains(level));
+                    through.extend(body);
+                    typed
+                }
+            };
             let past = match store.term(body) {
                 Some(Term::Lam(_, inner)) => inner,
                 _ => body,
@@ -1109,7 +1132,7 @@ pub fn note_scheme<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId, first: us
     if own.is_empty() {
         return;
     }
-    let scheme = kernel.levels.scheme(&own, first, made);
+    let scheme = kernel.levels.scheme(&own, &through, first, made);
     if instance {
         kernel.levels.instances.insert(id, scheme);
         return;
