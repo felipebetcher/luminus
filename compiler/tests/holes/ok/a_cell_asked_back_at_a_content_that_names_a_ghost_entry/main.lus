@@ -19,7 +19,7 @@ look = function (box: Pointer(Mail), asked: ghost Operation, bound: ghost u64, a
     match box.operation.pointer {
         .Read {
             got = box.operation.n;
-            least: got <= got = _;
+            least: 0 <= natural(got) = _;
             (got, tried = .Waiting(now = asked))
         }
         .Write { (got = 0, tried = .Waiting(now = asked)) }

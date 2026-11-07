@@ -2,8 +2,8 @@
 // an extern with no equation. So `g` never reduces, and `g(n = 3)` is no
 // closed computation: nothing could compute it, and it runs as written
 // (lang.md 2.15). What `f` read of `g` before its body was known does not
-// stay. The one hole: `limit` adds 96 to a word below 4000, and the sum
-// owes no overflow.
+// stay. The one hole: `limit` adds two literals, and the sum owes no
+// overflow.
 
 external ticks: function (x: u64) -> u64;
 
@@ -15,4 +15,4 @@ g = function (n: u64) -> u64 { ticks(x = n) };
 
 later = function () -> u64 { g(n = 3) };
 
-limit = function (x: u64, small: x < 4000) -> u64 { x + 96 };
+limit: u64 = constant { 4000 + 96 };

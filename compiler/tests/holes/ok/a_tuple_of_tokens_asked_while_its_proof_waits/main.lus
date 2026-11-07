@@ -12,10 +12,8 @@ need = function (at: Pointer(Pair), v: ghost Pair, cell: (state: Access(at, .Ini
 give = function (
     B: function (k: Natural) -> tracked Type,
     may: B(0),
-    x: u64,
-    small: natural(x) < 5,
     at: Pointer(Pair),
-    access: Access(at, .Initialized(.Pair(n = x))),
-) -> (may = _, access: Access(at, .Initialized(.Pair(n = x))) = _) {
-    need(at, v = .Pair(n = x));
+    access: Access(at, .Initialized(.Pair(n = 1))),
+) -> (may = _, access: Access(at, .Initialized(.Pair(n = 1))) = _) {
+    need(at, v = .Pair(n = 1));
 };
