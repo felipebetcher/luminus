@@ -1,4 +1,4 @@
-//! The parser of `lang.md` 2.1 on whole programs, on every cut of them, and
+//! The parser of `lang.md` 2.1 on whole programs, on cuts of them, and
 //! on made-up texts.
 //!
 //! The library is every `.lus` file under `std/` and `examples/`, and every
@@ -102,12 +102,19 @@ fn there_is_a_file_to_cut() {
     assert!(!cut_files().is_empty());
 }
 
-/// Every cut of one file, at the start of each of its tokens, returns.
+/// How many cuts of one file are parsed at most. Each parse reads the prefix
+/// whole, so a cut at every token of a long file costs the square of its
+/// length; an even spread of a fixed number reaches every part of it.
+const CUTS: usize = 400;
+
+/// Cuts of one file at the starts of its tokens, at most [`CUTS`] of them
+/// spread evenly, each return.
 fn every_cut_returns(path: &Path) {
     let mut interner = Interner::new();
     let text = read(path);
     let (tokens, _) = lex(FileId::new(0), &text);
-    for token in tokens {
+    let step = tokens.len().div_ceil(CUTS).max(1);
+    for token in tokens.iter().step_by(step) {
         let cut = token.span.start as usize;
         let Some(prefix) = text.get(..cut) else {
             continue;

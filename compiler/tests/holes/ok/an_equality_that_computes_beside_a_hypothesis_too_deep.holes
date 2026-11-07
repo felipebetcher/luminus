@@ -1,4 +1,0 @@
-hole compiler/tests/holes/ok/an_equality_that_computes_beside_a_hypothesis_too_deep/main.lus:17:5
-  goal append([x], r) == Cons(x, r)
-  hypothesis big: other == replicate(16384, 0)
-  decided

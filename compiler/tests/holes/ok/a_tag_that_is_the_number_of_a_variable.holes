@@ -1,8 +1,0 @@
-hole compiler/tests/holes/ok/a_tag_that_is_the_number_of_a_variable/main.lus:13:99
-  goal bytes.Valid(Two, Prepend(bytes.number(n = t), Prepend(bytes.number(n = x), Nil)))
-  hypothesis below: t < 2
-  decided
-hole compiler/tests/holes/ok/a_tag_that_is_the_number_of_a_variable/main.lus:16:152
-  goal bytes.Valid(Three, Prepend(bytes.number(n = t), Prepend(Uninitialized, Prepend(bytes.number(n = x), Prepend(bytes.number(n = y), Nil)))))
-  hypothesis below: t <= 2
-  decided

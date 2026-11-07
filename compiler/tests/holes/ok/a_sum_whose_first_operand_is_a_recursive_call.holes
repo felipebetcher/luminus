@@ -1,6 +1,0 @@
-hole compiler/tests/holes/ok/a_sum_whose_first_operand_is_a_recursive_call/main.lus:22:5
-  goal sum(24, x) == 25 * x
-  decided
-hole compiler/tests/holes/ok/a_sum_whose_first_operand_is_a_recursive_call/main.lus:26:5
-  goal x <= sum(24, x)
-  decided

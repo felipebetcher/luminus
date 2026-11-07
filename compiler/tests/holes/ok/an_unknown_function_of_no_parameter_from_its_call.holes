@@ -1,3 +1,0 @@
-hole compiler/tests/holes/ok/an_unknown_function_of_no_parameter_from_its_call/main.lus:22:13
-  goal Fits(Sum, five(), 1)
-  decided

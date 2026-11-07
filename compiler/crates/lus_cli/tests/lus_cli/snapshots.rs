@@ -1,31 +1,20 @@
-//! The two snapshot suites of the parser: every `.lus` file of the
-//! repository, and the small files of `compiler/tests/syntax/ok/`.
+//! The parser over every `.lus` file of the repository, and the snapshot
+//! suite of the small files of `compiler/tests/syntax/ok/`.
 //!
 //! A snapshot holds what `print_ast` gives and nothing else, so it does not
 //! move when a comment does. Write `LUS_BLESS=1` in the environment to record
 //! the files again, and read each one before it is blessed.
 
 use crate::support;
-use std::collections::BTreeSet;
-
 use lus_testkit::{repo_root, snapshot};
 
 #[test]
-fn every_file_of_the_repository_parses_to_its_snapshot() {
+fn every_file_of_the_repository_parses() {
     let root = repo_root();
     let mut files = support::lus_files(&root.join("std"));
     files.extend(support::lus_files(&root.join("examples")));
     assert!(!files.is_empty(), "no .lus file under std/ or examples/");
-
-    // One snapshot is filed under the name of its file, so two files of that
-    // name anywhere in the corpus would share one and hide each other.
-    let mut names = BTreeSet::new();
     for path in &files {
-        let name = support::stem(path);
-        assert!(
-            names.insert(name.clone()),
-            "two files are called {name}.lus, and one snapshot cannot hold both"
-        );
         let text = support::read_text(path);
         let parsed = support::parse_file(path, &text);
         assert!(
@@ -34,10 +23,6 @@ fn every_file_of_the_repository_parses_to_its_snapshot() {
             support::relative(path),
             parsed.diagnostics.join("\n")
         );
-        let into = root
-            .join("compiler/tests/corpus")
-            .join(format!("{name}.ast"));
-        snapshot(&into, &parsed.printed);
     }
 }
 

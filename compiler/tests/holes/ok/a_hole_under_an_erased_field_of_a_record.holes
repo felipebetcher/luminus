@@ -1,4 +1,0 @@
-hole compiler/tests/holes/ok/a_hole_under_an_erased_field_of_a_record/main.lus:17:5
-  goal nat(box.value) < Succ(limit)
-  hypothesis box.value_ok: box.value <= limit
-  decided

@@ -1,6 +1,0 @@
-hole compiler/tests/holes/ok/an_equality_over_fields_that_are_numbers/main.lus:28:5
-  goal Units(Succ(m + n), x + y, part_sum(p, q)) == Units(Succ(n + m), y + x, part_sum(q, p))
-  decided
-hole compiler/tests/holes/ok/an_equality_over_fields_that_are_numbers/main.lus:42:35
-  goal join(Units(m, x, p), Units(n, y, q)) == join(Units(n, y, q), Units(m, x, p))
-  decided

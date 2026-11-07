@@ -1,9 +1,0 @@
-hole compiler/tests/holes/ok/a_layout_one_pair_decides_whatever_another_waits_on/main.lus:18:5
-  goal size(Three(n, k)) == 16
-  decided
-hole compiler/tests/holes/ok/a_layout_one_pair_decides_whatever_another_waits_on/main.lus:26:5
-  goal size(Lone(T)) == 8
-  decided
-hole compiler/tests/holes/ok/a_layout_one_pair_decides_whatever_another_waits_on/main.lus:35:5
-  goal size(Two(T)) == 16
-  decided

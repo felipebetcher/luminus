@@ -1,3 +1,0 @@
-hole compiler/tests/holes/ok/a_proposition_reaches_no_mask/main.lus:9:47
-  goal depth(Content) < 1
-  decided

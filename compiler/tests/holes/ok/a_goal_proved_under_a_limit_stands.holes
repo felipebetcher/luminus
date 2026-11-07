@@ -1,9 +1,0 @@
-hole compiler/tests/holes/ok/a_goal_proved_under_a_limit_stands/main.lus:13:5
-  goal 5 <= limit
-  hypothesis known: 5 <= limit
-  decided
-hole compiler/tests/holes/ok/a_goal_proved_under_a_limit_stands/main.lus:37:5
-  goal 19999 <= deep(items)
-  hypothesis same: items == [1]
-  hypothesis known: 20000 <= deep(items)
-  decided

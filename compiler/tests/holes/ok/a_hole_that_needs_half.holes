@@ -1,4 +1,0 @@
-hole compiler/tests/holes/ok/a_hole_that_needs_half/main.lus:16:5
-  goal half(n) < n
-  hypothesis positive: 0 < nat(n)
-  decided

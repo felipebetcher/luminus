@@ -1,3 +1,0 @@
-hole compiler/tests/holes/ok/a_measure_from_a_nat_state/main.lus:13:24
-  goal half(Succ(k)) < Succ(k)
-  decided

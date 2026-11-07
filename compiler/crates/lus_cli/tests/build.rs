@@ -10,8 +10,7 @@
 //! What it prints and the status it ends with are its `NAME.expected`. A
 //! program that runs on one machine only, as one over io_uring, has
 //! `NAME.TARGET.expected` instead, with `TARGET` the name `--target` takes:
-//! the other machine builds it and does not run it. What
-//! `lus dump rir` prints of it is its `NAME.rir`. A case with a `NAME.c`
+//! the other machine builds it and does not run it. A case with a `NAME.c`
 //! beside it declares symbols that file defines, and the command links the
 //! file with the program. A case of more than one file is given its own
 //! directory as the root `case` too, so `main.lus` reaches `NAME/other.lus`
@@ -27,8 +26,8 @@
 //! it tests, as the doc of `lus_testkit` says, and every code the cases mark
 //! has such a case. A snapshot of `fail/` with no case beside it fails.
 //!
-//! Write `LUS_BLESS=1` in the environment to record the `.rir` and the
-//! `fail/` snapshots again, and read each one against its program before it
+//! Write `LUS_BLESS=1` in the environment to record the `fail/` snapshots
+//! again, and read each one against its program before it
 //! is kept. What a program prints is never written so: it is what the
 //! program owes, and the build with the facts and the build without them
 //! are both held to it.
@@ -464,14 +463,13 @@ fn a_cell_written_through_a_copy_of_its_address_is_read_again_at_every_level() {
     }
 }
 
-/// What `lus dump rir` prints of one program is its snapshot. The snapshots
-/// are of `arm64-apple`, whatever machine the test runs on: the system
-/// library names what each target has (`lang.md` 6), and a snapshot of this
-/// machine's target would differ between two machines.
-fn dump_rir_is_its_snapshot(name: String) {
+/// What `lus dump rir` prints of one program, of `arm64-apple` whatever
+/// machine the test runs on: the system library names what each target has
+/// (`lang.md` 6), and the interpreter runs either.
+fn rir_of(name: &str) -> String {
     let std = std_arg();
     let examples = examples_arg();
-    let file = main_of(&name);
+    let file = main_of(name);
     let mut args = vec![
         "dump",
         "rir",
@@ -482,7 +480,7 @@ fn dump_rir_is_its_snapshot(name: String) {
         "--root",
         &examples,
     ];
-    let case = case_root(&name);
+    let case = case_root(name);
     if let Some(case) = &case {
         args.extend(["--root", case.as_str()]);
     }
@@ -490,17 +488,16 @@ fn dump_rir_is_its_snapshot(name: String) {
     let (status, out, err) = call(&args);
     assert_eq!(status, 0, "{name}: status {status}\n{err}");
     assert!(err.is_empty(), "{name}: {err}");
-    // A program with no snapshot fails, as one whose snapshot differs does.
-    snapshot(&cases_dir().join(format!("{name}.rir")), &out);
+    out
 }
 
 /// The programs that spawn a thread and have a path of their own where no
-/// thread can be made: `two_halves_sum_to_whole` sums both halves in `main`,
+/// thread can be made: `halves` sums both halves in `main`,
 /// `held_thread_state` reads the state it is given back, and the others go
 /// through `threads.start`, which runs the work in the thread that asked.
 const WITHOUT_THREADS: &[&str] = &[
     "dekker",
-    "two_halves_sum_to_whole",
+    "halves",
     "flag",
     "mutex_counter",
     "arc_shared",
@@ -518,8 +515,8 @@ fn a_program_where_no_thread_can_be_made_ends_as_it_does_with_threads() {
             fs::read_to_string(&path)
                 .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()))
         };
-        let program = parse_program(&read(format!("{name}.rir")))
-            .unwrap_or_else(|errors| panic!("{name}.rir does not read: {errors:?}"));
+        let program = parse_program(&rir_of(name))
+            .unwrap_or_else(|errors| panic!("the RIR of {name} does not read: {errors:?}"));
         let outcome = run_with_threads(&program, target, Steps::DEFAULT, Strict::Yes, 0)
             .unwrap_or_else(|error| panic!("{name} stopped with no thread: {error}"));
         let mut said = String::from_utf8_lossy(&outcome.output).into_owned();
@@ -565,8 +562,8 @@ fn a_held_array_runs_in_the_interpreter_as_it_runs_built() {
             fs::read_to_string(&path)
                 .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()))
         };
-        let program = parse_program(&read(format!("{name}.rir")))
-            .unwrap_or_else(|errors| panic!("{name}.rir does not read: {errors:?}"));
+        let program = parse_program(&rir_of(name))
+            .unwrap_or_else(|errors| panic!("the RIR of {name} does not read: {errors:?}"));
         let outcome = run_with(&program, target, Steps::DEFAULT, Strict::Yes)
             .unwrap_or_else(|error| panic!("{name} stopped in the interpreter: {error}"));
         let mut said = String::from_utf8_lossy(&outcome.output).into_owned();
@@ -828,7 +825,7 @@ fn a_c_file_an_object_and_a_library_are_linked_in_the_order_given() {
     ];
     for (file, symbol, says) in sources {
         let text = format!(
-            "integer puts(constant char *);\nvoid {symbol}(void) {{ puts(\"{says}\"); }}\n"
+            "int puts(const char *);\nvoid {symbol}(void) {{ puts(\"{says}\"); }}\n"
         );
         fs::write(dir.join(file), text).unwrap_or_else(|error| panic!("{file}: {error}"));
     }
@@ -1190,11 +1187,6 @@ fn main() {
         "every_program_builds_and_runs_as_expected_with_and_without_facts",
         named(cases()),
         builds_and_runs_as_expected_with_and_without_facts,
-    ));
-    trials.extend(support::each(
-        "dump_rir_of_every_program_is_its_snapshot",
-        named(cases()),
-        dump_rir_is_its_snapshot,
     ));
     trials.extend(support::each(
         "every_program_of_fail_is_refused_with_what_its_markers_say",

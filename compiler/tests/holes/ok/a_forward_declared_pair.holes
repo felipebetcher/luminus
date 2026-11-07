@@ -1,8 +1,0 @@
-hole compiler/tests/holes/ok/a_forward_declared_pair/main.lus:15:24
-  goal k <= limit
-  hypothesis fits: Succ(k) <= limit
-  decided
-hole compiler/tests/holes/ok/a_forward_declared_pair/main.lus:22:25
-  goal k <= limit
-  hypothesis fits: Succ(k) <= limit
-  decided

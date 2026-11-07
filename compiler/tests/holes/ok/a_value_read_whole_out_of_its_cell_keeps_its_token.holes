@@ -1,4 +1,0 @@
-hole compiler/tests/holes/ok/a_value_read_whole_out_of_its_cell_keeps_its_token/main.lus:22:12
-  goal nat(k) < 2
-  hypothesis small: nat(k) < 1
-  decided

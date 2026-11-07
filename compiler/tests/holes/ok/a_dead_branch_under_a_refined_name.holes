@@ -1,4 +1,0 @@
-hole compiler/tests/holes/ok/a_dead_branch_under_a_refined_name/main.lus:14:24
-  goal Empty
-  hypothesis zero: Succ(v.k) == 0
-  decided

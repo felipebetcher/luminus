@@ -1,6 +1,0 @@
-hole compiler/tests/holes/ok/the_size_of_an_array_of_a_closed_element_is_a_product/main.lus:8:5
-  goal size(Array(Byte, size(T))) == size(T)
-  decided
-hole compiler/tests/holes/ok/the_size_of_an_array_of_a_closed_element_is_a_product/main.lus:12:5
-  goal size(Array(u64, n)) == 8 * n
-  decided

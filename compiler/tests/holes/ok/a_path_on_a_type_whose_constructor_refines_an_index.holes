@@ -1,5 +1,0 @@
-hole compiler/tests/holes/ok/a_path_on_a_type_whose_constructor_refines_an_index/main.lus:53:36
-  goal natural(count) < 10
-  hypothesis small: natural(count) < 10
-  hypothesis same: Successor(k) == b
-  decided

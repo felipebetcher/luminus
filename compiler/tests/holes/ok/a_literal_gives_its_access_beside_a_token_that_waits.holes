@@ -1,7 +1,0 @@
-hole compiler/tests/holes/ok/a_literal_gives_its_access_beside_a_token_that_waits/main.lus:34:44
-  goal Not(2 < 1)
-  hypothesis placed(numbers.access).aligned: std.memory.Aligned(Array(u64, 2), numbers'1.pointer)
-  hypothesis placed(numbers.access).not_null: natural(std.memory.address(at = numbers'1.pointer)) != 0
-  hypothesis placed(numbers.access).inside: std.memory.address(at = numbers'1.pointer) + std.memory.size(Array(u64, 2)) < 18446744073709551616
-  hypothesis proof: 2 < 1
-  decided

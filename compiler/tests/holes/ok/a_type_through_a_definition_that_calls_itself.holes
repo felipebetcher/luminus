@@ -1,6 +1,0 @@
-hole compiler/tests/holes/ok/a_type_through_a_definition_that_calls_itself/main.lus:17:32
-  goal Tuple(0, Rose) == Unit
-  decided
-hole compiler/tests/holes/ok/a_type_through_a_definition_that_calls_itself/main.lus:18:51
-  goal Tuple(1, Rose) == { (head: Rose, tail: Unit) }
-  decided

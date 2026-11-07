@@ -1,5 +1,0 @@
-hole compiler/tests/holes/ok/a_refutation_of_two_words_read_by_their_numbers_in_a_branch/main.lus:7:46
-  goal Empty
-  hypothesis at_zero: natural(value) == 0
-  hypothesis the `refutation` that `.No` leaves out at line 7: value != 0
-  decided

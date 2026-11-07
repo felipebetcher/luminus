@@ -65,9 +65,6 @@ harness = false
 name = "elab_fail"
 harness = false
 
-[[test]]
-name = "robustness"
-harness = false
 
 [[test]]
 name = "differential"

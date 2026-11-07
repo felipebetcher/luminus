@@ -1,4 +1,0 @@
-hole compiler/tests/holes/ok/a_later_index_whose_type_names_a_stuck_one/main.lus:17:31
-  goal m < a + b
-  hypothesis the hypothesis of the branch `.Mk(m = m)` at line 16: a + b == Succ(m)
-  decided

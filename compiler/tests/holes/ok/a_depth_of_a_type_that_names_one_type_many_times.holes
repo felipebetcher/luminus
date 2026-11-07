@@ -1,4 +1,0 @@
-hole compiler/tests/holes/ok/a_depth_of_a_type_that_names_one_type_many_times/main.lus:29:35
-  goal depth(D17(T)) < level
-  hypothesis under: depth(T) < level
-  decided

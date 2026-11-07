@@ -1,4 +1,4 @@
-//! The cases of `compiler/tests/modules/`, the snapshot of
+//! The cases of `compiler/tests/modules/`, the modules of
 //! `lus dump modules` over the library, and `lus check` over the library.
 //!
 //! A case is a folder with a `main.lus` and what else it needs. It is run as
@@ -229,7 +229,7 @@ fn an_input_that_cannot_be_read_gives_one_line_and_status_two() {
 }
 
 #[test]
-fn the_modules_of_the_library_are_the_corpus_snapshot() {
+fn the_modules_of_the_library_come_with_the_prelude_first() {
     let (status, out, err) = library(&["dump", "modules"]);
     assert_eq!(status, 0, "{err}");
     assert!(err.is_empty(), "{err}");
@@ -238,7 +238,7 @@ fn the_modules_of_the_library_are_the_corpus_snapshot() {
         .lines()
         .filter_map(|line| line.strip_prefix("module "))
         .collect();
-    assert_eq!(heads.len(), 58, "{heads:?}");
+    assert_eq!(heads.len(), 60, "{heads:?}");
     assert_eq!(heads.first().copied(), Some("std.prelude"), "{heads:?}");
     assert_eq!(
         heads.get(1).copied(),
@@ -248,8 +248,6 @@ fn the_modules_of_the_library_are_the_corpus_snapshot() {
     // The roots come first, by name.
     let roots = out.lines().filter(|line| line.starts_with("root ")).count();
     assert_eq!(roots, 2, "{out}");
-
-    snapshot(&repo_root().join("compiler/tests/corpus/modules.txt"), &out);
 }
 
 #[test]

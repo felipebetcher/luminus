@@ -1,3 +1,0 @@
-hole compiler/tests/holes/ok/an_order_of_parts_reached_through_a_field/main.lus:14:38
-  goal rules.Inv(Some(value = 1))
-  decided

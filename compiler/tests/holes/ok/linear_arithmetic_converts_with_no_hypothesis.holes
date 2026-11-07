@@ -1,4 +1,0 @@
-hole compiler/tests/holes/ok/linear_arithmetic_converts_with_no_hypothesis/main.lus:9:99
-  goal len <= cap
-  hypothesis fits: len <= cap
-  decided

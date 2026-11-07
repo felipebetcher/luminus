@@ -1,3 +1,0 @@
-hole compiler/tests/holes/ok/a_binding_matched_twice/main.lus:6:20
-  goal x <= x
-  decided

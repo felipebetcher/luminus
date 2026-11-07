@@ -1,8 +1,0 @@
-hole compiler/tests/holes/ok/a_hole_in_a_branch_that_refined_the_index/main.lus:10:27
-  goal k < Succ(k)
-  hypothesis le: m <= Succ(k)
-  hypothesis rest: m <= k
-  decided
-hole compiler/tests/holes/ok/a_hole_in_a_branch_that_refined_the_index/main.lus:25:44
-  goal length([head]) == 1
-  decided

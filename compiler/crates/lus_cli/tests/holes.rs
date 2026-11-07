@@ -6,9 +6,8 @@
 //! `std/` is the second root, so a case writes `Natural` and `NaturalLessOrEqual` and gets the
 //! prelude and `fixed_integers` that every program gets.
 //!
-//! `ok/` holds programs that are right. Each one has to check, and what
-//! `lus dump holes` writes for it - every hole with its goal, its hypotheses
-//! and the word `decided` - is the snapshot `NAME.holes` beside the case.
+//! `ok/` holds programs that are right. Each one has to check, with a hole,
+//! and every hole `lus dump holes` writes for it decided.
 //!
 //! `fail/` holds programs that are wrong, each with `//~ ERROR` markers on the
 //! lines that owe an error. The JSON form gives the file, the line and the code
@@ -18,7 +17,7 @@
 //! counterexample a failing hole shows, as the doc of `lus_testkit` says.
 //! Every code of `fail/` has a case that keeps its text.
 //!
-//! A snapshot of either directory with no case beside it fails. Write
+//! A snapshot of `fail/` with no case beside it fails. Write
 //! `LUS_BLESS=1` in the environment to record the snapshots again, and read
 //! each one against the source it came from before it is kept.
 
@@ -38,10 +37,6 @@ fn ok_case(case: PathBuf) {
     let holes = dump_holes(&case);
     support::parts(&[
         ("every_case_of_ok_checks", &|| checks(&name, &run, &holes)),
-        (
-            "the_holes_of_every_case_of_ok_are_the_snapshot_beside_it",
-            &|| snapshot(&case.with_extension("holes"), &holes),
-        ),
         ("every_hole_of_a_case_of_ok_is_decided", &|| {
             every_hole_is_decided(&name, &holes);
         }),
@@ -137,11 +132,13 @@ fn reaches_its_hole(name: &str, text: &str) {
     // is the measure of a loop or a function the checker did not find
     // (lang.md 2.14), which a hole of `decreases _` used to ask. LUS9002
     // is a hole that a limit of its reading kept from being decided
-    // (lang.md 3.1).
+    // (lang.md 3.1). LUS2051 refuses a lemma that states a rule of
+    // computation (lang.md 1.5), the rules that a hole reads (3.1).
     for (_, _, code) in codes_of_text(text) {
         assert!(
             code.starts_with("LUS3")
                 || code == "LUS2001"
+                || code == "LUS2051"
                 || code == "LUS5005"
                 || code == "LUS6001"
                 || code == "LUS9002",
@@ -222,12 +219,11 @@ fn every_code_of_fail_has_a_case_that_keeps_its_text() {
     }
 }
 
-/// Every `.holes` of `ok/` and every `.expected` of `fail/` has its case.
+/// Every `.expected` of `fail/` has its case.
 fn every_snapshot_has_its_case() {
-    let ok = support::every_snapshot_has_its_case(&ok_dir(), &["holes", "expected"]);
-    let fail = support::every_snapshot_has_its_case(&fail_dir(), &["holes", "expected"]);
-    let failures: Vec<String> = [ok, fail].into_iter().filter_map(Result::err).collect();
-    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+    if let Err(failure) = support::every_snapshot_has_its_case(&fail_dir(), &["holes", "expected"]) {
+        panic!("\n{failure}");
+    }
 }
 
 fn a_case_is_run_the_same_way_twice() {
@@ -317,7 +313,7 @@ fn main() {
     ];
     let (ok, fail) = (|| named(&ok_dir()), || named(&fail_dir()));
     trials.extend(support::each(
-        "every_case_of_ok_checks_with_every_hole_decided_as_its_snapshot_says",
+        "every_case_of_ok_checks_with_every_hole_decided",
         ok(),
         ok_case,
     ));

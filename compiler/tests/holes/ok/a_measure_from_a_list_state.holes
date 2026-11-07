@@ -1,3 +1,0 @@
-hole compiler/tests/holes/ok/a_measure_from_a_list_state/main.lus:22:33
-  goal length(rest_of(Cons(head, tail))) < length(Cons(head, tail))
-  decided

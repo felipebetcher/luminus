@@ -1,4 +1,0 @@
-hole compiler/tests/holes/ok/a_hole_under_a_match_on_a_recursive_call/main.lus:13:39
-  goal j < j + 1
-  hypothesis the hypothesis of the branch `.Succ(j)` at line 12: g(k) == Succ(j)
-  decided

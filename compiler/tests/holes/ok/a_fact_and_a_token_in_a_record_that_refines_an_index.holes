@@ -1,8 +1,0 @@
-hole compiler/tests/holes/ok/a_fact_and_a_token_in_a_record_that_refines_an_index/main.lus:14:5
-  goal natural(reply.count) < 10
-  hypothesis reply.small: natural(reply.count) < 10
-  decided
-hole compiler/tests/holes/ok/a_fact_and_a_token_in_a_record_that_refines_an_index/main.lus:20:5
-  goal natural(pair.first.count) < 10
-  hypothesis pair.first.small: natural(pair.first.count) < 10
-  decided

@@ -1,4 +1,0 @@
-hole compiler/tests/holes/ok/a_branch_on_a_refined_name_reads_no_equation/main.lus:10:27
-  goal k < 4
-  hypothesis below: Succ(k) < 5
-  decided

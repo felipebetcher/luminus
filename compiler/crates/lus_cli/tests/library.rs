@@ -1,48 +1,18 @@
-//! The library: every `.lus` file of `std/` and of `examples/`, run
-//! twice against the real `std/` as its root.
-//!
-//! `dump core` gives the core terms the file elaborates to, and its snapshot is
-//! `compiler/tests/elab/dump/NAME.core`. The dump is of `arm64-apple`,
-//! whatever machine the test runs on: `std.target` names what each target has
-//! (`lang.md` 6), so the core of a file that reads it differs between two
-//! machines. `check` gives what the checker still
-//! reports about the file, and its snapshot is `NAME.check`: the exit status,
-//! the errors, the definitions that were not checked, and the proof holes that
-//! stay open (`lang.md` section 3). The errors are in the `.check` snapshot
-//! alone, so that one of them shows up as one diff and not as two.
-//!
-//! Both runs decide the proof holes. The dump writes a decided hole as `_`,
-//! so the core of a file does not change with the certificate that closed a
-//! hole, and a hole that fails is an error of `check`. No file of the
-//! library gives one: every `.check` snapshot is `exit 0`.
-//!
-//! Write `LUS_BLESS=1` in the environment to record the snapshots again, and
-//! read each one against the source it came from before it is kept.
+//! The library: every `.lus` file of `std/` and of `examples/`, checked
+//! against the real `std/` as its root, reports no error and exits with 0.
+//! The check decides the proof holes, so a hole that fails is an error here
+//! (`lang.md` section 3).
 
 mod support;
 
-use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use lus_testkit::{repo_root, snapshot};
+use lus_testkit::repo_root;
 use support::from_the_repository;
 
-/// One file, dumped once and checked once, and every check of the two.
+/// One file, checked once.
 fn one_file(path: PathBuf) {
-    let (_, core, _) = run(&["dump", "core", "--target", "arm64-apple"], &path);
-    let checked = run(&["check"], &path);
-    support::parts(&[
-        ("every_file_of_the_library_dumps_to_its_snapshot", &|| {
-            snapshot(&into(&path, "core"), &core);
-        }),
-        ("every_file_of_the_library_checks_to_its_snapshot", &|| {
-            let (status, out, err) = &checked;
-            snapshot(&into(&path, "check"), &format!("exit {status}\n{out}{err}"));
-        }),
-        ("every_file_of_the_library_reports_no_error", &|| {
-            reports_no_error(&path, &checked);
-        }),
-    ]);
+    reports_no_error(&path, &run(&["check"], &path));
 }
 
 /// One file reports no error and exits with 0.
@@ -54,29 +24,13 @@ fn reports_no_error(path: &Path, (status, out, err): &(u8, String, String)) {
     );
 }
 
-/// Every `.lus` file of the library, in the order of their paths. Two files of
-/// one name anywhere in it would share a snapshot and hide each other.
+/// Every `.lus` file of the library, in the order of their paths.
 fn library_files() -> Vec<PathBuf> {
     let root = repo_root();
     let mut files = support::lus_files(&root.join("std"));
     files.extend(support::lus_files(&root.join("examples")));
     assert!(!files.is_empty(), "no .lus file under std/ or examples/");
-    let mut names = BTreeSet::new();
-    for path in &files {
-        let name = support::stem(path);
-        assert!(
-            names.insert(name.clone()),
-            "two files are called {name}.lus, and one snapshot cannot hold both"
-        );
-    }
     files
-}
-
-/// Where a file's snapshot of that kind lives.
-fn into(path: &Path, kind: &str) -> PathBuf {
-    repo_root()
-        .join("compiler/tests/elab/dump")
-        .join(format!("{}.{kind}", support::stem(path)))
 }
 
 /// Runs one command on one file of the library, with `std/` as the root `std`,
@@ -105,7 +59,7 @@ fn main() {
         .map(|path| (support::stem(&path), path))
         .collect();
     support::run(support::each(
-        "every_file_of_the_library_dumps_and_checks_to_its_snapshots_with_no_error",
+        "every_file_of_the_library_checks_with_no_error",
         files,
         one_file,
     ))

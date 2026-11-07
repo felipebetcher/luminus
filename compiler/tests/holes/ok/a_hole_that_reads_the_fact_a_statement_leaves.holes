@@ -1,6 +1,0 @@
-hole compiler/tests/holes/ok/a_hole_that_reads_the_fact_a_statement_leaves/main.lus:12:23
-  goal a <= b + 1
-  hypothesis near: a + 1 <= b
-  hypothesis the fact `grows(a = a)` at line 10: a <= a + 1
-  hypothesis the fact `grows(a = b)` at line 11: b <= b + 1
-  decided

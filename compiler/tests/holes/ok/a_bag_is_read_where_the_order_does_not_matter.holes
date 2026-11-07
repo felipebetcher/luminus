@@ -1,8 +1,0 @@
-hole compiler/tests/holes/ok/a_bag_is_read_where_the_order_does_not_matter/main.lus:24:24
-  goal total(a) == total(b)
-  hypothesis swap: b == (a.second, a.first, a.third)
-  decided
-hole compiler/tests/holes/ok/a_bag_is_read_where_the_order_does_not_matter/main.lus:25:23
-  goal total(a) == total(b)
-  hypothesis swap: b == (a.first, a.third, a.second)
-  decided

@@ -1,5 +1,0 @@
-hole compiler/tests/holes/ok/a_not_of_a_not_is_a_goal_of_function_type/main.lus:6:5
-  goal Not(Not(a <= 3))
-  hypothesis h: a <= 3
-  hypothesis proof: Not(a <= 3)
-  decided

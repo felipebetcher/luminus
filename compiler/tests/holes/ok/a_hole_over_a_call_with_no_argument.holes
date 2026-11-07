@@ -1,6 +1,0 @@
-hole compiler/tests/holes/ok/a_hole_over_a_call_with_no_argument/main.lus:12:33
-  goal 4 == 4
-  decided
-hole compiler/tests/holes/ok/a_hole_over_a_call_with_no_argument/main.lus:15:5
-  goal n + three() == 3 + n
-  decided
