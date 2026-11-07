@@ -20,7 +20,7 @@ external BLOCK: Pointer(Block);
 // A read of a register and a read of the whole block in one statement: each
 // call is bound in front in turn, so the cut is made for the first and the
 // mend for the second (lang.md 2.7).
-both = function (held: Device(BLOCK)) -> (status: u32, all: Block, held = _) {
+both = function (held: Device(BLOCK) = _) -> (status: u32, all: Block, held = _) {
     (status = device.read(at = BLOCK.status.pointer).got, all = device.read(at = BLOCK).got)
 };
 
@@ -29,7 +29,7 @@ both = function (held: Device(BLOCK)) -> (status: u32, all: Block, held = _) {
 // the register is cut from the other (lang.md 4.6). Both come back, and
 // `both` after it asks the whole block: the half cut by field is mended and
 // joined with the other.
-peek = function (p: Part, q: Part, one: Device(BLOCK.status.pointer, part = p), all: Device(BLOCK, part = q))
+peek = function (p: Part = _, q: Part = _, one: Device(BLOCK.status.pointer, part = p) = _, all: Device(BLOCK, part = q) = _)
     -> (status: u32, data: u32, one = _, all = _) {
     status = device.read(at = BLOCK.status.pointer).got;
     block = device.read(at = BLOCK).got;
