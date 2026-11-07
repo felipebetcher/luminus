@@ -1922,9 +1922,7 @@ where a function is wanted, the program writes the lambda
 **What is checked last.** An argument that takes its type from where it
 stands, a constructor `.name`, a number, a lambda, a tuple, a `match` or a
 `loop`, is checked after the other arguments when its type is still
-unknown. The type of a lambda is unknown while the function type it is
-checked against holds an unknown, which its binders would take: in
-`Sorted(function (a, b) { a < b }, items)` the list fixes `T` first. Implicit arguments written by name are checked before the other
+unknown. Implicit arguments written by name are checked before the other
 arguments, so in `cast(Family = function (x) { ArrayList(x) }, value = content,
 equal = same)` the two ends of `same` are known when the type of `content` is
 compared with `Family(from)`. A lambda for a tracked function type whose type still holds
@@ -8292,10 +8290,12 @@ the arguments of that former, and the rule is read on them. On
 failure the error is the ordinary type mismatch, followed by the equation it
 could not prove. The place of a call meets its result before its entries are
 checked, so that what it fixes is known to them, except where the result
-names a binder whose entry the call writes: then it meets the result once
-those entries are checked, and never gives such an entry its type. So
-`make2(c = a, d = b, w)` where `Span(x, b)` is expected is a `Span(a, b)`,
-cast along `a == x`.
+names a binder whose entry has a type of its own, a name or a call: then
+it meets the result once the entries are checked, and never gives such an
+entry its type. So `make2(c = a, d = b, w)` where `Span(x, b)` is expected
+is a `Span(a, b)`, cast along `a == x`. An entry that takes its type from
+where it stands, a lambda, a number or a constructor, is read against what
+the place fixed, and a cast stands at the argument it fits.
 
 The cast goes one argument at a time, left to right. With `A` as `F(a1, ...,
 an)` and `B` as `F(b1, ..., bn)`, the step for position `i` has the family
