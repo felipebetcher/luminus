@@ -1157,13 +1157,15 @@ impl Telescope {
 /// distance. Identity is the pointer of the last cell ([`Env::same`],
 /// [`Env::address`]), and the empty environment is the null pointer.
 ///
-/// The second part is the levels of a mention of a declaration whose every
+/// A cell also holds the levels of a mention of a declaration whose every
 /// mention stands at levels of its own (`lang.md` 1.4): what the type of
 /// the mention reads, in its parts too, is read at them. Every cell of one
 /// environment holds the same levels, so a closure made under it reads them
-/// too.
+/// too. An environment with no variable that reads such levels is one cell
+/// that binds none; with no levels it is the null pointer. So an
+/// environment is one pointer, and so is the `match` that waits in a spine.
 #[derive(Clone, Debug, Default)]
-pub struct Env(Option<Rc<EnvCell>>, Option<Rc<Renaming>>);
+pub struct Env(Option<Rc<EnvCell>>);
 
 /// The levels a mention of a declaration stands at: each free level of the
 /// declaration, with the node of the kernel's graph the mention gives it
@@ -1182,11 +1184,16 @@ struct EnvCell {
     /// bindings reads its parameters at every mention.
     jump: Env,
     len: u32,
-    /// How many cells the environment has, this one included.
+    /// How many cells the environment has, this one included. A cell
+    /// that binds no variable, the one that only holds levels, is not
+    /// counted.
     cells: u32,
     /// Which variables the values of this environment may mention, once
     /// that was asked.
     reach: ReachCell,
+    /// The levels a mention stands at, the same in every cell of the
+    /// environment.
+    renaming: Option<Rc<Renaming>>,
 }
 
 /// The values of one cell, the first bound first: up to four in place, as
@@ -1239,25 +1246,46 @@ impl Block {
 impl Env {
     /// The environment with no variable.
     pub fn new() -> Self {
-        Env(None, None)
+        Env(None)
+    }
+
+    /// The environment with no variable that reads `renaming`.
+    fn bare(renaming: Option<Rc<Renaming>>) -> Self {
+        match renaming {
+            None => Env(None),
+            Some(renaming) => Env(Some(Rc::new(EnvCell {
+                values: Block::Many(Vec::new()),
+                rest: Env(None),
+                jump: Env(None),
+                len: 0,
+                cells: 0,
+                reach: ReachCell::new(),
+                renaming: Some(renaming),
+            }))),
+        }
+    }
+
+    /// The levels this environment reads a mention at, if any.
+    fn renaming(&self) -> Option<&Rc<Renaming>> {
+        self.0.as_ref()?.renaming.as_ref()
     }
 
     /// The environment with no variable, under which a sort at a level of
     /// `renaming` stands at the node it gives (`lang.md` 1.4).
     pub fn renamed(renaming: BTreeMap<LevelId, Level>) -> Self {
-        Env(None, Some(Rc::new(Renaming(renaming))))
+        Env::bare(Some(Rc::new(Renaming(renaming))))
     }
 
     /// True when this environment reads a mention at levels of its own.
     pub fn is_renamed(&self) -> bool {
-        self.1.is_some()
+        self.renaming().is_some()
     }
 
     /// The node a sort at `level` stands at under this environment, where it
     /// reads a mention at levels of its own; `None` where the level is read
     /// as it is.
     pub fn level(&self, level: LevelId) -> Option<Level> {
-        self.1.as_ref()?.0.get(&level).copied()
+        self.renaming()?.0.get(&level).copied()
     }
 
     /// This environment with one more variable, bound last.
@@ -1286,19 +1314,17 @@ impl Env {
                     _ => self.clone(),
                 }
             }
-            None => Env(None, self.1.clone()),
+            None => self.clone(),
         };
-        Env(
-            Some(Rc::new(EnvCell {
-                values,
-                rest: self.clone(),
-                jump,
-                len: self.len().saturating_add(count),
-                cells: self.cells().saturating_add(1),
-                reach: ReachCell::new(),
-            })),
-            self.1.clone(),
-        )
+        Env(Some(Rc::new(EnvCell {
+            values,
+            rest: self.clone(),
+            jump,
+            len: self.len().saturating_add(count),
+            cells: self.cells().saturating_add(1),
+            reach: ReachCell::new(),
+            renaming: self.renaming().cloned(),
+        })))
     }
 
     /// Which variables the values of this environment may mention.
@@ -1330,7 +1356,7 @@ impl Env {
 
     /// True when no variable is in scope.
     pub fn is_empty(&self) -> bool {
-        self.0.is_none()
+        self.len() == 0
     }
 
     /// The value of the variable that the index `ix` means, or `None` when it
@@ -1397,6 +1423,7 @@ impl Env {
     pub fn split(&self) -> Option<(&[Value], &Env)> {
         self.0
             .as_deref()
+            .filter(|cell| cell.len > 0)
             .map(|cell| (cell.values.as_slice(), &cell.rest))
     }
 
@@ -1413,14 +1440,14 @@ impl Env {
     /// `crate::typing::env_below`.
     pub fn first(&self, len: u32) -> Env {
         let Some(last) = len.checked_sub(1) else {
-            return Env(None, self.1.clone());
+            return Env::bare(self.renaming().cloned());
         };
         if self.len() <= len {
             return self.clone();
         }
         let at = self.holding(last);
         let Some(cell) = at.0.as_deref() else {
-            return Env(None, self.1.clone());
+            return Env::bare(self.renaming().cloned());
         };
         if cell.len == len {
             return at.clone();
@@ -1469,17 +1496,11 @@ impl Env {
     ///
     /// [`crate::eval::whnf_term`], [`crate::eval::eval`].
     pub fn same(&self, other: &Env) -> bool {
-        let levels = match (&self.1, &other.1) {
+        match (&self.0, &other.0) {
             (None, None) => true,
             (Some(one), Some(two)) => Rc::ptr_eq(one, two),
             _ => false,
-        };
-        levels
-            && match (&self.0, &other.0) {
-                (None, None) => true,
-                (Some(one), Some(two)) => Rc::ptr_eq(one, two),
-                _ => false,
-            }
+        }
     }
 }
 
