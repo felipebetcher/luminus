@@ -11,6 +11,12 @@ joined = function (T: Type, xs: List(T), ys: List(T)) -> length(append(xs, ys)) 
     .Reflexivity
 };
 
+// A hole of the same equation compares its sides as conversion does, so it
+// finds what `.Reflexivity` proves (lang.md 3.2).
+joined_by_a_hole = function (T: Type, xs: List(T), ys: List(T)) -> length(append(xs, ys)) == length(ys) + length(xs) {
+    _
+};
+
 // A rule over a definition that computes by its first argument: each case
 // of `n` computes to what the rule gives.
 sum_with_zero = function (n: Natural) -> Computes(n + 0, n) {

@@ -1,7 +1,7 @@
 // A part is data, its continued fraction (lang.md 2.10): the operators on
 // parts compute on literals by their definitions, so each equation below is
-// `.Reflexivity`, and `2/4` is written as `1/2` is. An order between two literals is
-// a hole of 3.1. Where nothing runs a literal alone is a number (lang.md
+// `.Reflexivity`, and `2/4` is written as `1/2` is. An order of a part bounded by
+// a literal is a hole of 3.1. Where nothing runs a literal alone is a number (lang.md
 // 2.11), so each equation has a constant of type `Part` that ties its
 // literals to parts.
 
@@ -22,4 +22,4 @@ quarter = function () -> part_half(a_half) == 1/4 { .Reflexivity };
 product = function () -> two_thirds * three_quarters == a_half { .Reflexivity };
 same = function () -> a_whole * two_quarters == a_half { .Reflexivity };
 long = function () -> five_sevenths + thirteen_elevenths == 146/77 { .Reflexivity };
-order = function () -> a_third * a_half < 1/5 { _ };
+order = function (p: Part, small: p <= a_third) -> p * a_half < 1/5 { _ };
