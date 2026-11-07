@@ -226,10 +226,10 @@ fn chain<'r>(run: &mut Run<'_, 'r>, proof: TermId) -> Core<TermId> {
     }
     let builtins = *run.cx.signature().builtins();
     let head = run.cx.store().term(fun);
-    if let (Some(Term::Global(id)), Ok(six)) = (head, <[TermId; 6]>::try_from(made.as_slice())) {
-        if Some(id) == builtins.global(Known::PreludeCongruence) {
-            return cong_in(run, id, six, origin);
-        }
+    if let (Some(Term::Global(id)), Ok(six)) = (head, <[TermId; 6]>::try_from(made.as_slice()))
+        && Some(id) == builtins.global(Known::PreludeCongruence)
+    {
+        return cong_in(run, id, six, origin);
     }
     if made == list {
         return Ok(proof);

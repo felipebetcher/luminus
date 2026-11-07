@@ -4477,6 +4477,40 @@ fn keep_of(leaves: Vec<Leaf>, flow: Flow) -> Vec<Leaf> {
     }
 }
 
+/// The lambdas under `term` that capture by the rules of `lang.md` 2.5, for
+/// a walk that cannot type them, as [`lambdas_in`] finds them: all but the
+/// family of an `ap`, which is a function to a sort (`lang.md` 1.5), erased
+/// with an objective result, and so captures anything.
+///
+/// # Cost
+///
+/// One [`lambdas_in`], and one walk of the term for its `ap`s.
+fn ruled_lambdas_in<'r>(
+    cx: &Cx<'r>,
+    term: TermId,
+) -> Result<Vec<(TelescopeId, TermId, u32, Origin)>, CoreError> {
+    let mut families = std::collections::BTreeSet::new();
+    let mut todo = vec![term];
+    let mut seen = std::collections::BTreeSet::new();
+    while let Some(at) = todo.pop() {
+        if !seen.insert(at) {
+            continue;
+        }
+        let node = cx.store().term(at).ok_or(CoreError::BadId)?;
+        if let Term::Ap(parts) = node
+            && let Some(data) = cx.store().ap(parts)
+            && let Some(Term::Lam(telescope, body)) = cx.store().term(data.family)
+        {
+            families.insert((telescope, body));
+        }
+        let children = crate::children::children(cx.store(), cx.signature(), node)?;
+        todo.extend(children.iter().map(|child| child.term));
+    }
+    let mut found = lambdas_in(cx, term)?;
+    found.retain(|(telescope, body, _, _)| !families.contains(&(*telescope, *body)));
+    Ok(found)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4569,38 +4603,4 @@ mod tests {
             Err(CoreError::BadId)
         );
     }
-}
-
-/// The lambdas under `term` that capture by the rules of `lang.md` 2.5, for
-/// a walk that cannot type them, as [`lambdas_in`] finds them: all but the
-/// family of an `ap`, which is a function to a sort (`lang.md` 1.5), erased
-/// with an objective result, and so captures anything.
-///
-/// # Cost
-///
-/// One [`lambdas_in`], and one walk of the term for its `ap`s.
-fn ruled_lambdas_in<'r>(
-    cx: &Cx<'r>,
-    term: TermId,
-) -> Result<Vec<(TelescopeId, TermId, u32, Origin)>, CoreError> {
-    let mut families = std::collections::BTreeSet::new();
-    let mut todo = vec![term];
-    let mut seen = std::collections::BTreeSet::new();
-    while let Some(at) = todo.pop() {
-        if !seen.insert(at) {
-            continue;
-        }
-        let node = cx.store().term(at).ok_or(CoreError::BadId)?;
-        if let Term::Ap(parts) = node
-            && let Some(data) = cx.store().ap(parts)
-            && let Some(Term::Lam(telescope, body)) = cx.store().term(data.family)
-        {
-            families.insert((telescope, body));
-        }
-        let children = crate::children::children(cx.store(), cx.signature(), node)?;
-        todo.extend(children.iter().map(|child| child.term));
-    }
-    let mut found = lambdas_in(cx, term)?;
-    found.retain(|(telescope, body, _, _)| !families.contains(&(*telescope, *body)));
-    Ok(found)
 }

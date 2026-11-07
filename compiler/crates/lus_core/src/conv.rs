@@ -1275,13 +1275,9 @@ impl<'r> Conversion<'_, 'r> {
             return self.values(at.deeper()?, &left, &right).map(Some);
         }
         let computed = |run: &mut Self, parts: Option<[Value<'r>; 3]>| match parts {
-            Some([ty, one, other]) => crate::equality::unfold_eq(
-                run.cx,
-                at.depth,
-                (&ty, &one, &other),
-                names,
-                at.rec,
-            ),
+            Some([ty, one, other]) => {
+                crate::equality::unfold_eq(run.cx, at.depth, (&ty, &one, &other), names, at.rec)
+            }
             None => Ok(None),
         };
         let left_now = computed(self, mine)?;
@@ -2364,11 +2360,17 @@ impl<'r> Conversion<'_, 'r> {
                 // Two `match`es on proofs of one proposition are told apart
                 // by their motives and branches alone: the two proofs are
                 // one value (`lang.md` 1.5).
-                if let (Some(one), Some(other)) =
-                    (self.on_a_proof(at, left_spine)?, self.on_a_proof(at, right_spine)?)
-                    && self.converts(at, &one.2, &other.2)?
+                if let (Some(one), Some(other)) = (
+                    self.on_a_proof(at, left_spine)?,
+                    self.on_a_proof(at, right_spine)?,
+                ) && self.converts(at, &one.2, &other.2)?
                 {
-                    return self.match_elim(at, (left, right), (one.0, &one.1), (other.0, &other.1));
+                    return self.match_elim(
+                        at,
+                        (left, right),
+                        (one.0, &one.1),
+                        (other.0, &other.1),
+                    );
                 }
                 let heads = if left_spine.is_empty() && right_spine.is_empty() {
                     self.heads(at, left_head, right_head)?

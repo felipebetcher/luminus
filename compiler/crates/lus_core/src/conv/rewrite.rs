@@ -25,7 +25,7 @@ use crate::value::{Env, Value};
 ///
 /// # Mirrors
 ///
-/// [`lus_kernel::rewrite::read_by_rule`] reads the same, from `lang.md` 1.5.
+/// `lus_kernel::rewrite::read_by_rule` reads the same, from `lang.md` 1.5.
 pub fn read_by_rule<'r>(
     cx: &mut crate::eval::Cx<'r>,
     levels: &mut crate::level::LevelGraph,
@@ -118,7 +118,10 @@ impl<'r> Conversion<'_, 'r> {
                 Some(earlier) => self.converts(at, &earlier, value),
             };
         }
-        let value = written(self.cx, force_at_with(self.cx, *value, at.rec, Unfolding::No)?);
+        let value = written(
+            self.cx,
+            force_at_with(self.cx, *value, at.rec, Unfolding::No)?,
+        );
         match node {
             Term::Nat(_) => {
                 let literal = eval_at(self.cx, &Env::empty(), pattern, at.rec)?;

@@ -148,7 +148,7 @@ fn call(value: &Value) -> Option<(GlobalId, &[Value])> {
 ///
 /// # Mirrors
 ///
-/// [`lus_core::conv::rewrite::read_by_rule`] reads the same, from `lang.md`
+/// `lus_core::conv::rewrite::read_by_rule` reads the same, from `lang.md`
 /// 1.5.
 #[allow(dead_code)]
 pub(crate) fn read_by_rule<S: Terms>(

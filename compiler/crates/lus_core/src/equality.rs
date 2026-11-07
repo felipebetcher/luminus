@@ -65,7 +65,7 @@ pub type EqNames = [Name; 4];
 ///
 /// # Mirrors
 ///
-/// [`lus_kernel::equality::unfolded`] computes the same rows from `lang.md`
+/// `lus_kernel::equality::unfolded` computes the same rows from `lang.md`
 /// 1.5.
 ///
 /// # Called by
@@ -708,7 +708,6 @@ fn kinds_apart<'r>(
         _ => Some(true),
     })
 }
-
 
 /// The row of an integer type, `FixedInteger(sign, width)`: the equality of the
 /// numbers of the two sides, read by `natural` where the sign is `.Unsigned`

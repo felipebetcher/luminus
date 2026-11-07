@@ -523,7 +523,7 @@ pub fn misfit<'r>(
 ///
 /// # Mirrors
 ///
-/// [`lus_kernel::claims::is_claim`] asks the same of a type from `lang.md`
+/// `lus_kernel::claims::is_claim` asks the same of a type from `lang.md`
 /// alone.
 pub fn is_claim<'r>(
     cx: &Cx<'r>,
