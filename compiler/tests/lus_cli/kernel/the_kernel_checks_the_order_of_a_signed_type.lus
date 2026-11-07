@@ -9,7 +9,7 @@ bounds = function (x: i64) -> Unit {
     .Unit
 };
 unsigned = function (x: u16) -> Unit {
-    same: integer(x) == .NonNegative(natural(x)) = _;
+    same: integer(x) == .NonNegative(x) = _;
     high: integer(x) < 65536 = _;
     .Unit
 };
