@@ -342,8 +342,8 @@ fn link_of_term(cx: &Cx, term: TermId, bare: bool) -> Option<Link<TermId>> {
         _ => None,
     };
     let sign = match ctor(keys[0])? {
-        found if builtins.ctor(Known::MachineSignCtorUnsigned) == Some(found) => Sign::Unsigned,
-        found if builtins.ctor(Known::MachineSignCtorSigned) == Some(found) => Sign::Signed,
+        found if builtins.ctor(Known::FixedIntegersSignUnsigned) == Some(found) => Sign::Unsigned,
+        found if builtins.ctor(Known::FixedIntegersSignSigned) == Some(found) => Sign::Signed,
         _ => return None,
     };
     let width = ctor(keys[1])?;

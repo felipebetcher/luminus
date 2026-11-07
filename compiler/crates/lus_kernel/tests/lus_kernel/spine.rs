@@ -42,7 +42,7 @@ impl Fixture {
         // u64 = FixedInteger(.Unsigned, .Bits64), as `fixed_integers.lus` has it.
         let machine = p.b.integers();
         let builtins = p.b.signature.builtins_mut();
-        builtins.set(Known::PreludeSub, Found::Global(sub));
+        builtins.set(Known::PreludeTruncatedDifference, Found::Global(sub));
         builtins.set(Known::PreludeHalf, Found::Global(half));
         Fixture {
             p,
@@ -1882,7 +1882,7 @@ fn nat_of_a_call_whose_value_is_a_machine_literal_is_that_literal() {
     f.b()
         .signature
         .builtins_mut()
-        .set(Known::MachineNat, Found::Global(nat_of));
+        .set(Known::FixedIntegersNatural, Found::Global(nat_of));
     // same(x) = x, a function with a parameter: not a constant.
     let machine_ty = f.b().global(machine);
     let x = f.b().binder(Mark::Many, "x", machine_ty);

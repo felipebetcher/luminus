@@ -681,7 +681,7 @@ impl<'r> Lowering<'_, 'r> {
             .cx
             .signature()
             .builtins()
-            .ctor(Known::PreludeContentCtorUninit);
+            .ctor(Known::PreludeContentUninitialized);
         let head = match store.term(term) {
             Some(Term::App(head, _)) => store.term(head),
             other => other,
@@ -1106,7 +1106,7 @@ fn ref_pointee<'r>(cx: &Cx<'r>, forced: &Value<'r>) -> Option<Value<'r>> {
     let [Elim::App(args)] = spine.as_slice() else {
         return None;
     };
-    if cx.signature().builtins().global(Known::MemoryRef) != Some(*id) {
+    if cx.signature().builtins().global(Known::MemoryPointer) != Some(*id) {
         return None;
     }
     args.first().cloned()

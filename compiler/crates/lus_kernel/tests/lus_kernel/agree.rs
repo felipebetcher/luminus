@@ -323,10 +323,10 @@ fn literals(p: &mut Prelude) {
     let ref_type = p.b.declare("Pointer", ref_ty);
     p.b.signature
         .builtins_mut()
-        .set(Known::EffectsStr, Found::Global(str_type));
+        .set(Known::EffectsText, Found::Global(str_type));
     p.b.signature
         .builtins_mut()
-        .set(Known::MemoryRef, Found::Global(ref_type));
+        .set(Known::MemoryPointer, Found::Global(ref_type));
 }
 
 // ---- typing -----------------------------------------------------------------------
@@ -802,7 +802,7 @@ fn matching(findings: &mut Findings) {
         p.b.declare_ctor(eq, "refl", &[], &[left_in_result]);
         p.b.signature
             .builtins_mut()
-            .set(Known::PreludeEq, Found::Type(eq));
+            .set(Known::PreludeEqual, Found::Type(eq));
         let nat_ty = p.nat_ty;
         let a = p.b.binder(Mark::Many, "a", nat_ty);
         let fun_ty = p.b.pi(&[a], nat_ty);

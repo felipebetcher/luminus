@@ -149,7 +149,8 @@ pub fn fill_actions<'r>(cx: &mut Cx<'r>, group: &[GlobalId]) -> Result<(), CoreE
 ///
 /// # Called by
 ///
-/// `crate::check::usage`, `lus_elab::function`.
+/// `crate::check::usage::Walk::app`, `crate::check::usage::Walk::lam`,
+/// `lus_elab::function::open_signature_of`.
 pub fn called_through<'r>(
     cx: &Cx<'r>,
     telescope: crate::ids::TelescopeId,

@@ -122,19 +122,19 @@ impl World {
         let int_of = fx.declare("integer", of_int, None, GlobalKind::Extern, true);
 
         let builtins = fx.b.signature.builtins_mut();
-        builtins.set(Known::PreludeInt, Found::Type(int));
-        builtins.set(Known::PreludeIntCtorNonNeg, Found::Ctor(non_neg));
-        builtins.set(Known::PreludeIntCtorNeg, Found::Ctor(neg));
-        builtins.set(Known::PreludeAdd, Found::Global(add));
-        builtins.set(Known::PreludeSub, Found::Global(sub));
-        builtins.set(Known::PreludeMul, Found::Global(mul));
-        builtins.set(Known::PreludeDiv, Found::Global(div));
-        builtins.set(Known::PreludeRem, Found::Global(rem));
-        builtins.set(Known::PreludePow2, Found::Global(pow2));
+        builtins.set(Known::PreludeInteger, Found::Type(int));
+        builtins.set(Known::PreludeIntegerNonNegative, Found::Ctor(non_neg));
+        builtins.set(Known::PreludeIntegerNegative, Found::Ctor(neg));
+        builtins.set(Known::PreludeNaturalSum, Found::Global(add));
+        builtins.set(Known::PreludeTruncatedDifference, Found::Global(sub));
+        builtins.set(Known::PreludeNaturalProduct, Found::Global(mul));
+        builtins.set(Known::PreludeNaturalTotalQuotient, Found::Global(div));
+        builtins.set(Known::PreludeNaturalTotalRemainder, Found::Global(rem));
+        builtins.set(Known::PreludePowerOfTwo, Found::Global(pow2));
         builtins.set(Known::PreludeBitwise, Found::Global(bitwise));
-        builtins.set(Known::PreludeIntDiff, Found::Global(int_diff));
-        builtins.set(Known::MachineNat, Found::Global(nat_of));
-        builtins.set(Known::MachineInt, Found::Global(int_of));
+        builtins.set(Known::PreludeSignedDifference, Found::Global(int_diff));
+        builtins.set(Known::FixedIntegersNatural, Found::Global(nat_of));
+        builtins.set(Known::FixedIntegersInteger, Found::Global(int_of));
         World {
             m,
             int,
@@ -886,7 +886,7 @@ fn eq_on_two_equal_literals_is_yes_of_refl() {
         let found = d.world.m.fx.call(d.eq, &args);
         let (equal, of) = d.equal(ty, value, value);
         let fx = &mut d.world.m.fx;
-        let Some(eq) = fx.b.signature.builtins().type_con(Known::PreludeEq) else {
+        let Some(eq) = fx.b.signature.builtins().type_con(Known::PreludeEqual) else {
             panic!("the fixture has Equal");
         };
         let refl = fx.b.signature.type_con(eq).map(|decl| decl.ctors.clone());
@@ -1017,7 +1017,7 @@ impl Checked {
             certificate: None,
         });
         let builtins = fx.b.signature.builtins_mut();
-        builtins.set(Known::MachineAddChecked, Found::Global(add_checked));
+        builtins.set(Known::FixedIntegersCheckedSum, Found::Global(add_checked));
         builtins.equations_mut().misses[0] = Some(misses);
         Checked {
             world,
@@ -1079,7 +1079,7 @@ impl Checked {
         let equation = fx.eq_of(of, left, right);
         let same = fx.erased("same", equation);
         let pair = fx.b.tuple_ty(&[first, same]);
-        let Some(eq) = fx.b.signature.builtins().type_con(Known::PreludeEq) else {
+        let Some(eq) = fx.b.signature.builtins().type_con(Known::PreludeEqual) else {
             panic!("the fixture has Equal");
         };
         let refl = fx.b.signature.type_con(eq).map(|decl| decl.ctors.clone());
@@ -1309,7 +1309,7 @@ fn a_checked_conversion_is_some_of_the_value_or_none() {
     let pair = c.pair(I16);
     let of = c.world.m.ty(I16);
     let fx = &mut c.world.m.fx;
-    let Some(eq) = fx.b.signature.builtins().type_con(Known::PreludeEq) else {
+    let Some(eq) = fx.b.signature.builtins().type_con(Known::PreludeEqual) else {
         panic!("the fixture has Equal");
     };
     let refl = fx.b.signature.type_con(eq).map(|decl| decl.ctors.clone());

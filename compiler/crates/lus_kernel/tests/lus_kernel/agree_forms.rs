@@ -538,7 +538,12 @@ fn a_hole_over_parts_with_the_certificate_of_another_goal_is_refused() {
 /// The goal of the hole of `forms::whole_by_proof`, as the checker is
 /// asked it: `Equal(q, 1)` from `PartLessOrEqual(1, q)` and `PartLessOrEqual(q, 1)`.
 fn checker_reads_whole(fm: &mut Fm, how: Proof) -> Problem {
-    let Some(part_le) = fm.c.b.signature.builtins().global(Known::MemoryPartLe) else {
+    let Some(part_le) =
+        fm.c.b
+            .signature
+            .builtins()
+            .global(Known::MemoryPartLessOrEqual)
+    else {
         panic!("the fixture declares `PartLessOrEqual`");
     };
     let part = E::Closed(fm.c.part_ty);

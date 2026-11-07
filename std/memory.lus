@@ -1284,10 +1284,10 @@ public external deallocate_array: function (
 // C's `free`, for memory that an `external` of C gave with an Allocation(at, libc).
 // It takes no Heap: the memory is not malloc's to count.
 public external deallocate_libc: function (
-    T: linear Type,
+    T: linear Type = _,
     at: Pointer(T),
-    access: Access(at, .Uninitialized),
-    allocation: Allocation(at, by = libc),
+    access: Access(at, .Uninitialized) = _,
+    allocation: Allocation(at, by = libc) = _,
 );
 
 // memmove of `count` cells into an array that is .Uninitialized, so nothing in the

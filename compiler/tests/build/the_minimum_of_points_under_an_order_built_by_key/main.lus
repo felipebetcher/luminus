@@ -31,8 +31,8 @@ main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     coordinates: Array(u64, 4) = [3, 9, 3, 4];
     p: Point = .Point(x = coordinates[0], y = coordinates[1]);
     q: Point = .Point(x = coordinates[2], y = coordinates[3]);
-    nearest = minimum(decidable_order = point_order, a = p, b = q);
-    farthest = maximum(decidable_order = point_order, a = p, b = q);
+    nearest = minimum(a = p, b = q, decidable_order = point_order);
+    farthest = maximum(a = p, b = q, decidable_order = point_order);
     match nearest.y == 4 {
         .Yes { puts(text = "on a tie of x the smaller y comes first"); }
         .No { puts(text = "the minimum of two points is wrong"); }

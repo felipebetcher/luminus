@@ -228,7 +228,11 @@ pub fn check_group<'r>(
                     // a type, and is mentioned in erased positions only
                     // (`lang.md` 1.2 and 2.10). So the error stands only in
                     // a library that declares no `Pointer`.
-                    let addresses = cx.signature().builtins().global(Known::MemoryRef).is_some();
+                    let addresses = cx
+                        .signature()
+                        .builtins()
+                        .global(Known::MemoryPointer)
+                        .is_some();
                     let runs = result_runs(cx, decl.ty)?;
                     if runs && !addresses {
                         member.own.push(handles_a_size(sized));

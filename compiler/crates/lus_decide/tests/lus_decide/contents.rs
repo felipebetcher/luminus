@@ -448,27 +448,27 @@ impl Sig {
 
         let builtins = s.b.signature.builtins_mut();
         builtins.set(Known::PreludeFull, Found::Type(s.full));
-        builtins.set(Known::PreludeFullCtorFull, Found::Ctor(full_of));
+        builtins.set(Known::PreludeFullFull, Found::Ctor(full_of));
         builtins.set(Known::PreludeCast, Found::Global(cast));
-        builtins.set(Known::PreludeNat, Found::Type(nat));
-        builtins.set(Known::PreludeNatCtorZero, Found::Ctor(zero));
-        builtins.set(Known::PreludeNatCtorSucc, Found::Ctor(succ));
-        builtins.set(Known::PreludeAdd, Found::Global(s.add));
-        builtins.set(Known::PreludeSub, Found::Global(s.sub));
-        builtins.set(Known::PreludeLe, Found::Global(s.le));
-        builtins.set(Known::PreludeLt, Found::Global(s.lt));
-        builtins.set(Known::PreludeEq, Found::Type(eq));
+        builtins.set(Known::PreludeNatural, Found::Type(nat));
+        builtins.set(Known::PreludeNaturalZero, Found::Ctor(zero));
+        builtins.set(Known::PreludeNaturalSuccessor, Found::Ctor(succ));
+        builtins.set(Known::PreludeNaturalSum, Found::Global(s.add));
+        builtins.set(Known::PreludeTruncatedDifference, Found::Global(s.sub));
+        builtins.set(Known::PreludeNaturalLessOrEqual, Found::Global(s.le));
+        builtins.set(Known::PreludeNaturalLess, Found::Global(s.lt));
+        builtins.set(Known::PreludeEqual, Found::Type(eq));
         builtins.set(Known::PreludeNot, Found::Global(s.not));
-        builtins.set(Known::PreludeSym, Found::Global(sym));
-        builtins.set(Known::PreludeTrans, Found::Global(trans));
-        builtins.set(Known::PreludeCong, Found::Global(cong));
+        builtins.set(Known::PreludeSymmetry, Found::Global(sym));
+        builtins.set(Known::PreludeTransitivity, Found::Global(trans));
+        builtins.set(Known::PreludeCongruence, Found::Global(cong));
         builtins.set(Known::PreludeContent, Found::Type(cell));
         builtins.set(Known::PreludeContents, Found::Global(s.cells));
-        builtins.set(Known::PreludeContentCtorUninit, Found::Ctor(uninit));
-        builtins.set(Known::PreludeContentCtorInit, Found::Ctor(init));
+        builtins.set(Known::PreludeContentUninitialized, Found::Ctor(uninit));
+        builtins.set(Known::PreludeContentInitialized, Found::Ctor(init));
         builtins.set(Known::PreludeList, Found::Type(list));
-        builtins.set(Known::PreludeListCtorNil, Found::Ctor(nil));
-        builtins.set(Known::PreludeListCtorCons, Found::Ctor(cons));
+        builtins.set(Known::PreludeListNil, Found::Ctor(nil));
+        builtins.set(Known::PreludeListPrepend, Found::Ctor(cons));
         builtins.set(Known::PreludeContentAt, Found::Global(s.content_at));
         builtins.set(Known::PreludeUpdate, Found::Global(s.update));
         builtins.set(Known::PreludeAppend, Found::Global(s.append));
@@ -477,7 +477,7 @@ impl Sig {
         builtins.set(Known::PreludeDrop, Found::Global(s.drop));
         builtins.set(Known::PreludeLength, Found::Global(s.length));
         builtins.set(Known::PreludeSetNth, Found::Global(s.set_nth));
-        builtins.set(Known::PreludeEqNat, Found::Global(s.eq_nat));
+        builtins.set(Known::PreludeDecideNaturalEqual, Found::Global(s.eq_nat));
         s
     }
 
@@ -746,23 +746,23 @@ impl Sig {
             ids.push(self.declare(name, pi(&binders, result)));
         }
         let steps = [
-            Known::PreludeContentAtUpdateSame,
-            Known::PreludeContentAtUpdateOther,
-            Known::PreludeContentAtAppendLeft,
-            Known::PreludeContentAtAppendRight,
-            Known::PreludeContentAtReplicate,
-            Known::PreludeContentAtContents,
-            Known::PreludeContentAtTake,
-            Known::PreludeContentAtDrop,
-            Known::PreludeLengthUpdate,
-            Known::PreludeLengthAppend,
-            Known::PreludeLengthTake,
-            Known::PreludeLengthTakeAny,
-            Known::PreludeLengthDrop,
-            Known::PreludeLengthContents,
-            Known::PreludeLengthReplicate,
-            Known::PreludeLengthSetNth,
-            Known::PreludeSetNthAppend,
+            Known::PreludeUpdateWritesItsIndex,
+            Known::PreludeUpdateKeepsOtherIndices,
+            Known::PreludeAppendKeepsLeftContents,
+            Known::PreludeAppendShiftsRightContents,
+            Known::PreludeEveryContentOfReplicateIsValue,
+            Known::PreludeContentsHoldInitializedElements,
+            Known::PreludeTakeKeepsContentsBelowCount,
+            Known::PreludeDropShiftsContentsByCount,
+            Known::PreludeUpdateKeepsLength,
+            Known::PreludeLengthOfAppendIsSumOfLengths,
+            Known::PreludeLengthOfTakeIsCount,
+            Known::PreludeLengthOfTakeIsMinimum,
+            Known::PreludeLengthOfDropIsDifference,
+            Known::PreludeContentsKeepLength,
+            Known::PreludeLengthOfReplicateIsCount,
+            Known::PreludeSettingElementKeepsLength,
+            Known::PreludeUpdateInsideItemsSetsElement,
         ];
         let builtins = self.b.signature.builtins_mut();
         for (known, id) in steps.into_iter().zip(ids) {
@@ -1158,7 +1158,9 @@ fn a_signature_without_the_lemmas_gives_no_names() {
     let b = Builder::new();
     assert!(ContentNames::from_builtins(b.signature.builtins()).is_none());
     let (mut s, _) = start();
-    s.b.signature.builtins_mut().clear(Known::PreludeLengthDrop);
+    s.b.signature
+        .builtins_mut()
+        .clear(Known::PreludeLengthOfDropIsDifference);
     assert!(ContentNames::from_builtins(s.b.signature.builtins()).is_none());
 }
 

@@ -239,7 +239,7 @@ impl Fx {
         );
         b.signature
             .builtins_mut()
-            .set(Known::FixedInteger, Found::Global(integer));
+            .set(Known::FixedIntegersFixedInteger, Found::Global(integer));
         let integer = b.global(integer);
         let x = b.binder(Mark::Many, "x", word);
         let erased = b.pi_of(&[x], word, PiClass::Zero);

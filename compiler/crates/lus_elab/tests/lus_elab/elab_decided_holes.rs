@@ -118,7 +118,7 @@ fn run(text: &str) -> Left {
     })
 }
 
-/// The cells of an array summed, as `examples/two_halves_sum_to_whole.lus` writes it: the
+/// The cells of an array summed, as `examples/halves.lus` writes it: the
 /// operators of the loop owe holes, and the read stands between them.
 #[test]
 fn a_loop_that_reads_and_adds_hands_on_no_unknown() {

@@ -103,7 +103,7 @@ impl Class4 {
     ///
     /// # Mirrors
     ///
-    /// `lus_kernel::class::Class4::length_field_counts_items` checks this again: the class a use
+    /// `lus_kernel::class::Class4::counted` checks this again: the class a use
     /// is counted at when the class is not known (`lang.md` 1.3).
     pub fn counts_as(self) -> Class {
         match self {
@@ -2377,7 +2377,7 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
     /// unfold as `linear`.
     fn global(&mut self, id: GlobalId, spine: &Spine<'r>, rec: u32) -> Result<Sym, CoreError> {
         let builtins = self.cx.signature().builtins();
-        if builtins.global(Known::EffectsStr) == Some(id) {
+        if builtins.global(Known::EffectsText) == Some(id) {
             return Ok(Sym::constant(Class4::Many));
         }
         let decl = self.cx.signature().global(id).ok_or(CoreError::BadId)?;

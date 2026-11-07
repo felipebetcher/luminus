@@ -257,7 +257,7 @@ fn with_hypothesis(p: &mut Prelude) -> TermId {
     p.b.declare_ctor(eq, "refl", &[], &[left_in_result]);
     p.b.signature
         .builtins_mut()
-        .set(Known::PreludeEq, Found::Type(eq));
+        .set(Known::PreludeEqual, Found::Type(eq));
 
     let scrutinee = p.b.var(0);
     let zero_body = p.b.nat_lit(0);

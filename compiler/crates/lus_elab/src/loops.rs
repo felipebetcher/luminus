@@ -2694,7 +2694,12 @@ fn open_fuel<'r>(
     }
     // The branch has the hypothesis `Equal(fuel, .Accessible(below))` after its field,
     // as every branch has (`lang.md` 2.6). It says nothing a hole reads.
-    let hypotheses = match ctx.cx().signature().builtins().type_con(Known::PreludeEq) {
+    let hypotheses = match ctx
+        .cx()
+        .signature()
+        .builtins()
+        .type_con(Known::PreludeEqual)
+    {
         Some(eq) => {
             let taken = Value::Ctor(ctor, ctx.cx().region().run(whole));
             let args = vec![*fuel_ty, Value::var(fuel), taken];

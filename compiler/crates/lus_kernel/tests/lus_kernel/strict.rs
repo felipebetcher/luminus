@@ -138,13 +138,13 @@ impl Fx {
         let error = b.declare_ctor(result, "error", &[reason], &[]);
 
         let builtins = b.signature.builtins_mut();
-        builtins.set(Known::FixedInteger, Found::Global(integer));
-        builtins.set(Known::MachineSign, Found::Type(sign));
-        builtins.set(Known::MachineSignCtorUnsigned, Found::Ctor(signs[0]));
-        builtins.set(Known::MachineSignCtorSigned, Found::Ctor(signs[1]));
-        builtins.set(Known::MachineWidth, Found::Type(width));
+        builtins.set(Known::FixedIntegersFixedInteger, Found::Global(integer));
+        builtins.set(Known::FixedIntegersSign, Found::Type(sign));
+        builtins.set(Known::FixedIntegersSignUnsigned, Found::Ctor(signs[0]));
+        builtins.set(Known::FixedIntegersSignSigned, Found::Ctor(signs[1]));
+        builtins.set(Known::FixedIntegersWidth, Found::Type(width));
         builtins.set_all(Known::WIDTHS, widths.map(Found::Ctor));
-        builtins.set(Known::PreludeEq, Found::Type(eq));
+        builtins.set(Known::PreludeEqual, Found::Type(eq));
 
         let unset = GlobalId::new(0);
         let mut fx = Fx {
@@ -1029,7 +1029,7 @@ fn a_pattern_binds_closed_names_from_a_closed_value_only() {
             let a = fx.b.var(1);
             let c = fx.b.var(0);
             let fields = fx.b.tuple(ty, &[a, c]);
-            let Some(eq) = fx.b.signature.builtins().type_con(Known::PreludeEq) else {
+            let Some(eq) = fx.b.signature.builtins().type_con(Known::PreludeEqual) else {
                 panic!("the prelude has Equal");
             };
             let eq = fx.b.type_con(eq);
@@ -1222,8 +1222,10 @@ fn a_definition_that_may_not_end_is_stuck_whichever_path_forces_it() {
 fn erased_arguments_fields_and_bindings_are_not_run() {
     let mut fx = Fx::new();
     let (zero, succ) = match (
-        fx.b.signature.builtins().ctor(Known::PreludeNatCtorZero),
-        fx.b.signature.builtins().ctor(Known::PreludeNatCtorSucc),
+        fx.b.signature.builtins().ctor(Known::PreludeNaturalZero),
+        fx.b.signature
+            .builtins()
+            .ctor(Known::PreludeNaturalSuccessor),
     ) {
         (Some(zero), Some(succ)) => (zero, succ),
         _ => panic!("the prelude has no Natural"),
@@ -1854,10 +1856,10 @@ fn heaps(fx: &mut Fx) -> Heaps {
         .set(Known::MemoryCheckerHeap, Found::Global(checker_heap));
     b.signature
         .builtins_mut()
-        .set(Known::MemoryAllocFunction, Found::Global(alloc));
+        .set(Known::MemoryAllocate, Found::Global(alloc));
     b.signature
         .builtins_mut()
-        .set(Known::MemoryFree, Found::Global(free));
+        .set(Known::MemoryDeallocate, Found::Global(free));
     Heaps {
         heap,
         option,

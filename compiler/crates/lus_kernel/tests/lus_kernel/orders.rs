@@ -125,11 +125,11 @@ fn flag() -> String {
 fn orders(signature: &Signature) -> [CtorId; 5] {
     let builtins = signature.builtins();
     [
-        builtins.ctor(Known::AtomicOrderCtorRelaxed),
-        builtins.ctor(Known::AtomicOrderCtorAcquire),
-        builtins.ctor(Known::AtomicOrderCtorRelease),
-        builtins.ctor(Known::AtomicOrderCtorAcquireRelease),
-        builtins.ctor(Known::AtomicOrderCtorSequential),
+        builtins.ctor(Known::AtomicMemoryOrderRelaxed),
+        builtins.ctor(Known::AtomicMemoryOrderAcquire),
+        builtins.ctor(Known::AtomicMemoryOrderRelease),
+        builtins.ctor(Known::AtomicMemoryOrderAcquireRelease),
+        builtins.ctor(Known::AtomicMemoryOrderSequential),
     ]
     .map(|ctor| ctor.unwrap_or_else(|| panic!("the library declares every order")))
 }

@@ -220,17 +220,17 @@ impl Lib {
         let first_root = b.declare("Mask(invariant.first, .Top)", root_ty);
 
         let builtins = b.signature.builtins_mut();
-        builtins.set(Known::MachineSign, Found::Type(sign));
-        builtins.set(Known::MachineSignCtorUnsigned, Found::Ctor(unsigned));
-        builtins.set(Known::MachineSignCtorSigned, Found::Ctor(signed));
-        builtins.set(Known::MachineWidth, Found::Type(width));
+        builtins.set(Known::FixedIntegersSign, Found::Type(sign));
+        builtins.set(Known::FixedIntegersSignUnsigned, Found::Ctor(unsigned));
+        builtins.set(Known::FixedIntegersSignSigned, Found::Ctor(signed));
+        builtins.set(Known::FixedIntegersWidth, Found::Type(width));
         builtins.set_all(Known::WIDTHS, widths.map(Found::Ctor));
-        builtins.set(Known::FixedInteger, Found::Global(integer));
+        builtins.set(Known::FixedIntegersFixedInteger, Found::Global(integer));
         builtins.set(Known::EffectsHost, Found::Global(host));
         builtins.set(Known::InvariantFirst, Found::Global(first));
         builtins.set(Known::InvariantMask, Found::Global(mask));
         builtins.set(Known::InvariantBound, Found::Type(bound));
-        builtins.set(Known::InvariantBoundCtorTop, Found::Ctor(top));
+        builtins.set(Known::InvariantBoundTop, Found::Ctor(top));
         builtins.set_first_root(Some(first_root));
 
         Lib {

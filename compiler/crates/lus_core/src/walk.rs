@@ -221,7 +221,7 @@ struct Open<'r> {
 ///
 /// # Invariants
 ///
-/// The level of the next variable is `outer.depth() + inner.count()`: `inner`
+/// The level of the next variable is `outer.depth() + inner.len()`: `inner`
 /// holds one entry per variable the walk opened, outermost first, and a part
 /// that opens variables truncates it back to where it began when it returns.
 /// An error leaves the stacks as they stood, and the walk is not read after

@@ -222,7 +222,7 @@ impl Mutation {
             Mutation::LetToZero => "a used binding at `ghost`",
             Mutation::LoopToZero => "a used loop state at `ghost`",
             Mutation::OpaqueToTransparent => "an opaque loop transparent",
-            Mutation::DropPositive => "drop a handles_are_positive parameter",
+            Mutation::DropPositive => "drop a positive parameter",
             Mutation::MayNotEndFalse => "an unbounded loop said to end",
             Mutation::DropHypothesisOfBranch => "drop a hypothesis of a branch",
             Mutation::IndexEquationsForSolved => "a solved branch given its index equations",
@@ -1241,7 +1241,7 @@ impl Finder<'_> {
         let facts = [
             builtins.global(Known::MemoryBounded),
             builtins.global(Known::MemoryApart),
-            builtins.global(Known::MemoryApartRanges),
+            builtins.global(Known::MemoryHeldRangesDoNotOverlap),
             builtins.global(Known::MemoryAgree),
             builtins.global(Known::MemoryBelowFrozen),
             builtins.global(Known::MemoryPlaced),
@@ -1318,8 +1318,9 @@ impl Finder<'_> {
                 self.keys_of_call(term, callee, &binders, args, path, scope);
             }
             Some(Term::Ctor(ctor))
-                if (Some(ctor) == builtins.ctor(Known::PreludeLexCtorFirst)
-                    || Some(ctor) == builtins.ctor(Known::PreludeLexCtorSecond))
+                if (Some(ctor) == builtins.ctor(Known::PreludeLexicographicLexicographicFirst)
+                    || Some(ctor)
+                        == builtins.ctor(Known::PreludeLexicographicLexicographicSecond))
                     && args.len() > 5
                     && !same_term(store, args[4], args[5]) =>
             {
@@ -1458,11 +1459,11 @@ fn refused_orders(
     // `load`, `store`, `compare_exchange` (`success`, then `failure`),
     // `read_modify_write` (`operation`, then `order`), `fence`.
     Some(match at {
-        0 => [builtins.ctor(Known::AtomicOrderCtorRelease), None],
-        1 => [builtins.ctor(Known::AtomicOrderCtorAcquire), None],
-        2 => [None, builtins.ctor(Known::AtomicOrderCtorRelease)],
+        0 => [builtins.ctor(Known::AtomicMemoryOrderRelease), None],
+        1 => [builtins.ctor(Known::AtomicMemoryOrderAcquire), None],
+        2 => [None, builtins.ctor(Known::AtomicMemoryOrderRelease)],
         3 => [None, None],
-        _ => [builtins.ctor(Known::AtomicOrderCtorRelaxed), None],
+        _ => [builtins.ctor(Known::AtomicMemoryOrderRelaxed), None],
     })
 }
 
@@ -2324,7 +2325,7 @@ fn movable(store: &TermStore, term: TermId) -> bool {
     }
 }
 
-/// `term`, a [`movable`] term under exactly `env.count()` binders, with the
+/// `term`, a [`movable`] term under exactly `env.len()` binders, with the
 /// variable of each binder replaced by the term `env` gives it, the last one
 /// for the innermost.
 fn moved(store: &mut TermStore, term: TermId, env: &[TermId]) -> Option<TermId> {

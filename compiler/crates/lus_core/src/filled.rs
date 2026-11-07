@@ -869,8 +869,8 @@ impl Steps {
             take: take?,
             drop: drop?,
             update: update?,
-            unit: builtins.ctor(library::Known::PreludeUnitCtorUnit)?,
-            no: builtins.ctor(library::Known::PreludeBoolCtorNo)?,
+            unit: builtins.ctor(library::Known::PreludeUnitUnit)?,
+            no: builtins.ctor(library::Known::PreludeBoolNo)?,
         })
     }
 
@@ -1004,7 +1004,7 @@ impl<'r> Read<'_, 'r> {
             .cx
             .signature()
             .builtins()
-            .type_con(library::Known::PreludeEq)
+            .type_con(library::Known::PreludeEqual)
         else {
             return Ok(None);
         };
@@ -1077,7 +1077,7 @@ impl<'r> Read<'_, 'r> {
         let made = force_at_with(self.cx, *value, rec, Unfolding::No)?;
         if let (Some(nth), Some(filled_nth)) = (
             builtins.global(library::Known::PreludeNth),
-            builtins.global(library::Known::PreludeFilledNth),
+            builtins.global(library::Known::PreludeElementOfFilledContentsIsFilled),
         ) && let Some((head, [_, items, index, in_bounds])) = made.call()
             && head == nth
         {
@@ -1395,13 +1395,13 @@ impl<'r> Read<'_, 'r> {
             }
             match force_at(self.cx, folded, 0)? {
                 Value::Ctor(id, args)
-                    if builtins.ctor(library::Known::PreludeListCtorNil) == Some(id)
+                    if builtins.ctor(library::Known::PreludeListNil) == Some(id)
                         && args.len() <= 1 =>
                 {
                     return Ok(Ok(finish(wraps, self.steps.unit(self.cx.region()))));
                 }
                 Value::Ctor(id, args)
-                    if builtins.ctor(library::Known::PreludeListCtorCons) == Some(id) =>
+                    if builtins.ctor(library::Known::PreludeListPrepend) == Some(id) =>
                 {
                     let [_, head, tail] = args.as_ref() else {
                         return Err(CoreError::Malformed);
@@ -1434,7 +1434,7 @@ impl<'r> Read<'_, 'r> {
         let builtins = *self.cx.signature().builtins();
         match force_at(self.cx, *content, 0)? {
             Value::Ctor(id, _)
-                if builtins.ctor(library::Known::PreludeContentCtorUninit) == Some(id) =>
+                if builtins.ctor(library::Known::PreludeContentUninitialized) == Some(id) =>
             {
                 Ok(Err(Box::new(Stops {
                     path: self.path.clone(),
@@ -1443,7 +1443,7 @@ impl<'r> Read<'_, 'r> {
                 })))
             }
             Value::Ctor(id, args)
-                if builtins.ctor(library::Known::PreludeContentCtorInit) == Some(id) =>
+                if builtins.ctor(library::Known::PreludeContentInitialized) == Some(id) =>
             {
                 match args.last() {
                     Some(item) => Ok(self.value(elem, item, rec)?.map(|proof| (*item, proof))),
@@ -1510,13 +1510,13 @@ impl<'r> Read<'_, 'r> {
             }
             match force_at(self.cx, items, 0)? {
                 Value::Ctor(id, args)
-                    if builtins.ctor(library::Known::PreludeListCtorNil) == Some(id)
+                    if builtins.ctor(library::Known::PreludeListNil) == Some(id)
                         && args.len() <= 1 =>
                 {
                     break;
                 }
                 Value::Ctor(id, args)
-                    if builtins.ctor(library::Known::PreludeListCtorCons) == Some(id) =>
+                    if builtins.ctor(library::Known::PreludeListPrepend) == Some(id) =>
                 {
                     let [_, head, tail] = args.as_ref() else {
                         return Err(CoreError::Malformed);

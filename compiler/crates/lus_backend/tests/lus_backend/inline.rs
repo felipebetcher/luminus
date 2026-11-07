@@ -61,10 +61,15 @@ fn inlined(text: &str) -> String {
             assert_eq!(pick(&before, a, b), pick(&after, a, b), "{a} and {b}");
         }
     }
-    printed
+    let after = printed
         .split("function pick")
         .nth(1)
-        .unwrap_or_else(|| panic!("{printed}"))
+        .unwrap_or_else(|| panic!("{printed}"));
+    // Up to the function after it, if one follows.
+    after
+        .split("\nfunction ")
+        .next()
+        .unwrap_or(after)
         .to_string()
 }
 
@@ -174,6 +179,78 @@ b3():
     assert_eq!(pick.matches("compare").count(), 2, "{pick}");
 }
 
+/// `reversed` as the `index`th level of a chain: it matches on the level
+/// below and gives the other side.
+fn level(index: usize) -> String {
+    let below = match index {
+        1 => "decide".to_string(),
+        _ => format!("reversed{}", index - 1),
+    };
+    format!(
+        "function reversed{index}(v0: i8, v1: i8) -> (Comparison) total {{
+b0(v0: i8, v1: i8):
+    v2 = call {below}(v0, v1)
+    switch v2 {{ Less => b1, Equal => b2, Greater => b3 }}
+b1():
+    v3 = make Comparison.Greater()
+    return v3
+b2():
+    v4 = make Comparison.Equal()
+    return v4
+b3():
+    v5 = make Comparison.Less()
+    return v5
+}}
+"
+    )
+}
+
+#[test]
+fn an_order_built_from_orders_at_any_depth_is_put_in_place_whatever_the_order_of_the_text() {
+    // Ten levels, each written before the one it calls: the callers come
+    // first in the program, so only a walk of callees first reaches them all
+    // in one walk.
+    let depth = 10;
+    let (variants, decide) = DECIDE.split_at(DECIDE.find("function").unwrap_or(0));
+    let mut text = variants.to_string();
+    text.push_str(&THREE_ARMS.replace("call decide", &format!("call reversed{depth}")));
+    for index in (1..=depth).rev() {
+        text.push_str(&level(index));
+    }
+    text.push_str(decide);
+    let pick = inlined(&text);
+    assert!(!pick.contains("call") && !pick.contains("make"), "{pick}");
+    assert_eq!(pick.matches("compare").count(), 2, "{pick}");
+}
+
+#[test]
+fn a_make_read_by_more_than_the_return_stays() {
+    // `wrapped` puts what it returns in another value too: the return jumps
+    // to its arm, and the `make` stays for the other reader.
+    let text = "variant Maybe { None; Some(i8); }
+variant Box { Empty; Has(Maybe); }
+function wrapped(v0: i8, v1: i8) -> (Maybe) total {
+b0(v0: i8, v1: i8):
+    v2 = make Maybe.Some(v0)
+    v3 = make Box.Has(v2)
+    return v2
+}
+function pick(v0: i8, v1: i8) -> (i8) total {
+b0(v0: i8, v1: i8):
+    v2 = call wrapped(v0, v1)
+    switch v2 { None => b1, Some => b2 }
+b1():
+    v3 = const i8 0
+    return v3
+b2(v4: i8):
+    return v4
+}
+";
+    let pick = inlined(text);
+    assert!(!pick.contains("call"), "{pick}");
+    assert!(pick.contains("make Maybe.Some"), "{pick}");
+}
+
 #[test]
 fn a_call_keeps_its_place_where_the_pass_may_not_take_it() {
     // A callee marked `noinline`.
@@ -182,6 +259,11 @@ fn a_call_keeps_its_place_where_the_pass_may_not_take_it() {
         "-> (Comparison) total noinline {",
     );
     assert!(inlined(&marked).contains("call decide"));
+    // A callee marked `cold`: it is called rarely, and its code stays out of
+    // the caller's path.
+    let cold = format!("{DECIDE}{THREE_ARMS}")
+        .replace("-> (Comparison) total {", "-> (Comparison) total cold {");
+    assert!(inlined(&cold).contains("call decide"));
     // A result read again after the `switch`.
     let again = format!(
         "{DECIDE}function pick(v0: i8, v1: i8) -> (i8) total {{

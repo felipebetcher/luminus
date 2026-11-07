@@ -386,7 +386,7 @@ fn a_nil_branch_on_a_vector_of_succ_is_unreachable() {
 #[test]
 fn a_branch_body_uses_what_the_branch_learnt_about_an_index() {
     // Inside the `.Prepend` branch the length `n` is `.Successor(k)`, so
-    // `node_of_views_is_map(head, tail): ArrayList(T, up(k))` fits `ArrayList(T, n)`.
+    // `rebuild(head, tail): ArrayList(T, up(k))` fits `ArrayList(T, n)`.
     let out = main(&lus_testkit::program!(
         "a_branch_body_uses_what_the_branch_learnt_about_an_index"
     ));

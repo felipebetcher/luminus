@@ -593,12 +593,16 @@ Module base.
     ∀ l', l' ∈ dom M → ¬ cell_deallocated (M !!c l') →
       ∀ i : nat, (i < n)%nat → addr l' ≠ addr (l >> i).
 
-  (* What an update in place writes. It adds or subtracts, and no other
-     operator is an instruction of a processor here. *)
+  (* What an update in place writes. It adds, subtracts, or takes the
+     bitwise or or and: the four that a processor updates in place (x86's
+     [lock xadd], [lock or], [lock and]; Arm's [ldadd], [ldset], [ldclr]).
+     No other operator is an instruction here. *)
   Definition rmw_eval (op : bin_op) (z1 z2 : Z) : option Z :=
     match op with
     | PlusOp => Some (z1 + z2)
     | MinusOp => Some (z1 - z2)
+    | OrOp => Some (Z.lor z1 z2)
+    | AndOp => Some (Z.land z1 z2)
     | _ => None
     end.
 

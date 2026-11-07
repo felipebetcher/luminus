@@ -58,7 +58,7 @@ impl Fixture {
         let str_type =
             b.declare_global("Text", many, None, Unfold::Transparent, GlobalKind::Extern);
         let builtins = b.signature.builtins_mut();
-        builtins.set(Known::EffectsStr, Found::Global(str_type));
+        builtins.set(Known::EffectsText, Found::Global(str_type));
         Fixture {
             b,
             u64,

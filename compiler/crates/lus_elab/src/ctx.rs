@@ -460,9 +460,9 @@ struct Holding {
 /// # Invariants
 ///
 /// The fields are one moment of [`Ctx`] taken together: `env` holds one value
-/// for each local of `locals` that binds, so `env.count()` is `depth`, and `defs`
+/// for each local of `locals` that binds, so `env.len()` is `depth`, and `defs`
 /// is the stack of local definitions in force then. `opened` positions are
-/// counts of `locals` and never pass `locals.count()`. Putting it back
+/// counts of `locals` and never pass `locals.len()`. Putting it back
 /// ([`Ctx::enter_scope`]) restores all of them or none.
 #[derive(Clone)]
 pub struct Scope<'r> {
@@ -689,7 +689,7 @@ pub struct ClassCheck<'r> {
 /// `locals`, `defs`, `depth` and `env` are the scope of the `_` as it stood
 /// there, and `env` holds one value for each of the `depth` binders in scope.
 /// `binders` lists the levels the metavariable is a function of, so
-/// `binders.count()` is `arity`. A site is read once and is not changed after:
+/// `binders.len()` is `arity`. A site is read once and is not changed after:
 /// the decision runs at the end of the definition, when the scope is gone.
 pub struct HoleSite<'r> {
     /// The metavariable the hole made. A goal asked where its statement
@@ -2693,7 +2693,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
         let Value::TypeCon(id, args) = forced else {
             return Ok(None);
         };
-        if self.cx.signature().builtins().type_con(Known::PreludeEq) != Some(id) {
+        if self.cx.signature().builtins().type_con(Known::PreludeEqual) != Some(id) {
             return Ok(None);
         }
         let [ty, left, right] = args.as_slice() else {
@@ -6163,6 +6163,10 @@ impl<'s, 'r> Ctx<'s, 'r> {
     /// Lets a result `constant U` stand on a local function that a block binds
     /// and that is made a definition at the top level (`lang.md` 2.15), while
     /// it is elaborated. Gives back whether it was not allowed before.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the functions the item writes itself with.
     pub fn allow_own_function(&mut self, function: FunctionId) -> bool {
         if self.own_functions.contains(&function) {
             return false;
@@ -6195,6 +6199,10 @@ impl<'s, 'r> Ctx<'s, 'r> {
     /// Says that the binder at `level` is one its function's type calls
     /// through: a call through it is a term (rule 6 of `lang.md` 1.3). It
     /// stays in the program, and in hand.
+    ///
+    /// # Cost
+    ///
+    /// A scan of the locals from the innermost for the level.
     pub fn set_known(&mut self, level: Lvl) {
         if let Some(local) = self
             .locals

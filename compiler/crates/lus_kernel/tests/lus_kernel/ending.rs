@@ -1497,7 +1497,7 @@ fn default_calls_self(p: &mut Prelude, arg: u32) -> GlobalId {
         Unfold::Transparent,
     );
     let ty = p.b.pi(&[n], p.nat_ty);
-    p.b.define("length_field_counts_items", ty, fix)
+    p.b.define("counted", ty, fix)
 }
 
 #[test]

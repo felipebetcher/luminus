@@ -8860,7 +8860,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         // `Equal` written in a signature is the global the prelude defines it
         // by, a function to the type: the same equation.
         let is_eq = |head: TermId| match store.term(head) {
-            Some(Term::TypeCon(id)) => builtins.type_con(Known::PreludeEq) == Some(id),
+            Some(Term::TypeCon(id)) => builtins.type_con(Known::PreludeEqual) == Some(id),
             Some(Term::Global(id)) => cx
                 .signature()
                 .global(id)
@@ -8875,7 +8875,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
                 .is_some_and(|inner| {
                     matches!(inner, Term::App(head, _)
                     if matches!(store.term(head), Some(Term::TypeCon(found))
-                        if builtins.type_con(Known::PreludeEq) == Some(found)))
+                        if builtins.type_con(Known::PreludeEqual) == Some(found)))
                 }),
             _ => false,
         };
@@ -8887,18 +8887,22 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
                 // address of a cell (`lang.md` 2.5, 3.2).
                 let address = |head: TermId| {
                     matches!(store.term(head), Some(Term::Global(found))
-                        if Some(found) == builtins.global(Known::MemoryRef))
+                        if Some(found) == builtins.global(Known::MemoryPointer))
                 };
                 match over {
                     Some(Term::TypeCon(found)) => {
-                        Some(found) == number(Known::PreludeNat)
-                            || Some(found) == number(Known::PreludeInt)
+                        Some(found) == number(Known::PreludeNatural)
+                            || Some(found) == number(Known::PreludeInteger)
                     }
                     Some(Term::App(head, _)) => address(head),
                     _ => false,
                 }
             }
-            Some(Term::Global(id)) if builtins.global(Known::PreludeLe) == Some(id) => true,
+            Some(Term::Global(id))
+                if builtins.global(Known::PreludeNaturalLessOrEqual) == Some(id) =>
+            {
+                true
+            }
             Some(Term::Global(_)) => self.declared_zero(ty),
             _ => false,
         }
@@ -9008,7 +9012,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         };
         let op = signature
             .builtins()
-            .type_con(lus_core::library::Known::DriverOp)
+            .type_con(lus_core::library::Known::DriverOperation)
             .and_then(|op| signature.type_con(op))
             .ok_or_else(missing)?;
         let mut out = Vec::with_capacity(op.ctors.len());
@@ -9807,7 +9811,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             Some(Term::Array(..)) => return true,
             Some(Term::App(head, _))
                 if matches!(store.term(head), Some(Term::Global(found))
-                    if Some(found) == cx.signature().builtins().global(Known::MemoryRef)) =>
+                    if Some(found) == cx.signature().builtins().global(Known::MemoryPointer)) =>
             {
                 return false;
             }

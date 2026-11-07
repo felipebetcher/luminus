@@ -80,7 +80,7 @@ impl World {
         t.b.declare_ctor(eq, "Reflexivity", &[], &[same]);
         t.b.signature
             .builtins_mut()
-            .set(Known::PreludeEq, Found::Type(eq));
+            .set(Known::PreludeEqual, Found::Type(eq));
 
         // Sign = type { Unsigned }; Width = type { Bits64 }: the keys of `u64`.
         let sign = t.b.declare_type("Sign", &[], &[]);

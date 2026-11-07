@@ -135,9 +135,9 @@ pub fn number(ty: IntegerType, bits: u64) -> BigInt {
 pub fn int_value<S: Terms>(kernel: &Kernel<'_, S>, number: &BigInt) -> Option<Value> {
     let builtins = kernel.signature.builtins();
     let (ctor, field) = match number.to_biguint() {
-        Some(value) => (builtins.ctor(Known::PreludeIntCtorNonNeg)?, value),
+        Some(value) => (builtins.ctor(Known::PreludeIntegerNonNegative)?, value),
         None => (
-            builtins.ctor(Known::PreludeIntCtorNeg)?,
+            builtins.ctor(Known::PreludeIntegerNegative)?,
             number.magnitude() - 1u32,
         ),
     };
@@ -280,8 +280,8 @@ fn keys_of<S: Terms>(
 ) -> Result<bool, Refusal> {
     let builtins = lus_core::signature::Signature::builtins(kernel.signature);
     let wanted_sign = match ty.sign {
-        Sign::Unsigned => builtins.ctor(Known::MachineSignCtorUnsigned),
-        Sign::Signed => builtins.ctor(Known::MachineSignCtorSigned),
+        Sign::Unsigned => builtins.ctor(Known::FixedIntegersSignUnsigned),
+        Sign::Signed => builtins.ctor(Known::FixedIntegersSignSigned),
     };
     let sign = whnf(kernel, sign)?;
     let signed = matches!(
@@ -878,8 +878,8 @@ pub fn sign_of<S: Terms>(
     };
     Ok(match Some(*id) {
         _ if !args.is_empty() => None,
-        id if id == builtins.ctor(Known::MachineSignCtorUnsigned) => Some(Sign::Unsigned),
-        id if id == builtins.ctor(Known::MachineSignCtorSigned) => Some(Sign::Signed),
+        id if id == builtins.ctor(Known::FixedIntegersSignUnsigned) => Some(Sign::Unsigned),
+        id if id == builtins.ctor(Known::FixedIntegersSignSigned) => Some(Sign::Signed),
         _ => None,
     })
 }

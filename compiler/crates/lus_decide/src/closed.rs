@@ -342,7 +342,7 @@ fn chain<'r>(run: &mut Run<'_, 'r>, proof: TermId) -> Core<TermId> {
     let builtins = *run.cx.signature().builtins();
     let head = run.cx.store().term(fun);
     if let (Some(Term::Global(id)), Ok(six)) = (head, <[TermId; 6]>::try_from(made.as_slice())) {
-        if Some(id) == builtins.global(Known::PreludeCong) {
+        if Some(id) == builtins.global(Known::PreludeCongruence) {
             return cong_in(run, id, six, origin);
         }
         if Some(id) == builtins.global(Known::PreludeCast) {
@@ -389,7 +389,11 @@ fn cong_in<'r>(
     [from, into, function, a, b, eq]: [TermId; 6],
     origin: Origin,
 ) -> Core<TermId> {
-    let with = run.cx.signature().builtins().global(Known::PreludeCongWith);
+    let with = run
+        .cx
+        .signature()
+        .builtins()
+        .global(Known::PreludeCongruenceWith);
     if let Some(with) = with
         && let Some(closed) = close(run, function, &[from, into], origin)?
         && let [from, into] = closed.types.as_slice()

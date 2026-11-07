@@ -440,11 +440,11 @@ impl<'r> Run<'_, '_, 'r> {
             (builtins.global(Known::MemoryWriteAt), Op::WriteAt),
             (builtins.global(Known::MemoryIndex), Op::Index),
             (builtins.global(Known::MemorySlice), Op::Slice),
-            (builtins.global(Known::MemoryAllocFunction), Op::Alloc),
-            (builtins.global(Known::MemoryAllocArray), Op::AllocArray),
+            (builtins.global(Known::MemoryAllocate), Op::Alloc),
+            (builtins.global(Known::MemoryAllocateArray), Op::AllocArray),
             (builtins.global(Known::MemoryResizeArray), Op::ResizeArray),
-            (builtins.global(Known::MemoryFree), Op::Free),
-            (builtins.global(Known::MemoryFreeArray), Op::FreeArray),
+            (builtins.global(Known::MemoryDeallocate), Op::Free),
+            (builtins.global(Known::MemoryDeallocateArray), Op::FreeArray),
             (builtins.global(Known::MemoryMoveArray), Op::MoveArray),
         ]
         .into_iter()
@@ -749,7 +749,7 @@ impl<'r> Run<'_, '_, 'r> {
         loop {
             match self.whnf(rest)? {
                 Value::Ctor(id, args)
-                    if Some(id) == builtins.ctor(Known::PreludeListCtorCons) && args.len() == 3 =>
+                    if Some(id) == builtins.ctor(Known::PreludeListPrepend) && args.len() == 3 =>
                 {
                     items.push(Content::Whole(
                         args.get(1).cloned().ok_or(CoreError::Malformed)?,
@@ -757,7 +757,7 @@ impl<'r> Run<'_, '_, 'r> {
                     rest = args.get(2).cloned().ok_or(CoreError::Malformed)?;
                 }
                 Value::Ctor(id, args)
-                    if Some(id) == builtins.ctor(Known::PreludeListCtorNil) && args.len() == 1 =>
+                    if Some(id) == builtins.ctor(Known::PreludeListNil) && args.len() == 1 =>
                 {
                     let elem = args.first().cloned().ok_or(CoreError::Malformed)?;
                     return Ok((elem, items));
@@ -1045,7 +1045,7 @@ impl<'r> Run<'_, '_, 'r> {
             loop {
                 match force(self.cx, rest)? {
                     Value::Ctor(id, args)
-                        if Some(id) == builtins.ctor(Known::PreludeListCtorCons)
+                        if Some(id) == builtins.ctor(Known::PreludeListPrepend)
                             && args.len() == 3 =>
                     {
                         total = total.saturating_add(1);
@@ -1455,7 +1455,7 @@ impl<'r> Run<'_, '_, 'r> {
             .cx
             .signature()
             .builtins()
-            .ctor(Known::PreludeOptionCtorSome);
+            .ctor(Known::PreludeOptionSome);
         Ok(vec![state, self.made_of(made, some, cell)?])
     }
 
@@ -1479,7 +1479,7 @@ impl<'r> Run<'_, '_, 'r> {
             .cx
             .signature()
             .builtins()
-            .ctor(Known::PreludeOptionCtorSome);
+            .ctor(Known::PreludeOptionSome);
         Ok(vec![state, self.made_of(made, some, cell)?])
     }
 
@@ -1514,11 +1514,7 @@ impl<'r> Run<'_, '_, 'r> {
         let state = self.symbol()?.1;
         let made = self.result_field_type(id, args, std::slice::from_ref(&state), 1)?;
         let cell = vec![to, self.symbol()?.1, self.symbol()?.1];
-        let ok = self
-            .cx
-            .signature()
-            .builtins()
-            .ctor(Known::PreludeResultCtorOk);
+        let ok = self.cx.signature().builtins().ctor(Known::PreludeResultOk);
         Ok(vec![state, self.made_of(made, ok, cell)?])
     }
 
@@ -1596,8 +1592,8 @@ impl<'r> Run<'_, '_, 'r> {
     ) -> Result<Value<'r>, Stop> {
         let builtins = *self.cx.signature().builtins();
         let (Some(nil), Some(cons)) = (
-            builtins.ctor(Known::PreludeListCtorNil),
-            builtins.ctor(Known::PreludeListCtorCons),
+            builtins.ctor(Known::PreludeListNil),
+            builtins.ctor(Known::PreludeListPrepend),
         ) else {
             return Err(Stop::Core(CoreError::Malformed));
         };

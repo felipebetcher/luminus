@@ -65,7 +65,7 @@ pub(crate) fn respected<S: Terms>(
     let builtins = kernel.signature.builtins();
     let (Some(class), Some(eq)) = (
         builtins.ctor(Known::PreludeQuotientClass),
-        builtins.type_con(Known::PreludeEq),
+        builtins.type_con(Known::PreludeEqual),
     ) else {
         return Err(kernel.refuse(at, Why::Malformed));
     };

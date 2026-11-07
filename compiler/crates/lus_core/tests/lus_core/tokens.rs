@@ -738,18 +738,18 @@ fn the_end_of_a_cell_with_a_part_below_one_is_refused() {
         w.field(&body, "cell", CELL_ACCESS),
     );
     let halves = w.c.call(w.halve, &[u64_ty, at, empty, access]);
-    w.bind(&mut body, "two_halves_sum_to_whole", halves);
+    w.bind(&mut body, "halves", halves);
     let (at, empty, half, right) = (
         w.field(&body, "cell", CELL_AT),
         w.c.uninit_of(u64_ty),
         w.c.b.part(1, 2),
-        w.field(&body, "two_halves_sum_to_whole", 1),
+        w.field(&body, "halves", 1),
     );
     let spare = w.c.call(w.discard, &[u64_ty, at, empty, half, right]);
     w.bind(&mut body, "spare", spare);
     let (frame, left) = (
         w.field(&body, "cell", CELL_FRAME),
-        w.field(&body, "two_halves_sum_to_whole", 0),
+        w.field(&body, "halves", 0),
     );
     let end = w.c.b.end(frame, left);
     assert_eq!(w.refused(&body, end), Refused::NotWhole);
@@ -1350,20 +1350,17 @@ fn a_mend_with_a_field_at_another_part_than_the_shell_is_refused() {
     let (at, x) = (w.c.b.field_ref(p, 0, "x"), w.c.b.proj(old, 0, "x"));
     let (held, piece) = (w.c.init_of(u64_ty, x), w.field(&body, "pieces", 0));
     let halves = w.c.call(w.halve, &[u64_ty, at, held, piece]);
-    w.bind(&mut body, "two_halves_sum_to_whole", halves);
+    w.bind(&mut body, "halves", halves);
     let (p, old, half) = (w.v(&body, "p"), w.v(&body, "old"), w.c.b.part(1, 2));
     let (at, x) = (w.c.b.field_ref(p, 0, "x"), w.c.b.proj(old, 0, "x"));
-    let (held, right) = (
-        w.c.init_of(u64_ty, x),
-        w.field(&body, "two_halves_sum_to_whole", 1),
-    );
+    let (held, right) = (w.c.init_of(u64_ty, x), w.field(&body, "halves", 1));
     let spare = w.c.call(w.discard, &[u64_ty, at, held, half, right]);
     w.bind(&mut body, "spare", spare);
     let old = w.v(&body, "old");
     let (content, shell, x, y) = (
         w.c.init_of(point, old),
         w.field(&body, "pieces", 2),
-        w.field(&body, "two_halves_sum_to_whole", 0),
+        w.field(&body, "halves", 0),
         w.field(&body, "pieces", 1),
     );
     let mend = w.c.b.mend(content, shell, &[x, y]);

@@ -546,7 +546,12 @@ fn scrutinee_type<'r>(
             return Ok(Some(term));
         }
     }
-    let Some(eq) = ctx.cx().signature().builtins().type_con(Known::PreludeEq) else {
+    let Some(eq) = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .type_con(Known::PreludeEqual)
+    else {
         return Ok(None);
     };
     let branches = ctx.cx().store().branches(data.branches).to_vec();
@@ -983,7 +988,12 @@ fn stuck_on<'r>(ctx: &mut Ctx<'_, 'r>, value: &Value<'r>, rec: u32) -> Elab<'r, 
 /// The other side of each equation in scope, at `ty`, the type of the
 /// address, whose one side is `at`.
 fn tied_to<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>, at: &Value<'r>) -> Elab<'r, Vec<Value<'r>>> {
-    let Some(eq) = ctx.cx().signature().builtins().type_con(Known::PreludeEq) else {
+    let Some(eq) = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .type_con(Known::PreludeEqual)
+    else {
         return Ok(Vec::new());
     };
     let types: Vec<Value> = ctx.locals().iter().map(|local| local.ty).collect();

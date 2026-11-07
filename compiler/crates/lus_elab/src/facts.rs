@@ -136,11 +136,11 @@ impl<'r> Declared<'r> {
                 builtins.global(Known::MemoryAlign),
             ],
             Spoken::Part => vec![
-                builtins.global(Known::MemoryPartLe),
-                builtins.global(Known::MemoryPartLt),
+                builtins.global(Known::MemoryPartLessOrEqual),
+                builtins.global(Known::MemoryPartLess),
                 builtins.global(Known::MemoryPartSum),
                 builtins.global(Known::MemoryPartHalf),
-                builtins.global(Known::MemoryPartOf),
+                builtins.global(Known::MemoryPartProduct),
             ],
             Spoken::Value => Vec::new(),
         };
@@ -536,11 +536,7 @@ fn fields_of<'r>(value: &Value<'r>, into: &mut Vec<Lvl>, rec: u32) {
 /// Whether a part is the literal `1`, `.Whole(0)`. The field is forced: it
 /// may be a call whose rule waits for its value to be asked.
 fn is_one<'r>(ctx: &Ctx<'_, 'r>, part: &Value<'r>) -> Elab<'r, bool> {
-    let whole = ctx
-        .cx()
-        .signature()
-        .builtins()
-        .ctor(Known::MemoryPartCtorWhole);
+    let whole = ctx.cx().signature().builtins().ctor(Known::MemoryPartWhole);
     let Value::Ctor(id, fields) = part else {
         return Ok(false);
     };
@@ -559,7 +555,7 @@ fn sized<'r>(
 ) -> Elab<'r, Option<(TermId, Value<'r>)>> {
     let builtins = *ctx.cx().signature().builtins();
     let (Some(lt), Some(size)) = (
-        builtins.global(Known::PreludeLt),
+        builtins.global(Known::PreludeNaturalLess),
         builtins.global(Known::MemorySize),
     ) else {
         return Ok(None);
@@ -725,7 +721,7 @@ impl PairFact {
         let known = match self {
             PairFact::Apart => Known::MemoryApart,
             PairFact::Agree => Known::MemoryAgree,
-            PairFact::ApartRanges => Known::MemoryApartRanges,
+            PairFact::ApartRanges => Known::MemoryHeldRangesDoNotOverlap,
         };
         known.name()
     }
@@ -734,7 +730,7 @@ impl PairFact {
         match self {
             PairFact::Apart => builtins.global(Known::MemoryApart),
             PairFact::Agree => builtins.global(Known::MemoryAgree),
-            PairFact::ApartRanges => builtins.global(Known::MemoryApartRanges),
+            PairFact::ApartRanges => builtins.global(Known::MemoryHeldRangesDoNotOverlap),
         }
     }
 }
@@ -976,7 +972,9 @@ pub fn pairs_read<'r>(
     let builtins = ctx.cx().signature().builtins();
     if builtins.global(Known::MemoryApart).is_none()
         && builtins.global(Known::MemoryAgree).is_none()
-        && builtins.global(Known::MemoryApartRanges).is_none()
+        && builtins
+            .global(Known::MemoryHeldRangesDoNotOverlap)
+            .is_none()
     {
         return Ok(());
     }
@@ -1172,7 +1170,7 @@ fn asked_of_pair<'r>(
 ) -> Elab<'r, Option<Vec<(&'static str, Value<'r>)>>> {
     let builtins = *ctx.cx().signature().builtins();
     let (Some(lt), Some(size)) = (
-        builtins.global(Known::PreludeLt),
+        builtins.global(Known::PreludeNaturalLess),
         builtins.global(Known::MemorySize),
     ) else {
         return Ok(None);
@@ -1195,7 +1193,7 @@ fn asked_of_pair<'r>(
     }
     if fact != PairFact::Agree {
         let (Some(part_lt), Some(part_sum)) = (
-            builtins.global(Known::MemoryPartLt),
+            builtins.global(Known::MemoryPartLess),
             builtins.global(Known::MemoryPartSum),
         ) else {
             return Ok(None);

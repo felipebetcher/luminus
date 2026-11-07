@@ -293,7 +293,7 @@ fn step<'r>(
     let builtins = *ctx.cx().signature().builtins();
     let (Some(append), Some(cons)) = (
         builtins.global(Known::PreludeAppend),
-        builtins.ctor(Known::PreludeListCtorCons),
+        builtins.ctor(Known::PreludeListPrepend),
     ) else {
         return Ok(None);
     };
@@ -308,7 +308,13 @@ fn step<'r>(
             // `append(.Nil, done)` is `done` by the lemma that says so, and
             // never by a reduction of `append` over a trace the program
             // holds, which the kernel may not make (`lang.md` 4.2).
-            let proof = lemma(ctx, at, Known::PreludeAppendNilFront, &[*item, *done], &[])?;
+            let proof = lemma(
+                ctx,
+                at,
+                Known::PreludeAppendWithEmptyLeftIsItself,
+                &[*item, *done],
+                &[],
+            )?;
             break (nil(ctx, item)?, Some((proof, true)));
         }
         // An `append` whose front is a constructor unfolds; one whose front
@@ -413,9 +419,9 @@ fn layers_out<'r>(
                     // prepend_same(head, tail, append(did, done), inner), then
                     // .Prepend(head, append(did, done)) = append(.Prepend(head, did), done)
                     let args = [*item, head, tail, behind];
-                    let consed = lemma(ctx, at, Known::PreludeConsSame, &args, &[inner])?;
+                    let consed = lemma(ctx, at, Known::PreludePrependSame, &args, &[inner])?;
                     let args = [*item, head, (*did), *done];
-                    let unfolds = lemma(ctx, at, Known::PreludeAppendConsFront, &args, &[])?;
+                    let unfolds = lemma(ctx, at, Known::PreludeAppendPrependFront, &args, &[])?;
                     let list = list_of(ctx, item)?;
                     let whole = Value::Ctor(cons, ctx.cx().region().run(vec![*item, head, tail]));
                     let inside =
@@ -424,7 +430,7 @@ fn layers_out<'r>(
                     *proof = Some(lemma(
                         ctx,
                         at,
-                        Known::PreludeTrans,
+                        Known::PreludeTransitivity,
                         &[list, whole, inside, after],
                         &[consed, unfolds],
                     )?);
@@ -439,7 +445,13 @@ fn layers_out<'r>(
                 if *bare && is_nil(ctx, did)? {
                     let refl = refl_of(ctx, at, item, &rest)?;
                     let args = [*item, front, rest, *done];
-                    *proof = Some(lemma(ctx, at, Known::PreludeAppendSame, &args, &[refl])?);
+                    *proof = Some(lemma(
+                        ctx,
+                        at,
+                        Known::PreludeEqualTailsGiveEqualAppends,
+                        &args,
+                        &[refl],
+                    )?);
                     *did = front;
                     *bare = false;
                     continue;
@@ -451,7 +463,7 @@ fn layers_out<'r>(
                 let assoc = lemma(
                     ctx,
                     at,
-                    Known::PreludeAppendAssoc,
+                    Known::PreludeAppendIsAssociative,
                     &[*item, front, (*did), *done],
                     &[],
                 )?;
@@ -460,7 +472,7 @@ fn layers_out<'r>(
                 let back = lemma(
                     ctx,
                     at,
-                    Known::PreludeSym,
+                    Known::PreludeSymmetry,
                     &[list_of(ctx, item)?, joined, inner],
                     &[assoc],
                 )?;
@@ -471,7 +483,7 @@ fn layers_out<'r>(
                         let same = lemma(
                             ctx,
                             at,
-                            Known::PreludeAppendSame,
+                            Known::PreludeEqualTailsGiveEqualAppends,
                             &[*item, front, rest, behind],
                             &[step],
                         )?;
@@ -479,7 +491,7 @@ fn layers_out<'r>(
                         lemma(
                             ctx,
                             at,
-                            Known::PreludeTrans,
+                            Known::PreludeTransitivity,
                             &[list_of(ctx, item)?, outer, inner, joined],
                             &[same, back],
                         )?
@@ -515,7 +527,7 @@ fn bind_layer<'r>(
     };
     let builtins = *ctx.cx().signature().builtins();
     let (Some(eq), Some(append)) = (
-        builtins.type_con(Known::PreludeEq),
+        builtins.type_con(Known::PreludeEqual),
         builtins.global(Known::PreludeAppend),
     ) else {
         return Ok(());
@@ -659,7 +671,12 @@ fn cases<'r>(
     // the whole needs the proof by cases. Each branch proves `Equal(held,
     // append(did, done))` where the `match` refines the variable, so the
     // motive names no binder of its own (`lang.md` 2.6).
-    let Some(eq) = ctx.cx().signature().builtins().type_con(Known::PreludeEq) else {
+    let Some(eq) = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .type_con(Known::PreludeEqual)
+    else {
         return Ok(None);
     };
     let append = ctx
@@ -712,7 +729,7 @@ fn refl_of<'r>(
         .cx()
         .signature()
         .builtins()
-        .ctor(Known::PreludeEqCtorRefl)
+        .ctor(Known::PreludeEqualReflexivity)
         .ok_or(CoreError::BadId)?;
     let list = list_of(ctx, item)?;
     let made = Value::Ctor(refl, ctx.cx().region().run(vec![list, *value]));
@@ -736,7 +753,7 @@ fn refl<'r>(
 ) -> Elab<'r, TermId> {
     let builtins = *ctx.cx().signature().builtins();
     let (Some(refl), Some(append)) = (
-        builtins.ctor(Known::PreludeEqCtorRefl),
+        builtins.ctor(Known::PreludeEqualReflexivity),
         builtins.global(Known::PreludeAppend),
     ) else {
         return Err(ElabError::Core(CoreError::BadId));
@@ -971,18 +988,14 @@ fn nil<'r>(ctx: &Ctx<'_, 'r>, item: &Value<'r>) -> Elab<'r, Value<'r>> {
         .cx()
         .signature()
         .builtins()
-        .ctor(Known::PreludeListCtorNil)
+        .ctor(Known::PreludeListNil)
         .ok_or(CoreError::BadId)?;
     Ok(Value::Ctor(nil, ctx.cx().region().run(vec![*item])))
 }
 
 /// Whether a list is `.Nil`.
 fn is_nil<'r>(ctx: &Ctx<'_, 'r>, list: &Value<'r>) -> Elab<'r, bool> {
-    let nil = ctx
-        .cx()
-        .signature()
-        .builtins()
-        .ctor(Known::PreludeListCtorNil);
+    let nil = ctx.cx().signature().builtins().ctor(Known::PreludeListNil);
     Ok(matches!(ctx.force(list)?, Value::Ctor(id, _) if Some(id) == nil))
 }
 

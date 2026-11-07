@@ -835,6 +835,18 @@ fn a_const_array_is_read_where_it_is_computed() {
     );
 }
 
+/// Each test and each comparison of floats on literals computes to `.Yes`
+/// or `.No` with the claim of `floats.lus` computed at the literals as its
+/// proof (`lang.md` 2.11, 3.1): at zeros of both signs, infinities, NaNs and
+/// subnormal numbers of both precisions, the kernel admits each proof the
+/// checker computed, and each answer is the one IEEE-754 gives.
+fn a_float_test_on_literals_is_its_claim_computed() {
+    accepted_over_the_library(
+        "float_test_on_literals",
+        &lus_testkit::program!("a_float_test_on_literals_is_its_claim_computed"),
+    );
+}
+
 /// A function that gives nothing and takes no token is erased (`lang.md`
 /// 1.2). A call in its body that gives an array is a value of the array
 /// the binding declares, and not the list of its contents (`lang.md` 2.10).
@@ -1205,6 +1217,10 @@ fn main() {
         support::plain(
             "a_const_array_is_read_where_it_is_computed",
             a_const_array_is_read_where_it_is_computed,
+        ),
+        support::plain(
+            "a_float_test_on_literals_is_its_claim_computed",
+            a_float_test_on_literals_is_its_claim_computed,
         ),
         support::plain(
             "a_call_that_gives_an_array_in_an_erased_function_is_that_array",

@@ -366,8 +366,8 @@ pub fn with_nat(ctx: &mut Ctx, zero: Symbol, succ: Symbol) {
         },
     );
     let builtins = ctx.cx_mut().signature_mut().builtins_mut();
-    builtins.set(Known::PreludeNat, Found::Type(type_con));
-    for (known, ctor) in [Known::PreludeNatCtorZero, Known::PreludeNatCtorSucc]
+    builtins.set(Known::PreludeNatural, Found::Type(type_con));
+    for (known, ctor) in [Known::PreludeNaturalZero, Known::PreludeNaturalSuccessor]
         .into_iter()
         .zip(ctors)
     {

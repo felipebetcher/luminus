@@ -112,10 +112,10 @@ pub(crate) fn by_name(known: Known) -> Option<bool> {
         | Known::InvariantInvariant
         | Known::InvariantPermanent
         | Known::InvariantStake
-        | Known::GhostOwn
-        | Known::MemoryAlloc
+        | Known::LogicalOwn
+        | Known::MemoryAllocation
         | Known::AtomicCell
-        | Known::AtomicSeqCell
+        | Known::AtomicSequentialCell
         | Known::AtomicRiseCell
         | Known::AtomicWrote
         | Known::ProphecyProphecy

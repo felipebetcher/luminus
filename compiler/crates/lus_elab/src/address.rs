@@ -167,7 +167,12 @@ pub(crate) fn equated<'r>(
     if !of_a_local(ctx, at)? {
         return Ok(None);
     }
-    let Some(eq) = ctx.cx().signature().builtins().type_con(Known::PreludeEq) else {
+    let Some(eq) = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .type_con(Known::PreludeEqual)
+    else {
         return Ok(None);
     };
     let types: Vec<Value> = ctx

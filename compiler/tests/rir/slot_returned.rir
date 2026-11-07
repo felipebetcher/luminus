@@ -3,7 +3,7 @@
 // slot, by a `return` and by a `store`. The slot is gone when the call
 // returns, and its address is still a word: the caller keeps it, stores it,
 // reads it back and compares it, and never loads or stores through it.
-// What it stands for: a function that gives back `x.ref` of its own local
+// What it stands for: a function that gives back `x.pointer` of its own local
 // (lang.md 2.10 and 5): a `Ref` gives no right, so an address may outlive its
 // cell, and the access the caller would need to use it ended with the cell.
 // What it prints: 7, the value read through the address while the slot was

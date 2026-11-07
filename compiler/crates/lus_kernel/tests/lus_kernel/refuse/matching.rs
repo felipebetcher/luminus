@@ -752,7 +752,7 @@ fn a_decided_hole_with_its_certificate_passes() {
 /// stands in place of the `match`. That proof is at `HERE`.
 fn goal_under_a_refinement(outside: bool) -> Case {
     let mut fx = Fx::new();
-    let Some(eq) = fx.b.signature.builtins().type_con(Known::PreludeEq) else {
+    let Some(eq) = fx.b.signature.builtins().type_con(Known::PreludeEqual) else {
         panic!("the fixture has Equal");
     };
     let Some(refl) =
@@ -905,7 +905,7 @@ fn lex_case(broken: bool) -> Case {
         let eq =
             fx.b.signature
                 .builtins()
-                .type_con(Known::PreludeEq)
+                .type_con(Known::PreludeEqual)
                 .unwrap_or_else(|| panic!("`Equal` is declared"));
         let same = fx.type_app(eq, &[nat, two, three]);
         let smaller = lt(&mut fx, one, five);
@@ -980,9 +980,9 @@ fn held_of_a_field(written: lus_core::term::Written) -> (crate::tokens::Tk, Glob
     let pred = b.written(Written::None, "predecessor", nat_ty);
     let succ = b.declare_ctor(nat, "Successor", &[pred], &[]);
     let builtins = b.signature.builtins_mut();
-    builtins.set(Known::PreludeNat, Found::Type(nat));
-    builtins.set(Known::PreludeNatCtorZero, Found::Ctor(zero));
-    builtins.set(Known::PreludeNatCtorSucc, Found::Ctor(succ));
+    builtins.set(Known::PreludeNatural, Found::Type(nat));
+    builtins.set(Known::PreludeNaturalZero, Found::Ctor(zero));
+    builtins.set(Known::PreludeNaturalSuccessor, Found::Ctor(succ));
     builtins.set(Known::PreludeByte, Found::Global(byte));
     builtins.set(Known::PreludeFilled, Found::Global(filled));
     builtins.set(Known::PreludeHeld, Found::Global(held));

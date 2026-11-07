@@ -165,6 +165,16 @@ fn acts_by_type<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Result<bo
 /// binder its own function's type calls through, holds no action by what
 /// its callers gave it.
 ///
+/// # Cost
+///
+/// One walk of the term, each part read once; the body of a global that is
+/// no function is read once, and a lambda is read by one [`holds_action`]
+/// and, where that holds, one typing of the lambda.
+///
+/// # Mirrors
+///
+/// `lus_core::eval::hides_action`, which reads the same of the value given.
+///
 /// # Called by
 ///
 /// `crate::typing::app_type`.
@@ -352,6 +362,17 @@ fn called_by<S: Terms>(
 /// local bound to a value (2.7, 2.15). A key is a closed value that is not
 /// known here, so it is read by its type: it holds an action where a value
 /// of the type of the part read off it may hold one.
+///
+/// # Cost
+///
+/// One walk of the term, each part read once for each depth of locals and
+/// of binders it is reached at; the body of a global that is no function
+/// is read once, and the value a local is bound to once. A key or a part
+/// read off one costs one reading of its class.
+///
+/// # Called by
+///
+/// [`hides_action`], `crate::typing::app_type`.
 pub(crate) fn holds_action<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -524,6 +545,15 @@ fn field_of_constructor<S: Terms>(
 /// value holds nothing this way: the name of a function that is no action
 /// holds none, and a lambda written in the argument is read by what it
 /// names ([`holds_action`]).
+///
+/// # Cost
+///
+/// One weak head normal form of the value and of each field of each
+/// constructor or tuple it computes to.
+///
+/// # Called by
+///
+/// `crate::typing::app_type`.
 pub(crate) fn computes_to_action<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     value: &Value,
@@ -924,13 +954,19 @@ pub(crate) fn is_term<S: Terms>(
 /// terms, and every call of the function gives it what may stand in that
 /// type (rule 6 of `lang.md` 1.3).
 ///
+/// # Cost
+///
+/// One walk of the type of each binder after the first and of the result,
+/// each part reached once for each way to reach it.
+///
 /// # Mirrors
 ///
 /// [`lus_core::check::action::called_through`].
 ///
 /// # Called by
 ///
-/// `crate::typing`.
+/// `crate::typing::type_of_term`, `crate::typing::asked_calls`,
+/// `crate::typing::app_type`, `crate::marks::Walk::called_binders`.
 pub(crate) fn called_through<S: Terms>(
     kernel: &Kernel<'_, S>,
     telescope: TelescopeId,
