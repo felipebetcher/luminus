@@ -1054,11 +1054,14 @@ fn match_with<'r>(
 
     // Unify the result with the expected type before checking arguments,
     // so that what it fixes is known to them. A result that names a binder
-    // whose entry is written meets it once those entries are checked: the
-    // entry gives the binder its value, and where the place asks for
-    // another, a cast wraps the whole call (`lang.md` 3.4).
+    // whose entry has a type of its own, a name or a call, meets it once the
+    // entries are checked: that entry gives the binder its value, and where
+    // the place asks for another, a cast wraps the whole call (`lang.md`
+    // 3.4). An entry that takes its type from where it stands, a lambda, a
+    // number or a constructor, is read against what the place fixed.
     let meets_late = plan.given.iter().enumerate().any(|(at, written)| {
-        written.is_some() && crate::roles::result_mentions(ctx, list.len(), &binders.results, at)
+        written.is_some_and(|written| !takes_its_type(ctx, written.expr))
+            && crate::roles::result_mentions(ctx, list.len(), &binders.results, at)
     });
     if !meets_late && let Some(between) = between.as_mut() {
         between(ctx, &values)?;
@@ -3614,19 +3617,7 @@ fn waits<'r>(
         return Ok(false);
     }
     let ty = binder_type(ctx, binders, metas, at, binder)?;
-    Ok(match ctx.force(&ty)? {
-        Value::Flex(..) => true,
-        // A lambda takes the types of its binders from the function type,
-        // so that type is unknown while it holds an unknown: in
-        // `Sorted(function (a, b) { a < b }, items)` the list fixes `T`
-        // first (`lang.md` 2.3).
-        ty @ Value::Pi(..) if matches!(ctx.expr(arg), Expr::Lambda { .. }) => {
-            let depth = ctx.depth();
-            let (cx, _) = ctx.core_mut();
-            !crate::unify::mentioned_metas(cx, depth, &ty)?.is_empty()
-        }
-        _ => false,
-    })
+    Ok(matches!(ctx.force(&ty)?, Value::Flex(..)))
 }
 
 /// Whether an argument waits for the tokens of its call: a lambda for a
