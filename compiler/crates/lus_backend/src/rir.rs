@@ -2058,6 +2058,28 @@ pub enum End {
     Unreachable,
 }
 
+impl End {
+    /// The blocks this end goes to, in the order it names them. Every pass
+    /// that walks the graph of blocks reads them here.
+    pub fn targets(&self) -> impl Iterator<Item = BlockId> + '_ {
+        let (one, arms) = match self {
+            End::Jump { to, .. } => (Some(*to), &[][..]),
+            End::Switch { arms, .. } => (None, arms.as_slice()),
+            End::Return(_) | End::TailCall { .. } | End::Unreachable => (None, &[][..]),
+        };
+        one.into_iter().chain(arms.iter().map(|(_, to)| *to))
+    }
+
+    /// The blocks this end goes to, to be replaced.
+    pub fn targets_mut(&mut self) -> Vec<&mut BlockId> {
+        match self {
+            End::Jump { to, .. } => vec![to],
+            End::Switch { arms, .. } => arms.iter_mut().map(|(_, to)| to).collect(),
+            End::Return(_) | End::TailCall { .. } | End::Unreachable => Vec::new(),
+        }
+    }
+}
+
 /// How many leaves one struct may list. A struct that crosses to C as its
 /// leaves is that many values of the RIR, and an array field is its element
 /// as many times as it has elements, so a bound keeps a large array from

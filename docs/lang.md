@@ -14938,6 +14938,19 @@ the definition of each of its functions: `inline` as `alwaysinline`,
 not from a proof, so `--no-attributes` keeps them. `tagged(W)` is no
 attribute of LLVM: it is the layout of the type, above.
 
+**The inline pass.** Before LLVM, the compiler puts in place one kind of
+call of its own: a call whose result a `match` takes apart and nothing else
+reads, of a callee that is small (at most 32 instructions), in no recursion
+cycle, neither `noinline` nor `cold`, holding no cell of its frame, and each
+of whose returns gives a value a constructor made in the same block. Each
+return of the copy then jumps to the arm of its constructor with its fields:
+the tag is never made, and an arm no return reaches goes. The constructor
+stays where something else reads the value. The functions are visited
+callees first, so an order built from orders is put in place at any depth
+in one walk. No other call is inlined by the compiler; LLVM decides the
+rest, and `inline` makes it inline every call. The pass changes no meaning,
+and `--no-attributes` keeps it.
+
 ## 6. System library
 
 All of it is `external` declarations plus definitions. The library is in

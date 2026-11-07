@@ -243,7 +243,7 @@ impl Index {
             for value in end_operands(&block.end) {
                 uses.entry(value).or_default().push((b, end));
             }
-            next.push(targets(&block.end));
+            next.push(block.end.targets().map(|to| to.index() as usize).collect());
         }
         Index { defs, uses, next }
     }
@@ -290,15 +290,6 @@ impl Index {
         move |later: At| {
             reached.contains(&later.0) || (later.0 == at.0 && later.1 > at.1 && later.1 <= first)
         }
-    }
-}
-
-/// The blocks an end goes to.
-fn targets(end: &End) -> Vec<usize> {
-    match end {
-        End::Jump { to, .. } => vec![to.index() as usize],
-        End::Switch { arms, .. } => arms.iter().map(|(_, to)| to.index() as usize).collect(),
-        End::Return(_) | End::TailCall { .. } | End::Unreachable => Vec::new(),
     }
 }
 
