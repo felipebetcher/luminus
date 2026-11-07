@@ -1,7 +1,7 @@
 memory = std.memory;
 (Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
 (Event, Host, Text, puts) = std.effects;
-public external peek: function (at: Pointer(u64), c: Content(u64), access: Access(at, c, part = _))
+public external peek: function (at: Pointer(u64), c: Content(u64) = _, access: Access(at, c, part = _) = _)
     -> (value: u64, access);
 pick = function (first: Pointer(u64), second: Pointer(u64), x: ghost u64, y: ghost u64,
                  left: Access(first, x, part = _), right: Access(second, y, part = _),
@@ -21,7 +21,7 @@ choose = function (first: Pointer(u64), second: Pointer(u64), n: u64, m: u64)
 };
 public use_it = function (first: Pointer(u64), second: Pointer(u64), x: ghost u64, y: ghost u64,
                       left: Access(first, x), right: Access(second, y), n: u64, m: u64)
-    -> (value: u64, left, right) {
+    -> (value: u64, left = _, right = _) {
     (larger) = choose(first, second, n, m);
     (value = got) = peek(at = larger);
     (value = got)

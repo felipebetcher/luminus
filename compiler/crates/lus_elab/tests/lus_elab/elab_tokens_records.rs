@@ -72,7 +72,18 @@ fn a_function_takes_the_address_of_one_field_and_writes_it() {
         "a_function_takes_the_address_of_one_field_and_writes_it",
         &lus_testkit::program!("a_function_takes_the_address_of_one_field_and_writes_it"),
     );
-    assert!(out.dump.contains("seven(p.x.pointer,"), "{}", out.dump);
+    // The address of the field is bound in front of the statement, and the
+    // call is given that local with the field of the old value.
+    let bound = ": Pointer(u64) = p.x.pointer;";
+    let Some(at) = out.dump.find(bound) else {
+        panic!("{}", out.dump);
+    };
+    let local = out.dump[..at].rsplit(['{', ';', ' ']).next().unwrap_or_default();
+    assert!(
+        out.dump.contains(&format!("seven({local}, old.x, ")),
+        "{local}\n{}",
+        out.dump
+    );
 }
 
 /// A cell of a some-type whose content is a variable: a field written,
@@ -470,7 +481,7 @@ fn a_result_left_out_at_an_exit_after_a_store_owes_the_facts_of_the_record() {
     );
     assert!(
         out.text
-            .contains("`buffer_access` asks the cell to hold `append(held.items, replicate(sub(held.capacity, 0), Uninitialized))`"),
+            .contains("`buffer_access` asks the cell to hold `append(held.items, replicate(truncated_difference(held.capacity, 0), Uninitialized))`"),
         "{}",
         out.text
     );

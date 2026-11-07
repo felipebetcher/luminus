@@ -1,7 +1,7 @@
-error[LUS4018]: there is no access here: no `Access(held.buf, append(held.items, replicate(truncated_difference(held.cap, held.len), Uninit)))` is in scope for `s.buf_access`
-  --> main.lus:50:28
+error[LUS4018]: there is no access here: no `Access(held.buffer, append(held.items, replicate(truncated_difference(held.capacity, held.count), Uninitialized)))` is in scope for `s.buffer_access`
+  --> main.lus:49:28
    |
-50 |         step = function () { },
+49 |         step = function () { },
    |                            ^^^
-   = binder: s.buf_access
-   = request: Access(held.buf, append(held.items, replicate(truncated_difference(held.cap, held.len), Uninit)))
+   = binder: s.buffer_access
+   = request: Access(held.buffer, append(held.items, replicate(truncated_difference(held.capacity, held.count), Uninitialized)))

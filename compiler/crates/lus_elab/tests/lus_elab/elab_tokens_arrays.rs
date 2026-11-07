@@ -440,7 +440,7 @@ fn two_ranges_that_start_at_numbers_decided_equal_are_one_address() {
         &lus_testkit::program!("two_ranges_that_start_at_numbers_decided_equal_are_one_address"),
         &[],
     );
-    assert!(out.dump.contains("cong("), "{}", out.dump);
+    assert!(out.dump.contains("congruence("), "{}", out.dump);
 }
 
 /// Two ranges that start at two numbers nothing relates are not known to be

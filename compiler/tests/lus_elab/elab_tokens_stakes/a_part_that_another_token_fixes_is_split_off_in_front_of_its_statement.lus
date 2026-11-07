@@ -6,10 +6,10 @@ memory = std.memory;
 public external keep_alloc: tracked function (at: Pointer(u64), half: Allocation(at, part = 1/2));
 public external Ticket: function (part: Part) -> tracked Type;
 public Held = tracked type (name: Name) {
-    public Held(q: Part, ticket: Ticket(q), stake: Stake(name, q)),
+    public Held(q: Part = _, ticket: Ticket(q), stake: Stake(name, q) = _),
 };
 public halve = tracked function (name: Name, mine: Part,
     ticket: Ticket(memory.part_half(mine)), stake: Stake(name, mine))
-    -> (held: Held(name), rest: Stake(name, memory.part_half(mine))) {
-    (held = .Held(ticket = ticket))
+    -> (held: Held(name), rest: Stake(name, memory.part_half(mine)) = _) {
+    (held = .Held(ticket))
 };

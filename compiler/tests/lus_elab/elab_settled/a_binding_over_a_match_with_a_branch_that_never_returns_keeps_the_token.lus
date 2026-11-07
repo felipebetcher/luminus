@@ -4,12 +4,12 @@ memory = std.memory;
 effects = std.effects;
 public pair = function (x: u64) -> (left: u64, right: u64) { (left = x, right = x) };
 public external halt: function (done: List(Event) = _, host: Host(done) = _) -> Empty;
-public p1 = function (done: List(Event), host: Host(done), c: u64) -> (host: Host(append(_, done)), got: u64) {
+public p1 = function (done: List(Event), host: Host(done), c: u64) -> (host: Host(append(_, done)) = _, got: u64) {
     (left = a) = match c == 0 { .Yes { pair(x = c) } .No { match halt() { } } };
     puts(text = "x");
     (got = a)
 };
-public p2 = function (done: List(Event), host: Host(done), c: u64) -> (host: Host(append(_, done)), got: u64) {
+public p2 = function (done: List(Event), host: Host(done), c: u64) -> (host: Host(append(_, done)) = _, got: u64) {
     v = match c == 0 { .Yes { pair(x = c) } .No { match halt() { } } };
     puts(text = "x");
     (got = v.left)

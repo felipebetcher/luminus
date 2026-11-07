@@ -1,15 +1,15 @@
 memory = std.memory;
 (Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
 (Event, Host, Text, puts) = std.effects;
-public external keep: function (at: Pointer(u64), c: Content(u64), access: Access(at, c));
+public external keep: function (at: Pointer(u64), c: Content(u64) = _, access: Access(at, c) = _);
 public around = function (n: Natural, buffer: Pointer(Array(u64, n)), cells: ghost Array(u64, n), access: Access(buffer, cells),
                        i: u64, inside: i < n)
     -> (
-        front: Access(at_offset(buffer, 0, count = i), take(i, cells)),
+        front: Access(at_offset(buffer, 0, count = i), take(i, cells)) = _,
         back: Access(
             at_offset(at_offset(buffer, i, count = truncated_difference(n, i)), 1, count = truncated_difference(truncated_difference(n, i), 1)),
             drop(.Successor(i), cells),
-        ),
+        ) = _,
     ) {
     keep(at = buffer[i].pointer);
 };

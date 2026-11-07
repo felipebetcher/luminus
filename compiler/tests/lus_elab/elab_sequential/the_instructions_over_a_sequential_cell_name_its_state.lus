@@ -25,8 +25,8 @@ bump = function (at: Pointer(u64), id: Name, value: ghost u64, part: Part, threa
     cell: SequentialCell(at, id, value), seen: Seen(at, id, part), saw: In(before),
     mask: Mask(thread, bound),
     small: natural(value) < 10,
-) -> (old: u64, same: old == value, new: ghost u64, cell: SequentialCell(at, id, new),
-      added: new == value + 1, seen, mask) {
+) -> (old: u64, same: old == value, new: ghost u64, cell: SequentialCell(at, id, new) = _,
+      added: new == value + 1, seen = _, mask = _) {
     (old, same = was, new = sum, updated = grew, seen = lent, saw = here) = atomic.sequential_read_modify_write(
         at,
         by = 1,

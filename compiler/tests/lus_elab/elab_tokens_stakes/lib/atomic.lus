@@ -5,6 +5,6 @@ public external split_seen: tracked function (at: Pointer(u64), id: Name = _, p:
     seen: Seen(at, id, p + q)) -> (left: Seen(at, id, p), right: Seen(at, id, q));
 public external join_seen: tracked function (at: Pointer(u64), id: Name = _, p: Part = _, q: Part = _,
     left: Seen(at, id, p), right: Seen(at, id, q)) -> (seen: Seen(at, id, p + q));
-public external twice: tracked function (at: Pointer(u64), id: Name, one: Seen(at, id, _),
-    other: Seen(at, id, _)) -> (one, other);
+public external twice: tracked function (at: Pointer(u64), id: Name, one: Seen(at, id, _) = _,
+    other: Seen(at, id, _) = _) -> (one = _, other = _);
 public external unshare: tracked function (at: Pointer(u64), id: Name = _, seen: Seen(at, id, 1) = _);
