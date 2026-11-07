@@ -200,13 +200,13 @@ impl<'r> Fixture<'r> {
 
         {
             let builtins = b.signature.builtins_mut();
-            builtins.set(Known::PreludeNat, Found::Type(nat_con));
-            builtins.set(Known::PreludeNatCtorZero, Found::Ctor(zero));
-            builtins.set(Known::PreludeNatCtorSucc, Found::Ctor(succ));
-            builtins.set(Known::PreludeEq, Found::Type(eq));
-            builtins.set(Known::PreludeSym, Found::Global(sym));
-            builtins.set(Known::PreludeTrans, Found::Global(trans));
-            builtins.set(Known::PreludeCong, Found::Global(cong));
+            builtins.set(Known::PreludeNatural, Found::Type(nat_con));
+            builtins.set(Known::PreludeNaturalZero, Found::Ctor(zero));
+            builtins.set(Known::PreludeNaturalSuccessor, Found::Ctor(succ));
+            builtins.set(Known::PreludeEqual, Found::Type(eq));
+            builtins.set(Known::PreludeSymmetry, Found::Global(sym));
+            builtins.set(Known::PreludeTransitivity, Found::Global(trans));
+            builtins.set(Known::PreludeCongruence, Found::Global(cong));
         }
 
         let levels = b.level_graph();
@@ -1357,7 +1357,7 @@ fn sym_of(fixture: &Fixture) -> GlobalId {
         .cx
         .signature()
         .builtins()
-        .global(Known::PreludeSym)
+        .global(Known::PreludeSymmetry)
         .expect("`sym`")
 }
 
@@ -1366,7 +1366,7 @@ fn trans_of(fixture: &Fixture) -> GlobalId {
         .cx
         .signature()
         .builtins()
-        .global(Known::PreludeTrans)
+        .global(Known::PreludeTransitivity)
         .expect("`trans`")
 }
 
@@ -1375,6 +1375,6 @@ fn cong_of(fixture: &Fixture) -> GlobalId {
         .cx
         .signature()
         .builtins()
-        .global(Known::PreludeCong)
+        .global(Known::PreludeCongruence)
         .expect("`cong`")
 }

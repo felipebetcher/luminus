@@ -1,9 +1,9 @@
-error[LUS4008]: two addresses neither the same nor apart: I do not know that `at_cell(buffer, i)` is `buffer[..].ref.cell`: `natural(j) = 1`, `n = 1`, `natural(i) = 0`
+error[LUS4008]: two addresses neither the same nor apart: I do not know that `at_cell(buffer, i)` is `buffer[..].pointer.cell`: `natural(j) = 1`, `n = 1`, `natural(i) = 0`
  --> main.lus:7:5
   |
 7 |     keep(at = buffer[j].pointer);
   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   = binder: access
-  = asked: buffer[..].ref.cell
+  = asked: buffer[..].pointer.cell
   = held: at_cell(buffer, i)
   = counterexample: `natural(j) = 1`, `n = 1`, `natural(i) = 0`

@@ -118,7 +118,7 @@ impl Lists {
     fn new() -> Lists {
         let m = Mem::new();
         let builtins = *m.fx.b.signature.builtins();
-        let Some(cons) = builtins.ctor(Known::PreludeListCtorCons) else {
+        let Some(cons) = builtins.ctor(Known::PreludeListPrepend) else {
             panic!("the fixture has List");
         };
         let none = GlobalId::new(0);
@@ -157,8 +157,8 @@ impl Lists {
         {
             let builtins = l.m.fx.b.signature.builtins_mut();
             builtins.set(Known::PreludeLength, Found::Global(l.length));
-            builtins.set(Known::PreludeAdd, Found::Global(l.add));
-            builtins.set(Known::PreludeSub, Found::Global(l.sub));
+            builtins.set(Known::PreludeNaturalSum, Found::Global(l.add));
+            builtins.set(Known::PreludeTruncatedDifference, Found::Global(l.sub));
             builtins.set(Known::PreludeAppend, Found::Global(l.append));
             builtins.set(Known::PreludeTake, Found::Global(l.take));
             builtins.set(Known::PreludeDrop, Found::Global(l.drop));
@@ -695,7 +695,7 @@ fn a_list_literal_bound_as_an_array_is_the_contents_of_its_items_in_a_type() {
                 .b
                 .signature
                 .builtins()
-                .type_con(Known::PreludeEq)
+                .type_con(Known::PreludeEqual)
                 .and_then(|eq| l.m.fx.b.signature.type_con(eq))
                 .and_then(|decl| decl.ctors.first().copied())
         else {

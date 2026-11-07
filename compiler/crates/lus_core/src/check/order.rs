@@ -75,15 +75,24 @@ impl Order {
     /// compares each with `ctor`.
     pub fn of(builtins: &Builtins, ctor: CtorId) -> Option<Order> {
         [
-            (builtins.ctor(Known::AtomicOrderCtorRelaxed), Order::Relaxed),
-            (builtins.ctor(Known::AtomicOrderCtorAcquire), Order::Acquire),
-            (builtins.ctor(Known::AtomicOrderCtorRelease), Order::Release),
             (
-                builtins.ctor(Known::AtomicOrderCtorAcquireRelease),
+                builtins.ctor(Known::AtomicMemoryOrderRelaxed),
+                Order::Relaxed,
+            ),
+            (
+                builtins.ctor(Known::AtomicMemoryOrderAcquire),
+                Order::Acquire,
+            ),
+            (
+                builtins.ctor(Known::AtomicMemoryOrderRelease),
+                Order::Release,
+            ),
+            (
+                builtins.ctor(Known::AtomicMemoryOrderAcquireRelease),
                 Order::AcquireRelease,
             ),
             (
-                builtins.ctor(Known::AtomicOrderCtorSequential),
+                builtins.ctor(Known::AtomicMemoryOrderSequential),
                 Order::Sequential,
             ),
         ]

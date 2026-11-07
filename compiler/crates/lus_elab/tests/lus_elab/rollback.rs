@@ -481,7 +481,7 @@ fn constructor<'r>(ctx: &Ctx<'_, 'r>, name: &str, fields: Vec<Value<'r>>) -> Val
     let signature = ctx.cx().signature();
     let nat = signature
         .builtins()
-        .type_con(Known::PreludeNat)
+        .type_con(Known::PreludeNatural)
         .expect("Natural");
     let ctor = signature
         .type_con(nat)

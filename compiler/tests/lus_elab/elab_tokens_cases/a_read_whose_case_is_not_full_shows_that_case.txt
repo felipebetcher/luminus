@@ -1,4 +1,4 @@
-error[LUS4005]: a read of a cell that is not full: `at.dereference` is not known to be full where `is_second` is `.Yes`: the content there is `.Uninit`
+error[LUS4005]: a read of a cell that is not full: `at.dereference` is not known to be full where `is_second` is `.Yes`: the content there is `.Uninitialized`
   --> main.lus:22:11
    |
 22 |     got = at.dereference;
@@ -6,4 +6,4 @@ error[LUS4005]: a read of a cell that is not full: `at.dereference` is not known
    = path: at.dereference
    = stuck_on: is_second
    = case: .Yes
-   = content: .Uninit
+   = content: .Uninitialized

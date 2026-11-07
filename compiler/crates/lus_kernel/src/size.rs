@@ -516,15 +516,18 @@ enum Declared {
 fn declared(signature: &Signature, id: GlobalId) -> Option<Declared> {
     let builtins = signature.builtins();
     [
-        (builtins.global(Known::FixedInteger), Declared::Integer),
+        (
+            builtins.global(Known::FixedIntegersFixedInteger),
+            Declared::Integer,
+        ),
         (builtins.global(Known::FloatsFloat), Declared::Float),
         (builtins.global(Known::SimdVector), Declared::Vector),
         (builtins.global(Known::PreludeByte), Declared::Byte),
-        (builtins.global(Known::MemoryRef), Declared::Ref),
+        (builtins.global(Known::MemoryPointer), Declared::Ref),
         (builtins.global(Known::PreludeArray), Declared::Array),
         (builtins.global(Known::BytesUnaligned), Declared::Unaligned),
         (builtins.global(Known::ThreadsThread), Declared::Thread),
-        (builtins.global(Known::EffectsStr), Declared::Str),
+        (builtins.global(Known::EffectsText), Declared::Str),
     ]
     .into_iter()
     .find(|(known, _)| *known == Some(id))
@@ -913,7 +916,7 @@ fn scalar_rep<S: Terms>(kernel: &Kernel<'_, S>, ty: &Value, value: &Value) -> Op
     };
     match (declared(kernel.signature, *id), args) {
         (Some(Declared::Integer), [sign, width]) => Some(Reps::call(
-            builtins.global(Known::BytesIntegerBytes)?,
+            builtins.global(Known::BytesFixedIntegerBytes)?,
             vec![sign.clone(), width.clone(), value.clone()],
         )),
         // A float is seen as the first bytes of its bits, four or eight.
@@ -941,11 +944,11 @@ fn scalar_rep<S: Terms>(kernel: &Kernel<'_, S>, ty: &Value, value: &Value) -> Op
                 Few::new(),
             ));
             let nil = Value::new(ValueKind::Ctor(
-                builtins.ctor(Known::PreludeListCtorNil)?,
+                builtins.ctor(Known::PreludeListNil)?,
                 few![byte.clone()],
             ));
             Some(Value::new(ValueKind::Ctor(
-                builtins.ctor(Known::PreludeListCtorCons)?,
+                builtins.ctor(Known::PreludeListPrepend)?,
                 few![byte, value.clone(), nil],
             )))
         }
@@ -972,10 +975,10 @@ impl Reps {
         let builtins = kernel.signature.builtins();
         let [ok, error] = builtins.ctors(Known::RESULTS);
         Some(Reps {
-            rep: builtins.global(Known::PreludeRep)?,
-            rep_type: builtins.global(Known::PreludeRepOf)?,
+            rep: builtins.global(Known::PreludeRepOf)?,
+            rep_type: builtins.global(Known::PreludeRep)?,
             cells: builtins.global(Known::PreludeRepCells)?,
-            unit: builtins.ctor(Known::PreludeUnitCtorUnit)?,
+            unit: builtins.ctor(Known::PreludeUnitUnit)?,
             results: [ok?, error?],
         })
     }
@@ -1133,12 +1136,12 @@ fn lay<S: Terms>(
                     let (sign, width) = (whnf(kernel, sign)?, whnf(kernel, width)?);
                     let signed = match sign.kind() {
                         ValueKind::Ctor(ctor, _)
-                            if Some(*ctor) == builtins.ctor(Known::MachineSignCtorSigned) =>
+                            if Some(*ctor) == builtins.ctor(Known::FixedIntegersSignSigned) =>
                         {
                             true
                         }
                         ValueKind::Ctor(ctor, _)
-                            if Some(*ctor) == builtins.ctor(Known::MachineSignCtorUnsigned) =>
+                            if Some(*ctor) == builtins.ctor(Known::FixedIntegersSignUnsigned) =>
                         {
                             false
                         }
@@ -1988,7 +1991,7 @@ fn unsigned<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool, Re
     let unsigned = kernel
         .signature
         .builtins()
-        .ctor(Known::MachineSignCtorUnsigned);
+        .ctor(Known::FixedIntegersSignUnsigned);
     Ok(matches!(sign.kind(), ValueKind::Ctor(ctor, _) if Some(*ctor) == unsigned))
 }
 
@@ -2071,7 +2074,7 @@ fn bound<S: Terms>(kernel: &Kernel<'_, S>, ty: TermId, ix: Ix) -> Option<Bound> 
         return None;
     };
     let strict = match store.term(head)? {
-        Term::Global(id) if Some(id) == builtins.global(Known::PreludeLt) => true,
+        Term::Global(id) if Some(id) == builtins.global(Known::PreludeNaturalLess) => true,
         term if names_le(kernel, term) => false,
         _ => return None,
     };
@@ -2087,7 +2090,7 @@ fn bound<S: Terms>(kernel: &Kernel<'_, S>, ty: TermId, ix: Ix) -> Option<Bound> 
         let Some(Term::App(head, args)) = store.term(term) else {
             return false;
         };
-        let nat = builtins.global(Known::MachineNat);
+        let nat = builtins.global(Known::FixedIntegersNatural);
         matches!(store.term(head), Some(Term::Global(id)) if Some(id) == nat)
             && matches!(store.terms(args), [_, x] if store.term(*x) == Some(Term::Var(ix)))
     };
@@ -2108,7 +2111,10 @@ fn bound<S: Terms>(kernel: &Kernel<'_, S>, ty: TermId, ix: Ix) -> Option<Bound> 
 /// Whether `term`, as written, names `NaturalLessOrEqual` of the prelude, a
 /// function by recursion on its two numbers (`lang.md` 1.3, section 5).
 fn names_le<S: Terms>(kernel: &Kernel<'_, S>, term: Term) -> bool {
-    let le = kernel.signature.builtins().global(Known::PreludeLe);
+    let le = kernel
+        .signature
+        .builtins()
+        .global(Known::PreludeNaturalLessOrEqual);
     matches!(term, Term::Global(id) if Some(id) == le)
 }
 
@@ -2157,8 +2163,8 @@ impl Writer {
             layout: builtins.global(Known::PreludeLayoutOf)?,
             layouts: all(&builtins.ctors(Known::LAYOUTS))?.try_into().ok()?,
             scalars: all(&builtins.ctors(Known::SCALARS))?.try_into().ok()?,
-            yes: builtins.ctor(Known::PreludeBoolCtorYes)?,
-            no: builtins.ctor(Known::PreludeBoolCtorNo)?,
+            yes: builtins.ctor(Known::PreludeBoolYes)?,
+            no: builtins.ctor(Known::PreludeBoolNo)?,
         })
     }
 

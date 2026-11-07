@@ -49,7 +49,7 @@ pub struct Entries<'a> {
     /// 5).
     pub roots: &'a [GlobalId],
     /// Top-level definitions that are values in the program, each put in
-    /// read-only static data, where `.ref` of it points (`lang.md` 2.15).
+    /// read-only static data, where `.pointer` of it points (`lang.md` 2.15).
     pub constants: &'a [GlobalId],
     /// The `pub` definitions of the root module, each with the name the
     /// linker sees it under: the ones that are C symbols are exported
@@ -464,7 +464,10 @@ pub(crate) fn no_layout<'r>(
 /// the length itself when it is written another way (`lang.md` 2.10).
 fn what_runs<'r>(cx: &Cx<'r>, length: TermId) -> TermId {
     let store = cx.store();
-    let nat = cx.signature().builtins().global(Known::MachineNat);
+    let nat = cx
+        .signature()
+        .builtins()
+        .global(Known::FixedIntegersNatural);
     let Some(Term::App(head, args)) = store.term(length) else {
         return length;
     };

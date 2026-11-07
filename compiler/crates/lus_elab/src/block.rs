@@ -552,7 +552,8 @@ fn in_front<'r>(
             else {
                 return body(ctx);
             };
-            crate::meets::start_branches(ctx, bodies, found, Vec::new(), false);
+            let meet = matches!(ctx.expr(block), Expr::Match { .. }) && !ctx.is_made(block);
+            crate::meets::start_branches(ctx, bodies, found, Vec::new(), (false, meet));
             let made = body(ctx);
             crate::meets::end_branches(ctx);
             return made;
@@ -568,7 +569,8 @@ fn in_front<'r>(
             // Each end of a branch gives the tuple: its value, what it
             // changed, and the tokens it leaves.
             Some(found) => {
-                crate::meets::start_branches(ctx, bodies, found, changed.clone(), true);
+                let meet = matches!(ctx.expr(block), Expr::Match { .. }) && !ctx.is_made(block);
+                crate::meets::start_branches(ctx, bodies, found, changed.clone(), (true, meet));
                 meets = true;
             }
             None => {

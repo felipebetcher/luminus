@@ -35,7 +35,7 @@ pub(crate) enum Step<'r> {
 /// # Invariants
 ///
 /// `types` has one entry per binder entered, so the next binder takes level
-/// `base + types.count()`. `steps` is the number of [`Reading::next`] calls that
+/// `base + types.len()`. `steps` is the number of [`Reading::next`] calls that
 /// opened a `Pi`, and is the depth every evaluation of the reading counts from.
 /// `rest` is the result of the last `Pi` opened, as a closure that has not been
 /// forced since.

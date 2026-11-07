@@ -1002,15 +1002,8 @@ impl Body {
     /// Says that every id of an end is one the function or the program has.
     fn check_end(&self, program: &Program, end: &End) -> Result<(), BuildError> {
         match end {
-            End::Unreachable | End::Return(_) => Ok(()),
-            End::Jump { to, .. } => self.check_block(*to),
-            End::Switch { arms, .. } => {
-                for (_, block) in arms {
-                    self.check_block(*block)?;
-                }
-                Ok(())
-            }
             End::TailCall { func, .. } => check_func(program, *func),
+            _ => end.targets().try_for_each(|block| self.check_block(block)),
         }
     }
 

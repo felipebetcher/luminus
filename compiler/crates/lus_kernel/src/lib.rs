@@ -21,6 +21,7 @@ mod bound;
 pub mod cells;
 pub mod claims;
 pub mod class;
+pub mod closed;
 pub mod conv;
 pub mod depth;
 pub mod ending;
@@ -1584,6 +1585,10 @@ pub(crate) fn listed_kind(info: &CheckInfo, id: GlobalId) -> Option<lus_core::ch
 /// The type former a global is bound to: its body is the former itself, or a
 /// function over the former's parameters that gives the former applied to
 /// them, as a `type` expression elaborates (`lang.md` 2.4).
+///
+/// # Cost
+///
+/// Constant: the body is read two nodes deep.
 pub(crate) fn bound_type_con<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Option<TypeConId> {
     use lus_core::term::Term;
     let store = kernel.store;

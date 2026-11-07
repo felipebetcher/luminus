@@ -1551,12 +1551,7 @@ pub fn check_constructor<'r>(
 ) -> Elab<'r, TermId> {
     let origin = ctx.origin_of_expr(expr);
     let written = ctx.args(args);
-    // A constructor the checker writes, as between the parts of an async
-    // function, stands at text that is not its own (`lang.md` 2.5).
-    let values: Vec<ExprId> = written.iter().map(|arg| arg.value).collect();
-    let made = !written.is_empty()
-        && (!crate::numbers::written_here(ctx, expr, &values)
-            || !crate::edits::written_in_order(ctx, &written));
+    let made = !written.is_empty() && ctx.is_made(expr);
     apply_constructor(ctx, origin, ctor, &written, expected, made)
 }
 

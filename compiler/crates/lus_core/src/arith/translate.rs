@@ -1019,7 +1019,7 @@ impl<'a, 'r> Translation<'a, 'r> {
                 Order::NaturalLessOrEqual => Prop::Le(left, right),
                 // `NaturalLess(a, b)` is `NaturalLessOrEqual(.Successor(a), b)`.
                 Order::NaturalLess => {
-                    let Some(successor) = self.builtins.ctor(Known::PreludeNatCtorSucc) else {
+                    let Some(successor) = self.builtins.ctor(Known::PreludeNaturalSuccessor) else {
                         return Ok(None);
                     };
                     let after = Value::Ctor(successor, cx.region().run(vec![left]));
@@ -1031,7 +1031,7 @@ impl<'a, 'r> Translation<'a, 'r> {
                 Order::PartLess => Prop::PartLt(left, right),
             },
             GoalHead::Computed(Value::TypeCon(id, args))
-                if self.builtins.type_con(Known::PreludeEq) == Some(id) =>
+                if self.builtins.type_con(Known::PreludeEqual) == Some(id) =>
             {
                 let [ty, left, right] = args.as_ref() else {
                     return Ok(None);
@@ -1866,7 +1866,7 @@ impl<'a, 'r> Translation<'a, 'r> {
         let Some((id, args)) = forced.applied() else {
             return Ok(None);
         };
-        if self.builtins.global(Known::MachineNat) != Some(id) {
+        if self.builtins.global(Known::FixedIntegersNatural) != Some(id) {
             return Ok(None);
         }
         match args {
@@ -1976,10 +1976,10 @@ impl<'a, 'r> Translation<'a, 'r> {
         };
         let builtins = self.builtins;
         let (sign, width) = match args {
-            [width, _] if builtins.global(Known::MachineNat) == Some(id) => {
+            [width, _] if builtins.global(Known::FixedIntegersNatural) == Some(id) => {
                 (Sign::Unsigned, *width)
             }
-            [sign, width, _] if builtins.global(Known::MachineInt) == Some(id) => {
+            [sign, width, _] if builtins.global(Known::FixedIntegersInteger) == Some(id) => {
                 if sign_at(cx, sign, 0)? != Some(Sign::Signed) {
                     return Ok(None);
                 }
@@ -2006,9 +2006,9 @@ impl<'a, 'r> Translation<'a, 'r> {
     ) -> Result<Option<Value<'r>>, CoreError> {
         let builtins = self.builtins;
         let (Some(power), Some(bits), Some(difference)) = (
-            builtins.global(Known::PreludePow2),
-            builtins.global(Known::MachineBits),
-            builtins.global(Known::PreludeSub),
+            builtins.global(Known::PreludePowerOfTwo),
+            builtins.global(Known::FixedIntegersBits),
+            builtins.global(Known::PreludeTruncatedDifference),
         ) else {
             return Ok(None);
         };
@@ -2149,7 +2149,7 @@ fn part_shape<'r>(
                 Rational::new(BigInt::from(1), BigInt::from(2)).ok_or(CoreError::Malformed)?;
             return Ok(PartShape::Scaled(half, *only));
         }
-        if builtins.global(Known::MemoryPartOf) == Some(id)
+        if builtins.global(Known::MemoryPartProduct) == Some(id)
             && let [left, right] = args
         {
             if let Some(by) = crate::part::value(cx, left, 0)? {
@@ -2334,9 +2334,9 @@ fn through_body<'r>(
     value: &Value<'r>,
 ) -> Result<Value<'r>, CoreError> {
     let read = [
-        builtins.global(Known::MachineNatOp),
-        builtins.global(Known::MachineIntOp),
-        builtins.global(Known::PreludeIntSub),
+        builtins.global(Known::FixedIntegersNaturalOperation),
+        builtins.global(Known::FixedIntegersIntegerOperation),
+        builtins.global(Known::PreludeIntegerDifference),
     ];
     let mut folded = force_at_with(cx, *value, 0, Unfolding::No)?;
     // Each step goes through one of them, so a longer chain is a cycle.
@@ -2408,28 +2408,28 @@ fn is_stuck<'r>(value: &Value<'r>) -> bool {
 /// read by its rule, or through its definition where no rule fits it.
 fn named_in_the_table(builtins: &Builtins, id: GlobalId) -> bool {
     [
-        builtins.global(Known::PreludeAdd),
-        builtins.global(Known::PreludeSub),
-        builtins.global(Known::PreludeExactSub),
+        builtins.global(Known::PreludeNaturalSum),
+        builtins.global(Known::PreludeTruncatedDifference),
+        builtins.global(Known::PreludeNaturalDifference),
         builtins.global(Known::PreludeHalf),
-        builtins.global(Known::PreludePow2),
-        builtins.global(Known::PreludeMul),
-        builtins.global(Known::PreludeDiv),
-        builtins.global(Known::PreludeRem),
+        builtins.global(Known::PreludePowerOfTwo),
+        builtins.global(Known::PreludeNaturalProduct),
+        builtins.global(Known::PreludeNaturalTotalQuotient),
+        builtins.global(Known::PreludeNaturalTotalRemainder),
         builtins.global(Known::PreludeBitwise),
-        builtins.global(Known::MachineNatOp),
-        builtins.global(Known::MachineNat),
-        builtins.global(Known::PreludeIntDiff),
-        builtins.global(Known::MachineInt),
-        builtins.global(Known::MachineIntOp),
-        builtins.global(Known::PreludeIntNeg),
-        builtins.global(Known::PreludeIntAdd),
-        builtins.global(Known::PreludeIntSub),
-        builtins.global(Known::PreludeIntMul),
-        builtins.global(Known::PreludeIntDiv),
-        builtins.global(Known::PreludeIntRem),
-        builtins.global(Known::PreludeIntFloor),
-        builtins.global(Known::PreludeIntMod),
+        builtins.global(Known::FixedIntegersNaturalOperation),
+        builtins.global(Known::FixedIntegersNatural),
+        builtins.global(Known::PreludeSignedDifference),
+        builtins.global(Known::FixedIntegersInteger),
+        builtins.global(Known::FixedIntegersIntegerOperation),
+        builtins.global(Known::PreludeIntegerNegation),
+        builtins.global(Known::PreludeIntegerSum),
+        builtins.global(Known::PreludeIntegerDifference),
+        builtins.global(Known::PreludeIntegerProduct),
+        builtins.global(Known::PreludeIntegerTotalQuotient),
+        builtins.global(Known::PreludeIntegerTotalRemainder),
+        builtins.global(Known::PreludeFlooredQuotient),
+        builtins.global(Known::PreludeModulo),
         builtins.global(Known::MemorySize),
         builtins.global(Known::MemoryAlign),
     ]
@@ -2485,31 +2485,31 @@ fn one_step<'r>(cx: &Cx<'r>, value: &Value<'r>) -> Result<Option<Value<'r>>, Cor
     // left is stuck, or a `bitwise`, and is the atom it was written as.
     let builtins = cx.signature().builtins();
     let named = [
-        builtins.global(Known::PreludeAdd),
-        builtins.global(Known::PreludeSub),
-        builtins.global(Known::PreludeExactSub),
+        builtins.global(Known::PreludeNaturalSum),
+        builtins.global(Known::PreludeTruncatedDifference),
+        builtins.global(Known::PreludeNaturalDifference),
         builtins.global(Known::PreludeHalf),
-        builtins.global(Known::PreludePow2),
-        builtins.global(Known::PreludeMul),
-        builtins.global(Known::PreludeDiv),
-        builtins.global(Known::PreludeRem),
+        builtins.global(Known::PreludePowerOfTwo),
+        builtins.global(Known::PreludeNaturalProduct),
+        builtins.global(Known::PreludeNaturalTotalQuotient),
+        builtins.global(Known::PreludeNaturalTotalRemainder),
         builtins.global(Known::PreludeBitwise),
         builtins.global(Known::PreludeLength),
         builtins.global(Known::MemorySize),
         builtins.global(Known::MemoryAlign),
-        builtins.global(Known::MachineNat),
-        builtins.global(Known::MachineNatOp),
-        builtins.global(Known::MachineInt),
-        builtins.global(Known::MachineIntOp),
-        builtins.global(Known::PreludeIntDiff),
-        builtins.global(Known::PreludeIntNeg),
-        builtins.global(Known::PreludeIntAdd),
-        builtins.global(Known::PreludeIntSub),
-        builtins.global(Known::PreludeIntMul),
-        builtins.global(Known::PreludeIntDiv),
-        builtins.global(Known::PreludeIntRem),
-        builtins.global(Known::PreludeIntFloor),
-        builtins.global(Known::PreludeIntMod),
+        builtins.global(Known::FixedIntegersNatural),
+        builtins.global(Known::FixedIntegersNaturalOperation),
+        builtins.global(Known::FixedIntegersInteger),
+        builtins.global(Known::FixedIntegersIntegerOperation),
+        builtins.global(Known::PreludeSignedDifference),
+        builtins.global(Known::PreludeIntegerNegation),
+        builtins.global(Known::PreludeIntegerSum),
+        builtins.global(Known::PreludeIntegerDifference),
+        builtins.global(Known::PreludeIntegerProduct),
+        builtins.global(Known::PreludeIntegerTotalQuotient),
+        builtins.global(Known::PreludeIntegerTotalRemainder),
+        builtins.global(Known::PreludeFlooredQuotient),
+        builtins.global(Known::PreludeModulo),
     ];
     if named.contains(&Some(*id)) {
         return Ok(None);
@@ -2571,17 +2571,17 @@ fn shape_by_head<'r>(
         return Ok(Some(Shape::Number(number)));
     }
     if let Some((id, args)) = folded.applied() {
-        if builtins.global(Known::PreludeAdd) == Some(id)
+        if builtins.global(Known::PreludeNaturalSum) == Some(id)
             && let [left, right] = args
         {
             return Ok(Some(Shape::Add(*left, *right)));
         }
-        if builtins.global(Known::PreludeSub) == Some(id)
+        if builtins.global(Known::PreludeTruncatedDifference) == Some(id)
             && let [left, right] = args
         {
             return Ok(Some(Shape::Sub(*left, *right)));
         }
-        if builtins.global(Known::PreludeExactSub) == Some(id)
+        if builtins.global(Known::PreludeNaturalDifference) == Some(id)
             && let [left, right, _] = args
         {
             // Of two closed numbers it is the number it computes to, and
@@ -2611,7 +2611,7 @@ fn shape_by_head<'r>(
         }
         // A product by a literal is a multiple. A product of two terms that
         // are not literals is an atom (`lang.md` 3.1).
-        if builtins.global(Known::PreludeMul) == Some(id)
+        if builtins.global(Known::PreludeNaturalProduct) == Some(id)
             && let [left, right] = args
         {
             if let Some(by) = closed_nat(cx, builtins, left)? {
@@ -2623,12 +2623,12 @@ fn shape_by_head<'r>(
         }
         // A division by a literal. Both functions are total: `natural_total_quotient(a, 0)` is
         // `0` and `natural_total_remainder(a, 0)` is `a` (`lang.md` 2.11).
-        if (builtins.global(Known::PreludeDiv) == Some(id)
-            || builtins.global(Known::PreludeRem) == Some(id))
+        if (builtins.global(Known::PreludeNaturalTotalQuotient) == Some(id)
+            || builtins.global(Known::PreludeNaturalTotalRemainder) == Some(id))
             && let [of, by] = args
             && let Some(by) = closed_nat(cx, builtins, by)?
         {
-            let quotient = builtins.global(Known::PreludeDiv) == Some(id);
+            let quotient = builtins.global(Known::PreludeNaturalTotalQuotient) == Some(id);
             return Ok(Some(match (quotient, by == BigUint::ZERO) {
                 (true, true) => Shape::Number(BigUint::ZERO),
                 (false, true) => Shape::Scaled(BigUint::from(1u8), *of),
@@ -2639,7 +2639,7 @@ fn shape_by_head<'r>(
         // By zero `modulo` is not what is left of `floored_quotient`, so no row
         // reads it there: it is read through its definition, and is an atom
         // where that is stuck.
-        if builtins.global(Known::PreludeIntMod) == Some(id)
+        if builtins.global(Known::PreludeModulo) == Some(id)
             && let [of, by] = args
             && let Some(by) = closed_nat(cx, builtins, by)?
             && by != BigUint::ZERO
@@ -2742,15 +2742,15 @@ fn int_shape_by_head<'r>(
     }
     if let Some((id, args)) = folded.applied() {
         if let [left, right] = args {
-            if builtins.global(Known::PreludeIntDiff) == Some(id) {
+            if builtins.global(Known::PreludeSignedDifference) == Some(id) {
                 return Ok(Some(IntShape::Diff(*left, *right)));
             }
-            if builtins.global(Known::PreludeIntAdd) == Some(id) {
+            if builtins.global(Known::PreludeIntegerSum) == Some(id) {
                 return Ok(Some(IntShape::Add(*left, *right)));
             }
             // A product by a literal is a multiple, and a product of two
             // terms that are not literals is an atom.
-            if builtins.global(Known::PreludeIntMul) == Some(id) {
+            if builtins.global(Known::PreludeIntegerProduct) == Some(id) {
                 if let Some(by) = closed_int(cx, builtins, left)? {
                     return Ok(Some(IntShape::Scaled(by, *right)));
                 }
@@ -2761,11 +2761,11 @@ fn int_shape_by_head<'r>(
             // By zero the quotient is `0`, and what was divided is not read.
             // The remainder is what was divided. Both are as `natural_total_quotient` and `natural_total_remainder`
             // are (`lang.md` 3.1).
-            if (builtins.global(Known::PreludeIntDiv) == Some(id)
-                || builtins.global(Known::PreludeIntRem) == Some(id))
+            if (builtins.global(Known::PreludeIntegerTotalQuotient) == Some(id)
+                || builtins.global(Known::PreludeIntegerTotalRemainder) == Some(id))
                 && let Some(by) = closed_int(cx, builtins, right)?
             {
-                let quotient = builtins.global(Known::PreludeIntDiv) == Some(id);
+                let quotient = builtins.global(Known::PreludeIntegerTotalQuotient) == Some(id);
                 return Ok(Some(match (quotient, by == BigInt::ZERO) {
                     (true, true) => IntShape::NonNeg(Value::Nat(cx.region().nat(BigUint::ZERO))),
                     (false, true) => IntShape::Scaled(BigInt::from(1), *left),
@@ -2776,14 +2776,14 @@ fn int_shape_by_head<'r>(
             // By zero `floored_quotient` of a number below zero is `-1`, which is
             // no quotient, so no row reads it there: it is read through its
             // definition, and is an atom where that is stuck.
-            if builtins.global(Known::PreludeIntFloor) == Some(id)
+            if builtins.global(Known::PreludeFlooredQuotient) == Some(id)
                 && let Some(by) = closed_nat(cx, builtins, right)?
                 && by != BigUint::ZERO
             {
                 return Ok(Some(IntShape::Floor(*folded, *left, by)));
             }
         }
-        if builtins.global(Known::PreludeIntNeg) == Some(id)
+        if builtins.global(Known::PreludeIntegerNegation) == Some(id)
             && let [only] = args
         {
             return Ok(Some(IntShape::Scaled(BigInt::from(-1), *only)));
@@ -2795,7 +2795,7 @@ fn int_shape_by_head<'r>(
         // not closed, and at a signed sign with a width that is not, it is
         // an atom. On a literal it reduces to that literal, which is read
         // below.
-        if builtins.global(Known::MachineInt) == Some(id)
+        if builtins.global(Known::FixedIntegersInteger) == Some(id)
             && int_literal_shape(builtins, &force_at(cx, *folded, 0)?).is_none()
             && let [sign, width, of] = args
             && let Some(sign) = sign_at(cx, sign, 0)?
@@ -2836,7 +2836,7 @@ fn nat_of_unsigned<'r>(
         };
         return nat_at(cx, ty, of, 0);
     }
-    let Some(nat) = builtins.global(Known::MachineNat) else {
+    let Some(nat) = builtins.global(Known::FixedIntegersNatural) else {
         return Ok(None);
     };
     let args = cx.region().run([*width, *of]);
@@ -2873,10 +2873,10 @@ fn int_literal_shape<'r>(builtins: &Builtins, value: &Value<'r>) -> Option<IntSh
     let [only] = args.as_ref() else {
         return None;
     };
-    if builtins.ctor(Known::PreludeIntCtorNonNeg) == Some(*id) {
+    if builtins.ctor(Known::PreludeIntegerNonNegative) == Some(*id) {
         return Some(IntShape::NonNeg(*only));
     }
-    if builtins.ctor(Known::PreludeIntCtorNeg) == Some(*id) {
+    if builtins.ctor(Known::PreludeIntegerNegative) == Some(*id) {
         return Some(IntShape::Neg(*only));
     }
     None
@@ -2905,11 +2905,11 @@ fn closed_nat_at<'r>(
     match &forced {
         Value::Nat(number) => return Ok(Some((**number).clone())),
         Value::Ctor(id, args)
-            if builtins.ctor(Known::PreludeNatCtorZero) == Some(*id) && args.is_empty() =>
+            if builtins.ctor(Known::PreludeNaturalZero) == Some(*id) && args.is_empty() =>
         {
             return Ok(Some(BigUint::ZERO));
         }
-        Value::Ctor(id, args) if builtins.ctor(Known::PreludeNatCtorSucc) == Some(*id) => {
+        Value::Ctor(id, args) if builtins.ctor(Known::PreludeNaturalSuccessor) == Some(*id) => {
             let [pred] = args.as_ref() else {
                 return Ok(None);
             };
@@ -2931,13 +2931,19 @@ fn closed_nat_at<'r>(
         }
     }
     Ok(match numbers.as_slice() {
-        [a, b] if id == builtins.global(Known::PreludeAdd) => Some(crate::nat::add(a, b)),
-        [a, b] if id == builtins.global(Known::PreludeSub) => Some(crate::nat::sub(a, b)),
-        [a, b] if id == builtins.global(Known::PreludeMul) => Some(a * b),
-        [a, b] if id == builtins.global(Known::PreludeDiv) => Some(crate::nat::div(a, b)),
-        [a, b] if id == builtins.global(Known::PreludeRem) => Some(crate::nat::rem(a, b)),
+        [a, b] if id == builtins.global(Known::PreludeNaturalSum) => Some(crate::nat::add(a, b)),
+        [a, b] if id == builtins.global(Known::PreludeTruncatedDifference) => {
+            Some(crate::nat::sub(a, b))
+        }
+        [a, b] if id == builtins.global(Known::PreludeNaturalProduct) => Some(a * b),
+        [a, b] if id == builtins.global(Known::PreludeNaturalTotalQuotient) => {
+            Some(crate::nat::div(a, b))
+        }
+        [a, b] if id == builtins.global(Known::PreludeNaturalTotalRemainder) => {
+            Some(crate::nat::rem(a, b))
+        }
         [a] if id == builtins.global(Known::PreludeHalf) => Some(crate::nat::half(a)),
-        [a] if id == builtins.global(Known::PreludePow2) => crate::nat::pow2(a),
+        [a] if id == builtins.global(Known::PreludePowerOfTwo) => crate::nat::pow2(a),
         _ => None,
     })
 }
@@ -2958,10 +2964,10 @@ fn closed_int<'r>(
     let Some(number) = closed_nat(cx, builtins, only)? else {
         return Ok(None);
     };
-    if builtins.ctor(Known::PreludeIntCtorNonNeg) == Some(id) {
+    if builtins.ctor(Known::PreludeIntegerNonNegative) == Some(id) {
         return Ok(Some(BigInt::from(number)));
     }
-    if builtins.ctor(Known::PreludeIntCtorNeg) == Some(id) {
+    if builtins.ctor(Known::PreludeIntegerNegative) == Some(id) {
         return Ok(Some(-(BigInt::from(number) + BigInt::from(1))));
     }
     Ok(None)
@@ -2976,11 +2982,11 @@ fn number_shape<'r>(builtins: &Builtins, value: &Value<'r>) -> Option<Shape<'r>>
     match value {
         Value::Nat(number) => Some(Shape::Number((**number).clone())),
         Value::Ctor(id, args)
-            if builtins.ctor(Known::PreludeNatCtorZero) == Some(*id) && args.is_empty() =>
+            if builtins.ctor(Known::PreludeNaturalZero) == Some(*id) && args.is_empty() =>
         {
             Some(Shape::Number(BigUint::ZERO))
         }
-        Value::Ctor(id, args) if builtins.ctor(Known::PreludeNatCtorSucc) == Some(*id) => {
+        Value::Ctor(id, args) if builtins.ctor(Known::PreludeNaturalSuccessor) == Some(*id) => {
             match args.as_ref() {
                 [only] => Some(Shape::Succ(*only)),
                 _ => None,
@@ -2995,7 +3001,7 @@ fn number_shape<'r>(builtins: &Builtins, value: &Value<'r>) -> Option<Shape<'r>>
 fn is_nat<'r>(cx: &Cx<'r>, builtins: &Builtins, ty: &Value<'r>) -> Result<bool, CoreError> {
     Ok(match force_at(cx, *ty, 0)? {
         Value::TypeCon(id, args) => {
-            builtins.type_con(Known::PreludeNat) == Some(id) && args.is_empty()
+            builtins.type_con(Known::PreludeNatural) == Some(id) && args.is_empty()
         }
         _ => false,
     })
@@ -3014,7 +3020,7 @@ fn is_nat<'r>(cx: &Cx<'r>, builtins: &Builtins, ty: &Value<'r>) -> Result<bool, 
 pub fn is_int<'r>(cx: &Cx<'r>, builtins: &Builtins, ty: &Value<'r>) -> Result<bool, CoreError> {
     Ok(match force_at(cx, *ty, 0)? {
         Value::TypeCon(id, args) => {
-            builtins.type_con(Known::PreludeInt) == Some(id) && args.is_empty()
+            builtins.type_con(Known::PreludeInteger) == Some(id) && args.is_empty()
         }
         _ => false,
     })
@@ -3072,7 +3078,7 @@ fn why_not<'r>(cx: &mut Cx<'r>, builtins: &Builtins, ty: &Value<'r>) -> Result<S
     let forced = force_at(cx, inner, 0)?;
     let at_another_type = matches!(
         &forced,
-        Value::TypeCon(id, args) if builtins.type_con(Known::PreludeEq) == Some(*id) && args.len() == 3
+        Value::TypeCon(id, args) if builtins.type_con(Known::PreludeEqual) == Some(*id) && args.len() == 3
     );
     let forms = "`NaturalLessOrEqual`, `NaturalLess`, `IntegerLessOrEqual`, `IntegerLess`, `PartLessOrEqual`, `PartLess`, an `Equal` over `Natural`, \
                  `Integer` or `Part`, or `Not` of one of those";
@@ -3206,7 +3212,7 @@ fn print_into<'r>(
         // A constructor of `Natural` converts with a number, and has no print.
         Value::Ctor(id, args) => {
             let builtins = cx.signature().builtins();
-            if [Known::PreludeNatCtorZero, Known::PreludeNatCtorSucc]
+            if [Known::PreludeNaturalZero, Known::PreludeNaturalSuccessor]
                 .into_iter()
                 .any(|known| builtins.ctor(known) == Some(*id))
             {

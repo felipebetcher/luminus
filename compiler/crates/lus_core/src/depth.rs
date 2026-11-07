@@ -400,7 +400,7 @@ impl<'r> Rules<'r> for Depth<'r> {
             if let [_, bound] = args {
                 match force_at(walk.cx, *bound, rec)? {
                     Value::Ctor(ctor, fields)
-                        if Some(ctor) == builtins.ctor(Known::InvariantBoundCtorAt) =>
+                        if Some(ctor) == builtins.ctor(Known::InvariantBoundAt) =>
                     {
                         if let [level] = &fields[..] {
                             reach(walk, *level, whole, true);

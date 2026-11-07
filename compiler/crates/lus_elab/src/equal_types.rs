@@ -327,7 +327,10 @@ pub fn try_cast<'r>(
 ) -> Elab<'r, Cast> {
     let (Some(cast), Some(eq)) = (
         ctx.cx().signature().builtins().global(Known::PreludeCast),
-        ctx.cx().signature().builtins().type_con(Known::PreludeEq),
+        ctx.cx()
+            .signature()
+            .builtins()
+            .type_con(Known::PreludeEqual),
     ) else {
         return Ok(Cast::Nothing);
     };
@@ -722,7 +725,7 @@ fn taken_apart<'r>(ctx: &Ctx<'_, 'r>, former: Former) -> bool {
     match former {
         Former::Inductive(_) => true,
         Former::Declared(id) => {
-            builtins.global(Known::MemoryRef) == Some(id)
+            builtins.global(Known::MemoryPointer) == Some(id)
                 || builtins.global(Known::PreludeArray) == Some(id)
         }
     }

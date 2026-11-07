@@ -73,7 +73,7 @@ read again against its extern and the file is written again with
 | | Externs | Names | The checker | Assumed | same | less | none |
 |---|---|---|---|---|---|---|---|
 | `memory.lus` | 61 | 8 | 1 | 52 | 51 | | 1 |
-| `atomic.lus` | 56 | 11 | | 45 | 43 | 2 | |
+| `atomic.lus` | 56 | 11 | | 45 | 45 | | |
 | `invariant.lus` | 15 | 7 | | 8 | 8 | | |
 | `logical.lus` | 8 | 2 | | 6 | 6 | | |
 | `prophecy.lus` | 4 | 1 | | 3 | 3 | | |
@@ -91,7 +91,7 @@ read again against its extern and the file is written again with
 | `poller.lus` | 10 | | | 10 | | | 10 |
 | `uring.lus` | 6 | | | 6 | | | 6 |
 | `classical.lus` | 1 | | | 1 | | | 1 |
-| all | 362 | 55 | 1 | 306 | 239 | 9 | 58 |
+| all | 362 | 55 | 1 | 306 | 241 | 7 | 58 |
 
 Some laws of the library are not externs: they are proved in Luminus
 from the others, so the model owes no lemma for them. `forget_at` and
@@ -336,13 +336,13 @@ one.
 | `load` | instruction | `load_thread`, over `cell_load` | `std/atomic.v` | same |
 | `store` | instruction | `store_thread`, over `cell_store` | `std/atomic.v` | same |
 | `compare_exchange` | instruction | `compare_exchange_thread`, over `cell_cas` | `std/atomic.v` | same |
-| `read_modify_write` | instruction | `rmw_thread`, over `cell_rmw` | `std/atomic.v` | less: `.Or` and `.And` have no lemma |
+| `read_modify_write` | instruction | `rmw_thread`, over `cell_rmw` | `std/atomic.v` | same |
 | `sequential_share` | move | `seqcell_make` | `atomics/sequential.v` | same |
 | `sequential_unshare` | move | `seqcell_unmake` | `atomics/sequential.v` | same |
 | `sequential_load` | instruction | `seq_load_thread`, over `seqcell_load` | `std/atomic.v` | same |
 | `sequential_store` | instruction | `seq_store_thread`, over `seqcell_store` | `std/atomic.v` | same |
 | `sequential_compare_exchange` | instruction | `seq_compare_exchange_thread`, over `seqcell_cas` | `std/atomic.v` | same |
-| `sequential_read_modify_write` | instruction | `seq_rmw_thread`, over `seqcell_rmw` | `std/atomic.v` | less: `.Or` and `.And` have no lemma |
+| `sequential_read_modify_write` | instruction | `seq_rmw_thread`, over `seqcell_rmw` | `std/atomic.v` | same |
 | `rise_share` | move | `rcell_make` | `atomics/cell.v` | same |
 | `rise_unshare` | move | `rcell_unmake` | `atomics/cell.v` | same |
 | `rise_whole_seen` | move | `rcell_whole_seen` | `atomics/cell.v` | same |
@@ -363,11 +363,11 @@ not of one instruction (`instr`).
 `rmw_thread` takes as `∀ x, rule x ≠ Held` and `rule z = Open`, and `fits`,
 which it takes as a result below `2^64` and not below zero: the machine
 writes the result modulo `2^64`, and `fits` says it is whole. Its key
-`operation` is the `op` of `rmw_eval`: `PlusOp` at `.Sum` and `MinusOp` at
-`.Difference`, so `read_modify_write_value` is `rmw_eval` and
-`ReadModifyWriteFits` is the premise on the result. `rmw_eval` has no
-`.Or` and no `.And`: at those two keys the instruction has no lemma, which
-is why its row and that of `sequential_read_modify_write` are **less**. An
+`operation` is the `op` of `rmw_eval`: `PlusOp` at `.Sum`, `MinusOp` at
+`.Difference`, `OrOp` at `.Or` and `AndOp` at `.And`, so
+`read_modify_write_value` is `rmw_eval` and `ReadModifyWriteFits` is the
+premise on the result. At `.Or` and `.And` that premise is `Unit`: the bitwise
+or and and of two numbers below `2^64` are below `2^64` and not below zero. An
 instruction of a `SequentialCell` names no order: it is the instruction of
 the machine at `SeqCst`. `sequential_compare_exchange` gives the state of
 the cell and leaves the cell at `swapped z e d`. `fits` of

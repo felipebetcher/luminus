@@ -2467,7 +2467,7 @@ impl<'a, 'r> Walk<'a, 'r> {
                         if Some(id) == builtins.global(Known::InvariantFirst) && spine.is_empty()
                 ) && matches!(
                     bound,
-                    Value::Ctor(ctor, _) if Some(ctor) == builtins.ctor(Known::InvariantBoundCtorTop)
+                    Value::Ctor(ctor, _) if Some(ctor) == builtins.ctor(Known::InvariantBoundTop)
                 ))
             }
             forced @ Value::TupleTy(..) => {
@@ -2542,7 +2542,7 @@ impl<'a, 'r> Walk<'a, 'r> {
                 };
                 let empty = matches!(
                     force_at(self.cx, *content, rec)?,
-                    Value::Ctor(ctor, _) if Some(ctor) == builtins.ctor(Known::PreludeContentCtorUninit)
+                    Value::Ctor(ctor, _) if Some(ctor) == builtins.ctor(Known::PreludeContentUninitialized)
                 );
                 if empty {
                     return Ok(None);

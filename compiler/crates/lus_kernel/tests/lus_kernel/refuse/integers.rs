@@ -27,12 +27,14 @@ impl Machine {
         // The fixture declares them as `fixed_integers.lus` does.
         let known = *fx.b.signature.builtins();
         let missing = "the fixture declares the integer types";
-        let sign = known.type_con(Known::MachineSign).expect(missing);
-        let width = known.type_con(Known::MachineWidth).expect(missing);
-        let integer = known.global(Known::FixedInteger).expect(missing);
+        let sign = known.type_con(Known::FixedIntegersSign).expect(missing);
+        let width = known.type_con(Known::FixedIntegersWidth).expect(missing);
+        let integer = known
+            .global(Known::FixedIntegersFixedInteger)
+            .expect(missing);
         let signs = [
-            known.ctor(Known::MachineSignCtorUnsigned),
-            known.ctor(Known::MachineSignCtorSigned),
+            known.ctor(Known::FixedIntegersSignUnsigned),
+            known.ctor(Known::FixedIntegersSignSigned),
         ]
         .map(|ctor| ctor.expect(missing));
         let widths = known.ctors(Known::WIDTHS).map(|ctor| ctor.expect(missing));
@@ -133,7 +135,7 @@ fn a_literal_is_refused_where_the_signature_names_no_integer() {
         .b
         .signature
         .builtins_mut()
-        .clear(Known::MachineWidthCtorW8);
+        .clear(Known::FixedIntegersWidthBits8);
     machine.defined(U8, U8, 1).refused(Why::Malformed);
     let mut machine = Machine::new();
     machine
@@ -141,7 +143,7 @@ fn a_literal_is_refused_where_the_signature_names_no_integer() {
         .b
         .signature
         .builtins_mut()
-        .clear(Known::MachineSignCtorSigned);
+        .clear(Known::FixedIntegersSignSigned);
     machine.defined(I8, I8, 1).refused(Why::Malformed);
     let mut machine = Machine::new();
     machine
@@ -149,7 +151,7 @@ fn a_literal_is_refused_where_the_signature_names_no_integer() {
         .b
         .signature
         .builtins_mut()
-        .clear(Known::FixedInteger);
+        .clear(Known::FixedIntegersFixedInteger);
     machine.defined(U8, U8, 1).refused(Why::Malformed);
 }
 

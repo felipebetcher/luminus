@@ -230,8 +230,8 @@ pub fn is_opened<'r>(cx: &Cx<'r>, ty: &Value<'r>, rec: u32) -> Result<bool, Core
     };
     Ok(match force_at(cx, *kind, rec)? {
         Value::Ctor(ctor, _) => {
-            Some(ctor) == builtins.ctor(Known::InvariantKindCtorAtomic)
-                || Some(ctor) == builtins.ctor(Known::InvariantKindCtorSequential)
+            Some(ctor) == builtins.ctor(Known::InvariantKindAtomic)
+                || Some(ctor) == builtins.ctor(Known::InvariantKindSequential)
         }
         _ => true,
     })
@@ -480,7 +480,7 @@ impl<'r> Follow<'_, 'r> {
         };
         Ok(match force_at(self.cx, *kind, rec)? {
             Value::Ctor(ctor, fields)
-                if Some(ctor) == builtins.ctor(Known::InvariantKindCtorSequential) =>
+                if Some(ctor) == builtins.ctor(Known::InvariantKindSequential) =>
             {
                 fields.last().cloned()
             }

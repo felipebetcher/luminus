@@ -1629,19 +1629,22 @@ impl<'r> Rows<'r> {
         // table: `Integer` at a closed width, and `Pointer`. `Unaligned(T)` has a
         // size when `T` has one (`lang.md` 3.3).
         let builtins = b.signature.builtins_mut();
-        builtins.set(Known::FixedInteger, Found::Global(former));
-        builtins.set(Known::MachineSign, Found::Type(sign));
+        builtins.set(Known::FixedIntegersFixedInteger, Found::Global(former));
+        builtins.set(Known::FixedIntegersSign, Found::Type(sign));
         builtins.set(
-            Known::MachineSignCtorUnsigned,
+            Known::FixedIntegersSignUnsigned,
             Found::Ctor(ctor_of("Unsigned")),
         );
-        builtins.set(Known::MachineSignCtorSigned, Found::Ctor(ctor_of("Signed")));
-        builtins.set(Known::MachineWidth, Found::Type(width));
+        builtins.set(
+            Known::FixedIntegersSignSigned,
+            Found::Ctor(ctor_of("Signed")),
+        );
+        builtins.set(Known::FixedIntegersWidth, Found::Type(width));
         builtins.set_all(
             Known::WIDTHS,
             ["Bits8", "Bits16", "Bits32", "Bits64"].map(|name| Found::Ctor(ctor_of(name))),
         );
-        builtins.set(Known::MemoryRef, Found::Global(reference));
+        builtins.set(Known::MemoryPointer, Found::Global(reference));
         builtins.set(Known::BytesUnaligned, Found::Global(unaligned));
         for (id, name) in &qualified {
             b.note_known(*id, name);

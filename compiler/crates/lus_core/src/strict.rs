@@ -1703,8 +1703,8 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
         let builtins = self.cx.signature().builtins();
         builtins.computed(id).is_some()
             || [
-                builtins.global(Known::PreludeAdd),
-                builtins.global(Known::PreludeSub),
+                builtins.global(Known::PreludeNaturalSum),
+                builtins.global(Known::PreludeTruncatedDifference),
                 builtins.global(Known::PreludeHalf),
             ]
             .contains(&Some(id))
@@ -1947,9 +1947,9 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
                 (Some(ctor), args.iter().skip(params).cloned().collect())
             }
             Value::Nat(value) => match nat::pred(&value) {
-                None => (builtins.ctor(Known::PreludeNatCtorZero), Vec::new()),
+                None => (builtins.ctor(Known::PreludeNaturalZero), Vec::new()),
                 Some(before) => (
-                    builtins.ctor(Known::PreludeNatCtorSucc),
+                    builtins.ctor(Known::PreludeNaturalSuccessor),
                     vec![Value::Nat(self.cx.region().nat(before))],
                 ),
             },

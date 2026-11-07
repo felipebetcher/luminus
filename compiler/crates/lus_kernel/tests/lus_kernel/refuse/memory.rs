@@ -967,7 +967,7 @@ fn framed(under: bool) -> (Fm, GlobalId) {
     let builtins = fm.c.b.signature.builtins_mut();
     builtins.set(Known::InvariantOpened, Found::Global(opened));
     builtins.set(Known::InvariantKind, Found::Type(kind));
-    builtins.set(Known::InvariantKindCtorAtomic, Found::Ctor(atomic));
+    builtins.set(Known::InvariantKindAtomic, Found::Ctor(atomic));
     let made = if under {
         here(cell(u.clone()))
     } else {

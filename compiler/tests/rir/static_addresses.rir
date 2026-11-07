@@ -5,7 +5,7 @@
 // element inside one of those: a symbol and a constant offset. The program
 // reads each address from the table at run time and reads what is there.
 // What it stands for: a constant or a cell of static memory that holds
-// `UART0`, the name of a cell, `cell.left.ref` or `table[3].ref` (lang.md
+// `UART0`, the name of a cell, `cell.left.pointer` or `table[3].pointer` (lang.md
 // 2.15 and 5).
 // What it prints: 10, the cell; 6, the second field of the record; 8, the
 // last element of the table; 7 and 9, what the program wrote at the declared

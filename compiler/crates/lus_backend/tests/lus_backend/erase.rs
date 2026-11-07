@@ -584,7 +584,7 @@ fn a_declaration_exists_when_it_makes_code_or_data() {
     let integer =
         p.b.signature
             .builtins()
-            .global(Known::FixedInteger)
+            .global(Known::FixedIntegersFixedInteger)
             .expect("`Integer`");
     let mut levels = p.b.level_graph();
     let mut cx = p.b.take_cx(&region);

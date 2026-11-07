@@ -162,7 +162,7 @@ impl Arrays {
         let tail_ty = b.app(list_head, &[elem]);
         let tail = b.written(Written::None, "tail", tail_ty);
         let cons = b.declare_ctor(list, "Prepend", &[head, tail], &[]);
-        let Some(nat) = b.signature.builtins().type_con(Known::PreludeNat) else {
+        let Some(nat) = b.signature.builtins().type_con(Known::PreludeNatural) else {
             panic!("the fixture has no `Natural`");
         };
         let nat = E::Con(nat);
@@ -208,8 +208,8 @@ impl Arrays {
         );
         let builtins = fm.c.b.signature.builtins_mut();
         builtins.set(Known::PreludeList, Found::Type(list));
-        builtins.set(Known::PreludeListCtorNil, Found::Ctor(nil));
-        builtins.set(Known::PreludeListCtorCons, Found::Ctor(cons));
+        builtins.set(Known::PreludeListNil, Found::Ctor(nil));
+        builtins.set(Known::PreludeListPrepend, Found::Ctor(cons));
         builtins.set(Known::PreludeArray, Found::Global(array));
         builtins.set(Known::MemoryAtCell, Found::Global(at_cell));
         builtins.set(Known::MemoryIndex, Found::Global(index));
@@ -348,7 +348,7 @@ fn a_constant_table(arrays: &mut Arrays) -> GlobalId {
             .b
             .signature
             .builtins()
-            .type_con(Known::PreludeNat)
+            .type_con(Known::PreludeNatural)
             .unwrap_or_else(|| panic!("the fixture has no `Natural`")),
     );
     let list_of = |elem: E| call(list.clone(), &[elem]);

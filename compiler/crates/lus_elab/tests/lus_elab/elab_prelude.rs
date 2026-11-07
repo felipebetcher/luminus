@@ -111,26 +111,39 @@ fn the_names_the_checker_knows_are_found_in_the_library() {
         let run = top::elaborate(&session);
         let builtins = *run.ctx().cx().signature().builtins();
         let set = [
-            ("Acc", builtins.type_con(Known::PreludeAcc).is_some()),
+            ("Acc", builtins.type_con(Known::PreludeAccessible).is_some()),
             (
                 "accessible",
-                builtins.ctor(Known::PreludeAccCtorAcc).is_some(),
+                builtins.ctor(Known::PreludeAccessibleAccessible).is_some(),
             ),
-            ("wf_nat", builtins.global(Known::PreludeWfNat).is_some()),
+            (
+                "wf_nat",
+                builtins
+                    .global(Known::PreludeEveryNaturalIsAccessible)
+                    .is_some(),
+            ),
             (
                 "Lexicographic",
-                builtins.type_con(Known::PreludeLex).is_some(),
+                builtins.type_con(Known::PreludeLexicographic).is_some(),
             ),
-            ("NaturalLess", builtins.global(Known::PreludeLt).is_some()),
-            ("Text", builtins.global(Known::EffectsStr).is_some()),
+            (
+                "NaturalLess",
+                builtins.global(Known::PreludeNaturalLess).is_some(),
+            ),
+            ("Text", builtins.global(Known::EffectsText).is_some()),
             ("Host", builtins.global(Known::EffectsHost).is_some()),
-            ("sym", builtins.global(Known::PreludeSym).is_some()),
-            ("trans", builtins.global(Known::PreludeTrans).is_some()),
-            ("cong", builtins.global(Known::PreludeCong).is_some()),
+            ("sym", builtins.global(Known::PreludeSymmetry).is_some()),
+            (
+                "trans",
+                builtins.global(Known::PreludeTransitivity).is_some(),
+            ),
+            ("cong", builtins.global(Known::PreludeCongruence).is_some()),
             ("cast", builtins.global(Known::PreludeCast).is_some()),
             (
                 "equal_naturals_give_equal_unsigned",
-                builtins.global(Known::MachineNatInj).is_some(),
+                builtins
+                    .global(Known::FixedIntegersEqualNaturalsGiveEqualUnsigned)
+                    .is_some(),
             ),
             (
                 "Content",
@@ -142,14 +155,14 @@ fn the_names_the_checker_knows_are_found_in_the_library() {
             ),
             (
                 "Uninitialized",
-                builtins.ctor(Known::PreludeContentCtorUninit).is_some(),
+                builtins.ctor(Known::PreludeContentUninitialized).is_some(),
             ),
             (
                 "Initialized",
-                builtins.ctor(Known::PreludeContentCtorInit).is_some(),
+                builtins.ctor(Known::PreludeContentInitialized).is_some(),
             ),
             ("Full", builtins.type_con(Known::PreludeFull).is_some()),
-            ("Pointer", builtins.global(Known::MemoryRef).is_some()),
+            ("Pointer", builtins.global(Known::MemoryPointer).is_some()),
             ("Part", builtins.type_con(Known::MemoryPart).is_some()),
             ("Access", builtins.global(Known::MemoryAccess).is_some()),
             ("read", builtins.global(Known::MemoryRead).is_some()),

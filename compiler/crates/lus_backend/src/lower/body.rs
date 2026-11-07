@@ -59,7 +59,7 @@
 //! its value form, lowered in place as operands, and never a call
 //! (`lang.md` 5).
 //!
-//! **Constants.** The value a `.ref` of a constant points to is in read-only
+//! **Constants.** The value a `.pointer` of a constant points to is in read-only
 //! static data, where every value form is emitted, once (`constant.rs`,
 //! `lang.md` 2.15).
 //!
@@ -158,7 +158,7 @@ use memory::{Block, Fields, HeldParts, LeafPaths, Part, Repeat, SlotPlan};
 /// program's entry. A root is lowered at the one instance that fixes
 /// nothing, so a root has no `Type` binder and no key. Each of `constants`
 /// is a top-level definition that is a value in the program: its value goes
-/// into read-only static data, where `.ref` of it points (`lang.md` 2.15).
+/// into read-only static data, where `.pointer` of it points (`lang.md` 2.15).
 /// Each of `exports` that is a C symbol is lowered as a root is, and C calls
 /// it under its name (`lang.md` 5).
 /// `names` gives the text of a name and `global_name` the qualified name of
@@ -2776,9 +2776,9 @@ impl<'a, 'r> Lowering<'a, 'r> {
         let fail = |error| core_error(origin, error);
         let builtins = *self.cx.signature().builtins();
         let (Some(cons), Some(nil), Some(init)) = (
-            builtins.ctor(Known::PreludeListCtorCons),
-            builtins.ctor(Known::PreludeListCtorNil),
-            builtins.ctor(Known::PreludeContentCtorInit),
+            builtins.ctor(Known::PreludeListPrepend),
+            builtins.ctor(Known::PreludeListNil),
+            builtins.ctor(Known::PreludeContentInitialized),
         ) else {
             return Ok(None);
         };
@@ -3049,7 +3049,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
             // linker gives its name, a data symbol the program does not
             // define (`lang.md` 2.2 and 5).
             (GlobalKind::Extern, Value::Rigid(Head::Global(former), spine), _)
-                if Some(*former) == self.cx.signature().builtins().global(Known::MemoryRef) =>
+                if Some(*former) == self.cx.signature().builtins().global(Known::MemoryPointer) =>
             {
                 let [lus_core::value::Elim::App(args)] = spine.as_slice() else {
                     return Err(internal(origin, "a `Ref` that is not applied to one type"));

@@ -1247,7 +1247,8 @@ fn never<'r>(ctx: &Ctx<'_, 'r>, at: ExprId, what: &str) -> ElabError<'r> {
 
 /// A tree being built for parts of an async function, with the module's tree
 /// to copy the program's nodes from. Every node the checker writes stands
-/// where the async function is written.
+/// where the async function is written, and the tree marks it as made; a
+/// copy keeps the place of the node it copies, and is the program's.
 struct Gen<'a> {
     out: AstBuilder,
     src: &'a Ast,
@@ -1311,7 +1312,7 @@ impl<'a> Gen<'a> {
     }
 
     fn expr(&mut self, expr: Expr) -> ExprId {
-        self.out.add_expr(expr, self.span)
+        self.out.add_made_expr(expr, self.span)
     }
 
     fn name(&mut self, text: &str) -> ExprId {
@@ -1496,7 +1497,7 @@ impl<'a> Gen<'a> {
 
     fn pat_name(&mut self, sym: Symbol) -> PatId {
         self.out
-            .add_pat(Pat::Name(Ident::new(sym, self.span)), self.span)
+            .add_made_pat(Pat::Name(Ident::new(sym, self.span)), self.span)
     }
 
     fn pat_named(&mut self, text: &str) -> PatId {
@@ -1534,7 +1535,7 @@ impl<'a> Gen<'a> {
         let parens = !list.is_empty();
         let fields = self.out.add_field_pats(&list);
         let name = self.ident(text);
-        self.out.add_pat(
+        self.out.add_made_pat(
             Pat::Ctor {
                 name,
                 fields,
@@ -1564,7 +1565,7 @@ impl<'a> Gen<'a> {
             })
             .collect();
         let fields = self.out.add_field_pats(&list);
-        self.out.add_pat(Pat::Tuple(fields), self.span)
+        self.out.add_made_pat(Pat::Tuple(fields), self.span)
     }
 
     fn let_stmt(
@@ -1605,7 +1606,7 @@ impl<'a> Gen<'a> {
             Expr::Name(name) if self.through_args.contains(&name.sym) => {
                 let base = self.name("args#");
                 let path = Expr::Path { base, field: name };
-                return Ok(self.out.add_expr(path, span));
+                return Ok(self.out.add_made_expr(path, span));
             }
             leaf @ (Expr::Error
             | Expr::Type
@@ -5196,8 +5197,8 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
     /// .Reflexivity = ms#k;
     /// written#: name#State(args#) = .State(frame = .AwaitN(fm# = mail#k, ...), ...);
     /// mut at#.state = written#;
-    /// std.driver.stated(at = at#.state.frame.ref);
-    /// .Wait(kind = .K, box = at#.state.frame.fm#.ref)
+    /// std.driver.stated(at = at#.state.frame.pointer);
+    /// .Wait(kind = .K, box = at#.state.frame.fm#.pointer)
     /// ```
     ///
     /// The equation makes the mail the request at its kind, so the wait is
@@ -5290,8 +5291,8 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
     /// match fo#k {
     ///     .K(f = o#0, ...) {
     ///         mut at#.state = .State(frame = .AwaitN(..., fk#k = .K, fo#k = .K(f = o#0, ...), fb#k = ob#k, fq#k = fq#k), ...);
-    ///         (access = asking#) = std.driver.ask(want = .Request(op = .K(f = o#0, ...), bound = ob#k), box = at#.slots.m#K.ref);
-    ///         .Ok(value = (next = .Wait(kind = .K, box = at#.slots.m#K.ref, access = asking#), after = ...))
+    ///         (access = asking#) = std.driver.ask(want = .Request(op = .K(f = o#0, ...), bound = ob#k), box = at#.slots.m#K.pointer);
+    ///         .Ok(value = (next = .Wait(kind = .K, box = at#.slots.m#K.pointer, access = asking#), after = ...))
     ///     }
     ///     ...
     /// }
@@ -5366,8 +5367,8 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
     /// the request (`lang.md` 4.11):
     ///
     /// ```text
-    /// (access = asking#) = std.driver.ask(want = <request>, box = at#.slots.m#K.ref);
-    /// .Wait(kind = .K, box = at#.slots.m#K.ref, access = asking#)
+    /// (access = asking#) = std.driver.ask(want = <request>, box = at#.slots.m#K.pointer);
+    /// .Wait(kind = .K, box = at#.slots.m#K.pointer, access = asking#)
     /// ```
     ///
     /// The empty access is cut from the record of slots, where it is found.
@@ -5723,7 +5724,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
     /// ```text
     /// function (args#: ghost name#Arguments, at#: Pointer(...), out#: Pointer(...),
     ///     whole#: ghost name#State(args#), f#0: T0, ..., r#k: std.driver.Reply(want),
-    ///     thread, done, host, root, cell#: Access(at#.state.ref, .Uninitialized),
+    ///     thread, done, host, root, cell#: Access(at#.state.pointer, .Uninitialized),
     ///     slot#: Access(out#, .Uninitialized), kids#: ...)
     ///     -> <the result of the step> { x = f#0; ...; <the code after the await> }
     /// ```
@@ -6097,9 +6098,9 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
     /// before it calls the part, so a part's binders name no request.
     ///
     /// ```text
-    /// cell#: std.memory.Access(at#.state.ref, .Uninitialized),
+    /// cell#: std.memory.Access(at#.state.pointer, .Uninitialized),
     /// slot#: std.memory.Access(out#, .Uninitialized),
-    /// kids#: std.memory.Access(at#.slots.ref, .Uninitialized),
+    /// kids#: std.memory.Access(at#.slots.pointer, .Uninitialized),
     /// ```
     fn token_binders(&mut self, stop: &Stop) -> Elab<'r, Vec<Binder>> {
         let mut binders = Vec::new();
@@ -6183,7 +6184,10 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             })
             .collect();
         let fields = self.tree.out.add_field_pats(&fields);
-        let pat = self.tree.out.add_pat(Pat::Tuple(fields), self.tree.span);
+        let pat = self
+            .tree
+            .out
+            .add_made_pat(Pat::Tuple(fields), self.tree.span);
         let cells = self.tree.name("cells#");
         out.push(self.tree.let_stmt(pat, None, cells, None));
     }
@@ -6688,7 +6692,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
     /// .Replied(want = wanted#, same = asked#, access = post#) = got# else {
     ///     .Start(none = none#) { match none# { } } };
     /// .Reflexivity = asked#;
-    /// (got = reply#k) = std.memory.move_out(at = at#.slots.m#K.reply.ref);
+    /// (got = reply#k) = std.memory.move_out(at = at#.slots.m#K.reply.pointer);
     /// ```
     ///
     /// The reply is read at the request the access states, and the mail is
@@ -6702,7 +6706,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
     /// own request:
     ///
     /// ```text
-    /// ra#k: std.memory.Pointer(std.driver.ReplyOf(.K, fo#k, fb#k)) = at#.slots.m#K.reply.ref;
+    /// ra#k: std.memory.Pointer(std.driver.ReplyOf(.K, fo#k, fb#k)) = at#.slots.m#K.reply.pointer;
     /// std.driver.reply_access(at = ra#k, same = fq#k);
     /// (got = reply#k) = std.memory.move_out(at = std.driver.reply_ref(at = ra#k, same = fq#k));
     /// std.driver.reply_emptied(at = ra#k, same = fq#k);
@@ -7020,7 +7024,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         };
         if starts {
             // `(state = first#k, fresh = fe#k) = std.driver.start_machine(F = F,
-            // args = a#k, at = child#k.frame.ref);`: the child's start writes
+            // args = a#k, at = child#k.frame.pointer);`: the child's start writes
             // its first state into its frame.
             let start = self.tree.path(&["std", "driver", "start_machine"]);
             let f = self.core_of(machine.0, machine.1, reach.clone());
@@ -7356,9 +7360,9 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
     /// leaves the loop. So the slots are empty at each turn, every mail too.
     ///
     /// ```text
-    /// cell#: std.memory.Access(at#.state.ref, .Uninitialized),
+    /// cell#: std.memory.Access(at#.state.pointer, .Uninitialized),
     /// slot#: std.memory.Access(out#, .Uninitialized),
-    /// kids#: std.memory.Access(at#.slots.ref, .Uninitialized),
+    /// kids#: std.memory.Access(at#.slots.pointer, .Uninitialized),
     /// mask#: std.invariant.Mask(thread#, .Top),
     /// ```
     fn written_states(&mut self) -> Vec<LoopState> {
@@ -8344,10 +8348,10 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
     ///
     /// ```text
     /// fc#k: ghost T = x, ffc#k: ghost Filled(fc#k),
-    /// cells#: (record: std.memory.Shell(at#.slots.ref, .Uninitialized),
-    ///          c#j: std.memory.Access(at#.slots.c#j.ref, .Uninitialized), ...,
-    ///          l#k: std.memory.Access(at#.slots.l#k.ref, .Initialized(fc#k)), ...,
-    ///          m#K: std.memory.Access(at#.slots.m#K.ref, .Uninitialized), ...),
+    /// cells#: (record: std.memory.Shell(at#.slots.pointer, .Uninitialized),
+    ///          c#j: std.memory.Access(at#.slots.c#j.pointer, .Uninitialized), ...,
+    ///          l#k: std.memory.Access(at#.slots.l#k.pointer, .Initialized(fc#k)), ...,
+    ///          m#K: std.memory.Access(at#.slots.m#K.pointer, .Uninitialized), ...),
     /// ```
     fn frame_states(&mut self, looped: ExprId) -> Vec<LoopState> {
         if self.frame_cells.is_empty() {
@@ -8856,7 +8860,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         // `Equal` written in a signature is the global the prelude defines it
         // by, a function to the type: the same equation.
         let is_eq = |head: TermId| match store.term(head) {
-            Some(Term::TypeCon(id)) => builtins.type_con(Known::PreludeEq) == Some(id),
+            Some(Term::TypeCon(id)) => builtins.type_con(Known::PreludeEqual) == Some(id),
             Some(Term::Global(id)) => cx
                 .signature()
                 .global(id)
@@ -8871,7 +8875,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
                 .is_some_and(|inner| {
                     matches!(inner, Term::App(head, _)
                     if matches!(store.term(head), Some(Term::TypeCon(found))
-                        if builtins.type_con(Known::PreludeEq) == Some(found)))
+                        if builtins.type_con(Known::PreludeEqual) == Some(found)))
                 }),
             _ => false,
         };
@@ -8883,18 +8887,22 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
                 // address of a cell (`lang.md` 2.5, 3.2).
                 let address = |head: TermId| {
                     matches!(store.term(head), Some(Term::Global(found))
-                        if Some(found) == builtins.global(Known::MemoryRef))
+                        if Some(found) == builtins.global(Known::MemoryPointer))
                 };
                 match over {
                     Some(Term::TypeCon(found)) => {
-                        Some(found) == number(Known::PreludeNat)
-                            || Some(found) == number(Known::PreludeInt)
+                        Some(found) == number(Known::PreludeNatural)
+                            || Some(found) == number(Known::PreludeInteger)
                     }
                     Some(Term::App(head, _)) => address(head),
                     _ => false,
                 }
             }
-            Some(Term::Global(id)) if builtins.global(Known::PreludeLe) == Some(id) => true,
+            Some(Term::Global(id))
+                if builtins.global(Known::PreludeNaturalLessOrEqual) == Some(id) =>
+            {
+                true
+            }
             Some(Term::Global(_)) => self.declared_zero(ty),
             _ => false,
         }
@@ -9004,7 +9012,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         };
         let op = signature
             .builtins()
-            .type_con(lus_core::library::Known::DriverOp)
+            .type_con(lus_core::library::Known::DriverOperation)
             .and_then(|op| signature.type_con(op))
             .ok_or_else(missing)?;
         let mut out = Vec::with_capacity(op.ctors.len());
@@ -9803,7 +9811,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             Some(Term::Array(..)) => return true,
             Some(Term::App(head, _))
                 if matches!(store.term(head), Some(Term::Global(found))
-                    if Some(found) == cx.signature().builtins().global(Known::MemoryRef)) =>
+                    if Some(found) == cx.signature().builtins().global(Known::MemoryPointer)) =>
             {
                 return false;
             }
@@ -10340,14 +10348,14 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
     ///
     /// ```text
     /// function (args#: name#Arguments, fr#: Pointer(Frame(name#State(args#), name#Children(args#))),
-    ///     cell: Access(fr#.state.ref, .Uninitialized), empty: Access(fr#.slots.ref, .Uninitialized))
+    ///     cell: Access(fr#.state.pointer, .Uninitialized), empty: Access(fr#.slots.pointer, .Uninitialized))
     ///     -> (state: ghost name#State(args#), filled: Filled(state),
     ///         fresh: Eq(name#Asks(fr#, state, args# = args#), .None),
     ///         slots: name#Kids(fr#, state, args# = args#))
     /// {
     ///     first#: name#State(args#) = ...;
     ///     mut fr#.state = first#;
-    ///     std.driver.stated(at = fr#.state.frame.ref);
+    ///     std.driver.stated(at = fr#.state.frame.pointer);
     ///     (fresh = .Reflexivity, state = first#)
     /// }
     /// ```
@@ -10566,7 +10574,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
     /// function (args#: ghost name#Arguments, at#: Pointer(Frame(name#State(args#), name#Children(args#))),
     ///     out#: Pointer(name#Output(args#)), state: ghost name#State(args#),
     ///     own: OwnOf(..., args#, at#, out#, state),
-    ///     got#: Wake(name#Asks(at#.slots.ref, state, args# = args#)),
+    ///     got#: Wake(name#Asks(at#.slots.pointer, state, args# = args#)),
     ///     thread, done, host, root)
     ///     -> Result((host, next: Step, after, own: AfterOf(...), root), Exited)
     /// ```

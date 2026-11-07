@@ -34,12 +34,12 @@ pub enum Order {
 impl Order {
     /// The six orders with the name each is.
     const KNOWN: [(Order, Known); 6] = [
-        (Order::NaturalLessOrEqual, Known::PreludeLe),
-        (Order::NaturalLess, Known::PreludeLt),
-        (Order::IntegerLessOrEqual, Known::PreludeIntLe),
-        (Order::IntegerLess, Known::PreludeIntLt),
-        (Order::PartLessOrEqual, Known::MemoryPartLe),
-        (Order::PartLess, Known::MemoryPartLt),
+        (Order::NaturalLessOrEqual, Known::PreludeNaturalLessOrEqual),
+        (Order::NaturalLess, Known::PreludeNaturalLess),
+        (Order::IntegerLessOrEqual, Known::PreludeIntegerLessOrEqual),
+        (Order::IntegerLess, Known::PreludeIntegerLess),
+        (Order::PartLessOrEqual, Known::MemoryPartLessOrEqual),
+        (Order::PartLess, Known::MemoryPartLess),
     ];
 
     /// The order a global is, if it is one.
@@ -92,14 +92,14 @@ impl Stops {
                 Known::PreludeFilled,
                 Known::PreludeNoSize,
                 Known::FloatsBefore,
-                Known::FloatsNotAfter,
+                Known::FloatsBeforeOrSame,
                 Known::FloatsSame,
             ],
             Stops::Decide => &[
-                Known::MachineLess,
-                Known::MachineLessEqual,
+                Known::FixedIntegersFixedIntegerLess,
+                Known::FixedIntegersFixedIntegerLessOrEqual,
                 Known::FloatsBefore,
-                Known::FloatsNotAfter,
+                Known::FloatsBeforeOrSame,
                 Known::FloatsSame,
             ],
         }
@@ -195,9 +195,9 @@ fn generic_order<'r>(
     if !held.is_empty() {
         return Ok(None);
     }
-    let own = if builtins.type_con(Known::PreludeNat) == Some(number) {
+    let own = if builtins.type_con(Known::PreludeNatural) == Some(number) {
         [Order::NaturalLess, Order::NaturalLessOrEqual]
-    } else if builtins.type_con(Known::PreludeInt) == Some(number) {
+    } else if builtins.type_con(Known::PreludeInteger) == Some(number) {
         [Order::IntegerLess, Order::IntegerLessOrEqual]
     } else if builtins.type_con(Known::MemoryPart) == Some(number) {
         [Order::PartLess, Order::PartLessOrEqual]
@@ -245,7 +245,11 @@ pub fn natural_at_most<'r>(
     Ok(match goal_head(cx, ty)? {
         Head::Order(Order::NaturalLessOrEqual, left, right) => Some((left, right)),
         Head::Order(Order::NaturalLess, left, right) => {
-            let Some(successor) = cx.signature().builtins().ctor(Known::PreludeNatCtorSucc) else {
+            let Some(successor) = cx
+                .signature()
+                .builtins()
+                .ctor(Known::PreludeNaturalSuccessor)
+            else {
                 return Ok(None);
             };
             let after = Value::Ctor(successor, cx.region().run(vec![left]));
@@ -282,38 +286,50 @@ pub enum Decision<'r> {
 /// each and the number its operands are, where the entry is a ghost function
 /// of them alone.
 const BY_HEAD: [(Known, Known, Option<Known>); 11] = [
-    (Known::MachineLess, Known::MachineLt, None),
-    (Known::MachineLessEqual, Known::MachineLe, None),
-    (Known::FloatsBefore, Known::FloatsLess, None),
-    (Known::FloatsNotAfter, Known::FloatsLessEqual, None),
-    (Known::FloatsSame, Known::FloatsEqual, None),
     (
-        Known::PreludeLt,
+        Known::FixedIntegersFixedIntegerLess,
+        Known::FixedIntegersDecideFixedIntegerLess,
+        None,
+    ),
+    (
+        Known::FixedIntegersFixedIntegerLessOrEqual,
+        Known::FixedIntegersDecideFixedIntegerLessOrEqual,
+        None,
+    ),
+    (Known::FloatsBefore, Known::FloatsDecideBefore, None),
+    (
+        Known::FloatsBeforeOrSame,
+        Known::FloatsDecideBeforeOrSame,
+        None,
+    ),
+    (Known::FloatsSame, Known::FloatsDecideSame, None),
+    (
+        Known::PreludeNaturalLess,
         Known::PreludeDecideNaturalLess,
-        Some(Known::PreludeNat),
+        Some(Known::PreludeNatural),
     ),
     (
-        Known::PreludeLe,
+        Known::PreludeNaturalLessOrEqual,
         Known::PreludeDecideNaturalLessOrEqual,
-        Some(Known::PreludeNat),
+        Some(Known::PreludeNatural),
     ),
     (
-        Known::PreludeIntLt,
+        Known::PreludeIntegerLess,
         Known::PreludeDecideIntegerLess,
-        Some(Known::PreludeInt),
+        Some(Known::PreludeInteger),
     ),
     (
-        Known::PreludeIntLe,
+        Known::PreludeIntegerLessOrEqual,
         Known::PreludeDecideIntegerLessOrEqual,
-        Some(Known::PreludeInt),
+        Some(Known::PreludeInteger),
     ),
     (
-        Known::MemoryPartLt,
+        Known::MemoryPartLess,
         Known::MemoryDecidePartLess,
         Some(Known::MemoryPart),
     ),
     (
-        Known::MemoryPartLe,
+        Known::MemoryPartLessOrEqual,
         Known::MemoryDecidePartLessOrEqual,
         Some(Known::MemoryPart),
     ),
@@ -377,7 +393,7 @@ fn entry<'r>(cx: &Cx<'r>, at: &Head<'r>, negated: bool) -> Result<Option<Entry<'
         }
         Head::Call(id, args) => (Some(*id), args.clone()),
         Head::Computed(Value::TypeCon(id, args))
-            if builtins.type_con(Known::PreludeEq) == Some(*id) =>
+            if builtins.type_con(Known::PreludeEqual) == Some(*id) =>
         {
             let [ty, left, right] = args.as_ref() else {
                 return Ok(None);
@@ -393,7 +409,7 @@ fn entry<'r>(cx: &Cx<'r>, at: &Head<'r>, negated: bool) -> Result<Option<Entry<'
         // `Not(Same(a, b))` of two floats is one instruction.
         return Ok(
             (builtins.global(Known::FloatsSame) == Some(id)).then_some(Entry {
-                known: Known::FloatsNotEqual,
+                known: Known::FloatsDecideNotSame,
                 args,
                 operands: None,
             }),
@@ -428,8 +444,8 @@ fn equality_entry<'r>(
         && address == Some(second)
     {
         let known = match negated {
-            false => Known::MemoryEqRef,
-            true => Known::MemoryNeRef,
+            false => Known::MemoryDecideAddressEqual,
+            true => Known::MemoryDecideAddressNotEqual,
         };
         return Ok(Some(Entry {
             known,
@@ -440,8 +456,8 @@ fn equality_entry<'r>(
     let forced = force_at_with(cx, *ty, 0, Unfolding::Yes)?;
     if let Some((sign, width)) = crate::integer::keys_at(cx, &forced, 0)? {
         let known = match negated {
-            false => Known::MachineEq,
-            true => Known::MachineNe,
+            false => Known::FixedIntegersDecideFixedIntegerEqual,
+            true => Known::FixedIntegersDecideFixedIntegerNotEqual,
         };
         return Ok(Some(Entry {
             known,
@@ -457,10 +473,10 @@ fn equality_entry<'r>(
     if negated || !held.is_empty() {
         return Ok(None);
     }
-    let known = if builtins.type_con(Known::PreludeNat) == Some(id) {
-        Known::PreludeEqNat
-    } else if builtins.type_con(Known::PreludeInt) == Some(id) {
-        Known::PreludeEqInt
+    let known = if builtins.type_con(Known::PreludeNatural) == Some(id) {
+        Known::PreludeDecideNaturalEqual
+    } else if builtins.type_con(Known::PreludeInteger) == Some(id) {
+        Known::PreludeDecideIntegerEqual
     } else if builtins.type_con(Known::MemoryPart) == Some(id) {
         Known::MemoryDecidePartEqual
     } else {

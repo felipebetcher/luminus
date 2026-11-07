@@ -1,0 +1,17 @@
+// A call of an async function is a call of its future, whose binders the
+// checker copies from the function's own (lang.md 2.5). The call leaves out
+// `small`, which does not run and whose declaration writes no `= _`: it is
+// the error, and the fix writes `= _` where the async function declares
+// `small`, not where the checker wrote the copy (lang.md 2.3).
+
+driver = std.driver;
+
+wait = async function (n: u64, small: n < 100) -> u64 {
+    .Sleep(result = slept) = driver.sleep_until(until = 0).await;
+    n
+};
+
+caller = async function () -> u64 {
+    got = wait(n = 5).await;   //~ ERROR LUS2054
+    got
+};

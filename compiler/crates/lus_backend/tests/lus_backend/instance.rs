@@ -359,9 +359,9 @@ fn a_recursion_at_a_larger_type_names_its_types_as_the_source_writes_them() {
     r.p.b.integers();
     let builtins = *r.p.b.signature.builtins();
     let (Some(integer), Some(unsigned), Some(w8)) = (
-        builtins.global(Known::FixedInteger),
-        builtins.ctor(Known::MachineSignCtorUnsigned),
-        builtins.ctor(Known::MachineWidthCtorW8),
+        builtins.global(Known::FixedIntegersFixedInteger),
+        builtins.ctor(Known::FixedIntegersSignUnsigned),
+        builtins.ctor(Known::FixedIntegersWidthBits8),
     ) else {
         panic!("the integers declare no `Integer`, `.Unsigned` or `.W8`");
     };

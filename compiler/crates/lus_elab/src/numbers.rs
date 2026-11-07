@@ -231,7 +231,7 @@ fn part_arithmetic<'r>(
     };
     let known = match op {
         BinOp::Add => Known::MemoryPartSum,
-        BinOp::Mul => Known::MemoryPartOf,
+        BinOp::Mul => Known::MemoryPartProduct,
         _ => return Err(ElabError::Core(CoreError::Malformed)),
     };
     let ty = part_type(ctx, expr)?;
@@ -774,8 +774,8 @@ fn meet<'r>(ctx: &mut Ctx<'_, 'r>, operands: &[Operand<'r>; 2]) -> Elab<'r, Opti
 /// `Natural` or `Integer`, as a value, for the operator `expr`.
 fn number_type<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId, number: Number) -> Elab<'r, Value<'r>> {
     let known = match number {
-        Number::Nat => Known::PreludeNat,
-        Number::Int => Known::PreludeInt,
+        Number::Nat => Known::PreludeNatural,
+        Number::Int => Known::PreludeInteger,
     };
     let Some(id) = ctx.cx().signature().builtins().type_con(known) else {
         return Err(missing(ctx.expr_loc(expr), known));
@@ -787,10 +787,10 @@ fn number_type<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId, number: Number) -> Elab<'r, 
 pub(crate) fn number_of<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<Number>> {
     let builtins = *ctx.cx().signature().builtins();
     Ok(match ctx.force(ty)? {
-        Value::TypeCon(id, _) if builtins.type_con(Known::PreludeNat) == Some(id) => {
+        Value::TypeCon(id, _) if builtins.type_con(Known::PreludeNatural) == Some(id) => {
             Some(Number::Nat)
         }
-        Value::TypeCon(id, _) if builtins.type_con(Known::PreludeInt) == Some(id) => {
+        Value::TypeCon(id, _) if builtins.type_con(Known::PreludeInteger) == Some(id) => {
             Some(Number::Int)
         }
         _ => None,
@@ -844,11 +844,11 @@ fn applied<'r>(
         .to_vec();
     let owes = matches!(
         known,
-        Known::PreludeExactSub
-            | Known::PreludeExactDiv
-            | Known::PreludeExactRem
-            | Known::PreludeIntExactDiv
-            | Known::PreludeIntExactRem
+        Known::PreludeNaturalDifference
+            | Known::PreludeNaturalQuotient
+            | Known::PreludeNaturalRemainder
+            | Known::PreludeIntegerQuotient
+            | Known::PreludeIntegerRemainder
     );
     let taken = match owes {
         true => binders.get(..given.len()),
@@ -1002,10 +1002,10 @@ fn as_number<'r>(
         {
             let origin = ctx.origin_of_expr(operand.expr);
             let builtins = *ctx.cx().signature().builtins();
-            let Some(ctor) = builtins.ctor(Known::PreludeIntCtorNonNeg) else {
+            let Some(ctor) = builtins.ctor(Known::PreludeIntegerNonNegative) else {
                 return Err(missing(
                     ctx.expr_loc(operand.expr),
-                    Known::PreludeIntCtorNonNeg,
+                    Known::PreludeIntegerNonNegative,
                 ));
             };
             let head = ctx.add(lus_core::term::Term::Ctor(ctor), origin);
@@ -1070,8 +1070,8 @@ pub(crate) fn reading_of<'r>(
     origin: Origin,
 ) -> Elab<'r, TermId> {
     let known = match number {
-        Number::Nat => Known::MachineNat,
-        Number::Int => Known::MachineInt,
+        Number::Nat => Known::FixedIntegersNatural,
+        Number::Int => Known::FixedIntegersInteger,
     };
     applied(ctx, known, &[(term, *found)], origin)
 }
@@ -1172,9 +1172,9 @@ fn untyped_claim<'r>(
         BinOp::Le => applied(ctx, Known::PreludeLessOrEqual, &[a, b], origin),
         BinOp::Gt => applied(ctx, Known::PreludeLess, &[b, a], origin),
         BinOp::Ge => applied(ctx, Known::PreludeLessOrEqual, &[b, a], origin),
-        BinOp::EqEq => applied(ctx, Known::PreludeEq, &[a, b], origin),
+        BinOp::EqEq => applied(ctx, Known::PreludeEqual, &[a, b], origin),
         BinOp::Ne => {
-            let same = applied(ctx, Known::PreludeEq, &[a, b], origin)?;
+            let same = applied(ctx, Known::PreludeEqual, &[a, b], origin)?;
             negated(ctx, same, origin)
         }
         _ => Err(ElabError::Core(CoreError::Malformed)),
@@ -1272,9 +1272,9 @@ fn number_claim<'r>(
         BinOp::Le => applied(ctx, at_most, &[a, b], origin),
         BinOp::Gt => applied(ctx, less, &[b, a], origin),
         BinOp::Ge => applied(ctx, at_most, &[b, a], origin),
-        BinOp::EqEq => applied(ctx, Known::PreludeEq, &[a, b], origin),
+        BinOp::EqEq => applied(ctx, Known::PreludeEqual, &[a, b], origin),
         BinOp::Ne => {
-            let same = applied(ctx, Known::PreludeEq, &[a, b], origin)?;
+            let same = applied(ctx, Known::PreludeEqual, &[a, b], origin)?;
             negated(ctx, same, origin)
         }
         _ => Err(ElabError::Core(CoreError::Malformed)),
@@ -1317,9 +1317,9 @@ fn typed_claim<'r>(
     };
     let same = match of {
         OperandsOf::Float => Known::FloatsSame,
-        _ => Known::PreludeEq,
+        _ => Known::PreludeEqual,
     };
-    let order = |op| operator_known(op, of).unwrap_or(Known::PreludeEq);
+    let order = |op| operator_known(op, of).unwrap_or(Known::PreludeEqual);
     let (less, at_most) = (order(BinOp::Lt), order(BinOp::Le));
     let ordered = integer || float || part;
     match op {
@@ -1331,7 +1331,7 @@ fn typed_claim<'r>(
             // `==` on two addresses compares their numbers (`lang.md` 2.12).
             let left = number_of_address(ctx, a, origin)?;
             let right = number_of_address(ctx, b, origin)?;
-            let equal = applied(ctx, Known::PreludeEq, &[left, right], origin)?;
+            let equal = applied(ctx, Known::PreludeEqual, &[left, right], origin)?;
             match op {
                 BinOp::EqEq => Ok(equal),
                 _ => negated(ctx, equal, origin),
@@ -1413,7 +1413,7 @@ fn precision_of<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<Va
 
 /// The type an address points to, when the type is `Pointer(T)`.
 fn pointee_of<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<Value<'r>>> {
-    let ref_type = ctx.cx().signature().builtins().global(Known::MemoryRef);
+    let ref_type = ctx.cx().signature().builtins().global(Known::MemoryPointer);
     let Value::Rigid(lus_core::value::Head::Global(id), spine) = ty else {
         return Ok(None);
     };
@@ -1540,30 +1540,6 @@ fn written_as<'r>(
     }
 }
 
-/// Whether the source text of a call is the call: its callee written first,
-/// and each argument inside it in order. A tree the checker builds, the
-/// parts of an async function, holds nodes that stand at the text of the
-/// whole function, and those are no call the program wrote.
-pub(crate) fn written_here<'r>(ctx: &Ctx<'_, 'r>, call: ExprId, args: &[ExprId]) -> bool {
-    let Expr::Call { head, .. } = ctx.expr(call) else {
-        return false;
-    };
-    let whole = ctx.expr_loc(call).span;
-    let callee = ctx.expr_loc(head).span;
-    if callee.start != whole.start || !text_of(ctx, call).ends_with(')') {
-        return false;
-    }
-    let mut from = callee.end;
-    for arg in args {
-        let span = ctx.expr_loc(*arg).span;
-        if span.start < from || span.end > whole.end {
-            return false;
-        }
-        from = span.end;
-    }
-    true
-}
-
 /// LUS2046 for `written`, which is `replacement`, the spelling of `operator`.
 fn spelled<'r>(ctx: &mut Ctx<'_, 'r>, at: ExprId, operator: &str, replacement: &str) {
     let loc = ctx.expr_loc(at);
@@ -1623,8 +1599,8 @@ fn reading<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId) -> Option<(ExprId, Number)> {
     let global = crate::names::global_named(ctx, head)?;
     let builtins = ctx.cx().signature().builtins();
     let number = match () {
-        () if builtins.global(Known::MachineNat) == Some(global) => Number::Nat,
-        () if builtins.global(Known::MachineInt) == Some(global) => Number::Int,
+        () if builtins.global(Known::FixedIntegersNatural) == Some(global) => Number::Nat,
+        () if builtins.global(Known::FixedIntegersInteger) == Some(global) => Number::Int,
         () => return None,
     };
     let written = ctx.args(args);
@@ -1671,7 +1647,7 @@ fn read_anyway<'r>(
         let Some((inner, number)) = reading(ctx, operand.expr) else {
             continue;
         };
-        if !written_here(ctx, operand.expr, &[inner]) {
+        if ctx.is_made(operand.expr) {
             continue;
         }
         if given || of_itself(ctx, other, op.compares())? {
@@ -1771,7 +1747,7 @@ pub(crate) fn spelled_call<'r>(
     if asked.numbers
         && let Some((arg, number)) = reading(ctx, call)
         && typed_alone(ctx, arg)
-        && written_here(ctx, call, &[arg])
+        && !ctx.is_made(call)
     {
         let text = text_of(ctx, arg);
         read_anyway_at(ctx, call, number, None, &text);
@@ -1795,10 +1771,10 @@ pub(crate) fn spelled_call<'r>(
         return Ok(());
     }
     let Asked { claim, numbers } = asked;
-    let values: Vec<ExprId> = written.iter().map(|arg| arg.value).collect();
-    if !written_here(ctx, call, &values) {
+    if ctx.is_made(call) {
         return Ok(());
     }
+    let values: Vec<ExprId> = written.iter().map(|arg| arg.value).collect();
     if op == BinOp::Ne {
         // `Not(Equal(a, b))` is `a != b`, and `Not(Same(a, b))` too.
         let [inner] = values.as_slice() else {
@@ -1826,8 +1802,11 @@ pub(crate) fn spelled_call<'r>(
     let own = number_of_itself(ctx, matched, a) || number_of_itself(ctx, matched, b);
     let arithmetic = shape(ctx, a, 0) == Shape::Arithmetic || shape(ctx, b, 0) == Shape::Arithmetic;
     let of_numbers = match known {
-        Known::PreludeLt | Known::PreludeLe | Known::PreludeIntLt | Known::PreludeIntLe => true,
-        Known::PreludeEq => match matched.values.first() {
+        Known::PreludeNaturalLess
+        | Known::PreludeNaturalLessOrEqual
+        | Known::PreludeIntegerLess
+        | Known::PreludeIntegerLessOrEqual => true,
+        Known::PreludeEqual => match matched.values.first() {
             Some(ty) => number_of(ctx, ty)?.is_some(),
             None => false,
         },
@@ -1851,7 +1830,9 @@ pub(crate) fn spelled_call<'r>(
     let serves = match op {
         _ if calculates => numbers || own || some_read,
         _ if of_numbers => claim && (own || arithmetic || some_read),
-        BinOp::EqEq if known == Known::PreludeEq => claim && typed && plain_equation(ctx, matched)?,
+        BinOp::EqEq if known == Known::PreludeEqual => {
+            claim && typed && plain_equation(ctx, matched)?
+        }
         _ => claim && typed,
     };
     if !serves {
@@ -1971,8 +1952,7 @@ fn spelled_instance<'r>(
         .iter()
         .find(|(known, _, _)| global.is_some() && builtins.global(*known) == global)
         .copied();
-    let values: Vec<ExprId> = written.iter().map(|arg| arg.value).collect();
-    if !written_here(ctx, call, &values) {
+    if ctx.is_made(call) {
         return Ok(false);
     }
     let origin = ctx.origin_of_expr(call);
@@ -2348,8 +2328,8 @@ pub(crate) fn meeting_number<'r>(
         return Ok(None);
     }
     let known = match int {
-        true => Known::PreludeInt,
-        false => Known::PreludeNat,
+        true => Known::PreludeInteger,
+        false => Known::PreludeNatural,
     };
     let Some(id) = ctx.cx().signature().builtins().type_con(known) else {
         return Ok(None);
@@ -2381,8 +2361,8 @@ fn implicit_reading<'r>(ctx: &Ctx<'_, 'r>, matched: &Matched<'r>, arg: ExprId) -
     };
     let builtins = ctx.cx().signature().builtins();
     match () {
-        () if builtins.global(Known::MachineNat) == Some(global) => Some(Number::Nat),
-        () if builtins.global(Known::MachineInt) == Some(global) => Some(Number::Int),
+        () if builtins.global(Known::FixedIntegersNatural) == Some(global) => Some(Number::Nat),
+        () if builtins.global(Known::FixedIntegersInteger) == Some(global) => Some(Number::Int),
         () => None,
     }
 }
@@ -2430,7 +2410,7 @@ fn spelled_equation<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Option<(ExprId, 
             let same = global.is_some() && builtins.global(Known::FloatsSame) == global;
             let eq = global.is_some_and(|global| {
                 let former = former_of(ctx, global);
-                former.is_some() && former == builtins.type_con(Known::PreludeEq)
+                former.is_some() && former == builtins.type_con(Known::PreludeEqual)
             });
             if !same && !eq {
                 return None;

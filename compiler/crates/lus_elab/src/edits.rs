@@ -106,60 +106,6 @@ pub fn declared<'r>(ctx: &mut Ctx<'_, 'r>, binder: &Binder) -> Option<Declared> 
     (source.get(found.name.range()) == Some(name.as_str())).then_some(found)
 }
 
-/// The declaration of a binder of the future of an async function, which
-/// the checker writes from the function's own (`lang.md` 2.5): the binder
-/// of that name in the definition of the async function, the item before
-/// the future in its module.
-///
-/// # Cost
-///
-/// A look at two items and a scan of the function's binders.
-pub fn declared_in_async<'r>(
-    ctx: &mut Ctx<'_, 'r>,
-    future: lus_core::ids::GlobalId,
-    binder: &Binder,
-) -> Option<Declared> {
-    let item = ctx.item_of_global(future)?;
-    let session = ctx.session();
-    let items = session.items(item.module);
-    let at = usize::try_from(item.index).ok()?;
-    // The call names the future, or the async function itself.
-    let this = items.get(at)?;
-    let record = match session.interner.get(this.name.sym).ends_with("#future") {
-        true => items.get(at.checked_sub(1)?)?,
-        false => this,
-    };
-    let module = session.module(item.module)?;
-    let ast = &module.ast;
-    let lus_syntax::ast::Stmt::Def {
-        value: Some(value), ..
-    } = *ast.stmt(record.definition)
-    else {
-        return None;
-    };
-    let Expr::Async(inner) = *ast.expr(value) else {
-        return None;
-    };
-    let Expr::Function(id) = *ast.expr(inner) else {
-        return None;
-    };
-    let name = ctx.text_of(binder.name);
-    let params = ast.function(id)?.params;
-    let written = ast
-        .binders(params)
-        .iter()
-        .find(|written| session.interner.get(written.name.sym) == name)?;
-    Some(Declared {
-        file: module.file,
-        name: written.name.span,
-        ty: ast.expr_span(written.ty),
-        default: written.default.map(|default| ast.expr_span(default)),
-        found: written
-            .default
-            .is_some_and(|default| matches!(ast.expr(default), Expr::Hole)),
-    })
-}
-
 /// The binder of the source whose type is the smallest that holds `loc`.
 fn declared_at<'r>(ctx: &mut Ctx<'_, 'r>, loc: Loc) -> Option<Declared> {
     let session = ctx.session();
@@ -210,40 +156,6 @@ pub fn entry_span<'r>(ctx: &Ctx<'_, 'r>, arg: &Arg) -> Span {
     }
 }
 
-/// Whether the entries of a call stand in the source as they are listed:
-/// each after the one before, its name before its value. A call the
-/// checker builds holds entries that stand elsewhere, and is not written
-/// again.
-pub fn written_in_order<'r>(ctx: &Ctx<'_, 'r>, args: &[Arg]) -> bool {
-    let source = ctx
-        .session()
-        .sources
-        .text(ctx.loc_of_span(Span::empty(0)).file);
-    let mut from = 0u32;
-    for arg in args {
-        let value = ctx.expr_loc(arg.value).span;
-        if value.is_empty() {
-            return false;
-        }
-        let start = match arg.name {
-            Some(name) if name.span.end > value.start => return false,
-            // A node the checker made for the part of an async function
-            // stands at the text of the whole function: its name is not
-            // what the source holds there.
-            Some(name) if source.get(name.span.range()) != Some(ctx.text(name.sym)) => {
-                return false;
-            }
-            Some(name) => name.span.start,
-            None => value.start,
-        };
-        if start < from {
-            return false;
-        }
-        from = value.end;
-    }
-    true
-}
-
 /// Whether the value of an entry is written in the source as `text`.
 pub fn value_is<'r>(ctx: &Ctx<'_, 'r>, arg: &Arg, text: &str) -> bool {
     value_text(ctx, arg).as_deref() == Some(text)
@@ -253,9 +165,6 @@ pub fn value_is<'r>(ctx: &Ctx<'_, 'r>, arg: &Arg, text: &str) -> bool {
 /// comma on one side of it: the one before it, or the one after it when it
 /// is the first.
 pub fn without_entry<'r>(ctx: &Ctx<'_, 'r>, args: &[Arg], at: usize) -> Option<Edit> {
-    if !written_in_order(ctx, args) {
-        return None;
-    }
     let this = entry_span(ctx, args.get(at)?);
     let span = match (
         at.checked_sub(1).and_then(|before| args.get(before)),
@@ -275,7 +184,7 @@ pub fn without_entry<'r>(ctx: &Ctx<'_, 'r>, args: &[Arg], at: usize) -> Option<E
 /// `at` of the result is `texts[at]`, and what stood between two entries
 /// stays between the two in those places. None where nothing changes.
 pub fn entries_again<'r>(ctx: &Ctx<'_, 'r>, args: &[Arg], texts: &[String]) -> Option<Edit> {
-    if args.is_empty() || args.len() != texts.len() || !written_in_order(ctx, args) {
+    if args.is_empty() || args.len() != texts.len() {
         return None;
     }
     let source = ctx

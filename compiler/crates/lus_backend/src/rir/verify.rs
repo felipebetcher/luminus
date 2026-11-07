@@ -1690,18 +1690,12 @@ pub(crate) fn successors(function: &Function) -> Vec<Vec<usize>> {
         .blocks
         .iter()
         .map(|block| {
-            let mut next = Vec::new();
-            match &block.end {
-                End::Jump { to, .. } => next.push(to.index() as usize),
-                End::Switch { arms, .. } => {
-                    for (_, block) in arms {
-                        next.push(block.index() as usize);
-                    }
-                }
-                End::Return(_) | End::TailCall { .. } | End::Unreachable => {}
-            }
-            next.retain(|index| *index < count);
-            next
+            block
+                .end
+                .targets()
+                .map(|to| to.index() as usize)
+                .filter(|index| *index < count)
+                .collect()
         })
         .collect()
 }

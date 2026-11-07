@@ -1127,6 +1127,13 @@ pub struct Ast {
     functions: Vec<FunctionData>,
     type_defs: Vec<TypeDefData>,
     loops: Vec<LoopData>,
+
+    /// The expressions the checker wrote and the program did not, in the
+    /// order of their ids: the nodes a tree it builds for an async function
+    /// adds around the copies of the program's own. The parser adds none.
+    made_exprs: Vec<ExprId>,
+    /// The patterns the checker wrote, the same way.
+    made_pats: Vec<PatId>,
 }
 
 /// What a getter gives for an expression that the tree does not hold.
@@ -1174,6 +1181,22 @@ impl Ast {
             .get(id.index())
             .copied()
             .unwrap_or(Span::empty(0))
+    }
+
+    /// Whether the checker wrote the expression, and the program did not. A
+    /// node it wrote stands at text that is not its own, so nothing is said
+    /// of how that text is spelled, and no edit is made to it.
+    ///
+    /// # Cost
+    ///
+    /// A binary search of the nodes the checker wrote, none in a parsed tree.
+    pub fn is_made_expr(&self, id: ExprId) -> bool {
+        self.made_exprs.binary_search(&id).is_ok()
+    }
+
+    /// Whether the checker wrote the pattern, as [`Self::is_made_expr`].
+    pub fn is_made_pat(&self, id: PatId) -> bool {
+        self.made_pats.binary_search(&id).is_ok()
     }
 
     /// The pattern `id` stands for. An id from another tree gives `Pat::Error`.
@@ -1612,6 +1635,8 @@ impl AstBuilder {
                 functions: Vec::new(),
                 type_defs: Vec::new(),
                 loops: Vec::new(),
+                made_exprs: Vec::new(),
+                made_pats: Vec::new(),
             },
         }
     }
@@ -1621,6 +1646,21 @@ impl AstBuilder {
         self.ast.exprs.push(expr);
         self.ast.expr_spans.push(span);
         ExprId::from_index(self.ast.exprs.len() - 1)
+    }
+
+    /// Adds an expression the checker writes, which the program did not, at
+    /// `span`, the text it stands for ([`Ast::is_made_expr`]).
+    pub fn add_made_expr(&mut self, expr: Expr, span: Span) -> ExprId {
+        let id = self.add_expr(expr, span);
+        self.ast.made_exprs.push(id);
+        id
+    }
+
+    /// Adds a pattern the checker writes ([`Ast::is_made_pat`]).
+    pub fn add_made_pat(&mut self, pat: Pat, span: Span) -> PatId {
+        let id = self.add_pat(pat, span);
+        self.ast.made_pats.push(id);
+        id
     }
 
     /// Adds a pattern with the span of all of it.

@@ -186,7 +186,7 @@ impl std::ops::Add for Count {
 ///
 /// # Called by
 ///
-/// `crate::check::usage::inside`, `crate::check::usage::Walk::length_field_counts_items`,
+/// `crate::check::usage::inside`, `crate::check::usage::Walk::counted`,
 /// `crate::check::usage::Walk::field_position`.
 pub fn class_times(left: Class, right: Class) -> Class {
     match (left, right) {

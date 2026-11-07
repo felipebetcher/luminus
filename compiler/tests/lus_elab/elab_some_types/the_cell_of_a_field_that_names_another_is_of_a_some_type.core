@@ -5,6 +5,6 @@ Buf : Type
 Buf = Buf
 demo : function (p: Pointer(Buf)) -> u64
 roles demo(p named)
-demo = function (p: Pointer(Buf)) { { p.data.ref: Pointer((capacity: ghost u64, self: Rows(capacity))) = p.data.pointer; { a: Pointer((capacity: ghost u64, self: Rows(capacity))) = p.data.ref; 0; }; }; }
+demo = function (p: Pointer(Buf)) { { p.data.pointer: Pointer((capacity: ghost u64, self: Rows(capacity))) = p.data.pointer; { a: Pointer((capacity: ghost u64, self: Rows(capacity))) = p.data.pointer; 0; }; }; }
 roles Rows.Rows(count named)
 roles Buf.Buf(capacity named, data named)

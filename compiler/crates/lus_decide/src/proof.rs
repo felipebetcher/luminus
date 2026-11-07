@@ -1325,15 +1325,15 @@ pub fn proof<'r>(
     };
     let builtins = *cx.signature().builtins();
     let (Some(sym), Some(trans), Some(cong)) = (
-        builtins.global(library::Known::PreludeSym),
-        builtins.global(library::Known::PreludeTrans),
-        builtins.global(library::Known::PreludeCong),
+        builtins.global(library::Known::PreludeSymmetry),
+        builtins.global(library::Known::PreludeTransitivity),
+        builtins.global(library::Known::PreludeCongruence),
     ) else {
         // Without the lemmas of the prelude there is nothing to build the term
         // out of, so the hole stays open.
         return Ok(None);
     };
-    let refl = refl_of(cx, builtins.type_con(library::Known::PreludeEq));
+    let refl = refl_of(cx, builtins.type_con(library::Known::PreludeEqual));
     let mut run = Proofs {
         cx,
         levels,
@@ -2284,13 +2284,13 @@ fn equal_along<'r>(
     }
     let builtins = *cx.signature().builtins();
     let (Some(sym), Some(trans), Some(cong)) = (
-        builtins.global(library::Known::PreludeSym),
-        builtins.global(library::Known::PreludeTrans),
-        builtins.global(library::Known::PreludeCong),
+        builtins.global(library::Known::PreludeSymmetry),
+        builtins.global(library::Known::PreludeTransitivity),
+        builtins.global(library::Known::PreludeCongruence),
     ) else {
         return Ok(None);
     };
-    let refl = refl_of(cx, builtins.type_con(library::Known::PreludeEq));
+    let refl = refl_of(cx, builtins.type_con(library::Known::PreludeEqual));
     let mut run = Proofs {
         cx,
         levels,
@@ -2437,7 +2437,7 @@ fn cong_of_parts<'r>(
         .cx
         .signature()
         .builtins()
-        .ctor(library::Known::PreludeUnitCtorUnit)
+        .ctor(library::Known::PreludeUnitUnit)
     else {
         return Ok(None);
     };
@@ -2615,7 +2615,9 @@ fn at_declared<'r>(
     match force_at(run.cx, have, 0)? {
         Value::Array(_) => Ok(Some((node_ty, made))),
         Value::TypeCon(id, _) if Some(id) == builtins.type_con(library::Known::PreludeList) => {
-            let Some(array_eq) = builtins.global(library::Known::PreludeArrayEq) else {
+            let Some(array_eq) =
+                builtins.global(library::Known::PreludeEqualContentsGiveEqualArrays)
+            else {
                 return Ok(None);
             };
             let elem = quote_at(run.cx, run.depth, &array.0, QuoteMode::Folded, 0)?;
@@ -2646,7 +2648,7 @@ fn proves_at<'r>(
         .cx
         .signature()
         .builtins()
-        .type_con(library::Known::PreludeEq)
+        .type_con(library::Known::PreludeEqual)
     else {
         return Ok(false);
     };
@@ -2853,7 +2855,7 @@ pub fn evaluate<'r>(
     let eq = cx
         .signature()
         .builtins()
-        .type_con(library::Known::PreludeEq);
+        .type_con(library::Known::PreludeEqual);
     let Some(refl) = refl_of(cx, eq) else {
         return Ok((deep, by_literal));
     };
@@ -3015,14 +3017,14 @@ pub fn read_by_a_literal_on<'r>(cx: &Cx<'r>, value: &Value<'r>) -> Option<Vec<Va
 fn read_by_a_literal<'r>(cx: &Cx<'r>) -> Vec<GlobalId> {
     let builtins = cx.signature().builtins();
     [
-        library::Known::PreludeMul,
-        library::Known::PreludeDiv,
-        library::Known::PreludeRem,
-        library::Known::PreludeIntMul,
-        library::Known::PreludeIntDiv,
-        library::Known::PreludeIntRem,
-        library::Known::PreludeIntFloor,
-        library::Known::PreludeIntMod,
+        library::Known::PreludeNaturalProduct,
+        library::Known::PreludeNaturalTotalQuotient,
+        library::Known::PreludeNaturalTotalRemainder,
+        library::Known::PreludeIntegerProduct,
+        library::Known::PreludeIntegerTotalQuotient,
+        library::Known::PreludeIntegerTotalRemainder,
+        library::Known::PreludeFlooredQuotient,
+        library::Known::PreludeModulo,
     ]
     .into_iter()
     .filter_map(|known| builtins.global(known))

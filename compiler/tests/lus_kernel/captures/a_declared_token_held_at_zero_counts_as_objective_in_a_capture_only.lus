@@ -1,4 +1,4 @@
 (View, In) = std.atomic;
 (Host) = std.effects;
-length_field_counts_items = function () -> Type { (n: u64, host: Host(.Nil)) };
+counted = function () -> Type { (n: u64, host: Host(.Nil)) };
 seen = function (v: View) -> Type { (host: Host(.Nil), seen: In(v)) };

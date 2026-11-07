@@ -70,10 +70,10 @@ impl Fx {
         let nat_of = b.nat_of_integers(nat);
         let builtins = *b.signature.builtins();
         let (Some(sign), Some(unsigned), Some(width), Some(w64)) = (
-            builtins.type_con(Known::MachineSign),
-            builtins.ctor(Known::MachineSignCtorUnsigned),
-            builtins.type_con(Known::MachineWidth),
-            builtins.ctor(Known::MachineWidthCtorW64),
+            builtins.type_con(Known::FixedIntegersSign),
+            builtins.ctor(Known::FixedIntegersSignUnsigned),
+            builtins.type_con(Known::FixedIntegersWidth),
+            builtins.ctor(Known::FixedIntegersWidthBits64),
         ) else {
             unreachable!("the integers set their builtins");
         };
@@ -162,16 +162,19 @@ impl Fx {
             more,
         };
         let builtins = fx.b.signature.builtins_mut();
-        builtins.set(Known::PreludeSub, Found::Global(sub));
+        builtins.set(Known::PreludeTruncatedDifference, Found::Global(sub));
         fx.declare_externs(result);
         let builtins = fx.b.signature.builtins_mut();
-        builtins.set(Known::MachineNat, Found::Global(nat_of));
-        builtins.set(Known::PreludeEq, Found::Type(eq));
+        builtins.set(Known::FixedIntegersNatural, Found::Global(nat_of));
+        builtins.set(Known::PreludeEqual, Found::Type(eq));
         builtins.set(Operation::Add.known(), Found::Global(fx.add_exact));
         builtins.set(Operation::Sub.known(), Found::Global(fx.sub_exact));
         builtins.set(Operation::Lt.known(), Found::Global(fx.lt_op));
         builtins.set(Operation::Eq.known(), Found::Global(fx.eq_op));
-        builtins.set(Known::MachineAddChecked, Found::Global(fx.add_checked));
+        builtins.set(
+            Known::FixedIntegersCheckedSum,
+            Found::Global(fx.add_checked),
+        );
         fx.declare_holes();
         fx
     }
@@ -260,8 +263,8 @@ impl Fx {
     fn declare_externs(&mut self, result: TypeConId) {
         let builtins = *self.b.signature.builtins();
         let (Some(add), Some(sub)) = (
-            builtins.global(Known::PreludeAdd),
-            builtins.global(Known::PreludeSub),
+            builtins.global(Known::PreludeNaturalSum),
+            builtins.global(Known::PreludeTruncatedDifference),
         ) else {
             return;
         };

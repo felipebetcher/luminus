@@ -1,0 +1,8 @@
+error[LUS2054]: a binder left out whose declaration writes no `= _`: missing `small = ...`: `small` does not run, and its declaration writes no `= _`; write it, or write `= _` where it is declared
+  --> compiler/tests/elab/fail/a_call_of_an_async_function_leaves_out_a_binder_it_writes/main.lus:15:11
+   |
+15 |     got = wait(n = 5).await;   //~ ERROR LUS2054
+   |           ^^^^^^^^^^^
+   = binders: small
+   = edit: compiler/tests/elab/fail/a_call_of_an_async_function_leaves_out_a_binder_it_writes/main.lus:9:46: insert ` = _`
+1 error

@@ -39,10 +39,10 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
     fn allocator(&self, id: GlobalId) -> Option<Call> {
         let signature = self.kernel.signature;
         let table = [
-            (Known::MemoryAllocFunction, Call::Alloc),
-            (Known::MemoryAllocArray, Call::AllocArray),
-            (Known::MemoryFree, Call::Free),
-            (Known::MemoryFreeArray, Call::FreeArray),
+            (Known::MemoryAllocate, Call::Alloc),
+            (Known::MemoryAllocateArray, Call::AllocArray),
+            (Known::MemoryDeallocate, Call::Free),
+            (Known::MemoryDeallocateArray, Call::FreeArray),
         ];
         if signature.builtins().global(Known::MemoryResizeArray) == Some(id) {
             return Some(Call::Resize);

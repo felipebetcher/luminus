@@ -244,7 +244,7 @@ fn takes_host_at_start<'r>(ctx: &Ctx<'_, 'r>, locals: &[SignatureLocal<'r>]) -> 
     let builtins = *ctx.cx().signature().builtins();
     let (Some(host), Some(nil)) = (
         builtins.global(Known::EffectsHost),
-        builtins.ctor(Known::PreludeListCtorNil),
+        builtins.ctor(Known::PreludeListNil),
     ) else {
         return Ok(false);
     };
@@ -733,29 +733,49 @@ pub fn result_is_const(ast: &Ast, written: ExprId) -> bool {
 
 /// Which binders of a written signature its own type calls through: a binder
 /// after it, or the result, holds a call whose callee is its name (rule 6 of
-/// `lang.md` 1.3). It is read off the text, so
-/// that it is known before the types that hold the calls are elaborated, and
-/// it is what [`lus_core::check::action::called_through`] reads of the type
-/// those give.
+/// `lang.md` 1.3). It is read off the text, so that it is known before the
+/// types that hold the calls are elaborated, and it is what
+/// [`lus_core::check::action::called_through`] reads of the type those give:
+/// the types of the later binders open the binder before them, so the core
+/// cannot be read before them. A name bound again, by a later binder of the
+/// list or a binder of a function type inside, is no longer the binder.
 fn called_in_text(ast: &Ast, list: &[AstBinder], result: Option<ExprId>) -> Vec<bool> {
     let mut called = vec![false; list.len()];
     for (place, binder) in list.iter().enumerate() {
-        let mut todo: Vec<NodeId> = list
+        let sym = binder.name.sym;
+        let later = list.get(place.saturating_add(1)..).unwrap_or_default();
+        // The type of a binder of the same name still sees this one; what
+        // comes after it sees that binder.
+        let shadowed = later.iter().position(|other| other.name.sym == sym);
+        let mut todo: Vec<NodeId> = later
             .iter()
-            .skip(place.saturating_add(1))
+            .take(shadowed.map_or(later.len(), |at| at.saturating_add(1)))
             .map(|later| NodeId::Expr(later.ty))
             .collect();
-        todo.extend(result.map(NodeId::Expr));
+        if shadowed.is_none() {
+            todo.extend(result.map(NodeId::Expr));
+        }
         while let Some(node) = todo.pop() {
-            if let NodeId::Expr(at) = node
-                && let Expr::Call { head, .. } = *ast.expr(at)
-                && let Expr::Name(name) = *ast.expr(head)
-                && name.sym == binder.name.sym
-            {
-                if let Some(flag) = called.get_mut(place) {
-                    *flag = true;
+            if let NodeId::Expr(at) = node {
+                match *ast.expr(at) {
+                    Expr::Call { head, .. } if matches!(*ast.expr(head), Expr::Name(name) if name.sym == sym) =>
+                    {
+                        if let Some(flag) = called.get_mut(place) {
+                            *flag = true;
+                        }
+                        break;
+                    }
+                    Expr::Function(id)
+                        if ast.function(id).is_some_and(|data| {
+                            ast.binders(data.params)
+                                .iter()
+                                .any(|inner| inner.name.sym == sym)
+                        }) =>
+                    {
+                        continue;
+                    }
+                    _ => {}
                 }
-                break;
             }
             todo.extend(ast.children(node));
         }

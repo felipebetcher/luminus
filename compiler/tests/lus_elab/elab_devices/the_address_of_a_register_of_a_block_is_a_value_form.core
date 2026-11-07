@@ -3,10 +3,10 @@ Registers : Type
 Registers = Registers
 external BLOCK : Pointer(Registers)
 status_at : Pointer(u64)
-status_at = { BLOCK.status.ref: Pointer(u64) = BLOCK.status.pointer; BLOCK.status.ref; }
+status_at = { BLOCK.status.pointer: Pointer(u64) = BLOCK.status.pointer; BLOCK.status.pointer; }
 same : Equal(Pointer(u64), status_at, BLOCK.status.pointer)
 same = Reflexivity(Pointer(u64), status_at)
 data_at : function () -> Pointer(u64)
 roles data_at()
-data_at = function () { { BLOCK.data.ref: Pointer(u64) = BLOCK.data.pointer; BLOCK.data.ref; }; }
+data_at = function () { { BLOCK.data.pointer: Pointer(u64) = BLOCK.data.pointer; BLOCK.data.pointer; }; }
 roles Registers.Registers(status named, data named)

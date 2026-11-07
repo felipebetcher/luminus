@@ -183,7 +183,7 @@ pub(crate) fn points_to<S: Terms>(
     let signature = kernel.signature;
     let (Some(decl), Some(reference)) = (
         signature.global(id),
-        signature.builtins().global(Known::MemoryRef),
+        signature.builtins().global(Known::MemoryPointer),
     ) else {
         return Ok(None);
     };
@@ -242,9 +242,9 @@ pub(crate) fn check_cell<S: Terms>(
         let refuse = |kernel: &Kernel<'_, S>| kernel.refuse_at(decl.ty, Why::Static);
         let builtins = signature.builtins();
         let (Some(reference), Some(access), Some(init)) = (
-            builtins.global(Known::MemoryRef),
+            builtins.global(Known::MemoryPointer),
             builtins.global(Known::MemoryAccess),
-            builtins.ctor(Known::PreludeContentCtorInit),
+            builtins.ctor(Known::PreludeContentInitialized),
         ) else {
             return Err(refuse(kernel));
         };

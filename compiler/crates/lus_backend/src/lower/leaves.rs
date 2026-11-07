@@ -213,7 +213,10 @@ impl Declared {
         let builtins = cx.signature().builtins();
         [
             (Declared::Thread, builtins.global(Known::ThreadsThread)),
-            (Declared::Integer, builtins.global(Known::FixedInteger)),
+            (
+                Declared::Integer,
+                builtins.global(Known::FixedIntegersFixedInteger),
+            ),
             (Declared::Float, builtins.global(Known::FloatsFloat)),
             (Declared::Vector, builtins.global(Known::SimdVector)),
             (Declared::Byte, builtins.global(Known::PreludeByte)),
@@ -734,7 +737,7 @@ impl<'r> Leaves<'r> {
         let builtins = *cx.signature().builtins();
         let of = match &forced {
             Value::Rigid(Head::Global(id), spine)
-                if builtins.global(Known::MemoryRef) == Some(*id) =>
+                if builtins.global(Known::MemoryPointer) == Some(*id) =>
             {
                 match spine.as_slice() {
                     [Elim::App(args)] => args.first().cloned()?,
@@ -1078,7 +1081,7 @@ impl<'r> Leaves<'r> {
                 // the address of its own type, and `Pointer(Text)` has a layout. It
                 // is never null, and says nothing of its cell: the right to use
                 // it is a token, which no signature shows.
-                if builtins.global(Known::MemoryRef) == Some(*id)
+                if builtins.global(Known::MemoryPointer) == Some(*id)
                     && spine.iter().all(|elim| matches!(elim, Elim::App(_)))
                 {
                     return Ok(Shape::Scalar(Ty::Ptr, LeafFact::Address));
@@ -2295,7 +2298,7 @@ fn numbered(members: &[Option<Lay>]) -> Vec<Option<u32>> {
 fn is_bare_str<'r>(ask: &Ask<'_, 'r>, forced: &Value<'r>) -> bool {
     let builtins = ask.cx.signature().builtins();
     matches!(forced, Value::Rigid(Head::Global(id), spine)
-        if spine.is_empty() && builtins.global(Known::EffectsStr) == Some(*id))
+        if spine.is_empty() && builtins.global(Known::EffectsText) == Some(*id))
 }
 
 /// The length of an array as a count, when it is closed: a `Natural` literal, or
@@ -2316,12 +2319,12 @@ fn count_of<'r>(ask: &mut Ask<'_, 'r>, depth: Lvl, length: &Value<'r>) -> Result
                     .ok_or(LeafError::TooDeep);
             }
             Value::Ctor(id, args)
-                if builtins.ctor(Known::PreludeNatCtorZero) == Some(id) && args.is_empty() =>
+                if builtins.ctor(Known::PreludeNaturalZero) == Some(id) && args.is_empty() =>
             {
                 return Ok(layers);
             }
             Value::Ctor(id, args)
-                if builtins.ctor(Known::PreludeNatCtorSucc) == Some(id) && args.len() == 1 =>
+                if builtins.ctor(Known::PreludeNaturalSuccessor) == Some(id) && args.len() == 1 =>
             {
                 let pred = args.first().cloned().ok_or(CoreError::Malformed)?;
                 layers = layers.checked_add(1).ok_or(LeafError::TooDeep)?;

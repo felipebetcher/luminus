@@ -7,7 +7,7 @@ table = [1, 2, 4, 8]
 pair : Pair
 pair = Pair(3, 4)
 left_at : Pointer(u64)
-left_at = { cell.left.ref: Pointer(u64) = cell.left.pointer; cell.left.ref; }
+left_at = { cell.left.pointer: Pointer(u64) = cell.left.pointer; cell.left.pointer; }
 same : Equal(Pointer(u64), left_at, cell.left.pointer)
 same = Reflexivity(Pointer(u64), left_at)
 main : function (host: Host(Nil(Event))) -> (_: ghost List(Event), host'1: Host(_))

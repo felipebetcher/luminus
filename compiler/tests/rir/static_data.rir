@@ -5,7 +5,7 @@
 // of another constant and of a string, a niche that is that address or null, a
 // variant with its tag and the leaves of its constructor, and the address of a
 // function.
-// What it stands for: `.ref` of a constant (lang.md 2.15 and 5): the address of
+// What it stands for: `.pointer` of a constant (lang.md 2.15 and 5): the address of
 // its value in read-only static data, where every value form is emitted, once.
 // What it prints: 7, the two fields of the point; 200, a field of the third
 // point of the table; 4 and `hello`, read through the addresses the holder

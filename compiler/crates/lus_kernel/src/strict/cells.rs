@@ -49,7 +49,7 @@ fn list_items<S: Terms>(kernel: &Kernel<'_, S>, value: &Value) -> Option<Vec<Val
     loop {
         let next = match rest.kind() {
             ValueKind::Ctor(ctor, args)
-                if Some(*ctor) == builtins.ctor(Known::PreludeListCtorCons) =>
+                if Some(*ctor) == builtins.ctor(Known::PreludeListPrepend) =>
             {
                 let [_, item, tail] = args.as_slice() else {
                     return None;
@@ -57,7 +57,7 @@ fn list_items<S: Terms>(kernel: &Kernel<'_, S>, value: &Value) -> Option<Vec<Val
                 items.push(item.clone());
                 tail.clone()
             }
-            ValueKind::Ctor(ctor, _) if Some(*ctor) == builtins.ctor(Known::PreludeListCtorNil) => {
+            ValueKind::Ctor(ctor, _) if Some(*ctor) == builtins.ctor(Known::PreludeListNil) => {
                 return Some(items);
             }
             _ => return None,
@@ -149,12 +149,7 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
     ///
     /// [`Machine::resume`], [`Machine::list`].
     pub(super) fn nil(&self, elem: &Value, at: Origin) -> Result<Value, Refusal> {
-        match self
-            .kernel
-            .signature
-            .builtins()
-            .ctor(Known::PreludeListCtorNil)
-        {
+        match self.kernel.signature.builtins().ctor(Known::PreludeListNil) {
             Some(nil) => Ok(Value::new(ValueKind::Ctor(nil, few![elem.clone()]))),
             None => Err(self.malformed(at)),
         }
@@ -180,7 +175,7 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
             .kernel
             .signature
             .builtins()
-            .ctor(Known::PreludeListCtorCons)
+            .ctor(Known::PreludeListPrepend)
         {
             Some(cons) => Ok(Value::new(ValueKind::Ctor(
                 cons,
@@ -347,8 +342,8 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
         let nested = self.element(&elem)?.is_some();
         let builtins = self.kernel.signature.builtins();
         let (nil, cons) = (
-            builtins.ctor(Known::PreludeListCtorNil),
-            builtins.ctor(Known::PreludeListCtorCons),
+            builtins.ctor(Known::PreludeListNil),
+            builtins.ctor(Known::PreludeListPrepend),
         );
         let mut cells = Vec::new();
         let mut rest = value.clone();
@@ -956,8 +951,8 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
     fn cell_equation(&mut self, ty: &Value, place: &Value) -> Result<Option<Value>, Refusal> {
         let builtins = lus_core::signature::Signature::builtins(self.kernel.signature);
         let (Some(reference), Some(eq)) = (
-            builtins.global(Known::MemoryRef),
-            builtins.type_con(Known::PreludeEq),
+            builtins.global(Known::MemoryPointer),
+            builtins.type_con(Known::PreludeEqual),
         ) else {
             return Ok(None);
         };

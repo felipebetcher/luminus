@@ -460,9 +460,9 @@ struct Holding {
 /// # Invariants
 ///
 /// The fields are one moment of [`Ctx`] taken together: `env` holds one value
-/// for each local of `locals` that binds, so `env.count()` is `depth`, and `defs`
+/// for each local of `locals` that binds, so `env.len()` is `depth`, and `defs`
 /// is the stack of local definitions in force then. `opened` positions are
-/// counts of `locals` and never pass `locals.count()`. Putting it back
+/// counts of `locals` and never pass `locals.len()`. Putting it back
 /// ([`Ctx::enter_scope`]) restores all of them or none.
 #[derive(Clone)]
 pub struct Scope<'r> {
@@ -689,7 +689,7 @@ pub struct ClassCheck<'r> {
 /// `locals`, `defs`, `depth` and `env` are the scope of the `_` as it stood
 /// there, and `env` holds one value for each of the `depth` binders in scope.
 /// `binders` lists the levels the metavariable is a function of, so
-/// `binders.count()` is `arity`. A site is read once and is not changed after:
+/// `binders.len()` is `arity`. A site is read once and is not changed after:
 /// the decision runs at the end of the definition, when the scope is gone.
 pub struct HoleSite<'r> {
     /// The metavariable the hole made. A goal asked where its statement
@@ -1976,6 +1976,23 @@ impl<'s, 'r> Ctx<'s, 'r> {
         self.ast().map_or(Expr::Error, |ast| *ast.expr(id))
     }
 
+    /// Whether the checker wrote the expression, as between the parts of an
+    /// async function (`lang.md` 2.5), and the program did not. It is read
+    /// as the checker reads what it writes: no error of spelling is said of
+    /// it, and no edit is made to its text, which is not its own.
+    ///
+    /// # Cost
+    ///
+    /// [`Ast::is_made_expr`].
+    pub fn is_made(&self, id: ExprId) -> bool {
+        self.ast().is_some_and(|ast| ast.is_made_expr(id))
+    }
+
+    /// Whether the checker wrote the pattern, as [`Ctx::is_made`].
+    pub fn is_made_pat(&self, id: PatId) -> bool {
+        self.ast().is_some_and(|ast| ast.is_made_pat(id))
+    }
+
     /// The pattern a node stands for.
     pub fn pat(&self, id: PatId) -> Pat {
         self.ast().map_or(Pat::Error, |ast| *ast.pat(id))
@@ -2676,7 +2693,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
         let Value::TypeCon(id, args) = forced else {
             return Ok(None);
         };
-        if self.cx.signature().builtins().type_con(Known::PreludeEq) != Some(id) {
+        if self.cx.signature().builtins().type_con(Known::PreludeEqual) != Some(id) {
             return Ok(None);
         }
         let [ty, left, right] = args.as_slice() else {
@@ -6151,6 +6168,10 @@ impl<'s, 'r> Ctx<'s, 'r> {
     /// Lets a result `constant U` stand on a local function that a block binds
     /// and that is made a definition at the top level (`lang.md` 2.15), while
     /// it is elaborated. Gives back whether it was not allowed before.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the functions the item writes itself with.
     pub fn allow_own_function(&mut self, function: FunctionId) -> bool {
         if self.own_functions.contains(&function) {
             return false;
@@ -6183,6 +6204,10 @@ impl<'s, 'r> Ctx<'s, 'r> {
     /// Says that the binder at `level` is one its function's type calls
     /// through: a call through it is a term (rule 6 of `lang.md` 1.3). It
     /// stays in the program, and in hand.
+    ///
+    /// # Cost
+    ///
+    /// A scan of the locals from the innermost for the level.
     pub fn set_known(&mut self, level: Lvl) {
         if let Some(local) = self
             .locals
@@ -7178,6 +7203,10 @@ impl<'s, 'r> Ctx<'s, 'r> {
     /// Whether a spelling was noted at this place, and drops it when `drop`
     /// is true: a claim written whole by name is one error, not one for each
     /// name inside it.
+    ///
+    /// # Cost
+    ///
+    /// A scan of the spellings noted, and with `drop` a second one.
     pub(crate) fn spelled_at(&mut self, at: lus_diag::span::Loc, drop: bool) -> bool {
         let found = self.spellings.iter().any(|diagnostic| diagnostic.loc == at);
         if drop {
@@ -7188,6 +7217,10 @@ impl<'s, 'r> Ctx<'s, 'r> {
 
     /// The spelling noted at this place, taken off the list: the whole of
     /// what it stands in is the error instead.
+    ///
+    /// # Cost
+    ///
+    /// Two scans of the spellings noted.
     pub(crate) fn take_spelling_at(
         &mut self,
         at: lus_diag::span::Loc,
@@ -7202,17 +7235,28 @@ impl<'s, 'r> Ctx<'s, 'r> {
     }
 
     /// The spellings noted since the last call, each once, in the order of
-    /// the text. A definition elaborated twice notes them twice.
+    /// the text. A definition elaborated twice notes them twice; two
+    /// different errors at one place are two.
+    ///
+    /// # Cost
+    ///
+    /// A sort of the spellings noted, by place, code and message.
     pub(crate) fn take_spellings(&mut self) -> Vec<lus_diag::diagnostic::Diagnostic> {
         let mut taken = std::mem::take(&mut self.spellings);
-        taken.sort_by_key(|diagnostic| {
-            (
-                diagnostic.loc.file,
-                diagnostic.loc.span.start,
-                diagnostic.loc.span.end,
-            )
+        taken.sort_by(|one, other| {
+            let key = |diagnostic: &lus_diag::diagnostic::Diagnostic| {
+                (
+                    diagnostic.loc.file,
+                    diagnostic.loc.span.start,
+                    diagnostic.loc.span.end,
+                    diagnostic.code,
+                )
+            };
+            key(one)
+                .cmp(&key(other))
+                .then_with(|| one.message.cmp(&other.message))
         });
-        taken.dedup_by(|one, other| one.loc == other.loc);
+        taken.dedup_by(|one, other| one.same_error(other));
         taken
     }
 

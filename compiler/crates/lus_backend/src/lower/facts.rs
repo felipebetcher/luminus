@@ -180,14 +180,14 @@ pub fn power_of_two<'r>(cx: &Cx<'r>, ty: &Value<'r>) -> Option<Lvl> {
     let Value::TypeCon(former, args) = ty else {
         return None;
     };
-    if builtins.type_con(Known::PreludeEq) != Some(*former) {
+    if builtins.type_con(Known::PreludeEqual) != Some(*former) {
         return None;
     }
     let [_, left, right] = args.as_ref() else {
         return None;
     };
-    let nat = builtins.global(Known::MachineNat)?;
-    let pow2 = builtins.global(Known::PreludePow2)?;
+    let nat = builtins.global(Known::FixedIntegersNatural)?;
+    let pow2 = builtins.global(Known::PreludePowerOfTwo)?;
     let value_of = |side: &Value<'r>| match applied(side) {
         Some((id, [_, x])) if id == nat => match x {
             Value::Rigid(Head::Var(level), spine) if spine.as_slice().is_empty() => Some(*level),

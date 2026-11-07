@@ -957,7 +957,7 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
         let [elem, item] = fields.as_slice() else {
             return None;
         };
-        if builtins.ctor(Known::PreludeContentCtorInit) != Some(*made) {
+        if builtins.ctor(Known::PreludeContentInitialized) != Some(*made) {
             return None;
         }
         let args = few![elem.clone(), count.clone(), item.clone()];
@@ -1900,11 +1900,11 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
             ValueKind::Nat(number) => {
                 let builtins = self.kernel.signature.builtins();
                 let (ctor, fields) = if *number == BigUint::ZERO {
-                    (builtins.ctor(Known::PreludeNatCtorZero), Vec::new())
+                    (builtins.ctor(Known::PreludeNaturalZero), Vec::new())
                 } else {
                     let pred = number - 1u32;
                     (
-                        builtins.ctor(Known::PreludeNatCtorSucc),
+                        builtins.ctor(Known::PreludeNaturalSuccessor),
                         vec![Value::new(ValueKind::Nat(pred))],
                     )
                 };

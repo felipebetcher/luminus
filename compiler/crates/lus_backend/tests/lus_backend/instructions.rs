@@ -182,19 +182,19 @@ impl Hand {
         // backend's table (`lang.md` 3.3): `Integer` at a closed width, and
         // `Pointer`.
         let builtins = b.signature.builtins_mut();
-        builtins.set(Known::FixedInteger, Found::Global(integer));
-        builtins.set(Known::MachineSign, Found::Type(sign));
+        builtins.set(Known::FixedIntegersFixedInteger, Found::Global(integer));
+        builtins.set(Known::FixedIntegersSign, Found::Type(sign));
         builtins.set(
-            Known::MachineSignCtorUnsigned,
+            Known::FixedIntegersSignUnsigned,
             Found::Ctor(keys["Unsigned"]),
         );
-        builtins.set(Known::MachineSignCtorSigned, Found::Ctor(keys["Signed"]));
-        builtins.set(Known::MachineWidth, Found::Type(width));
+        builtins.set(Known::FixedIntegersSignSigned, Found::Ctor(keys["Signed"]));
+        builtins.set(Known::FixedIntegersWidth, Found::Type(width));
         builtins.set_all(
             Known::WIDTHS,
             ["Bits8", "Bits16", "Bits32", "Bits64"].map(|name| Found::Ctor(keys[name])),
         );
-        builtins.set(Known::MemoryRef, Found::Global(reference));
+        builtins.set(Known::MemoryPointer, Found::Global(reference));
         Hand {
             b,
             names,
@@ -3379,14 +3379,14 @@ impl<'r> Rows<'r> {
         }
         // The keys it declares, and the types of the backend's table.
         let builtins = b.signature.builtins_mut();
-        builtins.set(Known::FixedInteger, Found::Global(integer));
-        builtins.set(Known::MachineSign, Found::Type(sign));
-        builtins.set(Known::MachineSignCtorUnsigned, Found::Ctor(unsigned));
-        builtins.set(Known::MachineWidth, Found::Type(width));
-        builtins.set(Known::MachineWidthCtorW8, Found::Ctor(w8));
-        builtins.set(Known::MachineWidthCtorW64, Found::Ctor(w64));
+        builtins.set(Known::FixedIntegersFixedInteger, Found::Global(integer));
+        builtins.set(Known::FixedIntegersSign, Found::Type(sign));
+        builtins.set(Known::FixedIntegersSignUnsigned, Found::Ctor(unsigned));
+        builtins.set(Known::FixedIntegersWidth, Found::Type(width));
+        builtins.set(Known::FixedIntegersWidthBits8, Found::Ctor(w8));
+        builtins.set(Known::FixedIntegersWidthBits64, Found::Ctor(w64));
         builtins.set(Known::PreludeByte, Found::Global(byte_id));
-        builtins.set(Known::MemoryRef, Found::Global(reference));
+        builtins.set(Known::MemoryPointer, Found::Global(reference));
         for (id, name) in &qualified {
             b.note_known(*id, name);
         }
@@ -3606,15 +3606,15 @@ fn one(function: &mut FunctionBuilder<'_>, op: Op) -> ValueId {
 ///
 /// ```text
 /// cell: u64 = 0x0807060504030201;
-/// raw = bytes_of(cell.ref);
+/// raw = bytes_of(cell.pointer);
 /// second = value(raw[1]);                    // 2
 /// mut raw[0] = number(171);
 /// held = read(value_at(raw));                // 0x08070605040302AB
-/// copy_bytes(count = 8, source = raw, target = bytes_of(other.ref));
-/// freeze_bytes(count = 8, at = bytes_of(other.ref));
-/// there: Pointer(u64) = cell.ref;                // an address in a cell,
+/// copy_bytes(count = 8, source = raw, target = bytes_of(other.pointer));
+/// freeze_bytes(count = 8, at = bytes_of(other.pointer));
+/// there: Pointer(u64) = cell.pointer;                // an address in a cell,
 /// for i in 0..8 { back_raw[i] = there_raw[i] }   // copied byte by byte
-/// through = read(read(back.ref));            // and read through
+/// through = read(read(back.pointer));            // and read through
 /// ```
 ///
 /// The status is `second` and the low byte of what `other` holds, 173, or 1
@@ -3668,7 +3668,7 @@ fn bytes_program() -> Program {
     let start = one(f, Op::ConstI64(0x0807_0605_0403_0201));
     store(f, cell, start);
     let none = Vec::new();
-    // raw = bytes_of(cell.ref): the same address.
+    // raw = bytes_of(cell.pointer): the same address.
     let (raw, _) = call(
         &plans.bytes_of,
         f,
@@ -3736,7 +3736,7 @@ fn bytes_program() -> Program {
     );
     assert_eq!(back, vec![cell]);
     let held = load(f, back[0], Ty::I64);
-    // copy_bytes(count = 8, source = raw, target = bytes_of(other.ref)).
+    // copy_bytes(count = 8, source = raw, target = bytes_of(other.pointer)).
     let (other_raw, _) = call(
         &plans.bytes_of,
         f,
@@ -3757,7 +3757,7 @@ fn bytes_program() -> Program {
         none.clone(),
     ];
     call(&plans.copy_bytes, f, at, &args);
-    // freeze_bytes(count = 8, at = bytes_of(other.ref)): a loop.
+    // freeze_bytes(count = 8, at = bytes_of(other.pointer)): a loop.
     let args = [
         none.clone(),
         vec![count],

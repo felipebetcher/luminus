@@ -81,7 +81,7 @@ impl Masks {
         builtins.set(Known::InvariantFirst, Found::Global(first));
         builtins.set(Known::InvariantMask, Found::Global(mask));
         builtins.set(Known::InvariantBound, Found::Type(bound));
-        builtins.set(Known::InvariantBoundCtorTop, Found::Ctor(top));
+        builtins.set(Known::InvariantBoundTop, Found::Ctor(top));
         builtins.set_first_root(Some(first_root));
         for id in [lower, raise] {
             tk.kind(id, Kind::Tracked);

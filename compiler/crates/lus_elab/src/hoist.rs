@@ -1395,7 +1395,12 @@ fn tuple_of_value_and_equation<'r>(
     // `Equal(v, (value, equation))` after its fields, as every branch has
     // (`lang.md` 2.6). What it says is in scope by the fields already, so it
     // is no fact a hole lists.
-    let hypotheses = match ctx.cx().signature().builtins().type_con(Known::PreludeEq) {
+    let hypotheses = match ctx
+        .cx()
+        .signature()
+        .builtins()
+        .type_con(Known::PreludeEqual)
+    {
         Some(eq) => {
             let tuple = Value::Tuple(
                 Lazy::ready(ctx.cx().region(), *result),
@@ -1565,12 +1570,12 @@ pub(crate) fn operation_call<'r>(
     }
     let (found, name, module) = match (address, operation) {
         (true, Operation::Ne) => (
-            builtins.global(Known::MemoryNeRef),
+            builtins.global(Known::MemoryDecideAddressNotEqual),
             "decide_address_not_equal",
             "memory",
         ),
         (true, _) => (
-            builtins.global(Known::MemoryEqRef),
+            builtins.global(Known::MemoryDecideAddressEqual),
             "decide_address_equal",
             "memory",
         ),
@@ -1591,14 +1596,14 @@ pub(crate) fn operation_call<'r>(
 /// The extern of `floats.lus` an operator on floats stands for.
 fn float_known(operation: Operation) -> Option<Known> {
     match operation {
-        Operation::Add => Some(Known::FloatsSum),
-        Operation::Sub => Some(Known::FloatsDifference),
-        Operation::Mul => Some(Known::FloatsProduct),
-        Operation::Div => Some(Known::FloatsQuotient),
-        Operation::Lt => Some(Known::FloatsLess),
-        Operation::Le => Some(Known::FloatsLessEqual),
-        Operation::Eq => Some(Known::FloatsEqual),
-        Operation::Ne => Some(Known::FloatsNotEqual),
+        Operation::Add => Some(Known::FloatsFloatSum),
+        Operation::Sub => Some(Known::FloatsFloatDifference),
+        Operation::Mul => Some(Known::FloatsFloatProduct),
+        Operation::Div => Some(Known::FloatsFloatQuotient),
+        Operation::Lt => Some(Known::FloatsDecideBefore),
+        Operation::Le => Some(Known::FloatsDecideBeforeOrSame),
+        Operation::Eq => Some(Known::FloatsDecideSame),
+        Operation::Ne => Some(Known::FloatsDecideNotSame),
         _ => None,
     }
 }
@@ -1648,8 +1653,8 @@ pub(crate) fn key_entries<'r>(
 ) -> Elab<'r, ()> {
     let builtins = *ctx.cx().signature().builtins();
     let (Some(sign_type), Some(width_type)) = (
-        builtins.type_con(Known::MachineSign),
-        builtins.type_con(Known::MachineWidth),
+        builtins.type_con(Known::FixedIntegersSign),
+        builtins.type_con(Known::FixedIntegersWidth),
     ) else {
         return Ok(());
     };
@@ -1736,7 +1741,7 @@ fn no_integer<'r>(
 
 /// Whether a type is `Pointer(T)`, the type of an address.
 fn is_address<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, bool> {
-    let ref_type = ctx.cx().signature().builtins().global(Known::MemoryRef);
+    let ref_type = ctx.cx().signature().builtins().global(Known::MemoryPointer);
     Ok(match ctx.force(ty)? {
         Value::Rigid(lus_core::value::Head::Global(id), _) => Some(id) == ref_type,
         _ => false,

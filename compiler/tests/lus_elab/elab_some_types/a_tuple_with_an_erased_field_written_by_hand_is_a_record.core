@@ -2,5 +2,5 @@ Point : Type
 Point = Point
 demo : function (p: Pointer((k: ghost u64, v: Point))) -> u64
 roles demo(p named)
-demo = function (p: Pointer((k: ghost u64, v: Point))) { { p.v.ref: Pointer(Point) = p.v.pointer; { whole: Pointer(Point) = p.v.ref; { p.v.y.ref: Pointer(u64) = p.v.pointer.y.pointer; { second: Pointer(u64) = p.v.y.ref; 0; }; }; }; }; }
+demo = function (p: Pointer((k: ghost u64, v: Point))) { { p.v.pointer: Pointer(Point) = p.v.pointer; { whole: Pointer(Point) = p.v.pointer; { p.v.y.pointer: Pointer(u64) = p.v.pointer.y.pointer; { second: Pointer(u64) = p.v.y.pointer; 0; }; }; }; }; }
 roles Point.Point(x named, y named)
