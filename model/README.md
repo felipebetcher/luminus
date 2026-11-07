@@ -72,8 +72,8 @@ read again against its extern and the file is written again with
 
 | | Externs | Names | The checker | Assumed | same | less | none |
 |---|---|---|---|---|---|---|---|
-| `memory.lus` | 60 | 8 | 1 | 51 | 51 | | |
-| `atomic.lus` | 56 | 11 | | 45 | 45 | | |
+| `memory.lus` | 61 | 8 | 1 | 52 | 51 | | 1 |
+| `atomic.lus` | 56 | 11 | | 45 | 43 | 2 | |
 | `invariant.lus` | 15 | 7 | | 8 | 8 | | |
 | `logical.lus` | 8 | 2 | | 6 | 6 | | |
 | `prophecy.lus` | 4 | 1 | | 3 | 3 | | |
@@ -82,15 +82,16 @@ read again against its extern and the file is written again with
 | `device.lus` | 2 | | | 2 | 2 | | |
 | `effects.lus` | 7 | 3 | | 4 | 4 | | |
 | `bytes.lus` | 26 | 5 | | 21 | 21 | | |
-| `fixed_integers.lus` | 45 | 3 | | 42 | 42 | | |
-| `floats.lus` | 24 | 2 | | 22 | 16 | 6 | |
+| `fixed_integers.lus` | 47 | 3 | | 44 | 42 | | 2 |
+| `floats.lus` | 26 | 2 | | 24 | 16 | 7 | 1 |
 | `simd.lus` | 39 | 2 | | 37 | 37 | | |
 | `prelude.lus` | 11 | 9 | | 2 | 2 | | |
-| `system.lus` | 26 | | | 26 | | | 26 |
+| `system.lus` | 27 | | | 27 | | | 27 |
 | `driver.lus` | 10 | | | 10 | | | 10 |
 | `poller.lus` | 10 | | | 10 | | | 10 |
 | `uring.lus` | 6 | | | 6 | | | 6 |
-| all | 355 | 55 | 1 | 299 | 241 | 6 | 52 |
+| `classical.lus` | 1 | | | 1 | | | 1 |
+| all | 362 | 55 | 1 | 306 | 239 | 9 | 58 |
 
 Some laws of the library are not externs: they are proved in Luminus
 from the others, so the model owes no lemma for them. `forget_at` and
@@ -210,11 +211,11 @@ read as "The form of a statement" says.
 
 ### `memory.lus`
 
-Names: `Ref` (a location), `Access` (`access`), `Frozen` (`frozen`),
+Names: `Pointer` (a location), `Access` (`access`), `Frozen` (`frozen`),
 `Shell` (`shell_named`), `Gave` (a type with no value, which only names
 in the `taken` of a shell), `at_offset`, `Exposed` (`exposed`: the address is in
 the set of the addresses the machine exposed, and its type has a size),
-`Alloc` (`alloc`), `heap_instance` (a `gname` that no ghost state is
+`Allocation` (`alloc`), `heap_instance` (a `gname` that no ghost state is
 allocated at: malloc's formers do not read it). `Aligned` is `aligned`.
 `Part`, `Region` and `Heap` are data (above). The checker: `static`.
 
@@ -247,15 +248,16 @@ no larger than a range of one, holds (`cell_fits`).
 | `address_offset` | fact | `address_offset` | `numbers.v` | same | `within` |
 | `size_word` | instruction | `size_word_spec`, with `ty_size` | `numbers.v` | the size is below `2^64`, which the backend checks at the instance | |
 | `align_word` | instruction | `align_word_spec`, with `ty_align` | `numbers.v` | same | |
-| `eq_ref` | instruction | `eq_ref_spec`; of two live cells, `numbers_apart` | `numbers.v` | same | |
+| `decide_address_equal` | instruction | `eq_ref_spec`; of two live cells, `numbers_apart` | `numbers.v` | same | |
+| `decide_address_not_equal` | instruction | | | none | |
 | `with_address` | instruction | `with_address_spec` | `numbers.v` | same | `not_null`, `fits` |
 | `with_address_same` | fact | `with_address_address` | `numbers.v` | same | `not_null`, `fits` |
 | `with_address_twice` | fact | `with_address_with_address` | `numbers.v` | same | `first`, `first_fits`, `second`, `second_fits` |
 | `expose` | instruction | `expose_spec` | `numbers.v` | same | |
 | `from_exposed` | instruction | `from_exposed_spec` | `numbers.v` | same | |
 | `leak` | move | `leak` | `heap.v` | same | |
-| `split_alloc` | move | `split_alloc` | `heap.v` | same | |
-| `join_alloc` | move | `join_alloc` | `heap.v` | same | |
+| `split_allocation` | move | `split_alloc` | `heap.v` | same | |
+| `join_allocation` | move | `join_alloc` | `heap.v` | same | |
 | `allocate` | call to C | `alloc_spec` | `heap.v` | same | `inst`, `fits` |
 | `allocate_array` | call to C | `alloc_array` | `heap.v` | same | `inst`, `fits` |
 | `resize_array` | call to C | `resize_array` | `heap.v` | same | `spare`, `inst`, `fits` |
@@ -293,7 +295,7 @@ are written.
 Names: `In` (`⌜canonical v⌝ ∗ ⊒V`), `Sees` (the same, as a token,
 `TIn`, which is not objective), `Acquires`, `Releases`, `At`
 (`@{V} P`), `Cell` (`acell`), `Seen` (`aseen`),
-`Turn` (`turn`), `Wrote` (`wrote`), `SeqCell` (`seqcell`, which is
+`Turn` (`turn`), `Wrote` (`wrote`), `SequentialCell` (`seqcell`, which is
 objective: `seqcell_objective`), `RiseCell` (`rcell`, which is objective:
 `rcell_objective`). `Cell`, `Wrote` and `Turn` read the
 `Write` they name as `cell_data`, `wrote_data` and `turn_data` of
@@ -315,8 +317,8 @@ one.
 | Extern | Kind | Lemma | File | Statement |
 |---|---|---|---|---|
 | `in_none`, `in_mono`, `in_join` | move | the same names | `atomics/views.v` | same |
-| `sees_intro`, `sees_elim`, `sees_forget` | move | the same names | `atomics/views.v` | same |
-| `at_intro`, `at_elim`, `at_mono` | move | the same names | `atomics/views.v` | same |
+| `sees_introduction`, `sees_elimination`, `sees_forget` | move | `sees_intro`, `sees_elim`, `sees_forget` | `atomics/views.v` | same |
+| `at_introduction`, `at_elimination`, `at_mono` | move | `at_intro`, `at_elim`, `at_mono` | `atomics/views.v` | same |
 | `at_pair`, `at_unpair` | move | `at_sep`, the two directions | `atomics/views.v` | same |
 | `at_plain`, `at_objective` | move | `at_objective`, the two directions | `atomics/views.v` | same |
 | `at_step` | move | `at_step_fn`, with the step a closure | `atomics/views.v` | same |
@@ -334,13 +336,13 @@ one.
 | `load` | instruction | `load_thread`, over `cell_load` | `std/atomic.v` | same |
 | `store` | instruction | `store_thread`, over `cell_store` | `std/atomic.v` | same |
 | `compare_exchange` | instruction | `compare_exchange_thread`, over `cell_cas` | `std/atomic.v` | same |
-| `rmw` | instruction | `rmw_thread`, over `cell_rmw` | `std/atomic.v` | same |
-| `seq_share` | move | `seqcell_make` | `atomics/sequential.v` | same |
-| `seq_unshare` | move | `seqcell_unmake` | `atomics/sequential.v` | same |
-| `seq_load` | instruction | `seq_load_thread`, over `seqcell_load` | `std/atomic.v` | same |
-| `seq_store` | instruction | `seq_store_thread`, over `seqcell_store` | `std/atomic.v` | same |
-| `seq_compare_exchange` | instruction | `seq_compare_exchange_thread`, over `seqcell_cas` | `std/atomic.v` | same |
-| `seq_rmw` | instruction | `seq_rmw_thread`, over `seqcell_rmw` | `std/atomic.v` | same |
+| `read_modify_write` | instruction | `rmw_thread`, over `cell_rmw` | `std/atomic.v` | less: `.Or` and `.And` have no lemma |
+| `sequential_share` | move | `seqcell_make` | `atomics/sequential.v` | same |
+| `sequential_unshare` | move | `seqcell_unmake` | `atomics/sequential.v` | same |
+| `sequential_load` | instruction | `seq_load_thread`, over `seqcell_load` | `std/atomic.v` | same |
+| `sequential_store` | instruction | `seq_store_thread`, over `seqcell_store` | `std/atomic.v` | same |
+| `sequential_compare_exchange` | instruction | `seq_compare_exchange_thread`, over `seqcell_cas` | `std/atomic.v` | same |
+| `sequential_read_modify_write` | instruction | `seq_rmw_thread`, over `seqcell_rmw` | `std/atomic.v` | less: `.Or` and `.And` have no lemma |
 | `rise_share` | move | `rcell_make` | `atomics/cell.v` | same |
 | `rise_unshare` | move | `rcell_unmake` | `atomics/cell.v` | same |
 | `rise_whole_seen` | move | `rcell_whole_seen` | `atomics/cell.v` | same |
@@ -357,16 +359,20 @@ the two fences, `FenceAcq` then `FenceRel`, and takes and gives what
 `.Sequential` does. These two are stated of a program (`thread_wp`), and
 not of one instruction (`instr`).
 
-`rmw` takes `never_held` and `open`, which `rmw_thread` takes as
-`∀ x, rule x ≠ Held` and `rule z = Open`, and `fits`, which it takes as a
-result below `2^64` and not below zero: the machine writes the result
-modulo `2^64`, and `fits` says it is whole. Its key `op` is the `op` of
-`rmw_eval`: `PlusOp` at `.Add` and `MinusOp` at `.Sub`, so `rmw_value` is
-`rmw_eval` and `RmwFits` is the premise on the result. An instruction of
-a `SeqCell` names no order: it is the instruction of the machine at
-`SeqCst`. `seq_compare_exchange` gives the state of the cell and leaves
-the cell at `swapped z e d`. `fits` of `seq_rmw` says, as for `rmw`, that
-the result is whole.
+`read_modify_write` takes `count_rule_is_never_held` and `open`, which
+`rmw_thread` takes as `∀ x, rule x ≠ Held` and `rule z = Open`, and `fits`,
+which it takes as a result below `2^64` and not below zero: the machine
+writes the result modulo `2^64`, and `fits` says it is whole. Its key
+`operation` is the `op` of `rmw_eval`: `PlusOp` at `.Sum` and `MinusOp` at
+`.Difference`, so `read_modify_write_value` is `rmw_eval` and
+`ReadModifyWriteFits` is the premise on the result. `rmw_eval` has no
+`.Or` and no `.And`: at those two keys the instruction has no lemma, which
+is why its row and that of `sequential_read_modify_write` are **less**. An
+instruction of a `SequentialCell` names no order: it is the instruction of
+the machine at `SeqCst`. `sequential_compare_exchange` gives the state of
+the cell and leaves the cell at `swapped z e d`. `fits` of
+`sequential_read_modify_write` says, as for `read_modify_write`, that the
+result is whole.
 
 A `RiseCell` is `rcell` of `atomics/cell.v`: the history of an `acell`
 whose rule makes every value `Held`, with one more fact of it, `rising`:
@@ -463,7 +469,7 @@ tokens and any masks.
 ### `bytes.lus`, `device.lus`, `effects.lus`
 
 Names of `device.lus`: `Device` (`device`). Of `effects.lus`: `Host` and
-`Blocking`, which have no reading, and `Str`, read at an access as
+`Blocking`, which have no reading, and `Text`, read at an access as
 `str_access`. A wait on another agent is no step of the machine, so
 `spawn_spec` and `join_spec` take `Blocking` as a parameter, as they take
 `Host`: each holds whatever it is.
@@ -547,7 +553,7 @@ gives, and `pack` and `unpack` are the identity.
 | `value` | instruction | `value`, `NumOp` | `std/bytes.v` | same | |
 | `value_number` | fact | `value_number` | `std/bytes.v` | same | |
 | `value_piece` | fact | `value_piece`: `value_of` of a piece is the byte at its index of the number of its address | `std/bytes.v` | same | |
-| `nat_low_byte` | fact | `nat_low_byte` | `widths.v` | same | |
+| `natural_low_byte` | fact | `nat_low_byte` | `widths.v` | same | |
 | `bytes_from_numbers` | fact | `bytes_from_numbers` | `widths.v` | same | |
 | `address_as_number`, `address_as_pieces` | fact | the same names | `std/bytes.v` | same | |
 | `held_bounded` | fact | `held_bounded` | `std/bytes.v` | same | that the value is filled |
@@ -558,7 +564,7 @@ gives, and `pack` and `unpack` are the identity.
 | `as_value` | move | `as_value` | `std/bytes.v` | same | |
 | `from_to_bytes` | fact | `from_to_bytes` | `std/bytes.v` | same | |
 | `as_bytes` | move | `as_bytes` | `std/bytes.v` | same | |
-| `as_uninit` | move | `as_uninit` | `std/bytes.v` | same | |
+| `as_uninitialized` | move | `as_uninit` | `std/bytes.v` | same | |
 | `copy_bytes` | call to C | `copy_bytes`, over `copy_spec` | `std/bytes.v` | same | |
 | `freeze_bytes` | instruction | `freeze_bytes`, over `freeze_cells_spec`; `pieces`: a piece is frozen to its `value`, the byte `FreezeOp` gives of a piece | `std/bytes.v` | same | |
 
@@ -762,11 +768,24 @@ kernel made inside `enter_ring`: it is the statement of `read` of
 | `map`, `unmap`, `uring.close` | call to C | | | none |
 | `landed` | move | | | none |
 
+### `classical.lus`
+
+Choice, from which the file proves excluded middle. `choice` is erased and
+never runs, so it is no step of the machine: its lemma would be a
+statement of the logic, Hilbert's choice over an inhabited type, which
+Rocq's `Coq.Logic.Epsilon` assumes. The model does not assume it yet.
+
+| Extern | Kind | Lemma | File | Statement |
+|---|---|---|---|---|
+| `choice` | fact | | | none |
+
 ### `fixed_integers.lus`, `prelude.lus`
 
-Names of `fixed_integers.lus`: `Integer` (`integer`), `nat` (`nat_of`), `int`
-(`int_of`). The four facts and the thirty-eight instructions have a lemma in
-`widths.v`, each read against its extern and the same: the section "The
+Names of `fixed_integers.lus`: `FixedInteger` (`integer`), `natural` (`nat_of`),
+`integer` (`int_of`). The four facts and thirty-eight of the forty
+instructions have a lemma in `widths.v`, each read against its extern and
+the same; `decide_fixed_integer_less_or_equal` and
+`decide_fixed_integer_not_equal` have none: the section "The
 integers of every width" lists them, and says how the functions of the
 prelude that a statement names are read.
 
@@ -778,7 +797,7 @@ former is written.
 | Extern | Kind | Lemma | File | Statement |
 |---|---|---|---|---|
 | `held` | fact | `held` | `std/bytes.v` | same |
-| `array_len` | fact | `array_len` | `access.v` | same |
+| `array_length` | fact | `array_len` | `access.v` | same |
 
 The names: `Splits` (`Splits T`), `Objective` (`Objective P`, and
 `objective c` on a code), `NoMask` (`True`: a content of the model may
@@ -1995,29 +2014,30 @@ width. `Print Assumptions` says "Closed under the global context" of each.
 
 | Extern | Lemma | The program |
 |---|---|---|
-| `nat`, `int` | `nat_of`, `int_of` | |
-| `int_nat`, `int_range_low`, `int_range_high`, `int_inj` | the same names | |
+| `natural`, `integer` | `nat_of`, `int_of` | |
+| `integer_natural`, `integer_range_low`, `integer_range_high`, `integer_injective` | `int_nat`, `int_range_low`, `int_range_high`, `int_inj` | |
 | `pattern` | `pattern`, with `pattern_bound`, `pattern_unsigned` | |
-| `add_exact`, `sub_exact`, `mul_exact` | `add_exact_spec`, `sub_exact_spec`, `mul_exact_spec` | The operator. |
-| `div_exact` | `div_exact_spec`, over `udiv_spec`, `sdiv_spec` | `udiv` on an unsigned type, `sdiv` on a signed one. |
-| `rem_exact` | `rem_exact_spec`, over `srem_spec` | `` `mod` `` on an unsigned type, `srem` on a signed one. |
-| `lt`, `eq` | `lt_spec`, `eq_spec` | The operator. |
-| `add_wrap`, `sub_wrap`, `mul_wrap` | `add_wrap_spec`, `sub_wrap_spec`, `mul_wrap_spec` | The operator, then `wrap`. |
-| `add_checked`, `sub_checked`, `mul_checked` | `add_checked_spec`, `sub_checked_spec`, `mul_checked_spec` | The operator, then `checked`. |
-| `div_checked`, `rem_checked` | `div_checked_spec`, `rem_checked_spec` | `division_checked` around the exact form. |
+| `fixed_integer_sum`, `fixed_integer_difference`, `fixed_integer_product` | `add_exact_spec`, `sub_exact_spec`, `mul_exact_spec` | The operator. |
+| `fixed_integer_quotient` | `div_exact_spec`, over `udiv_spec`, `sdiv_spec` | `udiv` on an unsigned type, `sdiv` on a signed one. |
+| `fixed_integer_remainder` | `rem_exact_spec`, over `srem_spec` | `` `mod` `` on an unsigned type, `srem` on a signed one. |
+| `decide_fixed_integer_less`, `decide_fixed_integer_equal` | `lt_spec`, `eq_spec` | The operator. |
+| `decide_fixed_integer_less_or_equal`, `decide_fixed_integer_not_equal` | | No lemma. |
+| `wrapping_sum`, `wrapping_difference`, `wrapping_product` | `add_wrap_spec`, `sub_wrap_spec`, `mul_wrap_spec` | The operator, then `wrap`. |
+| `checked_sum`, `checked_difference`, `checked_product` | `add_checked_spec`, `sub_checked_spec`, `mul_checked_spec` | The operator, then `checked`. |
+| `checked_quotient`, `checked_remainder` | `div_checked_spec`, `rem_checked_spec` | `division_checked` around the exact form. |
 | `and`, `or`, `xor` | `and_spec`, `or_spec`, `xor_spec` | The operator, `bits_exact`. |
 | `shift_left` | `shl_spec` | The operator, then `wrap`. |
 | `shift_right` | `shr_spec` | The operator. |
-| `shift_left_checked`, `shift_right_checked` | `shl_checked_spec`, `shr_checked_spec` | `shift_checked` around the exact form. |
-| `convert`, `convert_checked`, `convert_wrap` | `convert_spec`, `convert_checked_spec`, `convert_wrap_spec` | Nothing, `checked`, `wrap`. |
+| `checked_shift_left`, `checked_shift_right` | `shl_checked_spec`, `shr_checked_spec` | `shift_checked` around the exact form. |
+| `convert`, `checked_convert`, `wrapping_convert` | `convert_spec`, `convert_checked_spec`, `convert_wrap_spec` | Nothing, `checked`, `wrap`. |
 | `not` | `not_spec` | `XorOp` with all ones, then `wrap`. |
-| `popcount`, `clz`, `ctz` | `popcount_spec`, `clz_spec`, `ctz_spec` | The operator at the width. |
-| `bswap`, `bitreverse` | `bswap_spec`, `bitreverse_spec` | The operator at the width, then `wrap`. |
-| `min`, `max` | `min_spec`, `max_spec` | A comparison. |
+| `count_ones`, `count_leading_zeros`, `count_trailing_zeros` | `popcount_spec`, `clz_spec`, `ctz_spec` | The operator at the width. |
+| `swap_bytes`, `reverse_bits` | `bswap_spec`, `bitreverse_spec` | The operator at the width, then `wrap`. |
+| `fixed_integer_minimum`, `fixed_integer_maximum` | `min_spec`, `max_spec` | A comparison. |
 | `rotate_left`, `rotate_right` | `rotate_left_spec`, `rotate_right_spec` | The count modulo the width, then `rotate`. |
-| `mul_wide`, `add_carry`, `sub_borrow` | `mul_wide_spec`, `add_carry_spec`, `sub_borrow_spec` | The operator, then a call of `ok` with the low word and the high word. |
+| `wide_product`, `sum_with_carry`, `difference_with_borrow` | `mul_wide_spec`, `add_carry_spec`, `sub_borrow_spec` | The operator, then a call of `ok` with the low word and the high word. |
 
-`nat_low_byte` and `bytes_from_numbers` of `bytes.lus` are proved in
+`natural_low_byte` and `bytes_from_numbers` of `bytes.lus` are proved in
 `widths.v` too, with `pattern_from_numbers`, `integer_bytes_num_bytes`
 and `from_numbers_decode`: see `bytes.lus`.
 
@@ -2107,11 +2127,12 @@ Names of `floats.lus`: `Float` (`float`), `bits_of` (`bits_of`).
 | Extern | Lemma | The program |
 |---|---|---|
 | `to_bits`, `from_bits` | `to_bits_spec`, `from_bits_spec` | The word. |
-| `bits_inj` | `bits_inj` | |
-| `negate`, `abs`, `copysign` | `negate_spec`, `abs_spec`, `copysign_spec` | The weight of the sign added modulo the width, the word modulo the weight of the sign, and that and the sign bit of the second word. |
+| `equal_bits_give_equal_naturals` | `bits_inj` | |
+| `negation`, `absolute`, `copy_sign` | `negate_spec`, `abs_spec`, `copysign_spec` | The weight of the sign added modulo the width, the word modulo the weight of the sign, and that and the sign bit of the second word. |
 | `is_negative` | `is_negative_spec` | A comparison with the weight of the sign. |
 | `is_nan`, `is_infinite`, `is_zero`, `is_subnormal` | `is_nan_spec`, `is_infinite_spec`, `is_zero_spec`, `is_subnormal_spec` | A comparison of the bits below the sign. |
-| `less`, `less_equal`, `equal` | `less_spec`, `less_equal_spec`, `equal_spec` | False where either word is a NaN, and the operator on the two keys where neither is. |
+| `decide_before`, `decide_before_or_same`, `decide_same` | `less_spec`, `less_equal_spec`, `equal_spec` | False where either word is a NaN, and the operator on the two keys where neither is. |
+| `decide_not_same` | | No lemma. |
 | `to_integer` | `to_integer_spec` | The fields, the significand shifted by the exponent less the place of its point, its sign, then the range. |
 | `from_integer` | `from_integer_spec` | The count of digits by `CtlzOp`, the top digits kept and rounded, then the fields. |
 
@@ -2169,8 +2190,8 @@ of Rocq's library, as Flocq does.
 
 | Extern | Lemma | File |
 |---|---|---|
-| `sum`, `difference` | `sum_outcome_spec`, `difference_outcome_spec` | `rounding.v` |
-| `product`, `quotient` | `product_outcome_spec`, `quotient_outcome_spec` | `rounding.v` |
+| `float_sum`, `float_difference` | `sum_outcome_spec`, `difference_outcome_spec` | `rounding.v` |
+| `float_product`, `float_quotient` | `product_outcome_spec`, `quotient_outcome_spec` | `rounding.v` |
 | `square_root` | `root_outcome_spec`, over `root_bits_spec` and `isqrt_spec` | `rounding.v` |
 | `fused_multiply_add` | `fused_outcome_spec` | `rounding.v` |
 | `to_precision` | `converted_outcome_spec` | `rounding.v` |
@@ -2194,24 +2215,24 @@ Names of `simd.lus`: `Vector` (`vector`), `lane` (`lane`).
 
 | Extern | Lemma | The program |
 |---|---|---|
-| `lane_bound`, `vector_inj` | the same names | |
+| `lane_bound`, `vector_injective` | `lane_bound`, `vector_inj` | |
 | `splat` | `vector_splat_spec` | The word, once for each lane. |
 | `extract` | `vector_extract_spec` | The index compared with that of each lane. |
 | `insert` | `vector_insert_spec` | In each lane, the index compared with that of the lane. |
 | `shuffle` | `vector_shuffle_spec` | For each cell of the key, in order, the word of the lane it names among those of `a` and then `b`. |
-| `add_wrap`, `sub_wrap`, `mul_wrap` | `vector_add_wrap_spec`, `vector_sub_wrap_spec`, `vector_mul_wrap_spec` | The program of `widths.v` on each lane. |
-| `min`, `max` | `vector_min_spec`, `vector_max_spec` | The same. |
+| `wrapping_sum`, `wrapping_difference`, `wrapping_product` | `vector_add_wrap_spec`, `vector_sub_wrap_spec`, `vector_mul_wrap_spec` | The program of `widths.v` on each lane. |
+| `lanes_minimum`, `lanes_maximum` | `vector_min_spec`, `vector_max_spec` | The same. |
 | `and`, `or`, `xor` | `vector_and_spec`, `vector_or_spec`, `vector_xor_spec` | The same. |
 | `not` | `vector_not_spec` | The same. |
 | `shift_left`, `shift_right` | `vector_shl_spec`, `vector_shr_spec` | The same. |
 | `rotate_left`, `rotate_right` | `vector_rotate_left_spec`, `vector_rotate_right_spec` | The same. |
-| `popcount`, `clz`, `ctz` | `vector_popcount_spec`, `vector_clz_spec`, `vector_ctz_spec` | The same. |
-| `bswap`, `bitreverse` | `vector_bswap_spec`, `vector_bitreverse_spec` | The same. |
-| `lt`, `eq` | `vector_lt_spec`, `vector_eq_spec` | In each lane, the comparison, then the word of all ones or zero. |
+| `count_ones`, `count_leading_zeros`, `count_trailing_zeros` | `vector_popcount_spec`, `vector_clz_spec`, `vector_ctz_spec` | The same. |
+| `swap_bytes`, `reverse_bits` | `vector_bswap_spec`, `vector_bitreverse_spec` | The same. |
+| `lanes_less`, `lanes_equal` | `vector_lt_spec`, `vector_eq_spec` | In each lane, the comparison, then the word of all ones or zero. |
 | `select` | `vector_select_spec` | In each lane, the pattern of the mask against the place of its top bit. |
-| `reduce_add` | `vector_reduce_add_spec` | `add_wrap` folded from zero. |
+| `reduce_sum` | `vector_reduce_add_spec` | `wrapping_sum` folded from zero. |
 | `reduce_and`, `reduce_or`, `reduce_xor` | `vector_reduce_and_spec`, `vector_reduce_or_spec`, `vector_reduce_xor_spec` | The operator folded from all ones for `and` and from zero for the others. |
-| `reduce_min`, `reduce_max` | `vector_reduce_min_spec`, `vector_reduce_max_spec` | `min` or `max` folded from lane 0. |
+| `reduce_minimum`, `reduce_maximum` | `vector_reduce_min_spec`, `vector_reduce_max_spec` | `fixed_integer_minimum` or `fixed_integer_maximum` folded from lane 0. |
 | `load_lanes`, `load_lanes_aligned` | `vector_load_lanes_spec`, `vector_load_lanes_aligned_spec` | For each lane, the load of its cell, `j` cells past the address of cell `i`, then on a signed type `wrap`; then `ok` with the words. |
 | `store_lanes`, `store_lanes_aligned` | `vector_store_lanes_spec`, `vector_store_lanes_aligned_spec` | The store of the word of each lane into its cell, lane 0 first, then the unit. |
 
@@ -3053,8 +3074,8 @@ readings, and two facts of a thread:
 | Extern | Lemma | File |
 |---|---|---|
 | `in_none`, `in_mono`, `in_join` | `in_none`, `in_mono`, `in_join` | `views.v` |
-| `sees_intro`, `sees_elim`, `sees_forget` | `sees_intro`, `sees_elim`, `sees_forget` | `views.v` |
-| `at_intro`, `at_elim`, `at_mono` | `at_intro`, `at_elim`, `at_mono` | `views.v` |
+| `sees_introduction`, `sees_elimination`, `sees_forget` | `sees_intro`, `sees_elim`, `sees_forget` | `views.v` |
+| `at_introduction`, `at_elimination`, `at_mono` | `at_intro`, `at_elim`, `at_mono` | `views.v` |
 | `at_pair`, `at_unpair` | `at_sep`, the two directions | `views.v` |
 | `at_plain`, `at_objective` | `at_objective`, the two directions | `views.v` |
 | `at_step` | `at_step_fn`, over `at_step_capture` and `at_step` | `views.v` |
@@ -3191,12 +3212,12 @@ the order of the machine, and the lemma says what it gives by cases on
 | `compare_exchange` | `success` `.AcquireRelease` | `CAS _ AcqRel AcqRel` | `cell_cas` |
 | `compare_exchange` | `success` `.Sequential` | `CAS _ AcqRel AcqRel` | `cell_cas` |
 | `compare_exchange` | `failure` `.Relaxed`, `.Acquire`, `.Sequential` | the first order of `CAS`: `Relaxed`, `AcqRel`, `AcqRel` | `cell_cas` |
-| `rmw` at `.Add` | `.Relaxed` | `Rmw PlusOp _ _ Relaxed Relaxed` | `cell_rmw` |
-| `rmw` at `.Add` | `.Acquire` | `Rmw PlusOp _ _ AcqRel Relaxed` | `cell_rmw` |
-| `rmw` at `.Add` | `.Release` | `Rmw PlusOp _ _ Relaxed AcqRel` | `cell_rmw` |
-| `rmw` at `.Add` | `.AcquireRelease` | `Rmw PlusOp _ _ AcqRel AcqRel` | `cell_rmw` |
-| `rmw` at `.Add` | `.Sequential` | `Rmw PlusOp _ _ AcqRel AcqRel` | `cell_rmw` |
-| `rmw` at `.Sub` | every order | `Rmw MinusOp`, at the same orders | `cell_rmw` |
+| `read_modify_write` at `.Sum` | `.Relaxed` | `Rmw PlusOp _ _ Relaxed Relaxed` | `cell_rmw` |
+| `read_modify_write` at `.Sum` | `.Acquire` | `Rmw PlusOp _ _ AcqRel Relaxed` | `cell_rmw` |
+| `read_modify_write` at `.Sum` | `.Release` | `Rmw PlusOp _ _ Relaxed AcqRel` | `cell_rmw` |
+| `read_modify_write` at `.Sum` | `.AcquireRelease` | `Rmw PlusOp _ _ AcqRel AcqRel` | `cell_rmw` |
+| `read_modify_write` at `.Sum` | `.Sequential` | `Rmw PlusOp _ _ AcqRel AcqRel` | `cell_rmw` |
+| `read_modify_write` at `.Difference` | every order | `Rmw MinusOp`, at the same orders | `cell_rmw` |
 
 `unshare` is an update under a mask, as `thaw` is: it opens the invariant
 of the machine's memory, which `vlwp_hist_inv` hands before any step.
