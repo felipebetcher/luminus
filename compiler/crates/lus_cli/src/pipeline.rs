@@ -509,21 +509,21 @@ mod tests {
     use super::{Answer, Pipeline};
 
     const BIT: &str = "\
-pub Bit = free type { pub off, pub on };
-pub flip = function (b: Bit) -> Bit {
+public Bit = free type { public off, public on };
+public flip = function (b: Bit) -> Bit {
     match b {
         .off { .on }
         .on { .off }
     }
 };
-pub one = function (b: Bit) -> Bit { flip(b) };
-pub two = function (b: Bit, c: Bit) -> Bit { flip(b = c) };
+public one = function (b: Bit) -> Bit { flip(b) };
+public two = function (b: Bit, c: Bit) -> Bit { flip(b = c) };
 ";
 
     const LATER: &str = "\
 (Bit, flip) = std.a;
-pub three = function (b: Bit) -> Bit { flip(b) };
-pub four = function (b: Bit, c: Bit) -> Bit { flip(b = c) };
+public three = function (b: Bit) -> Bit { flip(b) };
+public four = function (b: Bit, c: Bit) -> Bit { flip(b = c) };
 ";
 
     /// A definition of `std.c` that calls one forward-declared before it
@@ -531,7 +531,7 @@ pub four = function (b: Bit, c: Bit) -> Bit { flip(b = c) };
     const CYCLE: &str = "\
 (Bit) = std.a;
 later: function (b: Bit) -> Bit;
-pub even = function (b: Bit) -> Bit { later(b) };
+public even = function (b: Bit) -> Bit { later(b) };
 later = function (b: Bit) -> Bit { b };
 ";
 
