@@ -2,9 +2,11 @@
 //!
 //! A value of type `A` used where `B` is expected, with `A` and `B` the same
 //! type former at arguments that differ, is wrapped in `cast` of the prelude
-//! and the checker owes one equation for each differing argument. These tests
-//! run against the real `std/`, so `Natural`, `natural_sum`, `truncated_difference`, `Equal` and `cast`
-//! are the ones the library defines.
+//! and the checker owes one equation for each differing argument. Two numbers
+//! that are one linear form are one type with no cast (`lang.md` 1.5), so the
+//! indices of a test differ by an equation in scope. These tests run against
+//! the real `std/`, so `Natural`, `Equal` and `cast` are the ones the library
+//! defines.
 
 use crate::std_lib;
 use lus_diag::diagnostic::{Data, Diagnostic};
@@ -184,25 +186,36 @@ fn with_span(text: &str) -> Out {
 // ---- one position ------------------------------------------------------------
 
 #[test]
-fn a_value_whose_index_differs_by_arithmetic_is_cast() {
-    // `natural_sum(a, b)` against `natural_sum(b, a)` is linear arithmetic (`lang.md` 3.1).
+fn a_value_whose_index_differs_by_an_equation_in_scope_is_cast() {
+    // `a` against `x` holds by `same: a == x` (`lang.md` 3.1).
     let out = with_span(&lus_testkit::program!(
-        "a_value_whose_index_differs_by_arithmetic_is_cast"
+        "a_value_whose_index_differs_by_an_equation_in_scope_is_cast"
     ));
     assert!(out.is_clean(), "{:#?}", out.shown());
-    out.owes(&["a + b == b + a"]);
+    out.owes(&["a == x"]);
     assert!(out.all_decided(), "{:?}", out.goals());
     // The family of `lang.md` 3.4 replaces the one argument that differs and
     // keeps the ones after it.
     let body = out.body("probe");
-    assert!(
-        body.contains("cast(Natural, natural_sum(a, b), natural_sum(b, a)"),
-        "{body}"
-    );
+    assert!(body.contains("cast(Natural, a, x, "), "{body}");
     assert!(
         body.contains("function (from: Natural) { Span(from, b); }"),
         "{body}"
     );
+}
+
+#[test]
+fn a_value_whose_index_differs_by_arithmetic_takes_no_cast() {
+    // `a + b` and `b + a` are one linear form, so the two types convert
+    // (`lang.md` 1.5): nothing is owed and no cast is written (3.4).
+    let out = with_span(&lus_testkit::program!(
+        "a_value_whose_index_differs_by_arithmetic_takes_no_cast"
+    ));
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    assert!(out.goals().is_empty(), "{:?}", out.goals());
+    let body = out.body("probe");
+    assert!(body.contains("width_of(natural_sum(b, a), b, s)"), "{body}");
+    assert!(!body.contains("cast("), "{body}");
 }
 
 #[test]
@@ -211,13 +224,10 @@ fn a_length_under_an_address_is_cast() {
     // the length, and the family goes around it (`lang.md` 3.4).
     let out = run(&lus_testkit::program!("a_length_under_an_address_is_cast"));
     assert!(out.is_clean(), "{:#?}", out.shown());
-    out.owes(&["a + b == b + a"]);
+    out.owes(&["a == b"]);
     assert!(out.all_decided(), "{:?}", out.goals());
     let body = out.body("probe");
-    assert!(
-        body.contains("cast(Natural, natural_sum(a, b), natural_sum(b, a)"),
-        "{body}"
-    );
+    assert!(body.contains("cast(Natural, a, b, "), "{body}");
     assert!(body.contains("{ Pointer(Array(u64, "), "{body}");
 }
 
@@ -246,15 +256,15 @@ fn a_cast_is_taken_at_two_positions_left_to_right() {
         "a_cast_is_taken_at_two_positions_left_to_right"
     ));
     assert!(out.is_clean(), "{:#?}", out.shown());
-    out.owes(&["a + b == b + a", "a + b == b + a"]);
+    out.owes(&["a == x", "b == y"]);
     assert!(out.all_decided(), "{:?}", out.goals());
     let body = out.body("probe");
     assert!(
-        body.contains("function (from: Natural) { Span(from, natural_sum(a, b)); }"),
+        body.contains("function (from: Natural) { Span(from, b); }"),
         "{body}"
     );
     assert!(
-        body.contains("function (to: Natural) { Span(natural_sum(b, a), to); }"),
+        body.contains("function (to: Natural) { Span(x, to); }"),
         "{body}"
     );
 }
@@ -367,16 +377,16 @@ fn an_equation_the_checker_refutes_is_the_mismatch_with_the_counterexample() {
 fn a_cast_waits_for_the_argument_that_fixes_the_type() {
     // The type of the first argument holds the unknown `n`, which the second
     // argument fixes. 3.4 runs only on two types that are fully known
-    // (`lang.md` 3.4), so the cast waits for it.
+    // (`lang.md` 3.4), so the cast waits for it, and then owes `same`.
     let out = run(&lus_testkit::program!(
         "a_cast_waits_for_the_argument_that_fixes_the_type"
     ));
     assert!(out.is_clean(), "{:#?}", out.shown());
-    out.owes(&["a == a + 0"]);
+    out.owes(&["b == a * a"]);
     assert!(out.all_decided(), "{:?}", out.goals());
     let body = out.body("use_it");
     assert!(
-        body.contains("cast(Natural, a, natural_sum(a, 0)"),
+        body.contains("cast(Natural, b, natural_product(a, a), "),
         "{body}"
     );
 }
@@ -403,11 +413,10 @@ fn a_call_used_as_a_value_is_cast() {
     // is what the cast wraps, exactly as a name bound to it would be.
     let out = with_span(&lus_testkit::program!("a_call_used_as_a_value_is_cast"));
     assert!(out.is_clean(), "{:#?}", out.shown());
-    out.owes(&["a + b == b + a"]);
+    out.owes(&["a == x"]);
     assert!(out.all_decided(), "{:?}", out.goals());
     assert!(
-        out.body("probe")
-            .contains("cast(Natural, natural_sum(a, b), natural_sum(b, a)"),
+        out.body("probe").contains("cast(Natural, a, x, "),
         "{}",
         out.body("probe")
     );
@@ -415,12 +424,12 @@ fn a_call_used_as_a_value_is_cast() {
 
 #[test]
 fn a_match_used_as_a_value_is_cast() {
-    // The place gives the `match` its type (`lang.md` 2.6), `Span(natural_sum(b, a), b)`,
-    // and each branch gives a `Span(natural_sum(a, b), b)`, so each branch value is
-    // cast to it (`lang.md` 3.4). The scrutinee refines nothing in either type.
+    // The place gives the `match` its type (`lang.md` 2.6), `Span(x, b)`,
+    // and each branch gives a `Span(a, b)`, so each branch value is cast to
+    // it (`lang.md` 3.4). The scrutinee refines nothing in either type.
     let out = with_span(&lus_testkit::program!("a_match_used_as_a_value_is_cast"));
     assert!(out.is_clean(), "{:#?}", out.shown());
-    out.owes(&["a + b == b + a", "a + b == b + a"]);
+    out.owes(&["a == x", "a == x"]);
     assert!(out.all_decided(), "{:?}", out.goals());
     assert!(out.body("probe").contains("cast("), "{}", out.body("probe"));
 }
@@ -475,10 +484,10 @@ fn an_error_before_a_cast_is_the_error() {
 
 #[test]
 fn a_later_position_that_takes_no_cast_leaves_no_equation_behind() {
-    // The first index differs by arithmetic and the second is a `Type`, which
-    // takes no cast (`lang.md` 3.4). The checker tries nothing else, so it
-    // must not owe the equation of the first position either: a refuted one
-    // would report a cast that was never made.
+    // The first index differs, `.Successor(a)` against `a`, and the second
+    // is a `Type`, which takes no cast (`lang.md` 3.4). The checker tries
+    // nothing else, so it must not owe the equation of the first position
+    // either: a refuted one would report a cast that was never made.
     let out = run(&lus_testkit::program!(
         "a_later_position_that_takes_no_cast_leaves_no_equation_behind"
     ));
@@ -517,10 +526,7 @@ fn a_family_whose_values_are_objective_stays_as_it_is() {
     ));
     assert!(out.is_clean(), "{:#?}", out.shown());
     let body = out.body("probe");
-    assert!(
-        body.contains("cast(Natural, natural_sum(a, b), natural_sum(b, a)"),
-        "{body}"
-    );
+    assert!(body.contains("cast(Natural, a, b, "), "{body}");
     assert!(!body.contains("cast_with("), "{body}");
 }
 
@@ -554,11 +560,11 @@ fn a_family_closed_over_a_value_checks_in_the_kernel() {
 /// function of one that names a value of a type variable is closed too
 /// (`lang.md` 3.4): here `function (x) { .Prepend(item, x) }`.
 #[test]
-fn a_proof_of_a_hole_closes_its_cong_over_what_it_would_capture() {
+fn a_proof_of_a_hole_closes_its_congruence_over_what_it_would_capture() {
     let out = std_lib::run(&lus_testkit::program!(
-        "a_proof_of_a_hole_closes_its_cong_over_what_it_would_capture"
+        "a_proof_of_a_hole_closes_its_congruence_over_what_it_would_capture"
     ));
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
     assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
-    assert!(out.dump.contains("cong_with("), "{}", out.dump);
+    assert!(out.dump.contains("congruence_with("), "{}", out.dump);
 }

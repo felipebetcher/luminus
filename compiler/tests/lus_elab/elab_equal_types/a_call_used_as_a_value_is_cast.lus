@@ -3,10 +3,10 @@ public Span = type (from: Natural, to: Natural) { Span(width: u64) };
 public width_of = function (c: Natural, d: Natural, s: Span(c, d)) -> u64 {
     s.width
 };
-make2 = function (c: Natural, d: Natural, w: u64) -> Span(c + d, d) {
+make2 = function (c: Natural, d: Natural, w: u64) -> Span(c, d) {
     .Span(width = w)
 };
 
-public probe = function (a: Natural, b: Natural, w: u64) -> u64 {
-    width_of(c = b + a, d = b, s = make2(c = a, d = b, w))
+public probe = function (a: Natural, b: Natural, x: Natural, same: a == x, w: u64) -> u64 {
+    width_of(c = x, d = b, s = make2(c = a, d = b, w))
 };

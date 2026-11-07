@@ -270,8 +270,9 @@ fn a_bare_former_is_a_type() {
 
 /// A projection to a field whose type is a marked sort has the class that
 /// sort says (rule 2 of `lang.md` 1.3): `K.State`, with `State: tracked
-/// Type` a field of the key `K`, is a token type. So `state` is found at a
-/// call that leaves it out, and comes back with no name.
+/// Type` a field of the key `K`, is a token type. So `state`, declared `=
+/// _`, is found at a call that leaves it out, and comes back with no name
+/// (`lang.md` 2.3).
 #[test]
 fn a_state_of_a_key_is_found_at_a_call() {
     let out = accepted(
@@ -280,7 +281,7 @@ fn a_state_of_a_key_is_found_at_a_call() {
     );
     assert!(
         out.dump
-            .contains("roles twice(id implicit, K implicit, state found, x named)"),
+            .contains("roles twice(id implicit, K written, state found, x named)"),
         "{}",
         out.dump
     );
@@ -360,14 +361,14 @@ fn a_parameter_and_a_field_of_one_name_are_refused() {
     );
 }
 
-/// A former leaves out every positional parameter or none: one written
-/// beside one left out is a wrong count.
+/// Only a `type` leaves parameters out: a declared former keeps its
+/// arguments (`lang.md` 2.3), so one written with fewer is a wrong count.
 #[test]
-fn a_positional_argument_beside_a_parameter_left_out_is_refused() {
+fn a_declared_former_keeps_its_arguments() {
     let out = refused(
-        "a_positional_argument_beside_a_parameter_left_out_is_refused",
+        "a_declared_former_keeps_its_arguments",
         "LUS2008",
-        &lus_testkit::program!("a_positional_argument_beside_a_parameter_left_out_is_refused"),
+        &lus_testkit::program!("a_declared_former_keeps_its_arguments"),
     );
     assert!(
         out.text.contains("this call takes 2 arguments and got 1"),
@@ -444,15 +445,27 @@ fn a_parameter_that_is_a_type_written_by_name_leaves_the_others_out() {
         "a_parameter_that_is_a_type_written_by_name_leaves_the_others_out",
         &lus_testkit::program!("a_parameter_that_is_a_type_written_by_name_leaves_the_others_out"),
     );
-    let out = refused(
-        "every_positional_parameter_written_by_name_is_refused",
-        "LUS2020",
-        &lus_testkit::program!(
-            "a_parameter_that_is_a_type_written_by_name_leaves_the_others_out_2"
-        ),
+    // Each entry not written as the callee asks is its own error (`lang.md`
+    // 2.3).
+    let out = run(&lus_testkit::program!(
+        "a_parameter_that_is_a_type_written_by_name_leaves_the_others_out_2"
+    ));
+    assert_eq!(out.codes, vec!["LUS2020", "LUS2020"], "{}", out.text);
+    snapshot(
+        &snapshot_path("every_positional_parameter_written_by_name_is_refused.txt"),
+        &out.text,
     );
     assert!(
-        out.text.contains("takes its arguments by position"),
+        out.text.contains(
+            "`Wrap` takes its arguments by position: write the value of `T` in its place"
+        ),
+        "{}",
+        out.text
+    );
+    assert!(
+        out.text.contains(
+            "`Wrap` takes its arguments by position: write the value of `n` in its place"
+        ),
         "{}",
         out.text
     );
@@ -485,18 +498,14 @@ fn a_tuple_with_an_erased_field_written_by_hand_is_a_record() {
         "a_tuple_with_an_erased_field_written_by_hand_is_a_record",
         &lus_testkit::program!("a_tuple_with_an_erased_field_written_by_hand_is_a_record"),
     );
-    assert!(
-        out.dump
-            .contains("p.v.pointer: Pointer(Point) = p.v.pointer;"),
-        "{}",
-        out.dump
-    );
-    assert!(
-        out.dump
-            .contains("p.v.y.pointer: Pointer(u64) = p.v.pointer.y.pointer;"),
-        "{}",
-        out.dump
-    );
+    for found in [
+        "whole: Pointer(Point) = ",
+        ": Pointer(Point) = p.v.pointer;",
+        "second: Pointer(u64) = ",
+        ": Pointer(u64) = p.v.pointer.y.pointer;",
+    ] {
+        assert!(out.dump.contains(found), "{found}\n{}", out.dump);
+    }
 }
 
 /// The cell of a field whose type names another field has a some-type,
@@ -508,12 +517,12 @@ fn the_cell_of_a_field_that_names_another_is_of_a_some_type() {
         "the_cell_of_a_field_that_names_another_is_of_a_some_type",
         &lus_testkit::program!("the_cell_of_a_field_that_names_another_is_of_a_some_type"),
     );
-    assert!(
-        out.dump
-            .contains("a: Pointer((capacity: ghost u64, self: Rows(capacity))) = p.data.pointer;"),
-        "{}",
-        out.dump
-    );
+    for found in [
+        "a: Pointer((capacity: ghost u64, self: Rows(capacity))) = ",
+        ": Pointer((capacity: ghost u64, self: Rows(capacity))) = p.data.pointer;",
+    ] {
+        assert!(out.dump.contains(found), "{found}\n{}", out.dump);
+    }
 }
 
 /// A variable that a branch of a `match` binds is a local with an address
