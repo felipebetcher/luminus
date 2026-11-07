@@ -15635,4 +15635,8 @@ edits of one error are applied together or not at all, and may stand in
 another file than the error, as the `= _` that LUS2054 writes at a
 declaration. The text form shows each as a line, `= edit: std/prelude.lus:48:34:
 insert ` = _``, after the data. An error with no such edit, as "missing
-`name = ...`", has none. `lus check --fix` applies them.
+`name = ...`", has none. `lus check --fix` applies them, in rounds, and
+checks the program again after each. A round whose check brings an error
+that is no spelling, one with no edit that the round before did not have,
+is taken back: the files it wrote get their texts back, the fixes stop, and
+what the round before found is reported.
