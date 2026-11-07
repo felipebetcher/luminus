@@ -71,3 +71,33 @@ fn the_level_of_a_function_type_is_the_greatest_of_its_parts() {
     clean(&out);
     assert_eq!(out.own_levels_of("arrow"), 1, "{:?}", out.own_levels);
 }
+
+#[test]
+fn a_hole_that_is_a_type_is_at_least_its_solution() {
+    // Each hole is solved with a type above the lowest level: a sort, a
+    // field that is a type, and another hole. With no bound from its
+    // solution the level of the hole would be the lowest one, and the kernel
+    // would find a cycle through it.
+    let out = std_lib::run(&lus_testkit::program!(
+        "a_hole_that_is_a_type_is_at_least_its_solution"
+    ));
+    clean(&out);
+}
+
+#[test]
+fn some_value_of_a_former_is_at_least_what_it_leaves_out() {
+    let out = std_lib::run(&lus_testkit::program!(
+        "some_value_of_a_former_is_at_least_what_it_leaves_out"
+    ));
+    clean(&out);
+}
+
+#[test]
+fn a_solution_names_a_definition_at_the_levels_it_stands_at() {
+    let out = std_lib::run(&lus_testkit::program!(
+        "a_solution_names_a_definition_at_the_levels_it_stands_at"
+    ));
+    clean(&out);
+    assert!(out.own_levels_of("all_each") > 0, "{:?}", out.own_levels);
+    assert_eq!(out.others_levels_of("all_each"), 0, "{:?}", out.others_levels);
+}

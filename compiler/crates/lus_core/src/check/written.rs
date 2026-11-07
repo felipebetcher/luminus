@@ -11,9 +11,11 @@ use std::collections::BTreeMap;
 
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::Cx;
-use crate::ids::{GlobalId, IdSet, LevelId, Origin, TermId};
+use crate::ids::{GlobalId, IdSet, Ix, LevelId, Origin, TermId, TypeConId};
+use crate::instance::Mention;
 use crate::level::LevelGraph;
 use crate::term::{Binder, Form, Term};
+use crate::value::Value;
 
 /// Records the constraints of the type of every binding and of every cell
 /// in the bodies of `group`: an argument for a binder declared at a `Type`
@@ -44,16 +46,62 @@ pub fn check_group<'r>(
             cx,
             levels,
             seen: IdSet::default(),
+            bound: Vec::new(),
+            outer: &|_| None,
         };
         walk.body(body)?;
     }
     Ok(())
 }
 
+/// The level of the type `ty`, with the constraints its parts owe recorded
+/// (`lang.md` 1.4), or `None` where no declaration states it. `ty` stands
+/// under binders the caller holds: `outer(n)` is the type of the `n`th of
+/// them from the innermost, where the caller knows it.
+///
+/// # Cost
+///
+/// One walk of `ty` through its applications and its tuple and function
+/// types, with a lookup of the telescope of each head.
+///
+/// # Called by
+///
+/// `lus_elab::unify::owe_levels`, `lus_elab::some::former`.
+pub fn level_of_type<'r>(
+    cx: &Cx<'r>,
+    levels: &mut LevelGraph,
+    ty: TermId,
+    origin: Origin,
+    outer: &dyn Fn(u32) -> Option<Value<'r>>,
+) -> Result<Option<LevelId>, CoreError> {
+    let mut walk = Walk {
+        cx,
+        levels,
+        seen: IdSet::default(),
+        bound: Vec::new(),
+        outer,
+    };
+    walk.level(ty, origin, 0)
+}
+
 struct Walk<'a, 'r> {
     cx: &'a Cx<'r>,
     levels: &'a mut LevelGraph,
     seen: IdSet<TermId>,
+    /// The type of each binder of the tuple and function types the walk
+    /// stands in, the innermost last.
+    bound: Vec<TermId>,
+    /// The type of a binder outside the term walked, by its index from the
+    /// innermost, where it is known.
+    outer: &'a dyn Fn(u32) -> Option<Value<'r>>,
+}
+
+/// What a walk reads of the type of a variable.
+enum Of {
+    /// A `Type` at this level: the variable is a type at it.
+    Sort(LevelId),
+    /// A type of this former: the variable is a value of it.
+    Former(TypeConId),
 }
 
 impl<'r> Walk<'_, 'r> {
@@ -92,7 +140,7 @@ impl<'r> Walk<'_, 'r> {
 
     /// The level of the type `ty`, with the constraints its parts owe
     /// recorded, or `None` where it is read from no declaration: a
-    /// variable, or what no head declares.
+    /// variable whose type is no `Type`, or what no head declares.
     fn level(
         &mut self,
         ty: TermId,
@@ -106,6 +154,43 @@ impl<'r> Walk<'_, 'r> {
         let store = self.cx.store();
         let node = store.term(ty).ok_or(CoreError::BadId)?;
         Ok(match node {
+            // A variable that is a type is at the level of the `Type` its
+            // binder ranges over.
+            Term::Var(ix) => match self.of_var(ix)? {
+                Some(Of::Sort(level)) => Some(level),
+                _ => None,
+            },
+            // A field of a record that is a type is at the level its
+            // declaration states, which a level a field names keeps at every
+            // mention of the former.
+            Term::Proj(base, field, _) => {
+                let of = match store.term(base) {
+                    Some(Term::Var(ix)) => self.of_var(ix)?,
+                    // A global's type is closed, and a former it names is
+                    // read through the global that names it.
+                    Some(Term::Global(id, ..)) => {
+                        let decl = self.cx.signature().global(id).ok_or(CoreError::BadId)?;
+                        let ty = crate::eval::eval(self.cx, &crate::value::Env::empty(), decl.ty)?;
+                        match crate::eval::force(self.cx, ty)? {
+                            Value::TypeCon(id, _) => Some(Of::Former(id)),
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                };
+                match of {
+                    Some(Of::Former(id)) => self.field_level(id, field)?,
+                    _ => None,
+                }
+            }
+            // A hole that is a type is at the level of the `Type` it is of.
+            Term::Meta(meta) => match self.cx.metas().ty(meta) {
+                Some(&of) => match crate::eval::force(self.cx, of)? {
+                    Value::Sort(level, _) => Some(level),
+                    _ => None,
+                },
+                None => None,
+            },
             // A `Type` that mentions `Type` lives one level up.
             Term::Sort(level, _) => {
                 let above = self.levels.fresh();
@@ -157,15 +242,25 @@ impl<'r> Walk<'_, 'r> {
         origin: Origin,
         rec: u32,
     ) -> Result<LevelId, CoreError> {
-        let parts = binders.iter().map(|binder| binder.ty).chain(result);
         let mut levels = Vec::new();
         let mut all = true;
-        for part in parts.collect::<Vec<TermId>>() {
-            match self.level(part, origin, rec)? {
+        let depth = self.bound.len();
+        // Each binder's type stands under the binders before it, and the
+        // result under all of them.
+        for binder in binders {
+            match self.level(binder.ty, origin, rec)? {
+                Some(level) => levels.push(level),
+                None => all = false,
+            }
+            self.bound.push(binder.ty);
+        }
+        if let Some(result) = result {
+            match self.level(result, origin, rec)? {
                 Some(level) => levels.push(level),
                 None => all = false,
             }
         }
+        self.bound.truncate(depth);
         if all {
             return self.levels.max(&levels, origin);
         }
@@ -221,24 +316,91 @@ impl<'r> Walk<'_, 'r> {
     }
 
     /// The levels the mention `head` stands at, as a renaming of the levels
-    /// of its declaration: new ones under its scheme, where it is a former
-    /// or a global whose every mention stands at levels of its own
-    /// (`lang.md` 1.4), and its declared ones otherwise.
+    /// of its declaration (`lang.md` 1.4): the instance it writes, where it
+    /// writes one; new ones under its scheme, where it is a former or a
+    /// global each typing of whose mention gives its levels new ones; and
+    /// its declared ones otherwise.
     fn mention(
         &mut self,
         head: TermId,
         origin: Origin,
     ) -> Result<BTreeMap<LevelId, LevelId>, CoreError> {
         let signature = self.cx.signature();
-        let scheme = match self.cx.store().term(head) {
+        let store = self.cx.store();
+        let scheme = match store.term(head) {
             Some(Term::TypeCon(id)) => signature.former_scheme(id),
-            Some(Term::Global(id, ..)) => signature.mention_scheme(id),
+            Some(Term::Global(id, instance)) => match signature.scheme(id) {
+                Some(scheme) if scheme.mention == Mention::Instance => {
+                    let mut renamed = BTreeMap::new();
+                    for (&own, &sort) in scheme.own.iter().zip(store.terms(instance)) {
+                        if let Some(Term::Sort(level, _)) = store.term(sort) {
+                            renamed.insert(own, level);
+                        }
+                    }
+                    return Ok(renamed);
+                }
+                scheme => scheme,
+            },
             _ => None,
         };
         match scheme {
             Some(scheme) => crate::instance::mention(self.levels, scheme, origin),
             None => Ok(BTreeMap::new()),
         }
+    }
+
+    /// What the walk knows of the type of the variable `ix`: from its
+    /// binder in the term walked, or from the caller beyond it.
+    fn of_var(&self, ix: Ix) -> Result<Option<Of>, CoreError> {
+        let inner = self.bound.len();
+        let at = ix.0 as usize;
+        if at < inner {
+            return Ok(self.of_term(self.bound[inner - 1 - at]));
+        }
+        let Some(ty) = u32::try_from(at - inner).ok().and_then(self.outer) else {
+            return Ok(None);
+        };
+        Ok(match crate::eval::force(self.cx, ty)? {
+            Value::Sort(level, _) => Some(Of::Sort(level)),
+            Value::TypeCon(id, _) => Some(Of::Former(id)),
+            _ => None,
+        })
+    }
+
+    /// What the type `ty`, written as a term, says of a value of it.
+    fn of_term(&self, ty: TermId) -> Option<Of> {
+        let store = self.cx.store();
+        let head = match store.term(ty) {
+            Some(Term::App(head, _)) => head,
+            _ => ty,
+        };
+        match (store.term(ty), store.term(head)) {
+            (Some(Term::Sort(level, _)), _) => Some(Of::Sort(level)),
+            (_, Some(Term::TypeCon(id))) => Some(Of::Former(id)),
+            _ => None,
+        }
+    }
+
+    /// The level of the field `field` of a record of the former `id` when
+    /// the field is a type: the `Type` its declaration states.
+    fn field_level(&self, id: TypeConId, field: u32) -> Result<Option<LevelId>, CoreError> {
+        let signature = self.cx.signature();
+        let store = self.cx.store();
+        let decl = signature.type_con(id).ok_or(CoreError::BadId)?;
+        let [ctor] = decl.ctors[..] else {
+            return Ok(None);
+        };
+        let fields = signature.ctor(ctor).ok_or(CoreError::BadId)?.fields;
+        let fields = store.telescope(fields).ok_or(CoreError::BadId)?;
+        Ok(
+            match fields
+                .get(field as usize)
+                .map(|binder| store.term(binder.ty))
+            {
+                Some(Some(Term::Sort(level, _))) => Some(level),
+                _ => None,
+            },
+        )
     }
 
     /// The level a `type` is declared at.

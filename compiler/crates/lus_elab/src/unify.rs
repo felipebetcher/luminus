@@ -514,6 +514,7 @@ impl<'r> Unifier<'r> {
             let _ = Read::end(cx, levels);
         })?;
         let solved = solver.solved;
+        owe_levels(cx, levels, &solver.owed)?;
         match answer {
             Conv::Equal => {
                 let _ = Read::end(cx, levels);
@@ -608,6 +609,8 @@ impl<'r> Unifier<'r> {
         let env = cx.metas().scope(meta).ok_or(CoreError::BadId)?.env;
         let solution = lus_core::eval::eval(cx, &env, term)?;
         cx.metas_mut().solve(meta, solution, term)?;
+        let origin = cx.metas().origin(meta).unwrap_or(Origin::CHECKER);
+        owe_levels(cx, levels, &[(meta, origin)])?;
         self.round(cx, levels)?;
         Ok(true)
     }
@@ -1035,6 +1038,10 @@ impl<'r> Unifier<'r> {
                     &mut solver,
                 );
                 solved |= solver.solved;
+                let answer = answer.and_then(|answer| {
+                    owe_levels(cx, levels, &solver.owed)?;
+                    Ok(answer)
+                });
                 // The local definitions of the equation are still in force, so
                 // that a difference is read under them, as the comparison was.
                 let decided = match answer {
@@ -1349,6 +1356,9 @@ struct Solver<'a, 'r> {
     /// The holes the search decides, which an equation with another unknown
     /// leaves open.
     searched: &'a BTreeSet<MetaId>,
+    /// Each meta this run solved, with the use that solved it: what
+    /// [`owe_levels`] reads once the comparison is over.
+    owed: Vec<(MetaId, Origin)>,
 }
 
 impl<'a, 'r> Solver<'a, 'r> {
@@ -1363,6 +1373,7 @@ impl<'a, 'r> Solver<'a, 'r> {
             runtime,
             reserved,
             searched,
+            owed: Vec::new(),
         }
     }
 
@@ -1453,8 +1464,55 @@ impl<'a, 'r> Solver<'a, 'r> {
         let solution = lus_core::eval::eval(cx, &env, term)?;
         cx.metas_mut().solve(meta, solution, term)?;
         self.solved = true;
+        self.owed.push((meta, at.origin));
         Ok(true)
     }
+}
+
+/// Records what each meta of `owed` owes the graph of levels: a meta whose
+/// type is a `Type` is a type at that level or below (`lang.md` 1.4). A
+/// comparison solves a meta with a value and never types that value, so the
+/// level of its solution is read here, as the check of an argument the
+/// source wrote records it.
+///
+/// # Cost
+///
+/// For each meta whose type is a `Type`, one walk of its solution through
+/// its applications and its tuple and function types
+/// ([`lus_core::check::written::level_of_type`]); a variable is one lookup
+/// in the tree of scopes.
+///
+/// # Called by
+///
+/// [`Unifier::unify`], [`Unifier::solve_written`], `Unifier::round`.
+fn owe_levels<'r>(
+    cx: &Cx<'r>,
+    levels: &mut LevelGraph,
+    owed: &[(MetaId, Origin)],
+) -> Result<(), CoreError> {
+    for &(meta, origin) in owed {
+        let Some(&ty) = cx.metas().ty(meta) else {
+            continue;
+        };
+        let Value::Sort(declared, _) = force(cx, ty)? else {
+            continue;
+        };
+        let Some(term) = cx.metas().solution_term(meta) else {
+            continue;
+        };
+        let depth = cx.metas().depth(meta);
+        // The type of a variable of the scope of the meta, which the level
+        // of a variable that is a type, or of a field of one, is read off.
+        let outer = |ix: u32| -> Option<Value<'r>> {
+            let level = depth.0.checked_sub(ix.checked_add(1)?)?;
+            cx.metas().scope_type(meta, Lvl(level))
+        };
+        let found = lus_core::check::written::level_of_type(cx, levels, term, origin, &outer)?;
+        if let Some(found) = found {
+            levels.add_le(found, declared, origin)?;
+        }
+    }
+    Ok(())
 }
 
 impl<'r> FlexHandler<'r> for Solver<'_, 'r> {

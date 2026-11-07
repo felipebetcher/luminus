@@ -812,6 +812,23 @@ impl<'r> MetaStore<'r> {
         self.scope_values.get(at as usize)
     }
 
+    /// The type of the binder at `level` of the scope of a meta, written
+    /// at that binder, or `None` where the scope has no such binder or its
+    /// values were let go.
+    ///
+    /// # Cost
+    ///
+    /// Logarithmic in the depth of the scope ([`MetaStore::ancestor_at`]).
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::unify::owe_levels`.
+    pub fn scope_type(&self, meta: MetaId, level: Lvl) -> Option<Value<'r>> {
+        let entry = self.metas.get(meta.index() as usize)?;
+        let id = self.ancestor_at(entry.node, level)?;
+        self.scope_values(id).map(|held| held.ty)
+    }
+
     /// The levels of the scope of a meta that a solution may name, the
     /// outermost first: every binder of its scope but a transparent binding
     /// that is no name, which a meta that stands for a term of the source

@@ -687,8 +687,9 @@ least the level of every field of its constructors; its parameters do not
 count. The constraints of a whole program form one graph, and the program
 is accepted when no cycle of the graph goes through a `<` (LUS2006). A type
 the checker writes is a type of the program, and its constraints are in the
-graph: the type of a binding that the source left to inference, and the
-type of the cell of a local with an address.
+graph: the type of a binding that the source left to inference, a type
+the checker found for a parameter the source left out, and the type of the
+cell of a local with an address.
 
 There is a **lowest level**, below every level. No `Type` stands for it: a
 level is put there only where this section says. The content `P` of

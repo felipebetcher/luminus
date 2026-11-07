@@ -1,0 +1,19 @@
+// `Tagged(K = Type)` leaves `key` out: some value of it is the tuple of a
+// `key` of type `Type` and of the value, above the level of `Type`.
+Tagged = type (K: Type, key: ghost K) {
+    Tagged(count: u64),
+};
+
+// A field of that type puts `Boxed` above that level too.
+Boxed = type {
+    Boxed(tag: Tagged(K = Type)),
+};
+
+pick = function (A: Type = _, x: A) -> A {
+    x
+};
+
+// The hole of `pick` is `Boxed`, at its level.
+same = function (b: Boxed) -> Boxed {
+    pick(x = b)
+};

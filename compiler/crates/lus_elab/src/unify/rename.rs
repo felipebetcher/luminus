@@ -24,10 +24,12 @@ use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::{Cx, apply_spine, close_body, eval_at, force_at, open_telescope};
 
 use crate::unify::Scope;
-use lus_core::ids::{FixId, Ix, LetId, Lvl, MatchId, MetaId, Origin, TelescopeId, TermId};
+use lus_core::ids::{
+    FixId, GlobalId, Ix, LetId, Lvl, MatchId, MetaId, Origin, TelescopeId, TermId,
+};
 use lus_core::quote::{QuoteMode, quote_at};
-use lus_core::term::{Binder, BranchData, FixData, Form, LetData, MatchData, Term};
-use lus_core::value::{Closure, Elim, Env, FormValue, Head, Spine, UnfoldHead, Value};
+use lus_core::term::{Binder, BranchData, FixData, Form, LetData, MatchData, SortClass, Term};
+use lus_core::value::{Closure, Elim, Env, FormValue, Head, Levels, Spine, UnfoldHead, Value};
 
 /// Why a renaming could not go on. Neither is an error yet.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -274,8 +276,8 @@ impl<'r> Rename<'r> {
                 Ok(add(cx, Term::Array(elem, len)))
             }
             Value::Rigid(Head::Var(level), spine) => self.variable(cx, depth, *level, spine, next),
-            Value::Rigid(Head::Global(id, ..), spine) => {
-                let base = add(cx, Term::global(*id));
+            Value::Rigid(Head::Global(id, levels), spine) => {
+                let base = mention(cx, *id, *levels);
                 self.spine(cx, depth, base, spine, next)
             }
             // The goal of a decided hole is closed, so the head needs no
@@ -456,7 +458,7 @@ impl<'r> Rename<'r> {
         rec: u32,
     ) -> Result<TermId, RenameError> {
         let base = match head {
-            UnfoldHead::Global(id, ..) => add(cx, Term::global(*id)),
+            UnfoldHead::Global(id, levels) => mention(cx, *id, *levels),
             UnfoldHead::Fix(id, env) => {
                 let (id, env) = (*id, *env);
                 self.fix(cx, depth, id, &env, rec)?
@@ -775,6 +777,19 @@ impl<'r> Rename<'r> {
 /// solution there.
 fn add<'r>(cx: &mut Cx<'r>, term: Term) -> TermId {
     cx.store_mut().add(term, Origin::CHECKER)
+}
+
+/// A mention of `id` at the levels a value of it stands at: one sort for
+/// each, and none for its own levels (`lang.md` 1.4). Levels name no
+/// variable, so they stand in any scope as they are.
+fn mention<'r>(cx: &mut Cx<'r>, id: GlobalId, levels: Levels<'r>) -> TermId {
+    let sorts: Vec<TermId> = levels
+        .as_slice()
+        .iter()
+        .map(|&level| add(cx, Term::Sort(level, SortClass::Any)))
+        .collect();
+    let instance = cx.store_mut().add_terms(&sorts);
+    add(cx, Term::Global(id, instance))
 }
 
 /// A length as a `u32`. A context never holds more variables than that.

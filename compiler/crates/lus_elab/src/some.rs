@@ -218,7 +218,22 @@ pub fn former<'r>(
     ctx.set_position(was);
     ctx.truncate_locals(here);
     let term = made?;
-    let sort = Value::Sort(ctx.fresh_level(), SortClass::Any);
+    // Some value of a former is a tuple type: at the greatest of the levels
+    // of the parameters it leaves out and of the value (`lang.md` 1.4, 2.3).
+    let types = ctx.types_in_scope();
+    let outer = |ix: u32| {
+        let at = types.len().checked_sub((ix as usize).checked_add(1)?)?;
+        types.get(at).copied()
+    };
+    let read = {
+        let (cx, levels) = ctx.core_mut();
+        lus_core::check::written::level_of_type(cx, levels, term, origin, &outer)?
+    };
+    let level = match read {
+        Some(level) => level,
+        None => ctx.fresh_level(),
+    };
+    let sort = Value::Sort(level, SortClass::Any);
     match expected {
         Some(expected) => {
             let term = crate::expr::check_against(ctx, term, &sort, expected, origin)?;

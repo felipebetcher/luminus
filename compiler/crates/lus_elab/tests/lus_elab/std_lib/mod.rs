@@ -16,7 +16,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use lus_core::ids::GlobalId;
+use std::collections::BTreeSet;
+
+use lus_core::ids::{GlobalId, LevelId};
 use lus_diag::text::render_text;
 use lus_elab::{dump, passes, top};
 use lus_testkit::{repo_root, snapshot};
@@ -37,6 +39,10 @@ pub struct Out {
     /// For each definition of `main.lus` with a scheme of levels, its name
     /// and how many levels a mention of it writes (`lang.md` 1.4).
     pub own_levels: Vec<(String, usize)>,
+    /// For each definition of `main.lus` with a scheme of levels, its name
+    /// and how many own levels of other definitions its scheme bounds its
+    /// own by: a mention reaches another definition only at an instance.
+    pub others_levels: Vec<(String, usize)>,
 }
 
 impl Out {
@@ -44,6 +50,14 @@ impl Out {
     /// one with no scheme.
     pub fn own_levels_of(&self, name: &str) -> usize {
         self.own_levels
+            .iter()
+            .find(|(found, _)| found == name)
+            .map_or(0, |(_, count)| *count)
+    }
+
+    /// How many own levels of other definitions the scheme of `name` names.
+    pub fn others_levels_of(&self, name: &str) -> usize {
+        self.others_levels
             .iter()
             .find(|(found, _)| found == name)
             .map_or(0, |(_, count)| *count)
@@ -144,6 +158,36 @@ fn run_over(beside: &[(&str, &str)], main: &str) -> Out {
                 Some((run.ctx().text_of(name), scheme.own.len()))
             })
             .collect();
+        let signature = run.ctx().cx().signature();
+        let everyone: Vec<(GlobalId, Vec<LevelId>)> = (0..signature.global_count())
+            .map(GlobalId::new)
+            .filter_map(|global| Some((global, signature.scheme(global)?.own.clone())))
+            .collect();
+        let others_levels = run
+            .declared()
+            .iter()
+            .filter(|declared| Some(declared.module) == main_module)
+            .flat_map(|declared| (declared.globals.0..declared.globals.1).map(GlobalId::new))
+            .filter_map(|global| {
+                let scheme = signature.scheme(global)?;
+                let named: BTreeSet<LevelId> = scheme
+                    .edges
+                    .iter()
+                    .flat_map(|&(from, to, _)| [from, to])
+                    .filter(|level| !scheme.own.contains(level))
+                    .collect();
+                let others = named
+                    .iter()
+                    .filter(|level| {
+                        everyone
+                            .iter()
+                            .any(|(other, own)| *other != global && own.contains(level))
+                    })
+                    .count();
+                let name = signature.global(global)?.name;
+                Some((run.ctx().text_of(name), others))
+            })
+            .collect();
         let mut diagnostics = run.diagnostics().to_vec();
         diagnostics.extend(passes::run(&mut run));
         // The kernel checks the definitions of `main.lus`: the library is
@@ -207,6 +251,7 @@ fn run_over(beside: &[(&str, &str)], main: &str) -> Out {
             dump,
             kernel,
             own_levels,
+            others_levels,
         }
     })
 }
