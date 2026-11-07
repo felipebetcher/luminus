@@ -4785,7 +4785,12 @@ one, and a zero to the zero of its sign. Every `f32` is an `f64`, so to a
 wider precision nothing rounds; to a narrower one a value rounds, to an
 infinity past the largest finite float and to a zero below the least. On
 literals each test and each comparison computes, to `.Yes` or `.No` with its
-proof (section 2.15).
+proof (section 2.15). The answer and its proof are the claim computed at
+the literals from the definitions above (section 3.1): `Before(a, b)` of
+two literals computes to a tuple of `Not` of two equations of classes and
+of `NaturalLessOrEqual` of two keys, each of which computes to a type of one
+value or to `Empty`. The kernel reads the claim from `floats.lus` as the
+checker does, so a proof holds of what the library states.
 
 **The value of a float.** A finite float, `Finite(p, b)`, an exponent below
 all ones, is the rational `m * 2^e`: its significand with its sign, over or

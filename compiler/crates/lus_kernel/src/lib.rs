@@ -21,6 +21,7 @@ mod bound;
 pub mod cells;
 pub mod claims;
 pub mod class;
+pub mod closed;
 pub mod conv;
 pub mod depth;
 pub mod ending;

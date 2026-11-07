@@ -4369,14 +4369,10 @@ pub fn hole_type<S: Terms>(
     let Some(id) = hole_extern(kernel, hole, args.len()) else {
         return Ok(None);
     };
+    // The claim of a float hole is read off its type below: it holds where
+    // the definitions of `floats.lus` compute it to hold (`lang.md` 2.11).
     let holds = match hole {
-        Hole::FloatYes(op) | Hole::FloatNo(op) => {
-            let operands = args.get(op.keys()..).unwrap_or_default();
-            match crate::floats::decided(kernel, op, operands)? {
-                Some(holds) => holds == matches!(hole, Hole::FloatYes(_)),
-                None => return Ok(None),
-            }
-        }
+        Hole::FloatYes(_) | Hole::FloatNo(_) => true,
         _ => {
             let Some((ty, a, b)) = integers::operands(kernel, args)? else {
                 return Ok(None);
@@ -4407,10 +4403,15 @@ pub fn hole_type<S: Terms>(
         None => Ok(None),
     };
     match hole {
-        Hole::LtYes | Hole::LeYes | Hole::NeYes | Hole::FloatYes(_) => decided(kernel, true),
-        Hole::LtNo | Hole::LeNo | Hole::EqNo | Hole::NeNo | Hole::FloatNo(_) => {
-            decided(kernel, false)
+        Hole::FloatYes(_) | Hole::FloatNo(_) => {
+            let Some(claim) = decided(kernel, matches!(hole, Hole::FloatYes(_)))? else {
+                return Ok(None);
+            };
+            let holds = crate::closed::decide(kernel, &claim)? == Some(true);
+            Ok(holds.then_some(claim))
         }
+        Hole::LtYes | Hole::LeYes | Hole::NeYes => decided(kernel, true),
+        Hole::LtNo | Hole::LeNo | Hole::EqNo | Hole::NeNo => decided(kernel, false),
         Hole::Misses(_) => Ok(sum_or_not(kernel, &result)?.map(|(_, _, (_, error))| error)),
     }
 }
@@ -4664,6 +4665,31 @@ fn decision<S: Terms>(kernel: &Kernel<'_, S>, ty: &Value) -> Option<(Vec<Value>,
         (false, true) => Some((params.to_vec(), other, one)),
         _ => None,
     }
+}
+
+/// Whether the claim of the decision `ty` holds, computed from the
+/// definitions it names: `Some(true)` where the field of its `.Yes` holds,
+/// `Some(false)` where it is refuted, and `None` where computing tells
+/// neither (`lang.md` 3.1).
+///
+/// # Cost
+///
+/// One [`only_field_type`] and one [`crate::closed::decide`] of the claim.
+///
+/// # Called by
+///
+/// [`crate::floats::float`].
+pub(crate) fn claim_holds<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    ty: &Value,
+) -> Result<Option<bool>, Refusal> {
+    let Some((params, yes, _)) = decision(kernel, ty) else {
+        return Ok(None);
+    };
+    let Some(claim) = only_field_type(kernel, yes, &params)? else {
+        return Ok(None);
+    };
+    crate::closed::decide(kernel, &claim)
 }
 
 /// The type of the one field of `ctor`, at the parameters `params` of its

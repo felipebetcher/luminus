@@ -4574,10 +4574,18 @@ fn float_call<'r>(
         | FloatOp::LessEqual
         | FloatOp::Equal
         | FloatOp::NotEqual => {
-            let Some((precision, bits)) = floats(cx)? else {
+            if floats(cx)?.is_none() {
+                return Ok(None);
+            }
+            // The claim is the one `floats.lus` states, computed at the
+            // literals (`lang.md` 2.11, 3.1).
+            let ty = result()?;
+            let Some(claim) =
+                two_ctors(cx, &ty).and_then(|(_, _, applied)| applied.first().cloned())
+            else {
                 return Ok(None);
             };
-            let Some(holds) = crate::float::decide(op, precision, &bits) else {
+            let Some(holds) = crate::closed::decide(cx, claim, depth)? else {
                 return Ok(None);
             };
             let equations = cx.signature.builtins().equations();

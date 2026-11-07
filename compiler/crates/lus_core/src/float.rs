@@ -482,54 +482,6 @@ fn widened(precision: Precision, bits: u64) -> f64 {
     }
 }
 
-/// Whether the claim of a test or a comparison holds of floats of these
-/// bits, as the instruction answers: the sign bit, the class, and the order
-/// of IEEE-754, where each comparison with a NaN is false and -0.0 equals
-/// +0.0 (`lang.md` 2.11). `None` for any other operation, or for operands
-/// of another count.
-///
-/// # Cost
-///
-/// Constant time: one test or one comparison of the floats of Rust.
-///
-/// # Mirrors
-///
-/// `lus_kernel::floats::decided` checks this again: which claim of a test or
-/// a comparison holds of two float literals (`lang.md` 2.11).
-///
-/// # Called by
-///
-/// `crate::eval::float_call`.
-pub fn decide(op: FloatOp, precision: Precision, operands: &[u64]) -> Option<bool> {
-    let at = |i: usize| operands.get(i).map(|bits| widened(precision, *bits));
-    let sign = |i: usize| operands.get(i).map(|bits| bits & sign_mask(precision) != 0);
-    // A float of `f32` widens to `f64` with no rounding, so its class, its
-    // sign and its order are those of the widened one; a subnormal `f32` is
-    // a normal `f64`, so its class is read at its own precision.
-    let subnormal = |i: usize| -> Option<bool> {
-        let bits = *operands.get(i)?;
-        Some(match precision {
-            Precision::Single => f32::from_bits(u32::try_from(bits).ok()?).is_subnormal(),
-            Precision::Double => f64::from_bits(bits).is_subnormal(),
-        })
-    };
-    if operands.len() != op.operands() {
-        return None;
-    }
-    Some(match op {
-        FloatOp::IsNegative => sign(0)?,
-        FloatOp::IsNan => at(0)?.is_nan(),
-        FloatOp::IsInfinite => at(0)?.is_infinite(),
-        FloatOp::IsZero => at(0)? == 0.0,
-        FloatOp::IsSubnormal => subnormal(0)?,
-        FloatOp::Less => at(0)? < at(1)?,
-        FloatOp::LessEqual => at(0)? <= at(1)?,
-        FloatOp::Equal => at(0)? == at(1)?,
-        FloatOp::NotEqual => at(0)? != at(1)?,
-        _ => return None,
-    })
-}
-
 /// What `to_precision` gives of the float of these bits at the precision
 /// `to`, as bits: the float of Rust widened or rounded to the nearest, a
 /// tie to the even one, as IEEE-754 converts in its default environment.
@@ -685,47 +637,6 @@ mod tests {
             arithmetic(FloatOp::Quotient, SINGLE, &[single(1.0), single(3.0)]),
             Some(single(1.0 / 3.0))
         );
-    }
-
-    #[test]
-    fn a_test_and_a_comparison_on_literals_are_those_of_ieee_754() {
-        let bits = |x: f64| x.to_bits();
-        let nan = 0x7ff8_0000_0000_0001u64;
-        let decide = |op, operands: &[u64]| decide(op, DOUBLE, operands);
-        assert_eq!(decide(FloatOp::Less, &[bits(1.0), bits(2.0)]), Some(true));
-        assert_eq!(decide(FloatOp::Less, &[bits(2.0), bits(2.0)]), Some(false));
-        assert_eq!(
-            decide(FloatOp::LessEqual, &[bits(2.0), bits(2.0)]),
-            Some(true)
-        );
-        // -0.0 and +0.0 are equal, and nothing is in order with a NaN.
-        assert_eq!(decide(FloatOp::Equal, &[bits(-0.0), bits(0.0)]), Some(true));
-        assert_eq!(decide(FloatOp::Equal, &[nan, nan]), Some(false));
-        assert_eq!(decide(FloatOp::LessEqual, &[nan, bits(1.0)]), Some(false));
-        assert_eq!(decide(FloatOp::IsNegative, &[bits(-0.0)]), Some(true));
-        assert_eq!(decide(FloatOp::IsNegative, &[nan | 1 << 63]), Some(true));
-        assert_eq!(decide(FloatOp::IsNan, &[nan]), Some(true));
-        assert_eq!(
-            decide(FloatOp::IsInfinite, &[bits(f64::INFINITY)]),
-            Some(true)
-        );
-        assert_eq!(decide(FloatOp::IsZero, &[bits(-0.0)]), Some(true));
-        assert_eq!(decide(FloatOp::IsSubnormal, &[1]), Some(true));
-        assert_eq!(decide(FloatOp::IsSubnormal, &[bits(1.0)]), Some(false));
-        // The least subnormal `f32` widens to a normal `f64`: its class is
-        // read at its own precision.
-        assert_eq!(decide_single(FloatOp::IsSubnormal, &[1]), Some(true));
-        assert_eq!(decide(FloatOp::Sum, &[bits(1.0), bits(1.0)]), None);
-        assert_eq!(decide(FloatOp::Less, &[bits(1.0)]), None);
-        assert_eq!(decide(FloatOp::NotEqual, &[nan, nan]), Some(true));
-        assert_eq!(
-            decide(FloatOp::NotEqual, &[bits(-0.0), bits(0.0)]),
-            Some(false)
-        );
-    }
-
-    fn decide_single(op: FloatOp, operands: &[u64]) -> Option<bool> {
-        decide(op, SINGLE, operands)
     }
 
     #[test]
