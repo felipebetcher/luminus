@@ -954,19 +954,23 @@ neither_below_nor_equal_is_above = function (
     }
 };
 
-// At most two comparisons.
+// At most two comparisons: `==`, then `>`, as C writes them. A `match` on
+// the result runs them in this order, with no tag made between.
 decide_order_of_fixed_integer = function (
     sign: constant Sign = _,
     width: constant Width = _,
     a: FixedInteger(sign, width),
     b: FixedInteger(sign, width),
 ) -> Comparison(a < b, a == b, b < a) {
-    match a < b {
-        .Yes(proof = less) { .Less(proof = less) }
-        .No(refutation = not_less) {
-            match a == b {
-                .Yes(proof = same) { .Equal(proof = same) }
-                .No(refutation = differ) { .Greater(proof = neither_below_nor_equal_is_above(a, b, not_less, differ)) }
+    match a == b {
+        .Yes(proof = same) { .Equal(proof = same) }
+        .No(refutation = differ) {
+            match b < a {
+                .Yes(proof = above) { .Greater(proof = above) }
+                .No(refutation = not_above) {
+                    apart: b != a = function (same) { differ(symmetry(same)) };
+                    .Less(proof = neither_below_nor_equal_is_above(b, a, not_above, apart))
+                }
             }
         }
     }

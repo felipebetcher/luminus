@@ -321,7 +321,7 @@ pub(crate) fn operands(op: &Op) -> Vec<ValueId> {
 }
 
 /// The values an instruction uses, to be replaced.
-fn operands_mut(op: &mut Op) -> Vec<&mut ValueId> {
+pub(crate) fn operands_mut(op: &mut Op) -> Vec<&mut ValueId> {
     match op {
         Op::ConstI64(_)
         | Op::Const { .. }
