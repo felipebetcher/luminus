@@ -31,6 +31,7 @@ pub mod forward;
 pub mod instance;
 pub mod leaves;
 pub mod names;
+pub mod order;
 pub mod types;
 
 /// What a program is lowered from: where it starts, what else its caller
@@ -138,6 +139,7 @@ pub fn lower_entries_laid<'r>(
     let mut sized = lowered.sized;
     elide::elide(&mut program, &lowered.roles);
     forward::drop_forwards(&mut program, &lowered.lambdas, &mut sized);
+    order::branch_on_orders(&mut program);
     let program = settled(program, &sized, target)?;
     Ok((program, lowered.data, lowered.laid))
 }

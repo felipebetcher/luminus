@@ -19,6 +19,7 @@ mod interp;
 mod layout;
 mod leaves;
 mod llvm;
+mod order;
 mod rir_programs;
 mod text;
 mod tracked;
