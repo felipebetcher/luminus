@@ -392,7 +392,7 @@ fn entry<'r>(cx: &Cx<'r>, at: &Head<'r>, negated: bool) -> Result<Option<Entry<'
     if negated {
         // `Not(Same(a, b))` of two floats is one instruction.
         return Ok(
-            (builtins.global(Known::FloatsSame) == Some(id)).then(|| Entry {
+            (builtins.global(Known::FloatsSame) == Some(id)).then_some(Entry {
                 known: Known::FloatsNotEqual,
                 args,
                 operands: None,

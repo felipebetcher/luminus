@@ -2268,7 +2268,7 @@ fn equal_along<'r>(
     }
     // The proofs of the positions taken, each read off the closure.
     let mut proved: Vec<Option<TermId>> = Vec::with_capacity(count);
-    for (place, step) in plan.iter().enumerate() {
+    for step in &plan {
         match step {
             Some((from, to, true)) => {
                 let made = proof(
@@ -2279,10 +2279,7 @@ fn equal_along<'r>(
                 };
                 proved.push(Some(made));
             }
-            _ => {
-                let _ = place;
-                proved.push(None);
-            }
+            _ => proved.push(None),
         }
     }
     let builtins = *cx.signature().builtins();

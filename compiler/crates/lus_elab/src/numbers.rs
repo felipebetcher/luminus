@@ -1238,7 +1238,7 @@ pub(crate) fn type_here<'r>(ctx: &mut Ctx<'_, 'r>, term: TermId) -> Elab<'r, Val
 }
 
 /// A comparison of two numbers where a type is expected: `NaturalLess` and `NaturalLessOrEqual` of
-/// `Natural`, `FixedIntegerLess` and `FixedIntegerLessOrEqual` of `Integer`, and `Equal` of either.
+/// `Natural`, `IntegerLess` and `IntegerLessOrEqual` of `Integer`, and `Equal` of either.
 fn number_claim<'r>(
     ctx: &mut Ctx<'_, 'r>,
     expr: ExprId,

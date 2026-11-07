@@ -28,7 +28,7 @@
 //! function type, so it has to be seen before anything is unfolded, exactly as
 //! `lang.md` 3.1 lists it.
 //!
-//! **What an integer is.** `FixedIntegerLessOrEqual(x, y)` is `y - x >= 0` and `FixedIntegerLess(x, y)` is
+//! **What an integer is.** `IntegerLessOrEqual(x, y)` is `y - x >= 0` and `IntegerLess(x, y)` is
 //! `y - x - 1 >= 0`. `Equal(Integer, x, y)` is two facts. A term of type `Integer` is
 //! read as one of type `Natural` is, with no "at least zero". An unknown of the
 //! integer sort stands for a natural number, so a term of type `Integer` that no
@@ -52,7 +52,6 @@
 //! anything. A metavariable that is still unsolved therefore stands for a
 //! number nobody knows yet, which is an atom like any other.
 
-use crate::region::Region;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::arith::certificate::{Certificate, EndAt, FactRef};
@@ -74,7 +73,7 @@ use crate::nat::BigUint;
 use crate::quote::{QuoteMode, quote};
 use crate::signature::Builtins;
 use crate::strict::variables_named;
-use crate::value::{Args, Elim, Head, Identity, UnfoldHead, Value};
+use crate::value::{Elim, Head, Identity, UnfoldHead, Value};
 
 /// A goal and its hypotheses read as a problem, with what the reading stands
 /// for.
@@ -576,9 +575,9 @@ enum Prop<'r> {
     Le(Value<'r>, Value<'r>),
     /// `Equal(Natural, a, b)`.
     Eq(Value<'r>, Value<'r>),
-    /// `FixedIntegerLessOrEqual(x, y)`, which is `x <= y` between two integers.
+    /// `IntegerLessOrEqual(x, y)`, which is `x <= y` between two integers.
     IntLe(Value<'r>, Value<'r>),
-    /// `FixedIntegerLess(x, y)`, which is `x < y` between two integers.
+    /// `IntegerLess(x, y)`, which is `x < y` between two integers.
     IntLt(Value<'r>, Value<'r>),
     /// `Equal(Integer, x, y)`.
     IntEq(Value<'r>, Value<'r>),
@@ -1061,7 +1060,7 @@ impl<'a, 'r> Translation<'a, 'r> {
     /// is `a - b >= 0` and `b - a >= 0`, and its `Not` is `a - b != 0`.
     ///
     /// Over `Integer` the orders are read the same way, on whole numbers of
-    /// either sign: `FixedIntegerLess(x, y)` is `y - x - 1 >= 0`.
+    /// either sign: `IntegerLess(x, y)` is `y - x - 1 >= 0`.
     ///
     /// Over parts nothing is added to turn an order around: the `Not` of
     /// `PartLessOrEqual(p, q)` is `p - q > 0`, and `PartLess(p, q)` is `q - p > 0`.
@@ -1864,13 +1863,13 @@ impl<'a, 'r> Translation<'a, 'r> {
     /// bounded like it. `natural` is an axiom, so no unfolding loses it.
     fn nat_width(&self, cx: &Cx<'r>, value: &Value<'r>) -> Result<Option<Width>, CoreError> {
         let forced = force_at(cx, *value, 0)?;
-        let Some((id, args)) = global_call(cx.region(), &forced) else {
+        let Some((id, args)) = forced.applied() else {
             return Ok(None);
         };
         if self.builtins.global(Known::MachineNat) != Some(id) {
             return Ok(None);
         }
-        match args.as_ref() {
+        match args {
             [width, _] => width_at(cx, width, 0),
             _ => Ok(None),
         }
@@ -1972,11 +1971,11 @@ impl<'a, 'r> Translation<'a, 'r> {
         value: &Value<'r>,
     ) -> Result<Option<(Sign, Value<'r>)>, CoreError> {
         let forced = force_at(cx, *value, 0)?;
-        let Some((id, args)) = global_call(cx.region(), &forced) else {
+        let Some((id, args)) = forced.applied() else {
             return Ok(None);
         };
         let builtins = self.builtins;
-        let (sign, width) = match args.as_ref() {
+        let (sign, width) = match args {
             [width, _] if builtins.global(Known::MachineNat) == Some(id) => {
                 (Sign::Unsigned, *width)
             }
@@ -2137,21 +2136,21 @@ fn part_shape<'r>(
     if let Some(part) = crate::part::value(cx, &folded, 0)? {
         return Ok(PartShape::Literal(part));
     }
-    if let Some((id, args)) = global_call(cx.region(), &folded) {
+    if let Some((id, args)) = folded.applied() {
         if builtins.global(Known::MemoryPartSum) == Some(id)
-            && let [left, right] = args.as_ref()
+            && let [left, right] = args
         {
             return Ok(PartShape::Sum(*left, *right));
         }
         if builtins.global(Known::MemoryPartHalf) == Some(id)
-            && let [only] = args.as_ref()
+            && let [only] = args
         {
             let half =
                 Rational::new(BigInt::from(1), BigInt::from(2)).ok_or(CoreError::Malformed)?;
             return Ok(PartShape::Scaled(half, *only));
         }
         if builtins.global(Known::MemoryPartOf) == Some(id)
-            && let [left, right] = args.as_ref()
+            && let [left, right] = args
         {
             if let Some(by) = crate::part::value(cx, left, 0)? {
                 return Ok(PartShape::Scaled(by, *right));
@@ -2349,7 +2348,7 @@ fn through_body<'r>(
             break;
         }
         let named = force_at_with(cx, work.get(cx, 0)?, 0, Unfolding::No)?;
-        if global_call(cx.region(), &named).is_none() {
+        if named.applied().is_none() {
             break;
         }
         folded = named;
@@ -2373,7 +2372,7 @@ fn unfolded_once<'r>(
     builtins: &Builtins,
     value: &Value<'r>,
 ) -> Result<Option<Value<'r>>, CoreError> {
-    if let Some((id, _)) = global_call(cx.region(), value)
+    if let Some((id, _)) = value.applied()
         && named_in_the_table(builtins, id)
     {
         if builtins.global(Known::PreludeBitwise) == Some(id) {
@@ -2556,7 +2555,7 @@ fn shape_by_head<'r>(
     }
     // The size and the alignment of a closed type are the numbers its
     // layout gives (`lang.md` 2.10 and 3.1).
-    if let Some((id, _)) = global_call(cx.region(), folded)
+    if let Some((id, _)) = folded.applied()
         && (builtins.global(Known::MemorySize) == Some(id)
             || builtins.global(Known::MemoryAlign) == Some(id))
         && let Value::Nat(number) = force_at(cx, *folded, 0)?
@@ -2571,30 +2570,30 @@ fn shape_by_head<'r>(
     {
         return Ok(Some(Shape::Number(number)));
     }
-    if let Some((id, args)) = global_call(cx.region(), folded) {
+    if let Some((id, args)) = folded.applied() {
         if builtins.global(Known::PreludeAdd) == Some(id)
-            && let [left, right] = args.as_ref()
+            && let [left, right] = args
         {
             return Ok(Some(Shape::Add(*left, *right)));
         }
         if builtins.global(Known::PreludeSub) == Some(id)
-            && let [left, right] = args.as_ref()
+            && let [left, right] = args
         {
             return Ok(Some(Shape::Sub(*left, *right)));
         }
         if builtins.global(Known::PreludeExactSub) == Some(id)
-            && let [left, right, _] = args.as_ref()
+            && let [left, right, _] = args
         {
             return Ok(Some(Shape::Exact(*left, *right)));
         }
         if builtins.global(Known::PreludeHalf) == Some(id)
-            && let [only] = args.as_ref()
+            && let [only] = args
         {
             return Ok(Some(Shape::Half(*only)));
         }
         // The smaller and the larger of two numbers are definitions by
         // cases, read where their call stands (`lang.md` 3.1).
-        if let [left, right] = args.as_ref() {
+        if let [left, right] = args {
             if builtins.global(Known::PreludeNaturalMinimum) == Some(id) {
                 return Ok(Some(Shape::Extreme(*folded, *left, *right, false)));
             }
@@ -2605,7 +2604,7 @@ fn shape_by_head<'r>(
         // A product by a literal is a multiple. A product of two terms that
         // are not literals is an atom (`lang.md` 3.1).
         if builtins.global(Known::PreludeMul) == Some(id)
-            && let [left, right] = args.as_ref()
+            && let [left, right] = args
         {
             if let Some(by) = closed_nat(cx, builtins, left)? {
                 return Ok(Some(Shape::Scaled(by, *right)));
@@ -2618,7 +2617,7 @@ fn shape_by_head<'r>(
         // `0` and `natural_total_remainder(a, 0)` is `a` (`lang.md` 2.11).
         if (builtins.global(Known::PreludeDiv) == Some(id)
             || builtins.global(Known::PreludeRem) == Some(id))
-            && let [of, by] = args.as_ref()
+            && let [of, by] = args
             && let Some(by) = closed_nat(cx, builtins, by)?
         {
             let quotient = builtins.global(Known::PreludeDiv) == Some(id);
@@ -2633,7 +2632,7 @@ fn shape_by_head<'r>(
         // reads it there: it is read through its definition, and is an atom
         // where that is stuck.
         if builtins.global(Known::PreludeIntMod) == Some(id)
-            && let [of, by] = args.as_ref()
+            && let [of, by] = args
             && let Some(by) = closed_nat(cx, builtins, by)?
             && by != BigUint::ZERO
         {
@@ -2644,7 +2643,7 @@ fn shape_by_head<'r>(
         // not closed is an atom that two guarded facts speak of (`lang.md`
         // 3.1). The size of any other type is an atom and no more.
         if builtins.global(Known::MemorySize) == Some(id)
-            && let [ty] = args.as_ref()
+            && let [ty] = args
             && let Some((elem, length)) = array_parts(cx, builtins, ty)?
         {
             let forced = crate::eval::force_at_with(cx, elem, 0, crate::eval::Unfolding::Yes)?;
@@ -2733,8 +2732,8 @@ fn int_shape_by_head<'r>(
             return Ok(Some(shape));
         }
     }
-    if let Some((id, args)) = global_call(cx.region(), folded) {
-        if let [left, right] = args.as_ref() {
+    if let Some((id, args)) = folded.applied() {
+        if let [left, right] = args {
             if builtins.global(Known::PreludeIntDiff) == Some(id) {
                 return Ok(Some(IntShape::Diff(*left, *right)));
             }
@@ -2777,7 +2776,7 @@ fn int_shape_by_head<'r>(
             }
         }
         if builtins.global(Known::PreludeIntNeg) == Some(id)
-            && let [only] = args.as_ref()
+            && let [only] = args
         {
             return Ok(Some(IntShape::Scaled(BigInt::from(-1), *only)));
         }
@@ -2790,7 +2789,7 @@ fn int_shape_by_head<'r>(
         // below.
         if builtins.global(Known::MachineInt) == Some(id)
             && int_literal_shape(builtins, &force_at(cx, *folded, 0)?).is_none()
-            && let [sign, width, of] = args.as_ref()
+            && let [sign, width, of] = args
             && let Some(sign) = sign_at(cx, sign, 0)?
         {
             let closed = width_at(cx, width, 0)?;
@@ -2843,7 +2842,7 @@ fn of_closed_numbers<'r>(
     builtins: &Builtins,
     value: &Value<'r>,
 ) -> Result<bool, CoreError> {
-    let Some((_, args)) = global_call(cx.region(), value) else {
+    let Some((_, args)) = value.applied() else {
         return Ok(false);
     };
     if args.is_empty() {
@@ -2912,7 +2911,7 @@ fn closed_nat_at<'r>(
     }
     // A function of numbers on closed numbers is the number it computes to:
     // `natural_total_remainder(a, align(u64))` is a remainder by 8.
-    let Some((id, args)) = global_call(cx.region(), &forced) else {
+    let Some((id, args)) = forced.applied() else {
         return Ok(None);
     };
     let id = Some(id);
@@ -3054,20 +3053,6 @@ fn array_parts<'r>(
         }
         _ => None,
     })
-}
-
-/// A global applied to its arguments, whether it has a body to unfold or not.
-/// A global applied to nothing gives an empty list.
-fn global_call<'r>(region: &'r Region, value: &Value<'r>) -> Option<(GlobalId, Args<'r>)> {
-    let (id, spine) = value.global_spine()?;
-    let args = match spine {
-        [] => region.run(Vec::new()),
-        [Elim::App(args)] => Args::clone(args),
-        // A projection or a `match` on the result is another term, and the
-        // rule is about the call alone.
-        _ => return None,
-    };
-    Some((id, args))
 }
 
 /// Why a type is not of a goal form, in a sentence that needs no name.

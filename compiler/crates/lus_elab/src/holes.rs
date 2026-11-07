@@ -88,7 +88,7 @@ use lus_core::valid::{
     Bound, Fails, Found, Leaf, Length, Placed, Valid, Why, kept, kept_goal, valid, valid_of,
 };
 use lus_core::valid_proof::{Unread, array_over_numbers, kept_proof, valid_proof};
-use lus_core::value::{Args, Elim, Env, Head, Spine, UnfoldHead, Value};
+use lus_core::value::{Elim, Env, Head, Spine, UnfoldHead, Value};
 use lus_core::zonk::{has_unsolved_meta, zonk};
 use lus_decide::closure::{Closure, Node, Reason};
 use lus_decide::contents::{self, ContentNames};
@@ -427,7 +427,8 @@ fn read_of_a_fact<'r>(
                 Value::Ctor(..) | Value::Nat(_)
             );
             let other = force_at_with(cx, *other, 0, Unfolding::No)?;
-            let reads = global_call(&other)
+            let reads = other
+                .applied()
                 .is_some_and(|(id, _)| id == names.content_at || id == names.length);
             if !(stands && reads) {
                 read.push(other);
@@ -6986,7 +6987,7 @@ fn not_of_an_equation<'r>(
 fn negated_claim<'r>(cx: &mut Cx<'r>, ty: &Value<'r>) -> Result<Option<Value<'r>>, CoreError> {
     let not = cx.signature().builtins().global(Known::PreludeNot);
     let folded = force_at_with(cx, *ty, 0, Unfolding::No)?;
-    let Some((id, args)) = global_call(&folded) else {
+    let Some((id, args)) = folded.applied() else {
         return Ok(None);
     };
     if not != Some(id) {
@@ -7506,11 +7507,11 @@ fn dependent_argument<'r>(
     right: &Value<'r>,
 ) -> Result<Option<u32>, CoreError> {
     let folded = force_at_with(cx, *left, 0, Unfolding::No)?;
-    let Some((head, one)) = global_call(&folded) else {
+    let Some((head, one)) = folded.applied() else {
         return Ok(None);
     };
     let folded = force_at_with(cx, *right, 0, Unfolding::No)?;
-    let Some((other, two)) = global_call(&folded) else {
+    let Some((other, two)) = folded.applied() else {
         return Ok(None);
     };
     if head != other || one.len() != two.len() || one.is_empty() {
@@ -9442,23 +9443,6 @@ fn kind_of<'r>(shape: &Shape<'r>) -> GoalKind {
     }
 }
 
-/// A global applied to its arguments, whether it has a body to unfold or not.
-/// A global that is applied to nothing gives an empty list.
-fn global_call<'r>(value: &Value<'r>) -> Option<(GlobalId, Args<'r>)> {
-    let (id, spine) = match value {
-        Value::Rigid(Head::Global(id), spine) => (*id, spine),
-        Value::Unfold(UnfoldHead::Global(id), spine, _) => (*id, spine),
-        _ => return None,
-    };
-    let args = match spine.as_slice() {
-        [] => lus_core::region::Thin::empty(),
-        [Elim::App(args)] => Args::clone(args),
-        // A projection or a `match` on a type former is no goal form.
-        _ => return None,
-    };
-    Some((id, args))
-}
-
 /// One hole as a report writes it: where it is, what it asks, the hypotheses
 /// that were in scope, and the error when it was not decided.
 ///
@@ -10368,7 +10352,7 @@ impl<'r> Decide<'_, 'r> {
         };
         let negated = |cx: &Cx<'r>, ty: &Value<'r>| -> Result<Option<Value<'r>>, CoreError> {
             let folded = force_at_with(cx, *ty, 0, Unfolding::No)?;
-            Ok(match global_call(&folded) {
+            Ok(match folded.applied() {
                 Some((id, args)) if id == not => args.first().copied(),
                 _ => None,
             })
@@ -10730,7 +10714,7 @@ fn differing<'r>(
 ) -> Result<Option<(Value<'r>, Value<'r>, Value<'r>)>, CoreError> {
     let builtins = *cx.signature().builtins();
     let folded = force_at_with(cx, *ty, 0, Unfolding::No)?;
-    let inner = match global_call(&folded) {
+    let inner = match folded.applied() {
         Some((id, args)) if builtins.global(Known::PreludeNot) == Some(id) => args.first().cloned(),
         _ => None,
     };

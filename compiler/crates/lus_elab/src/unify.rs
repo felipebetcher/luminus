@@ -31,12 +31,12 @@ use std::rc::Rc;
 use lus_core::conv::{Conv, ConvAt, ConvMode, FlexHandler, Step, convert_in};
 use lus_core::error::CoreError;
 use lus_core::eval::{Cx, SavedDefs, Unfolding, force, force_at_with};
-use lus_core::ids::{GlobalId, Lvl, MetaId, Name, Origin, TelescopeId, TermId};
+use lus_core::ids::{Lvl, MetaId, Name, Origin, TelescopeId, TermId};
 use lus_core::level::LevelGraph;
 use lus_core::meta::MetaMode;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::term::Term;
-use lus_core::value::{Elim, Head, Spine, UnfoldHead, Value};
+use lus_core::value::{Elim, Head, Spine, Value};
 
 use rename::{RenameError, rename};
 
@@ -1182,7 +1182,7 @@ fn pinned_parts<'r>(
     let left = force_at_with(cx, equation.left, 0, Unfolding::No)?;
     let right = force_at_with(cx, equation.right, 0, Unfolding::No)?;
     let (Some((left_head, left_spine)), Some((right_head, right_spine))) =
-        (global_call(&left), global_call(&right))
+        (left.global_spine(), right.global_spine())
     else {
         return Ok(None);
     };
@@ -1231,17 +1231,8 @@ fn former_parts<'r>(cx: &mut Cx<'r>, left: &Value<'r>, right: &Value<'r>) -> Opt
     }
 }
 
-/// The global a stuck or glued call is a call of, with what waits on it.
-fn global_call<'a, 'r>(value: &'a Value<'r>) -> Option<(GlobalId, &'a Spine<'r>)> {
-    match value {
-        Value::Unfold(UnfoldHead::Global(id), spine, _) => Some((*id, spine)),
-        Value::Rigid(Head::Global(id), spine) => Some((*id, spine)),
-        _ => None,
-    }
-}
-
 /// The arguments of two spines, pairwise, or `None` when they do not pair up.
-fn spine_parts<'r>(left: &Spine<'r>, right: &Spine<'r>) -> Option<Parts<'r>> {
+fn spine_parts<'r>(left: &[Elim<'r>], right: &[Elim<'r>]) -> Option<Parts<'r>> {
     if left.len() != right.len() {
         return None;
     }

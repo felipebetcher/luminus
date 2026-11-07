@@ -1426,9 +1426,9 @@ enum Prop {
     Le(Value, Value),
     /// `Equal(Natural, a, b)`.
     Eq(Value, Value),
-    /// `FixedIntegerLessOrEqual(x, y)`: `y - x >= 0`.
+    /// `IntegerLessOrEqual(x, y)`: `y - x >= 0`.
     IntLe(Value, Value),
-    /// `FixedIntegerLess(x, y)`: `y - x - 1 >= 0`.
+    /// `IntegerLess(x, y)`: `y - x - 1 >= 0`.
     IntLt(Value, Value),
     /// `Equal(Integer, x, y)`.
     IntEq(Value, Value),
@@ -1638,7 +1638,7 @@ fn translate<S: Terms>(
 }
 
 /// Reads a type as a proposition of the fragment: `NaturalLessOrEqual`, `NaturalLess`, `Equal` at
-/// `Natural`, `FixedIntegerLessOrEqual`, `FixedIntegerLess`, `Equal` at `Integer`, `PartLessOrEqual`, `PartLess`, `Equal` at
+/// `Natural`, `IntegerLessOrEqual`, `IntegerLess`, `Equal` at `Integer`, `PartLessOrEqual`, `PartLess`, `Equal` at
 /// `Part`, and `Not` of one of those, written or computed to. The orders of `Integer` are functions
 /// with a body, so each is read where its call stands, before it unfolds. An
 /// `Equal` at another type, and its `Not`, state no fact. What they say of
@@ -1879,8 +1879,8 @@ impl Translation {
     /// read as they are written, `p` and then `q`, whichever is taken from
     /// the other.
     ///
-    /// Over `Integer` the facts are those of `Natural`: `FixedIntegerLessOrEqual(x, y)` is
-    /// `y - x >= 0`, `FixedIntegerLess(x, y)` is `y - x - 1 >= 0`, and their negations
+    /// Over `Integer` the facts are those of `Natural`: `IntegerLessOrEqual(x, y)` is
+    /// `y - x >= 0`, `IntegerLess(x, y)` is `y - x - 1 >= 0`, and their negations
     /// are `x - y - 1 >= 0` and `x - y >= 0`.
     fn state<S: Terms>(&mut self, kernel: &mut Kernel<'_, S>, prop: &Prop) -> Result<(), Refusal> {
         match prop {

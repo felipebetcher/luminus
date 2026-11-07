@@ -23,9 +23,9 @@
 use lus_core::class::Class4;
 use lus_core::error::CoreError;
 use lus_core::eval::{Unfolding, force_at_with};
-use lus_core::ids::{GlobalId, Mark, Name, Origin, TelescopeId, TermId, TypeConId};
+use lus_core::ids::{Mark, Name, Origin, TelescopeId, TermId, TypeConId};
 use lus_core::term::{Binder, Role, SOME_VALUE, SortClass, Term, Written};
-use lus_core::value::{Closure, Elim, Env, Head, Spine, UnfoldHead, Value};
+use lus_core::value::{Closure, Elim, Env, Head, Value};
 use lus_syntax::ast::{Arg, ExprId, Ident, Range};
 
 use crate::call::{Binders, Call, match_leaving_out};
@@ -591,7 +591,7 @@ fn read_off<'r>(
     let left = force_at_with(ctx.cx(), *found, 0, Unfolding::No)?;
     let right = force_at_with(ctx.cx(), *asked, 0, Unfolding::No)?;
     let (Some((left_head, left_spine)), Some((right_head, right_spine))) =
-        (global_call(&left), global_call(&right))
+        (left.global_spine(), right.global_spine())
     else {
         return Ok(());
     };
@@ -615,15 +615,6 @@ fn read_off<'r>(
         Ok(())
     });
     Ok(())
-}
-
-/// The global a stuck or glued call is a call of, with what waits on it.
-fn global_call<'a, 'r>(value: &'a Value<'r>) -> Option<(GlobalId, &'a Spine<'r>)> {
-    match value {
-        Value::Unfold(UnfoldHead::Global(id), spine, _) => Some((*id, spine)),
-        Value::Rigid(Head::Global(id), spine) => Some((*id, spine)),
-        _ => None,
-    }
 }
 
 /// `.name` or `.name(arguments)` where a some-type is expected (`lang.md` 2.3):

@@ -208,6 +208,20 @@ impl<'r> Value<'r> {
             _ => None,
         }
     }
+
+    /// [`Value::call`], with a global applied to nothing as a call of no
+    /// argument. A projection or a `match` on the call is no call.
+    ///
+    /// # Cost
+    ///
+    /// Constant, through [`Value::global_spine`].
+    pub fn applied(&self) -> Option<(GlobalId, &[Value<'r>])> {
+        match self.global_spine()? {
+            (id, []) => Some((id, &[])),
+            (id, [Elim::App(args)]) => Some((id, args)),
+            _ => None,
+        }
+    }
 }
 
 /// Which value a value is among those alive with it: its tag, the ids it
