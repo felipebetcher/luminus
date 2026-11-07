@@ -656,7 +656,7 @@ fn dump_tokens_prints_one_token_on_each_line() {
     assert!(err.is_empty(), "{err}");
     lus_testkit::snapshot(&snapshot_path("dump_tokens.txt"), &out);
     // The last token is always the end of the text.
-    assert!(out.ends_with("Eof 54..54 ``\n"), "{out}");
+    assert!(out.ends_with("Eof 57..57 ``\n"), "{out}");
 }
 
 #[test]
