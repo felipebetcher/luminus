@@ -162,7 +162,7 @@ waits = function (
     mask: Mask(thread, bound) = _,
     o: constant atomic.MemoryOrder,
 ) -> (stake = _, seen = _, mask = _) {
-    wait(at, above = above, o = o)
+    wait(at, o, above = above)
 };
 
 main = function (host: Host(.Nil)) -> Exited {

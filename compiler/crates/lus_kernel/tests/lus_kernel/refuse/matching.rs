@@ -702,6 +702,13 @@ fn a_hypothesis_on_a_named_scrutinee_passed_at_runtime_is_refused() {
 /// ends at the negated goal.
 fn no_evidence(broken: bool) -> Case {
     let mut fx = Fx::new();
+    // The kernel computes `2 < 3` to the prelude's `Unit`, a claim (`lang.md`
+    // 1.3, 3.1), so the lemma is erased by its type. The fixture's `Unit`
+    // runs, so here the prelude's `Unit` and `Empty` are its two claims.
+    let (holds, fails) = (fx.holds, fx.fails);
+    let builtins = fx.b.signature.builtins_mut();
+    builtins.set(Known::PreludeUnit, Found::Type(holds));
+    builtins.set(Known::PreludeEmpty, Found::Type(fails));
     let two = fx.lit(2);
     let three = fx.lit(3);
     let goal = fx.lt_of(two, three);

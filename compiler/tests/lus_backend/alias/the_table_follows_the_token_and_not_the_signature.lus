@@ -1,98 +1,104 @@
 
-(Ref, Access, Frozen) = std.memory;
+(Pointer, Access, Frozen) = std.memory;
 
 Box = type {
-    Box(p: Ref(u64)),
+    Box(p: Pointer(u64)),
 };
 
-put = function (p: Ref(u64), old: ghost u64, w: Access(p, old), value: u64) -> (w: Access(p, value)) {
-    mut p.deref = value;
+put = function (p: Pointer(u64), old: ghost u64 = _, w: Access(p, old) = _, value: u64) -> (w: Access(p, value) = _) {
+    mutable p.dereference = value;
 };
 
-get = function (p: Ref(u64), value: ghost u64, r: Access(p, value, part = _)) -> (got: u64, r) {
-    (got = p.deref)
+get = function (p: Pointer(u64), value: ghost u64 = _, r: Access(p, value, part = _) = _) -> (got: u64, r = _) {
+    (got = p.dereference)
 };
 
-twice = function (p: Ref(u64), old: ghost u64, w: Access(p, old)) -> (w: Access(p, 5)) {
+twice = function (p: Pointer(u64), old: ghost u64 = _, w: Access(p, old) = _) -> (w: Access(p, 5) = _) {
     put(p, value = 4);
     put(p, value = 5);
 };
 
 poke = function (
-    p: ghost Ref(u64),
-    old: ghost u64,
-    w: Access(p, old),
-    b: Ref(Box),
-    rb: Access(b, .Box(p), part = _),
-) -> (w: Access(p, 7), rb) {
+    p: ghost Pointer(u64) = _,
+    old: ghost u64 = _,
+    w: Access(p, old) = _,
+    b: Pointer(Box),
+    rb: Access(b, .Box(p), part = _) = _,
+) -> (w: Access(p, 7) = _, rb = _) {
     q = b.p;
-    mut q.deref = 7;
+    mutable q.dereference = 7;
 };
 
 both = function (
-    p: Ref(u64),
-    old: ghost u64,
-    w: Access(p, old),
-    b: Ref(Box),
-    rb: Access(b, .Box(p), part = _),
-) -> (x: u64, w: Access(p, 7), rb) {
-    mut p.deref = 1;
+    p: Pointer(u64),
+    old: ghost u64 = _,
+    w: Access(p, old) = _,
+    b: Pointer(Box),
+    rb: Access(b, .Box(p), part = _) = _,
+) -> (x: u64, w: Access(p, 7) = _, rb = _) {
+    mutable p.dereference = 1;
     poke(b);
-    (x = p.deref)
+    (x = p.dereference)
 };
 
 keep = function (
-    p: Ref(u64),
-    value: ghost u64,
-    r: Access(p, value, part = _),
-    b: Ref(Box),
-    old: ghost Box,
-    wb: Access(b, old),
-) -> (got: u64, r, wb: Access(b, .Box(p))) {
-    mut b.deref = .Box(p);
-    (got = p.deref)
+    p: Pointer(u64),
+    value: ghost u64 = _,
+    r: Access(p, value, part = _) = _,
+    b: Pointer(Box),
+    old: ghost Box = _,
+    wb: Access(b, old) = _,
+) -> (got: u64, r = _, wb: Access(b, .Box(p)) = _) {
+    mutable b.dereference = .Box(p);
+    (got = p.dereference)
 };
 
 through = function (
-    p: Ref(u64),
-    value: ghost u64,
-    r: Access(p, value, part = _),
-    run: function (p: Ref(u64)) -> u64,
-) -> (got: u64, r) {
+    p: Pointer(u64),
+    value: ghost u64 = _,
+    r: Access(p, value, part = _) = _,
+    run: function (p: Pointer(u64)) -> u64,
+) -> (got: u64, r = _) {
     (got = run(p))
 };
 
-frozen = function (p: Ref(u64), value: ghost u64, fact: Frozen(p, value)) -> (got: u64) {
-    (got = p.deref)
+frozen = function (p: Pointer(u64), value: ghost u64 = _, fact: Frozen(p, value) = _) -> (got: u64) {
+    (got = p.dereference)
 };
 
-untouched = function (p: Ref(u64)) -> u64 {
+untouched = function (p: Pointer(u64)) -> u64 {
     7
 };
 
 at = function (
-    items: List(u64),
-    values: Ref(Array(u64, length(items))),
-    r: Access(values, items, part = _),
+    items: List(u64) = _,
+    values: Pointer(Array(u64, length(items))),
+    r: Access(values, items, part = _) = _,
     i: u64,
-    inside: i < length(items),
-) -> (got: u64, r) {
+    inside: i < length(items) = _,
+) -> (got: u64, r = _) {
     (got = values[i])
 };
 
 // A write at an index is `forget_at`, `write_at` and a `cast` of the access.
 set = function (
     n: u64,
-    values: Ref(Array(u64, n)),
-    cells: ghost Array(u64, n),
-    w: Access(values, cells),
+    values: Pointer(Array(u64, n)),
+    cells: ghost Array(u64, n) = _,
+    w: Access(values, cells) = _,
     i: u64,
-    inside: nat(i) < nat(n),
-) -> (w: Access(values, update(cells, i, .Init(3)))) {
-    mut values[i] = 3;
+    inside: i < n = _,
+) -> (w: Access(values, update(cells, i, 3)) = _) {
+    mutable values[i] = 3;
 };
 
-moved = function (p: Ref(u64), a: Content(u64), b: Content(u64), same: a == b, w: Access(p, a)) -> (w: Access(p, 9)) {
-    moved = cast(value = w, Family = function (x) { Access(p, x) }, eq = same);
-    mut p.deref = 9;
+moved = function (
+    p: Pointer(u64),
+    a: Content(u64) = _,
+    b: Content(u64) = _,
+    same: a == b = _,
+    w: Access(p, a) = _,
+) -> (w: Access(p, 9) = _) {
+    moved = cast(Family = function (x) { Access(p, x) }, value = w, equal = same);
+    mutable p.dereference = 9;
 };

@@ -63,6 +63,11 @@ pub struct Fx {
     pub no: CtorId,
     /// `Empty`, with no constructor.
     pub empty: TypeConId,
+    /// `Holds`, the claim `NaturalLessOrEqual` gives at two closed numbers
+    /// in order.
+    pub holds: TypeConId,
+    /// `Fails`, the claim it gives at two closed numbers out of order.
+    pub fails: TypeConId,
     /// `NaturalLessOrEqual(m: Natural, n: Natural) -> proposition Type`, a function by
     /// recursion on its two numbers (`lang.md` 1.3, 3.1).
     pub le: GlobalId,
@@ -423,6 +428,8 @@ impl Fx {
             yes,
             no,
             empty,
+            holds,
+            fails,
             le,
             lt,
             at_most,
