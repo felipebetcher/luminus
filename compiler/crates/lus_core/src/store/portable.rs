@@ -1376,7 +1376,7 @@ mod tests {
                 assert!(matches!(read, Err(CoreError::Malformed)), "{piece:?}");
             }
             let fits = match op {
-                Op::Term(Term::Global(_, ..)) => Outside::Global(GlobalId::new(3)),
+                Op::Term(Term::Global(..)) => Outside::Global(GlobalId::new(3)),
                 Op::Term(_) => Outside::Ctor(CtorId::new(3)),
                 _ => Outside::Decided(DecidedId::new(3)),
             };

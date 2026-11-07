@@ -2321,7 +2321,7 @@ fn bind_erased<S: Terms>(
 /// argument.
 fn same_head(one: &Value, other: &Value) -> bool {
     match (one.kind(), other.kind()) {
-        (ValueKind::Global(a, _, ..), ValueKind::Global(b, _, ..)) => a == b,
+        (ValueKind::Global(a, ..), ValueKind::Global(b, ..)) => a == b,
         (ValueKind::Var(a, _), ValueKind::Var(b, _)) => a == b,
         (ValueKind::TypeCon(a, _), ValueKind::TypeCon(b, _)) => a == b,
         (ValueKind::Ctor(a, _), ValueKind::Ctor(b, _)) => a == b,

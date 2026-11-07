@@ -929,7 +929,7 @@ impl Signature {
     ///
     /// # Called by
     ///
-    /// `lus_elab::cache`.
+    /// `lus_elab::cache::apply_whole`.
     pub fn set_marks(&mut self, id: GlobalId, marks: GlobalMarks) -> Result<(), CoreError> {
         *self.marks_mut(id)? = marks;
         Ok(())

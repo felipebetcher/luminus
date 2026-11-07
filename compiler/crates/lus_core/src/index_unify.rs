@@ -258,7 +258,7 @@ fn against_variable<'r>(
     match occurs(cx, level, depth, other, true, rec)? {
         Occurs::Absent => {
             let kept = match written {
-                Value::Unfold(UnfoldHead::Global(_, ..), ..)
+                Value::Unfold(UnfoldHead::Global(..), ..)
                     if written_without(cx, level, written, rec)? =>
                 {
                     written
@@ -319,8 +319,9 @@ fn written_without<'r>(
     };
     match force_at_with(cx, *value, next, Unfolding::No)? {
         Value::Rigid(Head::Var(found), spine) => Ok(found != level && spine_without(&spine)?),
-        Value::Rigid(Head::Global(_, ..), spine)
-        | Value::Unfold(UnfoldHead::Global(_, ..), spine, _) => spine_without(&spine),
+        Value::Rigid(Head::Global(..), spine) | Value::Unfold(UnfoldHead::Global(..), spine, _) => {
+            spine_without(&spine)
+        }
         Value::Ctor(_, held) | Value::TypeCon(_, held) => all(&held),
         Value::Nat(_) | Value::Integer(..) | Value::Str(_) => Ok(true),
         _ => Ok(false),
@@ -536,7 +537,7 @@ pub(crate) fn occurs<'r>(
             Some(goal) => occurs(cx, level, depth, &goal, false, next),
             None => in_spine(cx, level, depth, &spine, next),
         },
-        Value::Rigid(Head::Global(_, ..), spine) => in_spine(cx, level, depth, &spine, next),
+        Value::Rigid(Head::Global(..), spine) => in_spine(cx, level, depth, &spine, next),
         Value::Rigid(Head::Fix(_, env) | Head::Bound(_, env), spine) => {
             let captured = in_values(cx, level, depth, &values_of(&env), false, next)?;
             Ok(captured.and(in_spine(cx, level, depth, &spine, next)?))
@@ -548,7 +549,7 @@ pub(crate) fn occurs<'r>(
                     in_values(cx, level, depth, &values_of(&env), false, next)?
                 }
                 // `force` reads a binding through, so none is met here.
-                UnfoldHead::Global(_, ..) | UnfoldHead::Local(_) => Occurs::Absent,
+                UnfoldHead::Global(..) | UnfoldHead::Local(_) => Occurs::Absent,
             };
             Ok(captured.and(in_spine(cx, level, depth, &spine, next)?))
         }

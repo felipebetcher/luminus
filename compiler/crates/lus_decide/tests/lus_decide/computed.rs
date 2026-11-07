@@ -157,7 +157,7 @@ fn sixty_four_unfoldings_are_the_budget() {
     let run = Run::of(&region, p);
     let read = ok(run.computed(call));
     assert!(
-        matches!(&read, Value::Unfold(UnfoldHead::Global(_, ..), ..)),
+        matches!(&read, Value::Unfold(UnfoldHead::Global(..), ..)),
         "{read:?}"
     );
 }

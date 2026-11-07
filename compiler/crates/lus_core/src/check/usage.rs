@@ -2171,7 +2171,7 @@ impl<'a, 'r> Walk<'a, 'r> {
     fn flows_into_binder(&self, value: TermId, rec: u32) -> Result<bool, CoreError> {
         let node = self.cx.store().term(value).ok_or(CoreError::BadId)?;
         match node {
-            Term::Var(_) | Term::Global(_, ..) | Term::Proj(_, _, _) => {
+            Term::Var(_) | Term::Global(..) | Term::Proj(_, _, _) => {
                 Ok(self.read_path(value, rec)?.is_some())
             }
             _ => Ok(false),
@@ -3111,7 +3111,7 @@ impl<'a, 'r> Walk<'a, 'r> {
         let origin = self.origin_of(term);
         match node {
             Term::Var(_)
-            | Term::Global(_, ..)
+            | Term::Global(..)
             | Term::TypeCon(_)
             | Term::Ctor(_)
             | Term::Meta(_)

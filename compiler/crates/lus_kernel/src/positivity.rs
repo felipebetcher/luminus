@@ -534,7 +534,7 @@ impl<S: Terms> Walker<'_, '_, S> {
             }
             ValueKind::Global(id, spine, ..) if !spine.is_empty() && self.opens_global(*id)? => {
                 let (opened, _) = self.unfolded(value.clone())?;
-                if matches!(opened.kind(), ValueKind::Global(same, _, ..) if *same == *id) {
+                if matches!(opened.kind(), ValueKind::Global(same, ..) if *same == *id) {
                     return Ok(true);
                 }
                 self.opening.push(*id);
@@ -892,9 +892,7 @@ impl<S: Terms> Walker<'_, '_, S> {
     fn unfolded(&mut self, value: Value) -> Result<(Value, Vec<GlobalId>), Refusal> {
         let signature = self.kernel.signature;
         let unfolds = match value.kind() {
-            ValueKind::Global(id, _, ..) => {
-                signature.global(*id).is_some_and(|decl| decl.has_body())
-            }
+            ValueKind::Global(id, ..) => signature.global(*id).is_some_and(|decl| decl.has_body()),
             ValueKind::Fix(..) => true,
             _ => false,
         };
@@ -904,7 +902,7 @@ impl<S: Terms> Walker<'_, '_, S> {
         }
         let mut value = value;
         loop {
-            if let ValueKind::Global(id, _, ..) = value.kind()
+            if let ValueKind::Global(id, ..) = value.kind()
                 && signature.global(*id).is_some_and(|decl| decl.has_body())
             {
                 if opened.contains(id) || self.inside.contains(id) {

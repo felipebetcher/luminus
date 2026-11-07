@@ -252,6 +252,11 @@ pub fn mention(
 /// constructors. The first are what its mentions read; the second are what
 /// its values are read at, so a level they name is held: one at every
 /// mention (`lang.md` 1.4).
+///
+/// # Cost
+///
+/// A read of the telescopes of the former and of each constructor: linear in
+/// their binders.
 pub fn former_parts<S: Terms + ?Sized>(
     store: &S,
     signature: &Signature,

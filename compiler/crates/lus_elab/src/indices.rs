@@ -96,7 +96,7 @@ fn collect<'r>(
     let args: Vec<Value> = match &value {
         Value::TypeCon(_, args) | Value::Ctor(_, args) => args.to_vec(),
         Value::Tuple(_, fields) => fields.to_vec(),
-        Value::Rigid(Head::Global(_, ..), spine) => match spine.as_slice() {
+        Value::Rigid(Head::Global(..), spine) => match spine.as_slice() {
             [Elim::App(args)] => args.to_vec(),
             _ => return Ok(()),
         },

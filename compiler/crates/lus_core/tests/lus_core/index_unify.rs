@@ -222,7 +222,7 @@ fn a_variable_against_a_call_that_does_not_compute_is_defined_as_the_call() {
     assert!(
         matches!(
             made.as_slice(),
-            [(Lvl(2), Value::Unfold(UnfoldHead::Global(_, ..), _, _))]
+            [(Lvl(2), Value::Unfold(UnfoldHead::Global(..), _, _))]
         ),
         "found {made:?}"
     );
@@ -524,7 +524,7 @@ fn an_open_answer_carries_the_equation_as_it_stood() {
     };
     assert!(matches!(left, Value::Ctor(..)), "found {left:?}");
     assert!(
-        matches!(right, Value::Unfold(UnfoldHead::Global(_, ..), _, _)),
+        matches!(right, Value::Unfold(UnfoldHead::Global(..), _, _)),
         "found {right:?}"
     );
 }

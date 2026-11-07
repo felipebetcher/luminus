@@ -166,6 +166,10 @@ impl Graph {
 
     /// The lowest level (`lang.md` 1.4), made at the first call. It is one
     /// node at every use, so no scheme reads through it.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: one [`Graph::fresh`] at the first call.
     pub fn bottom(&mut self) -> Level {
         if let Some(bottom) = self.bottom {
             return bottom;
@@ -248,7 +252,7 @@ impl Graph {
     ///
     /// # Called by
     ///
-    /// `crate::note_scheme`.
+    /// [`note_scheme`].
     pub fn scheme(&mut self, own: &[LevelId], first: usize, made: u32) -> Scheme {
         let mine: BTreeMap<Level, LevelId> = own.iter().map(|&id| (self.of_core(id), id)).collect();
         let core = &self.core;

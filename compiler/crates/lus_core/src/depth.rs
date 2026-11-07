@@ -444,7 +444,7 @@ impl<'r> Rules<'r> for Depth<'r> {
         rec: u32,
     ) -> Result<(), CoreError> {
         match whole {
-            Value::Rigid(Head::Var(_) | Head::Global(_, ..), _) => bounded(walk, whole, rec),
+            Value::Rigid(Head::Var(_) | Head::Global(..), _) => bounded(walk, whole, rec),
             _ => Ok(()),
         }
     }
@@ -561,7 +561,7 @@ impl<'r> Rules<'r> for Mentions<'_, 'r> {
         _: u32,
     ) -> Result<NoMask<'r>, CoreError> {
         Ok(match whole {
-            Value::Rigid(Head::Var(_) | Head::Global(_, ..), _) => unread(walk, whole),
+            Value::Rigid(Head::Var(_) | Head::Global(..), _) => unread(walk, whole),
             _ => NoMask::Yes,
         })
     }

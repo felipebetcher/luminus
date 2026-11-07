@@ -765,7 +765,7 @@ fn eval_taken_apart<S: Terms>(
     // what it computes where its form is asked (`lang.md` 2.15).
     let checker_runs = matches!(
         value.kind(),
-        ValueKind::Global(id, _, ..) if kernel.signature.runs_in_checker(*id)
+        ValueKind::Global(id, ..) if kernel.signature.runs_in_checker(*id)
     );
     if matches!(kernel.store.term(term), Some(Term::Var(_)))
         && !checker_runs
@@ -1990,6 +1990,10 @@ fn places<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Option<Vec<LevelId>
 /// The nodes of the levels the places of an instance of the definition `id`
 /// stand for, each at its own node: the instance an empty one stands for.
 ///
+/// # Cost
+///
+/// A lookup of the scheme and of the node of each of its own levels.
+///
 /// # Called by
 ///
 /// `crate::conv::one_definition`.
@@ -3107,7 +3111,7 @@ fn step_at_head<S: Terms>(
 /// `crate::conv::unfold_lazily`, `crate::conv::unfold_height`.
 pub(crate) fn height<S: Terms>(kernel: &mut Kernel<'_, S>, value: &Value) -> Result<u32, Refusal> {
     match value.kind() {
-        ValueKind::Global(id, _, ..) => global_height(kernel, *id),
+        ValueKind::Global(id, ..) => global_height(kernel, *id),
         ValueKind::Fix(id, ..) => {
             let Some(data) = kernel.store.fix_data(*id) else {
                 return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));

@@ -2685,7 +2685,7 @@ fn closed_number<'r>(
                 }
             }
             // A constant takes no argument, so unfolding it runs no call.
-            glued @ Value::Unfold(UnfoldHead::Global(_, ..), _, _) if glued_constant(&glued) => {
+            glued @ Value::Unfold(UnfoldHead::Global(..), _, _) if glued_constant(&glued) => {
                 current = force_at(cx, glued, step)?;
                 depth = step;
             }
@@ -2711,7 +2711,7 @@ fn closed_number<'r>(
                     Value::Unfold(UnfoldHead::Global(id, levels), spine, glued),
                     step,
                 )?;
-                if matches!(unfolded, Value::Unfold(UnfoldHead::Global(_, ..), _, _)) {
+                if matches!(unfolded, Value::Unfold(UnfoldHead::Global(..), _, _)) {
                     return Ok(None);
                 }
                 current = unfolded;
@@ -2762,7 +2762,7 @@ fn is_closed<'r>(cx: &Cx<'r>, value: &Value<'r>, depth: u32) -> Result<bool, Cor
     Ok(match force_at_with(cx, *value, step, Unfolding::No)? {
         Value::Nat(_) | Value::Integer(..) => true,
         Value::Ctor(_, args) => args_closed(cx, &args, step)?,
-        Value::Unfold(UnfoldHead::Global(_, ..) | UnfoldHead::Fix(..), spine, _) => {
+        Value::Unfold(UnfoldHead::Global(..) | UnfoldHead::Fix(..), spine, _) => {
             match spine.as_slice() {
                 [] => true,
                 [Elim::App(args)] => args_closed(cx, args, step)?,
@@ -2775,7 +2775,7 @@ fn is_closed<'r>(cx: &Cx<'r>, value: &Value<'r>, depth: u32) -> Result<bool, Cor
 
 /// True for a glued global with nothing applied to it.
 fn glued_constant<'r>(value: &Value<'r>) -> bool {
-    matches!(value, Value::Unfold(UnfoldHead::Global(_, ..), spine, _) if spine.is_empty())
+    matches!(value, Value::Unfold(UnfoldHead::Global(..), spine, _) if spine.is_empty())
 }
 
 /// An argument of a builtin as a closed number, when it is one: forced, and
@@ -3025,7 +3025,7 @@ pub fn apply_at<'r>(
         Value::Unfold(head, mut spine, work) => {
             let fix = match &head {
                 UnfoldHead::Fix(id, _) => Some(*id),
-                UnfoldHead::Global(_, ..) | UnfoldHead::Local(_) => None,
+                UnfoldHead::Global(..) | UnfoldHead::Local(_) => None,
             };
             if args.is_empty() && is_call_already(cx, &fix, &spine) {
                 return Ok(Value::Unfold(head, spine, work));
@@ -3237,10 +3237,7 @@ fn call_gives_a_new_value<'r>(
     // A call through a variable, or a field of one, is read by the type of
     // its callee, whatever the signature holds.
     if let Some(Term::App(fun, _)) = cx.store.term(value)
-        && !matches!(
-            cx.store.term(fun),
-            Some(Term::Global(_, ..) | Term::Ctor(_))
-        )
+        && !matches!(cx.store.term(fun), Some(Term::Global(..) | Term::Ctor(_)))
     {
         let callee = eval_at(cx, env, fun, depth)?;
         let callee = force_at(cx, callee, depth)?;
@@ -3319,7 +3316,7 @@ pub fn callee_global<'r>(
                 return Ok(Some(*id));
             }
             // A path of fields on a definition: the definition is read.
-            Value::Unfold(UnfoldHead::Global(_, ..), spine, work)
+            Value::Unfold(UnfoldHead::Global(..), spine, work)
                 if spine.iter().all(|elim| matches!(elim, Elim::Proj(..))) =>
             {
                 current = work.get(cx, at)?;
@@ -3553,7 +3550,7 @@ fn hides_action_in<'r>(
     }
     // A definition that is no action is glued: a function is no action, and
     // a record is read by what it holds.
-    if matches!(value, Value::Unfold(UnfoldHead::Global(_, ..), spine, _) if spine.is_empty()) {
+    if matches!(value, Value::Unfold(UnfoldHead::Global(..), spine, _) if spine.is_empty()) {
         let forced = force_at(cx, *value, next)?;
         if matches!(
             forced,
@@ -3672,7 +3669,7 @@ fn code_in<'r>(cx: &Cx<'r>, value: &Value<'r>, depth: u32) -> Result<Code, CoreE
     // 2.15). A function is its code address. Any other value holds what
     // its value form holds: the name of a record of functions stands for
     // the record, and holds the actions it holds.
-    if matches!(value, Value::Unfold(UnfoldHead::Global(_, ..), spine, _) if spine.is_empty()) {
+    if matches!(value, Value::Unfold(UnfoldHead::Global(..), spine, _) if spine.is_empty()) {
         let forced = force_at(cx, *value, next)?;
         if matches!(
             forced,
@@ -3780,7 +3777,7 @@ fn arguments_stand<'r>(cx: &Cx<'r>, args: &[Value<'r>], depth: u32) -> Result<bo
             continue;
         };
         let stands = match &head {
-            UnfoldHead::Global(_, ..) => spine.is_empty(),
+            UnfoldHead::Global(..) => spine.is_empty(),
             UnfoldHead::Fix(id, _) => fix_is_waiting(cx, *id, &spine),
             // `force_at_with` reads through every binding.
             UnfoldHead::Local(_) => false,
@@ -6055,7 +6052,7 @@ pub fn force_written<'r>(
     let mut current = value;
     for _ in 0..MAX_DEPTH {
         match force_at_with(cx, current, depth, Unfolding::No)? {
-            Value::Unfold(UnfoldHead::Global(_, ..), spine, work) if spine.is_empty() => {
+            Value::Unfold(UnfoldHead::Global(..), spine, work) if spine.is_empty() => {
                 current = work.get(cx, depth)?;
             }
             other => return Ok(other),
@@ -6306,7 +6303,7 @@ pub fn force_borrowed<'a, 'r>(
         Value::Unfold(head, spine, _) => {
             let waiting = match head {
                 UnfoldHead::Fix(id, _) => fix_is_waiting(cx, *id, spine),
-                UnfoldHead::Global(_, ..) | UnfoldHead::Local(_) => false,
+                UnfoldHead::Global(..) | UnfoldHead::Local(_) => false,
             };
             let written = read_as_written(cx, head, spine, unfolding, depth)?;
             waiting || written || unfolding == Unfolding::No
@@ -6356,7 +6353,7 @@ fn force_loop<'r>(
                 // is nothing to compute until it is called.
                 let waiting = match &head {
                     UnfoldHead::Fix(id, _) => fix_is_waiting(cx, *id, &spine),
-                    UnfoldHead::Global(_, ..) | UnfoldHead::Local(_) => false,
+                    UnfoldHead::Global(..) | UnfoldHead::Local(_) => false,
                 };
                 let written = read_as_written(cx, &head, &spine, unfolding, step)?;
                 if waiting || written || unfolding == Unfolding::No {
@@ -6954,7 +6951,7 @@ mod tests {
         // body is read from then on.
         assert!(matches!(
             seven_of(&cx, forward),
-            Ok(Value::Rigid(Head::Global(_, ..), _))
+            Ok(Value::Rigid(Head::Global(..), _))
         ));
         assert_eq!(cx.signature_mut().set_global_body(later, seven), Ok(()));
         assert!(matches!(

@@ -1096,5 +1096,5 @@ fn is_integer_type<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<b
         return Ok(false);
     };
     let normal = whnf(kernel, ty)?;
-    Ok(matches!(normal.kind(), ValueKind::Global(id, _, ..) if *id == integer))
+    Ok(matches!(normal.kind(), ValueKind::Global(id, ..) if *id == integer))
 }

@@ -968,7 +968,7 @@ fn metas_of_term(cx: &Cx, term: TermId, found: &mut Vec<MetaId>) {
     };
     match node {
         Term::Var(_)
-        | Term::Global(_, ..)
+        | Term::Global(..)
         | Term::TypeCon(_)
         | Term::Ctor(_)
         | Term::Sort(..)

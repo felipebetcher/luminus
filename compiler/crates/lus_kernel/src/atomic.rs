@@ -490,7 +490,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
             Term::Meta(_) | Term::MetaIn(..) => Err(self.refuse(at, Why::Meta)),
             // A name, a literal, a type and a proof run nothing.
             Term::Var(_)
-            | Term::Global(_, ..)
+            | Term::Global(..)
             | Term::TypeCon(_)
             | Term::Ctor(_)
             | Term::Sort(..)
@@ -703,7 +703,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
             }
             Some(Term::TypeCon(_) | Term::Decided(_)) => return Ok(()),
             Some(Term::Ctor(_)) => return self.built(cx, fun, &args, scale, state, at),
-            Some(Term::Global(_, ..)) => {}
+            Some(Term::Global(..)) => {}
             _ => self.walk(cx, fun, scale, state)?,
         }
         let (telescope, closure, kind) = self.head(cx, fun, at)?;

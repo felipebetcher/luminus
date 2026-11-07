@@ -110,7 +110,7 @@ pub fn zonk_at<'r>(
     match node {
         // Nothing of these holds a term or a meta.
         Term::Var(_)
-        | Term::Global(_, ..)
+        | Term::Global(..)
         | Term::TypeCon(_)
         | Term::Ctor(_)
         | Term::Sort(..)
@@ -669,7 +669,7 @@ fn unsolved_in_value<'r>(cx: &Cx<'r>, value: &Value<'r>, rec: u32) -> Option<Met
     match value {
         Value::Rigid(head, spine) => {
             let inside = match head {
-                Head::Var(_) | Head::Global(_, ..) => None,
+                Head::Var(_) | Head::Global(..) => None,
                 Head::Fix(id, env) => unsolved_in_closed_fix(cx, *id, env, next),
                 Head::Bound(_, env) => unsolved_in_env(cx, env, next),
                 // The goal is a term of this store, and `zonk` goes into it,
@@ -704,7 +704,7 @@ fn unsolved_in_value<'r>(cx: &Cx<'r>, value: &Value<'r>, rec: u32) -> Option<Met
         },
         Value::Unfold(head, spine, work) => {
             let inside = match head {
-                UnfoldHead::Global(_, ..) => None,
+                UnfoldHead::Global(..) => None,
                 UnfoldHead::Fix(id, env) => unsolved_in_closed_fix(cx, *id, env, next),
                 UnfoldHead::Local(level) => crate::eval::local_value(cx, *level, work, next)
                     .ok()

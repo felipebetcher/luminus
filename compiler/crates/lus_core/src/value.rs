@@ -238,7 +238,7 @@ impl Value<'_> {
     /// `crate::arith::translate::identities`.
     pub(crate) fn identity(&self) -> Option<Identity> {
         let (tag, a, b, c, spine) = match self {
-            Value::Rigid(Head::Var(_) | Head::Global(_, ..) | Head::Decided(_), spine)
+            Value::Rigid(Head::Var(_) | Head::Global(..) | Head::Decided(_), spine)
                 if spine.is_empty() =>
             {
                 return None;

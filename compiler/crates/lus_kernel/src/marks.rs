@@ -1117,7 +1117,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
             Some(
                 Term::Var(_)
                 | Term::Proj(..)
-                | Term::Global(_, ..)
+                | Term::Global(..)
                 | Term::Tuple(..)
                 | Term::Decided(_)
                 | Term::Ctor(_)

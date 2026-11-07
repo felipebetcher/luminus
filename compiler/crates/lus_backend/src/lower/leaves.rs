@@ -420,7 +420,7 @@ impl<'r> Leaves<'r> {
     ) -> Result<Option<(bool, Ty)>, LeafError> {
         let mut ask = Ask { cx, levels, names };
         let forced = force(ask.cx, *ty)?;
-        let Value::Rigid(Head::Global(_, ..), spine) = &forced else {
+        let Value::Rigid(Head::Global(..), spine) = &forced else {
             return Ok(None);
         };
         match self.declared_of(&forced) {
@@ -993,7 +993,7 @@ impl<'r> Leaves<'r> {
         ask: &mut Ask<'_, 'r>,
         forced: &Value<'r>,
     ) -> Result<Option<Ty>, LeafError> {
-        let Value::Rigid(Head::Global(_, ..), spine) = forced else {
+        let Value::Rigid(Head::Global(..), spine) = forced else {
             return Ok(None);
         };
         if self.declared_of(forced) != Some(Declared::Integer) {

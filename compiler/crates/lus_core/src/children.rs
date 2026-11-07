@@ -550,7 +550,7 @@ pub fn running_parts<S: Terms + ?Sized>(
     let terms = |range, held: bool| store.terms(range).iter().map(move |&part| (part, held));
     Ok(match node {
         Term::Var(_)
-        | Term::Global(_, ..)
+        | Term::Global(..)
         | Term::TypeCon(_)
         | Term::Ctor(_)
         | Term::Meta(_)

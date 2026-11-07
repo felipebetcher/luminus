@@ -149,7 +149,7 @@ pub(crate) fn mentions<S: Terms>(
                     if erased.get(place).copied().unwrap_or(false) {
                         continue;
                     }
-                    if builds && matches!(store.term(arg), Some(Term::Global(_, ..))) {
+                    if builds && matches!(store.term(arg), Some(Term::Global(..))) {
                         continue;
                     }
                     todo.push((arg, scope.clone()));
@@ -208,7 +208,7 @@ pub(crate) fn mentions<S: Terms>(
             }
             Term::Tuple(_, fields) => {
                 for &field in store.terms(fields) {
-                    if !matches!(store.term(field), Some(Term::Global(_, ..))) {
+                    if !matches!(store.term(field), Some(Term::Global(..))) {
                         todo.push((field, scope.clone()));
                     }
                 }
@@ -282,7 +282,7 @@ fn closed_path<S: Terms>(kernel: &Kernel<'_, S>, term: TermId) -> bool {
     loop {
         match kernel.store.term(at) {
             Some(Term::Proj(base, _, _)) => at = base,
-            Some(Term::Global(_, ..)) => return true,
+            Some(Term::Global(..)) => return true,
             _ => return false,
         }
     }

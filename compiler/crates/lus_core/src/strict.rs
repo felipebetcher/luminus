@@ -1192,7 +1192,7 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
             }
             // A global is closed, so its class is the same wherever it is
             // written.
-            Term::Global(_, ..) => {
+            Term::Global(..) => {
                 let value = eval::eval(self.cx, &Env::empty(), ty)?;
                 let class = class_of(self.cx, Locals::closed_in(self.cx), &value)?;
                 Ok(Some(class.counts_as()))
@@ -1680,7 +1680,7 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
                     Value::Lam(_) | Value::Unfold(UnfoldHead::Fix(..), _, _) => {
                         self.apply_tail(other, args)
                     }
-                    Value::Rigid(Head::Global(_, ..), ref spine) if spine.is_empty() => {
+                    Value::Rigid(Head::Global(..), ref spine) if spine.is_empty() => {
                         self.apply_tail(other, args)
                     }
                     stuck => Err(Stop::Stuck(self.stuck_at(&stuck)?)),
@@ -2131,7 +2131,7 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
                         value = self.eliminate(value, elim)?;
                     }
                     current = value;
-                    if !matches!(current, Value::Unfold(UnfoldHead::Global(_, ..), _, _)) {
+                    if !matches!(current, Value::Unfold(UnfoldHead::Global(..), _, _)) {
                         return Ok(current);
                     }
                 }
@@ -2162,7 +2162,7 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
                 // A float literal and a vector literal are value forms, made
                 // already: neither is called again, so its steps are counted
                 // once (`lang.md` 2.11 and 2.15).
-                Value::Rigid(Head::Global(_, ..), _)
+                Value::Rigid(Head::Global(..), _)
                     if crate::float::literal_call(self.cx, &current, 0)?
                         || crate::simd::literal_call(self.cx, &current, 0)? =>
                 {
@@ -2278,10 +2278,8 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
             Value::Unfold(UnfoldHead::Fix(id, made_in), spine, _) if spine.is_empty() => {
                 self.captures_of_fix(id, &made_in, todo)
             }
-            Value::Unfold(UnfoldHead::Global(_, ..), spine, _) if spine.is_empty() => Ok(()),
-            Value::Rigid(Head::Global(_, ..) | Head::Decided(_), spine) if spine.is_empty() => {
-                Ok(())
-            }
+            Value::Unfold(UnfoldHead::Global(..), spine, _) if spine.is_empty() => Ok(()),
+            Value::Rigid(Head::Global(..) | Head::Decided(_), spine) if spine.is_empty() => Ok(()),
             Value::Ctor(id, args) => {
                 for field in self.running_fields(id, &args)? {
                     todo.push(Look::Form(field));
@@ -2650,7 +2648,7 @@ fn free_reads<'r>(cx: &Cx<'r>, roots: Vec<(TermId, u32)>, depth: Lvl) -> Result<
                 Some(Term::Var(ix)) => whole(ix.0, under, &mut found),
                 Some(Term::Meta(meta)) => scope(meta, &mut found),
                 Some(
-                    Term::Global(_, ..)
+                    Term::Global(..)
                     | Term::TypeCon(_)
                     | Term::Ctor(_)
                     | Term::Sort(..)
@@ -3137,7 +3135,7 @@ fn free_variables_by<'r>(
                 Some(Term::Var(ix)) => note(ix.0, under, &mut found),
                 Some(Term::Meta(meta)) => scope(meta, &mut found),
                 Some(
-                    Term::Global(_, ..)
+                    Term::Global(..)
                     | Term::TypeCon(_)
                     | Term::Ctor(_)
                     | Term::Sort(..)

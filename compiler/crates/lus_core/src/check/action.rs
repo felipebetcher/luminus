@@ -459,7 +459,7 @@ pub fn runs_an_action<'r>(
         // A field that is the bare name of a definition is held, not run:
         // an instance of a trait is a value form, and no action (`lang.md`
         // 2.15 and 4.7).
-        if held && matches!(store.term(part), Some(Term::Global(_, ..))) {
+        if held && matches!(store.term(part), Some(Term::Global(..))) {
             continue;
         }
         let inner = typed_under(cx, env, node, at, binders, next)?;

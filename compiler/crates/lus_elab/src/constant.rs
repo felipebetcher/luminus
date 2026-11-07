@@ -407,7 +407,7 @@ fn is_value_form<'r>(ctx: &Ctx<'_, 'r>, term: TermId) -> bool {
                 | Term::Str(_)
                 | Term::Lam(..)
                 | Term::Ctor(_)
-                | Term::Global(_, ..)
+                | Term::Global(..)
         )
     )
 }
@@ -821,7 +821,7 @@ fn is_key_form<'r>(ctx: &mut Ctx<'_, 'r>, term: TermId) -> Elab<'r, bool> {
             | Term::Nat(_)
             | Term::Str(_)
             | Term::Lam(..)
-            | Term::Global(_, ..)
+            | Term::Global(..)
             | Term::Ctor(_)
             | Term::TypeCon(_)
             | Term::Sort(..)

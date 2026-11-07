@@ -903,7 +903,7 @@ fn computed_within<'r>(cx: &Cx<'r>, value: Value<'r>, rec: u32) -> Result<Value<
     let mut current = value;
     for step in 0..MAX_UNFOLDINGS {
         let work = match &current {
-            Value::Unfold(UnfoldHead::Global(_, ..), _, work) => work,
+            Value::Unfold(UnfoldHead::Global(..), _, work) => work,
             Value::Unfold(UnfoldHead::Fix(..), spine, work) if !spine.is_empty() => work,
             _ => return Ok(written),
         };
@@ -919,7 +919,7 @@ fn computed_within<'r>(cx: &Cx<'r>, value: Value<'r>, rec: u32) -> Result<Value<
             // A call as the source writes it has one list of arguments and
             // nothing waiting on it. A `match` waiting on a call is read on:
             // it is stuck only where that call is.
-            Value::Unfold(UnfoldHead::Global(_, ..), spine, _)
+            Value::Unfold(UnfoldHead::Global(..), spine, _)
                 if matches!(spine.as_slice(), [Elim::App(_)]) =>
             {
                 if kept_written(cx, &next) || cells_of(cx, &next, at)?.is_some() {
@@ -928,7 +928,7 @@ fn computed_within<'r>(cx: &Cx<'r>, value: Value<'r>, rec: u32) -> Result<Value<
                 written = next;
             }
             Value::Unfold(..) => {}
-            Value::Rigid(Head::Var(_) | Head::Global(_, ..), spine)
+            Value::Rigid(Head::Var(_) | Head::Global(..), spine)
                 if !spine.iter().any(|elim| matches!(elim, Elim::Match(..))) =>
             {
                 return Ok(next);

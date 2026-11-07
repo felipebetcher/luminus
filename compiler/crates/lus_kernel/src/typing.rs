@@ -3639,7 +3639,7 @@ pub fn is_value_form<S: Terms>(
             | Term::Nat(_)
             | Term::Str(_)
             | Term::Lam(..)
-            | Term::Global(_, ..)
+            | Term::Global(..)
             | Term::Ctor(_)
             | Term::TypeCon(_)
             | Term::Sort(..)

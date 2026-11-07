@@ -202,7 +202,7 @@ impl<'r> TypeKeys<'r> {
         // environment of its own, so the call reads the same under the
         // placeholder as what it unfolds to.
         let as_written = match ty {
-            Value::Unfold(UnfoldHead::Global(_, ..), ..) => quoted(cx, ty)?,
+            Value::Unfold(UnfoldHead::Global(..), ..) => quoted(cx, ty)?,
             _ => written,
         };
         // The placeholder is a variable nothing defines. A local definition
@@ -459,7 +459,7 @@ fn free_in<'r>(
             }
             Ok(())
         }
-        Term::Global(_, ..)
+        Term::Global(..)
         | Term::TypeCon(_)
         | Term::Ctor(_)
         | Term::Meta(_)
@@ -588,7 +588,7 @@ pub(crate) fn children(
         Term::Const(written, value) => todo.extend([written, value]),
         Term::Cast(parts) | Term::Ap(parts) => terms(parts, todo),
         Term::Var(_)
-        | Term::Global(_, ..)
+        | Term::Global(..)
         | Term::TypeCon(_)
         | Term::Ctor(_)
         | Term::Meta(_)

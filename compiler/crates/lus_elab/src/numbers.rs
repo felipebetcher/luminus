@@ -357,7 +357,7 @@ pub fn number_arguments<'r>(
 fn closed_no_machine<'r>(ctx: &mut Ctx<'_, 'r>, ty: TermId) -> Elab<'r, bool> {
     match ctx.cx().store().term(ty) {
         Some(Term::Sort(..)) => Ok(true),
-        Some(Term::Global(_, ..) | Term::TypeCon(_)) => {
+        Some(Term::Global(..) | Term::TypeCon(_)) => {
             let value = ctx.eval_in(&lus_core::value::Env::empty(), ty)?;
             Ok(number_of(ctx, &value)?.is_some())
         }

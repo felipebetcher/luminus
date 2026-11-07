@@ -1227,10 +1227,10 @@ fn names_below<'r>(
             };
             head || in_spine(&spine)?
         }
-        Value::Rigid(Head::Global(_, ..), spine) => in_spine(&spine)?,
+        Value::Rigid(Head::Global(..), spine) => in_spine(&spine)?,
         Value::Rigid(Head::Form(form), spine) => any(&form.values())? || in_spine(&spine)?,
         Value::Rigid(..) | Value::Flex(..) => true,
-        Value::Unfold(UnfoldHead::Global(_, ..), spine, _) => in_spine(&spine)?,
+        Value::Unfold(UnfoldHead::Global(..), spine, _) => in_spine(&spine)?,
         Value::Unfold(..) => true,
         // An index counts here: a value of it may make an equation that
         // stopped equal, and the unification go on (`lang.md` 2.10).
@@ -1293,7 +1293,7 @@ fn highest<'r>(value: &Value<'r>, rec: u32) -> Result<u32, CoreError> {
                 Head::Form(form) => all(&form.values())?,
                 Head::Cast(cast) => all(&[cast.from, cast.to, cast.eq, cast.value])?,
                 Head::Ap(ap) => all(&[ap.family, ap.left, ap.right, ap.eq])?,
-                Head::Global(_, ..) | Head::Decided(_) => 0,
+                Head::Global(..) | Head::Decided(_) => 0,
             };
             head.max(spine(waits)?)
         }
@@ -1302,7 +1302,7 @@ fn highest<'r>(value: &Value<'r>, rec: u32) -> Result<u32, CoreError> {
             let head = match head {
                 UnfoldHead::Local(level) => level.0.saturating_add(1),
                 UnfoldHead::Fix(_, held) => env(held)?,
-                UnfoldHead::Global(_, ..) => 0,
+                UnfoldHead::Global(..) => 0,
             };
             head.max(spine(waits)?)
         }
@@ -1555,7 +1555,7 @@ fn inside<'r>(
     let parts: Vec<Value> = match force_at(cx, *big, next)? {
         Value::TypeCon(_, parts) | Value::Ctor(_, parts) => parts.to_vec(),
         Value::Array(parts) => vec![parts.0, parts.1],
-        Value::Rigid(Head::Var(_) | Head::Global(_, ..), spine) => spine
+        Value::Rigid(Head::Var(_) | Head::Global(..), spine) => spine
             .iter()
             .filter_map(|elim| match elim {
                 Elim::App(args) => Some(args.to_vec()),

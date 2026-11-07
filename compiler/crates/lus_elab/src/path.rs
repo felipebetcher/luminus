@@ -505,7 +505,7 @@ fn is_path<'r>(ctx: &Ctx<'_, 'r>, term: TermId, depth: u32) -> bool {
         return false;
     }
     match ctx.cx().store().term(term) {
-        Some(Term::Var(_) | Term::Global(_, ..)) => true,
+        Some(Term::Var(_) | Term::Global(..)) => true,
         Some(Term::Proj(base, ..)) => is_path(ctx, base, depth.saturating_add(1)),
         _ => false,
     }

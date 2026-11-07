@@ -591,7 +591,7 @@ fn an_opaque_global_stays_rigid() {
     let value = ok(eval(&cx, &Env::empty(), term));
     let forced = ok(force(&cx, value));
     assert!(
-        matches!(forced, Value::Rigid(Head::Global(_, ..), _)),
+        matches!(forced, Value::Rigid(Head::Global(..), _)),
         "{forced:?}"
     );
     // Its body is never reached, however hard a caller looks.
@@ -1034,7 +1034,7 @@ fn the_nat_of_u64_rule_reads_a_fixed_integer_as_a_number() {
     let mut cx = unary.b.take_cx(&region);
     let value = ok(eval(&cx, &Env::empty(), term));
     assert!(
-        matches!(value, Value::Rigid(Head::Global(_, ..), _)),
+        matches!(value, Value::Rigid(Head::Global(..), _)),
         "{value:?}"
     );
     assert_eq!(

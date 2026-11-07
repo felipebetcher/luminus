@@ -254,7 +254,7 @@ pub(crate) fn parts_into<S: Terms>(
             );
         }
         Term::Var(_)
-        | Term::Global(_, ..)
+        | Term::Global(..)
         | Term::TypeCon(_)
         | Term::Ctor(_)
         | Term::Meta(_)
@@ -549,7 +549,7 @@ fn facts_of<S: Terms>(store: &S, signature: &Signature, body: TermId) -> Option<
             }
             continue;
         }
-        let global = |part: TermId| matches!(store.term(part), Some(Term::Global(_, ..)));
+        let global = |part: TermId| matches!(store.term(part), Some(Term::Global(..)));
         parts_into(store, signature, term, &mut parts)?;
         // A decided hole mentions what its goal and its hypotheses mention,
         // and nothing else (`lang.md` 3.1): the proof term after them is not
@@ -1366,7 +1366,7 @@ pub fn projection_in<S: Terms>(
             return Err(kernel.refuse(at, Why::Ending(kernel.global)));
         }
     }
-    Ok(matches!(kernel.store.term(base), Some(Term::Global(_, ..))))
+    Ok(matches!(kernel.store.term(base), Some(Term::Global(..))))
 }
 
 /// True when the global given as the argument at `place` of the
@@ -2340,7 +2340,7 @@ impl<'w, S: Terms> Pieces<'w, S> {
         let malformed = self.refuse(term, Why::Malformed);
         let node = self.store.term(term).ok_or(malformed)?;
         match node {
-            Term::Var(_) | Term::Global(_, ..) => {
+            Term::Var(_) | Term::Global(..) => {
                 if let Some(callee) = self.callee(node) {
                     self.sites.push(Site {
                         callee,

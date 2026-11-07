@@ -2605,7 +2605,7 @@ fn is_written_value_form<'r>(ctx: &Ctx<'_, 'r>, term: TermId) -> bool {
                 | Term::Str(_)
                 | Term::Lam(..)
                 | Term::Ctor(_)
-                | Term::Global(_, ..)
+                | Term::Global(..)
                 | Term::TypeCon(_)
         )
     )

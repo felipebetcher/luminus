@@ -648,7 +648,7 @@ fn rebind<'r>(
 /// Whether a term is a path: a local or a global, and fields of it.
 fn is_path<'r>(ctx: &Ctx<'_, 'r>, term: TermId) -> bool {
     match ctx.cx().store().term(term) {
-        Some(Term::Var(_) | Term::Global(_, ..)) => true,
+        Some(Term::Var(_) | Term::Global(..)) => true,
         Some(Term::Proj(base, ..)) => is_path(ctx, base),
         _ => false,
     }
@@ -785,9 +785,9 @@ fn stable<'r>(value: &Value<'r>, rec: u32) -> bool {
         })
     };
     match value {
-        Value::Rigid(Head::Var(_) | Head::Global(_, ..), spine) => spine_stable(spine),
+        Value::Rigid(Head::Var(_) | Head::Global(..), spine) => spine_stable(spine),
         Value::Rigid(Head::Form(form), spine) => all(&form.values()) && spine_stable(spine),
-        Value::Unfold(lus_core::value::UnfoldHead::Global(_, ..), spine, _) => spine_stable(spine),
+        Value::Unfold(lus_core::value::UnfoldHead::Global(..), spine, _) => spine_stable(spine),
         Value::Ctor(_, args) | Value::TypeCon(_, args) => all(args),
         Value::Nat(_) | Value::Integer(..) | Value::Str(_) | Value::Sort(..) => true,
         _ => false,
@@ -1583,7 +1583,7 @@ fn shape_of<'r>(value: &Value<'r>) -> Option<Shape> {
 fn arguments<'r>(value: &Value<'r>) -> Option<Vec<Value<'r>>> {
     match value {
         Value::TypeCon(_, args) | Value::Ctor(_, args) => Some(args.to_vec()),
-        Value::Rigid(Head::Global(_, ..), spine) => match spine.as_slice() {
+        Value::Rigid(Head::Global(..), spine) => match spine.as_slice() {
             [Elim::App(args)] => Some(args.to_vec()),
             _ => None,
         },

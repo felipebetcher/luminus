@@ -1184,7 +1184,7 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
             self.push(frame)?;
         }
         match value.kind() {
-            ValueKind::Global(id, _, ..) => self.global(*id),
+            ValueKind::Global(id, ..) => self.global(*id),
             ValueKind::Fix(id, env, _) => {
                 let itself = Value::new(ValueKind::Fix(*id, env.clone(), Few::new()));
                 match self.kernel.store.fix_data(*id) {
@@ -1313,7 +1313,7 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
         if let Some(erased) = self.known_erased(written, term) {
             return Ok(erased);
         }
-        let alone = matches!(self.kernel.store.term(term), Some(Term::Global(_, ..)));
+        let alone = matches!(self.kernel.store.term(term), Some(Term::Global(..)));
         let cx = self.cx;
         let class = apart(self.kernel, |kernel| class::class_of(kernel, cx, ty))?;
         let erased = class == Class4::Zero;
@@ -1332,7 +1332,7 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
             return Some(true);
         }
         match self.kernel.store.term(term) {
-            Some(Term::Global(_, ..)) => self.classes.get(&term).copied(),
+            Some(Term::Global(..)) => self.classes.get(&term).copied(),
             _ => None,
         }
     }

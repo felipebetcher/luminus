@@ -120,7 +120,8 @@ pub(crate) fn words_against_numbers<S: Terms>(
         builtins.type_con(Known::PreludeNatural),
         builtins.type_con(Known::PreludeInteger),
     );
-    let word = |value: &Value| matches!(value.kind(), ValueKind::Global(id, _, ..) if Some(*id) == integer);
+    let word =
+        |value: &Value| matches!(value.kind(), ValueKind::Global(id, ..) if Some(*id) == integer);
     let number = |value: &Value| matches!(value.kind(), ValueKind::TypeCon(id, _) if Some(*id) == nat || Some(*id) == int);
     let of = whnf(kernel, of)?;
     let other_of = whnf(kernel, other_of)?;
@@ -743,7 +744,7 @@ fn former_of<S: Terms>(kernel: &Kernel<'_, S>, ty: &Value) -> Option<Former> {
         ValueKind::Sort(..) => Former::Sort,
         ValueKind::TupleTy(..) => Former::Tuple,
         ValueKind::Array(..) => Former::Array,
-        ValueKind::Global(id, _, ..) => {
+        ValueKind::Global(id, ..) => {
             let decl = kernel.signature.global(*id)?;
             if decl.kind != GlobalKind::Extern || decl.body().is_some() {
                 return None;

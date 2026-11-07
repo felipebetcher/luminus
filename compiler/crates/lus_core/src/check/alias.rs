@@ -579,7 +579,7 @@ impl Walk<'_> {
             Term::Var(Ix(ix)) => self.var(ix),
             // A type holds nothing that runs, and a closed value nothing of
             // a parameter.
-            Term::Global(_, ..)
+            Term::Global(..)
             | Term::TypeCon(_)
             | Term::Ctor(_)
             | Term::Meta(_)

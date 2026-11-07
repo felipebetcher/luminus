@@ -8640,7 +8640,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
                     },
                 }
             }
-            Term::Integer(..) | Term::Str(_) | Term::Global(_, ..) | Term::Ctor(_) => true,
+            Term::Integer(..) | Term::Str(_) | Term::Global(..) | Term::Ctor(_) => true,
             Term::Const(..) => true,
             Term::Proj(base, _, _) => {
                 self.computes_nothing(seen, held, keys, base, depth, rec + 1)?
@@ -8903,7 +8903,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             {
                 true
             }
-            Some(Term::Global(_, ..)) => self.declared_zero(ty),
+            Some(Term::Global(..)) => self.declared_zero(ty),
             _ => false,
         }
     }

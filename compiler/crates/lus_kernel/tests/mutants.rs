@@ -1953,7 +1953,7 @@ fn liftable(store: &TermStore, term: TermId) -> bool {
         Some(
             Term::Var(_)
             | Term::Decided(_)
-            | Term::Global(_, ..)
+            | Term::Global(..)
             | Term::TypeCon(_)
             | Term::Ctor(_)
             | Term::Nat(_)
@@ -1986,7 +1986,7 @@ fn lifted(store: &mut TermStore, term: TermId, by: u32, under: u32) -> Option<Te
         Term::Var(ix) if ix.0 >= under => Term::Var(Ix(ix.0 + by)),
         Term::Var(_)
         | Term::Decided(_)
-        | Term::Global(_, ..)
+        | Term::Global(..)
         | Term::TypeCon(_)
         | Term::Ctor(_)
         | Term::Nat(_)
@@ -2309,7 +2309,7 @@ fn index_parts(store: &TermStore, branch: &lus_core::term::BranchData) -> Option
 /// with no variable, so that [`moved`] can read it in another scope.
 fn movable(store: &TermStore, term: TermId) -> bool {
     match store.term(term) {
-        Some(Term::Var(_) | Term::Global(_, ..) | Term::TypeCon(_) | Term::Ctor(_))
+        Some(Term::Var(_) | Term::Global(..) | Term::TypeCon(_) | Term::Ctor(_))
         | Some(Term::Nat(_) | Term::Integer(IntegerType::U64, _) | Term::Str(_) | Term::Sort(..)) => {
             true
         }

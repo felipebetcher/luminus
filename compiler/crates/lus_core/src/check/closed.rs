@@ -341,11 +341,11 @@ fn mentions<'r>(cx: &Cx<'r>, term: TermId) -> Result<(Vec<GlobalId>, bool), Core
         let held = |child: TermId| match node {
             Term::App(head, args) if matches!(store.term(head), Some(Term::Ctor(_))) => {
                 store.terms(args).contains(&child)
-                    && matches!(store.term(child), Some(Term::Global(_, ..)))
+                    && matches!(store.term(child), Some(Term::Global(..)))
             }
             Term::Tuple(_, fields) => {
                 store.terms(fields).contains(&child)
-                    && matches!(store.term(child), Some(Term::Global(_, ..)))
+                    && matches!(store.term(child), Some(Term::Global(..)))
             }
             _ => false,
         };
@@ -1058,7 +1058,7 @@ impl<'r> Walk<'_, 'r> {
         // A call through a value whose type acts is no term, whatever its
         // head: it never reduces and runs as written (rule 6 of `lang.md`
         // 1.3, and 2.15).
-        let acts = !is_ctor && !matches!(node, Term::Global(_, ..)) && {
+        let acts = !is_ctor && !matches!(node, Term::Global(..)) && {
             let callee = eval_at(self.cx, self.locals.env(), fun, rec)?;
             let named = crate::eval::callee_global(self.cx, callee, rec)?;
             let locals = &self.locals;

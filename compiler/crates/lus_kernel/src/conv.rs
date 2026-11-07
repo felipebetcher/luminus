@@ -756,7 +756,7 @@ fn unfold_height<S: Terms>(
 /// True when `value` is a call of `replicate` or `update`.
 fn kept_head<S: Terms>(kernel: &Kernel<'_, S>, value: &Value) -> bool {
     let builtins = kernel.signature.builtins();
-    matches!(value.kind(), ValueKind::Global(id, _, ..)
+    matches!(value.kind(), ValueKind::Global(id, ..)
         if builtins.global(Known::PreludeReplicate) == Some(*id) || builtins.global(Known::PreludeUpdate) == Some(*id))
 }
 

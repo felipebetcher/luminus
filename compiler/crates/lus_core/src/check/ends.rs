@@ -371,7 +371,7 @@ fn walk_in(
                 return Ok(Some(origin));
             }
             for &item in store.terms(items) {
-                if held && matches!(store.term(item), Some(Term::Global(_, ..))) {
+                if held && matches!(store.term(item), Some(Term::Global(..))) {
                     continue;
                 }
                 let inner = held && record(item);

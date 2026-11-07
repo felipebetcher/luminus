@@ -3080,7 +3080,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
             )),
             // The walk of aliases stops at another global only on a cycle,
             // which no checked program has.
-            (GlobalKind::Def, _, Some((_, Term::Global(_, ..)))) => Err(internal(
+            (GlobalKind::Def, _, Some((_, Term::Global(..)))) => Err(internal(
                 origin,
                 "a definition that names itself through its aliases",
             )),

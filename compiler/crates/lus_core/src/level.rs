@@ -244,7 +244,8 @@ impl LevelGraph {
     }
 
     /// The lowest level (`lang.md` 1.4): every level is at least it. It is
-    /// made at the first call and is the same at every later one.
+    /// made at the first call and is the same at every later one. The
+    /// content of an invariant is put at it (`lang.md` 4.8).
     ///
     /// # Cost
     ///
@@ -252,7 +253,7 @@ impl LevelGraph {
     ///
     /// # Called by
     ///
-    /// `lus_elab::top::declare`, for the content of `Invariant`.
+    /// `lus_elab::top::declare`.
     pub fn bottom(&mut self) -> LevelId {
         match self.bottom {
             Some(bottom) => bottom,
@@ -282,20 +283,6 @@ impl LevelGraph {
     /// Every constraint, in the order it was added.
     pub fn edges(&self) -> &[LevelEdge] {
         &self.edges
-    }
-
-    /// The constraints that leave `level`, in the order they were added.
-    ///
-    /// # Called by
-    ///
-    /// [`crate::instance::closes_cycle`].
-    pub fn leaving(&self, level: LevelId) -> impl Iterator<Item = &LevelEdge> {
-        self.out
-            .get(level.index() as usize)
-            .map(Vec::as_slice)
-            .unwrap_or(&[])
-            .iter()
-            .filter_map(|&place| self.edges.get(place as usize))
     }
 
     /// Accepts the program when no cycle of the graph goes through a `<`

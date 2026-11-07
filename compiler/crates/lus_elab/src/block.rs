@@ -1251,7 +1251,7 @@ pub(crate) fn settled<'r>(
         Value::Rigid(head, spine) => {
             let below = match head {
                 Head::Var(level) => *level < depth,
-                Head::Global(_, ..) => true,
+                Head::Global(..) => true,
                 _ => false,
             };
             if !below {
@@ -1661,8 +1661,8 @@ fn copies<'r>(value: &Value<'r>, depth: Lvl) -> bool {
             *level < depth && spine.is_empty()
         }
         // A top-level definition read whole is a constant.
-        Value::Rigid(lus_core::value::Head::Global(_, ..), spine)
-        | Value::Unfold(lus_core::value::UnfoldHead::Global(_, ..), spine, _) => spine.is_empty(),
+        Value::Rigid(lus_core::value::Head::Global(..), spine)
+        | Value::Unfold(lus_core::value::UnfoldHead::Global(..), spine, _) => spine.is_empty(),
         Value::Integer(..) | Value::Nat(_) | Value::Str(_) => true,
         Value::Sort(..) | Value::TypeCon(..) | Value::Pi(..) | Value::TupleTy(..) => true,
         Value::Ctor(_, items) | Value::Tuple(_, items) => {

@@ -562,7 +562,7 @@ pub(crate) fn computes_to_action<S: Terms>(
     while let Some(at) = todo.pop() {
         let normal = whnf(kernel, &at)?;
         match normal.kind() {
-            ValueKind::Global(id, _, ..) if kernel.is_action(*id) => return Ok(true),
+            ValueKind::Global(id, ..) if kernel.is_action(*id) => return Ok(true),
             ValueKind::Ctor(_, fields) | ValueKind::Tuple(fields) => {
                 todo.extend(fields.iter().cloned());
             }
@@ -786,7 +786,7 @@ pub(crate) fn acts_through<S: Terms>(
 ) -> Result<bool, Refusal> {
     if cx.position() == Position::Erased
         || matches!(kind, Some(Kind::Erased | Kind::Tracked))
-        || matches!(kernel.store.term(fun), Some(Term::Global(_, ..)))
+        || matches!(kernel.store.term(fun), Some(Term::Global(..)))
         || off_a_local_held_at_zero(kernel, cx, fun)
     {
         return Ok(false);

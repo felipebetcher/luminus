@@ -2655,7 +2655,7 @@ fn answers<'r>(
         // A token of a declared former is no tuple and no built-in mark of a
         // frame, whatever the request leaves open.
         (
-            Value::TypeCon(..) | Value::Rigid(Head::Global(_, ..), _),
+            Value::TypeCon(..) | Value::Rigid(Head::Global(..), _),
             Value::TupleTy(..) | Value::Rigid(Head::Form(_), _),
         ) => Ok(Answer::No),
         // A declared type, a type with constructors and a tuple type are
@@ -2672,7 +2672,7 @@ fn answers<'r>(
         // is, is of no former, and no tuple, whatever the request leaves
         // open.
         (
-            Value::TypeCon(..) | Value::Rigid(Head::Global(_, ..), _) | Value::TupleTy(..),
+            Value::TypeCon(..) | Value::Rigid(Head::Global(..), _) | Value::TupleTy(..),
             Value::Rigid(Head::Var(_), _),
         ) => Ok(Answer::No),
         // Two tuple types of other numbers of fields are two types, whatever
@@ -2730,7 +2730,7 @@ fn may_answer(asked: Former, held: Former) -> bool {
 fn former_kind<'r>(ty: &Value<'r>) -> Option<u8> {
     match ty {
         Value::TypeCon(..) => Some(0),
-        Value::Rigid(Head::Global(_, ..), _) => Some(1),
+        Value::Rigid(Head::Global(..), _) => Some(1),
         Value::TupleTy(..) => Some(2),
         _ => None,
     }

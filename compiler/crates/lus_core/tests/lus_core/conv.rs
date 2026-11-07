@@ -948,7 +948,7 @@ fn an_opaque_global_is_only_itself() {
     let mut run = Run::of(p, &region);
     let (call, body) = (run.value(call, 0), run.value(body, 0));
     assert!(
-        matches!(call, Value::Rigid(Head::Global(_, ..), _)),
+        matches!(call, Value::Rigid(Head::Global(..), _)),
         "an opaque global stays rigid: {call:?}"
     );
     assert_eq!(run.both_ways(0, &call, &call), "equal");
