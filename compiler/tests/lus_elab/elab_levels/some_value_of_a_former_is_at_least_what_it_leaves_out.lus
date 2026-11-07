@@ -1,19 +1,18 @@
+(Name) = std.logical;
+(Invariant) = std.invariant;
+
 // `Tagged(K = Type)` leaves `key` out: some value of it is the tuple of a
 // `key` of type `Type` and of the value, above the level of `Type`.
 Tagged = type (K: Type, key: ghost K) {
-    Tagged(count: u64),
+    Tagged(count: Unit),
 };
 
-// A field of that type puts `Boxed` above that level too.
-Boxed = type {
-    Boxed(tag: Tagged(K = Type)),
+Boxed = function () -> tracked Type {
+    (tag: Tagged(K = Type), count: Unit)
 };
 
-pick = function (A: Type = _, x: A) -> A {
-    x
-};
-
-// The hole of `pick` is `Boxed`, at its level.
-same = function (b: Boxed) -> Boxed {
-    pick(x = b)
+// The content of an invariant is at the lowest level: `Boxed()` is above
+// it, which is a cycle.
+bad = function (n: Name, handle: Invariant(n, Boxed(), .Atomic, 1)) -> Unit {
+    .Unit
 };

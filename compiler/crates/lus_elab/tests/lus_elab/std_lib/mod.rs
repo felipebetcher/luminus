@@ -18,7 +18,8 @@ use std::path::{Path, PathBuf};
 
 use std::collections::BTreeSet;
 
-use lus_core::ids::{GlobalId, LevelId};
+use lus_core::ids::{GlobalId, TermId};
+use lus_core::term::Term;
 use lus_diag::text::render_text;
 use lus_elab::{dump, passes, top};
 use lus_testkit::{repo_root, snapshot};
@@ -39,10 +40,11 @@ pub struct Out {
     /// For each definition of `main.lus` with a scheme of levels, its name
     /// and how many levels a mention of it writes (`lang.md` 1.4).
     pub own_levels: Vec<(String, usize)>,
-    /// For each definition of `main.lus` with a scheme of levels, its name
-    /// and how many own levels of other definitions its scheme bounds its
-    /// own by: a mention reaches another definition only at an instance.
-    pub others_levels: Vec<(String, usize)>,
+    /// For each definition of `main.lus`, its name and how many mentions
+    /// its type and its body write of another definition at that one's own
+    /// levels: outside its statement a mention writes an instance
+    /// (`lang.md` 1.4).
+    pub at_own_levels: Vec<(String, usize)>,
 }
 
 impl Out {
@@ -55,9 +57,10 @@ impl Out {
             .map_or(0, |(_, count)| *count)
     }
 
-    /// How many own levels of other definitions the scheme of `name` names.
-    pub fn others_levels_of(&self, name: &str) -> usize {
-        self.others_levels
+    /// How many mentions of other definitions `name` writes at their own
+    /// levels.
+    pub fn at_own_levels_of(&self, name: &str) -> usize {
+        self.at_own_levels
             .iter()
             .find(|(found, _)| found == name)
             .map_or(0, |(_, count)| *count)
@@ -158,34 +161,34 @@ fn run_over(beside: &[(&str, &str)], main: &str) -> Out {
                 Some((run.ctx().text_of(name), scheme.own.len()))
             })
             .collect();
-        let signature = run.ctx().cx().signature();
-        let everyone: Vec<(GlobalId, Vec<LevelId>)> = (0..signature.global_count())
-            .map(GlobalId::new)
-            .filter_map(|global| Some((global, signature.scheme(global)?.own.clone())))
-            .collect();
-        let others_levels = run
+        let at_own_levels = run
             .declared()
             .iter()
             .filter(|declared| Some(declared.module) == main_module)
             .flat_map(|declared| (declared.globals.0..declared.globals.1).map(GlobalId::new))
             .filter_map(|global| {
-                let scheme = signature.scheme(global)?;
-                let named: BTreeSet<LevelId> = scheme
-                    .edges
-                    .iter()
-                    .flat_map(|&(from, to, _)| [from, to])
-                    .filter(|level| !scheme.own.contains(level))
-                    .collect();
-                let others = named
-                    .iter()
-                    .filter(|level| {
-                        everyone
-                            .iter()
-                            .any(|(other, own)| *other != global && own.contains(level))
-                    })
-                    .count();
-                let name = signature.global(global)?.name;
-                Some((run.ctx().text_of(name), others))
+                let (store, signature) = (run.ctx().cx().store(), run.ctx().cx().signature());
+                let decl = signature.global(global)?;
+                let mut todo: Vec<TermId> =
+                    [Some(decl.ty), decl.body()].into_iter().flatten().collect();
+                let mut seen = BTreeSet::new();
+                let mut count = 0;
+                while let Some(at) = todo.pop() {
+                    if !seen.insert(at) {
+                        continue;
+                    }
+                    let node = store.term(at)?;
+                    if let Term::Global(id, instance) = node
+                        && id != global
+                        && instance.is_empty()
+                        && signature.instance_scheme(id).is_some()
+                    {
+                        count += 1;
+                    }
+                    let parts = lus_core::children::children(store, signature, node).ok()?;
+                    todo.extend(parts.into_iter().map(|child| child.term));
+                }
+                Some((run.ctx().text_of(decl.name), count))
             })
             .collect();
         let mut diagnostics = run.diagnostics().to_vec();
@@ -251,7 +254,7 @@ fn run_over(beside: &[(&str, &str)], main: &str) -> Out {
             dump,
             kernel,
             own_levels,
-            others_levels,
+            at_own_levels,
         }
     })
 }

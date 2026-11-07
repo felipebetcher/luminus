@@ -86,10 +86,13 @@ fn a_hole_that_is_a_type_is_at_least_its_solution() {
 
 #[test]
 fn some_value_of_a_former_is_at_least_what_it_leaves_out() {
+    // The content of an invariant is at the lowest level, and some value
+    // of `Tagged` that leaves out a `key` of type `Type` is above it: the
+    // checker finds the cycle, where the kernel alone did.
     let out = std_lib::run(&lus_testkit::program!(
         "some_value_of_a_former_is_at_least_what_it_leaves_out"
     ));
-    clean(&out);
+    assert_eq!(out.codes, vec!["LUS2006".to_string()], "{}", out.text);
 }
 
 #[test]
@@ -98,6 +101,10 @@ fn a_solution_names_a_definition_at_the_levels_it_stands_at() {
         "a_solution_names_a_definition_at_the_levels_it_stands_at"
     ));
     clean(&out);
-    assert!(out.own_levels_of("all_each") > 0, "{:?}", out.own_levels);
-    assert_eq!(out.others_levels_of("all_each"), 0, "{:?}", out.others_levels);
+    assert_eq!(
+        out.at_own_levels_of("all_each"),
+        0,
+        "{:?}",
+        out.at_own_levels
+    );
 }
