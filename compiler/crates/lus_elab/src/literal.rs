@@ -204,7 +204,16 @@ fn typed<'r>(
                 builtins.ctor(Known::PreludeIntCtorNonNeg),
                 builtins.ctor(Known::PreludeIntCtorNeg),
             ) else {
-                return Err(ElabError::Core(CoreError::BadId));
+                let lacks = match builtins.ctor(Known::PreludeIntCtorNonNeg) {
+                    None => Known::PreludeIntCtorNonNeg,
+                    Some(_) => Known::PreludeIntCtorNeg,
+                };
+                return Err(crate::operator::unknown_builtin(
+                    ctx.expr_loc(expr),
+                    lacks.name(),
+                    lacks.module(),
+                    "a literal of `Integer` is one of its two constructors",
+                ));
             };
             match nat::pred(&number) {
                 Some(before) if negative => Ok(applied(ctx, neg, before, origin)),
