@@ -1281,8 +1281,12 @@ impl<'a, 'r> Translation<'a, 'r> {
                             .builtins
                             .global(Known::MemorySize)
                             .ok_or(CoreError::Malformed)?;
-                        let of_one =
-                            apply_at(cx, global_value(cx, size)?, cx.region().run([elem]), 0)?;
+                        let of_one = apply_at(
+                            cx,
+                            global_value(cx, size, crate::value::Levels::empty())?,
+                            cx.region().run([elem]),
+                            0,
+                        )?;
                         jobs.push(Job::Sized(call));
                         jobs.push(Job::Read(length));
                         jobs.push(Job::Read(of_one));
@@ -2017,19 +2021,24 @@ impl<'a, 'r> Translation<'a, 'r> {
             return Ok(None);
         };
         let region = cx.region();
-        let mut count = apply_at(cx, global_value(cx, bits)?, region.run([width]), 0)?;
+        let mut count = apply_at(
+            cx,
+            global_value(cx, bits, crate::value::Levels::empty())?,
+            region.run([width]),
+            0,
+        )?;
         if sign == Sign::Signed {
             let one = Value::Nat(region.nat(BigUint::from(1u32)));
             count = apply_at(
                 cx,
-                global_value(cx, difference)?,
+                global_value(cx, difference, crate::value::Levels::empty())?,
                 region.run([count, one]),
                 0,
             )?;
         }
         Ok(Some(apply_at(
             cx,
-            global_value(cx, power)?,
+            global_value(cx, power, crate::value::Levels::empty())?,
             region.run([count]),
             0,
         )?))
@@ -2339,7 +2348,7 @@ fn through_body<'r>(
     let mut folded = force_at_with(cx, *value, 0, Unfolding::No)?;
     // Each step goes through one of them, so a longer chain is a cycle.
     for _ in 0..read.len() {
-        let Value::Unfold(UnfoldHead::Global(id), _, work) = &folded else {
+        let Value::Unfold(UnfoldHead::Global(id, ..), _, work) = &folded else {
             break;
         };
         if !read.contains(&Some(*id)) {
@@ -2474,7 +2483,7 @@ fn shape_of<'r>(
 /// Otherwise the term stays the atom it was written as.
 fn one_step<'r>(cx: &Cx<'r>, value: &Value<'r>) -> Result<Option<Value<'r>>, CoreError> {
     let folded = force_at_with(cx, *value, 0, Unfolding::No)?;
-    let Value::Unfold(UnfoldHead::Global(id), _, work) = &folded else {
+    let Value::Unfold(UnfoldHead::Global(id, ..), _, work) = &folded else {
         return Ok(None);
     };
     // A function the table names, and `length`, was read through already
@@ -2823,7 +2832,12 @@ fn nat_of_unsigned<'r>(
         return Ok(None);
     };
     let args = cx.region().run([*width, *of]);
-    Ok(Some(apply_at(cx, global_value(cx, nat)?, args, 0)?))
+    Ok(Some(apply_at(
+        cx,
+        global_value(cx, nat, crate::value::Levels::empty())?,
+        args,
+        0,
+    )?))
 }
 
 /// True when the value is a call and every argument of it computes to a
@@ -3245,7 +3259,7 @@ fn array_parts<'r>(
 ) -> Result<Option<(Value<'r>, Value<'r>)>, CoreError> {
     Ok(match force_at(cx, *ty, 0)? {
         Value::Array(parts) => Some((parts.0, parts.1)),
-        Value::Rigid(Head::Global(former), spine)
+        Value::Rigid(Head::Global(former, ..), spine)
             if builtins.global(Known::PreludeArray) == Some(former) =>
         {
             match spine.as_slice() {
@@ -3264,8 +3278,8 @@ fn array_parts<'r>(
 /// A global applied to nothing gives an empty list.
 fn global_call<'r>(region: &'r Region, value: &Value<'r>) -> Option<(GlobalId, Args<'r>)> {
     let (id, spine) = match value {
-        Value::Rigid(Head::Global(id), spine) => (*id, spine),
-        Value::Unfold(UnfoldHead::Global(id), spine, _) => (*id, spine),
+        Value::Rigid(Head::Global(id, ..), spine) => (*id, spine),
+        Value::Unfold(UnfoldHead::Global(id, ..), spine, _) => (*id, spine),
         _ => return None,
     };
     let args = match spine.as_slice() {
@@ -3451,7 +3465,7 @@ fn print_into<'r>(
             return Some(());
         }
         Value::Rigid(Head::Var(level), spine) => ((1, u64::from(level.0)), spine),
-        Value::Rigid(Head::Global(id), spine) => ((2, id.index() as u64), spine),
+        Value::Rigid(Head::Global(id, ..), spine) => ((2, id.index() as u64), spine),
         _ => return None,
     };
     hasher.write_u64(head.0);
@@ -3499,7 +3513,7 @@ fn identities<'r>(args: &[Value<'r>]) -> Option<Vec<Identity>> {
                 Value::Rigid(Head::Var(level), spine) if spine.is_empty() => {
                     Some([usize::MAX, level.0 as usize, 0, 0, 0, 0])
                 }
-                Value::Rigid(Head::Global(id), spine) if spine.is_empty() => {
+                Value::Rigid(Head::Global(id, ..), spine) if spine.is_empty() => {
                     Some([usize::MAX - 1, id.index() as usize, 0, 0, 0, 0])
                 }
                 Value::Ctor(id, args) if args.is_empty() => {

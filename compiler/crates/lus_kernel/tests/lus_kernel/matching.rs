@@ -971,6 +971,7 @@ fn a_constructor_whose_first_equation_is_open_fits_whatever_follows() {
             vec![Value::var(Lvl(0))].into(),
         )]
         .into(),
+        None,
     ));
     let ty = Value::new(ValueKind::TypeCon(stuck.ty, vec![f_k, nat_value(0)].into()));
     for ctor in [stuck.d1, stuck.d2] {

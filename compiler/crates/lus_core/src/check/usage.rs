@@ -870,7 +870,7 @@ impl<'a, 'r> Walk<'a, 'r> {
                 self.use_path(term, scale, next)?;
                 Ok(Flow::Normal)
             }
-            Term::Global(id) => {
+            Term::Global(id, ..) => {
                 self.mention(id, scale, origin);
                 self.no_address(id, scale, origin)?;
                 Ok(Flow::Normal)
@@ -1279,7 +1279,7 @@ impl<'a, 'r> Walk<'a, 'r> {
                     fields: Vec::new(),
                 }))
             }
-            Term::Global(id) => Ok(Some(Path {
+            Term::Global(id, ..) => Ok(Some(Path {
                 base: Base::Global(id),
                 base_origin: origin,
                 origin,
@@ -1378,7 +1378,7 @@ impl<'a, 'r> Walk<'a, 'r> {
             Base::Global(id) => {
                 let declared = self.cx.signature().global(id).ok_or(CoreError::BadId)?.ty;
                 let ty = eval_at(self.cx, &Env::empty(), declared, rec)?;
-                let head = self.cx.store_mut().add(Term::Global(id), Origin::CHECKER);
+                let head = self.cx.store_mut().add(Term::global(id), Origin::CHECKER);
                 let value = eval_at(self.cx, &Env::empty(), head, rec)?;
                 (Class::Many, value, ty)
             }
@@ -1479,7 +1479,7 @@ impl<'a, 'r> Walk<'a, 'r> {
         // A top-level callee is a call and no value: a `ghost function` may be
         // called where its sizes allow it (`lang.md` 2.2).
         match self.cx.store().term(fun).ok_or(CoreError::BadId)? {
-            Term::Global(id) => {
+            Term::Global(id, ..) => {
                 let origin = self.origin_of(fun);
                 self.mention(id, scale, origin);
                 self.runs_in_no_code(id, origin)?;
@@ -1599,7 +1599,7 @@ impl<'a, 'r> Walk<'a, 'r> {
             // there, and runs where the callee projects it. A constructor
             // holds what it is given, a parameter of its type included
             // (`lang.md` 2.8).
-            if let Some(Term::Global(id)) = self.cx.store().term(*arg) {
+            if let Some(Term::Global(id, ..)) = self.cx.store().term(*arg) {
                 let holds = holds_may_not_end(self.cx.store(), self.cx.signature(), self.info, id);
                 let endless = holds || global_may_not_end(self.info, id);
                 if (builds && endless) || (binder.key && scale != Class::Zero && holds) {
@@ -1718,7 +1718,7 @@ impl<'a, 'r> Walk<'a, 'r> {
         // argument, `at` (`lang.md` 4.10).
         let builtins = *self.cx.signature().builtins();
         let sequential = match self.cx.store().term(fun) {
-            Some(Term::Global(id))
+            Some(Term::Global(id, ..))
                 if builtins
                     .globals(Known::SEQUENTIAL_INSTRUCTIONS)
                     .contains(&Some(id)) =>
@@ -1760,7 +1760,7 @@ impl<'a, 'r> Walk<'a, 'r> {
             match self.cx.store().term(fun).ok_or(CoreError::BadId)? {
                 Term::Fix(_) => return Ok(None),
                 Term::Ctor(_) | Term::TypeCon(_) => Runs::Nothing,
-                Term::Global(id)
+                Term::Global(id, ..)
                     if builtins.globals(Known::INSTRUCTIONS).contains(&Some(id))
                         || builtins
                             .globals(Known::SEQUENTIAL_INSTRUCTIONS)
@@ -1769,12 +1769,12 @@ impl<'a, 'r> Walk<'a, 'r> {
                     Runs::Instruction
                 }
                 // `resolve` runs and compiles to nothing.
-                Term::Global(id) if builtins.global(Known::ProphecyResolve) == Some(id) => {
+                Term::Global(id, ..) if builtins.global(Known::ProphecyResolve) == Some(id) => {
                     Runs::Nothing
                 }
                 // A function with no code is no instruction; one that may
                 // not end runs whatever its type says (`lang.md` 1.2).
-                Term::Global(id) => {
+                Term::Global(id, ..) => {
                     let no_code = erased_global(self.info, id)
                         || (!global_may_not_end(self.info, id) && is_zero_function(self.cx, id)?);
                     match no_code {
@@ -1871,7 +1871,9 @@ impl<'a, 'r> Walk<'a, 'r> {
     fn access_or_full(&self, ty: &Value<'r>, rec: u32) -> Result<bool, CoreError> {
         let builtins = self.cx.signature().builtins();
         Ok(match force_at(self.cx, *ty, rec)? {
-            Value::Rigid(Head::Global(id), _) => builtins.global(Known::MemoryAccess) == Some(id),
+            Value::Rigid(Head::Global(id, ..), _) => {
+                builtins.global(Known::MemoryAccess) == Some(id)
+            }
             Value::TypeCon(id, _) => builtins.type_con(Known::PreludeFull) == Some(id),
             _ => false,
         })
@@ -1881,7 +1883,7 @@ impl<'a, 'r> Walk<'a, 'r> {
     /// `memory.lus`, or `forget`, which a write over a content of class `free`
     /// is made of with `write` (`lang.md` 2.10).
     fn reads_or_writes(&self, fun: TermId) -> bool {
-        let Some(Term::Global(id)) = self.cx.store().term(fun) else {
+        let Some(Term::Global(id, ..)) = self.cx.store().term(fun) else {
             return false;
         };
         let builtins = self.cx.signature().builtins();
@@ -2129,7 +2131,7 @@ impl<'a, 'r> Walk<'a, 'r> {
         let signature = self.cx.signature();
         let binds_root = matches!(
             self.cx.store().term(data.value),
-            Some(Term::Global(global))
+            Some(Term::Global(global, ..))
                 if Some(global) == first_root
                     || Some(global) == first_blocking
                     || signature.static_of_access(global).is_some()
@@ -2169,7 +2171,7 @@ impl<'a, 'r> Walk<'a, 'r> {
     fn flows_into_binder(&self, value: TermId, rec: u32) -> Result<bool, CoreError> {
         let node = self.cx.store().term(value).ok_or(CoreError::BadId)?;
         match node {
-            Term::Var(_) | Term::Global(_) | Term::Proj(_, _, _) => {
+            Term::Var(_) | Term::Global(..) | Term::Proj(_, _, _) => {
                 Ok(self.read_path(value, rec)?.is_some())
             }
             _ => Ok(false),
@@ -2421,7 +2423,7 @@ impl<'a, 'r> Walk<'a, 'r> {
             // now and whatever its part: the cell does not end
             // (`lang.md` 4.2).
             // So does a field, a cell or a range of it, and its `Shell`.
-            Value::Rigid(Head::Global(id), spine)
+            Value::Rigid(Head::Global(id, ..), spine)
                 if Some(id) == builtins.global(Known::MemoryAccess)
                     || Some(id) == builtins.global(Known::MemoryShell) =>
             {
@@ -2439,7 +2441,7 @@ impl<'a, 'r> Walk<'a, 'r> {
             Value::TypeCon(id, _) if Some(id) == builtins.type_con(Known::DeviceDevice) => Ok(true),
             // The `Blocking` of the first thread ends with the thread
             // (`lang.md` 4.2).
-            Value::Rigid(Head::Global(id), spine)
+            Value::Rigid(Head::Global(id, ..), spine)
                 if builtins.first_blocking().is_some()
                     && Some(id) == builtins.global(Known::EffectsBlocking)
                     && spine.is_empty() =>
@@ -2449,7 +2451,7 @@ impl<'a, 'r> Walk<'a, 'r> {
             // The `Mask` of the first thread at `.Top`: every invariant of
             // the thread is closed, and the mask ends with the thread
             // (`lang.md` 4.2).
-            Value::Rigid(Head::Global(id), spine)
+            Value::Rigid(Head::Global(id, ..), spine)
                 if builtins.first_root().is_some()
                     && Some(id) == builtins.global(Known::InvariantMask) =>
             {
@@ -2463,7 +2465,7 @@ impl<'a, 'r> Walk<'a, 'r> {
                 let bound = force_at(self.cx, *bound, rec)?;
                 Ok(matches!(
                     thread,
-                    Value::Rigid(Head::Global(id), ref spine)
+                    Value::Rigid(Head::Global(id, ..), ref spine)
                         if Some(id) == builtins.global(Known::InvariantFirst) && spine.is_empty()
                 ) && matches!(
                     bound,
@@ -2527,7 +2529,7 @@ impl<'a, 'r> Walk<'a, 'r> {
         let next = rec.saturating_add(1);
         let builtins = *self.cx.signature().builtins();
         match force_at(self.cx, *ty, rec)? {
-            Value::Rigid(Head::Global(id), spine)
+            Value::Rigid(Head::Global(id, ..), spine)
                 if Some(id) == builtins.global(Known::MemoryAccess)
                     || Some(id) == builtins.global(Known::MemoryShell) =>
             {
@@ -3133,7 +3135,7 @@ impl<'a, 'r> Walk<'a, 'r> {
         let origin = self.origin_of(term);
         match node {
             Term::Var(_)
-            | Term::Global(_)
+            | Term::Global(..)
             | Term::TypeCon(_)
             | Term::Ctor(_)
             | Term::Meta(_)
@@ -3292,7 +3294,7 @@ impl<'a, 'r> Walk<'a, 'r> {
     /// former, or a variable of the scope.
     fn head_of(&self, ty: &Value<'r>) -> Option<Datum> {
         match ty {
-            Value::Rigid(Head::Global(id), _) => Some(Datum::Global(*id)),
+            Value::Rigid(Head::Global(id, ..), _) => Some(Datum::Global(*id)),
             Value::TypeCon(id, _) => Some(Datum::TypeCon(*id)),
             Value::Rigid(Head::Var(level), _) => {
                 let slot = self.slots.get(level.0 as usize)?;
@@ -4431,7 +4433,7 @@ fn static_cell_of<'r>(
     let mut at = force_at(cx, *at, rec)?;
     for _ in 0..MAX_DEPTH {
         let inner = match &at {
-            Value::Rigid(Head::Global(cell), spine) if spine.is_empty() => {
+            Value::Rigid(Head::Global(cell, ..), spine) if spine.is_empty() => {
                 return Ok(cx.signature().static_cell(*cell).map(|_| *cell));
             }
             Value::Rigid(Head::Form(form), spine) if spine.is_empty() => match **form {
@@ -4441,7 +4443,7 @@ fn static_cell_of<'r>(
             },
             // A cell, a range, or the same address at another type: each
             // names its base third.
-            Value::Rigid(Head::Global(id), spine)
+            Value::Rigid(Head::Global(id, ..), spine)
                 if Some(*id) == builtins.global(Known::MemoryAtCell)
                     || Some(*id) == builtins.global(Known::MemoryAtOffset)
                     || Some(*id) == builtins.global(Known::MemoryRetype) =>

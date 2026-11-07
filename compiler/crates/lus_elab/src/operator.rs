@@ -179,7 +179,7 @@ pub fn string<'r>(
     let term = ctx.add(Term::Str(id), origin);
     // The type is read from the name, so a `Text` with a body is the value its
     // body gives and not a stuck global.
-    let named = ctx.add(Term::Global(global), origin);
+    let named = ctx.add(Term::global(global), origin);
     let ty = ctx.eval(named)?;
     // A string literal is a `Pointer(Text)`, the address of its bytes, and in an
     // erased position it is those bytes, a `Text` (`lang.md` 2.11).

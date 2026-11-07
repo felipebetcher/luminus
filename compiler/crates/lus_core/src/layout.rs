@@ -388,7 +388,7 @@ pub fn value<'r>(cx: &Cx<'r>, of: &Value<'r>, depth: u32) -> Result<Option<Value
                 writer.array(writer.call(cx.region(), &parts.0), parts.1),
             ));
         }
-        Value::Rigid(Head::Global(id), spine) => {
+        Value::Rigid(Head::Global(id, ..), spine) => {
             let args: &[Value] = match spine.as_slice() {
                 [Elim::App(args)] => args,
                 _ => &[],
@@ -468,7 +468,7 @@ fn shape_into<'r>(
             shape.push(Piece::Ctor(*id, args.len()));
             args
         }
-        Value::Rigid(Head::Global(id), spine) => match spine.as_slice() {
+        Value::Rigid(Head::Global(id, ..), spine) => match spine.as_slice() {
             [] => {
                 shape.push(Piece::Global(*id, 0));
                 &[]
@@ -679,7 +679,7 @@ pub fn rep<'r>(
     let forced = force_at(cx, *of, depth)?;
     match &forced {
         Value::Array(parts) => return Ok(Some(reps.cells(cx, &parts.0, value)?)),
-        Value::Rigid(Head::Global(id), spine) => {
+        Value::Rigid(Head::Global(id, ..), spine) => {
             let args: &[Value] = match spine.as_slice() {
                 [Elim::App(args)] => args,
                 _ => &[],
@@ -691,7 +691,7 @@ pub fn rep<'r>(
                 (Some(Declared::Unaligned), [inner]) => {
                     let pack = cx.signature().builtins().global(Known::BytesPack);
                     return Ok(match force_at(cx, *value, depth)? {
-                        Value::Rigid(Head::Global(id), spine) if Some(id) == pack => {
+                        Value::Rigid(Head::Global(id, ..), spine) if Some(id) == pack => {
                             match spine.as_slice() {
                                 [Elim::App(args)] => match args.as_ref() {
                                     [_, item] => Some(reps.call(inner, item)),
@@ -763,7 +763,7 @@ fn scalar_bytes<'r>(
     value: &Value<'r>,
 ) -> Result<Option<Value<'r>>, CoreError> {
     let builtins = cx.signature().builtins();
-    let Value::Rigid(Head::Global(id), spine) = forced else {
+    let Value::Rigid(Head::Global(id, ..), spine) = forced else {
         return Ok(None);
     };
     let args: &[Value] = match spine.as_slice() {
@@ -777,7 +777,7 @@ fn scalar_bytes<'r>(
     ) else {
         return Ok(None);
     };
-    let byte = crate::eval::global_value(cx, byte)?;
+    let byte = crate::eval::global_value(cx, byte, crate::value::Levels::empty())?;
     let list = |bytes: Vec<Value<'r>>| {
         let nil = Value::Ctor(nil, cx.region().run([byte]));
         bytes.into_iter().rev().fold(nil, |tail, head| {
@@ -941,12 +941,15 @@ impl<'r> Reps<'r> {
     }
 
     fn global(region: &'r Region, id: GlobalId, args: Vec<Value<'r>>) -> Value<'r> {
-        Value::Rigid(Head::Global(id), Spine::one(Elim::App(region.run(args))))
+        Value::Rigid(
+            Head::Global(id, crate::region::Thin::empty()),
+            Spine::one(Elim::App(region.run(args))),
+        )
     }
 
     /// A call of a definition, which unfolds where it is forced.
     fn defined(cx: &Cx<'r>, id: GlobalId, args: Vec<Value<'r>>) -> Result<Value<'r>, CoreError> {
-        let head = crate::eval::global_value(cx, id)?;
+        let head = crate::eval::global_value(cx, id, crate::value::Levels::empty())?;
         crate::eval::apply(cx, head, cx.region().run(args))
     }
 
@@ -1144,7 +1147,7 @@ fn former_at_head<'r>(cx: &Cx<'r>, forced: &Value<'r>) -> Result<bool, CoreError
         | Value::Pi(..)
         | Value::TupleTy(..)
         | Value::Sort(..) => true,
-        Value::Rigid(Head::Global(id), spine) => {
+        Value::Rigid(Head::Global(id, ..), spine) => {
             let decl = cx.signature().global(*id).ok_or(CoreError::BadId)?;
             decl.kind == GlobalKind::Extern && spine.iter().all(|elim| matches!(elim, Elim::App(_)))
         }
@@ -1224,10 +1227,10 @@ fn names_below<'r>(
             };
             head || in_spine(&spine)?
         }
-        Value::Rigid(Head::Global(_), spine) => in_spine(&spine)?,
+        Value::Rigid(Head::Global(..), spine) => in_spine(&spine)?,
         Value::Rigid(Head::Form(form), spine) => any(&form.values())? || in_spine(&spine)?,
         Value::Rigid(..) | Value::Flex(..) => true,
-        Value::Unfold(UnfoldHead::Global(_), spine, _) => in_spine(&spine)?,
+        Value::Unfold(UnfoldHead::Global(..), spine, _) => in_spine(&spine)?,
         Value::Unfold(..) => true,
         // An index counts here: a value of it may make an equation that
         // stopped equal, and the unification go on (`lang.md` 2.10).
@@ -1290,7 +1293,7 @@ fn highest<'r>(value: &Value<'r>, rec: u32) -> Result<u32, CoreError> {
                 Head::Form(form) => all(&form.values())?,
                 Head::Cast(cast) => all(&[cast.from, cast.to, cast.eq, cast.value])?,
                 Head::Ap(ap) => all(&[ap.family, ap.left, ap.right, ap.eq])?,
-                Head::Global(_) | Head::Decided(_) => 0,
+                Head::Global(..) | Head::Decided(_) => 0,
             };
             head.max(spine(waits)?)
         }
@@ -1299,7 +1302,7 @@ fn highest<'r>(value: &Value<'r>, rec: u32) -> Result<u32, CoreError> {
             let head = match head {
                 UnfoldHead::Local(level) => level.0.saturating_add(1),
                 UnfoldHead::Fix(_, held) => env(held)?,
-                UnfoldHead::Global(_) => 0,
+                UnfoldHead::Global(..) => 0,
             };
             head.max(spine(waits)?)
         }
@@ -1493,7 +1496,7 @@ fn alike<'r>(cx: &Cx<'r>, one: &Value<'r>, other: &Value<'r>, rec: u32) -> Resul
         (Value::Rigid(head, spine), Value::Rigid(same, other_spine)) => {
             let heads = match (head, same) {
                 (Head::Var(one), Head::Var(other)) => one == other,
-                (Head::Global(one), Head::Global(other)) => one == other,
+                (Head::Global(one, ..), Head::Global(other, ..)) => one == other,
                 _ => false,
             };
             heads && spine.len() == other_spine.len() && {
@@ -1552,7 +1555,7 @@ fn inside<'r>(
     let parts: Vec<Value> = match force_at(cx, *big, next)? {
         Value::TypeCon(_, parts) | Value::Ctor(_, parts) => parts.to_vec(),
         Value::Array(parts) => vec![parts.0, parts.1],
-        Value::Rigid(Head::Var(_) | Head::Global(_), spine) => spine
+        Value::Rigid(Head::Var(_) | Head::Global(..), spine) => spine
             .iter()
             .filter_map(|elim| match elim {
                 Elim::App(args) => Some(args.to_vec()),
@@ -1636,7 +1639,7 @@ impl<'r> Walk<'_, 'r> {
         }
         match &forced {
             Value::Array(parts) => self.array(cx, &parts.0, &parts.1, next),
-            Value::Rigid(Head::Global(id), spine) => {
+            Value::Rigid(Head::Global(id, ..), spine) => {
                 let args: &[Value] = match spine.as_slice() {
                     [] => &[],
                     [Elim::App(args)] => args,
@@ -2129,10 +2132,12 @@ fn bound<'r>(
         return None;
     };
     let strict = match store.term(head)? {
-        crate::term::Term::Global(id) if Some(id) == builtins.global(Known::PreludeNaturalLess) => {
+        crate::term::Term::Global(id, ..)
+            if Some(id) == builtins.global(Known::PreludeNaturalLess) =>
+        {
             true
         }
-        crate::term::Term::Global(id)
+        crate::term::Term::Global(id, ..)
             if Some(id) == builtins.global(Known::PreludeNaturalLessOrEqual) =>
         {
             false
@@ -2146,7 +2151,7 @@ fn bound<'r>(
         let crate::term::Term::App(head, args) = store.term(term)? else {
             return None;
         };
-        let crate::term::Term::Global(id) = store.term(head)? else {
+        let crate::term::Term::Global(id, ..) = store.term(head)? else {
             return None;
         };
         if Some(id) != builtins.global(Known::FixedIntegersNatural) {
@@ -2223,7 +2228,7 @@ impl<'r> Writer<'r> {
     /// The call `layout(of)`, which computes where it is forced.
     fn call(&self, region: &'r Region, of: &Value<'r>) -> Value<'r> {
         Value::Rigid(
-            Head::Global(self.layout),
+            Head::Global(self.layout, crate::region::Thin::empty()),
             Spine::one(Elim::App(region.run([*of]))),
         )
     }

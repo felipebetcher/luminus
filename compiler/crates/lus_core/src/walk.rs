@@ -550,7 +550,7 @@ impl<'a, 'r, R: Rules<'r>> Walk<'a, 'r, R> {
                 Some(answer) => Ok(answer),
                 None => self.function(closure, next),
             },
-            Value::Rigid(Head::Global(id), spine) => {
+            Value::Rigid(Head::Global(id, ..), spine) => {
                 let id = *id;
                 let args: Vec<Value> = match spine.as_slice() {
                     [] => Vec::new(),
@@ -1199,14 +1199,14 @@ pub(crate) fn argument_of<'r>(
     // written, before it unfolds.
     let folded = crate::eval::force_at_with(cx, *value, rec, crate::eval::Unfolding::No)?;
     let (id, spine) = match &folded {
-        Value::Rigid(Head::Global(id), spine)
-        | Value::Unfold(crate::value::UnfoldHead::Global(id), spine, _)
+        Value::Rigid(Head::Global(id, ..), spine)
+        | Value::Unfold(crate::value::UnfoldHead::Global(id, ..), spine, _)
             if Some(*id) == former =>
         {
             (*id, *spine)
         }
         _ => match force_at(cx, folded, rec)? {
-            Value::Rigid(Head::Global(id), spine) => (id, spine),
+            Value::Rigid(Head::Global(id, ..), spine) => (id, spine),
             _ => return Ok(None),
         },
     };

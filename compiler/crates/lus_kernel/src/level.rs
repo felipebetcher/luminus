@@ -66,6 +66,15 @@ pub struct Graph {
     /// The scheme of each declaration whose every mention stands at levels
     /// of its own, read off its check (`lang.md` 1.4).
     schemes: BTreeMap<Declared, Scheme>,
+    /// The scheme of each definition a mention reads at the instance it
+    /// writes, read off its check (`lang.md` 1.4).
+    instances: BTreeMap<GlobalId, Scheme>,
+    /// For each level of the core a global of the run names, the first
+    /// global that names it.
+    named_by: BTreeMap<LevelId, GlobalId>,
+    /// The globals whose scheme was read, from a check or from a verdict
+    /// taken in place of one.
+    noted: std::collections::BTreeSet<GlobalId>,
     /// The lowest level, once asked for: every node is at least it
     /// (`lang.md` 1.4).
     bottom: Option<Level>,
@@ -157,6 +166,10 @@ impl Graph {
 
     /// The lowest level (`lang.md` 1.4), made at the first call. It is one
     /// node at every use, so no scheme reads through it.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: one [`Graph::fresh`] at the first call.
     pub fn bottom(&mut self) -> Level {
         if let Some(bottom) = self.bottom {
             return bottom;
@@ -176,6 +189,47 @@ impl Graph {
     /// The scheme of `declared`, once its check gave it one.
     pub fn scheme_of(&self, declared: Declared) -> Option<&Scheme> {
         self.schemes.get(&declared)
+    }
+
+    /// The scheme of the definition `id` that a mention of it reads at the
+    /// instance it writes, once its check gave it one.
+    pub fn instance_scheme(&self, id: GlobalId) -> Option<&Scheme> {
+        self.instances.get(&id)
+    }
+
+    /// Keeps `scheme` as the scheme of the definition `id`, which the run
+    /// does not check ([`Graph::given`]).
+    pub fn take_scheme(&mut self, id: GlobalId, scheme: Scheme) {
+        self.instances.insert(id, scheme);
+    }
+
+    /// True when the run read the scheme of `id`, from its check or from a
+    /// verdict taken in place of one: a global the run checked.
+    pub fn noted(&self, id: GlobalId) -> bool {
+        self.noted.contains(&id)
+    }
+
+    /// The scheme the checker read of `scheme`'s global, in the nodes of this
+    /// graph: what a mention of a global the run does not check takes as
+    /// given, as it takes the global (`lang.md` 1.4).
+    ///
+    /// # Cost
+    ///
+    /// One lookup of each level of each edge.
+    pub fn given(&mut self, scheme: &lus_core::instance::Scheme) -> Scheme {
+        let mut point = |level: LevelId| match scheme.own.binary_search(&level) {
+            Ok(_) => Point::Own(level),
+            Err(_) => Point::Node(self.of_core(level)),
+        };
+        let edges = scheme
+            .edges
+            .iter()
+            .map(|&(from, to, strict)| (point(from), point(to), strict))
+            .collect();
+        Scheme {
+            own: scheme.own.clone(),
+            edges,
+        }
     }
 
     /// How many nodes there are: a node made from now on is at this number
@@ -198,7 +252,7 @@ impl Graph {
     ///
     /// # Called by
     ///
-    /// `crate::note_scheme`.
+    /// [`note_scheme`].
     pub fn scheme(&mut self, own: &[LevelId], first: usize, made: u32) -> Scheme {
         let mine: BTreeMap<Level, LevelId> = own.iter().map(|&id| (self.of_core(id), id)).collect();
         let core = &self.core;
@@ -269,9 +323,32 @@ impl Graph {
     ) -> BTreeMap<LevelId, Level> {
         let renamed: BTreeMap<LevelId, Level> =
             scheme.own.iter().map(|&id| (id, self.fresh())).collect();
+        self.instance(scheme, &renamed, global, origin);
+        renamed
+    }
+
+    /// A mention of a global of scheme `scheme` at `renamed`, which gives
+    /// some of its own levels a node each, with the constraints of the
+    /// scheme put on those nodes, asked for by `origin` in the check of
+    /// `global` (`lang.md` 1.4). An own level `renamed` does not hold stands
+    /// at its own node: a mention may leave any own level as it is.
+    ///
+    /// # Cost
+    ///
+    /// One constraint for each edge of the scheme.
+    pub fn instance(
+        &mut self,
+        scheme: &Scheme,
+        renamed: &BTreeMap<LevelId, Level>,
+        global: GlobalId,
+        origin: Origin,
+    ) {
         for &(from, to, strict) in &scheme.edges {
-            let node = |point: Point| match point {
-                Point::Own(id) => renamed.get(&id).copied().unwrap_or(Level(u32::MAX)),
+            let mut node = |point: Point| match point {
+                Point::Own(id) => match renamed.get(&id) {
+                    Some(&node) => node,
+                    None => self.of_core(id),
+                },
                 Point::Node(node) => node,
             };
             let (lower, upper) = (node(from), node(to));
@@ -280,7 +357,6 @@ impl Graph {
                 false => self.at_most(lower, upper, global, origin),
             }
         }
-        renamed
     }
 
     /// Records `lower < upper`, asked for by `origin` in the check of `global`.
@@ -782,56 +858,152 @@ pub fn pin_content<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) {
     kernel.levels.at_most(node, bottom, id, origin);
 }
 
-/// Reads the scheme of the global `id` off its check, which recorded the
-/// constraints from `first` on and made the nodes from `made` on, where every
-/// mention of it stands at levels of its own (`lang.md` 1.4): an `external`,
-/// whose own levels are those its type names; a definition of the library
-/// that the checker knows, whose own levels are those its type and its body
-/// name but those its body names past the binders of the function it is; or
-/// the name of a `type`, whose
-/// own levels are those its type, its value, the parameters and the indices
-/// of its former and its sort name, but those that a field or the result of a
-/// constructor names, which are kept: one level at every mention. The
-/// scheme of the name is the scheme of its former and of its constructors.
-/// A mention needs of its levels only what this check asked of them, so a
-/// level another declaration names too is renamed as well: that one stays
-/// at the levels it names.
+/// Notes, for each level of the core that `globals` name, the first global
+/// that names it, so that [`note_scheme`] reads as own only a level no
+/// earlier global names: a level made in an earlier statement. A global
+/// names the levels of its type and its value, and the name of a `type`
+/// those of its former and of its constructors.
 ///
 /// # Cost
 ///
-/// One walk of the type and the value of the global and of the telescopes
-/// of its former and of its constructors, then [`Graph::scheme`].
+/// One walk of the type and the value of each global, and of the telescopes
+/// of its former and of its constructors.
 ///
 /// # Called by
 ///
-/// `crate::Checking::module`.
-pub fn note_scheme<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId, first: usize, made: u32) {
+/// `crate::Checking::module`, before any global of the module is typed.
+pub fn note_names<S: Terms>(kernel: &mut Kernel<'_, S>, globals: &[GlobalId]) {
+    for &id in globals {
+        let (named, fields, _) = statement_parts(kernel, id);
+        let mut all = levels_named(kernel, &named);
+        all.extend(levels_named(kernel, &fields));
+        for level in all {
+            kernel
+                .levels
+                .named_by
+                .entry(level)
+                .and_modify(|by| *by = (*by).min(id))
+                .or_insert(id);
+        }
+    }
+}
+
+/// The former `id` is the name of, where it is the name of a `type`: its
+/// value is the former, or a function of the parameters and the indices of
+/// the former that gives it at them, in order.
+fn named_former<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Option<TypeConId> {
+    use lus_core::term::Term;
+    let store = kernel.store;
+    let body = kernel.signature.global(id)?.body()?;
+    let (binders, head, args) = match store.term(body)? {
+        Term::TypeCon(former) => return Some(former),
+        Term::Lam(telescope, inner) => match store.term(inner)? {
+            Term::App(head, args) => (store.telescope_len(telescope), head, args),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let Term::TypeCon(former) = store.term(head)? else {
+        return None;
+    };
+    let decl = kernel.signature.type_con(former)?;
+    let takes = store.telescope_len(decl.params) + store.telescope_len(decl.indices);
+    let args = store.terms(args);
+    let in_order = args.iter().enumerate().all(|(at, &arg)| {
+        let back = u32::try_from(args.len().saturating_sub(at + 1)).unwrap_or(u32::MAX);
+        store.term(arg) == Some(Term::Var(lus_core::ids::Ix(back)))
+    });
+    (binders == takes && args.len() as u32 == takes && in_order).then_some(former)
+}
+
+/// `globals` in the order their typing runs: each after the globals of
+/// `globals` it mentions at an instance, whose schemes its typing reads
+/// (`lang.md` 1.4), and in the order given otherwise. A global declared
+/// ahead stands before a definition its value mentions so. A mention at an
+/// instance is of a definition whose statement ended before, so these
+/// mentions make no cycle; one that would is left in the order given.
+///
+/// # Cost
+///
+/// One walk of the type and the value of each global and of the telescopes
+/// of its former and of its constructors, then a sort of the globals by
+/// those mentions: linear in what is walked and in the mentions.
+pub fn typing_order<S: Terms>(kernel: &Kernel<'_, S>, globals: &[GlobalId]) -> Vec<GlobalId> {
+    use lus_core::term::Term;
+    let place: BTreeMap<GlobalId, usize> = globals
+        .iter()
+        .enumerate()
+        .map(|(at, &id)| (id, at))
+        .collect();
+    let mut after: Vec<Vec<usize>> = vec![Vec::new(); globals.len()];
+    let mut waits = vec![0usize; globals.len()];
+    for (at, &id) in globals.iter().enumerate() {
+        let (named, fields, _) = statement_parts(kernel, id);
+        let mut seen = std::collections::BTreeSet::new();
+        let mut before = std::collections::BTreeSet::new();
+        let mut todo: Vec<TermId> = named.into_iter().chain(fields).collect();
+        while let Some(term_id) = todo.pop() {
+            if !seen.insert(term_id) {
+                continue;
+            }
+            let Some(term) = kernel.store.term(term_id) else {
+                continue;
+            };
+            if let Term::Global(other, written) = term
+                && !written.is_empty()
+                && other != id
+                && let Some(&first) = place.get(&other)
+                && before.insert(first)
+            {
+                after[first].push(at);
+                waits[at] += 1;
+            }
+            let _ = lus_core::children::each_child(
+                kernel.store,
+                kernel.signature,
+                term,
+                &mut |child| todo.push(child.term),
+            );
+        }
+    }
+    let mut ready: std::collections::BTreeSet<usize> =
+        (0..globals.len()).filter(|&at| waits[at] == 0).collect();
+    let mut order = Vec::with_capacity(globals.len());
+    while let Some(at) = ready.pop_first() {
+        order.push(at);
+        for &next in &after[at] {
+            waits[next] -= 1;
+            if waits[next] == 0 {
+                ready.insert(next);
+            }
+        }
+    }
+    if order.len() < globals.len() {
+        let placed: std::collections::BTreeSet<usize> = order.iter().copied().collect();
+        order.extend((0..globals.len()).filter(|at| !placed.contains(at)));
+    }
+    order.into_iter().map(|at| globals[at]).collect()
+}
+
+/// The terms of the statement of `id` its scheme reads: those whose levels
+/// it may rename, its type, its value, and the parameters and the indices of
+/// its former; and the fields and the results of the constructors of that
+/// former, whose levels are kept. With the sort of the former.
+fn statement_parts<S: Terms>(
+    kernel: &Kernel<'_, S>,
+    id: GlobalId,
+) -> (Vec<TermId>, Vec<TermId>, Option<LevelId>) {
     let store = kernel.store;
     let signature = kernel.signature;
     let Some(decl) = signature.global(id).copied() else {
-        return;
+        return (Vec::new(), Vec::new(), None);
     };
-    let former = crate::bound_type_con(kernel, id);
-    // A definition the library names, which no copy stands for, is read at
-    // levels of its own but for those its body names past the binders of the
-    // function it is: no rule reads the type of one of those binders.
-    let known = decl.kind == lus_core::signature::GlobalKind::Def
-        && former.is_none()
-        && signature.builtins().known_of(id).is_some();
-    if decl.kind != lus_core::signature::GlobalKind::Extern && former.is_none() && !known {
-        return;
-    }
     let mut named: Vec<TermId> = [Some(decl.ty), decl.body()].into_iter().flatten().collect();
     let mut fields: Vec<TermId> = Vec::new();
-    if let Some(body) = decl.body().filter(|_| known) {
-        fields.push(match store.term(body) {
-            Some(lus_core::term::Term::Lam(_, inner)) => inner,
-            _ => body,
-        });
-    }
-    let mut sorts: Vec<LevelId> = Vec::new();
-    if let Some(former) = former.and_then(|former| signature.type_con(former)) {
-        sorts.push(former.level);
+    let mut sort = None;
+    let former = named_former(kernel, id).and_then(|former| signature.type_con(former));
+    if let Some(former) = former {
+        sort = Some(former.level);
         for telescope in [former.params, former.indices] {
             named.extend(
                 store
@@ -852,17 +1024,96 @@ pub fn note_scheme<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId, first: us
             fields.extend(store.terms(ctor.result_indices).iter().copied());
         }
     }
-    let mut own = levels_named(kernel, &named);
-    own.extend(sorts);
-    let kept = levels_read(kernel, &fields);
-    let own: Vec<LevelId> = own
-        .into_iter()
-        .filter(|level| !kept.contains(level))
-        .collect();
+    (named, fields, sort)
+}
+
+/// Reads the scheme of the global `id` off its check, which recorded the
+/// constraints from `first` on and made the nodes from `made` on
+/// (`lang.md` 1.4). Its own levels are the levels made in its statement
+/// that it names: those no earlier global names ([`note_names`]), and no
+/// later global it names either, which only a global of its own statement
+/// can be:
+///
+/// - an `external` names those of its type, and the name of a `type` those
+///   of its type, its value, the parameters, the indices and the sort of its
+///   former; a level a field or a result of a constructor names outside a
+///   proof is kept, one level at every mention. Each mention of either
+///   stands at new levels, and so does a mention of the former and of its
+///   constructors;
+/// - a definition of the library that the checker knows names those of its
+///   type and its body; each mention of it stands at new levels where its
+///   body names none of them outside a proof past the binders of the
+///   function it is, and at its own levels otherwise;
+/// - any other definition with a body, which is no cell of static memory
+///   and no access to one, names those of its type and its body outside a
+///   decided hole, and a mention reads it at the instance it writes.
+///
+/// # Cost
+///
+/// One walk of the type and the value of the global and of the telescopes
+/// of its former and of its constructors, then [`Graph::scheme`].
+///
+/// # Called by
+///
+/// `crate::Checking::module`.
+pub fn note_scheme<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId, first: usize, made: u32) {
+    use lus_core::signature::GlobalKind;
+    use lus_core::term::Term;
+    let store = kernel.store;
+    let signature = kernel.signature;
+    kernel.levels.noted.insert(id);
+    let Some(decl) = signature.global(id).copied() else {
+        return;
+    };
+    let (named, fields, sort) = statement_parts(kernel, id);
+    let later = later_names(kernel, id, &named);
+    let alone =
+        |level: &LevelId| kernel.levels.named_by.get(level) == Some(&id) && !later.contains(level);
+    let former = named_former(kernel, id);
+    let known = signature.builtins().known_of(id).is_some();
+    let (own, instance): (Vec<LevelId>, bool) =
+        if decl.kind == GlobalKind::Extern || former.is_some() {
+            let kept = levels_read(kernel, &fields);
+            let mut own = levels_outside_holes(kernel, &named).0;
+            own.extend(sort);
+            let own = own
+                .into_iter()
+                .filter(|level| !kept.contains(level) && alone(level))
+                .collect();
+            (own, false)
+        } else if decl.kind == GlobalKind::Def
+            && let Some(body) = decl.body()
+        {
+            if signature.static_cell(id).is_some() || signature.static_of_access(id).is_some() {
+                return;
+            }
+            let (outside, held) = levels_outside_holes(kernel, &named);
+            let own: Vec<LevelId> = outside
+                .into_iter()
+                .filter(|level| !held.contains(level) && alone(level))
+                .collect();
+            let past = match store.term(body) {
+                Some(Term::Lam(_, inner)) => inner,
+                _ => body,
+            };
+            // A name the library knows is read at new levels at each mention
+            // only where the function it is reads none of them once applied.
+            let fresh = known && {
+                let read = levels_read(kernel, &[past]);
+                own.iter().all(|level| !read.contains(level))
+            };
+            (own, !fresh)
+        } else {
+            return;
+        };
     if own.is_empty() {
         return;
     }
     let scheme = kernel.levels.scheme(&own, first, made);
+    if instance {
+        kernel.levels.instances.insert(id, scheme);
+        return;
+    }
     if let Some(former) = former {
         kernel
             .levels
@@ -870,6 +1121,111 @@ pub fn note_scheme<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId, first: us
             .insert(Declared::Former(former), scheme.clone());
     }
     kernel.levels.schemes.insert(Declared::Global(id), scheme);
+}
+
+/// The levels that the globals after `id` name which `roots` name, through
+/// the globals after `id` those name in turn: what the check of `id` may
+/// read of a global of its own statement.
+///
+/// # Cost
+///
+/// One walk of `roots`, and of the type, the value and the statement of
+/// each such global; nothing more where `roots` name no later global.
+fn later_names<S: Terms>(
+    kernel: &Kernel<'_, S>,
+    id: GlobalId,
+    roots: &[TermId],
+) -> std::collections::BTreeSet<LevelId> {
+    use lus_core::term::Term;
+    let mut found = std::collections::BTreeSet::new();
+    let mut seen_globals = std::collections::BTreeSet::new();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut todo: Vec<TermId> = roots.to_vec();
+    while let Some(at) = todo.pop() {
+        if !seen.insert(at) {
+            continue;
+        }
+        let Some(term) = kernel.store.term(at) else {
+            continue;
+        };
+        if let Term::Global(other, _) = term
+            && other.index() > id.index()
+            && seen_globals.insert(other)
+        {
+            let (named, fields, _) = statement_parts(kernel, other);
+            found.extend(levels_named(kernel, &named));
+            found.extend(levels_named(kernel, &fields));
+            todo.extend(named);
+        }
+        if let Term::Decided(decided) = term
+            && let Some(data) = kernel.store.decided(decided)
+        {
+            todo.push(data.goal);
+            todo.extend(kernel.store.terms(data.hypotheses).iter().copied());
+        }
+        let _ =
+            lus_core::children::each_child(kernel.store, kernel.signature, term, &mut |child| {
+                todo.push(child.term);
+            });
+    }
+    found
+}
+
+/// The levels the sorts of `roots` stand at outside the decided holes they
+/// hold, and those the goals and the hypotheses of those holes name.
+fn levels_outside_holes<S: Terms>(
+    kernel: &Kernel<'_, S>,
+    roots: &[TermId],
+) -> (
+    std::collections::BTreeSet<LevelId>,
+    std::collections::BTreeSet<LevelId>,
+) {
+    use lus_core::term::Term;
+    let (mut outside, mut held) = (
+        std::collections::BTreeSet::new(),
+        std::collections::BTreeSet::new(),
+    );
+    let mut seen = std::collections::BTreeSet::new();
+    let mut todo: Vec<(TermId, bool)> = roots.iter().map(|&root| (root, false)).collect();
+    while let Some((at, in_hole)) = todo.pop() {
+        if !seen.insert((at, in_hole)) {
+            continue;
+        }
+        let Some(term) = kernel.store.term(at) else {
+            continue;
+        };
+        match term {
+            Term::Sort(level, _) if in_hole => {
+                held.insert(level);
+            }
+            Term::Sort(level, _) => {
+                outside.insert(level);
+            }
+            Term::Decided(decided) => {
+                if let Some(data) = kernel.store.decided(decided) {
+                    todo.push((data.goal, true));
+                    todo.extend(
+                        kernel
+                            .store
+                            .terms(data.hypotheses)
+                            .iter()
+                            .map(|&term| (term, true)),
+                    );
+                }
+            }
+            _ => {
+                let _ = lus_core::children::each_child(
+                    kernel.store,
+                    kernel.signature,
+                    term,
+                    &mut |child| {
+                        todo.push((child.term, in_hole));
+                    },
+                );
+            }
+        }
+    }
+    (outside, held)
 }
 
 /// The levels the sorts of `roots` stand at outside a proof, each node read

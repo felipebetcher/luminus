@@ -170,8 +170,7 @@ pub fn unapplied<'r>(
     if let Some(term) = unapplied_global(ctx, (own, &name), expected, origin)? {
         return Ok(Some(term));
     }
-    let term = ctx.add(Term::Global(own), origin);
-    let ty = crate::expr::mention_type(ctx, own, origin)?;
+    let (term, ty) = crate::generalize::mention(ctx, own, origin)?;
     Ok(Some(crate::expr::check_against(
         ctx, term, &ty, expected, origin,
     )?))

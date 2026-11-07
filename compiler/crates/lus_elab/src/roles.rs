@@ -396,7 +396,7 @@ fn is_data<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, bool> {
     Ok(match ctx.force(ty)? {
         Value::Sort(..) => true,
         Value::TypeCon(..) => !states_a_fact(ctx, ty, 0)?,
-        Value::Rigid(lus_core::value::Head::Global(id), _) => {
+        Value::Rigid(lus_core::value::Head::Global(id, ..), _) => {
             is_former(ctx, id, 0) && !states_a_fact(ctx, ty, 0)?
         }
         _ => false,
@@ -455,7 +455,7 @@ pub fn states_a_fact<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>, rec: u32) -> Elab<'r
         Value::TypeCon(id, _) => ctx.cx().signature().type_con(id).is_some_and(|decl| {
             decl.ctors.is_empty() || takes_a_value(decl.params) || takes_a_value(decl.indices)
         }),
-        Value::Rigid(lus_core::value::Head::Global(id), _) => {
+        Value::Rigid(lus_core::value::Head::Global(id, ..), _) => {
             let Some(decl) = ctx.cx().signature().global(id) else {
                 return Ok(false);
             };
@@ -547,7 +547,7 @@ pub(crate) fn is_former<'r>(ctx: &Ctx<'_, 'r>, global: lus_core::ids::GlobalId, 
     match store.term(body) {
         Some(Term::TypeCon(_)) => true,
         Some(Term::App(head, _)) => matches!(store.term(head), Some(Term::TypeCon(_))),
-        Some(Term::Global(other)) => is_former(ctx, other, rec.saturating_add(1)),
+        Some(Term::Global(other, ..)) => is_former(ctx, other, rec.saturating_add(1)),
         _ => false,
     }
 }

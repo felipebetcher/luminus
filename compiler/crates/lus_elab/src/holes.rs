@@ -2877,7 +2877,7 @@ impl<'r> Decide<'_, 'r> {
         let called = |cx: &mut Cx<'r>,
                       value: &Value<'r>|
          -> Result<Option<(Value<'r>, Value<'r>)>, CoreError> {
-            let Value::Unfold(UnfoldHead::Global(id), spine, _) =
+            let Value::Unfold(UnfoldHead::Global(id, ..), spine, _) =
                 force_at_with(cx, *value, 0, Unfolding::No)?
             else {
                 return Ok(None);
@@ -2912,7 +2912,7 @@ impl<'r> Decide<'_, 'r> {
         let under = Lvl(depth.0.saturating_add(1));
         let elem = quote(cx, under, &elem, QuoteMode::Folded)?;
         let bound = cx.store_mut().add(Term::Var(Ix(0)), Origin::CHECKER);
-        let head = cx.store_mut().add(Term::Global(contents), Origin::CHECKER);
+        let head = cx.store_mut().add(Term::global(contents), Origin::CHECKER);
         let args = cx.store_mut().add_terms(&[elem, bound]);
         let body = cx.store_mut().add(Term::App(head, args), Origin::CHECKER);
         let telescope =
@@ -2926,7 +2926,7 @@ impl<'r> Decide<'_, 'r> {
         let args = cx
             .store_mut()
             .add_terms(&[values, cells, family, from, to, inner]);
-        let head = cx.store_mut().add(Term::Global(cong), Origin::CHECKER);
+        let head = cx.store_mut().add(Term::global(cong), Origin::CHECKER);
         Ok(Some(
             cx.store_mut().add(Term::App(head, args), Origin::CHECKER),
         ))
@@ -3157,7 +3157,7 @@ impl<'r> Decide<'_, 'r> {
         let Some(lt) = cx.signature().builtins().global(Known::PreludeNaturalLess) else {
             return Err(CoreError::Malformed);
         };
-        let lt = cx.store_mut().add(Term::Global(lt), Origin::CHECKER);
+        let lt = cx.store_mut().add(Term::global(lt), Origin::CHECKER);
         let lt = eval_at(cx, &Env::empty(), lt, 0)?;
         let mut goals = Vec::with_capacity(found.len().max(1));
         for reach in &found {
@@ -3700,7 +3700,7 @@ impl<'r> Decide<'_, 'r> {
         first.extend([sized, each]);
         let head = cx
             .store_mut()
-            .add(Term::Global(plain_array), Origin::CHECKER);
+            .add(Term::global(plain_array), Origin::CHECKER);
         let range = cx.store_mut().add_terms(&first);
         let lemma = cx.store_mut().add(Term::App(head, range), Origin::CHECKER);
         let values = quote(cx, scope.arity, &values, QuoteMode::Folded)?;
@@ -4848,7 +4848,7 @@ impl<'r> Decide<'_, 'r> {
             let mut given = key_terms(cx, &inj_keys);
             given.extend([a, b, p]);
             let args = cx.store_mut().add_terms(&given);
-            let head = cx.store_mut().add(Term::Global(inj), Origin::CHECKER);
+            let head = cx.store_mut().add(Term::global(inj), Origin::CHECKER);
             let same = cx.store_mut().add(Term::App(head, args), Origin::CHECKER);
             let args = cx.store_mut().add_terms(&[same]);
             let body = cx
@@ -4931,7 +4931,7 @@ impl<'r> Decide<'_, 'r> {
             let mut given = key_terms(cx, &lemma_keys);
             given.extend([a, b, proof]);
             let args = cx.store_mut().add_terms(&given);
-            let head = cx.store_mut().add(Term::Global(lemma), Origin::CHECKER);
+            let head = cx.store_mut().add(Term::global(lemma), Origin::CHECKER);
             let term = cx.store_mut().add(Term::App(head, args), Origin::CHECKER);
             let ty = eval_at(cx, &fresh_env(cx, depth), goal, 0)?;
             found.push((term, ty));
@@ -4995,7 +4995,7 @@ impl<'r> Decide<'_, 'r> {
             let mut given = key_terms(cx, &keys);
             given.push(cx.store_mut().add(Term::Var(Ix(0)), Origin::CHECKER));
             let args = cx.store_mut().add_terms(&given);
-            let head = cx.store_mut().add(Term::Global(names.0), Origin::CHECKER);
+            let head = cx.store_mut().add(Term::global(names.0), Origin::CHECKER);
             let body = cx.store_mut().add(Term::App(head, args), Origin::CHECKER);
             let telescope =
                 cx.store_mut()
@@ -5009,7 +5009,7 @@ impl<'r> Decide<'_, 'r> {
             let args = cx
                 .store_mut()
                 .add_terms(&[whole, number, family, from, to, proof]);
-            let head = cx.store_mut().add(Term::Global(cong), Origin::CHECKER);
+            let head = cx.store_mut().add(Term::global(cong), Origin::CHECKER);
             let term = cx.store_mut().add(Term::App(head, args), Origin::CHECKER);
             let ty = eval_at(cx, &fresh_env(cx, depth), goal, 0)?;
             found.push((term, ty));
@@ -5545,7 +5545,7 @@ impl<'r> Decide<'_, 'r> {
             let args = cx
                 .store_mut()
                 .add_terms(&[whole, part, family, from, to, proof]);
-            let head = cx.store_mut().add(Term::Global(cong), Origin::CHECKER);
+            let head = cx.store_mut().add(Term::global(cong), Origin::CHECKER);
             let term = cx.store_mut().add(Term::App(head, args), Origin::CHECKER);
             let reason = u32::try_from(run.reasons.hypotheses.len()).unwrap_or(u32::MAX);
             run.reasons.hypotheses.push(term);
@@ -6592,7 +6592,7 @@ fn length_goal<'r>(cx: &mut Cx<'r>, length: &Length<'r>) -> Result<Option<Value<
     ) else {
         return Ok(None);
     };
-    let add = cx.store_mut().add(Term::Global(add), Origin::CHECKER);
+    let add = cx.store_mut().add(Term::global(add), Origin::CHECKER);
     let add = eval_at(cx, &Env::empty(), add, 0)?;
     let mut sum = Value::Nat(cx.region().nat(BigUint::from(length.counted)));
     for count in length.counts.iter().rev() {
@@ -6619,7 +6619,7 @@ fn bound_goal<'r>(cx: &mut Cx<'r>, bound: &Bound<'r>) -> Result<Option<Value<'r>
         return Ok(None);
     };
     let global = |cx: &mut Cx<'r>, id| {
-        let term = cx.store_mut().add(Term::Global(id), Origin::CHECKER);
+        let term = cx.store_mut().add(Term::global(id), Origin::CHECKER);
         eval_at(cx, &Env::empty(), term, 0)
     };
     let address = global(cx, address)?;
@@ -6998,7 +6998,7 @@ fn numbers_equal<'r>(
         let mut given = key_terms(cx, keys);
         given.push(written);
         let args = cx.store_mut().add_terms(&given);
-        let head = cx.store_mut().add(Term::Global(nat_of), Origin::CHECKER);
+        let head = cx.store_mut().add(Term::global(nat_of), Origin::CHECKER);
         Ok(cx.store_mut().add(Term::App(head, args), Origin::CHECKER))
     };
     let a = number(cx, left)?;
@@ -7020,7 +7020,7 @@ fn numbers_differ<'r>(
 ) -> Result<TermId, CoreError> {
     let same = numbers_equal(cx, names, keys, depth, sides)?;
     let args = cx.store_mut().add_terms(&[same]);
-    let head = cx.store_mut().add(Term::Global(not), Origin::CHECKER);
+    let head = cx.store_mut().add(Term::global(not), Origin::CHECKER);
     Ok(cx.store_mut().add(Term::App(head, args), Origin::CHECKER))
 }
 
@@ -9282,22 +9282,26 @@ pub(crate) fn goal_kind<'r>(cx: &Cx<'r>, ty: &Value<'r>, rec: u32) -> Option<Goa
         ref forced @ Value::TypeCon(..) if is_empty_type(cx, forced) => Some(GoalKind::Arithmetic),
         Value::TypeCon(id, _) => type_con_kind(&builtins, id),
         // `Objective` is declared, and stays stuck as well (`lang.md` 3.8).
-        Value::Rigid(Head::Global(id), _)
+        Value::Rigid(Head::Global(id, ..), _)
             if builtins.global(Known::PreludeObjective) == Some(id)
                 || builtins.global(Known::PreludeCapturable) == Some(id) =>
         {
             Some(GoalKind::Objective)
         }
         // `Splits` is declared the same way (`lang.md` 3.7).
-        Value::Rigid(Head::Global(id), _) if builtins.global(Known::PreludeSplits) == Some(id) => {
+        Value::Rigid(Head::Global(id, ..), _)
+            if builtins.global(Known::PreludeSplits) == Some(id) =>
+        {
             Some(GoalKind::Parts)
         }
         // And so is `NoMask` (`lang.md` 4.8).
-        Value::Rigid(Head::Global(id), _) if builtins.global(Known::PreludeNoMask) == Some(id) => {
+        Value::Rigid(Head::Global(id, ..), _)
+            if builtins.global(Known::PreludeNoMask) == Some(id) =>
+        {
             Some(GoalKind::Masks)
         }
         // The orders of parts are declared, and stay stuck as well.
-        Value::Rigid(Head::Global(id), _) if is_part_order(&builtins, id) => {
+        Value::Rigid(Head::Global(id, ..), _) if is_part_order(&builtins, id) => {
             Some(GoalKind::Arithmetic)
         }
         _ => None,
@@ -9538,7 +9542,7 @@ fn shape_of<'r>(cx: &mut Cx<'r>, ty: &Value<'r>, rec: u32) -> Result<Option<Shap
             }
             Ok(None)
         }
-        Value::Rigid(Head::Global(id), spine)
+        Value::Rigid(Head::Global(id, ..), spine)
             if builtins.global(Known::PreludeSplits) == Some(id) =>
         {
             let [Elim::App(args)] = &spine[..] else {
@@ -9546,20 +9550,20 @@ fn shape_of<'r>(cx: &mut Cx<'r>, ty: &Value<'r>, rec: u32) -> Result<Option<Shap
             };
             Ok(args.first().map(|ty| Shape::Splits(*ty)))
         }
-        Value::Rigid(Head::Global(id), _) if is_part_order(&builtins, id) => {
+        Value::Rigid(Head::Global(id, ..), _) if is_part_order(&builtins, id) => {
             Ok(Some(Shape::Arithmetic))
         }
-        ref forced @ Value::Rigid(Head::Global(id), _)
+        ref forced @ Value::Rigid(Head::Global(id, ..), _)
             if builtins.global(Known::PreludeObjective) == Some(id) =>
         {
             Ok(objective_of(cx, forced, 0)?.map(Shape::Objective))
         }
-        ref forced @ Value::Rigid(Head::Global(id), _)
+        ref forced @ Value::Rigid(Head::Global(id, ..), _)
             if builtins.global(Known::PreludeCapturable) == Some(id) =>
         {
             Ok(capturable_of(cx, forced, 0)?.map(Shape::Capturable))
         }
-        ref forced @ Value::Rigid(Head::Global(id), _)
+        ref forced @ Value::Rigid(Head::Global(id, ..), _)
             if builtins.global(Known::PreludeNoMask) == Some(id) =>
         {
             Ok(no_mask_of(cx, forced, 0)?.map(Shape::NoMask))
@@ -9590,8 +9594,8 @@ fn kind_of<'r>(shape: &Shape<'r>) -> GoalKind {
 /// A global that is applied to nothing gives an empty list.
 fn global_call<'r>(value: &Value<'r>) -> Option<(GlobalId, Args<'r>)> {
     let (id, spine) = match value {
-        Value::Rigid(Head::Global(id), spine) => (*id, spine),
-        Value::Unfold(UnfoldHead::Global(id), spine, _) => (*id, spine),
+        Value::Rigid(Head::Global(id, ..), spine) => (*id, spine),
+        Value::Unfold(UnfoldHead::Global(id, ..), spine, _) => (*id, spine),
         _ => return None,
     };
     let args = match spine.as_slice() {
@@ -10393,7 +10397,7 @@ impl<'r> Decide<'_, 'r> {
             let args = cx
                 .store_mut()
                 .add_terms(&[whole, part_term, family, from, to, proof]);
-            let head = cx.store_mut().add(Term::Global(cong), Origin::CHECKER);
+            let head = cx.store_mut().add(Term::global(cong), Origin::CHECKER);
             let term = cx.store_mut().add(Term::App(head, args), Origin::CHECKER);
             let name = self.text_of(binder.name);
             found.push((
@@ -10543,7 +10547,7 @@ impl<'r> Decide<'_, 'r> {
         };
         let claim = quote(cx, scope.depth, &scope.goal, QuoteMode::Folded)?;
         let twice = quote(cx, scope.depth, &twice, QuoteMode::Folded)?;
-        let head = cx.store_mut().add(Term::Global(lemma), Origin::CHECKER);
+        let head = cx.store_mut().add(Term::global(lemma), Origin::CHECKER);
         let args = cx.store_mut().add_terms(&[claim, decision, twice]);
         Ok(Some(
             cx.store_mut().add(Term::App(head, args), Origin::CHECKER),
@@ -10718,7 +10722,7 @@ fn entry_applied<'r>(
     for arg in args {
         terms.push(quote(cx, depth, arg, QuoteMode::Folded)?);
     }
-    let head = cx.store_mut().add(Term::Global(global), Origin::CHECKER);
+    let head = cx.store_mut().add(Term::global(global), Origin::CHECKER);
     let terms = cx.store_mut().add_terms(&terms);
     Ok(Some(
         cx.store_mut().add(Term::App(head, terms), Origin::CHECKER),
@@ -11080,7 +11084,7 @@ impl<'r> OpenTag<'r> {
             cx.store_mut().add(Term::Var(Ix(index)), Origin::CHECKER)
         };
         let applied = |cx: &mut Cx<'r>, head: GlobalId, args: &[TermId]| {
-            let head = cx.store_mut().add(Term::Global(head), Origin::CHECKER);
+            let head = cx.store_mut().add(Term::global(head), Origin::CHECKER);
             let args = cx.store_mut().add_terms(args);
             cx.store_mut().add(Term::App(head, args), Origin::CHECKER)
         };
@@ -11270,7 +11274,7 @@ fn tag_variable<'r>(cx: &Cx<'r>, bytes: &Value<'r>, byte: u64) -> Result<Option<
     let ([_, inner], true) = (args.as_ref(), id == initialized) else {
         return Ok(None);
     };
-    let Value::Rigid(Head::Global(head), spine) = force_at_with(cx, *inner, 0, Unfolding::No)?
+    let Value::Rigid(Head::Global(head, ..), spine) = force_at_with(cx, *inner, 0, Unfolding::No)?
     else {
         return Ok(None);
     };

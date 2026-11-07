@@ -185,7 +185,7 @@ impl Simd {
     /// computes to no call of `lane`.
     fn stuck_on(&self, term: TermId) -> Option<Value> {
         match self.normal(term).kind() {
-            ValueKind::Global(id, spine) if *id == self.lane => match spine.as_slice() {
+            ValueKind::Global(id, spine, ..) if *id == self.lane => match spine.as_slice() {
                 [Elim::App(args)] => args.get(3).cloned(),
                 _ => None,
             },
@@ -204,13 +204,13 @@ impl Simd {
 
     /// True when `value` is the declared global `id`, uncalled.
     fn is_global(value: &Value, id: GlobalId) -> bool {
-        matches!(value.kind(), ValueKind::Global(at, spine) if *at == id && spine.is_empty())
+        matches!(value.kind(), ValueKind::Global(at, spine, ..) if *at == id && spine.is_empty())
     }
 
     /// The head of a projected call, when `value` is one.
     fn call_head(value: &Value) -> Option<GlobalId> {
         match value.kind() {
-            ValueKind::Global(id, spine)
+            ValueKind::Global(id, spine, ..)
                 if matches!(spine.as_slice(), [Elim::App(_), Elim::Proj(0)]) =>
             {
                 Some(*id)
@@ -345,7 +345,7 @@ fn an_insert_at_an_index_that_is_not_closed_is_stuck() {
     let outer = s.insert(x4, v, zero, 5);
     let lane = s.lane_at(x4, outer, 1);
     let on = s.stuck_on(lane).expect("a stuck call of lane");
-    let ValueKind::Global(_, spine) = on.kind() else {
+    let ValueKind::Global(_, spine, ..) = on.kind() else {
         panic!("a call of insert");
     };
     let [Elim::App(args), Elim::Proj(0)] = spine.as_slice() else {

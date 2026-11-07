@@ -1027,7 +1027,7 @@ fn applied<'r>(
     global: lus_core::ids::GlobalId,
     args: &[Value<'r>],
 ) -> Elab<'r, Value<'r>> {
-    let head = ctx.add(Term::Global(global), at.origin);
+    let head = ctx.add(Term::global(global), at.origin);
     let fun = ctx.eval_in(&at.env, head)?;
     Ok(lus_core::eval::apply(
         ctx.cx(),
@@ -1067,7 +1067,7 @@ fn call<'r>(
         terms.push(named_term(ctx, at.depth, value, QuoteMode::Folded)?);
     }
     terms.extend_from_slice(proofs);
-    let head = ctx.add(Term::Global(global), at.origin);
+    let head = ctx.add(Term::global(global), at.origin);
     let range = ctx.cx_mut().store_mut().add_terms(&terms);
     Ok(ctx.add(Term::App(head, range), at.origin))
 }

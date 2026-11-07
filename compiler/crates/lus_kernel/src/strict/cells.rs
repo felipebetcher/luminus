@@ -132,7 +132,7 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
         match store.term(term) {
             Some(Term::Form(id)) => store.form(id).is_some_and(Form::acts),
             Some(Term::App(fun, _)) => match store.term(fun) {
-                Some(Term::Global(id)) => self.kernel.signature.is_action(id),
+                Some(Term::Global(id, ..)) => self.kernel.signature.is_action(id),
                 _ => false,
             },
             _ => false,
@@ -933,7 +933,7 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
             return stuck(self);
         }
         self.tick()?;
-        let place = Value::new(ValueKind::Global(made, few![Elim::App(given.into())]));
+        let place = Value::new(ValueKind::Global(made, few![Elim::App(given.into())], None));
         // The address is the one the equation names, so the equation is
         // `.Reflexivity`. A range is no value form (`lang.md` 2.15), and its
         // equation, erased, is a token of the run.
@@ -959,6 +959,7 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
         let reference = Value::new(ValueKind::Global(
             reference,
             few![Elim::App(few![ty.clone()])],
+            None,
         ));
         let proposition = Value::new(ValueKind::TypeCon(
             eq,
@@ -1101,7 +1102,7 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
         })?;
         let shell_id = self.kernel.signature.builtins().global(Known::MemoryShell);
         let (record, place) = match shell_ty.kind() {
-            ValueKind::Global(id, spine) if Some(*id) == shell_id => match spine.as_slice() {
+            ValueKind::Global(id, spine, ..) if Some(*id) == shell_id => match spine.as_slice() {
                 [Elim::App(args)] if args.len() >= 2 => (args[0].clone(), args[1].clone()),
                 _ => return Ok(None),
             },

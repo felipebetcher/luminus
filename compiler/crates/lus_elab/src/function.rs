@@ -276,7 +276,7 @@ fn under_first_root<'r>(
         return Err(ElabError::Core(CoreError::BadId));
     };
     let ty_value = ctx.eval_in(&Env::empty(), ty)?;
-    let value = ctx.add(Term::Global(root), origin);
+    let value = ctx.add(Term::global(root), origin);
     let name = ctx.made_name(named);
     let outer = ctx.locals_len();
     ctx.push_bound(None, name, ty_value, None);

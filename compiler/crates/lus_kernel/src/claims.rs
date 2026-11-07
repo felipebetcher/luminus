@@ -124,7 +124,7 @@ fn walk_type<S: Terms>(
 ) -> Result<bool, Refusal> {
     // A call of a definition declared to give `proposition Type` is a claim,
     // whatever it computes to: its body is checked against that sort.
-    let call = matches!(ty.kind(), ValueKind::Global(id, spine)
+    let call = matches!(ty.kind(), ValueKind::Global(id, spine, ..)
         if crate::eval::unfoldable(kernel, *id)
             && spine.iter().all(|elim| matches!(elim, Elim::App(_))));
     if call && ends_in_claims(kernel, cx, ty)? {
@@ -178,7 +178,7 @@ fn walk_type<S: Terms>(
         ValueKind::TypeCon(id, _) => {
             Ok(declared_claim(kernel, *id) || (ask == Ask::AllOne && one_value(kernel, *id)))
         }
-        ValueKind::Global(id, spine) => {
+        ValueKind::Global(id, spine, ..) => {
             if let Some((_, bodies)) = waiting_match(kernel, cx, &normal)? {
                 return branches(kernel, &bodies, ask);
             }
@@ -235,9 +235,13 @@ fn ends_in_claims<S: Terms>(
             };
             (Value::var(*lvl), local.ty.clone(), spine)
         }
-        ValueKind::Global(id, spine) => {
-            let ty = crate::eval::declared_type(kernel, *id, Origin::CHECKER)?;
-            (Value::new(ValueKind::Global(*id, Few::new())), ty, spine)
+        ValueKind::Global(id, spine, instance) => {
+            let ty = crate::eval::type_at(kernel, *id, instance, Origin::CHECKER)?;
+            (
+                Value::new(ValueKind::Global(*id, Few::new(), instance.clone())),
+                ty,
+                spine,
+            )
         }
         ValueKind::Fix(id, env, spine) => {
             let Some(data) = kernel.store.fix_data(*id) else {

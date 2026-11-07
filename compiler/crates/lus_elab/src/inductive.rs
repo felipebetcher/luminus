@@ -751,8 +751,8 @@ fn proposition_fields<'r>(
 /// stands for the global that has no body yet.
 fn is_self<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>, global: Option<GlobalId>) -> Elab<'r, bool> {
     let head = match ctx.force(ty)? {
-        Value::Rigid(lus_core::value::Head::Global(head), _)
-        | Value::Unfold(lus_core::value::UnfoldHead::Global(head), _, _) => Some(head),
+        Value::Rigid(lus_core::value::Head::Global(head, ..), _)
+        | Value::Unfold(lus_core::value::UnfoldHead::Global(head, ..), _, _) => Some(head),
         _ => None,
     };
     Ok(head.is_some() && head == global)
@@ -824,7 +824,8 @@ fn result<'r>(
         }
         other => (other, args),
     };
-    let ours = matches!((head, global), (Some(Term::Global(head)), Some(global)) if head == global);
+    let ours =
+        matches!((head, global), (Some(Term::Global(head, ..)), Some(global)) if head == global);
     if !ours {
         return Err(not_the_type(ctx, written, term));
     }

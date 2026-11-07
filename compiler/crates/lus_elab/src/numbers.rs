@@ -274,7 +274,7 @@ pub fn written_no_machine<'r>(ctx: &mut Ctx<'_, 'r>, declared: ExprId) -> Elab<'
                 let Some(global) = crate::names::global_named(ctx, own) else {
                     return Ok(false);
                 };
-                let term = ctx.add(Term::Global(global), Origin::CHECKER);
+                let term = ctx.add(Term::global(global), Origin::CHECKER);
                 let value = ctx.eval(term)?;
                 return Ok(number_of(ctx, &value)?.is_some());
             }
@@ -357,7 +357,7 @@ pub fn number_arguments<'r>(
 fn closed_no_machine<'r>(ctx: &mut Ctx<'_, 'r>, ty: TermId) -> Elab<'r, bool> {
     match ctx.cx().store().term(ty) {
         Some(Term::Sort(..)) => Ok(true),
-        Some(Term::Global(_) | Term::TypeCon(_)) => {
+        Some(Term::Global(..) | Term::TypeCon(_)) => {
             let value = ctx.eval_in(&lus_core::value::Env::empty(), ty)?;
             Ok(number_of(ctx, &value)?.is_some())
         }
@@ -1391,7 +1391,7 @@ fn precision_of<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<Va
 /// The type an address points to, when the type is `Pointer(T)`.
 fn pointee_of<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<Value<'r>>> {
     let ref_type = ctx.cx().signature().builtins().global(Known::MemoryPointer);
-    let Value::Rigid(lus_core::value::Head::Global(id), spine) = ty else {
+    let Value::Rigid(lus_core::value::Head::Global(id, ..), spine) = ty else {
         return Ok(None);
     };
     if Some(*id) != ref_type {
@@ -1708,13 +1708,13 @@ fn operator_of<'r>(ctx: &mut Ctx<'_, 'r>, fun: TermId) -> Option<(Known, BinOp)>
     // A declared type is named by a global whose value is its former, and a
     // claim declared by recursion by the global itself: the head says which.
     let former = match term {
-        Term::Global(global) => former_of(ctx, global),
+        Term::Global(global, ..) => former_of(ctx, global),
         Term::TypeCon(id) => Some(id),
         _ => None,
     };
     table.into_iter().find(|(known, _)| match (term, former) {
         (_, Some(id)) => builtins.type_con(*known) == Some(id),
-        (Term::Global(global), None) => builtins.global(*known) == Some(global),
+        (Term::Global(global, ..), None) => builtins.global(*known) == Some(global),
         _ => false,
     })
 }
@@ -1902,7 +1902,7 @@ fn table_binders<'r>(
     written: &[Arg],
     matched: &Matched<'r>,
 ) -> Elab<'r, Vec<TableBinder>> {
-    let Some(Term::Global(global)) = ctx.cx().store().term(fun) else {
+    let Some(Term::Global(global, ..)) = ctx.cx().store().term(fun) else {
         return Ok(Vec::new());
     };
     let fun_ty = crate::expr::mention_type(ctx, global, origin)?;
@@ -1971,7 +1971,7 @@ fn spelled_instance<'r>(
 ) -> Elab<'r, bool> {
     let builtins = *ctx.cx().signature().builtins();
     let global = match ctx.cx().store().term(fun) {
-        Some(Term::Global(global)) => Some(global),
+        Some(Term::Global(global, ..)) => Some(global),
         _ => None,
     };
     let generic = GENERIC
@@ -2416,7 +2416,7 @@ fn implicit_reading<'r>(ctx: &Ctx<'_, 'r>, matched: &Matched<'r>, arg: ExprId) -
     let Some(Term::App(head, _)) = ctx.cx().store().term(term) else {
         return None;
     };
-    let Some(Term::Global(global)) = ctx.cx().store().term(head) else {
+    let Some(Term::Global(global, ..)) = ctx.cx().store().term(head) else {
         return None;
     };
     let builtins = ctx.cx().signature().builtins();

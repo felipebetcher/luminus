@@ -3956,7 +3956,7 @@ fn stated_terms<'r>(
     origin: Origin,
 ) -> Elab<'r, (TermId, Value<'r>)> {
     let global = global.ok_or(ElabError::Core(CoreError::BadId))?;
-    let head = ctx.add(Term::Global(global), origin);
+    let head = ctx.add(Term::global(global), origin);
     let range = ctx.cx_mut().store_mut().add_terms(terms);
     let call = ctx.add(Term::App(head, range), origin);
     let mut locals = ctx.scope_locals();
@@ -4370,7 +4370,7 @@ fn cast_cells<'r>(
         terms.push(ctx.quote(value)?);
     }
     terms.push(lemma);
-    let head = ctx.add(Term::Global(array_eq), origin);
+    let head = ctx.add(Term::global(array_eq), origin);
     let range = ctx.cx_mut().store_mut().add_terms(&terms);
     let proof = ctx.add(Term::App(head, range), origin);
     let array = Value::Array(ctx.cx().region().alloc((block.elem, block.count)));
@@ -4935,7 +4935,7 @@ fn at_its_index<'r>(
         }
         terms.push(before);
         terms.push(step);
-        let head = ctx.add(Term::Global(trans), origin);
+        let head = ctx.add(Term::global(trans), origin);
         let range = ctx.cx_mut().store_mut().add_terms(&terms);
         Ok(ctx.add(Term::App(head, range), origin))
     };
@@ -5672,8 +5672,8 @@ fn folded_call<'r>(
 ) -> Elab<'r, Option<(lus_core::ids::GlobalId, Vec<Value<'r>>)>> {
     let folded = lus_core::eval::force_at_with(ctx.cx(), *value, 0, lus_core::eval::Unfolding::No)?;
     let (id, spine) = match &folded {
-        Value::Rigid(Head::Global(id), spine) => (*id, spine),
-        Value::Unfold(lus_core::value::UnfoldHead::Global(id), spine, _) => (*id, spine),
+        Value::Rigid(Head::Global(id, ..), spine) => (*id, spine),
+        Value::Unfold(lus_core::value::UnfoldHead::Global(id, ..), spine, _) => (*id, spine),
         _ => return Ok(None),
     };
     Ok(match spine.as_slice() {
@@ -5899,7 +5899,7 @@ fn lemma_call<'r>(
     args: &[TermId],
     origin: Origin,
 ) -> TermId {
-    let head = ctx.add(Term::Global(lemma), origin);
+    let head = ctx.add(Term::global(lemma), origin);
     let range = ctx.cx_mut().store_mut().add_terms(args);
     ctx.add(Term::App(head, range), origin)
 }
@@ -5959,7 +5959,7 @@ fn joined<'r>(
         ab,
         bc,
     ];
-    let head = ctx.add(Term::Global(trans), origin);
+    let head = ctx.add(Term::global(trans), origin);
     let range = ctx.cx_mut().store_mut().add_terms(&terms);
     Ok(Some(ctx.add(Term::App(head, range), origin)))
 }
@@ -7006,8 +7006,8 @@ fn value_of_its_bytes<'r>(
     };
     // Forcing stops at a call of `to_bytes`: it is read as it is written.
     let folded = ctx.force(&bytes)?;
-    let (Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _)) =
-        &folded
+    let (Value::Rigid(Head::Global(id, ..), spine)
+    | Value::Unfold(UnfoldHead::Global(id, ..), spine, _)) = &folded
     else {
         return Ok(None);
     };

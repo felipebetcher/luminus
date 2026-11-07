@@ -194,7 +194,7 @@ pub(crate) fn hides_action<S: Terms>(
             return Ok(true);
         };
         match node {
-            Term::Global(id) => {
+            Term::Global(id, ..) => {
                 if kernel.is_action(id) {
                     if !acts_by_type(kernel, id)? {
                         return Ok(true);
@@ -393,7 +393,7 @@ pub(crate) fn holds_action<S: Terms>(
             return Ok(true);
         };
         match node {
-            Term::Global(id) => {
+            Term::Global(id, ..) => {
                 if signature.is_action(id) {
                     return Ok(true);
                 }
@@ -513,7 +513,7 @@ fn field_of_constructor<S: Terms>(
     let mut in_global = false;
     for _ in 0..64 {
         match store.term(at)? {
-            Term::Global(id) => {
+            Term::Global(id, ..) => {
                 at = kernel.signature.global(id)?.body()?;
                 in_global = true;
             }
@@ -562,7 +562,7 @@ pub(crate) fn computes_to_action<S: Terms>(
     while let Some(at) = todo.pop() {
         let normal = whnf(kernel, &at)?;
         match normal.kind() {
-            ValueKind::Global(id, _) if kernel.is_action(*id) => return Ok(true),
+            ValueKind::Global(id, ..) if kernel.is_action(*id) => return Ok(true),
             ValueKind::Ctor(_, fields) | ValueKind::Tuple(fields) => {
                 todo.extend(fields.iter().cloned());
             }
@@ -786,7 +786,7 @@ pub(crate) fn acts_through<S: Terms>(
 ) -> Result<bool, Refusal> {
     if cx.position() == Position::Erased
         || matches!(kind, Some(Kind::Erased | Kind::Tracked))
-        || matches!(kernel.store.term(fun), Some(Term::Global(_)))
+        || matches!(kernel.store.term(fun), Some(Term::Global(..)))
         || off_a_local_held_at_zero(kernel, cx, fun)
     {
         return Ok(false);
@@ -858,7 +858,7 @@ pub(crate) fn is_term<S: Terms>(
     let store = kernel.store;
     match store.term(fun) {
         Some(Term::Ctor(_) | Term::TypeCon(_) | Term::Decided(_)) => return Ok(true),
-        Some(Term::Global(id)) => {
+        Some(Term::Global(id, ..)) => {
             if kernel.is_action(id) {
                 return Ok(false);
             }
@@ -913,7 +913,7 @@ pub(crate) fn is_term<S: Terms>(
     // each is held at `ghost` or `tracked`, so no argument of it is a code
     // address that the call could run.
     let kind = match store.term(fun) {
-        Some(Term::Global(id)) => class::kind_of_global(kernel, id, Origin::CHECKER)?,
+        Some(Term::Global(id, ..)) => class::kind_of_global(kernel, id, Origin::CHECKER)?,
         _ => class::kind_of_function(kernel, cx, &fun_ty)?,
     };
     // A function that runs or is tracked and takes or gives a value known
@@ -1167,7 +1167,7 @@ pub(crate) fn calls_tracked<S: Terms>(
         return Ok(false);
     };
     let kind = match kernel.store.term(fun) {
-        Some(Term::Global(id)) => class::kind_of_global(kernel, id, Origin::CHECKER)?,
+        Some(Term::Global(id, ..)) => class::kind_of_global(kernel, id, Origin::CHECKER)?,
         // A hole that stands applied is checked where it stands, at its
         // arguments (`lang.md` 3.1): its kind is the one of its goal, and
         // its evidence is not read here, over its own binders alone.

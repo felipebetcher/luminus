@@ -202,7 +202,7 @@ impl TermStore {
         let known = (|| -> Option<()> {
             match term {
                 Term::Var(ix) => out = Summary::var(ix.0),
-                Term::Global(_)
+                Term::Global(..)
                 | Term::TypeCon(_)
                 | Term::Ctor(_)
                 | Term::Sort(..)

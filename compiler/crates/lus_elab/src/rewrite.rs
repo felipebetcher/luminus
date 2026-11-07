@@ -57,7 +57,13 @@ pub(crate) fn check<'r>(ctx: &mut Ctx<'_, 'r>, global: GlobalId, at: Origin) -> 
         ),
         Some(Refused::Overlaps(other)) => {
             let names = ctx.names();
-            let name = ctx.show(&Value::Rigid(Head::Global(other), Spine::new()), &names);
+            let name = ctx.show(
+                &Value::Rigid(
+                    Head::Global(other, lus_core::region::Thin::empty()),
+                    Spine::new(),
+                ),
+                &names,
+            );
             Some(format!("its left side overlaps that of the rule `{name}`"))
         }
         None => {

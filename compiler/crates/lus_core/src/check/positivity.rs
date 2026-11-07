@@ -392,7 +392,7 @@ impl<'r> Shared<'r> {
         match self {
             Shared::Call(head, spine) => {
                 let mut key = match head {
-                    UnfoldHead::Global(id) => vec![0, id.index() as usize],
+                    UnfoldHead::Global(id, ..) => vec![0, id.index() as usize],
                     UnfoldHead::Fix(id, env) => vec![1, id.index() as usize, env.address()],
                     UnfoldHead::Local(level) => vec![6, level.0 as usize],
                 };
@@ -477,7 +477,7 @@ impl Opened {
     /// The definition a value with this head stands for.
     fn of<'r>(head: &UnfoldHead<'r>) -> Opened {
         match head {
-            UnfoldHead::Global(id) => Opened::Global(*id),
+            UnfoldHead::Global(id, ..) => Opened::Global(*id),
             UnfoldHead::Fix(id, _) => Opened::Fix(*id),
             UnfoldHead::Local(level) => Opened::Local(*level),
         }
@@ -491,7 +491,7 @@ impl<'r> Run<'_, 'r> {
         let at = at.deeper()?;
         let (value, opened) = self.head(value, at)?;
         // Rule 9: a call of a definition the walk stands inside.
-        if let Value::Unfold(UnfoldHead::Global(id), spine, _) = &value
+        if let Value::Unfold(UnfoldHead::Global(id, ..), spine, _) = &value
             && (opened.contains(id) || self.inside.borrow().contains(id))
         {
             return self.through_itself(*id, spine, at);
@@ -533,7 +533,7 @@ impl<'r> Run<'_, 'r> {
                 self.in_match(head, spine, hit, at)
             }
             // Rule 6.
-            Value::Rigid(Head::Global(id), spine) => self.in_declared(*id, spine, hit, at),
+            Value::Rigid(Head::Global(id, ..), spine) => self.in_declared(*id, spine, hit, at),
             // Rule 6 for the array type: an array holds its element
             // (`lang.md` 2.10).
             Value::Array(parts) => self.in_memory(&parts.0, std::slice::from_ref(&parts.1), at),
@@ -942,7 +942,7 @@ impl<'r> Run<'_, 'r> {
         let vars: Vec<Value<'r>> = (0..arity).map(|level| Value::var(Lvl(level))).collect();
         let call = apply_at(
             self.cx,
-            global_value(self.cx, id)?,
+            global_value(self.cx, id, crate::value::Levels::empty())?,
             self.cx.region().run(vars),
             0,
         )?;
@@ -1128,7 +1128,7 @@ impl<'r> Run<'_, 'r> {
             Value::Unfold(head, spine, work) => {
                 // Where nothing being defined may stand, neither may a call of
                 // a definition whose type or body holds it (rule 8).
-                if let UnfoldHead::Global(id) = &head
+                if let UnfoldHead::Global(id, ..) = &head
                     && self.strict.is_some()
                     && self.may_hold(*id)?
                 {
@@ -1138,7 +1138,7 @@ impl<'r> Run<'_, 'r> {
                 // names and of what it is given: a definition that names
                 // nothing the run looks for, and is given nothing that
                 // holds it, opens to nothing that holds it.
-                if let UnfoldHead::Global(id) = &head
+                if let UnfoldHead::Global(id, ..) = &head
                     && !self.may_hold(*id)?
                     && self.occurs_in_spine(&spine, at)?.is_none()
                 {
@@ -1198,7 +1198,7 @@ impl<'r> Run<'_, 'r> {
                 .iter()
                 .find(|(at, _)| at == level)
                 .map(|(_, hit)| *hit)),
-            Head::Global(id) => Ok(self.may_hold(*id)?.then_some(Hit::Global(*id))),
+            Head::Global(id, ..) => Ok(self.may_hold(*id)?.then_some(Hit::Global(*id))),
             Head::Form(_) => Ok(None),
             Head::Fix(..) | Head::Decided(_) | Head::Bound(..) | Head::Cast(_) | Head::Ap(_) => {
                 Ok(Some(Hit::Hidden))
@@ -1317,7 +1317,7 @@ impl<'r> Run<'_, 'r> {
             if opened.contains(&what) {
                 return Ok((value, globals));
             }
-            if let UnfoldHead::Global(id) = head {
+            if let UnfoldHead::Global(id, ..) = head {
                 if self.inside.borrow().contains(id) {
                     return Ok((value, globals));
                 }
@@ -1382,7 +1382,7 @@ impl<'r> Run<'_, 'r> {
             match node {
                 Term::TypeCon(former) if self.look.has_type(former) => names_one = true,
                 Term::Meta(_) => names_one = true,
-                Term::Global(other) => named.push(other),
+                Term::Global(other, ..) => named.push(other),
                 _ => {}
             }
             if names_one {

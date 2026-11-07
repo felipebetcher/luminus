@@ -69,7 +69,7 @@ pub fn stated(signature: &Signature, store: &TermStore, id: GlobalId) -> Option<
     let Term::App(callee, args) = store.term(result)? else {
         return None;
     };
-    if store.term(callee)? != Term::Global(computes) {
+    if !matches!(store.term(callee)?, Term::Global(id, _) if id == computes) {
         return None;
     }
     let [_, lhs, rhs] = store.terms(args) else {
@@ -89,7 +89,7 @@ pub fn stated(signature: &Signature, store: &TermStore, id: GlobalId) -> Option<
 fn head_of(store: &TermStore, term: TermId) -> Option<GlobalId> {
     match store.term(term)? {
         Term::App(callee, _) => match store.term(callee)? {
-            Term::Global(id) => Some(id),
+            Term::Global(id, ..) => Some(id),
             _ => None,
         },
         _ => None,
@@ -190,7 +190,7 @@ fn pattern(store: &TermStore, term: TermId, binders: u32, seen: &mut [bool]) -> 
         }
         Some(Term::Nat(_)) | Some(Term::Ctor(_)) => true,
         Some(Term::App(callee, args)) => {
-            matches!(store.term(callee), Some(Term::Ctor(_) | Term::Global(_)))
+            matches!(store.term(callee), Some(Term::Ctor(_) | Term::Global(..)))
                 && store
                     .terms(args)
                     .iter()
@@ -230,10 +230,10 @@ fn shape(store: &TermStore, term: TermId) -> Option<Shape> {
     Some(match store.term(term)? {
         Term::Var(Ix(ix)) => Shape::Var(ix),
         Term::Nat(_) | Term::Ctor(_) | Term::Integer(..) => Shape::Node(None, Vec::new()),
-        Term::Global(id) => Shape::Node(Some(id.index()), Vec::new()),
+        Term::Global(id, ..) => Shape::Node(Some(id.index()), Vec::new()),
         Term::App(callee, args) => {
             let head = match store.term(callee)? {
-                Term::Global(id) => Some(id.index()),
+                Term::Global(id, ..) => Some(id.index()),
                 Term::Ctor(_) => None,
                 _ => return None,
             };

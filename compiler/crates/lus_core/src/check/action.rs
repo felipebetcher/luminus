@@ -424,7 +424,7 @@ pub fn runs_an_action<'r>(
             .map(|_| store.origin(term).unwrap_or(Origin::CHECKER)));
     }
     let here = match node {
-        Term::Global(id) => acts(id),
+        Term::Global(id, ..) => acts(id),
         // A form that makes or takes a token is an action where it stands:
         // the cell of a local, its end, a cut and a mend (`lang.md` 2.10).
         // The address of a field is an addition, and a term.
@@ -459,7 +459,7 @@ pub fn runs_an_action<'r>(
         // A field that is the bare name of a definition is held, not run:
         // an instance of a trait is a value form, and no action (`lang.md`
         // 2.15 and 4.7).
-        if held && matches!(store.term(part), Some(Term::Global(_))) {
+        if held && matches!(store.term(part), Some(Term::Global(..))) {
             continue;
         }
         let inner = typed_under(cx, env, node, at, binders, next)?;
@@ -510,7 +510,7 @@ pub(crate) fn erased_part<'r>(cx: &Cx<'r>, node: Term, at: usize) -> Result<bool
                 Term::TypeCon(_) | Term::Decided(_) => Ok(true),
                 // The answer reads the declared type alone, so it is kept
                 // for the next call of the same global.
-                Term::Global(id) => {
+                Term::Global(id, ..) => {
                     if cx.signature().erased_binders(id).is_none() {
                         let (found, reads) = crate::read_set::capture(|| erased_arguments(cx, id));
                         cx.signature().keep_erased_binders(id, found?, reads);
@@ -582,7 +582,7 @@ fn projected(
         return Ok(None);
     };
     let value = match store.term(base).ok_or(CoreError::BadId)? {
-        Term::Global(id) => {
+        Term::Global(id, ..) => {
             let decl = signature.global(id).ok_or(CoreError::BadId)?;
             match (decl.kind, decl.body()) {
                 (GlobalKind::Def, Some(body)) if !signature.is_action(id) => body,
@@ -972,7 +972,7 @@ pub(crate) fn may_be_no_term_at(cx: &Cx<'_>, node: Term, rec: u32) -> Result<boo
     let store = cx.store();
     Ok(match node {
         Term::App(fun, _) => match store.term(fun).ok_or(CoreError::BadId)? {
-            Term::Global(id) => cx.signature().is_action(id) || may_be_given_code(cx, id, rec)?,
+            Term::Global(id, ..) => cx.signature().is_action(id) || may_be_given_code(cx, id, rec)?,
             Term::Var(_) | Term::Proj(..) => true,
             _ => false,
         },
@@ -1148,7 +1148,7 @@ impl<'r> Scan<'_, 'r> {
     ) -> Result<Option<NoTerm>, CoreError> {
         let origin = self.cx.store().origin(term).ok_or(CoreError::BadId)?;
         match self.cx.store().term(fun).ok_or(CoreError::BadId)? {
-            Term::Global(id) => {
+            Term::Global(id, ..) => {
                 let found = Some(NoTerm {
                     origin,
                     callee: Some(id),

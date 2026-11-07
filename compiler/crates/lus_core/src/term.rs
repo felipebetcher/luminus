@@ -104,8 +104,11 @@ pub enum Unfold {
 pub enum Term {
     /// A local variable, by de Bruijn index.
     Var(Ix),
-    /// A definition, an `external` or an `axiom`.
-    Global(GlobalId),
+    /// A definition, an `external` or an `axiom`, at an instance of its
+    /// levels: one sort for each own level of its scheme, in the order of
+    /// the scheme, at the level the mention gives it (`lang.md` 1.4). An
+    /// empty run is the global at its own levels.
+    Global(GlobalId, Range<TermId>),
     /// An inductive type former. It is applied with `App`.
     TypeCon(TypeConId),
     /// A constructor. It is applied with `App`, and bare when it has no fields
@@ -296,6 +299,18 @@ pub enum Form {
     /// 2.10). It stands in an erased position only, and is the list: the
     /// proof is carried and nothing computes on it.
     Sized(TermId, TermId),
+}
+
+impl Term {
+    /// The global `id` at its own levels: a mention with an empty instance
+    /// (`lang.md` 1.4).
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
+    pub fn global(id: GlobalId) -> Term {
+        Term::Global(id, Range::empty())
+    }
 }
 
 /// The name of the value among the fields of a some-type, the tuple type of
@@ -725,7 +740,7 @@ pub struct FixData {
     pub unfold: Unfold,
 }
 
-lus_image::image_enum!(Term { 0 = Var(a0), 1 = Global(a0), 2 = TypeCon(a0), 3 = Ctor(a0), 4 = Meta(a0), 5 = MetaIn(a0, a1), 6 = Sort(a0, a1), 7 = Pi(a0, a1, a2), 8 = Lam(a0, a1), 9 = App(a0, a1), 10 = Let(a0), 11 = TupleTy(a0, a1), 12 = Tuple(a0, a1), 13 = Proj(a0, a1, a2), 14 = Match(a0), 15 = Fix(a0), 16 = Nat(a0), 17 = Integer(a0, a1), 18 = Str(a0), 19 = Decided(a0), 20 = Array(a0, a1), 21 = List(a0, a1), 22 = Repeat(a0, a1, a2), 23 = Const(a0, a1), 24 = Form(a0), 25 = Cast(a0), 26 = Ap(a0) });
+lus_image::image_enum!(Term { 0 = Var(a0), 1 = Global(a0, a1), 2 = TypeCon(a0), 3 = Ctor(a0), 4 = Meta(a0), 5 = MetaIn(a0, a1), 6 = Sort(a0, a1), 7 = Pi(a0, a1, a2), 8 = Lam(a0, a1), 9 = App(a0, a1), 10 = Let(a0), 11 = TupleTy(a0, a1), 12 = Tuple(a0, a1), 13 = Proj(a0, a1, a2), 14 = Match(a0), 15 = Fix(a0), 16 = Nat(a0), 17 = Integer(a0, a1), 18 = Str(a0), 19 = Decided(a0), 20 = Array(a0, a1), 21 = List(a0, a1), 22 = Repeat(a0, a1, a2), 23 = Const(a0, a1), 24 = Form(a0), 25 = Cast(a0), 26 = Ap(a0) });
 lus_image::image_struct!(Binder {
     name,
     ty,

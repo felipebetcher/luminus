@@ -179,8 +179,8 @@ impl Tail {
         let node = past(&self.terms, from, term.index())?;
         let origin = past(&self.origins, from, term.index())?;
         let made = match node {
+            Term::Global(id, levels) => Term::Global(id, self.list(store, levels, next)?),
             Term::Var(_)
-            | Term::Global(_)
             | Term::TypeCon(_)
             | Term::Ctor(_)
             | Term::Meta(_)

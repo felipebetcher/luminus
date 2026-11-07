@@ -116,7 +116,7 @@ impl<'r> Walk<'_, 'r> {
                 let renamed = self.mention(ty, origin)?;
                 Some(renamed_level(&renamed, self.former_level(id)?))
             }
-            Term::Global(id) => {
+            Term::Global(id, ..) => {
                 let renamed = self.mention(ty, origin)?;
                 self.result_level(id, 0)?
                     .map(|level| renamed_level(&renamed, level))
@@ -129,7 +129,7 @@ impl<'r> Walk<'_, 'r> {
                     Some(Term::TypeCon(id)) => {
                         Some(renamed_level(&renamed, self.former_level(id)?))
                     }
-                    Some(Term::Global(id)) => self
+                    Some(Term::Global(id, ..)) => self
                         .result_level(id, args.len())?
                         .map(|level| renamed_level(&renamed, level)),
                     _ => None,
@@ -185,7 +185,7 @@ impl<'r> Walk<'_, 'r> {
                 let indices = store.telescope(decl.indices).ok_or(CoreError::BadId)?;
                 params.iter().chain(indices.iter()).copied().collect()
             }
-            Some(Term::Global(id)) => {
+            Some(Term::Global(id, ..)) => {
                 let decl = signature.global(id).ok_or(CoreError::BadId)?;
                 match store.term(decl.ty) {
                     Some(Term::Pi(telescope, _, _)) => {
@@ -221,7 +221,7 @@ impl<'r> Walk<'_, 'r> {
         let signature = self.cx.signature();
         let scheme = match self.cx.store().term(head) {
             Some(Term::TypeCon(id)) => signature.former_scheme(id),
-            Some(Term::Global(id)) => signature.mention_scheme(id),
+            Some(Term::Global(id, ..)) => signature.mention_scheme(id),
             _ => None,
         };
         match scheme {

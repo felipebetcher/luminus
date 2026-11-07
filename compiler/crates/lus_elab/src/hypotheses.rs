@@ -733,7 +733,7 @@ fn speaks_of<'r>(
         Ok(false)
     };
     Ok(match value {
-        Value::Unfold(UnfoldHead::Global(id), spine, body) => {
+        Value::Unfold(UnfoldHead::Global(id, ..), spine, body) => {
             names.contains(id)
                 || in_spine(spine, left)?
                 || speaks_of(cx, &body.get(cx, 0)?, names, types, left, next)?
@@ -741,7 +741,7 @@ fn speaks_of<'r>(
         Value::Unfold(_, spine, body) => {
             in_spine(spine, left)? || speaks_of(cx, &body.get(cx, 0)?, names, types, left, next)?
         }
-        Value::Rigid(Head::Global(id), spine) => names.contains(id) || in_spine(spine, left)?,
+        Value::Rigid(Head::Global(id, ..), spine) => names.contains(id) || in_spine(spine, left)?,
         Value::Rigid(_, spine) => in_spine(spine, left)?,
         // An unknown may be solved with anything.
         Value::Flex(..) => match force_at_with(cx, *value, 0, Unfolding::No)? {

@@ -339,8 +339,12 @@ fn map_term<F: FnMut(Slot, u32, u32, Option<Outside>) -> Result<u32, CoreError>>
     };
     match term {
         Term::Var(_) | Term::Integer(..) => {}
-        Term::Global(id) => {
-            *id = GlobalId::new(f(Slot::Outside, id.index(), 0, Some(Outside::Global(*id)))?)
+        Term::Global(id, levels) => {
+            *id = GlobalId::new(f(Slot::Outside, id.index(), 0, Some(Outside::Global(*id)))?);
+            // A mention at its own levels writes no instance, and no list.
+            if !levels.is_empty() {
+                levels.start = f(Slot::List, levels.start, levels.len, None)?;
+            }
         }
         Term::TypeCon(id) => {
             *id = TypeConId::new(f(
@@ -1228,7 +1232,7 @@ mod tests {
         let x = store.add(Term::Var(Ix(0)), Origin::CHECKER);
         let one = store.add(Term::Integer(IntegerType::U64, 1), Origin(3));
         let args = store.add_terms(&[x, one, x]);
-        let head = store.add(Term::Global(GlobalId::new(4)), Origin::CHECKER);
+        let head = store.add(Term::global(GlobalId::new(4)), Origin::CHECKER);
         let root = store.add(Term::App(head, args), Origin(5));
         (store, root)
     }
@@ -1282,7 +1286,7 @@ mod tests {
             panic!("the root is not an application");
         };
         assert_eq!(Some(Term::App(head, args)), Some(again));
-        assert_eq!(read.term(head), Some(Term::Global(GlobalId::new(4))));
+        assert_eq!(read.term(head), Some(Term::global(GlobalId::new(4))));
         let terms = read.terms(args);
         assert_eq!(terms.len(), 3);
         assert_eq!(terms[0], terms[2]);
@@ -1353,7 +1357,7 @@ mod tests {
     fn a_thing_outside_of_another_kind_is_malformed() {
         let cases = [
             (
-                Op::Term(Term::Global(GlobalId::new(0))),
+                Op::Term(Term::global(GlobalId::new(0))),
                 Outside::Ctor(CtorId::new(3)),
             ),
             (
@@ -1372,7 +1376,7 @@ mod tests {
                 assert!(matches!(read, Err(CoreError::Malformed)), "{piece:?}");
             }
             let fits = match op {
-                Op::Term(Term::Global(_)) => Outside::Global(GlobalId::new(3)),
+                Op::Term(Term::Global(..)) => Outside::Global(GlobalId::new(3)),
                 Op::Term(_) => Outside::Ctor(CtorId::new(3)),
                 _ => Outside::Decided(DecidedId::new(3)),
             };
@@ -1399,7 +1403,7 @@ mod tests {
         // The same term in another store, with its nodes made in another
         // order, has the same hash.
         let mut other = TermStore::new();
-        let head = other.add(Term::Global(GlobalId::new(9)), Origin::CHECKER);
+        let head = other.add(Term::global(GlobalId::new(9)), Origin::CHECKER);
         let one = other.add(Term::Integer(IntegerType::U64, 1), Origin::CHECKER);
         let x = other.add(Term::Var(Ix(0)), Origin::CHECKER);
         let args = other.add_terms(&[x, one, x]);

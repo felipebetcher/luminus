@@ -16,7 +16,7 @@ use std::rc::Rc;
 
 use lus_core::float::FloatOp;
 use lus_core::ids::{CtorId, DecidedId, FixId, GlobalId, Lvl, MatchId, Origin};
-use lus_core::ids::{TermId, TypeConId};
+use lus_core::ids::{LevelId, TermId, TypeConId};
 use lus_core::integer::{Named, Operation, Sign};
 use lus_core::library::Known;
 use lus_core::signature::GlobalKind;
@@ -28,7 +28,7 @@ use crate::level::{Declared, Level};
 use crate::value::Few;
 use crate::value::few;
 use crate::value::{Closure, Elim, Env, FIRST_PLACEHOLDER, Spine};
-use crate::value::{Made, Telescope, Value, ValueKind};
+use crate::value::{Instance, Made, Telescope, Value, ValueKind};
 use crate::{Kernel, Refusal, Why, integers};
 
 /// How many steps one outermost `eval`, `whnf` or `conv` may take. A step is
@@ -623,7 +623,7 @@ fn eval_term<S: Terms>(
             let elem = eval(kernel, env, elem)?;
             let item = eval(kernel, env, item)?;
             let count = eval(kernel, env, count)?;
-            let head = Value::new(ValueKind::Global(replicate, Few::new()));
+            let head = Value::new(ValueKind::Global(replicate, Few::new(), None));
             apply(kernel, &head, vec![elem, count, item], at)?
         }
         // A `constant` is its value form: typing checked that the term computes
@@ -648,7 +648,10 @@ fn eval_term<S: Terms>(
             Some(value) => value.clone(),
             None => return Err(kernel.refuse(at, Why::Malformed)),
         },
-        Term::Global(id) => global_value(kernel, id),
+        Term::Global(id, written) => match instance_at(kernel, env, id, written, at)? {
+            None => global_value(kernel, id),
+            Some(nodes) => Value::new(ValueKind::Global(id, Few::new(), Some(nodes))),
+        },
         Term::TypeCon(id) => Value::new(ValueKind::TypeCon(id, Few::new())),
         Term::Ctor(id) => make_ctor(kernel, id, Few::new(), at)?,
         Term::Meta(_) | Term::MetaIn(..) => return Err(kernel.refuse(at, Why::Meta)),
@@ -762,7 +765,7 @@ fn eval_taken_apart<S: Terms>(
     // what it computes where its form is asked (`lang.md` 2.15).
     let checker_runs = matches!(
         value.kind(),
-        ValueKind::Global(id, _) if kernel.signature.runs_in_checker(*id)
+        ValueKind::Global(id, ..) if kernel.signature.runs_in_checker(*id)
     );
     if matches!(kernel.store.term(term), Some(Term::Var(_)))
         && !checker_runs
@@ -919,7 +922,9 @@ fn push_all<S: Terms>(kernel: &Kernel<'_, S>, value: &Value, rest: &[Elim]) -> O
     };
     let kind = match value.kind() {
         ValueKind::Var(lvl, spine) => ValueKind::Var(*lvl, grow(spine)),
-        ValueKind::Global(id, spine) => ValueKind::Global(*id, grow(spine)),
+        ValueKind::Global(id, spine, instance) => {
+            ValueKind::Global(*id, grow(spine), instance.clone())
+        }
         ValueKind::Fix(id, env, spine) => {
             if spine.is_empty() && is_stateless_loop(kernel, *id) {
                 return None;
@@ -945,7 +950,7 @@ fn push_all<S: Terms>(kernel: &Kernel<'_, S>, value: &Value, rest: &[Elim]) -> O
 fn spine_len(value: &Value) -> usize {
     match value.kind() {
         ValueKind::Var(_, spine)
-        | ValueKind::Global(_, spine)
+        | ValueKind::Global(_, spine, ..)
         | ValueKind::Fix(_, _, spine)
         | ValueKind::Decided(_, spine) => spine.len(),
         ValueKind::Proof(proof) => proof.spine.len(),
@@ -965,7 +970,9 @@ fn push_elim(value: &Value, elim: Elim) -> Option<Value> {
     };
     let kind = match value.kind() {
         ValueKind::Var(lvl, spine) => ValueKind::Var(*lvl, grow(spine)),
-        ValueKind::Global(id, spine) => ValueKind::Global(*id, grow(spine)),
+        ValueKind::Global(id, spine, instance) => {
+            ValueKind::Global(*id, grow(spine), instance.clone())
+        }
         ValueKind::Fix(id, env, spine) => ValueKind::Fix(*id, env.clone(), grow(spine)),
         ValueKind::Decided(id, spine) => ValueKind::Decided(*id, grow(spine)),
         ValueKind::Cast(cast) => ValueKind::cast(
@@ -1043,7 +1050,7 @@ pub fn apply<S: Terms>(
         }
         // `Array` of the prelude applied to its two arguments is the array
         // type, which has no other spelling (`lang.md` 2.10).
-        ValueKind::Global(id, spine)
+        ValueKind::Global(id, spine, ..)
             if spine.is_empty()
                 && Some(*id) == kernel.signature.builtins().global(Known::PreludeArray)
                 && args.len() == 2 =>
@@ -1107,7 +1114,7 @@ fn machine_on_literals<S: Terms>(
     fun: &Value,
     args: &Few<Value>,
 ) -> Result<Option<Value>, Refusal> {
-    let ValueKind::Global(id, spine) = fun.kind() else {
+    let ValueKind::Global(id, spine, ..) = fun.kind() else {
         return Ok(None);
     };
     if !spine.is_empty() {
@@ -1162,7 +1169,7 @@ pub(crate) fn new_value_for<S: Terms>(
 fn is_bare_action<S: Terms>(kernel: &Kernel<'_, S>, value: &Value) -> bool {
     matches!(
         value.kind(),
-        ValueKind::Global(id, spine) if spine.is_empty() && kernel.is_action(*id)
+        ValueKind::Global(id, spine, ..) if spine.is_empty() && kernel.is_action(*id)
     )
 }
 
@@ -1920,6 +1927,176 @@ pub(crate) fn mention<S: Terms>(
     Some(Env::renamed(kernel.levels.mention(&scheme, global, at)))
 }
 
+/// The nodes a mention of `id` whose instance writes the sorts `written`
+/// stands at, read under `env` (`lang.md` 1.4). An empty instance is the
+/// global at its own levels, which `env` may rename too: a mention of a
+/// definition in its own body, read at an instance of it. `None` where
+/// nothing is renamed.
+///
+/// # Cost
+///
+/// Nothing for an empty instance read under no renaming. Otherwise a read
+/// of each sort, or of each own level, and a lookup of each in `env`.
+fn instance_at<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    env: &Env,
+    id: GlobalId,
+    written: lus_core::term::Range<TermId>,
+    at: Origin,
+) -> Result<Instance, Refusal> {
+    let store = kernel.store;
+    if written.is_empty() {
+        if !env.is_renamed() {
+            return Ok(None);
+        }
+        let Some(own) = places(kernel, id) else {
+            return Ok(None);
+        };
+        if own.iter().all(|&level| env.level(level).is_none()) {
+            return Ok(None);
+        }
+        let nodes: Vec<Level> = own
+            .iter()
+            .map(|&level| {
+                env.level(level)
+                    .unwrap_or_else(|| kernel.levels.of_core(level))
+            })
+            .collect();
+        return Ok(Some(Rc::new(nodes)));
+    }
+    let mut nodes = Vec::with_capacity(written.len() as usize);
+    for &sort in store.terms(written) {
+        let Some(Term::Sort(level, _)) = store.term(sort) else {
+            return Err(kernel.refuse(at, Why::Malformed));
+        };
+        nodes.push(
+            env.level(level)
+                .unwrap_or_else(|| kernel.levels.of_core(level)),
+        );
+    }
+    Ok(Some(Rc::new(nodes)))
+}
+
+/// The levels of the definition `id` the places of an instance of it stand
+/// for: the own levels of the scheme the checker read, in its order, which
+/// [`mention_type`] checks are own levels of the kernel's scheme too.
+fn places<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Option<Vec<LevelId>> {
+    kernel
+        .signature
+        .instance_scheme(id)
+        .map(|scheme| scheme.own.clone())
+}
+
+/// The nodes of the levels the places of an instance of the definition `id`
+/// stand for, each at its own node: the instance an empty one stands for.
+///
+/// # Cost
+///
+/// A lookup of the scheme and of the node of each of its own levels.
+///
+/// # Called by
+///
+/// `crate::conv::one_definition`.
+pub(crate) fn own_nodes<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Vec<Level> {
+    let own = places(kernel, id).unwrap_or_default();
+    own.into_iter()
+        .map(|level| kernel.levels.of_core(level))
+        .collect()
+}
+
+/// The environment the body and the type of `id` are read under at
+/// `instance`: each own level at the node of its place (`lang.md` 1.4).
+/// The empty one for its own levels.
+fn instance_env<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId, instance: &Instance) -> Env {
+    match (instance, places(kernel, id)) {
+        (Some(nodes), Some(own)) => {
+            Env::renamed(own.into_iter().zip(nodes.iter().copied()).collect())
+        }
+        _ => Env::new(),
+    }
+}
+
+/// The declared type of `id` at `instance`, the nodes a value of it stands
+/// at (`lang.md` 1.4): its declared type where it stands at its own levels.
+///
+/// # Cost
+///
+/// [`declared_type`], or with an instance one evaluation of the type.
+pub fn type_at<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    id: GlobalId,
+    instance: &Instance,
+    at: Origin,
+) -> Result<Value, Refusal> {
+    if instance.is_none() {
+        return declared_type(kernel, id, at);
+    }
+    let env = instance_env(kernel, id, instance);
+    let Some(decl) = kernel.signature.global(id).copied() else {
+        return Err(kernel.refuse(at, Why::Malformed));
+    };
+    eval(kernel, &env, decl.ty)
+}
+
+/// The type of a mention of `id` whose instance writes the sorts `written`:
+/// its declared type, at the instance where it writes one, under the
+/// constraints of its scheme (`lang.md` 1.4). The places of the instance
+/// stand for the levels the checker's scheme lists ([`places`]); each must
+/// be an own level of the scheme the kernel read, and the own levels the
+/// instance leaves out stand at themselves. A mention that writes none is
+/// read by [`declared_type`].
+///
+/// # Cost
+///
+/// With an instance, a read of each sort, one constraint for each edge of
+/// the scheme, and one evaluation of the type.
+///
+/// # Called by
+///
+/// `crate::typing::type_of_term`, `crate::typing::global_type`.
+pub fn mention_type<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    id: GlobalId,
+    written: lus_core::term::Range<TermId>,
+    at: Origin,
+) -> Result<Value, Refusal> {
+    if written.is_empty() {
+        return declared_type(kernel, id, at);
+    }
+    // A global the run does not check is taken as given, and so is the
+    // scheme the checker read of it.
+    if !kernel.levels.noted(id)
+        && kernel.levels.instance_scheme(id).is_none()
+        && let Some(given) = kernel.signature.instance_scheme(id).cloned()
+    {
+        let given = kernel.levels.given(&given);
+        kernel.levels.take_scheme(id, given);
+    }
+    let (Some(scheme), Some(own)) = (
+        kernel.levels.instance_scheme(id).cloned(),
+        places(kernel, id),
+    ) else {
+        return Err(kernel.refuse(at, Why::Instance));
+    };
+    if own.len() != written.len() as usize
+        || own
+            .iter()
+            .any(|level| scheme.own.binary_search(level).is_err())
+    {
+        return Err(kernel.refuse(at, Why::Instance));
+    }
+    let Some(Some(nodes)) = instance_at(kernel, &Env::new(), id, written, at).ok() else {
+        return Err(kernel.refuse(at, Why::Malformed));
+    };
+    let renaming: BTreeMap<LevelId, Level> = own.into_iter().zip(nodes.iter().copied()).collect();
+    let global = kernel.global;
+    kernel.levels.instance(&scheme, &renaming, global, at);
+    let Some(decl) = kernel.signature.global(id).copied() else {
+        return Err(kernel.refuse(at, Why::Malformed));
+    };
+    eval(kernel, &Env::renamed(renaming), decl.ty)
+}
+
 /// The name of the global `id` with nothing applied: one value for every
 /// mention in the run.
 fn global_value<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Value {
@@ -1930,7 +2107,7 @@ fn global_value<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Value {
     match &mut kernel.global_values[at] {
         Some(known) => known.clone(),
         slot @ None => slot
-            .insert(Value::new(ValueKind::Global(id, Few::new())))
+            .insert(Value::new(ValueKind::Global(id, Few::new(), None)))
             .clone(),
     }
 }
@@ -2293,12 +2470,12 @@ fn subst_kind<S: Terms>(
             }
             ValueKind::Var(*lvl, made)
         }
-        ValueKind::Global(id, spine) => {
+        ValueKind::Global(id, spine, instance) => {
             let made = subst_spine(kernel, work, spine)?;
             if same_spine(&made, spine) {
                 return Ok(value.clone());
             }
-            ValueKind::Global(*id, made)
+            ValueKind::Global(*id, made, instance.clone())
         }
         ValueKind::Sort(..)
         | ValueKind::Nat(_)
@@ -2661,7 +2838,7 @@ pub(crate) fn whnf_to<S: Terms>(
 /// [`closed_number`].
 pub fn reducible<S: Terms>(kernel: &Kernel<'_, S>, value: &Value) -> bool {
     match value.kind() {
-        ValueKind::Global(id, spine) => {
+        ValueKind::Global(id, spine, ..) => {
             unfoldable(kernel, *id)
                 || (builtin(kernel, *id).is_some() && matches!(spine.first(), Some(Elim::App(_))))
                 || (machine(kernel, *id).is_some() && matches!(spine.first(), Some(Elim::App(_))))
@@ -2780,7 +2957,7 @@ fn unfold_head<S: Terms>(
     // every one of them.
     let mut asked = true;
     loop {
-        if let ValueKind::Global(id, spine) = value.kind()
+        if let ValueKind::Global(id, spine, ..) = value.kind()
             && heads.contains(&Some(*id))
             && matches!(spine.as_slice(), [Elim::App(_)])
         {
@@ -2859,7 +3036,7 @@ fn step_at_head<S: Terms>(
     value: &Value,
 ) -> Result<Option<Value>, Refusal> {
     let next = match value.kind() {
-        ValueKind::Global(id, spine) => {
+        ValueKind::Global(id, spine, instance) => {
             if let Some(computed) = machine_rule(kernel, *id, spine)? {
                 computed
             } else if let Some(computed) = literal_rule(kernel, *id, spine)? {
@@ -2871,7 +3048,7 @@ fn step_at_head<S: Terms>(
             } else if let Some(computed) = lane_rule(kernel, *id, spine)? {
                 computed
             } else {
-                match unfold_global(kernel, *id, spine)? {
+                match unfold_global(kernel, *id, spine, instance)? {
                     Some(unfolded) => unfolded,
                     None => return Ok(None),
                 }
@@ -2934,7 +3111,7 @@ fn step_at_head<S: Terms>(
 /// `crate::conv::unfold_lazily`, `crate::conv::unfold_height`.
 pub(crate) fn height<S: Terms>(kernel: &mut Kernel<'_, S>, value: &Value) -> Result<u32, Refusal> {
     match value.kind() {
-        ValueKind::Global(id, _) => global_height(kernel, *id),
+        ValueKind::Global(id, ..) => global_height(kernel, *id),
         ValueKind::Fix(id, ..) => {
             let Some(data) = kernel.store.fix_data(*id) else {
                 return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
@@ -2989,7 +3166,7 @@ fn term_height<S: Terms>(kernel: &mut Kernel<'_, S>, term: TermId) -> Result<u32
         let Some(node) = store.term(at) else {
             return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
         };
-        if let Term::Global(id) = node {
+        if let Term::Global(id, ..) = node {
             enter(kernel, Origin::CHECKER)?;
             let found = global_height(kernel, id);
             leave(kernel);
@@ -3011,6 +3188,7 @@ fn unfold_global<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     id: GlobalId,
     spine: &[Elim],
+    instance: &Instance,
 ) -> Result<Option<Value>, Refusal> {
     if kernel.is_action(id) {
         return Ok(None);
@@ -3024,16 +3202,18 @@ fn unfold_global<S: Terms>(
     };
     let at = place(kernel, body);
     step(kernel, at)?;
-    let body = match constant_type(kernel, id)? {
+    // A mention at an instance reads the body at its levels (`lang.md` 1.4).
+    let env = instance_env(kernel, id, instance);
+    let body = match constant_type(kernel, id, instance)? {
         // A constant is a value in hand that is closed: a type names it by
         // its name, which unfolds where a step needs what the constant
         // holds, to its value form named at its type (`lang.md` 2.10).
         Some(ty) => {
-            let value = eval(kernel, &Env::new(), body)?;
+            let value = eval(kernel, &env, body)?;
             let named = crate::cells::named(kernel, &crate::typing::Context::new(), &value, &ty)?;
             whnf(kernel, &named)?
         }
-        None => whnf_term(kernel, &Env::new(), body)?,
+        None => whnf_term(kernel, &env, body)?,
     };
     replay(kernel, body, spine, at).map(Some)
 }
@@ -3044,8 +3224,9 @@ fn unfold_global<S: Terms>(
 fn constant_type<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     id: GlobalId,
+    instance: &Instance,
 ) -> Result<Option<Value>, Refusal> {
-    let ty = declared_type(kernel, id, Origin::CHECKER)?;
+    let ty = type_at(kernel, id, instance, Origin::CHECKER)?;
     let normal = whnf(kernel, &ty)?;
     Ok(match normal.kind() {
         ValueKind::Pi(..) | ValueKind::Sort(..) => None,
@@ -3068,7 +3249,7 @@ pub(crate) fn names_constant<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     value: &Value,
 ) -> Result<bool, Refusal> {
-    let ValueKind::Global(id, spine) = value.kind() else {
+    let ValueKind::Global(id, spine, ..) = value.kind() else {
         return Ok(false);
     };
     if !spine.iter().all(|elim| matches!(elim, Elim::Proj(_))) {
@@ -3078,7 +3259,7 @@ pub(crate) fn names_constant<S: Terms>(
         .signature
         .global(*id)
         .is_some_and(|decl| decl.kind == GlobalKind::Def && decl.has_body());
-    Ok(defined && constant_type(kernel, *id)?.is_some())
+    Ok(defined && constant_type(kernel, *id, &None)?.is_some())
 }
 
 /// A call of a transparent `Fix`, unfolded once with the `Fix` itself in the
@@ -3242,7 +3423,7 @@ fn repeat_rule<S: Terms>(
     }
     let mut spine = vec![Elim::App(read)];
     spine.extend(rest.iter().cloned());
-    unfold_global(kernel, id, &spine)
+    unfold_global(kernel, id, &spine, &None)
 }
 
 /// Which of `length`, `content_at` and `contents` this global is: each
@@ -3332,7 +3513,7 @@ pub(crate) fn kept_list<S: Terms>(
     let mut writes = Vec::new();
     let mut at = list.clone();
     loop {
-        let ValueKind::Global(head, spine) = at.kind() else {
+        let ValueKind::Global(head, spine, ..) = at.kind() else {
             return Ok(None);
         };
         let [Elim::App(args)] = spine.as_slice() else {
@@ -3400,6 +3581,7 @@ fn of_kept<S: Terms>(
             Ok(Some(Value::new(ValueKind::Global(
                 replicate,
                 few![Elim::App(few![cell, count, full])],
+                None,
             ))))
         }
         Reads::ContentAt => {
@@ -3556,7 +3738,7 @@ fn lane_rule<S: Terms>(
             vector.clone(),
             index.clone()
         ];
-        Value::new(ValueKind::Global(id, few![Elim::App(args)]))
+        Value::new(ValueKind::Global(id, few![Elim::App(args)], None))
     };
     let mut at = vector.clone();
     let mut passed = false;
@@ -3592,6 +3774,7 @@ fn lane_rule<S: Terms>(
         break Some(Value::new(ValueKind::Global(
             pattern,
             few![Elim::App(args)],
+            None,
         )));
     };
     match computed {
@@ -3847,6 +4030,7 @@ fn common_offset<S: Terms>(
     Ok(Some(Value::new(ValueKind::Global(
         order,
         few![Elim::App(few![left, right])],
+        None,
     ))))
 }
 
@@ -3882,7 +4066,7 @@ fn offset_of<S: Terms>(
                 }
                 _ => return Ok((Some(current), offset)),
             },
-            ValueKind::Global(id, spine) if Some(*id) == add => {
+            ValueKind::Global(id, spine, ..) if Some(*id) == add => {
                 let [Elim::App(args)] = spine.as_slice() else {
                     return Ok((Some(current), offset));
                 };
@@ -3911,7 +4095,11 @@ fn with_offset(add: GlobalId, base: Option<Value>, offset: BigUint) -> Value {
     match base {
         None => number,
         Some(base) if matches!(number.kind(), ValueKind::Nat(n) if *n == BigUint::ZERO) => base,
-        Some(base) => Value::new(ValueKind::Global(add, few![Elim::App(few![number, base])])),
+        Some(base) => Value::new(ValueKind::Global(
+            add,
+            few![Elim::App(few![number, base])],
+            None,
+        )),
     }
 }
 
@@ -3985,7 +4173,7 @@ fn read_closed<S: Terms>(
                     _ => return Ok(None),
                 }
             }
-            ValueKind::Global(id, spine) => {
+            ValueKind::Global(id, spine, ..) => {
                 // A builtin with more waiting on it than its arguments, a
                 // `match` on what it computes among them, is read by `whnf`
                 // below, which computes it and runs the rest on the number.
@@ -5092,6 +5280,7 @@ mod tests {
                 IntegerType::U64,
                 1,
             ))])],
+            None,
         ));
         let refused = whnf(&mut kernel, &called).err();
         assert_eq!(refused.map(|refusal| refusal.why), Some(Why::Limit));

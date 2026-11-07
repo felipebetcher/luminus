@@ -1024,7 +1024,7 @@ pub(crate) fn host_of_state<'r>(
     let Value::Rigid(head, spine) = ctx.force(ty)? else {
         return Ok(None);
     };
-    let ([Elim::App(args)], Head::Global(global)) = (spine.as_slice(), &head) else {
+    let ([Elim::App(args)], Head::Global(global, ..)) = (spine.as_slice(), &head) else {
         return Ok(None);
     };
     let ([trace], true) = (&**args, *global == host) else {
@@ -1185,7 +1185,7 @@ fn trace_field<'r>(
     let ([item], true) = (&*args, id == list) else {
         return Ok(None);
     };
-    let global = ctx.add(lus_core::term::Term::Global(append), Origin::CHECKER);
+    let global = ctx.add(lus_core::term::Term::global(append), Origin::CHECKER);
     let append = ctx.eval(global)?;
     Ok(Some((append, *item, *before)))
 }
@@ -1375,7 +1375,7 @@ struct Former<'r> {
 
 impl<'r> Former<'r> {
     fn of(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<Former<'r>>> {
-        let Value::Rigid(Head::Global(global), spine) = ctx.force(ty)? else {
+        let Value::Rigid(Head::Global(global, ..), spine) = ctx.force(ty)? else {
             return Ok(None);
         };
         let [Elim::App(asked)] = spine.as_slice() else {
@@ -1419,7 +1419,7 @@ impl<'r> Former<'r> {
         let (global, asked, closure, binders) =
             (self.global, &self.asked, &self.closure, &self.binders);
         let (content, host) = (self.content, self.host);
-        let Value::Rigid(Head::Global(other), spine) = ctx.force(held)? else {
+        let Value::Rigid(Head::Global(other, ..), spine) = ctx.force(held)? else {
             return Ok(None);
         };
         let [Elim::App(held)] = spine.as_slice() else {

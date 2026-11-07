@@ -863,7 +863,7 @@ impl<'a, 'r> Walk<'a, 'r> {
                 Term::Var(ix) => {
                     self.self_level.is_some() && Lvl::of_index(Lvl(depth), ix) == self.self_level
                 }
-                Term::Global(global) => self.group.globals.contains(&global),
+                Term::Global(global, ..) => self.group.globals.contains(&global),
                 Term::Fix(_) => self.gather,
                 _ => false,
             };
@@ -1025,7 +1025,9 @@ impl<'a, 'r> Walk<'a, 'r> {
     fn callee(&self, id: TermId) -> Result<Option<usize>, CoreError> {
         let which = match self.cx.store().term(id).ok_or(CoreError::BadId)? {
             Term::Var(ix) => self.var_self(ix),
-            Term::Global(global) => self.group.globals.iter().position(|&other| other == global),
+            Term::Global(global, ..) => {
+                self.group.globals.iter().position(|&other| other == global)
+            }
             _ => None,
         };
         Ok(which)
@@ -1170,7 +1172,7 @@ impl<'a, 'r> Walk<'a, 'r> {
                     self.self_name(id, origin, member, tail);
                 }
             }
-            Term::Global(global) => {
+            Term::Global(global, ..) => {
                 if let Some(member) = self.group.globals.iter().position(|&o| o == global) {
                     self.not_a_value(origin, member, id);
                 }

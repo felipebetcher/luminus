@@ -515,7 +515,7 @@ fn variable_path<'r>(
             Resolved::Global(global) => {
                 let ty = ctx.cx().signature().global(global)?.ty;
                 let ty = ctx.eval_in(&lus_core::value::Env::empty(), ty).ok()?;
-                let term = ctx.add(Term::Global(global), Origin::CHECKER);
+                let term = ctx.add(Term::global(global), Origin::CHECKER);
                 let value = ctx.eval(term).ok()?;
                 Some((value, ty))
             }
@@ -1745,7 +1745,7 @@ fn no_integer<'r>(
 fn is_address<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, bool> {
     let ref_type = ctx.cx().signature().builtins().global(Known::MemoryPointer);
     Ok(match ctx.force(ty)? {
-        Value::Rigid(lus_core::value::Head::Global(id), _) => Some(id) == ref_type,
+        Value::Rigid(lus_core::value::Head::Global(id, ..), _) => Some(id) == ref_type,
         _ => false,
     })
 }
