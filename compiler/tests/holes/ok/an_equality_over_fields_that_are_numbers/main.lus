@@ -5,7 +5,7 @@
 // only in the normal form of its two sides, which are calls that compute to
 // a constructor.
 
-(Part, part_sum) = std.memory;
+(Part) = std.memory;
 
 public Units = ghost type {
     public Nothing,
@@ -18,13 +18,13 @@ public join = function (a: Units, b: Units) -> Units {
         .Units(m, x, p) {
             match b {
                 .Nothing { a }
-                .Units(n, y, q) { .Units(.Successor(m + n), x + y, part_sum(p, q)) }
+                .Units(n, y, q) { .Units(.Successor(m + n), x + y, p + q) }
             }
         }
     }
 };
 
-public swapped = function (m: Natural, n: Natural, x: Integer, y: Integer, p: Part, q: Part) -> Units.Units(.Successor(m + n), x + y, part_sum(p, q)) == Units.Units(.Successor(n + m), y + x, part_sum(q, p)) {
+public swapped = function (m: Natural, n: Natural, x: Integer, y: Integer, p: Part, q: Part) -> Units.Units(.Successor(m + n), x + y, p + q) == Units.Units(.Successor(n + m), y + x, q + p) {
     _
 };
 

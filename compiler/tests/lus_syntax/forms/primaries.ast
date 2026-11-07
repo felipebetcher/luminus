@@ -6,7 +6,7 @@
   (self_fn))
 (def d
   (self_type))
-(def e
+(def ot_equal
   (str "text"))
 (def f
   (number 12))

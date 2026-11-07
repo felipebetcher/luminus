@@ -1,2 +1,2 @@
 (Token, Fact, Part, Access, make, take, freeze, spend, pass, Box, List, Two) = std.tokens;
-external held: function (x: ghost u64) -> u64;
+external held: function (x: tracked u64) -> u64;

@@ -1,5 +1,5 @@
-// `natural_sum` has two positional binders (prelude.lus) and this call gives three.
+// `Option` has one positional binder (prelude.lus) and this call gives two.
 // There is no partial application and no extra argument (lang.md 2.3), so the
 // checker reports LUS2008. The marker is on the call.
 
-bad: Natural = natural_sum(.Zero, .Zero, .Zero);   //~ ERROR LUS2008
+bad: Type = Option(Natural, Natural);   //~ ERROR LUS2008

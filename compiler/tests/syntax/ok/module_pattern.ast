@@ -1,43 +1,43 @@
 (let
   (tuple
     (field_pat
-      (name Ref))
+      (name Pointer))
     (field_pat
       (name Heap))
     (field_pat
-      (name alloc)))
+      (name allocation)))
   (path
     (name std)
     memory))
 (let
   (tuple
-    (field_pat (pub)
-      (name Vec))
-    (field_pat (pub)
+    (field_pat (public)
+      (name ArrayList))
+    (field_pat (public)
       (name new))
     (field_pat size
       (name vec_size)))
   (path
     (name std)
-    vec))
+    array_list))
 (let
   (tuple
-    (field_pat (pub) read
+    (field_pat (public) read
       (name rd))
     (field_pat
       (name write)))
   (path
     (name std)
     memory))
-(def vec
+(def array_list
   (path
     (name std)
-    vec))
-(def (pub) memory
+    array_list))
+(def (public) memory
   (path
     (name std)
     memory))
-(def (pub) use
+(def (public) use
   (function
     (binder x
       (type
@@ -54,6 +54,6 @@
               (name put)))
           (path
             (name std)
-            vec))
+            array_list))
         (tail
           (name x))))))

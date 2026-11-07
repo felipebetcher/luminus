@@ -1,7 +1,8 @@
-error[LUS2028]: a closed computation without `const`: `wrapping_difference(a = 0, b = 1)` depends on nothing: write `const wrapping_difference(a = 0, b = 1)` for the checker to compute it, or give it an input
-  --> compiler/tests/elab/fail/a_fact_kept_before_its_width_is_known/main.lus:18:22
+error[LUS2028]: a closed computation without `constant`: `wrapping_difference(a = 0, b = 1)` depends on nothing: write `constant wrapping_difference(a = 0, b = 1)` for the checker to compute it, or give it an input
+  --> compiler/tests/elab/fail/a_fact_kept_before_its_width_is_known/main.lus:18:28
    |
 18 |     (difference = every) = wrapping_difference(a = 0, b = 1);    //~ ERROR LUS2028
-   |                      ^^^^^^^^^^^^^^^^^^^^^^
+   |                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = term: wrapping_difference(a = 0, b = 1)
+   = edit: compiler/tests/elab/fail/a_fact_kept_before_its_width_is_known/main.lus:18:28: replace `wrapping_difference(a = 0, b = 1)` with `constant wrapping_difference(a = 0, b = 1)`
 1 error

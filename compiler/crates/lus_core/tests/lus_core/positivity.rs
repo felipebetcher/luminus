@@ -910,10 +910,11 @@ fn a_type_that_never_stops_unfolding_is_read_once_and_is_not_a_hang() {
 }
 
 #[test]
-fn a_type_that_never_stops_unfolding_around_self_is_refused() {
+fn a_type_that_never_stops_unfolding_around_self_is_read_by_the_parameters_it_uses() {
     // `Loop = function (T: Type) { Loop(T); };` never settles either, and
-    // `Bad` stands in its argument. The walk opens it once, reads what is left
-    // as its head, and rule 7 refuses what it cannot see through.
+    // `Bad` stands in its argument. The call of `Loop` met in its own body is
+    // not opened again: it is read by the parameters `Loop` uses positively,
+    // and `T` is one (`lang.md` 2.4), so `Bad` stands.
     let mut b = Builder::new();
     let sort = b.sort();
     let t = b.erased("T", sort);
@@ -938,9 +939,7 @@ fn a_type_that_never_stops_unfolding_around_self_is_refused() {
     let cx = b.take_cx(&region);
     let mut info = CheckInfo::default();
     let errors = check(&cx, &[id], &mut info);
-    let error = only(&errors);
-    assert_eq!(rule(error), STUCK);
-    assert_eq!(datum(error, "occurrence"), Some(&Datum::TypeCon(id)));
+    assert!(errors.is_empty(), "{errors:?}");
 }
 
 #[test]

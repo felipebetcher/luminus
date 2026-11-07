@@ -26,7 +26,7 @@ fgt = function (a: f64, b: f64) -> u64 { match a > b { .Yes { 1 } .No { 0 } } };
 fge = function (a: f64, b: f64) -> u64 { match a >= b { .Yes { 1 } .No { 0 } } };
 fne = function (a: f64, b: f64) -> u64 { match a != b { .Yes { 1 } .No { 0 } } };
 
-apart = function (T: Type, p: Pointer(T), q: Pointer(T)) -> u64 { match p != q { .Yes { 1 } .No { 0 } } };
+apart = function (T: Type = _, p: Pointer(T), q: Pointer(T)) -> u64 { match p != q { .Yes { 1 } .No { 0 } } };
 
 // A proof from a comparison in code is the claim the same comparison writes
 // in a type.
@@ -41,11 +41,11 @@ gap = function (i: u64, n: u64) -> u64 {
 
 limit: u64 = 3;
 
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     words: Array(u64, 2) = [3, 5];
     ints: Array(i32, 2) = [-3, 5];
     floats: Array(f64, 2) = [1.5, 2.5];
-    match decide_fixed_integer_less(a = words[0], b = words[1]) + decide_fixed_integer_less_or_equal(a = words[1], b = words[1]) == 2 {
+    match less(a = words[0], b = words[1]) + less_or_equal(a = words[1], b = words[1]) == 2 {
         .Yes { }
         .No { puts(text = "< or <= is wrong"); }
     };
@@ -53,7 +53,7 @@ main = function (host: Host(.Nil)) -> (host: Host(_)) {
         .Yes { }
         .No { puts(text = "> or >= is wrong"); }
     };
-    match decide_fixed_integer_equal(a = words[0], b = words[1]) + decide_fixed_integer_not_equal(a = words[0], b = words[1]) == 1 {
+    match equal(a = words[0], b = words[1]) + not_equal(a = words[0], b = words[1]) == 1 {
         .Yes { }
         .No { puts(text = "== or != is wrong"); }
     };

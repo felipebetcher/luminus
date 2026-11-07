@@ -3,8 +3,8 @@ memory = std.memory;
 (Event, Host, Text, puts) = std.effects;
 effects = std.effects;
 public external Tok: tracked Type;
-public external use_tok: function (t: Tok) -> u64;
-public external halt: function (done: List(Event), host: Host(done)) -> Empty;
+public external use_tok: function (t: Tok = _) -> u64;
+public external halt: function (done: List(Event) = _, host: Host(done) = _) -> Empty;
 public never = function (done: List(Event), host: Host(done), c: u64) -> (host: Host(append(_, done)), got: u64) {
     puts(text = "b");
     match c == 0 {
@@ -12,7 +12,7 @@ public never = function (done: List(Event), host: Host(done), c: u64) -> (host: 
         .No { match halt() { } }
     }
 };
-pub bare = function (done: List(Event), host: Host(done), c: u64) -> (host: Host(append(_, done)), got: u64) {
+public bare = function (done: List(Event), host: Host(done), c: u64) -> (host: Host(append(_, done)), got: u64) {
     v: u64 = match c == 0 {
         .Yes { c }
         .No { match halt() { } }
@@ -20,7 +20,7 @@ pub bare = function (done: List(Event), host: Host(done), c: u64) -> (host: Host
     puts(text = "b");
     (got = v)
 };
-pub only = function (done: List(Event), host: Host(done), c: u64, t: Tok) -> (host: Host(append(_, done)), got: u64) {
+public only = function (done: List(Event), host: Host(done), c: u64, t: Tok) -> (host: Host(append(_, done)), got: u64) {
     match c == 0 {
         .Yes { use_tok(); match halt() { } }
         .No { }

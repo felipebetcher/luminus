@@ -1,8 +1,9 @@
 public three: u64 = 3;
+public five: i8 = 5;
 public less = constant { three < 4 };
-public more = constant { less(a = 5, b = 4, sign = .Signed, width = .Bits8) };
-public same = constant { equal(a = 3, b = 3, sign = .Unsigned, width = .Bits64) };
-public differ = constant { equal(a = 3, b = 4, sign = .Unsigned, width = .Bits64) };
+public more = constant { five < 4 };
+public same = constant { three == 3 };
+public differ = constant { three == 4 };
 
 public sides = function (x: u64) -> u64 {
     match less {

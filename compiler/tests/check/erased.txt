@@ -10,6 +10,7 @@ std/prelude.lus
   cast: not erased
   congruence_with: erased
   cast_with: not erased
+  Computes: erased
   Option: erased
   Result: erased
   Decision: erased
@@ -19,133 +20,170 @@ std/prelude.lus
   Objective: not erased
   Capturable: not erased
   NoMask: not erased
-  Nat: erased
-  add: erased
+  Quotient: erased
+  Equivalent: erased
+  Natural: erased
+  natural_sum: erased
   truncated_difference: erased
   half: erased
   power_of_two: erased
-  mul: erased
-  div_count: erased
-  rem_count: erased
-  nat_total_quotient: erased
-  nat_total_remainder: erased
+  natural_product: erased
+  quotient_count: erased
+  remainder_count: erased
+  natural_total_quotient: erased
+  natural_total_remainder: erased
   Bitwise: erased
   bit: erased
   bitwise: erased
-  nat_minimum: erased
-  nat_maximum: erased
+  natural_minimum: erased
+  natural_maximum: erased
   ones: erased
   leading_zeros: erased
   trailing_zeros: erased
   reverse_digits: erased
   rotation: erased
-  Le: erased
-  Lt: erased
-  le_zero: erased
-  le_succ_both: erased
-  le_trans: erased
-  le_of_succ_le: erased
-  le_pred_both: erased
-  lt_pred: erased
-  succ_lt_of_lt_lt: erased
-  le_of_lt: erased
-  sub_succ: erased
-  ones_below: erased
-  leading_zeros_below: erased
-  trailing_zeros_below: erased
-  eq_succ: erased
-  eq_nat: erased
-  mul_succ_right: erased
-  mul_comm: erased
-  mul_add_left: erased
-  mul_add_right: erased
-  mul_assoc: erased
-  mul_swap: erased
-  mul_le_left: erased
-  mul_lt_left: erased
-  mul_le_cancel: erased
-  mul_eq_cancel: erased
-  mul_pos: erased
-  count_same: erased
-  div_rem: erased
-  div_unique: erased
-  div_scale: erased
-  Int: erased
-  int_difference: erased
-  int_negation: erased
+  NaturalLessOrEqual: erased
+  NaturalLess: erased
+  natural_difference: erased
+  natural_quotient: erased
+  natural_remainder: erased
+  ones_are_at_most_width: erased
+  leading_zeros_are_below_width: erased
+  trailing_zeros_are_below_width: erased
+  equal_successor: erased
+  decide_natural_equal: erased
+  decide_natural_less_or_equal: erased
+  decide_natural_less: erased
+  product_by_successor_adds_factor: erased
+  natural_product_is_commutative: erased
+  natural_product_distributes_over_left_sum: erased
+  natural_product_distributes_over_right_sum: erased
+  natural_product_is_associative: erased
+  natural_product_swaps_middle_factors: erased
+  natural_product_keeps_less_or_equal: erased
+  natural_product_by_positive_keeps_less: erased
+  natural_positive_factor_cancels_from_less_or_equal: erased
+  natural_positive_factor_cancels_from_equality: erased
+  natural_product_of_positives_is_positive: erased
+  counting_division_keeps_invariant: erased
+  quotient_and_remainder_rebuild_dividend: erased
+  quotient_and_remainder_are_unique: erased
+  common_factor_keeps_quotient_scales_remainder: erased
+  Integer: erased
+  signed_difference: erased
+  integer_negation: erased
   magnitude: erased
-  int_add: erased
-  int_sub: erased
-  int_mul: erased
-  int_total_quotient: erased
-  int_total_remainder: erased
+  decide_integer_equal: erased
+  integer_sum: erased
+  integer_difference: erased
+  integer_product: erased
+  integer_total_quotient: erased
+  integer_total_remainder: erased
   floored_quotient: erased
   modulo: erased
-  int_minimum: erased
-  int_maximum: erased
-  IntLe: erased
-  IntLt: erased
+  integer_minimum: erased
+  integer_maximum: erased
+  IntegerLessOrEqual: erased
+  IntegerLess: erased
+  integer_quotient: erased
+  integer_remainder: erased
   magnitude_same: erased
-  int_plus: erased
-  int_minus: erased
-  int_split: erased
-  nonneg_mul_diff: erased
-  neg_mul_diff: erased
-  int_mul_diff: erased
-  int_mul_split: erased
-  int_mul_comm: erased
-  int_mul_add: erased
-  product_split: erased
-  assoc_left: erased
-  split_product: erased
-  assoc_right: erased
-  int_mul_assoc: erased
-  int_mul_add_left: erased
-  int_mul_swap: erased
-  int_mul_right_comm: erased
-  int_mul_le: erased
-  int_mul_le_cancel: erased
-  int_mul_lt: erased
-  int_mul_lt_cancel: erased
-  int_le_dec: erased
+  positive_part: erased
+  negative_part: erased
+  integer_is_difference_of_its_parts: erased
+  nonnegative_product_distributes_over_difference: erased
+  negative_product_distributes_over_difference: erased
+  product_of_differences_expands: erased
+  integer_product_expands_by_parts: erased
+  integer_product_is_commutative: erased
+  integer_product_distributes_over_right_sum: erased
+  product_expands_by_left_difference: erased
+  left_grouped_product_expands_by_parts: erased
+  product_expands_by_right_difference: erased
+  right_grouped_product_expands_by_parts: erased
+  integer_product_is_associative: erased
+  integer_product_distributes_over_left_sum: erased
+  integer_product_swaps_middle_factors: erased
+  integer_product_swaps_last_two_factors: erased
+  integer_product_by_natural_keeps_less_or_equal: erased
+  integer_positive_factor_cancels_from_less_or_equal: erased
+  integer_product_by_positive_keeps_less: erased
+  integer_positive_factor_cancels_from_less: erased
+  decide_integer_less_or_equal: erased
+  decide_integer_less: erased
+  Comparison: erased
+  Or: erased
+  Order: erased
+  PartialOrder: erased
+  DecidableOrder: erased
+  DecidableEquality: erased
+  Addition: erased
+  Subtraction: erased
+  Multiplication: erased
+  Division: erased
+  Remainder: erased
+  decide_order_of_natural: erased
+  decide_order_of_integer: erased
+  decide_not: not erased
+  decided_is_double_negation: erased
+  order_of_natural: erased
+  order_of_integer: erased
+  addition_of_natural: erased
+  subtraction_of_natural: erased
+  multiplication_of_natural: erased
+  division_of_natural: erased
+  remainder_of_natural: erased
+  addition_of_integer: erased
+  subtraction_of_integer: erased
+  multiplication_of_integer: erased
+  division_of_integer: erased
+  remainder_of_integer: erased
+  Less: erased
+  LessOrEqual: erased
+  minimum: not erased
+  maximum: not erased
+  sum: not erased
+  difference: not erased
+  product: not erased
+  quotient: not erased
+  remainder: not erased
   depth: erased
   Accessible: erased
-  acc_below: erased
-  nat_well_founded: erased
-  Lex: erased
-  lex_acc: erased
-  wf_lex: erased
+  every_natural_below_is_accessible: erased
+  every_natural_is_accessible: erased
+  Lexicographic: erased
+  lexicographic_accessible: erased
+  lexicographic_pairs_are_accessible: erased
   List: erased
   length: erased
   append: erased
   replicate: erased
   take: erased
   drop: erased
-  snoc: erased
+  with_last: erased
   set_nth: erased
   nth: erased
-  nth_same: erased
-  cons_same: erased
-  append_nil: erased
-  append_assoc: erased
-  append_same: erased
-  append_nil_front: erased
-  append_cons_front: erased
-  length_append: erased
-  length_append_one: erased
-  length_replicate: erased
-  length_take: erased
-  length_take_any: erased
-  length_drop: erased
-  length_set_nth: erased
-  replicate_split: erased
-  take_append: erased
-  drop_append: erased
-  append_take_drop: erased
-  take_replicate: erased
-  drop_replicate: erased
-  take_past: erased
-  drop_past: erased
+  prepend_same: erased
+  append_with_empty_right_is_itself: erased
+  append_is_associative: erased
+  equal_tails_give_equal_appends: erased
+  append_with_empty_left_is_itself: erased
+  append_prepend_front: erased
+  length_of_append_is_sum_of_lengths: erased
+  appending_one_adds_one_to_length: erased
+  length_of_replicate_is_count: erased
+  length_of_take_is_count: erased
+  length_of_take_is_minimum: erased
+  length_of_drop_is_difference: erased
+  setting_element_keeps_length: erased
+  replicate_splits_at_any_point: erased
+  taking_left_length_gives_left: erased
+  dropping_left_length_gives_right: erased
+  take_then_drop_rebuild_list: erased
+  take_of_replicate_is_shorter_replicate: erased
+  drop_of_replicate_is_shorter_replicate: erased
+  take_past_end_is_whole_list: erased
+  drop_past_end_is_empty: erased
   Byte: not erased
   Scalar: erased
   Layout: erased
@@ -155,8 +193,8 @@ std/prelude.lus
   NoSize: erased
   Array: not erased
   Content: erased
-  init_same: erased
-  array_len: not erased
+  equal_initialized_give_equal_values: erased
+  array_length: not erased
   ScalarRep: erased
   Rep: erased
   rep: erased
@@ -167,62 +205,62 @@ std/prelude.lus
   Filled: erased
   Solid: erased
   Full: erased
-  full_parts: erased
+  full_content_is_initialized_filled_value: erased
   contents: erased
   content_at: erased
   update: erased
-  content_at_update_same: erased
-  content_at_update_other: erased
-  content_at_append_left: erased
-  content_at_append_right: erased
-  content_at_replicate: erased
-  content_at_contents: erased
-  content_at_take: erased
-  content_at_drop: erased
-  length_update: erased
-  length_contents: erased
-  set_nth_append: erased
-  update_snoc: erased
-  snoc_spare: erased
-  fill_step: erased
-  fill_done: erased
+  update_writes_its_index: erased
+  update_keeps_other_indices: erased
+  append_keeps_left_contents: erased
+  append_shifts_right_contents: erased
+  every_content_of_replicate_is_value: erased
+  contents_hold_initialized_elements: erased
+  take_keeps_contents_below_count: erased
+  drop_shifts_contents_by_count: erased
+  update_keeps_length: erased
+  contents_keep_length: erased
+  update_inside_items_sets_element: erased
+  writing_next_cell_appends_item: erased
+  writing_next_spare_cell_appends_item: erased
+  writing_next_cell_grows_filled_prefix: erased
+  filled_prefix_without_spare_is_full: erased
   either: erased
-  neither: erased
+  either_no_gives_both_no: erased
   has_array: erased
-  filled_rep_no_array: erased
-  filled_no_array: erased
-  solid_no_array: erased
+  representation_without_array_is_filled: erased
+  value_without_array_is_filled: erased
+  type_without_array_is_solid: erased
   held: erased
   FilledCells: erased
-  filled_cons: erased
-  filled_append: erased
-  filled_contents: erased
-  filled_replicate: erased
-  filled_take: erased
-  filled_drop: erased
-  filled_update: erased
-  filled_nth: erased
-  filled_at: erased
-  take_take: erased
-  drop_take: erased
-  drop_drop: erased
-  drop_one: erased
-  drop_at: erased
-  take_one: erased
-  mend_range: erased
-  mend_cell: erased
-  mend_update: erased
-  mend_update_after: erased
-  mend_same: erased
-  updated_alike: erased
-  update_same: erased
-  update_update: erased
-  array_eq: erased
+  prepend_keeps_cells_filled: erased
+  append_keeps_cells_filled: erased
+  contents_of_solid_type_are_filled: erased
+  replicate_of_filled_is_filled: erased
+  take_keeps_cells_filled: erased
+  drop_keeps_cells_filled: erased
+  update_with_filled_keeps_cells_filled: erased
+  element_of_filled_contents_is_filled: erased
+  content_of_filled_cells_is_full: erased
+  take_of_longer_take_is_take: erased
+  drop_of_take_is_take_of_drop: erased
+  drop_twice_is_drop_of_sum: erased
+  drop_one_more_is_drop_of_successor: erased
+  drop_at_index_starts_with_its_content: erased
+  one_cell_at_index_is_its_content: erased
+  three_pieces_rebuild_list: erased
+  pieces_around_cell_rebuild_list: erased
+  pieces_around_new_value_are_update: erased
+  update_after_cell_moves_into_pieces: erased
+  equal_cells_give_equal_mends: erased
+  equal_lists_give_equal_updates: erased
+  writing_own_content_changes_nothing: erased
+  second_update_overwrites_first: erased
+  equal_contents_give_equal_arrays: erased
 std/fixed_integers.lus
   Sign: erased
   Width: erased
   bits: erased
-  Integer: not erased
+  FixedInteger: not erased
   u8: erased
   u16: erased
   u32: erased
@@ -231,30 +269,32 @@ std/fixed_integers.lus
   i16: erased
   i32: erased
   i64: erased
-  usize: erased
-  nat: erased
-  int: erased
-  int_nat: erased
-  int_low: erased
-  int_high: erased
+  natural: erased
+  integer: erased
+  integer_natural: erased
+  integer_low: erased
+  integer_high: erased
   range_low: erased
   range_high: erased
-  int_range_low: erased
-  int_range_high: erased
-  int_inj: erased
-  succ_of_add_one: erased
-  nat_bound: erased
-  nat_inj: erased
-  nonneg_inj: erased
+  integer_range_low: erased
+  integer_range_high: erased
+  integer_injective: erased
+  sum_with_one_is_successor: erased
+  unsigned_value_is_below_power_of_two: erased
+  equal_naturals_give_equal_unsigned: erased
+  not_differing_unsigned_are_equal_naturals: erased
+  not_differing_values_are_equal_integers: erased
+  equal_nonnegatives_give_equal_naturals: erased
   pattern: erased
   Arithmetic: erased
-  nat_op: erased
-  int_op: erased
+  natural_operation: erased
+  integer_operation: erased
   Is: erased
   Fits: erased
   Under: erased
   Misses: erased
-  IntegerLess: erased
+  FixedIntegerLess: erased
+  FixedIntegerLessOrEqual: erased
   NotZero: erased
   Divides: erased
   DivisionMisses: erased
@@ -263,18 +303,20 @@ std/fixed_integers.lus
   ShiftMisses: erased
   shift: erased
   ShiftedRight: erased
-  add_exact: not erased
-  sub_exact: not erased
-  mul_exact: not erased
-  div_exact: not erased
-  rem_exact: not erased
+  fixed_integer_sum: not erased
+  fixed_integer_difference: not erased
+  fixed_integer_product: not erased
+  fixed_integer_quotient: not erased
+  fixed_integer_remainder: not erased
   and: not erased
   or: not erased
   xor: not erased
   shift_left: not erased
   shift_right: not erased
-  lt: not erased
-  eq: not erased
+  decide_fixed_integer_less: not erased
+  decide_fixed_integer_less_or_equal: not erased
+  decide_fixed_integer_equal: not erased
+  decide_fixed_integer_not_equal: not erased
   wrapping_sum: not erased
   wrapping_difference: not erased
   wrapping_product: not erased
@@ -294,8 +336,8 @@ std/fixed_integers.lus
   count_trailing_zeros: not erased
   swap_bytes: not erased
   reverse_bits: not erased
-  min: not erased
-  max: not erased
+  fixed_integer_minimum: not erased
+  fixed_integer_maximum: not erased
   rotate_left: not erased
   rotate_right: not erased
   wide_product: not erased
@@ -304,3 +346,19 @@ std/fixed_integers.lus
   convert: not erased
   checked_convert: not erased
   wrapping_convert: not erased
+  fixed_integer_less_is_irreflexive: erased
+  fixed_integer_less_is_transitive: erased
+  not_below_gives_at_most: erased
+  at_most_gives_not_below: erased
+  neither_below_nor_equal_is_above: erased
+  decide_order_of_fixed_integer: not erased
+  order_of_fixed_integer: erased
+  decidable_order_of_fixed_integer: not erased
+  decidable_equality_of_fixed_integer: not erased
+  addition_of_fixed_integer: not erased
+  subtraction_of_fixed_integer: not erased
+  multiplication_of_fixed_integer: not erased
+  exact_quotient: not erased
+  exact_remainder: not erased
+  division_of_fixed_integer: not erased
+  remainder_of_fixed_integer: not erased

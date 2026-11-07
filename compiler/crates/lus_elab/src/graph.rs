@@ -1325,7 +1325,7 @@ mod tests {
         // A file whose identity is elsewhere is under no root.
         assert_eq!(
             module_name(&found, "std/vec.lus", Some("/other/std/vec.lus")),
-            "array_list"
+            "vec"
         );
     }
 

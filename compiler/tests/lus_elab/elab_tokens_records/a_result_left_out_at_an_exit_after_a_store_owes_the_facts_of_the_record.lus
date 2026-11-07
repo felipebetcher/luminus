@@ -8,12 +8,12 @@ public Stack = type (items: List(u64)) {
         buffer: Pointer(Array(u64, capacity)),
         length_ok: count == length(items),
         capacity_ok: natural(count) <= natural(capacity),
-        buffer_access: Access(buffer, append(contents(items), [.Uninitialized; sub(capacity, count)])),
+        buffer_access: Access(buffer, append(contents(items), [.Uninitialized; truncated_difference(capacity, count)])),
     ),
 };
 public room = function (state: Heap, s: Pointer(Stack), held: ghost Stack, access: Access(s, held))
     -> (state, after: ghost Stack(held.items), access: Access(s, after), room: Maybe(Unit)) {
-    match memory.allocate_array(count = 4, T = u64).made {
+    match memory.allocate_array(T = u64, count = 4).made {
         .None {
             mutable s.count = 0;
             (room = .No)

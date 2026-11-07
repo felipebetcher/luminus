@@ -1,34 +1,34 @@
-error[LUS2029]: a `const` is stuck: this `const` is stuck at `value`, a name a pattern binds
+error[LUS2029]: a `constant` is stuck: this `constant` is stuck at `value`, a name a pattern binds
  --> compiler/tests/check/fail/a_const_stuck_names_what_stopped_it/main.lus:8:24
   |
-8 |         .Some(value) { const div_exact(a = value, b = 2).quotient }   //~ ERROR LUS2029
-  |                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+8 |         .Some(value) { constant value / 2 }   //~ ERROR LUS2029
+  |                        ^^^^^^^^^^^^^^
   = head: value
   = what: a name a pattern binds
 
-error[LUS2029]: a `const` is stuck: this `const` is stuck at `n`, a loop state
+error[LUS2029]: a `constant` is stuck: this `constant` is stuck at `n`, a loop state
   --> compiler/tests/check/fail/a_const_stuck_names_what_stopped_it/main.lus:15:9
    |
-15 |         const div_exact(a = n, b = 2).quotient   //~ ERROR LUS2029
-   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+15 |         constant n / 2   //~ ERROR LUS2029
+   |         ^^^^^^^^^^
    = head: n
    = what: a loop state
 
-error[LUS2029]: a `const` is stuck: this `const` is stuck at `loop`, the `unbounded` loop at line 20, which may not end
+error[LUS2029]: a `constant` is stuck: this `constant` is stuck at `loop`, the `unbounded` loop at line 20, which may not end
   --> compiler/tests/check/fail/a_const_stuck_names_what_stopped_it/main.lus:20:14
    |
-20 |     k: u64 = const loop (i: u64 = 0) unbounded { self(i) };   //~ ERROR LUS2029
-   |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+20 |     k: u64 = constant loop (i: u64 = 0) unbounded { self(i) };   //~ ERROR LUS2029
+   |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = head: loop
    = what: the `unbounded` loop at line 20, which may not end
 
-error[LUS2029]: a `const` is stuck: this `const` is stuck at `itself`, the function this `const` stands in, whose body is not known yet
+error[LUS2029]: a `constant` is stuck: this `constant` is stuck at `itself`, the function this `constant` stands in, whose body is not known yet
   --> compiler/tests/check/fail/a_const_stuck_names_what_stopped_it/main.lus:27:15
    |
-27 |         .No { const self(n = 3) }   //~ ERROR LUS2029
-   |               ^^^^^^^^^^^^^^^^^
+27 |         .No { constant self(n = 3) }   //~ ERROR LUS2029
+   |               ^^^^^^^^^^^^^^^^^^^^
    = head: itself
-   = what: the function this `const` stands in, whose body is not known yet
+   = what: the function this `constant` stands in, whose body is not known yet
 
 error[LUS1004]: unknown name: `nope` is not a name in scope
   --> compiler/tests/check/fail/a_const_stuck_names_what_stopped_it/main.lus:31:63
@@ -37,13 +37,13 @@ error[LUS1004]: unknown name: `nope` is not a name in scope
    |                                                               ^^^^
    = name: nope
    = where: case.main
-   = closest: ne, not
+   = closest: not
 
-error[LUS2029]: a `const` is stuck: this `const` is stuck at `failed`, a definition with no body to run: it failed, or it is defined later
+error[LUS2029]: a `constant` is stuck: this `constant` is stuck at `failed`, a definition with no body to run: it failed, or it is defined later
   --> compiler/tests/check/fail/a_const_stuck_names_what_stopped_it/main.lus:33:36
    |
-33 | after = function (x: u64) -> u64 { const failed(x = 3) };   //~ ERROR LUS2029
-   |                                    ^^^^^^^^^^^^^^^^^^^
+33 | after = function (x: u64) -> u64 { constant failed(x = 3) };   //~ ERROR LUS2029
+   |                                    ^^^^^^^^^^^^^^^^^^^^^^
    = head: failed
    = what: a definition with no body to run: it failed, or it is defined later
 6 errors

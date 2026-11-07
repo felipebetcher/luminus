@@ -6,5 +6,5 @@ minus: integer(-5, sign = .Signed, width = .Bits8) == -5 = .Reflexivity;
 lowest: integer(-9223372036854775808, sign = .Signed, width = .Bits64) == integer_low(.Bits64)
     = .Reflexivity;
 plus: integer(7, sign = .Unsigned, width = .Bits16) == 7 = .Reflexivity;
-same: integer(7, sign = .Unsigned, width = .Bits16) == .NonNeg(natural(7, width = .Bits16))
+same: integer(7, sign = .Unsigned, width = .Bits16) == .NonNegative(natural(7, width = .Bits16))
     = .Reflexivity;

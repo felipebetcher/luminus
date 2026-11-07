@@ -1,9 +1,14 @@
 // The branch `.LessOrEqualStep` defines `n` as `.Successor(k)` (lang.md 2.6). The goal of
-// the hole, `NaturalLess(k, n)`, reads `n` and `k`, and both stand in the hole's
+// the hole, `k < n`, reads `n` and `k`, and both stand in the hole's
 // scope: the decided hole is one closed type over them, and applied at the
 // site to `k` and to `n`, whose definition makes it the goal.
 
-below = function (m: Natural, n: Natural, less_or_equal: m <= n) -> Natural {
+public Reach = type (m: Natural, n: Natural) {
+    public LessOrEqualReflexive: Self(m, m),
+    public LessOrEqualStep(k: Natural = _, rest: Self(m, k)): Self(m, .Successor(k)),
+};
+
+below = function (m: Natural, n: Natural, less_or_equal: Reach(m, n)) -> Natural {
     match less_or_equal {
         .LessOrEqualReflexive { 0 }
         .LessOrEqualStep(rest, k = k) {

@@ -9,12 +9,12 @@ sum_of = function (
     read: Access(values, items, part = _),
     count: u64,
     count_ok: count == n,
-) -> (total: Option(u64), read) {
+) -> (total: Option(u64), read = _) {
     loop (i: u64 = 0, total: u64 = 0) {
         .Yes = i < count else {
             .No { (total = .Some(value = total)) }
         };
-        .Ok(value = (sum = next)) = add_checked(a = total, b = values[i]) else {
+        .Ok(value = (sum = next)) = checked_sum(a = total, b = values[i]) else {
             .Error { (total = .None) }
         };
         self(i = i + 1, total = next)

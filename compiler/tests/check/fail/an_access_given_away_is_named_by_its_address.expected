@@ -1,4 +1,4 @@
-error[LUS4018]: there is no access here: `access` asks `cell.ref` whole, and a field of it is not here: `cell.ref.first` went to `eat` at line 14
+error[LUS4018]: there is no access here: `access` asks `cell.pointer` whole, and a field of it is not here: `cell.pointer.first` went to `eat` at line 14
   --> compiler/tests/check/fail/an_access_given_away_is_named_by_its_address/main.lus:15:5
    |
 15 |     got   //~ ERROR LUS4018

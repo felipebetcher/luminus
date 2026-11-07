@@ -3,7 +3,7 @@ memory = std.memory;
 (Event, Host, Text, puts) = std.effects;
 public end = function (T: linear Type, state: Heap, capacity: u64, count: u64, none: natural(count) == 0,
                     buffer: Pointer(Array(T, capacity)),
-                    access: Access(buffer, [.Uninitialized; sub(capacity, count)]), allocation: Allocation(buffer))
-    -> (state) {
+                    access: Access(buffer, [.Uninitialized; truncated_difference(capacity, count)]), allocation: Allocation(buffer))
+    -> (state = _) {
     memory.deallocate_array(at = buffer, access = access);
 };

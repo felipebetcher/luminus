@@ -8,6 +8,6 @@ public first = function (done: List(Event) = _, host: Host(done) = _, i: u64, ta
 public main = function (host: Host(.Nil)) -> Exited {
     a = first(i = 1, table = [1, 2, 3]).x;
     b = first(i = 2, table = [7; 3]).x;
-    (sum = status) = add_wrap(a, b);
+    (sum = status) = wrapping_sum(a, b);
     exit(status)
 };

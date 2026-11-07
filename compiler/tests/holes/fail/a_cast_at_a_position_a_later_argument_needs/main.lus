@@ -4,7 +4,7 @@
 // nothing else (lang.md 3.4): the error is the ordinary type mismatch, and the
 // note says to write the `cast` and its `Family`.
 
-Room = free type (n: Natural, ok: n <= n) { Room(size: u64) };
+Room = free type (n: Natural = _, ok: n <= n) { Room(size: u64) };
 
 external room_of: function (n: Natural, ok: n <= n, r: Room(ok)) -> u64;
 

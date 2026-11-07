@@ -672,7 +672,7 @@ impl World {
         binders.push(c.b.written(Written::None, "a", u64_ty));
         binders.push(c.b.written(Written::None, "b", u64_ty));
         let ty = c.b.pi(&binders, dec_ty);
-        let lt = c.b.declare("lt", ty);
+        let lt = c.b.declare("decide_fixed_integer_less", ty);
         let mut binders = keys(&mut c);
         binders.push(c.b.written(Written::None, "a", u64_ty));
         binders.push(c.b.written(Written::None, "b", u64_ty));
@@ -1069,7 +1069,9 @@ impl World {
 fn library_name(text: &str) -> String {
     match text {
         "puts" | "exit" | "Host" | "Text" => format!("effects.{text}"),
-        "natural" | "FixedInteger" | "lt" | "fixed_integer_sum" => format!("machine.{text}"),
+        "natural" | "FixedInteger" | "decide_fixed_integer_less" | "fixed_integer_sum" => {
+            format!("fixed_integers.{text}")
+        }
         _ => format!("memory.{text}"),
     }
 }

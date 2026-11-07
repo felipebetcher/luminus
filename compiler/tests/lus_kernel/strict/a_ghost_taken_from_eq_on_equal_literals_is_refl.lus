@@ -1,7 +1,7 @@
 public probe = function (x: u64) -> u64 {
     three: u64 = 3;
-    pf: Equal(three, 3, T = u64) = match equal(a = three, b = 3) {
-        .Yes(proof = proof) { proof }
+    pf: three == 3 = match three == 3 {
+        .Yes(proof) { proof }
         .No { .Reflexivity }
     };
     x

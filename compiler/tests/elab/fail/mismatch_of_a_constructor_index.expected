@@ -1,13 +1,13 @@
 error[LUS2001]: type mismatch: expected `0 == 1`, found `0 == 0`
- --> compiler/tests/elab/fail/mismatch_of_a_constructor_index/main.lus:9:36
+ --> compiler/tests/elab/fail/mismatch_of_a_constructor_index/main.lus:9:49
   |
-9 | bad: Nat.Zero == Nat.Succ(.Zero) = .Refl;   //~ ERROR LUS2001
-  |                                    ^^^^^
+9 | bad: Natural.Zero == Natural.Successor(.Zero) = .Reflexivity;   //~ ERROR LUS2001
+  |                                                 ^^^^^^^^^^^^
   = expected: 0 == 1
   = found: 0 == 0
   = difference: at = argument 2, expected = 1, found = 0
 note: the equation section 3.4 could not prove: `0 == 1`
- --> compiler/tests/elab/fail/mismatch_of_a_constructor_index/main.lus:9:36
+ --> compiler/tests/elab/fail/mismatch_of_a_constructor_index/main.lus:9:49
 note: this hole has to prove `0 == 1`, which is false as it stands
- --> compiler/tests/elab/fail/mismatch_of_a_constructor_index/main.lus:9:36
+ --> compiler/tests/elab/fail/mismatch_of_a_constructor_index/main.lus:9:49
 1 error

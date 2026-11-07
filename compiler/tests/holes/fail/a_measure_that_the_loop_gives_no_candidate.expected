@@ -5,7 +5,7 @@ error[LUS5005]: cannot prove that it ends: no state of this loop goes down struc
   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   = structural: state
   = tried: 
-note: the list is empty: the body has no test `a < b` with a side that leaves, and there is no state or parameter of type `u64`, `Nat` or `List`
+note: the list is empty: the body has no test `a < b` with a side that leaves, and there is no state or parameter of type `u64`, `Natural` or `List`
  --> compiler/tests/holes/fail/a_measure_that_the_loop_gives_no_candidate/main.lus:9:5
 note: write a `fuel`, or `unbounded` on a loop
  --> compiler/tests/holes/fail/a_measure_that_the_loop_gives_no_candidate/main.lus:9:5

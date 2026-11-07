@@ -1,9 +1,9 @@
-(def (pub) spin
+(def (public) spin
   (function
     (binder host
       (type
         (call
-          (name Ref)
+          (name Pointer)
           (arg
             (name Host)))))
     (body
@@ -23,12 +23,12 @@
                 (tail
                   (call
                     (self_fn)))))))))))
-(def (pub) serve
+(def (public) serve
   (function
     (binder host
       (type
         (call
-          (name Ref)
+          (name Pointer)
           (arg
             (name Host)))))
     (body
@@ -51,7 +51,7 @@
                     (self_fn)
                     (arg
                       (name host))))))))))))
-(def (pub) count_to
+(def (public) count_to
   (function
     (binder n
       (type
@@ -104,7 +104,7 @@
                         (name i)))
                     (arg
                       (name seen))))))))))))
-(def (pub) nothing
+(def (public) nothing
   (lambda
     (body
       (block

@@ -1,7 +1,7 @@
 // A path of a root, a folder and a file: the root `case`, the folder `std`
-// and the file `array_list.lus` in it. The module is bound to `array_list`, so `array_list.new`
+// and the file `vec.lus` in it. The module is bound to `vec`, so `vec.new`
 // reaches its field.
 
-array_list = case.std.array_list;
+vec = case.std.vec;
 
-size = array_list.new;
+size = vec.new;

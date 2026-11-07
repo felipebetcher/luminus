@@ -1,5 +1,5 @@
 // `orders.list(item)` is the order of lists item by item (lang.md 4.7,
-// "Building an order"), its `item` the order of `Natural` from the table. `[]`
+// "Building an order"), its `item` the order of `Natural`. `[]`
 // is below any other list, and the order computes to `Unit` there; a prefix
 // is below the list it begins: its first items are equal, a hole 3.1
 // decides, and the rest is `[]` below `[2]`; and two lists of equal items are
@@ -8,15 +8,15 @@
 
 orders = std.orders;
 
-empty_first = function () -> orders.list(T = Natural).Less([], [1]) {
+empty_first = function () -> orders.list(order_of_natural).Less([], [1]) {
     .Unit
 };
 
-prefix_first = function () -> orders.list(T = Natural).Less([1], [1, 2]) {
+prefix_first = function () -> orders.list(order_of_natural).Less([1], [1, 2]) {
     .Right((_, .Unit))
 };
 
-equal_not_below = function (less: orders.list(T = Natural).Less([1, 2], [1, 2])) -> Empty {
+equal_not_below = function (less: orders.list(order_of_natural).Less([1, 2], [1, 2])) -> Empty {
     match less {
         .Left(smaller) { _ }
         .Right(tie) {

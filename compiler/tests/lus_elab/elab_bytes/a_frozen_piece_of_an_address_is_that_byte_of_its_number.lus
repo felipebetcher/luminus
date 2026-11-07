@@ -14,7 +14,7 @@ public external peek: function (at: Pointer(u64), held: ghost u64, part: Part, a
 public low = function (slot: Pointer(Pointer(u64)), p: ghost Pointer(u64), access: Access(slot, p))
     -> (values: List(u8),
         byte: content_at(contents(bytes.numbers(values)), 0) == .Initialized(bytes.number(n = bytes.value(b = bytes.piece(p, 0)))),
-        number: bytes.value(b = bytes.piece(p, 0)) == rem(div(address(at = p), pow2(8 * 0)), 256),
+        number: bytes.value(b = bytes.piece(p, 0)) == natural_total_remainder(natural_total_quotient(address(at = p), power_of_two(8 * 0)), 256),
         long: length(bytes.numbers(values)) == 8,
         access: Access(bytes.bytes_of(at = slot), contents(bytes.numbers(values)))) {
     frozen = bytes.freeze_bytes(count = 8, at = bytes.bytes_of(at = slot));

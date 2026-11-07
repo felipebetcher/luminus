@@ -132,7 +132,7 @@ impl Hand {
         let many = b.sort_of(SortClass::Many);
         let former_ty = b.pi(&params, many);
         let integer = b.declare("FixedInteger", former_ty);
-        names.insert(integer, "machine.Integer".to_string());
+        names.insert(integer, "fixed_integers.FixedInteger".to_string());
         let head = b.global(integer);
         let word_keys = [b.ctor(keys["Unsigned"]), b.ctor(keys["Bits64"])];
         let word = b.app(head, &word_keys);
@@ -142,7 +142,7 @@ impl Hand {
         let many = b.sort_of(SortClass::Many);
         let ty = b.pi(&[param], many);
         let reference = b.declare("Pointer", ty);
-        names.insert(reference, "memory.Ref".to_string());
+        names.insert(reference, "memory.Pointer".to_string());
         let tracked = b.sort_of(SortClass::Tracked);
         let token_id = b.declare("Token", tracked);
         let token = b.global(token_id);
@@ -796,7 +796,7 @@ impl Atomic {
             ("did", Erased),
             ("mask", Token),
         ];
-        let rmw = hand.declare("atomic.rmw", &fetch, fetched);
+        let rmw = hand.declare("atomic.read_modify_write", &fetch, fetched);
         let fenced = hand.tuple_ty(&[("got", Token), ("released", Token), ("mask", Token)]);
         let fence = hand.declare(
             "atomic.fence",
@@ -2768,7 +2768,7 @@ impl Numbers {
         let other = hand.ref_of(under);
         binders.push(hand.b.written(Written::None, "b", other));
         let dec = hand.dec_ty();
-        let eq_ref = hand.function_of("memory.eq_ref", &binders, dec);
+        let eq_ref = hand.function_of("memory.decide_address_equal", &binders, dec);
 
         // `fixed_integer_sum` and `fixed_integer_difference` of `fixed_integers.lus`, at their two keys:
         // `Sign = ghost type { Unsigned, Signed }` and `Width = ghost type { Bits64 }`.
@@ -2787,8 +2787,8 @@ impl Numbers {
             key.key = true;
         }
         operands.extend(hand.binders(&[("a", Word), ("b", Word), ("fits", Erased)]));
-        let add = hand.function_of("machine.add_exact", &operands, sum);
-        let sub = hand.function_of("machine.sub_exact", &operands, sum);
+        let add = hand.function_of("fixed_integers.fixed_integer_sum", &operands, sum);
+        let sub = hand.function_of("fixed_integers.fixed_integer_difference", &operands, sum);
         Numbers {
             address,
             with_address,
@@ -3341,7 +3341,7 @@ impl<'r> Rows<'r> {
         let many = b.sort_of(SortClass::Many);
         let former_ty = b.pi(&params, many);
         let integer = b.declare("FixedInteger", former_ty);
-        qualified.insert(integer, "machine.Integer".to_string());
+        qualified.insert(integer, "fixed_integers.FixedInteger".to_string());
         let integer_of = |b: &mut Builder, width: CtorId| {
             let head = b.global(integer);
             let keys = [b.ctor(unsigned), b.ctor(width)];
@@ -3354,7 +3354,7 @@ impl<'r> Rows<'r> {
         let many = b.sort_of(SortClass::Many);
         let ty = b.pi(&[param], many);
         let reference = b.declare("Pointer", ty);
-        qualified.insert(reference, "memory.Ref".to_string());
+        qualified.insert(reference, "memory.Pointer".to_string());
         terms.extend([("u64", word), ("u8", number), ("Byte", byte)]);
         for (name, of) in [("Ref(u64)", word), ("Ref(Byte)", byte)] {
             let head = b.global(reference);
@@ -4033,14 +4033,17 @@ impl Machine {
         let sum = machine.operand(hand, "sum", 5, 4);
         let same = hand.b.erased("same", fact);
         let result = hand.b.tuple_ty(&[sum, same]);
-        machine.add_exact = hand.function_of("machine.add_exact", &binders, result);
+        machine.add_exact =
+            hand.function_of("fixed_integers.fixed_integer_sum", &binders, result);
         // lt(sign, width, a, b) -> Dec
         let dec = hand.dec_ty();
-        machine.lt = hand.function_of("machine.lt", &binders[..4], dec);
+        machine.lt =
+            hand.function_of("fixed_integers.decide_fixed_integer_less", &binders[..4], dec);
         // div_checked(sign, width, a, b) -> Result(FixedInteger(sign, width), Fact)
         let quotient = machine.of(hand, 3, 2);
         let result = hand.result_of(quotient, fact);
-        machine.div_checked = hand.function_of("machine.checked_quotient", &binders[..4], result);
+        machine.div_checked =
+            hand.function_of("fixed_integers.checked_quotient", &binders[..4], result);
         // convert_wrap(from_sign, from_width, to_sign, to_width, x:
         // Integer(from_sign, from_width))
         //     -> (bits: Integer(to_sign, to_width), same: ghost Fact)
@@ -4049,7 +4052,8 @@ impl Machine {
         let bits = machine.operand(hand, "bits", 2, 1);
         let same = hand.b.erased("same", fact);
         let result = hand.b.tuple_ty(&[bits, same]);
-        machine.convert_wrap = hand.function_of("machine.wrapping_convert", &binders, result);
+        machine.convert_wrap =
+            hand.function_of("fixed_integers.wrapping_convert", &binders, result);
         machine
     }
 

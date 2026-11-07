@@ -3,7 +3,7 @@
     (binder host
       (type
         (call
-          (name Ref)
+          (name Pointer)
           (arg
             (name Host)))))
     (binder heap

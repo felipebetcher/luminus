@@ -5,7 +5,7 @@ below = function (cells: List(Content(u32)), bound: Natural) -> Bool {
             match cell {
                 .Uninitialized { .No }
                 .Initialized(p) {
-                    match sub(bound, p) {
+                    match truncated_difference(bound, p) {
                         .Zero { .No }
                         .Successor(_) { self(rest, bound) }
                     }

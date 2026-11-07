@@ -1,6 +1,6 @@
 fill : tracked function (token: Token) -> Unit
-roles fill(token found)
+roles fill(token written)
 fill = function (token: Token) { { _: Unit = take_holds(True, Full(token)); Unit; }; }
-none : tracked function (n: Nat) -> Unit
-roles none(n implicit)
-none = function (n: Nat) { { _: Unit = take_holds(False, Empty); Unit; }; }
+none : tracked function (n: Natural) -> Unit
+roles none(n written)
+none = function (n: Natural) { { _: Unit = take_holds(False, Empty); Unit; }; }

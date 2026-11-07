@@ -3,7 +3,7 @@ roles Is(x positional)
 Is = function (x: u64) { Is(x); }
 pair : function (x: u64) -> (got: u64, same: Equal(u64, got, x))
 roles pair(x named)
-pair = function (x: u64) { (x, Refl(u64, x)); }
+pair = function (x: u64) { (x, Reflexivity(u64, x)); }
 first : function (x: u64) -> u64
 roles first(x named)
 first = function (x: u64) { { pair(x): (got: u64, same: Equal(u64, got, x)) = pair(x); match pair(x) as _ return u64 { (got, same) with (_: ghost Equal((got'1: u64, same'1: Equal(u64, got'1, x)), pair(x), (got, same))) => got, }; }; }
@@ -17,6 +17,6 @@ named : function (x: u64) -> u64
 roles named(x named)
 named = function (x: u64) { { pair(x): (got: u64, same: Equal(u64, got, x)) = pair(x); match pair(x) as _ return u64 { (got, held) with (_: ghost Equal((got'1: u64, same: Equal(u64, got'1, x)), pair(x), (got, held))) => got, }; }; }
 local : function (token: Token) -> (token'1: Token)
-roles local(token found)
+roles local(token written)
 local = function (token: Token) { (token); }
 roles Is.Is()

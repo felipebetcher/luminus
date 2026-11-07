@@ -1,4 +1,4 @@
-extern UART0 : Ref(u64)
+external UART0 : Pointer(u64)
 Token : Type
 Token = Token
 make : tracked function () -> (made: Token)

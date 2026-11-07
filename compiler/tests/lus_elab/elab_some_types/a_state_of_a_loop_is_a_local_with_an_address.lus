@@ -8,7 +8,7 @@ public seven = function (at: Pointer(u64), old: ghost u64 = _, access: Access(at
 public demo = function (start: u64) -> u64 {
     loop (count: u64 = start, accessible: u64 = 0) {
         seven(at = accessible.pointer);
-        match equal(a = count, b = 0) {
+        match decide_same(a = count, b = 0) {
             .Yes { accessible }
             .No { accessible }
         }

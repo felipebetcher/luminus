@@ -1,37 +1,29 @@
-ord = std.ord;
-Ord = std.ord.Ord;
+public of_u64: DecidableOrder(u64) = decidable_order_of_fixed_integer(sign = .Unsigned, width = .Bits64);
 
 public probe = function (
-    T: free Type,
+    T: free Type = _,
     at: function (i: u64) -> T,
     lower: u64,
     upper: u64,
     key: T,
-    ord: constant Ord(T),
+    order: constant DecidableOrder(T),
 ) -> Option(u64) {
     .Yes = lower < upper else {
         .No { .None }
     };
     mid = lower + { upper - lower } / 2;
     found = at(i = mid);
-    match ord.equal(a = found, b = key) {
-        .Yes { .Some(value = mid) }
-        .No {
-            match ord.less(a = key, b = found) {
-                .Yes { .Some(value = lower) }
-                .No { .Some(value = mid + 1) }
-            }
-        }
+    match order.decide(a = found, b = key) {
+        .Equal { .Some(value = mid) }
+        .Less { .Some(value = lower) }
+        .Greater { .Some(value = mid + 1) }
     }
 };
 
 public run = function (at: function (i: u64) -> u64, count: u64) -> Option(u64) {
-    probe(at, lower = 0, upper = count, key = 5, ord = ord.of_u64)
+    probe(at, lower = 0, upper = count, key = 5, order = of_u64)
 };
 
-public given = function (at: function (i: u64) -> u64, same: function (a: u64, b: u64) -> Decision(a == b)) -> Option(u64) {
-    probe(at, lower = 0, upper = 9, key = 5, ord = .Ord(
-        less = function (a, b) { a < b },
-        equal = same,
-    ))
+public given = function (at: function (i: u64) -> u64, local: DecidableOrder(u64)) -> Option(u64) {
+    probe(at, lower = 0, upper = 9, key = 5, order = local)
 };

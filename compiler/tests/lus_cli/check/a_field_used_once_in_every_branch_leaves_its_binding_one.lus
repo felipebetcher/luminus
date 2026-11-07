@@ -1,7 +1,7 @@
 (Event, Host, puts, exit, Exited) = std.effects;
 Flag = linear type { up, down };
 make = function (n: u64) -> Flag {
-    match equal(a = n, b = 3) {
+    match decide_same(a = n, b = 3) {
         .Yes { .up }
         .No { .down }
     }

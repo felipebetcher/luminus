@@ -1,13 +1,13 @@
 (let
   (tuple
     (field_pat
-      (name Ref)))
+      (name Pointer)))
   (path
     (name std)
     memory))
 (let
   (tuple
-    (field_pat (pub) alloc
+    (field_pat (public) allocation
       (name make)))
   (path
     (name std)
@@ -17,9 +17,9 @@
     (binder vector
       (type
         (call
-          (name Ref)
+          (name Pointer)
           (arg
-            (name Vec)))))
+            (name ArrayList)))))
     (binder mid
       (type
         (name u64)))
@@ -33,7 +33,7 @@
               (name got)))
           (call
             (path
-              (name vec)
+              (name array_list)
               get)
             (arg
               (name vector))
@@ -45,7 +45,7 @@
               (name found)))
           (call
             (path
-              (name vec)
+              (name array_list)
               get)
             (arg
               (name vector))

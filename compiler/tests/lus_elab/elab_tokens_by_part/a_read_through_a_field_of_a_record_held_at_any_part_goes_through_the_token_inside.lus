@@ -15,7 +15,7 @@ public Row = type (T: linear Type = _, items: List(T)) {
         buffer: Pointer(Array(T, capacity)),
         length_ok: count == length(items),
         capacity_ok: natural(count) <= natural(capacity),
-        buffer_access: Access(buffer, append(contents(items), [.Uninitialized; sub(capacity, count)])),
+        buffer_access: Access(buffer, append(contents(items), [.Uninitialized; truncated_difference(capacity, count)])),
     ),
 };
 public get = function (
@@ -23,6 +23,5 @@ public get = function (
     read: Access(row, held, part = _),
     index: u64, in_bounds: index < length(held.items),
 ) -> (got: T, same: got == nth(held.items, index, in_bounds), read) {
-    any_bound = element_ignores_bound_proof(held.items, index, in_bounds, _);
     (got = row.buffer[index])
 };

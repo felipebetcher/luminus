@@ -3,4 +3,4 @@
 // from the `public` name `new`, so `closest` is `new` alone: `get` is three
 // edits away.
 
-(nw, get) = case.array_list;   //~ ERROR LUS1004
+(nw, get) = case.vec;   //~ ERROR LUS1004

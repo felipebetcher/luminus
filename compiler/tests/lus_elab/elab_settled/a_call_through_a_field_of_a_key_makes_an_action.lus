@@ -7,7 +7,7 @@ public external close: function (h: Handle) -> u64;
 public Ops = free type { public Ops(open: function (x: u64) -> Handle, close: function (h: Handle) -> u64) };
 public ops: Ops = .Ops(open, close);
 public f = function (x: u64, k: constant Ops) -> u64 { k.close(h = k.open(x)) };
-public g = function (x: u64) -> u64 { add_wrap(a = f(x, k = ops), b = 1).sum };
+public g = function (x: u64) -> u64 { wrapping_sum(a = f(x, k = ops), b = 1).sum };
 public block = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done)) = _) {
     { puts(text = "a"); };
     puts(text = "b");

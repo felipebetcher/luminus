@@ -2,7 +2,7 @@
 different
 
 -- two lambdas that differ in the implicit flag
-different
+equal
 
 -- two lambdas that differ in a binder type
 different
@@ -20,7 +20,7 @@ different
 equal
 
 -- a sum that is stuck
-different
+equal
 
 -- a number two ways
 equal

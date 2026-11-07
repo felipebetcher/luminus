@@ -896,7 +896,7 @@ fn pub_goes_before_a_name_only() {
     }
     let (_, diags) = run("(public _, public .A(x), public (a, b), c) = m;");
     let starts: Vec<u32> = diags.iter().map(|diag| diag.loc.span.start).collect();
-    assert_eq!(starts, vec![1, 8, 19]);
+    assert_eq!(starts, vec![1, 11, 25]);
     assert!(
         diags
             .iter()
@@ -1377,7 +1377,9 @@ fn after_an_arrow_a_list_is_a_tuple_type_whatever_its_first_entry() {
 #[test]
 fn an_entry_of_a_result_is_a_binder_or_a_bare_name() {
     syntax("f: function () -> ();", "there is no empty tuple");
-    syntax("f: function () -> (a = 1);", "found `=`, expected `:`");
+    // A bare entry with a default is an implicit field of that name
+    // (`lang.md` 2.1); the checker asks whether a parameter has the name.
+    tree("f: function () -> (a = 1);");
     syntax("f: function () -> (g(x));", "found `(`, expected `:`");
     syntax(
         "f: function () -> (ghost T);",
@@ -1534,12 +1536,14 @@ fn every_operator_is_read() {
 #[test]
 fn no_operator_of_bits_is_read() {
     // The operations of bits are functions of `fixed_integers.lus` (`lang.md`
-    // 2.12): `&`, `^`, `|` and `>` start no token, and `<<` is two `<`.
-    for op in ["&", "^", "|", ">>"] {
+    // 2.12): `&`, `^` and `|` start no token, and `<<` and `>>` are two `<` and
+    // two `>`.
+    for op in ["&", "^", "|"] {
         let only = only_error(&format!("x = a {op} b;"));
         assert_eq!(only.code, codes::CHARACTER_STARTS_NO_TOKEN, "{op}");
     }
     syntax("x = a << b;", "found `<`, expected an expression");
+    syntax("x = a >> b;", "found `>`, expected an expression");
 }
 
 #[test]

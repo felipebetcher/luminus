@@ -1,4 +1,4 @@
-public walk = function (a: u64, b: u64) -> u64 {
+public walk = function (a: u64, b: u64, small_a: a < 100, small_b: b < 100) -> u64 {
     loop (upper: u64 = a + b) unbounded {
         upper
     }

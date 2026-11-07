@@ -8,7 +8,7 @@ use std_lib::{Out, accepted, refused};
 
 const FILE: &str = "elab_holes_of_a_type_in_a_block";
 
-/// The proof that `fixed_integer_sum` leaves out is decided from `small`, so the
+/// The proof that the sum leaves out is decided from `small`, so the
 /// former is over `k` and `small`, and the binding applies it to both.
 #[test]
 fn a_hole_that_reads_a_fact_of_the_scope_makes_that_fact_a_parameter() {
@@ -43,7 +43,7 @@ fn a_hole_of_the_type_that_fails_is_the_error_of_the_hole() {
         "LUS3001",
         &lus_testkit::program!("a_hole_of_the_type_that_fails_is_the_error_of_the_hole"),
     );
-    assert!(out.text.contains("Fits(Add, k, 1)"), "{}", out.text);
+    assert!(out.text.contains("Fits(Sum, k, 1)"), "{}", out.text);
 }
 
 /// The same type written for a parameter of a function, where its hole is

@@ -84,7 +84,7 @@ fn a_read_through_the_items_is_the_item_under_a_bound_left_out() {
 /// A read below the length of the items, of an array that holds them and
 /// then cells that are `.Uninitialized`, is the item at that index (`lang.md`
 /// 2.10): the step of `append` goes left, and the step of `contents` gives
-/// the item. `nth` does not depend on its bound, by `element_ignores_bound_proof`.
+/// the item. `nth` does not depend on its bound: two proofs of it are one value.
 #[test]
 fn a_read_on_the_left_of_an_append_is_the_item_of_the_list() {
     let out = passes(

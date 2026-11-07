@@ -9,7 +9,7 @@
 // The hole of `times` reads `sum(24, x)` through the definition of `sum`
 // as `25x` (lang.md 3.1), and so does the hole of `above`.
 
-(Natural, Equal, NaturalLessOrEqual) = std.prelude;
+(Natural, Equal) = std.prelude;
 
 sum = function (n: Natural, x: Natural) -> Natural {
     match n {

@@ -140,7 +140,7 @@ fn a_structural_loop_takes_no_fuel() {
     assert!(out.is_clean(), "{:#?}", out.shown());
     let body = body_of(&out, "walk");
     assert!(body.contains("loop _("), "{body}");
-    assert!(!body.contains("wf_nat"), "{body}");
+    assert!(!body.contains("every_natural_is_accessible"), "{body}");
     assert!(!body.contains("unbounded"), "{body}");
     assert_eq!(out.goals(), Vec::<String>::new());
 }
@@ -153,7 +153,7 @@ fn a_structural_function_takes_no_fuel() {
     ));
     assert!(out.is_clean(), "{:#?}", out.shown());
     let body = body_of(&out, "down");
-    assert!(!body.contains("wf_nat"), "{body}");
+    assert!(!body.contains("every_natural_is_accessible"), "{body}");
     assert!(body.contains("down(k)"), "{body}");
 }
 
@@ -170,8 +170,8 @@ fn a_loop_that_is_not_structural_gets_the_fuel_of_its_measure() {
     ));
     assert!(out.is_clean(), "{:#?}", out.shown());
     let body = body_of(&out, "count_up");
-    assert!(body.contains("wf_nat("), "{body}");
-    assert!(body.contains("Acc("), "{body}");
+    assert!(body.contains("every_natural_is_accessible("), "{body}");
+    assert!(body.contains("Accessible("), "{body}");
     assert!(body.contains("below("), "{body}");
     assert!(
         !body.contains('?'),
@@ -181,7 +181,10 @@ fn a_loop_that_is_not_structural_gets_the_fuel_of_its_measure() {
     // nothing behind.
     assert_eq!(
         out.goals(),
-        vec!["Fits(Add, lower, 1)", "sub(upper, sum) < sub(upper, lower)",]
+        vec![
+            "Fits(Sum, lower, 1)",
+            "truncated_difference(upper, sum) < truncated_difference(upper, lower)",
+        ]
     );
 }
 
@@ -295,7 +298,9 @@ fn a_function_that_is_not_structural_calls_an_inner_fix_with_the_fuel() {
         "{body}"
     );
     assert!(
-        body.contains("wf_nat(sub(natural(Bits64, upper), natural(Bits64, index)))"),
+        body.contains(
+            "every_natural_is_accessible(truncated_difference(natural(Bits64, upper), natural(Bits64, index)))"
+        ),
         "{body}"
     );
     assert!(body.contains("below("), "{body}");
@@ -322,7 +327,9 @@ fn a_local_function_keeps_its_fix_around_the_one_with_the_fuel() {
     assert!(out.is_clean(), "{:#?}", out.shown());
     let body = body_of(&out, "outer");
     assert!(
-        body.contains("wf_nat(sub(natural(Bits64, n), natural(Bits64, index)))"),
+        body.contains(
+            "every_natural_is_accessible(truncated_difference(natural(Bits64, n), natural(Bits64, index)))"
+        ),
         "{body}"
     );
     // The declared `Fix` and the inner one that takes the fuel.
@@ -395,7 +402,7 @@ fn an_unbounded_loop_has_no_fuel_and_is_opaque() {
     assert!(out.is_clean(), "{:#?}", out.shown());
     let body = body_of(&out, "walk");
     assert!(body.contains("unbounded"), "{body}");
-    assert!(!body.contains("wf_nat"), "{body}");
+    assert!(!body.contains("every_natural_is_accessible"), "{body}");
 }
 
 // ---- nested loops -------------------------------------------------------------
@@ -417,11 +424,11 @@ fn an_inner_loop_in_tail_position_jumps_to_the_outer_one() {
     );
     let goals = out.goals();
     assert!(
-        goals.contains(&"sub(n, sum) < sub(n, i)".to_string()),
+        goals.contains(&"truncated_difference(n, sum) < truncated_difference(n, i)".to_string()),
         "{goals:?}"
     );
     assert!(
-        goals.contains(&"sub(m, sum) < sub(m, j)".to_string()),
+        goals.contains(&"truncated_difference(m, sum) < truncated_difference(m, j)".to_string()),
         "{goals:?}"
     );
 }
@@ -471,7 +478,9 @@ fn a_written_fuel_follows_the_state_before_it() {
     assert!(out.is_clean(), "{:#?}", out.shown());
     let body = body_of(&out, "count_up");
     assert!(
-        body.contains("Acc(Natural, NaturalLess, sub(natural(Bits64, count), natural(Bits64, i"),
+        body.contains(
+            "Accessible(Natural, NaturalLess, truncated_difference(natural(Bits64, count), natural(Bits64, i"
+        ),
         "{body}"
     );
 }
@@ -554,7 +563,7 @@ fn a_prelude_with_no_fuel_leaves_the_recursion_to_the_structural_check() {
         "main/a_prelude_with_no_fuel_leaves_the_recursion_to_the_structural_check"
     ));
     assert_eq!(out.codes(), Vec::<String>::new(), "{:?}", out.messages());
-    assert!(!out.dump.contains("wf_nat"), "{}", out.dump);
+    assert!(!out.dump.contains("every_natural_is_accessible"), "{}", out.dump);
 }
 
 // ---- start values -------------------------------------------------------------
@@ -624,7 +633,7 @@ fn a_recursion_through_a_forward_declaration_gets_a_fuel() {
         Vec::<String>::new()
     );
     let body = body_of(&out, "count");
-    assert!(body.contains("wf_nat("), "{body}");
+    assert!(body.contains("every_natural_is_accessible("), "{body}");
     assert!(body.contains("below("), "{body}");
 }
 

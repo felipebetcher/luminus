@@ -1,3 +1,3 @@
 public seven: i16 = 7;
 public same: integer(seven) == 7 = .Reflexivity;
-public spelled: integer(seven) == .NonNeg(7) = .Reflexivity;
+public spelled: integer(seven) == .NonNegative(7) = .Reflexivity;

@@ -14,7 +14,7 @@ public flag_of = function (value: u64 = _, zero: Decision(value == 0)) -> Phase 
 };
 
 public flag = function (value: u64) -> Phase {
-    flag_of(equal(a = value, b = 0))
+    flag_of(value == 0)
 };
 
 flag_open = function (value: u64 = _, zero: Decision(value == 0), clear: value == 0)

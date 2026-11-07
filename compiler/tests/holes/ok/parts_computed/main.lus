@@ -1,14 +1,25 @@
-// A part is data, its continued fraction (lang.md 2.10): the functions of
+// A part is data, its continued fraction (lang.md 2.10): the operators on
 // parts compute on literals by their definitions, so each equation below is
 // `.Reflexivity`, and `2/4` is written as `1/2` is. An order between two literals is
-// a hole of 3.1.
+// a hole of 3.1. Where nothing runs a literal alone is a number (lang.md
+// 2.11), so each equation has a constant of type `Part` that ties its
+// literals to parts.
 
-(Part, part_sum, part_half, part_product, PartLessOrEqual, PartLess) = std.memory;
+(Part, part_half) = std.memory;
 
-two_halves_sum_to_whole = function () -> part_sum(1/2, 1/2) == 1 { .Reflexivity };
-thirds = function () -> part_sum(1/3, 2/3) == 1 { .Reflexivity };
-quarter = function () -> part_half(1/2) == 1/4 { .Reflexivity };
-product = function () -> part_product(2/3, 3/4) == 1/2 { .Reflexivity };
-same = function () -> part_product(1, 2/4) == 1/2 { .Reflexivity };
-long = function () -> part_sum(5/7, 13/11) == 146/77 { .Reflexivity };
-order = function () -> part_product(1/3, 1/2) < 1/5 { _ };
+a_whole: Part = 1;
+a_half: Part = 1/2;
+a_third: Part = 1/3;
+two_thirds: Part = 2/3;
+three_quarters: Part = 3/4;
+two_quarters: Part = 2/4;
+five_sevenths: Part = 5/7;
+thirteen_elevenths: Part = 13/11;
+
+two_halves_sum_to_whole = function () -> a_half + a_half == a_whole { .Reflexivity };
+thirds = function () -> a_third + two_thirds == a_whole { .Reflexivity };
+quarter = function () -> part_half(a_half) == 1/4 { .Reflexivity };
+product = function () -> two_thirds * three_quarters == a_half { .Reflexivity };
+same = function () -> a_whole * two_quarters == a_half { .Reflexivity };
+long = function () -> five_sevenths + thirteen_elevenths == 146/77 { .Reflexivity };
+order = function () -> a_third * a_half < 1/5 { _ };

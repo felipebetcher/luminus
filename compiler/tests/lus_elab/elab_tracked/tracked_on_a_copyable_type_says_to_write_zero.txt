@@ -1,7 +1,8 @@
 error[LUS2018]: a prefix that does not fit, says nothing, or stands inside a larger type: this prefix does not fit `u64`, of class `free`: a copyable value out of the program is only mentioned: write `ghost u64`
- --> main.lus:2:27
+ --> main.lus:2:29
   |
-2 | extern held: function (x: tracked u64) -> u64;
-  |                           ^^^^^^^^^^^
+2 | external held: function (x: tracked u64) -> u64;
+  |                             ^^^^^^^^^^^
   = type: u64
   = class: free
+  = edit: main.lus:2:29: replace `tracked ` with `ghost `

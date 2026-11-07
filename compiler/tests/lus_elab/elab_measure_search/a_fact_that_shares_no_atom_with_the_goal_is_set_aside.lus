@@ -1,7 +1,7 @@
 public l = function (x0: u16, x1: u16) -> u16 {
     loop (i: u64 = 0, accessible: u16 = x0) {
         .Yes = i < 33 else { .No { accessible } };
-        (product = t1) = mul_wrap(a = accessible, b = 29);
+        (product = t1) = wrapping_product(a = accessible, b = 29);
         match t1 == x1 {
             .Yes { t1 }
             .No { self(i = i + 1, accessible = t1) }

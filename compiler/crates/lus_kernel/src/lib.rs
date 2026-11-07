@@ -1750,7 +1750,7 @@ mod tests {
                 | Why::Copy => 1,
             };
         }
-        assert_eq!(counted, 47);
+        assert_eq!(counted, 48);
         all
     }
 

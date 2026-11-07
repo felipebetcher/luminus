@@ -1,12 +1,12 @@
-extern UART0 : Ref(u64)
+external UART0 : Pointer(u64)
 Registers : Type
 Registers = Registers
-extern BLOCK : Ref(Registers)
-status_at : Ref(u64)
-status_at = { BLOCK.status.ref: Ref(u64) = BLOCK.status.ref; BLOCK.status.ref; }
-same : Equal(Ref(u64), status_at, BLOCK.status.ref)
-same = Refl(Ref(u64), status_at)
-data_at : function () -> Ref(u64)
+external BLOCK : Pointer(Registers)
+status_at : Pointer(u64)
+status_at = { BLOCK.status.ref: Pointer(u64) = BLOCK.status.pointer; BLOCK.status.ref; }
+same : Equal(Pointer(u64), status_at, BLOCK.status.pointer)
+same = Reflexivity(Pointer(u64), status_at)
+data_at : function () -> Pointer(u64)
 roles data_at()
-data_at = function () { { BLOCK.data.ref: Ref(u64) = BLOCK.data.ref; BLOCK.data.ref; }; }
+data_at = function () { { BLOCK.data.ref: Pointer(u64) = BLOCK.data.pointer; BLOCK.data.ref; }; }
 roles Registers.Registers(status named, data named)

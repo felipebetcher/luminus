@@ -196,7 +196,7 @@ holds_room = tracked function (
 };
 
 // A flag whose thread holds the mark `up` is up.
-is_up = tracked function (side: Side, value: ghost u64, flag: Flag(side, value), up: Mark(side.up))
+is_up = tracked function (side: Side = _, value: ghost u64 = _, flag: Flag(side, value), up: Mark(side.up))
     -> (flag: Flag(side, value), up: Mark(side.up), one: value == 1) {
     match flag {
         .Down(up = other) { match clash(left = other, right = up).never { } }
@@ -322,18 +322,18 @@ enter = tracked function (
     room: Room(c, idc, one, two, a, b),
     up: Mark(one.up),
 ) -> (flag: Flag(one, a), room: Room(c, idc, one, two, a, b), entry: Entry(c, idc, one, got)) {
-    match decide_natural_equal(a = got, b = 0) {
+    match natural(got) == 0 {
         .No(refutation = busy) {
-            (flag = flag, room = room, entry = .Stay(up = up, busy = busy))
+            (flag, room, entry = .Stay(up, busy))
         }
         .Yes(proof = zero) {
-            (flag = held, up = raised, one = set) = is_up(flag = flag, up = up);
+            (flag = held, up = raised, one = set) = is_up(flag, up);
             match room {
                 .Free(inner = count, first = mine, second = theirs) {
                     (
                         flag = held,
-                        room = .First(up = set, raised = raised, second = theirs),
-                        entry = .Enter(inner = count, inside = mine, zero = zero),
+                        room = .First(up = set, raised, second = theirs),
+                        entry = .Enter(inner = count, inside = mine, zero),
                     )
                 }
                 .First(raised = other) { match clash(left = other, right = raised).never { } }

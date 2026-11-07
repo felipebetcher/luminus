@@ -3,7 +3,12 @@
 // match whose index is a stuck call keeps both constructors and accepts.
 // Each branch reads its equation in a hole (lang.md 3.1).
 
-stuck = function (a: Natural, b: Natural, proof: .Zero <= a + b) -> Natural {
+public Reach = type (m: Natural, n: Natural) {
+    public LessOrEqualReflexive: Self(m, m),
+    public LessOrEqualStep(k: Natural = _, rest: Self(m, k)): Self(m, .Successor(k)),
+};
+
+stuck = function (a: Natural, b: Natural, proof: Reach(.Zero, a + b)) -> Natural {
     match proof {
         .LessOrEqualReflexive {
             none: a + b <= 0 = _;

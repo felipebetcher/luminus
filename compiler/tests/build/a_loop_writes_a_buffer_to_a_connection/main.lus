@@ -55,7 +55,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     };
     data: Array(u8, 4) = [104, 105, 33, 10];
     .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
-    .Some(value = (at = cell)) = memory.allocate(T = TaskCell(pushes, (file = s, size = 4, buffer = data.pointer, bound = driver.no_bound, open = o))).made else {
+    .Some(value = (at = cell)) = memory.allocate(T = TaskCell(pushes, (file = s, size = 4, buffer = data.pointer, items = _, long = _, within = _, full = _, bound = driver.no_bound, open = o, access = _))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     fut = pushes(file = s, size = 4, buffer = data.pointer, bound = driver.no_bound, open = o);

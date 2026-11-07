@@ -1078,7 +1078,8 @@ fn cut_point(w: &mut World, body: &mut Body, part: fn(&mut World) -> TermId) {
     w.bind(body, "pieces", cut);
     let (p, old, part_term) = (w.v(body, "p"), w.v(body, "old"), part(w));
     let held = w.c.init_of(point, old);
-    let expected = w.c.shell_of(point, p, held, part_term, w.c.unit_ty);
+    let none = w.c.taken(&[]);
+    let expected = w.c.shell_of(point, p, held, part_term, none);
     let shell = w.field(body, "pieces", 2);
     w.has_type(body, shell, expected);
     for (field, name) in [(0, "x"), (1, "y")] {
@@ -1596,7 +1597,8 @@ fn the_fields_of_a_cell_whose_type_leaves_a_parameter_out_are_those_of_its_value
     w.bind(&mut body, "pieces", cut);
     let (b, held, one) = (w.v(&body, "b"), w.v(&body, "held"), w.c.b.whole());
     let content = w.c.init_of(some, held);
-    let expected = w.c.shell_of(some, b, content, one, w.c.unit_ty);
+    let none = w.c.taken(&[]);
+    let expected = w.c.shell_of(some, b, content, one, none);
     let shell = w.field(&body, "pieces", 2);
     w.has_type(&body, shell, expected);
     let (b, held, one) = (w.v(&body, "b"), w.v(&body, "held"), w.c.b.whole());
@@ -1713,7 +1715,8 @@ fn an_uninit_record_is_filled_field_by_field() {
     w.bind(&mut body, "pieces", cut);
     // An empty record is cut into empty fields, and its shell says so.
     let (p, empty, one) = (w.v(&body, "p"), w.c.uninit_of(point), w.c.b.whole());
-    let expected = w.c.shell_of(point, p, empty, one, w.c.unit_ty);
+    let none = w.c.taken(&[]);
+    let expected = w.c.shell_of(point, p, empty, one, none);
     let shell = w.field(&body, "pieces", 2);
     w.has_type(&body, shell, expected);
     for (field, name, value) in [(0, "x", 3), (1, "y", 4)] {
@@ -2447,7 +2450,8 @@ fn a_type_splits_when_every_token_it_holds_has_a_part() {
     let alloc = w.c.call(w.c.alloc, &[u64_ty, at, heap, one]);
     // A shell has a part and holds no token (`lang.md` 3.7).
     let (at, empty, half) = (w.c.b.var(0), w.c.uninit_of(u64_ty), w.c.b.part(1, 2));
-    let shell = w.c.shell_of(u64_ty, at, empty, half, w.c.unit_ty);
+    let none = w.c.taken(&[]);
+    let shell = w.c.shell_of(u64_ty, at, empty, half, none);
     let address = w.c.ref_of(u64_ty);
     let x = w.c.b.written(Written::None, "x", u64_ty);
     let function = w.c.b.pi(&[x], token);

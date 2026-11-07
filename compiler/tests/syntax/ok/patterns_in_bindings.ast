@@ -6,7 +6,7 @@
     (binder cell
       (type
         (call
-          (name Ref)
+          (name Pointer)
           (arg
             (name Slot)))))
     (result

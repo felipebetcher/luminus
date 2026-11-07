@@ -1,1 +1,1 @@
-Box = type { Box(h: Heap, n: u64) };
+Box = type { Box(h: Heap, n: u64 = 3) };

@@ -100,7 +100,7 @@ fn a_key_given_a_runtime_order_names_the_instance_in_scope() {
     assert!(
         errors
             .iter()
-            .any(|error| error.starts_with("LUS2030") && error.contains("`ord = ord.of_u64`")),
+            .any(|error| error.starts_with("LUS2030") && error.contains("`order = of_u64`")),
         "{errors:?}"
     );
 }

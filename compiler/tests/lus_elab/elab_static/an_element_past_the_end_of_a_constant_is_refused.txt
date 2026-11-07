@@ -1,7 +1,7 @@
-error[LUS3001]: an arithmetic hole fails: this hole has to prove `5 < 4`, which is false as it stands
+error[LUS3001]: an arithmetic hole fails: this hole has to prove `Empty`, and the hypotheses do not contradict each other
  --> main.lus:9:10
   |
-9 |     at = table[5].ref;
-  |          ^^^^^^^^^^^^
-  = goal: 5 < 4
+9 |     at = table[5].pointer;
+  |          ^^^^^^^^^^^^^^^^
+  = goal: Empty
   = hypotheses: 

@@ -1,8 +1,8 @@
 public checked = function (x: u64) -> u64 {
     y: u8 = 250;
-    fits = constant { add_checked(a = y, b = 5) };
-    misses = constant { add_checked(a = y, b = 6) };
-    by_zero = constant { div_checked(a = y, b = 0) };
+    fits = constant { checked_sum(a = y, b = 5) };
+    misses = constant { checked_sum(a = y, b = 6) };
+    by_zero = constant { checked_quotient(a = y, b = 0) };
     match fits {
         .Ok {
             match misses {

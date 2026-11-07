@@ -1,19 +1,19 @@
-extern Token : tracked Type
-extern Fact : ghost Type
+external Token : tracked Type
+external Fact : ghost Type
 Above : Type
 Above = Above
 Part : Type
 Part = Part
-extern Access : function (at: u64, part: Part) -> tracked Type
+external Access : function (at: u64, part: Part) -> tracked Type
 roles Access(at positional, part positional)
-extern make : tracked function () -> (token: Token)
+external make : tracked function () -> (token: Token)
 roles make()
-extern take : tracked function (token: Token) -> Unit
-roles take(token found)
-extern freeze : tracked function (token: Token) -> Fact
-roles freeze(token found)
-extern spend : function (token: Token, x: u64) -> u64
-roles spend(token found, x named)
+external take : tracked function (token: Token) -> Unit
+roles take(token written)
+external freeze : tracked function (token: Token) -> Fact
+roles freeze(token written)
+external spend : function (token: Token, x: u64) -> u64
+roles spend(token written, x named)
 pass : tracked function (token: Token) -> (token'1: Token)
 roles pass(token found)
 pass = function (token: Token) { (token); }
@@ -27,9 +27,9 @@ Two = Two
 roles Above.Last(n positional)
 roles Above.More(n positional, rest positional)
 roles Part.Whole(n positional)
-roles Part.Frac(whole positional, rest positional)
+roles Part.Fraction(whole positional, rest positional)
 roles Box.Box(token found, seal named)
 roles List.Nil()
-roles List.Cons(head positional, tail positional)
+roles List.Prepend(head positional, tail positional)
 roles Two.Left()
 roles Two.Right()

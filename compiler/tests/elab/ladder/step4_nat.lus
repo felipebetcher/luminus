@@ -17,29 +17,35 @@
 // the type of a later parameter or in the result, bare or under a constructor
 // or a type, is implicit: the checker finds it, and the call names it when it
 // cannot. An occurrence under a defined function does not count: `index` in
-// `NaturalLess(index, length(items))` stays positional. A call of a function that runs
+// `index < length(items)` stays positional, and so do `m` and `n` in `m <= n` of
+// two Natural, which is a function by recursion. A call of a function that runs
 // names its binders in the program, and its tokens and its erased binders are
 // found (lang.md 2.3).
 //
 // Every lemma here has a body. The only assumptions of the library are its
 // `external` declarations.
 
-// Unit has one value, which holds nothing. It is of class `ghost`, and `ghost` before
-// `type` says so of a type with no field: where a type is chosen by a `match`,
-// the branch that holds no token and no fact is Unit, and a binder of that
-// type takes nothing and gives nothing (lang.md 4.8, 4.10).
-public Unit = ghost type { public Unit };
-public Empty = type { };
+// Unit has one value, which holds nothing: it is the proposition that holds,
+// and `proposition` before `type` says so (lang.md 1.1). A proposition is held
+// as a value of class `ghost` is, so where a type is chosen by a `match`, the
+// branch that holds no token and no fact is Unit, and a binder of that type
+// takes nothing and gives nothing (lang.md 4.8, 4.10).
+public Unit = proposition type { public Unit };
 
-// Not(P) is the type of functions from a proof of P to the empty type.
-public Not = function (P: Type) -> Type {
+// The proposition that does not hold. A `match` on it with no branch gives
+// any value (lang.md 1.3, rule 4).
+public Empty = proposition type { };
+
+// Not(P) is the type of functions from a proof of P to the empty type: a
+// claim, whatever P is.
+public Not = function (P: Type) -> proposition Type {
     function (proof: P) -> Empty
 };
 
 // An impossible branch: `absurd()`. The checker decides the `Empty` it needs
 // from the hypotheses in scope, which contradict each other (lang.md 2.6). It
 // runs, as a `match` with no branch does, and compiles to nothing.
-public absurd = function (T: Type, e: Empty) -> T { match e { } };
+public absurd = function (T: Type = _, e: Empty = _) -> T { match e { } };
 
 // ---- Equality --------------------------------------------------------------
 
@@ -85,12 +91,12 @@ public congruence = function (
 // `value` where `from` and `to` are one (lang.md 1.5). It compiles to
 // `value`.
 public cast = function (
-    T: Type,
-    from: ghost T,
-    to: ghost T,
+    T: Type = _,
+    from: ghost T = _,
+    to: ghost T = _,
     Family: function (x: T) -> Type,
     value: Family(from),
-    equal: from == to,
+    equal: from == to = _,
 ) -> Family(to) {
     match equal {
         .Reflexivity { value }
@@ -131,9 +137,19 @@ public cast_with = function (
     }
 };
 
+// ---- Rules of computation ---------------------------------------------------
+
+// Computes(from, to): `from == to`, stated as a rule of computation. A lemma
+// whose result is a `Computes` is a rule: conversion reads `from` as `to`
+// wherever the two sides were found different, as it reads a definition
+// (lang.md 1.5). The lemma is its proof.
+public Computes = function (T: Type = _, from: T, to: T) -> proposition Type {
+    from == to
+};
+
 // ---- Option and decisions --------------------------------------------------
 // Option and Result have the class of what they hold: Option(u64) is copied,
-// Option(NaturalLess(a, b)) is erased, and an Option of a token is used once and is in
+// Option(a < b) is erased, and an Option of a token is used once and is in
 // the program, since only its tag says which of the two it is (lang.md 2.4).
 // Dec and Maybe are of class `free` whatever they hold: their tag runs and their
 // proofs are erased.
@@ -154,8 +170,8 @@ public Result = type (T: Type, E: Type) {
 // and `free` before `type` says that the tag runs: in the program Dec(P) is a
 // boolean whose meaning the checker remembers.
 public Decision = free type (P: ghost Type) {
-    public Yes(proof: P),
-    public No(refutation: Not(P)),
+    public Yes(proof: P = _),
+    public No(refutation: Not(P) = _),
 };
 
 // A proof that a test that runs may give, or not. An Option of a proof is
@@ -163,7 +179,7 @@ public Decision = free type (P: ghost Type) {
 // before `type` says that the tag runs, as it does for Dec. `.No` carries
 // nothing: the test failed, and that refutes nothing.
 public Maybe = free type (P: ghost Type) {
-    public Yes(proof: P),
+    public Yes(proof: P = _),
     public No,
 };
 
@@ -202,22 +218,47 @@ public external Capturable: function (P: Type) -> ghost Type;
 // it by looking at S, as it fills Splits.
 public external NoMask: function (S: Type) -> ghost Type;
 
+// ---- Quotients -------------------------------------------------------------
+
+// Quotient(T, Related): the values of T, where two related values are one
+// value (lang.md 1.5, 2.6). A value is made by `.Class(value)`, and the program
+// holds the value with no tag. A `match` reads it where its result is the same
+// for two related values. Two classes are Equal where their values are
+// Equivalent: the least equivalence that holds Related, so any relation will
+// do. A step of Equivalent holds a value of T, so `objective` says that a
+// value holds no fact of a thread; a call leaves it out and the checker
+// decides it at T (lang.md 1.3, rule 4). Quotient holds it too, for the
+// Equivalent that the equality of two classes computes to.
+public Quotient = type (T: Type = _, Related: function (a: T, b: T) -> proposition Type, objective: Objective(T) = _) {
+    public Class(value: T),
+};
+
+public Equivalent = proposition type (T: Type = _, Related: function (a: T, b: T) -> proposition Type, objective: Objective(T) = _, a: T, b: T) {
+    public Step(x: T = _, y: T = _, related: Related(x, y)): Self(Related, x, y),
+    public Same(x: T = _): Self(Related, x, x),
+    public Back(x: T = _, y: T = _, forth: Self(Related, y, x)): Self(Related, x, y),
+    public Through(x: T = _, y: T = _, z: T = _, first: Self(Related, x, y), then: Self(Related, y, z)): Self(Related, x, z),
+};
+
 // ---- Natural numbers -------------------------------------------------------
 // Natural is the number the checker reasons with. It is of class `ghost`: it only ever
 // appears in erased positions. Fixed integers live in fixed_integers.lus. It is
 // declared unary and the checker keeps closed values in binary, so `3` and
 // .Successor(.Successor(.Successor(.Zero))) are the same value.
 //
-// add, sub and half are the functions a hole `_` interprets (lang.md 3.1), with
-// div and rem by a literal, and pow2 at a closed width is a closed number to
-// it. The lemmas about NaturalLessOrEqual below are proved by hand. New code writes `_`.
+// `+`, `truncated_difference` and `half` are the functions a hole `_` interprets (lang.md
+// 3.1), with the quotient and the remainder by a literal, and `power_of_two` at a
+// closed width is a closed number to it. A fact of linear arithmetic over
+// Natural is a hole: no lemma states one. The definitions of the operators
+// and of the orders are private to this module: a program writes `a + b` and
+// `a <= b` (lang.md 2.12).
 
 public Natural = type {
     public Zero,
     public Successor(predecessor: Self),
 };
 
-public natural_sum = function (a: Natural, b: Natural) -> Natural {
+natural_sum = function (a: Natural, b: Natural) -> Natural {
     match a {
         .Zero { b }
         .Successor(a1) { .Successor(self(a1, b)) }
@@ -264,7 +305,7 @@ public power_of_two = function (w: Natural) -> Natural {
 
 // The product. It is the spec of `*`, and a product of two numbers that are
 // not closed is an atom to a hole (lang.md 3.1).
-public natural_product = function (a: Natural, b: Natural) -> Natural {
+natural_product = function (a: Natural, b: Natural) -> Natural {
     match a {
         .Zero { .Zero }
         .Successor(a1) { b + self(a1, b) }

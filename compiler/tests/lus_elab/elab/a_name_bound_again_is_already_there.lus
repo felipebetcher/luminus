@@ -1,3 +1,3 @@
 public external T: ghost Type;
 public external other: T;
-public n: T = { x = one; mutable x = other; x };
+public n: T = { x = one; x = other; x };

@@ -1,6 +1,6 @@
-error[LUS2038]: `.ref` or an index on what is no place: this is no place, so it has no address: keep the value in a variable first
+error[LUS2038]: `.pointer` or an index on what is no place: this is no place, so it has no address: keep the value in a variable first
  --> main.lus:5:5
   |
-5 |     join(thread).ref
-  |     ^^^^^^^^^^^^^^^^
+5 |     join(thread).pointer
+  |     ^^^^^^^^^^^^^^^^^^^^
   = what: a value

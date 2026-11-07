@@ -2,10 +2,10 @@
 public external Host: tracked Type;
 public external Text: free Type;
 public external puts: function (
-    host: Host,
+    host: Host = _,
     text: Pointer(Text),
-    bytes: ghost Text,
-    part: Part,
+    bytes: ghost Text = _,
+    part: Part = _,
     read: Access(text, bytes, part = part),
 ) -> (host, read);
 public external named: function (text: Pointer(Text), bytes: ghost Text = _, frozen: Frozen(text, bytes) = _) -> u64;

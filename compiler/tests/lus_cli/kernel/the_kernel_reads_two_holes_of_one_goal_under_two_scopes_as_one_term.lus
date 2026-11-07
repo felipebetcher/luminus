@@ -8,7 +8,7 @@ get = function (
     read: Access(values, items, part = _),
     i: u64,
     ok: i < length(items),
-) -> (got: T, same: got == nth(items, i, ok), read) {
-    any_bound = element_ignores_bound_proof(items, i, ok, _);
+) -> (got: T, same: got == nth(items, i, ok) = _, read = _) {
+    any_bound: nth(items, i, _) == nth(items, i, ok) = .Reflexivity;
     (got = values[i])
 };

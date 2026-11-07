@@ -7,43 +7,43 @@ public Part = ghost type {
     Whole(n: Natural),
     Fraction(whole: Natural, rest: Above),
 };
-public external Access: function (T: Type, at: Pointer(T), content: Content(T), part: Part = 1)
+public external Access: function (T: Type = _, at: Pointer(T), content: Content(T), part: Part = 1)
     -> tracked Type;
-public external Shell: function (T: Type, at: Pointer(T), content: Content(T), part: Part = 1)
+public external Shell: function (T: Type = _, at: Pointer(T), content: Content(T), part: Part = 1)
     -> tracked Type;
 public external read: function (
-    T: free Type,
+    T: free Type = _,
     at: Pointer(T),
-    content: Content(T),
-    part: Part,
-    full: Full(content),
-    access: Access(at, content, part),
+    content: Content(T) = _,
+    part: Part = _,
+    full: Full(content) = _,
+    access: Access(at, content, part = part) = _,
 ) -> (got: T, same: .Initialized(got) == content, access);
 public external move_out: function (
-    T: linear Type,
+    T: linear Type = _,
     at: Pointer(T),
-    content: Content(T),
-    full: Full(content),
-    access: Access(at, content),
+    content: Content(T) = _,
+    full: Full(content) = _,
+    access: Access(at, content) = _,
 ) -> (got: T, same: .Initialized(got) == content, access: Access(at, .Uninitialized));
-public external write: function (T: linear Type, at: Pointer(T), access: Access(at, .Uninitialized), value: T)
+public external write: function (T: linear Type = _, at: Pointer(T), access: Access(at, .Uninitialized) = _, value: T)
     -> (access: Access(at, value));
 public external forget: tracked function (
-    T: free Type,
+    T: free Type = _,
     at: Pointer(T),
-    content: Content(T),
-    access: Access(at, content),
+    content: Content(T) = _,
+    access: Access(at, content) = _,
 ) -> (access: Access(at, .Uninitialized));
 public external Region: ghost Type;
 public external heap: Region;
 public external Heap: tracked Type;
-public external allocate: function (T: linear Type, state: Heap)
+public external allocate: function (T: linear Type, state: Heap = _)
     -> (state, made: Option((at: Pointer(T), access: Access(at, .Uninitialized))));
-public external deallocate: function (T: linear Type, state: Heap, at: Pointer(T), access: Access(at, .Uninitialized))
+public external deallocate: function (T: linear Type = _, state: Heap = _, at: Pointer(T), access: Access(at, .Uninitialized) = _)
     -> (state);
 public Allocator = free type (id: Region) {
     public Allocator(
-        State: tracked Type,
+        State: tracked Type = _,
         allocate: function (T: linear Type, state: State)
             -> (state, made: Option((at: Pointer(T), access: Access(at, .Uninitialized)))),
         deallocate: function (T: linear Type, state: State, at: Pointer(T), access: Access(at, .Uninitialized))

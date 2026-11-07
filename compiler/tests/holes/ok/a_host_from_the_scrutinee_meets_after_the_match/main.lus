@@ -26,6 +26,6 @@ more = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, d
         .Ok(value = (n = got)) { did_something(); got }
         .Error(reason) { 2 }
     };
-    fact: NaturalLessOrEqual(1, 2) = _;
+    fact: 1 <= 2 = _;
     (n)
 };

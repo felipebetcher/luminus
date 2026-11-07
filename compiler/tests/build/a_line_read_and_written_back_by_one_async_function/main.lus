@@ -97,7 +97,7 @@ sends = function (
     puts(text = "the client connected");
     line: Array(u8, 6) = [104, 101, 108, 108, 111, 10];
     hello: ghost Array(u8, 6) = [104, 101, 108, 108, 111, 10];
-    .Some(value = (at = second)) = memory.allocate(T = TaskCell(io.write_all, (file, size = 6, buffer = line.pointer, cells = hello, count = 6, bound, open = s1))).made else {
+    .Some(value = (at = second)) = memory.allocate(T = TaskCell(io.write_all, (file, waits = _, nonblocking = _, size = 6, buffer = line.pointer, cells = hello, full = _, count = 6, within = _, bound, open = s1, access = _))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = (rt = rt2)) = driver.block_on(D = inline, fut = io.write_all(file, size = 6, buffer = line.pointer, cells = hello, count = 6, bound, open = s1), at = second, rt = rt1) else {
@@ -142,7 +142,7 @@ echoes = function (
     puts(text = "the server accepted the connection");
     room: Array(u8, 16) = [0; 16];
     blank: ghost Array(u8, 16) = [0; 16];
-    .Some(value = (at = fourth)) = memory.allocate(T = TaskCell(echo, (file = c, room = room.pointer, blank, bound, open = co))).made else {
+    .Some(value = (at = fourth)) = memory.allocate(T = TaskCell(echo, (file = c, room = room.pointer, blank, full = _, bound, open = co, access = _))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = (rt = rt5)) = driver.block_on(D = inline, fut = echo(file = c, room = room.pointer, blank, bound, open = co), at = fourth, rt = rt3) else {
@@ -182,7 +182,7 @@ reads = function (
 ) {
     echo: Array(u8, 6) = [0; 6];
     zeros: ghost Array(u8, 6) = [0; 6];
-    .Some(value = (at = sixth)) = memory.allocate(T = TaskCell(io.read_exact, (file, size = 6, buffer = echo.pointer, before = zeros, bound, open))).made else {
+    .Some(value = (at = sixth)) = memory.allocate(T = TaskCell(io.read_exact, (file, waits = _, nonblocking = _, size = 6, buffer = echo.pointer, before = zeros, full = _, bound, open, access = _))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = (rt = rt6)) = driver.block_on(D = inline, fut = io.read_exact(file, size = 6, buffer = echo.pointer, before = zeros, bound, open), at = sixth, rt) else {

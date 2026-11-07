@@ -303,20 +303,20 @@ fn a_bare_name_that_is_a_root_and_a_name_of_the_prelude_is_the_prelude_s() {
 fn a_name_bound_from_a_module_hides_a_name_of_the_prelude() {
     let mut session = run(
         &[
-            ("lib/prelude.lus", "public sym = Type;\n"),
-            ("src/bag.lus", "public sym = Type;\npublic other = Type;\n"),
-            ("src/main.lus", "(sym, other) = src.bag;\nuse = sym;\n"),
+            ("lib/prelude.lus", "public symmetry = Type;\n"),
+            ("src/bag.lus", "public symmetry = Type;\npublic other = Type;\n"),
+            ("src/main.lus", "(symmetry, other) = src.bag;\nuse = symmetry;\n"),
         ],
         &["src/main.lus"],
     );
     assert!(session.diagnostics().is_empty(), "{:?}", codes(&session));
     assert_eq!(
         find(&mut session, "src.main", 0, "symmetry"),
-        Some("std.prelude.sym".to_string())
+        Some("std.prelude.symmetry".to_string())
     );
     assert_eq!(
         find(&mut session, "src.main", 1, "symmetry"),
-        Some("src.bag.sym".to_string())
+        Some("src.bag.symmetry".to_string())
     );
 }
 

@@ -8,7 +8,7 @@ scan = function (x: u64, m: constant u64) -> u64 {
     }
 };
 
-half = function (a: u64) -> u64 { fixed_integer_quotient(a, b = 2).quotient };
+half = function (a: u64) -> u64 { a / 2 };
 
 by_a_binding = function (x: u64, n: constant u64) -> u64 {
     h = constant { n / 2 };

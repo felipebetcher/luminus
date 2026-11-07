@@ -3,11 +3,16 @@
 // `natural_sum(a, b)` is a successor, while `none` says it is zero: `absurd()` closes
 // both branches, deciding `Empty` from the hypotheses alone (lang.md 3.1).
 
+public Reach = type (m: Natural, n: Natural) {
+    public LessOrEqualReflexive: Self(m, m),
+    public LessOrEqualStep(k: Natural = _, rest: Self(m, k)): Self(m, .Successor(k)),
+};
+
 public never = function (
     a: Natural,
     b: Natural,
     none: a + b == .Zero,
-    proof: .Successor(.Zero) <= a + b,
+    proof: Reach(.Successor(.Zero), a + b),
 ) -> Natural {
     match proof {
         .LessOrEqualReflexive { absurd() }

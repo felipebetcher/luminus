@@ -1,1 +1,3 @@
-public same: fixed_integer_remainder(a = 7, b = 2, sign = .Unsigned, width = .Bits64).remainder == 5 = .Reflexivity;
+public seven: u64 = 7;
+public value = constant { seven % 2 };
+public same: value == 5 = .Reflexivity;

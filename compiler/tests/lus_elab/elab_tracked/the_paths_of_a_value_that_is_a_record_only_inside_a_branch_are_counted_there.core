@@ -2,5 +2,5 @@ Pick : function (ok: Two) -> tracked Type
 roles Pick(ok positional)
 Pick = function (ok: Two) { match ok as _ return tracked Type { Left with (_: ghost Equal(Two, ok, Left)) => (a: Token, b: Token), Right with (_: ghost Equal(Two, ok, Right)) => (c: Token), }; }
 settle : tracked function (ok: Two, outcome: tracked Pick(ok)) -> Unit
-roles settle(ok implicit, outcome found)
+roles settle(ok written, outcome written)
 settle = function (ok: Two, outcome: tracked Pick(ok)) { match ok as _ return Unit { Left with (_: ghost Equal(Two, ok, Left)) => { _'1: Unit = take(outcome.a); { _'2: Unit = take(outcome.b); Unit; }; }, Right with (_: ghost Equal(Two, ok, Right)) => { _'1: Unit = take(outcome.c); Unit; }, }; }

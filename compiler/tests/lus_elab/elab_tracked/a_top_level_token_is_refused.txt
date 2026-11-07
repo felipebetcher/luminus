@@ -1,6 +1,6 @@
 error[LUS2031]: a declared value that nothing can give: a top-level value of `Token`, of class `tracked`, would be a fresh resource at each mention: write a function that gives it
- --> main.lus:2:15
+ --> main.lus:2:17
   |
-2 | extern spare: Token;
-  |               ^^^^^
+2 | external spare: Token;
+  |                 ^^^^^
   = type: Token

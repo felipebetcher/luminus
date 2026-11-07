@@ -1,1 +1,0 @@
-public external Pointer: function (T: Type) -> free Type;

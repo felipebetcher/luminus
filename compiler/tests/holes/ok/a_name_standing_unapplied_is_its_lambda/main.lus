@@ -29,10 +29,10 @@ smallest_first = function (first: u64, second: u64, rest: List(u64),
     _
 };
 
-count_down = ghost function (m: Natural, fuel: Accessible(Less, m)) -> Natural {
+count_down = function (m: Natural, fuel: Accessible(Less, m)) -> Natural {
     match m {
         .Zero { 0 }
-        .Successor(k) { self(k, fuel.below(k, _)) }
+        .Successor(k) { self(k, fuel.below(_)) }
     }
 };
 

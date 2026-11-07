@@ -8,7 +8,7 @@ public Stack = type (T: linear Type, items: List(T)) {
         buffer: Pointer(Array(T, capacity)),
         length_ok: count == length(items),
         capacity_ok: natural(count) <= natural(capacity),
-        buffer_access: Access(buffer, append(contents(items), [.Uninitialized; sub(capacity, count)])),
+        buffer_access: Access(buffer, append(contents(items), [.Uninitialized; truncated_difference(capacity, count)])),
         allocation: Allocation(buffer),
     ),
 };

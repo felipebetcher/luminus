@@ -3,26 +3,26 @@ public Empty = type { };
 public Not = function (P: Type) -> Type {
     function (proof: P) -> Empty
 };
-public Equal = type (T: Type, left: T, right: T) { public Reflexivity: Self(left, left) };
-public sym = function (T: Type, a: T, b: T, equal: a == b) -> b == a {
-    match equal {
+public Equal = type (T: Type = _, left: T, right: T) { public Reflexivity: Self(left, left) };
+public symmetry = function (T: Type, a: T, b: T, decide_same: a == b) -> b == a {
+    match decide_same {
         .Reflexivity { .Reflexivity }
     }
 };
-public trans = function (T: Type, a: T, b: T, c: T, ab: a == b, bc: b == c) -> a == c {
+public transitivity = function (T: Type, a: T, b: T, c: T, ab: a == b, bc: b == c) -> a == c {
     match bc {
         .Reflexivity { ab }
     }
 };
-public cong = function (
+public congruence = function (
     A: Type,
     B: Type,
     f: ghost function (x: A) -> B,
     a: A,
     b: A,
-    equal: a == b,
+    decide_same: a == b,
 ) -> f(a) == f(b) {
-    match equal {
+    match decide_same {
         .Reflexivity { .Reflexivity }
     }
 };
@@ -31,8 +31,8 @@ public Natural = type {
     public Successor(predecessor: Self),
 };
 public Integer = type {
-    public NonNeg(value: Natural),
-    public Neg(predecessor: Natural),
+    public NonNegative(value: Natural),
+    public Negative(predecessor: Natural),
 };
 public NaturalLessOrEqual = type (m: Natural, n: Natural) {
     public LessOrEqualReflexive: Self(m, m),
@@ -41,34 +41,34 @@ public NaturalLessOrEqual = type (m: Natural, n: Natural) {
 public NaturalLess = function (m: Natural, n: Natural) -> Type { .Successor(m) <= n };
 public Decision = free type (P: ghost Type) { public Yes(proof: P), public No(refutation: Not(P)) };
 public external natural_sum: function (a: Natural, b: Natural) -> Natural;
-public external sub: function (a: Natural, b: Natural) -> Natural;
+public external truncated_difference: function (a: Natural, b: Natural) -> Natural;
 public external natural_product: function (a: Natural, b: Natural) -> Natural;
-public external div: function (a: Natural, b: Natural) -> Natural;
-public external rem: function (a: Natural, b: Natural) -> Natural;
-public external pow2: function (w: Natural) -> Natural;
+public external natural_total_quotient: function (a: Natural, b: Natural) -> Natural;
+public external natural_total_remainder: function (a: Natural, b: Natural) -> Natural;
+public external power_of_two: function (w: Natural) -> Natural;
 public Bitwise = type { public And, public Or, public Xor };
 public external bitwise: function (operation: Bitwise, w: Natural, a: Natural, b: Natural) -> Natural;
 public external magnitude: function (x: Integer) -> Natural;
-public int_diff = function (a: Natural, b: Natural) -> Integer {
+public signed_difference = function (a: Natural, b: Natural) -> Integer {
     match b {
-        .Zero { .NonNeg(a) }
+        .Zero { .NonNegative(a) }
         .Successor(b1) {
             match a {
-                .Zero { .Neg(b1) }
+                .Zero { .Negative(b1) }
                 .Successor(a1) { self(a1, b1) }
             }
         }
     }
 };
-public external int_neg: function (x: Integer) -> Integer;
+public external integer_negation: function (x: Integer) -> Integer;
 public external integer_sum: function (x: Integer, y: Integer) -> Integer;
 public integer_difference = function (x: Integer, y: Integer) -> Integer {
-    x + int_neg(y)
+    x + integer_negation(y)
 };
 public external integer_product: function (x: Integer, y: Integer) -> Integer;
-public external int_div: function (x: Integer, y: Integer) -> Integer;
-public external int_rem: function (x: Integer, y: Integer) -> Integer;
-public external int_floor: function (x: Integer, m: Natural) -> Integer;
-public external int_mod: function (x: Integer, m: Natural) -> Natural;
+public external integer_total_quotient: function (x: Integer, y: Integer) -> Integer;
+public external integer_total_remainder: function (x: Integer, y: Integer) -> Integer;
+public external floored_quotient: function (x: Integer, m: Natural) -> Integer;
+public external modulo: function (x: Integer, m: Natural) -> Natural;
 public external IntegerLessOrEqual: function (x: Integer, y: Integer) -> ghost Type;
 public external IntegerLess: function (x: Integer, y: Integer) -> ghost Type;

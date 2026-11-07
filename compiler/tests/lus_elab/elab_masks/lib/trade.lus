@@ -2,5 +2,5 @@
 (Token) = std.invariant;
 public external Trade: function (Give: tracked Type, Get: tracked Type, bound: Natural = .Zero)
     -> tracked Type;
-public external make: tracked function (Kept: tracked Type, plain: NoMask(Kept), token: Token)
+public external make: tracked function (Kept: tracked Type, plain: NoMask(Kept) = _, token: Token)
     -> (token: Token);

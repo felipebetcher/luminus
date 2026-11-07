@@ -1,10 +1,10 @@
-(Pointer, Part, part_sum) = std.memory;
+(Pointer, Part) = std.memory;
 (Name) = std.invariant;
 public external Seen: function (at: Pointer(u64), id: Name, part: Part) -> tracked Type;
-public external split_seen: tracked function (at: Pointer(u64), id: Name, p: Part, q: Part,
-    seen: Seen(at, id, part_sum(p, q))) -> (left: Seen(at, id, p), right: Seen(at, id, q));
-public external join_seen: tracked function (at: Pointer(u64), id: Name, p: Part, q: Part,
-    left: Seen(at, id, p), right: Seen(at, id, q)) -> (seen: Seen(at, id, part_sum(p, q)));
+public external split_seen: tracked function (at: Pointer(u64), id: Name = _, p: Part, q: Part,
+    seen: Seen(at, id, p + q)) -> (left: Seen(at, id, p), right: Seen(at, id, q));
+public external join_seen: tracked function (at: Pointer(u64), id: Name = _, p: Part = _, q: Part = _,
+    left: Seen(at, id, p), right: Seen(at, id, q)) -> (seen: Seen(at, id, p + q));
 public external twice: tracked function (at: Pointer(u64), id: Name, one: Seen(at, id, _),
     other: Seen(at, id, _)) -> (one, other);
-public external unshare: tracked function (at: Pointer(u64), id: Name, seen: Seen(at, id, 1));
+public external unshare: tracked function (at: Pointer(u64), id: Name = _, seen: Seen(at, id, 1) = _);

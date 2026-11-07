@@ -2,14 +2,14 @@
 function (T: ghost Type, x: T) -> T
 
 -- a meta in the motive, in each branch and in the catch-all
-function (n: Nat) { match n as m return Nat { zero => n, succ(pred) => pred, _ => n, }; }
+function (n: Natural) { match n as m return Natural { zero => n, successor(predecessor) => predecessor, _ => n, }; }
 
 -- a meta in the body of a local function
-function again(m: Nat) -> Nat { again(m); }
+function again(m: Natural) -> Natural { again(m); }
 
 -- a meta as the type term of a tuple
-(zero, succ(zero))
+(zero, successor(zero))
 
 -- the type that tuple now carries
-(first: Nat, second: Nat)
+(first: Natural, second: Natural)
 

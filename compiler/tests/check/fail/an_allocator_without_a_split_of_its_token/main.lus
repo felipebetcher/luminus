@@ -7,7 +7,7 @@
 
 memory = std.memory;
 (Name) = std.logical;
-(Pointer, Access, Allocation, Heap, Part, Allocator, heap, part_sum, heap_instance) = std.memory;
+(Pointer, Access, Allocation, Heap, Part, Allocator, heap, heap_instance) = std.memory;
 
 State = function (instance: Name) -> tracked Type { Heap };
 Fits = function (T: Type) -> ghost Type { Unit };
@@ -84,12 +84,12 @@ take_back_array = function (
     memory.deallocate_array(at);
 };
 
-keep = tracked function (instance: Name, T: Type, at: Pointer(T), p: Part, q: Part, allocation: Whole(instance, at, part_sum(p, q)))
-    -> (allocation: Whole(instance, at, part_sum(p, q))) {
+keep = tracked function (instance: Name, T: Type, at: Pointer(T), p: Part, q: Part, allocation: Whole(instance, at, p + q))
+    -> (allocation: Whole(instance, at, p + q)) {
 };
 
 join = tracked function (instance: Name, T: Type, at: Pointer(T), p: Part, q: Part, left: Whole(instance, at, p), right: Whole(instance, at, q))
-    -> (allocation: Whole(instance, at, part_sum(p, q))) {
+    -> (allocation: Whole(instance, at, p + q)) {
     .Whole(allocation = one) = left;
     .Whole(allocation = two) = right;
     memory.leak(at, by = heap, part = 1, allocation = two);

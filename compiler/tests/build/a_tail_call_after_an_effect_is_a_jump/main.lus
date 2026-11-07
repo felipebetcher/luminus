@@ -6,13 +6,13 @@
 
 (Event, Host, puts) = std.effects;
 
-external tick: function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) = "getpid";
+external tick: function (done: List(Event) = _, host: Host(done) = _) -> (host: Host(append(_, done))) = "getpid";
 
-count: function (done: List(Event), host: Host(done), values: Array(u64, 5000), n: u64, fuel: Accessible(NaturalLess, n))
-    -> (host: Host(append(_, done)));
+count: function (done: List(Event) = _, host: Host(done) = _, values: Array(u64, 5000), n: u64, fuel: Accessible(Less, n, T = Natural))
+    -> (host: Host(append(_, done)) = _);
 
-count = function (done: List(Event), host: Host(done), values: Array(u64, 5000), n: u64, fuel: Accessible(NaturalLess, n))
-    -> (host: Host(append(_, done))) {
+count = function (done: List(Event) = _, host: Host(done) = _, values: Array(u64, 5000), n: u64, fuel: Accessible(Less, n, T = Natural))
+    -> (host: Host(append(_, done)) = _) {
     match n == 0 {
         .Yes { puts(text = "done"); }
         .No {
@@ -22,6 +22,6 @@ count = function (done: List(Event), host: Host(done), values: Array(u64, 5000),
     }
 };
 
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     count(values = [7; 5000], n = 100000, fuel = every_natural_is_accessible());
 };

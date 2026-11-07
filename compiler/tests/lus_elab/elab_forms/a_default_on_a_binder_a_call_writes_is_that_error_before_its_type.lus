@@ -1,1 +1,1 @@
-external f: function (T: Type, x: T) -> u64;
+external f: function (T: Type, x: T = 3) -> u64;

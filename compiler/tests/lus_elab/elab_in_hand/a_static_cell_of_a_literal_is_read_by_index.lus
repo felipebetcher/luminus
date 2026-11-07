@@ -8,6 +8,6 @@ public main = function (host: Host(.Nil)) -> Exited {
     x = cells[1];
     y = zeros[99];
     wide = convert(x, sign = .Unsigned, width = .Bits64);
-    (sum = status) = add_wrap(a = wide.to, b = y);
+    (sum = status) = wrapping_sum(a = wide.to, b = y);
     exit(status)
 };

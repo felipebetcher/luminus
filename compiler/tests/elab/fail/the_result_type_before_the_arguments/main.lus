@@ -1,10 +1,12 @@
-// The result of `natural_sum` is a `Natural` where a `List(Natural)` is expected, and the
-// second argument is wrong too. lang.md 2.3 checks the result type before the
-// arguments, and neither side has an unknown, so the mismatch is reported at
-// the call at once: no argument could repair it. The marker is on the call,
+// The result of `sum` is a `Natural` where a `List(Natural)` is expected, and
+// the second argument is wrong too. lang.md 2.3 checks the result type before
+// the arguments, and neither side has an unknown, so the mismatch is reported
+// at the call at once: no argument could repair it. The marker is on the call,
 // and the argument below carries none.
 
-bad: List(Natural) = natural_sum(   //~ ERROR LUS2001
-    .Zero,
-    Unit,
+sum = function (a: Natural, b: Natural) -> Natural { a };
+
+bad: List(Natural) = sum(   //~ ERROR LUS2001
+    a = .Zero,
+    b = Unit,
 );

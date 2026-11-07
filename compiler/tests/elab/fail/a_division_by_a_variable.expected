@@ -5,5 +5,5 @@ error[LUS3001]: an arithmetic hole fails: this hole has to prove `NotZero(b)`, a
   |     ^^^^^
   = goal: NotZero(b)
   = hypotheses: 
-  = counterexample: nat(b) = 0
+  = counterexample: natural(b) = 0
 1 error

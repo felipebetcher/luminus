@@ -1,5 +1,5 @@
-extern keep_alloc : tracked function (at: Ref(u64), half: Alloc(u64, at, heap, 1/2)) -> Unit
+external keep_alloc : tracked function (at: Pointer(u64), half: Allocation(u64, at, heap, 1/2)) -> Unit
 roles keep_alloc(at named, half found)
-halve : tracked function (p: Ref(u64), alloc: Alloc(u64, p, heap, 1)) -> (rest: Alloc(u64, p, heap, 1/2))
-roles halve(p named, alloc found)
-halve = function (p: Ref(u64), alloc: Alloc(u64, p, heap, 1)) { { p.parts: (left: Alloc(u64, p, heap, 1/2), right: Alloc(u64, p, heap, 1/2)) = split_alloc(u64, p, heap, 1/2, 1/2, alloc); match p.parts as _ return (rest: Alloc(u64, p, heap, 1/2)) { (p'1, p'2) with (_: ghost Equal((left: Alloc(u64, p, heap, 1/2), right: Alloc(u64, p, heap, 1/2)), p.parts, (p'1, p'2))) => { _'1: Unit = keep_alloc(p, p'1); (p'2); }, }; }; }
+halve : tracked function (p: Pointer(u64), allocation: Allocation(u64, p, heap, 1)) -> (rest: Allocation(u64, p, heap, 1/2))
+roles halve(p named, allocation written)
+halve = function (p: Pointer(u64), allocation: Allocation(u64, p, heap, 1)) { { p.parts: (left: Allocation(u64, p, heap, 1/2), right: Allocation(u64, p, heap, 1/2)) = split_allocation(u64, p, heap, 1/2, 1/2, allocation); match p.parts as _ return (rest: Allocation(u64, p, heap, 1/2)) { (p'1, p'2) with (_: ghost Equal((left: Allocation(u64, p, heap, 1/2), right: Allocation(u64, p, heap, 1/2)), p.parts, (p'1, p'2))) => { _'1: Unit = keep_alloc(p, p'1); (p'2); }, }; }; }

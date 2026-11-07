@@ -1,0 +1,16 @@
+// Congruence skips an argument whose binder is a proposition, since two
+// proofs of one proposition are one value (lang.md 3.2). `index` of
+// `nth(items, index, in_bounds)` is one that the type of `in_bounds`
+// mentions, and `fi` and `fj` are proofs of two propositions, so the two reads
+// are equal where `i` and `j` are, and `same` says so.
+
+public read_twice = function (
+    items: List(u64),
+    i: Natural = _,
+    j: Natural = _,
+    same: i == j,
+    fi: i < length(items),
+    fj: j < length(items),
+) -> nth(items, i, fi) == nth(items, j, fj) {
+    _
+};

@@ -1,11 +1,11 @@
-public twice = function (k: Natural) -> pow2(.Successor(k)) == pow2(k) + pow2(k) {
+public twice = function (k: Natural) -> power_of_two(.Successor(k)) == power_of_two(k) + power_of_two(k) {
     _
 };
 
-public under_succ = function (k: Natural, n: Natural, h: pow2(.Successor(k)) < n) -> .Successor(pow2(k) + pow2(k)) <= n {
+public under_succ = function (k: Natural, n: Natural, h: power_of_two(.Successor(k)) < n) -> .Successor(power_of_two(k) + power_of_two(k)) <= n {
     _
 };
 
-public closed = function (n: Natural, h: pow2(2 + 1) <= n) -> 8 <= n {
+public closed = function (n: Natural, h: power_of_two(2 + 1) <= n) -> 8 <= n {
     _
 };

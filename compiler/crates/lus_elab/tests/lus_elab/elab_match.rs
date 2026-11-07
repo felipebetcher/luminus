@@ -217,7 +217,7 @@ fn a_scrutinee_that_is_a_call_is_bound_by_a_binding_first() {
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = out.body("f");
     assert!(
-        body.contains("{ a + b: Natural = natural_sum(a, b); match a + b as _ return Natural {"),
+        body.contains("{ natural_sum(a, b): Natural = natural_sum(a, b); match natural_sum(a, b) as _ return Natural {"),
         "{body}"
     );
 }
@@ -1147,7 +1147,7 @@ fn a_mismatch_in_a_branch_prints_the_scrutinee_it_refined() {
     ));
     assert_eq!(out.codes(), vec!["LUS2001"]);
     assert!(
-        out.message().contains("expected `Is(a + b)`"),
+        out.message().contains("expected `Is(natural_sum(a, b))`"),
         "{}",
         out.message()
     );
@@ -1384,8 +1384,13 @@ fn a_pattern_follows_the_class_of_the_type_it_takes_apart() {
 
 #[test]
 fn a_defaulted_field_of_an_erased_value_is_positional_too() {
-    // `.D(x, y)`, `.D(x, b = y)` and `.D(x)` take the value apart.
-    for case in 1..=3 {
+    // `.D(x, b = y)` and `.D(x)` take the value apart: the field with a
+    // default is implicit, so it is written by name after the others or left
+    // out, and `.D(x, y)` writes one entry too many (`lang.md` 2.3).
+    let name = "a_defaulted_field_of_an_erased_value_is_positional_too_case_1";
+    let out = typed(&lus_testkit::program!(name));
+    assert_eq!(out.codes(), vec!["LUS2008"], "{name}: {:?}", out.errors);
+    for case in 2..=3 {
         let name = format!("a_defaulted_field_of_an_erased_value_is_positional_too_case_{case}");
         let out = typed(&lus_testkit::program!(&name));
         assert!(out.codes().is_empty(), "{name}: {:?}", out.errors);

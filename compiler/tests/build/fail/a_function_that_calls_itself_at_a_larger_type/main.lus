@@ -10,7 +10,7 @@ Pair = free type (T: free Type) {
 
 external byte_in: function () -> u8;
 
-grow = function (T: free Type, n: u64, x: T, fuel: Accessible(NaturalLess, n) = every_natural_is_accessible()) -> u64 {
+grow = function (T: free Type, n: u64, x: T, fuel: Accessible(Less, n, T = Natural) = every_natural_is_accessible()) -> u64 {
     .Yes = 0 < n else {
         .No { 0 }
     };

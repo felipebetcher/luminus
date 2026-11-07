@@ -1,9 +1,11 @@
-// `natural_sum` takes two `Natural` (prelude.lus). `Unit` is a type, so its type is a sort
-// and not `Natural`. An argument is checked against the type of its binder
+// `sum` takes two `Natural`. `Unit` is a type, so its type is a sort and not
+// `Natural`. An argument is checked against the type of its binder
 // (lang.md 2.3). The marker is on the argument, which is where the two types
 // are compared.
 
-bad: Natural = natural_sum(
-    .Zero,
-    Unit,   //~ ERROR LUS2001
+sum = function (a: Natural, b: Natural) -> Natural { a };
+
+bad: Natural = sum(
+    a = .Zero,
+    b = Unit,   //~ ERROR LUS2001
 );

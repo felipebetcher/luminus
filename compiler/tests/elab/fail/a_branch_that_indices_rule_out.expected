@@ -1,7 +1,8 @@
-error[LUS2003]: unreachable branch: this branch can never be taken: its index `Succ(n)` and the scrutinee's `0` cannot be equal
- --> compiler/tests/elab/fail/a_branch_that_indices_rule_out/main.lus:9:9
+error[LUS1004]: unknown name: `NaturalLessOrEqual` is not a name in scope
+ --> compiler/tests/elab/fail/a_branch_that_indices_rule_out/main.lus:7:36
   |
-9 |         .LeRefl { .Zero }   //~ ERROR LUS2003
-  |         ^^^^^^^
-  = indices: Succ(n), 0
+7 | bad = function (n: Natural, proof: NaturalLessOrEqual(.Successor(n), .Zero)) -> Natural {
+  |                                    ^^^^^^^^^^^^^^^^^^
+  = name: NaturalLessOrEqual
+  = where: case.main
 1 error

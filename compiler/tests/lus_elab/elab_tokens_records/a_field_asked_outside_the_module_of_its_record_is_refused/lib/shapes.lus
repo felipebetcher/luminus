@@ -1,6 +1,6 @@
 (Pointer, Access) = std.memory;
 public Size = type { Size(wide: u64, tall: u64) };
-public make = function (at: Pointer(Size), access: Access(at, .Uninitialized)) -> (access: Access(at, .Size(wide = 1, tall = 2)) = _) {
+public make = function (at: Pointer(Size), access: Access(at, .Uninitialized) = _) -> (access: Access(at, .Size(wide = 1, tall = 2)) = _) {
     mutable at.wide = 1;
     mutable at.tall = 2;
 };

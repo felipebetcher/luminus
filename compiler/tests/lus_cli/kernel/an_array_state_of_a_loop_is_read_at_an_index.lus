@@ -4,7 +4,7 @@ main = function (host: Host(.Nil)) -> Exited {
         match i < 4 {
             .Yes {
                 v = values[i];
-                (sum = next) = add_wrap(a = sum, b = v);
+                (sum = next) = wrapping_sum(a = sum, b = v);
                 self(i = i + 1, sum = next, values)
             }
             .No { sum }

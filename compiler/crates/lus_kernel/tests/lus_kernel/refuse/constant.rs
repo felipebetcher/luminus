@@ -57,7 +57,7 @@ enum Broken {
     Value,
     /// The value form is the term again, which is no value form.
     Form,
-    /// The term is `flip(yes)`, an extern with no equation: it is stuck.
+    /// The term is `flip(yes)`, an external with no equation: it is stuck.
     Stuck,
 }
 

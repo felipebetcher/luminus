@@ -8,21 +8,21 @@ public Stack = type (items: List(u64)) {
         buffer: Pointer(Array(u64, capacity)),
         length_ok: count == length(items),
         capacity_ok: natural(count) <= natural(capacity),
-        buffer_access: Access(buffer, append(contents(items), [.Uninitialized; sub(capacity, count)])),
+        buffer_access: Access(buffer, append(contents(items), [.Uninitialized; truncated_difference(capacity, count)])),
     ),
 };
 public room = function (state: Heap, s: Pointer(Stack), held: ghost Stack, access: Access(s, held))
-    -> (state, after: ghost Stack(held.items), access: Access(s, after),
+    -> (state = _, after: ghost Stack(held.items) = _, access: Access(s, after) = _,
         room: Maybe(natural(after.count) < natural(after.capacity))) {
     count = s.count;
     capacity = s.capacity;
     .No = count < capacity else {
         .Yes { (room = .Yes) }
     };
-    match memory.allocate_array(count = 4, T = u64).made {
+    match memory.allocate_array(T = u64, count = 4).made {
         .None { (room = .No) }
         .Some(value = (at = fresh)) {
-            .Some(value = (at = other)) = memory.allocate_array(count = 4, T = u64).made else {
+            .Some(value = (at = other)) = memory.allocate_array(T = u64, count = 4).made else {
                 .None {
                     memory.deallocate_array(at = fresh);
                     (room = .No)

@@ -1,1 +1,1 @@
-public f = function (x: u64) -> Decision(x == x) { .Yes };
+public f = function (x: u64) -> Decision(x == x) { .Yes(proof = .Reflexivity) };

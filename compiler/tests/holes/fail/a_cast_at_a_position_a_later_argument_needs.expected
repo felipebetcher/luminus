@@ -1,11 +1,29 @@
-error[LUS2001]: type mismatch: expected `Room(two)`, found `Room(one)`
+error[LUS2001]: type mismatch: expected `Room(two)`, found `Room(cast(Family = function (n: Natural) { b <= n; }, value = cast(Family = function (m: Natural) { m <= a; }, value = one)))`
   --> compiler/tests/holes/fail/a_cast_at_a_position_a_later_argument_needs/main.lus:19:13
    |
 19 |     room_of(r, n = b, ok = two)   //~ ERROR LUS2001
    |             ^
    = expected: Room(two)
-   = found: Room(one)
-   = difference: at = argument 0, expected = b, found = a
-note: the family of section 3.4 for `n` is no type by itself, because the type of a later argument mentions it: write the `cast` and its `Family`
+   = found: Room(cast(Family = function (n: Natural) { b <= n; }, value = cast(Family = function (m: Natural) { m <= a; }, value = one)))
+note: the equation section 3.4 could not prove: `cast(Family = function (n: Natural) { b <= n; }, value = cast(Family = function (m: Natural) { m <= a; }, value = one)) == two`
   --> compiler/tests/holes/fail/a_cast_at_a_position_a_later_argument_needs/main.lus:19:13
-1 error
+note: this hole has to prove `cast(Family = function (n: Natural) { b <= n; }, value = cast(Family = function (m: Natural) { m <= a; }, value = one))` equal to `two`
+  --> compiler/tests/holes/fail/a_cast_at_a_position_a_later_argument_needs/main.lus:19:13
+note: left: cast(Family = function (n: Natural) { b <= n; }, value = cast(Family = function (m: Natural) { m <= a; }, value = one))
+  --> compiler/tests/holes/fail/a_cast_at_a_position_a_later_argument_needs/main.lus:19:13
+note: right: two
+  --> compiler/tests/holes/fail/a_cast_at_a_position_a_later_argument_needs/main.lus:19:13
+note: hypotheses: same, one, two
+  --> compiler/tests/holes/fail/a_cast_at_a_position_a_later_argument_needs/main.lus:19:13
+note: difference: at = the whole type, left = cast(b <= a, b <= b, ap(function (_: Natural) { b <= _; }, a, b, _), cast(Family = function (m: Natural) { m <= a; }, value = one)), right = two
+  --> compiler/tests/holes/fail/a_cast_at_a_position_a_later_argument_needs/main.lus:19:13
+
+error[LUS2020]: an entry is not written as the callee asks: `n` comes before `r`
+  --> compiler/tests/holes/fail/a_cast_at_a_position_a_later_argument_needs/main.lus:19:16
+   |
+19 |     room_of(r, n = b, ok = two)   //~ ERROR LUS2001
+   |                ^
+   = entry: n
+   = rule: order
+   = edit: compiler/tests/holes/fail/a_cast_at_a_position_a_later_argument_needs/main.lus:19:13: replace `r, n = b, ok = two` with `n = b, ok = two, r`
+2 errors

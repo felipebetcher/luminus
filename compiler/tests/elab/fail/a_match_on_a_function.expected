@@ -4,5 +4,5 @@ error[LUS2013]: a match on a value whose type has no constructors to look at: th
 7 |     match f {   //~ ERROR LUS2013
   |           ^
   = what: a function type
-  = type: function (x: Nat) -> Nat
+  = type: function (x: Natural) -> Natural
 1 error

@@ -11,7 +11,7 @@ public Equal = type (T: Type = _, left: T, right: T) {
     public Reflexivity: Self(left, left),
 };
 
-public NaturalLessOrEqual = type (m: Natural, n: Natural) {
+public NaturalAtMost = type (m: Natural, n: Natural) {
     public LessOrEqualReflexive: Self(m, m),
     public LessOrEqualStep(k: Natural = _, rest: Self(m, k)): Self(m, .Successor(k)),
 };

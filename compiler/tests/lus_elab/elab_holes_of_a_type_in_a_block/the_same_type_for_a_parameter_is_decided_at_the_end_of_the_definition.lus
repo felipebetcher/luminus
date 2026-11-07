@@ -4,7 +4,7 @@ memory = std.memory;
 public g = function (
     k: u64,
     small: natural(k) < 10,
-    cells: ghost Array(u64, fixed_integer_sum(a = k, b = 1).sum),
+    cells: ghost Array(u64, natural(k + 1)),
 ) -> Unit {
     .Unit
 };

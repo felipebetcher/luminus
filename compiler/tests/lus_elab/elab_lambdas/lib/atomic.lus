@@ -2,9 +2,9 @@ public external View: ghost Type;
 public external Token: tracked Type;
 public external Fact: ghost Type;
 public external In: function (v: View) -> ghost Type;
-public external ViewLe: function (a: View, b: View) -> ghost Type;
+public external ViewLessOrEqual: function (a: View, b: View) -> ghost Type;
 public external At: function (P: tracked Type, v: View) -> tracked Type;
-public external at_elimination: tracked function (Q: tracked Type = _, v: View = _, saw: In(v), kept: At(Q, v))
+public external at_elimination: tracked function (Q: tracked Type = _, v: View = _, saw: In(v) = _, kept: At(Q, v) = _)
     -> (held: Q);
 public external at_step: tracked function (
     Q: tracked Type = _,
@@ -14,7 +14,7 @@ public external at_step: tracked function (
     held: At(At(Q, v), w),
     step: tracked function (held: At(Q, v) = _) -> (given: R),
 ) -> (given: At(R, w));
-public external Inside: function (at: u64, n: Natural) -> tracked Type;
+public external Inside: function (at: u64, n: Natural = _) -> tracked Type;
 public external family: tracked function (F: function (n: Natural) -> tracked Type) -> Fact;
 public external apply: function (f: ghost function (v: u64) -> u64, a: u64) -> u64;
 public external run: function (f: function (v: u64) -> u64, a: u64) -> u64;

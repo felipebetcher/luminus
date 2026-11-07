@@ -1,1 +1,1 @@
-external f: function (x: u64) -> u64;
+external f: function (x: u64 = 3) -> u64;

@@ -5,9 +5,9 @@
 // goes down needs only `less`. A decided hole keeps one list of hypotheses,
 // and the certificate of each case numbers that list.
 // The one hole has the goal
-// `Lexicographic(NaturalLess, NaturalLess, (first = natural(y), second = a), (first = natural(x), second = b))`.
+// `Lexicographic(Less, Less, (first = natural(y), second = a), (first = natural(x), second = b))`.
 
 public use_it = function (x: u64 = _, y: u64 = _, a: Natural, b: Natural, same: x == y, less: a < b) -> Natural {
-    goes_down: Lexicographic(NaturalLess, NaturalLess, (first = y, second = a), (first = x, second = b)) = _;
+    goes_down: Lexicographic(Less, Less, (first = y, second = a), (first = x, second = b), A = Natural, B = Natural) = _;
     a
 };

@@ -120,7 +120,7 @@ fn judged(map: MemoryFiles, own: bool) -> Result<Vec<(String, Why)>, Vec<String>
 /// The same, where the elaborator writes no proof of a trace it finds,
 /// with `bare` ([`lus_elab::trace::without_proofs`]).
 fn judged_as(map: MemoryFiles, own: bool, bare: bool) -> Result<Vec<(String, Why)>, Vec<String>> {
-    let roots = vec![("std".to_string(), "lib".to_string())];
+    let roots = lus_testkit::programs::memory_roots(map.paths());
     let inputs = vec!["main.lus".to_string()];
     lus_testkit::with_big_stack(|| {
         let mut session = load(&Memory { map }, &roots, &inputs);
@@ -285,23 +285,23 @@ fn a_match_whose_branch_binds_a_call_is_bound_to_a_new_value() {
     let refused = kernel_says_over_the_library(
         "(Host) = std.effects;\n\
          effects = std.effects;\n\
-         (Ref, Access) = std.memory;\n\
-         pub extern take: function (\n\
-         \x20   done: List(effects.Event),\n\
-         \x20   host: Host(done),\n\
-         \x20   at: Ref(u64),\n\
-         \x20   old: 0 u64,\n\
-         \x20   access: Access(at, old),\n\
+         (Pointer, Access) = std.memory;\n\
+         public external take: function (\n\
+         \x20   done: List(effects.Event) = _,\n\
+         \x20   host: Host(done) = _,\n\
+         \x20   at: Pointer(u64),\n\
+         \x20   old: ghost u64 = _,\n\
+         \x20   access: Access(at, old) = _,\n\
          ) -> (host: Host(append(_, done)), access: Access(at, old));\n\
-         pub Mode = * type { pub Off, pub On };\n\
-         pub mode: Mode = .On;\n\
-         pub demo = function (done: List(effects.Event), host: Host(done))\n\
+         public Mode = free type { public Off, public On };\n\
+         public mode: Mode = .On;\n\
+         public demo = function (done: List(effects.Event), host: Host(done))\n\
          \x20   -> (host: Host(append(_, done))) {\n\
          \x20   match mode {\n\
          \x20       .Off { }\n\
          \x20       .On {\n\
          \x20           count: u64 = 0;\n\
-         \x20           take(at = count.ref);\n\
+         \x20           take(at = count.pointer);\n\
          \x20       }\n\
          \x20   };\n\
          };\n",

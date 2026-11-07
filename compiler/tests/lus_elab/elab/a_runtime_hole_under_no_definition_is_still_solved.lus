@@ -2,4 +2,4 @@ public external Equal: function (T: Type = _, a: T, b: T) -> ghost Type;
 public same_nat = function (n: Natural) -> Natural { n };
 public external same: function (y: Natural = _) -> Equal(y, y);
 public external uses: function (a: Natural, e: Equal(same_nat(a), one)) -> Natural;
-public n: Natural = uses(_, same());
+public n: Natural = uses(_, same(y = one));

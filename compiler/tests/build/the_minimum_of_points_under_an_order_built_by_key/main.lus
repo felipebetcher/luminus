@@ -14,7 +14,7 @@ point_order: DecidableOrder(Point) = constant {
     decidable_orders.by_key(
         key = function (p) { (first = p.x, second = p.y) },
         key_order = decidable_orders.pair(),
-        injective = function (a, b, same) { same },
+        injective = function (same) { same },
     )
 };
 

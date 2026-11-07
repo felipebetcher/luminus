@@ -6,7 +6,7 @@ public moved = function (
     at: Pointer(T),
     a: u64,
     some: 0 < natural(a),
-    fits: a + memory.size(T) < pow2(64),
+    fits: a + memory.size(T) < power_of_two(64),
 ) -> (to: Pointer(T)) {
     (to) = memory.with_address(at, a);
     (to)

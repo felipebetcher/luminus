@@ -4,6 +4,6 @@ bytes_of = function (count: u64) -> u64 {
     (n) = size_word(T = Array(u64, count));
     n
 };
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     n = bytes_of(count = 3);
 };

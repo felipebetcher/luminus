@@ -27,10 +27,10 @@
           (name w)
           (type
             (call
-              (name Ref)
+              (name Pointer)
               (arg
                 (call
-                  (name Vec)
+                  (name ArrayList)
                   (arg
                     (name T))
                   (arg
@@ -62,14 +62,14 @@
               (name put)))
           (path
             (name std)
-            vec))
+            array_list))
         (write
           (index
-            (name buf)
+            (name buffer)
             (name i))
           (binary +
             (index
-              (name buf)
+              (name buffer)
               (name i))
             (number 1)))
         (write
@@ -77,10 +77,10 @@
             (index
               (path
                 (name v)
-                buf)
+                buffer)
               (path
                 (name v)
-                len))
+                count))
             x)
           (name item))
         (expr

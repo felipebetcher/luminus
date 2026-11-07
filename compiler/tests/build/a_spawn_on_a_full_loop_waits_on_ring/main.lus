@@ -73,7 +73,7 @@ root = async function () -> u64 {
     wrapping_sum(a = got_a, b = got_b).sum
 };
 
-main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     open_heap();
     .Some(value = (rt = here)) = driver.open(D = ring, tasks = 1).made else { .None { .Error(reason = exit(status = 1)) } };
     .Some(value = (at = cell)) = memory.allocate(T = TaskCell(root, .Arguments)).made else {

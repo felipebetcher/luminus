@@ -2,7 +2,7 @@
 external halt: function (done: List(Event), host: Host(done)) -> Empty;
 find = function (n: u64) -> Option(u64) { .Some(value = n) };
 go = function (done: List(Event), host: Host(done), n: u64) -> Exited {
-    .Some(value = x) = match less(a = n, b = 9) {
+    .Some(value = x) = match decide_before(a = n, b = 9) {
         .Yes { find(n) }
         .No { match halt() { } }
     } else {

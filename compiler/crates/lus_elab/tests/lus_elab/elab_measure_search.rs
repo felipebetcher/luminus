@@ -150,7 +150,7 @@ fn the_candidates_come_in_the_order_of_the_list() {
     assert_eq!(
         out.tried(),
         vec![
-            "sub(natural(limit), natural(i))",
+            "truncated_difference(limit, i)",
             "natural(i)",
             "natural(k)",
             "count",
@@ -186,7 +186,7 @@ fn a_test_after_a_rebind_of_its_name_is_no_candidate() {
     ));
     assert_eq!(
         out.tried(),
-        vec!["sub(natural(10), natural(i))", "natural(i)"]
+        vec!["truncated_difference(10, i)", "natural(i)"]
     );
 }
 
@@ -198,12 +198,12 @@ fn a_test_in_a_match_gives_the_width() {
     assert!(out.diagnostics.is_empty(), "{:#?}", out.shown());
     let body = body_of(&out, "walk");
     assert!(
-        body.contains("wf_nat(sub(natural(Bits64, limit), "),
+        body.contains("every_natural_is_accessible(truncated_difference(natural(Bits64, limit), "),
         "{body}"
     );
     assert!(
         out.goals().contains(
-            &"NaturalLess(sub(natural(limit), natural(sum)), sub(natural(limit), natural(i)))"
+            &"truncated_difference(limit, sum) < truncated_difference(limit, i)"
                 .to_string()
         ),
         "{:?}",
@@ -248,7 +248,7 @@ fn each_candidate_comes_with_its_counterexample() {
     assert!(
         pairs.contains(&(
             "goal".to_string(),
-            Data::Str("NaturalLess(natural(i), natural(i))".to_string())
+            Data::Str("natural(i) < natural(i)".to_string())
         )),
         "{pairs:#?}"
     );
@@ -282,7 +282,7 @@ fn a_candidate_that_failed_leaves_nothing_behind() {
     assert!(out.diagnostics.is_empty(), "{:#?}", out.shown());
     let body = body_of(&out, "count_items");
     // The fuel is the list's, and so is the measure every call goes below.
-    assert!(body.contains("wf_nat(length("), "{body}");
+    assert!(body.contains("every_natural_is_accessible(length("), "{body}");
     assert!(
         !body.contains('?'),
         "an unknown is left in the core: {body}"
@@ -298,14 +298,14 @@ fn two_loops_have_a_search_each() {
     let goals = out.goals();
     assert!(
         goals.contains(
-            &"NaturalLess(sub(natural(cols), natural(sum)), sub(natural(cols), natural(col)))"
+            &"truncated_difference(cols, sum) < truncated_difference(cols, col)"
                 .to_string()
         ),
         "{goals:?}"
     );
     assert!(
         goals.contains(
-            &"NaturalLess(sub(natural(rows), natural(sum)), sub(natural(rows), natural(row)))"
+            &"truncated_difference(rows, sum) < truncated_difference(rows, row)"
                 .to_string()
         ),
         "{goals:?}"
@@ -322,7 +322,7 @@ fn a_function_asks_for_its_measure_as_a_loop_does() {
     assert!(out.diagnostics.is_empty(), "{:#?}", out.shown());
     assert!(
         out.goals().contains(
-            &"NaturalLess(sub(natural(limit), natural(sum)), sub(natural(limit), natural(n)))"
+            &"truncated_difference(limit, sum) < truncated_difference(limit, n)"
                 .to_string()
         ),
         "{:?}",
@@ -346,14 +346,14 @@ fn a_jump_from_an_inner_loop_is_judged_before_the_inner_measure_is_known() {
     assert!(
         goals
             .iter()
-            .any(|goal| goal.starts_with("NaturalLess(sub(natural(quotient), ")),
+            .any(|goal| goal.starts_with("truncated_difference(quotient, ")),
         "{goals:?}"
     );
     assert!(
         !goals
             .iter()
             .any(|goal| goal
-                == "NaturalLess(sub(natural(n), natural(i)), sub(natural(n), natural(i)))"),
+                == "truncated_difference(n, i) < truncated_difference(n, i)"),
         "{goals:?}"
     );
 }
@@ -369,8 +369,8 @@ fn a_jump_from_an_inner_loop_that_does_not_go_down_rules_out_every_candidate() {
     assert_eq!(
         out.tried(),
         vec![
-            "sub(natural(n), natural(i))",
-            "sub(natural(r), natural(0))",
+            "truncated_difference(n, i)",
+            "truncated_difference(r, 0)",
             "natural(i)",
             "natural(r)"
         ]
@@ -389,7 +389,7 @@ fn a_fact_that_shares_no_atom_with_the_goal_is_set_aside() {
     assert!(out.diagnostics.is_empty(), "{:#?}", out.shown());
     let body = body_of(&out, "l");
     assert!(
-        body.contains("Acc(Natural, NaturalLess, sub(33, natural(Bits64, i'1)))"),
+        body.contains("Accessible(Natural, NaturalLess, truncated_difference(33, natural(Bits64, i'1)))"),
         "{body}"
     );
 }

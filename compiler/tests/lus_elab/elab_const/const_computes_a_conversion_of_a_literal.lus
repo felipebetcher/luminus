@@ -1,8 +1,8 @@
 public conversions = function (x: i8) -> i8 {
     y: u64 = 250;
     low: u8 = 7;
-    wrapped: i8 = constant { convert_wrap(x = y, sign = .Signed, width = .Bits8).to };
-    kept: i8 = constant { convert(x = low, sign = .Signed, width = .Bits8).to };
+    wrapped: i8 = constant { wrapping_convert(sign = .Signed, width = .Bits8, x = y).to };
+    kept: i8 = constant { convert(sign = .Signed, width = .Bits8, x = low).to };
     one: Equal(wrapped, -6, T = i8) = .Reflexivity;
     two: Equal(kept, 7, T = i8) = .Reflexivity;
     xor(a = wrapped, b = x).result
@@ -11,9 +11,9 @@ public conversions = function (x: i8) -> i8 {
 public checked = function (x: u64) -> u64 {
     y: u64 = 250;
     narrow: Option((to: i8, same: integer(to) == integer(y))) =
-        constant { convert_checked(x = y, sign = .Signed, width = .Bits8) };
+        constant { checked_convert(sign = .Signed, width = .Bits8, x = y) };
     wide: Option((to: i16, same: integer(to) == integer(y))) =
-        constant { convert_checked(x = y, sign = .Signed, width = .Bits16) };
+        constant { checked_convert(sign = .Signed, width = .Bits16, x = y) };
     match narrow {
         .Some { x }
         .None { match wide { .Some { 1 } .None { x } } }
@@ -21,6 +21,6 @@ public checked = function (x: u64) -> u64 {
 };
 
 public lost = function (x: u8) -> u8 {
-    d: u8 = constant { convert(x = 300, from_sign = .Unsigned, from_width = .Bits64).to };
+    d: u8 = constant { convert(from_sign = .Unsigned, from_width = .Bits64, x = 300).to };
     xor(a = d, b = x).result
 };

@@ -1,10 +1,10 @@
-(def (pub) Grid
+(def (public) Grid
   (repeat
     (repeat
       (name u64)
       (number 4))
     (number 4)))
-(def (pub) Table
+(def (public) Table
   (tuple_type
     (binder entries
       (type
@@ -12,7 +12,7 @@
           (name Array)
           (arg
             (call
-              (name Ref)
+              (name Pointer)
               (arg
                 (name u64))))
           (arg
@@ -20,7 +20,7 @@
     (binder count
       (type
         (name u64)))))
-(def (pub) zeros
+(def (public) zeros
   (type
     (call
       (name Array)
@@ -31,7 +31,7 @@
   (repeat
     (number 0)
     (number 4)))
-(def (pub) primes
+(def (public) primes
   (type
     (call
       (name Array)
@@ -44,7 +44,7 @@
     (number 3)
     (number 5)
     (number 7)))
-(def (pub) more
+(def (public) more
   (type
     (call
       (name Array)
@@ -56,9 +56,9 @@
     (number 11)
     (number 13)
     (number 17)))
-(def (pub) nothing
+(def (public) nothing
   (list))
-(def (pub) fresh
+(def (public) fresh
   (function
     (result
       (call

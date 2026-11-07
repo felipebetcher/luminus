@@ -788,7 +788,7 @@ fn a_binder_type_that_waits_on_a_meta_is_stuck_and_a_difference_wins() {
 // ---- telescopes -------------------------------------------------------------
 
 #[test]
-fn a_binder_that_differs_in_its_mark_or_its_flag_is_not_the_same_binder() {
+fn a_binder_that_differs_in_its_mark_is_not_the_same_binder_and_one_that_differs_in_its_flag_is() {
     let region = Region::new();
     let mut p = Prelude::new(true);
     let many = p.b.binder(Mark::Many, "a", p.nat_ty);
@@ -808,7 +808,9 @@ fn a_binder_that_differs_in_its_mark_or_its_flag_is_not_the_same_binder() {
         run.value(named, 0),
     );
     assert_eq!(run.both_ways(0, &many, &once), "different");
-    assert_eq!(run.both_ways(0, &many, &implicit), "different");
+    // Which binders a call leaves out is read off the type the call goes
+    // through, so the flag decides nothing here (`lang.md` 2.3).
+    assert_eq!(run.both_ways(0, &many, &implicit), "equal");
     // The name is carried for printing and no rule of the core reads it.
     assert_eq!(run.both_ways(0, &many, &named), "equal");
 }

@@ -3,5 +3,5 @@ memory = std.memory;
 (Event, Host, Text, puts) = std.effects;
 again = function (T: Type = _, head: T = _, a: List(T) = _, b: List(T) = _, same: a == b)
     -> List.Prepend(head, a) == List.Prepend(head, b) {
-    cong(function (rest) { .Prepend(head, rest) }, same)
+    congruence(function (rest) { .Prepend(head, rest) }, same)
 };

@@ -3,12 +3,10 @@
 //! integer types, with the sign and the width found from an operand and with
 //! what the operation owes left as holes.
 //!
-//! The library of a test is `compiler/tests/lus_elab/machine_lib/lib/`, two
-//! small files (`lang.md` 2.11 and 2.12). The prelude declares what the
-//! formers of `fixed_integers.lus` speak of, and the functions of `Natural` and of
-//! `Integer` that no test computes are declared with no body. A hole reads
-//! each by its name. The fixed integers module writes the formers and the fourteen
-//! operations as `fixed_integers.lus` does.
+//! The library of a test is the real `std/`: the formers and the operations
+//! are the ones of `fixed_integers.lus` (`lang.md` 2.11 and 2.12). A test of
+//! a library that lacks an operation or the module of an address has a
+//! small `lib/` of its own.
 
 use crate::elab_lib;
 use elab_lib::{Out, as_written};
@@ -176,7 +174,7 @@ fn a_sum_of_an_unsigned_type_owes_that_it_is_below_pow2_of_the_width() {
             "a_sum_of_an_unsigned_type_owes_that_it_is_below_pow2_of_the_width_{name}_2"
         )));
         assert_eq!(bare.codes(), vec!["LUS3001"], "{name}");
-        assert_eq!(bare.field("goal"), vec!["Fits(Add, a, b)"], "{name}");
+        assert_eq!(bare.field("goal"), vec!["Fits(Sum, a, b)"], "{name}");
     }
 }
 
@@ -193,7 +191,7 @@ fn a_difference_of_an_unsigned_type_owes_that_it_is_not_below_zero() {
             "a_difference_of_an_unsigned_type_owes_that_it_is_not_below_zero_{name}_2"
         )));
         assert_eq!(bare.codes(), vec!["LUS3001"], "{name}");
-        assert_eq!(bare.field("goal"), vec!["Fits(Sub, a, b)"], "{name}");
+        assert_eq!(bare.field("goal"), vec!["Fits(Difference, a, b)"], "{name}");
     }
 }
 
@@ -285,9 +283,9 @@ fn a_shift_of_an_unsigned_type_owes_that_the_count_is_below_the_width() {
 #[test]
 fn arithmetic_of_a_signed_type_owes_its_two_bounds_over_int() {
     for (name, width) in signed() {
-        for (op, former, operation) in [
-            ("+", "Add", "fixed_integer_sum"),
-            ("-", "Sub", "fixed_integer_difference"),
+        for (op, former, operation, arithmetic) in [
+            ("+", "Add", "fixed_integer_sum", "Sum"),
+            ("-", "Sub", "fixed_integer_difference", "Difference"),
         ] {
             // With nothing in scope the lower bound, the first of the two,
             // is what fails.
@@ -295,7 +293,7 @@ fn arithmetic_of_a_signed_type_owes_its_two_bounds_over_int() {
                 "arithmetic_of_a_signed_type_owes_its_two_bounds_over_int_{name}_{former}"
             )));
             assert_eq!(bare.codes(), vec!["LUS3001"], "{name} {op}");
-            let goal = format!("Fits({former}, a, b)");
+            let goal = format!("Fits({arithmetic}, a, b)");
             assert_eq!(bare.field("goal"), vec![goal], "{name} {op}");
             // Of two operands that are small both bounds are decided.
             let out = run(&lus_testkit::program!(&format!(
@@ -317,13 +315,13 @@ fn a_sum_of_a_signed_type_that_does_not_fit_is_refused() {
             "a_sum_of_a_signed_type_that_does_not_fit_is_refused_{name}"
         )));
         assert_eq!(above.codes(), vec!["LUS3001"], "{name}");
-        assert_eq!(above.field("goal"), vec!["Under(Add, a, b)"], "{name}");
+        assert_eq!(above.field("goal"), vec!["Under(Sum, a, b)"], "{name}");
         // Two numbers that are not above zero: the lower bound fails.
         let below = run(&lus_testkit::program!(&format!(
             "a_sum_of_a_signed_type_that_does_not_fit_is_refused_{name}_2"
         )));
         assert_eq!(below.codes(), vec!["LUS3001"], "{name}");
-        assert_eq!(below.field("goal"), vec!["Fits(Add, a, b)"], "{name}");
+        assert_eq!(below.field("goal"), vec!["Fits(Sum, a, b)"], "{name}");
         // One of each sign always fits.
         let mixed = run(&lus_testkit::program!(&format!(
             "a_sum_of_a_signed_type_that_does_not_fit_is_refused_{name}_3"
@@ -344,7 +342,7 @@ fn a_product_of_a_signed_type_is_decided_by_a_literal_and_not_of_two_variables()
             "a_product_of_a_signed_type_is_decided_by_a_literal_and_not_of_two_variables_{name}_2"
         )));
         assert_eq!(two.codes(), vec!["LUS3001"], "{name}");
-        assert_eq!(two.field("goal"), vec!["Fits(Mul, a, b)"], "{name}");
+        assert_eq!(two.field("goal"), vec!["Fits(Product, a, b)"], "{name}");
     }
 }
 

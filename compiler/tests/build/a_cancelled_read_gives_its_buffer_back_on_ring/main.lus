@@ -155,7 +155,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     buffer: Array(u8, 8) = [7; 8];
     held: ghost Array(u8, 8) = [7; 8];
     .Some(value = (rt = here)) = driver.open(D = ring).made else { .None { .Error(reason = exit(status = 1)) } };
-    .Some(value = (at = root)) = memory.allocate(T = TaskCell(both, (buffer = buffer.pointer, cells = held))).made else {
+    .Some(value = (at = root)) = memory.allocate(T = TaskCell(both, (buffer = buffer.pointer, cells = held, access = _, full = _))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = (rt = again)) = driver.block_on(D = ring, fut = both(buffer = buffer.pointer, cells = held), at = root, rt = here) else {

@@ -1,8 +1,8 @@
 error[LUS3001]: an arithmetic hole fails: this hole has to prove `Fits(Sum, k, 1)`, and these numbers break it
- --> main.lus:5:44
+ --> main.lus:5:52
   |
-5 |     Holder = type { Hold(cells: Array(u64, add_exact(a = k, b = 1).sum)) };
-  |                                            ^^^^^^^^^^^^^^^^^^^^^^^
+5 |     Holder = type { Hold(cells: Array(u64, natural(k + 1))) };
+  |                                                    ^^^^^
   = goal: Fits(Sum, k, 1)
   = hypotheses: 
-  = counterexample: nat(k) = 18446744073709551615
+  = counterexample: natural(k) = 18446744073709551615

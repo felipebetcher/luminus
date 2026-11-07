@@ -1,14 +1,14 @@
-error[LUS2001]: type mismatch: expected `Ref(Array(Byte, 8))`, found `Ref(Array(Byte, size(T)))`
-  --> main.lus:14:30
+error[LUS2001]: type mismatch: expected `Pointer(Array(Byte, 8))`, found `Pointer(Array(Byte, size(T)))`
+  --> main.lus:14:34
    |
-14 |     -> Ref(Array(Byte, 8)) { at };
-   |                              ^^
-   = expected: Ref(Array(Byte, 8))
-   = found: Ref(Array(Byte, size(T)))
+14 |     -> Pointer(Array(Byte, 8)) { at };
+   |                                  ^^
+   = expected: Pointer(Array(Byte, 8))
+   = found: Pointer(Array(Byte, size(T)))
    = difference: at = argument 0, argument 1, expected = 8, found = match layout(T) { Scalar(_, size, _'1) with (_'2: ghost layout(T) == Scalar(_, size, _'1)) => size, Array(element, count) with (_: ghost layout(T) == Array(element, count)) => count * size_of(element), Unaligned(inner) with (_: ghost layout(T) == Unaligned(inner)) => size_of(inner), Record(_, size, _'1) with (_'2: ghost layout(T) == Record(_, size, _'1)) => size, Field(_, _'1, _'2) with (_'3: ghost layout(T) == Field(_, _'1, _'2)) => 0, Erased(_) with (_'1: ghost layout(T) == Erased(_)) => 0, End with (_: ghost layout(T) == End) => 0, Tagged(_, _'1, _'2, size, _'3) with (_'4: ghost layout(T) == Tagged(_, _'1, _'2, size, _'3)) => size, Untagged(_, size, _'1) with (_'2: ghost layout(T) == Untagged(_, size, _'1)) => size, Choice(_, _'1) with (_'2: ghost layout(T) == Choice(_, _'1)) => 0, Last(_) with (_'1: ghost layout(T) == Last(_)) => 0, Niche(_, _'1, _'2, _'3, _'4, size, _'5) with (_'6: ghost layout(T) == Niche(_, _'1, _'2, _'3, _'4, size, _'5)) => size, }
 note: the equation section 3.4 could not prove: `size(T) == 8`
-  --> main.lus:14:30
+  --> main.lus:14:34
 note: this hole has to prove `size(T) == 8`, and these numbers break it
-  --> main.lus:14:30
+  --> main.lus:14:34
 note: counterexample: size(T) = 0
-  --> main.lus:14:30
+  --> main.lus:14:34

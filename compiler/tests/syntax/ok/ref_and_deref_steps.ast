@@ -1,10 +1,10 @@
-(extern (pub) fill
+(external (public) fill
   (type
     (function
       (binder buffer
         (type
           (call
-            (name Ref)
+            (name Pointer)
             (arg
               (call
                 (name Array)
@@ -23,28 +23,28 @@
     (binder a
       (type
         (call
-          (name Ref)
+          (name Pointer)
           (arg
             (name u64)))))
     (binder b
       (type
         (call
-          (name Ref)
+          (name Pointer)
           (arg
             (name u64)))))
     (body
       (block
         (let
           (name t)
-          (deref
+          (dereference
             (name a)))
         (write
-          (deref
+          (dereference
             (name a))
-          (deref
+          (dereference
             (name b)))
         (write
-          (deref
+          (dereference
             (name b))
           (name t))))))
 (def run
@@ -63,7 +63,7 @@
     (binder p
       (type
         (call
-          (name Ref)
+          (name Pointer)
           (arg
             (name Point)))))
     (result
@@ -102,14 +102,14 @@
         (let
           (name same)
           (address_of
-            (deref
+            (dereference
               (name p))))
         (write
           (path
-            (deref
+            (dereference
               (name p))
             x)
-          (deref
+          (dereference
             (name cell)))
         (let
           (name field)
@@ -118,5 +118,5 @@
               (name p)
               x)))
         (tail
-          (deref
+          (dereference
             (name field)))))))

@@ -1,6 +1,6 @@
 memory = std.memory;
 (Pointer, Part, Access, Region, heap) = std.memory;
-(Keeper, Rack, Point, odd, plain) = std.shelf;
+(Keeper, Rack, Point, odd, plain) = fixture.shelf;
 public same = function (e: u64)
     -> replicate(1099511627776, e) == replicate(1099511627775 + 1, e) {
     .Reflexivity

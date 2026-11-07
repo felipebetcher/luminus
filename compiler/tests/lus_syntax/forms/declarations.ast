@@ -1,22 +1,22 @@
-(extern (pub) u64
+(external (public) u64
   (type
     (mark free
       (type))))
-(extern exit
+(external exit
   (type
     (function
       (binder host
         (type
           (call
-            (name Ref)
+            (name Pointer)
             (arg
               (name Host)))))
       (binder status
         (type
           (name u64))))))
-(def (pub) power_of_two
+(def (public) pow2
   (type
-    (name Nat))
+    (name Natural))
   (number 18446744073709551616))
 (def g
   (type

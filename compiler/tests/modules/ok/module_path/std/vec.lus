@@ -1,3 +1,3 @@
-// The module `case.std.array_list`.
+// The module `case.std.vec`.
 
 public new = Type;

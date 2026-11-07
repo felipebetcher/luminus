@@ -1,16 +1,16 @@
-error[LUS2018]: a prefix that does not fit, says nothing, or stands inside a larger type: this prefix does not fit `Nat`, of class `ghost`: an erased value is never used once
- --> compiler/tests/elab/fail/a_mark_the_type_cannot_have/main.lus:7:28
+error[LUS2018]: a prefix that does not fit, says nothing, or stands inside a larger type: this prefix does not fit `Natural`, of class `ghost`: an erased value is never used once
+ --> compiler/tests/elab/fail/a_mark_the_type_cannot_have/main.lus:7:32
   |
-7 | bad = function (a: Nat, b: linear Nat) -> Nat { b };   //~ ERROR LUS2018
-  |                            ^^^^^^^^^^
-  = type: Nat
+7 | bad = function (a: Natural, b: linear Natural) -> Natural { b };   //~ ERROR LUS2018
+  |                                ^^^^^^^^^^^^^^
+  = type: Natural
   = class: ghost
 
-error[LUS2018]: a prefix that does not fit, says nothing, or stands inside a larger type: this prefix does not fit `Nat`, of class `ghost`: an erased value is never used once
- --> compiler/tests/elab/fail/a_mark_the_type_cannot_have/main.lus:9:26
+error[LUS2018]: a prefix that does not fit, says nothing, or stands inside a larger type: this prefix does not fit `Natural`, of class `ghost`: an erased value is never used once
+ --> compiler/tests/elab/fail/a_mark_the_type_cannot_have/main.lus:9:32
   |
-9 | Sized = (len: Nat, data: linear Nat);   //~ ERROR LUS2018
-  |                          ^^^^^^^^^^
-  = type: Nat
+9 | Sized = (count: Natural, data: linear Natural);   //~ ERROR LUS2018
+  |                                ^^^^^^^^^^^^^^
+  = type: Natural
   = class: ghost
 2 errors

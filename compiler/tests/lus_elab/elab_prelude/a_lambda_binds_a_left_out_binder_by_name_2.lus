@@ -1,3 +1,3 @@
-public step = function (n: Natural, fuel: Acc(NaturalLess, n)) -> Acc(NaturalLess, n) {
-    .Acc(function (smaller, z = m) { fuel.below(smaller) })
+public step = function (n: Natural, fuel: Accessible(Less, n)) -> Accessible(Less, n) {
+    .Accessible(function (smaller, z = m) { fuel.below(smaller) })
 };

@@ -868,7 +868,7 @@ mod tests {
         assert_eq!((a.index(), b.index()), (0, 1));
         assert!(keys.value(b).is_some());
         assert!(keys.term(a).is_some());
-        assert_eq!(keys.text(&cx, &|name| f.p.b.text(name), b), "Nat");
+        assert_eq!(keys.text(&cx, &|name| f.p.b.text(name), b), "Natural");
     }
 
     #[test]

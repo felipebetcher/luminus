@@ -19,7 +19,7 @@ Sorted = function (T: Type = _, less: function (a: T, b: T) -> proposition Type,
 };
 
 largest_first = function (first: u64, second: u64, rest: List(u64),
-                          sorted: Sorted(function (a, b) { b < a }, .Prepend(first, .Prepend(second, rest)))) -> second <= first {
+                          sorted: Sorted(function (a, b) { b < a }, .Prepend(first, .Prepend(second, rest)), T = u64)) -> second <= first {
     below: second < first = sorted.ordered;
     _
 };

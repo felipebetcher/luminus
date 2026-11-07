@@ -1,4 +1,4 @@
-(extern (pub) close
+(external (public) close
   (type
     (function
       (binder host
@@ -10,7 +10,7 @@
       (result
         (tuple_type
           (given host))))))
-(extern (pub) split
+(external (public) split
   (type
     (function
       (binder a
@@ -43,7 +43,7 @@
     (binder at
       (type
         (call
-          (name Ref)
+          (name Pointer)
           (arg
             (name u64)))))
     (binder value
@@ -79,7 +79,7 @@
         (tail
           (tuple
             (arg copy
-              (deref
+              (dereference
                 (name at)))))))))
 (def push
   (function

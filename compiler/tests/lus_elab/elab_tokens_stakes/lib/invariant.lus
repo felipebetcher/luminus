@@ -1,11 +1,11 @@
-(Part, part_sum) = std.memory;
+(Part) = std.memory;
 public external Name: ghost Type;
 public external Stake: function (name: Name, part: Part) -> tracked Type;
-public external split_stake: tracked function (name: Name, p: Part, q: Part,
-    stake: Stake(name, part_sum(p, q))) -> (left: Stake(name, p), right: Stake(name, q));
-public external join_stake: tracked function (name: Name, p: Part, q: Part,
-    left: Stake(name, p), right: Stake(name, q)) -> (stake: Stake(name, part_sum(p, q)));
+public external split_stake: tracked function (name: Name = _, p: Part, q: Part,
+    stake: Stake(name, p + q)) -> (left: Stake(name, p), right: Stake(name, q));
+public external join_stake: tracked function (name: Name = _, p: Part = _, q: Part = _,
+    left: Stake(name, p), right: Stake(name, q)) -> (stake: Stake(name, p + q));
 public external keep_half: tracked function (name: Name, stake: Stake(name, 1/2));
-public external open: tracked function (name: Name, stake: Stake(name, _)) -> (stake);
-public external cancel: tracked function (name: Name, stake: Stake(name, 1));
+public external open: tracked function (name: Name = _, stake: Stake(name, _) = _) -> (stake);
+public external cancel: tracked function (name: Name = _, stake: Stake(name, 1) = _);
 public external send: tracked function (name: Name, state: (count: Natural, stake: Stake(name, 1/2)));

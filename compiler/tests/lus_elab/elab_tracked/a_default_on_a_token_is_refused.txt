@@ -1,7 +1,8 @@
 error[LUS2022]: a default on a binder the call cannot leave out: `Token` is a token; a token is found where the call stands, or written there
- --> main.lus:2:54
+ --> main.lus:2:56
   |
-2 | extern both: function (first: Token, second: Token = first) -> u64;
-  |                                                      ^^^^^
+2 | external both: function (first: Token, second: Token = first) -> u64;
+  |                                                        ^^^^^
   = binder: second
   = type: Token
+  = edit: main.lus:2:53: delete ` = first`

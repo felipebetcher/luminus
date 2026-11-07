@@ -16,28 +16,28 @@ Holds = ghost type (T: linear Type = _, n: Natural = _, slots: Array(T, n)) {
 pushed = function (T: linear Type = _, n: Natural = _, slots: Array(T, n) = _, t: Natural, item: T, filled: Filled(item), holds: Holds(slots), within: t < n, capturable: Capturable(T)) -> Holds(update(slots, t, item)) {
     .Holds(
         function (i, less) {
-            match decide_natural_equal(a = t, b = i) {
+            match t == i {
                 .Yes(proof = same) {
                     .Reflexivity = same;
                     at_end = update_writes_its_index(slots, t, _, value = item);
-                    cast(value = .Full(filled, value = item), Family = function (x) { Full(x) }, equal = symmetry(at_end))
+                    cast(Family = function (x) { Full(x) }, value = .Full(filled), equal = symmetry(at_end))
                 }
                 .No(refutation = other) {
                     kept = update_keeps_other_indices(slots, t, i, item, other);
-                    cast(value = holds.full(i, less), Family = function (x) { Full(x) }, equal = symmetry(kept))
+                    cast(Family = function (x) { Full(x) }, value = holds.full(i, less), equal = symmetry(kept))
                 }
             }
         },
         function (i, less) {
-            match decide_natural_equal(a = t, b = i) {
+            match t == i {
                 .Yes(proof = same) {
                     .Reflexivity = same;
                     at_end = update_writes_its_index(slots, t, _, value = item);
-                    cast(value = .Full(filled, value = item), Family = function (x) { Full(x) }, equal = symmetry(at_end))
+                    cast(Family = function (x) { Full(x) }, value = .Full(filled), equal = symmetry(at_end))
                 }
                 .No(refutation = other) {
                     kept = update_keeps_other_indices(slots, t, i, item, other);
-                    cast(value = holds.again(i, less), Family = function (x) { Full(x) }, equal = symmetry(kept))
+                    cast(Family = function (x) { Full(x) }, value = holds.again(i, less), equal = symmetry(kept))
                 }
             }
         },

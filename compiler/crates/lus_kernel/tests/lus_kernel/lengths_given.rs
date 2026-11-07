@@ -76,7 +76,7 @@ impl Files for Memory {
 /// over the core accept the program as it is written.
 fn kernel_says_over(files: &[(String, String)], change: Change) -> Vec<(String, Why)> {
     let map = MemoryFiles::with(files);
-    let roots = vec![("std".to_string(), "lib".to_string())];
+    let roots = lus_testkit::programs::memory_roots(files.iter().map(|(path, _)| path.as_str()));
     let inputs = vec!["main.lus".to_string()];
     lus_testkit::with_big_stack(|| {
         let mut session = load(&Memory { map }, &roots, &inputs);
@@ -90,9 +90,14 @@ fn kernel_says_over(files: &[(String, String)], change: Change) -> Vec<(String, 
             .map(|diag| format!("{}: {}", diag.code, diag.message))
             .collect();
         assert!(said.is_empty(), "{}", said.join("\n"));
+        // The library is the one of the repository, so a node that `change`
+        // rewrites may be one the library shares: only the definitions of
+        // `main.lus` are asked.
+        let main = session.module_by_name("main");
         let globals: Vec<GlobalId> = run
             .declared()
             .iter()
+            .filter(|declared| Some(declared.module) == main)
             .flat_map(|declared| (declared.globals.0..declared.globals.1).map(GlobalId::new))
             .collect();
         let ctx = run.ctx();

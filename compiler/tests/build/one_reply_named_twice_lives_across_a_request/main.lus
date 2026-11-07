@@ -21,23 +21,23 @@ named = async function (x: u64) -> u64 {
     .Sleep(result = slept) = driver.sleep_until(until = a).await;
     c = half(x = b).await;
     d = half(x = p).await;
-    add_wrap(a = c, b = d).sum
+    wrapping_sum(a = c, b = d).sum
 };
 
-main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     open_heap();
     .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
-    .Some(value = (at = root)) = memory.alloc(T = TaskCell(named, (x = 64))).made else {
+    .Some(value = (at = root)) = memory.allocate(T = TaskCell(named, (x = 64))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Ok(value = (rt = after)) = driver.block_on(fut = named(x = 64), at = root, rt = here, D = inline) else {
+    .Ok(value = (rt = after)) = driver.block_on(D = inline, fut = named(x = 64), at = root, rt = here) else {
         .Error(reason) { .Error(reason) }
     };
     match root.result == 24 {
         .Yes { puts(text = "two names of one reply give 24"); }
         .No { puts(text = "another value"); }
     };
-    memory.free(at = root);
+    memory.deallocate(at = root);
     driver.close(rt = after, D = inline);
     close_heap();
     .Ok(value = { })

@@ -9,7 +9,7 @@ public external other: Region;
 public external Odd: tracked Type;
 public external odd_touch: function (state: Odd, x: u64) -> (state, got: u64);
 public odd: Keeper(other) = .Keeper(touch = odd_touch);
-public Rack = type (T: free Type, items: List(T), id: Region, K: Keeper(id) = plain) {
+public Rack = type (T: free Type = _, items: List(T), id: Region = _, K: Keeper(id) = plain) {
     public Rack(count: u64),
 };
 public Point = type { public Point(x: u64, y: u64) };

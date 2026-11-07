@@ -21,28 +21,28 @@ pick = function (rows: Option(Array(u64, 5000))) -> u64 {
 
 // Each check is a function of its own: what one reads is no state of
 // another.
-some = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
+some = function (done: List(Event) = _, host: Host(done) = _) -> (host: Host(append(_, done)) = _) {
     data: Array(u64, 5000) = [7; 5000];
     match pick(rows = .Some(value = data)) == 7 { .Yes { puts(text = "the array of a held option ends in 7"); } .No { puts(text = "the held option is wrong"); } };
 };
 
-none = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
+none = function (done: List(Event) = _, host: Host(done) = _) -> (host: Host(append(_, done)) = _) {
     match pick(rows = .None) == 0 { .Yes { puts(text = "an empty held option gives 0"); } .No { puts(text = "the empty option is wrong"); } };
 };
 
-kept = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
+kept = function (done: List(Event) = _, host: Host(done) = _) -> (host: Host(append(_, done)) = _) {
     data: Array(u64, 5000) = [9; 5000];
     rows: Option(Array(u64, 5000)) = .Some(value = data);
     match pick(rows) == 9 { .Yes { puts(text = "a held option read out of its cell ends in 9"); } .No { puts(text = "the option in a cell is wrong"); } };
 };
 
-constant = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
+from_the_constant = function (done: List(Event) = _, host: Host(done) = _) -> (host: Host(append(_, done)) = _) {
     match pick(rows = fives) == 5 { .Yes { puts(text = "a held option that is a constant ends in 5"); } .No { puts(text = "the constant option is wrong"); } };
 };
 
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     some();
     none();
     kept();
-    constant();
+    from_the_constant();
 };

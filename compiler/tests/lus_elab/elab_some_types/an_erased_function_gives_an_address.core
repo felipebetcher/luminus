@@ -1,5 +1,5 @@
-extern first : function (T: linear Type, at: Ref(T)) -> (cell: Ref(T), same: Equal(Ref(T), cell, at_cell(T, at, 0)))
+external first : function (T: linear Type, at: Pointer(T)) -> (cell: Pointer(T), same: Equal(Pointer(T), cell, at_cell(T, at, 0)))
 roles first(T implicit, at named)
-same_cell : function (at: Ref(u64)) -> (cell: Ref(u64), same: Equal(Ref(u64), cell, at_cell(u64, at, 0)))
+same_cell : function (at: Pointer(u64)) -> (cell: Pointer(u64), same: Equal(Pointer(u64), cell, at_cell(u64, at, 0)))
 roles same_cell(at named)
-same_cell = function (at: Ref(u64)) { first(u64, at); }
+same_cell = function (at: Pointer(u64)) { first(u64, at); }

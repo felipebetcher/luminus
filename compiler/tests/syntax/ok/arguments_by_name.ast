@@ -16,11 +16,11 @@
 (def made
   (call
     (path
-      (name vec)
+      (name array_list)
       new)
     (arg state
       (name heap))
-    (arg cap
+    (arg capacity
       (number 16))
     (arg T
       (name u64))))

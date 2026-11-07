@@ -1,8 +1,8 @@
-error[LUS3002]: an equality hole fails: `access` asks the field `inner` of `p` to hold `Uninit`, and its cell holds `old.inner`
+error[LUS3002]: an equality hole fails: `access` asks the field `inner` of `p` to hold `Uninitialized`, and its cell holds `old.inner`
   --> main.lus:10:5
    |
 10 |     memory.deallocate(at = p);
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^
    = left: old.inner
-   = right: Uninit
+   = right: Uninitialized
    = field: inner

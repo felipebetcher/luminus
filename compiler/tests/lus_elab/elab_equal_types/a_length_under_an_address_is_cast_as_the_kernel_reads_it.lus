@@ -1,6 +1,6 @@
 (Pointer) = std.memory;
 public join = function (T: Type, count: u64, capacity: u64, capacity_ok: natural(count) <= natural(capacity),
-                    joined: Pointer(Array(T, count + sub(capacity, count))))
+                    joined: Pointer(Array(T, count + truncated_difference(capacity, count))))
     -> Pointer(Array(T, capacity)) {
     buffer: Pointer(Array(T, capacity)) = joined;
     buffer

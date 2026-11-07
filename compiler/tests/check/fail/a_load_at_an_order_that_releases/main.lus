@@ -31,7 +31,7 @@ invariant = std.invariant;
 
 // The rule of the flag.
 phase = function (value: u64) -> Phase {
-    match decide_fixed_integer_equal(a = value, b = 0) {
+    match value == 0 {
         .Yes { .Held }
         .No { .Final }
     }

@@ -1,6 +1,6 @@
 
-T = free type (n: Nat) {
-    A(p: Nat): Self(p),
+T = free type (n: Natural) {
+    A(p: Natural): Self(p),
     B: Self(.Zero),
 };
 

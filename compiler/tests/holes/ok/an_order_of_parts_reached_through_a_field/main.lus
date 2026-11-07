@@ -4,7 +4,7 @@
 // stands, before it unfolds to its cross products (lang.md 3.1), however
 // many calls unfold to it.
 
-(Part, PartLessOrEqual) = std.memory;
+(Part) = std.memory;
 
 Rules = free type { Rules(Invariant: function (state: Option(Part)) -> ghost Type) };
 

@@ -1,2 +1,2 @@
-public want = function (n: u64 = _, p: natural(n) + 1 == 2, m: n == 1) -> Natural { 0 };
+public want = function (n: u64 = _, p: n + 1 == 2, m: n == 1) -> Natural { 0 };
 public ok = function () -> Natural { want(.Reflexivity, .Reflexivity) };

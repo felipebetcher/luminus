@@ -1,7 +1,6 @@
 public fits = function (T: Type, items: List(T), count: u64, capacity: u64, bigger: u64,
                      length_ok: count == length(items), capacity_ok: count <= natural(capacity),
                      more: natural(capacity) < natural(bigger))
-    -> (kept: take(bigger, append(contents(items), [.Uninitialized; sub(capacity, count)])) == append(contents(items), [.Uninitialized; sub(capacity, count)])) {
-    (kept = take_past_end_is_whole_list(_, list = append(contents(items), [.Uninitialized; sub(capacity, count)]),
-        n = bigger))
+    -> (kept: take(bigger, append(contents(items), [.Uninitialized; truncated_difference(capacity, count)])) == append(contents(items), [.Uninitialized; truncated_difference(capacity, count)])) {
+    (kept = take_past_end_is_whole_list(bigger, _))
 };

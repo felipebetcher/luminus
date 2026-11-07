@@ -1,7 +1,8 @@
 error[LUS2018]: a prefix that does not fit, says nothing, or stands inside a larger type: this prefix does not fit `Token`, of class `tracked`: the `tracked` says nothing
- --> main.lus:2:27
+ --> main.lus:2:29
   |
-2 | extern held: function (x: tracked Token) -> u64;
-  |                           ^^^^^^^^^^^^^
+2 | external held: function (x: tracked Token) -> u64;
+  |                             ^^^^^^^^^^^^^
   = type: Token
   = class: tracked
+  = edit: main.lus:2:29: delete `tracked `

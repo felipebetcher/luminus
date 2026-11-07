@@ -1,1 +1,1 @@
-public same: fixed_integer_sum(a = 4, b = 3, sign = .Unsigned, width = .Bits8).sum == 7 = .Reflexivity;
+public same: wrapping_sum(a = 4, b = 3, sign = .Unsigned, width = .Bits8).sum == 7 = .Reflexivity;

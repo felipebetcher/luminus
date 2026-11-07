@@ -2,7 +2,7 @@ Unit erased : Type
 Unit = Unit
 Empty erased : Type
 Empty = Empty
-Not erased : function (P: Type) -> Type
+Not erased : function (P: Type) -> proposition Type
 roles Not(P positional)
 Not = function (P: Type) { function (proof: P) -> Empty; }
 absurd : function (T: Type, e: Empty) -> T

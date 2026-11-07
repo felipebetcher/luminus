@@ -1,7 +1,7 @@
-error[LUS3002]: an equality hole fails: `access` asks the cell to hold `replicate(stack.cap, Uninit)`, and `stack.buf_access` says it holds `append(items, replicate(truncated_difference(stack.cap, stack.len), Uninit))`
+error[LUS3002]: an equality hole fails: `access` asks the cell to hold `replicate(stack.capacity, Uninitialized)`, and `stack.buffer_access` says it holds `append(items, replicate(truncated_difference(stack.capacity, stack.count), Uninitialized))`
   --> main.lus:17:5
    |
-17 |     memory.deallocate_array(at = buf);
-   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = left: append(items, replicate(truncated_difference(stack.cap, stack.len), Uninit))
-   = right: replicate(stack.cap, Uninit)
+17 |     memory.deallocate_array(at = buffer);
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = left: append(items, replicate(truncated_difference(stack.capacity, stack.count), Uninitialized))
+   = right: replicate(stack.capacity, Uninitialized)

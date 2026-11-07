@@ -7,4 +7,4 @@ error[LUS4001]: usage of `name` does not match its type: `token` is used more th
   = mark: tracked
   = count: more than once
 note: first use
- --> main.lus:3:18
+ --> main.lus:3:10

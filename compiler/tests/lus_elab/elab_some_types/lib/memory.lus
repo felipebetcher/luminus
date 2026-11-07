@@ -7,27 +7,27 @@ public Piece = ghost type { public Piece(T: tracked Type = _, token: ghost T) };
 public external Shell: function (T: Type = _, at: Pointer(T), content: Content(T), part: Part = 1, taken: List(Piece) = .Nil)
     -> tracked Type;
 public external read: function (
-    T: free Type,
+    T: free Type = _,
     at: Pointer(T),
-    content: Content(T),
-    part: Part,
-    full: Full(content),
+    content: Content(T) = _,
+    part: Part = _,
+    full: Full(content) = _,
     access: Access(at, content, part = part),
 ) -> (got: T, same: .Initialized(got) == content, access);
 public external move_out: function (
-    T: linear Type,
+    T: linear Type = _,
     at: Pointer(T),
-    content: Content(T),
-    full: Full(content),
-    access: Access(at, content),
+    content: Content(T) = _,
+    full: Full(content) = _,
+    access: Access(at, content) = _,
 ) -> (got: T, same: .Initialized(got) == content, access: Access(at, .Uninitialized));
-public external write: function (T: linear Type, at: Pointer(T), access: Access(at, .Uninitialized), value: T)
+public external write: function (T: linear Type = _, at: Pointer(T), access: Access(at, .Uninitialized) = _, value: T)
     -> (access: Access(at, value));
 public external forget: tracked function (
-    T: free Type,
+    T: free Type = _,
     at: Pointer(T),
-    content: Content(T),
-    access: Access(at, content),
+    content: Content(T) = _,
+    access: Access(at, content) = _,
 ) -> (access: Access(at, .Uninitialized));
 public external Region: ghost Type;
 public external heap: Region;

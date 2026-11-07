@@ -1,13 +1,13 @@
-(def add
+(def natural_sum
   (function
     (binder a
       (type
-        (name Nat)))
+        (name Natural)))
     (binder b
       (type
-        (name Nat)))
+        (name Natural)))
     (result
-      (name Nat))
+      (name Natural))
     (body
       (block
         (tail
@@ -19,14 +19,14 @@
                 (tail
                   (name b))))
             (branch
-              (ctor Succ
+              (ctor Successor
                 (fields
                   (field_pat
                     (name a1))))
               (block
                 (tail
                   (call
-                    (ctor Succ)
+                    (ctor Successor)
                     (arg
                       (call
                         (self_fn)
@@ -34,24 +34,24 @@
                           (name a1))
                         (arg
                           (name b))))))))))))))
-(def Lt
+(def NaturalLess
   (function
     (binder m
       (type
-        (name Nat)))
+        (name Natural)))
     (binder n
       (type
-        (name Nat)))
+        (name Natural)))
     (result
       (type))
     (body
       (block
         (tail
           (call
-            (name Le)
+            (name NaturalLessOrEqual)
             (arg
               (call
-                (ctor Succ)
+                (ctor Successor)
                 (arg
                   (name m))))
             (arg
@@ -61,7 +61,7 @@
     (label walk)
     (binder n
       (type
-        (name Nat)))
+        (name Natural)))
     (binder rest
       (type
         (call
@@ -69,7 +69,7 @@
           (arg
             (name u64)))))
     (result
-      (name Nat))
+      (name Natural))
     (body
       (block
         (tail

@@ -8,8 +8,8 @@
 id = function (T: Type, x: T) -> T { x };
 
 apply = function (f: function (T: Type, x: T) -> T, a: u64, b: u8) -> u64 {   //~ ERROR LUS2018
-    x = f(x = a, T = u64);
-    y = f(x = b, T = u8);
+    x = f(T = u64, x = a);
+    y = f(T = u8, x = b);
     match y == 3 {
         .Yes { x }
         .No { 0 }
@@ -25,8 +25,8 @@ Poly = free type {
 };
 
 run_both = function (p: Poly, a: u64, b: u8) -> u64 {   //~ ERROR LUS2018
-    x = p.run(x = a, T = u64);
-    y = p.run(x = b, T = u8);
+    x = p.run(T = u64, x = a);
+    y = p.run(T = u8, x = b);
     match y == 3 {
         .Yes { x }
         .No { 0 }
@@ -41,5 +41,5 @@ local = function (a: u64) -> u64 {
 Same = function (n: u64) -> Type { u64 };
 
 family = function (a: u64, f: function (F: function (n: u64) -> Type, x: F(0)) -> F(0)) -> u64 {   //~ ERROR LUS2018
-    f(x = a, F = Same)
+    f(F = Same, x = a)
 };

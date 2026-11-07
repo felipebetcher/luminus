@@ -4,3 +4,4 @@ error[LUS0001]: syntax error: a list of one entry is not a value: write `{ x }`;
 2 | group = function (x: u64) -> u64 { (x) };
   |                                    ^^^
   = found: (x)
+  = edit: main.lus:2:36: replace `(x)` with `{ x }`

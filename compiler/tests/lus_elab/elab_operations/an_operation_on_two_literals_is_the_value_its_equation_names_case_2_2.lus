@@ -1,1 +1,1 @@
-public same: fixed_integer_difference(a = 7, b = 4, sign = .Unsigned, width = .Bits64).diff == 5 = .Reflexivity;
+public same: wrapping_difference(a = 7, b = 4, sign = .Unsigned, width = .Bits64).difference == 5 = .Reflexivity;

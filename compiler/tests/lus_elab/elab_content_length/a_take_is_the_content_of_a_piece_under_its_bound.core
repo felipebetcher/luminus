@@ -1,3 +1,3 @@
-Left : function (T: linear Type, n: Nat, at: Ref(Array(T, n)), cells: ghost Array(T, n), k: Nat, fits: Le(k, n)) -> tracked Type
+Left : function (T: linear Type, n: Natural, at: Pointer(Array(T, n)), cells: ghost Array(T, n), k: Natural, fits: NaturalLessOrEqual(k, n)) -> tracked Type
 roles Left(T implicit, n implicit, at positional, cells positional, k implicit, fits positional)
-Left = function (T: linear Type, n: Nat, at: Ref(Array(T, n)), cells: ghost Array(T, n), k: Nat, fits: Le(k, n)) { (left: Access(Array(T, k), at_offset(T, n, at, 0, k), Init(Array(T, k), take(Content(T), k, cells)), 1)); }
+Left = function (T: linear Type, n: Natural, at: Pointer(Array(T, n)), cells: ghost Array(T, n), k: Natural, fits: NaturalLessOrEqual(k, n)) { (left: Access(Array(T, k), at_offset(T, n, at, 0, k), Initialized(Array(T, k), take(Content(T), k, cells)), 1)); }

@@ -1,7 +1,12 @@
 // A branch that defines no name of the context leaves the closed goal as it
 // was: one `Pi` over the locals, each with its own type.
 
-plain = function (n: Natural, m: Natural, less_or_equal: m <= n) -> Natural {
+public Reach = type (m: Natural, n: Natural) {
+    public LessOrEqualReflexive: Self(m, m),
+    public LessOrEqualStep(k: Natural = _, rest: Self(m, k)): Self(m, .Successor(k)),
+};
+
+plain = function (n: Natural, m: Natural, less_or_equal: Reach(m, n)) -> Natural {
     match less_or_equal {
         .LessOrEqualReflexive { 0 }
         .LessOrEqualStep(rest) { 1 }

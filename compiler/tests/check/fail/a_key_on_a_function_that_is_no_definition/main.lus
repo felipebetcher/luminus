@@ -9,21 +9,21 @@ pick = function (n: constant u64, y: u64) -> u64 { y };
 
 local = function (x: u64) -> u64 {
     f = function (n: constant u64, y: u64) -> u64 { y };   //~ ERROR LUS2018
-    f(y = x, n = 1)
+    f(n = 1, y = x)
 };
 
 counting = function (x: u64) -> u64 {
     down = function (n: constant u64, left: Natural) -> u64 {   //~ ERROR LUS2018
         match left {
             .Zero { x }
-            .Successor(rest) { self(n = n, left = rest) }
+            .Successor(rest) { self(n, left = rest) }
         }
     };
     down(n = 1, left = .Zero)
 };
 
 apply = function (f: function (n: constant u64, y: u64) -> u64, x: u64) -> u64 {   //~ ERROR LUS2018
-    f(y = x, n = 1)
+    f(n = 1, y = x)
 };
 
 given = function (x: u64) -> u64 {

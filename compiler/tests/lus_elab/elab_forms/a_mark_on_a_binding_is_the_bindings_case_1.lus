@@ -1,1 +1,1 @@
-f = function (x: u64) -> u64 { y: u64 = x; x };
+f = function (x: u64) -> u64 { y: free u64 = x; x };

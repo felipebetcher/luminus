@@ -1,16 +1,16 @@
-(def add
+(def natural_sum
   (function
-    (label add)
+    (label natural_sum)
     (binder a
       (type
-        (name Nat)))
+        (name Natural)))
     (binder b
       (type
-        (name Nat))
+        (name Natural))
       (default
         (name zero)))
     (result
-      (name Nat))
+      (name Natural))
     (body
       (block
         (let

@@ -5,7 +5,7 @@ main = function (host: Host(.Nil)) -> Exited {
     mutable data[99999] = 3;
     mutable data[5] = 4;
     mutable data[99999] = 2;
-    (sum = some) = add_wrap(a = data[99999], b = data[5]);
-    (sum = status) = add_wrap(a = some, b = data[6]);
+    (sum = some) = wrapping_sum(a = data[99999], b = data[5]);
+    (sum = status) = wrapping_sum(a = some, b = data[6]);
     exit(status)
 };

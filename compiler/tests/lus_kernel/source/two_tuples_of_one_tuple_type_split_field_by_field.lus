@@ -1,6 +1,6 @@
 memory = std.memory;
 (Pointer, Part, Access, Region, heap) = std.memory;
-(Keeper, Rack, Point, odd, plain) = std.shelf;
+(Keeper, Rack, Point, odd, plain) = fixture.shelf;
 public Twin = type (p: (a: Natural, b: Natural)) {
     public Twin(x: Natural): Self((x, x)),
 };

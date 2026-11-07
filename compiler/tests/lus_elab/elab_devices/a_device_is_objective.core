@@ -1,6 +1,6 @@
-extern UART0 : Ref(u64)
+external UART0 : Pointer(u64)
 need : function (P: tracked Type, objective: Objective(P)) -> Unit
-roles need(P implicit, objective positional)
+roles need(P positional, objective positional)
 need = function (P: tracked Type, objective: Objective(P)) { Unit; }
 probe : function () -> Unit
 roles probe()

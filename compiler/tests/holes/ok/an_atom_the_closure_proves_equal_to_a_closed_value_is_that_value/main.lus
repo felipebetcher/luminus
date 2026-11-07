@@ -7,7 +7,7 @@
 // computes to is read again, so `append(items, more)` is `[1, 2, 3]` before
 // its length is taken. A field is a call of one argument: `p.count` is `4`.
 
-(Natural, Equal, NaturalLessOrEqual, List, length, append, Unit) = std.prelude;
+(Natural, Equal, List, length, append, Unit) = std.prelude;
 
 taken = function (p: (items: List(u64) = _, same: items == [1, 2, 3, 4])) -> Unit {
     match p.same {

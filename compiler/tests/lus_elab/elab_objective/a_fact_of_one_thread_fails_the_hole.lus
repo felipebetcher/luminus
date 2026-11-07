@@ -1,6 +1,6 @@
 (Objective) = std.prelude;
 (u64) = std.fixed_integers;
-(View, Token, In, ViewLe, At, Pair, Holds, share) = std.atomic;
+(View, Token, In, ViewLessOrEqual, At, Pair, Holds, share) = std.atomic;
 seen = tracked function (v: View, saw: In(v)) -> (held: In(v)) {
     share(held = saw)
 };

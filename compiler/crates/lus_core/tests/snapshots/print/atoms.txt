@@ -2,10 +2,10 @@
 #0
 
 -- a global
-add
+natural_sum
 
 -- a type former with no parameter
-Nat
+Natural
 
 -- a constructor with no field
 zero

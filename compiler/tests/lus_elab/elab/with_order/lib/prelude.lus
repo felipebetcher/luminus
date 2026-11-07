@@ -2,7 +2,7 @@ public Natural = type { public Zero, public Successor(predecessor: Self) };
 public Equal = type (T: Type = _, left: T, right: T) { public Reflexivity: Self(left, left) };
 public List = ghost type (T: Type) { public Nil, public Prepend(head: T, tail: Self(T)) };
 public Boxed = free type (n: Natural) { public Boxed };
-public external cong: function (T: Type = _, U: Type = _, f: function (x: T) -> U,
+public external congruence: function (T: Type = _, U: Type = _, f: function (x: T) -> U,
     a: T = _, b: T = _, e: a == b) -> f(x = a) == f(x = b);
 public external cast: function (Family: function (n: Natural) -> free Type, from: Natural = _, to: Natural = _,
     e: from == to, x: Family(from)) -> Family(to);

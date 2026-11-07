@@ -1,8 +1,8 @@
-error[LUS1005]: a name is not pub: `.Vec` is a constructor of `Vec` that `std.vec` does not export: build it with a function of `std.vec`
- --> compiler/tests/check/fail/a_constructor_its_module_does_not_export/main.lus:8:24
+error[LUS1005]: a name is not pub: `.ArrayList` is a constructor of `ArrayList` that `std.array_list` does not export: build it with a function of `std.array_list`
+ --> compiler/tests/check/fail/a_constructor_its_module_does_not_export/main.lus:8:30
   |
-8 |     v: Vec(T = u64) = .Vec(len = x);   //~ ERROR LUS1005
-  |                        ^^^
-  = name: Vec
-  = module: std.vec
+8 |     v: ArrayList(T = u64) = .ArrayList(count = x);   //~ ERROR LUS1005
+  |                              ^^^^^^^^^
+  = name: ArrayList
+  = module: std.array_list
 1 error

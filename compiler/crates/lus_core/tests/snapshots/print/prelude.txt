@@ -1,27 +1,27 @@
--- the type of symmetry
-function (T: ghost Type, a: ghost T, b: ghost T, eq: ghost Equal(T, a, b)) -> Equal(T, b, a)
+-- the type of sym
+function (T: ghost Type, a: ghost T, b: ghost T, equal: ghost Equal(T, a, b)) -> Equal(T, b, a)
 
--- a call of symmetry
-symmetry(?1)
+-- a call of sym
+sym(?1)
 
 -- the same call with every argument
-symmetry(Nat, Nat, Nat, ?1)
+sym(Natural, Natural, Natural, ?1)
 
--- the body of symmetry
-function (eq: ghost Equal(Nat, zero, zero)) { match eq { refl => refl, }; }
+-- the body of sym
+function (equal: ghost Equal(Natural, zero, zero)) { match equal { refl => refl, }; }
 
--- add
-function add(a: Nat, b: Nat) -> Nat { match a { zero => b, succ(pred) => succ(add(pred, b)), }; }
+-- natural_sum
+function natural_sum(a: Natural, b: Natural) -> Natural { match a { zero => b, successor(predecessor) => successor(natural_sum(predecessor, b)), }; }
 
--- Lt
-function (m: ghost Nat, n: ghost Nat) { Le(succ(m), n); }
+-- NaturalLess
+function (m: ghost Natural, n: ghost Natural) { NaturalLessOrEqual(successor(m), n); }
 
--- a match on Le
-function (le: ghost Le(zero, zero)) { match le { le_refl => le_refl, le_step(rest, k: k) => le_step(rest), }; }
+-- a match on NaturalLessOrEqual
+function (less_or_equal: ghost NaturalLessOrEqual(zero, zero)) { match less_or_equal { view_less_or_equal_is_reflexive => view_less_or_equal_is_reflexive, le_step(rest, k: k) => le_step(rest), }; }
 
 -- length
-function length(T: ghost Type, items: List(T)) -> Nat { match items { nil => zero, cons(head, tail) => succ(length(tail)), }; }
+function length(T: ghost Type, items: List(T)) -> Natural { match items { nil => zero, cons(head, tail) => successor(length(tail)), }; }
 
 -- length with every argument
-function length(T: ghost Type, items: List(T)) -> Nat { match items as scrutinee return Nat { nil => zero, cons(head, tail) => succ(length(T, tail)), }; }
+function length(T: ghost Type, items: List(T)) -> Natural { match items as scrutinee return Natural { nil => zero, cons(head, tail) => successor(length(T, tail)), }; }
 

@@ -1,1 +1,3 @@
-public same: fixed_integer_sum(a = 200, b = 56, sign = .Unsigned, width = .Bits8).sum == 0 = .Reflexivity;
+public big: u8 = 200;
+public total = constant { big + 56 };
+public same: total == 0 = .Reflexivity;

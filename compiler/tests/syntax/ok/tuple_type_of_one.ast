@@ -1,9 +1,9 @@
-(def (pub) Wrapped
+(def (public) Wrapped
   (tuple_type
     (binder x
       (type
         (name u64)))))
-(def (pub) Twice
+(def (public) Twice
   (function
     (binder T
       (type
@@ -17,7 +17,7 @@
             (binder x
               (type
                 (name T)))))))))
-(def (pub) wrap
+(def (public) wrap
   (function
     (binder n
       (type

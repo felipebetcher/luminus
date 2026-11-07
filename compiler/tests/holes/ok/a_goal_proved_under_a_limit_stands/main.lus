@@ -1,7 +1,7 @@
 // A goal proved from what was read holds where a limit kept something else
 // from the reading: a proof from fewer facts is a proof (lang.md 3.1).
 
-(Natural, Equal, NaturalLessOrEqual, List) = std.prelude;
+(Natural, Equal, List) = std.prelude;
 
 public Four = type (limit: Natural) { public Four(fits: 5 <= limit) };
 public Three = type (limit: Natural) { public Three(down: Four(limit)) };

@@ -16,7 +16,7 @@
             (loop_state host
               (type
                 (call
-                  (name Ref)
+                  (name Pointer)
                   (arg
                     (name Host)))))
             (body

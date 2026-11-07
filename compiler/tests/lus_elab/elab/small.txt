@@ -1,9 +1,9 @@
-extern Vec : function (T: Type, n: Nat) -> linear Type
-roles Vec(T positional, n positional)
-extern empty : function (T: Type) -> Vec(T, one)
-roles empty(T implicit)
-first : function (T: Type, v: Vec(T, one)) -> T
-roles first(T implicit, v named)
-first = function (T: Type, v: Vec(T, one)) { first(T, v); }
-n : Nat
-n = { x: Nat = twice(one, one); twice(x, one); }
+external ArrayList : function (T: Type, n: Natural) -> linear Type
+roles ArrayList(T positional, n positional)
+external empty : function (T: Type) -> ArrayList(T, one)
+roles empty(T written)
+first : function (T: Type, v: ArrayList(T, one)) -> T
+roles first(T written, v named)
+first = function (T: Type, v: ArrayList(T, one)) { first(T, v); }
+n : Natural
+n = { x: Natural = twice(one, one); twice(x, one); }

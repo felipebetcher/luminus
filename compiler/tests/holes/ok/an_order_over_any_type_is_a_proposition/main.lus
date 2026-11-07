@@ -6,11 +6,11 @@
 // (holes/fail/an_existential_over_a_fact_of_a_thread).
 
 Sorted = proposition type (T: Type = _, order: Order(T), items: List(T)) {
-    Nothing: Self(T, order, .Nil),
-    Single(item: T): Self(T, order, .Prepend(item, .Nil)),
+    Nothing: Self(order, .Nil),
+    Single(item: T): Self(order, .Prepend(item, .Nil)),
     Step(first: T, second: T, rest: List(T), less: order.Less(first, second),
-         sorted: Self(T, order, .Prepend(second, rest))):
-        Self(T, order, .Prepend(first, .Prepend(second, rest))),
+         sorted: Self(order, .Prepend(second, rest))):
+        Self(order, .Prepend(first, .Prepend(second, rest))),
 };
 
 fact = function (n: Natural, small: n < 3) -> n < 4 { _ };

@@ -176,11 +176,30 @@ pub fn root_files(dir: &Path, name: &str, under: &str) -> Vec<(String, String)> 
 }
 
 /// The files of a program `main` of `dir` as a test puts them in memory:
-/// those of the root `std` of its roots under `lib/` ([`root_files`]), and
+/// those of the root `std` of its roots under `lib/` ([`root_files`]), those
+/// of the root `fixture` under `fixture/` when its roots name one, and
 /// `main.lus` holding `main`.
 pub fn over(dir: &Path, main: &str) -> Vec<(String, String)> {
     let mut found = root_files(dir, "std", "lib");
+    if roots(dir).iter().any(|(name, _)| name == FIXTURE) {
+        found.extend(root_files(dir, FIXTURE, FIXTURE));
+    }
     found.push(("main.lus".to_string(), main.to_string()));
+    found
+}
+
+/// The root of the modules that tests share and the library does not hold,
+/// beside `std`.
+pub const FIXTURE: &str = "fixture";
+
+/// The roots of the files at `paths` as [`over`] lays them out: `std` at
+/// `lib/`, and `fixture` at `fixture/` when a file stands there.
+pub fn memory_roots<'a>(paths: impl IntoIterator<Item = &'a str>) -> Vec<(String, String)> {
+    let mut found = vec![("std".to_string(), "lib".to_string())];
+    let prefix = format!("{FIXTURE}/");
+    if paths.into_iter().any(|path| path.starts_with(&prefix)) {
+        found.push((FIXTURE.to_string(), FIXTURE.to_string()));
+    }
     found
 }
 

@@ -2,9 +2,9 @@ memory = std.memory;
 (Pointer, Access) = std.memory;
 T = u64;
 public probe = function (at: Pointer(T), x: ghost T, access: Access(at, x))
-    -> (value: T, after: ghost T, access: Access(at, after)) {
+    -> (value: T, after: ghost T = _, access: Access(at, after) = _) {
     first: 0 < natural(memory.address(at)) = _;
     mutable at.dereference = 7;
-    second: rem(memory.address(at), 4) == 0 = _;
+    second: natural_total_remainder(memory.address(at), 4) == 0 = _;
     (value = at.dereference)
 };

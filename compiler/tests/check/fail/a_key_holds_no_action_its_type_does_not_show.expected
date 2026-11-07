@@ -1,18 +1,18 @@
 error[LUS4021]: a call that takes or gives a value used once stands where nothing is counted: the key `j` is given an action that its type does not show: a call through `j` is a term in the body
-  --> compiler/tests/check/fail/a_key_holds_no_action_its_type_does_not_show/main.lus:29:22
+  --> compiler/tests/check/fail/a_key_holds_no_action_its_type_does_not_show/main.lus:29:19
    |
-29 |     passes_on(x, j = noisy)   //~ ERROR LUS4021
-   |                      ^^^^^
+29 |     passes_on(j = noisy, x)   //~ ERROR LUS4021
+   |                   ^^^^^
    = key: j
 note: inside the body a key is a closed value, and a call through it is a term: give it a definition or a lambda that runs no action, or pass the function as a binder that is no key
-  --> compiler/tests/check/fail/a_key_holds_no_action_its_type_does_not_show/main.lus:29:22
+  --> compiler/tests/check/fail/a_key_holds_no_action_its_type_does_not_show/main.lus:29:19
 
 error[LUS4021]: a call that takes or gives a value used once stands where nothing is counted: the key `ops` is given an action that its type does not show: a call through `ops` is a term in the body
-  --> compiler/tests/check/fail/a_key_holds_no_action_its_type_does_not_show/main.lus:46:21
+  --> compiler/tests/check/fail/a_key_holds_no_action_its_type_does_not_show/main.lus:46:18
    |
-46 |     by_ops(x, ops = noisy_ops)   //~ ERROR LUS4021
-   |                     ^^^^^^^^^
+46 |     by_ops(ops = noisy_ops, x)   //~ ERROR LUS4021
+   |                  ^^^^^^^^^
    = key: ops
 note: inside the body a key is a closed value, and a call through it is a term: give it a definition or a lambda that runs no action, or pass the function as a binder that is no key
-  --> compiler/tests/check/fail/a_key_holds_no_action_its_type_does_not_show/main.lus:46:21
+  --> compiler/tests/check/fail/a_key_holds_no_action_its_type_does_not_show/main.lus:46:18
 2 errors

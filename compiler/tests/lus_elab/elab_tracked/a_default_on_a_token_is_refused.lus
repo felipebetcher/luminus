@@ -1,2 +1,2 @@
 (Token, Fact, Part, Access, make, take, freeze, spend, pass, Box, List, Two) = std.tokens;
-external both: function (first: Token, second: Token) -> u64;
+external both: function (first: Token, second: Token = first) -> u64;

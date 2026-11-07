@@ -17,7 +17,7 @@ pick = function (first: Pointer(u64), second: Pointer(u64), x: ghost u64, y: gho
 public larger = function (first: Pointer(u64), second: Pointer(u64), x: ghost u64, y: ghost u64,
                       left: Access(first, x), right: Access(second, y), n: u64, m: u64)
     -> (value: u64, left, right) {
-    less = std.fixed_integers.less(a = n, b = m);
+    less = n < m;
     at = match less { .Yes { second } .No { first } };
     got = at.dereference;
     (value = got)

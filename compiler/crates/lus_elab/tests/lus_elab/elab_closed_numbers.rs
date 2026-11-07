@@ -1,5 +1,5 @@
 //! Closed numbers compute in binary in both checkers (`lang.md` 2.11):
-//! `natural_product`, `natural_total_quotient` and `natural_total_remainder` of numbers far past a machine word are one step,
+//! the product, `natural_total_quotient` and `natural_total_remainder` of numbers far past a machine word are one step,
 //! a `Natural` literal has no bound, and a `constant` of large operands computes
 //! its value. Each program is written over `std/` as it is.
 

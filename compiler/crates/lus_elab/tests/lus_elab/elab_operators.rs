@@ -2,24 +2,16 @@
 //! bindings of an operator go, what they leave in scope, and where an
 //! operator has no place to be bound in front of.
 //!
-//! The library of these tests is the one of `elab_operations`, with what `+`
-//! owes weakened (see [`run`]).
+//! The library of these tests is the real `std/`, so a sum owes that it fits
+//! (`lang.md` 3.1). The programs bound their operands, so that the
+//! obligation holds and the bindings are what the tests read.
 
 use crate::elab_lib;
 use elab_lib::{Out, as_written};
 
-/// One file of the caller's own over the library of this file's programs:
-/// the prelude of `machine_lib`, its fixed integers module where what a sum of an
-/// unsigned type owes is weakened to a bound that holds for every pair of
-/// numbers, the module a string literal takes its type from, `effects`, and
-/// the module of the address it is, `memory` (`lang.md` 2.11).
-///
-/// This file is about where the bindings of an operator go, and the programs
-/// are written with no bound on their sums, so the real
-/// `a + b < power_of_two(64)` would be a counterexample in every one of them and no
-/// core term would come out (`lang.md` 3.1). The obligation is still an
-/// argument the operator leaves as a hole, which is what the bindings are
-/// read for.
+/// One file of the caller's own over the real library: the module a string
+/// literal takes its type from, `effects`, and the module of the address it
+/// is, `memory` (`lang.md` 2.11).
 fn run(text: &str) -> Out {
     as_written(&elab_lib::over(&lus_testkit::suite_dir!(), text))
 }
@@ -60,19 +52,19 @@ fn at(text: &str, needle: &str) -> usize {
 /// the statement it stands in, first of the three.
 const MID: &str = "\
     function (lower: u64, upper: u64, ok: NaturalLessOrEqual(natural(Bits64, lower), natural(Bits64, upper))) { \
-    { _: (diff: FixedInteger(Unsigned, Bits64), same: Is(Unsigned, Bits64, Sub, diff, upper, lower)) = \
-    fixed_integer_difference(Unsigned, Bits64, upper, lower, _, Unit); match _ as _'1 return u64 { (diff, same) with \
-    (_'1: ghost Equal((diff'1: FixedInteger(Unsigned, Bits64), same'1: Is(Unsigned, Bits64, Sub, diff'1, upper, lower)), \
-    _, (diff, same))) => \
-    { _'2: (quotient: FixedInteger(Unsigned, Bits64), same'1: Is(Unsigned, Bits64, Div, quotient, diff, 2)) = \
-    fixed_integer_quotient(Unsigned, Bits64, diff, 2, _, Unit); \
+    { _: (difference: FixedInteger(Unsigned, Bits64), same: Is(Unsigned, Bits64, Difference, difference, upper, lower)) = \
+    fixed_integer_difference(Unsigned, Bits64, upper, lower, _, Unit); match _ as _'1 return u64 { (difference, same) with \
+    (_'1: ghost Equal((difference'1: FixedInteger(Unsigned, Bits64), same'1: Is(Unsigned, Bits64, Difference, difference'1, upper, lower)), \
+    _, (difference, same))) => \
+    { _'2: (quotient: FixedInteger(Unsigned, Bits64), same'1: Is(Unsigned, Bits64, Quotient, quotient, difference, 2)) = \
+    fixed_integer_quotient(Unsigned, Bits64, difference, 2, _, Unit); \
     match _'2 as _'3 return u64 { (quotient, same'1) with \
-    (_'3: ghost Equal((quotient'1: FixedInteger(Unsigned, Bits64), same'2: Is(Unsigned, Bits64, Div, quotient'1, diff, 2)), \
+    (_'3: ghost Equal((quotient'1: FixedInteger(Unsigned, Bits64), same'2: Is(Unsigned, Bits64, Quotient, quotient'1, difference, 2)), \
     _'2, (quotient, same'1))) => \
-    { _'4: (sum: FixedInteger(Unsigned, Bits64), same'2: Is(Unsigned, Bits64, Add, sum, lower, quotient)) = \
+    { _'4: (sum: FixedInteger(Unsigned, Bits64), same'2: Is(Unsigned, Bits64, Sum, sum, lower, quotient)) = \
     fixed_integer_sum(Unsigned, Bits64, lower, quotient, _, Unit); \
     match _'4 as _'5 return u64 { (mid, same'2) with \
-    (_'5: ghost Equal((sum: FixedInteger(Unsigned, Bits64), same'3: Is(Unsigned, Bits64, Add, sum, lower, quotient)), \
+    (_'5: ghost Equal((sum: FixedInteger(Unsigned, Bits64), same'3: Is(Unsigned, Bits64, Sum, sum, lower, quotient)), \
     _'4, (mid, same'2))) => \
     mid, }; }, }; }, }; }; }";
 
@@ -88,9 +80,9 @@ fn the_mid_point_of_a_range_is_the_three_bindings_of_the_reference() {
     assert_eq!(
         out.goals(),
         vec![
-            "Fits(Sub, upper, lower)".to_string(),
+            "Fits(Difference, upper, lower)".to_string(),
             "NotZero(2)".to_string(),
-            "Fits(Add, lower, quotient)".to_string(),
+            "Fits(Sum, lower, quotient)".to_string(),
         ]
     );
 }
@@ -123,7 +115,7 @@ fn the_value_and_the_equation_of_a_sum_are_both_bound() {
     assert!(
         body.contains(concat!(
             "(sum, same) with (_'1: ghost Equal((sum'1: FixedInteger(Unsigned, Bits64), ",
-            "same'1: Is(Unsigned, Bits64, Add, sum'1, a, b)), _, (sum, same))) =>"
+            "same'1: Is(Unsigned, Bits64, Sum, sum'1, a, b)), _, (sum, same))) =>"
         )),
         "{body}"
     );
@@ -158,7 +150,7 @@ fn an_operator_that_is_the_whole_value_of_a_binding_takes_its_name() {
     assert!(
         body.contains(concat!(
             "(total, same) with (_'1: ghost Equal((sum: FixedInteger(Unsigned, Bits64), ",
-            "same'1: Is(Unsigned, Bits64, Add, sum, a, b)), _, (total, same))) => total"
+            "same'1: Is(Unsigned, Bits64, Sum, sum, a, b)), _, (total, same))) => total"
         )),
         "{body}"
     );
@@ -186,7 +178,7 @@ fn an_operator_inside_a_larger_value_keeps_the_name_of_its_extern() {
     assert!(
         body.contains(concat!(
             "(sum, same) with (_'1: ghost Equal((sum'1: FixedInteger(Unsigned, Bits64), ",
-            "same'1: Is(Unsigned, Bits64, Add, sum'1, a, b)), _, (sum, same))) =>"
+            "same'1: Is(Unsigned, Bits64, Sum, sum'1, a, b)), _, (sum, same))) =>"
         )),
         "{body}"
     );
@@ -493,16 +485,17 @@ fn the_equation_of_a_sum_is_a_hypothesis_of_every_later_hole() {
     assert_eq!(
         out.goals(),
         vec![
-            "Fits(Add, a, b)".to_string(),
+            "Fits(Sum, a, b)".to_string(),
             "natural(a) <= natural(sum)".to_string(),
         ]
     );
+    // What the program assumes comes first, then the equation.
     let later = out.open_holes.last().map(|hole| hole.hypotheses.clone());
+    let later = later.unwrap_or_default();
     assert_eq!(
-        later,
-        Some(vec![
-            "the `same` of `a + b` at line 3: Is(Add, sum, a, b)".to_string()
-        ])
+        later.last().map(String::as_str),
+        Some("the `same` of `a + b` at line 3: Is(Sum, sum, a, b)"),
+        "{later:?}"
     );
 }
 
@@ -514,7 +507,12 @@ fn a_string_literal_is_the_address_of_a_str_of_the_module_effects() {
         "a_string_literal_is_the_address_of_a_str_of_the_module_effects"
     ));
     assert_eq!(out.codes(), Vec::<String>::new());
-    assert_eq!(body(&out, "greeting"), "\"hello\"");
+    // The literal is the address, and the checker freezes what it holds, so
+    // the value stands after the proof of that.
+    assert_eq!(
+        body(&out, "greeting"),
+        "{ _: ghost Frozen(Text, \"hello\", Initialized(Text, \"hello\")) = Frozen(\"hello\"); \"hello\"; }"
+    );
 }
 
 #[test]
@@ -523,7 +521,11 @@ fn the_escapes_of_a_string_literal_are_resolved() {
         "the_escapes_of_a_string_literal_are_resolved"
     ));
     assert_eq!(out.codes(), Vec::<String>::new());
-    assert_eq!(body(&out, "lines"), "\"a\\nb\\t\\\\\\\"A\\0\"");
+    let text = "\"a\\nb\\t\\\\\\\"A\\0\"";
+    assert_eq!(
+        body(&out, "lines"),
+        format!("{{ _: ghost Frozen(Text, {text}, Initialized(Text, {text})) = Frozen({text}); {text}; }}")
+    );
 }
 
 #[test]

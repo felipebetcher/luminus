@@ -1,6 +1,6 @@
 memory = std.memory;
 (Pointer, Part, Access, Region, heap) = std.memory;
-(Keeper, Rack, Point, odd, plain) = std.shelf;
+(Keeper, Rack, Point, odd, plain) = fixture.shelf;
 public external f: function (T: linear Type, n: Natural, cells: List(Content(T)),
-    whole: length(cells) == n, k: Natural, at: Pointer(Array(T, sub(n, k))),
+    whole: length(cells) == n, k: Natural, at: Pointer(Array(T, truncated_difference(n, k))),
     access: Access(at, drop(k, cells))) -> (access);

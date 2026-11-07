@@ -5,6 +5,6 @@ public Natural = type {
     public Successor(predecessor: Self),
 };
 public Integer = type {
-    public NonNeg(value: Natural),
-    public Neg(predecessor: Natural),
+    public NonNegative(value: Natural),
+    public Negative(predecessor: Natural),
 };

@@ -6,8 +6,8 @@
 
 (View, In) = std.atomic;
 
-use = ghost function (view: View, make: ghost function (n: u64) -> In(view)) -> u64 { 0 };
+use = ghost function (view: View, make: function (n: u64) -> In(view)) -> u64 { 0 };
 
 again = ghost function (v: View = _, seen: In(v)) -> u64 {
-    use(view = v, make = function (n) { seen })   //~ ERROR LUS4028
+    use(v, function (n) { seen })   //~ ERROR LUS4028
 };

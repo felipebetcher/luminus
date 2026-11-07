@@ -13,28 +13,28 @@
     (params
       (binder left
         (type
-          (name Nat)))
+          (name Natural)))
       (binder right
         (type
-          (name Nat))))
+          (name Natural))))
     (ctor_decl Pair
       (fields
         (binder first
           (type
-            (name Nat)))
+            (name Natural)))
         (binder second
           (type
-            (name Nat)))))))
+            (name Natural)))))))
 (def choose
   (function
     (binder a
       (type
-        (name Nat)))
+        (name Natural)))
     (binder b
       (type
-        (name Nat)))
+        (name Natural)))
     (result
-      (name Nat))
+      (name Natural))
     (body
       (block
         (let
@@ -68,9 +68,9 @@
   (function
     (binder n
       (type
-        (name Nat)))
+        (name Natural)))
     (result
-      (name Nat))
+      (name Natural))
     (body
       (block
         (tail

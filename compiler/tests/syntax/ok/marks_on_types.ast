@@ -1,18 +1,20 @@
-(extern (pub) u64
+(external (public) u64
   (type
     (mark free
       (type))))
-(extern (pub) Heap
+(external (public) Heap
   (type
     (mark linear
       (type))))
-(extern (pub) nth
+(external (public) nth
   (type
     (mark ghost
       (function
         (binder T
           (type
-            (type)))
+            (type))
+          (default
+            (hole)))
         (binder items
           (type
             (call
@@ -21,14 +23,14 @@
                 (name T)))))
         (binder i
           (type
-            (name Nat)))
+            (name Natural)))
         (result
           (name T))))))
-(def (pub) Unit
+(def (public) Unit
   (mark free
     (type_def
-      (ctor_decl (pub) Unit))))
-(def (pub) List
+      (ctor_decl (public) Unit))))
+(def (public) List
   (mark ghost
     (type_def
       (params
@@ -36,7 +38,7 @@
           (type
             (type))))
       (ctor_decl Nil)
-      (ctor_decl Cons
+      (ctor_decl Prepend
         (fields
           (binder head
             (type
@@ -47,16 +49,16 @@
                 (self_type)
                 (arg
                   (name T))))))))))
-(def (pub) Pair
+(def (public) Pair
   (mark ghost
     (tuple_type
       (binder low
         (type
-          (name Nat)))
+          (name Natural)))
       (binder high
         (type
-          (name Nat))))))
-(def (pub) Block
+          (name Natural))))))
+(def (public) Block
   (mark ghost
     (call
       (name Array)
@@ -64,11 +66,11 @@
         (name u64))
       (arg
         (number 4)))))
-(def (pub) Shared
+(def (public) Shared
   (mark ghost
-    (const
-      (name Str))))
-(def (pub) keep
+    (constant
+      (name Text))))
+(def (public) keep
   (function
     (binder T
       (type
@@ -91,7 +93,7 @@
       (block
         (tail
           (name token))))))
-(def (pub) count
+(def (public) count
   (function
     (binder a
       (type

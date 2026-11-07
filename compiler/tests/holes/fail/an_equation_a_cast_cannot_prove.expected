@@ -1,15 +1,15 @@
-error[LUS2001]: type mismatch: expected `Span(Succ(a), a)`, found `Span(a, a)`
-  --> compiler/tests/holes/fail/an_equation_a_cast_cannot_prove/main.lus:16:14
+error[LUS2001]: type mismatch: expected `Span(Successor(a), a)`, found `Span(a, a)`
+  --> compiler/tests/holes/fail/an_equation_a_cast_cannot_prove/main.lus:16:40
    |
-16 |     width_of(s, c = .Succ(a), d = a)   //~ ERROR LUS2001
-   |              ^
-   = expected: Span(Succ(a), a)
+16 |     width_of(c = .Successor(a), d = a, s)   //~ ERROR LUS2001
+   |                                        ^
+   = expected: Span(Successor(a), a)
    = found: Span(a, a)
-   = difference: at = argument 0, expected = Succ(a), found = a
-note: the equation section 3.4 could not prove: `a == Succ(a)`
-  --> compiler/tests/holes/fail/an_equation_a_cast_cannot_prove/main.lus:16:14
-note: this hole has to prove `a == Succ(a)`, and these numbers break it
-  --> compiler/tests/holes/fail/an_equation_a_cast_cannot_prove/main.lus:16:14
+   = difference: at = argument 0, expected = Successor(a), found = a
+note: the equation section 3.4 could not prove: `a == Successor(a)`
+  --> compiler/tests/holes/fail/an_equation_a_cast_cannot_prove/main.lus:16:40
+note: this hole has to prove `a == Successor(a)`, and these numbers break it
+  --> compiler/tests/holes/fail/an_equation_a_cast_cannot_prove/main.lus:16:40
 note: counterexample: a = 0
-  --> compiler/tests/holes/fail/an_equation_a_cast_cannot_prove/main.lus:16:14
+  --> compiler/tests/holes/fail/an_equation_a_cast_cannot_prove/main.lus:16:40
 1 error

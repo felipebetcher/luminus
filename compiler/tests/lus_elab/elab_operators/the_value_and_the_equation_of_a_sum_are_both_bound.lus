@@ -1,4 +1,4 @@
-public grow = function (a: u64, b: u64) -> u64 {
+public grow = function (a: u64, b: u64, small_a: a < 100, small_b: b < 100) -> u64 {
     sum = a + b;
     sum
 };

@@ -1,8 +1,10 @@
-// `NaturalLessOrEqual(m, n)` has `m` for a parameter and `n` for an index (lang.md 2.4).
-// `step` proves `NaturalLessOrEqual(.Zero, .Successor(.Zero))` and `bad` asks for `NaturalLessOrEqual(.Zero, .Zero)`,
-// so the index does not fit. The marker is on the value of `bad`, which is the
+// `a == b` is `Equal(a, b)`, which has `a` for a parameter and `b` for an index
+// (lang.md 2.4). `same` proves `a == a` and `bad` asks for `a == b`, so the
+// index does not fit. The marker is on the value of `bad`, which is the
 // expression whose type is compared with the declared one.
 
-step: NaturalLessOrEqual(.Zero, .Successor(.Zero)) = .LessOrEqualStep(.LessOrEqualReflexive);
+same = function (a: Natural) -> a == a { .Reflexivity };
 
-bad: NaturalLessOrEqual(.Zero, .Zero) = step;   //~ ERROR LUS2001
+bad = function (a: Natural, b: Natural) -> a == b {
+    same(a)   //~ ERROR LUS2001
+};

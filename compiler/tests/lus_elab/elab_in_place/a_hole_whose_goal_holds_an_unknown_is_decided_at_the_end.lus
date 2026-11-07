@@ -1,9 +1,9 @@
 public external use_it: function (i: u64) -> u64;
 public probe = function (i: u64) -> u64 {
-    fact: NaturalLessOrEqual(
+    fact: LessOrEqual(
         1,
-        _,
+        _, T = Natural,
     ) = _;
-    same: NaturalLessOrEqual(1, 3) = fact;
+    same: LessOrEqual(1, 3, T = Natural) = fact;
     use_it(i)
 };

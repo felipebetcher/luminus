@@ -15,8 +15,8 @@ turns = function (n: u64) -> u64 {
         n: u64,
         i: u64,
         found: u64,
-        found_ok: natural(found) <= natural(i),
-        fuel: Accessible(NaturalLess, truncated_difference(n, i)) = every_natural_is_accessible(),
+        found_ok: natural(found) <= natural(i) = _,
+        fuel: Accessible(Less, truncated_difference(n, i)) = every_natural_is_accessible(),
     ) -> u64 {
         .Yes = i < n else { .No { found } };
         match i % 3 == 0 {

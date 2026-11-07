@@ -7,7 +7,7 @@ repeated = function (n: Natural, same: n == 2, a: u64) -> u64 {
     cells: Array(u64, n) = [a; 2];
     a
 };
-Tag = type (T: Type, item: T) { Tag(width: u64) };
+Tag = type (T: Type = _, item: T) { Tag(width: u64) };
 tagged = function (T: Type, item: ghost T, n: Natural, same: n == 2, t: Tag(item)) -> u64 {
     cells: Array(Tag(item), n) = [t, t];
     t.width

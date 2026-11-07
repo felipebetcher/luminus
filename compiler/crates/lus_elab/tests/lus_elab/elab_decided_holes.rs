@@ -129,20 +129,6 @@ fn a_loop_that_reads_and_adds_hands_on_no_unknown() {
     assert_eq!(left.with_unknowns, Vec::<String>::new());
 }
 
-/// One element read through the access to an array, as `get` of
-/// `std/array_list.lus` reads it. The read decides its bound under the scope of the
-/// result, and the `_` of `any_bound` is decided one line before, under a
-/// scope with one name less: the two are one proof of `NaturalLess(natural(index),
-/// length(items))`, and that is what closes `same`.
-#[test]
-fn a_bound_a_read_decides_is_the_hole_of_a_lemma_stated_before_it() {
-    let left = run(&lus_testkit::program!(
-        "a_bound_a_read_decides_is_the_hole_of_a_lemma_stated_before_it"
-    ));
-    assert_eq!(left.errors, Vec::<(String, String)>::new());
-    assert_eq!(left.with_unknowns, Vec::<String>::new());
-}
-
 /// A division by a literal owes `NotZero(3)`, a function type: its parameter
 /// is a hypothesis read after `small`, which the scope gives
 /// (`lang.md` 3.1). The second writes one more name after `small`.

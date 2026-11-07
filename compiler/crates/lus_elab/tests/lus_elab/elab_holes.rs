@@ -423,7 +423,7 @@ fn an_equality_at_another_type_is_decided_by_congruence() {
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
     let body = body_of(&out, "use_it");
-    assert!(body.contains("cong("), "{body}");
+    assert!(body.contains("congruence("), "{body}");
 }
 
 #[test]
@@ -608,7 +608,7 @@ fn the_equation_an_operator_leaves_behind_is_a_hypothesis_named_by_the_operator(
     let last = out.hypotheses(out.holes.len().saturating_sub(1));
     assert!(
         last.iter()
-            .any(|text| text == "the `same` of `a + b` at line 2: Is(Add, sum, a, b)"),
+            .any(|text| text == "the `same` of `a + b` at line 2: Is(Sum, sum, a, b)"),
         "{last:?}"
     );
 }
@@ -627,7 +627,7 @@ fn a_fact_a_pattern_leaves_out_is_a_hypothesis_with_no_name() {
         named.hypotheses(0),
         vec![
             "small: a <= b".to_string(),
-            "the hypothesis of the branch `.Yes(proof = small)` at line 5: decide_le(a = a, b = b) == Yes"
+            "the hypothesis of the branch `.Yes(proof = small)` at line 5: decide_le(a, b) == Yes"
                 .to_string(),
         ]
     );
@@ -641,7 +641,7 @@ fn a_fact_a_pattern_leaves_out_is_a_hypothesis_with_no_name() {
         nameless.hypotheses(0),
         vec![
             "the `proof` that `.Yes` leaves out at line 5: a <= b".to_string(),
-            "the hypothesis of the branch `.Yes` at line 5: decide_le(a = a, b = b) == Yes"
+            "the hypothesis of the branch `.Yes` at line 5: decide_le(a, b) == Yes"
                 .to_string(),
         ]
     );
@@ -663,7 +663,7 @@ fn a_fact_matched_with_an_underscore_is_a_hypothesis_with_no_name() {
             "the `low` bound by `_` at line 5: a <= b".to_string(),
             "high: b <= a".to_string(),
             "the hypothesis of the branch `(_, high)` at line 5: \
-             both(a = a, b = b) == (the `low` bound by `_` at line 5, high)"
+             both(a, b) == (the `low` bound by `_` at line 5, high)"
                 .to_string(),
         ]
     );
@@ -688,7 +688,7 @@ fn a_fact_under_a_nested_underscore_is_a_hypothesis_with_no_name() {
 
 #[test]
 fn the_fact_a_statement_leaves_is_a_hypothesis_with_no_name() {
-    // `grows(a = a);` is the instance of the lemma in scope, with no name
+    // `grows(a);` is the instance of the lemma in scope, with no name
     // (`lang.md` 2.7), and it is listed by the statement.
     let out = run(&lus_testkit::program!(
         "the_fact_a_statement_leaves_is_a_hypothesis_with_no_name"
@@ -697,13 +697,13 @@ fn the_fact_a_statement_leaves_is_a_hypothesis_with_no_name() {
     assert!(out.all_decided(), "{:?}", out.goals());
     assert_eq!(
         out.hypotheses(0),
-        vec!["the fact `grows(a = a)` at line 5: a <= a + 1".to_string()]
+        vec!["the fact `grows(a)` at line 5: a <= a + 1".to_string()]
     );
 }
 
 #[test]
 fn a_fact_bound_to_an_underscore_is_a_hypothesis_with_no_name() {
-    // `_ = grows(a = a);` is the statement `grows(a = a);` (`lang.md` 2.7).
+    // `_ = grows(a);` is the statement `grows(a);` (`lang.md` 2.7).
     let out = run(&lus_testkit::program!(
         "a_fact_bound_to_an_underscore_is_a_hypothesis_with_no_name"
     ));
@@ -711,7 +711,7 @@ fn a_fact_bound_to_an_underscore_is_a_hypothesis_with_no_name() {
     assert!(out.all_decided(), "{:?}", out.goals());
     assert_eq!(
         out.hypotheses(0),
-        vec!["the fact `grows(a = a)` at line 5: a <= a + 1".to_string()]
+        vec!["the fact `grows(a)` at line 5: a <= a + 1".to_string()]
     );
 }
 
@@ -768,7 +768,7 @@ fn an_equality_hole_that_fails_lists_a_fact_with_no_name_by_its_origin() {
         "an_equality_hole_that_fails_lists_a_fact_with_no_name_by_its_origin"
     ));
     assert_eq!(out.only().code.to_string(), "LUS3002", "{:#?}", out.shown());
-    assert_eq!(out.field("hypotheses"), "the fact `grows(a = a)` at line 4");
+    assert_eq!(out.field("hypotheses"), "the fact `grows(a)` at line 4");
 }
 
 #[test]
@@ -780,7 +780,13 @@ fn a_goal_is_read_under_what_a_match_branch_refines() {
     ));
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
-    assert_eq!(out.goals().len(), 2, "{:?}", out.goals());
+    // The goal of the `.Nil` branch is a closed number, which computes to
+    // `Unit` and stands as no hole. The one of the other branch is read under
+    // what the branch says `items` is.
+    assert_eq!(
+        out.goals(),
+        vec!["length(tail) <= length(Prepend(head, tail))".to_string()]
+    );
 }
 
 #[test]
@@ -903,7 +909,7 @@ fn the_goal_of_an_arithmetic_leaf_names_the_type_of_every_binder() {
     ));
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
-    assert!(body_of(&out, "use_it").contains("cong("), "{}", out.dump);
+    assert!(body_of(&out, "use_it").contains("congruence("), "{}", out.dump);
     assert_eq!(
         out.decided,
         vec![
@@ -962,7 +968,7 @@ fn an_argument_that_is_a_call_is_put_to_arithmetic() {
     ));
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
-    assert!(body_of(&out, "use_it").contains("cong("), "{}", out.dump);
+    assert!(body_of(&out, "use_it").contains("congruence("), "{}", out.dump);
 }
 
 // ---- what a limit leaves out (lang.md 3.1) ----------------------------------
@@ -1063,15 +1069,15 @@ fn every_hole_of_the_binary_search_loop_is_decided() {
         .map(|hole| &hole.goal)
         .collect();
     assert!(open.is_empty(), "these holes are not decided: {open:?}");
-    // The loop owes twelve: the bound of the vector at the entry; what the
-    // `-`, the `/` and the `+` of the midpoint owe; the length of the
-    // content `contents(items)` given for the array of `length(items)`
-    // cells, which the printer writes `items` (`lang.md` 2.10); the index
-    // and that its cell is filled; on the left the bound of the new `upper`
-    // and the decrease of the call; on the right what `mid + 1` owes, the
-    // bound and the decrease (`lang.md` 2.14 and 3.1).
+    // The loop owes thirteen: the bound of the vector at the entry; what the
+    // `-`, the `/` and the `+` of the midpoint owe; the index read, which
+    // is asked twice; the length of the content `contents(items)` given for
+    // the array of `length(items)` cells, which the printer writes `items`
+    // (`lang.md` 2.10); that the cell is filled; on the left the bound of
+    // the new `upper` and the decrease of the call; on the right what `mid
+    // + 1` owes, the bound and the decrease (`lang.md` 2.14 and 3.1).
     let goals: Vec<&String> = out.iter().map(|hole| &hole.goal).collect();
-    assert_eq!(out.len(), 12, "{goals:?}");
+    assert_eq!(out.len(), 13, "{goals:?}");
 }
 
 // ---- what a decided hole stores ---------------------------------------------
@@ -1124,8 +1130,8 @@ fn the_proof_that_two_numbers_differ_has_the_type_it_states() {
     assert_eq!(
         found,
         vec![(
-            "function (_: ghost Equal(natural(n), 0)) { differ(equal_naturals_give_equal_unsigned(_)); }".to_string(),
-            Some("function (_: ghost Equal(natural(n), 0)) -> Empty".to_string()),
+            "function (_: Equal(natural(n), 0)) { differ(equal_naturals_give_equal_unsigned(n, 0, _)); }".to_string(),
+            Some("function (_: Equal(natural(n), 0)) -> Empty".to_string()),
         )]
     );
 }
@@ -1204,7 +1210,7 @@ fn a_later_index_whose_sides_have_two_types_is_no_hypothesis() {
     assert_eq!(
         out.hypotheses(0),
         vec![
-            "the hypothesis of the branch `.Mk(m = m)` at line 9: a + b == Successor(m)"
+            "the hypothesis of the branch `.Mk(m)` at line 9: a + b == Successor(m)"
                 .to_string()
         ]
     );
@@ -1222,9 +1228,9 @@ fn a_later_index_of_one_type_after_a_stuck_one_is_a_hypothesis_too() {
     assert_eq!(
         out.hypotheses(0),
         vec![
-            "the hypothesis of the branch `.Mk(k = k)` at line 6: a + b == Successor(k)"
+            "the hypothesis of the branch `.Mk(k)` at line 6: a + b == Successor(k)"
                 .to_string(),
-            "the hypothesis of the branch `.Mk(k = k)` at line 6: c == 0".to_string(),
+            "the hypothesis of the branch `.Mk(k)` at line 6: c == 0".to_string(),
         ]
     );
 }

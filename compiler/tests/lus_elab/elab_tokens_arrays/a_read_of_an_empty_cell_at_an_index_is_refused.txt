@@ -1,6 +1,6 @@
-error[LUS4005]: a read of a cell that is not full: `buf[..]` is uninit: nothing was written to it
+error[LUS4005]: a read of a cell that is not full: `buffer[..]` is uninit: nothing was written to it
  --> main.lus:9:13
   |
-9 |     third = buf[2];
-  |             ^^^^^^
-  = path: buf[..]
+9 |     third = buffer[2];
+  |             ^^^^^^^^^
+  = path: buffer[..]

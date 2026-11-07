@@ -1,6 +1,6 @@
-at_home : function (held: ghost (items: ghost List(u64), self: Shelf(u64, items, heap))) -> Nat
+at_home : function (held: ghost (items: ghost List(u64), self: Shelf(u64, items, heap))) -> Natural
 roles at_home(held positional)
 at_home = function (held: ghost (items: ghost List(u64), self: Shelf(u64, items, heap))) { length(u64, held.items); }
-away : function (r: Region, held: ghost (items: ghost List(u64), self: Shelf(u64, items, r))) -> Nat
+away : function (r: Region, held: ghost (items: ghost List(u64), self: Shelf(u64, items, r))) -> Natural
 roles away(r implicit, held positional)
 away = function (r: Region, held: ghost (items: ghost List(u64), self: Shelf(u64, items, r))) { length(u64, held.items); }

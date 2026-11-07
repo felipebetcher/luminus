@@ -4,7 +4,12 @@
 // hypothesis by the branch it comes from.
 // The marker is on the branch whose hole fails.
 
-public maybe = function (a: Natural, b: Natural, proof: .Successor(.Zero) <= a + b) -> Natural {
+public Reach = type (m: Natural, n: Natural) {
+    public LessOrEqualReflexive: Self(m, m),
+    public LessOrEqualStep(k: Natural = _, rest: Self(m, k)): Self(m, .Successor(k)),
+};
+
+public maybe = function (a: Natural, b: Natural, proof: Reach(.Successor(.Zero), a + b)) -> Natural {
     match proof {
         .LessOrEqualReflexive { absurd() }   //~ ERROR LUS3001
         .LessOrEqualStep(rest) { .Zero }

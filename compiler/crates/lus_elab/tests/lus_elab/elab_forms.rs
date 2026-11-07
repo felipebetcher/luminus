@@ -227,7 +227,7 @@ fn a_block_that_ends_with_a_semicolon_where_a_value_is_expected_is_an_error() {
     assert_eq!(out.codes(), vec!["LUS2012"]);
     assert_eq!(
         out.field("fix"),
-        vec!["natural_sum an expression after the binding"]
+        vec!["add an expression after the binding"]
     );
 }
 
@@ -943,7 +943,7 @@ fn a_runtime_function_names_its_runtime_binders_and_leaves_out_the_erased_ones()
     assert!(out.errors.is_empty(), "{:?}", out.errors);
     assert_eq!(
         out.roles,
-        "f(T implicit, x named, n implicit, h named, k named, g implicit)\n"
+        "f(T implicit, x named, n written, h named, k named, g written)\n"
     );
 }
 
@@ -999,7 +999,7 @@ fn a_function_type_written_as_a_parameter_has_roles_of_its_own() {
     assert_eq!(out.roles, "fold(f named)\n");
     assert_eq!(
         inner_roles(text),
-        vec![(None, vec![Role::Named, Role::Implicit])]
+        vec![(None, vec![Role::Named, Role::Written { token: false }])]
     );
 }
 
@@ -1050,7 +1050,7 @@ fn a_tuple_type_is_a_callee_by_its_class() {
     assert_eq!(
         inner_roles(text),
         vec![
-            (None, vec![Role::Named, Role::Implicit]),
+            (None, vec![Role::Named, Role::Written { token: false }]),
             (Some(Class::Zero), vec![Role::Positional, Role::Positional]),
         ]
     );
@@ -1075,9 +1075,9 @@ fn a_mark_that_fits_its_type_is_the_binders() {
     ));
     assert!(out.errors.is_empty(), "{:?}", out.errors);
     // `x` is declared used once, so the function runs (`lang.md` 1.2): its
-    // binders in the program are named, and one any call leaves out is
+    // binders in the program are named, and one the declaration writes `= _` is
     // implicit.
-    assert_eq!(out.roles, "f(x named, y implicit, T implicit, z named)\n");
+    assert_eq!(out.roles, "f(x named, y written, T implicit, z named)\n");
     assert!(out.dump.contains("x: linear u64"), "{}", out.dump);
 }
 
@@ -1251,7 +1251,7 @@ fn a_function_type_in_a_field_reads_the_class_of_its_own_type() {
         field_roles(&lus_testkit::program!(
             "a_function_type_in_a_field_reads_the_class_of_its_own_type_4"
         )),
-        vec![vec![Role::Implicit, Role::Named]]
+        vec![vec![Role::Written { token: false }, Role::Named]]
     );
 }
 
@@ -1426,7 +1426,7 @@ fn a_hole_for_an_erased_entry_of_a_runtime_callee_is_left_out() {
     let (code, message) = one_error(&written(&lus_testkit::program!(
         "written/a_hole_for_an_erased_entry_of_a_runtime_callee_is_left_out"
     )));
-    assert_eq!(code, "LUS2020");
+    assert_eq!(code, "LUS2052");
     assert!(message.contains("leave it out"), "{message}");
 }
 
@@ -1490,13 +1490,27 @@ fn a_constructor_with_every_entry_left_out_is_written_bare() {
 
 #[test]
 fn an_implicit_binder_nothing_fixes_names_the_binder() {
-    let (code, message) = one_error(&written(&lus_testkit::program!(
+    // `T` is written where it is declared, so the call that leaves it out is
+    // the error of a written binder left out, and the call checked as if it
+    // were `= _` finds nothing for it.
+    let out = written(&lus_testkit::program!(
         "written/an_implicit_binder_nothing_fixes_names_the_binder"
-    )));
-    assert_eq!(code, "LUS2002");
+    ));
+    assert_eq!(
+        out.codes(),
+        vec!["LUS2002", "LUS2054"],
+        "{:?}",
+        out.messages()
+    );
     assert!(
-        message.contains("cannot infer `T`; write `T = ...`"),
-        "{message}"
+        out.messages()[0].contains("cannot infer `T`; write `T = ...`"),
+        "{:?}",
+        out.messages()
+    );
+    assert!(
+        out.messages()[1].contains("missing `T = ...`"),
+        "{:?}",
+        out.messages()
     );
 }
 

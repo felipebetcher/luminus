@@ -1,14 +1,14 @@
 -- a transparent binding
-{ x: Nat = 3; succ(x); }
+{ x: Natural = 3; successor(x); }
 
 -- a tuple type
-(first: Nat, second: Nat)
+(first: Natural, second: Natural)
 
 -- a tuple type with a written class
-ghost (first: Nat, second: Nat)
+ghost (first: Natural, second: Natural)
 
 -- a tuple type whose field names an earlier one
-function (stored: ghost Nat) -> (got: linear Nat, same: ghost Equal(Nat, got, stored))
+function (stored: ghost Natural) -> (got: linear Natural, same: ghost Equal(Natural, got, stored))
 
 -- a tuple value
 (1, 2)
@@ -20,29 +20,29 @@ function (stored: ghost Nat) -> (got: linear Nat, same: ghost Equal(Nat, got, st
 (?7, 3, 4)
 
 -- a projection of a projection
-function (pair: (first: Nat, second: Nat)) { pair.first.second; }
+function (pair: (first: Natural, second: Natural)) { pair.first.second; }
 
 -- a projection of a call
-add(1, 1).perm
+natural_sum(1, 1).perm
 
 -- a projection of a lambda
-(function (n: Nat) { n; }).len
+(function (n: Natural) { n; }).count
 
 -- a match on a constructor
-function (n: Nat) { match n { zero => zero, succ(pred) => pred, }; }
+function (n: Natural) { match n { zero => zero, successor(predecessor) => predecessor, }; }
 
 -- a match with no branch
-function (in_bounds: ghost Le(zero, zero)) { match in_bounds { }; }
+function (in_bounds: ghost NaturalLessOrEqual(zero, zero)) { match in_bounds { }; }
 
 -- a match whose branch binds fields
-function (le: ghost Le(zero, zero)) { match le { le_refl => le_refl, le_step(rest, k: k) => rest, }; }
+function (less_or_equal: ghost NaturalLessOrEqual(zero, zero)) { match less_or_equal { view_less_or_equal_is_reflexive => view_less_or_equal_is_reflexive, le_step(rest, k: k) => rest, }; }
 
 -- a branch that names its own fields
-function (n: Nat) { match n { zero => zero, succ(a1) => a1, }; }
+function (n: Natural) { match n { zero => zero, successor(a1) => a1, }; }
 
 -- a match on a tuple
-function (pair: (first: Nat, second: Nat)) { match pair { (first, second) => add(first, second), }; }
+function (pair: (first: Natural, second: Natural)) { match pair { (first, second) => natural_sum(first, second), }; }
 
 -- a match with a catch-all
-function (n: Nat) { match n { zero => 0, _ => 1, }; }
+function (n: Natural) { match n { zero => 0, _ => 1, }; }
 

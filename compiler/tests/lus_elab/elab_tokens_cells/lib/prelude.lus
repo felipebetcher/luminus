@@ -6,37 +6,37 @@ public Not = function (P: Type) -> Type {
 public Equal = type (T: Type = _, left: T, right: T) {
     public Reflexivity: Self(left, left),
 };
-public sym = function (T: Type = _, a: T = _, b: T = _, equal: a == b) -> b == a {
-    match equal {
+public symmetry = function (T: Type = _, a: T = _, b: T = _, decide_same: a == b) -> b == a {
+    match decide_same {
         .Reflexivity { .Reflexivity }
     }
 };
-public trans = function (T: Type = _, a: T = _, b: T = _, c: T = _, ab: a == b, bc: b == c) -> a == c {
+public transitivity = function (T: Type = _, a: T = _, b: T = _, c: T = _, ab: a == b, bc: b == c) -> a == c {
     match bc {
         .Reflexivity { ab }
     }
 };
-public cong = function (
+public congruence = function (
     A: Type = _,
     B: Type = _,
     f: ghost function (x: A) -> B,
     a: A = _,
     b: A = _,
-    equal: a == b,
+    decide_same: a == b,
 ) -> f(a) == f(b) {
-    match equal {
+    match decide_same {
         .Reflexivity { .Reflexivity }
     }
 };
 public cast = function (
-    T: Type,
-    from: ghost T,
-    to: ghost T,
+    T: Type = _,
+    from: ghost T = _,
+    to: ghost T = _,
     Family: function (x: T) -> Type,
     value: Family(from),
-    equal: from == to,
+    decide_same: from == to,
 ) -> Family(to) {
-    match equal {
+    match decide_same {
         .Reflexivity { value }
     }
 };

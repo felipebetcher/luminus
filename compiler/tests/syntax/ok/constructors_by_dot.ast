@@ -1,29 +1,31 @@
-(def (pub) Option
+(def (public) Option
   (type_def
     (params
       (binder T
         (type
           (type))))
-    (ctor_decl (pub) None)
-    (ctor_decl (pub) Some
+    (ctor_decl (public) None)
+    (ctor_decl (public) Some
       (fields
         (binder value
           (type
             (name T)))))))
-(def (pub) Equal
+(def (public) Equal
   (mark ghost
     (type_def
       (params
         (binder T
           (type
-            (type)))
+            (type))
+          (default
+            (hole)))
         (binder a
           (type
             (name T)))
         (binder b
           (type
             (name T))))
-      (ctor_decl Refl
+      (ctor_decl Reflexivity
         (type
           (call
             (self_type)
@@ -33,21 +35,21 @@
               (name a))
             (arg
               (name a))))))))
-(def (pub) none
+(def (public) none
   (type
     (call
       (name Option)
       (arg
         (name u64))))
   (ctor None))
-(def (pub) three
+(def (public) three
   (call
     (path
       (name Option)
       Some)
     (arg value
       (number 3))))
-(def (pub) or_zero
+(def (public) or_zero
   (function
     (binder x
       (type
@@ -75,7 +77,7 @@
               (block
                 (tail
                   (number 0))))))))))
-(def (pub) nothing
+(def (public) nothing
   (function
     (binder x
       (type
@@ -89,7 +91,7 @@
       (block
         (tail
           (ctor None))))))
-(def (pub) same
+(def (public) same
   (function
     (binder x
       (type
@@ -106,4 +108,4 @@
     (body
       (block
         (tail
-          (ctor Refl))))))
+          (ctor Reflexivity))))))

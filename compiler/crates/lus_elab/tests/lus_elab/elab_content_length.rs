@@ -69,7 +69,7 @@ fn a_drop_with_no_bound_owes_its_length() {
     );
     assert!(
         out.text
-            .contains("owes that its length is `m`: its length is `sub(n, k)`"),
+            .contains("owes that its length is `m`: its length is `truncated_difference(n, k)`"),
         "{}",
         out.text
     );

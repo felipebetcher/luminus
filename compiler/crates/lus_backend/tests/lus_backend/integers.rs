@@ -1506,7 +1506,7 @@ impl<'r> Rows<'r> {
         let many = b.sort_of(SortClass::Many);
         let former_ty = b.pi(&params, many);
         let former = b.declare("FixedInteger", former_ty);
-        qualified.insert(former, "machine.Integer".to_string());
+        qualified.insert(former, "fixed_integers.FixedInteger".to_string());
         let zero = b.sort_of(SortClass::Zero);
         let fact = b.declare("Fact", zero);
         let fact = b.global(fact);
@@ -1544,7 +1544,7 @@ impl<'r> Rows<'r> {
             // `Integer` of its keys: `fixed_integers.lus` defines `u8` to `i64` as
             // these, and a definition unfolds.
             let sign = b.ctor(ctor_of(if kind.0 { "Signed" } else { "Unsigned" }));
-            let width = b.ctor(ctor_of(&format!("W{}", kind.1.bits().unwrap_or(64))));
+            let width = b.ctor(ctor_of(&format!("Bits{}", kind.1.bits().unwrap_or(64))));
             let head = b.global(former);
             let integer = b.app(head, &[sign, width]);
             terms.push((format!("Integer({name})"), integer));
@@ -1624,7 +1624,7 @@ impl<'r> Rows<'r> {
         let many = b.sort_of(SortClass::Many);
         let reference_ty = b.pi(&[param], many);
         let reference = b.declare("Pointer", reference_ty);
-        qualified.insert(reference, "memory.Ref".to_string());
+        qualified.insert(reference, "memory.Pointer".to_string());
         // The checker gives a size to the declared types of the backend's
         // table: `Integer` at a closed width, and `Pointer`. `Unaligned(T)` has a
         // size when `T` has one (`lang.md` 3.3).
@@ -1712,7 +1712,7 @@ impl<'r> Rows<'r> {
 
     /// The key that is the width of a type.
     fn width(&self, kind: Kind) -> ExternArg<'r> {
-        self.key(&format!(".W{}", kind.1.bits().unwrap_or(64)))
+        self.key(&format!(".Bits{}", kind.1.bits().unwrap_or(64)))
     }
 
     /// An argument of that type, in the program.
@@ -2605,7 +2605,7 @@ fn a_row_whose_keys_are_not_those_of_its_operands_is_refused() {
         operand.clone(),
         operand.clone(),
     ];
-    refused(rows.try_plan("machine.add_exact", &args, &result));
+    refused(rows.try_plan("fixed_integers.fixed_integer_sum", &args, &result));
     // Nor is its width.
     let args = [
         rows.sign(signed),
@@ -2613,7 +2613,7 @@ fn a_row_whose_keys_are_not_those_of_its_operands_is_refused() {
         operand.clone(),
         operand.clone(),
     ];
-    refused(rows.try_plan("machine.add_exact", &args, &result));
+    refused(rows.try_plan("fixed_integers.fixed_integer_sum", &args, &result));
     // The keys of the operands are taken.
     let args = [
         rows.sign(signed),
@@ -2621,7 +2621,7 @@ fn a_row_whose_keys_are_not_those_of_its_operands_is_refused() {
         operand.clone(),
         operand,
     ];
-    assert!(rows.try_plan("machine.add_exact", &args, &result).is_ok());
+    assert!(rows.try_plan("fixed_integers.fixed_integer_sum", &args, &result).is_ok());
 }
 
 // ---- every width across C ---------------------------------------------------------------

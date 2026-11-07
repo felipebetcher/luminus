@@ -1,3 +1,3 @@
 public Same = type (x: Integer, y: Integer) { public Reflexivity: Self(x, x) };
-public below: Same(-1, .Neg(0)) = .Reflexivity;
-public above: Same(5, .NonNeg(5)) = .Reflexivity;
+public below: Same(-1, .Negative(0)) = .Reflexivity;
+public above: Same(5, .NonNegative(5)) = .Reflexivity;

@@ -1,9 +1,9 @@
-(def Nat
+(def Natural
   (mark ghost
     (type_def
-      (label Nat)
+      (label Natural)
       (ctor_decl Zero)
-      (ctor_decl Succ
+      (ctor_decl Successor
         (fields
           (binder n
             (type
@@ -13,9 +13,9 @@
     (label outer)
     (binder n
       (type
-        (name Nat)))
+        (name Natural)))
     (result
-      (name Nat))
+      (name Natural))
     (body
       (block
         (tail

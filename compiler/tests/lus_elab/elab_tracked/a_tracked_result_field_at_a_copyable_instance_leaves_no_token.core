@@ -1,5 +1,5 @@
 keep : tracked function (T: Type, x: tracked T) -> (x'1: tracked T)
-roles keep(T implicit, x found)
+roles keep(T written, x written)
 keep = function (T: Type, x: tracked T) { (x); }
 copyable : function (y: linear u64) -> u64
 roles copyable(y named)

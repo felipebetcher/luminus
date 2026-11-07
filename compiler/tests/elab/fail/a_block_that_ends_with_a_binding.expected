@@ -1,8 +1,8 @@
-error[LUS2012]: a block has no value, and one is expected here: `Nat` is expected here: add an expression after the binding
+error[LUS2012]: a block has no value, and one is expected here: `Natural` is expected here: add an expression after the binding
  --> compiler/tests/elab/fail/a_block_that_ends_with_a_binding/main.lus:6:5
   |
-6 |     x: Nat = .Zero;   //~ ERROR LUS2012
-  |     ^^^^^^^^^^^^^^^
-  = expected: Nat
+6 |     x: Natural = .Zero;   //~ ERROR LUS2012
+  |     ^^^^^^^^^^^^^^^^^^^
+  = expected: Natural
   = fix: add an expression after the binding
 1 error

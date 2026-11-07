@@ -1,6 +1,6 @@
 renew : function (token: Token) -> (token'1: Token)
-roles renew(token found)
+roles renew(token written)
 renew = function (token: Token) { { _: Unit = take(token); { make(): (token'1: Token) = make(); (make().token); }; }; }
 as_it_was : tracked function (token: Token, other: Other) -> (other'1: Other, token'1: Token)
-roles as_it_was(token found, other found)
+roles as_it_was(token written, other written)
 as_it_was = function (token: Token, other: Other) { (other, token); }

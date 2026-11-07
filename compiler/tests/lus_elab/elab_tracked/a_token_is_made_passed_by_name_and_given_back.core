@@ -1,5 +1,5 @@
 keep : function (x: u64, token: Token) -> (got: u64, token'1: Token)
-roles keep(x named, token found)
+roles keep(x named, token written)
 keep = function (x: u64, token: Token) { (x, token); }
 whole : function (x: u64) -> u64
 roles whole(x named)

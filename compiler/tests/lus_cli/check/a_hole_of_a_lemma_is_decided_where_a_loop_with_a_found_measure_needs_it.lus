@@ -12,11 +12,11 @@ step_of = function (T: Type, item: T, k: Natural, next: Natural, grown: next == 
 };
 fill = function (n: Natural, buffer: Pointer(Array(u64, n)), access: Access(buffer, [.Uninitialized; n]),
                  count: u64, same: count == n, value: u64)
-    -> (i: u64, i_ok: i <= n, access: Access(buffer, append([Content.Initialized(value); i], [.Uninitialized; sub(n, i)]))) {
+    -> (i: u64, i_ok: i <= n, access: Access(buffer, append([Content.Initialized(value); i], [.Uninitialized; truncated_difference(n, i)]))) {
     loop (
         i: u64 = 0,
         i_ok: i <= n,
-        access: Access(buffer, append([Content.Initialized(value); i], [.Uninitialized; sub(n, i)])),
+        access: Access(buffer, append([Content.Initialized(value); i], [.Uninitialized; truncated_difference(n, i)])),
     ) {
         .Yes = i < count else { .No { (i) } };
         mutable buffer[i] = value;

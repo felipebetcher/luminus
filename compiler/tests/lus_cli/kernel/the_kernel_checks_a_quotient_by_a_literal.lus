@@ -37,8 +37,8 @@ shifted = function (x: i32) -> i32 {
     h
 };
 floored = function (x: Integer, at: -7 <= x) -> Unit {
-    low: -4 <= int_floor(x, 2) = _;
-    bit: int_mod(x, 2) < 2 = _;
-    whole: int_floor(x, 2) * 2 + .NonNeg(int_mod(x, 2)) == x = _;
+    low: -4 <= floored_quotient(x, 2) = _;
+    bit: modulo(x, 2) < 2 = _;
+    whole: floored_quotient(x, 2) * 2 + .NonNegative(modulo(x, 2)) == x = _;
     .Unit
 };

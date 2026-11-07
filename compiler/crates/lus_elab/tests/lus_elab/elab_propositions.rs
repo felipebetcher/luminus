@@ -186,11 +186,23 @@ fn a_hypothesis_of_another_proposition_does_not_answer() {
 }
 
 /// A number is data: which one is given says something, so none in scope
-/// is taken.
+/// is taken. The declaration that leaves `n` to the checker is refused where
+/// it is written, and the call that leaves it out is refused where it is made.
 #[test]
 fn a_binder_of_data_is_not_searched() {
     let out = with(&lus_testkit::program!("a_binder_of_data_is_not_searched"));
-    refused(&out, "LUS2002", "cannot infer `n`; write `n = ...`");
+    assert_eq!(out.codes.len(), 2, "{:?}", out.codes);
+    assert!(
+        out.codes[0].starts_with("LUS2053: nothing finds `n`"),
+        "{:?}",
+        out.codes
+    );
+    assert_eq!(
+        out.codes[1],
+        "LUS2002: cannot infer `n`; write `n = ...`",
+        "{:?}",
+        out.codes
+    );
 }
 
 /// The result of `witness` mentions its fact, so which proof is given

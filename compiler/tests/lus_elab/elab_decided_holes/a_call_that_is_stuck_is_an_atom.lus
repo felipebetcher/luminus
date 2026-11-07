@@ -1,1 +1,1 @@
-public stuck = function (x: Integer) -> int_floor(x, 0) == 0 { _ };
+public stuck = function (x: Integer) -> floored_quotient(x, 0) == 0 { _ };

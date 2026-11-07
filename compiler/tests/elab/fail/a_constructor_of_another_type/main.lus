@@ -3,7 +3,8 @@
 // (lang.md 2.6), so LUS2024 answers and lists the constructors of `Natural`. The
 // marker is on the argument.
 
-bad: Natural = natural_sum(
-    .Zero,
-    .Unit,   //~ ERROR LUS2024
+take = function (n: Natural) -> Natural { n };
+
+bad: Natural = take(
+    n = .Unit,   //~ ERROR LUS2024
 );

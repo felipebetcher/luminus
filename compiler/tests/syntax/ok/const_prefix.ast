@@ -1,10 +1,10 @@
-(extern (pub) sum
+(external (public) sum
   (type
     (function
       (binder items
         (type
           (call
-            (name Ref)
+            (name Pointer)
             (arg
               (call
                 (name Array)
@@ -17,7 +17,7 @@
           (name u64)))
       (result
         (name u64)))))
-(extern (pub) crc_step
+(external (public) crc_step
   (type
     (function
       (binder crc
@@ -25,23 +25,23 @@
           (name u64)))
       (result
         (name u64)))))
-(extern (pub) crc_table
+(external (public) crc_table
   (type
     (function
       (result
-        (const
+        (constant
           (call
             (name Array)
             (arg
               (name u64))
             (arg
               (number 256))))))))
-(def (pub) total
+(def (public) total
   (function
-    (binder buf
+    (binder buffer
       (type
         (call
-          (name Ref)
+          (name Pointer)
           (arg
             (call
               (name Array)
@@ -72,7 +72,7 @@
           (call
             (name sum)
             (arg items
-              (name buf))
+              (name buffer))
             (arg count
               (number 4))))
         (let
@@ -89,19 +89,19 @@
             (path
               (name grid)
               count)))))))
-(def (pub) scan
+(def (public) scan
   (function
     (binder input
       (type
         (name u64)))
     (binder n
       (type
-        (const
+        (constant
           (name u64))))
     (binder table
       (type
         (mark ghost
-          (const
+          (constant
             (call
               (name Array)
               (arg
@@ -114,7 +114,7 @@
       (block
         (let
           (name step)
-          (const
+          (constant
             (call
               (name crc_step)
               (arg crc
@@ -127,13 +127,13 @@
               (name input))))
         (let
           (name made)
-          (const
+          (constant
             (call
               (name crc_table))))
         (tail
           (binary +
             (name next)
-            (const
+            (constant
               (call
                 (name crc_step)
                 (arg crc

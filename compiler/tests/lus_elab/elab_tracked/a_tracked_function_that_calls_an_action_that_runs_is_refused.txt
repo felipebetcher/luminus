@@ -1,7 +1,7 @@
 error[LUS4021]: a call that takes or gives a value used once stands where nothing is counted: a call of `spend`, which is no term
  --> main.lus:3:9
   |
-3 |     z = spend(x = y, token = token);
+3 |     z = spend(token, x = y);
   |         ^^^^^
   = definition: spend
 note: a tracked function emits no code, so nothing in it runs an action: it calls tracked functions only

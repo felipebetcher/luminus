@@ -1,5 +1,5 @@
 memory = std.memory;
 (Pointer, Part, Access, Region, heap) = std.memory;
-(Keeper, Rack, Point, odd, plain) = std.shelf;
+(Keeper, Rack, Point, odd, plain) = fixture.shelf;
 public external f: function (T: linear Type, n: Natural, cells: List(Content(T)),
     whole: length(cells) == n, k: Natural, at: Pointer(Array(T, n)), access: Access(at, [.Uninitialized; k])) -> (access);

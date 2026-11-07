@@ -1,9 +1,9 @@
-error[LUS4005]: a read of a cell that is not full: `values[..]` is not known to be full: its content `content_at(append(items, replicate(spare, Uninit)), i)` takes the step `content_at_append_left` only where `i < length(items)`, which is not proved
+error[LUS4005]: a read of a cell that is not full: `values[..]` is not known to be full: its content `content_at(append(items, replicate(spare, Uninitialized)), i)` takes the step `append_keeps_left_contents` only where `i < length(items)`, which is not proved
  --> main.lus:8:9
   |
 8 |     v = values[i];
   |         ^^^^^^^^^
   = path: values[..]
-  = step: content_at_append_left
+  = step: append_keeps_left_contents
   = condition: i < length(items)
-  = content: content_at(append(items, replicate(spare, Uninit)), i)
+  = content: content_at(append(items, replicate(spare, Uninitialized)), i)

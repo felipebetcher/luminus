@@ -2,8 +2,8 @@
 // call inside the cycle passes a piece of the caller's parameter, so the pair
 // is structural (lang.md 2.8).
 // Each function has one hole, the bound it hands to the other: in the branch
-// where `n` is `.Successor(k)` the hypothesis `fits` reads `NaturalLessOrEqual(.Successor(k), limit)`
-// and the goal is `NaturalLessOrEqual(k, limit)`. `n` and `limit` occur in the type of `fits`,
+// where `n` is `.Successor(k)` the hypothesis `fits` reads `.Successor(k) <= limit`
+// and the goal is `k <= limit`. `n` and `limit` occur in the type of `fits`,
 // so a call finds them or names them (lang.md 2.3), and it names them here,
 // since the hole beside them cannot give them.
 
@@ -12,13 +12,13 @@ odd: function (n: Natural, limit: Natural, fits: n <= limit) -> Natural;
 even = function (n: Natural, limit: Natural, fits: n <= limit) -> Natural {
     match n {
         .Zero { 0 }
-        .Successor(k) { odd(k, _, limit) }
+        .Successor(k) { odd(k, limit, _) }
     }
 };
 
 odd = function (n: Natural, limit: Natural, fits: n <= limit) -> Natural {
     match n {
         .Zero { 1 }
-        .Successor(k) { even(k, _, limit) }
+        .Successor(k) { even(k, limit, _) }
     }
 };

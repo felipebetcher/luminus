@@ -1,10 +1,10 @@
-error[LUS1004]: unknown name: `Str` is not a name in scope
+error[LUS1004]: unknown name: `Text` is not a name in scope
  --> compiler/tests/elab/fail/a_string_with_no_effects_module/main.lus:7:12
   |
 7 | greeting = "tick";   //~ ERROR LUS1004
   |            ^^^^^^
-  = name: Str
+  = name: Text
   = where: effects
-note: a string literal has the type `Str` of the module `effects`
+note: a string literal has the type `Text` of the module `effects`
  --> compiler/tests/elab/fail/a_string_with_no_effects_module/main.lus:7:12
 1 error

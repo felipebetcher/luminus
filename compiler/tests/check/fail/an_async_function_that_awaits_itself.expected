@@ -4,7 +4,7 @@ error[LUS2043]: an `await` where no async body stops: `again` awaits itself: its
 9 |     self(n = 0).await   //~ ERROR LUS2043
   |     ^^^^^^^^^^^^^^^^^
   = why: the frame of an async function holds a slot for each callee it awaits, and the checker never boxes a frame to make room
-  = fix: write the recursion as a loop over an explicit stack of the work left: `loop (stack: Vec(Work) = ..., ...) { ... }`
+  = fix: write the recursion as a loop over an explicit stack of the work left: `loop (stack: ArrayList(Work) = ..., ...) { ... }`
 
 error[LUS2043]: an `await` where no async body stops: `again_bound` awaits itself: its frame would hold a slot for its own frame, which has no size
   --> compiler/tests/check/fail/an_async_function_that_awaits_itself/main.lus:14:9
@@ -12,7 +12,7 @@ error[LUS2043]: an `await` where no async body stops: `again_bound` awaits itsel
 14 |     x = self(n = 0).await;   //~ ERROR LUS2043
    |         ^^^^^^^^^^^^^^^^^
    = why: the frame of an async function holds a slot for each callee it awaits, and the checker never boxes a frame to make room
-   = fix: write the recursion as a loop over an explicit stack of the work left: `loop (stack: Vec(Work) = ..., ...) { ... }`
+   = fix: write the recursion as a loop over an explicit stack of the work left: `loop (stack: ArrayList(Work) = ..., ...) { ... }`
 
 error[LUS0005]: a statement that is not allowed here: an async function stands as the value of a definition of the top level
   --> compiler/tests/check/fail/an_async_function_that_awaits_itself/main.lus:18:7
@@ -26,7 +26,7 @@ error[LUS2043]: an `await` where no async body stops: `pong` awaits itself, thro
 21 |     ping(n = n).await   //~ ERROR LUS2043
    |     ^^^^^^^^^^^^^^^^^
    = why: the frame of an async function holds a slot for each callee it awaits, and the checker never boxes a frame to make room
-   = fix: write the recursion as a loop over an explicit stack of the work left: `loop (stack: Vec(Work) = ..., ...) { ... }`
+   = fix: write the recursion as a loop over an explicit stack of the work left: `loop (stack: ArrayList(Work) = ..., ...) { ... }`
 
 error[LUS2043]: an `await` where no async body stops: `ping` awaits itself, through `pong`: its frame would hold a slot for its own frame, which has no size
   --> compiler/tests/check/fail/an_async_function_that_awaits_itself/main.lus:25:5
@@ -34,5 +34,5 @@ error[LUS2043]: an `await` where no async body stops: `ping` awaits itself, thro
 25 |     pong(n = n).await   //~ ERROR LUS2043
    |     ^^^^^^^^^^^^^^^^^
    = why: the frame of an async function holds a slot for each callee it awaits, and the checker never boxes a frame to make room
-   = fix: write the recursion as a loop over an explicit stack of the work left: `loop (stack: Vec(Work) = ..., ...) { ... }`
+   = fix: write the recursion as a loop over an explicit stack of the work left: `loop (stack: ArrayList(Work) = ..., ...) { ... }`
 5 errors

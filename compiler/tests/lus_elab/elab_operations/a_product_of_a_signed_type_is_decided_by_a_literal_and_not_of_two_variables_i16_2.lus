@@ -1,2 +1,8 @@
-public f = function (a: i16, b: i16, a_is: integer(a) == 2, b_is: integer(b) == 3)
-    -> i16 { a * b };
+public f = function (
+    a: i16,
+    b: i16,
+    low_a: -100 <= integer(a),
+    high_a: integer(a) < 100,
+    low_b: -100 <= integer(b),
+    high_b: integer(b) < 100,
+) -> i16 { a * b };

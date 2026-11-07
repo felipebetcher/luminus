@@ -1,1 +1,1 @@
-public limit: u64 = constant { 4000 + 96 };
+public limit: u64 = 4000 + 96;

@@ -1,1 +1,1 @@
-external f: function (T: Type, x: T, n: Natural, h: Heap, k: u64, g: ghost u64) -> u64;
+external f: function (T: free Type = _, x: T, n: Natural, h: Heap, k: u64, g: ghost u64) -> u64;

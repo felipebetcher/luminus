@@ -1,10 +1,10 @@
 sum = function (v: u8, w: u8) -> Natural {
-    match add_checked(a = v, b = w) { .Ok { 1 } .Error { 2 } }
+    match checked_sum(a = v, b = w) { .Ok { 1 } .Error { 2 } }
 };
 fits: sum(200, 55) == 1 = .Reflexivity;
 misses: sum(250, 15) == 2 = .Reflexivity;
 quotient = function (v: i8, w: i8) -> Natural {
-    match div_checked(a = v, b = w) { .Ok { 1 } .Error { 2 } }
+    match checked_quotient(a = v, b = w) { .Ok { 1 } .Error { 2 } }
 };
 divides: quotient(-7, 2) == 1 = .Reflexivity;
 by_zero: quotient(-7, 0) == 2 = .Reflexivity;

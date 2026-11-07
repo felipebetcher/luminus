@@ -1,7 +1,7 @@
 # Each declaration of the model that a row of the tables of README.md
 # names: its file, its name, and a hash of its text from its name to
 # its proof. A line that changes is a row to read again against its
-# extern. compiler/crates/lus_cli/tests/model.rs checks it, and
+# external. compiler/crates/lus_cli/tests/model.rs checks it, and
 # LUS_BLESS=1 writes it again.
 access.v agree b0647c52364a8156
 access.v apart ce4c120faea09b90

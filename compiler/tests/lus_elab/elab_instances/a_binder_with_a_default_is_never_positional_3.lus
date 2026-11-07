@@ -4,4 +4,4 @@
 Box = ghost type (n: Natural) { Box };
 Held = function (n: Natural) -> Type { Box(n) };
 pick = function (n: Natural = .Zero, m: Natural, ok: Held(n)) -> Natural { m };
-named = function (h: Box(.Zero)) -> Natural { pick(.Zero, h) };
+named = function (h: Box(.Zero)) -> Natural { pick(m = .Zero, ok = h) };

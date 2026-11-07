@@ -1,5 +1,0 @@
-public Sign = ghost type { public Unsigned, public Signed };
-public Width = ghost type { public Bits8, public Bits16, public Bits32, public Bits64 };
-public external FixedInteger: function (sign: Sign, width: Width) -> free Type;
-public u64 = FixedInteger(.Unsigned, .Bits64);
-public external natural: function (width: Width, x: FixedInteger(.Unsigned, width)) -> Natural;

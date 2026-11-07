@@ -9,18 +9,18 @@
         (name T)))
     (result
       (name T))))
-(extern (pub) puts
+(external (public) puts
   (type
     (function
       (binder host
         (type
           (call
-            (name Ref)
+            (name Pointer)
             (arg
               (name Host)))))
       (binder text
         (type
           (call
-            (name Ref)
+            (name Pointer)
             (arg
-              (name Str))))))))
+              (name Text))))))))

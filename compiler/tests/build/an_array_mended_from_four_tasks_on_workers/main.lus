@@ -213,23 +213,23 @@ take_range = tracked function (
     first = memory.offset_of_offset(data, 4 * i, truncated_difference(16, 4 * i), 0, 4);
     second = memory.offset_of_offset(data, 4 * i, truncated_difference(16, 4 * i), 4, truncated_difference(truncated_difference(16, 4 * i), 4));
     zero: 4 * i + 0 == 4 * i = _;
-    four: 4 * i + 4 == natural_product(4, .Successor(i)) = _;
+    four: 4 * i + 4 == 4 * { i + 1 } = _;
     (cells = c, filled = fc, access = a) = range_at(
         base = data,
-        at = memory.at_offset(whole, 0, count = 4),
         n = 4,
+        at = memory.at_offset(whole, 0),
         from = 4 * i,
-        same = transitivity(first, congruence(function (z) { memory.at_offset(data, z, count = 4) }, zero)),
-        long = .Reflexivity,
+        same = transitivity(first, congruence(function (z) { memory.at_offset(data, z) }, zero)),
         cells = take(4, tail),
         access = front,
+        long = .Reflexivity,
     );
     (cells = d, filled = fd, access = b) = range_at(
         base = data,
-        at = memory.at_offset(whole, 4, count = truncated_difference(truncated_difference(16, 4 * i), 4)),
         n = truncated_difference(16, 4 * .Successor(i)),
+        at = memory.at_offset(whole, 4, count = truncated_difference(truncated_difference(16, 4 * i), 4)),
         from = 4 * .Successor(i),
-        same = transitivity(second, congruence(function (z) { memory.at_offset(data, z, count = truncated_difference(truncated_difference(16, 4 * i), 4)) }, four)),
+        same = transitivity(second, congruence(function (z) { memory.at_offset(data, z) }, four)),
         cells = drop(4, tail),
         access = back,
     );
@@ -577,7 +577,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
         .None { .Error(reason = exit(status = 1)) }
     };
     (group = opened) = driver.open_group(F = scale, n = 4, at = gc, count = 4);
-    .Some(value = (at = first_root)) = memory.allocate(T = TaskCell(spread, (gc, opened))).made else {
+    .Some(value = (at = first_root)) = memory.allocate(T = TaskCell(spread, (gc, opened, whole = _))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = (rt = between)) = driver.block_on(D = workers, fut = spread(gc, opened), at = first_root, rt = here) else {

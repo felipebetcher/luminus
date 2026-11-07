@@ -1,4 +1,4 @@
-(def (pub) mid
+(def (public) mid
   (function
     (binder lower
       (type
@@ -18,7 +18,7 @@
                 (name upper)
                 (name lower))
               (number 2))))))))
-(def (pub) clamp
+(def (public) clamp
   (function
     (binder x
       (type
@@ -71,12 +71,12 @@
             (name x)))
         (tail
           (name x))))))
-(def (pub) log
+(def (public) log
   (function
     (binder host
       (type
         (call
-          (name Ref)
+          (name Pointer)
           (arg
             (name Host)))))
     (body
@@ -97,5 +97,5 @@
                   (name host))
                 (arg text
                   (str "b"))))))))))
-(def (pub) two
+(def (public) two
   (number 2))

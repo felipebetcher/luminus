@@ -4,4 +4,4 @@ error[LUS3001]: an arithmetic hole fails: the measure does not go down
 1 | loop go (i = 0) unbounded {
   |      ^^
   = hypotheses: nonempty, upper_ok
-  = counterexample: nat(lower) = 0, nat(upper) = 1
+  = counterexample: natural(lower) = 0, natural(upper) = 1

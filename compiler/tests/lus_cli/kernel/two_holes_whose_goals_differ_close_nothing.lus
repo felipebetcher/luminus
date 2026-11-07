@@ -3,7 +3,6 @@
 get = function (
     T: free Type,
     solid: Solid(T),
-    solid: Solid(T),
     items: List(T),
     values: Pointer(Array(T, length(items))),
     read: Access(values, items, part = _),
@@ -11,7 +10,7 @@ get = function (
     j: u64,
     ok: i < length(items),
     other: j < length(items),
-) -> (got: T, same: got == nth(items, j, other), read) {
-    any_bound = element_ignores_bound_proof(items, j, other, _);
+) -> (got: T, same: got == nth(items, j, other) = _, read = _) {
+    any_bound: nth(items, j, _) == nth(items, j, other) = .Reflexivity;
     (got = values[i])
 };

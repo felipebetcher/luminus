@@ -2,26 +2,26 @@
 nth("items", 2, ?4)
 
 -- the same call with every argument
-nth(Nat, "items", 2, ?4)
+nth(Natural, "items", 2, ?4)
 
 -- a constructor whose type has a parameter
 nil
 
 -- the same constructor with every argument
-nil(Nat)
+nil(Natural)
 
 -- a constructor with fields
 cons(1, nil)
 
 -- the same constructor with every argument
-cons(Nat, 1, nil(Nat))
+cons(Natural, 1, nil(Natural))
 
 -- a type former writes its parameters
-List(Nat)
+List(Natural)
 
 -- a match without its motive
-function (n: Nat) { match n { zero => zero, succ(pred) => pred, }; }
+function (n: Natural) { match n { zero => zero, successor(predecessor) => predecessor, }; }
 
 -- the same match with its motive
-function (n: Nat) { match n as x return Le(zero, x) { zero => zero, succ(pred) => pred, }; }
+function (n: Natural) { match n as x return NaturalLessOrEqual(zero, x) { zero => zero, successor(predecessor) => predecessor, }; }
 

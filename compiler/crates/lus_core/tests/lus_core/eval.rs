@@ -1244,7 +1244,7 @@ fn a_rule_on_a_call_fires_when_its_own_call_is_forced() {
     assert_eq!(cx.forces(), 0);
     assert_eq!(
         p.show(&mut cx, &value, QuoteMode::Folded),
-        "add(same(3), 4)"
+        "natural_sum(same(3), 4)"
     );
     let forced = ok(force(&cx, value));
     assert!(matches!(forced, Value::Nat(_)), "{forced:?}");

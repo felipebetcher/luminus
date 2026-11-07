@@ -1,39 +1,39 @@
 -- a function type
-function (a: Nat, b: Nat) -> Nat
+function (a: Natural, b: Natural) -> Natural
 
 -- every mark on a binder
-function (proof: ghost Type, value: linear Nat, index: Nat) -> Nat
+function (proof: ghost Type, value: linear Natural, index: Natural) -> Natural
 
 -- a function type with no parameter
-function () -> Nat
+function () -> Natural
 
 -- a dependent function type
 function (T: ghost Type, items: T) -> T
 
 -- a lambda
-function (n: Nat) { succ(n); }
+function (n: Natural) { successor(n); }
 
 -- a call
-add(1, 2)
+natural_sum(1, 2)
 
 -- a call of a parameter of function type
 function (f: function (T: ghost Type, x: T) -> T) { f(3); }
 
 -- the same call with every argument
-function (f: function (T: ghost Type, x: T) -> T) { f(Nat, 3); }
+function (f: function (T: ghost Type, x: T) -> T) { f(Natural, 3); }
 
 -- a call of a lambda
-(function (n: Nat) { n; })(3)
+(function (n: Natural) { n; })(3)
 
 -- a call with no argument
-le_zero()
+zero_is_at_most_every_natural()
 
--- add, a local function that calls itself
-function add(a: Nat, b: Nat) -> Nat { match a { zero => b, succ(pred) => succ(add(pred, b)), }; }
+-- natural_sum, a local function that calls itself
+function natural_sum(a: Natural, b: Natural) -> Natural { match a { zero => b, successor(predecessor) => successor(natural_sum(predecessor, b)), }; }
 
 -- a loop
-loop search(lower: Nat) -> Nat { search(lower); }
+loop search(lower: Natural) -> Natural { search(lower); }
 
 -- an unbounded loop
-loop spin(world: Nat) -> Nat unbounded { spin(world); }
+loop spin(world: Natural) -> Natural unbounded { spin(world); }
 

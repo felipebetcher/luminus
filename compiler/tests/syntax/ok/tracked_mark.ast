@@ -1,8 +1,8 @@
-(extern (pub) Heap
+(external (public) Heap
   (type
     (mark tracked
       (type))))
-(extern (pub) open_heap
+(external (public) open_heap
   (type
     (mark tracked
       (function
@@ -23,7 +23,7 @@
           (binder at
             (type
               (call
-                (name Ref)
+                (name Pointer)
                 (arg
                   (name u64)))))
           (binder held

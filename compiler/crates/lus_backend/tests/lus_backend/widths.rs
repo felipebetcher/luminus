@@ -131,7 +131,7 @@ impl Lib {
         let many = b.sort_of(SortClass::Many);
         let ty = b.pi(&params, many);
         let integer = b.declare("FixedInteger", ty);
-        named.insert(integer, "machine.Integer".to_string());
+        named.insert(integer, "fixed_integers.FixedInteger".to_string());
 
         let dec = b.declare_type_of("Decision", &[], &[], Some(Class::Many));
         let yes = b.declare_ctor(dec, "Yes", &[], &[]);
@@ -165,7 +165,7 @@ impl Lib {
             };
             let ty = b.pi(&binders, result);
             let id = b.declare(name, ty);
-            named.insert(id, format!("machine.{name}"));
+            named.insert(id, format!("fixed_integers.{name}"));
             id
         };
         let add = operation(&mut b, "fixed_integer_sum", &["fits", "under"], None);
@@ -175,7 +175,7 @@ impl Lib {
             &["not_zero", "divides"],
             None,
         );
-        let lt = operation(&mut b, "lt", &[], Some(dec_ty));
+        let lt = operation(&mut b, "decide_fixed_integer_less", &[], Some(dec_ty));
 
         // extern Host: function (done: List(Event)) -> tracked Type; and exit:
         // function (host: Host(.Nil), status: u64) -> (done: List(Event),

@@ -189,7 +189,7 @@ fn binary_search_finds_two_and_not_five_and_exits_with_the_index() {
 /// hardware: two globals.
 const REGISTERS_C: &str = "\
 unsigned long long PORT;
-unsigned integer STATUS;
+unsigned int STATUS;
 ";
 
 /// What is left of the accesses to the two registers in some LLVM IR: how
@@ -329,7 +329,7 @@ fn a_register_is_read_and_written_as_written_and_the_linker_gives_its_address() 
 /// left in it, read by C at the offsets C gives the fields.
 const BLOCK_C: &str = "\
 #include <stdio.h>
-struct block { unsigned integer status; unsigned long long data; };
+struct block { unsigned int status; unsigned long long data; };
 struct block BLOCK = { 5, 9 };
 __attribute__((destructor)) static void left(void) {
     printf(\"C reads %u and %llu\\n\", BLOCK.status, BLOCK.data);

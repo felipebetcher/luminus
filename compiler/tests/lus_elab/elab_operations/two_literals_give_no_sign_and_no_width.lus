@@ -1,1 +1,1 @@
-public f = function (a: u8) -> Decision(NaturalLess(1, 2)) { 1 < 2 };
+public f = function (a: u8) -> Decision(natural(a) < natural(a)) { 1 < 2 };

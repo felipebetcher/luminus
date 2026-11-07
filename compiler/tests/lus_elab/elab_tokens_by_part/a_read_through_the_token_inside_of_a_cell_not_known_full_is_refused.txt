@@ -1,9 +1,9 @@
-error[LUS4005]: a read of a cell that is not full: `row.buf[..]` is not known to be full: its content `content_at(append(held.items, replicate(truncated_difference(held.cap, held.len), Uninit)), index)` takes the step `content_at_append_left` only where `index < length(held.items)`, which is not proved
+error[LUS4005]: a read of a cell that is not full: `row.buffer[..]` is not known to be full: its content `content_at(append(held.items, replicate(truncated_difference(held.capacity, held.count), Uninitialized)), index)` takes the step `append_keeps_left_contents` only where `index < length(held.items)`, which is not proved
   --> main.lus:26:12
    |
-26 |     (got = row.buf[index])
-   |            ^^^^^^^^^^^^^^
-   = path: row.buf[..]
-   = step: content_at_append_left
+26 |     (got = row.buffer[index])
+   |            ^^^^^^^^^^^^^^^^^
+   = path: row.buffer[..]
+   = step: append_keeps_left_contents
    = condition: index < length(held.items)
-   = content: content_at(append(held.items, replicate(truncated_difference(held.cap, held.len), Uninit)), index)
+   = content: content_at(append(held.items, replicate(truncated_difference(held.capacity, held.count), Uninitialized)), index)

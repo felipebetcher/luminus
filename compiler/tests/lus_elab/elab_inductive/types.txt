@@ -2,34 +2,34 @@ Unit : Type
 Unit = Unit
 Empty : Type
 Empty = Empty
-Nat : Type
-Nat = Nat
+Natural : Type
+Natural = Natural
 Equal : function (T: Type, left: T, right: T) -> Type
 roles Equal(T implicit, left positional, right positional)
 Equal = function (T: Type, left: T, right: T) { Equal(T, left, right); }
-Le : function (m: Nat, n: Nat) -> Type
-roles Le(m positional, n positional)
-Le = function (m: Nat, n: Nat) { Le(m, n); }
+NaturalAtMost : function (m: Natural, n: Natural) -> Type
+roles NaturalAtMost(m positional, n positional)
+NaturalAtMost = function (m: Natural, n: Natural) { NaturalAtMost(m, n); }
 Option : function (T: Type) -> Type
 roles Option(T positional)
 Option = function (T: Type) { Option(T); }
 List : function (T: Type) -> Type
 roles List(T positional)
 List = function (T: Type) { List(T); }
-Vec : function (T: Type, n: Nat) -> Type
-roles Vec(T positional, n positional)
-Vec = function (T: Type, n: Nat) { Vec(T, n); }
-extern add : function (a: Nat, b: Nat) -> Nat
-roles add(a positional, b positional)
+ArrayList : function (T: Type, n: Natural) -> Type
+roles ArrayList(T positional, n positional)
+ArrayList = function (T: Type, n: Natural) { ArrayList(T, n); }
+external natural_sum : function (a: Natural, b: Natural) -> Natural
+roles natural_sum(a positional, b positional)
 roles Unit.Unit()
-roles Nat.Zero()
-roles Nat.Succ(pred positional)
-roles Equal.Refl()
-roles Le.LeRefl()
-roles Le.LeStep(k implicit, rest positional)
+roles Natural.Zero()
+roles Natural.Successor(predecessor positional)
+roles Equal.Reflexivity()
+roles NaturalAtMost.LessOrEqualReflexive()
+roles NaturalAtMost.LessOrEqualStep(k implicit, rest positional)
 roles Option.None()
 roles Option.Some(value named)
 roles List.Nil()
-roles List.Cons(head named, tail named)
-roles Vec.VNil()
-roles Vec.VCons(k implicit, head named, tail named)
+roles List.Prepend(head named, tail named)
+roles ArrayList.VNil()
+roles ArrayList.VCons(k implicit, head named, tail named)

@@ -183,7 +183,7 @@ fn eq_keeps_its_type_and_its_left_side_and_makes_the_right_one_an_index() {
 fn le_keeps_its_first_parameter_only() {
     let out = main(&lus_testkit::program!("le_keeps_its_first_parameter_only"));
     assert_eq!(out.codes(), Vec::<String>::new());
-    assert_eq!(out.type_of("NaturalLessOrEqual"), Some((1, 1)));
+    assert_eq!(out.type_of("NaturalAtMost"), Some((1, 1)));
 }
 
 #[test]
@@ -377,7 +377,7 @@ fn an_implicit_field_is_left_out_and_inferred() {
     // type as values, so they are written as numbers.
     assert_eq!(
         out.dump,
-        "x : NaturalLessOrEqual(Zero, Successor(Zero))\nx = LessOrEqualStep(0, 0, LessOrEqualReflexive(0))\n"
+        "x : NaturalAtMost(Zero, Successor(Zero))\nx = LessOrEqualStep(0, 0, LessOrEqualReflexive(0))\n"
     );
 }
 
@@ -390,7 +390,7 @@ fn an_implicit_field_given_by_name_is_taken() {
     // The field that is written by name keeps the term the source wrote.
     assert_eq!(
         out.dump,
-        "x : NaturalLessOrEqual(Zero, Successor(Zero))\nx = LessOrEqualStep(0, Zero, LessOrEqualReflexive(0))\n"
+        "x : NaturalAtMost(Zero, Successor(Zero))\nx = LessOrEqualStep(0, Zero, LessOrEqualReflexive(0))\n"
     );
 }
 
@@ -761,7 +761,7 @@ fn a_type_is_an_erased_callee_and_a_parameter_with_a_default_is_implicit() {
     assert!(codes.is_empty(), "{codes:?}");
     assert_eq!(
         roles,
-        "Equal(T implicit, left positional, right positional)\nEq.Reflexivity()\n"
+        "Equal(T implicit, left positional, right positional)\nEqual.Reflexivity()\n"
     );
 }
 
@@ -789,7 +789,7 @@ fn the_constructors_of_a_runtime_type_name_their_runtime_fields() {
     assert!(codes.is_empty(), "{codes:?}");
     assert!(roles.contains("Option.Some(value named)\n"), "{roles}");
     assert!(
-        roles.contains("Pair.Pair(h named, n implicit, g implicit)\n"),
+        roles.contains("Pair.Pair(h named, n written, g written)\n"),
         "{roles}"
     );
 }
@@ -802,12 +802,12 @@ fn a_mark_before_type_declares_its_class() {
         "with_classes/a_mark_before_type_declares_its_class"
     ));
     assert!(codes.is_empty(), "{codes:?}");
-    assert!(roles.contains("Decision.Yes(proof implicit)\n"), "{roles}");
+    assert!(roles.contains("Decision.Yes(proof written)\n"), "{roles}");
     assert!(
         roles.contains("List.Prepend(head positional, tail positional)\n"),
         "{roles}"
     );
-    assert!(roles.contains("Fd.Fd(raw implicit)\n"), "{roles}");
+    assert!(roles.contains("Fd.Fd(raw written)\n"), "{roles}");
 }
 
 #[test]

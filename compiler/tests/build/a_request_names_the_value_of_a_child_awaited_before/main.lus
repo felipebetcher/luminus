@@ -21,20 +21,20 @@ sleeps = async function (x: u64) -> u64 {
     b
 };
 
-main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     open_heap();
     .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
-    .Some(value = (at = root)) = memory.alloc(T = TaskCell(sleeps, (x = 64))).made else {
+    .Some(value = (at = root)) = memory.allocate(T = TaskCell(sleeps, (x = 64))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Ok(value = (rt = after)) = driver.block_on(fut = sleeps(x = 64), at = root, rt = here, D = inline) else {
+    .Ok(value = (rt = after)) = driver.block_on(D = inline, fut = sleeps(x = 64), at = root, rt = here) else {
         .Error(reason) { .Error(reason) }
     };
     match root.result == 16 {
         .Yes { puts(text = "two halves of 64 around a sleep give 16"); }
         .No { puts(text = "two halves of 64 around a sleep give another value"); }
     };
-    memory.free(at = root);
+    memory.deallocate(at = root);
     driver.close(rt = after, D = inline);
     close_heap();
     .Ok(value = { })

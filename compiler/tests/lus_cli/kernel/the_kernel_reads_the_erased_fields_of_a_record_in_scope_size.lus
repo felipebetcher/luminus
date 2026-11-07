@@ -7,11 +7,11 @@ public Stack = type (items: List(u64)) {
         buffer: Pointer(Array(u64, capacity)),
         length_ok: count == length(items),
         capacity_ok: natural(count) <= natural(capacity),
-        buffer_access: Access(buffer, append(contents(items), [.Uninitialized; sub(capacity, count)])),
+        buffer_access: Access(buffer, append(contents(items), [.Uninitialized; truncated_difference(capacity, count)])),
     ),
 };
 
 public size = function (s: Pointer(Stack), held: ghost Stack, read: Access(s, held, part = _))
-    -> (count: u64, read) {
+    -> (count: u64, read = _) {
     (count = s.count)
 };

@@ -1,10 +1,10 @@
-(extern (pub) fold
+(external (public) fold
   (type
     (function
       (binder items
         (type
           (call
-            (name Ref)
+            (name Pointer)
             (arg
               (call
                 (name Array)
@@ -28,12 +28,12 @@
               (name u64)))))
       (result
         (name u64)))))
-(def (pub) sum
+(def (public) sum
   (function
     (binder items
       (type
         (call
-          (name Ref)
+          (name Pointer)
           (arg
             (call
               (name Array)
@@ -64,7 +64,7 @@
                       (binary +
                         (name total)
                         (name item)))))))))))))
-(def (pub) shapes
+(def (public) shapes
   (function
     (binder x
       (type

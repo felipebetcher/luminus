@@ -8,33 +8,33 @@
 
 (Host, puts) = std.effects;
 
-ping: function (T: free Type, seed: T, values: Array(T, 5000), n: u64, fuel: Accessible(NaturalLess, n)) -> T;
-pong: function (T: free Type, seed: T, values: Array(T, 6000), n: u64, fuel: Accessible(NaturalLess, n)) -> T;
+ping: function (T: free Type = _, seed: T, values: Array(T, 5000), n: u64, fuel: Accessible(Less, n, T = Natural)) -> T;
+pong: function (T: free Type = _, seed: T, values: Array(T, 6000), n: u64, fuel: Accessible(Less, n, T = Natural)) -> T;
 
-ping = function (T: free Type, seed: T, values: Array(T, 5000), n: u64, fuel: Accessible(NaturalLess, n)) -> T {
+ping = function (T: free Type = _, seed: T, values: Array(T, 5000), n: u64, fuel: Accessible(Less, n, T = Natural)) -> T {
     match n == 0 {
         .Yes { values[4999] }
         .No { pong(seed, values = [seed; 6000], n = n - 1, fuel = fuel.below(_)) }
     }
 };
 
-pong = function (T: free Type, seed: T, values: Array(T, 6000), n: u64, fuel: Accessible(NaturalLess, n)) -> T {
+pong = function (T: free Type = _, seed: T, values: Array(T, 6000), n: u64, fuel: Accessible(Less, n, T = Natural)) -> T {
     match n == 0 {
         .Yes { values[5999] }
         .No { ping(seed, values = [seed; 5000], n = n - 1, fuel = fuel.below(_)) }
     }
 };
 
-swap: function (A: free Type, B: free Type, values: Array(A, 5000), other: B, n: u64, fuel: Accessible(NaturalLess, n)) -> u64;
+swap: function (A: free Type = _, B: free Type = _, values: Array(A, 5000), other: B, n: u64, fuel: Accessible(Less, n, T = Natural)) -> u64;
 
-swap = function (A: free Type, B: free Type, values: Array(A, 5000), other: B, n: u64, fuel: Accessible(NaturalLess, n)) -> u64 {
+swap = function (A: free Type = _, B: free Type = _, values: Array(A, 5000), other: B, n: u64, fuel: Accessible(Less, n, T = Natural)) -> u64 {
     match n == 0 {
         .Yes { n }
         .No { swap(values = [other; 5000], other = values[0], n = n - 1, fuel = fuel.below(_)) }
     }
 };
 
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     wide: u64 = ping(seed = 7, values = [7; 5000], n = 4, fuel = every_natural_is_accessible());
     match wide == 7 { .Yes { puts(text = "a jump between two instances at u64 writes their slots"); } .No { puts(text = "the instances at u64 are wrong"); } };
     narrow: u32 = ping(seed = 3, values = [3; 5000], n = 3, fuel = every_natural_is_accessible());

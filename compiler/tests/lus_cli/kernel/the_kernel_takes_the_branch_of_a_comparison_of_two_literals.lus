@@ -1,8 +1,8 @@
-zero = function (v: u8) -> Natural { match equal(a = v, b = 0) { .Yes { 1 } .No { 2 } } };
+zero = function (v: u8) -> Natural { match v == 0 { .Yes { 1 } .No { 2 } } };
 equal: zero(0) == 1 = .Reflexivity;
 other: zero(3) == 2 = .Reflexivity;
 negative = function (v: i8) -> Natural {
-    match less(a = v, b = 0) { .Yes { 1 } .No { 2 } }
+    match v < 0 { .Yes { 1 } .No { 2 } }
 };
 below: negative(-1) == 1 = .Reflexivity;
 above: negative(0) == 2 = .Reflexivity;

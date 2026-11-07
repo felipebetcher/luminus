@@ -1,6 +1,6 @@
 memory = std.memory;
 (Pointer, Part, Access, Region, heap) = std.memory;
-(Keeper, Rack, Point, odd, plain) = std.shelf;
+(Keeper, Rack, Point, odd, plain) = fixture.shelf;
 public last = function (e: Content(u64), v: Content(u64), w: Content(u64))
     -> content_at(update(update(replicate(1099511627776, e), 1099511627775, v), 1099511627775, w), 1099511627775) == w {
     .Reflexivity

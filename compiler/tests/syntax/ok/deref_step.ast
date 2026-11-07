@@ -1,18 +1,18 @@
-(def (pub) first
+(def (public) first
   (function
     (binder p
       (type
         (call
-          (name Ref)
+          (name Pointer)
           (arg
             (name Buf)))))
     (binder q
       (type
         (call
-          (name Ref)
+          (name Pointer)
           (arg
             (call
-              (name Ref)
+              (name Pointer)
               (arg
                 (name Buf)))))))
     (result
@@ -21,25 +21,25 @@
       (block
         (let
           (name a)
-          (deref
+          (dereference
             (name p)))
         (let
           (name b)
           (index
             (path
-              (deref
+              (dereference
                 (name q))
               items)
             (number 0)))
         (let
           (name c)
-          (deref
-            (deref
+          (dereference
+            (dereference
               (name q))))
         (let
           (name d)
           (path
-            (deref
+            (dereference
               (call
                 (name f)
                 (arg

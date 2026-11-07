@@ -1,7 +1,7 @@
-error[LUS3002]: an equality hole fails: `buf_access` asks the cell to hold `append(held.items, replicate(truncated_difference(held.cap, 0), Uninit))`, and `s.buf_access` says it holds `append(held.items, replicate(truncated_difference(held.cap, held.len), Uninit))`
+error[LUS3002]: an equality hole fails: `buffer_access` asks the cell to hold `append(held.items, replicate(truncated_difference(held.capacity, 0), Uninitialized))`, and `s.buffer_access` says it holds `append(held.items, replicate(truncated_difference(held.capacity, held.count), Uninitialized))`
   --> main.lus:19:13
    |
 19 |             (room = .No)
    |             ^^^^^^^^^^^^
-   = left: append(held.items, replicate(truncated_difference(held.cap, held.len), Uninit))
-   = right: append(held.items, replicate(truncated_difference(held.cap, 0), Uninit))
+   = left: append(held.items, replicate(truncated_difference(held.capacity, held.count), Uninitialized))
+   = right: append(held.items, replicate(truncated_difference(held.capacity, 0), Uninitialized))

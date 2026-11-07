@@ -212,7 +212,7 @@ fn a_function_type_with_dependent_binders_elaborates() {
         out.dump,
         "external ArrayList : function (T: Type, n: Natural) -> linear Type\n\
          roles ArrayList(T positional, n positional)\n\
-         external head : function (T: Type, n: Natural, v: ArrayList(T, n)) -> T\n\
+         extern head : function (T: Type, n: Natural, v: ArrayList(T, n)) -> T\n\
          roles head(T implicit, n implicit, v named)\n"
     );
 }

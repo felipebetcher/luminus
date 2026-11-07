@@ -1,4 +1,4 @@
-(def (pub) Range
+(def (public) Range
   (tuple_type
     (binder low
       (type
@@ -6,11 +6,11 @@
     (binder high
       (type
         (name u64)))))
-(def (pub) Sized
+(def (public) Sized
   (tuple_type
     (binder n
       (type
-        (name Nat)))
+        (name Natural)))
     (binder items
       (type
         (call
@@ -19,7 +19,7 @@
             (name u64))
           (arg
             (name n)))))))
-(def (pub) make
+(def (public) make
   (function
     (binder a
       (type
@@ -37,7 +37,7 @@
               (name a))
             (arg high
               (name b))))))))
-(def (pub) swap
+(def (public) swap
   (function
     (binder p
       (type
@@ -71,7 +71,7 @@
               (name y))
             (arg y
               (name x))))))))
-(def (pub) nested
+(def (public) nested
   (function
     (binder a
       (type

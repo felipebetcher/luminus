@@ -1,8 +1,8 @@
-error[LUS3001]: an arithmetic hole fails: this hole has to prove `length(append(items, replicate(truncated_difference(cap, len), Uninit))) <= bigger`, and these numbers break it
- --> main.lus:8:23
+error[LUS3001]: an arithmetic hole fails: this hole has to prove `length(append(items, replicate(truncated_difference(capacity, count), Uninitialized))) <= bigger`, and these numbers break it
+ --> main.lus:8:49
   |
-8 |     (kept = take_past(_, list = append(contents(items), [.Uninit; truncated_difference(cap, len)]), n = bigger))
-  |                       ^
-  = goal: length(append(items, replicate(truncated_difference(cap, len), Uninit))) <= bigger
-  = hypotheses: len_ok, cap_ok, more, the steps of the contents on `length(append(items, replicate(truncated_difference(cap, len), Uninit)))`
-  = counterexample: nat(len) = 0, length(items) = 0, nat(cap) = 2, nat(bigger) = 1, length(append(items, replicate(truncated_difference(cap, len), Uninit))) = 2
+8 |     (kept = take_past_end_is_whole_list(bigger, _))
+  |                                                 ^
+  = goal: length(append(items, replicate(truncated_difference(capacity, count), Uninitialized))) <= bigger
+  = hypotheses: length_ok, capacity_ok, more, the steps of the contents on `length(append(items, replicate(truncated_difference(capacity, count), Uninitialized)))`
+  = counterexample: natural(count) = 0, length(items) = 0, natural(capacity) = 2, natural(bigger) = 1, length(append(items, replicate(truncated_difference(capacity, count), Uninitialized))) = 2

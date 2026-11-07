@@ -1,1 +1,1 @@
-public x: NaturalLessOrEqual(.Zero, .Successor(.Zero)) = .LessOrEqualStep(.LessOrEqualReflexive, k = .Zero);
+public x: NaturalAtMost(.Zero, .Successor(.Zero)) = .LessOrEqualStep(.LessOrEqualReflexive, k = .Zero);

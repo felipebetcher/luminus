@@ -9,11 +9,11 @@ public Stack = type (items: List(u64)) {
         buffer: Pointer(Array(u64, capacity)),
         length_ok: count == length(items),
         capacity_ok: natural(count) <= natural(capacity),
-        buffer_access: Access(buffer, append(contents(items), [.Uninitialized; sub(capacity, count)])),
+        buffer_access: Access(buffer, append(contents(items), [.Uninitialized; truncated_difference(capacity, count)])),
     ),
 };
-public other = function (s: Pointer(Stack), held: ghost Stack, read: Access(s, held, 1/2))
-    -> (got: u64, after: ghost Stack(.Nil), read: Access(s, after, 1/2)) {
+public other = function (s: Pointer(Stack), held: ghost Stack, read: Access(s, held, part = 1/2))
+    -> (got: u64, after: ghost Stack(.Nil), read: Access(s, after, part = 1/2)) {
     count = s.count;
     (got = count)
 };

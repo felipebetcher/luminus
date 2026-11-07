@@ -1,9 +1,9 @@
-extern Handle : linear Type
-extern open : function (x: u64) -> Handle
+external Handle : linear Type
+external open : function (x: u64) -> Handle
 roles open(x named)
-extern close : function (h: Handle) -> u64
+external close : function (h: Handle) -> u64
 roles close(h named)
-extern both : function (x: u64) -> (h: Handle, n: u64)
+external both : function (x: u64) -> (h: Handle, n: u64)
 roles both(x named)
 argument : function (x: u64) -> u64
 roles argument(x named)

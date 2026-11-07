@@ -14,8 +14,10 @@ public flag_of = function (value: u64 = _, zero: Decision(value == 0)) -> Phase 
 };
 
 public flag = function (value: u64) -> Phase {
-    flag_of(equal(a = value, b = 0))
+    flag_of(value == 0)
 };
+
+is_zero = function (value: u64) -> Decision(value == 0) { value == 0 };
 
 flag_open = function (value: u64 = _, zero: Decision(value == 0), clear: value == 0)
     -> flag_of(zero) == .Open {
@@ -32,8 +34,8 @@ public bump = function (
     (old, new = after) = atomic.read_modify_write(
         at,
         by = 1,
-        operation = .Add,
-        open = flag_open(equal(a = 0, b = 0, sign = .Unsigned, width = .Bits64), .Reflexivity),
+        operation = .Sum,
+        open = flag_open(is_zero(0), .Reflexivity),
     );
     (old, new = after)
 };

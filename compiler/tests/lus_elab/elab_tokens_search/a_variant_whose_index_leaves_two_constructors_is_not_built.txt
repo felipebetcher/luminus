@@ -1,7 +1,7 @@
 error[LUS4018]: there is no access here: no `Holds(full)` is in scope for `holds`
  --> main.lus:4:5
   |
-4 |     take_holds(full = full);
-  |     ^^^^^^^^^^^^^^^^^^^^^^^
+4 |     take_holds(full);
+  |     ^^^^^^^^^^^^^^^^
   = binder: holds
   = request: Holds(full)

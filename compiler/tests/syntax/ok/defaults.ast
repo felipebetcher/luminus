@@ -1,43 +1,43 @@
-(extern (pub) Region
+(external (public) Region
   (type
     (mark ghost
       (type))))
-(extern (pub) heap
+(external (public) heap
   (type
     (name Region)))
-(def (pub) Above
+(def (public) Above
   (mark ghost
     (type_def
       (ctor_decl Last
         (fields
           (binder n
             (type
-              (name Nat)))))
+              (name Natural)))))
       (ctor_decl More
         (fields
           (binder n
             (type
-              (name Nat)))
+              (name Natural)))
           (binder rest
             (type
               (self_type))))))))
-(def (pub) Part
+(def (public) Part
   (mark ghost
     (type_def
       (ctor_decl Whole
         (fields
           (binder n
             (type
-              (name Nat)))))
-      (ctor_decl Frac
+              (name Natural)))))
+      (ctor_decl Fraction
         (fields
           (binder whole
             (type
-              (name Nat)))
+              (name Natural)))
           (binder rest
             (type
               (name Above))))))))
-(extern (pub) Alloc
+(external (public) Allocation
   (type
     (function
       (binder T
@@ -46,7 +46,7 @@
       (binder at
         (type
           (call
-            (name Ref)
+            (name Pointer)
             (arg
               (name T)))))
       (binder by
@@ -62,20 +62,20 @@
       (result
         (mark tracked
           (type))))))
-(extern (pub) malloc
+(external (public) malloc
   (type
     (call
       (name Allocator)
       (arg
         (name heap)))))
-(def (pub) Bounded
+(def (public) Bounded
   (tuple_type
-    (binder len
+    (binder count
       (type
         (name u64)))
     (binder bound
       (type
-        (name Nat))
+        (name Natural))
       (default
         (call
           (name power_of_two)
@@ -84,15 +84,15 @@
     (binder fits
       (type
         (call
-          (name Lt)
+          (name NaturalLess)
           (arg
             (call
-              (name nat)
+              (name natural)
               (arg
-                (name len))))
+                (name count))))
           (arg
             (name bound)))))))
-(def (pub) Tagged
+(def (public) Tagged
   (type_def
     (params
       (binder T
@@ -115,8 +115,8 @@
               (arg
                 (name value))))
           (default
-            (ctor Refl)))))))
-(def (pub) walk
+            (ctor Reflexivity)))))))
+(def (public) walk
   (function
     (binder node
       (type
@@ -132,9 +132,9 @@
         (call
           (name Accessible)
           (arg
-            (name Nat))
+            (name Natural))
           (arg
-            (name Lt))
+            (name NaturalLess))
           (arg
             (call
               (name length)
@@ -142,7 +142,7 @@
                 (name rest))))))
       (default
         (call
-          (name nat_well_founded))))
+          (name every_natural_is_accessible))))
     (result
       (name u64))
     (body
@@ -156,7 +156,7 @@
                 (tail
                   (name node))))
             (branch
-              (ctor Cons
+              (ctor Prepend
                 (fields
                   (field_pat
                     (wildcard))
@@ -180,9 +180,9 @@
                             (name shorter)
                             (arg
                               (name tail))))))))))))))))
-(def (pub) reserve
+(def (public) reserve
   (function
-    (binder cap
+    (binder capacity
       (type
         (name u64)))
     (binder id
@@ -192,7 +192,7 @@
         (name heap)))
     (binder A
       (type
-        (const
+        (constant
           (call
             (name Allocator)
             (arg
@@ -204,10 +204,10 @@
     (body
       (block
         (tail
-          (name cap))))))
-(def (pub) twice
+          (name capacity))))))
+(def (public) twice
   (function
-    (binder cap
+    (binder capacity
       (type
         (name u64)))
     (binder items
@@ -225,12 +225,12 @@
           (call
             (name reserve)
             (arg
-              (name cap))))
+              (name capacity))))
         (let
           (name again)
           (call
             (name reserve)
-            (arg cap
+            (arg capacity
               (name once))
             (arg A
               (name malloc))))

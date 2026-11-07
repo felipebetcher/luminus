@@ -695,7 +695,7 @@ fn the_core_of_an_alloca_is_a_cell_and_its_end() {
         "{core}"
     );
     assert!(
-        core.contains("= end(alloca(count = n, T = u64).frame,"),
+        core.contains("= end(alloca(T = u64, count = n).frame,"),
         "{core}"
     );
     assert!(!core.contains("= alloca("), "{core}");
@@ -849,7 +849,8 @@ fn a_call_that_gives_an_array_in_an_erased_function_is_that_array() {
 /// loop of its fuel, and passes every key and every type unchanged
 /// (`lang.md` 2.15): `k = .Successor(k)` and a larger `T` are LUS6004 at the
 /// call, `k = k` is accepted by the checker and the kernel, and a key left
-/// out is not inferred.
+/// out is not inferred: it is LUS2054 at its declaration and LUS2002 at the
+/// call.
 fn a_function_with_an_inferred_measure_passes_its_keys_unchanged() {
     // `f` calls itself with the arguments of each case.
     let codes = |name: &str| {
@@ -861,7 +862,7 @@ fn a_function_with_an_inferred_measure_passes_its_keys_unchanged() {
     };
     assert_eq!(codes("key_kept"), Vec::<String>::new());
     assert_eq!(codes("key_grown"), vec!["LUS6004"]);
-    assert_eq!(codes("key_left_out"), vec!["LUS2002"]);
+    assert_eq!(codes("key_left_out"), vec!["LUS2002", "LUS2054"]);
     assert_eq!(codes("type_grown"), vec!["LUS6004"]);
 }
 

@@ -1,4 +1,9 @@
-ord = std.ord;
-public larger = function (x: u64, y: u64) -> u64 {
-    ord.fixed_integer_maximum(a = x, b = y, ord = .Ord(less = function (a, b) { a < b }, equal = function (a, b) { a == b }))
+public halved = function (x: u64) -> u64 {
+    quotient(
+        T = u64,
+        division = .Division(quotient = function (a, b, owes = _) { a / 2 }),
+        a = x,
+        b = 2,
+        owes = _,
+    )
 };

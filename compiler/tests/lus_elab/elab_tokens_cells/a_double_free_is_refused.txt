@@ -1,8 +1,8 @@
-error[LUS4018]: there is no access here: no `Access(cell, Uninit)` is in scope for `access`: `_'1.access` went to `deallocate` at line 8
+error[LUS4018]: there is no access here: no `Access(cell, Uninitialized)` is in scope for `access`: `_'1.access` went to `deallocate` at line 8
  --> main.lus:9:5
   |
 9 |     memory.deallocate(at = cell);
   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   = binder: access
-  = request: Access(cell, Uninit)
+  = request: Access(cell, Uninitialized)
   = went: `_'1.access` went to `deallocate` at line 8

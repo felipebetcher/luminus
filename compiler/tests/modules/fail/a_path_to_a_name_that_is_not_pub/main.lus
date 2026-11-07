@@ -1,4 +1,4 @@
 // A path from a root reaches the `public` names of the module only. `hidden`
 // is defined without `public`, so the path is LUS1005, at the name.
 
-size = case.array_list.hidden;   //~ ERROR LUS1005
+size = case.vec.hidden;   //~ ERROR LUS1005

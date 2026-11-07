@@ -14,14 +14,14 @@ use lus_kernel::{Offered, check_program_offered};
 /// A program of its own over the library of the repository: a type, a
 /// function that takes it apart, and one that calls it.
 const BIT: &str = "\
-pub Bit = * type { pub off, pub on };
-pub flip = function (b: Bit) -> Bit {
+public Bit = free type { public Off, public On };
+public flip = function (b: Bit) -> Bit {
     match b {
-        .off { .on }
-        .on { .off }
+        .Off { .On }
+        .On { .Off }
     }
 };
-pub one = function (b: Bit) -> Bit { flip(b) };
+public one = function (b: Bit) -> Bit { flip(b) };
 ";
 
 /// A map that moves no global: no verdict can be written through it.

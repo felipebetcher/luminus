@@ -1,7 +1,7 @@
-extern drop : function (at: Ref(u64), x: ghost u64, access: Access(u64, at, Init(u64, x), 1)) -> Unit
+external drop : function (at: Pointer(u64), x: ghost u64, access: Access(u64, at, Initialized(u64, x), 1)) -> Unit
 roles drop(at named, x implicit, access found)
 L0 : Type
-L0 = (at: Ref(u64), x: ghost u64, access: Access(u64, at, Init(u64, x), 1))
+L0 = (at: Pointer(u64), x: ghost u64, access: Access(u64, at, Initialized(u64, x), 1))
 L1 : Type
 L1 = (inner: L0)
 L2 : Type

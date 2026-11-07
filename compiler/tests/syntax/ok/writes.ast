@@ -1,15 +1,15 @@
-(def (pub) bump
+(def (public) bump
   (function
-    (binder buf
+    (binder buffer
       (type
         (call
-          (name Ref)
+          (name Pointer)
           (arg
             (name Buf)))))
     (binder cells
       (type
         (call
-          (name Ref)
+          (name Pointer)
           (arg
             (call
               (name Array)
@@ -20,14 +20,14 @@
     (binder p
       (type
         (call
-          (name Ref)
+          (name Pointer)
           (arg
             (name u64)))))
     (body
       (block
         (write
           (path
-            (name buf)
+            (name buffer)
             count)
           (number 1))
         (write
@@ -36,25 +36,25 @@
             (number 0))
           (number 2))
         (write
-          (deref
+          (dereference
             (name p))
           (number 3))
         (write
           (path
-            (deref
+            (dereference
               (index
                 (path
-                  (name buf)
+                  (name buffer)
                   rows)
                 (name i)))
             b)
           (call
             (name f)
             (arg
-              (name buf))
+              (name buffer))
             (arg n
               (number 1))))
         (write
           (name w)
           (address_of
-            (name buf)))))))
+            (name buffer)))))))

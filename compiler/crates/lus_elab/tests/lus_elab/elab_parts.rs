@@ -152,6 +152,6 @@ fn a_product_of_two_parts_is_shown_with_the_part_it_is_given() {
     ));
     assert_eq!(out.only().code.to_string(), "LUS3001");
     let text = out.field("counterexample");
-    assert!(text.contains("part_product(p, p) = "), "{text}");
+    assert!(text.contains("p * p = "), "{text}");
     assert!(text.contains("p = "), "{text}");
 }

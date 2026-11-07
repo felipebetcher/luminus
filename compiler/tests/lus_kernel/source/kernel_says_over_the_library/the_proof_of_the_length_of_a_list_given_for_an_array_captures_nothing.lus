@@ -1,4 +1,4 @@
 (Pointer, Access, Part) = std.memory;
 public external glue: function (T: linear Type, n: Natural, k: Natural, within: k <= n, front: ghost Array(T, k),
-    back: ghost Array(T, sub(n, k)), at: Pointer(Array(T, n)), part: Part)
-    -> (access: Access(at, append(front, back), part));
+    back: ghost Array(T, truncated_difference(n, k)), at: Pointer(Array(T, n)), part: Part)
+    -> (access: Access(at, append(front, back), part = part));

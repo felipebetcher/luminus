@@ -2,7 +2,7 @@ Unit erased : Type
 Unit = Unit
 Empty erased : Type
 Empty = Empty
-Not erased : function (P: Type) -> Type
+Not erased : function (P: Type) -> proposition Type
 roles Not(P positional)
 Not = function (P: Type) { function (proof: P) -> Empty; }
 absurd : function (T: Type, e: Empty) -> T
@@ -11,24 +11,27 @@ absurd = function (T: Type, e: Empty) { match e as _ return T { }; }
 Equal erased : function (T: Type, left: T, right: T) -> Type
 roles Equal(T implicit, left positional, right positional)
 Equal = function (T: Type, left: T, right: T) { Equal(T, left, right); }
-symmetry erased : function (T: Type, a: T, b: T, eq: Equal(T, a, b)) -> Equal(T, b, a)
-roles symmetry(T implicit, a implicit, b implicit, eq positional)
-symmetry = function (T: Type, a: T, b: T, eq: Equal(T, a, b)) { match eq as _ return Equal(T, b, a) { Refl with (_: ghost Equal(Equal(T, a, b), eq, Refl(T, a))) => Refl(T, b), }; }
+symmetry erased : function (T: Type, a: T, b: T, equal: Equal(T, a, b)) -> Equal(T, b, a)
+roles symmetry(T implicit, a implicit, b implicit, equal positional)
+symmetry = function (T: Type, a: T, b: T, equal: Equal(T, a, b)) { match equal as _ return Equal(T, b, a) { Reflexivity with (_: ghost Equal(Equal(T, a, b), equal, Reflexivity(T, a))) => Reflexivity(T, b), }; }
 transitivity erased : function (T: Type, a: T, b: T, c: T, ab: Equal(T, a, b), bc: Equal(T, b, c)) -> Equal(T, a, c)
 roles transitivity(T implicit, a implicit, b implicit, c implicit, ab positional, bc positional)
-transitivity = function (T: Type, a: T, b: T, c: T, ab: Equal(T, a, b), bc: Equal(T, b, c)) { match bc as _ return Equal(T, a, c) { Refl with (_: ghost Equal(Equal(T, b, c), bc, Refl(T, b))) => ab, }; }
-congruence erased : function (A: Type, B: Type, f: ghost function (x: A) -> B, a: A, b: A, eq: Equal(A, a, b)) -> Equal(B, f(a), f(b))
-roles congruence(A implicit, B implicit, f positional, a implicit, b implicit, eq positional)
-congruence = function (A: Type, B: Type, f: ghost function (x: A) -> B, a: A, b: A, eq: Equal(A, a, b)) { match eq as _ return Equal(B, f(a), f(b)) { Refl with (_: ghost Equal(Equal(A, a, b), eq, Refl(A, a))) => Refl(B, f(a)), }; }
-cast : function (T: Type, from: ghost T, to: ghost T, Family: function (x: T) -> Type, value: Family(from), eq: Equal(T, from, to)) -> Family(to)
-roles cast(T implicit, from implicit, to implicit, Family implicit, value named, eq implicit)
-cast = function (T: Type, from: ghost T, to: ghost T, Family: function (x: T) -> Type, value: Family(from), eq: Equal(T, from, to)) { cast({ _: T = from; Family(_); }, { _: T = to; Family(_); }, ap(function (_: T) { Family(_); }, from, to, eq), value); }
-congruence_with erased : function (H: Type, A: function (held: H) -> Type, B: function (held: H) -> Type, f: ghost function (held: H, x: A(held)) -> B(held), held: ghost H, a: A(held), b: A(held), eq: Equal(A(held), a, b)) -> Equal(B(held), f(held, a), f(held, b))
-roles congruence_with(H implicit, A positional, B positional, f positional, held positional, a implicit, b implicit, eq positional)
-congruence_with = function (H: Type, A: function (held: H) -> Type, B: function (held: H) -> Type, f: ghost function (held: H, x: A(held)) -> B(held), held: ghost H, a: A(held), b: A(held), eq: Equal(A(held), a, b)) { match eq as _ return Equal(B(held), f(held, a), f(held, b)) { Refl with (_: ghost Equal(Equal(A(held), a, b), eq, Refl(A(held), a))) => Refl(B(held), f(held, a)), }; }
-cast_with : function (H: Type, T: function (held: H) -> Type, Family: function (held: H, x: T(held)) -> Type, held: ghost H, from: ghost T(held), to: ghost T(held), value: Family(held, from), eq: Equal(T(held), from, to)) -> Family(held, to)
-roles cast_with(H implicit, T implicit, Family implicit, held implicit, from implicit, to implicit, value named, eq implicit)
-cast_with = function (H: Type, T: function (held: H) -> Type, Family: function (held: H, x: T(held)) -> Type, held: ghost H, from: ghost T(held), to: ghost T(held), value: Family(held, from), eq: Equal(T(held), from, to)) { cast({ _: T(held) = from; Family(held, _); }, { _: T(held) = to; Family(held, _); }, ap(function (_: (held'1: (held'1: H), _: (function (held'2: (held'2: H)) { T(held'2.held); })(held'1))) { (function (held'1: (held'1: H), _'1: T(held'1.held)) { Family(held'1.held, _'1); })(_.held, _._); }, ((held), from), ((held), to), (Refl((held'1: H), (held)), eq)), value); }
+transitivity = function (T: Type, a: T, b: T, c: T, ab: Equal(T, a, b), bc: Equal(T, b, c)) { match bc as _ return Equal(T, a, c) { Reflexivity with (_: ghost Equal(Equal(T, b, c), bc, Reflexivity(T, b))) => ab, }; }
+congruence erased : function (A: Type, B: Type, f: ghost function (x: A) -> B, a: A, b: A, equal: Equal(A, a, b)) -> Equal(B, f(a), f(b))
+roles congruence(A implicit, B implicit, f positional, a implicit, b implicit, equal positional)
+congruence = function (A: Type, B: Type, f: ghost function (x: A) -> B, a: A, b: A, equal: Equal(A, a, b)) { match equal as _ return Equal(B, f(a), f(b)) { Reflexivity with (_: ghost Equal(Equal(A, a, b), equal, Reflexivity(A, a))) => Reflexivity(B, f(a)), }; }
+cast : function (T: Type, from: ghost T, to: ghost T, Family: function (x: T) -> Type, value: Family(from), equal: Equal(T, from, to)) -> Family(to)
+roles cast(T implicit, from implicit, to implicit, Family written, value named, equal implicit)
+cast = function (T: Type, from: ghost T, to: ghost T, Family: function (x: T) -> Type, value: Family(from), equal: Equal(T, from, to)) { cast({ _: T = from; Family(_); }, { _: T = to; Family(_); }, ap(function (_: T) { Family(_); }, from, to, equal), value); }
+congruence_with erased : function (H: Type, A: function (held: H) -> Type, B: function (held: H) -> Type, f: ghost function (held: H, x: A(held)) -> B(held), held: ghost H, a: A(held), b: A(held), equal: Equal(A(held), a, b)) -> Equal(B(held), f(held, a), f(held, b))
+roles congruence_with(H implicit, A positional, B positional, f positional, held positional, a implicit, b implicit, equal positional)
+congruence_with = function (H: Type, A: function (held: H) -> Type, B: function (held: H) -> Type, f: ghost function (held: H, x: A(held)) -> B(held), held: ghost H, a: A(held), b: A(held), equal: Equal(A(held), a, b)) { match equal as _ return Equal(B(held), f(held, a), f(held, b)) { Reflexivity with (_: ghost Equal(Equal(A(held), a, b), equal, Reflexivity(A(held), a))) => Reflexivity(B(held), f(held, a)), }; }
+cast_with : function (H: Type, T: function (held: H) -> Type, Family: function (held: H, x: T(held)) -> Type, held: ghost H, from: ghost T(held), to: ghost T(held), value: Family(held, from), equal: Equal(T(held), from, to)) -> Family(held, to)
+roles cast_with(H written, T written, Family written, held written, from written, to written, value named, equal written)
+cast_with = function (H: Type, T: function (held: H) -> Type, Family: function (held: H, x: T(held)) -> Type, held: ghost H, from: ghost T(held), to: ghost T(held), value: Family(held, from), equal: Equal(T(held), from, to)) { cast({ _: T(held) = from; Family(held, _); }, { _: T(held) = to; Family(held, _); }, ap(function (_: (held'1: (held'1: H), _: (function (held'2: (held'2: H)) { T(held'2.held); })(held'1))) { (function (held'1: (held'1: H), _'1: T(held'1.held)) { Family(held'1.held, _'1); })(_.held, _._); }, ((held), from), ((held), to), (Reflexivity((held'1: H), (held)), equal)), value); }
+Computes erased : function (T: Type, from: T, to: T) -> proposition Type
+roles Computes(T implicit, from positional, to positional)
+Computes = function (T: Type, from: T, to: T) { Equal(T, from, to); }
 Option erased : function (T: Type) -> Type
 roles Option(T positional)
 Option = function (T: Type) { Option(T); }
@@ -43,53 +46,59 @@ roles Maybe(P positional)
 Maybe = function (P: ghost Type) { Maybe(P); }
 Bool erased : Type
 Bool = Bool
-extern Splits : function (T: Type) -> ghost Type
+external Splits : function (T: Type) -> ghost Type
 roles Splits(T positional)
-extern Objective : function (P: Type) -> ghost Type
+external Objective : function (P: Type) -> ghost Type
 roles Objective(P positional)
-extern Capturable : function (P: Type) -> ghost Type
+external Capturable : function (P: Type) -> ghost Type
 roles Capturable(P positional)
-extern NoMask : function (S: Type) -> ghost Type
+external NoMask : function (S: Type) -> ghost Type
 roles NoMask(S positional)
-Nat erased : Type
-Nat = Nat
-add erased : function (a: Nat, b: Nat) -> Nat
-roles add(a positional, b positional)
-add = function (a: Nat, b: Nat) { match a as _ return Nat { Zero with (_: ghost Equal(Nat, a, Zero)) => b, Succ(a1) with (_: ghost Equal(Nat, a, Succ(a1))) => Succ(add(a1, b)), }; }
-truncated_difference erased : function (a: Nat, b: Nat) -> Nat
+Quotient erased : function (T: Type, Related: function (a: T, b: T) -> proposition Type, objective: Objective(T)) -> Type
+roles Quotient(T implicit, Related positional, objective implicit)
+Quotient = function (T: Type, Related: function (a: T, b: T) -> proposition Type, objective: Objective(T)) { Quotient(T, Related, objective); }
+Equivalent erased : function (T: Type, Related: function (a: T, b: T) -> proposition Type, objective: Objective(T), a: T, b: T) -> Type
+roles Equivalent(T implicit, Related positional, objective implicit, a positional, b positional)
+Equivalent = function (T: Type, Related: function (a: T, b: T) -> proposition Type, objective: Objective(T), a: T, b: T) { Equivalent(T, Related, objective, a, b); }
+Natural erased : Type
+Natural = Natural
+natural_sum erased : function (a: Natural, b: Natural) -> Natural
+roles natural_sum(a positional, b positional)
+natural_sum = function (a: Natural, b: Natural) { match a as _ return Natural { Zero with (_: ghost Equal(Natural, a, Zero)) => b, Successor(a1) with (_: ghost Equal(Natural, a, Successor(a1))) => Successor(natural_sum(a1, b)), }; }
+truncated_difference erased : function (a: Natural, b: Natural) -> Natural
 roles truncated_difference(a positional, b positional)
-truncated_difference = function (a: Nat, b: Nat) { match b as _ return Nat { Zero with (_: ghost Equal(Nat, b, Zero)) => a, Succ(b1) with (_: ghost Equal(Nat, b, Succ(b1))) => match a as _'1 return Nat { Zero with (_'1: ghost Equal(Nat, a, Zero)) => Zero, Succ(a1) with (_'1: ghost Equal(Nat, a, Succ(a1))) => truncated_difference(a1, b1), }, }; }
-half erased : function (n: Nat) -> Nat
+truncated_difference = function (a: Natural, b: Natural) { match b as _ return Natural { Zero with (_: ghost Equal(Natural, b, Zero)) => a, Successor(b1) with (_: ghost Equal(Natural, b, Successor(b1))) => match a as _'1 return Natural { Zero with (_'1: ghost Equal(Natural, a, Zero)) => Zero, Successor(a1) with (_'1: ghost Equal(Natural, a, Successor(a1))) => truncated_difference(a1, b1), }, }; }
+half erased : function (n: Natural) -> Natural
 roles half(n positional)
-half = function (n: Nat) { match n as _ return Nat { Zero with (_: ghost Equal(Nat, n, Zero)) => Zero, Succ(n1) with (_: ghost Equal(Nat, n, Succ(n1))) => match n1 as _'1 return Nat { Zero with (_'1: ghost Equal(Nat, n1, Zero)) => Zero, Succ(n2) with (_'1: ghost Equal(Nat, n1, Succ(n2))) => Succ(half(n2)), }, }; }
-power_of_two erased : function (w: Nat) -> Nat
+half = function (n: Natural) { match n as _ return Natural { Zero with (_: ghost Equal(Natural, n, Zero)) => Zero, Successor(n1) with (_: ghost Equal(Natural, n, Successor(n1))) => match n1 as _'1 return Natural { Zero with (_'1: ghost Equal(Natural, n1, Zero)) => Zero, Successor(n2) with (_'1: ghost Equal(Natural, n1, Successor(n2))) => Successor(half(n2)), }, }; }
+power_of_two erased : function (w: Natural) -> Natural
 roles power_of_two(w positional)
-power_of_two = function (w: Nat) { match w as _ return Nat { Zero with (_: ghost Equal(Nat, w, Zero)) => 1, Succ(w1) with (_: ghost Equal(Nat, w, Succ(w1))) => add(power_of_two(w1), power_of_two(w1)), }; }
-mul erased : function (a: Nat, b: Nat) -> Nat
-roles mul(a positional, b positional)
-mul = function (a: Nat, b: Nat) { match a as _ return Nat { Zero with (_: ghost Equal(Nat, a, Zero)) => Zero, Succ(a1) with (_: ghost Equal(Nat, a, Succ(a1))) => add(b, mul(a1, b)), }; }
-div_count erased : function (a: Nat, d: Nat, q: Nat, u: Nat) -> Nat
-roles div_count(a positional, d positional, q positional, u positional)
-div_count = function (a: Nat, d: Nat, q: Nat, u: Nat) { match a as _ return Nat { Zero with (_: ghost Equal(Nat, a, Zero)) => q, Succ(a1) with (_: ghost Equal(Nat, a, Succ(a1))) => match u as _'1 return Nat { Zero with (_'1: ghost Equal(Nat, u, Zero)) => div_count(a1, d, Succ(q), d), Succ(u1) with (_'1: ghost Equal(Nat, u, Succ(u1))) => div_count(a1, d, q, u1), }, }; }
-rem_count erased : function (a: Nat, d: Nat, u: Nat) -> Nat
-roles rem_count(a positional, d positional, u positional)
-rem_count = function (a: Nat, d: Nat, u: Nat) { match a as _ return Nat { Zero with (_: ghost Equal(Nat, a, Zero)) => u, Succ(a1) with (_: ghost Equal(Nat, a, Succ(a1))) => match u as _'1 return Nat { Zero with (_'1: ghost Equal(Nat, u, Zero)) => rem_count(a1, d, d), Succ(u1) with (_'1: ghost Equal(Nat, u, Succ(u1))) => rem_count(a1, d, u1), }, }; }
-nat_total_quotient erased : function (a: Nat, b: Nat) -> Nat
-roles nat_total_quotient(a positional, b positional)
-nat_total_quotient = function (a: Nat, b: Nat) { match b as _ return Nat { Zero with (_: ghost Equal(Nat, b, Zero)) => Zero, Succ(d) with (_: ghost Equal(Nat, b, Succ(d))) => div_count(a, d, Zero, d), }; }
-nat_total_remainder erased : function (a: Nat, b: Nat) -> Nat
-roles nat_total_remainder(a positional, b positional)
-nat_total_remainder = function (a: Nat, b: Nat) { match b as _ return Nat { Zero with (_: ghost Equal(Nat, b, Zero)) => a, Succ(d) with (_: ghost Equal(Nat, b, Succ(d))) => truncated_difference(d, rem_count(a, d, d)), }; }
+power_of_two = function (w: Natural) { match w as _ return Natural { Zero with (_: ghost Equal(Natural, w, Zero)) => 1, Successor(w1) with (_: ghost Equal(Natural, w, Successor(w1))) => natural_sum(power_of_two(w1), power_of_two(w1)), }; }
+natural_product erased : function (a: Natural, b: Natural) -> Natural
+roles natural_product(a positional, b positional)
+natural_product = function (a: Natural, b: Natural) { match a as _ return Natural { Zero with (_: ghost Equal(Natural, a, Zero)) => Zero, Successor(a1) with (_: ghost Equal(Natural, a, Successor(a1))) => natural_sum(b, natural_product(a1, b)), }; }
+quotient_count erased : function (a: Natural, d: Natural, q: Natural, u: Natural) -> Natural
+roles quotient_count(a positional, d positional, q positional, u positional)
+quotient_count = function (a: Natural, d: Natural, q: Natural, u: Natural) { match a as _ return Natural { Zero with (_: ghost Equal(Natural, a, Zero)) => q, Successor(a1) with (_: ghost Equal(Natural, a, Successor(a1))) => match u as _'1 return Natural { Zero with (_'1: ghost Equal(Natural, u, Zero)) => quotient_count(a1, d, Successor(q), d), Successor(u1) with (_'1: ghost Equal(Natural, u, Successor(u1))) => quotient_count(a1, d, q, u1), }, }; }
+remainder_count erased : function (a: Natural, d: Natural, u: Natural) -> Natural
+roles remainder_count(a positional, d positional, u positional)
+remainder_count = function (a: Natural, d: Natural, u: Natural) { match a as _ return Natural { Zero with (_: ghost Equal(Natural, a, Zero)) => u, Successor(a1) with (_: ghost Equal(Natural, a, Successor(a1))) => match u as _'1 return Natural { Zero with (_'1: ghost Equal(Natural, u, Zero)) => remainder_count(a1, d, d), Successor(u1) with (_'1: ghost Equal(Natural, u, Successor(u1))) => remainder_count(a1, d, u1), }, }; }
+natural_total_quotient erased : function (a: Natural, b: Natural) -> Natural
+roles natural_total_quotient(a positional, b positional)
+natural_total_quotient = function (a: Natural, b: Natural) { match b as _ return Natural { Zero with (_: ghost Equal(Natural, b, Zero)) => Zero, Successor(d) with (_: ghost Equal(Natural, b, Successor(d))) => quotient_count(a, d, Zero, d), }; }
+natural_total_remainder erased : function (a: Natural, b: Natural) -> Natural
+roles natural_total_remainder(a positional, b positional)
+natural_total_remainder = function (a: Natural, b: Natural) { match b as _ return Natural { Zero with (_: ghost Equal(Natural, b, Zero)) => a, Successor(d) with (_: ghost Equal(Natural, b, Successor(d))) => truncated_difference(d, remainder_count(a, d, d)), }; }
 Bitwise erased : Type
 Bitwise = Bitwise
-bit erased : function (op: Bitwise, a: Nat, b: Nat) -> Nat
-roles bit(op positional, a positional, b positional)
-bit = function (op: Bitwise, a: Nat, b: Nat) { match op as _ return Nat { And with (_: ghost Equal(Bitwise, op, And)) => match a as _'1 return Nat { Zero with (_'1: ghost Equal(Nat, a, Zero)) => Zero, Succ(_'1) with (_'2: ghost Equal(Nat, a, Succ(_'1))) => b, }, Or with (_: ghost Equal(Bitwise, op, Or)) => match a as _'1 return Nat { Zero with (_'1: ghost Equal(Nat, a, Zero)) => b, Succ(_'1) with (_'2: ghost Equal(Nat, a, Succ(_'1))) => 1, }, Xor with (_: ghost Equal(Bitwise, op, Xor)) => match a as _'1 return Nat { Zero with (_'1: ghost Equal(Nat, a, Zero)) => b, Succ(_'1) with (_'2: ghost Equal(Nat, a, Succ(_'1))) => truncated_difference(1, b), }, }; }
-bitwise erased : function (op: Bitwise, w: Nat, a: Nat, b: Nat) -> Nat
-roles bitwise(op positional, w positional, a positional, b positional)
-bitwise = function (op: Bitwise, w: Nat, a: Nat, b: Nat) { match w as _ return Nat { Zero with (_: ghost Equal(Nat, w, Zero)) => Zero, Succ(w1) with (_: ghost Equal(Nat, w, Succ(w1))) => { rest: Nat = bitwise(op, w1, half(a), half(b)); add(bit(op, nat_total_remainder(a, 2), nat_total_remainder(b, 2)), add(rest, rest)); }, }; }
+bit erased : function (operation: Bitwise, a: Natural, b: Natural) -> Natural
+roles bit(operation positional, a positional, b positional)
+bit = function (operation: Bitwise, a: Natural, b: Natural) { match operation as _ return Natural { And with (_: ghost Equal(Bitwise, operation, And)) => match a as _'1 return Natural { Zero with (_'1: ghost Equal(Natural, a, Zero)) => Zero, Successor(_'1) with (_'2: ghost Equal(Natural, a, Successor(_'1))) => b, }, Or with (_: ghost Equal(Bitwise, operation, Or)) => match a as _'1 return Natural { Zero with (_'1: ghost Equal(Natural, a, Zero)) => b, Successor(_'1) with (_'2: ghost Equal(Natural, a, Successor(_'1))) => 1, }, Xor with (_: ghost Equal(Bitwise, operation, Xor)) => match a as _'1 return Natural { Zero with (_'1: ghost Equal(Natural, a, Zero)) => b, Successor(_'1) with (_'2: ghost Equal(Natural, a, Successor(_'1))) => truncated_difference(1, b), }, }; }
+bitwise erased : function (operation: Bitwise, w: Natural, a: Natural, b: Natural) -> Natural
+roles bitwise(operation positional, w positional, a positional, b positional)
+bitwise = function (operation: Bitwise, w: Natural, a: Natural, b: Natural) { match w as _ return Natural { Zero with (_: ghost Equal(Natural, w, Zero)) => Zero, Successor(w1) with (_: ghost Equal(Natural, w, Successor(w1))) => { rest: Natural = bitwise(operation, w1, half(a), half(b)); natural_sum(bit(operation, natural_total_remainder(a, 2), natural_total_remainder(b, 2)), natural_sum(rest, rest)); }, }; }
 roles Unit.Unit()
-roles Equal.Refl()
+roles Equal.Reflexivity()
 roles Option.None()
 roles Option.Some(value named)
 roles Result.Ok(value named)
@@ -100,8 +109,13 @@ roles Maybe.Yes(proof implicit)
 roles Maybe.No()
 roles Bool.Yes()
 roles Bool.No()
-roles Nat.Zero()
-roles Nat.Succ(pred positional)
+roles Quotient.Class(value named)
+roles Equivalent.Step(x implicit, y implicit, related positional)
+roles Equivalent.Same(x implicit)
+roles Equivalent.Back(x implicit, y implicit, forth positional)
+roles Equivalent.Through(x implicit, y implicit, z implicit, first positional, then positional)
+roles Natural.Zero()
+roles Natural.Successor(predecessor positional)
 roles Bitwise.And()
 roles Bitwise.Or()
 roles Bitwise.Xor()

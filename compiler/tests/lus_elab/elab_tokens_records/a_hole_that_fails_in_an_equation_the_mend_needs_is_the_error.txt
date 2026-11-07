@@ -1,8 +1,8 @@
 error[LUS3001]: an arithmetic hole fails: this hole has to prove `index < length(held.items)`, and these numbers break it
-  --> main.lus:20:91
+  --> main.lus:20:140
    |
-20 |     stored = set_nth_append(held.items, [.Uninit; truncated_difference(held.cap, held.len)], index, value, _);
-   |                                                                                           ^
+20 |     stored = update_inside_items_sets_element(held.items, [.Uninitialized; truncated_difference(held.capacity, held.count)], index, value, _);
+   |                                                                                                                                            ^
    = goal: index < length(held.items)
-   = hypotheses: held.self.len_ok, held.self.cap_ok, in_cap, same_len, the steps of the contents on `length(set_nth(held.items, index, value))`
-   = counterexample: nat(held.len) = 0, length(held.items) = 0, nat(held.cap) = 1, nat(index) = 0, length(set_nth(held.items, index, value)) = 0
+   = hypotheses: held.self.length_ok, held.self.capacity_ok, in_cap, same_length, the steps of the contents on `length(set_nth(held.items, index, value))`
+   = counterexample: natural(held.count) = 0, length(held.items) = 0, natural(held.capacity) = 1, natural(index) = 0, length(set_nth(held.items, index, value)) = 0

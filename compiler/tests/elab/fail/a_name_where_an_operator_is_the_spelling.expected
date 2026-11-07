@@ -1,81 +1,46 @@
-error[LUS2046]: a name written where an operator is the spelling: write `n + mul(k, 2)`: `+` is the spelling of `add(n, mul(k, 2))`
-  --> compiler/tests/elab/fail/a_name_where_an_operator_is_the_spelling/main.lus:11:5
+error[LUS2046]: a second spelling of what an operator, a name or the table writes: write `x == y`: `==` is the spelling of `Equal(x, y)`
+  --> compiler/tests/elab/fail/a_name_where_an_operator_is_the_spelling/main.lus:12:26
    |
-11 |     add(n, mul(k, 2))   //~ ERROR LUS2046
-   |     ^^^^^^^^^^^^^^^^^
-   = operator: +
-   = replacement: n + mul(k, 2)
-
-error[LUS2046]: a name written where an operator is the spelling: write `k * 2`: `*` is the spelling of `mul(k, 2)`
-  --> compiler/tests/elab/fail/a_name_where_an_operator_is_the_spelling/main.lus:11:12
-   |
-11 |     add(n, mul(k, 2))   //~ ERROR LUS2046
-   |            ^^^^^^^^^
-   = operator: *
-   = replacement: k * 2
-
-error[LUS2046]: a name written where an operator is the spelling: write `nat(i) < n`: `<` is the spelling of `Lt(nat(i), n)`
-  --> compiler/tests/elab/fail/a_name_where_an_operator_is_the_spelling/main.lus:15:27
-   |
-15 |                    below: Lt(nat(i), n),   //~ ERROR LUS2046
-   |                           ^^^^^^^^^^^^^
-   = operator: <
-   = replacement: nat(i) < n
-
-error[LUS2046]: a name written where an operator is the spelling: write `x == y`: `==` is the spelling of `Equal(x, y)`
-  --> compiler/tests/elab/fail/a_name_where_an_operator_is_the_spelling/main.lus:16:26
-   |
-16 |                    same: Equal(x, y),   //~ ERROR LUS2046
+12 |                    same: Equal(x, y),   //~ ERROR LUS2046
    |                          ^^^^^^^^^^^
    = operator: ==
    = replacement: x == y
+   = edit: compiler/tests/elab/fail/a_name_where_an_operator_is_the_spelling/main.lus:12:26: replace `Equal(x, y)` with `x == y`
 
-error[LUS2046]: a name written where an operator is the spelling: write `x != y`: `!=` is the spelling of `Not(Equal(x, y))`
-  --> compiler/tests/elab/fail/a_name_where_an_operator_is_the_spelling/main.lus:17:27
+error[LUS2046]: a second spelling of what an operator, a name or the table writes: write `x != y`: `!=` is the spelling of `Not(Equal(x, y))`
+  --> compiler/tests/elab/fail/a_name_where_an_operator_is_the_spelling/main.lus:13:27
    |
-17 |                    apart: Not(Equal(x, y))) -> u64 {   //~ ERROR LUS2046
+13 |                    apart: Not(Equal(x, y))) -> u64 {   //~ ERROR LUS2046
    |                           ^^^^^^^^^^^^^^^^
    = operator: !=
    = replacement: x != y
+   = edit: compiler/tests/elab/fail/a_name_where_an_operator_is_the_spelling/main.lus:13:27: replace `Not(Equal(x, y))` with `x != y`
 
-error[LUS2046]: a name written where an operator is the spelling: write `i`: `<` reads `i` by `nat`
-  --> compiler/tests/elab/fail/a_name_where_an_operator_is_the_spelling/main.lus:21:41
+error[LUS2046]: a second spelling of what an operator, a name or the table writes: write `i`: `<` reads `i` by `natural`
+  --> compiler/tests/elab/fail/a_name_where_an_operator_is_the_spelling/main.lus:17:45
    |
-21 | read = function (i: u64, n: Nat, below: nat(i) < n) -> u64 {   //~ ERROR LUS2046
-   |                                         ^^^^^^
-   = reads: nat
+17 | read = function (i: u64, n: Natural, below: natural(i) < n) -> u64 {   //~ ERROR LUS2046
+   |                                             ^^^^^^^^^^
+   = reads: natural
    = replacement: i
    = operator: <
+   = edit: compiler/tests/elab/fail/a_name_where_an_operator_is_the_spelling/main.lus:17:45: replace `natural(i)` with `i`
 
-error[LUS2046]: a name written where an operator is the spelling: write `cap`: where a `Nat` is expected, `cap` is read by `nat`
-  --> compiler/tests/elab/fail/a_name_where_an_operator_is_the_spelling/main.lus:28:38
+error[LUS2046]: a second spelling of what an operator, a name or the table writes: write `capacity`: where a `Natural` is expected, `capacity` is read by `natural`
+  --> compiler/tests/elab/fail/a_name_where_an_operator_is_the_spelling/main.lus:23:45
    |
-28 |                    buf: Ref(Array(T, nat(cap))),   //~ ERROR LUS2046
-   |                                      ^^^^^^^^
-   = reads: nat
-   = replacement: cap
+23 |                    buffer: Pointer(Array(T, natural(capacity)))) -> Integer {   //~ ERROR LUS2046
+   |                                             ^^^^^^^^^^^^^^^^^
+   = reads: natural
+   = replacement: capacity
+   = edit: compiler/tests/elab/fail/a_name_where_an_operator_is_the_spelling/main.lus:23:45: replace `natural(capacity)` with `capacity`
 
-error[LUS2046]: a name written where an operator is the spelling: write `p < q`: `<` is the spelling of `PartLt(p, q)`
-  --> compiler/tests/elab/fail/a_name_where_an_operator_is_the_spelling/main.lus:29:27
+error[LUS2046]: a second spelling of what an operator, a name or the table writes: write `k`: where an `Integer` is expected, `k` is read by `integer`
+  --> compiler/tests/elab/fail/a_name_where_an_operator_is_the_spelling/main.lus:24:5
    |
-29 |                    below: PartLt(p, q),   //~ ERROR LUS2046
-   |                           ^^^^^^^^^^^^
-   = operator: <
-   = replacement: p < q
-
-error[LUS2046]: a name written where an operator is the spelling: write `q <= 1`: `<=` is the spelling of `PartLe(q, 1)`
-  --> compiler/tests/elab/fail/a_name_where_an_operator_is_the_spelling/main.lus:30:26
-   |
-30 |                    most: PartLe(q, 1)) -> Int {   //~ ERROR LUS2046
-   |                          ^^^^^^^^^^^^
-   = operator: <=
-   = replacement: q <= 1
-
-error[LUS2046]: a name written where an operator is the spelling: write `k`: where an `Int` is expected, `k` is read by `int`
-  --> compiler/tests/elab/fail/a_name_where_an_operator_is_the_spelling/main.lus:31:5
-   |
-31 |     int(k)   //~ ERROR LUS2046
-   |     ^^^^^^
-   = reads: int
+24 |     integer(k)   //~ ERROR LUS2046
+   |     ^^^^^^^^^^
+   = reads: integer
    = replacement: k
-10 errors
+   = edit: compiler/tests/elab/fail/a_name_where_an_operator_is_the_spelling/main.lus:24:5: replace `integer(k)` with `k`
+5 errors

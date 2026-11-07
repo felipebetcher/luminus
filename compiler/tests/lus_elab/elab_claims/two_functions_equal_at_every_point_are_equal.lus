@@ -2,7 +2,7 @@ memory = std.memory;
 (Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
 (Event, Host, Text, puts) = std.effects;
 add_zero = function (x: Natural = _) -> x + 0 == x {
-match x { .Zero { .Reflexivity } .Successor(y) { cong(function (n) { Natural.Successor(n) }, self(x = y)) } }
+match x { .Zero { .Reflexivity } .Successor(y) { congruence(function (n) { Natural.Successor(n) }, self()) } }
 };
 plus_zero = function (x: Natural) -> Natural { x + 0 };
 same = function (x: Natural) -> Natural { x };

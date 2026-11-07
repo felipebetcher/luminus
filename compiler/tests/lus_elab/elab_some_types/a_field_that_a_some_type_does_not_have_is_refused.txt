@@ -5,4 +5,4 @@ error[LUS2011]: a value has no such field: this value has no field `nothing`: it
   |                 ^^^^^^^
   = name: nothing
   = type: Shelf(T = u64)
-  = fields: items, len, len_ok
+  = fields: items, count, length_ok

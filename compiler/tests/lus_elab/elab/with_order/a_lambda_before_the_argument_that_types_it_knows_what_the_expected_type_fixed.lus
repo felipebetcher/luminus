@@ -3,4 +3,4 @@ public external xs: List(Natural);
 public external ys: List(Natural);
 public external same: xs == ys;
 public both: Equal(.Prepend(head, xs), .Prepend(head, ys), T = List(Natural))
-    = cong(function (x) { .Prepend(head, x) }, same);
+    = congruence(function (x) { .Prepend(head, x) }, same);

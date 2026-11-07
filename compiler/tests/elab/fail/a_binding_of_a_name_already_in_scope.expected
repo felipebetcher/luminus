@@ -1,7 +1,8 @@
-error[LUS2032]: a binding takes a name already in scope: `n` already exists: write `mut n = e`
+error[LUS2032]: a binding takes a name already in scope: `n` already exists: write `mutable n = e`
  --> compiler/tests/elab/fail/a_binding_of_a_name_already_in_scope/main.lus:5:5
   |
-5 |     n = .Succ(n);   //~ ERROR LUS2032
+5 |     n = .Successor(n);   //~ ERROR LUS2032
   |     ^
   = name: n
+  = edit: compiler/tests/elab/fail/a_binding_of_a_name_already_in_scope/main.lus:5:5: insert `mutable `
 1 error

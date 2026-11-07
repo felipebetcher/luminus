@@ -6,5 +6,5 @@ public get = function (T: free Type, solid: Solid(T), items: List(T), spare: Nat
                     i: u64, inside: i < length(items))
     -> (got: T, same: got == nth(items, i, inside), read = _) {
     v = values[i];
-    (got = v, same = element_ignores_bound_proof(items, i, _, inside))
+    (got = v, same = .Reflexivity)
 };

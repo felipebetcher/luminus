@@ -1,7 +1,7 @@
 error[LUS3002]: an equality hole fails: this hole has to prove `bytes.whole(Record(Erased(Field(0, Scalar(Number(No), 1, 1), End)), 1, 1))` equal to `Yes`
   --> main.lus:17:5
    |
-17 |     (at = bytes.value_at(raw, T = Counted))
+17 |     (at = bytes.value_at(T = Counted, raw))
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = left: bytes.whole(Record(Erased(Field(0, Scalar(Number(No), 1, 1), End)), 1, 1))
    = right: Yes

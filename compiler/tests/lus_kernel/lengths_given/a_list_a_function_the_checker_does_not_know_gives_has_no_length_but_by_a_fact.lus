@@ -1,7 +1,7 @@
 memory = std.memory;
 (Pointer, Part, Access, Region, heap) = std.memory;
-(Keeper, Rack, Point, odd, plain) = std.shelf;
-public external shuffle: function (T: Type, items: List(T)) -> List(T);
+(Keeper, Rack, Point, odd, plain) = fixture.shelf;
+public external shuffle: function (T: Type = _, items: List(T)) -> List(T);
 public external f: function (T: linear Type, n: Natural, cells: List(Content(T)),
     whole: length(cells) == n, same: length(shuffle(cells)) == n, at: Pointer(Array(T, n)),
     access: Access(at, shuffle(cells))) -> (access);

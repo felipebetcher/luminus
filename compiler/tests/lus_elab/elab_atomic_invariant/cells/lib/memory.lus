@@ -6,9 +6,9 @@ public external Access: function (T: Type = _, at: Pointer(T), content: Content(
 public Piece = ghost type { public Piece(T: tracked Type = _, token: ghost T) };
 public external Shell: function (T: Type = _, at: Pointer(T), content: Content(T), part: Part = 1, taken: List(Piece) = .Nil)
     -> tracked Type;
-public external write: function (T: linear Type, at: Pointer(T), access: Access(at, .Uninitialized), value: T)
+public external write: function (T: linear Type = _, at: Pointer(T), access: Access(at, .Uninitialized) = _, value: T)
     -> (access: Access(at, value));
-public external forget: tracked function (T: free Type, at: Pointer(T), content: Content(T),
-    access: Access(at, content)) -> (access: Access(at, .Uninitialized));
-public external peek: function (at: Pointer(u64), held: ghost u64, part: Part,
-    access: Access(at, held, part)) -> (count: u64, access);
+public external forget: tracked function (T: free Type = _, at: Pointer(T), content: Content(T) = _,
+    access: Access(at, content) = _) -> (access: Access(at, .Uninitialized));
+public external peek: function (at: Pointer(u64), held: ghost u64 = _, part: Part = _,
+    access: Access(at, held, part = part) = _) -> (count: u64, access);

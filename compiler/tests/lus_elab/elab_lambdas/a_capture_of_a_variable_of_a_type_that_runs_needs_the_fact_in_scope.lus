@@ -1,6 +1,6 @@
 (Natural, Equal, Objective) = std.prelude;
 (u64, natural_sum) = std.fixed_integers;
-(View, Token, Fact, In, ViewLe, At, at_elimination, at_step) = std.atomic;
+(View, Token, Fact, In, ViewLessOrEqual, At, at_elimination, at_step) = std.atomic;
 (Inside, family, apply, run, lemma, Sealed, Open) = std.atomic;
 copied = tracked function (T: free Type, head: ghost T, v: View, w: View,
     stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w) = _) {

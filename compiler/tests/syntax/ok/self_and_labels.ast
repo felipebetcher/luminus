@@ -1,22 +1,22 @@
-(def (pub) Nat
+(def (public) Natural
   (mark ghost
     (type_def
       (ctor_decl Zero)
-      (ctor_decl Succ
+      (ctor_decl Successor
         (fields
           (binder n
             (type
               (self_type))))))))
-(def (pub) add
+(def (public) natural_sum
   (function
     (binder a
       (type
-        (name Nat)))
+        (name Natural)))
     (binder b
       (type
-        (name Nat)))
+        (name Natural)))
     (result
-      (name Nat))
+      (name Natural))
     (body
       (block
         (tail
@@ -28,14 +28,14 @@
                 (tail
                   (name b))))
             (branch
-              (ctor Succ
+              (ctor Successor
                 (fields
                   (field_pat
                     (name n))))
               (block
                 (tail
                   (call
-                    (ctor Succ)
+                    (ctor Successor)
                     (arg
                       (call
                         (self_fn)
@@ -43,7 +43,7 @@
                           (name n))
                         (arg
                           (name b))))))))))))))
-(def (pub) Tree
+(def (public) Tree
   (type_def
     (label Tree)
     (params
@@ -60,7 +60,7 @@
           (type
             (type_def
               (ctor_decl Nil)
-              (ctor_decl Cons
+              (ctor_decl Prepend
                 (fields
                   (binder first
                     (type
@@ -71,14 +71,14 @@
                   (binder rest
                     (type
                       (self_type))))))))))))
-(def (pub) half
+(def (public) half
   (function
     (label outer)
     (binder n
       (type
-        (name Nat)))
+        (name Natural)))
     (result
-      (name Nat))
+      (name Natural))
     (body
       (block
         (let
@@ -86,9 +86,9 @@
           (function
             (binder m
               (type
-                (name Nat)))
+                (name Natural)))
             (result
-              (name Nat))
+              (name Natural))
             (body
               (block
                 (tail
@@ -100,7 +100,7 @@
                         (tail
                           (ctor Zero))))
                     (branch
-                      (ctor Succ
+                      (ctor Successor
                         (fields
                           (field_pat
                             (name k))))
@@ -119,7 +119,7 @@
                 (tail
                   (ctor Zero))))
             (branch
-              (ctor Succ
+              (ctor Successor
                 (fields
                   (field_pat
                     (name k))))
@@ -129,7 +129,7 @@
                     (name step)
                     (arg
                       (name k))))))))))))
-(def (pub) find
+(def (public) find
   (function
     (binder n
       (type

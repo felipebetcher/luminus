@@ -1,8 +1,8 @@
 error[LUS1004]: unknown name: `aux` has no `valu`
- --> compiler/tests/elab/fail/an_unknown_name_of_a_module/main.lus:7:16
+ --> compiler/tests/elab/fail/an_unknown_name_of_a_module/main.lus:7:20
   |
-7 | bad: Nat = aux.valu;   //~ ERROR LUS1004
-  |                ^^^^
+7 | bad: Natural = aux.valu;   //~ ERROR LUS1004
+  |                    ^^^^
   = name: valu
   = where: case.aux
   = closest: value

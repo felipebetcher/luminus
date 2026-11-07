@@ -1,5 +1,5 @@
 D = ghost type { D(a: Natural, b: Natural = .Zero) };
-f = function (d: D) -> Natural {
+f = ghost function (d: D) -> Natural {
     .D(x) = d;
     .Zero
 };

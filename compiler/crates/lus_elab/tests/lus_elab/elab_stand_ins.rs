@@ -234,7 +234,7 @@ fn a_block_with_no_tail_is_unit() {
         )),
         vec![(
             "LUS2012".to_string(),
-            "`P` is expected here: natural_sum an expression after the binding".to_string()
+            "`P` is expected here: add an expression after the binding".to_string()
         )]
     );
 }
@@ -259,7 +259,7 @@ fn a_function_with_no_arrow_returns_unit() {
         )),
         vec![(
             "LUS2027".to_string(),
-            "this is a `P`: natural_sum a `;`, or write `-> T` on the function".to_string()
+            "this is a `P`: add a `;`, or write `-> T` on the function".to_string()
         )]
     );
 }

@@ -36,7 +36,7 @@ peek = function (p: Part, q: Part, one: Device(BLOCK.status.pointer, part = p), 
     (status, data = block.data)
 };
 
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     fourth = device.read(at = REGS[3].pointer).got;
     (piece) = memory.slice(at = REGS, from = 2, count = 4);
     middle = device.read(at = piece).got;

@@ -1,18 +1,18 @@
 error[LUS2001]: type mismatch: expected `left == right`, found `left == left`
- --> main.lus:6:29
+ --> main.lus:6:35
   |
-6 | pub same: Equal(left, right) = .Refl;
-  |                             ^^^^^
+6 | public same: Equal(left, right) = .Reflexivity;
+  |                                   ^^^^^^^^^^^^
   = expected: left == right
   = found: left == left
   = difference: at = argument 2, expected = right, found = left
 note: the equation section 3.4 could not prove: `left == right`
- --> main.lus:6:29
+ --> main.lus:6:35
 note: this hole has to prove `left` equal to `right`
- --> main.lus:6:29
+ --> main.lus:6:35
 note: left: left
- --> main.lus:6:29
+ --> main.lus:6:35
 note: right: right
- --> main.lus:6:29
+ --> main.lus:6:35
 note: difference: at = the whole type, left = left, right = right
- --> main.lus:6:29
+ --> main.lus:6:35

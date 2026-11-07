@@ -3,8 +3,8 @@ public Empty = proposition type { };
 public Not = function (P: Type) -> Type {
     function (proof: P) -> Empty
 };
-public absurd = function (T: Type, e: Empty) -> T { match e { } };
-public Equal = proposition type (T: Type, left: T, right: T) {
+public absurd = function (T: Type = _, e: Empty = _) -> T { match e { } };
+public Equal = proposition type (T: Type = _, left: T, right: T) {
     public Reflexivity: Self(left, left),
 };
 public Option = type (T: Type) {
@@ -12,7 +12,7 @@ public Option = type (T: Type) {
     public Some(value: T),
 };
 public Decision = free type (P: ghost Type) {
-    public Yes(proof: P),
+    public Yes(proof: P = _),
     public No(refutation: Not(P)),
 };
 public Natural = type {
@@ -25,7 +25,7 @@ public natural_sum = function (a: Natural, b: Natural) -> Natural {
         .Successor(a1) { .Successor(self(a1, b)) }
     }
 };
-public sub = function (a: Natural, b: Natural) -> Natural {
+public truncated_difference = function (a: Natural, b: Natural) -> Natural {
     match b {
         .Zero { a }
         .Successor(b1) {
@@ -65,41 +65,41 @@ public List = ghost type (T: Type) {
     public Nil,
     public Prepend(head: T, tail: Self(T)),
 };
-public length = function (T: Type, items: List(T)) -> Natural {
+public length = function (T: Type = _, items: List(T)) -> Natural {
     match items {
         .Nil { .Zero }
         .Prepend(_, tail) { .Successor(self(tail)) }
     }
 };
-public replicate = function (T: Type, count: Natural, item: T) -> List(T) {
+public replicate = function (T: Type = _, count: Natural, item: T) -> List(T) {
     match count {
         .Zero { .Nil }
         .Successor(rest) { .Prepend(item, self(rest, item)) }
     }
 };
-public sym = function (T: Type, a: T, b: T, equal: a == b) -> b == a {
+public symmetry = function (T: Type = _, a: T = _, b: T = _, equal: a == b) -> b == a {
     match equal {
         .Reflexivity { .Reflexivity }
     }
 };
-public trans = function (T: Type, a: T, b: T, c: T, ab: a == b, bc: b == c) -> a == c {
+public transitivity = function (T: Type = _, a: T = _, b: T = _, c: T = _, ab: a == b, bc: b == c) -> a == c {
     match bc {
         .Reflexivity { ab }
     }
 };
 public cast = function (
-    T: Type,
-    from: ghost T,
-    to: ghost T,
+    T: Type = _,
+    from: ghost T = _,
+    to: ghost T = _,
     Family: function (x: T) -> Type,
     value: Family(from),
-    equal: from == to,
+    equal: from == to = _,
 ) -> Family(to) {
     match equal {
         .Reflexivity { value }
     }
 };
-public cong = function (A: Type, B: Type, f: ghost function (x: A) -> B, a: A, b: A, equal: a == b)
+public congruence = function (A: Type = _, B: Type = _, f: ghost function (x: A) -> B, a: A = _, b: A = _, equal: a == b)
     -> f(a) == f(b) {
     match equal {
         .Reflexivity { .Reflexivity }
@@ -111,13 +111,13 @@ public predecessor_keeps_less_or_equal = function (m: Natural, n: Natural, less_
 public predecessor_keeps_less = function (a: Natural, b: Natural, less: NaturalLess(.Successor(a), .Successor(b))) -> a < b {
     less
 };
-equal_successor = ghost function (a: Natural, b: Natural, known: Decision(a == b)) -> Decision(Natural.Successor(a) == Natural.Successor(b)) {
+equal_successor = ghost function (a: Natural = _, b: Natural = _, known: Decision(a == b)) -> Decision(Natural.Successor(a) == Natural.Successor(b)) {
     match known {
         .Yes(proof = same) { .Yes }
         .No(refutation = differ) { .No(refutation = function (same) { absurd() }) }
     }
 };
-public decide_natural_equal = ghost function (a: Natural, b: Natural) -> Decision(a == b) {
+public decide_natural_equal = ghost function (a: Natural = _, b: Natural = _) -> Decision(a == b) {
     match a {
         .Zero {
             match b {
@@ -128,18 +128,18 @@ public decide_natural_equal = ghost function (a: Natural, b: Natural) -> Decisio
         .Successor(a1) {
             match b {
                 .Zero { .No(refutation = function (same) { absurd() }) }
-                .Successor(b1) { equal_successor(self(a = a1, b = b1)) }
+                .Successor(b1) { equal_successor(self()) }
             }
         }
     }
 };
-public append = function (T: Type, left: List(T), right: List(T)) -> List(T) {
+public append = function (T: Type = _, left: List(T), right: List(T)) -> List(T) {
     match left {
         .Nil { right }
         .Prepend(head, tail) { .Prepend(head, self(tail, right)) }
     }
 };
-public take = function (T: Type, count: Natural, items: List(T)) -> List(T) {
+public take = function (T: Type = _, count: Natural, items: List(T)) -> List(T) {
     match count {
         .Zero { .Nil }
         .Successor(count1) {
@@ -150,7 +150,7 @@ public take = function (T: Type, count: Natural, items: List(T)) -> List(T) {
         }
     }
 };
-public drop = function (T: Type, count: Natural, items: List(T)) -> List(T) {
+public drop = function (T: Type = _, count: Natural, items: List(T)) -> List(T) {
     match count {
         .Zero { items }
         .Successor(count1) {
@@ -161,7 +161,7 @@ public drop = function (T: Type, count: Natural, items: List(T)) -> List(T) {
         }
     }
 };
-public set_nth = function (T: Type, items: List(T), i: Natural, value: T) -> List(T) {
+public set_nth = function (T: Type = _, items: List(T), i: Natural, value: T) -> List(T) {
     match items {
         .Nil { .Nil }
         .Prepend(head, tail) {
@@ -173,7 +173,7 @@ public set_nth = function (T: Type, items: List(T), i: Natural, value: T) -> Lis
     }
 };
 public nth = ghost function (
-    T: Type,
+    T: Type = _,
     items: List(T),
     index: Natural,
     in_bounds: index < length(items),
@@ -188,21 +188,21 @@ public nth = ghost function (
         }
     }
 };
-public length_of_append_is_sum_of_lengths = function (T: Type, left: List(T), right: List(T))
+public length_of_append_is_sum_of_lengths = function (T: Type = _, left: List(T), right: List(T))
     -> length(append(left, right)) == length(left) + length(right) {
     match left {
         .Nil { .Reflexivity }
-        .Prepend(_, tail) { cong(function (n) { .Successor(n) }, self(tail, right)) }
+        .Prepend(_, tail) { congruence(function (n) { .Successor(n) }, self(tail, right)) }
     }
 };
-public length_of_replicate_is_count = function (T: Type, count: Natural, item: T)
+public length_of_replicate_is_count = function (T: Type = _, count: Natural = _, item: T)
     -> length(replicate(count, item)) == count {
     match count {
         .Zero { .Reflexivity }
-        .Successor(count1) { cong(function (n) { .Successor(n) }, self(item, count = count1)) }
+        .Successor(count1) { congruence(function (n) { .Successor(n) }, self(item, count = count1)) }
     }
 };
-public length_of_take_is_count = function (T: Type, items: List(T), count: Natural, fits: count <= length(items))
+public length_of_take_is_count = function (T: Type = _, items: List(T), count: Natural = _, fits: count <= length(items))
     -> length(take(count, items)) == count {
     match count {
         .Zero { .Reflexivity }
@@ -210,14 +210,14 @@ public length_of_take_is_count = function (T: Type, items: List(T), count: Natur
             match items {
                 .Nil { match fits { } }
                 .Prepend(_, tail) {
-                    cong(function (n) { .Successor(n) }, self(tail, predecessor_keeps_less_or_equal(fits)))
+                    congruence(function (n) { .Successor(n) }, self(tail, predecessor_keeps_less_or_equal(fits)))
                 }
             }
         }
     }
 };
-public length_of_take_is_minimum = function (T: Type, items: List(T), count: Natural)
-    -> length(take(count, items)) == sub(length(items), sub(length(items), count)) {
+public length_of_take_is_minimum = function (T: Type = _, items: List(T), count: Natural)
+    -> length(take(count, items)) == truncated_difference(length(items), truncated_difference(length(items), count)) {
     match count {
         .Zero { _ }
         .Successor(count1) {
@@ -231,8 +231,8 @@ public length_of_take_is_minimum = function (T: Type, items: List(T), count: Nat
         }
     }
 };
-public length_of_drop_is_difference = function (T: Type, items: List(T), count: Natural)
-    -> length(drop(count, items)) == sub(length(items), count) {
+public length_of_drop_is_difference = function (T: Type = _, items: List(T), count: Natural)
+    -> length(drop(count, items)) == truncated_difference(length(items), count) {
     match count {
         .Zero { .Reflexivity }
         .Successor(count1) {
@@ -243,14 +243,14 @@ public length_of_drop_is_difference = function (T: Type, items: List(T), count: 
         }
     }
 };
-public setting_element_keeps_length = function (T: Type, items: List(T), i: Natural, value: T)
+public setting_element_keeps_length = function (T: Type = _, items: List(T), i: Natural, value: T)
     -> length(set_nth(items, i, value)) == length(items) {
     match items {
         .Nil { .Reflexivity }
         .Prepend(_, tail) {
             match i {
                 .Zero { .Reflexivity }
-                .Successor(i1) { cong(function (n) { .Successor(n) }, self(tail, i1, value)) }
+                .Successor(i1) { congruence(function (n) { .Successor(n) }, self(tail, i1, value)) }
             }
         }
     }
@@ -259,13 +259,13 @@ public Content = ghost type (T: Type) {
     public Uninitialized,
     public Initialized(value: T),
 };
-public contents = function (T: Type, items: List(T)) -> List(Content(T)) {
+public contents = function (T: Type = _, items: List(T)) -> List(Content(T)) {
     match items {
         .Nil { .Nil }
         .Prepend(head, tail) { .Prepend(.Initialized(head), self(tail)) }
     }
 };
-public content_at = function (T: Type, c: List(Content(T)), i: Natural) -> Content(T) {
+public content_at = function (T: Type = _, c: List(Content(T)), i: Natural) -> Content(T) {
     match c {
         .Nil { .Uninitialized }
         .Prepend(head, tail) {
@@ -276,7 +276,7 @@ public content_at = function (T: Type, c: List(Content(T)), i: Natural) -> Conte
         }
     }
 };
-public update = function (T: Type, c: List(Content(T)), i: Natural, value: Content(T))
+public update = function (T: Type = _, c: List(Content(T)), i: Natural, value: Content(T))
     -> List(Content(T)) {
     match c {
         .Nil { .Nil }
@@ -289,10 +289,10 @@ public update = function (T: Type, c: List(Content(T)), i: Natural, value: Conte
     }
 };
 public update_writes_its_index = function (
-    T: Type,
+    T: Type = _,
     c: List(Content(T)),
     i: Natural,
-    value: Content(T),
+    value: Content(T) = _,
     in_range: i < length(c),
 ) -> content_at(update(c, i, value), i) == value {
     match c {
@@ -306,7 +306,7 @@ public update_writes_its_index = function (
     }
 };
 public update_keeps_other_indices = function (
-    T: Type,
+    T: Type = _,
     c: List(Content(T)),
     i: Natural,
     j: Natural,
@@ -334,7 +334,7 @@ public update_keeps_other_indices = function (
     }
 };
 public append_keeps_left_contents = function (
-    T: Type,
+    T: Type = _,
     left: List(Content(T)),
     right: List(Content(T)),
     i: Natural,
@@ -351,12 +351,12 @@ public append_keeps_left_contents = function (
     }
 };
 public append_shifts_right_contents = function (
-    T: Type,
+    T: Type = _,
     left: List(Content(T)),
     right: List(Content(T)),
     i: Natural,
     past: length(left) <= i,
-) -> content_at(append(left, right), i) == content_at(right, sub(i, length(left))) {
+) -> content_at(append(left, right), i) == content_at(right, truncated_difference(i, length(left))) {
     match left {
         .Nil { .Reflexivity }
         .Prepend(_, tail) {
@@ -367,7 +367,7 @@ public append_shifts_right_contents = function (
         }
     }
 };
-public every_content_of_replicate_is_value = function (T: Type, n: Natural, value: Content(T), i: Natural, in_range: i < n)
+public every_content_of_replicate_is_value = function (T: Type = _, n: Natural, value: Content(T) = _, i: Natural, in_range: i < n)
     -> content_at(replicate(n, value), i) == value {
     match n {
         .Zero { match in_range { } }
@@ -379,7 +379,7 @@ public every_content_of_replicate_is_value = function (T: Type, n: Natural, valu
         }
     }
 };
-public contents_hold_initialized_elements = function (T: Type, items: List(T), i: Natural, in_bounds: i < length(items))
+public contents_hold_initialized_elements = function (T: Type = _, items: List(T), i: Natural, in_bounds: i < length(items))
     -> content_at(contents(items), i) == .Initialized(nth(items, i, in_bounds)) {
     match items {
         .Nil { match in_bounds { } }
@@ -391,7 +391,7 @@ public contents_hold_initialized_elements = function (T: Type, items: List(T), i
         }
     }
 };
-public take_keeps_contents_below_count = function (T: Type, c: List(Content(T)), n: Natural, i: Natural, in_range: i < n)
+public take_keeps_contents_below_count = function (T: Type = _, c: List(Content(T)), n: Natural, i: Natural, in_range: i < n)
     -> content_at(take(n, c), i) == content_at(c, i) {
     match n {
         .Zero { match in_range { } }
@@ -408,7 +408,7 @@ public take_keeps_contents_below_count = function (T: Type, c: List(Content(T)),
         }
     }
 };
-public drop_shifts_contents_by_count = function (T: Type, c: List(Content(T)), n: Natural, i: Natural)
+public drop_shifts_contents_by_count = function (T: Type = _, c: List(Content(T)), n: Natural, i: Natural)
     -> content_at(drop(n, c), i) == content_at(c, n + i) {
     match n {
         .Zero { .Reflexivity }
@@ -420,23 +420,23 @@ public drop_shifts_contents_by_count = function (T: Type, c: List(Content(T)), n
         }
     }
 };
-public external update_keeps_length: function (T: Type, c: List(Content(T)), i: Natural,
+public external update_keeps_length: function (T: Type = _, c: List(Content(T)), i: Natural,
     value: Content(T)) -> length(update(c, i, value)) == .Successor(length(c));
-public contents_keep_length = function (T: Type, items: List(T))
+public contents_keep_length = function (T: Type = _, items: List(T))
     -> length(contents(items)) == length(items) {
     match items {
         .Nil { .Reflexivity }
-        .Prepend(_, tail) { cong(function (n) { .Successor(n) }, self(tail)) }
+        .Prepend(_, tail) { congruence(function (n) { .Successor(n) }, self(tail)) }
     }
 };
-public prepend_same = function (T: Type, head: T, a: List(T), b: List(T), same: a == b)
+public prepend_same = function (T: Type = _, head: T = _, a: List(T) = _, b: List(T) = _, same: a == b)
     -> List.Prepend(head, a) == List.Prepend(head, b) {
     match same {
         .Reflexivity { .Reflexivity }
     }
 };
 public update_inside_items_sets_element = function (
-    T: Type,
+    T: Type = _,
     items: List(T),
     spare: List(Content(T)),
     i: Natural,
@@ -451,7 +451,6 @@ public update_inside_items_sets_element = function (
                 .Successor(i1) {
                     prepend_same(
                         self(tail, spare, i1, value, predecessor_keeps_less(_, _, in_range)),
-                        head = .Initialized(head),
                     )
                 }
             }
@@ -459,8 +458,8 @@ public update_inside_items_sets_element = function (
     }
 };
 public Trivial = ghost type { public Trivial };
-public Filled = function (T: Type, value: T) -> ghost Type { Trivial };
-public Full = ghost type (T: Type, content: Content(T)) {
+public Filled = function (T: Type = _, value: T) -> ghost Type { Trivial };
+public Full = ghost type (T: Type = _, content: Content(T)) {
     public Full(value: T, filled: Filled(value)): Self(.Initialized(value)),
 };
 public external Array: function (T: linear Type, n: Natural) -> linear Type;

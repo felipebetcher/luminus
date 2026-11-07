@@ -5,14 +5,14 @@ error[LUS3001]: an arithmetic hole fails: this hole has to prove `x + y < n`, an
   |                        ^
   = goal: x + y < n
   = hypotheses: 
-  = counterexample: nat(x) = 0, nat(y) = 0, n = 0
+  = counterexample: natural(x) = 0, natural(y) = 0, n = 0
 
-error[LUS3001]: an arithmetic hole fails: this hole has to prove `nat(x) + 1 <= 4`, and these numbers break it
-  --> compiler/tests/holes/fail/a_goal_is_shown_as_the_program_writes_it/main.lus:11:29
+error[LUS3001]: an arithmetic hole fails: this hole has to prove `natural(x) + 1 <= 4`, and these numbers break it
+  --> compiler/tests/holes/fail/a_goal_is_shown_as_the_program_writes_it/main.lus:11:24
    |
-11 |     four: nat(x) + 1 <= 4 = _;   //~ ERROR LUS3001
-   |                             ^
-   = goal: nat(x) + 1 <= 4
+11 |     four: x + 1 <= 4 = _;   //~ ERROR LUS3001
+   |                        ^
+   = goal: natural(x) + 1 <= 4
    = hypotheses: 
-   = counterexample: nat(x) = 4
+   = counterexample: natural(x) = 4
 2 errors

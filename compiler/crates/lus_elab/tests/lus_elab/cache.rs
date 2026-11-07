@@ -198,26 +198,26 @@ fn what_never_reduces_is_read_again_through_what_a_proof_mentions() {
     // again.
     let k = |body: &str| {
         format!(
-            "pub extern tick: function (x: u64) -> u64;\n\
-             pub k = function (x: u64) -> u64 {{ {body} }};\n"
+            "public external tick: function (x: u64) -> u64;\n\
+             public k = function (x: u64) -> u64 {{ {body} }};\n"
         )
     };
     let rest = [
         (
             "lib/closed_b.lus",
-            "pub h = function (x: u64) -> u64 {\n\
-             same: Eq(std.closed_a.k, std.closed_a.k) = .Refl;\n x\n};\n"
+            "public h = function (x: u64) -> u64 {\n\
+             same: std.closed_a.k == std.closed_a.k = .Reflexivity;\n x\n};\n"
                 .to_string(),
         ),
         (
             "lib/closed_c.lus",
-            "pub g = function (x: u64) -> u64 {\n\
-             same: Eq(std.closed_b.h, std.closed_b.h) = .Refl;\n x\n};\n"
+            "public g = function (x: u64) -> u64 {\n\
+             same: std.closed_b.h == std.closed_b.h = .Reflexivity;\n x\n};\n"
                 .to_string(),
         ),
         (
             "lib/closed_d.lus",
-            "pub e = function (x: u64) -> u64 { std.closed_c.g(x) };\n".to_string(),
+            "public e = function (x: u64) -> u64 { std.closed_c.g(x) };\n".to_string(),
         ),
     ];
     let main = "f = function (x: u64) -> u64 {\n y = std.closed_d.e(x = 3);\n x\n};\n";
@@ -243,19 +243,19 @@ fn a_body_a_later_statement_gives_is_read_again() {
     // that declared `g`.
     let b = |body: &str| {
         format!(
-            "pub g: function (x: u64) -> u64;\n\
+            "public g: function (x: u64) -> u64;\n\
              other = function (x: u64) -> u64 {{ x }};\n\
-             pub g = function (x: u64) -> u64 {{ {body} }};\n"
+             public g = function (x: u64) -> u64 {{ {body} }};\n"
         )
     };
     let rest = [
-        ("lib/later_r.lus", "pub g = std.later_b.g;\n".to_string()),
+        ("lib/later_r.lus", "public g = std.later_b.g;\n".to_string()),
         (
             "lib/later_c.lus",
-            "pub k = function (x: u64) -> u64 { std.later_r.g(x) };\n".to_string(),
+            "public k = function (x: u64) -> u64 { std.later_r.g(x) };\n".to_string(),
         ),
     ];
-    let main = "p: Eq(std.later_c.k(x = 1), 1) = .Refl;\n";
+    let main = "p: std.later_c.k(x = 1) == 1 = .Reflexivity;\n";
     let with = |b: String| {
         let mut files = vec![("lib/later_b.lus", b)];
         files.extend(rest.iter().cloned());
@@ -277,8 +277,8 @@ fn a_parameter_renamed_is_read_by_a_call_by_its_name_and_by_a_copy() {
     // `f` and takes its type with the names of its parameters, and `main`
     // calls `g` by one: renaming it in `f` refuses `main`, through `g`,
     // whose own text does not change.
-    let a = |param: &str| format!("pub f = function ({param}: u64) -> u64 {{ {param} }};\n");
-    let rest = [("lib/copy_b.lus", "pub g = std.copy_a.f;\n".to_string())];
+    let a = |param: &str| format!("public f = function ({param}: u64) -> u64 {{ {param} }};\n");
+    let rest = [("lib/copy_b.lus", "public g = std.copy_a.f;\n".to_string())];
     let main = "y = function (n: u64) -> u64 { std.copy_b.g(x = n) };\n";
     let with = |a: String| {
         let mut files = vec![("lib/copy_a.lus", a)];

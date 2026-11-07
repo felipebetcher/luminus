@@ -1,8 +1,8 @@
 error[LUS2011]: a value has no such field: this value has no field `total`: its type is `Counter`
-  --> compiler/tests/elab/fail/a_rebind_of_a_field_that_does_not_exist/main.lus:12:11
+  --> compiler/tests/elab/fail/a_rebind_of_a_field_that_does_not_exist/main.lus:12:15
    |
-12 |     mut c.total = start;   //~ ERROR LUS2011
-   |           ^^^^^
+12 |     mutable c.total = start;   //~ ERROR LUS2011
+   |               ^^^^^
    = name: total
    = type: Counter
    = fields: value, step

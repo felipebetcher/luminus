@@ -8,13 +8,13 @@
 
 (Pointer, Access) = std.memory;
 
-take = function (n: Natural, at: Pointer(Array(u64, n)), cells: ghost Array(u64, n), i: u64, every: u64, live: Access(at, cells))
-    -> (y: u64, live: Access(at, cells)) {
+take = function (n: Natural = _, at: Pointer(Array(u64, n)), cells: ghost Array(u64, n) = _, i: u64, every: u64, live: Access(at, cells) = _)
+    -> (y: u64, live: Access(at, cells) = _) {
     (y = i)
 };
 
 f = function (n: Natural, at: Pointer(Array(u64, n)), cells: ghost Array(u64, n), live: Access(at, cells), i: u64)
-    -> (r: u64, live: Access(at, cells)) {
+    -> (r: u64, live: Access(at, cells) = _) {
     (difference = every) = wrapping_difference(a = 0, b = 1);    //~ ERROR LUS2028
     (y = y0) = take(at, i, every);
     (y = y1) = take(at, i, every);

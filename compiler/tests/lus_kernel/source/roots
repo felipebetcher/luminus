@@ -1,1 +1,2 @@
-std=lib
+std=../../../../std
+fixture=lib

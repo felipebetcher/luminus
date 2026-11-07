@@ -1,7 +1,7 @@
 error[LUS4018]: there is no access here: no `Access(counter, _)` is in scope for `access`
  --> main.lus:6:5
   |
-6 |     mut counter.deref = to;
-  |     ^^^^^^^^^^^^^^^^^^^^^^^
+6 |     mutable counter.dereference = to;
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   = binder: access
   = request: Access(counter, _)

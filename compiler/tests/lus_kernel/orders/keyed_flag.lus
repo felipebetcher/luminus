@@ -122,17 +122,17 @@ set = function (state: Setter, thread: ThreadId, done: List(Event), host: Host(d
 // other thread has set the flag.
 wait = function (
     at: Pointer(u64),
-    id: Name,
-    name: Name,
-    thread: ThreadId,
-    bound: Bound,
-    shared: Invariant(name, Flag(at, id), .Atomic, 1),
-    above: Below(1, bound),
-    stake: Stake(name, _),
-    seen: Seen(at, id, _),
-    mask: Mask(thread, bound),
-    o: constant atomic.Order,
-) -> (stake, seen, mask) {
+    id: Name = _,
+    name: Name = _,
+    thread: ThreadId = _,
+    bound: Bound = _,
+    shared: Invariant(name, Flag(at, id), .Atomic, 1) = _,
+    above: Below(1, bound) = _,
+    stake: Stake(name, _) = _,
+    seen: Seen(at, id, _) = _,
+    mask: Mask(thread, bound) = _,
+    o: constant atomic.MemoryOrder,
+) -> (stake = _, seen = _, mask = _) {
     (saw = start_view) = atomic.in_none();
     // The Stake, the Seen and the Mask are captured: each turn takes them and
     // gives them back as they were.
@@ -151,17 +151,17 @@ wait = function (
 
 waits = function (
     at: Pointer(u64),
-    id: Name,
-    name: Name,
-    thread: ThreadId,
-    bound: Bound,
-    shared: Invariant(name, Flag(at, id), .Atomic, 1),
-    above: Below(1, bound),
-    stake: Stake(name, _),
-    seen: Seen(at, id, _),
-    mask: Mask(thread, bound),
-    o: constant atomic.Order,
-) -> (stake, seen, mask) {
+    id: Name = _,
+    name: Name = _,
+    thread: ThreadId = _,
+    bound: Bound = _,
+    shared: Invariant(name, Flag(at, id), .Atomic, 1) = _,
+    above: Below(1, bound) = _,
+    stake: Stake(name, _) = _,
+    seen: Seen(at, id, _) = _,
+    mask: Mask(thread, bound) = _,
+    o: constant atomic.MemoryOrder,
+) -> (stake = _, seen = _, mask = _) {
     wait(at, above = above, o = o)
 };
 

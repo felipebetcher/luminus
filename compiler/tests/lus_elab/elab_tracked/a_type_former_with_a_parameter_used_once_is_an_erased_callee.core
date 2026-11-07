@@ -1,4 +1,4 @@
-extern Handle : linear Type
+external Handle : linear Type
 Kept : function (h: ghost Handle, n: u64) -> Type
 roles Kept(h positional, n positional)
 Kept = function (h: ghost Handle, n: u64) { Kept(h, n); }

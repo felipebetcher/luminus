@@ -7,7 +7,7 @@ public around = function (n: Natural, buffer: Pointer(Array(u64, n)), cells: gho
     -> (
         front: Access(at_offset(buffer, 0, count = i), take(i, cells)),
         back: Access(
-            at_offset(at_offset(buffer, i, count = sub(n, i)), 1, count = sub(sub(n, i), 1)),
+            at_offset(at_offset(buffer, i, count = truncated_difference(n, i)), 1, count = truncated_difference(truncated_difference(n, i), 1)),
             drop(.Successor(i), cells),
         ),
     ) {

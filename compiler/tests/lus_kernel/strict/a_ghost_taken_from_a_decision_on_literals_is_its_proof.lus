@@ -1,8 +1,8 @@
 public probe = function (x: u64) -> u64 {
     three: u64 = 3;
     four: u64 = 4;
-    pf: natural(three) < natural(four) = match less(a = three, b = four) {
-        .Yes(proof = proof) { proof }
+    pf: three < four = match three < four {
+        .Yes(proof) { proof }
         .No { _ }
     };
     x

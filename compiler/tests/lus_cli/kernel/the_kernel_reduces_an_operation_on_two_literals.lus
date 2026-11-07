@@ -1,10 +1,10 @@
-sum = function (v: u8, w: u8, room: v + w < 256) -> Natural {
-    fixed_integer_sum(a = v, b = w).sum
+sum = function (v: u8, w: u8, room: natural(v) + natural(w) < 256) -> Natural {
+    natural(v + w)
 };
 seven: sum(3, 4, _) == 7 = .Reflexivity;
-product = function (v: u32, w: u32, room: v * w < pow2(32)) -> Natural {
-    fixed_integer_product(a = v, b = w).product
+product = function (v: u32, w: u32, room: natural(v) * natural(w) < power_of_two(32)) -> Natural {
+    natural(v * w)
 };
 million: product(1000, 1000, _) == 1000000 = .Reflexivity;
-mixed = function (v: u8, w: u8) -> Natural { xor(a = v, b = w).result };
+mixed = function (v: u8, w: u8) -> Natural { natural(xor(a = v, b = w).result) };
 bits_of: mixed(202, 15) == 197 = .Reflexivity;

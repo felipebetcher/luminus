@@ -1,3 +1,3 @@
-g : function (k: u64, small: Lt(nat(W64, k), 10), cells: ghost Array(u64, nat(W64, { _: (sum: Integer(Unsigned, W64), same: Is(Unsigned, W64, Sum, sum, k, 1)) = add_exact(Unsigned, W64, k, 1, _, Unit); _.sum; }))) -> Unit
+g : function (k: u64, small: NaturalLess(natural(Bits64, k), 10), cells: ghost Array(u64, natural(Bits64, { _: (sum: FixedInteger(Unsigned, Bits64), same: Is(Unsigned, Bits64, Sum, sum, k, 1)) = fixed_integer_sum(Unsigned, Bits64, k, 1, _, Unit); _.sum; }))) -> Unit
 roles g(k positional, small positional, cells positional)
-g = function (k: u64, small: Lt(nat(W64, k), 10), cells: ghost Array(u64, nat(W64, { _: (sum: Integer(Unsigned, W64), same: Is(Unsigned, W64, Sum, sum, k, 1)) = add_exact(Unsigned, W64, k, 1, _, Unit); _.sum; }))) { Unit; }
+g = function (k: u64, small: NaturalLess(natural(Bits64, k), 10), cells: ghost Array(u64, natural(Bits64, { _: (sum: FixedInteger(Unsigned, Bits64), same: Is(Unsigned, Bits64, Sum, sum, k, 1)) = fixed_integer_sum(Unsigned, Bits64, k, 1, _, Unit); _.sum; }))) { Unit; }

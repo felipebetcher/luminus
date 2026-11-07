@@ -30,7 +30,7 @@ bump = function (at: Pointer(u64), id: Name, value: ghost u64, part: Part, threa
     (old, same = was, new = sum, updated = grew, seen = lent, saw = here) = atomic.sequential_read_modify_write(
         at,
         by = 1,
-        operation = .Add,
+        operation = .Sum,
         saw,
     );
     atomic.at_elimination(saw = here, kept = lent);

@@ -7,7 +7,7 @@
 // fill its instance is LUS2002
 // (elab/fail/an_instance_passed_to_a_function_of_one_operation).
 
-not_both = function (T: Type = _, order: constant Order(T), a: T, b: T, less: order.Less(a, b)) -> Not(order.Less(b, a)) {
+not_both = function (T: Type = _, order: constant Order(T) = _, a: T, b: T, less: order.Less(a, b)) -> Not(order.Less(b, a)) {
     function (back) { order.irreflexive(a, order.transitive(a, b, a, less, back)) }
 };
 

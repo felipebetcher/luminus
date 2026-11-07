@@ -1,6 +1,6 @@
 memory = std.memory;
 (Pointer, Part, Access, Region, heap) = std.memory;
-(Keeper, Rack, Point, odd, plain) = std.shelf;
+(Keeper, Rack, Point, odd, plain) = fixture.shelf;
 public external f: function (T: linear Type, n: Natural, items: List(T),
     whole: length(items) == n, i: Natural, value: T, at: Pointer(Array(T, .Successor(n))),
     access: Access(at, contents(set_nth(items, i, value)))) -> (access);

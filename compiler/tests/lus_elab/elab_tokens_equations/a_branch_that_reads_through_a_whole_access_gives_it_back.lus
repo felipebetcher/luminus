@@ -14,7 +14,7 @@ public external from_number: function (a: u64, at: ghost Pointer(u64), same: nat
     -> (back: Pointer(u64), is: Equal(back, at));
 public peek = function (at: Pointer(u64), x: ghost u64, n: u64, access: Access(at, x))
     -> (value: u64, access) {
-    value: u64 = match std.fixed_integers.equal(a = n, b = n) {
+    value: u64 = match n == n {
         .Yes { at.dereference }
         .No { n }
     };

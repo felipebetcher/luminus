@@ -1,9 +1,9 @@
-error[LUS2011]: a value has no such field: this value has no field `content`: its type is `Holder(Nat)`
-  --> compiler/tests/elab/fail/no_such_field_on_a_record/main.lus:11:19
+error[LUS2011]: a value has no such field: this value has no field `content`: its type is `Holder(Natural)`
+  --> compiler/tests/elab/fail/no_such_field_on_a_record/main.lus:11:23
    |
-11 | bad: Nat = holder.content;   //~ ERROR LUS2011
-   |                   ^^^^^^^
+11 | bad: Natural = holder.content;   //~ ERROR LUS2011
+   |                       ^^^^^^^
    = name: content
-   = type: Holder(Nat)
+   = type: Holder(Natural)
    = fields: value
 1 error

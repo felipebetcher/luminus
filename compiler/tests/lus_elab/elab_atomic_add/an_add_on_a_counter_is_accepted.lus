@@ -14,7 +14,7 @@ public flag_of = function (value: u64 = _, zero: Decision(value == 0)) -> Phase 
 };
 
 public flag = function (value: u64) -> Phase {
-    flag_of(equal(a = value, b = 0))
+    flag_of(value == 0)
 };
 
 flag_open = function (value: u64 = _, zero: Decision(value == 0), clear: value == 0)
@@ -34,13 +34,13 @@ public bump = function (
     at: Pointer(u64),
     id: Name,
     value: ghost u64,
-    room: value + 1 < pow2(64),
+    room: value + 1 < power_of_two(64),
     cell: Cell(at, id, counter, value),
 ) -> (old: u64, new: ghost u64, cell: Cell(at, id, counter, new)) {
     (old, new = after) = atomic.read_modify_write(
         at,
         by = 1,
-        operation = .Add,
+        operation = .Sum,
         open = .Reflexivity,
         count_rule_is_never_held = count_rule_is_never_held,
         fits = room,

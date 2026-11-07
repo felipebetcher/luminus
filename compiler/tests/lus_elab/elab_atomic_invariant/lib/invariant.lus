@@ -19,7 +19,7 @@ public external open: tracked function (
     thread: ThreadId = _,
     bound: Natural = _,
     handle: Invariant(name, kind, level),
-    mask: Mask(thread, bound),
+    mask: Mask(thread, bound) = _,
 ) -> (inside: Token, opened: Opened(name, kind, thread, bound), mask: Mask(thread, level));
 public external close: tracked function (
     name: Name = _,
@@ -28,9 +28,9 @@ public external close: tracked function (
     thread: ThreadId = _,
     bound: Natural = _,
     handle: Invariant(name, kind, level),
-    opened: Opened(name, kind, thread, bound),
-    inside: Token,
-    mask: Mask(thread, level),
+    opened: Opened(name, kind, thread, bound) = _,
+    inside: Token = _,
+    mask: Mask(thread, level) = _,
 ) -> (mask: Mask(thread, bound));
 public external step: tracked function (inside: Token) -> (inside: Token);
 public external wrap: tracked function (inside: Token) -> (held: Held);

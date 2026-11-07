@@ -497,7 +497,7 @@ fn a_goal_of_equality_is_proved_from_an_eq_in_scope() {
     let proof = out.proved_at(9);
     // The closure leaves a chain over the two hypotheses and no `decided`
     // term (`lang.md` 3.2).
-    assert_eq!(proof.term, "trans(List(u64), #4, #3, #2, #1, #0)");
+    assert_eq!(proof.term, "transitivity(List(u64), #4, #3, #2, #1, #0)");
     assert_eq!(proof.decided, None);
     assert_eq!(proof, out.filled_at(9));
 }
@@ -579,7 +579,7 @@ fn a_hypothesis_that_mentions_an_unknown_is_set_aside_and_reported() {
 fn a_goal_that_does_not_mention_the_unknown_of_a_binder_is_proved_without_it() {
     let out = run(&lus_testkit::program!("under_an_unknown_binder"));
     assert_eq!(out.errors(), Vec::<String>::new());
-    assert_eq!(out.proved_at(8).term, "sym(Pointer(u64), #16, #15, #14)");
+    assert_eq!(out.proved_at(8).term, "symmetry(Pointer(u64), #16, #15, #14)");
 }
 
 #[test]

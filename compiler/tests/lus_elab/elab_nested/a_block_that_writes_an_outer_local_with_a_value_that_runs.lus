@@ -6,7 +6,7 @@ public xored = function (a: u64, b: u64) -> u64 {
     { mutable x = xor(a, b).result; };
     x
 };
-public summed = function (a: u64, b: u64, ok: a + b < pow2(64)) -> u64 {
+public summed = function (a: u64, b: u64, ok: a + b < power_of_two(64)) -> u64 {
     x: u64 = 0;
     { mutable x = a + b; };
     x

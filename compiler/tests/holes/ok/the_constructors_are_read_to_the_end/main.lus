@@ -1,7 +1,7 @@
 // What the constructors say of the equations in scope is read until it
 // gives nothing new (lang.md 3.2), within the limit of the steps.
 
-(Natural, Equal, NaturalLessOrEqual, List) = std.prelude;
+(Natural, Equal, List) = std.prelude;
 
 // `n` zeros, and then `x`.
 wrap = function (n: Natural, x: u64) -> List(u64) {

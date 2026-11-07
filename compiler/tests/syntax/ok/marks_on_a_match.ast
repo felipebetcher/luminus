@@ -1,4 +1,4 @@
-(def (pub) fence
+(def (public) fence
   (mark tracked
     (function
       (binder order
@@ -73,7 +73,7 @@
       (result
         (tuple_type
           (given held))))))
-(def (pub) zero
+(def (public) zero
   (function
     (binder order
       (type

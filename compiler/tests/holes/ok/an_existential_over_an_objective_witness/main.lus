@@ -8,7 +8,7 @@ Exists = proposition type (T: Type = _, objective: Objective(T) = _, P: function
     Exists(witness: T, proof: P(witness)),
 };
 
-above = function (n: Natural, big: 3 < n) -> Exists(function (x: Natural) { x < n }) {
+above = function (n: Natural, big: 3 < n) -> Exists(function (x: Natural) -> proposition Type { x < n }) {
     .Exists(3, big)
 };
 

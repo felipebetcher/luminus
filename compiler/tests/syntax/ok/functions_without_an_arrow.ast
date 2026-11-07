@@ -1,9 +1,9 @@
-(def (pub) report
+(def (public) report
   (function
     (binder host
       (type
         (call
-          (name Ref)
+          (name Pointer)
           (arg
             (name Host)))))
     (binder code
@@ -25,7 +25,7 @@
               (name host))
             (arg status
               (name code))))))))
-(def (pub) start
+(def (public) start
   (function
     (label begin)
     (body
@@ -36,7 +36,7 @@
             (binder host
               (type
                 (call
-                  (name Ref)
+                  (name Pointer)
                   (arg
                     (name Host)))))
             (body
@@ -44,7 +44,7 @@
                 (expr
                   (call
                     (name begin)))))))))))
-(def (pub) one
+(def (public) one
   (function
     (result
       (name u64))
@@ -52,24 +52,24 @@
       (block
         (tail
           (number 1))))))
-(def (pub) Unary
+(def (public) Unary
   (function
     (binder a
       (type
         (name u64)))
     (result
       (name u64))))
-(def (pub) Action
+(def (public) Action
   (function
     (binder host
       (type
         (call
-          (name Ref)
+          (name Pointer)
           (arg
             (name Host)))))))
-(def (pub) Thunk
+(def (public) Thunk
   (function))
-(def (pub) Make
+(def (public) Make
   (function
     (result
       (name u64))))

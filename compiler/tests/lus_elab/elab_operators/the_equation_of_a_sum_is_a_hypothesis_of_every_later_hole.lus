@@ -1,5 +1,5 @@
-public lemma = function (x: u64, y: u64, proof: natural(y) <= natural(x)) -> u64 { x };
-public use_it = function (a: u64, b: u64) -> u64 {
+public lemma = function (x: u64, y: u64, proof: natural(y) <= natural(x) = _) -> u64 { x };
+public use_it = function (a: u64, b: u64, small_a: a < 100, small_b: b < 100) -> u64 {
     sum = a + b;
     lemma(x = sum, y = a)
 };

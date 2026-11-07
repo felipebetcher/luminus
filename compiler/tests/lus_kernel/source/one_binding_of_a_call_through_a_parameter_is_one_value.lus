@@ -1,6 +1,6 @@
 memory = std.memory;
 (Pointer, Part, Access, Region, heap) = std.memory;
-(Keeper, Rack, Point, odd, plain) = std.shelf;
+(Keeper, Rack, Point, odd, plain) = fixture.shelf;
 public once = function (k: function (x: Natural) -> Natural) -> Natural {
     a = k(.Zero);
     same: a == a = .Reflexivity;

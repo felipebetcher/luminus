@@ -13,10 +13,10 @@ public external peek: function (at: Pointer(u64), held: ghost u64 = _, part: mem
     -> (count: u64, same: count == held, access);
 public external fill: function (at: Pointer(u64), held: ghost u64 = _, access: Access(at, held) = _)
     -> (values: List(u8), long: length(bytes.numbers(values)) == memory.size(u64),
-        access: Access(at, bytes.from_bytes(_)));
+        access: Access(at, bytes.from_bytes(_, bytes = contents(bytes.numbers(values)))));
 public held = function (word: Pointer(u64), values: List(u8),
                      long: length(bytes.numbers(values)) == memory.size(u64),
-                     access: Access(word, bytes.from_bytes(_)))
+                     access: Access(word, bytes.from_bytes(_, bytes = contents(bytes.numbers(values)))))
     -> (count: u64, access: Access(word, _)) {
     (count, same = same) = peek(at = word);
     .Reflexivity = same;

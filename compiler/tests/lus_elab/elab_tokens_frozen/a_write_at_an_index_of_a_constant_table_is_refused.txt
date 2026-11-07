@@ -1,7 +1,7 @@
-error[LUS4018]: there is no access here: no `Access(table.ref, _)` is in scope for `access`
+error[LUS4018]: there is no access here: no `Access(table.pointer, _)` is in scope for `access`
  --> main.lus:8:5
   |
-8 |     mut entry[0] = seed;
-  |     ^^^^^^^^^^^^^^^^^^^^
+8 |     mutable entry[0] = seed;
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^
   = binder: access
-  = request: Access(table.ref, _)
+  = request: Access(table.pointer, _)

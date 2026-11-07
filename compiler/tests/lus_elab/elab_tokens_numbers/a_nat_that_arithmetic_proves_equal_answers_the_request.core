@@ -1,15 +1,15 @@
-extern Tok : function (n: Nat) -> tracked Type
+external Tok : function (n: Natural) -> tracked Type
 roles Tok(n positional)
-extern make : tracked function (n: Nat) -> (tok: Tok(n))
-roles make(n implicit)
-extern take : tracked function (n: Nat, tok: Tok(n)) -> Unit
-roles take(n implicit, tok found)
-extern Count : function (x: Int) -> tracked Type
+external make : tracked function (n: Natural) -> (tok: Tok(n))
+roles make(n written)
+external take : tracked function (n: Natural, tok: Tok(n)) -> Unit
+roles take(n written, tok found)
+external Count : function (x: Integer) -> tracked Type
 roles Count(x positional)
-extern count : tracked function (x: Int) -> (tok: Count(x))
-roles count(x implicit)
-extern uncount : tracked function (x: Int, tok: Count(x)) -> Unit
-roles uncount(x implicit, tok found)
-f : tracked function (a: Nat, b: Nat, up: Le(a, b), down: Le(b, a)) -> Unit
-roles f(a implicit, b implicit, up implicit, down implicit)
-f = function (a: Nat, b: Nat, up: Le(a, b), down: Le(b, a)) { { make(n = a): (tok: Tok(a)) = make(a); take(b, cast(Nat, a, b, function (n: Nat) { Tok(n); }, make(n = a).tok, _)); }; }
+external count : tracked function (x: Integer) -> (tok: Count(x))
+roles count(x written)
+external uncount : tracked function (x: Integer, tok: Count(x)) -> Unit
+roles uncount(x written, tok written)
+f : tracked function (a: Natural, b: Natural, up: NaturalLessOrEqual(a, b), down: NaturalLessOrEqual(b, a)) -> Unit
+roles f(a written, b written, up written, down written)
+f = function (a: Natural, b: Natural, up: NaturalLessOrEqual(a, b), down: NaturalLessOrEqual(b, a)) { { make(n = a): (tok: Tok(a)) = make(a); take(b, cast(Natural, a, b, function (n: Natural) { Tok(n); }, make(n = a).tok, _)); }; }

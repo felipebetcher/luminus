@@ -1,8 +1,8 @@
-error[LUS1009]: a definition and its forward declaration disagree on pub: `size` is defined `pub` and declared without it
- --> compiler/tests/modules/fail/definition_adds_pub/main.lus:6:5
+error[LUS1009]: a definition and its forward declaration disagree on pub: `size` is defined `public` and declared without it
+ --> compiler/tests/modules/fail/definition_adds_pub/main.lus:6:8
   |
-6 | pub size = Type;   //~ ERROR LUS1009
-  |     ^^^^
+6 | public size = Type;   //~ ERROR LUS1009
+  |        ^^^^
   = name: size
 note: the forward declaration is here
  --> compiler/tests/modules/fail/definition_adds_pub/main.lus:5:1

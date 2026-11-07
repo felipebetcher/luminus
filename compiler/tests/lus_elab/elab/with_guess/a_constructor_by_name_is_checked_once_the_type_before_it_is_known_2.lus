@@ -1,1 +1,1 @@
-public a = keep(.Zero, T = Colour, item = .Red);
+public a = keep(.Zero, item = .Red, T = Colour);

@@ -1,5 +1,5 @@
 memory = std.memory;
 (Pointer, Part, Access, Region, heap) = std.memory;
-(Keeper, Rack, Point, odd, plain) = std.shelf;
-public Kept = function (id: Region, K: Keeper(id)) -> ghost Type { K == K };
+(Keeper, Rack, Point, odd, plain) = fixture.shelf;
+public Kept = function (id: Region = _, K: Keeper(id)) -> ghost Type { K == K };
 public kept = function (same: Kept(odd)) -> Natural { .Zero };

@@ -1,4 +1,4 @@
 diverges = function (T: Type = _, left: List(T), a: Natural = _, b: Natural = _, equal: a == b)
     -> append(left, take(a, left)) == append(left, take(b, left)) {
-    cong(function (n) { append(left, take(n, left)) }, equal)
+    congruence(function (n) { append(left, take(n, left)) }, equal)
 };

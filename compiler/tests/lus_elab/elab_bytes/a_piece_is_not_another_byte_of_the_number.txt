@@ -1,14 +1,14 @@
-error[LUS2001]: type mismatch: expected `bytes.value(b = bytes.piece(p, 0)) == nat_total_remainder(nat_total_quotient(address(at = p), 256), 256)`, found `bytes.value(b = bytes.piece(p, 0)) == nat_total_remainder(nat_total_quotient(address(at = p), 1), 256)`
+error[LUS2001]: type mismatch: expected `bytes.value(b = bytes.piece(p, 0)) == natural_total_remainder(natural_total_quotient(address(at = p), 256), 256)`, found `bytes.value(b = bytes.piece(p, 0)) == natural_total_remainder(natural_total_quotient(address(at = p), 1), 256)`
   --> main.lus:16:5
    |
 16 |     bytes.value_piece(p, 0, _)
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = expected: bytes.value(b = bytes.piece(p, 0)) == nat_total_remainder(nat_total_quotient(address(at = p), 256), 256)
-   = found: bytes.value(b = bytes.piece(p, 0)) == nat_total_remainder(nat_total_quotient(address(at = p), 1), 256)
+   = expected: bytes.value(b = bytes.piece(p, 0)) == natural_total_remainder(natural_total_quotient(address(at = p), 256), 256)
+   = found: bytes.value(b = bytes.piece(p, 0)) == natural_total_remainder(natural_total_quotient(address(at = p), 1), 256)
    = difference: at = argument 2, captured 0, expected = 255, found = 0
-note: the equation section 3.4 could not prove: `nat_total_remainder(nat_total_quotient(address(at = p), 1), 256) == nat_total_remainder(nat_total_quotient(address(at = p), 256), 256)`
+note: the equation section 3.4 could not prove: `natural_total_remainder(natural_total_quotient(address(at = p), 1), 256) == natural_total_remainder(natural_total_quotient(address(at = p), 256), 256)`
   --> main.lus:16:5
-note: this hole has to prove `nat_total_remainder(nat_total_quotient(address(at = p), 1), 256) == nat_total_remainder(nat_total_quotient(address(at = p), 256), 256)`, and these numbers break it
+note: this hole has to prove `natural_total_remainder(natural_total_quotient(address(at = p), 1), 256) == natural_total_remainder(natural_total_quotient(address(at = p), 256), 256)`, and these numbers break it
   --> main.lus:16:5
-note: counterexample: nat(address(at = p)) = 256
+note: counterexample: natural(address(at = p)) = 256
   --> main.lus:16:5

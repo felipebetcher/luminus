@@ -1,14 +1,14 @@
 memory = std.memory;
 (Pointer, Part, Access, Region, heap) = std.memory;
-(Keeper, Rack, Point, odd, plain) = std.shelf;
-public Shelf = type (T: free Type, items: List(T)) {
+(Keeper, Rack, Point, odd, plain) = fixture.shelf;
+public Shelf = type (T: free Type = _, items: List(T)) {
     public Shelf(count: u64, length_ok: count == length(items)),
 };
 public external peek: function (
     vector: Pointer(Shelf(u64)),
     held: ghost Shelf(T = u64),
     part: Part,
-    read: Access(vector, held, part),
+    read: Access(vector, held, part = part),
 ) -> (count: u64, read);
 public demo = function (items: List(u64), shelf: Shelf(items)) -> u64 {
     (count = seen) = peek(vector = shelf.pointer);

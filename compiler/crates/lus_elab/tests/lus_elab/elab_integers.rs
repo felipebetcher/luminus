@@ -208,12 +208,12 @@ fn a_literal_where_an_int_is_expected_is_one_of_its_two_constructors() {
     ));
     assert_eq!(codes(&out), none());
     for line in [
-        "five = NonNeg(5)",
-        "zero = NonNeg(0)",
-        "minus_one = Neg(0)",
-        "minus_three = Neg(2)",
-        "minus_zero = NonNeg(0)",
-        "far = Neg(340282366920938463463374607431768211455)",
+        "five = NonNegative(5)",
+        "zero = NonNegative(0)",
+        "minus_one = Negative(0)",
+        "minus_three = Negative(2)",
+        "minus_zero = NonNegative(0)",
+        "far = Negative(340282366920938463463374607431768211455)",
     ] {
         assert!(out.dump.contains(line), "{line} in\n{}", out.dump);
     }

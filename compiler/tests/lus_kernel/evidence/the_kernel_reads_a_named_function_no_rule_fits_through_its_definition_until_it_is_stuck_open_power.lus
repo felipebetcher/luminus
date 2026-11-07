@@ -2,7 +2,7 @@ public open_product = function (a: Natural, b: Natural, n: Natural, h: a * b <= 
     _
 };
 
-public open_power = function (w: Natural, n: Natural, h: pow2(w) <= n) -> pow2(w) <= n {
+public open_power = function (w: Natural, n: Natural, h: power_of_two(w) <= n) -> power_of_two(w) <= n {
     _
 };
 
@@ -10,6 +10,6 @@ public product = function (k: Natural, s: Natural, n: Natural, h: .Successor(k) 
     _
 };
 
-public power = function (k: Natural, n: Natural, h: pow2(.Successor(k)) <= n) -> pow2(.Successor(k)) <= n {
+public power = function (k: Natural, n: Natural, h: power_of_two(.Successor(k)) <= n) -> power_of_two(.Successor(k)) <= n {
     _
 };

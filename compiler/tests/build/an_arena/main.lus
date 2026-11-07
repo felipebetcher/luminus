@@ -23,7 +23,7 @@ bytes = std.bytes;
 logical = std.logical;
 array_list = std.array_list;
 (Host, Exited, puts, open_heap, close_heap, exit) = std.effects;
-(Pointer, Access, Allocation, Heap, Part, Allocator, Aligned, size, align, address, at_offset, part_sum, PartLessOrEqual)
+(Pointer, Access, Allocation, Heap, Part, Allocator, Aligned, size, align, address, at_offset)
     = std.memory;
 (heap, heap_instance, address_offset, size_word, align_word) = std.memory;
 (bytes_of, value_at, address_of_bytes_is_address, value_at_of_bytes_is_itself, bytes_keep_alignment) = std.bytes;
@@ -43,13 +43,13 @@ Info = ghost type {
 info_eq = ghost function (a: Info, b: Info = _) -> Decision(a == b) {
     .Info(la, ka, ca) = a;
     .Info(lb, kb, cb) = b;
-    match decide_natural_equal(a = la, b = lb) {
+    match la == lb {
         .No(refutation = differ) { .No(refutation = function (same) { differ(_) }) }
         .Yes(proof = at) {
-            match decide_natural_equal(a = ka, b = kb) {
+            match ka == kb {
                 .No(refutation = differ) { .No(refutation = function (same) { differ(_) }) }
                 .Yes(proof = long) {
-                    match decide_natural_equal(a = ca, b = cb) {
+                    match ca == cb {
                         .No(refutation = differ) { .No(refutation = function (same) { differ(_) }) }
                         .Yes(proof = big) { .Yes }
                     }
@@ -371,7 +371,7 @@ Pieces = ghost type {
 info_joins: Joins(Agreed(Info)) = agreed_joins(info_eq);
 
 part_joins: Joins(Part) = .Joins(
-    function (a, b) { part_sum(a, b) },
+    sum,
     function (a, b, c) { _ },
     function (a, b) { _ },
 );
@@ -619,20 +619,20 @@ carve_keeps = function (
                                 infos,
                                 j,
                             );
-                            match decide_natural_equal(a = length(chunks), b = j) {
+                            match length(chunks) == j {
                                 .Yes(proof = here) {
                                     match here {
                                         .Reflexivity {
-                                            one = logical.lookup_in_singleton_at_key_is_value(natural_key, length(chunks), F = Part, value = 1);
+                                            one = logical.lookup_in_singleton_at_key_is_value(natural_key, length(chunks), 1, F = Part);
                                             k1 = logical.lookup_in_singleton_at_key_is_value(
                                                 natural_key,
                                                 length(chunks),
+                                                .Known(info),
                                                 F = Agreed(Info),
-                                                value = .Known(info),
                                             );
                                             match case_of(x = map_lookup(natural_key, parts, length(chunks))) {
                                                 .Full(some, value = r) {
-                                                    .Out(_, _, far) = before(some, i = length(chunks), q = r);
+                                                    .Out(_, _, far) = before(length(chunks), some, q = r);
                                                     below = chunk_at_below(chunks, length(chunks), far);
                                                     absurd()
                                                 }
@@ -684,7 +684,7 @@ carve_keeps = function (
                                 infos,
                                 j,
                             );
-                            match decide_natural_equal(a = length(chunks), b = j) {
+                            match length(chunks) == j {
                                 .Yes(proof = here) { _ }
                                 .No(refutation = differ) {
                                     other_known = logical.lookup_in_singleton_elsewhere_is_none(
@@ -823,13 +823,13 @@ give_keeps = function (
                                 infos,
                                 j,
                             );
-                            match decide_natural_equal(a = i, b = j) {
+                            match i == j {
                                 .Yes(proof = here) {
                                     match here {
                                         .Reflexivity {
-                                            one = logical.lookup_in_singleton_at_key_is_value(natural_key, i, F = Part, value = 1);
+                                            one = logical.lookup_in_singleton_at_key_is_value(natural_key, i, 1, F = Part);
                                             more = transitivity(joined, join_both(part_joins, one, held));
-                                            .Out(less_or_equal, _, _) = before(more, i = i, q = part_sum(1, q));
+                                            .Out(less_or_equal, _, _) = before(i, more, q = 1 + q);
                                             absurd()
                                         }
                                     }
@@ -1587,7 +1587,7 @@ open = function (count: u64, heap: Heap = _) -> (heap = _, made: Option((instanc
 
 // The arena given back to malloc, where no cell is out. Where one is, the
 // arena comes back as it was.
-close = function (instance: Id, arena: State(instance), heap: Heap) -> (heap, left: Result(Unit, State(instance))) {
+close = function (instance: Id, arena: State(instance), heap: Heap = _) -> (heap, left: Result(Unit, State(instance))) {
     .State(
         base,
         top,
@@ -2030,7 +2030,7 @@ arena_free_array = function (
 // Two parts of a slot are its fragment at their sum: the place agrees with
 // itself, and the parts add.
 pieces_of = function (i: Natural, info: Info, p: Part, q: Part)
-    -> Pieces.Pieces(.Free, map_singleton(natural_key, i, .Known(info)), map_singleton(natural_key, i, part_sum(p, q))) == pieces_join(
+    -> Pieces.Pieces(.Free, map_singleton(natural_key, i, .Known(info)), map_singleton(natural_key, i, p + q)) == pieces_join(
             .Pieces(.Free, map_singleton(natural_key, i, .Known(info)), map_singleton(natural_key, i, p)),
             .Pieces(.Free, map_singleton(natural_key, i, .Known(info)), map_singleton(natural_key, i, q)),
         ) {
@@ -2042,7 +2042,7 @@ pieces_of = function (i: Natural, info: Info, p: Part, q: Part)
     parts = logical.singletons_at_one_key_join_entries(part_joins, natural_key, i, p, q, _, _);
     transitivity(
         congruence(
-            function (x) { Pieces.Pieces(.Free, x, map_singleton(natural_key, i, part_sum(p, q))) },
+            function (x) { Pieces.Pieces(.Free, x, map_singleton(natural_key, i, p + q)) },
             symmetry(known),
         ),
         congruence(
@@ -2058,12 +2058,12 @@ pieces_of = function (i: Natural, info: Info, p: Part, q: Part)
     )
 };
 
-arena_split = tracked function (instance: Id, T: Type, at: Pointer(T), p: Part, q: Part, allocation: Owned(instance, at, part_sum(p, q)))
+arena_split = tracked function (instance: Id, T: Type, at: Pointer(T), p: Part, q: Part, allocation: Owned(instance, at, p + q))
     -> (left: Owned(instance, at, p), right: Owned(instance, at, q)) {
     .Owned(i = i, info = info, here = here, sized = sized_cell, inside = inside, fits = fits, piece = mine) = allocation;
     both = cast(
-        value = mine,
         Family = function (x: Pieces) -> tracked Type { Token(book, instance.name, x) },
+        value = mine,
         equal = pieces_of(i, info, p, q),
     );
     (left = one, right = two) = logical.cut(
@@ -2073,8 +2073,8 @@ arena_split = tracked function (instance: Id, T: Type, at: Pointer(T), p: Part, 
         own = both,
     );
     (
-        left = .Owned(i = i, info = info, here = here, sized = sized_cell, inside = inside, fits = fits, piece = one),
-        right = .Owned(i = i, info = info, here = here, sized = sized_cell, inside = inside, fits = fits, piece = two),
+        left = .Owned(i, info, here, sized = sized_cell, inside, fits, piece = one),
+        right = .Owned(i, info, here, sized = sized_cell, inside, fits, piece = two),
     )
 };
 
@@ -2088,24 +2088,22 @@ arena_join = tracked function (
     q: Part,
     left: Owned(instance, at, p),
     right: Owned(instance, at, q),
-) -> (allocation: Owned(instance, at, part_sum(p, q))) {
+) -> (allocation: Owned(instance, at, p + q)) {
     .Owned(i = i, info = info, here = here, sized = sized_cell, inside = inside, fits = fits, piece = one) = left;
     .Owned(i = j, info = other, here = there, inside = inside_other, fits = fits_other, piece = two) = right;
     first: Pieces = .Pieces(.Free, map_singleton(natural_key, i, .Known(info)), map_singleton(natural_key, i, p));
     second: Pieces = .Pieces(.Free, map_singleton(natural_key, j, .Known(other)), map_singleton(natural_key, j, q));
-    (own = both) = logical.join(algebra = logical.algebra(book), a = first, b = second, left = one, right = two);
+    (own = both) = logical.join(left = one, right = two);
     (own = checked, fact = admitted) = logical.valid(
-        algebra = logical.algebra(book),
-        value = pieces_join(first, second),
         own = both,
     );
     .Admits(rest, holds) = admitted;
-    from_first = cast(value = holds, Family = Sound, equal = pieces_join_is_associative(first, second, rest));
+    from_first = cast(Family = Sound, value = holds, equal = pieces_join_is_associative(first, second, rest));
     swapped = transitivity(
         congruence(function (x) { pieces_join(x, rest) }, pieces_join_is_commutative(first, second)),
         pieces_join_is_associative(second, first, rest),
     );
-    from_second = cast(value = holds, Family = Sound, equal = swapped);
+    from_second = cast(Family = Sound, value = holds, equal = swapped);
     at_i = out_in(i, p, pieces_join(second, rest), from_first);
     at_j = out_in(j, q, pieces_join(first, rest), from_second);
     laid: Laid(set_wait_flag_is_held(rest.book), 0) = laid_in(pieces_join(pieces_join(first, second), rest), holds);
@@ -2121,11 +2119,11 @@ arena_join = tracked function (
             match transitivity(symmetry(at_i_held), at_j_held) {
                 .Reflexivity {
                     whole = cast(
-                        value = checked,
                         Family = function (x: Pieces) -> tracked Type { Token(book, instance.name, x) },
+                        value = checked,
                         equal = symmetry(pieces_of(i, info, p, q)),
                     );
-                    (allocation = .Owned(i = i, info = info, here = here, sized = sized_cell, inside = inside, fits = fits, piece = whole))
+                    (allocation = .Owned(i, info, here, sized = sized_cell, inside, fits, piece = whole))
                 }
             }
         }
@@ -2165,7 +2163,7 @@ main = function (host: Host(.Nil)) -> Exited {
             exit(status = 1)
         }
     };
-    (state = made_state, made = got) = array_list.new(T = u64, state = opened, capacity = 0, A = arena, instance = place);
+    (state = made_state, made = got) = array_list.new(T = u64, state = opened, capacity = 0, A = arena);
     .Some(value = numbers) = got else {
         .None {
             puts(text = "the arena is full");
@@ -2196,7 +2194,7 @@ main = function (host: Host(.Nil)) -> Exited {
     };
     array_list.clear(vector = numbers.pointer);
     (state = emptied) = array_list.deallocate(state = twice, vector = numbers);
-    (left = closed) = close(arena = emptied, instance = place);
+    (left = closed) = close(instance = place, arena = emptied);
     .Ok = closed else {
         .Error {
             puts(text = "a cell is still out");

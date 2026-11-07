@@ -1,13 +1,13 @@
 public external View: ghost Type;
 public external Token: tracked Type;
 public external In: function (v: View) -> ghost Type;
-public external ViewLe: function (a: View, b: View) -> ghost Type;
+public external ViewLessOrEqual: function (a: View, b: View) -> ghost Type;
 public external At: function (P: tracked Type, v: View) -> tracked Type;
 public Pair = tracked type (v: View) {
-    Pair(less_or_equal: ViewLe(v, v), inner: At(Token, v)),
+    Pair(less_or_equal: ViewLessOrEqual(v, v), inner: At(Token, v)),
 };
 public Holds = tracked type (v: View) {
-    Holds(less_or_equal: ViewLe(v, v), inner: Token),
+    Holds(less_or_equal: ViewLessOrEqual(v, v), inner: Token),
 };
 public external share: tracked function (P: tracked Type = _, objective: Objective(P) = _, held: P)
     -> (held: P);

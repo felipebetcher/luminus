@@ -12,7 +12,7 @@
           (binary *
             (name x)
             (name x)))))))
-(def (pub) report
+(def (public) report
   (attr noinline)
   (attr cold)
   (function

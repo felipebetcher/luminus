@@ -1,11 +1,11 @@
 (let
   (tuple
     (field_pat
-      (name Ref))
+      (name Pointer))
     (field_pat
       (name Access))
     (field_pat
-      (name Alloc))
+      (name Allocation))
     (field_pat
       (name Region))
     (field_pat
@@ -22,11 +22,11 @@
   (path
     (name std)
     effects))
-(extern (pub) Heap
+(external (public) Heap
   (type
     (mark tracked
       (type))))
-(extern (pub) open_heap
+(external (public) open_heap
   (type
     (mark tracked
       (function
@@ -39,11 +39,11 @@
             (binder heap
               (type
                 (name Heap)))))))))
-(extern (pub) checker_heap
+(external (public) checker_heap
   (type
     (function
       (result
-        (const
+        (constant
           (name Heap))))))
 (def Node
   (type_def
@@ -59,10 +59,10 @@
               (name Option)
               (arg
                 (call
-                  (name Ref)
+                  (name Pointer)
                   (arg
                     (name Node)))))))))))
-(def (pub) Stack
+(def (public) Stack
   (mark tracked
     (type_def
       (label Stack)
@@ -89,7 +89,7 @@
           (binder head
             (type
               (call
-                (name Ref)
+                (name Pointer)
                 (arg
                   (name Node)))))
           (binder rest
@@ -108,7 +108,7 @@
                   (name head))
                 (arg
                   (call
-                    (ctor Init)
+                    (ctor Initialized)
                     (arg
                       (call
                         (ctor Node)
@@ -119,7 +119,7 @@
           (binder owned
             (type
               (call
-                (name Alloc)
+                (name Allocation)
                 (arg
                   (name head))))))
         (type
@@ -127,14 +127,14 @@
             (name Stack)
             (arg
               (call
-                (ctor Cons)
+                (ctor Prepend)
                 (arg
                   (name item))
                 (arg
                   (name items))))
             (arg
               (name id))))))))
-(def (pub) push
+(def (public) push
   (function
     (binder items
       (type
@@ -147,7 +147,7 @@
         (name Region)))
     (binder A
       (type
-        (const
+        (constant
           (call
             (name Allocator)
             (arg
@@ -180,7 +180,7 @@
                   (name Stack)
                   (arg
                     (call
-                      (ctor Cons)
+                      (ctor Prepend)
                       (arg
                         (name item))
                       (arg
@@ -233,7 +233,7 @@
                             (arg
                               (name item))))))))))))
         (write
-          (deref
+          (dereference
             (name p))
           (call
             (ctor Node)

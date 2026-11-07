@@ -1,7 +1,7 @@
 error[LUS4001]: usage of `name` does not match its type: `token` is used 0 times, and its binder says `tracked`
  --> main.lus:6:32
   |
-6 |     (token = back) = apply(f = function () { (token) }, token = token);
+6 |     (token = back) = apply(f = function () { (token) }, token);
   |                                ^^^^^^^^^^^^^^^^^^^^^^^
   = path: token
   = mark: tracked

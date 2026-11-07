@@ -1,1 +1,1 @@
-public f = function (x: u64) -> u64 { l: u64 = constant { 4000 + 96 }; xor(a = l, b = x).result };
+public f = function (x: u64) -> u64 { l: u64 = 4000 + 96; xor(a = l, b = x).result };

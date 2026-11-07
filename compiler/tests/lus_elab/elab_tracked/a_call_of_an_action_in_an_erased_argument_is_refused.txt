@@ -1,7 +1,7 @@
-error[LUS4021]: a call that takes or gives a value used once stands where nothing is counted: `spend(x = y, token = token)` stands in an argument for a binder held at `ghost`: a call that is no term stands in code only; bind it where the program runs, and name what it gives
- --> main.lus:4:17
+error[LUS4021]: a call that takes or gives a value used once stands where nothing is counted: `spend(token, x = y)` stands in an argument for a binder held at `ghost`: a call that is no term stands in code only; bind it where the program runs, and name what it gives
+ --> main.lus:4:14
   |
-4 |     show(y, x = spend(x = y, token = token))
-  |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  = call: spend(x = y, token = token)
+4 |     show(x = spend(token, x = y), y)
+  |              ^^^^^^^^^^^^^^^^^^^
+  = call: spend(token, x = y)
   = where: an argument for a binder held at `ghost`

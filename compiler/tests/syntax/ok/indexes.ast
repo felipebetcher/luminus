@@ -1,9 +1,9 @@
-(def (pub) sum3
+(def (public) sum3
   (function
-    (binder buf
+    (binder buffer
       (type
         (call
-          (name Ref)
+          (name Pointer)
           (arg
             (call
               (name Array)
@@ -19,20 +19,20 @@
           (binary +
             (binary +
               (index
-                (name buf)
+                (name buffer)
                 (number 0))
               (index
-                (name buf)
+                (name buffer)
                 (number 1)))
             (index
-              (name buf)
+              (name buffer)
               (number 2))))))))
-(def (pub) bump
+(def (public) bump
   (function
-    (binder buf
+    (binder buffer
       (type
         (call
-          (name Ref)
+          (name Pointer)
           (arg
             (call
               (name Array)
@@ -46,10 +46,10 @@
     (binder room
       (type
         (call
-          (name Lt)
+          (name NaturalLess)
           (arg
             (call
-              (name nat)
+              (name natural)
               (arg
                 (name i))))
           (arg
@@ -58,19 +58,19 @@
       (block
         (write
           (index
-            (name buf)
+            (name buffer)
             (name i))
           (binary +
             (index
-              (name buf)
+              (name buffer)
               (name i))
             (number 1)))))))
-(def (pub) corner
+(def (public) corner
   (function
     (binder grid
       (type
         (call
-          (name Ref)
+          (name Pointer)
           (arg
             (call
               (name Array)
@@ -93,15 +93,15 @@
               (name grid)
               (number 0))
             (number 3)))))))
-(def (pub) store
+(def (public) store
   (function
     (binder vector
       (type
         (call
-          (name Ref)
+          (name Pointer)
           (arg
             (call
-              (name Vec)
+              (name ArrayList)
               (arg
                 (name u64)))))))
     (binder item
@@ -113,17 +113,17 @@
           (index
             (path
               (name vector)
-              buf)
+              buffer)
             (path
               (name vector)
-              len))
+              count))
           (name item))
         (write
           (path
             (name vector)
-            len)
+            count)
           (binary +
             (path
               (name vector)
-              len)
+              count)
             (number 1)))))))

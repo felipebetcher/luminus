@@ -1,7 +1,7 @@
-error[LUS4018]: there is no access here: no `Access(p, _, _)` is in scope for `access`
+error[LUS4018]: there is no access here: no `Access(p, _)` is in scope for `access`
   --> main.lus:10:5
    |
-10 |     p.deref
-   |     ^^^^^^^
+10 |     p.dereference
+   |     ^^^^^^^^^^^^^
    = binder: access
-   = request: Access(p, _, _)
+   = request: Access(p, _)

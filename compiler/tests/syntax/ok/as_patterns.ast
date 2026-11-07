@@ -1,4 +1,4 @@
-(def (pub) first_or
+(def (public) first_or
   (function
     (binder items
       (type
@@ -18,7 +18,7 @@
             (name items)
             (branch
               (as whole
-                (ctor Cons
+                (ctor Prepend
                   (fields
                     (field_pat
                       (wildcard))
@@ -35,7 +35,7 @@
               (block
                 (tail
                   (name fallback))))))))))
-(def (pub) parts
+(def (public) parts
   (function
     (binder pair
       (type
@@ -55,7 +55,7 @@
               (binder ptr
                 (type
                   (name u64)))
-              (binder len
+              (binder count
                 (type
                   (name u64))))))))
     (result
@@ -91,7 +91,7 @@
           (binary +
             (name c)
             (name ptr)))))))
-(def (pub) again
+(def (public) again
   (function
     (binder items
       (type
@@ -105,7 +105,7 @@
       (block
         (let
           (as whole
-            (ctor Cons
+            (ctor Prepend
               (fields
                 (field_pat
                   (wildcard))

@@ -9,7 +9,7 @@
 (def once
   (mark linear
     (call
-      (name Vec)
+      (name ArrayList)
       (arg
         (name u64)))))
 (def key
@@ -17,7 +17,7 @@
     (binder n
       (type
         (mark ghost
-          (const
+          (constant
             (name u64)))))
     (binder T
       (type

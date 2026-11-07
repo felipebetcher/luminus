@@ -9,11 +9,11 @@
             (name p))))
       (block
         (tail
-          (deref
+          (dereference
             (name p)))))
     (branch
       (as whole
-        (ctor Cons
+        (ctor Prepend
           (fields
             (field_pat
               (wildcard))

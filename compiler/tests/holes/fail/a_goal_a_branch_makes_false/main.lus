@@ -1,11 +1,11 @@
 // A `match` branch refines its scrutinee (lang.md 2.6), and the goal of a hole
 // under it is read with that refinement. The binding's type asks for
-// `NaturalLess(size, length(items))`, so the `.Nil` branch owes `NaturalLess(0, length(.Nil))`,
-// which is `NaturalLess(0, 0)` and false. The `.Prepend` branch owes
-// `NaturalLess(length(tail), length(.Prepend(head, tail)))`, which holds by computation.
+// `size < length(items)`, so the `.Nil` branch owes `0 < length(.Nil)`,
+// which computes to `Empty`. The `.Prepend` branch owes
+// `length(tail) < length(.Prepend(head, tail))`, which holds by computation.
 // The goal a reader is shown is the refined one, and it has no atom: there is
-// no assignment of numbers to show, so the error says it is false as it
-// stands.
+// no assignment of numbers to show, so the error says that no hypothesis
+// contradicts it.
 // The marker is on the branch whose hole fails.
 
 public trim = function (items: List(u64)) -> Natural {

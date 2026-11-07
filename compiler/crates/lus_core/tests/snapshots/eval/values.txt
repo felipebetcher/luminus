@@ -1,27 +1,27 @@
 -- a call under a binder, folded
-function (n: Nat) { add(succ(zero), n); }
+function (n: Natural) { natural_sum(successor(zero), n); }
 
 -- the same, unfolded
-function (n: Nat) { succ(n); }
+function (n: Natural) { successor(n); }
 
 -- a local function, folded
-function again(m: Nat) -> Nat { again(m); }
+function again(m: Natural) -> Natural { again(m); }
 
 -- a stuck match with a catch-all
-function (k: Nat) { match k { zero => zero, _ => k, }; }
+function (k: Natural) { match k { zero => zero, _ => k, }; }
 
 -- a tuple
-(succ(zero), succ(succ(zero)))
+(successor(zero), successor(successor(zero)))
 
 -- the type that tuple carries
-(first: Nat, second: Nat)
+(first: Natural, second: Natural)
 
 -- a stuck match whose branches compute, unfolded
-function (j: Nat) { match j { zero => succ(succ(zero)), succ(pred) => pred, }; }
+function (j: Natural) { match j { zero => successor(successor(zero)), successor(predecessor) => predecessor, }; }
 
 -- a function type whose result is its own binder
 function (T: ghost Type, x: linear T) -> T
 
 -- a transparent global, folded
-add
+natural_sum
 

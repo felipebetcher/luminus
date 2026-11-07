@@ -8,13 +8,13 @@ public Stack = type (items: List(u64)) {
         buffer: Pointer(Array(u64, capacity)),
         length_ok: count == length(items),
         capacity_ok: natural(count) <= natural(capacity),
-        buffer_access: Access(buffer, append(contents(items), [.Uninitialized; sub(capacity, count)])),
+        buffer_access: Access(buffer, append(contents(items), [.Uninitialized; truncated_difference(capacity, count)])),
     ),
 };
 public set = function (s: Pointer(Stack), held: ghost Stack, access: Access(s, held), index: u64, value: u64,
                    in_bounds: index < length(held.items))
-    -> (after: ghost Stack(set_nth(held.items, index, value)), access: Access(s, after)) {
+    -> (after: ghost Stack(set_nth(held.items, index, value)) = _, access: Access(s, after) = _) {
     mutable s.buffer[index] = value;
     same_length = setting_element_keeps_length(held.items, index, value);
-    stored = update_inside_items_sets_element(held.items, [.Uninitialized; sub(held.capacity, held.count)], index, value, in_bounds);
+    stored = update_inside_items_sets_element(held.items, [.Uninitialized; truncated_difference(held.capacity, held.count)], index, value, in_bounds);
 };

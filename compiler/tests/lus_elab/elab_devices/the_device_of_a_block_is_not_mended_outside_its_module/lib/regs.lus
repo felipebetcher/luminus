@@ -5,7 +5,7 @@ public external BLOCK: Pointer(Block);
 public reset = function (held: Device(BLOCK)) -> (held = _) {
     std.device.write(at = BLOCK.status.pointer, value = 0);
 };
-public apart = function (held: Device(BLOCK))
+public apart = function (held: Device(BLOCK) = _)
     -> (status: Device(BLOCK.status.pointer) = _, data: Device(BLOCK.data.pointer) = _) {
     std.device.write(at = BLOCK.status.pointer, value = 0);
 };

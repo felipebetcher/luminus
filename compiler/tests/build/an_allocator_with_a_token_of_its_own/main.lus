@@ -10,7 +10,7 @@ memory = std.memory;
 array_list = std.array_list;
 (Name) = std.logical;
 (Host, puts, open_heap, close_heap) = std.effects;
-(Pointer, Access, Allocation, Heap, Part, Allocator, part_sum, heap, heap_instance) = std.memory;
+(Pointer, Access, Allocation, Heap, Part, Allocator, heap, heap_instance) = std.memory;
 
 // The right to free a cell of `kept`. It holds the Allocation that malloc gave,
 // which only the functions below take out.
@@ -93,18 +93,18 @@ take_back_array = function (
     memory.deallocate_array(at);
 };
 
-split = tracked function (instance: Name, T: Type, at: Pointer(T), p: Part, q: Part, allocation: Mine(instance, at, part_sum(p, q)))
+split = tracked function (instance: Name, T: Type, at: Pointer(T), p: Part, q: Part, allocation: Mine(instance, at, p + q))
     -> (left: Mine(instance, at, p), right: Mine(instance, at, q)) {
     .Mine(allocation = whole) = allocation;
-    (left = one, right = two) = memory.split_allocation(at, by = heap, p = p, q = q, allocation = whole);
+    (left = one, right = two) = memory.split_allocation(at, by = heap, p, q, allocation = whole);
     (left = .Mine(allocation = one), right = .Mine(allocation = two))
 };
 
 join = tracked function (instance: Name, T: Type, at: Pointer(T), p: Part, q: Part, left: Mine(instance, at, p), right: Mine(instance, at, q))
-    -> (allocation: Mine(instance, at, part_sum(p, q))) {
+    -> (allocation: Mine(instance, at, p + q)) {
     .Mine(allocation = one) = left;
     .Mine(allocation = two) = right;
-    (allocation = both) = memory.join_allocation(at, by = heap, p = p, q = q, left = one, right = two);
+    (allocation = both) = memory.join_allocation(at, by = heap, p, q, left = one, right = two);
     (allocation = .Mine(allocation = both))
 };
 
@@ -129,7 +129,7 @@ kept: Allocator = .Allocator(
     home = function (here) { heap_instance },
 );
 
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     open_heap();
     .Some(value = numbers) = array_list.new(T = u64, capacity = 0, A = kept).made else {
         .None {

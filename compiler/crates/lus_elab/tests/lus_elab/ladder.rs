@@ -25,19 +25,19 @@ use lus_testkit::{repo_root, snapshot, with_big_stack};
 /// The eight steps of the prelude, in order, with what each one adds.
 const LADDER: &[(&str, &str)] = &[
     ("step1_unit", "Unit, Empty, Not, absurd"),
-    ("step2_equality", "Equal, sym, trans, cong, cast"),
+    ("step2_equality", "Equal, symmetry, transitivity, congruence, cast"),
     (
         "step3_option",
-        "Option, Result, Decision, Maybe, Bool, NoSize, Splits, Objective",
+        "Option, Result, Decision, Maybe, Bool, Splits, Objective, Capturable, NoMask, Quotient, Equivalent",
     ),
     ("step4_nat", "Natural and its functions, up to bitwise"),
     (
         "step5_le",
-        "NaturalLessOrEqual, NaturalLess, their lemmas and decide_natural_equal",
+        "NaturalLessOrEqual, NaturalLess, their lemmas and the decisions of equality and of order on Natural",
     ),
     (
         "step6_acc",
-        "the laws of natural_product, div and rem, Integer and the laws of integer_product, depth, Acc, every_natural_below_is_accessible, wf_nat",
+        "the laws of natural_product, quotient and remainder, Integer and the laws of integer_product, the orders and the operations, depth, Accessible, every_natural_is_accessible",
     ),
     (
         "step7_lex",

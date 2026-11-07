@@ -1,13 +1,13 @@
-(def Nat
+(def Natural
   (type_def
-    (label Nat)
+    (label Natural)
     (ctor_decl Zero)
-    (ctor_decl Succ
+    (ctor_decl Successor
       (fields
-        (binder pred
+        (binder predecessor
           (type
-            (name Nat)))))))
-(def IsCons
+            (name Natural)))))))
+(def IsPrepend
   (type_def
     (params
       (binder items
@@ -16,7 +16,7 @@
             (name List)
             (arg
               (name u64))))))
-    (ctor_decl IsCons
+    (ctor_decl IsPrepend
       (fields
         (binder item
           (type

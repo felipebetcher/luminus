@@ -4,14 +4,14 @@ error[LUS5005]: cannot prove that it ends: no state of this loop goes down struc
 9 |     loop rows (i: u64 = 0, r: u64 = n) {   //~ ERROR LUS5005
   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   = structural: i, r
-  = tried: measure = truncated_difference(n, i), goal = truncated_difference(n, i) < truncated_difference(n, i), counterexample = nat(i) = 0, nat(n) = 1, nat(r) = 1, nat(j) = 1, measure = truncated_difference(r, 0), goal = truncated_difference(r, 0) < truncated_difference(r, 0), counterexample = nat(i) = 0, nat(n) = 1, nat(r) = 1, nat(j) = 1, measure = nat(i), goal = nat(i) < nat(i), counterexample = nat(i) = 0, nat(n) = 1, nat(r) = 1, nat(j) = 1, measure = nat(r), goal = nat(r) < nat(r), counterexample = nat(i) = 0, nat(n) = 1, nat(r) = 1, nat(j) = 1
-note: with `truncated_difference(n, i)` this call owes `truncated_difference(n, i) < truncated_difference(n, i)`: nat(i) = 0, nat(n) = 1, nat(r) = 1, nat(j) = 1 breaks it
+  = tried: measure = truncated_difference(n, i), goal = truncated_difference(n, i) < truncated_difference(n, i), counterexample = natural(i) = 0, natural(n) = 1, natural(r) = 1, natural(j) = 1, measure = truncated_difference(r, 0), goal = truncated_difference(r, 0) < truncated_difference(r, 0), counterexample = natural(i) = 0, natural(n) = 1, natural(r) = 1, natural(j) = 1, measure = natural(i), goal = natural(i) < natural(i), counterexample = natural(i) = 0, natural(n) = 1, natural(r) = 1, natural(j) = 1, measure = natural(r), goal = natural(r) < natural(r), counterexample = natural(i) = 0, natural(n) = 1, natural(r) = 1, natural(j) = 1
+note: with `truncated_difference(n, i)` this call owes `truncated_difference(n, i) < truncated_difference(n, i)`: natural(i) = 0, natural(n) = 1, natural(r) = 1, natural(j) = 1 breaks it
  --> compiler/tests/elab/fail/a_jump_to_the_outer_loop_that_does_not_go_down/main.lus:13:55
-note: with `truncated_difference(r, 0)` this call owes `truncated_difference(r, 0) < truncated_difference(r, 0)`: nat(i) = 0, nat(n) = 1, nat(r) = 1, nat(j) = 1 breaks it
+note: with `truncated_difference(r, 0)` this call owes `truncated_difference(r, 0) < truncated_difference(r, 0)`: natural(i) = 0, natural(n) = 1, natural(r) = 1, natural(j) = 1 breaks it
  --> compiler/tests/elab/fail/a_jump_to_the_outer_loop_that_does_not_go_down/main.lus:13:55
-note: with `nat(i)` this call owes `nat(i) < nat(i)`: nat(i) = 0, nat(n) = 1, nat(r) = 1, nat(j) = 1 breaks it
+note: with `natural(i)` this call owes `natural(i) < natural(i)`: natural(i) = 0, natural(n) = 1, natural(r) = 1, natural(j) = 1 breaks it
  --> compiler/tests/elab/fail/a_jump_to_the_outer_loop_that_does_not_go_down/main.lus:13:55
-note: with `nat(r)` this call owes `nat(r) < nat(r)`: nat(i) = 0, nat(n) = 1, nat(r) = 1, nat(j) = 1 breaks it
+note: with `natural(r)` this call owes `natural(r) < natural(r)`: natural(i) = 0, natural(n) = 1, natural(r) = 1, natural(j) = 1 breaks it
  --> compiler/tests/elab/fail/a_jump_to_the_outer_loop_that_does_not_go_down/main.lus:13:55
 note: write a `fuel`, or `unbounded` on a loop
  --> compiler/tests/elab/fail/a_jump_to_the_outer_loop_that_does_not_go_down/main.lus:9:5

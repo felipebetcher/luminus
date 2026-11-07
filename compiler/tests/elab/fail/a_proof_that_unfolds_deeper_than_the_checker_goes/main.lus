@@ -12,4 +12,4 @@ grow = function (n: Natural) -> Natural {
     }
 };
 
-p: Equal(grow(20000), 20000) = .Reflexivity;   //~ ERROR LUS9002
+p: grow(n = 20000) == 20000 = .Reflexivity;   //~ ERROR LUS9002

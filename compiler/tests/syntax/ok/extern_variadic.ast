@@ -1,4 +1,4 @@
-(extern open
+(external open
   (type
     (function
       (binder path
@@ -16,7 +16,7 @@
           (binder descriptor
             (type
               (name i32))))))))
-(extern control
+(external control
   (type
     (function
       (binder descriptor
@@ -32,7 +32,7 @@
             (type
               (name i32)))))))
   (symbol fcntl))
-(extern control_with
+(external control_with
   (type
     (function
       (binder descriptor
@@ -51,7 +51,7 @@
             (type
               (name i32)))))))
   (symbol fcntl))
-(extern error_location
+(external error_location
   (type
     (function
       (result

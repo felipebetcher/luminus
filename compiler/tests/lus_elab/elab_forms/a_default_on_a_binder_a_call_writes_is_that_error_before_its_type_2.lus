@@ -1,1 +1,1 @@
-R = type (T: Type) { R(x: T) };
+R = type (T: Type) { R(x: T = 3) };

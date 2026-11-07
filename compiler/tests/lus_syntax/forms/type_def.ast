@@ -5,8 +5,8 @@
         (type
           (mark free
             (type)))))
-    (ctor_decl (pub) None)
-    (ctor_decl (pub) Some
+    (ctor_decl (public) None)
+    (ctor_decl (public) Some
       (fields
         (binder value
           (type
@@ -24,7 +24,7 @@
         (binder b
           (type
             (name T))))
-      (ctor_decl Refl
+      (ctor_decl Reflexivity
         (type
           (call
             (self_type)

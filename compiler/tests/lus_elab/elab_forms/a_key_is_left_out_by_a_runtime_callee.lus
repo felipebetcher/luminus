@@ -1,1 +1,1 @@
-external f: function (n: constant u64, x: u64) -> u64;
+external f: function (n: constant u64 = _, x: u64) -> u64;

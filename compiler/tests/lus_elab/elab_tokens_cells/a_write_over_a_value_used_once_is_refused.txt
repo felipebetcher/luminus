@@ -1,7 +1,7 @@
-error[LUS4006]: a cell that cannot die: `cell.deref` holds a `Thread`: it cannot be dropped
- --> main.lus:6:9
+error[LUS4006]: a cell that cannot die: `cell.dereference` holds a `Thread`: it cannot be dropped
+ --> main.lus:6:13
   |
-6 |     mut cell.deref = thread;
-  |         ^^^^^^^^^^
-  = cell: cell.deref
+6 |     mutable cell.dereference = thread;
+  |             ^^^^^^^^^^^^^^^^
+  = cell: cell.dereference
   = type: Thread

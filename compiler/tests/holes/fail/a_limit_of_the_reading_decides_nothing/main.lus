@@ -3,7 +3,7 @@
 // past a limit: the hole is not decided, with a note that says which limit
 // bit, and no counterexample.
 
-(Natural, Equal, NaturalLessOrEqual, List) = std.prelude;
+(Natural, Equal, List) = std.prelude;
 
 // The fact is a field of a field of a field of a field: a path is read three
 // fields deep.
