@@ -1,9 +1,12 @@
 // A cast along a proof of `a == b`, with `a` and `b` not the same, waits
-// on the proof (lang.md 2.3): it is not its value.
+// on the proof (lang.md 1.5): it is not its value. Where the family gives
+// one type at both ends, Cast-Reflexivity makes the cast its value, so the
+// family here gives an array whose length is the index, and the cast is cast
+// back to compare it with the value it started from.
 
-Family = function (x: Natural) -> Type { Natural };
+Family = function (x: Natural) -> Type { Array(u64, x) };
 
-apart = function (a: Natural, b: Natural, p: a == b, v: Natural)
-    -> cast(Family, value = v, equal = p) == v {
+apart = function (a: Natural, b: Natural, p: a == b, v: Family(a))
+    -> cast(Family, value = cast(Family, value = v, equal = p), equal = symmetry(p)) == v {
     .Reflexivity   //~ ERROR LUS2001
 };

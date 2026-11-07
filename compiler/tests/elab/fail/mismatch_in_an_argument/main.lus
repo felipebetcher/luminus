@@ -6,6 +6,6 @@
 sum = function (a: Natural, b: Natural) -> Natural { a };
 
 bad: Natural = sum(
-    a = .Zero,
-    b = Unit,   //~ ERROR LUS2001
+    .Zero,
+    Unit,   //~ ERROR LUS2001
 );

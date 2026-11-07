@@ -26,6 +26,9 @@ zero = function (room: Pointer(Array(u8, 32)), access: Access(room, .Uninitializ
     (cells = [0; 32], access = zeroed)
 };
 
+// A count below 33 is at most 32.
+at_most_32 = function (count: u64, below: count < 33) -> count <= 32 { _ };
+
 // Echoes what comes on a connection until the peer closes it or a read or a
 // write fails, with a buffer of its own on the heap: each read takes what is
 // there, up to 32 bytes, and the write sends those bytes back. Gives how
@@ -67,9 +70,9 @@ handle = async function (conn: Socket) -> (served: u64, conn: Socket) {
         .Ok(value = .Came(count)) = came else { .Error { (served, after = now, open = read_open, access = read_access, allocation = kept) } };
         .Yes(proof = some) = 0 < count else { .No { (served, after = now, open = read_open, access = read_access, allocation = kept) } };
         .Yes(proof = below) = count < 33 else { .No { (served, after = now, open = read_open, access = read_access, allocation = kept) } };
-        fits: natural(count) <= 32 = predecessor_keeps_less_or_equal(below);
+        fits = at_most_32(count, below);
         wanted: Request = .Request(
-            operation = .Write(file, buffer = room, count, waits = .NonBlocking, open = read_open, nonblocking = .Unit, n = 32, cells = now, access = read_access, within = fits, full = still),
+            operation = .Write(file, waits = .NonBlocking, open = read_open, nonblocking = .Unit, n = 32, buffer = room, cells = now, access = read_access, count, full = still, within = fits),
             bound = driver.no_bound,
         );
         answer = wanted.await;

@@ -6,5 +6,5 @@
 take = function (n: Natural) -> Natural { n };
 
 bad: Natural = take(
-    n = .Unit,   //~ ERROR LUS2024
+    .Unit,   //~ ERROR LUS2024
 );

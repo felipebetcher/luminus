@@ -1,8 +1,7 @@
-error[LUS1004]: unknown name: `NaturalLessOrEqual` is not a name in scope
- --> compiler/tests/elab/fail/a_branch_that_indices_rule_out/main.lus:7:36
-  |
-7 | bad = function (n: Natural, proof: NaturalLessOrEqual(.Successor(n), .Zero)) -> Natural {
-  |                                    ^^^^^^^^^^^^^^^^^^
-  = name: NaturalLessOrEqual
-  = where: case.main
+error[LUS2003]: unreachable branch: this branch can never be taken: its index `Successor(n)` and the scrutinee's `0` cannot be equal
+  --> compiler/tests/elab/fail/a_branch_that_indices_rule_out/main.lus:14:9
+   |
+14 |         .Stay { .Zero }   //~ ERROR LUS2003
+   |         ^^^^^
+   = indices: Successor(n), 0
 1 error

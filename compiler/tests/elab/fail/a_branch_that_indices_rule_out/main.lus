@@ -1,11 +1,16 @@
-// `.LessOrEqualReflexive : NaturalLessOrEqual(m, m)`, so for `NaturalLessOrEqual(.Successor(n), .Zero)` its index would make
-// `.Successor(n)` equal to `.Zero`, and two different constructors never unify
-// (lang.md 2.6). A branch written for a constructor the indices rule out is
-// an error and shows the two indices that clash, so the marker is on that
-// branch. The whole `match` should have no branches at all.
+// `.Stay : Reach(from, from)`, so for `Reach(.Successor(n), .Zero)` its index
+// would make `.Successor(n)` equal to `.Zero`, and two different constructors
+// never unify (lang.md 2.6). A branch written for a constructor the indices
+// rule out is an error and shows the two indices that clash, so the marker is
+// on that branch. The whole `match` should have no branches at all.
 
-bad = function (n: Natural, proof: NaturalLessOrEqual(.Successor(n), .Zero)) -> Natural {
+Reach = proposition type (from: Natural, to: Natural) {
+    Stay: Self(from, from),
+    Step(k: Natural = _, rest: Self(from, k)): Self(from, .Successor(k)),
+};
+
+bad = function (n: Natural, proof: Reach(.Successor(n), .Zero)) -> Natural {
     match proof {
-        .LessOrEqualReflexive { .Zero }   //~ ERROR LUS2003
+        .Stay { .Zero }   //~ ERROR LUS2003
     }
 };

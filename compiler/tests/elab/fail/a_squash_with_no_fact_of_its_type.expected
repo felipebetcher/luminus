@@ -1,0 +1,11 @@
+error[LUS2047]: a field of a proposition is not objective: the field `value` of `.Squash` is a `A`, which is no proposition, is not fixed by the result, and is not objective at `A`: declare the type `ghost type`; for a field of a type parameter `T`, write the parameter `objective: Objective(T) = _`; or state the fact about the view value and carry the `In(v)` beside it
+ --> compiler/tests/elab/fail/a_squash_with_no_fact_of_its_type/main.lus:9:19
+  |
+9 |     Squash(value: A),   //~ ERROR LUS2047
+  |                   ^
+  = constructor: Squash
+  = field: value
+  = type: A
+  = part: A
+  = fix: declare the type `ghost type`; for a field of a type parameter `T`, write the parameter `objective: Objective(T) = _`; or state the fact about the view value and carry the `In(v)` beside it
+1 error
