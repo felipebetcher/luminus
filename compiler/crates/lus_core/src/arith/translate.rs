@@ -1310,10 +1310,17 @@ impl<'a, 'r> Translation<'a, 'r> {
                                 jobs.push(Job::Read(bound));
                             }
                         }
+                        // A call a rule of computation reads is read as what
+                        // the rule gives, and read again (`lang.md` 1.5, 3.1).
                         None => {
-                            let args = vec![atom];
-                            let (unknown, _) = self.name(cx, Kind::Atom, &args, atom)?;
-                            done.push(Linear::unknown(unknown));
+                            match crate::conv::read_by_rule(cx, self.levels, self.depth, &atom)? {
+                                Some(read) => jobs.push(Job::Read(read)),
+                                None => {
+                                    let args = vec![atom];
+                                    let (unknown, _) = self.name(cx, Kind::Atom, &args, atom)?;
+                                    done.push(Linear::unknown(unknown));
+                                }
+                            }
                         }
                     },
                 },

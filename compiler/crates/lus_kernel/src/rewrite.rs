@@ -150,7 +150,6 @@ fn call(value: &Value) -> Option<(GlobalId, &[Value])> {
 ///
 /// [`lus_core::conv::rewrite::read_by_rule`] reads the same, from `lang.md`
 /// 1.5.
-#[allow(dead_code)]
 pub(crate) fn read_by_rule<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     depth: Lvl,

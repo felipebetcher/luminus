@@ -190,7 +190,8 @@ pub fn obligation<'r>(
             let origin = crate::ids::Origin::CHECKER;
             let store = cx.store_mut();
             let blank = names[0];
-            let parameter = store.add_telescope(&[Binder::new(blank, quotient, Written::None, false)]);
+            let parameter =
+                store.add_telescope(&[Binder::new(blank, quotient, Written::None, false)]);
             let family = store.add(Term::Lam(parameter, body), origin);
             let eq = store.add_ap(
                 crate::term::ApData {
@@ -250,4 +251,3 @@ pub enum Obligation<'r> {
     /// The proof of this function type.
     Owes(Value<'r>),
 }
-

@@ -2627,9 +2627,7 @@ fn lam_type<S: Terms>(
     // stopping is no refusal of the program.
     let erased = match around.opens {
         Some(opens) => opens == Kind::Erased,
-        None => {
-            crate::class::kind_of_function(kernel, around, &function)? == Some(Kind::Erased)
-        }
+        None => crate::class::kind_of_function(kernel, around, &function)? == Some(Kind::Erased),
     };
     let by_result = erased
         && (crate::claims::is_claim(kernel, &inner, &body_ty)? || {

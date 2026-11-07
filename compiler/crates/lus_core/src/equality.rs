@@ -709,7 +709,6 @@ fn kinds_apart<'r>(
     })
 }
 
-
 /// The row of an integer type, `FixedInteger(sign, width)`: the equality of the
 /// numbers of the two sides, read by `natural` where the sign is `.Unsigned`
 /// and by `integer` otherwise. The reading is injective at a fixed width, so the

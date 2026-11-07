@@ -2853,6 +2853,11 @@ impl Translation {
         kernel: &mut Kernel<'_, S>,
         value: &Value,
     ) -> Result<Lin, Refusal> {
+        // A call a rule of computation reads is read as what the rule
+        // gives, and read again (`lang.md` 1.5, 3.1).
+        if let Some(read) = crate::rewrite::read_by_rule(kernel, self.depth, value)? {
+            return self.term(kernel, &read);
+        }
         let bound = self.machine_bound(kernel, value)?;
         let mut found = None;
         for (number, kind) in self.kinds.iter().enumerate() {

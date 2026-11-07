@@ -118,7 +118,10 @@ impl<'r> Conversion<'_, 'r> {
                 Some(earlier) => self.converts(at, &earlier, value),
             };
         }
-        let value = written(self.cx, force_at_with(self.cx, *value, at.rec, Unfolding::No)?);
+        let value = written(
+            self.cx,
+            force_at_with(self.cx, *value, at.rec, Unfolding::No)?,
+        );
         match node {
             Term::Nat(_) => {
                 let literal = eval_at(self.cx, &Env::empty(), pattern, at.rec)?;
