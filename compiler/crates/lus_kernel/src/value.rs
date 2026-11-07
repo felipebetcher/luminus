@@ -340,15 +340,15 @@ fn kind_parts<'v>(kind: &'v ValueKind, visit: &mut dyn FnMut(Part<'v>)) -> Optio
             visit(Part::Value(ty));
             visit(Part::Value(at));
         }
-        ValueKind::Cast(from, to, value, spine) => {
-            visit(Part::Value(from));
-            visit(Part::Value(to));
-            visit(Part::Value(value));
-            spine_parts(spine, visit);
+        ValueKind::Cast(cast) => {
+            visit(Part::Value(&cast.from));
+            visit(Part::Value(&cast.to));
+            visit(Part::Value(&cast.value));
+            spine_parts(&cast.spine, visit);
         }
-        ValueKind::Proof(_, env, spine) => {
-            visit(Part::Env(env));
-            spine_parts(spine, visit);
+        ValueKind::Proof(proof) => {
+            visit(Part::Env(&proof.env));
+            spine_parts(&proof.spine, visit);
         }
     }
     None
@@ -709,14 +709,14 @@ pub enum ValueKind {
     /// The fact `Frozen` that holds of the address of such a value: the
     /// type and the value, as the address has them.
     FrozenValue(Value, Value),
-    /// A `cast` that does not reduce: the type it is from, the type it is
-    /// to and the value it casts, with the eliminations waiting on it
-    /// (`lang.md` 1.5). Its proof is not kept: no rule reads a proof.
-    Cast(Value, Value, Value, Spine),
-    /// A proof that a former of proofs made, `ap`, which nothing reduces:
-    /// the term, the environment it was written in, and what waits on it.
-    /// No rule reads a proof (`lang.md` 1.5).
-    Proof(TermId, Env, Spine),
+    /// A `cast` that does not reduce (`lang.md` 1.5). Its proof is not kept:
+    /// no rule reads a proof. It is boxed, being rare, so that it does not
+    /// widen every value.
+    Cast(Box<CastValue>),
+    /// A proof that a former of proofs made, `ap`, which nothing reduces. No
+    /// rule reads a proof (`lang.md` 1.5). It is boxed, being rare, so that
+    /// it does not widen every value.
+    Proof(Box<ProofValue>),
 }
 
 /// A list of values or eliminations, most often of one or two. Up to two
@@ -964,6 +964,45 @@ impl<'f, T> IntoIterator for &'f Few<T> {
 
 /// The eliminations waiting on a stuck head, first one first.
 pub type Spine = Few<Elim>;
+
+/// A `cast` that does not reduce: the type it is from, the type it is to
+/// and the value it casts, with the eliminations waiting on it
+/// (`lang.md` 1.5).
+#[derive(Clone, Debug)]
+pub struct CastValue {
+    pub from: Value,
+    pub to: Value,
+    pub value: Value,
+    pub spine: Spine,
+}
+
+/// A proof that a former of proofs made, `ap`, which nothing reduces: the
+/// term, the environment it was written in, and what waits on it.
+#[derive(Clone, Debug)]
+pub struct ProofValue {
+    pub term: TermId,
+    pub env: Env,
+    pub spine: Spine,
+}
+
+impl ValueKind {
+    /// A proof `ap` made, of `term` written in `env`, with `spine` waiting
+    /// on it.
+    pub fn proof(term: TermId, env: Env, spine: Spine) -> ValueKind {
+        ValueKind::Proof(Box::new(ProofValue { term, env, spine }))
+    }
+
+    /// A `cast` that does not reduce, of `value` from `from` to `to`, with
+    /// `spine` waiting on it.
+    pub fn cast(from: Value, to: Value, value: Value, spine: Spine) -> ValueKind {
+        ValueKind::Cast(Box::new(CastValue {
+            from,
+            to,
+            value,
+            spine,
+        }))
+    }
+}
 
 /// One elimination of a spine.
 #[derive(Clone, Debug)]
@@ -1468,7 +1507,7 @@ impl Value {
             ValueKind::ValueAt(ty, at) | ValueKind::FrozenValue(ty, at) => {
                 vec![ty.clone(), at.clone()]
             }
-            ValueKind::Cast(from, to, value, _) => vec![from.clone(), to.clone(), value.clone()],
+            ValueKind::Cast(cast) => vec![cast.from.clone(), cast.to.clone(), cast.value.clone()],
             _ => Vec::new(),
         }
     }
@@ -1610,13 +1649,20 @@ impl Dismantle {
                 self.value(one);
                 self.value(two);
             }
-            ValueKind::Cast(from, to, value, spine) => {
+            ValueKind::Cast(cast) => {
+                let CastValue {
+                    from,
+                    to,
+                    value,
+                    spine,
+                } = *cast;
                 self.value(from);
                 self.value(to);
                 self.value(value);
                 self.spine(spine);
             }
-            ValueKind::Proof(_, env, spine) => {
+            ValueKind::Proof(proof) => {
+                let ProofValue { env, spine, .. } = *proof;
                 self.env(env);
                 self.spine(spine);
             }

@@ -399,13 +399,13 @@ fn children_of(value: &Value, envs: &mut BTreeSet<usize>, out: &mut Vec<Value>) 
         | ValueKind::FrozenValue(..) => {
             out.extend(value.memory_parts());
         }
-        ValueKind::Cast(.., elims) => {
+        ValueKind::Cast(cast) => {
             out.extend(value.memory_parts());
-            spine(elims, envs, out);
+            spine(&cast.spine, envs, out);
         }
-        ValueKind::Proof(_, env, elims) => {
-            env_values(env, envs, out);
-            spine(elims, envs, out);
+        ValueKind::Proof(proof) => {
+            env_values(&proof.env, envs, out);
+            spine(&proof.spine, envs, out);
         }
     }
 }

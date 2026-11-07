@@ -550,7 +550,7 @@ fn a_cast_between_types_that_convert_is_its_value() {
     let three = Value::new(ValueKind::Nat(BigUint::from(3u32)));
     let x = Value::var(Lvl(0));
     let cast = |from: &Value, to: &Value, value: &Value| {
-        Value::new(ValueKind::Cast(
+        Value::new(ValueKind::cast(
             from.clone(),
             to.clone(),
             value.clone(),
@@ -621,7 +621,7 @@ fn a_cast_computes_on_the_structure_of_its_types() {
     );
     let function = Value::var(Lvl(2));
     let cast = |from: &Value, to: &Value, value: &Value| {
-        Value::new(ValueKind::Cast(
+        Value::new(ValueKind::cast(
             from.clone(),
             to.clone(),
             value.clone(),

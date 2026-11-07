@@ -639,11 +639,11 @@ fn eval_term<S: Terms>(
             let from = eval(kernel, env, parts.from)?;
             let to = eval(kernel, env, parts.to)?;
             let value = eval(kernel, env, parts.value)?;
-            Value::new(ValueKind::Cast(from, to, value, Few::new()))
+            Value::new(ValueKind::cast(from, to, value, Few::new()))
         }
         // A proof `ap` made is a proof that nothing reduces: no rule reads
         // a proof (`lang.md` 1.5).
-        Term::Ap(_) => Value::new(ValueKind::Proof(term, env.clone(), Few::new())),
+        Term::Ap(_) => Value::new(ValueKind::proof(term, env.clone(), Few::new())),
         Term::Var(ix) => match env.get(ix) {
             Some(value) => value.clone(),
             None => return Err(kernel.refuse(at, Why::Malformed)),
@@ -927,10 +927,15 @@ fn push_all<S: Terms>(kernel: &Kernel<'_, S>, value: &Value, rest: &[Elim]) -> O
             ValueKind::Fix(*id, env.clone(), grow(spine))
         }
         ValueKind::Decided(id, spine) => ValueKind::Decided(*id, grow(spine)),
-        ValueKind::Cast(from, to, value, spine) => {
-            ValueKind::Cast(from.clone(), to.clone(), value.clone(), grow(spine))
+        ValueKind::Cast(cast) => ValueKind::cast(
+            cast.from.clone(),
+            cast.to.clone(),
+            cast.value.clone(),
+            grow(&cast.spine),
+        ),
+        ValueKind::Proof(proof) => {
+            ValueKind::proof(proof.term, proof.env.clone(), grow(&proof.spine))
         }
-        ValueKind::Proof(id, env, spine) => ValueKind::Proof(*id, env.clone(), grow(spine)),
         _ => return None,
     };
     Some(Value::new(kind))
@@ -942,9 +947,9 @@ fn spine_len(value: &Value) -> usize {
         ValueKind::Var(_, spine)
         | ValueKind::Global(_, spine)
         | ValueKind::Fix(_, _, spine)
-        | ValueKind::Decided(_, spine)
-        | ValueKind::Cast(.., spine)
-        | ValueKind::Proof(_, _, spine) => spine.len(),
+        | ValueKind::Decided(_, spine) => spine.len(),
+        ValueKind::Proof(proof) => proof.spine.len(),
+        ValueKind::Cast(cast) => cast.spine.len(),
         _ => 0,
     }
 }
@@ -963,10 +968,15 @@ fn push_elim(value: &Value, elim: Elim) -> Option<Value> {
         ValueKind::Global(id, spine) => ValueKind::Global(*id, grow(spine)),
         ValueKind::Fix(id, env, spine) => ValueKind::Fix(*id, env.clone(), grow(spine)),
         ValueKind::Decided(id, spine) => ValueKind::Decided(*id, grow(spine)),
-        ValueKind::Cast(from, to, value, spine) => {
-            ValueKind::Cast(from.clone(), to.clone(), value.clone(), grow(spine))
+        ValueKind::Cast(cast) => ValueKind::cast(
+            cast.from.clone(),
+            cast.to.clone(),
+            cast.value.clone(),
+            grow(&cast.spine),
+        ),
+        ValueKind::Proof(proof) => {
+            ValueKind::proof(proof.term, proof.env.clone(), grow(&proof.spine))
         }
-        ValueKind::Proof(id, env, spine) => ValueKind::Proof(*id, env.clone(), grow(spine)),
         _ => return None,
     };
     Some(Value::new(kind))
@@ -1315,8 +1325,8 @@ pub fn take_apart<S: Terms>(
         // indices: the branch is the value of the `match` (`lang.md` 1.5).
         _ => {
             let under_cast = match scrutinee.kind() {
-                ValueKind::Cast(from, to, value, spine) if spine.is_empty() => {
-                    cast_fields(kernel, from, to, value)?
+                ValueKind::Cast(cast) if cast.spine.is_empty() => {
+                    cast_fields(kernel, &cast.from, &cast.to, &cast.value)?
                 }
                 _ => None,
             };
@@ -1503,7 +1513,7 @@ fn cast_step<S: Terms>(
                 let Some(arg) = given.get(place) else {
                     return Err(kernel.refuse(at, Why::Malformed));
                 };
-                back.push(Value::new(ValueKind::Cast(
+                back.push(Value::new(ValueKind::cast(
                     theirs,
                     mine,
                     arg.clone(),
@@ -1513,7 +1523,7 @@ fn cast_step<S: Terms>(
             let source = open(kernel, result, &back, at)?;
             let target = open(kernel, other_result, &given, at)?;
             let called = apply(kernel, value, back, at)?;
-            let body = Value::new(ValueKind::Cast(source, target, called, Few::new()));
+            let body = Value::new(ValueKind::cast(source, target, called, Few::new()));
             Ok(Some(Value::new(ValueKind::Lam(
                 other.clone(),
                 Closure::Value {
@@ -1560,7 +1570,7 @@ fn cast_step<S: Terms>(
                 let Some(field) = fields.get(place) else {
                     return Err(kernel.refuse(at, Why::Malformed));
                 };
-                cast_fields.push(Value::new(ValueKind::Cast(
+                cast_fields.push(Value::new(ValueKind::cast(
                     field_ty,
                     other_ty,
                     field.clone(),
@@ -1623,7 +1633,7 @@ fn cast_each<S: Terms>(
         let Some(field) = fields.get(place) else {
             return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
         };
-        cast_fields.push(Value::new(ValueKind::Cast(
+        cast_fields.push(Value::new(ValueKind::cast(
             field_ty,
             other_ty,
             field.clone(),
@@ -2396,15 +2406,16 @@ fn subst_kind<S: Terms>(
             }
             ValueKind::Decided(*id, made)
         }
-        ValueKind::Proof(id, env, spine) => {
-            let under = subst_env(kernel, work, env)?;
-            let made = subst_spine(kernel, work, spine)?;
-            if under.same(env) && same_spine(&made, spine) {
+        ValueKind::Proof(proof) => {
+            let under = subst_env(kernel, work, &proof.env)?;
+            let made = subst_spine(kernel, work, &proof.spine)?;
+            if under.same(&proof.env) && same_spine(&made, &proof.spine) {
                 return Ok(value.clone());
             }
-            ValueKind::Proof(*id, under, made)
+            ValueKind::proof(proof.term, under, made)
         }
-        ValueKind::Cast(from, to, cast, spine) => {
+        ValueKind::Cast(held) => {
+            let (from, to, cast, spine) = (&held.from, &held.to, &held.value, &held.spine);
             let made_from = subst_value(kernel, work, from)?;
             let made_to = subst_value(kernel, work, to)?;
             let made = subst_value(kernel, work, cast)?;
@@ -2416,7 +2427,7 @@ fn subst_kind<S: Terms>(
             {
                 return Ok(value.clone());
             }
-            ValueKind::Cast(made_from, made_to, made, elims)
+            ValueKind::cast(made_from, made_to, made, elims)
         }
         ValueKind::Array(elem, len) => {
             let made = subst_value(kernel, work, elem)?;
@@ -2874,7 +2885,8 @@ fn step_at_head<S: Terms>(
         // is its value, whatever its proof. It is asked of the two types as
         // they are, once neither computes further. Otherwise the cast computes
         // as [`cast_computed`] says.
-        ValueKind::Cast(from, to, cast, spine) => {
+        ValueKind::Cast(held) => {
+            let (from, to, cast, spine) = (&held.from, &held.to, &held.value, &held.spine);
             let depth = from.reach().join_end(to.reach());
             let from = whnf(kernel, from)?;
             let to = whnf(kernel, to)?;

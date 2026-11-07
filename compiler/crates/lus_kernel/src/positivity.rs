@@ -600,11 +600,11 @@ impl<S: Terms> Walker<'_, '_, S> {
             | ValueKind::ArmAt(..)
             | ValueKind::ValueAt(..)
             | ValueKind::FrozenValue(..) => self.occurs_values(&value.memory_parts()),
-            ValueKind::Cast(.., spine) => {
-                Ok(self.occurs_values(&value.memory_parts())? || self.occurs_spine(spine)?)
+            ValueKind::Cast(cast) => {
+                Ok(self.occurs_values(&value.memory_parts())? || self.occurs_spine(&cast.spine)?)
             }
-            ValueKind::Proof(_, env, spine) => {
-                Ok(self.occurs_values(&env.values())? || self.occurs_spine(spine)?)
+            ValueKind::Proof(proof) => {
+                Ok(self.occurs_values(&proof.env.values())? || self.occurs_spine(&proof.spine)?)
             }
         }
     }

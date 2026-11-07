@@ -983,7 +983,7 @@ fn declared_at<S: Terms>(
                 PiClass::Computed,
             ))
         }
-        ValueKind::Cast(_, to, _, spine) if spine.is_empty() => Some(to.clone()),
+        ValueKind::Cast(cast) if cast.spine.is_empty() => Some(cast.to.clone()),
         _ => None,
     })
 }
@@ -1171,12 +1171,12 @@ fn shapes<S: Terms>(
         // Two proofs of one former, written once, in environments that
         // convert, with what waits on them: no rule reads a proof, so they
         // are told apart by nothing else (`lang.md` 1.5).
-        (V::Proof(one, e, s), V::Proof(other, f, t)) if one == other => {
-            let found = envs(kernel, depth, e, f, mode)?;
+        (V::Proof(one), V::Proof(other)) if one.term == other.term => {
+            let found = envs(kernel, depth, &one.env, &other.env, mode)?;
             if found != Answer::Equal {
                 return Ok(found);
             }
-            spines(kernel, depth, None, s, t, mode)
+            spines(kernel, depth, None, &one.spine, &other.spine, mode)
         }
         (V::Array(one, n), V::Array(other, m)) => {
             let elems = compare(kernel, depth, one, other, mode)?;
@@ -1292,8 +1292,13 @@ fn casts<S: Terms>(
         }
     }
     match (left.kind(), right.kind()) {
-        (V::Cast(from, to, one, s), V::Cast(other_from, other_to, other, t)) => {
-            for (a, b) in [(from, other_from), (to, other_to), (one, other)] {
+        (V::Cast(one), V::Cast(other)) => {
+            let (s, t) = (&one.spine, &other.spine);
+            for (a, b) in [
+                (&one.from, &other.from),
+                (&one.to, &other.to),
+                (&one.value, &other.value),
+            ] {
                 let found = compare(kernel, depth, a, b, mode)?;
                 if found != Answer::Equal {
                     return Ok(found);
@@ -1334,9 +1339,10 @@ fn refl<S: Terms>(
     value: &Value,
     mode: Mode,
 ) -> Result<Option<Value>, Refusal> {
-    let ValueKind::Cast(from, to, cast, spine) = value.kind() else {
+    let ValueKind::Cast(held) = value.kind() else {
         return Ok(None);
     };
+    let (from, to, cast, spine) = (&held.from, &held.to, &held.value, &held.spine);
     kernel.cache.levels_fixed = kernel.cache.levels_fixed.saturating_add(1);
     let found = compare(kernel, depth, from, to, mode);
     kernel.cache.levels_fixed = kernel.cache.levels_fixed.saturating_sub(1);
@@ -1355,9 +1361,10 @@ fn cast_computed<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     value: &Value,
 ) -> Result<Option<Value>, Refusal> {
-    let ValueKind::Cast(from, to, cast, spine) = value.kind() else {
+    let ValueKind::Cast(held) = value.kind() else {
         return Ok(None);
     };
+    let (from, to, cast, spine) = (&held.from, &held.to, &held.value, &held.spine);
     let from = whnf(kernel, from)?;
     let to = whnf(kernel, to)?;
     match eval::cast_computed(kernel, (&from, &to), cast, spine)? {

@@ -2105,13 +2105,13 @@ pub(crate) fn mentions(value: &Value, lvl: Lvl) -> bool {
                         stack.push(Item::Env(env.clone()));
                         push_spine(&mut stack, spine);
                     }
-                    ValueKind::Cast(.., spine) => {
+                    ValueKind::Cast(cast) => {
                         stack.extend(value.memory_parts().into_iter().map(Item::Value));
-                        push_spine(&mut stack, spine);
+                        push_spine(&mut stack, &cast.spine);
                     }
-                    ValueKind::Proof(_, env, spine) => {
-                        stack.push(Item::Env(env.clone()));
-                        push_spine(&mut stack, spine);
+                    ValueKind::Proof(proof) => {
+                        stack.push(Item::Env(proof.env.clone()));
+                        push_spine(&mut stack, &proof.spine);
                     }
                 }
             }

@@ -869,17 +869,17 @@ fn occurring_in<S: Terms>(
             }
             spine_of = spine;
         }
-        ValueKind::Cast(.., spine) => {
+        ValueKind::Cast(cast) => {
             for part in value.memory_parts() {
                 occurring(kernel, &part, range, depth, found)?;
             }
-            spine_of = spine;
+            spine_of = &cast.spine;
         }
-        ValueKind::Proof(_, env, spine) => {
-            for held in env.values() {
+        ValueKind::Proof(proof) => {
+            for held in proof.env.values() {
                 occurring(kernel, &held, range, depth, found)?;
             }
-            spine_of = spine;
+            spine_of = &proof.spine;
         }
     }
     for elim in spine_of {

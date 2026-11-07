@@ -285,7 +285,7 @@ fn cast_back<S: Terms>(
         let theirs = binder_type(kernel, to, other_binder, targets.get(..at).unwrap_or(&[]))?;
         let mine = binder_type(kernel, from, binder, &sources)?;
         target_types.push(theirs.clone());
-        sources.push(Value::new(ValueKind::Cast(
+        sources.push(Value::new(ValueKind::cast(
             theirs,
             mine,
             target.clone(),
@@ -578,7 +578,7 @@ fn fieldwise<S: Terms>(
         // the right one's type, and compared there (`lang.md` 1.5).
         let mine = binder_type(kernel, telescope, binder, left.get(..at).unwrap_or(&[]))?;
         let theirs = binder_type(kernel, telescope, binder, right.get(..at).unwrap_or(&[]))?;
-        let cast = Value::new(ValueKind::Cast(mine, theirs.clone(), a.clone(), Few::new()));
+        let cast = Value::new(ValueKind::cast(mine, theirs.clone(), a.clone(), Few::new()));
         types.push(eq(id, theirs, cast, b.clone()));
     }
     let first = placeholders(kernel, count, Origin::CHECKER)?;
