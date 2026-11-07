@@ -138,9 +138,11 @@ impl Fx {
             .builtins_mut()
             .set(Known::PreludeEq, Found::Type(eq));
 
-        // The two claims `NaturalLessOrEqual` gives at closed numbers. The
-        // prelude's `Unit` and `Empty` are claims (`lang.md` 1.3, rule 4);
-        // the fixture's are not, so the order gives two of its own.
+        // The two claims `NaturalLessOrEqual` gives at closed numbers: the
+        // prelude's `Unit` and `Empty`, which are claims (`lang.md` 1.3, rule
+        // 4). At two closed numbers the order computes to them in one step
+        // (`lang.md` 3.1), so they are the builtins, and the `Unit` and
+        // `Empty` above are other types of the fixture.
         // Holds = proposition type { holds; }; Fails = proposition type { };
         let holds = proposition(&mut b, "Holds");
         let _ = b.declare_ctor(holds, "holds", &[], &[]);
@@ -411,7 +413,8 @@ impl Fx {
         builtins.set(Known::PreludeContentCtorInit, Found::Ctor(init));
         builtins.set(Known::PreludeAcc, Found::Type(acc_type));
         builtins.set(Known::PreludeAccCtorAcc, Found::Ctor(acc));
-        builtins.set(Known::PreludeUnit, Found::Type(unit_ty));
+        builtins.set(Known::PreludeUnit, Found::Type(holds));
+        builtins.set(Known::PreludeEmpty, Found::Type(fails));
 
         Fx {
             b,
