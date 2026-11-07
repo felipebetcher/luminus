@@ -1,4 +1,3 @@
-public of_u64: DecidableOrder(u64) = decidable_order_of_fixed_integer(sign = .Unsigned, width = .Bits64);
 
 public probe = function (
     T: free Type = _,
@@ -6,7 +5,7 @@ public probe = function (
     lower: u64,
     upper: u64,
     key: T,
-    order: constant DecidableOrder(T),
+    order: constant DecidableOrder(T) = _,
 ) -> Option(u64) {
     .Yes = lower < upper else {
         .No { .None }
@@ -21,5 +20,5 @@ public probe = function (
 };
 
 public run = function (at: function (i: u64) -> u64, count: u64) -> Option(u64) {
-    probe(at, lower = 0, upper = count, key = 5, order = of_u64)
+    probe(at, lower = 0, upper = count, key = 5)
 };
