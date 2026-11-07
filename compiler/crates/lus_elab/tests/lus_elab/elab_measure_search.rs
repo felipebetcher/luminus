@@ -203,8 +203,7 @@ fn a_test_in_a_match_gives_the_width() {
     );
     assert!(
         out.goals().contains(
-            &"truncated_difference(limit, sum) < truncated_difference(limit, i)"
-                .to_string()
+            &"truncated_difference(limit, sum) < truncated_difference(limit, i)".to_string()
         ),
         "{:?}",
         out.goals()
@@ -282,7 +281,10 @@ fn a_candidate_that_failed_leaves_nothing_behind() {
     assert!(out.diagnostics.is_empty(), "{:#?}", out.shown());
     let body = body_of(&out, "count_items");
     // The fuel is the list's, and so is the measure every call goes below.
-    assert!(body.contains("every_natural_is_accessible(length("), "{body}");
+    assert!(
+        body.contains("every_natural_is_accessible(length("),
+        "{body}"
+    );
     assert!(
         !body.contains('?'),
         "an unknown is left in the core: {body}"
@@ -298,15 +300,13 @@ fn two_loops_have_a_search_each() {
     let goals = out.goals();
     assert!(
         goals.contains(
-            &"truncated_difference(cols, sum) < truncated_difference(cols, col)"
-                .to_string()
+            &"truncated_difference(cols, sum) < truncated_difference(cols, col)".to_string()
         ),
         "{goals:?}"
     );
     assert!(
         goals.contains(
-            &"truncated_difference(rows, sum) < truncated_difference(rows, row)"
-                .to_string()
+            &"truncated_difference(rows, sum) < truncated_difference(rows, row)".to_string()
         ),
         "{goals:?}"
     );
@@ -322,8 +322,7 @@ fn a_function_asks_for_its_measure_as_a_loop_does() {
     assert!(out.diagnostics.is_empty(), "{:#?}", out.shown());
     assert!(
         out.goals().contains(
-            &"truncated_difference(limit, sum) < truncated_difference(limit, n)"
-                .to_string()
+            &"truncated_difference(limit, sum) < truncated_difference(limit, n)".to_string()
         ),
         "{:?}",
         out.goals()
@@ -352,8 +351,7 @@ fn a_jump_from_an_inner_loop_is_judged_before_the_inner_measure_is_known() {
     assert!(
         !goals
             .iter()
-            .any(|goal| goal
-                == "truncated_difference(n, i) < truncated_difference(n, i)"),
+            .any(|goal| goal == "truncated_difference(n, i) < truncated_difference(n, i)"),
         "{goals:?}"
     );
 }
@@ -389,7 +387,9 @@ fn a_fact_that_shares_no_atom_with_the_goal_is_set_aside() {
     assert!(out.diagnostics.is_empty(), "{:#?}", out.shown());
     let body = body_of(&out, "l");
     assert!(
-        body.contains("Accessible(Natural, NaturalLess, truncated_difference(33, natural(Bits64, i'1)))"),
+        body.contains(
+            "Accessible(Natural, NaturalLess, truncated_difference(33, natural(Bits64, i'1)))"
+        ),
         "{body}"
     );
 }

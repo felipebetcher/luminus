@@ -304,8 +304,14 @@ fn a_name_bound_from_a_module_hides_a_name_of_the_prelude() {
     let mut session = run(
         &[
             ("lib/prelude.lus", "public symmetry = Type;\n"),
-            ("src/bag.lus", "public symmetry = Type;\npublic other = Type;\n"),
-            ("src/main.lus", "(symmetry, other) = src.bag;\nuse = symmetry;\n"),
+            (
+                "src/bag.lus",
+                "public symmetry = Type;\npublic other = Type;\n",
+            ),
+            (
+                "src/main.lus",
+                "(symmetry, other) = src.bag;\nuse = symmetry;\n",
+            ),
         ],
         &["src/main.lus"],
     );

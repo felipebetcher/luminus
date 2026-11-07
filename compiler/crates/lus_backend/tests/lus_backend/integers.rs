@@ -2621,7 +2621,10 @@ fn a_row_whose_keys_are_not_those_of_its_operands_is_refused() {
         operand.clone(),
         operand,
     ];
-    assert!(rows.try_plan("fixed_integers.fixed_integer_sum", &args, &result).is_ok());
+    assert!(
+        rows.try_plan("fixed_integers.fixed_integer_sum", &args, &result)
+            .is_ok()
+    );
 }
 
 // ---- every width across C ---------------------------------------------------------------

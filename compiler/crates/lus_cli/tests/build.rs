@@ -824,9 +824,8 @@ fn a_c_file_an_object_and_a_library_are_linked_in_the_order_given() {
         ("archived.c", "from_library", "library"),
     ];
     for (file, symbol, says) in sources {
-        let text = format!(
-            "int puts(const char *);\nvoid {symbol}(void) {{ puts(\"{says}\"); }}\n"
-        );
+        let text =
+            format!("int puts(const char *);\nvoid {symbol}(void) {{ puts(\"{says}\"); }}\n");
         fs::write(dir.join(file), text).unwrap_or_else(|error| panic!("{file}: {error}"));
     }
     tool(&clang, &["-c", "-o", &path("object.o"), &path("object.c")]);

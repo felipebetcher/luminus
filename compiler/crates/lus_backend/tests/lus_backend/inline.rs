@@ -251,5 +251,8 @@ b2(v4: i8):
 }
 ";
     let pick = inlined(text);
-    assert!(!pick.contains("call") && !pick.contains("const i8 0"), "{pick}");
+    assert!(
+        !pick.contains("call") && !pick.contains("const i8 0"),
+        "{pick}"
+    );
 }

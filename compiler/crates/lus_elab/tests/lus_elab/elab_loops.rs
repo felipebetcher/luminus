@@ -563,7 +563,11 @@ fn a_prelude_with_no_fuel_leaves_the_recursion_to_the_structural_check() {
         "main/a_prelude_with_no_fuel_leaves_the_recursion_to_the_structural_check"
     ));
     assert_eq!(out.codes(), Vec::<String>::new(), "{:?}", out.messages());
-    assert!(!out.dump.contains("every_natural_is_accessible"), "{}", out.dump);
+    assert!(
+        !out.dump.contains("every_natural_is_accessible"),
+        "{}",
+        out.dump
+    );
 }
 
 // ---- start values -------------------------------------------------------------

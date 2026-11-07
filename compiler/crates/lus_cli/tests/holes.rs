@@ -221,7 +221,8 @@ fn every_code_of_fail_has_a_case_that_keeps_its_text() {
 
 /// Every `.expected` of `fail/` has its case.
 fn every_snapshot_has_its_case() {
-    if let Err(failure) = support::every_snapshot_has_its_case(&fail_dir(), &["holes", "expected"]) {
+    if let Err(failure) = support::every_snapshot_has_its_case(&fail_dir(), &["holes", "expected"])
+    {
         panic!("\n{failure}");
     }
 }

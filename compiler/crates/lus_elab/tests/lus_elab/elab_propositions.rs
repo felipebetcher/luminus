@@ -198,8 +198,7 @@ fn a_binder_of_data_is_not_searched() {
         out.codes
     );
     assert_eq!(
-        out.codes[1],
-        "LUS2002: cannot infer `n`; write `n = ...`",
+        out.codes[1], "LUS2002: cannot infer `n`; write `n = ...`",
         "{:?}",
         out.codes
     );

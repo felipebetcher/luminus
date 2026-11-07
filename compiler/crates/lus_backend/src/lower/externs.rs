@@ -1575,55 +1575,56 @@ impl Externs {
             }
             _ => None,
         };
-        let (ok, error) = match &held_answer {
-            Some(parts)
-                if parts.ctors.len() == 2
-                    && parts.ctors.first().is_some_and(|ok| {
-                        ok.iter().map(|(_, ty, _)| *ty).collect::<Vec<_>>() == [Ty::Ptr]
-                    }) =>
-            {
-                let error = parts
-                    .ctors
-                    .get(1)
-                    .map(|fields| fields.iter().map(|(_, ty, _)| *ty).collect::<Vec<_>>())
-                    .unwrap_or_default();
-                if error.len() != state.len() {
-                    return Err(
-                        ask.internal("the result of an external is not the variant it declares")
-                    );
-                }
-                let answer = Answer {
-                    variant: parts.memory,
-                    held: 0,
-                    empty: 1,
-                };
-                (answer, state.clone())
-            }
-            Some(_) => {
-                return Err(ask.internal("the result of an external is not the variant it declares"));
-            }
-            None => match ask.result_ctors()? {
-                (id, ctors)
-                    if ctors.len() == 2
-                        && ctors.first().is_some_and(|ok| ok.as_slice() == [Ty::Ptr])
-                        && ctors.get(1) == Some(&state) =>
+        let (ok, error) =
+            match &held_answer {
+                Some(parts)
+                    if parts.ctors.len() == 2
+                        && parts.ctors.first().is_some_and(|ok| {
+                            ok.iter().map(|(_, ty, _)| *ty).collect::<Vec<_>>() == [Ty::Ptr]
+                        }) =>
                 {
-                    (
-                        Answer {
-                            variant: id,
-                            held: 0,
-                            empty: 1,
-                        },
-                        state.clone(),
-                    )
+                    let error = parts
+                        .ctors
+                        .get(1)
+                        .map(|fields| fields.iter().map(|(_, ty, _)| *ty).collect::<Vec<_>>())
+                        .unwrap_or_default();
+                    if error.len() != state.len() {
+                        return Err(ask
+                            .internal("the result of an external is not the variant it declares"));
+                    }
+                    let answer = Answer {
+                        variant: parts.memory,
+                        held: 0,
+                        empty: 1,
+                    };
+                    (answer, state.clone())
                 }
-                _ => {
+                Some(_) => {
                     return Err(
                         ask.internal("the result of an external is not the variant it declares")
                     );
                 }
-            },
-        };
+                None => match ask.result_ctors()? {
+                    (id, ctors)
+                        if ctors.len() == 2
+                            && ctors.first().is_some_and(|ok| ok.as_slice() == [Ty::Ptr])
+                            && ctors.get(1) == Some(&state) =>
+                    {
+                        (
+                            Answer {
+                                variant: id,
+                                held: 0,
+                                empty: 1,
+                            },
+                            state.clone(),
+                        )
+                    }
+                    _ => {
+                        return Err(ask
+                            .internal("the result of an external is not the variant it declares"));
+                    }
+                },
+            };
         // A held array of the state is copied into the block, and out of
         // the operand into the `Result` where no thread is made.
         let copy = match holds_held(&state_paths) {

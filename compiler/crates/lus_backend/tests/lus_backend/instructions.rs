@@ -4033,12 +4033,14 @@ impl Machine {
         let sum = machine.operand(hand, "sum", 5, 4);
         let same = hand.b.erased("same", fact);
         let result = hand.b.tuple_ty(&[sum, same]);
-        machine.add_exact =
-            hand.function_of("fixed_integers.fixed_integer_sum", &binders, result);
+        machine.add_exact = hand.function_of("fixed_integers.fixed_integer_sum", &binders, result);
         // lt(sign, width, a, b) -> Dec
         let dec = hand.dec_ty();
-        machine.lt =
-            hand.function_of("fixed_integers.decide_fixed_integer_less", &binders[..4], dec);
+        machine.lt = hand.function_of(
+            "fixed_integers.decide_fixed_integer_less",
+            &binders[..4],
+            dec,
+        );
         // div_checked(sign, width, a, b) -> Result(FixedInteger(sign, width), Fact)
         let quotient = machine.of(hand, 3, 2);
         let result = hand.result_of(quotient, fact);
