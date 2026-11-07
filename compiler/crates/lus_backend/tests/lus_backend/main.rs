@@ -12,6 +12,7 @@ mod erase;
 mod exports;
 mod facts;
 mod floats;
+mod inline;
 mod instance;
 mod instructions;
 mod integers;

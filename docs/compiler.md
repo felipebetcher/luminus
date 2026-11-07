@@ -768,10 +768,12 @@ of a cycle with a `Type` binder or a key finds no slot for a held array,
 the whole program is walked again from the start, with the instances each
 one reaches by tail calls, which the first walk collected.
 
-Four passes over the runtime IR follow the walk. `lower/elide` drops the
+Five passes over the runtime IR follow the walk. `lower/elide` drops the
 copies of a held block that are the same memory. `lower/forward` drops a
 lambda that only calls another function with its own parameters, and its
-uses take that function. `lower/facts` settles the
+uses take that function. `lower/inline` puts a small function in place of
+a call that a `match` takes apart, each return jumping to its arm.
+`lower/facts` settles the
 facts that rest on the whole program, whether a function returns, and the
 size behind each `dereferenceable` address, which is the target's. Then the
 program is held against the verifier and the layouts of the target; a
@@ -809,6 +811,7 @@ backend lays it out, by `lus_core::layout::declared`.
 | `lower/body/constant` | The value of a constant in read-only static data, and a cell of static memory (`memory.static`) in writable data, lowered by the same walk into blocks of no function and read back from them |
 | `lower/elide` | The copies of a held block that are the same memory: a slot filled once from a block that does not change while it is read is that block, and so is one field of a record cell filled so, where no other address of the slot reaches it; a slot filled by the last use of another is the other; the slot of the result is the one the function made it in; and a copy of a block onto itself goes. What a function does with each address parameter, read across the whole program, says which call may write a block |
 | `lower/forward` | A lambda whose one block calls a function of no cycle with the block's parameters, in order, and returns what the call gives: every use of it takes the callee, and the functions after it move down. A lambda around a C symbol or a function of a cycle stays, since those are called another way |
+| `lower/inline` | A call that is the last instruction of its block, whose result only the `switch` ending the block reads, and whose callee is small (32 instructions), of no recursion cycle, not `noinline`, holds no cell of the frame, and gives on each return a constructor its block makes: the callee's blocks go right after, and each return jumps to the arm of its constructor with the fields. The tag is never made, as GHC's case of a known constructor and rustc's MIR inliner with `JumpThreading`; LLVM simplifies the caller before it inlines and keeps a `switch` on `select`s. Repeated up to eight times, so an order built from others is put in place level by level |
 | `lower/externs` | The table of externs that are instructions; every other extern as a C symbol with its prototype (LUS6006, LUS6010, LUS6011, LUS6015), under the symbol its declaration names after `=`; one written with `...` as a symbol of the C types before it, the binders after it what each call passes there (LUS6013); the entries of threads |
 | `lower/facts` | The facts of a function: that it returns, what each address it takes or gives is, and which words it takes are powers of two. A `Pointer` is never null by its type; `noalias`, `readonly` and `dereferenceable` are what `lus_core::check::alias` reads in the body. Whether it returns and the size behind an address are settled once the program is whole |
 | `lower/names` | An injective rewriting of a name into one the text form accepts |
@@ -1703,7 +1706,7 @@ neither target, `backend.rs` returns without building.
 | `lus_backend` | `layout`, `abi` | The layout against what `clang` does on this machine, and the C ABI on both targets |
 | `lus_backend` | `llvm`, `facts` | Snapshots of the LLVM IR, with the facts on and off, each handed to the real `clang` |
 | `lus_backend` | `exports` | A program of the runtime IR with exports, linked with a C caller |
-| `lus_backend` | `erase`, `leaves`, `instance`, `tracked`, `body_tokens`, `instructions`, `integers`, `widths`, `alias`, `elide` | The lowering, on core terms built by hand, on programs of the runtime IR, or on source over a small library |
+| `lus_backend` | `erase`, `leaves`, `instance`, `tracked`, `body_tokens`, `instructions`, `integers`, `widths`, `alias`, `elide`, `inline` | The lowering, on core terms built by hand, on programs of the runtime IR, or on source over a small library |
 | `lus_cli` | `cli`, `check` | The command: arguments, output, status |
 | `lus_cli` | `backend` | A program from its source through the checker, the lowering and `clang`, with no second check, so it says what the backend makes of what the checker accepts |
 | `lus_cli` | `erased_states` | A `loop` state declared `ghost` and `.pointer` of a top-level name, through `lus check` over `std/` |

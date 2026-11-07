@@ -303,7 +303,7 @@ fn targets(end: &End) -> Vec<usize> {
 }
 
 /// The values an end uses.
-fn end_operands(end: &End) -> Vec<ValueId> {
+pub(crate) fn end_operands(end: &End) -> Vec<ValueId> {
     match end {
         End::Jump { args, .. } | End::TailCall { args, .. } | End::Return(args) => args.clone(),
         End::Switch { on, .. } => vec![*on],
@@ -312,7 +312,7 @@ fn end_operands(end: &End) -> Vec<ValueId> {
 }
 
 /// The values an instruction uses, in order.
-fn operands(op: &Op) -> Vec<ValueId> {
+pub(crate) fn operands(op: &Op) -> Vec<ValueId> {
     let mut op = op.clone();
     operands_mut(&mut op)
         .into_iter()
@@ -321,7 +321,7 @@ fn operands(op: &Op) -> Vec<ValueId> {
 }
 
 /// The values an instruction uses, to be replaced.
-fn operands_mut(op: &mut Op) -> Vec<&mut ValueId> {
+pub(crate) fn operands_mut(op: &mut Op) -> Vec<&mut ValueId> {
     match op {
         Op::ConstI64(_)
         | Op::Const { .. }

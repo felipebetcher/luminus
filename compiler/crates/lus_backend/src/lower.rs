@@ -28,6 +28,7 @@ pub mod erase;
 pub mod externs;
 pub mod facts;
 pub mod forward;
+pub mod inline;
 pub mod instance;
 pub mod leaves;
 pub mod names;
@@ -138,6 +139,7 @@ pub fn lower_entries_laid<'r>(
     let mut sized = lowered.sized;
     elide::elide(&mut program, &lowered.roles);
     forward::drop_forwards(&mut program, &lowered.lambdas, &mut sized);
+    inline::inline_matched_calls(&mut program);
     let program = settled(program, &sized, target)?;
     Ok((program, lowered.data, lowered.laid))
 }
