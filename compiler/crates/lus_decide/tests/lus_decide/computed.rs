@@ -128,7 +128,7 @@ fn a_call_that_unfolds_to_a_match_on_a_variable_stays_as_it_was_written() {
     let mut run = Run::of(&region, p);
     let read = ok(run.computed(call));
     assert!(
-        matches!(&read, Value::Unfold(UnfoldHead::Global(id), ..) if *id == add),
+        matches!(&read, Value::Unfold(UnfoldHead::Global(id, ..), ..) if *id == add),
         "{read:?}"
     );
     // `x` stands at level 0 of two, so it is written as index 1.
@@ -157,7 +157,7 @@ fn sixty_four_unfoldings_are_the_budget() {
     let run = Run::of(&region, p);
     let read = ok(run.computed(call));
     assert!(
-        matches!(&read, Value::Unfold(UnfoldHead::Global(_), ..)),
+        matches!(&read, Value::Unfold(UnfoldHead::Global(..), ..)),
         "{read:?}"
     );
 }

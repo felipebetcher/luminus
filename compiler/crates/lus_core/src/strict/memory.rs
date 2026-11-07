@@ -471,7 +471,7 @@ impl<'r> Run<'_, '_, 'r> {
         match value {
             Value::Rigid(Head::Var(level), _) => Ok(is_symbol(*level)),
             Value::Rigid(Head::Form(_), _) => Ok(true),
-            Value::Rigid(Head::Global(id), spine) if !spine.is_empty() => {
+            Value::Rigid(Head::Global(id, ..), spine) if !spine.is_empty() => {
                 let ty = self.global_type(*id)?;
                 self.erased_global(*id, &ty)
             }
@@ -1388,7 +1388,7 @@ impl<'r> Run<'_, '_, 'r> {
         {
             return Err(Stop::Stuck(Stuck::Owes(id)));
         }
-        let head = eval::global_value(self.cx, at_cell)?;
+        let head = eval::global_value(self.cx, at_cell, crate::value::Levels::empty())?;
         let element = Value::Nat(self.cx.region().nat(BigUint::from(element)));
         let cell = eval::apply(
             self.cx,
@@ -1413,7 +1413,7 @@ impl<'r> Run<'_, '_, 'r> {
             .global(Known::MemoryAtOffset)
             .ok_or(CoreError::Malformed)?;
         let (elem, length) = (self.argument(args, 0)?, self.argument(args, 1)?);
-        let head = eval::global_value(self.cx, at_offset)?;
+        let head = eval::global_value(self.cx, at_offset, crate::value::Levels::empty())?;
         let parts = vec![
             elem,
             length,

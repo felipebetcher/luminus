@@ -377,7 +377,7 @@ fn float_term<'r>(
     let Some(field) = lus_core::eval::from_bits_field(ctx.cx(), &key)? else {
         return Err(ElabError::Core(CoreError::BadId));
     };
-    let head = ctx.add(Term::Global(from_bits), origin);
+    let head = ctx.add(Term::global(from_bits), origin);
     let precision = ctx.add(Term::Ctor(ctor), origin);
     let bits = ctx.add(
         Term::Integer(precision_bits(precision_of(at)), bits),

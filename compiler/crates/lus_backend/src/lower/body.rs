@@ -2334,7 +2334,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
             let term = store
                 .term(id)
                 .ok_or_else(|| internal(origin, "a term the store does not hold"))?;
-            if term == Term::Global(global) {
+            if matches!(term, Term::Global(id, _) if id == global) {
                 return Ok(true);
             }
             children(store, &term, &mut todo).map_err(|error| core_error(origin, error))?;
@@ -2537,7 +2537,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
                 let leaves = w.one(Op::ConstString(string), origin)?;
                 self.finish_value(w, tail, leaves, origin)
             }
-            Term::Global(global) => self.mention_global(w, term, global, tail, rec),
+            Term::Global(global, ..) => self.mention_global(w, term, global, tail, rec),
             Term::Ctor(ctor) => self.ctor(w, term, ctor, Range::empty(), tail, rec),
             Term::App(head, args) => match self.vector_constant(w.leaves, term, origin)? {
                 Some((ty, lanes)) => self.vector_value(w, ty, lanes, tail, origin),
@@ -2787,8 +2787,8 @@ impl<'a, 'r> Lowering<'a, 'r> {
         // A repeat is read as it is written, before it unfolds, so that
         // `[e; n]` stays one element and a count (`lang.md` 2.10).
         let seen = force_at_with(self.cx, *value, 0, Unfolding::No).map_err(fail)?;
-        if let Value::Rigid(Head::Global(id), spine)
-        | Value::Unfold(UnfoldHead::Global(id), spine, _) = &seen
+        if let Value::Rigid(Head::Global(id, ..), spine)
+        | Value::Unfold(UnfoldHead::Global(id, ..), spine, _) = &seen
             && builtins.global(Known::PreludeReplicate) == Some(*id)
             && let [lus_core::value::Elim::App(args)] = spine.as_slice()
             && let [_, count, item] = args.as_ref()
@@ -2853,7 +2853,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// branch of that constructor, and no other branch is code (`lang.md`
     /// 5 and 6).
     fn names_a_constructor(&mut self, term: TermId, origin: Origin) -> Result<bool, LowerError> {
-        let Some(Term::Global(global)) = self.cx.store().term(term) else {
+        let Some(Term::Global(global, ..)) = self.cx.store().term(term) else {
             return Ok(false);
         };
         let defined = self
@@ -3048,7 +3048,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
             // A declared value whose type is a `Pointer(T)` is the address the
             // linker gives its name, a data symbol the program does not
             // define (`lang.md` 2.2 and 5).
-            (GlobalKind::Extern, Value::Rigid(Head::Global(former), spine), _)
+            (GlobalKind::Extern, Value::Rigid(Head::Global(former, ..), spine), _)
                 if Some(*former) == self.cx.signature().builtins().global(Known::MemoryPointer) =>
             {
                 let [lus_core::value::Elim::App(args)] = spine.as_slice() else {
@@ -3080,7 +3080,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
             )),
             // The walk of aliases stops at another global only on a cycle,
             // which no checked program has.
-            (GlobalKind::Def, _, Some((_, Term::Global(_)))) => Err(internal(
+            (GlobalKind::Def, _, Some((_, Term::Global(..)))) => Err(internal(
                 origin,
                 "a definition that names itself through its aliases",
             )),
@@ -3159,13 +3159,13 @@ impl<'a, 'r> Lowering<'a, 'r> {
             // The address of an element at a number inside static memory
             // is a value form: a constant offset on a symbol
             // (`lang.md` 2.15 and 5).
-            Term::Global(global)
+            Term::Global(global, ..)
                 if Some(global) == self.cx.signature().builtins().global(Known::MemoryAtCell)
                     && lus_core::check::closed::is_static_address(self.cx, term) =>
             {
                 self.static_element(w, args, origin, tail, rec)
             }
-            Term::Global(global) => self.call_global(w, term, global, args, tail, rec),
+            Term::Global(global, ..) => self.call_global(w, term, global, args, tail, rec),
             Term::Ctor(ctor) => self.ctor(w, term, ctor, args, tail, rec),
             Term::Fix(id) => self.fix(w, head, id, Some(args), tail, rec),
             Term::Var(ix) => {
@@ -3219,8 +3219,10 @@ impl<'a, 'r> Lowering<'a, 'r> {
         let value = force_at_with(self.cx, value, 0, Unfolding::No)
             .map_err(|error| core_error(origin, error))?;
         Ok(match value {
-            Value::Unfold(UnfoldHead::Global(global), spine, _) if spine.is_empty() => Some(global),
-            Value::Rigid(Head::Global(global), spine) if spine.is_empty() => Some(global),
+            Value::Unfold(UnfoldHead::Global(global, ..), spine, _) if spine.is_empty() => {
+                Some(global)
+            }
+            Value::Rigid(Head::Global(global, ..), spine) if spine.is_empty() => Some(global),
             _ => None,
         })
     }
@@ -6259,9 +6261,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
 /// it gets no function of its own and no call. A chain longer than the walk
 /// goes is left where it stops, which only a malformed signature can make.
 fn alias_target<'r>(cx: &Cx<'r>, global: GlobalId) -> GlobalId {
-    // A copy at levels of its own is the definition it copies: levels are
-    // erased (`lang.md` 1.4).
-    let mut at = cx.signature().base_of(global);
+    let mut at = global;
     for _ in 0..MAX_DEPTH {
         let Some(decl) = cx.signature().global(at) else {
             return at;
@@ -6270,7 +6270,7 @@ fn alias_target<'r>(cx: &Cx<'r>, global: GlobalId) -> GlobalId {
             return at;
         }
         match decl.body().and_then(|body| cx.store().term(body)) {
-            Some(Term::Global(next)) if next != at => at = next,
+            Some(Term::Global(next, ..)) if next != at => at = next,
             _ => return at,
         }
     }
@@ -6280,10 +6280,6 @@ fn alias_target<'r>(cx: &Cx<'r>, global: GlobalId) -> GlobalId {
 /// The definition one step along the aliases of `global`: the global its
 /// value names, or `global` itself when its value is anything else.
 fn alias_target_once<'r>(cx: &Cx<'r>, global: GlobalId) -> GlobalId {
-    let base = cx.signature().base_of(global);
-    if base != global {
-        return base;
-    }
     let Some(decl) = cx.signature().global(global) else {
         return global;
     };
@@ -6291,7 +6287,7 @@ fn alias_target_once<'r>(cx: &Cx<'r>, global: GlobalId) -> GlobalId {
         return global;
     }
     match decl.body().and_then(|body| cx.store().term(body)) {
-        Some(Term::Global(next)) => next,
+        Some(Term::Global(next, ..)) => next,
         _ => global,
     }
 }
@@ -6353,7 +6349,10 @@ fn field_of_bound<'r>(cx: &Cx<'r>, cast: Option<GlobalId>, term: TermId) -> Opti
         Term::Proj(base, number, _) if store.term(base) == Some(Term::Var(Ix(0))) => {
             usize::try_from(number).ok()
         }
-        Term::App(head, args) if cast.is_some() && store.term(head) == cast.map(Term::Global) => {
+        Term::App(head, args)
+            if cast.is_some()
+                && matches!(store.term(head), Some(Term::Global(id, _)) if Some(id) == cast) =>
+        {
             match store.terms(args) {
                 [_, _, _, _, value, _] => field_of_bound(cx, cast, *value),
                 _ => None,

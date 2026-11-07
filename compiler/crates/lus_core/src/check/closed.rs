@@ -321,7 +321,7 @@ fn mentions<'r>(cx: &Cx<'r>, term: TermId) -> Result<(Vec<GlobalId>, bool), Core
     while let Some(term) = todo.pop() {
         let node = store.term(term).ok_or(CoreError::BadId)?;
         match node {
-            Term::Global(id) => {
+            Term::Global(id, ..) => {
                 if !found.contains(&id) {
                     found.push(id);
                 }
@@ -341,11 +341,11 @@ fn mentions<'r>(cx: &Cx<'r>, term: TermId) -> Result<(Vec<GlobalId>, bool), Core
         let held = |child: TermId| match node {
             Term::App(head, args) if matches!(store.term(head), Some(Term::Ctor(_))) => {
                 store.terms(args).contains(&child)
-                    && matches!(store.term(child), Some(Term::Global(_)))
+                    && matches!(store.term(child), Some(Term::Global(..)))
             }
             Term::Tuple(_, fields) => {
                 store.terms(fields).contains(&child)
-                    && matches!(store.term(child), Some(Term::Global(_)))
+                    && matches!(store.term(child), Some(Term::Global(..)))
             }
             _ => false,
         };
@@ -398,7 +398,7 @@ pub fn is_static_address<'r>(cx: &Cx<'r>, term: TermId) -> bool {
     let mut at = term;
     for _ in 0..MAX_DEPTH {
         match store.term(at) {
-            Some(Term::Global(id)) => {
+            Some(Term::Global(id, ..)) => {
                 return cx.signature().global(id).is_some_and(|decl| {
                     decl.kind == GlobalKind::Extern
                         && decl.lacks_body()
@@ -418,7 +418,7 @@ pub fn is_static_address<'r>(cx: &Cx<'r>, term: TermId) -> bool {
             },
             Some(Term::App(head, args)) => {
                 let at_cell = cx.signature().builtins().global(Known::MemoryAtCell);
-                let Some(Term::Global(id)) = store.term(head) else {
+                let Some(Term::Global(id, ..)) = store.term(head) else {
                     return false;
                 };
                 let &[_, _, base, index] = store.terms(args) else {
@@ -465,8 +465,8 @@ pub fn is_static_address_value<'r>(
     // written: its index says which element.
     let forced = |value: Value<'r>| -> Result<Value<'r>, CoreError> {
         match force_at_with(cx, value, rec, Unfolding::No)? {
-            Value::Unfold(UnfoldHead::Global(id), spine, work) if Some(id) == at_cell => {
-                Ok(Value::Unfold(UnfoldHead::Global(id), spine, work))
+            Value::Unfold(UnfoldHead::Global(id, levels), spine, work) if Some(id) == at_cell => {
+                Ok(Value::Unfold(UnfoldHead::Global(id, levels), spine, work))
             }
             other => force_at(cx, other, rec),
         }
@@ -474,7 +474,7 @@ pub fn is_static_address_value<'r>(
     let mut at = forced(*value)?;
     for _ in 0..MAX_DEPTH {
         let outer = match &at {
-            Value::Rigid(Head::Global(id), spine) if spine.is_empty() => {
+            Value::Rigid(Head::Global(id, ..), spine) if spine.is_empty() => {
                 return Ok(cx.signature().global(*id).is_some_and(|decl| {
                     decl.kind == GlobalKind::Extern
                         && decl.lacks_body()
@@ -486,8 +486,8 @@ pub fn is_static_address_value<'r>(
                 FormValue::Field(base, ..) | FormValue::Arm(base, ..) => *base,
                 _ => return Ok(false),
             },
-            Value::Rigid(Head::Global(id), spine)
-            | Value::Unfold(UnfoldHead::Global(id), spine, _)
+            Value::Rigid(Head::Global(id, ..), spine)
+            | Value::Unfold(UnfoldHead::Global(id, ..), spine, _)
                 if Some(*id) == at_cell =>
             {
                 let [Elim::App(args)] = spine.as_slice() else {
@@ -772,7 +772,7 @@ impl<'r> Walk<'_, 'r> {
                     ..Info::leaf(true)
                 })
             }
-            Term::Global(id) => {
+            Term::Global(id, ..) => {
                 // A call of an action is no term, so it never reduces and
                 // runs as written (rule 6 of `lang.md` 1.3, and 2.15).
                 let reaches =
@@ -1049,7 +1049,7 @@ impl<'r> Walk<'_, 'r> {
         // whose value is a token runs when its callee is an action: `puts`
         // gives the `Host` back and writes a line (rule 6 of `lang.md` 1.3).
         let runs_for_tokens = match node {
-            Term::Global(id) => self.cx.signature().is_action(id),
+            Term::Global(id, ..) => self.cx.signature().is_action(id),
             _ => false,
         };
         if result_zero && !runs_for_tokens {
@@ -1058,7 +1058,7 @@ impl<'r> Walk<'_, 'r> {
         // A call through a value whose type acts is no term, whatever its
         // head: it never reduces and runs as written (rule 6 of `lang.md`
         // 1.3, and 2.15).
-        let acts = !is_ctor && !matches!(node, Term::Global(_)) && {
+        let acts = !is_ctor && !matches!(node, Term::Global(..)) && {
             let callee = eval_at(self.cx, self.locals.env(), fun, rec)?;
             let named = crate::eval::callee_global(self.cx, callee, rec)?;
             let locals = &self.locals;

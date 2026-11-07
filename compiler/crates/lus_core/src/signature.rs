@@ -740,13 +740,48 @@ struct Watch {
     ctors: u32,
 }
 
+/// What the signature says of one global beside its declaration: one record,
+/// which a rewind drops with the global and the cache saves whole.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct GlobalMarks {
+    /// A definition written `ghost T`: a ghost constant, erased whatever the
+    /// class of `T`, with no place in code (`lang.md` 1.2).
+    pub ghost: bool,
+    /// The module it is defined in, by its number in the run, for the
+    /// constructors it sees (`lang.md` 2.9).
+    pub module: Option<u32>,
+    /// A function whose result is `constant U`: it runs in the checker at
+    /// every call (`lang.md` 2.15).
+    pub runs_in_checker: bool,
+    /// A declared C function written with `...`, with how many of its
+    /// binders stand before it (`lang.md` 5). Typing reads none of it.
+    pub variadic: Option<u32>,
+    /// The C symbol a declaration names after `=` (`lang.md` 2.2). Typing
+    /// reads none of it.
+    pub c_symbol: Option<Name>,
+    /// An action: a call of one is no term, so evaluation never unfolds it
+    /// (rule 6 of `lang.md` 1.3).
+    pub action: bool,
+    /// A lemma: its type ends, past its function types, in a claim.
+    /// Evaluation never unfolds one (`lang.md` 1.5).
+    pub lemma: bool,
+    /// How it is compiled. Typing reads none of it (`lang.md` 2.2).
+    pub compile: Compile,
+    /// For a declared type of the library that `Objective` answers by name,
+    /// its answer (`lang.md` 3.8). Any other declared type is answered by its
+    /// class.
+    pub objective: Option<bool>,
+    /// Its scheme of levels, when it is polymorphic in them (`lang.md` 1.4).
+    pub scheme: Option<crate::instance::Scheme>,
+}
+
 /// Everything the core knows about the top level of a program.
 ///
 /// # Invariants
 ///
-/// `ghosts`, `modules`, `checker_runs`, `variadic`, `c_symbols`, `objective`,
-/// `statics`, `devices`, `actions` and `compiles` are keyed by global, and every key is
-/// below the length of `globals`: a rewind drops the keys of a global it drops.
+/// `marks` holds one record for each global. `statics` and `devices` are
+/// keyed by global, and every key is below the length of `globals`: a rewind
+/// drops the keys and the records of a global it drops.
 /// `undo` holds, oldest first, the entries below `watch` as they were before each
 /// change, so a rewind puts back what a change took.
 ///
@@ -793,34 +828,13 @@ pub struct Signature {
     /// counts as one, by the sort of a variable or of a field, adds nothing
     /// (rule 2 of `lang.md` 1.3).
     known_formulas: Vec<Memo<ClassFormula>>,
-    /// The top-level definitions written `ghost T`: ghost constants, erased
-    /// whatever the class of `T`, with no place in code (`lang.md` 1.2).
-    ghosts: BTreeSet<GlobalId>,
-    /// The module each global is defined in, by its number in the run, for
-    /// the constructors it sees (`lang.md` 2.9).
-    modules: BTreeMap<GlobalId, u32>,
-    /// The functions whose result is `constant U`: they run in the checker at
-    /// every call (`lang.md` 2.15).
-    checker_runs: BTreeSet<GlobalId>,
-    /// The declared C functions written with `...`, each with how many of
-    /// its binders stand before it (`lang.md` 5). Typing reads none of it.
-    variadic: BTreeMap<GlobalId, u32>,
-    /// The declared C functions and values that name their C symbol after
-    /// `=`, each with it (`lang.md` 2.2). Typing reads none of it.
-    c_symbols: BTreeMap<GlobalId, Name>,
-    /// The actions: a call of one is no term, so evaluation never unfolds
-    /// it (rule 6 of `lang.md` 1.3).
-    actions: Vec<bool>,
-    /// The lemmas: the globals whose type ends, past its function types, in
-    /// a claim. Evaluation never unfolds one (`lang.md` 1.5).
-    lemmas: Vec<bool>,
+    /// What the signature says of each global beside its declaration, one
+    /// record for each global.
+    marks: Vec<GlobalMarks>,
     /// The rules of computation, by the head of their left side (`lang.md`
     /// 1.5): a cache read off the types and bodies of the globals, emptied
     /// with the class formulas.
     rules: crate::rewrite::Index,
-    /// How each global is compiled, one for each global. Typing reads none
-    /// of it (`lang.md` 2.2).
-    compiles: Vec<Compile>,
     /// The cells of static memory, each with what its definition gave
     /// (`lang.md` 2.2).
     statics: BTreeMap<GlobalId, StaticCell>,
@@ -831,10 +845,6 @@ pub struct Signature {
     devices: BTreeMap<GlobalId, GlobalId>,
     /// The declared value each such `Device` is the `Device` of.
     device_values: BTreeMap<GlobalId, GlobalId>,
-    /// The declared types of the library that `Objective` answers by name,
-    /// each with its answer (`lang.md` 3.8). Any other declared type is
-    /// answered by its class.
-    objective: BTreeMap<GlobalId, bool>,
     /// For each global whose type is a function type, which of its binders
     /// may hold a code address: the arguments a call is read at to know
     /// whether it is a term. Computed the first time a call asks, and
@@ -850,15 +860,6 @@ pub struct Signature {
     /// of the signature, so it is kept until a body is replaced or put
     /// back.
     heights: Vec<Memo<u32>>,
-    /// The scheme of each definition that is polymorphic in its levels
-    /// (`lang.md` 1.4).
-    schemes: BTreeMap<GlobalId, crate::instance::Scheme>,
-    /// Each global that is a definition at levels of its own, with what it
-    /// is a copy of (`lang.md` 1.4).
-    instances: BTreeMap<GlobalId, crate::instance::Instance>,
-    /// The scheme of each `external`, and of each name of a `type`, whose
-    /// every mention stands at new levels for its free ones (`lang.md` 1.4).
-    mentions: BTreeMap<GlobalId, crate::instance::Scheme>,
     /// The same of each type former, which its constructors share.
     formers: BTreeMap<TypeConId, crate::instance::Scheme>,
 }
@@ -907,11 +908,43 @@ impl Signature {
             id: Some(id),
             ..decl
         });
-        self.compiles.push(Compile::default());
+        self.marks.push(GlobalMarks::default());
         self.code_binders.push(Memo::default());
         self.erased_binders.push(Memo::default());
         self.heights.push(Memo::default());
         id
+    }
+
+    /// The record of what the signature says of `id` beside its declaration.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: one index.
+    pub fn marks_of(&self, id: GlobalId) -> Option<&GlobalMarks> {
+        self.marks.get(id.index() as usize)
+    }
+
+    /// Puts back the whole record of `id`, as a statement taken from the
+    /// cache made it.
+    ///
+    /// # Cost
+    ///
+    /// One write.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::cache::apply_whole`.
+    pub fn set_marks(&mut self, id: GlobalId, marks: GlobalMarks) -> Result<(), CoreError> {
+        *self.marks_mut(id)? = marks;
+        Ok(())
+    }
+
+    /// The record of `id` to write, with the write noted.
+    fn marks_mut(&mut self, id: GlobalId) -> Result<&mut GlobalMarks, CoreError> {
+        self.touch(Touched::Global(id));
+        self.marks
+            .get_mut(id.index() as usize)
+            .ok_or(CoreError::BadId)
     }
 
     /// The definitional height of a global: `ghost` for one that does not unfold,
@@ -1015,7 +1048,7 @@ impl Signature {
             let Some(node) = store.term(term) else {
                 continue;
             };
-            if let Term::Global(named) = node
+            if let Term::Global(named, ..) = node
                 && named != id
             {
                 let (height, held) = self.height_asking(store, named, (asking, unsettled));
@@ -1124,6 +1157,43 @@ impl Signature {
         Ok(())
     }
 
+    /// Puts back the type and the body of `id` as the same terms with fewer
+    /// levels: the end of its statement found some of its levels equal to
+    /// others, and the terms name each such level by the one it equals
+    /// (`lang.md` 1.4).
+    ///
+    /// # Cost
+    ///
+    /// One write, then [`Signature::forget_class_formulas`] and
+    /// [`Signature::forget_heights`]: linear in the number of globals and type
+    /// formers.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::generalize::close`.
+    pub fn set_global_terms(
+        &mut self,
+        id: GlobalId,
+        ty: TermId,
+        body: Option<TermId>,
+    ) -> Result<(), CoreError> {
+        self.touch(Touched::Global(id));
+        let decl = self
+            .globals
+            .get_mut(id.index() as usize)
+            .ok_or(CoreError::BadId)?;
+        if id.index() < self.watch.globals {
+            self.undo.push(Undo::Global(id, *decl));
+        }
+        decl.ty = ty;
+        if body.is_some() {
+            decl.body = body;
+        }
+        self.forget_class_formulas();
+        self.forget_heights();
+        Ok(())
+    }
+
     /// Makes a global with no body a declared value: the name of a cell of
     /// static memory, which a declared type or a forward declaration made a
     /// definition before its value came (`lang.md` 2.2).
@@ -1199,14 +1269,14 @@ impl Signature {
         if self.globals.get(id.index() as usize).is_none() {
             return Err(CoreError::BadId);
         }
-        self.ghosts.insert(id);
+        self.marks_mut(id)?.ghost = true;
         Ok(())
     }
 
     /// True when the global is a definition written `ghost T`, a ghost constant.
     pub fn is_ghost(&self, id: GlobalId) -> bool {
         crate::read_set::note(|| crate::read_set::Read::Decl(id));
-        self.ghosts.contains(&id)
+        self.marks_of(id).is_some_and(|marks| marks.ghost)
     }
 
     /// Says which module the global is defined in. The elaborator says so as
@@ -1224,14 +1294,14 @@ impl Signature {
         if self.globals.get(id.index() as usize).is_none() {
             return Err(CoreError::BadId);
         }
-        self.modules.insert(id, module);
+        self.marks_mut(id)?.module = Some(module);
         Ok(())
     }
 
     /// The module the global is defined in, when the run said one.
     pub fn module(&self, id: GlobalId) -> Option<u32> {
         crate::read_set::note(|| crate::read_set::Read::Decl(id));
-        self.modules.get(&id).copied()
+        self.marks_of(id).and_then(|marks| marks.module)
     }
 
     /// Marks a function as one the checker runs, because its result is
@@ -1251,14 +1321,14 @@ impl Signature {
         if self.globals.get(id.index() as usize).is_none() {
             return Err(CoreError::BadId);
         }
-        self.checker_runs.insert(id);
+        self.marks_mut(id)?.runs_in_checker = true;
         Ok(())
     }
 
     /// True when the global is a function whose result is `constant U`.
     pub fn runs_in_checker(&self, id: GlobalId) -> bool {
         crate::read_set::note(|| crate::read_set::Read::Decl(id));
-        self.checker_runs.contains(&id)
+        self.marks_of(id).is_some_and(|marks| marks.runs_in_checker)
     }
 
     /// Marks a declared C function as written with `...` after `fixed` of its
@@ -1277,7 +1347,7 @@ impl Signature {
         if self.globals.get(id.index() as usize).is_none() {
             return Err(CoreError::BadId);
         }
-        self.variadic.insert(id, fixed);
+        self.marks_mut(id)?.variadic = Some(fixed);
         Ok(())
     }
 
@@ -1293,7 +1363,7 @@ impl Signature {
         if self.globals.get(id.index() as usize).is_none() {
             return Err(CoreError::BadId);
         }
-        self.c_symbols.insert(id, symbol);
+        self.marks_mut(id)?.c_symbol = Some(symbol);
         Ok(())
     }
 
@@ -1301,14 +1371,14 @@ impl Signature {
     /// none and its symbol is its name.
     pub fn c_symbol(&self, id: GlobalId) -> Option<Name> {
         crate::read_set::note(|| crate::read_set::Read::Decl(id));
-        self.c_symbols.get(&id).copied()
+        self.marks_of(id).and_then(|marks| marks.c_symbol)
     }
 
     /// How many binders of a declared C function stand before its `...`, or
     /// `None` when it was written with none.
     pub fn variadic(&self, id: GlobalId) -> Option<u32> {
         crate::read_set::note(|| crate::read_set::Read::Decl(id));
-        self.variadic.get(&id).copied()
+        self.marks_of(id).and_then(|marks| marks.variadic)
     }
 
     /// Makes a declared value a cell of static memory (`lang.md` 2.2). The
@@ -1412,14 +1482,7 @@ impl Signature {
     /// [`crate::check::action::fill_actions`], `lus_elab::ctx::Ctx::declare_global`.
     pub fn set_action(&mut self, id: GlobalId) -> Result<(), CoreError> {
         self.touch(Touched::Global(id));
-        let at = id.index() as usize;
-        if self.globals.get(at).is_none() {
-            return Err(CoreError::BadId);
-        }
-        if self.actions.len() <= at {
-            self.actions.resize(at.saturating_add(1), false);
-        }
-        self.actions[at] = true;
+        self.marks_mut(id)?.action = true;
         Ok(())
     }
 
@@ -1436,14 +1499,7 @@ impl Signature {
     ///
     /// `lus_elab::ctx::Ctx::declare_global`, `lus_elab::top::zonk_global_ty`.
     pub fn set_lemma(&mut self, id: GlobalId, lemma: bool) -> Result<(), CoreError> {
-        let at = id.index() as usize;
-        if self.globals.get(at).is_none() {
-            return Err(CoreError::BadId);
-        }
-        if self.lemmas.len() <= at {
-            self.lemmas.resize(at.saturating_add(1), false);
-        }
-        self.lemmas[at] = lemma;
+        self.marks_mut(id)?.lemma = lemma;
         Ok(())
     }
 
@@ -1468,10 +1524,7 @@ impl Signature {
     ///
     /// Constant time: one index.
     pub fn is_lemma(&self, id: GlobalId) -> bool {
-        self.lemmas
-            .get(id.index() as usize)
-            .copied()
-            .unwrap_or(false)
+        self.marks_of(id).is_some_and(|marks| marks.lemma)
     }
 
     /// Takes the global `id` out of the table of actions.
@@ -1481,8 +1534,8 @@ impl Signature {
     /// Constant: one write.
     pub fn unset_action(&mut self, id: GlobalId) {
         self.touch(Touched::Global(id));
-        if let Some(slot) = self.actions.get_mut(id.index() as usize) {
-            *slot = false;
+        if let Ok(marks) = self.marks_mut(id) {
+            marks.action = false;
         }
     }
 
@@ -1501,11 +1554,7 @@ impl Signature {
     /// `lus_elab::top::item_statement`.
     pub fn set_compile(&mut self, id: GlobalId, compile: Compile) -> Result<(), CoreError> {
         self.touch(Touched::Global(id));
-        let slot = self
-            .compiles
-            .get_mut(id.index() as usize)
-            .ok_or(CoreError::BadId)?;
-        *slot = compile;
+        self.marks_mut(id)?.compile = compile;
         Ok(())
     }
 
@@ -1517,24 +1566,24 @@ impl Signature {
     /// Constant time: one index.
     pub fn compile(&self, id: GlobalId) -> Compile {
         crate::read_set::note(|| crate::read_set::Read::Decl(id));
-        self.compiles
-            .get(id.index() as usize)
-            .copied()
+        self.marks_of(id)
+            .map(|marks| marks.compile)
             .unwrap_or_default()
     }
 
     /// Says whether a declared type of the library is objective, where its
     /// class alone does not say it (`lang.md` 3.8).
     pub fn set_objective(&mut self, id: GlobalId, objective: bool) {
-        self.touch(Touched::Global(id));
-        self.objective.insert(id, objective);
+        if let Ok(marks) = self.marks_mut(id) {
+            marks.objective = Some(objective);
+        }
     }
 
     /// Whether a declared type is objective, when the library says it by
     /// name.
     pub fn objective_by_name(&self, id: GlobalId) -> Option<bool> {
         crate::read_set::note(|| crate::read_set::Read::Decl(id));
-        self.objective.get(&id).copied()
+        self.marks_of(id).and_then(|marks| marks.objective)
     }
 
     /// True when the global is an action.
@@ -1544,10 +1593,7 @@ impl Signature {
     /// Constant time: one index.
     pub fn is_action(&self, id: GlobalId) -> bool {
         crate::read_set::note(|| crate::read_set::Read::Decl(id));
-        self.actions
-            .get(id.index() as usize)
-            .copied()
-            .unwrap_or(false)
+        self.marks_of(id).is_some_and(|marks| marks.action)
     }
 
     /// True when the signature holds an action. With none, every call of a
@@ -1559,7 +1605,7 @@ impl Signature {
     /// call.
     pub fn has_actions(&self) -> bool {
         crate::read_set::note(|| crate::read_set::Read::Table(crate::read_set::Table::Actions));
-        self.actions.contains(&true)
+        self.marks.iter().any(|marks| marks.action)
     }
 
     /// Which binders of a global may hold a code address, when a call asked
@@ -2111,22 +2157,8 @@ impl Signature {
             }
         }
         self.globals.truncate(mark.globals);
-        self.ghosts
-            .retain(|id| (id.index() as usize) < mark.globals);
-        self.modules
-            .retain(|id, _| (id.index() as usize) < mark.globals);
-        self.checker_runs
-            .retain(|id| (id.index() as usize) < mark.globals);
-        self.variadic
-            .retain(|id, _| (id.index() as usize) < mark.globals);
-        self.c_symbols
-            .retain(|id, _| (id.index() as usize) < mark.globals);
-        self.actions.truncate(mark.globals);
-        self.lemmas.truncate(mark.globals);
+        self.marks.truncate(mark.globals);
         self.rules.forget();
-        self.compiles.truncate(mark.globals);
-        self.objective
-            .retain(|id, _| (id.index() as usize) < mark.globals);
         self.statics
             .retain(|id, cell| id.index().max(cell.access.index()) < count(mark.globals));
         self.static_accesses
@@ -2137,12 +2169,6 @@ impl Signature {
             .retain(|device, value| value.index().max(device.index()) < count(mark.globals));
         self.type_cons.truncate(mark.type_cons);
         self.ctors.truncate(mark.ctors);
-        self.schemes
-            .retain(|id, _| (id.index() as usize) < mark.globals);
-        self.instances
-            .retain(|id, _| (id.index() as usize) < mark.globals);
-        self.mentions
-            .retain(|id, _| (id.index() as usize) < mark.globals);
         self.formers
             .retain(|id, _| (id.index() as usize) < mark.type_cons);
         if !self.builtins.same(&mark.builtins) || self.some_value != mark.some_value {
@@ -2161,46 +2187,33 @@ impl Signature {
 
     // ---- levels ------------------------------------------------------------
 
-    /// Keeps the scheme of a definition polymorphic in its levels.
+    /// Keeps the scheme of a global polymorphic in its levels.
     pub fn set_scheme(&mut self, id: GlobalId, scheme: crate::instance::Scheme) {
-        self.schemes.insert(id, scheme);
+        if let Ok(marks) = self.marks_mut(id) {
+            marks.scheme = Some(scheme);
+        }
     }
 
-    /// The scheme of a definition polymorphic in its levels, if it is one.
+    /// The scheme of a global polymorphic in its levels, if it is one
+    /// (`lang.md` 1.4).
     pub fn scheme(&self, id: GlobalId) -> Option<&crate::instance::Scheme> {
         crate::read_set::note(|| crate::read_set::Read::Decl(id));
-        self.schemes.get(&id)
+        self.marks_of(id).and_then(|marks| marks.scheme.as_ref())
     }
 
-    /// Records that `id` is a definition at levels of its own.
-    pub fn set_instance(&mut self, id: GlobalId, instance: crate::instance::Instance) {
-        self.instances.insert(id, instance);
+    /// The scheme of `id` when a mention of it writes an instance: a
+    /// definition polymorphic in its levels (`lang.md` 1.4).
+    pub fn instance_scheme(&self, id: GlobalId) -> Option<&crate::instance::Scheme> {
+        self.scheme(id)
+            .filter(|scheme| scheme.mention == crate::instance::Mention::Instance)
     }
 
-    /// What `id` is a copy of at levels of its own, if it is one
-    /// (`lang.md` 1.4).
-    pub fn instance(&self, id: GlobalId) -> Option<&crate::instance::Instance> {
-        crate::read_set::note(|| crate::read_set::Read::Decl(id));
-        self.instances.get(&id)
-    }
-
-    /// The definition `id` stands for at its own levels: itself, or what it is
-    /// a copy of.
-    pub fn base_of(&self, id: GlobalId) -> GlobalId {
-        self.instance(id).map_or(id, |instance| instance.base)
-    }
-
-    /// Keeps the scheme of an `external`, or of the name of a `type`, whose
-    /// mentions stand at levels of their own.
-    pub fn set_mention_scheme(&mut self, id: GlobalId, scheme: crate::instance::Scheme) {
-        self.mentions.insert(id, scheme);
-    }
-
-    /// The scheme a mention of the global `id` is read under, if its
-    /// mentions stand at levels of their own (`lang.md` 1.4).
+    /// The scheme of `id` when each typing of a mention of it gives its own
+    /// levels new ones: an `external`, the name of a `type`, or a name of
+    /// the library the checker knows (`lang.md` 1.4).
     pub fn mention_scheme(&self, id: GlobalId) -> Option<&crate::instance::Scheme> {
-        crate::read_set::note(|| crate::read_set::Read::Decl(id));
-        self.mentions.get(&id)
+        self.scheme(id)
+            .filter(|scheme| scheme.mention == crate::instance::Mention::Fresh)
     }
 
     /// Keeps the scheme of a type former, which its constructors share.
@@ -2257,24 +2270,13 @@ impl Signature {
             && equations_extend(&mine.equations, &theirs.equations);
         builtins
             && self.globals.get(..globals) == Some(earlier.globals.as_slice())
-            && self.compiles.get(..globals) == Some(earlier.compiles.as_slice())
+            && self.marks.get(..globals) == Some(earlier.marks.as_slice())
             && self.type_cons.get(..earlier.type_cons.len()) == Some(earlier.type_cons.as_slice())
             && self.ctors.get(..earlier.ctors.len()) == Some(earlier.ctors.as_slice())
-            && (0..globals).all(|at| {
-                let id = GlobalId::new(count(at));
-                self.is_action(id) == earlier.is_action(id)
-                    && self.is_lemma(id) == earlier.is_lemma(id)
-            })
-            && same_below(&self.ghosts, &earlier.ghosts, old_global)
-            && same_below(&self.checker_runs, &earlier.checker_runs, old_global)
-            && same_keys_below(&self.variadic, &earlier.variadic, old_global)
-            && same_keys_below(&self.c_symbols, &earlier.c_symbols, old_global)
-            && same_keys_below(&self.modules, &earlier.modules, old_global)
             && same_keys_below(&self.statics, &earlier.statics, old_global)
             && same_keys_below(&self.static_accesses, &earlier.static_accesses, old_global)
             && same_keys_below(&self.devices, &earlier.devices, old_global)
             && same_keys_below(&self.device_values, &earlier.device_values, old_global)
-            && same_keys_below(&self.objective, &earlier.objective, old_global)
     }
 }
 
@@ -2294,15 +2296,6 @@ fn equations_extend(now: &Equations, earlier: &Equations) -> bool {
     now.slots_mut()
         .zip(earlier.slots_mut())
         .all(|(now, was)| was.is_none() || now == was)
-}
-
-/// True when the two sets hold the same of the ids `old` says are old.
-fn same_below(
-    now: &BTreeSet<GlobalId>,
-    earlier: &BTreeSet<GlobalId>,
-    old: impl Fn(&GlobalId) -> bool,
-) -> bool {
-    now.iter().filter(|id| old(id)).eq(earlier.iter())
 }
 
 /// True when the two tables hold the same entries under the keys `old` says

@@ -756,7 +756,7 @@ fn depth_at_most<'r>(
     let (left, bound) = (&left, &bound);
     let of_depth = |cx: &Cx<'r>, value: &Value<'r>| -> Result<Option<Value<'r>>, CoreError> {
         Ok(match force_at(cx, *value, rec)? {
-            Value::Rigid(Head::Global(id), spine) if id == depth => match spine.as_slice() {
+            Value::Rigid(Head::Global(id, ..), spine) if id == depth => match spine.as_slice() {
                 [Elim::App(of)] if of.len() == 1 => of.first().cloned(),
                 _ => None,
             },
@@ -864,7 +864,7 @@ pub fn by_computation<'r>(cx: &Cx<'r>, ty: &Value<'r>) -> Result<Option<Value<'r
     let Some(no_size) = cx.signature().builtins().global(Known::PreludeNoSize) else {
         return Ok(None);
     };
-    let head = crate::eval::global_value(cx, no_size)?;
+    let head = crate::eval::global_value(cx, no_size, crate::value::Levels::empty())?;
     let goal = crate::eval::apply(cx, head, cx.region().run([*ty]))?;
     let Value::TypeCon(_, args) = force_at(cx, goal, 0)? else {
         return Ok(None);
@@ -965,15 +965,18 @@ impl<'r> Matcher<'r> {
                     _ => Ok(false),
                 },
             },
-            (Value::Rigid(Head::Global(one), first), Value::Rigid(Head::Global(other), second)) => {
+            (
+                Value::Rigid(Head::Global(one, ..), first),
+                Value::Rigid(Head::Global(other, ..), second),
+            ) => {
                 if one != other {
                     return Ok(false);
                 }
                 self.spines(cx, levels, first, second, rec)
             }
             (
-                Value::Unfold(UnfoldHead::Global(one), first, _),
-                Value::Unfold(UnfoldHead::Global(other), second, _),
+                Value::Unfold(UnfoldHead::Global(one, ..), first, _),
+                Value::Unfold(UnfoldHead::Global(other, ..), second, _),
             ) => {
                 if one != other {
                     return Ok(false);

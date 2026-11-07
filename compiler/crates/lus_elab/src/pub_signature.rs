@@ -180,7 +180,7 @@ impl Mentioned {
                 continue;
             };
             match node {
-                Term::Global(global) => {
+                Term::Global(global, ..) => {
                     if self.seen_globals.insert(global) {
                         self.globals.push(global);
                     }
@@ -270,7 +270,7 @@ fn private_global<'r>(ctx: &Ctx<'_, 'r>, global: GlobalId) -> Option<ItemRef> {
         }
         let body = ctx.cx().signature().global(at)?.body();
         match body.and_then(|body| ctx.cx().store().term(body)) {
-            Some(Term::Global(next)) => at = next,
+            Some(Term::Global(next, ..)) => at = next,
             _ => return Some(first),
         }
     }

@@ -142,7 +142,7 @@ fn type_of_base<'r>(ctx: &mut Ctx<'_, 'r>, base: ExprId) -> Elab<'r, Option<Type
 /// The type former a global stands for, when its value is one with no
 /// argument applied.
 fn global_type_con<'r>(ctx: &mut Ctx<'_, 'r>, global: GlobalId) -> Option<TypeConId> {
-    let term = ctx.add(Term::Global(global), Origin::CHECKER);
+    let term = ctx.add(Term::global(global), Origin::CHECKER);
     let value = ctx.eval(term).ok()?;
     match ctx.force(&value).ok()? {
         Value::TypeCon(type_con, args) if args.is_empty() => Some(type_con),
@@ -182,10 +182,7 @@ fn open_type<'r>(
         for binder in &binders {
             let declared = match renamed.is_empty() {
                 true => binder.ty,
-                false => {
-                    let names = std::collections::BTreeMap::new();
-                    lus_core::instance::rename(ctx.cx_mut(), binder.ty, &renamed, &names)?
-                }
+                false => lus_core::instance::rename(ctx.cx_mut(), binder.ty, &renamed)?,
             };
             let ty = ctx.eval_in(&env, declared)?;
             let (_, value) = ctx.fresh_meta(&ty, origin)?;

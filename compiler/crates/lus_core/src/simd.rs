@@ -117,7 +117,7 @@ pub enum Vector {
 /// the cost of each is that of forcing the value.
 pub fn vector_at<'r>(cx: &Cx<'r>, ty: &Value<'r>, rec: u32) -> Result<Vector, CoreError> {
     let builtins = *cx.signature().builtins();
-    let Value::Rigid(Head::Global(id), spine) = force_at(cx, *ty, rec)? else {
+    let Value::Rigid(Head::Global(id, ..), spine) = force_at(cx, *ty, rec)? else {
         return Ok(Vector::Other);
     };
     if builtins.global(Known::SimdVector) != Some(id) {
@@ -217,7 +217,7 @@ fn link_of_value<'r>(
     rec: u32,
 ) -> Result<Option<Link<Value<'r>>>, CoreError> {
     let builtins = *cx.signature().builtins();
-    let Value::Rigid(Head::Global(id), spine) = value else {
+    let Value::Rigid(Head::Global(id, ..), spine) = value else {
         return Ok(None);
     };
     let args = match &spine[..] {
@@ -325,7 +325,7 @@ fn link_of_term(cx: &Cx, term: TermId, bare: bool) -> Option<Link<TermId>> {
     let Term::App(head, args) = store.term(call)? else {
         return None;
     };
-    let Term::Global(id) = store.term(head)? else {
+    let Term::Global(id, ..) = store.term(head)? else {
         return None;
     };
     let (keys, item, insert) = match store.terms(args) {

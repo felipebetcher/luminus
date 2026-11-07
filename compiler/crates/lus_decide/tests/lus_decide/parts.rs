@@ -436,7 +436,7 @@ fn given(translated: &Translated, values: &[Rational]) -> Given {
                 given.names.insert(level, number);
             }
             Kind::Product => {
-                let Value::Rigid(Head::Global(_), spine) = unknown else {
+                let Value::Rigid(Head::Global(..), spine) = unknown else {
                     panic!("a product that is no call: {unknown:?}");
                 };
                 let [Elim::App(args)] = spine.as_slice() else {

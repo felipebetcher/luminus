@@ -933,7 +933,7 @@ fn calls_tracked<'r>(
         return Ok(false);
     };
     let ty = match cx.store().term(fun) {
-        Some(Term::Global(id)) => {
+        Some(Term::Global(id, ..)) => {
             let decl = cx.signature().global(id).ok_or(CoreError::BadId)?;
             eval(cx, &Env::empty(), decl.ty)?
         }

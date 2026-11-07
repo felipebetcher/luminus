@@ -358,6 +358,7 @@ impl Fx {
         Value::new(ValueKind::Global(
             self.integer,
             vec![Elim::App(keys.into())].into(),
+            None,
         ))
     }
 
@@ -477,7 +478,7 @@ fn an_operand_that_is_no_literal_and_an_extern_with_no_equation_never_reduce() {
     let value = normal(&mut kernel, puts).ok();
     assert!(matches!(
         value.as_ref().map(Value::kind),
-        Some(ValueKind::Global(id, _)) if *id == fx.puts
+        Some(ValueKind::Global(id, ..)) if *id == fx.puts
     ));
     let env = Env::new().push(Value::var(Lvl(0)));
     let value = eval(&mut kernel, &env, open)
@@ -485,7 +486,7 @@ fn an_operand_that_is_no_literal_and_an_extern_with_no_equation_never_reduce() {
         .ok();
     assert!(matches!(
         value.as_ref().map(Value::kind),
-        Some(ValueKind::Global(id, _)) if *id == fx.lt
+        Some(ValueKind::Global(id, ..)) if *id == fx.lt
     ));
 }
 

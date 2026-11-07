@@ -1280,7 +1280,7 @@ fn waits_on_its_arguments<'r>(
     value: &Value<'r>,
 ) -> Result<bool, CoreError> {
     let forced = force_at_with(cx, *value, 0, Unfolding::No)?;
-    let Value::Rigid(Head::Global(id), spine) = forced else {
+    let Value::Rigid(Head::Global(id, ..), spine) = forced else {
         return Ok(false);
     };
     let has_body = cx

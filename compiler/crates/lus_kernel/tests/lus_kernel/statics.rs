@@ -195,7 +195,7 @@ fn mention_in_former(
         panic!("the field is no equation");
     };
     let of = store.terms(args)[0];
-    let token = store.add(Term::Global(token), Origin::CHECKER);
+    let token = store.add(Term::global(token), Origin::CHECKER);
     let args = store.add_terms(&[of, token, token]);
     assert!(store.overwrite_shared(same, Term::App(head, args), Origin::CHECKER));
 }
@@ -248,7 +248,7 @@ fn the_access_mentioned_outside_the_start_of_main_is_refused() {
         let Some(Term::Pi(_, result, _)) = store.term(ty) else {
             panic!("the function has a function type");
         };
-        let token = store.add(Term::Global(access), Origin::CHECKER);
+        let token = store.add(Term::global(access), Origin::CHECKER);
         let fields = store.add_terms(&[token]);
         let body = store.add(Term::Tuple(result, fields), Origin::CHECKER);
         rewrite(store, signature, keep, body);
@@ -267,7 +267,7 @@ fn a_call_of_static_in_a_body_is_refused() {
             .builtins()
             .global(Known::MemoryStatic)
             .expect("the library declares `static`");
-        let head = store.add(Term::Global(maker), Origin::CHECKER);
+        let head = store.add(Term::global(maker), Origin::CHECKER);
         let args = store.add_terms(&[cell.ty, cell.value]);
         let body = store.add(Term::App(head, args), Origin::CHECKER);
         rewrite(store, signature, place, body);
@@ -308,7 +308,7 @@ fn the_access_bound_by_a_second_function_of_the_type_of_main_is_refused() {
 fn element_address(store: &TermStore, signature: &Signature, term: TermId) -> Option<TermId> {
     let node = store.term(term)?;
     if let Term::App(head, _) = node
-        && let Some(Term::Global(called)) = store.term(head)
+        && let Some(Term::Global(called, ..)) = store.term(head)
         && Some(called) == signature.builtins().global(Known::MemoryAtCell)
     {
         return Some(term);

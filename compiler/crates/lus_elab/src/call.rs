@@ -232,15 +232,12 @@ fn call<'r>(
     // its future: a call of `name#future`. A call that names only keys is
     // the machine at those keys (`lang.md` 2.5).
     let future = match ctx.cx().store().term(fun) {
-        Some(Term::Global(global)) => crate::machine::future_of(ctx, global)
+        Some(Term::Global(global, ..)) => crate::machine::future_of(ctx, global)
             .filter(|_| !crate::machine::names_only_keys(ctx, global, &ctx.args(args))),
         _ => None,
     };
     let (fun, fun_ty) = match future {
-        Some(global) => {
-            let ty = crate::expr::mention_type(ctx, global, origin)?;
-            (ctx.add(Term::Global(global), origin), ty)
-        }
+        Some(global) => crate::generalize::mention(ctx, global, origin)?,
         None => (fun, fun_ty),
     };
     // A proof of `Equal` at a function type is a function: it is applied at
@@ -257,7 +254,7 @@ fn call<'r>(
     // that is not run: it stands as the value of a definition at the top
     // level, where it makes a cell, and anywhere else it is an extern with
     // no equation (`lang.md` 2.2 and 2.15).
-    if let Some(Term::Global(global)) = ctx.cx().store().term(fun)
+    if let Some(Term::Global(global, ..)) = ctx.cx().store().term(fun)
         && ctx.cx().signature().runs_in_checker(global)
     {
         let makes_a_cell =
@@ -290,7 +287,7 @@ fn call<'r>(
     // binders as any runtime callee does.
     if callee_kind == Callee::Erased
         && written.iter().any(|arg| arg.name.is_some())
-        && let Some(Term::Global(global)) = ctx.cx().store().term(fun)
+        && let Some(Term::Global(global, ..)) = ctx.cx().store().term(fun)
         && lus_core::check::closed::Table::new()
             .may_not_end(ctx.cx(), global)
             .unwrap_or(false)
@@ -308,7 +305,7 @@ fn call<'r>(
         return crate::some::former(ctx, origin, (fun, &closure), &written, name, expected);
     }
     let global = match ctx.cx().store().term(fun) {
-        Some(Term::Global(global)) => Some(global),
+        Some(Term::Global(global, ..)) => Some(global),
         _ => None,
     };
     let call = Call {
@@ -388,7 +385,7 @@ fn orders_admitted<'r>(
     if ctx.stands_erased() {
         return Ok(());
     }
-    let Some(Term::Global(global)) = ctx.cx().store().term(fun) else {
+    let Some(Term::Global(global, ..)) = ctx.cx().store().term(fun) else {
         return Ok(());
     };
     let instructions = ctx.cx().signature().builtins().globals(Known::INSTRUCTIONS);
@@ -631,7 +628,7 @@ fn from_inside<'r>(ctx: &Ctx<'_, 'r>, callee: ExprId, fun: TermId) -> bool {
             LocalKind::SelfFunction(_) | LocalKind::SelfLoop(_)
         );
     }
-    let Some(Term::Global(global)) = ctx.cx().store().term(fun) else {
+    let Some(Term::Global(global, ..)) = ctx.cx().store().term(fun) else {
         return false;
     };
     let Some(definition) = ctx.definition() else {
@@ -1054,11 +1051,14 @@ fn match_with<'r>(
 
     // Unify the result with the expected type before checking arguments,
     // so that what it fixes is known to them. A result that names a binder
-    // whose entry is written meets it once those entries are checked: the
-    // entry gives the binder its value, and where the place asks for
-    // another, a cast wraps the whole call (`lang.md` 3.4).
+    // whose entry has a type of its own, a name or a call, meets it once the
+    // entries are checked: that entry gives the binder its value, and where
+    // the place asks for another, a cast wraps the whole call (`lang.md`
+    // 3.4). An entry that takes its type from where it stands, a lambda, a
+    // number or a constructor, is read against what the place fixed.
     let meets_late = plan.given.iter().enumerate().any(|(at, written)| {
-        written.is_some() && crate::roles::result_mentions(ctx, list.len(), &binders.results, at)
+        written.is_some_and(|written| !takes_its_type(ctx, written.expr))
+            && crate::roles::result_mentions(ctx, list.len(), &binders.results, at)
     });
     if !meets_late && let Some(between) = between.as_mut() {
         between(ctx, &values)?;
@@ -2232,13 +2232,12 @@ pub fn apply_named<'r>(
     origin: Origin,
     name: &str,
 ) -> Elab<'r, Applied<'r>> {
-    let fun_ty = crate::expr::mention_type(ctx, global, origin)?;
+    let (fun, fun_ty) = crate::generalize::mention(ctx, global, origin)?;
     let Value::Pi(closure, _) = ctx.force(&fun_ty)? else {
         return Err(ElabError::Core(CoreError::Malformed));
     };
     let binders = Binders::of_function(&closure);
     let given = apply_binders(ctx, &binders, entries, origin, (name, Some(global)))?;
-    let fun = ctx.add(Term::Global(global), origin);
     let range = ctx.cx_mut().store_mut().add_terms(&given.terms);
     let term = ctx.add(Term::App(fun, range), origin);
     let result = ctx.close(&closure, &given.values)?;
@@ -2609,7 +2608,7 @@ fn is_written_value_form<'r>(ctx: &Ctx<'_, 'r>, term: TermId) -> bool {
                 | Term::Str(_)
                 | Term::Lam(..)
                 | Term::Ctor(_)
-                | Term::Global(_)
+                | Term::Global(..)
                 | Term::TypeCon(_)
         )
     )
@@ -3543,14 +3542,14 @@ fn array_parts<'r>(
     // A global whose body is a function is no name of the former, and the
     // call reads no more of that body than this: a call of a lemma does not
     // rest on its proof.
-    if let Some(Term::Global(id)) = ctx.cx().store().term(fun)
+    if let Some(Term::Global(id, ..)) = ctx.cx().store().term(fun)
         && ctx.cx().signature().body_is_function(ctx.cx().store(), id) == Some(true)
     {
         return None;
     }
     let head = ctx.eval(fun).and_then(|head| ctx.force(&head)).ok()?;
     match head {
-        Value::Rigid(Head::Global(id), ref spine) if id == array && spine.is_empty() => {
+        Value::Rigid(Head::Global(id, ..), ref spine) if id == array && spine.is_empty() => {
             Some((*elem, *len))
         }
         _ => None,
@@ -3614,19 +3613,7 @@ fn waits<'r>(
         return Ok(false);
     }
     let ty = binder_type(ctx, binders, metas, at, binder)?;
-    Ok(match ctx.force(&ty)? {
-        Value::Flex(..) => true,
-        // A lambda takes the types of its binders from the function type,
-        // so that type is unknown while it holds an unknown: in
-        // `Sorted(function (a, b) { a < b }, items)` the list fixes `T`
-        // first (`lang.md` 2.3).
-        ty @ Value::Pi(..) if matches!(ctx.expr(arg), Expr::Lambda { .. }) => {
-            let depth = ctx.depth();
-            let (cx, _) = ctx.core_mut();
-            !crate::unify::mentioned_metas(cx, depth, &ty)?.is_empty()
-        }
-        _ => false,
-    })
+    Ok(matches!(ctx.force(&ty)?, Value::Flex(..)))
 }
 
 /// Whether an argument waits for the tokens of its call: a lambda for a

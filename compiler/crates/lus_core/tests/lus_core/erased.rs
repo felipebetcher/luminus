@@ -40,7 +40,7 @@ use lus_core::value::{Env, Head, Value};
 // ---- making terms with origins ----------------------------------------------
 
 fn global_at(b: &mut Builder, id: GlobalId, origin: u32) -> TermId {
-    b.add_at(Term::Global(id), Origin(origin))
+    b.add_at(Term::global(id), Origin(origin))
 }
 
 fn var(b: &mut Builder, ix: u32) -> TermId {
@@ -401,7 +401,9 @@ impl<'r> Run<'r> {
                 }
             }
             Ok(match value {
-                Value::Rigid(Head::Global(id), spine) if spine.is_empty() && ids.contains(id) => {
+                Value::Rigid(Head::Global(id, ..), spine)
+                    if spine.is_empty() && ids.contains(id) =>
+                {
                     None
                 }
                 _ => Some(SizeReason::Unknown),
@@ -1743,7 +1745,7 @@ fn a_tracked_function_that_drops_a_token_is_refused() {
     let mut t = Tokens::new();
     let heap = t.b.written(Written::None, "heap", t.heap_ty);
     let spare_ty = {
-        let Some(Term::Global(id)) = t.b.store.term(t.heap_ty) else {
+        let Some(Term::Global(id, ..)) = t.b.store.term(t.heap_ty) else {
             panic!("the fixture holds `Heap` as a global");
         };
         global_at(&mut t.b, id, 7)
@@ -1814,7 +1816,7 @@ fn a_function_to_a_type_is_erased_whatever_it_takes() {
 fn zero_function(t: &mut Tokens, written: Written, ty: TermId) -> GlobalId {
     let size = t.b.declare("size", t.u64_ty);
     let ty = match t.b.store.term(ty) {
-        Some(Term::Global(id)) => global_at(&mut t.b, id, 7),
+        Some(Term::Global(id, ..)) => global_at(&mut t.b, id, 7),
         _ => ty,
     };
     let binder = t.b.written(written, "held", ty);

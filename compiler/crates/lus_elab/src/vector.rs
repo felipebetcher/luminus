@@ -33,7 +33,7 @@ pub(crate) fn check_literal<'r>(
     expected: &Value<'r>,
 ) -> Elab<'r, Option<TermId>> {
     let builtins = *ctx.cx().signature().builtins();
-    let Value::Rigid(Head::Global(id), spine) = forced else {
+    let Value::Rigid(Head::Global(id, ..), spine) = forced else {
         return Ok(None);
     };
     if builtins.global(Known::SimdVector) != Some(*id) {

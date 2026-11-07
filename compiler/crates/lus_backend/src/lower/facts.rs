@@ -208,9 +208,8 @@ pub fn power_of_two<'r>(cx: &Cx<'r>, ty: &Value<'r>) -> Option<Lvl> {
 /// A global and what it is applied to, whether it unfolds or not.
 fn applied<'a, 'r>(value: &'a Value<'r>) -> Option<(GlobalId, &'a [Value<'r>])> {
     let (id, spine) = match value {
-        Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _) => {
-            (*id, spine)
-        }
+        Value::Rigid(Head::Global(id, ..), spine)
+        | Value::Unfold(UnfoldHead::Global(id, ..), spine, _) => (*id, spine),
         _ => return None,
     };
     match spine.as_slice() {

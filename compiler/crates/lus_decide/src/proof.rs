@@ -546,7 +546,7 @@ impl Bare {
             }
             // A call of a known global, such as an operation on numbers, is
             // computed when it is forced.
-            Value::Rigid(Head::Global(id), spine)
+            Value::Rigid(Head::Global(id, ..), spine)
                 if !matches!(spine.first(), Some(Elim::App(_))) =>
             {
                 Some(Bare::Global(*id))
@@ -727,11 +727,11 @@ impl<'r> Currying<'_, 'r> {
                     Value::Rigid(*head, Spine::of(self.cx.region(), before)),
                 )
             }
-            Value::Unfold(UnfoldHead::Global(id), spine, _) => {
+            Value::Unfold(UnfoldHead::Global(id, ..), spine, _) => {
                 let Some((Elim::Proj(number, name), before)) = spine.split_last() else {
                     return Ok(None);
                 };
-                let global = self.cx.store_mut().add(Term::Global(*id), Origin::CHECKER);
+                let global = self.cx.store_mut().add(Term::global(*id), Origin::CHECKER);
                 let head = eval_at(self.cx, &Env::empty(), global, rec)?;
                 let base = apply_spine(self.cx, head, Spine::of(self.cx.region(), before), rec)?;
                 (number, name, base)
@@ -853,7 +853,7 @@ pub fn computed<'r>(cx: &Cx<'r>, value: Value<'r>, rec: u32) -> Result<Value<'r>
     // its body counts down a closed width, and each step names both
     // arguments twice, so what it unfolds to is a tree of `power_of_two` of the
     // width nodes.
-    if let Value::Unfold(UnfoldHead::Global(id), _, _) = &value
+    if let Value::Unfold(UnfoldHead::Global(id, ..), _, _) = &value
         && cx
             .signature()
             .builtins()
@@ -889,7 +889,7 @@ fn kept_written<'r>(cx: &Cx<'r>, value: &Value<'r>) -> bool {
         .signature()
         .builtins()
         .global(library::Known::BytesToBytes);
-    matches!(value, Value::Unfold(UnfoldHead::Global(id), _, _)
+    matches!(value, Value::Unfold(UnfoldHead::Global(id, ..), _, _)
         if to_bytes == Some(*id))
 }
 
@@ -903,7 +903,7 @@ fn computed_within<'r>(cx: &Cx<'r>, value: Value<'r>, rec: u32) -> Result<Value<
     let mut current = value;
     for step in 0..MAX_UNFOLDINGS {
         let work = match &current {
-            Value::Unfold(UnfoldHead::Global(_), _, work) => work,
+            Value::Unfold(UnfoldHead::Global(..), _, work) => work,
             Value::Unfold(UnfoldHead::Fix(..), spine, work) if !spine.is_empty() => work,
             _ => return Ok(written),
         };
@@ -919,7 +919,7 @@ fn computed_within<'r>(cx: &Cx<'r>, value: Value<'r>, rec: u32) -> Result<Value<
             // A call as the source writes it has one list of arguments and
             // nothing waiting on it. A `match` waiting on a call is read on:
             // it is stuck only where that call is.
-            Value::Unfold(UnfoldHead::Global(_), spine, _)
+            Value::Unfold(UnfoldHead::Global(..), spine, _)
                 if matches!(spine.as_slice(), [Elim::App(_)]) =>
             {
                 if kept_written(cx, &next) || cells_of(cx, &next, at)?.is_some() {
@@ -928,7 +928,7 @@ fn computed_within<'r>(cx: &Cx<'r>, value: Value<'r>, rec: u32) -> Result<Value<
                 written = next;
             }
             Value::Unfold(..) => {}
-            Value::Rigid(Head::Var(_) | Head::Global(_), spine)
+            Value::Rigid(Head::Var(_) | Head::Global(..), spine)
                 if !spine.iter().any(|elim| matches!(elim, Elim::Match(..))) =>
             {
                 return Ok(next);
@@ -953,9 +953,12 @@ fn split<'r>(region: &'r Region, forced: &Value<'r>) -> (Value<'r>, HeadKind, Ve
         // no body to unfold, so it stands as a leaf like an `axiom` does, and
         // the whole call is `Global`: congruence may be taken at the positions
         // its telescope leaves free (`lang.md` 3.2).
-        Value::Unfold(UnfoldHead::Global(id), spine, _) => match spine.as_slice() {
+        Value::Unfold(UnfoldHead::Global(id, ..), spine, _) => match spine.as_slice() {
             [Elim::App(args)] => (
-                Value::Rigid(Head::Global(*id), Spine::new()),
+                Value::Rigid(
+                    Head::Global(*id, lus_core::region::Thin::empty()),
+                    Spine::new(),
+                ),
                 HeadKind::Global(*id),
                 args.to_vec(),
             ),
@@ -985,7 +988,7 @@ fn split<'r>(region: &'r Region, forced: &Value<'r>) -> (Value<'r>, HeadKind, Ve
             }
             let before = spine.get(..cut).unwrap_or(&[]).to_vec();
             let kind = match (cut, head) {
-                (0, Head::Global(id)) => HeadKind::Global(*id),
+                (0, Head::Global(id, ..)) => HeadKind::Global(*id),
                 _ => HeadKind::Opaque,
             };
             (Value::Rigid(*head, Spine::of(region, &before)), kind, args)
@@ -1397,7 +1400,7 @@ impl<'r> Proofs<'_, 'r> {
 
     /// `symmetry(T, a, b, equal)`: the equality the other way round.
     fn sym(&mut self, ty: TermId, a: TermId, b: TermId, eq: TermId) -> TermId {
-        app(self.cx, Term::Global(self.sym), &[ty, a, b, eq])
+        app(self.cx, Term::global(self.sym), &[ty, a, b, eq])
     }
 
     /// `transitivity(T, a, b, c, ab, bc)`: two equalities joined at `b`.
@@ -1409,7 +1412,7 @@ impl<'r> Proofs<'_, 'r> {
         bc: TermId,
     ) -> TermId {
         let (a, b, c) = ends;
-        app(self.cx, Term::Global(self.trans), &[ty, a, b, c, ab, bc])
+        app(self.cx, Term::global(self.trans), &[ty, a, b, c, ab, bc])
     }
 
     /// `congruence(A, B, f, a, b, equal)`: the same function on both sides.
@@ -1424,7 +1427,7 @@ impl<'r> Proofs<'_, 'r> {
         let (a, b) = sides;
         app(
             self.cx,
-            Term::Global(self.cong),
+            Term::global(self.cong),
             &[from_ty, to_ty, family, a, b, eq],
         )
     }
@@ -2621,7 +2624,7 @@ fn at_declared<'r>(
             };
             let elem = quote_at(run.cx, run.depth, &array.0, QuoteMode::Folded, 0)?;
             let count = quote_at(run.cx, run.depth, &array.1, QuoteMode::Folded, 0)?;
-            let cast = app(run.cx, Term::Global(array_eq), &[elem, count, a, b, made]);
+            let cast = app(run.cx, Term::global(array_eq), &[elem, count, a, b, made]);
             Ok(Some((declared, cast)))
         }
         _ => Ok(None),
@@ -2992,8 +2995,8 @@ pub fn evaluate<'r>(
 /// value is one: an atom of this form is a term once the closure proves an
 /// argument a literal.
 pub fn read_by_a_literal_on<'r>(cx: &Cx<'r>, value: &Value<'r>) -> Option<Vec<Value<'r>>> {
-    let (Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _)) =
-        value
+    let (Value::Rigid(Head::Global(id, ..), spine)
+    | Value::Unfold(UnfoldHead::Global(id, ..), spine, _)) = value
     else {
         return None;
     };
@@ -3042,7 +3045,8 @@ fn is_read_by_a_literal<'r>(
     };
     match terms.head_value(leaf) {
         Some(
-            Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _),
+            Value::Rigid(Head::Global(id, ..), spine)
+            | Value::Unfold(UnfoldHead::Global(id, ..), spine, _),
         ) if spine.is_empty() => interpreted.contains(id),
         _ => false,
     }

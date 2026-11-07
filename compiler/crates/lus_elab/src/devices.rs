@@ -44,7 +44,7 @@ pub fn declare<'r>(ctx: &mut Ctx<'_, 'r>, value: GlobalId) -> Elab<'r, ()> {
         return Ok(());
     }
     let ty = ctx.eval_in(&Env::empty(), decl.ty)?;
-    let Value::Rigid(Head::Global(former), spine) = ctx.force(&ty)? else {
+    let Value::Rigid(Head::Global(former, ..), spine) = ctx.force(&ty)? else {
         return Ok(());
     };
     let [Elim::App(args)] = spine.as_slice() else {
@@ -57,7 +57,7 @@ pub fn declare<'r>(ctx: &mut Ctx<'_, 'r>, value: GlobalId) -> Elab<'r, ()> {
         return Ok(());
     }
     let part = crate::statics::whole_part(ctx, Former::Type(device))?;
-    let at = ctx.add(Term::Global(value), Origin::CHECKER);
+    let at = ctx.add(Term::global(value), Origin::CHECKER);
     let at = ctx.eval_in(&Env::empty(), at)?;
     let args = vec![*held, at, part];
     let token = crate::memory::applied(ctx, Former::Type(device), args.clone())?;
@@ -127,7 +127,7 @@ pub fn under_devices<'r>(
     ctx.truncate_locals(outer);
     let mut body = body?;
     for (device, decl) in bound.into_iter().rev() {
-        let value = ctx.add(Term::Global(device), origin);
+        let value = ctx.add(Term::global(device), origin);
         let id = ctx.cx_mut().store_mut().add_let(LetData {
             name: decl.name,
             ty: decl.ty,

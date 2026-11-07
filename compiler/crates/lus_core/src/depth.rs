@@ -340,7 +340,10 @@ fn atom<'r>(walk: &mut Walk<'_, 'r, Depth<'r>>, ty: Value<'r>) -> Result<(), Cor
     let depth = walk.cx.signature().builtins().global(Known::PreludeDepth);
     let depth = depth.ok_or(CoreError::Malformed)?;
     let args: Args = walk.cx.region().run(vec![ty]);
-    let bound = Value::Rigid(Head::Global(depth), Spine::one(Elim::App(args)));
+    let bound = Value::Rigid(
+        Head::Global(depth, crate::region::Thin::empty()),
+        Spine::one(Elim::App(args)),
+    );
     reach(walk, bound, ty, false);
     Ok(())
 }
@@ -441,7 +444,7 @@ impl<'r> Rules<'r> for Depth<'r> {
         rec: u32,
     ) -> Result<(), CoreError> {
         match whole {
-            Value::Rigid(Head::Var(_) | Head::Global(_), _) => bounded(walk, whole, rec),
+            Value::Rigid(Head::Var(_) | Head::Global(..), _) => bounded(walk, whole, rec),
             _ => Ok(()),
         }
     }
@@ -558,7 +561,7 @@ impl<'r> Rules<'r> for Mentions<'_, 'r> {
         _: u32,
     ) -> Result<NoMask<'r>, CoreError> {
         Ok(match whole {
-            Value::Rigid(Head::Var(_) | Head::Global(_), _) => unread(walk, whole),
+            Value::Rigid(Head::Var(_) | Head::Global(..), _) => unread(walk, whole),
             _ => NoMask::Yes,
         })
     }

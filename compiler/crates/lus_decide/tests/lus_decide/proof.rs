@@ -288,18 +288,18 @@ impl<'r> Fixture<'r> {
 
     /// `f(x)`.
     fn f_of(&mut self, x: TermId) -> TermId {
-        self.app(Term::Global(self.f), &[x])
+        self.app(Term::global(self.f), &[x])
     }
 
     /// `g(x, y)`.
     fn g_of(&mut self, x: TermId, y: TermId) -> TermId {
-        self.app(Term::Global(self.g), &[x, y])
+        self.app(Term::global(self.g), &[x, y])
     }
 
     /// `hold(accessible, n, below)` over three locals.
     fn hold_of(&mut self, acc: u32, n: u32, below: u32) -> TermId {
         let (acc, n, below) = (self.var(acc), self.var(n), self.var(below));
-        self.app(Term::Global(self.hold), &[acc, n, below])
+        self.app(Term::global(self.hold), &[acc, n, below])
     }
 
     /// `f(n)` for a closed number, written out as `successor` over `zero`.
@@ -700,7 +700,7 @@ fn a_constant_read_as_written_is_the_constructor_it_is_defined_as() {
         .expect("the value goes into the table")
     };
     let written = node(Term::Ctor(zero));
-    let constant = node(Term::Global(nothing));
+    let constant = node(Term::global(nothing));
     assert_eq!(written, constant);
 }
 
@@ -733,7 +733,7 @@ fn congruence_is_taken_only_where_nothing_depends_on_the_argument() {
     // `pick(n, below)`: the type of `below` mentions `n`, so congruence is not
     // taken at `n` (`lang.md` 3.2).
     let (a, p) = (fixture.var(local::A), fixture.var(local::P));
-    let call = fixture.app(Term::Global(fixture.pick), &[a, p]);
+    let call = fixture.app(Term::global(fixture.pick), &[a, p]);
     let node = fixture.node(&mut closure, &mut terms, call);
     assert_eq!(flags(&closure, node), vec![false, true]);
 
@@ -811,7 +811,7 @@ fn a_hypothesis_read_backwards_is_turned_with_sym() {
     let term = fixture.proved(&mut closure, &terms, b, a);
     assert_eq!(
         head_of(&fixture, term),
-        Some(Term::Global(sym_of(&fixture)))
+        Some(Term::global(sym_of(&fixture)))
     );
 }
 
@@ -837,7 +837,7 @@ fn two_hypotheses_are_joined_with_trans() {
     let term = fixture.proved(&mut closure, &terms, a, d);
     assert_eq!(
         head_of(&fixture, term),
-        Some(Term::Global(trans_of(&fixture)))
+        Some(Term::global(trans_of(&fixture)))
     );
 }
 
@@ -861,7 +861,7 @@ fn a_function_of_two_equal_arguments_is_proved_with_cong() {
     let term = fixture.proved(&mut closure, &terms, left, right);
     assert_eq!(
         head_of(&fixture, term),
-        Some(Term::Global(cong_of(&fixture)))
+        Some(Term::global(cong_of(&fixture)))
     );
 }
 
@@ -889,7 +889,7 @@ fn a_call_of_two_arguments_is_proved_one_argument_at_a_time() {
     let term = fixture.proved(&mut closure, &terms, left, right);
     assert_eq!(
         head_of(&fixture, term),
-        Some(Term::Global(trans_of(&fixture)))
+        Some(Term::global(trans_of(&fixture)))
     );
 }
 
@@ -902,11 +902,11 @@ fn two_calls_of_equal_functions_are_proved_at_the_function() {
     let a = fixture.var(local::A);
     let left = fixture.f_of(a);
     let a = fixture.var(local::A);
-    let right = fixture.app(Term::Global(fixture.f2), &[a]);
+    let right = fixture.app(Term::global(fixture.f2), &[a]);
     let left = fixture.node(&mut closure, &mut terms, left);
     let right = fixture.node(&mut closure, &mut terms, right);
-    let one = fixture.add(Term::Global(fixture.f));
-    let other = fixture.add(Term::Global(fixture.f2));
+    let one = fixture.add(Term::global(fixture.f));
+    let other = fixture.add(Term::global(fixture.f2));
     let one = fixture.node(&mut closure, &mut terms, one);
     let other = fixture.node(&mut closure, &mut terms, other);
     // Equal functions applied to equal arguments (`lang.md` 3.2).
@@ -915,7 +915,7 @@ fn two_calls_of_equal_functions_are_proved_at_the_function() {
     let term = fixture.proved(&mut closure, &terms, left, right);
     assert_eq!(
         head_of(&fixture, term),
-        Some(Term::Global(cong_of(&fixture)))
+        Some(Term::global(cong_of(&fixture)))
     );
 }
 
@@ -941,7 +941,7 @@ fn a_free_position_before_a_dependent_one_is_still_proved() {
     let term = fixture.proved(&mut closure, &terms, left, right);
     assert_eq!(
         head_of(&fixture, term),
-        Some(Term::Global(cong_of(&fixture)))
+        Some(Term::global(cong_of(&fixture)))
     );
 }
 
@@ -1011,7 +1011,7 @@ fn a_step_in_the_middle_read_backwards_is_turned_with_sym() {
     let term = fixture.proved(&mut closure, &terms, nodes[0], nodes[3]);
     assert_eq!(
         head_of(&fixture, term),
-        Some(Term::Global(trans_of(&fixture)))
+        Some(Term::global(trans_of(&fixture)))
     );
     assert!(
         calls(&fixture, term, sym_of(&fixture)),
@@ -1054,9 +1054,9 @@ fn an_argument_something_depends_on_merges_nothing() {
     // `pick(a, p)` and `pick(b, p)` with `a = b`: congruence at the first
     // argument is not taken, so the closure says nothing (`lang.md` 3.2).
     let (a, p) = (fixture.var(local::A), fixture.var(local::P));
-    let left = fixture.app(Term::Global(fixture.pick), &[a, p]);
+    let left = fixture.app(Term::global(fixture.pick), &[a, p]);
     let (b, p) = (fixture.var(local::B), fixture.var(local::P));
-    let right = fixture.app(Term::Global(fixture.pick), &[b, p]);
+    let right = fixture.app(Term::global(fixture.pick), &[b, p]);
     let left = fixture.node(&mut closure, &mut terms, left);
     let right = fixture.node(&mut closure, &mut terms, right);
     let a = fixture.local(local::A);
@@ -1206,7 +1206,7 @@ fn many_problems_agree_with_the_slow_closure_and_every_proof_is_well_typed() {
         let nested = fixture.f_of(first);
         let nested = fixture.f_of(nested);
         closed.push(fixture.node(&mut closure, &mut terms, nested));
-        let call = fixture.app(Term::Global(fixture.f2), &[first]);
+        let call = fixture.app(Term::global(fixture.f2), &[first]);
         closed.push(fixture.node(&mut closure, &mut terms, call));
 
         // Heads whose positions are not all free: `hold` carries a position
@@ -1215,7 +1215,7 @@ fn many_problems_agree_with_the_slow_closure_and_every_proof_is_well_typed() {
         // position first.
         for &atom in atoms.iter().take(3) {
             let (n, below) = (fixture.var(local::A), fixture.var(local::P));
-            let call = fixture.app(Term::Global(fixture.hold), &[atom, n, below]);
+            let call = fixture.app(Term::global(fixture.hold), &[atom, n, below]);
             fixture.node(&mut closure, &mut terms, call);
             let nat = fixture.nat;
             let (n, len, fits) = (
@@ -1228,7 +1228,7 @@ fn many_problems_agree_with_the_slow_closure_and_every_proof_is_well_typed() {
         }
         for (n, below) in [(local::A, local::P), (local::B, local::Q)] {
             let (n, below) = (fixture.var(n), fixture.var(below));
-            let call = fixture.app(Term::Global(fixture.pick), &[n, below]);
+            let call = fixture.app(Term::global(fixture.pick), &[n, below]);
             fixture.node(&mut closure, &mut terms, call);
         }
 
@@ -1260,8 +1260,8 @@ fn many_problems_agree_with_the_slow_closure_and_every_proof_is_well_typed() {
         let d = fixture.local(local::D);
         let d = fixture.curry(&mut closure, &mut terms, &d);
         known.push((high, d, why::FD));
-        let one = fixture.add(Term::Global(fixture.f));
-        let other = fixture.add(Term::Global(fixture.f2));
+        let one = fixture.add(Term::global(fixture.f));
+        let other = fixture.add(Term::global(fixture.f2));
         let one = fixture.node(&mut closure, &mut terms, one);
         let other = fixture.node(&mut closure, &mut terms, other);
         known.push((one, other, why::FF));
@@ -1335,7 +1335,7 @@ fn head_of(fixture: &Fixture, term: TermId) -> Option<Term> {
 /// calls, so the walk only has to go through the arguments.
 fn calls(fixture: &Fixture, term: TermId, global: GlobalId) -> bool {
     match fixture.cx.store().term(term) {
-        Some(Term::Global(found)) => found == global,
+        Some(Term::Global(found, ..)) => found == global,
         Some(Term::App(fun, args)) => {
             if calls(fixture, fun, global) {
                 return true;

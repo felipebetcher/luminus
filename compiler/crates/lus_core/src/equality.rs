@@ -65,7 +65,7 @@ pub type EqNames = [Name; 4];
 ///
 /// # Mirrors
 ///
-/// [`lus_kernel::equality::unfolded`] computes the same rows from `lang.md`
+/// `lus_kernel::equality::unfolded` computes the same rows from `lang.md`
 /// 1.5.
 ///
 /// # Called by
@@ -742,7 +742,7 @@ fn numbers_of_words<'r>(
     let width = quote(cx, depth, &width, QuoteMode::Folded)?;
     let read_of = |cx: &mut Cx<'r>, side: &Value<'r>| -> Result<TermId, CoreError> {
         let side = quote(cx, depth, side, QuoteMode::Folded)?;
-        let head = cx.store_mut().add(Term::Global(read), Origin::CHECKER);
+        let head = cx.store_mut().add(Term::global(read), Origin::CHECKER);
         let args = match unsigned {
             true => cx.store_mut().add_terms(&[width, side]),
             false => cx.store_mut().add_terms(&[sign, width, side]),
@@ -1111,7 +1111,7 @@ fn former<'r>(cx: &Cx<'r>, value: Value<'r>, rec: u32) -> Result<Option<Former>,
         Value::Sort(..) => Some(Former::Sort),
         Value::TupleTy(..) => Some(Former::Tuple),
         Value::Array(_) => Some(Former::Array),
-        Value::Rigid(Head::Global(id), _) => {
+        Value::Rigid(Head::Global(id, ..), _) => {
             let decl = cx.signature().global(id).ok_or(CoreError::BadId)?;
             match decl.body().is_none() && decl.kind != GlobalKind::Def {
                 true => Some(Former::Declared(id)),

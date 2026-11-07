@@ -182,7 +182,7 @@ pub(crate) fn entity_of(outside: Outside) -> Option<Entity> {
 }
 
 /// Counts a scheme of levels (`lang.md` 1.4) into `hasher`, and what it
-/// names into `named` in its order: its levels and the copies it makes.
+/// names into `named` in its order: its levels.
 fn hash_scheme(
     hasher: &mut Hasher,
     named: &mut Vec<Entity>,
@@ -196,14 +196,15 @@ fn hash_scheme(
         .u8(1)
         .u64(scheme.own.len() as u64)
         .u64(scheme.edges.len() as u64)
-        .u64(scheme.inner.len() as u64);
+        .u8(u8::from(
+            scheme.mention == lus_core::instance::Mention::Fresh,
+        ));
     named.extend(scheme.own.iter().map(|level| Entity::Level(*level)));
     for &(from, to, strict) in &scheme.edges {
         hasher.u8(u8::from(strict));
         named.push(Entity::Level(from));
         named.push(Entity::Level(to));
     }
-    named.extend(scheme.inner.iter().map(|copy| Entity::Global(*copy)));
 }
 
 /// The text of a name of the run.
@@ -267,20 +268,6 @@ impl Run<'_, '_, '_> {
                 std::hash::Hash::hash(&decl_flags(signature, id, &decl), &mut hasher);
                 // Its levels are read by each mention of it (`lang.md` 1.4).
                 hash_scheme(&mut hasher, &mut named, signature.scheme(id));
-                hash_scheme(&mut hasher, &mut named, signature.mention_scheme(id));
-                match signature.instance(id) {
-                    None => {
-                        hasher.u8(0);
-                    }
-                    Some(instance) => {
-                        hasher.u8(1).u64(instance.levels.len() as u64);
-                        named.push(Entity::Global(instance.base));
-                        for &(from, to) in &instance.levels {
-                            named.push(Entity::Level(from));
-                            named.push(Entity::Level(to));
-                        }
-                    }
-                }
                 Some((hasher.finish_hash(), named))
             }
             (Of::Body, Entity::Global(id)) => {

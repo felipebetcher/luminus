@@ -699,35 +699,40 @@ smaller side would be below the lowest level.
 
 A top-level definition is polymorphic in its levels, and no level is
 written. Its own levels are the levels made in its statement that its type
-and its body name, or that a copy made in its statement names, and that no
-decided hole names. It has a scheme when it has a body and own levels, was
-not declared ahead, is no cell of static memory and no name of the library
-the checker knows, and its statement made no `type` and no other definition
-but copies. The scheme is what its check said of its own levels: each
-constraint between two of them, or between one of them and another level,
-along a path through levels that the check made and that no term names,
-strict when one step of it is. A copy of a definition is the definition with
-each own level renamed to a new one, each mention of itself made a mention
-of the copy, each copy its statement made copied at the renamed levels, and
-its scheme put on the new levels. A copy is its definition but for the level
-of each sort and for the copies it names, and it is checked as a definition.
-A statement is checked with each definition it mentions at the levels that
-definition was checked at. When the statement closes a cycle through a `<`,
-it is checked again with each mention of a definition that has a scheme made
-a new copy of it, and a cycle then is LUS2006. Levels are erased with the
-types: a copy runs as the definition it copies.
+and its body name outside a decided hole. Levels its statement made equal,
+around a cycle of `<=`, are one level: the terms name them all by one of
+them, a level made before the statement where one is among them. It has a
+scheme when it has a body and own levels, was not declared ahead, is no
+cell of static memory and no access to one, is no name of the library the
+checker knows, and its statement made no other global and no `type`. The
+scheme is what its check said of its own levels: each constraint between
+two of them, or between one of them and another level, along a path
+through levels that the check made and that no term names, strict when
+one step of it is.
 
-Conversion reads a definition and its copies as one head at several sets of
-levels: each own level stands at itself in the definition, and at the level
-a copy renames it to in that copy. Two calls of them are one where their
-arguments are one and each own level stands at equal levels in the two, and
-those equalities join the graph when the comparison holds. Only where that
+Each mention of a definition with a scheme, outside its statement, writes
+an **instance**: one level for each own level that tells one mention from
+another. An own level that its statement bounds by no other level, or
+from which no path of its constraints reaches a level its type names,
+tells none apart: it is one level at every mention, and the scheme holds
+it as another level. Each other own level stands at a new level at each
+mention, under the constraints of the scheme. A mention inside the
+statement stands at the own levels. The type of a mention, and its body
+where it unfolds, are read with each own level at the level its instance
+gives it. Nothing is copied: levels are erased with the types, so every
+instance runs as the one definition. So `Z = X; W: Z = Z;` passes: the
+two mentions of `Z` stand at levels of their own.
+
+Conversion reads two mentions of one definition as one head at two
+instances. Two calls of it are one where their arguments are one and each
+own level stands at equal levels in the two instances, and those
+equalities join the graph when the comparison holds. Only where that
 fails do the two calls unfold, so a recursion at a variable is never
-unfolded to tell a copy from its definition.
+unfolded to tell two instances apart.
 
 A top-level `type`, its constructors and an `external` are polymorphic in
-their levels too, and nothing of them is copied: a mention names no level,
-so each mention stands at levels of its own. The own levels of an
+their levels too, but a mention of them writes no level: each typing of it
+stands at levels of its own. The own levels of an
 `external` are the levels made in its statement that its type names. Those
 of a `type` are the levels made in its statement that its parameters, its
 indices and its sort name, and those that the fields and the results of its
@@ -747,14 +752,21 @@ their constructors and their fields are the same. `List(u64)` and
 `List(Type)` share no level, and `Holder = type { Holder(T: Type) }` holds
 types of one level at every mention, so no `Holder` holds `Holder`. A
 `type` declared ahead, and a statement that made another former or another
-definition but copies, keep one level for each own level. An `external`
+global, keep one level for each own level. An `external`
 is one value at every level its mentions stand at, and what its type says
-holds at each. A name of the library that the checker knows is never
-copied. Where its body names its own levels, outside a proof, only in the
-types of the binders of the function it is, each mention of it stands at
+holds at each. A name of the library that the checker knows writes no
+instance, since the checker writes mentions of it by its name. Where its
+body names its own levels, outside a proof, only in the types of the
+binders of the function it is, each mention of it stands at
 levels of its own under its scheme, as a mention of an `external` does:
 once the function is applied, no rule reads the type of one of its binders.
 Any other such name keeps one level for each own level.
+
+A function type and a tuple type stand at a level of their own that is at
+least the level of each of their parameter or field types and of their
+result. It reads as the greatest of those levels, Lean's `max u v`, or as
+any level above it, since a type at one level is a type at every level
+above. So any constraint may name it, on either side.
 
 A mark on `Type` does not change its level. Two sorts are compared by level
 alone, and whether `X` belongs to `c Type` is decided by the class of `X`
@@ -1935,9 +1947,7 @@ where a function is wanted, the program writes the lambda
 **What is checked last.** An argument that takes its type from where it
 stands, a constructor `.name`, a number, a lambda, a tuple, a `match` or a
 `loop`, is checked after the other arguments when its type is still
-unknown. The type of a lambda is unknown while the function type it is
-checked against holds an unknown, which its binders would take: in
-`Sorted(function (a, b) { a < b }, items)` the list fixes `T` first. Implicit arguments written by name are checked before the other
+unknown. Implicit arguments written by name are checked before the other
 arguments, so in `cast(Family = function (x) { ArrayList(x) }, value = content,
 equal = same)` the two ends of `same` are known when the type of `content` is
 compared with `Family(from)`. A lambda for a tracked function type whose type still holds
@@ -8338,10 +8348,12 @@ the arguments of that former, and the rule is read on them. On
 failure the error is the ordinary type mismatch, followed by the equation it
 could not prove. The place of a call meets its result before its entries are
 checked, so that what it fixes is known to them, except where the result
-names a binder whose entry the call writes: then it meets the result once
-those entries are checked, and never gives such an entry its type. So
-`make2(c = a, d = b, w)` where `Span(x, b)` is expected is a `Span(a, b)`,
-cast along `a == x`.
+names a binder whose entry has a type of its own, a name or a call: then
+it meets the result once the entries are checked, and never gives such an
+entry its type. So `make2(c = a, d = b, w)` where `Span(x, b)` is expected
+is a `Span(a, b)`, cast along `a == x`. An entry that takes its type from
+where it stands, a lambda, a number or a constructor, is read against what
+the place fixed, and a cast stands at the argument it fits.
 
 The cast goes one argument at a time, left to right. With `A` as `F(a1, ...,
 an)` and `B` as `F(b1, ..., bn)`, the step for position `i` has the family

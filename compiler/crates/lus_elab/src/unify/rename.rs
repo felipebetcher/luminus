@@ -274,8 +274,8 @@ impl<'r> Rename<'r> {
                 Ok(add(cx, Term::Array(elem, len)))
             }
             Value::Rigid(Head::Var(level), spine) => self.variable(cx, depth, *level, spine, next),
-            Value::Rigid(Head::Global(id), spine) => {
-                let base = add(cx, Term::Global(*id));
+            Value::Rigid(Head::Global(id, ..), spine) => {
+                let base = add(cx, Term::global(*id));
                 self.spine(cx, depth, base, spine, next)
             }
             // The goal of a decided hole is closed, so the head needs no
@@ -456,7 +456,7 @@ impl<'r> Rename<'r> {
         rec: u32,
     ) -> Result<TermId, RenameError> {
         let base = match head {
-            UnfoldHead::Global(id) => add(cx, Term::Global(*id)),
+            UnfoldHead::Global(id, ..) => add(cx, Term::global(*id)),
             UnfoldHead::Fix(id, env) => {
                 let (id, env) = (*id, *env);
                 self.fix(cx, depth, id, &env, rec)?

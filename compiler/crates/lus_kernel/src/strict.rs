@@ -312,7 +312,7 @@ fn calls_a_checker_function<S: Terms>(kernel: &Kernel<'_, S>, term: TermId) -> b
     let Some(Term::App(head, _)) = kernel.store.term(term) else {
         return false;
     };
-    matches!(kernel.store.term(head), Some(Term::Global(global)) if kernel.signature.runs_in_checker(global))
+    matches!(kernel.store.term(head), Some(Term::Global(global, ..)) if kernel.signature.runs_in_checker(global))
 }
 
 /// Drops values one node at a time, parents before children, so that a
@@ -368,7 +368,9 @@ fn children_of(value: &Value, envs: &mut BTreeSet<usize>, out: &mut Vec<Value>) 
             Closure::Value { value, .. } => out.push(value.clone()),
         };
     match value.kind() {
-        ValueKind::Var(_, elims) | ValueKind::Global(_, elims) | ValueKind::Decided(_, elims) => {
+        ValueKind::Var(_, elims)
+        | ValueKind::Global(_, elims, ..)
+        | ValueKind::Decided(_, elims) => {
             spine(elims, envs, out);
         }
         ValueKind::Fix(_, env, elims) => {
@@ -448,7 +450,7 @@ fn paired<S: Terms>(
         return Ok(None);
     }
     let call = vec![Elim::App(args.to_vec().into()), Elim::Proj(1)];
-    let proof = Value::new(ValueKind::Global(id, call.into()));
+    let proof = Value::new(ValueKind::Global(id, call.into(), None));
     Ok(Some(Value::new(ValueKind::Tuple(few![first, proof]))))
 }
 
@@ -469,7 +471,7 @@ fn is_data(value: &Value) -> bool {
 fn waits(value: &Value) -> bool {
     match value.kind() {
         ValueKind::Var(_, spine)
-        | ValueKind::Global(_, spine)
+        | ValueKind::Global(_, spine, ..)
         | ValueKind::Fix(_, _, spine)
         | ValueKind::Decided(_, spine) => !spine.is_empty(),
         _ => false,
@@ -933,7 +935,7 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
     /// erased value is a list of contents, and none is read where code runs.
     fn held(&self, value: &Value) -> Option<Value> {
         let builtins = *self.kernel.signature.builtins();
-        let ValueKind::Global(id, spine) = value.kind() else {
+        let ValueKind::Global(id, spine, ..) = value.kind() else {
             return None;
         };
         let [Elim::App(args)] = spine.as_slice() else {
@@ -961,7 +963,11 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
             return None;
         }
         let args = few![elem.clone(), count.clone(), item.clone()];
-        Some(Value::new(ValueKind::Global(*id, few![Elim::App(args)])))
+        Some(Value::new(ValueKind::Global(
+            *id,
+            few![Elim::App(args)],
+            None,
+        )))
     }
 
     /// Takes up a term.
@@ -1061,7 +1067,7 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
                     None => Control::Eval(data.scrutinee, env),
                 }
             }
-            Term::Global(id) => return self.global(id),
+            Term::Global(id, ..) => return self.global(id),
             Term::Fix(id) => {
                 let Some(data) = store.fix_data(id) else {
                     return Err(self.malformed(at));
@@ -1127,7 +1133,7 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
     /// function or a running loop with eliminations waiting on it.
     fn replayable(&mut self, value: &Value) -> Result<bool, Refusal> {
         Ok(match value.kind() {
-            ValueKind::Global(id, spine) => {
+            ValueKind::Global(id, spine, ..) => {
                 let kernel = &*self.kernel;
                 let builtin =
                     eval::machine(kernel, *id).is_some() || eval::is_literal_builtin(kernel, *id);
@@ -1154,7 +1160,7 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
     fn replay(&mut self, value: &Value) -> Result<Next, Refusal> {
         let at = self.at;
         let spine = match value.kind() {
-            ValueKind::Global(_, spine) | ValueKind::Fix(_, _, spine) => spine,
+            ValueKind::Global(_, spine, ..) | ValueKind::Fix(_, _, spine) => spine,
             _ => return Ok(Next::Go(Control::Return(value.clone()))),
         };
         for elim in spine.iter().rev() {
@@ -1178,7 +1184,7 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
             self.push(frame)?;
         }
         match value.kind() {
-            ValueKind::Global(id, _) => self.global(*id),
+            ValueKind::Global(id, ..) => self.global(*id),
             ValueKind::Fix(id, env, _) => {
                 let itself = Value::new(ValueKind::Fix(*id, env.clone(), Few::new()));
                 match self.kernel.store.fix_data(*id) {
@@ -1261,7 +1267,7 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
                 return Some(Stuck::Other);
             };
             match node {
-                Term::Global(id) if self.may_not_end(id) => return Some(Stuck::MayNotEnd(id)),
+                Term::Global(id, ..) if self.may_not_end(id) => return Some(Stuck::MayNotEnd(id)),
                 Term::Fix(id)
                     if store.fix_data(id).map(|data| data.unfold) != Some(Unfold::Transparent) =>
                 {
@@ -1307,7 +1313,7 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
         if let Some(erased) = self.known_erased(written, term) {
             return Ok(erased);
         }
-        let alone = matches!(self.kernel.store.term(term), Some(Term::Global(_)));
+        let alone = matches!(self.kernel.store.term(term), Some(Term::Global(..)));
         let cx = self.cx;
         let class = apart(self.kernel, |kernel| class::class_of(kernel, cx, ty))?;
         let erased = class == Class4::Zero;
@@ -1326,7 +1332,7 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
             return Some(true);
         }
         match self.kernel.store.term(term) {
-            Some(Term::Global(_)) => self.classes.get(&term).copied(),
+            Some(Term::Global(..)) => self.classes.get(&term).copied(),
             _ => None,
         }
     }
@@ -1384,7 +1390,7 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
                 let telescope = Telescope::of_term(env.clone(), data.telescope);
                 Some((telescope, at, done.to_vec()))
             }
-            ValueKind::Global(id, spine) if spine.is_empty() => {
+            ValueKind::Global(id, spine, ..) if spine.is_empty() => {
                 match self.global_type(*id)?.kind() {
                     ValueKind::Pi(telescope, _, _) => Some((telescope.clone(), at, done.to_vec())),
                     _ => None,
@@ -1673,7 +1679,7 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
                 self.tick()?;
                 Ok(Next::Go(Control::Eval(data.body, inner)))
             }
-            ValueKind::Global(id, spine) if spine.is_empty() => {
+            ValueKind::Global(id, spine, ..) if spine.is_empty() => {
                 self.call_global(*id, fun.clone(), args, at)
             }
             // A constructor or a type former takes its arguments; a proof
@@ -1734,6 +1740,7 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
             let call = Value::new(ValueKind::Global(
                 id,
                 few![Elim::App(args.iter().cloned().collect())],
+                None,
             ));
             if apart(self.kernel, |kernel| {
                 crate::floats::is_literal_call(kernel, &call)
@@ -1751,6 +1758,7 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
             let call = Value::new(ValueKind::Global(
                 id,
                 few![Elim::App(args.iter().cloned().collect())],
+                None,
             ));
             if apart(self.kernel, |kernel| {
                 crate::vectors::is_value_call(kernel, &call)
@@ -1849,6 +1857,7 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
         self.head(&Value::new(ValueKind::Global(
             id,
             few![Elim::App(args.into())],
+            None,
         )))
     }
 
@@ -2022,7 +2031,7 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
         for _ in 0..eval::MAX_DEPTH {
             let next = match at.kind() {
                 ValueKind::Var(lvl, _) => return Stuck::Variable(*lvl),
-                ValueKind::Global(id, spine) => {
+                ValueKind::Global(id, spine, ..) => {
                     let Some(decl) = kernel.signature.global(*id) else {
                         return Stuck::Other;
                     };
@@ -2102,7 +2111,7 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
                 | ValueKind::Lam(..) => {}
                 // The name of a function, or an extern value with a size. A
                 // constant is never left bare by the run.
-                ValueKind::Global(id, spine) if spine.is_empty() => {
+                ValueKind::Global(id, spine, ..) if spine.is_empty() => {
                     let declared = self
                         .kernel
                         .signature
@@ -2223,7 +2232,7 @@ fn address(value: &Value) -> Option<Lvl> {
 
 /// A global with nothing waiting on it.
 fn bare(id: GlobalId) -> Value {
-    Value::new(ValueKind::Global(id, Few::new()))
+    Value::new(ValueKind::Global(id, Few::new(), None))
 }
 
 /// True when a value is stuck: a head that waits, with what waits on it.

@@ -25,7 +25,7 @@ use crate::value::{Env, Value};
 ///
 /// # Mirrors
 ///
-/// [`lus_kernel::rewrite::read_by_rule`] reads the same, from `lang.md` 1.5.
+/// `lus_kernel::rewrite::read_by_rule` reads the same, from `lang.md` 1.5.
 pub fn read_by_rule<'r>(
     cx: &mut crate::eval::Cx<'r>,
     levels: &mut crate::level::LevelGraph,
@@ -132,7 +132,7 @@ impl<'r> Conversion<'_, 'r> {
                 let callee = self.cx.store().term(callee).ok_or(CoreError::BadId)?;
                 let found: Vec<Value<'r>> = match (callee, &value) {
                     (Term::Ctor(ctor), Value::Ctor(found, held)) if *found == ctor => held.to_vec(),
-                    (Term::Global(id), _) => match value.call() {
+                    (Term::Global(id, ..), _) => match value.call() {
                         Some((found, held)) if found == id => held.to_vec(),
                         _ => return Ok(false),
                     },

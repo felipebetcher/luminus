@@ -523,7 +523,7 @@ pub fn misfit<'r>(
 ///
 /// # Mirrors
 ///
-/// [`lus_kernel::claims::is_claim`] asks the same of a type from `lang.md`
+/// `lus_kernel::claims::is_claim` asks the same of a type from `lang.md`
 /// alone.
 pub fn is_claim<'r>(
     cx: &Cx<'r>,
@@ -553,7 +553,10 @@ pub fn is_claim_by_head<'r>(cx: &Cx<'r>, ty: &Value<'r>) -> Result<bool, CoreErr
         return Ok(false);
     };
     let mut walk = Walk::new(cx, Locals::closed_in(cx), None);
-    Ok(walk.sort_ending(Head::Global(id), &spine, 0)? == Some(SortClass::Prop))
+    Ok(
+        walk.sort_ending(Head::Global(id, crate::region::Thin::empty()), &spine, 0)?
+            == Some(SortClass::Prop),
+    )
 }
 
 /// Whether a closed type is the type of a lemma: past its function types it
@@ -2339,7 +2342,7 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
                     None => Ok(Sym::constant(Class4::Unknown)),
                 }
             }
-            Head::Global(id) => self.global(id, spine, rec),
+            Head::Global(id, ..) => self.global(id, spine, rec),
             Head::Fix(..) | Head::Decided(_) | Head::Bound(..) => Ok(self.taken(Class4::One)),
             // A cast of a type is the type it casts (`lang.md` 1.5).
             Head::Cast(cast) if spine.is_empty() => self.class(cast.value, rec),
@@ -2374,7 +2377,7 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
         }
         let ty = match &head {
             Head::Var(level) => self.type_of(*level),
-            Head::Global(id) => {
+            Head::Global(id, ..) => {
                 let decl = self.cx.signature().global(*id).ok_or(CoreError::BadId)?;
                 Some(eval_at(self.cx, &Env::empty(), decl.ty, rec)?)
             }
@@ -2604,7 +2607,9 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
         // A call of a definition that declares `proposition Type` is a claim before
         // anything it unfolds to is read (rule 2 of `lang.md` 1.3).
         let declared = match a_call(&glued) {
-            Some((id, spine)) => self.sort_ending(Head::Global(id), &spine, next)?,
+            Some((id, spine)) => {
+                self.sort_ending(Head::Global(id, crate::region::Thin::empty()), &spine, next)?
+            }
             None => None,
         };
         if declared == Some(SortClass::Prop) {
@@ -2735,7 +2740,7 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
     ) -> Result<Option<Value<'r>>, CoreError> {
         let ty = match &head {
             Head::Var(level) => self.type_of(*level),
-            Head::Global(id) => {
+            Head::Global(id, ..) => {
                 let decl = self.cx.signature().global(*id).ok_or(CoreError::BadId)?;
                 Some(eval_at(self.cx, &Env::empty(), decl.ty, rec)?)
             }
@@ -2804,7 +2809,7 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
                 self.close(opened);
                 all?
             }
-            Value::Rigid(Head::Global(id), spine) => self.token_former(id, &spine, next)?,
+            Value::Rigid(Head::Global(id, ..), spine) => self.token_former(id, &spine, next)?,
             _ => false,
         })
     }
@@ -3024,7 +3029,7 @@ pub(crate) fn branch_bodies<'r>(
 /// nothing but arguments waits on it.
 fn a_call<'r>(glued: &Value<'r>) -> Option<(GlobalId, Spine<'r>)> {
     match glued {
-        Value::Unfold(UnfoldHead::Global(id), spine, _)
+        Value::Unfold(UnfoldHead::Global(id, ..), spine, _)
             if spine.iter().all(|elim| matches!(elim, Elim::App(_))) =>
         {
             Some((*id, *spine))

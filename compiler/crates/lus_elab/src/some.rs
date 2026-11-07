@@ -537,7 +537,7 @@ fn former_text<'r>(
             .type_con(id)
             .map(|decl| ctx.text_of(decl.name))
             .unwrap_or_default(),
-        Value::Rigid(Head::Global(id), _) => ctx
+        Value::Rigid(Head::Global(id, ..), _) => ctx
             .cx()
             .signature()
             .global(id)
@@ -562,7 +562,9 @@ pub fn pack_found<'r>(
     };
     let same = match (ctx.force(found)?, value) {
         (Value::TypeCon(one, _), Value::TypeCon(other, _)) => one == other,
-        (Value::Rigid(Head::Global(one), _), Value::Rigid(Head::Global(other), _)) => one == other,
+        (Value::Rigid(Head::Global(one, ..), _), Value::Rigid(Head::Global(other, ..), _)) => {
+            one == other
+        }
         _ => false,
     };
     if !same {

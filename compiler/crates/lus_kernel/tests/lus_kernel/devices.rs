@@ -193,7 +193,7 @@ fn mention_in_former(
         panic!("the field is no equation");
     };
     let of = store.terms(args)[0];
-    let token = store.add(Term::Global(token), Origin::CHECKER);
+    let token = store.add(Term::global(token), Origin::CHECKER);
     let args = store.add_terms(&[of, token, token]);
     assert!(store.overwrite_shared(same, Term::App(head, args), Origin::CHECKER));
 }
@@ -217,7 +217,7 @@ fn the_device_mentioned_outside_the_start_of_main_is_refused() {
         let Some(Term::Pi(_, result, _)) = store.term(ty) else {
             panic!("the function has a function type");
         };
-        let token = store.add(Term::Global(device), Origin::CHECKER);
+        let token = store.add(Term::global(device), Origin::CHECKER);
         let fields = store.add_terms(&[token]);
         let body = store.add(Term::Tuple(result, fields), Origin::CHECKER);
         rewrite(store, signature, keep, body);
@@ -410,7 +410,7 @@ fn a_mend_of_a_device_with_its_fields_in_another_order_is_refused() {
 #[test]
 fn a_mend_of_a_device_at_another_address_is_refused() {
     let refused = kernel_says_of(&lus_testkit::program!("blocks"), &|store, _, find| {
-        let other = store.add(Term::Global(find("OTHER")), Origin::CHECKER);
+        let other = store.add(Term::global(find("OTHER")), Origin::CHECKER);
         rewrite_mends(store, &|_, _, parts| (other, parts));
     });
     assert!(
@@ -500,7 +500,7 @@ fn a_mask_stored_in_a_field_is_refused() {
             .builtins()
             .global(Known::InvariantMask)
             .expect("`Mask` is declared");
-        let head = store.add(Term::Global(mask), Origin::CHECKER);
+        let head = store.add(Term::global(mask), Origin::CHECKER);
         let thread = store.add(Term::Var(Ix(1)), Origin::CHECKER);
         let bound = store.add(Term::Var(Ix(0)), Origin::CHECKER);
         let args = store.add_terms(&[thread, bound]);

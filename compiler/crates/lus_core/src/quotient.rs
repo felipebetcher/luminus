@@ -97,7 +97,7 @@ pub(crate) fn equality<'r>(
 ///
 /// # Mirrors
 ///
-/// [`lus_kernel::quotient::respected`] asks the same of each match on a
+/// `lus_kernel::quotient::respected` asks the same of each match on a
 /// quotient, from `lang.md` 2.6.
 ///
 /// # Called by

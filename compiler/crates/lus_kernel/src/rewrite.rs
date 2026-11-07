@@ -53,7 +53,7 @@ fn rule_of<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Option<(GlobalId, 
     let Term::App(callee, args) = store.term(result)? else {
         return None;
     };
-    if store.term(callee)? != Term::Global(computes) {
+    if !matches!(store.term(callee)?, Term::Global(id, _) if id == computes) {
         return None;
     }
     let [_, lhs, rhs] = store.terms(args) else {
@@ -62,7 +62,7 @@ fn rule_of<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Option<(GlobalId, 
     let Term::App(head, _) = store.term(*lhs)? else {
         return None;
     };
-    let Term::Global(head) = store.term(head)? else {
+    let Term::Global(head, ..) = store.term(head)? else {
         return None;
     };
     Some((
@@ -129,7 +129,7 @@ fn written<S: Terms>(kernel: &Kernel<'_, S>, value: &Value) -> Option<(CtorId, V
 /// The callee and the arguments of a call of a global.
 fn call(value: &Value) -> Option<(GlobalId, &[Value])> {
     match value.kind() {
-        ValueKind::Global(id, spine) => match spine.as_slice() {
+        ValueKind::Global(id, spine, ..) => match spine.as_slice() {
             [Elim::App(args)] => Some((*id, args.as_slice())),
             _ => None,
         },
@@ -148,7 +148,7 @@ fn call(value: &Value) -> Option<(GlobalId, &[Value])> {
 ///
 /// # Mirrors
 ///
-/// [`lus_core::conv::rewrite::read_by_rule`] reads the same, from `lang.md`
+/// `lus_core::conv::rewrite::read_by_rule` reads the same, from `lang.md`
 /// 1.5.
 pub(crate) fn read_by_rule<S: Terms>(
     kernel: &mut Kernel<'_, S>,
@@ -225,7 +225,7 @@ fn matches<S: Terms>(
         Term::App(callee, args) => {
             let found: Vec<Value> = match (kernel.store.term(callee), written(kernel, value)) {
                 (Some(Term::Ctor(ctor)), Some((found, held))) if found == ctor => held,
-                (Some(Term::Global(id)), _) => match call(value) {
+                (Some(Term::Global(id, ..)), _) => match call(value) {
                     Some((found, held)) if found == id => held.to_vec(),
                     _ => return Ok(false),
                 },

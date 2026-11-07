@@ -432,7 +432,7 @@ fn number<'r>(ctx: &mut Ctx<'_, 'r>, nat: GlobalId, keys: &[CtorId], x: TermId) 
 /// A global applied to its arguments.
 fn call<'r>(ctx: &mut Ctx<'_, 'r>, global: GlobalId, args: &[TermId]) -> TermId {
     let origin = Origin::CHECKER;
-    let head = ctx.add(Term::Global(global), origin);
+    let head = ctx.add(Term::global(global), origin);
     let range = ctx.cx_mut().store_mut().add_terms(args);
     ctx.add(Term::App(head, range), origin)
 }

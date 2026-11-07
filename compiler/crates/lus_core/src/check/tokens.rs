@@ -319,7 +319,12 @@ fn applied<'r>(
     rec: u32,
 ) -> Result<Value<'r>, CoreError> {
     match former.into() {
-        Former::Global(id) => apply_at(cx, global_value(cx, id)?, cx.region().run(args), rec),
+        Former::Global(id) => apply_at(
+            cx,
+            global_value(cx, id, crate::value::Levels::empty())?,
+            cx.region().run(args),
+            rec,
+        ),
         former @ Former::Type(_) => Ok(former.applied(cx.region().run(args))),
     }
 }
@@ -1544,7 +1549,7 @@ impl<'r> At<'_, 'r> {
         // holds: `at: Pointer(T)`, then `access: Access(T, at, .Uninitialized, 1)`,
         // then `frame: Frame(at)`.
         let cell = add(self.cx, Term::Var(Ix(0)));
-        let at_ty = call(self.cx, Term::Global(self.names.ref_type), &[cell]);
+        let at_ty = call(self.cx, Term::global(self.names.ref_type), &[cell]);
         let (cell, at) = (
             add(self.cx, Term::Var(Ix(1))),
             add(self.cx, Term::Var(Ix(0))),
@@ -1556,7 +1561,7 @@ impl<'r> At<'_, 'r> {
             .ok_or(CoreError::BadId)?;
         let access_ty = call(
             self.cx,
-            Term::Global(self.names.access),
+            Term::global(self.names.access),
             &[cell, at, empty, one],
         );
         let at = add(self.cx, Term::Var(Ix(1)));
@@ -1912,7 +1917,7 @@ impl<'r> At<'_, 'r> {
             args.push(add(self.cx, Term::Var(value_at(p))));
         }
         args.push(taken);
-        let head = add(self.cx, Term::Global(self.names.shell));
+        let head = add(self.cx, Term::global(self.names.shell));
         let args = self.cx.store_mut().add_terms(&args);
         let shell = add(self.cx, Term::App(head, args));
         binders.push(Binder::new(NO_NAME, shell, Written::None, false));
@@ -2189,6 +2194,7 @@ impl<'r> At<'_, 'r> {
             builtins
                 .global(Known::EffectsText)
                 .ok_or(CoreError::BadId)?,
+            crate::value::Levels::empty(),
         )?;
         let id = match form {
             Form::Bytes(_) => return Ok(Ok(text)),
@@ -2230,7 +2236,7 @@ impl<'r> At<'_, 'r> {
         // the address it names.
         if decl.lacks_body() {
             let address = decl.kind == GlobalKind::Extern
-                && matches!(&forced, Value::Rigid(Head::Global(former), _) if *former == self.names.ref_type);
+                && matches!(&forced, Value::Rigid(Head::Global(former, ..), _) if *former == self.names.ref_type);
             if !address {
                 return Err(CoreError::Malformed);
             }
@@ -2251,7 +2257,7 @@ impl<'r> At<'_, 'r> {
         let frozen = builtins
             .global(Known::MemoryFrozen)
             .ok_or(CoreError::BadId)?;
-        let held = global_value(self.cx, global)?;
+        let held = global_value(self.cx, global, crate::value::Levels::empty())?;
         let content = self.content(&ty, Some(&held));
         applied(self.cx, frozen, vec![ty, at, content], self.rec).map(Ok)
     }

@@ -44,7 +44,7 @@ pub(crate) fn objective_of<S: Terms>(
     };
     let normal = whnf(kernel, fact)?;
     Ok(match normal.kind() {
-        ValueKind::Global(id, spine) if *id == objective => match spine.as_slice() {
+        ValueKind::Global(id, spine, ..) if *id == objective => match spine.as_slice() {
             [Elim::App(args)] => match args.as_slice() {
                 [of] => Some(of.clone()),
                 _ => None,
@@ -76,7 +76,7 @@ pub(crate) fn captured_of<S: Terms>(
 ) -> Result<Option<Value>, Refusal> {
     if let Some(capturable) = kernel.signature.builtins().global(Known::PreludeCapturable) {
         let normal = whnf(kernel, fact)?;
-        if let ValueKind::Global(id, spine) = normal.kind()
+        if let ValueKind::Global(id, spine, ..) = normal.kind()
             && *id == capturable
             && let [Elim::App(args)] = spine.as_slice()
             && let [of] = args.as_slice()

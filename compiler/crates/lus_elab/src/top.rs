@@ -822,7 +822,7 @@ fn mentions_global<'r>(ctx: &Ctx<'_, 'r>, term: TermId, global: GlobalId) -> boo
         let Some(found) = store.term(at) else {
             continue;
         };
-        if found == Term::Global(global) {
+        if matches!(found, Term::Global(id, _) if id == global) {
             return true;
         }
         match store.flat_parts(found) {
@@ -877,7 +877,6 @@ fn until_it_ends<'r>(run: &mut Elaboration<'_, 'r>, attempt: &Attempt) -> Elab<'
     }
     let outcome = attempts(run, attempt, &mut fuelled, &given);
     run.ctx.set_fuelled(&[]);
-    run.ctx.set_level_copies(false);
     if !fuelled.is_empty() {
         run.fuels.0.insert(attempt.item, fuelled);
     }
@@ -944,18 +943,10 @@ fn attempts_short<'r>(
             Err(error) if hit_a_limit(error) => made_unproved(&mut run.ctx, first_term, fuelled),
             Err(_) => Vec::new(),
         };
-        // A statement that closed a cycle of levels is elaborated again with
-        // each mention of a definition at levels of its own (`lang.md` 1.4).
-        if wanted.is_empty()
-            && outcome.is_ok()
-            && crate::generalize::close(&mut run.ctx, attempt.item, window)?
-                == crate::generalize::Closed::Again
-        {
-            run.ctx.rewind(start);
-            run.closed.clear();
-            start = run.ctx.checkpoint();
-            run.ctx.set_level_copies(true);
-            continue;
+        // The global a statement made keeps the scheme of its levels
+        // (`lang.md` 1.4).
+        if wanted.is_empty() && outcome.is_ok() {
+            crate::generalize::close(&mut run.ctx, attempt.item, window)?;
         }
         if wanted.is_empty() {
             let again =
@@ -1241,7 +1232,7 @@ fn value_kind<'r>(
         Class4::Many | Class4::Unknown => {
             let reference = ctx.cx().signature().builtins().global(Known::MemoryPointer);
             match &forced {
-                Value::Rigid(Head::Global(former), _) if Some(*former) == reference => Ok(kind),
+                Value::Rigid(Head::Global(former, ..), _) if Some(*former) == reference => Ok(kind),
                 _ => Err(value_from_a_symbol(ctx, &value, loc)),
             }
         }
@@ -1637,7 +1628,7 @@ fn no_mention_of_main<'r>(ctx: &mut Ctx<'_, 'r>, term: TermId) -> Elab<'r, ()> {
         let Some(node) = store.term(id) else {
             continue;
         };
-        if let Term::Global(global) = node
+        if let Term::Global(global, ..) = node
             && ctx
                 .cx()
                 .signature()
@@ -1953,8 +1944,8 @@ fn declare_first_root<'r>(ctx: &mut Ctx<'_, 'r>, mask: GlobalId) {
         return;
     };
     let origin = Origin::CHECKER;
-    let former = ctx.add(Term::Global(mask), origin);
-    let thread = ctx.add(Term::Global(first), origin);
+    let former = ctx.add(Term::global(mask), origin);
+    let thread = ctx.add(Term::global(first), origin);
     let top = ctx.add(Term::Ctor(top), origin);
     let range = ctx.cx_mut().store_mut().add_terms(&[thread, top]);
     let ty = ctx.add(Term::App(former, range), origin);
@@ -1986,7 +1977,7 @@ fn declare_first_root<'r>(ctx: &mut Ctx<'_, 'r>, mask: GlobalId) {
 ///
 /// [`note_known`].
 fn declare_first_blocking<'r>(ctx: &mut Ctx<'_, 'r>, blocking: GlobalId) {
-    let ty = ctx.add(Term::Global(blocking), Origin::CHECKER);
+    let ty = ctx.add(Term::global(blocking), Origin::CHECKER);
     let name = ctx.made_name("Blocking");
     let Ok(global) = ctx.declare_global(
         None,
@@ -2120,7 +2111,7 @@ fn note_equations<'r>(ctx: &mut Ctx<'_, 'r>, known: Known, id: GlobalId) -> Elab
     let negated = |ctx: &mut Ctx<'_, 'r>, body: TermId| -> Option<TermId> {
         let not = not?;
         let store = ctx.cx_mut().store_mut();
-        let head = store.add(Term::Global(not), origin);
+        let head = store.add(Term::global(not), origin);
         let args = store.add_terms(&[body]);
         Some(store.add(Term::App(head, args), origin))
     };

@@ -277,7 +277,7 @@ pub(crate) fn erased_walk_stops_at(
         return Ok(true);
     }
     Ok(match node {
-        Term::Global(id) => holds_at(store, signature, info, id, Fields::Ending),
+        Term::Global(id, ..) => holds_at(store, signature, info, id, Fields::Ending),
         Term::Proj(base, field, _) => held_field(store, signature, base, field).is_some(),
         _ => false,
     })
@@ -350,7 +350,7 @@ fn walk_in(
                 // neither does one in a field only code that runs calls. A
                 // parameter of the type is read for its identity, as a type
                 // former reads its arguments.
-                if let Some(Term::Global(id)) = store.term(arg)
+                if let Some(Term::Global(id, ..)) = store.term(arg)
                     && (held
                         || skipped(info, fields, ctor, place, params)
                         || (place < params && holds(id)))
@@ -371,7 +371,7 @@ fn walk_in(
                 return Ok(Some(origin));
             }
             for &item in store.terms(items) {
-                if held && matches!(store.term(item), Some(Term::Global(_))) {
+                if held && matches!(store.term(item), Some(Term::Global(..))) {
                     continue;
                 }
                 let inner = held && record(item);
@@ -387,7 +387,7 @@ fn walk_in(
         // a definition that may not end is no mention of it there.
         Term::App(head, args) if forms_a_type(store, signature, head) => {
             for &arg in store.terms(args) {
-                if let Some(Term::Global(id)) = store.term(arg)
+                if let Some(Term::Global(id, ..)) = store.term(arg)
                     && holds(id)
                 {
                     continue;
@@ -406,7 +406,7 @@ fn walk_in(
         Term::Proj(base, field, _) => {
             if let Some(held) = held_field(store, signature, base, field) {
                 let endless = match store.term(held) {
-                    Some(Term::Global(id)) => global_may_not_end(info, id) || holds(id),
+                    Some(Term::Global(id, ..)) => global_may_not_end(info, id) || holds(id),
                     // A record written in the field is held there, and what
                     // takes it may project it.
                     _ => {
@@ -421,7 +421,7 @@ fn walk_in(
             }
         }
         // Anywhere else what takes the record may project it.
-        Term::Global(id) if holds(id) => {
+        Term::Global(id, ..) if holds(id) => {
             return Ok(Some(origin_of(store, term)?));
         }
         // A decided hole mentions what its goal and the hypotheses it holds
@@ -536,7 +536,7 @@ pub fn runtime_may_not_end_at(
 /// anything inside it.
 fn may_not_end_here(store: &TermStore, info: &CheckInfo, node: Term) -> Result<bool, CoreError> {
     Ok(match node {
-        Term::Global(id) => global_may_not_end(info, id),
+        Term::Global(id, ..) => global_may_not_end(info, id),
         Term::Fix(id) => store.fix_data(id).ok_or(CoreError::BadId)?.unfold == Unfold::Opaque,
         _ => false,
     })
@@ -572,7 +572,7 @@ pub fn held_field(
     let mut at = base;
     for _ in 0..MAX_HELD {
         match store.term(at)? {
-            Term::Global(id) => at = signature.global(id)?.body()?,
+            Term::Global(id, ..) => at = signature.global(id)?.body()?,
             Term::App(head, args) => {
                 let Some(Term::Ctor(ctor)) = store.term(head) else {
                     return None;
@@ -682,7 +682,7 @@ fn record_holds(
                 continue;
             }
             match store.term(term) {
-                Some(Term::Global(other)) => {
+                Some(Term::Global(other, ..)) => {
                     if global_may_not_end(info, other) {
                         return true;
                     }
@@ -714,7 +714,7 @@ fn record_of(store: &TermStore, signature: &Signature, id: GlobalId) -> Option<T
         }
         let at = signature.global(id)?.body()?;
         match store.term(at)? {
-            Term::Global(other) => id = other,
+            Term::Global(other, ..) => id = other,
             _ if is_record(store, at) => return Some(at),
             _ => return None,
         }
@@ -874,7 +874,7 @@ fn open_types<'r>(
 pub fn forms_a_type(store: &TermStore, signature: &Signature, head: TermId) -> bool {
     match store.term(head) {
         Some(Term::TypeCon(_)) => true,
-        Some(Term::Global(id)) => {
+        Some(Term::Global(id, ..)) => {
             let Some(mut at) = signature.global(id).map(|decl| decl.ty) else {
                 return false;
             };

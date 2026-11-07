@@ -66,7 +66,7 @@ pub fn define<'r>(
     let Some(Term::App(head, args)) = store.term(term) else {
         return Err(malformed());
     };
-    if store.term(head) != Some(Term::Global(maker)) {
+    if !matches!(store.term(head), Some(Term::Global(id, _)) if id == maker) {
         return Err(malformed());
     }
     let &[held, value] = store.terms(args) else {
@@ -102,7 +102,7 @@ pub fn define<'r>(
     // (`lang.md` 2.10).
     let content = crate::content::as_named(ctx, &held_value, content)?;
     let content = Value::Ctor(init, ctx.cx().region().run(vec![held_value, content]));
-    let at = ctx.add(Term::Global(global), origin);
+    let at = ctx.add(Term::global(global), origin);
     let at = ctx.eval_in(&Env::empty(), at)?;
     let token = crate::memory::applied(ctx, access, vec![held_value, at, content, part])?;
     let token = ctx.quote(&token)?;
@@ -213,7 +213,7 @@ pub fn under_accesses<'r>(
     ctx.truncate_locals(outer);
     let mut body = body?;
     for (access, decl) in bound.into_iter().rev() {
-        let value = ctx.add(Term::Global(access), origin);
+        let value = ctx.add(Term::global(access), origin);
         let id = ctx.cx_mut().store_mut().add_let(LetData {
             name: decl.name,
             ty: decl.ty,

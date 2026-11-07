@@ -41,7 +41,7 @@ impl<'a> VectorCall<'a> {
     ///
     /// Constant: a look at the head and the spine.
     pub(crate) fn read(value: &'a Value, splat: GlobalId, insert: GlobalId) -> Option<Self> {
-        let ValueKind::Global(head, spine) = value.kind() else {
+        let ValueKind::Global(head, spine, ..) = value.kind() else {
             return None;
         };
         let [Elim::App(args), Elim::Proj(0)] = spine.as_slice() else {
@@ -114,7 +114,7 @@ pub fn constant<S: Terms>(
     let mut at = whnf(kernel, value)?;
     let mut found: Option<Constant> = None;
     loop {
-        let ValueKind::Global(head, spine) = at.kind() else {
+        let ValueKind::Global(head, spine, ..) = at.kind() else {
             return Ok(None);
         };
         let (args, projected) = match spine.as_slice() {
@@ -174,7 +174,7 @@ pub fn is_value<S: Terms>(kernel: &mut Kernel<'_, S>, value: &Value) -> Result<b
 ///
 /// That of [`constant`].
 pub fn is_value_call<S: Terms>(kernel: &mut Kernel<'_, S>, value: &Value) -> Result<bool, Refusal> {
-    let ValueKind::Global(_, spine) = value.kind() else {
+    let ValueKind::Global(_, spine, ..) = value.kind() else {
         return Ok(false);
     };
     if !matches!(spine.as_slice(), [Elim::App(_)]) {
@@ -206,7 +206,7 @@ pub fn is_value_term<S: Terms>(kernel: &Kernel<'_, S>, at: TermId) -> bool {
         let Some(Term::App(head, args)) = store.term(call) else {
             return false;
         };
-        let Some(Term::Global(head)) = store.term(head) else {
+        let Some(Term::Global(head, ..)) = store.term(head) else {
             return false;
         };
         let (sign, width, lanes, x, over) = match *store.terms(args) {

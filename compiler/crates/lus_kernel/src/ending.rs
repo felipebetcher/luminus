@@ -254,7 +254,7 @@ pub(crate) fn parts_into<S: Terms>(
             );
         }
         Term::Var(_)
-        | Term::Global(_)
+        | Term::Global(..)
         | Term::TypeCon(_)
         | Term::Ctor(_)
         | Term::Meta(_)
@@ -524,7 +524,7 @@ fn facts_of<S: Terms>(store: &S, signature: &Signature, body: TermId) -> Option<
         let term = store.term(at)?;
         let origin = store.origin(at)?;
         match term {
-            Term::Global(id) => {
+            Term::Global(id, ..) => {
                 if seen_globals.insert(id) {
                     facts.mentions.push((id, origin));
                 }
@@ -542,14 +542,14 @@ fn facts_of<S: Terms>(store: &S, signature: &Signature, body: TermId) -> Option<
         if let Term::Proj(base, field, _) = term
             && let Some(held) = held_field(store, signature, base, field)
         {
-            if let Some(Term::Global(id)) = store.term(held) {
+            if let Some(Term::Global(id, ..)) = store.term(held) {
                 facts.projected.push((id, origin));
             } else if is_record(store, held) {
                 facts.projected_records.push((held, origin));
             }
             continue;
         }
-        let global = |part: TermId| matches!(store.term(part), Some(Term::Global(_)));
+        let global = |part: TermId| matches!(store.term(part), Some(Term::Global(..)));
         parts_into(store, signature, term, &mut parts)?;
         // A decided hole mentions what its goal and its hypotheses mention,
         // and nothing else (`lang.md` 3.1): the proof term after them is not
@@ -571,7 +571,7 @@ fn facts_of<S: Terms>(store: &S, signature: &Signature, body: TermId) -> Option<
                     // former reads it.
                     let params = ctor_params(store, signature, Some(ctor));
                     for (place, &arg) in args.iter().enumerate() {
-                        if let Some(Term::Global(id)) = store.term(arg) {
+                        if let Some(Term::Global(id, ..)) = store.term(arg) {
                             let origin = store.origin(arg)?;
                             match place.checked_sub(params) {
                                 Some(field) => facts.fielded.push((id, ctor, field, origin)),
@@ -599,7 +599,7 @@ fn facts_of<S: Terms>(store: &S, signature: &Signature, body: TermId) -> Option<
                 let args = store.terms(args);
                 for part in &parts {
                     if args.contains(&part.term)
-                        && let Some(Term::Global(id)) = store.term(part.term)
+                        && let Some(Term::Global(id, ..)) = store.term(part.term)
                     {
                         facts.formed.push((id, store.origin(part.term)?));
                     }
@@ -682,7 +682,7 @@ pub(crate) fn held_field<S: Terms>(
     let mut at = base;
     for _ in 0..MAX_HELD {
         match store.term(at)? {
-            Term::Global(id) => at = signature.global(id)?.body()?,
+            Term::Global(id, ..) => at = signature.global(id)?.body()?,
             Term::App(head, args) => {
                 let Some(Term::Ctor(ctor)) = store.term(head) else {
                     return None;
@@ -791,7 +791,7 @@ fn record_endless<S: Terms>(
                 continue;
             }
             match store.term(term) {
-                Some(Term::Global(other)) => {
+                Some(Term::Global(other, ..)) => {
                     if entry(table, other) {
                         return true;
                     }
@@ -823,7 +823,7 @@ fn record_of<S: Terms>(store: &S, signature: &Signature, id: GlobalId) -> Option
         }
         let at = signature.global(id)?.body()?;
         match store.term(at)? {
-            Term::Global(other) => id = other,
+            Term::Global(other, ..) => id = other,
             _ if is_record(store, at) => return Some(at),
             _ => return None,
         }
@@ -850,7 +850,7 @@ fn record_of<S: Terms>(store: &S, signature: &Signature, id: GlobalId) -> Option
 pub(crate) fn forms_a_type<S: Terms>(store: &S, signature: &Signature, head: TermId) -> bool {
     match store.term(head) {
         Some(Term::TypeCon(_)) => true,
-        Some(Term::Global(id)) => {
+        Some(Term::Global(id, ..)) => {
             let Some(mut at) = signature.global(id).map(|decl| decl.ty) else {
                 return false;
             };
@@ -1346,7 +1346,7 @@ pub fn projection_in<S: Terms>(
         return Ok(false);
     };
     if must_end(cx) {
-        if let Some(Term::Global(id)) = kernel.store.term(held)
+        if let Some(Term::Global(id, ..)) = kernel.store.term(held)
             && endless(kernel, id)
         {
             return Err(kernel.refuse(at, Why::Ending(id)));
@@ -1366,7 +1366,7 @@ pub fn projection_in<S: Terms>(
             return Err(kernel.refuse(at, Why::Ending(kernel.global)));
         }
     }
-    Ok(matches!(kernel.store.term(base), Some(Term::Global(_))))
+    Ok(matches!(kernel.store.term(base), Some(Term::Global(..))))
 }
 
 /// True when the global given as the argument at `place` of the
@@ -1946,7 +1946,7 @@ impl<S: Terms> Rules<'_, S> {
                 Bound::Plain | Bound::Key { .. } => Ok(()),
             },
             Term::Lam(telescope, body) if term == self.top => self.walk_top(telescope, body),
-            Term::Global(id) => match self.in_cycle(id) {
+            Term::Global(id, ..) => match self.in_cycle(id) {
                 Some(params) if params != 0 => Err(self.refuse(term, Why::Recursion)),
                 _ => Ok(()),
             },
@@ -1960,7 +1960,7 @@ impl<S: Terms> Rules<'_, S> {
                             self.keys_of_self_call(fix, args)?;
                         }
                     }
-                    Term::Global(id) => {
+                    Term::Global(id, ..) => {
                         if let Some(params) = self.in_cycle(id) {
                             if params != count {
                                 return Err(self.refuse(term, Why::Recursion));
@@ -2223,7 +2223,7 @@ impl<'w, S: Terms> Pieces<'w, S> {
     fn callee(&self, head: Term) -> Option<usize> {
         match (head, self.target) {
             (Term::Var(ix), Target::Fix) if self.kind(ix) == Kind::SelfFix => Some(0),
-            (Term::Global(id), Target::Cycle(cycle)) => {
+            (Term::Global(id, ..), Target::Cycle(cycle)) => {
                 cycle.iter().position(|(member, _)| *member == id)
             }
             _ => None,
@@ -2340,7 +2340,7 @@ impl<'w, S: Terms> Pieces<'w, S> {
         let malformed = self.refuse(term, Why::Malformed);
         let node = self.store.term(term).ok_or(malformed)?;
         match node {
-            Term::Var(_) | Term::Global(_) => {
+            Term::Var(_) | Term::Global(..) => {
                 if let Some(callee) = self.callee(node) {
                     self.sites.push(Site {
                         callee,

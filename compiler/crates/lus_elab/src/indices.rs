@@ -96,7 +96,7 @@ fn collect<'r>(
     let args: Vec<Value> = match &value {
         Value::TypeCon(_, args) | Value::Ctor(_, args) => args.to_vec(),
         Value::Tuple(_, fields) => fields.to_vec(),
-        Value::Rigid(Head::Global(_), spine) => match spine.as_slice() {
+        Value::Rigid(Head::Global(..), spine) => match spine.as_slice() {
             [Elim::App(args)] => args.to_vec(),
             _ => return Ok(()),
         },
@@ -113,7 +113,7 @@ fn collect<'r>(
 /// variable, an unknown and a constructor of no such field are none.
 fn built<'r>(ctx: &mut Ctx<'_, 'r>, value: &Value<'r>) -> Elab<'r, Option<Part<'r>>> {
     let ty = match value {
-        Value::Unfold(UnfoldHead::Global(id), spine, _) => match spine.as_slice() {
+        Value::Unfold(UnfoldHead::Global(id, ..), spine, _) => match spine.as_slice() {
             [Elim::App(args)] => call_type(ctx, *id, args)?,
             _ => None,
         },

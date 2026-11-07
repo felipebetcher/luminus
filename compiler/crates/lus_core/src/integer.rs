@@ -459,7 +459,12 @@ pub fn integer_type_value<'r>(
         Value::Ctor(sign, cx.region().run(Vec::new())),
         Value::Ctor(width, cx.region().run(Vec::new())),
     ];
-    apply_at(cx, global_value(cx, former)?, cx.region().run(keys), rec)
+    apply_at(
+        cx,
+        global_value(cx, former, crate::value::Levels::empty())?,
+        cx.region().run(keys),
+        rec,
+    )
 }
 
 /// What a type is to the integer types.
@@ -487,7 +492,7 @@ pub enum Integer {
 /// `crate::filled::Types::holds`.
 pub fn integer_at<'r>(cx: &Cx<'r>, ty: &Value<'r>, rec: u32) -> Result<Integer, CoreError> {
     let builtins = *cx.signature().builtins();
-    let Value::Rigid(Head::Global(id), spine) = force_at(cx, *ty, rec)? else {
+    let Value::Rigid(Head::Global(id, ..), spine) = force_at(cx, *ty, rec)? else {
         return Ok(Integer::Other);
     };
     if builtins.global(Known::FixedIntegersFixedInteger) != Some(id) {
@@ -521,7 +526,7 @@ pub fn keys_at<'r>(
     rec: u32,
 ) -> Result<Option<(Value<'r>, Value<'r>)>, CoreError> {
     let builtins = *cx.signature().builtins();
-    let Value::Rigid(Head::Global(id), spine) = force_at(cx, *ty, rec)? else {
+    let Value::Rigid(Head::Global(id, ..), spine) = force_at(cx, *ty, rec)? else {
         return Ok(None);
     };
     if builtins.global(Known::FixedIntegersFixedInteger) != Some(id) {
@@ -625,7 +630,7 @@ pub fn nat_at<'r>(
     args.push(*value);
     Ok(Some(apply_at(
         cx,
-        global_value(cx, nat)?,
+        global_value(cx, nat, crate::value::Levels::empty())?,
         cx.region().run(args),
         rec,
     )?))
@@ -649,7 +654,7 @@ pub fn closed_width_at<'r>(
     rec: u32,
 ) -> Result<Option<Width>, CoreError> {
     let builtins = *cx.signature().builtins();
-    let Value::Rigid(Head::Global(id), spine) = force_at(cx, *ty, rec)? else {
+    let Value::Rigid(Head::Global(id, ..), spine) = force_at(cx, *ty, rec)? else {
         return Ok(None);
     };
     if builtins.global(Known::FixedIntegersFixedInteger) != Some(id) {

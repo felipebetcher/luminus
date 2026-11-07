@@ -979,7 +979,7 @@ fn term_in(cx: &mut Cx, names: &mut Vec<&'static str>, e: &E) -> TermId {
             add(cx, Term::Var(lus_core::ids::Ix(ix)))
         }
         G(id, args) => {
-            let head = add(cx, Term::Global(*id));
+            let head = add(cx, Term::global(*id));
             applied(cx, names, head, args)
         }
         C(id, args) => {
@@ -1341,7 +1341,7 @@ fn leaves_typed<'r>(fx: &mut Fx<'r>, w: &W, tree: &Tree<'r>) -> usize {
                         let not = fx
                             .cx
                             .store_mut()
-                            .add(lus_core::term::Term::Global(w.not), Origin::CHECKER);
+                            .add(lus_core::term::Term::global(w.not), Origin::CHECKER);
                         let range = fx.cx.store_mut().add_terms(&[term]);
                         term = fx
                             .cx
@@ -1369,7 +1369,7 @@ fn leaves_typed<'r>(fx: &mut Fx<'r>, w: &W, tree: &Tree<'r>) -> usize {
                     let args = store.add_terms(&[p]);
                     let decision_ty =
                         store.add(lus_core::term::Term::App(dec_head, args), Origin::CHECKER);
-                    let eq_nat = store.add(lus_core::term::Term::Global(w.eq_nat), Origin::CHECKER);
+                    let eq_nat = store.add(lus_core::term::Term::global(w.eq_nat), Origin::CHECKER);
                     let args = store.add_terms(&[a, b]);
                     let decision =
                         store.add(lus_core::term::Term::App(eq_nat, args), Origin::CHECKER);
@@ -1569,7 +1569,7 @@ fn a_write_of_a_cell_read_through_another_is_read_back() {
         let head = fx
             .cx
             .store_mut()
-            .add(lus_core::term::Term::Global(w.update), Origin::CHECKER);
+            .add(lus_core::term::Term::global(w.update), Origin::CHECKER);
         let range = fx.cx.store_mut().add_terms(&[t, c, i, cell]);
         let term = fx
             .cx
@@ -2225,7 +2225,7 @@ fn a_value_read_and_written_at_an_undecided_index_is_read_again() {
         let head = fx
             .cx
             .store_mut()
-            .add(lus_core::term::Term::Global(w.update), Origin::CHECKER);
+            .add(lus_core::term::Term::global(w.update), Origin::CHECKER);
         let range = fx.cx.store_mut().add_terms(&[t, c, i, cell]);
         let term = fx
             .cx
@@ -2246,7 +2246,7 @@ fn a_value_read_and_written_at_an_undecided_index_is_read_again() {
         let head = fx
             .cx
             .store_mut()
-            .add(lus_core::term::Term::Global(w.content_at), Origin::CHECKER);
+            .add(lus_core::term::Term::global(w.content_at), Origin::CHECKER);
         let range = fx.cx.store_mut().add_terms(&[t, content, k]);
         let term = fx
             .cx
