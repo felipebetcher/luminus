@@ -1,1 +1,1 @@
-public f = function (x: u64) -> Decision(x == x) { .Yes(proof = .Reflexivity) };
+public f = function (x: List(u64)) -> Decision(append(x, []) == x) { .Yes(proof = append_with_empty_right_is_itself()) };

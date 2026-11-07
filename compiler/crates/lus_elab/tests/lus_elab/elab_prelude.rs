@@ -244,13 +244,16 @@ fn a_runtime_constructor_takes_its_runtime_field_by_name_or_pun() {
 fn a_runtime_constructor_with_only_implicit_fields_takes_no_hole() {
     // `Decision` is a `free type`: `proof` is implicit, found or given by name, and
     // `_` in its place is "leave it out", even though no field is named
-    // (`lang.md` 2.3).
+    // (`lang.md` 2.3). It is given by name where the checker would not find
+    // it: no rule of 3.2 proves `append(x, []) == x` without its lemma.
     let given =
         &lus_testkit::program!("a_runtime_constructor_with_only_implicit_fields_takes_no_hole");
     assert_eq!(codes_of_source(given), Vec::<String>::new());
+    // `proof = _` asks what leaving it out asks, so it is the entry that
+    // leaving out gives as well (`lang.md` 2.3).
     let hole =
         &lus_testkit::program!("a_runtime_constructor_with_only_implicit_fields_takes_no_hole_2");
-    assert_eq!(codes_of_source(hole), vec!["LUS2020"]);
+    assert_eq!(codes_of_source(hole), vec!["LUS2052"]);
     let bare_hole =
         &lus_testkit::program!("a_runtime_constructor_with_only_implicit_fields_takes_no_hole_3");
     assert_eq!(codes_of_source(bare_hole), vec!["LUS2020"]);

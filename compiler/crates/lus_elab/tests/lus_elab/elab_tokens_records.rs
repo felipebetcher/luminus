@@ -78,7 +78,10 @@ fn a_function_takes_the_address_of_one_field_and_writes_it() {
     let Some(at) = out.dump.find(bound) else {
         panic!("{}", out.dump);
     };
-    let local = out.dump[..at].rsplit(['{', ';', ' ']).next().unwrap_or_default();
+    let local = out.dump[..at]
+        .rsplit(['{', ';', ' '])
+        .next()
+        .unwrap_or_default();
     assert!(
         out.dump.contains(&format!("seven({local}, old.x, ")),
         "{local}\n{}",

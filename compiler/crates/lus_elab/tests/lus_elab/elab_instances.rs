@@ -173,7 +173,9 @@ fn an_implicit_binder_with_a_default_of_an_erased_function_is_found() {
 /// A binder of an erased callee with a default is never positional, even
 /// where a later binder names it only under a defined function, `n` in
 /// `Held(n)` (`lang.md` 2.3). A call leaves it out or writes it by name after
-/// the positional entries, so leaving it out shifts no position.
+/// the positional entries, so leaving it out shifts no position. `Held(n)`
+/// is `Box(double(n))`, which fixes no `n`, so the call that wants another
+/// value than the default writes it.
 #[test]
 fn a_binder_with_a_default_is_never_positional() {
     passes(&lus_testkit::program!(

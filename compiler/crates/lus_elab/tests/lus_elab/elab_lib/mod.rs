@@ -48,6 +48,9 @@ pub struct Out {
     /// Every proof hole the run left open, as a report writes it
     /// (the decided-proof rules in `lang.md` section 3).
     pub open_holes: Vec<ReportedHole>,
+    /// The holes of `open_holes` that `main.lus` writes: the library the
+    /// program is checked over has holes of its own.
+    pub own_holes: Vec<ReportedHole>,
     /// How many universe levels and how many edges between them the run made.
     pub levels: (u32, u32),
     /// True when no type the run stored holds a metavariable, solved or not.
@@ -82,6 +85,14 @@ impl Out {
     /// The goal of each open hole, in the order they were found.
     pub fn goals(&self) -> Vec<String> {
         self.open_holes
+            .iter()
+            .map(|hole| hole.goal.clone())
+            .collect()
+    }
+
+    /// The goal of each hole of `main.lus`, in the order they were found.
+    pub fn own_goals(&self) -> Vec<String> {
+        self.own_holes
             .iter()
             .map(|hole| hole.goal.clone())
             .collect()
@@ -225,6 +236,12 @@ fn run_files<P: AsRef<str>, T: AsRef<str>>(files: &[(P, T)], by_hand: bool) -> O
         .map(|entry| (entry.name.clone(), entry.because.clone()))
         .collect();
     let open_holes = holes::reported(run.ctx_mut());
+    let main_file = module.and_then(|module| session.module(module).map(|found| found.file));
+    let own_holes = open_holes
+        .iter()
+        .filter(|hole| Some(hole.loc.file) == main_file)
+        .cloned()
+        .collect();
     let types_are_clean = types_are_clean(&mut run);
     let holes = run.ctx().hole_sites().len();
     let levels = (
@@ -242,6 +259,7 @@ fn run_files<P: AsRef<str>, T: AsRef<str>>(files: &[(P, T)], by_hand: bool) -> O
         dump,
         holes,
         open_holes,
+        own_holes,
         levels,
         types_are_clean,
     }

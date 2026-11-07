@@ -520,7 +520,7 @@ fn a_goal_that_mentions_an_unknown_waits_and_names_it() {
         } => {
             // The number the `_` of line 5 stands for, as an error of the
             // definition would write it.
-            assert_eq!(unknown, "?1");
+            assert_eq!(unknown, "?3");
             assert!(set_aside.is_empty(), "{set_aside:?}");
         }
         other => panic!("{other:#?}"),
@@ -579,7 +579,10 @@ fn a_hypothesis_that_mentions_an_unknown_is_set_aside_and_reported() {
 fn a_goal_that_does_not_mention_the_unknown_of_a_binder_is_proved_without_it() {
     let out = run(&lus_testkit::program!("under_an_unknown_binder"));
     assert_eq!(out.errors(), Vec::<String>::new());
-    assert_eq!(out.proved_at(8).term, "symmetry(Pointer(u64), #16, #15, #14)");
+    assert_eq!(
+        out.proved_at(8).term,
+        "symmetry(Pointer(u64), #16, #15, #14)"
+    );
 }
 
 #[test]
