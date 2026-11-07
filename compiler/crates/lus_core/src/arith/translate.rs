@@ -3299,6 +3299,7 @@ fn identities<'r>(args: &[Value<'r>]) -> Option<Vec<Identity>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::region::Region;
 
     #[test]
     fn empty_under_hypotheses_of_no_goal_form_is_a_problem_of_no_fact() {

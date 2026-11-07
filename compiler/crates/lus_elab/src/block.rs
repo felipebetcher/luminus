@@ -792,7 +792,7 @@ pub fn nested<'r>(
             }
             None
         }
-        Err(error @ (ElabError::Move(_) | ElabError::Bind(_) | ElabError::NotChecked(_))) => {
+        Err(error) if error.passes_on() => {
             return Err(error);
         }
         Err(error) => Some(Box::new(error)),

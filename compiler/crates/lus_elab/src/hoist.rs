@@ -844,9 +844,7 @@ fn bindings<'r>(
                 // walk cannot read says, and `minimum` may be of a type the
                 // reading did not see. It is read again where it stands,
                 // and the error is the one where it is the machine's.
-                Err(
-                    error @ (ElabError::Move(_) | ElabError::Bind(_) | ElabError::NotChecked(_)),
-                ) => {
+                Err(error) if error.passes_on() => {
                     return Err(error);
                 }
                 Err(error) => {

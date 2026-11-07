@@ -199,7 +199,7 @@ fn part_arithmetic_read<'r>(
         let checkpoint = ctx.checkpoint();
         let read = match crate::expr::infer(ctx, operand.expr) {
             Ok(read) => read,
-            Err(error @ (ElabError::Move(_) | ElabError::Bind(_) | ElabError::NotChecked(_))) => {
+            Err(error) if error.passes_on() => {
                 return Err(error);
             }
             Err(_) => {
@@ -489,9 +489,7 @@ fn compares_numbers<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Elab<'r, bool> {
     ctx.rewind(checkpoint);
     match found {
         Ok(found) => Ok(found),
-        Err(error @ (ElabError::Move(_) | ElabError::Bind(_) | ElabError::NotChecked(_))) => {
-            Err(error)
-        }
+        Err(error) if error.passes_on() => Err(error),
         Err(_) => Ok(false),
     }
 }
@@ -617,7 +615,7 @@ fn read_claim_operands<'r>(ctx: &mut Ctx<'_, 'r>, operands: &mut [Operand<'r>; 2
         let checkpoint = ctx.checkpoint();
         match crate::expr::infer(ctx, lhs.expr) {
             Ok(read) => lhs.read = Some(read),
-            Err(error @ (ElabError::Move(_) | ElabError::Bind(_) | ElabError::NotChecked(_))) => {
+            Err(error) if error.passes_on() => {
                 return Err(error);
             }
             Err(error) if rhs.shape != Shape::Typed => return Err(error),
@@ -689,7 +687,7 @@ fn read_claim_operands<'r>(ctx: &mut Ctx<'_, 'r>, operands: &mut [Operand<'r>; 2
                 rhs.read = Some((term, ty));
                 return Ok(());
             }
-            Err(error @ (ElabError::Move(_) | ElabError::Bind(_) | ElabError::NotChecked(_))) => {
+            Err(error) if error.passes_on() => {
                 return Err(error);
             }
             Err(_) => ctx.rewind(checkpoint),

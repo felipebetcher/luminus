@@ -19,7 +19,7 @@ use lus_syntax::ast::{Expr, ExprId};
 
 use crate::call::{Applied, Entry};
 use crate::ctx::{Ctx, InFront, Position};
-use crate::error::{Elab, ElabError};
+use crate::error::Elab;
 
 /// The extern of the machine a call stands for, and its two operands, when
 /// it is a call of `minimum` or `maximum` of the prelude that writes the two
@@ -171,9 +171,7 @@ pub(crate) fn call<'r>(
             let checkpoint = ctx.checkpoint();
             match machine_call(ctx, expr) {
                 Ok(Some(applied)) => crate::hoist::first_field(ctx, &applied, origin)?,
-                Err(
-                    error @ (ElabError::Move(_) | ElabError::Bind(_) | ElabError::NotChecked(_)),
-                ) => {
+                Err(error) if error.passes_on() => {
                     return Err(error);
                 }
                 // Read as the prelude's function, whose error is the one the

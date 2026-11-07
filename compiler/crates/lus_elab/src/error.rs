@@ -112,6 +112,21 @@ impl<'r> From<CoreError> for ElabError<'r> {
 }
 
 impl<'r> ElabError<'r> {
+    /// Whether a reading that is tried and undone on an error passes this
+    /// one on: a move the statement asks, a call to bind in front, a body
+    /// not checked yet. These say what to do next and are no answer about
+    /// the reading itself.
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
+    pub(crate) fn passes_on(&self) -> bool {
+        matches!(
+            self,
+            ElabError::Move(_) | ElabError::Bind(_) | ElabError::NotChecked(_)
+        )
+    }
+
     /// An error with a code, a place and a message, and no data.
     pub fn at(code: Code, loc: Loc, message: impl Into<String>) -> ElabError<'r> {
         ElabError::Plain(Box::new(Diagnostic::new(code, loc, message)))
