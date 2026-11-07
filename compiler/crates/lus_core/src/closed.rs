@@ -41,11 +41,11 @@ pub fn decide<'r>(cx: &Cx<'r>, ty: Value<'r>, depth: u32) -> Result<Option<bool>
             if builtins.type_con(Known::PreludeEmpty) == Some(id) && args.is_empty() {
                 return Ok(Some(false));
             }
-            if builtins.type_con(Known::PreludeEq) == Some(id)
+            if builtins.type_con(Known::PreludeEqual) == Some(id)
                 && let [_, left, right] = &args[..]
             {
-                let left = force_at(cx, left.clone(), depth)?;
-                let right = force_at(cx, right.clone(), depth)?;
+                let left = force_at(cx, *left, depth)?;
+                let right = force_at(cx, *right, depth)?;
                 return Ok(match (&left, &right) {
                     (Value::Nat(a), Value::Nat(b)) => Some(**a == **b),
                     (Value::Ctor(a, _), Value::Ctor(b, _)) if a != b => Some(false),

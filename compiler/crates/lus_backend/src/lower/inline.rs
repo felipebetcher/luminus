@@ -24,7 +24,7 @@
 //! instruction of its block, which ends in a `switch` on its result and
 //! nothing else reads it.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use crate::lower::elide::{end_operands, operands, operands_mut};
 use crate::rir::{Block, BlockId, End, FuncId, Function, Inlining, Op, Program, ValueId};
@@ -127,8 +127,8 @@ fn callees(program: &Program, index: usize) -> Vec<usize> {
 }
 
 /// How many times each value is read, by an instruction or an end.
-fn readers(blocks: &[Block]) -> HashMap<ValueId, usize> {
-    let mut reads = HashMap::new();
+fn readers(blocks: &[Block]) -> BTreeMap<ValueId, usize> {
+    let mut reads = BTreeMap::new();
     for block in blocks {
         let insts = block.insts.iter().flat_map(|inst| operands(&inst.op));
         for value in insts.chain(end_operands(&block.end)) {
@@ -184,7 +184,7 @@ fn inline_at(
     program: &Program,
     own: usize,
     blocks: &mut Vec<Block>,
-    reads: &HashMap<ValueId, usize>,
+    reads: &BTreeMap<ValueId, usize>,
     index: usize,
 ) -> bool {
     let Some(block) = blocks.get(index) else {
