@@ -7,7 +7,6 @@
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert_at};
 use lus_core::error::CoreError;
 use lus_core::ids::{Ix, Origin, TermId, TypeConId};
-use lus_core::level::LevelGraph;
 use lus_core::quotient::{Obligation, is_quotient, obligation};
 use lus_core::term::{BranchData, Term};
 use lus_core::value::Value;
@@ -75,10 +74,12 @@ pub(crate) fn respects<'r>(
             mode: ConvMode::Full,
             origin: Origin::CHECKER,
         };
-        let mut levels = LevelGraph::new();
+        // Two mentions at two instances are one where their levels are, and
+        // those equalities join the graph of the program (`lang.md` 1.4).
+        let (cx, levels) = ctx.core_mut();
         let fits = convert_at(
-            ctx.cx_mut(),
-            &mut levels,
+            cx,
+            levels,
             conv,
             &ty,
             &goal,
