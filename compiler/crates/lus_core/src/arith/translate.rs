@@ -2584,6 +2584,14 @@ fn shape_by_head<'r>(
         if builtins.global(Known::PreludeExactSub) == Some(id)
             && let [left, right, _] = args
         {
+            // Of two closed numbers it is the number it computes to, and
+            // states nothing: the proof is no number of the call.
+            if let (Some(a), Some(b)) = (
+                closed_nat(cx, builtins, left)?,
+                closed_nat(cx, builtins, right)?,
+            ) {
+                return Ok(Some(Shape::Number(crate::nat::sub(&a, &b))));
+            }
             return Ok(Some(Shape::Exact(*left, *right)));
         }
         if builtins.global(Known::PreludeHalf) == Some(id)

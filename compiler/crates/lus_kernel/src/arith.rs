@@ -614,6 +614,22 @@ fn is_empty<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool, Re
     Ok(kernel.signature.builtins().type_con(Known::PreludeEmpty) == Some(id))
 }
 
+/// True when the goal is `Empty` as 3.1 reads it: computed one call at a
+/// time, no order or `Not` met on the way, and `Empty` at the end. A goal
+/// that computes to `Empty` through an order of two closed numbers is that
+/// order, read where its call stands (`lang.md` 3.1).
+fn is_empty_goal<S: Terms>(kernel: &mut Kernel<'_, S>, goal: &Value) -> Result<bool, Refusal> {
+    let mut stops = orders(kernel).to_vec();
+    stops.push(kernel.signature.builtins().global(Known::PreludeNot));
+    let normal = whnf_to(kernel, goal, &stops)?;
+    if let ValueKind::Global(id, _) = normal.kind()
+        && stops.contains(&Some(*id))
+    {
+        return Ok(false);
+    }
+    is_empty(kernel, &normal)
+}
+
 /// The `P` of a goal `Not(P)`: of a call of `Not` as it is written, and of
 /// what computes to a function type from `P` to a type with no constructor.
 /// An order of `Integer` or of `Part` is a goal where its call stands and is not
@@ -1581,7 +1597,7 @@ fn translate<S: Terms>(
         if let Some(prop) = proposition(kernel, &premise)? {
             work.state(kernel, &prop)?;
         }
-    } else if !is_empty(kernel, goal)? {
+    } else if !is_empty_goal(kernel, goal)? {
         let Some(prop) = proposition(kernel, goal)? else {
             return Ok(None);
         };
@@ -2175,6 +2191,14 @@ impl Translation {
                         // `fits` says `b <= a`: one fact of what is being
                         // read, stated where it is met (`lang.md` 3.1).
                         [a, b, _] if id == builtins.global(Known::PreludeExactSub) => {
+                            // Of two closed numbers it is the number it
+                            // computes to, and states nothing.
+                            if let (Some(a), Some(b)) =
+                                (number(kernel, &self.cx, a)?, number(kernel, &self.cx, b)?)
+                            {
+                                let difference = BigInt::from(a) - BigInt::from(b);
+                                return Ok(Lin::constant(difference.max(BigInt::from(0u8))));
+                            }
                             let a = self.term(kernel, a)?;
                             let b = self.term(kernel, b)?;
                             let difference = a.minus(&b);
