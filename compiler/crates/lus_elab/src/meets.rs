@@ -244,6 +244,11 @@ pub struct Branches<'r> {
     wraps: bool,
     /// Where the first path that fell through ends, and what it used.
     first: Option<(Loc, Vec<TokenUse>)>,
+    /// Whether paths meet here: a `match` the program wrote. A block is a
+    /// `match` of one branch (`lang.md` 2.7), and a `match` the checker
+    /// wrote, as the step of an async function matches on its state
+    /// (`lang.md` 2.5), holds a path of the program alone.
+    meet: bool,
 }
 
 /// A loop that captures tokens: what its exits told so far.
@@ -379,7 +384,8 @@ pub fn end_probe<'r>(ctx: &mut Ctx<'_, 'r>) -> Option<Found<'r>> {
 }
 
 /// Starts the walk of a `match` whose branches are held to what the first
-/// walk found. `wraps` says whether they give a tuple.
+/// walk found. `wraps` says whether they give a tuple, `meet` whether paths
+/// meet there ([`Branches::meet`]).
 ///
 /// # Cost
 ///
@@ -393,7 +399,7 @@ pub fn start_branches<'r>(
     bodies: Vec<ExprId>,
     found: Found<'r>,
     carried: Vec<crate::loops::Carried<'r>>,
-    wraps: bool,
+    (wraps, meet): (bool, bool),
 ) {
     let branches = Branches {
         bodies,
@@ -403,6 +409,7 @@ pub fn start_branches<'r>(
         carried,
         wraps,
         first: None,
+        meet,
     };
     ctx.meets().push(Meet::Branches(branches));
 }
@@ -1010,7 +1017,7 @@ pub(crate) fn host_of_state<'r>(
     let (Some(host), Some(append), Some(nil)) = (
         builtins.global(Known::EffectsHost),
         builtins.global(Known::PreludeAppend),
-        builtins.ctor(Known::PreludeListCtorNil),
+        builtins.ctor(Known::PreludeListNil),
     ) else {
         return Ok(None);
     };
@@ -1195,7 +1202,7 @@ fn init_of_each<'r>(
         .cx()
         .signature()
         .builtins()
-        .ctor(Known::PreludeContentCtorInit)
+        .ctor(Known::PreludeContentInitialized)
     else {
         return Ok(None);
     };
@@ -1559,7 +1566,7 @@ fn end_of_branch<'r>(ctx: &mut Ctx<'_, 'r>, at: usize, origin: Origin) -> Elab<'
     let Some(Meet::Branches(branches)) = ctx.meets().get(at) else {
         return Ok(Vec::new());
     };
-    let (depth, from) = (branches.depth, branches.from);
+    let (depth, from, meet) = (branches.depth, branches.from, branches.meet);
     let leaving = branches.found.leaving.clone();
     let used = branches.found.used.clone();
     let first = branches.first.clone();
@@ -1576,9 +1583,10 @@ fn end_of_branch<'r>(ctx: &mut Ctx<'_, 'r>, at: usize, origin: Origin) -> Elab<'
         if token.root >= depth {
             // A token of the branch that the first branch does not leave
             // has nowhere to go, which is the usage error of the end of a
-            // block (`lang.md` 2.7). One whose type names the branch could
-            // not leave it as a token anyway.
-            if crate::block::settled(ctx, &token.ty, depth, 0)?.is_none() {
+            // block (`lang.md` 2.7). Where paths meet, one whose type names
+            // the branch could not leave it as a token anyway: the branches
+            // differ. Where they do not, it is that usage error too.
+            if meet && crate::block::settled(ctx, &token.ty, depth, 0)?.is_none() {
                 return Err(names_the_branch(ctx, here, &token));
             }
             continue;

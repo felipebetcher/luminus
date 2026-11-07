@@ -93,7 +93,7 @@ fn library(b: &mut Builder) -> Library {
     let builtins = b.signature.builtins_mut();
     builtins.set(Known::PreludeDepth, Found::Global(depth));
     builtins.set(Known::InvariantMask, Found::Global(mask));
-    builtins.set(Known::InvariantBoundCtorAt, Found::Ctor(at));
+    builtins.set(Known::InvariantBoundAt, Found::Ctor(at));
     builtins.set(Known::InvariantInvariant, Found::Global(invariant));
     Library {
         mask: b.global(mask),

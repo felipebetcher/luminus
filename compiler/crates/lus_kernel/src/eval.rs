@@ -599,8 +599,8 @@ fn eval_term<S: Terms>(
         Term::List(elem, items) => {
             let elem = eval(kernel, env, elem)?;
             let (Some(nil), Some(cons)) = (
-                kernel.signature.builtins().ctor(Known::PreludeListCtorNil),
-                kernel.signature.builtins().ctor(Known::PreludeListCtorCons),
+                kernel.signature.builtins().ctor(Known::PreludeListNil),
+                kernel.signature.builtins().ctor(Known::PreludeListPrepend),
             ) else {
                 return Err(kernel.refuse(at, Why::Malformed));
             };
@@ -860,11 +860,11 @@ pub(crate) fn make_ctor<S: Terms>(
     at: Origin,
 ) -> Result<Value, Refusal> {
     let builtins = kernel.signature.builtins();
-    if builtins.ctor(Known::PreludeNatCtorZero) == Some(id) && args.is_empty() {
+    if builtins.ctor(Known::PreludeNaturalZero) == Some(id) && args.is_empty() {
         step(kernel, at)?;
         return Ok(Value::new(ValueKind::Nat(BigUint::ZERO)));
     }
-    if builtins.ctor(Known::PreludeNatCtorSucc) == Some(id)
+    if builtins.ctor(Known::PreludeNaturalSuccessor) == Some(id)
         && let [pred] = args.as_slice()
         && let ValueKind::Nat(number) = pred.kind()
     {
@@ -1307,11 +1307,11 @@ pub fn take_apart<S: Terms>(
         ValueKind::Nat(number) => {
             let builtins = kernel.signature.builtins();
             let (ctor, fields) = if *number == BigUint::ZERO {
-                (builtins.ctor(Known::PreludeNatCtorZero), Few::new())
+                (builtins.ctor(Known::PreludeNaturalZero), Few::new())
             } else {
                 let pred = number - 1u32;
                 (
-                    builtins.ctor(Known::PreludeNatCtorSucc),
+                    builtins.ctor(Known::PreludeNaturalSuccessor),
                     few![Value::new(ValueKind::Nat(pred))],
                 )
             };
@@ -3564,7 +3564,7 @@ fn of_kept<S: Terms>(
             let (Some(replicate), Some(content), Some(init)) = (
                 builtins.global(Known::PreludeReplicate),
                 builtins.type_con(Known::PreludeContent),
-                builtins.ctor(Known::PreludeContentCtorInit),
+                builtins.ctor(Known::PreludeContentInitialized),
             ) else {
                 return Ok(None);
             };
@@ -3591,7 +3591,7 @@ fn of_kept<S: Terms>(
                 return Ok(Some(kept.below(&index).clone()));
             }
             Ok(builtins
-                .ctor(Known::PreludeContentCtorUninit)
+                .ctor(Known::PreludeContentUninitialized)
                 .map(|uninit| Value::new(ValueKind::Ctor(uninit, few![of.clone()]))))
         }
     }
@@ -3653,7 +3653,7 @@ pub(crate) fn specials(builtins: &lus_core::signature::Builtins) -> FxMap<Global
         builtins
             .globals([
                 Known::PreludeLayoutOf,
-                Known::PreludeRep,
+                Known::PreludeRepOf,
                 Known::PreludeLength,
                 Known::PreludeContentAt,
                 Known::PreludeContents,
@@ -3670,7 +3670,7 @@ pub(crate) fn specials(builtins: &lus_core::signature::Builtins) -> FxMap<Global
             machine: machine_of(builtins, id),
             builtin: builtin_of(builtins, id),
             layout: builtins.global(Known::PreludeLayoutOf) == Some(id)
-                || builtins.global(Known::PreludeRep) == Some(id),
+                || builtins.global(Known::PreludeRepOf) == Some(id),
             reads: reads_of(builtins, id),
         };
         table.insert(id, special);
@@ -3712,7 +3712,7 @@ fn lane_rule<S: Terms>(
     let (Some(splat), Some(insert), Some(pattern)) = (
         builtins.global(Known::SimdSplat),
         builtins.global(Known::SimdInsert),
-        builtins.global(Known::MachinePattern),
+        builtins.global(Known::FixedIntegersPattern),
     ) else {
         return Ok(None);
     };
@@ -3788,21 +3788,36 @@ fn builtin<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Option<Builtin> {
 /// library, with its rule.
 fn builtin_names(builtins: &lus_core::signature::Builtins) -> [(Option<GlobalId>, Builtin); 15] {
     [
-        (builtins.global(Known::PreludeAdd), Builtin::Add),
-        (builtins.global(Known::PreludeSub), Builtin::Sub),
+        (builtins.global(Known::PreludeNaturalSum), Builtin::Add),
+        (
+            builtins.global(Known::PreludeTruncatedDifference),
+            Builtin::Sub,
+        ),
         (builtins.global(Known::PreludeHalf), Builtin::Half),
-        (builtins.global(Known::PreludePow2), Builtin::Pow2),
-        (builtins.global(Known::PreludeMul), Builtin::Mul),
-        (builtins.global(Known::PreludeDiv), Builtin::Div),
-        (builtins.global(Known::PreludeRem), Builtin::Rem),
+        (builtins.global(Known::PreludePowerOfTwo), Builtin::Pow2),
+        (builtins.global(Known::PreludeNaturalProduct), Builtin::Mul),
+        (
+            builtins.global(Known::PreludeNaturalTotalQuotient),
+            Builtin::Div,
+        ),
+        (
+            builtins.global(Known::PreludeNaturalTotalRemainder),
+            Builtin::Rem,
+        ),
         (builtins.global(Known::PreludeBitwise), Builtin::Bitwise),
-        (builtins.global(Known::PreludeIntDiff), Builtin::IntDiff),
-        (builtins.global(Known::MachineNat), Builtin::Nat),
-        (builtins.global(Known::MachineInt), Builtin::Int),
+        (
+            builtins.global(Known::PreludeSignedDifference),
+            Builtin::IntDiff,
+        ),
+        (builtins.global(Known::FixedIntegersNatural), Builtin::Nat),
+        (builtins.global(Known::FixedIntegersInteger), Builtin::Int),
         (builtins.global(Known::BytesLowByte), Builtin::LowByte),
         (builtins.global(Known::FloatsBitsOf), Builtin::BitsOf),
-        (builtins.global(Known::PreludeLe), Builtin::AtMost),
-        (builtins.global(Known::PreludeLt), Builtin::Below),
+        (
+            builtins.global(Known::PreludeNaturalLessOrEqual),
+            Builtin::AtMost,
+        ),
+        (builtins.global(Known::PreludeNaturalLess), Builtin::Below),
     ]
 }
 
@@ -4000,10 +4015,10 @@ fn common_offset<S: Terms>(
     }
     let builtins = kernel.signature.builtins();
     let order = match which {
-        Builtin::AtMost => builtins.global(Known::PreludeLe),
-        _ => builtins.global(Known::PreludeLt),
+        Builtin::AtMost => builtins.global(Known::PreludeNaturalLessOrEqual),
+        _ => builtins.global(Known::PreludeNaturalLess),
     };
-    let (Some(order), Some(add)) = (order, builtins.global(Known::PreludeAdd)) else {
+    let (Some(order), Some(add)) = (order, builtins.global(Known::PreludeNaturalSum)) else {
         return Ok(None);
     };
     let left = with_offset(add, left_base, left_offset - &common);
@@ -4028,9 +4043,9 @@ fn offset_of<S: Terms>(
     value: &Value,
 ) -> Result<(Option<Value>, BigUint), Refusal> {
     let builtins = lus_core::signature::Signature::builtins(kernel.signature);
-    let add = builtins.global(Known::PreludeAdd);
-    let zero = builtins.ctor(Known::PreludeNatCtorZero);
-    let succ = builtins.ctor(Known::PreludeNatCtorSucc);
+    let add = builtins.global(Known::PreludeNaturalSum);
+    let zero = builtins.ctor(Known::PreludeNaturalZero);
+    let succ = builtins.ctor(Known::PreludeNaturalSuccessor);
     let mut offset = BigUint::ZERO;
     let mut current = value.clone();
     loop {
@@ -4139,11 +4154,13 @@ fn read_closed<S: Terms>(
         let next = match at.kind() {
             ValueKind::Nat(number) => return Ok(Some(number + peeled)),
             ValueKind::Ctor(id, args)
-                if builtins.ctor(Known::PreludeNatCtorZero) == Some(*id) && args.is_empty() =>
+                if builtins.ctor(Known::PreludeNaturalZero) == Some(*id) && args.is_empty() =>
             {
                 return Ok(Some(peeled));
             }
-            ValueKind::Ctor(id, args) if builtins.ctor(Known::PreludeNatCtorSucc) == Some(*id) => {
+            ValueKind::Ctor(id, args)
+                if builtins.ctor(Known::PreludeNaturalSuccessor) == Some(*id) =>
+            {
                 match args.as_slice() {
                     [pred] => {
                         peeled += 1u32;
@@ -4553,14 +4570,10 @@ pub fn hole_type<S: Terms>(
     let Some(id) = hole_extern(kernel, hole, args.len()) else {
         return Ok(None);
     };
+    // The claim of a float hole is read off its type below: it holds where
+    // the definitions of `floats.lus` compute it to hold (`lang.md` 2.11).
     let holds = match hole {
-        Hole::FloatYes(op) | Hole::FloatNo(op) => {
-            let operands = args.get(op.keys()..).unwrap_or_default();
-            match crate::floats::decided(kernel, op, operands)? {
-                Some(holds) => holds == matches!(hole, Hole::FloatYes(_)),
-                None => return Ok(None),
-            }
-        }
+        Hole::FloatYes(_) | Hole::FloatNo(_) => true,
         _ => {
             let Some((ty, a, b)) = integers::operands(kernel, args)? else {
                 return Ok(None);
@@ -4591,10 +4604,15 @@ pub fn hole_type<S: Terms>(
         None => Ok(None),
     };
     match hole {
-        Hole::LtYes | Hole::LeYes | Hole::NeYes | Hole::FloatYes(_) => decided(kernel, true),
-        Hole::LtNo | Hole::LeNo | Hole::EqNo | Hole::NeNo | Hole::FloatNo(_) => {
-            decided(kernel, false)
+        Hole::FloatYes(_) | Hole::FloatNo(_) => {
+            let Some(claim) = decided(kernel, matches!(hole, Hole::FloatYes(_)))? else {
+                return Ok(None);
+            };
+            let holds = crate::closed::decide(kernel, &claim)? == Some(true);
+            Ok(holds.then_some(claim))
         }
+        Hole::LtYes | Hole::LeYes | Hole::NeYes => decided(kernel, true),
+        Hole::LtNo | Hole::LeNo | Hole::EqNo | Hole::NeNo => decided(kernel, false),
         Hole::Misses(_) => Ok(sum_or_not(kernel, &result)?.map(|(_, _, (_, error))| error)),
     }
 }
@@ -4724,7 +4742,7 @@ pub(crate) fn refl_of<S: Terms>(
     let ValueKind::TypeCon(eq, args) = ty.kind() else {
         return Ok(None);
     };
-    if kernel.signature.builtins().type_con(Known::PreludeEq) != Some(*eq) {
+    if kernel.signature.builtins().type_con(Known::PreludeEqual) != Some(*eq) {
         return Ok(None);
     }
     let Some(decl) = kernel.signature.type_con(*eq) else {
@@ -4848,6 +4866,31 @@ fn decision<S: Terms>(kernel: &Kernel<'_, S>, ty: &Value) -> Option<(Vec<Value>,
         (false, true) => Some((params.to_vec(), other, one)),
         _ => None,
     }
+}
+
+/// Whether the claim of the decision `ty` holds, computed from the
+/// definitions it names: `Some(true)` where the field of its `.Yes` holds,
+/// `Some(false)` where it is refuted, and `None` where computing tells
+/// neither (`lang.md` 3.1).
+///
+/// # Cost
+///
+/// One [`only_field_type`] and one [`crate::closed::decide`] of the claim.
+///
+/// # Called by
+///
+/// [`crate::floats::float`].
+pub(crate) fn claim_holds<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    ty: &Value,
+) -> Result<Option<bool>, Refusal> {
+    let Some((params, yes, _)) = decision(kernel, ty) else {
+        return Ok(None);
+    };
+    let Some(claim) = only_field_type(kernel, yes, &params)? else {
+        return Ok(None);
+    };
+    crate::closed::decide(kernel, &claim)
 }
 
 /// The type of the one field of `ctor`, at the parameters `params` of its
@@ -5046,7 +5089,7 @@ mod tests {
             assert_eq!(builtin(&kernel, id), builtin_of(names, id), "{id:?}");
             assert_eq!(reads_kept(&kernel, id), reads_of(names, id), "{id:?}");
             let layout = names.global(Known::PreludeLayoutOf) == Some(id)
-                || names.global(Known::PreludeRep) == Some(id);
+                || names.global(Known::PreludeRepOf) == Some(id);
             assert_eq!(layout_primitive(&kernel, id), layout, "{id:?}");
         }
     }
@@ -5063,9 +5106,9 @@ mod tests {
             GlobalId::new(9),
         );
         let builtins = program.signature.builtins_mut();
-        builtins.set(Known::PreludeAdd, Found::Global(add));
+        builtins.set(Known::PreludeNaturalSum, Found::Global(add));
         builtins.set(Known::PreludeLength, Found::Global(length));
-        builtins.set(Known::PreludeRep, Found::Global(rep));
+        builtins.set(Known::PreludeRepOf, Found::Global(rep));
         builtins.set(Known::OPERATIONS[0], Found::Global(operation));
         let kernel = program.kernel();
         assert_eq!(builtin(&kernel, add), Some(Builtin::Add));

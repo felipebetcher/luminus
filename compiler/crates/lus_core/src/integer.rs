@@ -296,20 +296,20 @@ impl Operation {
     /// Constant time.
     pub fn known(self) -> Known {
         match self {
-            Operation::Add => Known::MachineAddExact,
-            Operation::Sub => Known::MachineSubExact,
-            Operation::Mul => Known::MachineMulExact,
-            Operation::Div => Known::MachineDivExact,
-            Operation::Rem => Known::MachineRemExact,
-            Operation::And => Known::MachineAnd,
-            Operation::Or => Known::MachineOr,
-            Operation::Xor => Known::MachineXor,
-            Operation::Shl => Known::MachineShl,
-            Operation::Shr => Known::MachineShr,
-            Operation::Lt => Known::MachineLt,
-            Operation::Le => Known::MachineLe,
-            Operation::Eq => Known::MachineEq,
-            Operation::Ne => Known::MachineNe,
+            Operation::Add => Known::FixedIntegersFixedIntegerSum,
+            Operation::Sub => Known::FixedIntegersFixedIntegerDifference,
+            Operation::Mul => Known::FixedIntegersFixedIntegerProduct,
+            Operation::Div => Known::FixedIntegersFixedIntegerQuotient,
+            Operation::Rem => Known::FixedIntegersFixedIntegerRemainder,
+            Operation::And => Known::FixedIntegersAnd,
+            Operation::Or => Known::FixedIntegersOr,
+            Operation::Xor => Known::FixedIntegersXor,
+            Operation::Shl => Known::FixedIntegersShiftLeft,
+            Operation::Shr => Known::FixedIntegersShiftRight,
+            Operation::Lt => Known::FixedIntegersDecideFixedIntegerLess,
+            Operation::Le => Known::FixedIntegersDecideFixedIntegerLessOrEqual,
+            Operation::Eq => Known::FixedIntegersDecideFixedIntegerEqual,
+            Operation::Ne => Known::FixedIntegersDecideFixedIntegerNotEqual,
         }
     }
 
@@ -442,11 +442,11 @@ pub fn integer_type_value<'r>(
 ) -> Result<Value<'r>, CoreError> {
     let builtins = *cx.signature().builtins();
     let former = builtins
-        .global(Known::FixedInteger)
+        .global(Known::FixedIntegersFixedInteger)
         .ok_or(CoreError::BadId)?;
     let sign = match ty.sign {
-        Sign::Unsigned => builtins.ctor(Known::MachineSignCtorUnsigned),
-        Sign::Signed => builtins.ctor(Known::MachineSignCtorSigned),
+        Sign::Unsigned => builtins.ctor(Known::FixedIntegersSignUnsigned),
+        Sign::Signed => builtins.ctor(Known::FixedIntegersSignSigned),
     }
     .ok_or(CoreError::BadId)?;
     let width = Width::ALL
@@ -495,7 +495,7 @@ pub fn integer_at<'r>(cx: &Cx<'r>, ty: &Value<'r>, rec: u32) -> Result<Integer, 
     let Value::Rigid(Head::Global(id, ..), spine) = force_at(cx, *ty, rec)? else {
         return Ok(Integer::Other);
     };
-    if builtins.global(Known::FixedInteger) != Some(id) {
+    if builtins.global(Known::FixedIntegersFixedInteger) != Some(id) {
         return Ok(Integer::Other);
     }
     let [Elim::App(keys)] = &spine[..] else {
@@ -529,7 +529,7 @@ pub fn keys_at<'r>(
     let Value::Rigid(Head::Global(id, ..), spine) = force_at(cx, *ty, rec)? else {
         return Ok(None);
     };
-    if builtins.global(Known::FixedInteger) != Some(id) {
+    if builtins.global(Known::FixedIntegersFixedInteger) != Some(id) {
         return Ok(None);
     }
     let [Elim::App(keys)] = &spine[..] else {
@@ -573,7 +573,7 @@ pub fn nat_keys<'r>(cx: &Cx<'r>, ty: IntegerType) -> Option<Vec<CtorId>> {
         return None;
     }
     let builtins = cx.signature().builtins();
-    builtins.global(Known::MachineNat)?;
+    builtins.global(Known::FixedIntegersNatural)?;
     let width = Width::ALL
         .into_iter()
         .zip(builtins.ctors(Known::WIDTHS))
@@ -617,7 +617,9 @@ pub fn nat_at<'r>(
 ) -> Result<Option<Value<'r>>, CoreError> {
     let (Some(keys), Some(nat)) = (
         nat_keys(cx, ty),
-        cx.signature().builtins().global(Known::MachineNat),
+        cx.signature()
+            .builtins()
+            .global(Known::FixedIntegersNatural),
     ) else {
         return Ok(None);
     };
@@ -655,7 +657,7 @@ pub fn closed_width_at<'r>(
     let Value::Rigid(Head::Global(id, ..), spine) = force_at(cx, *ty, rec)? else {
         return Ok(None);
     };
-    if builtins.global(Known::FixedInteger) != Some(id) {
+    if builtins.global(Known::FixedIntegersFixedInteger) != Some(id) {
         return Ok(None);
     }
     let [Elim::App(keys)] = &spine[..] else {
@@ -718,10 +720,10 @@ fn sign_of<'r>(builtins: &Builtins, value: &Value<'r>) -> Option<Sign> {
     if !args.is_empty() {
         return None;
     }
-    if builtins.ctor(Known::MachineSignCtorUnsigned) == Some(*ctor) {
+    if builtins.ctor(Known::FixedIntegersSignUnsigned) == Some(*ctor) {
         return Some(Sign::Unsigned);
     }
-    if builtins.ctor(Known::MachineSignCtorSigned) == Some(*ctor) {
+    if builtins.ctor(Known::FixedIntegersSignSigned) == Some(*ctor) {
         return Some(Sign::Signed);
     }
     None

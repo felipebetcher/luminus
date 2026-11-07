@@ -266,8 +266,8 @@ impl At {
         let builtins = at.m.fx.b.signature.builtins_mut();
         builtins.set(Known::InvariantOpened, Found::Global(opened));
         builtins.set(Known::InvariantKind, Found::Type(kind));
-        builtins.set(Known::InvariantKindCtorAtomic, Found::Ctor(atomic));
-        builtins.set(Known::InvariantKindCtorSequential, Found::Ctor(sequential));
+        builtins.set(Known::InvariantKindAtomic, Found::Ctor(atomic));
+        builtins.set(Known::InvariantKindSequential, Found::Ctor(sequential));
         builtins.set(Known::AtomicLoad, Found::Global(at.load));
         builtins.set(Known::AtomicStore, Found::Global(at.store));
         builtins.set(Known::ProphecyResolve, Found::Global(at.resolve));

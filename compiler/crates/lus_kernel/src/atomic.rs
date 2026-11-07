@@ -279,8 +279,8 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
         let kind = whnf(self.kernel, &kind)?;
         Ok(match kind.kind() {
             ValueKind::Ctor(ctor, _) => {
-                Some(*ctor) == builtins.ctor(Known::InvariantKindCtorAtomic)
-                    || Some(*ctor) == builtins.ctor(Known::InvariantKindCtorSequential)
+                Some(*ctor) == builtins.ctor(Known::InvariantKindAtomic)
+                    || Some(*ctor) == builtins.ctor(Known::InvariantKindSequential)
             }
             _ => true,
         })
@@ -307,7 +307,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
         let kind = whnf(self.kernel, &kind)?;
         Ok(match kind.kind() {
             ValueKind::Ctor(ctor, fields)
-                if Some(*ctor) == builtins.ctor(Known::InvariantKindCtorSequential) =>
+                if Some(*ctor) == builtins.ctor(Known::InvariantKindSequential) =>
             {
                 fields.last().cloned()
             }

@@ -2302,7 +2302,7 @@ pub fn call_of_self<'r>(
         &written_state,
         &written,
         loop_data.kind,
-        origin,
+        (origin, ctx.is_made(expr)),
     )?;
     let mut terms = matched.terms;
     let mut values = matched.values;
@@ -2422,14 +2422,15 @@ fn unchanged<'r>(
 ///
 /// A loop is a runtime callee wherever it stands; a `function` with a
 /// measure is the callee its roles say (`lang.md` 2.3 and 2.14). The call is
-/// from inside, so a default it leaves out is asked of the checker.
+/// from inside, so a default it leaves out is asked of the checker. `made`
+/// says the checker wrote the call.
 fn state_arguments<'r>(
     ctx: &mut Ctx<'_, 'r>,
     env: &Env<'r>,
     state: &[Binder],
     written: &[Arg],
     kind: FixKind,
-    origin: Origin,
+    (origin, made): (Origin, bool),
 ) -> Elab<'r, Matched<'r>> {
     let binders = Binders {
         results: Vec::new(),
@@ -2447,7 +2448,7 @@ fn state_arguments<'r>(
         one_entry: crate::call::OneEntry::No,
         constructor: false,
         tuple: false,
-        made: false,
+        made,
     };
     call::match_entries(
         ctx,
@@ -2695,7 +2696,12 @@ fn open_fuel<'r>(
     }
     // The branch has the hypothesis `Equal(fuel, .Accessible(below))` after its field,
     // as every branch has (`lang.md` 2.6). It says nothing a hole reads.
-    let hypotheses = match ctx.cx().signature().builtins().type_con(Known::PreludeEq) {
+    let hypotheses = match ctx
+        .cx()
+        .signature()
+        .builtins()
+        .type_con(Known::PreludeEqual)
+    {
         Some(eq) => {
             let taken = Value::Ctor(ctor, ctx.cx().region().run(whole));
             let args = vec![*fuel_ty, Value::var(fuel), taken];

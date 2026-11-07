@@ -27,8 +27,8 @@ pub fn declare<'r>(ctx: &mut Ctx<'_, 'r>, value: GlobalId) -> Elab<'r, ()> {
     let builtins = *ctx.cx().signature().builtins();
     let (Some(device), Some(ctor), Some(reference)) = (
         builtins.type_con(Known::DeviceDevice),
-        builtins.ctor(Known::DeviceDeviceCtorDevice),
-        builtins.global(Known::MemoryRef),
+        builtins.ctor(Known::DeviceDeviceDevice),
+        builtins.global(Known::MemoryPointer),
     ) else {
         return Ok(());
     };

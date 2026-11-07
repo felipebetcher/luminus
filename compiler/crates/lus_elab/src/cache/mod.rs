@@ -3182,7 +3182,11 @@ fn apply_whole(
         if made.of_item {
             item_global = Some((id, name));
         }
-        let c_symbol = made.marks.c_symbol.as_deref().map(|text| ctx.made_name(text));
+        let c_symbol = made
+            .marks
+            .c_symbol
+            .as_deref()
+            .map(|text| ctx.made_name(text));
         let signature = ctx.cx_mut().signature_mut();
         // The record is the one the statement left, in the module of this
         // run.

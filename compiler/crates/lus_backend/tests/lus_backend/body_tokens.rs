@@ -215,9 +215,9 @@ impl World {
         let pred = c.b.written(Written::None, "pred", nat_ty);
         let succ = c.b.declare_ctor(nat, "Successor", &[pred], &[]);
         let builtins = c.b.signature.builtins_mut();
-        builtins.set(Known::PreludeNat, Found::Type(nat));
-        builtins.set(Known::PreludeNatCtorZero, Found::Ctor(zero));
-        builtins.set(Known::PreludeNatCtorSucc, Found::Ctor(succ));
+        builtins.set(Known::PreludeNatural, Found::Type(nat));
+        builtins.set(Known::PreludeNaturalZero, Found::Ctor(zero));
+        builtins.set(Known::PreludeNaturalSuccessor, Found::Ctor(succ));
 
         let sort = c.b.sort();
         let param = c.b.erased("T", sort);
@@ -683,9 +683,9 @@ impl World {
         let builtins = c.b.signature.builtins_mut();
         // With no `Equal` known to the checker a branch of a `match` states no
         // hypothesis (`lang.md` 2.6), so a test writes its branches bare.
-        builtins.clear(Known::PreludeEq);
+        builtins.clear(Known::PreludeEqual);
         builtins.set(Known::EffectsHost, Found::Global(host));
-        builtins.set(Known::MachineNat, Found::Global(nat_of));
+        builtins.set(Known::FixedIntegersNatural, Found::Global(nat_of));
         builtins.set(Known::MemoryWriteAt, Found::Global(write_at));
         builtins.set(Known::MemoryMoveOutAt, Found::Global(move_out_at));
         builtins.set(Known::MemorySlice, Found::Global(slice));
@@ -1463,7 +1463,7 @@ fn a_field_of_a_record_in_a_local_is_written_through_its_address_and_the_record_
         let mut w = World::new();
         let (u64_ty, point) = (w.c.u64_ty, w.ty(w.point));
         // moved = function (a: u64, b: u64, c: u64) -> Point: a local
-        // `Point(a, b)` whose `y` is written with `c` through `p.y.ref`.
+        // `Point(a, b)` whose `y` is written with `c` through `p.y.pointer`.
         let mut body = Body::default();
         for name in ["a", "b", "c"] {
             w.param(&mut body, Written::None, name, u64_ty);
@@ -1784,7 +1784,7 @@ fn an_array_in_a_local_is_filled_at_an_index_and_read_at_another() {
         let filled = w.define("filled", body, u64_ty, value);
 
         // task_cell_from_bytes_is_itself = function (at: Pointer(Array(u64, 4)), i: u64) -> (cell:
-        //     Pointer(u64)): `x[i].ref`, an addition.
+        //     Pointer(u64)): `x[i].pointer`, an addition.
         let mut body = Body::default();
         let at = w.c.ref_of(array);
         w.param(&mut body, Written::None, "at", at);
@@ -2068,7 +2068,7 @@ fn the_address_of_a_local_is_passed_through_a_tail_call() {
         let turns = w.option_of(u64_ty);
         // turn = function (left: Option(u64), last: Pointer(u64)) -> u64 {
         //     match left { .None { 0 } .Some(value) { x = value; ..
-        //     turn(.None, x.ref) } }
+        //     turn(.None, x.pointer) } }
         // }: the cell of `x` has ended before the call, which is a jump.
         let mut params = Body::default();
         w.param(&mut params, Written::None, "left", turns);
@@ -2949,8 +2949,8 @@ fn a_constant_array_of_records_is_read_at_an_index() {
         let cons = w.c.b.declare_ctor(list, "Prepend", &[head, tail], &[]);
         let builtins = w.c.b.signature.builtins_mut();
         builtins.set(Known::PreludeList, Found::Type(list));
-        builtins.set(Known::PreludeListCtorNil, Found::Ctor(nil));
-        builtins.set(Known::PreludeListCtorCons, Found::Ctor(cons));
+        builtins.set(Known::PreludeListNil, Found::Ctor(nil));
+        builtins.set(Known::PreludeListPrepend, Found::Ctor(cons));
 
         // second = function (at: Pointer(Array(Point, 3)), i: u64, cells: 0
         //     Content(Array(Point, 3)), access) -> u64 { at[i].y }

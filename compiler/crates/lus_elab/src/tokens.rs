@@ -2171,9 +2171,12 @@ pub fn gives_tokens<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, bool>
     let Some(binders) = record_binders(ctx, &forced) else {
         return Ok(false);
     };
-    Ok(binders
-        .iter()
-        .any(|binder| binder.written == Written::Tracked || binder.role == Role::Found))
+    // A token field is found, or written where its declaration has no
+    // `= _` (`lang.md` 2.3).
+    Ok(binders.iter().any(|binder| {
+        binder.written == Written::Tracked
+            || matches!(binder.role, Role::Found | Role::Written { token: true })
+    }))
 }
 
 /// The value of a body with no value, where its result is a tuple type
@@ -2864,7 +2867,7 @@ fn access_answers<'r>(
                         .cx()
                         .signature()
                         .builtins()
-                        .ctor(Known::PreludeContentCtorInit)
+                        .ctor(Known::PreludeContentInitialized)
                 && !matches!(ctx.force(has)?, Value::Ctor(..))
                 && crate::equal_types::is_known(ctx, has)?
                 && crate::equal_types::is_known(ctx, cell)?
@@ -3037,7 +3040,7 @@ fn recount<'r>(
     };
     let builtins = *ctx.cx().signature().builtins();
     let (Some(nat), Some(access)) = (
-        builtins.type_con(Known::PreludeNat),
+        builtins.type_con(Known::PreludeNatural),
         builtins.global(Known::MemoryAccess),
     ) else {
         return Ok(None);
@@ -3260,8 +3263,8 @@ fn is_number<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, bool> {
     let builtins = *ctx.cx().signature().builtins();
     Ok(match ctx.force(ty)? {
         Value::TypeCon(id, args) if args.is_empty() => {
-            Some(id) == builtins.type_con(Known::PreludeNat)
-                || Some(id) == builtins.type_con(Known::PreludeInt)
+            Some(id) == builtins.type_con(Known::PreludeNatural)
+                || Some(id) == builtins.type_con(Known::PreludeInteger)
         }
         _ => false,
     })
@@ -3328,8 +3331,8 @@ fn other_former<'r>(
         | (Value::Nat(number), Value::Ctor(id, fields)) => {
             let builtins = ctx.cx().signature().builtins();
             let (zero, succ) = (
-                builtins.ctor(Known::PreludeNatCtorZero),
-                builtins.ctor(Known::PreludeNatCtorSucc),
+                builtins.ctor(Known::PreludeNaturalZero),
+                builtins.ctor(Known::PreludeNaturalSuccessor),
             );
             let before = lus_core::nat::pred(number);
             return match (before, fields.as_ref()) {

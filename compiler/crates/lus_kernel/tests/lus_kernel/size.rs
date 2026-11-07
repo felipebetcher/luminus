@@ -64,7 +64,7 @@ fn a_declared_type_has_a_size_only_in_the_backends_table() {
         fx.b.declare_global("Pointer", ty, None, Unfold::Transparent, GlobalKind::Extern);
     fx.b.signature
         .builtins_mut()
-        .set(Known::MemoryRef, Found::Global(reference));
+        .set(Known::MemoryPointer, Found::Global(reference));
     let (head, token) = (fx.b.global(reference), fx.b.global(fx.token));
     let address = fx.b.app(head, &[token]);
     assert!(!flat(&fx, address));
@@ -518,15 +518,15 @@ fn layouts(fx: &mut Fx) -> (GlobalId, GlobalId, GlobalId) {
     let builtins = fx.b.signature.builtins_mut();
     builtins.set(Known::MemorySize, Found::Global(size));
     builtins.set(Known::MemoryAlign, Found::Global(align));
-    builtins.set(Known::PreludeMul, Found::Global(mul));
+    builtins.set(Known::PreludeNaturalProduct, Found::Global(mul));
     builtins.set(Known::PreludeLayoutOf, Found::Global(layout));
     builtins.set(Known::PreludeLayout, Found::Type(layout_type));
     if let Ok(all) = <[CtorId; 12]>::try_from(layouts.clone()) {
         builtins.set_all(Known::LAYOUTS, all.map(Found::Ctor));
     }
     builtins.set_all(Known::SCALARS, scalars.map(Found::Ctor));
-    builtins.set(Known::PreludeBoolCtorYes, Found::Ctor(yes));
-    builtins.set(Known::PreludeBoolCtorNo, Found::Ctor(no));
+    builtins.set(Known::PreludeBoolYes, Found::Ctor(yes));
+    builtins.set(Known::PreludeBoolNo, Found::Ctor(no));
     (size, align, mul)
 }
 
@@ -537,10 +537,12 @@ impl Machine {
         // declares them.
         let known = *fx.b.signature.builtins();
         let missing = "the fixture declares the integer types";
-        let integer = known.global(Known::FixedInteger).expect(missing);
+        let integer = known
+            .global(Known::FixedIntegersFixedInteger)
+            .expect(missing);
         let signs = [
-            known.ctor(Known::MachineSignCtorUnsigned),
-            known.ctor(Known::MachineSignCtorSigned),
+            known.ctor(Known::FixedIntegersSignUnsigned),
+            known.ctor(Known::FixedIntegersSignSigned),
         ]
         .map(|ctor| ctor.expect(missing));
         let widths = known.ctors(Known::WIDTHS).map(|ctor| ctor.expect(missing));
@@ -562,7 +564,7 @@ impl Machine {
         let (size, align, mul) = layouts(&mut fx);
 
         let builtins = fx.b.signature.builtins_mut();
-        builtins.set(Known::MemoryRef, Found::Global(reference));
+        builtins.set(Known::MemoryPointer, Found::Global(reference));
         builtins.set(Known::PreludeByte, Found::Global(byte));
         builtins.set(Known::BytesUnaligned, Found::Global(unaligned));
         Machine {
@@ -716,10 +718,10 @@ fn a_vector_is_its_lanes_side_by_side_at_the_alignment_of_its_size_up_to_16() {
     let missing = "the fixture declares the integer types";
     let sign_ty =
         m.fx.b
-            .type_con(known.type_con(Known::MachineSign).expect(missing));
+            .type_con(known.type_con(Known::FixedIntegersSign).expect(missing));
     let width_ty =
         m.fx.b
-            .type_con(known.type_con(Known::MachineWidth).expect(missing));
+            .type_con(known.type_con(Known::FixedIntegersWidth).expect(missing));
     // pub Lanes = ghost type { X2, X4, X8, X16, X32, X64 };
     let lanes_type = m.fx.b.declare_type_of("Lanes", &[], &[], Some(Class::Zero));
     let counts = ["X2", "X4", "X8", "X16", "X32", "X64"]
@@ -900,7 +902,7 @@ fn a_type_with_no_value_or_not_in_the_program_has_no_byte() {
     m.fx.b
         .signature
         .builtins_mut()
-        .set(Known::EffectsStr, Found::Global(str_type));
+        .set(Known::EffectsText, Found::Global(str_type));
     let text = m.fx.b.global(str_type);
     assert_eq!(m.laid(text), None);
     let line = m.record("Line", &[tag, text]);
@@ -1404,7 +1406,7 @@ fn layout_writes_the_tag_shape_and_the_niche_shape_with_their_numbers() {
         niched,
     ] = known.ctors(Known::LAYOUTS).map(|ctor| ctor.expect(missing));
     let kinds = known.ctors(Known::SCALARS).map(|ctor| ctor.expect(missing));
-    let no = known.ctor(Known::PreludeBoolCtorNo).expect(missing);
+    let no = known.ctor(Known::PreludeBoolNo).expect(missing);
     let layout = known.global(Known::PreludeLayoutOf).expect(missing);
     let fx = &mut m.fx;
     // `.Record(.Field(0, leaf, .End), size, align)`.
@@ -1644,7 +1646,7 @@ fn a_signature_with_no_entry_lays_out_an_address_alone() {
     // declared `free Type` it does not know, has none.
     let mut m = Machine::new();
     let builtins = m.fx.b.signature.builtins_mut();
-    builtins.clear(Known::FixedInteger);
+    builtins.clear(Known::FixedIntegersFixedInteger);
     for known in Known::WIDTHS {
         builtins.clear(known);
     }
@@ -1673,8 +1675,8 @@ fn with_arithmetic() -> (Machine, [GlobalId; 3]) {
     let [add, rem] = ["natural_sum", "rem"]
         .map(|name| m.fx.declare(name, nat_nat, None, GlobalKind::Extern, true));
     let builtins = m.fx.b.signature.builtins_mut();
-    builtins.set(Known::PreludeAdd, Found::Global(add));
-    builtins.set(Known::PreludeRem, Found::Global(rem));
+    builtins.set(Known::PreludeNaturalSum, Found::Global(add));
+    builtins.set(Known::PreludeNaturalTotalRemainder, Found::Global(rem));
     let mul = m.mul;
     (m, [add, mul, rem])
 }
@@ -1940,7 +1942,7 @@ fn with_nat() -> (Machine, GlobalId) {
     let mut m = Machine::new();
     let known = *m.fx.b.signature.builtins();
     let width = known
-        .type_con(Known::MachineWidth)
+        .type_con(Known::FixedIntegersWidth)
         .expect("the fixture declares `Width`");
     let width_ty = m.fx.b.type_con(width);
     let width = m.fx.many("width", width_ty);
@@ -1954,7 +1956,7 @@ fn with_nat() -> (Machine, GlobalId) {
     m.fx.b
         .signature
         .builtins_mut()
-        .set(Known::MachineNat, Found::Global(nat));
+        .set(Known::FixedIntegersNatural, Found::Global(nat));
     (m, nat)
 }
 

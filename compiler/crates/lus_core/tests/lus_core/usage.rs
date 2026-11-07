@@ -1423,7 +1423,7 @@ fn the_type_of_a_hypothesis_is_read_under_the_binders_before_it() {
     s.b.declare_ctor(eq, "Reflexivity", &[], &[same]);
     s.b.signature
         .builtins_mut()
-        .set(Known::PreludeEq, Found::Type(eq));
+        .set(Known::PreludeEqual, Found::Type(eq));
 
     let coder = s.b.declare_type("Coder", &[], &[]);
     let coder_ty = s.b.type_con(coder);

@@ -185,17 +185,17 @@ impl Fixture {
         let builtins = p.b.signature.builtins_mut();
         builtins.set(Known::MemoryPartSum, Found::Global(part_sum));
         builtins.set(Known::MemoryPartHalf, Found::Global(part_half));
-        builtins.set(Known::MemoryPartOf, Found::Global(part_of));
-        builtins.set(Known::MemoryPartLe, Found::Global(part_le));
-        builtins.set(Known::MemoryPartLt, Found::Global(part_lt));
+        builtins.set(Known::MemoryPartProduct, Found::Global(part_of));
+        builtins.set(Known::MemoryPartLessOrEqual, Found::Global(part_le));
+        builtins.set(Known::MemoryPartLess, Found::Global(part_lt));
         builtins.set(Known::PreludeArray, Found::Global(array));
         builtins.set(Known::MemorySize, Found::Global(size));
-        builtins.set(Known::PreludeSub, Found::Global(sub));
+        builtins.set(Known::PreludeTruncatedDifference, Found::Global(sub));
         builtins.set(Known::PreludeHalf, Found::Global(half));
-        builtins.set(Known::MachineNat, Found::Global(nat_of));
-        builtins.set(Known::PreludeLe, Found::Global(le));
-        builtins.set(Known::PreludeLt, Found::Global(lt));
-        builtins.set(Known::PreludeEq, Found::Type(eq_con));
+        builtins.set(Known::FixedIntegersNatural, Found::Global(nat_of));
+        builtins.set(Known::PreludeNaturalLessOrEqual, Found::Global(le));
+        builtins.set(Known::PreludeNaturalLess, Found::Global(lt));
+        builtins.set(Known::PreludeEqual, Found::Type(eq_con));
         builtins.set(Known::PreludeNot, Found::Global(not));
 
         Fixture {

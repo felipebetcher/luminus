@@ -9,6 +9,11 @@
 //! that two runs give is applied once. A file is written only where its
 //! text on disk is the text the run read, so a module the compiler writes
 //! itself, `std.target`, and a file changed meanwhile are left alone.
+//!
+//! A round whose check again brings an error that is no spelling, one that
+//! carries no edit and that the round before did not have, is taken back:
+//! the files it wrote get their texts back, and the fixes stop there, as
+//! `cargo fix` backs its fixes out of a crate they break.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -38,9 +43,14 @@ pub(crate) struct FileEdit {
 /// The edits of one error, applied together or not at all.
 pub(crate) type Fix = Vec<FileEdit>;
 
+/// An error that carries no edit, as a round compares it with the round
+/// before: its code, the file it stands in, and its message. Its place is
+/// left out, since the edits of the round move it.
+pub(crate) type Plain = (Code, Option<PathBuf>, String);
+
 /// What a round needs of one run: its fixes, and the text of every file
 /// it read, by path.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct Gathered {
     /// The fixes of the errors, in the order of the errors.
     pub(crate) fixes: Vec<Fix>,
@@ -49,6 +59,8 @@ pub(crate) struct Gathered {
     /// Every file the run read, which says whether a round that wrote some
     /// files has to check it again.
     pub(crate) read: BTreeSet<PathBuf>,
+    /// How many times each error with no edit stands in the run.
+    pub(crate) plain: BTreeMap<Plain, usize>,
 }
 
 /// The fixes of the errors of one run. `only` keeps the fixes of those
@@ -73,22 +85,29 @@ pub(crate) fn gather(diags: &[Diagnostic], sources: &SourceMap, only: Option<&[C
             .or_insert_with(|| sources.text(loc.file).to_string());
         Some(found)
     };
-    let mut file_edit = |edit: &Edit, gathered: &mut Gathered| -> Option<FileEdit> {
-        Some(FileEdit {
-            path: on_disk(edit.loc, gathered)?,
-            start: edit.loc.span.start as usize,
-            end: edit.loc.span.end as usize,
-            replacement: edit.replacement.clone(),
-        })
-    };
     for diag in diags {
-        if diag.edits.is_empty() || only.is_some_and(|codes| !codes.contains(&diag.code)) {
+        if diag.edits.is_empty() {
+            let path = on_disk(diag.loc, &mut gathered);
+            *gathered
+                .plain
+                .entry((diag.code, path, diag.message.clone()))
+                .or_insert(0) += 1;
+            continue;
+        }
+        if only.is_some_and(|codes| !codes.contains(&diag.code)) {
             continue;
         }
         let fix: Option<Fix> = diag
             .edits
             .iter()
-            .map(|edit| file_edit(edit, &mut gathered))
+            .map(|edit: &Edit| {
+                Some(FileEdit {
+                    path: on_disk(edit.loc, &mut gathered)?,
+                    start: edit.loc.span.start as usize,
+                    end: edit.loc.span.end as usize,
+                    replacement: edit.replacement.clone(),
+                })
+            })
             .collect();
         if let Some(fix) = fix {
             gathered.fixes.push(fix);
@@ -160,6 +179,27 @@ pub(crate) fn apply(fixes: &[Fix], texts: &BTreeMap<PathBuf, String>) -> Result<
     Ok(applied)
 }
 
+/// The errors with no edit that `after` has more of than `before`: what a
+/// round of fixes broke.
+pub(crate) fn brought<'a>(
+    before: &BTreeMap<Plain, usize>,
+    after: &'a BTreeMap<Plain, usize>,
+) -> Vec<&'a Plain> {
+    after
+        .iter()
+        .filter(|(plain, count)| before.get(*plain).is_none_or(|was| was < *count))
+        .map(|(plain, _)| plain)
+        .collect()
+}
+
+/// Writes back the texts the files had before a round wrote them.
+pub(crate) fn take_back(texts: &BTreeMap<PathBuf, String>) -> Result<(), String> {
+    for (path, text) in texts {
+        std::fs::write(path, text).map_err(|error| format!("{}: {error}", path.display()))?;
+    }
+    Ok(())
+}
+
 /// Whether two edits of one file cannot both be made: their bytes overlap,
 /// one inserts strictly inside the other, or both insert at one place.
 fn clash(one: &FileEdit, other: &FileEdit) -> bool {
@@ -205,6 +245,49 @@ mod tests {
         assert!(clash(&edit(4, 4, "a"), &edit(2, 6, "")));
         assert!(!clash(&edit(2, 4, ""), &edit(4, 6, "")));
         assert!(!clash(&edit(4, 4, "a"), &edit(4, 6, "")));
+    }
+
+    fn plain(code: u16, message: &str) -> Plain {
+        (
+            Code(code),
+            Some(PathBuf::from("a.lus")),
+            message.to_string(),
+        )
+    }
+
+    #[test]
+    fn a_round_brings_the_errors_with_no_edit_it_has_more_of() {
+        let before = BTreeMap::from([(plain(2002, "cannot infer `n`"), 1)]);
+        let same = before.clone();
+        assert!(brought(&before, &same).is_empty());
+        // One error fewer is no error brought.
+        assert!(brought(&before, &BTreeMap::new()).is_empty());
+        let twice = BTreeMap::from([(plain(2002, "cannot infer `n`"), 2)]);
+        assert_eq!(
+            brought(&before, &twice),
+            vec![&plain(2002, "cannot infer `n`")]
+        );
+        let other = BTreeMap::from([(plain(2001, "type mismatch"), 1)]);
+        assert_eq!(
+            brought(&before, &other),
+            vec![&plain(2001, "type mismatch")]
+        );
+    }
+
+    #[test]
+    fn a_round_taken_back_gives_each_file_its_text() {
+        let dir = std::env::temp_dir().join(format!("lus_fix_take_back_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("main.lus");
+        let wrote = std::fs::write(&path, "after");
+        assert!(wrote.is_ok(), "{wrote:?}");
+        let texts = BTreeMap::from([(path.clone(), "before".to_string())]);
+        assert_eq!(take_back(&texts), Ok(()));
+        assert_eq!(
+            std::fs::read_to_string(&path).ok().as_deref(),
+            Some("before")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

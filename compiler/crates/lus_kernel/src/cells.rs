@@ -21,7 +21,7 @@ use crate::{Kernel, Refusal, Why, arith};
 
 /// `Natural`, as a value.
 fn nat_type<S: Terms>(kernel: &Kernel<'_, S>, at: Origin) -> Result<Value, Refusal> {
-    match kernel.signature.builtins().type_con(Known::PreludeNat) {
+    match kernel.signature.builtins().type_con(Known::PreludeNatural) {
         Some(nat) => Ok(Value::new(ValueKind::TypeCon(nat, Few::new()))),
         None => Err(kernel.refuse(at, Why::Malformed)),
     }
@@ -393,7 +393,7 @@ fn named_cells<S: Terms>(
         builtins.global(Known::PreludeContents),
         builtins.global(Known::PreludeReplicate),
         builtins.type_con(Known::PreludeContent),
-        builtins.ctor(Known::PreludeContentCtorInit),
+        builtins.ctor(Known::PreludeContentInitialized),
     ) else {
         return Ok(None);
     };
@@ -423,8 +423,8 @@ fn named_cells<S: Terms>(
             _ => return Ok(None),
         },
         ValueKind::Ctor(id, args)
-            if Some(*id) == builtins.ctor(Known::PreludeListCtorCons)
-                || Some(*id) == builtins.ctor(Known::PreludeListCtorNil) =>
+            if Some(*id) == builtins.ctor(Known::PreludeListPrepend)
+                || Some(*id) == builtins.ctor(Known::PreludeListNil) =>
         {
             match args.first() {
                 Some(of) => of.clone(),
@@ -458,7 +458,7 @@ fn named_items<S: Terms>(
     elem: &Value,
 ) -> Result<Value, Refusal> {
     let builtins = lus_core::signature::Signature::builtins(kernel.signature);
-    let Some(cons) = builtins.ctor(Known::PreludeListCtorCons) else {
+    let Some(cons) = builtins.ctor(Known::PreludeListPrepend) else {
         return Ok(list.clone());
     };
     let mut heads = Vec::new();
@@ -589,7 +589,7 @@ pub(crate) fn array_content<S: Terms>(
             length_decided(kernel, cx, &long, len)? || {
                 let same = nat_type(kernel, at)
                     .ok()
-                    .zip(builtins.type_con(Known::PreludeEq))
+                    .zip(builtins.type_con(Known::PreludeEqual))
                     .map(|(nat, eq)| {
                         Value::new(ValueKind::TypeCon(eq, few![nat, long, len.clone()]))
                     });
@@ -709,7 +709,7 @@ fn length_decided<S: Terms>(
     n: &Value,
     m: &Value,
 ) -> Result<bool, Refusal> {
-    let Some(nat) = kernel.signature.builtins().type_con(Known::PreludeNat) else {
+    let Some(nat) = kernel.signature.builtins().type_con(Known::PreludeNatural) else {
         return Ok(false);
     };
     let nat = Value::new(ValueKind::TypeCon(nat, Few::new()));
@@ -728,7 +728,7 @@ fn decided_equal<S: Terms>(
     if conv(kernel, cx.depth(), n, m)? {
         return Ok(true);
     }
-    let Some(eq) = kernel.signature.builtins().type_con(Known::PreludeEq) else {
+    let Some(eq) = kernel.signature.builtins().type_con(Known::PreludeEqual) else {
         return Ok(false);
     };
     for (left, right) in [(n, m), (m, n)] {
@@ -1088,7 +1088,11 @@ fn given_values<S: Terms>(
 /// True when `ty` is an integer type, `FixedInteger(sign, width)` (`lang.md`
 /// 2.11).
 fn is_integer_type<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool, Refusal> {
-    let Some(integer) = kernel.signature.builtins().global(Known::FixedInteger) else {
+    let Some(integer) = kernel
+        .signature
+        .builtins()
+        .global(Known::FixedIntegersFixedInteger)
+    else {
         return Ok(false);
     };
     let normal = whnf(kernel, ty)?;

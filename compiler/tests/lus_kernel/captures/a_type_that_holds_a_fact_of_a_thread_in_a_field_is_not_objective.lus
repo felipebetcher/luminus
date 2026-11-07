@@ -1,4 +1,4 @@
 (View, In) = std.atomic;
 public Tok = linear type { public Tok };
-length_field_counts_items = function (v: View) -> Type { (n: u64, seen: In(v)) };
+counted = function (v: View) -> Type { (n: u64, seen: In(v)) };
 owned = function (v: View) -> Type { (t: Tok, x: In(v)) };

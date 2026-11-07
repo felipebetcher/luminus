@@ -88,7 +88,7 @@ pub fn unfold_eq<'r>(
     };
     let builtins = *cx.signature().builtins();
     let (Some(eq), Some(unit), Some(empty)) = (
-        builtins.type_con(Known::PreludeEq),
+        builtins.type_con(Known::PreludeEqual),
         builtins.type_con(Known::PreludeUnit),
         builtins.type_con(Known::PreludeEmpty),
     ) else {
@@ -279,7 +279,7 @@ pub fn field_of_eq<'r>(
     field: u32,
     rec: u32,
 ) -> Result<Option<Value<'r>>, CoreError> {
-    let Some(eq) = cx.signature().builtins().type_con(Known::PreludeEq) else {
+    let Some(eq) = cx.signature().builtins().type_con(Known::PreludeEqual) else {
         return Ok(None);
     };
     let place = field as usize;
@@ -765,8 +765,8 @@ fn numbers_of_words<'r>(
     let builtins = *cx.signature().builtins();
     let unsigned = crate::integer::sign_at(cx, &sign, rec)? == Some(crate::integer::Sign::Unsigned);
     let (reader, number) = match unsigned {
-        true => (Known::MachineNat, Known::PreludeNat),
-        false => (Known::MachineInt, Known::PreludeInt),
+        true => (Known::FixedIntegersNatural, Known::PreludeNatural),
+        false => (Known::FixedIntegersInteger, Known::PreludeInteger),
     };
     let (Some(read), Some(number)) = (builtins.global(reader), builtins.type_con(number)) else {
         return Ok(None);
@@ -1129,8 +1129,8 @@ pub fn closed_ap(
 ) -> Result<TermId, CoreError> {
     let builtins = *cx.signature().builtins();
     let (Some(refl), Some(equal)) = (
-        builtins.ctor(Known::PreludeEqCtorRefl),
-        builtins.type_con(Known::PreludeEq),
+        builtins.ctor(Known::PreludeEqualReflexivity),
+        builtins.type_con(Known::PreludeEqual),
     ) else {
         return Err(CoreError::Malformed);
     };
@@ -1216,10 +1216,10 @@ fn written<'r>(
             let builtins = cx.signature().builtins();
             match nat::pred(number.get()) {
                 None => builtins
-                    .ctor(Known::PreludeNatCtorZero)
+                    .ctor(Known::PreludeNaturalZero)
                     .map(|zero| (zero, Vec::new())),
                 Some(before) => builtins
-                    .ctor(Known::PreludeNatCtorSucc)
+                    .ctor(Known::PreludeNaturalSuccessor)
                     .map(|succ| (succ, vec![Value::Nat(cx.region().nat(before))])),
             }
         }

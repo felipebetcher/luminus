@@ -319,15 +319,24 @@ fn orders_admitted<S: Terms>(
 fn order_of<S: Terms>(kernel: &Kernel<'_, S>, ctor: CtorId) -> Option<Order> {
     let builtins = kernel.signature.builtins();
     [
-        (builtins.ctor(Known::AtomicOrderCtorRelaxed), Order::Relaxed),
-        (builtins.ctor(Known::AtomicOrderCtorAcquire), Order::Acquire),
-        (builtins.ctor(Known::AtomicOrderCtorRelease), Order::Release),
         (
-            builtins.ctor(Known::AtomicOrderCtorAcquireRelease),
+            builtins.ctor(Known::AtomicMemoryOrderRelaxed),
+            Order::Relaxed,
+        ),
+        (
+            builtins.ctor(Known::AtomicMemoryOrderAcquire),
+            Order::Acquire,
+        ),
+        (
+            builtins.ctor(Known::AtomicMemoryOrderRelease),
+            Order::Release,
+        ),
+        (
+            builtins.ctor(Known::AtomicMemoryOrderAcquireRelease),
             Order::AcquireRelease,
         ),
         (
-            builtins.ctor(Known::AtomicOrderCtorSequential),
+            builtins.ctor(Known::AtomicMemoryOrderSequential),
             Order::Sequential,
         ),
     ]

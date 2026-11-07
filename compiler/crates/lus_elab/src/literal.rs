@@ -96,8 +96,8 @@ fn number_where_nothing_runs<'r>(
         return Ok(());
     }
     let known = match literal.negative {
-        true => Known::PreludeInt,
-        false => Known::PreludeNat,
+        true => Known::PreludeInteger,
+        false => Known::PreludeNatural,
     };
     let Some(id) = ctx.cx().signature().builtins().type_con(known) else {
         return Ok(());
@@ -194,19 +194,21 @@ fn typed<'r>(
     match forced {
         // A negative literal is an `Integer` or a value of a signed type, so
         // one where a `Natural` is expected is a value of another type.
-        Value::TypeCon(id, _) if builtins.type_con(Known::PreludeNat) == Some(id) && !negative => {
+        Value::TypeCon(id, _)
+            if builtins.type_con(Known::PreludeNatural) == Some(id) && !negative =>
+        {
             Ok(nat_term(ctx, number, origin))
         }
         // Every integer has one spelling: `.NonNegative(n)`, and `.Negative(n - 1)`
         // for `-n`. Minus zero is zero.
-        Value::TypeCon(id, _) if builtins.type_con(Known::PreludeInt) == Some(id) => {
+        Value::TypeCon(id, _) if builtins.type_con(Known::PreludeInteger) == Some(id) => {
             let (Some(non_neg), Some(neg)) = (
-                builtins.ctor(Known::PreludeIntCtorNonNeg),
-                builtins.ctor(Known::PreludeIntCtorNeg),
+                builtins.ctor(Known::PreludeIntegerNonNegative),
+                builtins.ctor(Known::PreludeIntegerNegative),
             ) else {
-                let lacks = match builtins.ctor(Known::PreludeIntCtorNonNeg) {
-                    None => Known::PreludeIntCtorNonNeg,
-                    Some(_) => Known::PreludeIntCtorNeg,
+                let lacks = match builtins.ctor(Known::PreludeIntegerNonNegative) {
+                    None => Known::PreludeIntegerNonNegative,
+                    Some(_) => Known::PreludeIntegerNegative,
                 };
                 return Err(crate::operator::unknown_builtin(
                     ctx.expr_loc(expr),

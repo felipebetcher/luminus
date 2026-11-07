@@ -1550,10 +1550,10 @@ fn peel<S: Terms>(
     mode: Mode,
 ) -> Result<Answer, Refusal> {
     let builtins = kernel.signature.builtins();
-    if builtins.ctor(Known::PreludeNatCtorZero) == Some(id) {
+    if builtins.ctor(Known::PreludeNaturalZero) == Some(id) {
         return Ok(Answer::of(args.is_empty() && *number == BigUint::ZERO));
     }
-    if builtins.ctor(Known::PreludeNatCtorSucc) != Some(id) || *number == BigUint::ZERO {
+    if builtins.ctor(Known::PreludeNaturalSuccessor) != Some(id) || *number == BigUint::ZERO {
         return Ok(Answer::Different);
     }
     let [pred] = args else {
@@ -1568,7 +1568,9 @@ fn peel<S: Terms>(
         eval::step(kernel, Origin::CHECKER)?;
         let next = eval::whnf(kernel, &pred)?;
         let inner = match next.kind() {
-            ValueKind::Ctor(id, args) if builtins.ctor(Known::PreludeNatCtorSucc) == Some(*id) => {
+            ValueKind::Ctor(id, args)
+                if builtins.ctor(Known::PreludeNaturalSuccessor) == Some(*id) =>
+            {
                 match args.as_slice() {
                     [inner] => inner.clone(),
                     _ => break,

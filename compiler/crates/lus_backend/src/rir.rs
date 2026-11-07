@@ -273,7 +273,7 @@ pub enum Wrap {
     NotSigned,
 }
 
-/// What an [`Operation::Integer`] computes of two integers of one width. The sign is
+/// What an [`Op::Int`] computes of two integers of one width. The sign is
 /// here and not in the type (`lang.md` 2.12 and 5).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum IntOp {
@@ -410,7 +410,7 @@ impl IntOp {
     }
 }
 
-/// What an [`Operation::IntUnary`] computes of one integer. None reads a sign.
+/// What an [`Op::IntUnary`] computes of one integer. None reads a sign.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum UnaryOp {
     /// Every bit flipped.
@@ -456,7 +456,7 @@ impl UnaryOp {
     }
 }
 
-/// What an [`Operation::IntWide`] computes of unsigned integers of one width: a
+/// What an [`Op::IntWide`] computes of unsigned integers of one width: a
 /// result of twice the width, as its low word and its high word.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum WideOp {
@@ -494,7 +494,7 @@ impl WideOp {
     }
 }
 
-/// What an [`Operation::IntChecked`] computes, when its operands allow it.
+/// What an [`Op::IntChecked`] computes, when its operands allow it.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum CheckedOp {
     /// `a + b`, when the sum fits.
@@ -546,7 +546,7 @@ impl CheckedOp {
     }
 }
 
-/// What an [`Operation::IntCompare`] asks of two integers of one width.
+/// What an [`Op::IntCompare`] asks of two integers of one width.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Compare {
     /// `a < b`, of two unsigned numbers.
@@ -604,7 +604,7 @@ impl Compare {
     }
 }
 
-/// What an [`Operation::FloatSign`] does to the sign bit of a float. Each changes
+/// What an [`Op::FloatSign`] does to the sign bit of a float. Each changes
 /// that bit alone, of a NaN too (`lang.md` 5).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum SignOp {
@@ -640,7 +640,7 @@ impl SignOp {
     }
 }
 
-/// What an [`Operation::FloatArith`] computes of floats: the IEEE-754 operation,
+/// What an [`Op::FloatArith`] computes of floats: the IEEE-754 operation,
 /// rounded to the nearest, a tie to the even one, with no flag of LLVM, so
 /// nothing is contracted or reassociated (`lang.md` 5).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -697,7 +697,7 @@ impl FloatArith {
     }
 }
 
-/// What an [`Operation::FloatTest`] asks of the bits of one float.
+/// What an [`Op::FloatTest`] asks of the bits of one float.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum FloatTest {
     /// The sign bit is set.
@@ -752,7 +752,7 @@ impl FloatTest {
     }
 }
 
-/// What an [`Operation::FloatCompare`] asks of two floats: each is false where
+/// What an [`Op::FloatCompare`] asks of two floats: each is false where
 /// either is a NaN, and holds of -0.0 and +0.0 as of two equal numbers.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum FloatCompare {
@@ -801,7 +801,7 @@ impl FloatCompare {
     }
 }
 
-/// What an [`Operation::VectorReduce`] folds the lanes of a vector with. Each is
+/// What an [`Op::VectorReduce`] folds the lanes of a vector with. Each is
 /// associative and commutative, so the order of the lanes changes nothing.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum ReduceOp {
@@ -1153,7 +1153,7 @@ pub struct StructDef {
 
 /// A place in static data: what it holds, and the value of each leaf of it,
 /// in the order of the leaves. A constant is read-only: it is the value a
-/// `.ref` of a constant points to (`lang.md` 2.15 and 5). A cell of static
+/// `.pointer` of a constant points to (`lang.md` 2.15 and 5). A cell of static
 /// memory is written by the program, and holds these values when the
 /// program starts (`lang.md` 2.2 and 5).
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -1711,7 +1711,7 @@ pub enum Op {
         a: ValueId,
     },
     /// One operation on each pair of lanes of two vectors of the type `ty`:
-    /// what [`Operation::Integer`] computes of two integers, for an op that
+    /// what [`Op::Int`] computes of two integers, for an op that
     /// [`IntOp::on_vectors`]. A shift has a proof that the count of each
     /// lane is below the width.
     VectorInt {
@@ -1725,7 +1725,7 @@ pub enum Op {
         b: ValueId,
     },
     /// One operation on each lane of a vector of the type `ty`: what
-    /// [`Operation::IntUnary`] computes of one integer.
+    /// [`Op::IntUnary`] computes of one integer.
     VectorUnary {
         /// What is computed.
         op: UnaryOp,
@@ -2056,6 +2056,28 @@ pub enum End {
     },
     /// A proof says control never gets here.
     Unreachable,
+}
+
+impl End {
+    /// The blocks this end goes to, in the order it names them. Every pass
+    /// that walks the graph of blocks reads them here.
+    pub fn targets(&self) -> impl Iterator<Item = BlockId> + '_ {
+        let (one, arms) = match self {
+            End::Jump { to, .. } => (Some(*to), &[][..]),
+            End::Switch { arms, .. } => (None, arms.as_slice()),
+            End::Return(_) | End::TailCall { .. } | End::Unreachable => (None, &[][..]),
+        };
+        one.into_iter().chain(arms.iter().map(|(_, to)| *to))
+    }
+
+    /// The blocks this end goes to, to be replaced.
+    pub fn targets_mut(&mut self) -> Vec<&mut BlockId> {
+        match self {
+            End::Jump { to, .. } => vec![to],
+            End::Switch { arms, .. } => arms.iter_mut().map(|(_, to)| to).collect(),
+            End::Return(_) | End::TailCall { .. } | End::Unreachable => Vec::new(),
+        }
+    }
 }
 
 /// How many leaves one struct may list. A struct that crosses to C as its

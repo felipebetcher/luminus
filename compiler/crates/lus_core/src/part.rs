@@ -70,10 +70,10 @@ pub fn literal(
     origin: Origin,
 ) -> Option<TermId> {
     let (whole, frac, last, more) = (
-        builtins.ctor(Known::MemoryPartCtorWhole)?,
-        builtins.ctor(Known::MemoryPartCtorFrac)?,
-        builtins.ctor(Known::MemoryAboveCtorLast)?,
-        builtins.ctor(Known::MemoryAboveCtorMore)?,
+        builtins.ctor(Known::MemoryPartWhole)?,
+        builtins.ctor(Known::MemoryPartFraction)?,
+        builtins.ctor(Known::MemoryAboveLast)?,
+        builtins.ctor(Known::MemoryAboveMore)?,
     );
     let terms = spelling(top, bottom)?;
     let one = BigUint::from(1u32);
@@ -120,10 +120,10 @@ pub fn value_of<'r>(
     bottom: &BigUint,
 ) -> Option<Value<'r>> {
     let (whole, frac, last, more) = (
-        builtins.ctor(Known::MemoryPartCtorWhole)?,
-        builtins.ctor(Known::MemoryPartCtorFrac)?,
-        builtins.ctor(Known::MemoryAboveCtorLast)?,
-        builtins.ctor(Known::MemoryAboveCtorMore)?,
+        builtins.ctor(Known::MemoryPartWhole)?,
+        builtins.ctor(Known::MemoryPartFraction)?,
+        builtins.ctor(Known::MemoryAboveLast)?,
+        builtins.ctor(Known::MemoryAboveMore)?,
     );
     let terms = spelling(top, bottom)?;
     let one = BigUint::from(1u32);
@@ -222,13 +222,13 @@ pub fn of_term(store: &TermStore, builtins: &Builtins, term: TermId) -> Option<(
     };
     let one = BigUint::from(1u32);
     let (head, fields) = ctor_call(term)?;
-    if Some(head) == builtins.ctor(Known::MemoryPartCtorWhole) {
+    if Some(head) == builtins.ctor(Known::MemoryPartWhole) {
         let [n] = fields.as_slice() else {
             return None;
         };
         return Some((number(*n)? + &one, one));
     }
-    if Some(head) != builtins.ctor(Known::MemoryPartCtorFrac) {
+    if Some(head) != builtins.ctor(Known::MemoryPartFraction) {
         return None;
     }
     let [w, rest] = fields.as_slice() else {
@@ -240,10 +240,10 @@ pub fn of_term(store: &TermStore, builtins: &Builtins, term: TermId) -> Option<(
     let last_term = loop {
         let (head, fields) = ctor_call(rest)?;
         match fields.as_slice() {
-            [n] if Some(head) == builtins.ctor(Known::MemoryAboveCtorLast) => {
+            [n] if Some(head) == builtins.ctor(Known::MemoryAboveLast) => {
                 break number(*n)? + BigUint::from(2u32);
             }
-            [n, inner] if Some(head) == builtins.ctor(Known::MemoryAboveCtorMore) => {
+            [n, inner] if Some(head) == builtins.ctor(Known::MemoryAboveMore) => {
                 terms.push(number(*n)? + &one);
                 rest = *inner;
             }
@@ -284,10 +284,10 @@ pub fn value<'r>(
 ) -> Result<Option<Rational>, CoreError> {
     let builtins = *cx.signature().builtins();
     let (Some(whole), Some(frac), Some(last), Some(more)) = (
-        builtins.ctor(Known::MemoryPartCtorWhole),
-        builtins.ctor(Known::MemoryPartCtorFrac),
-        builtins.ctor(Known::MemoryAboveCtorLast),
-        builtins.ctor(Known::MemoryAboveCtorMore),
+        builtins.ctor(Known::MemoryPartWhole),
+        builtins.ctor(Known::MemoryPartFraction),
+        builtins.ctor(Known::MemoryAboveLast),
+        builtins.ctor(Known::MemoryAboveMore),
     ) else {
         return Ok(None);
     };

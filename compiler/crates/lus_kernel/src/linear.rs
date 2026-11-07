@@ -58,18 +58,18 @@ impl Names {
     fn of<S: Terms>(kernel: &Kernel<'_, S>) -> Names {
         let builtins = kernel.signature.builtins();
         Names {
-            zero: builtins.ctor(Known::PreludeNatCtorZero),
-            successor: builtins.ctor(Known::PreludeNatCtorSucc),
-            non_negative: builtins.ctor(Known::PreludeIntCtorNonNeg),
-            negative: builtins.ctor(Known::PreludeIntCtorNeg),
-            natural_sum: builtins.global(Known::PreludeAdd),
-            natural_product: builtins.global(Known::PreludeMul),
-            natural_difference: builtins.global(Known::PreludeExactSub),
-            signed_difference: builtins.global(Known::PreludeIntDiff),
-            integer_sum: builtins.global(Known::PreludeIntAdd),
-            integer_difference: builtins.global(Known::PreludeIntSub),
-            integer_negation: builtins.global(Known::PreludeIntNeg),
-            integer_product: builtins.global(Known::PreludeIntMul),
+            zero: builtins.ctor(Known::PreludeNaturalZero),
+            successor: builtins.ctor(Known::PreludeNaturalSuccessor),
+            non_negative: builtins.ctor(Known::PreludeIntegerNonNegative),
+            negative: builtins.ctor(Known::PreludeIntegerNegative),
+            natural_sum: builtins.global(Known::PreludeNaturalSum),
+            natural_product: builtins.global(Known::PreludeNaturalProduct),
+            natural_difference: builtins.global(Known::PreludeNaturalDifference),
+            signed_difference: builtins.global(Known::PreludeSignedDifference),
+            integer_sum: builtins.global(Known::PreludeIntegerSum),
+            integer_difference: builtins.global(Known::PreludeIntegerDifference),
+            integer_negation: builtins.global(Known::PreludeIntegerNegation),
+            integer_product: builtins.global(Known::PreludeIntegerProduct),
         }
     }
 

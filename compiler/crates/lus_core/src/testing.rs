@@ -357,11 +357,11 @@ impl Builder {
         let frac = self.declare_ctor(part, "Fraction", &[w, rest], &[]);
         let builtins = self.signature.builtins_mut();
         builtins.set(Known::MemoryPart, Found::Type(part));
-        builtins.set(Known::MemoryPartCtorWhole, Found::Ctor(whole));
-        builtins.set(Known::MemoryPartCtorFrac, Found::Ctor(frac));
+        builtins.set(Known::MemoryPartWhole, Found::Ctor(whole));
+        builtins.set(Known::MemoryPartFraction, Found::Ctor(frac));
         builtins.set(Known::MemoryAbove, Found::Type(above));
-        builtins.set(Known::MemoryAboveCtorLast, Found::Ctor(last));
-        builtins.set(Known::MemoryAboveCtorMore, Found::Ctor(more));
+        builtins.set(Known::MemoryAboveLast, Found::Ctor(last));
+        builtins.set(Known::MemoryAboveMore, Found::Ctor(more));
         part
     }
 
@@ -684,11 +684,11 @@ impl Builder {
         let many = self.sort_of(SortClass::Many);
         let u64_id = self.define("u64", many, body);
         let builtins = self.signature.builtins_mut();
-        builtins.set(Known::FixedInteger, Found::Global(integer));
-        builtins.set(Known::MachineSign, Found::Type(sign));
-        builtins.set(Known::MachineSignCtorUnsigned, Found::Ctor(unsigned));
-        builtins.set(Known::MachineSignCtorSigned, Found::Ctor(signed));
-        builtins.set(Known::MachineWidth, Found::Type(width));
+        builtins.set(Known::FixedIntegersFixedInteger, Found::Global(integer));
+        builtins.set(Known::FixedIntegersSign, Found::Type(sign));
+        builtins.set(Known::FixedIntegersSignUnsigned, Found::Ctor(unsigned));
+        builtins.set(Known::FixedIntegersSignSigned, Found::Ctor(signed));
+        builtins.set(Known::FixedIntegersWidth, Found::Type(width));
         builtins.set_all(Known::WIDTHS, widths.map(Found::Ctor));
         u64_id
     }
@@ -700,9 +700,9 @@ impl Builder {
     pub fn nat_of_integers(&mut self, nat: TermId) -> GlobalId {
         let builtins = *self.signature.builtins();
         let (Some(integer), Some(unsigned), Some(width)) = (
-            builtins.global(Known::FixedInteger),
-            builtins.ctor(Known::MachineSignCtorUnsigned),
-            builtins.type_con(Known::MachineWidth),
+            builtins.global(Known::FixedIntegersFixedInteger),
+            builtins.ctor(Known::FixedIntegersSignUnsigned),
+            builtins.type_con(Known::FixedIntegersWidth),
         ) else {
             panic!("`natural` is declared after the integers");
         };
@@ -719,7 +719,11 @@ impl Builder {
 
     /// `natural(.Bits64, x)`: the call of `natural` of `fixed_integers.lus` on a `u64`.
     pub fn nat_of(&mut self, nat: GlobalId, x: TermId) -> TermId {
-        let Some(w64) = self.signature.builtins().ctor(Known::MachineWidthCtorW64) else {
+        let Some(w64) = self
+            .signature
+            .builtins()
+            .ctor(Known::FixedIntegersWidthBits64)
+        else {
             panic!("`.Bits64` is declared with the integers");
         };
         let head = self.global(nat);
@@ -790,7 +794,7 @@ impl Builder {
         let host = self.declare("Host", ty);
         let builtins = self.signature.builtins_mut();
         builtins.set(Known::PreludeList, Found::Type(list));
-        builtins.set(Known::PreludeListCtorNil, Found::Ctor(nil));
+        builtins.set(Known::PreludeListNil, Found::Ctor(nil));
         builtins.set(Known::EffectsHost, Found::Global(host));
         let nil_head = self.ctor(nil);
         let at_nil = self.app(nil_head, &[event_ty]);
@@ -971,10 +975,10 @@ impl Prelude {
 
         if binary {
             let builtins = b.signature.builtins_mut();
-            builtins.set(Known::PreludeNat, Found::Type(nat));
-            builtins.set(Known::PreludeNatCtorZero, Found::Ctor(zero));
-            builtins.set(Known::PreludeNatCtorSucc, Found::Ctor(succ));
-            builtins.set(Known::PreludeAdd, Found::Global(add));
+            builtins.set(Known::PreludeNatural, Found::Type(nat));
+            builtins.set(Known::PreludeNaturalZero, Found::Ctor(zero));
+            builtins.set(Known::PreludeNaturalSuccessor, Found::Ctor(succ));
+            builtins.set(Known::PreludeNaturalSum, Found::Global(add));
         }
 
         Prelude {
@@ -1160,16 +1164,16 @@ impl Memory {
         let cells = b.declare("cells", cells_ty);
 
         let builtins = b.signature.builtins_mut();
-        builtins.set(Known::PreludeNat, Found::Type(nat));
-        builtins.set(Known::PreludeNatCtorZero, Found::Ctor(zero));
-        builtins.set(Known::PreludeNatCtorSucc, Found::Ctor(succ));
-        builtins.set(Known::EffectsStr, Found::Global(str_type));
+        builtins.set(Known::PreludeNatural, Found::Type(nat));
+        builtins.set(Known::PreludeNaturalZero, Found::Ctor(zero));
+        builtins.set(Known::PreludeNaturalSuccessor, Found::Ctor(succ));
+        builtins.set(Known::EffectsText, Found::Global(str_type));
         builtins.set(Known::PreludeList, Found::Type(list));
-        builtins.set(Known::PreludeListCtorNil, Found::Ctor(nil));
-        builtins.set(Known::PreludeListCtorCons, Found::Ctor(cons));
+        builtins.set(Known::PreludeListNil, Found::Ctor(nil));
+        builtins.set(Known::PreludeListPrepend, Found::Ctor(cons));
         builtins.set(Known::PreludeContent, Found::Type(cell));
-        builtins.set(Known::PreludeContentCtorUninit, Found::Ctor(uninit));
-        builtins.set(Known::PreludeContentCtorInit, Found::Ctor(init));
+        builtins.set(Known::PreludeContentUninitialized, Found::Ctor(uninit));
+        builtins.set(Known::PreludeContentInitialized, Found::Ctor(init));
         builtins.set(Known::PreludeReplicate, Found::Global(replicate));
         builtins.set(Known::PreludeContents, Found::Global(cells));
 
@@ -1719,9 +1723,9 @@ impl Cells {
         let nat_succ = b.declare_ctor(nat, "Successor", &[pred], &[]);
         {
             let builtins = b.signature.builtins_mut();
-            builtins.set(Known::PreludeNat, Found::Type(nat));
-            builtins.set(Known::PreludeNatCtorZero, Found::Ctor(nat_zero));
-            builtins.set(Known::PreludeNatCtorSucc, Found::Ctor(nat_succ));
+            builtins.set(Known::PreludeNatural, Found::Type(nat));
+            builtins.set(Known::PreludeNaturalZero, Found::Ctor(nat_zero));
+            builtins.set(Known::PreludeNaturalSuccessor, Found::Ctor(nat_succ));
         }
         let part = b.parts(nat_ty);
         let part_ty = b.type_con(part);
@@ -1948,26 +1952,26 @@ impl Cells {
         let thaw = b.declare("thaw", ty);
 
         let builtins = b.signature.builtins_mut();
-        builtins.set(Known::EffectsStr, Found::Global(str_id));
+        builtins.set(Known::EffectsText, Found::Global(str_id));
         builtins.set(Known::PreludeUnit, Found::Type(unit));
-        builtins.set(Known::PreludeEq, Found::Type(eq));
+        builtins.set(Known::PreludeEqual, Found::Type(eq));
         builtins.set(Known::PreludeContent, Found::Type(content));
-        builtins.set(Known::PreludeContentCtorUninit, Found::Ctor(uninit));
-        builtins.set(Known::PreludeContentCtorInit, Found::Ctor(init));
+        builtins.set(Known::PreludeContentUninitialized, Found::Ctor(uninit));
+        builtins.set(Known::PreludeContentInitialized, Found::Ctor(init));
         builtins.set(Known::PreludeFull, Found::Type(full));
-        builtins.set(Known::PreludeFullCtorFull, Found::Ctor(full_of));
+        builtins.set(Known::PreludeFullFull, Found::Ctor(full_of));
         builtins.set(Known::PreludeSplits, Found::Global(splits));
-        builtins.set(Known::MemoryRef, Found::Global(ref_type));
+        builtins.set(Known::MemoryPointer, Found::Global(ref_type));
         builtins.set(Known::MemoryPartSum, Found::Global(part_sum));
-        builtins.set(Known::MemoryPartOf, Found::Global(part_of));
+        builtins.set(Known::MemoryPartProduct, Found::Global(part_of));
         builtins.set(Known::MemoryAccess, Found::Global(access));
         builtins.set(Known::MemoryShell, Found::Global(shell));
         builtins.set(Known::PreludeList, Found::Type(list));
-        builtins.set(Known::PreludeListCtorNil, Found::Ctor(nil));
-        builtins.set(Known::PreludeListCtorCons, Found::Ctor(cons));
+        builtins.set(Known::PreludeListNil, Found::Ctor(nil));
+        builtins.set(Known::PreludeListPrepend, Found::Ctor(cons));
         builtins.set(Known::MemoryPiece, Found::Type(piece));
-        builtins.set(Known::MemoryPieceCtorPiece, Found::Ctor(piece_of));
-        builtins.set(Known::MemoryAlloc, Found::Global(alloc));
+        builtins.set(Known::MemoryPiecePiece, Found::Ctor(piece_of));
+        builtins.set(Known::MemoryAllocation, Found::Global(alloc));
         builtins.set(Known::MemoryFrozen, Found::Global(frozen));
         builtins.set(Known::MemoryRead, Found::Global(read));
         builtins.set(Known::MemoryMoveOut, Found::Global(move_out));
@@ -1981,14 +1985,16 @@ impl Cells {
             b,
             u64: u64_id,
             u64_ty,
-            integer: known.global(Known::FixedInteger).expect(missing),
-            sign: known.type_con(Known::MachineSign).expect(missing),
+            integer: known
+                .global(Known::FixedIntegersFixedInteger)
+                .expect(missing),
+            sign: known.type_con(Known::FixedIntegersSign).expect(missing),
             signs: [
-                known.ctor(Known::MachineSignCtorUnsigned),
-                known.ctor(Known::MachineSignCtorSigned),
+                known.ctor(Known::FixedIntegersSignUnsigned),
+                known.ctor(Known::FixedIntegersSignSigned),
             ]
             .map(|ctor| ctor.expect(missing)),
-            width: known.type_con(Known::MachineWidth).expect(missing),
+            width: known.type_con(Known::FixedIntegersWidth).expect(missing),
             widths: known.ctors(Known::WIDTHS).map(|ctor| ctor.expect(missing)),
             str_ty,
             part_ty,

@@ -63,7 +63,7 @@ impl Tk {
         let refl = b.declare_ctor(eq, "Reflexivity", &[], &[left_in_refl]);
         b.signature
             .builtins_mut()
-            .set(Known::PreludeEq, Found::Type(eq));
+            .set(Known::PreludeEqual, Found::Type(eq));
         // Bool = free type { Yes, No };
         let boolean = b.declare_type_of("Bool", &[], &[], Some(Class::Many));
         let yes = b.declare_ctor(boolean, "Yes", &[], &[]);

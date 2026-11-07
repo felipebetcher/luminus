@@ -119,17 +119,17 @@ fn the_proofs_the_checker_wrote_are_accepted_and_others_are_refused() {
     assert!(proofs.len() >= 3, "{} proofs of `Filled`", proofs.len());
     let builtins = *program.signature.builtins();
     let (Some(no_array), Some(held), Some(has_array), Some(layout), Some(unit)) = (
-        builtins.global(Known::PreludeFilledNoArray),
+        builtins.global(Known::PreludeValueWithoutArrayIsFilled),
         builtins.global(Known::PreludeHeld),
         builtins.global(Known::PreludeHasArray),
         builtins.global(Known::PreludeLayoutOf),
-        builtins.ctor(Known::PreludeUnitCtorUnit),
+        builtins.ctor(Known::PreludeUnitUnit),
     ) else {
         panic!("the prelude declares the steps of `Filled`");
     };
     let (Some(eq), Some(no)) = (
-        builtins.type_con(Known::PreludeEq),
-        builtins.ctor(Known::PreludeBoolCtorNo),
+        builtins.type_con(Known::PreludeEqual),
+        builtins.ctor(Known::PreludeBoolNo),
     ) else {
         panic!("the prelude declares `Equal` and `Bool`");
     };

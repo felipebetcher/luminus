@@ -1216,7 +1216,7 @@ impl<'r> Conversion<'_, 'r> {
         let Value::TypeCon(id, args) = value else {
             return None;
         };
-        if self.cx.signature().builtins().type_con(Known::PreludeEq) != Some(*id) {
+        if self.cx.signature().builtins().type_con(Known::PreludeEqual) != Some(*id) {
             return None;
         }
         match args.as_slice() {
@@ -1256,8 +1256,8 @@ impl<'r> Conversion<'_, 'r> {
                 let builtins = *run.cx.signature().builtins();
                 Ok(match crate::eval::force_at(run.cx, *ty, at.rec)? {
                     Value::TypeCon(id, _) => {
-                        builtins.type_con(Known::PreludeNat) == Some(id)
-                            || builtins.type_con(Known::PreludeInt) == Some(id)
+                        builtins.type_con(Known::PreludeNatural) == Some(id)
+                            || builtins.type_con(Known::PreludeInteger) == Some(id)
                     }
                     _ => false,
                 })
@@ -3111,8 +3111,8 @@ impl<'r> Conversion<'_, 'r> {
     ) -> Result<Conv<'r>, CoreError> {
         let builtins = self.cx.signature().builtins();
         let (zero, succ) = (
-            builtins.ctor(Known::PreludeNatCtorZero),
-            builtins.ctor(Known::PreludeNatCtorSucc),
+            builtins.ctor(Known::PreludeNaturalZero),
+            builtins.ctor(Known::PreludeNaturalSuccessor),
         );
         if zero == Some(ctor.0) && ctor.1.is_empty() {
             return Ok(self.answer(*number == BigUint::ZERO, here.0, here.1));
@@ -3353,9 +3353,9 @@ pub fn full_cells<'r>(
 ) -> Result<Option<Value<'r>>, CoreError> {
     let builtins = *cx.signature().builtins();
     let (Some(nil), Some(cons), Some(init)) = (
-        builtins.ctor(Known::PreludeListCtorNil),
-        builtins.ctor(Known::PreludeListCtorCons),
-        builtins.ctor(Known::PreludeContentCtorInit),
+        builtins.ctor(Known::PreludeListNil),
+        builtins.ctor(Known::PreludeListPrepend),
+        builtins.ctor(Known::PreludeContentInitialized),
     ) else {
         return Ok(None);
     };

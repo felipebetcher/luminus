@@ -28,12 +28,14 @@ impl Simd {
         let mut fx = Fx::new();
         let known = *fx.b.signature.builtins();
         let missing = "the fixture declares the integer types";
-        let integer = known.global(Known::FixedInteger).expect(missing);
+        let integer = known
+            .global(Known::FixedIntegersFixedInteger)
+            .expect(missing);
         let sign_ty =
-            fx.b.type_con(known.type_con(Known::MachineSign).expect(missing));
+            fx.b.type_con(known.type_con(Known::FixedIntegersSign).expect(missing));
         let width_ty =
-            fx.b.type_con(known.type_con(Known::MachineWidth).expect(missing));
-        let unsigned = known.ctor(Known::MachineSignCtorUnsigned).expect(missing);
+            fx.b.type_con(known.type_con(Known::FixedIntegersWidth).expect(missing));
+        let unsigned = known.ctor(Known::FixedIntegersSignUnsigned).expect(missing);
         let w64 = known.ctors(Known::WIDTHS)[3].expect(missing);
         let nat = fx.nat_ty();
 
@@ -90,8 +92,8 @@ impl Simd {
         let insert = opaque("insert", 7);
 
         let builtins = fx.b.signature.builtins_mut();
-        builtins.set(Known::MachineNat, Found::Global(nat_of));
-        builtins.set(Known::MachinePattern, Found::Global(pattern));
+        builtins.set(Known::FixedIntegersNatural, Found::Global(nat_of));
+        builtins.set(Known::FixedIntegersPattern, Found::Global(pattern));
         builtins.set(Known::SimdLanes, Found::Type(lanes_type));
         builtins.set_all(Known::LANES, counts.map(Found::Ctor));
         builtins.set(Known::SimdLane, Found::Global(lane));

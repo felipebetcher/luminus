@@ -231,7 +231,7 @@ pub enum Why<'r> {
 /// # Called by
 ///
 /// `lus_elab::holes::Decide::valid_hole`,
-/// `lus_elab::holes::Decide::array_of_plain_is_plain`.
+/// `lus_elab::holes::Decide::plain_array`.
 pub fn valid_of<'r>(
     cx: &Cx<'r>,
     ty: &Value<'r>,
@@ -869,7 +869,7 @@ impl<'r> Walk<'_, 'r> {
                     [] if builtins.global(Known::PreludeByte) == Some(*id) => {
                         self.one(Need::Full(Leaf::Byte), 1, 1)
                     }
-                    [to] if builtins.global(Known::MemoryRef) == Some(*id) => {
+                    [to] if builtins.global(Known::MemoryPointer) == Some(*id) => {
                         let target = self.target(cx, to)?;
                         self.leaf(Need::Address, 8, 8, target)
                     }
@@ -902,7 +902,7 @@ impl<'r> Walk<'_, 'r> {
         let length = match force_at(cx, *length, rec)? {
             Value::Nat(number) => u64::try_from(&*number).ok(),
             Value::Ctor(id, args)
-                if cx.signature().builtins().ctor(Known::PreludeNatCtorZero) == Some(id)
+                if cx.signature().builtins().ctor(Known::PreludeNaturalZero) == Some(id)
                     && args.is_empty() =>
             {
                 Some(0)
@@ -1432,11 +1432,11 @@ impl<'r> Judge<'_, 'r> {
             }
             match force_at(self.cx, folded, 0)? {
                 Value::Ctor(id, args)
-                    if builtins.ctor(Known::PreludeListCtorNil) == Some(id) && args.len() <= 1 =>
+                    if builtins.ctor(Known::PreludeListNil) == Some(id) && args.len() <= 1 =>
                 {
                     return Ok(());
                 }
-                Value::Ctor(id, args) if builtins.ctor(Known::PreludeListCtorCons) == Some(id) => {
+                Value::Ctor(id, args) if builtins.ctor(Known::PreludeListPrepend) == Some(id) => {
                     let [_, head, tail] = args.as_ref() else {
                         return Err(CoreError::Malformed);
                     };
@@ -1493,10 +1493,12 @@ impl<'r> Judge<'_, 'r> {
         }
         let builtins = *self.cx.signature().builtins();
         match force_at(self.cx, *entry, 0)? {
-            Value::Ctor(id, _) if builtins.ctor(Known::PreludeContentCtorUninit) == Some(id) => {
+            Value::Ctor(id, _) if builtins.ctor(Known::PreludeContentUninitialized) == Some(id) => {
                 Ok(Kind::Uninit)
             }
-            Value::Ctor(id, args) if builtins.ctor(Known::PreludeContentCtorInit) == Some(id) => {
+            Value::Ctor(id, args)
+                if builtins.ctor(Known::PreludeContentInitialized) == Some(id) =>
+            {
                 match args.last() {
                     Some(byte) => self.byte(byte),
                     None => Ok(Kind::Unknown),
@@ -1523,7 +1525,7 @@ impl<'r> Judge<'_, 'r> {
                 let piece = match force_at(self.cx, *piece, 0)? {
                     Value::Nat(number) => u64::try_from(&*number).ok(),
                     Value::Ctor(id, args)
-                        if builtins.ctor(Known::PreludeNatCtorZero) == Some(id)
+                        if builtins.ctor(Known::PreludeNaturalZero) == Some(id)
                             && args.is_empty() =>
                     {
                         Some(0)
@@ -1741,7 +1743,7 @@ impl<'r> Judge<'_, 'r> {
         let is_ref = matches!(
             &forced,
             Value::Rigid(Head::Global(id, ..), _)
-                if self.cx.signature().builtins().global(Known::MemoryRef) == Some(*id)
+                if self.cx.signature().builtins().global(Known::MemoryPointer) == Some(*id)
         );
         let whole = is_ref && matches!(laid.runs.as_slice(), [only] if only.need == Need::Address);
         let mut offset = 0u64;
@@ -1865,7 +1867,7 @@ impl<'r> Judge<'_, 'r> {
                         let count = count.min(*left);
                         let uninit = matches!(
                             force_at(self.cx, *item, 0)?,
-                            Value::Ctor(id, _) if builtins.ctor(Known::PreludeContentCtorUninit) == Some(id)
+                            Value::Ctor(id, _) if builtins.ctor(Known::PreludeContentUninitialized) == Some(id)
                         );
                         if uninit {
                             into.push(run(Kind::Uninit, count.saturating_mul(each.size)));
@@ -1894,11 +1896,11 @@ impl<'r> Judge<'_, 'r> {
             }
             match force_at(self.cx, folded, 0)? {
                 Value::Ctor(id, args)
-                    if builtins.ctor(Known::PreludeListCtorNil) == Some(id) && args.len() <= 1 =>
+                    if builtins.ctor(Known::PreludeListNil) == Some(id) && args.len() <= 1 =>
                 {
                     return Ok(true);
                 }
-                Value::Ctor(id, args) if builtins.ctor(Known::PreludeListCtorCons) == Some(id) => {
+                Value::Ctor(id, args) if builtins.ctor(Known::PreludeListPrepend) == Some(id) => {
                     let [_, head, tail] = args.as_ref() else {
                         return Err(CoreError::Malformed);
                     };
@@ -1931,10 +1933,12 @@ impl<'r> Judge<'_, 'r> {
         let builtins = *self.cx.signature().builtins();
         let (elem, each) = cell;
         let kind = match force_at(self.cx, *content, 0)? {
-            Value::Ctor(id, _) if builtins.ctor(Known::PreludeContentCtorUninit) == Some(id) => {
+            Value::Ctor(id, _) if builtins.ctor(Known::PreludeContentUninitialized) == Some(id) => {
                 Kind::Uninit
             }
-            Value::Ctor(id, args) if builtins.ctor(Known::PreludeContentCtorInit) == Some(id) => {
+            Value::Ctor(id, args)
+                if builtins.ctor(Known::PreludeContentInitialized) == Some(id) =>
+            {
                 match args.last() {
                     Some(item) => return self.value_runs(elem, item, from, into, rec),
                     None => Kind::Unknown,

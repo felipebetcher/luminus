@@ -1316,7 +1316,7 @@ impl<S: Terms> Walk<'_, '_, S> {
                 }
             }
             ValueKind::Global(id, spine, ..) => {
-                if Some(*id) == builtins.global(Known::EffectsStr) && spine.is_empty() {
+                if Some(*id) == builtins.global(Known::EffectsText) && spine.is_empty() {
                     return Ok(Class4::Many);
                 }
                 self.global(cx, *id, spine)

@@ -1099,7 +1099,7 @@ fn type_of_term<S: Terms>(
         Term::Proj(base, field, _) => proj_type(kernel, cx, base, field, at),
         Term::Match(id) => match_type(kernel, cx, id, at),
         Term::Fix(id) => fix_type(kernel, cx, id, at),
-        Term::Nat(_) => match kernel.signature.builtins().type_con(Known::PreludeNat) {
+        Term::Nat(_) => match kernel.signature.builtins().type_con(Known::PreludeNatural) {
             Some(nat) => Ok(Value::new(ValueKind::TypeCon(nat, Few::new()))),
             None => Err(kernel.refuse(at, Why::Malformed)),
         },
@@ -1108,11 +1108,11 @@ fn type_of_term<S: Terms>(
         // (`lang.md` 2.11).
         Term::Str(_) => {
             let builtins = kernel.signature.builtins();
-            let Some(text) = builtins.global(Known::EffectsStr) else {
+            let Some(text) = builtins.global(Known::EffectsText) else {
                 return Err(kernel.refuse(at, Why::Malformed));
             };
             let text = Value::new(ValueKind::Global(text, Few::new(), None));
-            let Some(reference) = builtins.global(Known::MemoryRef) else {
+            let Some(reference) = builtins.global(Known::MemoryPointer) else {
                 return Err(kernel.refuse(at, Why::Malformed));
             };
             Ok(Value::new(ValueKind::Global(
@@ -1584,7 +1584,7 @@ fn ap_type<S: Terms>(
     let &[family, left, right, eq] = kernel.store.terms(range) else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
-    let Some(eq_former) = kernel.signature.builtins().type_con(Known::PreludeEq) else {
+    let Some(eq_former) = kernel.signature.builtins().type_con(Known::PreludeEqual) else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
     let erased = cx.erased();
@@ -1636,7 +1636,7 @@ fn cast_type<S: Terms>(
     let Some(parts) = eval::cast_parts(kernel.store, range) else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
-    let Some(eq) = kernel.signature.builtins().type_con(Known::PreludeEq) else {
+    let Some(eq) = kernel.signature.builtins().type_con(Known::PreludeEqual) else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
     let erased = cx.erased();
@@ -2638,14 +2638,12 @@ fn lam_type<S: Terms>(
     )))
 }
 
-/// The result that the function type `asked` gives a function of `count`
-/// binders written at `cx`, at the variables of those binders, when that
-/// result is an array type. The body of the function stands where that array
-/// is expected, so a list there is a value of it by its length (`lang.md`
-/// 2.10), which its own type never says. `None` for any other result: the
-/// type of the body is found and compared, as the type of any term is.
 /// Whether the function with this telescope and body is the value of the
 /// definition being checked: the one function with a type of its own.
+///
+/// # Cost
+///
+/// One read of the body of the global being checked.
 pub(crate) fn own_body<S: Terms>(
     kernel: &Kernel<'_, S>,
     telescope: TelescopeId,
@@ -3996,16 +3994,18 @@ fn integer_type<S: Terms>(
     }
     let builtins = kernel.signature.builtins();
     let sign = match ty.sign {
-        Sign::Unsigned => builtins.ctor(Known::MachineSignCtorUnsigned),
-        Sign::Signed => builtins.ctor(Known::MachineSignCtorSigned),
+        Sign::Unsigned => builtins.ctor(Known::FixedIntegersSignUnsigned),
+        Sign::Signed => builtins.ctor(Known::FixedIntegersSignSigned),
     };
     let width = Width::ALL
         .iter()
         .position(|width| *width == ty.width)
         .and_then(|at| builtins.ctors(Known::WIDTHS).get(at).copied().flatten());
-    let (Some(integer), Some(sign), Some(width)) =
-        (builtins.global(Known::FixedInteger), sign, width)
-    else {
+    let (Some(integer), Some(sign), Some(width)) = (
+        builtins.global(Known::FixedIntegersFixedInteger),
+        sign,
+        width,
+    ) else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
     let key = |ctor| Value::new(ValueKind::Ctor(ctor, Few::new()));

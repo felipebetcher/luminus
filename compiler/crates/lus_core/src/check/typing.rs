@@ -499,7 +499,7 @@ pub fn type_of_at<'r>(
             let id = cx
                 .signature()
                 .builtins()
-                .type_con(Known::PreludeNat)
+                .type_con(Known::PreludeNatural)
                 .ok_or(CoreError::BadId)?;
             Ok(Value::TypeCon(id, cx.region().run(Vec::new())))
         }
@@ -512,7 +512,7 @@ pub fn type_of_at<'r>(
             let id = cx
                 .signature()
                 .builtins()
-                .global(Known::EffectsStr)
+                .global(Known::EffectsText)
                 .ok_or(CoreError::BadId)?;
             let text = global_type(cx, id, next)?;
             super::tokens::ref_of(cx, text, next)
@@ -538,7 +538,7 @@ pub fn type_of_at<'r>(
             let eq = cx
                 .signature()
                 .builtins()
-                .type_con(Known::PreludeEq)
+                .type_con(Known::PreludeEqual)
                 .ok_or(CoreError::BadId)?;
             let args = cx.region().run(vec![sort, from, to]);
             of_type(cx, levels, locals, data.eq, &Value::TypeCon(eq, args), next)?;
@@ -578,7 +578,7 @@ pub fn type_of_at<'r>(
             let eq = cx
                 .signature()
                 .builtins()
-                .type_con(Known::PreludeEq)
+                .type_con(Known::PreludeEqual)
                 .ok_or(CoreError::BadId)?;
             let between = cx.region().run(vec![index, left, right]);
             of_type(
@@ -744,7 +744,7 @@ fn sized_type<'r>(
     let (Some(list_id), Some(content), Some(eq), Some(length)) = (
         builtins.type_con(Known::PreludeList),
         builtins.type_con(Known::PreludeContent),
-        builtins.type_con(Known::PreludeEq),
+        builtins.type_con(Known::PreludeEqual),
         builtins.global(Known::PreludeLength),
     ) else {
         return Err(CoreError::Malformed);
@@ -1261,7 +1261,7 @@ pub fn content_length<'r>(
     let mut rest = force_at_with(cx, *list, rec, Unfolding::No)?;
     loop {
         let tail = match &rest {
-            Value::Ctor(id, fields) if Some(*id) == builtins.ctor(Known::PreludeListCtorCons) => {
+            Value::Ctor(id, fields) if Some(*id) == builtins.ctor(Known::PreludeListPrepend) => {
                 fields.last().cloned()
             }
             _ => None,
@@ -1273,7 +1273,7 @@ pub fn content_length<'r>(
         rest = force_at_with(cx, tail, rec, Unfolding::No)?;
     }
     let of_rest = 'read: {
-        if matches!(&rest, Value::Ctor(id, _) if Some(*id) == builtins.ctor(Known::PreludeListCtorNil))
+        if matches!(&rest, Value::Ctor(id, _) if Some(*id) == builtins.ctor(Known::PreludeListNil))
         {
             break 'read Some(Value::Nat(cx.region().nat(BigUint::ZERO)));
         }
@@ -1291,7 +1291,11 @@ pub fn content_length<'r>(
             let (Some(left), Some(right)) = (left, right) else {
                 return Ok(None);
             };
-            break 'read call(cx, builtins.global(Known::PreludeAdd), vec![left, right])?;
+            break 'read call(
+                cx,
+                builtins.global(Known::PreludeNaturalSum),
+                vec![left, right],
+            )?;
         }
         if let Some(args) = args_of(builtins.global(Known::PreludeTake))
             && let [of, count, items] = args.as_ref()
@@ -1302,11 +1306,19 @@ pub fn content_length<'r>(
             let Some(all) = all else {
                 return Ok(None);
             };
-            let Some(left) = call(cx, builtins.global(Known::PreludeSub), vec![all, *count])?
+            let Some(left) = call(
+                cx,
+                builtins.global(Known::PreludeTruncatedDifference),
+                vec![all, *count],
+            )?
             else {
                 return Ok(None);
             };
-            break 'read call(cx, builtins.global(Known::PreludeSub), vec![all, left])?;
+            break 'read call(
+                cx,
+                builtins.global(Known::PreludeTruncatedDifference),
+                vec![all, left],
+            )?;
         }
         if let Some(args) = args_of(builtins.global(Known::PreludeDrop))
             && let [of, count, items] = args.as_ref()
@@ -1315,7 +1327,11 @@ pub fn content_length<'r>(
             let Some(all) = all else {
                 return Ok(None);
             };
-            break 'read call(cx, builtins.global(Known::PreludeSub), vec![all, *count])?;
+            break 'read call(
+                cx,
+                builtins.global(Known::PreludeTruncatedDifference),
+                vec![all, *count],
+            )?;
         }
         if let Some(args) = args_of(builtins.global(Known::PreludeUpdate))
             && let [of, cells, _, _] = args.as_ref()
@@ -1355,7 +1371,7 @@ pub fn content_length<'r>(
     }
     call(
         cx,
-        builtins.global(Known::PreludeAdd),
+        builtins.global(Known::PreludeNaturalSum),
         vec![Value::Nat(cx.region().nat(BigUint::from(written))), of_rest],
     )
 }
@@ -1450,7 +1466,7 @@ fn is_nat<'r>(
     let nat = cx
         .signature()
         .builtins()
-        .type_con(Known::PreludeNat)
+        .type_con(Known::PreludeNatural)
         .ok_or(CoreError::BadId)?;
     match force_at(cx, ty, rec)? {
         Value::TypeCon(id, args) if id == nat && args.is_empty() => Ok(()),
@@ -1527,7 +1543,7 @@ fn decided_equal<'r>(
     if same(cx, levels, depth, one, other, rec)? {
         return Ok(true);
     }
-    let Some(eq) = cx.signature().builtins().type_con(Known::PreludeEq) else {
+    let Some(eq) = cx.signature().builtins().type_con(Known::PreludeEqual) else {
         return Ok(false);
     };
     let mut sides = Vec::new();
@@ -1950,7 +1966,7 @@ fn equality_row<'r>(
     let Value::TypeCon(id, args) = force_at(cx, *ty, rec)? else {
         return Ok(None);
     };
-    if cx.signature().builtins().type_con(Known::PreludeEq) != Some(id) {
+    if cx.signature().builtins().type_con(Known::PreludeEqual) != Some(id) {
         return Ok(None);
     }
     let [ty, left, right] = args.as_slice() else {
@@ -2015,7 +2031,7 @@ pub fn field_type_at<'r>(
     // A proof of `Equal` that computes to a tuple has the fields of that
     // tuple, each the equality of a field of the two sides (`lang.md` 1.5).
     if let Value::TypeCon(id, args) = &forced
-        && cx.signature().builtins().type_con(Known::PreludeEq) == Some(*id)
+        && cx.signature().builtins().type_con(Known::PreludeEqual) == Some(*id)
         && let [ty, left, right] = args.as_slice()
     {
         return match crate::equality::field_of_eq(cx, base, (ty, left, right), field, next)? {
@@ -2655,7 +2671,10 @@ fn fields_of_the_value<'r>(
     applied: &Value<'r>,
     rec: u32,
 ) -> Result<(), CoreError> {
-    let succ = cx.signature().builtins().ctor(Known::PreludeNatCtorSucc);
+    let succ = cx
+        .signature()
+        .builtins()
+        .ctor(Known::PreludeNaturalSuccessor);
     let pairs: Vec<(Value, Value)> = match (force_at(cx, *scrutinee, rec)?, applied) {
         (Value::Tuple(_, given), Value::Tuple(_, bound)) if given.len() == bound.len() => {
             bound.iter().cloned().zip(given.iter().cloned()).collect()
@@ -2757,7 +2776,7 @@ fn branch_hypotheses<'r>(
         .telescope(hypotheses)
         .ok_or(CoreError::BadId)?
         .to_vec();
-    let Some(eq) = cx.signature().builtins().type_con(Known::PreludeEq) else {
+    let Some(eq) = cx.signature().builtins().type_con(Known::PreludeEqual) else {
         if binders.is_empty() {
             return Ok(());
         }
@@ -3244,11 +3263,11 @@ fn split<'r>(
         }
         (Value::Nat(number), Value::Ctor(id, args))
         | (Value::Ctor(id, args), Value::Nat(number))
-            if builtins.ctor(Known::PreludeNatCtorSucc) == Some(*id) =>
+            if builtins.ctor(Known::PreludeNaturalSuccessor) == Some(*id) =>
         {
             let (Some(before), Some(nat), [inner]) = (
                 nat::pred(number),
-                builtins.type_con(Known::PreludeNat),
+                builtins.type_con(Known::PreludeNatural),
                 args.as_ref(),
             ) else {
                 return Ok(None);

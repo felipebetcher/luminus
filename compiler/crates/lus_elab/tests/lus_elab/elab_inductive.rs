@@ -389,10 +389,12 @@ fn an_implicit_field_given_by_name_is_taken() {
     assert_eq!(out.codes(), Vec::<String>::new());
     // Nothing gives the binding a type, so `k` is written where nothing
     // else finds it (`lang.md` 2.3), and the field written by name keeps
-    // the term the source wrote.
+    // the term the source wrote. The type of the binding is met after that
+    // field, which its index names (`lang.md` 3.4), so it reads the index
+    // computed.
     assert_eq!(
         out.dump,
-        "x : NaturalAtMost(0, Successor(0))\nx = LessOrEqualStep(0, Zero, LessOrEqualReflexive(0))\n"
+        "x : NaturalAtMost(0, 1)\nx = LessOrEqualStep(0, Zero, LessOrEqualReflexive(0))\n"
     );
 }
 
@@ -864,17 +866,23 @@ fn the_builtin_types_and_constructors_are_read_by_the_names_of_the_prelude() {
     assert!(run.diagnostics().is_empty(), "{:?}", run.diagnostics());
     let known = *run.ctx().cx().signature().builtins();
     for (name, set) in [
-        ("zero", known.ctor(Known::PreludeNatCtorZero).is_some()),
-        ("successor", known.ctor(Known::PreludeNatCtorSucc).is_some()),
-        ("accessible", known.ctor(Known::PreludeAccCtorAcc).is_some()),
+        ("zero", known.ctor(Known::PreludeNaturalZero).is_some()),
+        (
+            "successor",
+            known.ctor(Known::PreludeNaturalSuccessor).is_some(),
+        ),
+        (
+            "accessible",
+            known.ctor(Known::PreludeAccessibleAccessible).is_some(),
+        ),
         ("content", known.type_con(Known::PreludeContent).is_some()),
         (
             "uninit",
-            known.ctor(Known::PreludeContentCtorUninit).is_some(),
+            known.ctor(Known::PreludeContentUninitialized).is_some(),
         ),
         (
             "before_last",
-            known.ctor(Known::PreludeContentCtorInit).is_some(),
+            known.ctor(Known::PreludeContentInitialized).is_some(),
         ),
         ("unit", known.type_con(Known::PreludeUnit).is_some()),
     ] {

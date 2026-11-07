@@ -92,10 +92,10 @@ pub fn proof<'r>(
     let builtins = *cx.signature().builtins();
     let (Some(full), Some(full_of), Some(init), Some(held), Some(sym), Some(cast)) = (
         builtins.type_con(Known::PreludeFull),
-        builtins.ctor(Known::PreludeFullCtorFull),
-        builtins.ctor(Known::PreludeContentCtorInit),
+        builtins.ctor(Known::PreludeFullFull),
+        builtins.ctor(Known::PreludeContentInitialized),
         builtins.type_con(Known::PreludeContent),
-        builtins.global(Known::PreludeSym),
+        builtins.global(Known::PreludeSymmetry),
         builtins.global(Known::PreludeCast),
     ) else {
         return Ok(None);

@@ -49,8 +49,8 @@ impl Repeats {
         let builtins = *m.fx.b.signature.builtins();
         let (Some(replicate), Some(init), Some(eq)) = (
             builtins.global(Known::PreludeReplicate),
-            builtins.ctor(Known::PreludeContentCtorInit),
-            builtins.type_con(Known::PreludeEq),
+            builtins.ctor(Known::PreludeContentInitialized),
+            builtins.type_con(Known::PreludeEqual),
         ) else {
             panic!("the fixture has replicate, Content and Equal");
         };

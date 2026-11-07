@@ -2357,8 +2357,8 @@ fn list_value<'r>(
 ) -> Result<Value<'r>, CoreError> {
     let builtins = cx.signature.builtins();
     let (Some(nil), Some(cons)) = (
-        builtins.ctor(Known::PreludeListCtorNil),
-        builtins.ctor(Known::PreludeListCtorCons),
+        builtins.ctor(Known::PreludeListNil),
+        builtins.ctor(Known::PreludeListPrepend),
     ) else {
         return Err(CoreError::Malformed);
     };
@@ -2611,10 +2611,10 @@ fn ctor_value<'r>(
         return Err(CoreError::Malformed);
     }
     let builtins = cx.signature.builtins();
-    if builtins.ctor(Known::PreludeNatCtorZero) == Some(id) && args.is_empty() {
+    if builtins.ctor(Known::PreludeNaturalZero) == Some(id) && args.is_empty() {
         return Ok(Value::Nat(cx.region().nat(BigUint::ZERO)));
     }
-    if builtins.ctor(Known::PreludeNatCtorSucc) == Some(id)
+    if builtins.ctor(Known::PreludeNaturalSuccessor) == Some(id)
         && let [only] = args.as_ref()
         && let Some(value) = closed_number(cx, *only, depth)?
     {
@@ -2671,11 +2671,11 @@ fn closed_number<'r>(
         match force_at_with(cx, current, step, Unfolding::No)? {
             Value::Nat(number) => return Ok(Some(nat::add(&number, &layers))),
             Value::Ctor(id, args)
-                if builtins.ctor(Known::PreludeNatCtorZero) == Some(id) && args.is_empty() =>
+                if builtins.ctor(Known::PreludeNaturalZero) == Some(id) && args.is_empty() =>
             {
                 return Ok(Some(layers));
             }
-            Value::Ctor(id, args) if builtins.ctor(Known::PreludeNatCtorSucc) == Some(id) => {
+            Value::Ctor(id, args) if builtins.ctor(Known::PreludeNaturalSuccessor) == Some(id) => {
                 match args.as_ref() {
                     [only] => {
                         layers = nat::add(&layers, &BigUint::from(1u32));
@@ -3939,23 +3939,23 @@ impl Rule {
     fn of(known: Known) -> Option<Rule> {
         Some(match known {
             Known::PreludeLayoutOf => Rule::LayoutOf,
-            Known::PreludeRep => Rule::Rep,
-            Known::PreludeAdd => Rule::Add,
-            Known::PreludeSub => Rule::Sub,
-            Known::PreludeMul => Rule::Mul,
-            Known::PreludeDiv => Rule::Div,
-            Known::PreludeRem => Rule::Rem,
-            Known::PreludeIntDiff => Rule::IntDiff,
-            Known::PreludeLe => Rule::AtMost,
-            Known::PreludeLt => Rule::Below,
+            Known::PreludeRepOf => Rule::Rep,
+            Known::PreludeNaturalSum => Rule::Add,
+            Known::PreludeTruncatedDifference => Rule::Sub,
+            Known::PreludeNaturalProduct => Rule::Mul,
+            Known::PreludeNaturalTotalQuotient => Rule::Div,
+            Known::PreludeNaturalTotalRemainder => Rule::Rem,
+            Known::PreludeSignedDifference => Rule::IntDiff,
+            Known::PreludeNaturalLessOrEqual => Rule::AtMost,
+            Known::PreludeNaturalLess => Rule::Below,
             Known::PreludeHalf => Rule::Half,
-            Known::PreludePow2 => Rule::Pow2,
+            Known::PreludePowerOfTwo => Rule::Pow2,
             Known::PreludeLength => Rule::Length,
             Known::PreludeContentAt => Rule::ContentAt,
             Known::PreludeContents => Rule::Contents,
             Known::BytesLowByte => Rule::LowByte,
-            Known::MachineNat => Rule::MachineNat,
-            Known::MachineInt => Rule::MachineInt,
+            Known::FixedIntegersNatural => Rule::MachineNat,
+            Known::FixedIntegersInteger => Rule::MachineInt,
             Known::FloatsBitsOf => Rule::BitsOf,
             Known::SimdLane => Rule::Lane,
             _ => match Builtins::computed_of(known)? {
@@ -3978,7 +3978,7 @@ impl Rule {
 ///
 /// # Mirrors
 ///
-/// `lus_kernel` computes the orders of two closed numbers when it reduces
+/// The kernel computes the orders of two closed numbers when it reduces
 /// their call, and keeps the call otherwise (`lang.md` 2.11).
 ///
 /// # Called by
@@ -4054,7 +4054,7 @@ fn offset_of<'r>(
     depth: u32,
 ) -> Result<(Option<Value<'r>>, BigUint), CoreError> {
     let builtins = cx.signature.builtins();
-    let add = builtins.global(Known::PreludeAdd);
+    let add = builtins.global(Known::PreludeNaturalSum);
     let mut offset = BigUint::ZERO;
     let mut current = value;
     if depth >= MAX_DEPTH {
@@ -4067,11 +4067,13 @@ fn offset_of<'r>(
         match force_at_with(cx, current, step, Unfolding::No)? {
             Value::Nat(number) => return Ok((None, nat::add(number.get(), &offset))),
             Value::Ctor(made, args)
-                if builtins.ctor(Known::PreludeNatCtorZero) == Some(made) && args.is_empty() =>
+                if builtins.ctor(Known::PreludeNaturalZero) == Some(made) && args.is_empty() =>
             {
                 return Ok((None, offset));
             }
-            Value::Ctor(made, args) if builtins.ctor(Known::PreludeNatCtorSucc) == Some(made) => {
+            Value::Ctor(made, args)
+                if builtins.ctor(Known::PreludeNaturalSuccessor) == Some(made) =>
+            {
                 let [only] = args.as_ref() else {
                     return Ok((Some(current), offset));
                 };
@@ -4112,7 +4114,7 @@ fn with_offset<'r>(
     if *offset == BigUint::ZERO {
         return Ok(base);
     }
-    let Some(add) = cx.signature.builtins().global(Known::PreludeAdd) else {
+    let Some(add) = cx.signature.builtins().global(Known::PreludeNaturalSum) else {
         return Err(CoreError::BadId);
     };
     let sum = global_value(cx, add, crate::value::Levels::empty())?;
@@ -4256,8 +4258,8 @@ fn rule_call<'r>(
         // too (`lang.md` 2.11): its body peels one unit of each at a time.
         Rule::IntDiff => {
             let (Some(non_neg), Some(neg)) = (
-                builtins.ctor(Known::PreludeIntCtorNonNeg),
-                builtins.ctor(Known::PreludeIntCtorNeg),
+                builtins.ctor(Known::PreludeIntegerNonNegative),
+                builtins.ctor(Known::PreludeIntegerNegative),
             ) else {
                 return Ok(None);
             };
@@ -4298,7 +4300,7 @@ fn rule_call<'r>(
         }
         Rule::ContentAt => {
             let ([elem, cells, index], Some(uninit)) =
-                (args, builtins.ctor(Known::PreludeContentCtorUninit))
+                (args, builtins.ctor(Known::PreludeContentUninitialized))
             else {
                 return Ok(None);
             };
@@ -4317,7 +4319,7 @@ fn rule_call<'r>(
             let ([elem, items], Some(content), Some(init), Some(replicate)) = (
                 args,
                 builtins.type_con(Known::PreludeContent),
-                builtins.ctor(Known::PreludeContentCtorInit),
+                builtins.ctor(Known::PreludeContentInitialized),
                 builtins.global(Known::PreludeReplicate),
             ) else {
                 return Ok(None);
@@ -4351,13 +4353,13 @@ fn rule_call<'r>(
                 match force_at(cx, current, depth)? {
                     Value::Nat(number) => break nat::add(&number, &layers),
                     Value::Ctor(id, args)
-                        if builtins.ctor(Known::PreludeNatCtorZero) == Some(id)
+                        if builtins.ctor(Known::PreludeNaturalZero) == Some(id)
                             && args.is_empty() =>
                     {
                         break layers;
                     }
                     Value::Ctor(id, args)
-                        if builtins.ctor(Known::PreludeNatCtorSucc) == Some(id)
+                        if builtins.ctor(Known::PreludeNaturalSuccessor) == Some(id)
                             && args.len() == 1 =>
                     {
                         layers = nat::add(&layers, &BigUint::from(1u32));
@@ -4396,8 +4398,8 @@ fn rule_call<'r>(
             // Every integer has one spelling: `.NonNegative(n)`, and `.Negative(n - 1)`
             // for `-n`.
             let (Some(non_neg), Some(neg)) = (
-                builtins.ctor(Known::PreludeIntCtorNonNeg),
-                builtins.ctor(Known::PreludeIntCtorNeg),
+                builtins.ctor(Known::PreludeIntegerNonNegative),
+                builtins.ctor(Known::PreludeIntegerNegative),
             ) else {
                 return Ok(None);
             };
@@ -4441,7 +4443,7 @@ fn lane_call<'r>(
         builtins.global(Known::SimdLane),
         builtins.global(Known::SimdSplat),
         builtins.global(Known::SimdInsert),
-        builtins.global(Known::MachinePattern),
+        builtins.global(Known::FixedIntegersPattern),
     ) else {
         return Ok(None);
     };
@@ -4646,10 +4648,18 @@ fn float_call<'r>(
         | FloatOp::LessEqual
         | FloatOp::Equal
         | FloatOp::NotEqual => {
-            let Some((precision, bits)) = floats(cx)? else {
+            if floats(cx)?.is_none() {
+                return Ok(None);
+            }
+            // The claim is the one `floats.lus` states, computed at the
+            // literals (`lang.md` 2.11, 3.1).
+            let ty = result()?;
+            let Some(claim) =
+                two_ctors(cx, &ty).and_then(|(_, _, applied)| applied.first().cloned())
+            else {
                 return Ok(None);
             };
-            let Some(holds) = crate::float::decide(op, precision, &bits) else {
+            let Some(holds) = crate::closed::decide(cx, claim, depth)? else {
                 return Ok(None);
             };
             let equations = cx.signature.builtins().equations();
@@ -5337,7 +5347,7 @@ pub(crate) fn refl_of<'r>(
     let Value::TypeCon(id, applied) = force_at(cx, *ty, depth)? else {
         return Ok(None);
     };
-    if builtins.type_con(Known::PreludeEq) != Some(id) {
+    if builtins.type_con(Known::PreludeEqual) != Some(id) {
         return Ok(None);
     }
     let decl = cx.signature.type_con(id).ok_or(CoreError::BadId)?;
@@ -5398,7 +5408,7 @@ fn tuple_with_refl<'r>(
             .fold(closure.env, |env, value| env.push(cx.region(), *value));
         if let Value::TypeCon(id, applied) = force_at(cx, eval_at(cx, &env, head, depth)?, depth)?
             && applied.is_empty()
-            && cx.signature.builtins().type_con(Known::PreludeEq) == Some(id)
+            && cx.signature.builtins().type_con(Known::PreludeEqual) == Some(id)
         {
             let decl = cx.signature.type_con(id).ok_or(CoreError::BadId)?;
             let params = cx.store.telescope_len(decl.params) as usize;
@@ -5675,9 +5685,9 @@ pub fn match_value<'r>(
         Value::Nat(value) => {
             let builtins = cx.signature.builtins();
             let (ctor, fields) = match nat::pred(&value) {
-                None => (builtins.ctor(Known::PreludeNatCtorZero), Vec::new()),
+                None => (builtins.ctor(Known::PreludeNaturalZero), Vec::new()),
                 Some(before) => (
-                    builtins.ctor(Known::PreludeNatCtorSucc),
+                    builtins.ctor(Known::PreludeNaturalSuccessor),
                     vec![Value::Nat(cx.region().nat(before))],
                 ),
             };

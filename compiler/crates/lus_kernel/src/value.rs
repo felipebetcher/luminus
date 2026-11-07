@@ -1474,7 +1474,7 @@ impl Env {
     /// # Called by
     ///
     /// `crate::forms::occurring_in`, `crate::conv::envs`,
-    /// `crate::arith::Fraction::whole`.
+    /// `crate::arith::Frac::whole`.
     pub fn values(&self) -> Vec<Value> {
         let mut out = Vec::with_capacity(self.len() as usize);
         let mut at = self;

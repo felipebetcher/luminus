@@ -77,7 +77,7 @@ impl Hand {
         // qualified name (`lang.md` 5).
         b.signature
             .builtins_mut()
-            .set(Known::FixedInteger, Found::Global(integer));
+            .set(Known::FixedIntegersFixedInteger, Found::Global(integer));
         let names = BTreeMap::from([(integer, "fixed_integers.FixedInteger".to_string())]);
         Hand {
             b,

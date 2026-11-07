@@ -104,7 +104,7 @@ fn named_cells<'r>(
     let (Some(contents), Some(content), Some(init), Some(replicate)) = (
         builtins.global(Known::PreludeContents),
         builtins.type_con(Known::PreludeContent),
-        builtins.ctor(Known::PreludeContentCtorInit),
+        builtins.ctor(Known::PreludeContentInitialized),
         builtins.global(Known::PreludeReplicate),
     ) else {
         return Ok(None);
@@ -130,8 +130,8 @@ fn named_cells<'r>(
     let list = force_at(cx, *value, depth)?;
     let of = match &list {
         Value::Ctor(id, args)
-            if Some(*id) == builtins.ctor(Known::PreludeListCtorCons)
-                || Some(*id) == builtins.ctor(Known::PreludeListCtorNil) =>
+            if Some(*id) == builtins.ctor(Known::PreludeListPrepend)
+                || Some(*id) == builtins.ctor(Known::PreludeListNil) =>
         {
             args.first().cloned()
         }
@@ -170,7 +170,7 @@ fn named_items<'r>(
     list: &Value<'r>,
     depth: u32,
 ) -> Result<Value<'r>, CoreError> {
-    let Some(cons) = cx.signature().builtins().ctor(Known::PreludeListCtorCons) else {
+    let Some(cons) = cx.signature().builtins().ctor(Known::PreludeListPrepend) else {
         return Ok(*list);
     };
     if !may_hold_an_array(cx, elem, depth)? {

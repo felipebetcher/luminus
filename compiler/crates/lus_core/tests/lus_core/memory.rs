@@ -290,7 +290,7 @@ fn nat_eq(s: &mut Setup, left: TermId, right: TermId) -> TermId {
     s.m.b
         .signature
         .builtins_mut()
-        .set(Known::PreludeEq, Found::Type(eq));
+        .set(Known::PreludeEqual, Found::Type(eq));
     let head = s.m.b.type_con(eq);
     s.m.b.app(head, &[s.m.nat_ty, left, right])
 }

@@ -517,7 +517,7 @@ fn where_an_address_is_a_value_a_zero_function_that_gives_one_is_erased() {
     let ref_type = s.b.declare("Pointer", ref_ty);
     s.b.signature
         .builtins_mut()
-        .set(Known::MemoryRef, Found::Global(ref_type));
+        .set(Known::MemoryPointer, Found::Global(ref_type));
     let x = s.b.written(Written::None, "x", s.num);
     let ty = s.b.pi_of(&[x], s.num, PiClass::Zero);
     let at_cell = s.b.declare("at_cell", ty);

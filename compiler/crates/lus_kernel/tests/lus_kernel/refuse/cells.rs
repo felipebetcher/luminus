@@ -55,14 +55,14 @@ impl Mem {
         let replicate = fx.declare("replicate", replicate_ty, None, GlobalKind::Extern, false);
 
         let builtins = fx.b.signature.builtins_mut();
-        builtins.set(Known::EffectsStr, Found::Global(str_ty));
+        builtins.set(Known::EffectsText, Found::Global(str_ty));
         builtins.set(Known::PreludeList, Found::Type(list));
-        builtins.set(Known::PreludeListCtorNil, Found::Ctor(nil));
-        builtins.set(Known::PreludeListCtorCons, Found::Ctor(cons));
+        builtins.set(Known::PreludeListNil, Found::Ctor(nil));
+        builtins.set(Known::PreludeListPrepend, Found::Ctor(cons));
         builtins.set(Known::PreludeReplicate, Found::Global(replicate));
         let (Some(init), Some(uninit), Some(unit_ty)) = (
-            builtins.ctor(Known::PreludeContentCtorInit),
-            builtins.ctor(Known::PreludeContentCtorUninit),
+            builtins.ctor(Known::PreludeContentInitialized),
+            builtins.ctor(Known::PreludeContentUninitialized),
             builtins.type_con(Known::PreludeUnit),
         ) else {
             panic!("the fixture has Content and Unit");

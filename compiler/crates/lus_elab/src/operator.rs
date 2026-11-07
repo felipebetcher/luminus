@@ -165,7 +165,7 @@ pub fn string<'r>(
     let Expr::Str(span) = ctx.expr(expr) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
-    let Some(global) = ctx.cx().signature().builtins().global(Known::EffectsStr) else {
+    let Some(global) = ctx.cx().signature().builtins().global(Known::EffectsText) else {
         return Err(unknown_builtin(
             ctx.expr_loc(expr),
             "Text",

@@ -222,14 +222,7 @@ pub fn check_tuple<'r>(
         ));
     };
     let binders = Binders::of(&closure);
-    // A tuple the checker writes, as between the parts of an async function,
-    // stands at text that is not its own (`lang.md` 2.5).
-    let whole = ctx.expr_loc(expr);
-    let source = ctx.session().sources.text(whole.file);
-    let made = !crate::edits::written_in_order(ctx, &written)
-        || !source
-            .get(whole.span.range())
-            .is_some_and(|text| text.starts_with('('));
+    let made = ctx.is_made(expr);
     let matched = match_tuple(
         ctx,
         class,

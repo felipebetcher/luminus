@@ -696,7 +696,7 @@ impl<'f> Walk<'f> {
                     };
                 }
                 let parted = [
-                    builtins.global(Known::MemoryAlloc),
+                    builtins.global(Known::MemoryAllocation),
                     builtins.global(Known::InvariantStake),
                     builtins.global(Known::AtomicSeen),
                     builtins.global(Known::MemoryShell),
@@ -764,7 +764,7 @@ impl<'f> Walk<'f> {
                     let bound = whnf(kernel, bound)?;
                     match bound.kind() {
                         ValueKind::Ctor(ctor, fields)
-                            if Some(*ctor) == builtins.ctor(Known::InvariantBoundCtorAt) =>
+                            if Some(*ctor) == builtins.ctor(Known::InvariantBoundAt) =>
                         {
                             if let [level] = fields.as_slice() {
                                 self.bounds.push((cx.clone(), level.clone()));
@@ -1180,7 +1180,11 @@ fn depth_at_most<S: Terms>(
 
 /// `n` when `value` is `.Successor(n)`, a constructor or a number above zero.
 fn succ_of<S: Terms>(kernel: &mut Kernel<'_, S>, value: &Value) -> Result<Option<Value>, Refusal> {
-    let Some(succ) = kernel.signature.builtins().ctor(Known::PreludeNatCtorSucc) else {
+    let Some(succ) = kernel
+        .signature
+        .builtins()
+        .ctor(Known::PreludeNaturalSuccessor)
+    else {
         return Ok(None);
     };
     let normal = whnf(kernel, value)?;

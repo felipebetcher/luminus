@@ -46,7 +46,7 @@ pub fn addresses_are_values<'r>(ctx: &Ctx<'_, 'r>) -> bool {
     ctx.cx()
         .signature()
         .builtins()
-        .global(Known::MemoryRef)
+        .global(Known::MemoryPointer)
         .is_some()
 }
 
@@ -260,8 +260,8 @@ pub fn has_the_length<'r>(
     }
     let builtins = *ctx.cx().signature().builtins();
     let (Some(eq), Some(nat), Some(length)) = (
-        builtins.type_con(Known::PreludeEq),
-        builtins.type_con(Known::PreludeNat),
+        builtins.type_con(Known::PreludeEqual),
+        builtins.type_con(Known::PreludeNatural),
         builtins.global(Known::PreludeLength),
     ) else {
         return Ok(Length::Unknown);
@@ -350,8 +350,8 @@ pub fn sized_meta<'r>(
     };
     let builtins = *ctx.cx().signature().builtins();
     let (Some(eq), Some(nat), Some(length), Some(content)) = (
-        builtins.type_con(Known::PreludeEq),
-        builtins.type_con(Known::PreludeNat),
+        builtins.type_con(Known::PreludeEqual),
+        builtins.type_con(Known::PreludeNatural),
         builtins.global(Known::PreludeLength),
         builtins.type_con(Known::PreludeContent),
     ) else {
@@ -402,8 +402,8 @@ pub fn left_out_with_length<'r>(
     };
     let builtins = *ctx.cx().signature().builtins();
     let (Some(eq), Some(nat), Some(length), Some(content)) = (
-        builtins.type_con(Known::PreludeEq),
-        builtins.type_con(Known::PreludeNat),
+        builtins.type_con(Known::PreludeEqual),
+        builtins.type_con(Known::PreludeNatural),
         builtins.global(Known::PreludeLength),
         builtins.type_con(Known::PreludeContent),
     ) else {
@@ -520,7 +520,12 @@ pub(crate) fn opened_back<'r>(
     held: &Value<'r>,
     origin: Origin,
 ) -> Elab<'r, Option<TermId>> {
-    let Some(sym) = ctx.cx().signature().builtins().global(Known::PreludeSym) else {
+    let Some(sym) = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .global(Known::PreludeSymmetry)
+    else {
         return Ok(None);
     };
     let openings = ctx.memory().opened.clone();
@@ -1329,7 +1334,7 @@ fn ends<'r>(
             .cx()
             .signature()
             .builtins()
-            .ctor(Known::PreludeContentCtorUninit)
+            .ctor(Known::PreludeContentUninitialized)
             .ok_or(ElabError::Core(CoreError::BadId))?;
         let empty = Value::Ctor(uninit, ctx.cx().region().run(vec![cell.ty]));
         let checkpoint = ctx.checkpoint();
@@ -1529,7 +1534,7 @@ pub(crate) fn is_uninit<'r>(ctx: &Ctx<'_, 'r>, content: &Value<'r>) -> Elab<'r, 
         .cx()
         .signature()
         .builtins()
-        .ctor(Known::PreludeContentCtorUninit);
+        .ctor(Known::PreludeContentUninitialized);
     Ok(matches!(ctx.force(content)?, Value::Ctor(id, _) if Some(id) == uninit))
 }
 
@@ -1542,7 +1547,7 @@ pub(crate) fn held_value<'r>(
         .cx()
         .signature()
         .builtins()
-        .ctor(Known::PreludeContentCtorInit);
+        .ctor(Known::PreludeContentInitialized);
     Ok(match ctx.force(content)? {
         Value::Ctor(id, args) if Some(id) == init => args.get(1).cloned(),
         _ => None,
@@ -1993,7 +1998,10 @@ fn branch_constructor<'r>(
     variant: &Value<'r>,
 ) -> Elab<'r, Option<lus_core::ids::CtorId>> {
     let (Some(eq), Value::TypeCon(of, _)) = (
-        ctx.cx().signature().builtins().type_con(Known::PreludeEq),
+        ctx.cx()
+            .signature()
+            .builtins()
+            .type_con(Known::PreludeEqual),
         ctx.force(variant)?,
     ) else {
         return Ok(None);
@@ -2081,7 +2089,7 @@ pub(crate) fn place_of_match<'r>(
     let builtins = *ctx.cx().signature().builtins();
     let (Some(access), Some(init), Some(part_ty)) = (
         builtins.global(Known::MemoryAccess),
-        builtins.ctor(Known::PreludeContentCtorInit),
+        builtins.ctor(Known::PreludeContentInitialized),
         builtins.type_con(Known::MemoryPart),
     ) else {
         return Err(ElabError::Core(CoreError::BadId));
@@ -2457,7 +2465,7 @@ fn materialized<'r>(
         "index",
     )?;
     crate::tokens::settle_statement(ctx, floor)?;
-    let name = ctx.made_name(&format!("{}.ref", place.text));
+    let name = ctx.made_name(&format!("{}.pointer", place.text));
     let at_ty = ref_of(ctx, place.cell)?;
     with_tuple(
         ctx,
@@ -2505,7 +2513,7 @@ fn erased_element<'r>(
     let builtins = *ctx.cx().signature().builtins();
     let (Some(at_cell), Some(lt)) = (
         builtins.global(Known::MemoryAtCell),
-        builtins.global(Known::PreludeLt),
+        builtins.global(Known::PreludeNaturalLess),
     ) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
@@ -2660,7 +2668,12 @@ pub(crate) fn with_tuple<'r>(
             names.push(field_name);
             levels.push(level);
         }
-        let hypotheses = match ctx.cx().signature().builtins().type_con(Known::PreludeEq) {
+        let hypotheses = match ctx
+            .cx()
+            .signature()
+            .builtins()
+            .type_con(Known::PreludeEqual)
+        {
             Some(eq) => {
                 let tuple = Value::Tuple(
                     Lazy::ready(ctx.cx().region(), ty),
@@ -2884,9 +2897,9 @@ fn known_at_index<'r>(
 ) -> Elab<'r, TermId> {
     let builtins = *ctx.cx().signature().builtins();
     let (Some(eq), Some(trans), Some(init), Some(content)) = (
-        builtins.type_con(Known::PreludeEq),
-        builtins.global(Known::PreludeTrans),
-        builtins.ctor(Known::PreludeContentCtorInit),
+        builtins.type_con(Known::PreludeEqual),
+        builtins.global(Known::PreludeTransitivity),
+        builtins.ctor(Known::PreludeContentInitialized),
         builtins.type_con(Known::PreludeContent),
     ) else {
         return rest(ctx);
@@ -3028,11 +3041,7 @@ fn full<'r>(ctx: &mut Ctx<'_, 'r>, made: &Applied<'r>, text: &str, origin: Origi
     if let Value::TypeCon(_, args) = ctx.force(&goal)?
         && let [cell, content] = args.as_ref()
         && let Some(value) = held_value(ctx, content)?
-        && let Some(full_of) = ctx
-            .cx()
-            .signature()
-            .builtins()
-            .ctor(Known::PreludeFullCtorFull)
+        && let Some(full_of) = ctx.cx().signature().builtins().ctor(Known::PreludeFullFull)
     {
         let (cell, content) = (*cell, *content);
         let _ = content;
@@ -3258,11 +3267,11 @@ fn full_in_hand<'r>(
         Some(length),
     ) = (
         builtins.type_con(Known::PreludeFull),
-        builtins.global(Known::PreludeFilledAt),
+        builtins.global(Known::PreludeContentOfFilledCellsIsFull),
         builtins.global(Known::PreludeContentAt),
         builtins.type_con(Known::PreludeContent),
         builtins.global(Known::PreludeFilled),
-        builtins.global(Known::PreludeLt),
+        builtins.global(Known::PreludeNaturalLess),
         builtins.global(Known::PreludeLength),
     )
     else {
@@ -3432,7 +3441,7 @@ fn side_not_full_by_case<'r>(
         .cx()
         .signature()
         .builtins()
-        .ctor(Known::PreludeContentCtorInit)
+        .ctor(Known::PreludeContentInitialized)
     else {
         return Ok(None);
     };
@@ -3466,7 +3475,7 @@ fn side_not_full_by_case<'r>(
         // A field of the case is no local here: the content that names one
         // is not shown.
         let shown = match crate::block::settled(ctx, &there, ctx.depth(), 0)? {
-            _ if is_uninit(ctx, &there)? => ".Uninit".to_string(),
+            _ if is_uninit(ctx, &there)? => ".Uninitialized".to_string(),
             Some(_) => ctx.show(&there, &names),
             None => "not known".to_string(),
         };
@@ -3555,8 +3564,8 @@ fn side_not_full<'r>(
     let mut counterexample = None;
     if let (Some((left, right, holds)), Some(eq), Some(nat), Some(not)) = (
         cases.last(),
-        builtins.type_con(Known::PreludeEq),
-        builtins.type_con(Known::PreludeNat),
+        builtins.type_con(Known::PreludeEqual),
+        builtins.type_con(Known::PreludeNatural),
         builtins.global(Known::PreludeNot),
     ) {
         let nat = Value::TypeCon(nat, ctx.cx().region().run(Vec::new()));
@@ -3647,7 +3656,7 @@ fn length_of_cells<'r>(
         .cx()
         .signature()
         .builtins()
-        .global(Known::PreludeArrayLen)
+        .global(Known::PreludeArrayLength)
     else {
         return Ok(Vec::new());
     };
@@ -3676,7 +3685,7 @@ fn length_of_cells<'r>(
     let builtins = *ctx.cx().signature().builtins();
     if let (Some(update), Some(length_update), [elem, _, cells]) = (
         builtins.global(Known::PreludeUpdate),
-        builtins.global(Known::PreludeLengthUpdate),
+        builtins.global(Known::PreludeUpdateKeepsLength),
         args.as_slice(),
     ) {
         let mut current = *cells;
@@ -3803,7 +3812,11 @@ fn knowing<'r>(
     let Some(ty) = ctx.local_at(same).map(|local| local.ty) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
-    let eq = ctx.cx().signature().builtins().type_con(Known::PreludeEq);
+    let eq = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .type_con(Known::PreludeEqual);
     let refl = match ctx.force(&ty)? {
         Value::TypeCon(id, _) if Some(id) == eq => {
             ctx.cx()
@@ -4029,11 +4042,11 @@ impl<'r> Write<'r> {
         let origin = self.origin;
         let forget_at = builtins.global(Known::MemoryForgetAt);
         let (Some(nat), Some(init), Some(uninit), Some(update), Some(update_update)) = (
-            builtins.type_con(Known::PreludeNat),
-            builtins.ctor(Known::PreludeContentCtorInit),
-            builtins.ctor(Known::PreludeContentCtorUninit),
+            builtins.type_con(Known::PreludeNatural),
+            builtins.ctor(Known::PreludeContentInitialized),
+            builtins.ctor(Known::PreludeContentUninitialized),
             builtins.global(Known::PreludeUpdate),
-            builtins.global(Known::PreludeUpdateUpdate),
+            builtins.global(Known::PreludeSecondUpdateOverwritesFirst),
         ) else {
             return Err(crate::operator::unknown_builtin(
                 ctx.loc(origin),
@@ -4109,11 +4122,11 @@ fn sized_update<'r>(
 ) -> Elab<'r, Value<'r>> {
     let builtins = *ctx.cx().signature().builtins();
     let (Some(trans), Some(length_update), Some(array_len), Some(length), Some(nat), Some(content)) = (
-        builtins.global(Known::PreludeTrans),
-        builtins.global(Known::PreludeLengthUpdate),
-        builtins.global(Known::PreludeArrayLen),
+        builtins.global(Known::PreludeTransitivity),
+        builtins.global(Known::PreludeUpdateKeepsLength),
+        builtins.global(Known::PreludeArrayLength),
         builtins.global(Known::PreludeLength),
-        builtins.type_con(Known::PreludeNat),
+        builtins.type_con(Known::PreludeNatural),
         builtins.type_con(Known::PreludeContent),
     ) else {
         return Ok(folded);
@@ -4208,7 +4221,7 @@ fn index_nat<'r>(
 ) -> Elab<'r, Value<'r>> {
     let index_ty = index_type(ctx)?;
     let (Some(nat), Some(keys)) = (
-        builtins.global(Known::MachineNat),
+        builtins.global(Known::FixedIntegersNatural),
         crate::holes::unsigned(ctx.cx(), &index_ty)?,
     ) else {
         return Err(ElabError::Core(CoreError::BadId));
@@ -4323,7 +4336,7 @@ pub fn binds<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> bool {
         Expr::Str(_) => {
             let builtins = ctx.cx().signature().builtins();
             builtins.global(Known::MemoryFrozen).is_some()
-                && builtins.global(Known::EffectsStr).is_some()
+                && builtins.global(Known::EffectsText).is_some()
         }
         Expr::AddressOf(inner) => {
             (!matches!(ctx.expr(inner), Expr::Name(_)) && is_memory(ctx, inner))
@@ -4676,7 +4689,7 @@ fn bind_address<'r>(
         field_has_a_cell(ctx, expr, &place)?;
         materialized(ctx, place, origin, Some(expected), &mut |ctx, place| {
             let here = ctx.locals_len();
-            let name = ctx.made_name(&format!("{}.ref", place.text));
+            let name = ctx.made_name(&format!("{}.pointer", place.text));
             let value = ctx.eval(place.at)?;
             let ty = ctx.quote(&place.at_ty)?;
             let level = ctx.push_defined(None, name, place.at_ty, value);
@@ -5280,8 +5293,8 @@ fn runs_apart<'r>(
     }
     let builtins = *ctx.cx().signature().builtins();
     let (Some(add), Some(le)) = (
-        builtins.global(Known::PreludeAdd),
-        builtins.global(Known::PreludeLe),
+        builtins.global(Known::PreludeNaturalSum),
+        builtins.global(Known::PreludeNaturalLessOrEqual),
     ) else {
         return Ok(Some(false));
     };
@@ -5386,7 +5399,7 @@ pub fn same_address<'r>(
         Err(goal) => goal,
     };
     let builtins = *ctx.cx().signature().builtins();
-    let Some(eq) = builtins.type_con(Known::PreludeEq) else {
+    let Some(eq) = builtins.type_con(Known::PreludeEqual) else {
         return Ok(Same::Apart);
     };
     if let Some(not) = builtins.global(Known::PreludeNot) {
@@ -5431,7 +5444,7 @@ fn same_or_refuted<'r>(
     origin: Origin,
 ) -> Elab<'r, Result<Same<'r>, Value<'r>>> {
     let builtins = *ctx.cx().signature().builtins();
-    let Some(eq) = builtins.type_con(Known::PreludeEq) else {
+    let Some(eq) = builtins.type_con(Known::PreludeEqual) else {
         return Ok(Ok(Same::Apart));
     };
     if let (Some(one), Some(other)) = (placed(ctx, asked)?, placed(ctx, held)?)
@@ -5486,7 +5499,7 @@ fn counterexample<'r>(
             let numbers = (
                 lus_core::integer::nat_of(ctx.cx(), &inner, &inner_held, 0)?,
                 lus_core::integer::nat_of(ctx.cx(), &inner, &inner_asked, 0)?,
-                builtins.type_con(Known::PreludeNat),
+                builtins.type_con(Known::PreludeNatural),
             );
             let (inner, inner_held, inner_asked) = match numbers {
                 (Some(held), Some(asked), Some(nat)) => (
@@ -5684,14 +5697,14 @@ const GIVES_BACK: &[Known] = &[
     Known::MemoryAsArray,
     Known::MemorySplitPart,
     Known::MemoryJoinPart,
-    Known::MemorySplitAlloc,
-    Known::MemoryJoinAlloc,
+    Known::MemorySplitAllocation,
+    Known::MemoryJoinAllocation,
     Known::MemorySpread,
     Known::MemoryGather,
     Known::MemoryPlaced,
     Known::MemoryBounded,
     Known::MemoryBelowFrozen,
-    Known::PreludeFullParts,
+    Known::PreludeFullContentIsInitializedFilledValue,
     Known::InvariantSplitStake,
     Known::InvariantJoinStake,
     Known::DeviceRead,
@@ -5841,7 +5854,12 @@ pub fn same_by_proof<'r>(
     if !crate::equal_types::is_known(ctx, asked)? || !crate::equal_types::is_known(ctx, held)? {
         return Ok(Rest4::Waits);
     }
-    let Some(eq) = ctx.cx().signature().builtins().type_con(Known::PreludeEq) else {
+    let Some(eq) = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .type_con(Known::PreludeEqual)
+    else {
         return Ok(Rest4::Differs);
     };
     let (goal, cells) = match cells_of_contents(ctx, ty, held, asked)? {
@@ -6037,7 +6055,7 @@ pub(crate) fn empty_cells<'r>(
     let (Some(replicate), Some(content), Some(uninit)) = (
         builtins.global(Known::PreludeReplicate),
         builtins.type_con(Known::PreludeContent),
-        builtins.ctor(Known::PreludeContentCtorUninit),
+        builtins.ctor(Known::PreludeContentUninitialized),
     ) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
@@ -6850,7 +6868,7 @@ pub fn view<'r>(
         ctx.cx()
             .signature()
             .builtins()
-            .ctor(Known::PreludeContentCtorUninit),
+            .ctor(Known::PreludeContentUninitialized),
         lus_core::check::tokens::whole(ctx.cx()),
     ) else {
         return Ok(None);
@@ -6916,7 +6934,7 @@ fn stated_view<'r>(
     let (Some(access), Some(shell), Some(init)) = (
         builtins.global(Known::MemoryAccess),
         builtins.global(Known::MemoryShell),
-        builtins.ctor(Known::PreludeContentCtorInit),
+        builtins.ctor(Known::PreludeContentInitialized),
     ) else {
         return Ok(None);
     };

@@ -141,7 +141,7 @@ impl Fx {
         // known before the first `match` below is built.
         b.signature
             .builtins_mut()
-            .set(Known::PreludeEq, Found::Type(eq));
+            .set(Known::PreludeEqual, Found::Type(eq));
 
         // The two claims `NaturalLessOrEqual` gives at closed numbers. The
         // prelude's `Unit` and `Empty` are claims (`lang.md` 1.3, rule 4);
@@ -347,7 +347,7 @@ impl Fx {
         let integer = b
             .signature
             .builtins()
-            .global(Known::FixedInteger)
+            .global(Known::FixedIntegersFixedInteger)
             .expect("`integers` sets `FixedInteger`");
         order.push(integer);
         // A function to `Type` is erased (`lang.md` 1.3, rule 3).
@@ -403,19 +403,25 @@ impl Fx {
         let acc = b.declare_ctor(acc_type, "accessible", &[below], &[]);
 
         let builtins = b.signature.builtins_mut();
-        builtins.set(Known::PreludeNat, Found::Type(nat));
-        builtins.set(Known::PreludeNatCtorZero, Found::Ctor(zero));
-        builtins.set(Known::PreludeNatCtorSucc, Found::Ctor(succ));
-        builtins.set(Known::PreludeLe, Found::Global(le));
-        builtins.set(Known::PreludeLt, Found::Global(lt));
-        builtins.set(Known::PreludeLex, Found::Type(lex));
-        builtins.set(Known::PreludeLexCtorFirst, Found::Ctor(lex_first));
-        builtins.set(Known::PreludeLexCtorSecond, Found::Ctor(lex_second));
+        builtins.set(Known::PreludeNatural, Found::Type(nat));
+        builtins.set(Known::PreludeNaturalZero, Found::Ctor(zero));
+        builtins.set(Known::PreludeNaturalSuccessor, Found::Ctor(succ));
+        builtins.set(Known::PreludeNaturalLessOrEqual, Found::Global(le));
+        builtins.set(Known::PreludeNaturalLess, Found::Global(lt));
+        builtins.set(Known::PreludeLexicographic, Found::Type(lex));
+        builtins.set(
+            Known::PreludeLexicographicLexicographicFirst,
+            Found::Ctor(lex_first),
+        );
+        builtins.set(
+            Known::PreludeLexicographicLexicographicSecond,
+            Found::Ctor(lex_second),
+        );
         builtins.set(Known::PreludeNoSize, Found::Global(no_size));
-        builtins.set(Known::PreludeContentCtorUninit, Found::Ctor(uninit));
-        builtins.set(Known::PreludeContentCtorInit, Found::Ctor(init));
-        builtins.set(Known::PreludeAcc, Found::Type(acc_type));
-        builtins.set(Known::PreludeAccCtorAcc, Found::Ctor(acc));
+        builtins.set(Known::PreludeContentUninitialized, Found::Ctor(uninit));
+        builtins.set(Known::PreludeContentInitialized, Found::Ctor(init));
+        builtins.set(Known::PreludeAccessible, Found::Type(acc_type));
+        builtins.set(Known::PreludeAccessibleAccessible, Found::Ctor(acc));
         builtins.set(Known::PreludeUnit, Found::Type(unit_ty));
 
         Fx {
@@ -566,7 +572,7 @@ impl Fx {
 
     /// `Equal(ty, a, b)`.
     pub fn eq_of(&mut self, ty: TermId, a: TermId, b: TermId) -> TermId {
-        let Some(eq) = self.b.signature.builtins().type_con(Known::PreludeEq) else {
+        let Some(eq) = self.b.signature.builtins().type_con(Known::PreludeEqual) else {
             panic!("the fixture has Equal");
         };
         self.type_app(eq, &[ty, a, b])
@@ -911,7 +917,7 @@ pub fn with_eq(b: &mut Builder, term: TermId, scrutinee_ty: TermId) -> TermId {
     let Some(data) = b.store.match_data(id) else {
         panic!("the store does not hold that match");
     };
-    let Some(eq) = b.signature.builtins().type_con(Known::PreludeEq) else {
+    let Some(eq) = b.signature.builtins().type_con(Known::PreludeEqual) else {
         panic!("with_eq needs Equal");
     };
     let origin = b.store.origin(term).unwrap_or(Origin::CHECKER);

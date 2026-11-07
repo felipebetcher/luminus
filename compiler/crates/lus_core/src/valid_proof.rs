@@ -98,34 +98,34 @@ struct Names {
 impl Names {
     fn new<'r>(cx: &Cx<'r>) -> Option<Names> {
         let builtins = cx.signature().builtins();
-        let eq = builtins.type_con(Known::PreludeEq)?;
+        let eq = builtins.type_con(Known::PreludeEqual)?;
         let refl = *cx.signature().type_con(eq)?.ctors.first()?;
         let mut steps = [GlobalId::new(0); 14];
         for (slot, found) in steps.iter_mut().zip(builtins.globals(Known::VALID_STEPS)) {
             *slot = found?;
         }
         Some(Names {
-            valid_ctor: builtins.ctor(Known::BytesValidCtorValid)?,
+            valid_ctor: builtins.ctor(Known::BytesValidValid)?,
             kept_alone: builtins.ctor(Known::BytesKeptAlone)?,
             kept_exact: builtins.ctor(Known::BytesKeptExact)?,
             refl,
-            unit: builtins.ctor(Known::PreludeUnitCtorUnit)?,
-            cons: builtins.ctor(Known::PreludeListCtorCons)?,
-            init: builtins.ctor(Known::PreludeContentCtorInit)?,
-            nil: builtins.ctor(Known::PreludeListCtorNil)?,
+            unit: builtins.ctor(Known::PreludeUnitUnit)?,
+            cons: builtins.ctor(Known::PreludeListPrepend)?,
+            init: builtins.ctor(Known::PreludeContentInitialized)?,
+            nil: builtins.ctor(Known::PreludeListNil)?,
             eq,
             unit_type: builtins.type_con(Known::PreludeUnit)?,
-            nat: builtins.type_con(Known::PreludeNat)?,
+            nat: builtins.type_con(Known::PreludeNatural)?,
             content: builtins.type_con(Known::PreludeContent)?,
             contents: builtins.global(Known::PreludeContents)?,
             number: builtins.global(Known::BytesNumber)?,
             piece: builtins.global(Known::BytesPiece)?,
             take: builtins.global(Known::PreludeTake)?,
             drop: builtins.global(Known::PreludeDrop)?,
-            lt: builtins.global(Known::PreludeLt)?,
+            lt: builtins.global(Known::PreludeNaturalLess)?,
             filled: builtins.global(Known::PreludeFilled)?,
             held_bounded: builtins.global(Known::BytesHeldBounded)?,
-            integer_bytes: builtins.global(Known::BytesIntegerBytes)?,
+            integer_bytes: builtins.global(Known::BytesFixedIntegerBytes)?,
             address_rep: builtins.global(Known::BytesAddressRep)?,
             pack: builtins.global(Known::BytesPack)?,
             steps,
@@ -553,7 +553,8 @@ impl<'r> Build<'_, 'r> {
         let builtins = *self.cx.signature().builtins();
         match kind {
             Scalar::Number(_) => {
-                let Some(args) = self.declared_args(forced, builtins.global(Known::FixedInteger))
+                let Some(args) =
+                    self.declared_args(forced, builtins.global(Known::FixedIntegersFixedInteger))
                 else {
                     return Ok(None);
                 };
@@ -608,7 +609,7 @@ impl<'r> Build<'_, 'r> {
                 Ok(Some(self.global(self.names.steps[11], vec![values, from])?))
             }
             Scalar::Address => {
-                let Some(args) = self.declared_args(forced, builtins.global(Known::MemoryRef))
+                let Some(args) = self.declared_args(forced, builtins.global(Known::MemoryPointer))
                 else {
                     return Ok(None);
                 };
@@ -883,7 +884,12 @@ impl<'r> Build<'_, 'r> {
                 // `NaturalLessOrEqual` is a definition by recursion, read where
                 // its call stands (`lang.md` 2.11).
                 if id == self.names.lt
-                    || Some(id) == self.cx.signature().builtins().global(Known::PreludeLe)
+                    || Some(id)
+                        == self
+                            .cx
+                            .signature()
+                            .builtins()
+                            .global(Known::PreludeNaturalLessOrEqual)
                 {
                     return self.prover.arithmetic(self.cx, self.levels, &folded);
                 }
@@ -1041,9 +1047,9 @@ impl<'r> Build<'_, 'r> {
             return Ok(lemmas);
         };
         let (Some(length_append), Some(length_replicate), Some(length_contents)) = (
-            builtins.global(Known::PreludeLengthAppend),
-            builtins.global(Known::PreludeLengthReplicate),
-            builtins.global(Known::PreludeLengthContents),
+            builtins.global(Known::PreludeLengthOfAppendIsSumOfLengths),
+            builtins.global(Known::PreludeLengthOfReplicateIsCount),
+            builtins.global(Known::PreludeContentsKeepLength),
         ) else {
             return Ok(lemmas);
         };
@@ -1357,7 +1363,7 @@ impl<'r> Build<'_, 'r> {
 
     /// `Pointer(to)`.
     fn ref_of(&mut self, to: &Value<'r>) -> Result<Value<'r>, CoreError> {
-        let Some(id) = self.cx.signature().builtins().global(Known::MemoryRef) else {
+        let Some(id) = self.cx.signature().builtins().global(Known::MemoryPointer) else {
             return Err(CoreError::BadId);
         };
         self.global(id, vec![*to])
@@ -1377,7 +1383,7 @@ impl<'r> Build<'_, 'r> {
 ///
 /// # Called by
 ///
-/// `lus_elab::holes::Decide::array_of_plain_is_plain`.
+/// `lus_elab::holes::Decide::plain_array`.
 pub fn array_over_numbers<'r>(
     cx: &Cx<'r>,
     ty: &Value<'r>,

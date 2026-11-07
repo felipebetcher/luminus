@@ -121,45 +121,9 @@ pub fn check_lambda<'r>(
         return Err(wrong_count(ctx, loc, &list, plain.len()));
     }
 
-    let outer = ctx.locals_len();
-    // What the statement around the lambda changes is bound after that
-    // statement. A lambda captures erased variables only (`lang.md` 2.5),
-    // so every local its body changes is its own, and what the body
-    // changed or owes ends with it.
-    let aside = ctx.take_rebinds(0);
-    let ran = ctx.set_body_runs(runs);
-    let around = ctx.enter_body(tracked);
-    // A lambda for a tracked function type counts its tokens wherever it
-    // stands, though its type is of class `ghost` (`lang.md` 2.5): its binders
-    // and its body are in a position that is tracked. A lambda given to a
-    // key is a code address the program calls, so its body runs
-    // (`lang.md` 2.15).
-    let keyed = runs
-        && ctx.position() == crate::ctx::Position::Erased
-        && ctx.erased_as() == crate::ctx::ErasedAs::Key;
-    let stood = match tracked || keyed {
-        true => Some(ctx.set_position(crate::ctx::Position::Runtime)),
-        false => None,
-    };
-    let erased_as = ctx.erased_as();
-    let made = binders(ctx, &closure, &list, &named, &plain, body, origin);
-    match stood {
-        // Back in an erased position, for the reason it was erased for.
-        Some(crate::ctx::Position::Erased) => {
-            ctx.set_erased(erased_as);
-        }
-        Some(stood) => {
-            ctx.set_position(stood);
-        }
-        None => {}
-    }
-    ctx.leave_body(around);
-    ctx.set_body_runs(ran);
-    ctx.take_rebinds(0);
-    ctx.truncate_locals(outer);
-    for rebind in aside {
-        ctx.note_rebind(rebind);
-    }
+    let made = in_lambda_body(ctx, (runs, tracked), |ctx| {
+        binders(ctx, &closure, &list, &named, &plain, body, origin)
+    });
     let (telescope, term) = made?;
     // A lambda that applies an operator to its binders in order is the name
     // of the operation, where the name has its type (`lang.md` 2.12).
@@ -214,6 +178,13 @@ pub fn unapplied<'r>(
 
 /// [`unapplied`] of a global named `name` in the source.
 ///
+/// # Cost
+///
+/// Two reads of function types and a copy of their telescopes, then the
+/// lambda: a call made by the checker as its body
+/// ([`crate::call::apply_named`]), one check of its result against the
+/// expected one, and a look at each binder the name's call writes.
+///
 /// # Called by
 ///
 /// [`unapplied`], `crate::numbers::spelled_lambda`.
@@ -254,11 +225,60 @@ pub(crate) fn unapplied_global<'r>(
         return Ok(None);
     }
     let runs = !tracked && Callee::of_function(ctx, &forced)? == Callee::Runtime;
+    let made = in_lambda_body(ctx, (runs, tracked), |ctx| {
+        eta(
+            ctx,
+            (global, name),
+            &closure,
+            &list,
+            (&written, &own_list),
+            origin,
+        )
+    });
+    let (telescope, body) = made?;
+    Ok(Some(ctx.add(Term::Lam(telescope, body), origin)))
+}
+
+/// Elaborates the binders and the body of a lambda, written or made for a
+/// name written unapplied, for a function type that runs (`runs`) or is
+/// tracked (`tracked`).
+///
+/// What the statement around the lambda changes is bound after that
+/// statement. A lambda captures erased variables only (`lang.md` 2.5), so
+/// every local its body changes is its own, and what the body changed or
+/// owes ends with it. A lambda for a tracked function type counts its tokens
+/// wherever it stands, though its type is of class `ghost` (`lang.md` 2.5):
+/// its binders and its body are in a position that is tracked. A lambda
+/// given to a key is a code address the program calls, so its body runs
+/// (`lang.md` 2.15).
+fn in_lambda_body<'s, 'r, T>(
+    ctx: &mut Ctx<'s, 'r>,
+    (runs, tracked): (bool, bool),
+    inside: impl FnOnce(&mut Ctx<'s, 'r>) -> Elab<'r, T>,
+) -> Elab<'r, T> {
     let outer = ctx.locals_len();
     let aside = ctx.take_rebinds(0);
     let ran = ctx.set_body_runs(runs);
     let around = ctx.enter_body(tracked);
-    let made = eta(ctx, (global, name), &closure, &list, &written, origin);
+    let keyed = runs
+        && ctx.position() == crate::ctx::Position::Erased
+        && ctx.erased_as() == crate::ctx::ErasedAs::Key;
+    let stood = match tracked || keyed {
+        true => Some(ctx.set_position(crate::ctx::Position::Runtime)),
+        false => None,
+    };
+    let erased_as = ctx.erased_as();
+    let made = inside(ctx);
+    match stood {
+        // Back in an erased position, for the reason it was erased for.
+        Some(crate::ctx::Position::Erased) => {
+            ctx.set_erased(erased_as);
+        }
+        Some(stood) => {
+            ctx.set_position(stood);
+        }
+        None => {}
+    }
     ctx.leave_body(around);
     ctx.set_body_runs(ran);
     ctx.take_rebinds(0);
@@ -266,8 +286,7 @@ pub(crate) fn unapplied_global<'r>(
     for rebind in aside {
         ctx.note_rebind(rebind);
     }
-    let (telescope, body) = made?;
-    Ok(Some(ctx.add(Term::Lam(telescope, body), origin)))
+    made
 }
 
 /// The binders of the expected type in scope, and the call of `global` on
@@ -277,7 +296,7 @@ fn eta<'r>(
     (global, name): (lus_core::ids::GlobalId, &str),
     closure: &Closure<'r>,
     list: &[Binder],
-    written: &[Binder],
+    (written, own_list): (&[Binder], &[Binder]),
     origin: Origin,
 ) -> Elab<'r, (TelescopeId, TermId)> {
     let mut values: Vec<Value> = Vec::with_capacity(list.len());
@@ -314,17 +333,25 @@ fn eta<'r>(
         .map(|(to, term, ty)| (to.as_str(), crate::call::Entry::Term(*term, *ty)))
         .collect();
     let applied = crate::call::apply_named(ctx, global, &entries, origin, name)?;
+    let result = ctx.close(closure, &values)?;
+    let body = crate::expr::check_against(ctx, applied.term, &applied.result, &result, origin)?;
     // A binder a call writes that the expected type has no binder for is
-    // what the name owes: nothing only where its type is `Unit`, which the
-    // call filled.
-    for owed in written.iter().skip(list.len()) {
-        let Some(at) = applied
-            .binders
-            .iter()
-            .position(|binder| binder.name == owed.name)
-        else {
+    // what the name owes: nothing only where the call fixed it, as a `Unit`
+    // it fills or a type the others fix. One that does not run and whose
+    // declaration writes no `= _` is written too (`lang.md` 2.3).
+    let given: Vec<_> = written
+        .iter()
+        .take(list.len())
+        .map(|one| one.name)
+        .collect();
+    for (at, owed) in own_list.iter().enumerate() {
+        let writes = matches!(
+            owed.role,
+            Role::Positional | Role::Named | Role::Written { .. }
+        );
+        if !writes || given.contains(&owed.name) {
             continue;
-        };
+        }
         let (Some(value), Some(ty)) = (applied.values.get(at), applied.types.get(at)) else {
             continue;
         };
@@ -332,8 +359,6 @@ fn eta<'r>(
             return Err(owes(ctx, origin, name, owed, ty));
         }
     }
-    let result = ctx.close(closure, &values)?;
-    let body = crate::expr::check_against(ctx, applied.term, &applied.result, &result, origin)?;
     let telescope = ctx.cx_mut().store_mut().add_telescope(&made);
     Ok((telescope, body))
 }
@@ -501,67 +526,21 @@ fn written_left_out<'r>(
     let declared: Vec<Binder> = list.to_vec();
     let mut missing = Vec::new();
     for (at, binder) in list.iter_mut().enumerate() {
-        if !binder.role.is_written() {
-            continue;
+        if binder.role.is_written() {
+            crate::call::found_where_left_out(binder);
+            missing.push(at);
         }
-        binder.role = match binder.role {
-            Role::Written { token: true } => Role::Found,
-            _ => Role::Implicit,
-        };
-        binder.implicit = binder.role == Role::Implicit;
-        missing.push(at);
     }
-    let loc = ctx.expr_loc(expr);
-    // A lambda the checker writes, as between the parts of an async
-    // function, stands at text that is not its own, and is read as the
-    // checker reads what it writes (`lang.md` 2.5).
-    let source = ctx.session().sources.text(loc.file);
-    if !source
-        .get(loc.span.range())
-        .is_some_and(|text| text.starts_with("function"))
-    {
+    if ctx.is_made(expr) {
         return Ok(());
     }
-    let names: Vec<String> = missing
-        .iter()
-        .filter_map(|at| declared.get(*at))
-        .map(|binder| ctx.text_of(binder.name))
-        .collect();
-    let mut diagnostic = lus_diag::diagnostic::Diagnostic::new(
-        lus_diag::codes::LEFT_OUT_WITH_NO_FOUND_DEFAULT,
-        loc,
-        format!(
-            "this lambda leaves out {}: a call writes them, and their declarations write no `= _`; list them, or write `= _` where they are declared",
-            names
-                .iter()
-                .map(|name| format!("`{name}`"))
-                .collect::<Vec<String>>()
-                .join(", ")
-        ),
-    )
-    .with_data(
-        "binders",
-        lus_diag::diagnostic::Data::List(
-            names
-                .iter()
-                .map(|name| lus_diag::diagnostic::Data::str(name.as_str()))
-                .collect(),
-        ),
+    let loc = ctx.expr_loc(expr);
+    let diagnostic = crate::call::left_out_written(
+        ctx,
+        &declared,
+        &missing,
+        (loc, crate::call::LeftOutBy::Lambda),
     );
-    let mut edits = Vec::new();
-    for at in &missing {
-        match declared
-            .get(*at)
-            .and_then(|binder| crate::edits::declared(ctx, binder))
-        {
-            Some(found) if found.default.is_none() => edits.push(found.add_found()),
-            _ => {
-                edits.clear();
-                break;
-            }
-        }
-    }
-    diagnostic.edits = edits;
     ctx.spell(diagnostic);
     Ok(())
 }

@@ -1,0 +1,56 @@
+// Each test and each comparison of floats on literals computes to `.Yes` or
+// `.No`, and its proof is the claim of `floats.lus` computed at the literals
+// (lang.md 2.11, 3.1). `answer` reads which one it gave, and each equation
+// below holds by computing it, in the checker and in the kernel.
+
+(f64, f32) = std.floats;
+floats = std.floats;
+
+answer = function (P: ghost Type = _, decision: Decision(P)) -> Natural {
+    match decision {
+        .Yes { 1 }
+        .No { 0 }
+    }
+};
+
+one: f64 = 1.0;
+two: f64 = 2.0;
+minus_one: f64 = -1.0;
+zero: f64 = 0.0;
+negative_zero: f64 = -0.0;
+nan: f64 = constant { floats.from_bits(precision = .Double, bits = 9221120237041090561).x };
+negative_nan: f64 = constant { floats.from_bits(precision = .Double, bits = 18444492273895866369).x };
+infinity: f64 = constant { floats.from_bits(precision = .Double, bits = 9218868437227405312).x };
+negative_infinity: f64 = constant { floats.from_bits(precision = .Double, bits = 18442240474082181120).x };
+least: f64 = constant { floats.from_bits(precision = .Double, bits = 1).x };
+least_single: f32 = constant { floats.from_bits(precision = .Single, bits = 1).x };
+half_single: f32 = 0.5;
+
+less: answer(constant { one < two }) == 1 = .Reflexivity;
+not_less: answer(constant { two < one }) == 0 = .Reflexivity;
+not_less_than_itself: answer(constant { one < one }) == 0 = .Reflexivity;
+at_most_itself: answer(constant { one <= one }) == 1 = .Reflexivity;
+negative_before_zero: answer(constant { minus_one < negative_zero }) == 1 = .Reflexivity;
+zeros_same: answer(constant { negative_zero == zero }) == 1 = .Reflexivity;
+zeros_not_before: answer(constant { negative_zero < zero }) == 0 = .Reflexivity;
+infinities: answer(constant { negative_infinity < infinity }) == 1 = .Reflexivity;
+infinity_itself: answer(constant { infinity <= infinity }) == 1 = .Reflexivity;
+least_above_zero: answer(constant { zero < least }) == 1 = .Reflexivity;
+nan_not_same: answer(constant { nan == nan }) == 0 = .Reflexivity;
+nan_not_before: answer(constant { nan <= one }) == 0 = .Reflexivity;
+nan_not_after: answer(constant { one < nan }) == 0 = .Reflexivity;
+nan_differs: answer(constant { nan != nan }) == 1 = .Reflexivity;
+equal_not_differ: answer(constant { one != one }) == 0 = .Reflexivity;
+
+is_nan: answer(constant { floats.is_nan(x = negative_nan) }) == 1 = .Reflexivity;
+is_not_nan: answer(constant { floats.is_nan(x = infinity) }) == 0 = .Reflexivity;
+is_infinite: answer(constant { floats.is_infinite(x = negative_infinity) }) == 1 = .Reflexivity;
+is_zero: answer(constant { floats.is_zero(x = negative_zero) }) == 1 = .Reflexivity;
+is_not_zero: answer(constant { floats.is_zero(x = least) }) == 0 = .Reflexivity;
+is_subnormal: answer(constant { floats.is_subnormal(x = least) }) == 1 = .Reflexivity;
+is_subnormal_single: answer(constant { floats.is_subnormal(x = least_single) }) == 1 = .Reflexivity;
+is_not_subnormal_single: answer(constant { floats.is_subnormal(x = half_single) }) == 0 = .Reflexivity;
+is_negative: answer(constant { floats.is_negative(x = negative_zero) }) == 1 = .Reflexivity;
+is_negative_nan: answer(constant { floats.is_negative(x = negative_nan) }) == 1 = .Reflexivity;
+is_not_negative: answer(constant { floats.is_negative(x = one) }) == 0 = .Reflexivity;
+single_less: answer(constant { least_single < half_single }) == 1 = .Reflexivity;

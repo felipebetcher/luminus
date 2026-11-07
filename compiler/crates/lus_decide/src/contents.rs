@@ -219,32 +219,32 @@ impl ContentNames {
             length: b.global(Known::PreludeLength)?,
             set_nth: b.global(Known::PreludeSetNth)?,
             content: b.type_con(Known::PreludeContent)?,
-            uninit: b.ctor(Known::PreludeContentCtorUninit)?,
-            init: b.ctor(Known::PreludeContentCtorInit)?,
+            uninit: b.ctor(Known::PreludeContentUninitialized)?,
+            init: b.ctor(Known::PreludeContentInitialized)?,
             list: b.type_con(Known::PreludeList)?,
-            nil: b.ctor(Known::PreludeListCtorNil)?,
-            cons: b.ctor(Known::PreludeListCtorCons)?,
-            eq_nat: b.global(Known::PreludeEqNat)?,
+            nil: b.ctor(Known::PreludeListNil)?,
+            cons: b.ctor(Known::PreludeListPrepend)?,
+            eq_nat: b.global(Known::PreludeDecideNaturalEqual)?,
             lemmas: [
-                b.global(Known::PreludeContentAtUpdateSame)?,
-                b.global(Known::PreludeContentAtUpdateOther)?,
-                b.global(Known::PreludeContentAtAppendLeft)?,
-                b.global(Known::PreludeContentAtAppendRight)?,
-                b.global(Known::PreludeContentAtReplicate)?,
-                b.global(Known::PreludeContentAtContents)?,
-                b.global(Known::PreludeContentAtTake)?,
-                b.global(Known::PreludeContentAtDrop)?,
-                b.global(Known::PreludeLengthUpdate)?,
-                b.global(Known::PreludeLengthAppend)?,
-                b.global(Known::PreludeLengthTake)?,
-                b.global(Known::PreludeLengthDrop)?,
-                b.global(Known::PreludeLengthContents)?,
-                b.global(Known::PreludeLengthReplicate)?,
-                b.global(Known::PreludeLengthSetNth)?,
-                b.global(Known::PreludeSetNthAppend)?,
+                b.global(Known::PreludeUpdateWritesItsIndex)?,
+                b.global(Known::PreludeUpdateKeepsOtherIndices)?,
+                b.global(Known::PreludeAppendKeepsLeftContents)?,
+                b.global(Known::PreludeAppendShiftsRightContents)?,
+                b.global(Known::PreludeEveryContentOfReplicateIsValue)?,
+                b.global(Known::PreludeContentsHoldInitializedElements)?,
+                b.global(Known::PreludeTakeKeepsContentsBelowCount)?,
+                b.global(Known::PreludeDropShiftsContentsByCount)?,
+                b.global(Known::PreludeUpdateKeepsLength)?,
+                b.global(Known::PreludeLengthOfAppendIsSumOfLengths)?,
+                b.global(Known::PreludeLengthOfTakeIsCount)?,
+                b.global(Known::PreludeLengthOfDropIsDifference)?,
+                b.global(Known::PreludeContentsKeepLength)?,
+                b.global(Known::PreludeLengthOfReplicateIsCount)?,
+                b.global(Known::PreludeSettingElementKeepsLength)?,
+                b.global(Known::PreludeUpdateInsideItemsSetsElement)?,
             ],
-            length_take_any: b.global(Known::PreludeLengthTakeAny),
-            array_len: b.global(Known::PreludeArrayLen),
+            length_take_any: b.global(Known::PreludeLengthOfTakeIsMinimum),
+            array_len: b.global(Known::PreludeArrayLength),
         })
     }
 }
@@ -625,14 +625,14 @@ impl<'r> Run<'_, '_, 'r> {
             Callee::Global(id) if id == n.replicate => vec![(1, Place::Free), (2, Place::Free)],
             Callee::Global(id) if id == n.contents => vec![(1, Place::Free)],
             Callee::Global(id)
-                if Some(id) == builtins.global(Known::PreludeAdd)
-                    || Some(id) == builtins.global(Known::PreludeSub) =>
+                if Some(id) == builtins.global(Known::PreludeNaturalSum)
+                    || Some(id) == builtins.global(Known::PreludeTruncatedDifference) =>
             {
                 vec![(0, Place::Free), (1, Place::Free)]
             }
             Callee::Ctor(id) if id == n.init => vec![(1, Place::Free)],
             Callee::Ctor(id) if id == n.cons => vec![(1, Place::Free), (2, Place::Free)],
-            Callee::Ctor(id) if Some(id) == builtins.ctor(Known::PreludeNatCtorSucc) => {
+            Callee::Ctor(id) if Some(id) == builtins.ctor(Known::PreludeNaturalSuccessor) => {
                 vec![(0, Place::Free)]
             }
             _ => Vec::new(),
@@ -1167,7 +1167,12 @@ impl<'r> Run<'_, '_, 'r> {
                 return Ok(Some(right));
             }
             if self.convertible(value, &right)? && self.known_list(&left)? {
-                let Some(sym) = self.cx.signature().builtins().global(Known::PreludeSym) else {
+                let Some(sym) = self
+                    .cx
+                    .signature()
+                    .builtins()
+                    .global(Known::PreludeSymmetry)
+                else {
                     continue;
                 };
                 let ty = self.quote(&a_ty)?;
@@ -1580,7 +1585,7 @@ impl<'r> Run<'_, '_, 'r> {
     }
 
     fn nat_ty(&mut self) -> Result<Value<'r>, CoreError> {
-        let nat = self.builtin(|b| b.type_con(Known::PreludeNat))?;
+        let nat = self.builtin(|b| b.type_con(Known::PreludeNatural))?;
         self.value(Term::TypeCon(nat), &[])
     }
 
@@ -1602,12 +1607,12 @@ impl<'r> Run<'_, '_, 'r> {
     }
 
     fn lt(&mut self, a: &Value<'r>, b: &Value<'r>) -> Result<Value<'r>, CoreError> {
-        let lt = self.builtin(|b| b.global(Known::PreludeLt))?;
+        let lt = self.builtin(|b| b.global(Known::PreludeNaturalLess))?;
         self.value(Term::global(lt), &[*a, *b])
     }
 
     fn le(&mut self, a: &Value<'r>, b: &Value<'r>) -> Result<Value<'r>, CoreError> {
-        let le = self.builtin(|b| b.global(Known::PreludeLe))?;
+        let le = self.builtin(|b| b.global(Known::PreludeNaturalLessOrEqual))?;
         self.value(Term::global(le), &[*a, *b])
     }
 
@@ -1628,7 +1633,7 @@ impl<'r> Run<'_, '_, 'r> {
         a: &Value<'r>,
         b: &Value<'r>,
     ) -> Result<Value<'r>, CoreError> {
-        let eq = self.builtin(|b| b.type_con(Known::PreludeEq))?;
+        let eq = self.builtin(|b| b.type_con(Known::PreludeEqual))?;
         self.value(Term::TypeCon(eq), &[*ty, *a, *b])
     }
 
@@ -1703,7 +1708,7 @@ fn sides_of_eq<'r>(
     cx: &Cx<'r>,
     ty: &Value<'r>,
 ) -> Result<Option<(Value<'r>, Value<'r>, Value<'r>)>, CoreError> {
-    let Some(eq) = cx.signature().builtins().type_con(Known::PreludeEq) else {
+    let Some(eq) = cx.signature().builtins().type_con(Known::PreludeEqual) else {
         return Ok(None);
     };
     Ok(match force_at(cx, *ty, 0)? {
@@ -1734,7 +1739,7 @@ fn refl<'r>(
     ty: &Value<'r>,
     value: &Value<'r>,
 ) -> Result<Option<TermId>, CoreError> {
-    let eq = cx.signature().builtins().type_con(Known::PreludeEq);
+    let eq = cx.signature().builtins().type_con(Known::PreludeEqual);
     let Some(refl) = refl_of(cx, eq) else {
         return Ok(None);
     };
@@ -1852,7 +1857,7 @@ fn cong<'r>(
     let cong = cx
         .signature()
         .builtins()
-        .global(Known::PreludeCong)
+        .global(Known::PreludeCongruence)
         .ok_or(CoreError::BadId)?;
     let args = [
         quote(cx, scope, types.0)?,
@@ -1879,7 +1884,7 @@ fn trans<'r>(
     let trans = cx
         .signature()
         .builtins()
-        .global(Known::PreludeTrans)
+        .global(Known::PreludeTransitivity)
         .ok_or(CoreError::BadId)?;
     let args = [
         quote(cx, scope, ty)?,
@@ -2120,7 +2125,7 @@ pub fn equations<'r>(
     scope: &mut Scope<'_, 'r>,
     values: &[Value<'r>],
 ) -> Result<Vec<(Value<'r>, Value<'r>, TermId)>, CoreError> {
-    let Some(eq) = cx.signature().builtins().type_con(Known::PreludeEq) else {
+    let Some(eq) = cx.signature().builtins().type_con(Known::PreludeEqual) else {
         return Ok(Vec::new());
     };
     let names = *scope.names;
@@ -2569,7 +2574,7 @@ fn decision_branches<'r>(
     let eq = cx
         .signature()
         .builtins()
-        .type_con(Known::PreludeEq)
+        .type_con(Known::PreludeEqual)
         .ok_or(CoreError::Malformed)?;
     let decl = cx.signature().type_con(*dec).ok_or(CoreError::BadId)?;
     let [yes, no] = decl.ctors.as_slice() else {
@@ -2956,7 +2961,7 @@ fn normal_hypothesis<'r>(
         let Some(steps) = proof_of(cx, scope, &on_left)? else {
             return Ok(None);
         };
-        let Some(sym) = cx.signature().builtins().global(Known::PreludeSym) else {
+        let Some(sym) = cx.signature().builtins().global(Known::PreludeSymmetry) else {
             return Ok(None);
         };
         let args = [

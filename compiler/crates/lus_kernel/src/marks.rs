@@ -115,7 +115,7 @@ impl Count {
     ///
     /// # Mirrors
     ///
-    /// `lus_core::check::count::Count::natural_sum`, the sum of two uses one after
+    /// `lus_core::check::count::Count::add`, the sum of two uses one after
     /// the other, `lang.md` 1.1.
     ///
     /// # Called by

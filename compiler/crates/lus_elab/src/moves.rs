@@ -749,7 +749,7 @@ fn forget_undone<'r>(ctx: &mut Ctx<'_, 'r>, made: &mut Move<'r>) -> Elab<'r, ()>
         .cx()
         .signature()
         .builtins()
-        .ctor(Known::PreludeContentCtorInit);
+        .ctor(Known::PreludeContentInitialized);
     let unknown = match ctx.force(&content) {
         Ok(Value::Flex(..)) => true,
         Ok(Value::Ctor(id, args)) if Some(id) == init => match args.last() {
@@ -967,8 +967,8 @@ fn open_content<'r>(
     let builtins = *ctx.cx().signature().builtins();
     let (Some(access), Some(init), Some(parts), Some(content_ty), Some(full)) = (
         builtins.global(Known::MemoryAccess),
-        builtins.ctor(Known::PreludeContentCtorInit),
-        builtins.global(Known::PreludeFullParts),
+        builtins.ctor(Known::PreludeContentInitialized),
+        builtins.global(Known::PreludeFullContentIsInitializedFilledValue),
         builtins.type_con(Known::PreludeContent),
         builtins.type_con(Known::PreludeFull),
     ) else {
@@ -1986,7 +1986,7 @@ fn mended_content<'r>(
         .cx()
         .signature()
         .builtins()
-        .ctor(Known::PreludeContentCtorUninit)
+        .ctor(Known::PreludeContentUninitialized)
         .map(|uninit| Value::Ctor(uninit, ctx.cx().region().run(vec![*cell])))
         .ok_or(ElabError::Core(CoreError::BadId))?;
     let cells = match pieces_of(ctx, made, record, Some(&empty), Some(held))? {
@@ -2025,7 +2025,7 @@ fn packed_as_asked<'r>(
         .cx()
         .signature()
         .builtins()
-        .ctor(Known::PreludeContentCtorInit)
+        .ctor(Known::PreludeContentInitialized)
     else {
         return Ok(None);
     };
@@ -2084,10 +2084,10 @@ fn at_cell_type<'r>(
 ) -> Elab<'r, Value<'r>> {
     let builtins = *ctx.cx().signature().builtins();
     Ok(match ctx.force(content)? {
-        Value::Ctor(id, _) if Some(id) == builtins.ctor(Known::PreludeContentCtorUninit) => {
+        Value::Ctor(id, _) if Some(id) == builtins.ctor(Known::PreludeContentUninitialized) => {
             Value::Ctor(id, ctx.cx().region().run(vec![*cell]))
         }
-        Value::Ctor(id, args) if Some(id) == builtins.ctor(Known::PreludeContentCtorInit) => {
+        Value::Ctor(id, args) if Some(id) == builtins.ctor(Known::PreludeContentInitialized) => {
             match args.as_ref() {
                 [_, value] => Value::Ctor(id, ctx.cx().region().run(vec![*cell, *value])),
                 _ => *content,
@@ -2313,7 +2313,7 @@ fn as_they_are<'r>(
         kept.as_ref(),
     )?;
     let init = builtins
-        .ctor(Known::PreludeContentCtorInit)
+        .ctor(Known::PreludeContentInitialized)
         .ok_or(ElabError::Core(CoreError::BadId))?;
     let content = Value::Ctor(init, ctx.cx().region().run(vec![*cell, value]));
     Ok(Built::Full(content, tokens))
@@ -2487,7 +2487,7 @@ fn at_the_index_of_the_cell<'r>(
         .cx()
         .signature()
         .builtins()
-        .type_con(Known::PreludeEq)
+        .type_con(Known::PreludeEqual)
         .ok_or(ElabError::Core(CoreError::BadId))?;
     let (Value::TypeCon(_, have), Value::TypeCon(_, want)) = (ctx.force(&found)?, ctx.force(cell)?)
     else {
@@ -2824,11 +2824,11 @@ fn by_part<'r>(ctx: &Ctx<'_, 'r>, former: Former) -> Option<Parted> {
             )
         });
     }
-    if former == builtins.global(Known::MemoryAlloc) {
+    if former == builtins.global(Known::MemoryAllocation) {
         let names = ("split_allocation", "join_allocation");
         return Some(found(
-            builtins.global(Known::MemorySplitAlloc),
-            builtins.global(Known::MemoryJoinAlloc),
+            builtins.global(Known::MemorySplitAllocation),
+            builtins.global(Known::MemoryJoinAllocation),
             names,
             "allocation",
             1,
@@ -3349,7 +3349,7 @@ fn forget_cells<'r>(
     let (Some(access), Some(content_at), Some(nat)) = (
         builtins.global(Known::MemoryAccess),
         builtins.global(Known::PreludeContentAt),
-        builtins.type_con(Known::PreludeNat),
+        builtins.type_con(Known::PreludeNatural),
     ) else {
         return Err(made.error());
     };
@@ -3466,7 +3466,7 @@ fn sum<'r>(ctx: &mut Ctx<'_, 'r>, one: &Value<'r>, other: &Value<'r>) -> Elab<'r
         .cx()
         .signature()
         .builtins()
-        .global(Known::PreludeAdd)
+        .global(Known::PreludeNaturalSum)
         .ok_or(ElabError::Core(CoreError::BadId))?;
     applied(ctx, add, vec![*one, *other])
 }
@@ -3586,8 +3586,8 @@ fn order<'r>(
 ) -> Elab<'r, Value<'r>> {
     let builtins = *ctx.cx().signature().builtins();
     let (Some(le), Some(lt)) = (
-        builtins.global(Known::PreludeLe),
-        builtins.global(Known::PreludeLt),
+        builtins.global(Known::PreludeNaturalLessOrEqual),
+        builtins.global(Known::PreludeNaturalLess),
     ) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
@@ -3620,7 +3620,7 @@ fn cells_after<'r>(
         .cx()
         .signature()
         .builtins()
-        .ctor(Known::PreludeNatCtorSucc);
+        .ctor(Known::PreludeNaturalSuccessor);
     let mut current = *start;
     for steps in 0..crate::path::MAX_PATH {
         if crate::call::converts_as_is(ctx, &current, base)? {
@@ -3700,7 +3700,7 @@ pub fn array_move<'r>(
             }));
     }
     let sub = builtins
-        .global(Known::PreludeSub)
+        .global(Known::PreludeTruncatedDifference)
         .ok_or(ElabError::Core(CoreError::BadId))?;
     for (token, cell, place) in &pieces {
         // A range, or the whole array: the cells it covers.
@@ -4048,7 +4048,7 @@ fn cut_range<'r>(
     };
     let place = address_text(ctx, &block.at);
     let nat = builtins
-        .type_con(Known::PreludeNat)
+        .type_con(Known::PreludeNatural)
         .ok_or(ElabError::Core(CoreError::BadId))?;
     let nat_ty = Value::TypeCon(nat, ctx.cx().region().run(Vec::new()));
     let k = *k;
@@ -4083,7 +4083,7 @@ fn cut_range<'r>(
     };
     let length = stated(
         ctx,
-        builtins.global(Known::PreludeArrayLen),
+        builtins.global(Known::PreludeArrayLength),
         &[block.elem, block.count, *cells],
         origin,
     )?;
@@ -4261,7 +4261,7 @@ fn back_of_back<'r>(
     }
     let (lemma, lemma_ty) = stated(
         ctx,
-        builtins.global(Known::PreludeDropDrop),
+        builtins.global(Known::PreludeDropTwiceIsDropOfSum),
         &[*held, *from, *count, *cells],
         origin,
     )?;
@@ -4293,7 +4293,7 @@ fn with_cells<'r>(
     let builtins = *ctx.cx().signature().builtins();
     let (Some(access), Some(init)) = (
         builtins.global(Known::MemoryAccess),
-        builtins.ctor(Known::PreludeContentCtorInit),
+        builtins.ctor(Known::PreludeContentInitialized),
     ) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
@@ -4317,8 +4317,8 @@ fn sized_cells<'r>(
     }
     let builtins = *ctx.cx().signature().builtins();
     let (Some(eq), Some(nat), Some(length), Some(content)) = (
-        builtins.type_con(Known::PreludeEq),
-        builtins.type_con(Known::PreludeNat),
+        builtins.type_con(Known::PreludeEqual),
+        builtins.type_con(Known::PreludeNatural),
         builtins.global(Known::PreludeLength),
         builtins.type_con(Known::PreludeContent),
     ) else {
@@ -4361,7 +4361,7 @@ fn cast_cells<'r>(
         .cx()
         .signature()
         .builtins()
-        .global(Known::PreludeArrayEq)
+        .global(Known::PreludeEqualContentsGiveEqualArrays)
         .ok_or(ElabError::Core(CoreError::BadId))?;
     let to = &sized_cells(ctx, block, to)?;
     let from = block.cells()?;
@@ -4493,8 +4493,8 @@ pub(crate) fn content_at<'r>(
 ) -> Elab<'r, Option<Value<'r>>> {
     let builtins = *ctx.cx().signature().builtins();
     let (Some(init), Some(uninit)) = (
-        builtins.ctor(Known::PreludeContentCtorInit),
-        builtins.ctor(Known::PreludeContentCtorUninit),
+        builtins.ctor(Known::PreludeContentInitialized),
+        builtins.ctor(Known::PreludeContentUninitialized),
     ) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
@@ -4574,12 +4574,12 @@ fn recount_token<'r>(
     };
     let builtins = *ctx.cx().signature().builtins();
     let (Some(eq), Some(nat), Some(length), Some(content), Some(unit), Some(one)) = (
-        builtins.type_con(Known::PreludeEq),
-        builtins.type_con(Known::PreludeNat),
+        builtins.type_con(Known::PreludeEqual),
+        builtins.type_con(Known::PreludeNatural),
         builtins.global(Known::PreludeLength),
         builtins.type_con(Known::PreludeContent),
         builtins.type_con(Known::PreludeUnit),
-        builtins.ctor(Known::PreludeUnitCtorUnit),
+        builtins.ctor(Known::PreludeUnitUnit),
     ) else {
         return Ok(None);
     };
@@ -4751,7 +4751,7 @@ fn after_cell<'r>(
     let builtins = *ctx.cx().signature().builtins();
     let (Some(drop), Some(succ)) = (
         builtins.global(Known::PreludeDrop),
-        builtins.ctor(Known::PreludeNatCtorSucc),
+        builtins.ctor(Known::PreludeNaturalSuccessor),
     ) else {
         return Err(made.error());
     };
@@ -4765,7 +4765,7 @@ fn after_cell<'r>(
     let back = applied(ctx, drop, vec![held, next, *cells])?;
     let lemma = stated(
         ctx,
-        builtins.global(Known::PreludeDropOne),
+        builtins.global(Known::PreludeDropOneMoreIsDropOfSuccessor),
         &[held, *index, *cells],
         origin,
     )?;
@@ -4847,10 +4847,10 @@ fn one_content<'r>(
 ) -> Elab<'r, (TermId, Value<'r>)> {
     let builtins = *ctx.cx().signature().builtins();
     let (Some(cons), Some(nil), Some(content_at), Some(take_one)) = (
-        builtins.ctor(Known::PreludeListCtorCons),
-        builtins.ctor(Known::PreludeListCtorNil),
+        builtins.ctor(Known::PreludeListPrepend),
+        builtins.ctor(Known::PreludeListNil),
         builtins.global(Known::PreludeContentAt),
-        builtins.global(Known::PreludeTakeOne),
+        builtins.global(Known::PreludeOneCellAtIndexIsItsContent),
     ) else {
         return Err(made.error());
     };
@@ -4903,8 +4903,8 @@ fn at_its_index<'r>(
 ) -> Elab<'r, TermId> {
     let builtins = *ctx.cx().signature().builtins();
     let (Some(eq), Some(trans)) = (
-        builtins.type_con(Known::PreludeEq),
-        builtins.global(Known::PreludeTrans),
+        builtins.type_con(Known::PreludeEqual),
+        builtins.global(Known::PreludeTransitivity),
     ) else {
         return body(ctx);
     };
@@ -4961,7 +4961,7 @@ fn at_its_index<'r>(
         };
         let (law, law_ty) = stated(
             ctx,
-            builtins.global(Known::MemoryCellOfOffset),
+            builtins.global(Known::MemoryCellOfOffsetRangeIsShiftedCell),
             &[inner, cells, outer, from, count, index],
             origin,
         )?;
@@ -5007,7 +5007,7 @@ fn nat_type<'r>(ctx: &mut Ctx<'_, 'r>) -> Elab<'r, Value<'r>> {
         .cx()
         .signature()
         .builtins()
-        .type_con(Known::PreludeNat)
+        .type_con(Known::PreludeNatural)
         .ok_or(ElabError::Core(CoreError::BadId))?;
     Ok(Value::TypeCon(nat, ctx.cx().region().run(Vec::new())))
 }
@@ -5206,7 +5206,10 @@ fn cut_inside<'r>(
     origin: Origin,
 ) -> Elab<'r, Option<Value<'r>>> {
     let builtins = *ctx.cx().signature().builtins();
-    let (Some(former), Some(sub)) = (taken.former(ctx), builtins.global(Known::PreludeSub)) else {
+    let (Some(former), Some(sub)) = (
+        taken.former(ctx),
+        builtins.global(Known::PreludeTruncatedDifference),
+    ) else {
         return Ok(None);
     };
     let here = inside(ctx, at)?;
@@ -5355,7 +5358,7 @@ fn cell_in_the_array<'r>(
     };
     let law = stated(
         ctx,
-        builtins.global(Known::MemoryCellOfOffset),
+        builtins.global(Known::MemoryCellOfOffsetRangeIsShiftedCell),
         &[elem, cells, outer, from, count, index],
         made.at,
     )?;
@@ -5406,7 +5409,7 @@ fn restore<'r>(
     if let Some(k) = cut_point(ctx, taken, at)? {
         let (Some(at_offset), Some(sub)) = (
             builtins.global(Known::MemoryAtOffset),
-            builtins.global(Known::PreludeSub),
+            builtins.global(Known::PreludeTruncatedDifference),
         ) else {
             return Err(made.error());
         };
@@ -5433,7 +5436,7 @@ fn restore<'r>(
     if let Some(k) = cut_inside(ctx, taken, (at, &count), origin)? {
         let (Some(at_offset), Some(sub)) = (
             builtins.global(Known::MemoryAtOffset),
-            builtins.global(Known::PreludeSub),
+            builtins.global(Known::PreludeTruncatedDifference),
         ) else {
             return Err(made.error());
         };
@@ -5822,14 +5825,14 @@ fn spelling<'r>(
     if dropped(ctx, back, k)? {
         let lemma = stated(
             ctx,
-            builtins.global(Known::PreludeAppendTakeDrop),
+            builtins.global(Known::PreludeTakeThenDropRebuildList),
             &[held, *k, *cells],
             origin,
         )?;
         return Ok(Some((lemma.0, *cells)));
     }
     if let Value::Ctor(id, args) = ctx.force(back)?
-        && Some(id) == builtins.ctor(Known::PreludeListCtorCons)
+        && Some(id) == builtins.ctor(Known::PreludeListPrepend)
         && let [_, value, tail] = args.as_ref()
     {
         return around_cell(ctx, origin, (elem, cells, k), value, tail, 0);
@@ -5846,8 +5849,8 @@ fn spelling<'r>(
         // after the front. With the range changed nothing is cast, and the
         // content is the one `lang.md` 2.10 writes.
         let (Some(add), Some(lemma)) = (
-            builtins.global(Known::PreludeAdd),
-            builtins.global(Known::PreludeMendRange),
+            builtins.global(Known::PreludeNaturalSum),
+            builtins.global(Known::PreludeThreePiecesRebuildList),
         ) else {
             return Ok(None);
         };
@@ -5879,7 +5882,7 @@ fn under_update<'r>(
         .cx()
         .signature()
         .builtins()
-        .global(Known::PreludeUpdatedAlike)
+        .global(Known::PreludeEqualListsGiveEqualUpdates)
         .ok_or(ElabError::Core(CoreError::BadId))?;
     let mut terms = Vec::with_capacity(6);
     for value in [elem, from, to, index, value] {
@@ -5918,7 +5921,7 @@ fn over_cell<'r>(
         .cx()
         .signature()
         .builtins()
-        .global(Known::PreludeMendSame)
+        .global(Known::PreludeEqualCellsGiveEqualMends)
         .ok_or(ElabError::Core(CoreError::BadId))?;
     let mut terms = Vec::with_capacity(6);
     for value in [elem, front, from, to, tail] {
@@ -5939,7 +5942,12 @@ fn joined<'r>(
     ab: TermId,
     bc: TermId,
 ) -> Elab<'r, Option<TermId>> {
-    let Some(trans) = ctx.cx().signature().builtins().global(Known::PreludeTrans) else {
+    let Some(trans) = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .global(Known::PreludeTransitivity)
+    else {
         return Ok(None);
     };
     let (_, cells_ty) = cells_types(ctx, elem)?;
@@ -5991,13 +5999,13 @@ fn around_cell<'r>(
         Some(add),
     ) = (
         builtins.global(Known::PreludeDrop),
-        builtins.ctor(Known::PreludeNatCtorSucc),
+        builtins.ctor(Known::PreludeNaturalSuccessor),
         builtins.global(Known::PreludeAppend),
-        builtins.ctor(Known::PreludeListCtorNil),
+        builtins.ctor(Known::PreludeListNil),
         builtins.global(Known::PreludeContentAt),
         builtins.global(Known::PreludeUpdate),
         builtins.global(Known::PreludeTake),
-        builtins.global(Known::PreludeAdd),
+        builtins.global(Known::PreludeNaturalSum),
     )
     else {
         return Ok(None);
@@ -6039,7 +6047,7 @@ fn around_cell<'r>(
         ];
         let (global, name, to) = match unchanged {
             true => (
-                builtins.global(Known::PreludeMendCell),
+                builtins.global(Known::PreludePiecesAroundCellRebuildList),
                 "pieces_around_cell_rebuild_list",
                 *cells,
             ),
@@ -6047,7 +6055,7 @@ fn around_cell<'r>(
                 entries.push(("value", Entry::Term(ctx.quote(value)?, held)));
                 let written = applied(ctx, update, vec![*elem, *cells, *k, *value])?;
                 (
-                    builtins.global(Known::PreludeMendUpdate),
+                    builtins.global(Known::PreludePiecesAroundNewValueAreUpdate),
                     "pieces_around_new_value_are_update",
                     written,
                 )
@@ -6068,7 +6076,7 @@ fn around_cell<'r>(
         let pieces = |ctx: &mut Ctx<'_, 'r>, cell: &Value<'r>| -> Elab<'r, Value<'r>> {
             let front = applied(ctx, take, vec![held, *k, *cells])?;
             let cons = builtins
-                .ctor(Known::PreludeListCtorCons)
+                .ctor(Known::PreludeListPrepend)
                 .ok_or(ElabError::Core(CoreError::BadId))?;
             let with = Value::Ctor(cons, ctx.cx().region().run(vec![held, *cell, tail]));
             applied(ctx, append, vec![held, front, with])
@@ -6086,7 +6094,7 @@ fn around_cell<'r>(
     let [_, rest, m, later] = args.as_slice() else {
         return Ok(None);
     };
-    let Some(after) = builtins.global(Known::PreludeMendUpdateAfter) else {
+    let Some(after) = builtins.global(Known::PreludeUpdateAfterCellMovesIntoPieces) else {
         return Ok(None);
     };
     if id != update {
@@ -6119,7 +6127,7 @@ fn around_cell<'r>(
     let index = applied(ctx, add, vec![next, *m])?;
     let front = applied(ctx, take, vec![held, *k, *cells])?;
     let cons = builtins
-        .ctor(Known::PreludeListCtorCons)
+        .ctor(Known::PreludeListPrepend)
         .ok_or(ElabError::Core(CoreError::BadId))?;
     let with_rest = Value::Ctor(cons, ctx.cx().region().run(vec![held, *value, *rest]));
     let with_later = Value::Ctor(cons, ctx.cx().region().run(vec![held, *value, tail]));
@@ -6159,8 +6167,8 @@ fn same_cell<'r>(
 ) -> Elab<'r, Option<TermId>> {
     let builtins = *ctx.cx().signature().builtins();
     let (Some(eq), Some(cong), Some(at_cell)) = (
-        builtins.type_con(Known::PreludeEq),
-        builtins.global(Known::PreludeCong),
+        builtins.type_con(Known::PreludeEqual),
+        builtins.global(Known::PreludeCongruence),
         builtins.global(Known::MemoryAtCell),
     ) else {
         return Ok(None);
@@ -6636,7 +6644,7 @@ fn as_bytes<'r>(
         builtins.global(Known::MemoryPlaced),
         builtins.global(Known::BytesAsBytes),
         builtins.global(Known::BytesAsFullBytes),
-        builtins.global(Known::BytesAlignedBytes),
+        builtins.global(Known::BytesBytesKeepAlignment),
     ) else {
         return Err(made.error());
     };
@@ -6739,7 +6747,7 @@ fn as_bytes<'r>(
                         };
                         let law = stated(
                             ctx,
-                            builtins.global(Known::BytesBytesOfValueAt),
+                            builtins.global(Known::BytesBytesOfValueAtIsItself),
                             &[over, raw],
                             origin,
                         )?;
@@ -6819,7 +6827,7 @@ fn as_value<'r>(
     let (Some(access), Some(as_value), Some(as_uninit)) = (
         builtins.global(Known::MemoryAccess),
         builtins.global(Known::BytesAsValue),
-        builtins.global(Known::BytesAsUninit),
+        builtins.global(Known::BytesAsUninitialized),
     ) else {
         return Err(made.error());
     };
@@ -6939,7 +6947,7 @@ fn as_value<'r>(
                 // value_at(bytes_of(at)) is at.
                 let law = stated(
                     ctx,
-                    builtins.global(Known::BytesValueAtBytesOf),
+                    builtins.global(Known::BytesValueAtOfBytesIsItself),
                     &[*cell, *to],
                     origin,
                 )?;
@@ -6986,9 +6994,9 @@ fn value_of_its_bytes<'r>(
     let (Some(to_bytes), Some(law), Some(cong), Some(held), Some(init), Some(filled)) = (
         builtins.global(Known::BytesToBytes),
         builtins.global(Known::BytesFromToBytes),
-        builtins.global(Known::PreludeCong),
+        builtins.global(Known::PreludeCongruence),
         builtins.type_con(Known::PreludeContent),
-        builtins.ctor(Known::PreludeContentCtorInit),
+        builtins.ctor(Known::PreludeContentInitialized),
         builtins.global(Known::PreludeFilled),
     ) else {
         return Ok(None);

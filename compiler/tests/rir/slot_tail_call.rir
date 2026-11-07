@@ -3,7 +3,7 @@
 // tail call replaces the frame the slot is in, so the callee receives the
 // address of a slot that is gone: a word, which it hands on and never loads
 // or stores through. A million turns run in constant stack.
-// What it stands for: a call in tail position that passes `x.ref` of a local
+// What it stands for: a call in tail position that passes `x.pointer` of a local
 // whose cell has ended before the call (lang.md 5): a tail call reuses the
 // frame, and the address is still a word.
 // What it prints: 1000000, the turns counted, each through a slot of its own.

@@ -30,7 +30,7 @@ use crate::{Kernel, Refusal, Why};
 
 /// True when `id` is the prelude's `Equal`.
 pub(crate) fn is_eq<S: Terms>(kernel: &Kernel<'_, S>, id: TypeConId) -> bool {
-    kernel.signature.builtins().type_con(Known::PreludeEq) == Some(id)
+    kernel.signature.builtins().type_con(Known::PreludeEqual) == Some(id)
 }
 
 /// What `value`, in weak head normal form in `cx`, stands for when it is an
@@ -116,9 +116,9 @@ pub(crate) fn words_against_numbers<S: Terms>(
     };
     let builtins = kernel.signature.builtins();
     let (integer, nat, int) = (
-        builtins.global(Known::FixedInteger),
-        builtins.type_con(Known::PreludeNat),
-        builtins.type_con(Known::PreludeInt),
+        builtins.global(Known::FixedIntegersFixedInteger),
+        builtins.type_con(Known::PreludeNatural),
+        builtins.type_con(Known::PreludeInteger),
     );
     let word = |value: &Value| matches!(value.kind(), ValueKind::Global(id, _, ..) if Some(*id) == integer);
     let number = |value: &Value| matches!(value.kind(), ValueKind::TypeCon(id, _) if Some(*id) == nat || Some(*id) == int);
@@ -139,15 +139,15 @@ fn words<S: Terms>(
 ) -> Result<Option<Value>, Refusal> {
     let builtins = kernel.signature.builtins();
     let (Some(integer), Some(nat_of), Some(int_of), Some(nat), Some(int)) = (
-        builtins.global(Known::FixedInteger),
-        builtins.global(Known::MachineNat),
-        builtins.global(Known::MachineInt),
-        builtins.type_con(Known::PreludeNat),
-        builtins.type_con(Known::PreludeInt),
+        builtins.global(Known::FixedIntegersFixedInteger),
+        builtins.global(Known::FixedIntegersNatural),
+        builtins.global(Known::FixedIntegersInteger),
+        builtins.type_con(Known::PreludeNatural),
+        builtins.type_con(Known::PreludeInteger),
     ) else {
         return Ok(None);
     };
-    let unsigned_ctor = builtins.ctor(Known::MachineSignCtorUnsigned);
+    let unsigned_ctor = builtins.ctor(Known::FixedIntegersSignUnsigned);
     let ValueKind::Global(head, spine, ..) = of.kind() else {
         return Ok(None);
     };
@@ -629,9 +629,9 @@ fn written<S: Terms>(
             Some((*ctor, args.get(params..).unwrap_or(&[]).to_vec()))
         }
         ValueKind::Nat(number) if *number == BigUint::ZERO => builtins
-            .ctor(Known::PreludeNatCtorZero)
+            .ctor(Known::PreludeNaturalZero)
             .map(|zero| (zero, Vec::new())),
-        ValueKind::Nat(number) => builtins.ctor(Known::PreludeNatCtorSucc).map(|succ| {
+        ValueKind::Nat(number) => builtins.ctor(Known::PreludeNaturalSuccessor).map(|succ| {
             let less = Value::new(ValueKind::Nat(number - 1u32));
             (succ, vec![less])
         }),

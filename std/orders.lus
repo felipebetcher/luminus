@@ -143,7 +143,7 @@ public partial = function (T: Type = _, order: Order(T)) -> PartialOrder(T) {
         order.Less,
         function (a, less) { order.irreflexive(a, less) },
         function (a, b, c, ab, bc) { order.transitive(a, b, c, ab, bc) },
-        function (a, either, b = b) {
+        function (a, b, either) {
             order.to_less_or_equal(a, b, function (back) { either_refutes_reverse(order, either, back) })
         },
         function (a, b, at_most) {

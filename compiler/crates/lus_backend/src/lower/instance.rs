@@ -590,7 +590,7 @@ fn takes_and_gives_host<'r>(
         return Ok(false);
     };
     let taken = taken.ty;
-    let nil = cx.signature().builtins().ctor(Known::PreludeListCtorNil);
+    let nil = cx.signature().builtins().ctor(Known::PreludeListNil);
     let at_start = |cx: &Cx<'r>, done: &Value<'r>| -> Result<bool, CoreError> {
         Ok(matches!(force(cx, *done)?, Value::Ctor(id, _) if Some(id) == nil))
     };

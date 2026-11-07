@@ -332,7 +332,7 @@ fn is_ref(store: &TermStore, builtins: &Builtins, ty: TermId) -> bool {
     let Some(Term::App(head, _)) = store.term(ty) else {
         return false;
     };
-    matches!(store.term(head), Some(Term::Global(id, ..)) if builtins.global(Known::MemoryRef) == Some(id))
+    matches!(store.term(head), Some(Term::Global(id, ..)) if builtins.global(Known::MemoryPointer) == Some(id))
 }
 
 /// The address of the type of a token, `Access(T, at, ..)` or
@@ -539,14 +539,14 @@ impl Walk<'_> {
             b.global(Known::MemoryAsArray),
             b.global(Known::MemoryBounded),
             b.global(Known::MemoryApart),
-            b.global(Known::MemoryApartRanges),
+            b.global(Known::MemoryHeldRangesDoNotOverlap),
             b.global(Known::MemoryAgree),
             b.global(Known::MemoryPlaced),
             b.global(Known::MemoryBelowFrozen),
             b.global(Known::BytesAsBytes),
             b.global(Known::BytesAsFullBytes),
             b.global(Known::BytesAsValue),
-            b.global(Known::BytesAsUninit),
+            b.global(Known::BytesAsUninitialized),
         ]
         .contains(&Some(id))
         {

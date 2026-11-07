@@ -2818,7 +2818,7 @@ impl<'r> Decide<'_, 'r> {
         }
         let builtins = *cx.signature().builtins();
         let Some((refl, params)) = builtins
-            .type_con(Known::PreludeEq)
+            .type_con(Known::PreludeEqual)
             .and_then(|eq| cx.signature().type_con(eq))
             .and_then(|decl| Some((*decl.ctors.first()?, decl.params)))
         else {
@@ -2868,7 +2868,7 @@ impl<'r> Decide<'_, 'r> {
         let builtins = *cx.signature().builtins();
         let (Some(contents), Some(cong), Some(list)) = (
             builtins.global(Known::PreludeContents),
-            builtins.global(Known::PreludeCong),
+            builtins.global(Known::PreludeCongruence),
             builtins.type_con(Known::PreludeList),
         ) else {
             return Ok(None);
@@ -3154,7 +3154,7 @@ impl<'r> Decide<'_, 'r> {
                 return self.arithmetic_hole(cx, levels, scope, closed);
             }
         }
-        let Some(lt) = cx.signature().builtins().global(Known::PreludeLt) else {
+        let Some(lt) = cx.signature().builtins().global(Known::PreludeNaturalLess) else {
             return Err(CoreError::Malformed);
         };
         let lt = cx.store_mut().add(Term::global(lt), Origin::CHECKER);
@@ -3623,8 +3623,8 @@ impl<'r> Decide<'_, 'r> {
     ) -> Result<Option<Result<TermId, Box<HoleError>>>, CoreError> {
         let builtins = *cx.signature().builtins();
         let (Some(plain_array), Some(unit)) = (
-            builtins.global(Known::BytesPlainArray),
-            builtins.ctor(Known::PreludeUnitCtorUnit),
+            builtins.global(Known::BytesArrayOfPlainIsPlain),
+            builtins.ctor(Known::PreludeUnitUnit),
         ) else {
             return Ok(None);
         };
@@ -4472,8 +4472,8 @@ impl<'r> Decide<'_, 'r> {
         };
         let builtins = *cx.signature().builtins();
         let (Some(lex_first), Some(lex_second)) = (
-            builtins.ctor(Known::PreludeLexCtorFirst),
-            builtins.ctor(Known::PreludeLexCtorSecond),
+            builtins.ctor(Known::PreludeLexicographicLexicographicFirst),
+            builtins.ctor(Known::PreludeLexicographicLexicographicSecond),
         ) else {
             return Err(CoreError::BadId);
         };
@@ -4795,11 +4795,11 @@ impl<'r> Decide<'_, 'r> {
     ) -> Result<Vec<(TermId, Value<'r>)>, CoreError> {
         let builtins = *cx.signature().builtins();
         let (Some(nat_inj), Some(nat_of), Some(not), Some(nat), Some(eq)) = (
-            builtins.global(Known::MachineNatInj),
-            builtins.global(Known::MachineNat),
+            builtins.global(Known::FixedIntegersEqualNaturalsGiveEqualUnsigned),
+            builtins.global(Known::FixedIntegersNatural),
             builtins.global(Known::PreludeNot),
-            builtins.type_con(Known::PreludeNat),
-            builtins.type_con(Known::PreludeEq),
+            builtins.type_con(Known::PreludeNatural),
+            builtins.type_con(Known::PreludeEqual),
         ) else {
             return Ok(Vec::new());
         };
@@ -4886,11 +4886,11 @@ impl<'r> Decide<'_, 'r> {
     ) -> Result<Vec<(TermId, Value<'r>)>, CoreError> {
         let builtins = *cx.signature().builtins();
         let (Some(nat_lemma), Some(int_lemma), Some(nat_of), Some(nat), Some(eq)) = (
-            builtins.global(Known::MachineNatNotDiffer),
-            builtins.global(Known::MachineIntNotDiffer),
-            builtins.global(Known::MachineNat),
-            builtins.type_con(Known::PreludeNat),
-            builtins.type_con(Known::PreludeEq),
+            builtins.global(Known::FixedIntegersNotDifferingUnsignedAreEqualNaturals),
+            builtins.global(Known::FixedIntegersNotDifferingValuesAreEqualIntegers),
+            builtins.global(Known::FixedIntegersNatural),
+            builtins.type_con(Known::PreludeNatural),
+            builtins.type_con(Known::PreludeEqual),
         ) else {
             return Ok(Vec::new());
         };
@@ -4953,10 +4953,10 @@ impl<'r> Decide<'_, 'r> {
     ) -> Result<Vec<(TermId, Value<'r>)>, CoreError> {
         let builtins = *cx.signature().builtins();
         let (Some(cong), Some(nat_of), Some(nat), Some(eq)) = (
-            builtins.global(Known::PreludeCong),
-            builtins.global(Known::MachineNat),
-            builtins.type_con(Known::PreludeNat),
-            builtins.type_con(Known::PreludeEq),
+            builtins.global(Known::PreludeCongruence),
+            builtins.global(Known::FixedIntegersNatural),
+            builtins.type_con(Known::PreludeNatural),
+            builtins.type_con(Known::PreludeEqual),
         ) else {
             return Ok(Vec::new());
         };
@@ -5096,12 +5096,12 @@ impl<'r> Decide<'_, 'r> {
             nodes.push(node);
         }
         let builtins = *cx.signature().builtins();
-        let Some(nat) = builtins.type_con(Known::PreludeNat) else {
+        let Some(nat) = builtins.type_con(Known::PreludeNatural) else {
             return Ok((Vec::new(), false));
         };
         let nat = Value::TypeCon(nat, cx.region().run(Vec::new()));
         let int = builtins
-            .type_con(Known::PreludeInt)
+            .type_con(Known::PreludeInteger)
             .map(|int| Value::TypeCon(int, cx.region().run(Vec::new())));
         // The atoms are sorted into the classes of the closure, one look-up
         // each, and only two atoms of one class make a pair. Each class
@@ -5295,7 +5295,7 @@ impl<'r> Decide<'_, 'r> {
         arguments: &[Value<'r>],
     ) -> Result<(), CoreError> {
         let builtins = *cx.signature().builtins();
-        let int = builtins.type_con(Known::PreludeInt);
+        let int = builtins.type_con(Known::PreludeInteger);
         for fact in scope.facts.iter().take(scope.held) {
             let Some((ty, left, right)) = sides_of_equation(cx, &fact.ty)? else {
                 continue;
@@ -5482,7 +5482,7 @@ impl<'r> Decide<'_, 'r> {
         (ty, left, right): (&Value<'r>, &Value<'r>, &Value<'r>),
         proof: TermId,
     ) -> Result<(), CoreError> {
-        let Some(cong) = cx.signature().builtins().global(Known::PreludeCong) else {
+        let Some(cong) = cx.signature().builtins().global(Known::PreludeCongruence) else {
             return Ok(());
         };
         let written = |value: &Value<'r>| matches!(value, Value::Tuple(..) | Value::Ctor(..));
@@ -6586,9 +6586,9 @@ fn types_of<'r>(facts: &Facts<'r>) -> Vec<Value<'r>> {
 fn length_goal<'r>(cx: &mut Cx<'r>, length: &Length<'r>) -> Result<Option<Value<'r>>, CoreError> {
     let builtins = *cx.signature().builtins();
     let (Some(eq), Some(nat), Some(add)) = (
-        builtins.type_con(Known::PreludeEq),
-        builtins.type_con(Known::PreludeNat),
-        builtins.global(Known::PreludeAdd),
+        builtins.type_con(Known::PreludeEqual),
+        builtins.type_con(Known::PreludeNatural),
+        builtins.global(Known::PreludeNaturalSum),
     ) else {
         return Ok(None);
     };
@@ -6612,8 +6612,8 @@ fn length_goal<'r>(cx: &mut Cx<'r>, length: &Length<'r>) -> Result<Option<Value<
 fn bound_goal<'r>(cx: &mut Cx<'r>, bound: &Bound<'r>) -> Result<Option<Value<'r>>, CoreError> {
     let builtins = *cx.signature().builtins();
     let (Some(lt), Some(add), Some(address)) = (
-        builtins.global(Known::PreludeLt),
-        builtins.global(Known::PreludeAdd),
+        builtins.global(Known::PreludeNaturalLess),
+        builtins.global(Known::PreludeNaturalSum),
         builtins.global(Known::MemoryAddress),
     ) else {
         return Ok(None);
@@ -6836,7 +6836,7 @@ fn locals_of<'r>(region: &'r Region, scope: &Scope<'r>, depth: Lvl) -> Locals<'r
 
 /// `Equal(T, a, b)` as a value.
 fn equation<'r>(cx: &Cx<'r>, ty: &Value<'r>, left: &Value<'r>, right: &Value<'r>) -> Value<'r> {
-    match cx.signature().builtins().type_con(Known::PreludeEq) {
+    match cx.signature().builtins().type_con(Known::PreludeEqual) {
         Some(eq) => Value::TypeCon(eq, cx.region().run(vec![*ty, *left, *right])),
         None => Value::Sort(lus_core::ids::LevelId::new(0), SortClass::Any),
     }
@@ -6860,9 +6860,9 @@ fn indexed_type<'r>(
     let Value::TypeCon(id, _) = force_at_with(cx, *ty, 0, Unfolding::Yes)? else {
         return Ok(None);
     };
-    if builtins.type_con(Known::PreludeNat) == Some(id)
-        || builtins.type_con(Known::PreludeInt) == Some(id)
-        || builtins.type_con(Known::PreludeEq) == Some(id)
+    if builtins.type_con(Known::PreludeNatural) == Some(id)
+        || builtins.type_con(Known::PreludeInteger) == Some(id)
+        || builtins.type_con(Known::PreludeEqual) == Some(id)
     {
         return Ok(None);
     }
@@ -6924,7 +6924,7 @@ fn sides_of_equation<'r>(
     let Value::TypeCon(id, args) = force_at_with(cx, *ty, 0, Unfolding::Yes)? else {
         return Ok(None);
     };
-    if builtins.type_con(Known::PreludeEq) != Some(id) {
+    if builtins.type_con(Known::PreludeEqual) != Some(id) {
         return Ok(None);
     }
     let [at, left, right] = &args[..] else {
@@ -7085,10 +7085,10 @@ fn signed<'r>(cx: &Cx<'r>, ty: &Value<'r>) -> Result<Option<Signed>, CoreError> 
         .find(|(width, _)| *width == found.width)
         .and_then(|(_, ctor)| ctor);
     let names = (
-        builtins.global(Known::MachineInt),
-        builtins.type_con(Known::PreludeInt),
-        builtins.global(Known::MachineIntInj),
-        builtins.ctor(Known::MachineSignCtorSigned),
+        builtins.global(Known::FixedIntegersInteger),
+        builtins.type_con(Known::PreludeInteger),
+        builtins.global(Known::FixedIntegersIntegerInjective),
+        builtins.ctor(Known::FixedIntegersSignSigned),
         width,
     );
     Ok(match names {
@@ -7353,9 +7353,13 @@ fn may_be_a_number<'r>(cx: &Cx<'r>, value: &Value<'r>) -> bool {
         Value::Ctor(id, _) => {
             let builtins = cx.signature().builtins();
             cx.signature().ctor(*id).is_none_or(|decl| {
-                [Known::PreludeNat, Known::PreludeInt, Known::MemoryPart]
-                    .into_iter()
-                    .any(|known| builtins.type_con(known) == Some(decl.type_con))
+                [
+                    Known::PreludeNatural,
+                    Known::PreludeInteger,
+                    Known::MemoryPart,
+                ]
+                .into_iter()
+                .any(|known| builtins.type_con(known) == Some(decl.type_con))
             })
         }
         _ => true,
@@ -7472,7 +7476,7 @@ pub(crate) fn is_nat<'r>(
 ) -> Result<bool, CoreError> {
     Ok(match force_at_with(cx, *ty, 0, Unfolding::Yes)? {
         Value::TypeCon(id, args) => {
-            builtins.type_con(Known::PreludeNat) == Some(id) && args.is_empty()
+            builtins.type_con(Known::PreludeNatural) == Some(id) && args.is_empty()
         }
         _ => false,
     })
@@ -9123,7 +9127,7 @@ fn unit_proof<'r>(
     let builtins = cx.signature().builtins();
     let (Some(unit), Some(made)) = (
         builtins.type_con(Known::PreludeUnit),
-        builtins.ctor(Known::PreludeUnitCtorUnit),
+        builtins.ctor(Known::PreludeUnitUnit),
     ) else {
         return Ok(None);
     };
@@ -9240,7 +9244,7 @@ pub(crate) fn goal_kind<'r>(cx: &Cx<'r>, ty: &Value<'r>, rec: u32) -> Option<Goa
             // branch of a decision is decided by the same procedure.
             return goal_kind(cx, args.first()?, rec.saturating_add(1));
         }
-        if builtins.global(Known::PreludeLt) == Some(id) {
+        if builtins.global(Known::PreludeNaturalLess) == Some(id) {
             return Some(GoalKind::Arithmetic);
         }
         // The comparisons of floats are claims of the table of `decide`:
@@ -9313,15 +9317,15 @@ fn float_claim(builtins: &Builtins, id: GlobalId) -> Option<bool> {
         return Some(true);
     }
     let order = builtins.global(Known::FloatsBefore) == Some(id)
-        || builtins.global(Known::FloatsNotAfter) == Some(id);
+        || builtins.global(Known::FloatsBeforeOrSame) == Some(id);
     order.then_some(false)
 }
 
 /// True for `PartLessOrEqual` and `PartLess` of `memory.lus`, the orders of parts that
 /// arithmetic decides (`lang.md` 3.1).
 fn is_part_order(builtins: &Builtins, id: GlobalId) -> bool {
-    builtins.global(Known::MemoryPartLe) == Some(id)
-        || builtins.global(Known::MemoryPartLt) == Some(id)
+    builtins.global(Known::MemoryPartLessOrEqual) == Some(id)
+        || builtins.global(Known::MemoryPartLess) == Some(id)
 }
 
 /// True when a forced type is the prelude's `Empty`, the one goal form of
@@ -9386,10 +9390,10 @@ fn translate_goal<'r>(
 
 /// The kind of a goal whose head is an inductive type.
 fn type_con_kind(builtins: &Builtins, id: TypeConId) -> Option<GoalKind> {
-    if builtins.type_con(Known::PreludeLex) == Some(id) {
+    if builtins.type_con(Known::PreludeLexicographic) == Some(id) {
         return Some(GoalKind::Arithmetic);
     }
-    if builtins.type_con(Known::PreludeEq) == Some(id) {
+    if builtins.type_con(Known::PreludeEqual) == Some(id) {
         return Some(GoalKind::Equality);
     }
     // `Valid` and `Kept` (`lang.md` 3.5).
@@ -9484,7 +9488,7 @@ fn shape_of<'r>(cx: &mut Cx<'r>, ty: &Value<'r>, rec: u32) -> Result<Option<Shap
         if let Some(equality) = float_claim(&builtins, id) {
             return Ok(Some(Shape::Float { equality }));
         }
-        if builtins.global(Known::PreludeLt) == Some(id) {
+        if builtins.global(Known::PreludeNaturalLess) == Some(id) {
             // The level of an invariant owes it of the depth of its content
             // (`lang.md` 3.6).
             if let [left, level] = &args[..]
@@ -9516,7 +9520,7 @@ fn shape_of<'r>(cx: &mut Cx<'r>, ty: &Value<'r>, rec: u32) -> Result<Option<Shap
             {
                 return Ok(Some(Shape::Kept(*ty, *bytes, *part)));
             }
-            if builtins.type_con(Known::PreludeEq) == Some(id) {
+            if builtins.type_con(Known::PreludeEqual) == Some(id) {
                 let [ty, left, right] = &args[..] else {
                     return Ok(None);
                 };
@@ -9529,7 +9533,7 @@ fn shape_of<'r>(cx: &mut Cx<'r>, ty: &Value<'r>, rec: u32) -> Result<Option<Shap
                 }
                 return Ok(Some(Shape::Equality { ty, left, right }));
             }
-            if builtins.type_con(Known::PreludeLex) == Some(id)
+            if builtins.type_con(Known::PreludeLexicographic) == Some(id)
                 && let [a, b, less_a, less_b, small, big] = &args[..]
             {
                 return Ok(Some(Shape::Lex(Box::new([
@@ -9834,7 +9838,7 @@ impl<'r> Decide<'_, 'r> {
         closed: bool,
     ) -> Result<bool, CoreError> {
         let builtins = *cx.signature().builtins();
-        if builtins.global(Known::PreludeCong).is_none()
+        if builtins.global(Known::PreludeCongruence).is_none()
             || builtins.type_con(Known::PreludeEmpty).is_none()
         {
             return Ok(false);
@@ -10038,7 +10042,7 @@ impl<'r> Decide<'_, 'r> {
         run: &mut Run<'r>,
     ) -> Result<Option<TermId>, CoreError> {
         let builtins = *cx.signature().builtins();
-        if builtins.global(Known::PreludeCong).is_none()
+        if builtins.global(Known::PreludeCongruence).is_none()
             || builtins.type_con(Known::PreludeEmpty).is_none()
         {
             return Ok(None);
@@ -10208,9 +10212,9 @@ impl<'r> Decide<'_, 'r> {
     ) -> Result<(), CoreError> {
         let builtins = *cx.signature().builtins();
         let (Some(cong), Some(empty), Some(eq)) = (
-            builtins.global(Known::PreludeCong),
+            builtins.global(Known::PreludeCongruence),
             builtins.type_con(Known::PreludeEmpty),
-            builtins.type_con(Known::PreludeEq),
+            builtins.type_con(Known::PreludeEqual),
         ) else {
             return Ok(());
         };
@@ -10576,17 +10580,32 @@ fn same_claim<'r>(
 /// entry that decides each (`lang.md` 2.12). An entry takes the arguments
 /// of its claim, in their order.
 const DECIDED_BY_HEAD: [(Known, Known); 11] = [
-    (Known::MachineLess, Known::MachineLt),
-    (Known::MachineLessEqual, Known::MachineLe),
-    (Known::FloatsBefore, Known::FloatsLess),
-    (Known::FloatsNotAfter, Known::FloatsLessEqual),
-    (Known::FloatsSame, Known::FloatsEqual),
-    (Known::PreludeLt, Known::PreludeDecideNaturalLess),
-    (Known::PreludeLe, Known::PreludeDecideNaturalLessOrEqual),
-    (Known::PreludeIntLt, Known::PreludeDecideIntegerLess),
-    (Known::PreludeIntLe, Known::PreludeDecideIntegerLessOrEqual),
-    (Known::MemoryPartLt, Known::MemoryDecidePartLess),
-    (Known::MemoryPartLe, Known::MemoryDecidePartLessOrEqual),
+    (
+        Known::FixedIntegersFixedIntegerLess,
+        Known::FixedIntegersDecideFixedIntegerLess,
+    ),
+    (
+        Known::FixedIntegersFixedIntegerLessOrEqual,
+        Known::FixedIntegersDecideFixedIntegerLessOrEqual,
+    ),
+    (Known::FloatsBefore, Known::FloatsDecideBefore),
+    (Known::FloatsBeforeOrSame, Known::FloatsDecideBeforeOrSame),
+    (Known::FloatsSame, Known::FloatsDecideSame),
+    (Known::PreludeNaturalLess, Known::PreludeDecideNaturalLess),
+    (
+        Known::PreludeNaturalLessOrEqual,
+        Known::PreludeDecideNaturalLessOrEqual,
+    ),
+    (Known::PreludeIntegerLess, Known::PreludeDecideIntegerLess),
+    (
+        Known::PreludeIntegerLessOrEqual,
+        Known::PreludeDecideIntegerLessOrEqual,
+    ),
+    (Known::MemoryPartLess, Known::MemoryDecidePartLess),
+    (
+        Known::MemoryPartLessOrEqual,
+        Known::MemoryDecidePartLessOrEqual,
+    ),
 ];
 
 /// The term `decide(claim)` elaborates to, under `depth` binders: the
@@ -10617,7 +10636,7 @@ fn decision_of<'r>(
             return entry_applied(cx, depth, *entry, args.as_ref());
         }
         if let Value::TypeCon(id, args) = &folded
-            && builtins.type_con(Known::PreludeEq) == Some(*id)
+            && builtins.type_con(Known::PreludeEqual) == Some(*id)
         {
             let [ty, left, right] = args.as_ref() else {
                 return Ok(None);
@@ -10651,20 +10670,25 @@ fn equality_decided<'r>(
         && let ([pointee, at_one], [_, at_other]) = (of_one.as_ref(), of_other.as_ref())
     {
         let args = [*pointee, *at_one, *at_other];
-        return entry_applied(cx, depth, Known::MemoryEqRef, &args);
+        return entry_applied(cx, depth, Known::MemoryDecideAddressEqual, &args);
     }
     let forced = force_at_with(cx, *ty, 0, Unfolding::Yes)?;
     if let Some((sign, width)) = lus_core::integer::keys_at(cx, &forced, 0)? {
         let args = [sign, width, *left, *right];
-        return entry_applied(cx, depth, Known::MachineEq, &args);
+        return entry_applied(
+            cx,
+            depth,
+            Known::FixedIntegersDecideFixedIntegerEqual,
+            &args,
+        );
     }
     let Value::TypeCon(id, _) = forced else {
         return Ok(None);
     };
-    let entry = if builtins.type_con(Known::PreludeNat) == Some(id) {
-        Known::PreludeEqNat
-    } else if builtins.type_con(Known::PreludeInt) == Some(id) {
-        Known::PreludeEqInt
+    let entry = if builtins.type_con(Known::PreludeNatural) == Some(id) {
+        Known::PreludeDecideNaturalEqual
+    } else if builtins.type_con(Known::PreludeInteger) == Some(id) {
+        Known::PreludeDecideIntegerEqual
     } else if builtins.type_con(Known::MemoryPart) == Some(id) {
         Known::MemoryDecidePartEqual
     } else {
@@ -10775,9 +10799,9 @@ fn constructed_type<'r>(
     let Value::TypeCon(id, _) = force_at_with(cx, *ty, 0, Unfolding::Yes)? else {
         return Ok(None);
     };
-    if builtins.type_con(Known::PreludeNat) == Some(id)
-        || builtins.type_con(Known::PreludeInt) == Some(id)
-        || builtins.type_con(Known::PreludeEq) == Some(id)
+    if builtins.type_con(Known::PreludeNatural) == Some(id)
+        || builtins.type_con(Known::PreludeInteger) == Some(id)
+        || builtins.type_con(Known::PreludeEqual) == Some(id)
     {
         return Ok(None);
     }
@@ -10987,7 +11011,7 @@ fn differing<'r>(
     let Value::TypeCon(eq, sides) = force_at_with(cx, inner, 0, Unfolding::Yes)? else {
         return Ok(None);
     };
-    if builtins.type_con(Known::PreludeEq) != Some(eq) {
+    if builtins.type_con(Known::PreludeEqual) != Some(eq) {
         return Ok(None);
     }
     Ok(match &sides[..] {
@@ -11027,8 +11051,8 @@ impl<'r> OpenTag<'r> {
         let builtins = *cx.signature().builtins();
         let (Some(decision_type), Some(eq), Some(refl)) = (
             builtins.type_con(Known::PreludeDecision),
-            builtins.type_con(Known::PreludeEq),
-            builtins.ctor(Known::PreludeEqCtorRefl),
+            builtins.type_con(Known::PreludeEqual),
+            builtins.ctor(Known::PreludeEqualReflexivity),
         ) else {
             return Err(CoreError::Malformed);
         };
@@ -11223,8 +11247,8 @@ fn lemma_binder<'r>(
 fn tag_variable<'r>(cx: &Cx<'r>, bytes: &Value<'r>, byte: u64) -> Result<Option<Lvl>, CoreError> {
     let builtins = *cx.signature().builtins();
     let (Some(prepend), Some(initialized), Some(number)) = (
-        builtins.ctor(Known::PreludeListCtorCons),
-        builtins.ctor(Known::PreludeContentCtorInit),
+        builtins.ctor(Known::PreludeListPrepend),
+        builtins.ctor(Known::PreludeContentInitialized),
         builtins.global(Known::BytesNumber),
     ) else {
         return Ok(None);

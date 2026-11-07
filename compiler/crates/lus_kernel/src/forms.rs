@@ -87,7 +87,7 @@ fn sized_type<S: Terms>(
     let (Some(list_id), Some(content), Some(eq)) = (
         builtins.type_con(Known::PreludeList),
         builtins.type_con(Known::PreludeContent),
-        builtins.type_con(Known::PreludeEq),
+        builtins.type_con(Known::PreludeEqual),
     ) else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
@@ -184,7 +184,7 @@ fn is_whole<S: Terms>(
 fn ref_to<S: Terms>(kernel: &Kernel<'_, S>, ty: Value, at: Origin) -> Result<Value, Refusal> {
     let id = named(
         kernel,
-        kernel.signature.builtins().global(Known::MemoryRef),
+        kernel.signature.builtins().global(Known::MemoryPointer),
         at,
     )?;
     Ok(applied_to(id, vec![ty]))
@@ -209,7 +209,7 @@ fn uninit<S: Terms>(kernel: &Kernel<'_, S>, ty: &Value, at: Origin) -> Result<Va
     match kernel
         .signature
         .builtins()
-        .ctor(Known::PreludeContentCtorUninit)
+        .ctor(Known::PreludeContentUninitialized)
     {
         Some(ctor) => Ok(Value::new(ValueKind::Ctor(ctor, few![ty.clone()]))),
         None => Err(kernel.refuse(at, Why::Malformed)),
@@ -226,7 +226,7 @@ fn init<S: Terms>(
     match kernel
         .signature
         .builtins()
-        .ctor(Known::PreludeContentCtorInit)
+        .ctor(Known::PreludeContentInitialized)
     {
         Some(ctor) => Ok(Value::new(ValueKind::Ctor(ctor, few![ty.clone(), value]))),
         None => Err(kernel.refuse(at, Why::Malformed)),
@@ -247,10 +247,14 @@ fn held<S: Terms>(kernel: &mut Kernel<'_, S>, content: &Value) -> Result<Option<
     let builtins = lus_core::signature::Signature::builtins(kernel.signature);
     let normal = whnf(kernel, content)?;
     Ok(match normal.kind() {
-        ValueKind::Ctor(id, _) if Some(*id) == builtins.ctor(Known::PreludeContentCtorUninit) => {
+        ValueKind::Ctor(id, _)
+            if Some(*id) == builtins.ctor(Known::PreludeContentUninitialized) =>
+        {
             Some(Held::Empty)
         }
-        ValueKind::Ctor(id, args) if Some(*id) == builtins.ctor(Known::PreludeContentCtorInit) => {
+        ValueKind::Ctor(id, args)
+            if Some(*id) == builtins.ctor(Known::PreludeContentInitialized) =>
+        {
             match args.as_slice() {
                 [_, value] => Some(Held::Full(value.clone())),
                 _ => None,
@@ -292,10 +296,10 @@ pub(crate) fn part_fraction<S: Terms>(
 ) -> Result<Option<(BigUint, BigUint)>, Refusal> {
     let builtins = lus_core::signature::Signature::builtins(kernel.signature);
     let (Some(whole), Some(frac), Some(last), Some(more)) = (
-        builtins.ctor(Known::MemoryPartCtorWhole),
-        builtins.ctor(Known::MemoryPartCtorFrac),
-        builtins.ctor(Known::MemoryAboveCtorLast),
-        builtins.ctor(Known::MemoryAboveCtorMore),
+        builtins.ctor(Known::MemoryPartWhole),
+        builtins.ctor(Known::MemoryPartFraction),
+        builtins.ctor(Known::MemoryAboveLast),
+        builtins.ctor(Known::MemoryAboveMore),
     ) else {
         return Ok(None);
     };
@@ -360,7 +364,7 @@ pub(crate) fn part_fraction<S: Terms>(
 ///
 /// [`crate::statics::check_cell`], `crate::held::check_device`.
 pub(crate) fn whole<S: Terms>(kernel: &Kernel<'_, S>, at: Origin) -> Result<Value, Refusal> {
-    match kernel.signature.builtins().ctor(Known::MemoryPartCtorWhole) {
+    match kernel.signature.builtins().ctor(Known::MemoryPartWhole) {
         Some(whole) => Ok(Value::new(ValueKind::Ctor(
             whole,
             few![Value::new(ValueKind::Nat(BigUint::ZERO))],
@@ -1360,10 +1364,13 @@ fn scaled<S: Terms>(
     at: Origin,
 ) -> Result<Option<Value>, Refusal> {
     let builtins = lus_core::signature::Signature::builtins(kernel.signature);
-    let part_of = named(kernel, builtins.global(Known::MemoryPartOf), at)?;
+    let part_of = named(kernel, builtins.global(Known::MemoryPartProduct), at)?;
     let parted = [
         (builtins.global(Known::MemoryAccess).map(Former::Global), 4),
-        (builtins.global(Known::MemoryAlloc).map(Former::Global), 4),
+        (
+            builtins.global(Known::MemoryAllocation).map(Former::Global),
+            4,
+        ),
         (builtins.type_con(Known::DeviceDevice).map(Former::Type), 3),
         (
             builtins.global(Known::InvariantStake).map(Former::Global),
@@ -1633,7 +1640,7 @@ pub(crate) fn type_of_form<S: Terms>(
     match form {
         Form::Frame(cell) => {
             let ty = type_of(kernel, &cx.erased(), cell)?;
-            if arguments(kernel, &ty, builtins.global(Known::MemoryRef), 1)?.is_none() {
+            if arguments(kernel, &ty, builtins.global(Known::MemoryPointer), 1)?.is_none() {
                 return Err(kernel.refuse_at(cell, Why::Mismatch));
             }
             let level = kernel.levels.fresh();
@@ -1652,13 +1659,13 @@ pub(crate) fn type_of_form<S: Terms>(
             if cx.position() != Position::Erased {
                 return Err(kernel.refuse(at, Why::ErasedUse));
             }
-            let text = named(kernel, builtins.global(Known::EffectsStr), at)?;
+            let text = named(kernel, builtins.global(Known::EffectsText), at)?;
             Ok(Value::new(ValueKind::Global(text, Few::new(), None)))
         }
         // The literal is the address of its bytes, and nobody writes or
         // frees them (`lang.md` 2.11).
         Form::Frozen(id) => {
-            let text = named(kernel, builtins.global(Known::EffectsStr), at)?;
+            let text = named(kernel, builtins.global(Known::EffectsText), at)?;
             let frozen = named(kernel, builtins.global(Known::MemoryFrozen), at)?;
             let text = Value::new(ValueKind::Global(text, Few::new(), None));
             let bytes = Value::new(ValueKind::Bytes(id));
@@ -1670,7 +1677,7 @@ pub(crate) fn type_of_form<S: Terms>(
         // static data (`lang.md` 2.15).
         Form::ConstantRef(global) => {
             let ty = constant_type(kernel, cx, global, at)?;
-            let ref_type = named(kernel, builtins.global(Known::MemoryRef), at)?;
+            let ref_type = named(kernel, builtins.global(Known::MemoryPointer), at)?;
             Ok(applied_to(ref_type, vec![ty]))
         }
         // The address of a constant comes with its `Frozen`, wherever it is
@@ -1695,7 +1702,7 @@ pub(crate) fn type_of_form<S: Terms>(
         // array it is the value of.
         Form::ValueRef(ty, value) => {
             let ty = closed_value_type(kernel, cx, ty, value, at)?;
-            let ref_type = named(kernel, builtins.global(Known::MemoryRef), at)?;
+            let ref_type = named(kernel, builtins.global(Known::MemoryPointer), at)?;
             Ok(applied_to(ref_type, vec![ty]))
         }
         Form::ValueFrozen(ty, value) => {
@@ -2122,7 +2129,7 @@ fn field_type<S: Terms>(
     expected: Option<&Value>,
     at: Origin,
 ) -> Result<Value, Refusal> {
-    let reference = kernel.signature.builtins().global(Known::MemoryRef);
+    let reference = kernel.signature.builtins().global(Known::MemoryPointer);
     let record_ty = type_of(kernel, cx, record)?;
     let Some(args) = arguments(kernel, &record_ty, reference, 1)? else {
         return Err(kernel.refuse_at(record, Why::Mismatch));
@@ -2363,7 +2370,7 @@ pub(crate) fn full_address<S: Terms>(
     term: TermId,
     expected: &Value,
 ) -> Result<bool, Refusal> {
-    let reference = kernel.signature.builtins().global(Known::MemoryRef);
+    let reference = kernel.signature.builtins().global(Known::MemoryPointer);
     let Some(wanted) = arguments(kernel, expected, reference, 1)? else {
         return Ok(false);
     };
@@ -2415,7 +2422,7 @@ fn view_type<S: Terms>(
     access: TermId,
     at: Origin,
 ) -> Result<Value, Refusal> {
-    let reference = kernel.signature.builtins().global(Known::MemoryRef);
+    let reference = kernel.signature.builtins().global(Known::MemoryPointer);
     let place_ty = type_of(kernel, cx, place)?;
     let Some(args) = arguments(kernel, &place_ty, reference, 1)? else {
         return Err(kernel.refuse_at(place, Why::Mismatch));
@@ -2461,7 +2468,7 @@ fn view_type<S: Terms>(
     let init = kernel
         .signature
         .builtins()
-        .ctor(Known::PreludeContentCtorInit);
+        .ctor(Known::PreludeContentInitialized);
     let content = whnf(kernel, &content)?;
     let value = match content.kind() {
         ValueKind::Ctor(id, fields) if Some(*id) == init => match fields.as_slice() {
@@ -2551,9 +2558,9 @@ fn shell_type<S: Terms>(
     let (Some(shell), Some(named), Some(one), Some(nil), Some(cons)) = (
         builtins.global(Known::MemoryShell),
         builtins.type_con(Known::MemoryPiece),
-        builtins.ctor(Known::MemoryPieceCtorPiece),
-        builtins.ctor(Known::PreludeListCtorNil),
-        builtins.ctor(Known::PreludeListCtorCons),
+        builtins.ctor(Known::MemoryPiecePiece),
+        builtins.ctor(Known::PreludeListNil),
+        builtins.ctor(Known::PreludeListPrepend),
     ) else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
@@ -2728,7 +2735,7 @@ fn mend_device_type<S: Terms>(
     first: &[Value],
     at: Origin,
 ) -> Result<Value, Refusal> {
-    let reference = kernel.signature.builtins().global(Known::MemoryRef);
+    let reference = kernel.signature.builtins().global(Known::MemoryPointer);
     let record_ty = type_of(kernel, &cx.erased(), record)?;
     let Some(pointed) = arguments(kernel, &record_ty, reference, 1)? else {
         return Err(kernel.refuse_at(record, Why::Mismatch));
@@ -2844,8 +2851,8 @@ fn shell_names<S: Terms>(
 ) -> Result<Vec<Value>, Refusal> {
     let builtins = kernel.signature.builtins();
     let (Some(one), Some(cons)) = (
-        builtins.ctor(Known::MemoryPieceCtorPiece),
-        builtins.ctor(Known::PreludeListCtorCons),
+        builtins.ctor(Known::MemoryPiecePiece),
+        builtins.ctor(Known::PreludeListPrepend),
     ) else {
         return Ok(Vec::new());
     };
@@ -2998,7 +3005,12 @@ pub(crate) fn check_place<S: Terms>(
     let builtins = lus_core::signature::Signature::builtins(kernel.signature);
     let depth = cx.depth();
     let address_ty = type_of(kernel, cx, place.at)?;
-    let pointed = arguments(kernel, &address_ty, builtins.global(Known::MemoryRef), 1)?;
+    let pointed = arguments(
+        kernel,
+        &address_ty,
+        builtins.global(Known::MemoryPointer),
+        1,
+    )?;
     let fits_address = match pointed.as_deref() {
         Some([pointee]) => conv(kernel, depth, pointee, scrutinee_ty)?,
         _ => false,
@@ -3133,7 +3145,7 @@ mod shells {
             b.declare_global("Pointer", ty, None, Unfold::Transparent, GlobalKind::Extern);
         b.signature
             .builtins_mut()
-            .set(Known::MemoryRef, Found::Global(reference));
+            .set(Known::MemoryPointer, Found::Global(reference));
         let word = b.global(u64);
         let head = b.global(reference);
         let at = b.app(head, &[word]);

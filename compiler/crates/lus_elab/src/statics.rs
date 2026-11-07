@@ -58,7 +58,7 @@ pub fn define<'r>(
     let (Some(maker), Some(access), Some(init)) = (
         builtins.global(Known::MemoryStatic),
         builtins.global(Known::MemoryAccess),
-        builtins.ctor(Known::PreludeContentCtorInit),
+        builtins.ctor(Known::PreludeContentInitialized),
     ) else {
         return Err(ElabError::Core(CoreError::BadId));
     };

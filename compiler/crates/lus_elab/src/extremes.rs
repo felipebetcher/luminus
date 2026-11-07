@@ -34,9 +34,9 @@ fn of_call<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId) -> Option<(Known, [ExprId; 2])> 
     let global = crate::names::global_named(ctx, head)?;
     let builtins = *ctx.cx().signature().builtins();
     let machine = if builtins.global(Known::PreludeMinimum) == Some(global) {
-        Known::MachineMin
+        Known::FixedIntegersFixedIntegerMinimum
     } else if builtins.global(Known::PreludeMaximum) == Some(global) {
-        Known::MachineMax
+        Known::FixedIntegersFixedIntegerMaximum
     } else {
         return None;
     };

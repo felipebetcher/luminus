@@ -412,8 +412,9 @@ fn verified_by(differences: &[String], err: &mut dyn Write) -> u8 {
 ///
 /// With `--runs` it does so for each run the file lists, one after the
 /// other. With `--fix` it applies the fixes of the errors and checks again,
-/// until a round applies none, and prints what the last round found
-/// (`crate::fix`).
+/// until a round applies none, and prints what the last round found; a
+/// round that brings an error that is no spelling is taken back, and the
+/// check prints what the round before it found (`crate::fix`).
 fn check_files(
     check: &Check,
     _settings: Settings,
@@ -458,6 +459,8 @@ fn check_files(
     // the others are checked again.
     let mut made: Vec<Checked> = Vec::with_capacity(runs.len());
     let mut changed: Option<std::collections::BTreeSet<std::path::PathBuf>> = None;
+    // The round just applied, as the runs stood before it.
+    let mut last: Option<Round> = None;
     loop {
         for (at, Run { roots, paths, .. }) in runs.iter().enumerate() {
             let again = match (&changed, made.get(at)) {
@@ -473,6 +476,30 @@ fn check_files(
             match made.get_mut(at) {
                 Some(slot) => *slot = run,
                 None => made.push(run),
+            }
+        }
+        // A round whose check brings an error that is no spelling is taken
+        // back, and the fixes stop (`crate::fix`).
+        if let Some(round) = last.take() {
+            let after = plain_of(&made);
+            let broke = fix::brought(&round.plain, &after);
+            if !broke.is_empty() {
+                if let Err(reason) = fix::take_back(&round.texts) {
+                    let _ = writeln!(err, "lus: {reason}");
+                    return 2;
+                }
+                let _ = writeln!(
+                    err,
+                    "lus: a round of fixes brought errors that are no spelling, and was taken back:"
+                );
+                for (code, path, message) in broke {
+                    let at = path
+                        .as_deref()
+                        .map(|path| format!(" in {}", path.display()))
+                        .unwrap_or_default();
+                    let _ = writeln!(err, "  {code}{at}: {message}");
+                }
+                return finished(&round.made, &round.written, out, err);
             }
         }
         // A run read only gives none of its fixes.
@@ -505,13 +532,7 @@ fn check_files(
             },
         };
         if applied.is_empty() {
-            let mut status = 0;
-            for run in &made {
-                let _ = out.write_all(&run.out);
-                let _ = err.write_all(&run.err);
-                status = status.max(run.status);
-            }
-            write_fixed(err, &written);
+            let status = finished(&made, &written, out, err);
             if cycle {
                 let _ = writeln!(err, "lus: the fixes undo each other, and stopped");
             } else if !fixes.is_empty() && rounds >= fix::MOST_ROUNDS {
@@ -523,6 +544,15 @@ fn check_files(
             }
             return status;
         }
+        last = Some(Round {
+            texts: applied
+                .keys()
+                .filter_map(|path| Some((path.clone(), texts.get(path)?.clone())))
+                .collect(),
+            plain: plain_of(&made),
+            made: made.clone(),
+            written: written.clone(),
+        });
         cycle = applied.keys().all(|path| {
             std::fs::read_to_string(path).is_ok_and(|text| seen.contains(&(path.clone(), text)))
         });
@@ -544,8 +574,51 @@ struct Run {
     read_only: bool,
 }
 
+/// A round of `--fix` as the runs stood before it: what it is taken back to
+/// where its check brings an error that is no spelling.
+struct Round {
+    /// The texts the files it wrote had before.
+    texts: std::collections::BTreeMap<std::path::PathBuf, String>,
+    /// The errors with no edit of every run.
+    plain: std::collections::BTreeMap<fix::Plain, usize>,
+    /// What each run wrote.
+    made: Vec<Checked>,
+    /// The files the rounds before it wrote.
+    written: fix::Applied,
+}
+
+/// The errors with no edit of every run, counted together.
+fn plain_of(made: &[Checked]) -> std::collections::BTreeMap<fix::Plain, usize> {
+    let mut plain = std::collections::BTreeMap::new();
+    for run in made {
+        for (error, count) in &run.gathered.plain {
+            *plain.entry(error.clone()).or_insert(0) += count;
+        }
+    }
+    plain
+}
+
+/// Writes what each run wrote and the files `--fix` wrote, and gives the
+/// status the check ends with.
+fn finished(
+    made: &[Checked],
+    written: &fix::Applied,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> u8 {
+    let mut status = 0;
+    for run in made {
+        let _ = out.write_all(&run.out);
+        let _ = err.write_all(&run.err);
+        status = status.max(run.status);
+    }
+    write_fixed(err, written);
+    status
+}
+
 /// What one run of `lus check` wrote, the status it ends with, and what
 /// `--fix` reads of it.
+#[derive(Clone)]
 struct Checked {
     out: Vec<u8>,
     err: Vec<u8>,

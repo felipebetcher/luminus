@@ -265,7 +265,7 @@ impl<'r> Rules<'r> for Size<'_, 'r> {
         rec: u32,
     ) -> Result<NoSize, CoreError> {
         let builtins = *walk.cx.signature().builtins();
-        if builtins.global(Known::FixedInteger) == Some(id) {
+        if builtins.global(Known::FixedIntegersFixedInteger) == Some(id) {
             return integer(walk.cx, &whole, id, rec);
         }
         // `Unaligned(T)` is the layout of `T` at alignment 1 (`lang.md`
@@ -780,7 +780,12 @@ fn succ_of<'r>(cx: &Cx<'r>, value: &Value<'r>, rec: u32) -> Result<Option<Value<
     let Some(found) = as_constructor(cx, &forced) else {
         return Ok(None);
     };
-    if Some(found.ctor) != cx.signature().builtins().ctor(Known::PreludeNatCtorSucc) {
+    if Some(found.ctor)
+        != cx
+            .signature()
+            .builtins()
+            .ctor(Known::PreludeNaturalSuccessor)
+    {
         return Ok(None);
     }
     Ok(found.fields.first().cloned())
@@ -1393,7 +1398,7 @@ impl<'r> Rules<'r> for Parts<'r> {
             };
         }
         let parted = [
-            builtins.global(Known::MemoryAlloc),
+            builtins.global(Known::MemoryAllocation),
             builtins.global(Known::InvariantStake),
             builtins.global(Known::AtomicSeen),
             builtins.global(Known::MemoryShell),

@@ -153,7 +153,7 @@ fn one_parameter(b: &mut Builder, name: &str, in_table: bool) -> GlobalId {
     if in_table {
         b.signature
             .builtins_mut()
-            .set(Known::MemoryRef, Found::Global(id));
+            .set(Known::MemoryPointer, Found::Global(id));
     }
     id
 }
@@ -909,7 +909,7 @@ fn family() -> Family {
     // `Q` stands where `Pointer` does in the backend's table, so it has a size.
     p.b.signature
         .builtins_mut()
-        .set(Known::MemoryRef, Found::Global(one));
+        .set(Known::MemoryPointer, Found::Global(one));
     Family {
         p,
         no_size,

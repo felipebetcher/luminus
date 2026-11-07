@@ -516,8 +516,8 @@ impl Builtins {
     pub fn computed_of(known: Known) -> Option<Computed> {
         let at = |group: &[Known]| group.iter().position(|one| *one == known);
         match known {
-            Known::MachineNat => return Some(Computed::Nat),
-            Known::MachineInt => return Some(Computed::Int),
+            Known::FixedIntegersNatural => return Some(Computed::Nat),
+            Known::FixedIntegersInteger => return Some(Computed::Int),
             Known::FloatsBitsOf => return Some(Computed::BitsOf),
             _ => {}
         }
@@ -2435,7 +2435,7 @@ mod tests {
         let _ = a_type(&mut signature, &mut store, 5);
         signature
             .builtins_mut()
-            .set(Known::PreludeNat, Found::Type(nat));
+            .set(Known::PreludeNatural, Found::Type(nat));
         signature.rewind(mark);
         let decl = signature.global(older);
         assert_eq!(decl.map(|d| (d.ty, d.body)), Some((ty, None)));
@@ -2446,7 +2446,7 @@ mod tests {
         assert_eq!(signature.type_con_count(), 1);
         assert_eq!(signature.ctor_count(), 1);
         assert_eq!(signature.global_count(), 1);
-        assert_eq!(signature.builtins().type_con(Known::PreludeNat), None);
+        assert_eq!(signature.builtins().type_con(Known::PreludeNatural), None);
         // The body can be given again, as if nothing had happened.
         assert_eq!(signature.set_global_body(older, body), Ok(()));
     }
@@ -2465,7 +2465,7 @@ mod tests {
         let mark = signature.mark();
         signature
             .builtins_mut()
-            .set(Known::PreludeNat, Found::Type(nat));
+            .set(Known::PreludeNatural, Found::Type(nat));
         assert_eq!(signature.set_type_con_tagged(nat, 1), Ok(()));
         signature.open_journal();
         assert_eq!(signature.set_type_con_telescopes(nat, empty, empty), Ok(()));
@@ -2631,7 +2631,7 @@ mod tests {
         signature.keep_class_formula(nat, kept.clone(), None);
         signature
             .builtins_mut()
-            .set(Known::EffectsStr, Found::Global(id));
+            .set(Known::EffectsText, Found::Global(id));
         assert_eq!(signature.class_formula(nat), None);
         // A body refused keeps what is there.
         signature.keep_class_formula(nat, kept.clone(), None);
@@ -2777,7 +2777,7 @@ mod tests {
         assert_eq!(later.set_action(new), Ok(()));
         later
             .builtins_mut()
-            .set(Known::PreludeNat, Found::Global(new));
+            .set(Known::PreludeNatural, Found::Global(new));
         assert!(later.extends(&earlier));
         assert!(!earlier.extends(&later));
 
@@ -2797,7 +2797,7 @@ mod tests {
         let mut named = earlier.clone();
         named
             .builtins_mut()
-            .set(Known::PreludeNat, Found::Global(old));
+            .set(Known::PreludeNatural, Found::Global(old));
         assert!(!named.extends(&earlier));
     }
 }

@@ -234,33 +234,39 @@ fn numeric<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<Numeric
 /// type, and the four operations of a float at a float type (`lang.md` 4.7).
 fn known_of(number: &Numeric<'_>, wanted: Trait) -> Option<Known> {
     Some(match (number, wanted) {
-        (Numeric::Natural, Trait::Order) => Known::PreludeNatOrder,
-        (Numeric::Natural, Trait::Addition) => Known::PreludeNatAddition,
-        (Numeric::Natural, Trait::Subtraction) => Known::PreludeNatSubtraction,
-        (Numeric::Natural, Trait::Multiplication) => Known::PreludeNatMultiplication,
-        (Numeric::Natural, Trait::Division) => Known::PreludeNatDivision,
-        (Numeric::Natural, Trait::Remainder) => Known::PreludeNatRemainder,
-        (Numeric::Integer, Trait::Order) => Known::PreludeIntOrder,
-        (Numeric::Integer, Trait::Addition) => Known::PreludeIntAddition,
-        (Numeric::Integer, Trait::Subtraction) => Known::PreludeIntSubtraction,
-        (Numeric::Integer, Trait::Multiplication) => Known::PreludeIntMultiplication,
-        (Numeric::Integer, Trait::Division) => Known::PreludeIntDivision,
-        (Numeric::Integer, Trait::Remainder) => Known::PreludeIntRemainder,
-        (Numeric::Part, Trait::Order) => Known::MemoryPartOrder,
-        (Numeric::Part, Trait::Addition) => Known::MemoryPartAddition,
-        (Numeric::Part, Trait::Multiplication) => Known::MemoryPartMultiplication,
-        (Numeric::Machine(..), Trait::Order) => Known::MachineOrder,
-        (Numeric::Machine(..), Trait::DecidableOrder) => Known::MachineDecidableOrder,
-        (Numeric::Machine(..), Trait::DecidableEquality) => Known::MachineDecidableEquality,
-        (Numeric::Machine(..), Trait::Addition) => Known::MachineAddition,
-        (Numeric::Machine(..), Trait::Subtraction) => Known::MachineSubtraction,
-        (Numeric::Machine(..), Trait::Multiplication) => Known::MachineMultiplication,
-        (Numeric::Machine(..), Trait::Division) => Known::MachineDivision,
-        (Numeric::Machine(..), Trait::Remainder) => Known::MachineRemainder,
-        (Numeric::Float(_), Trait::Addition) => Known::FloatsAddition,
-        (Numeric::Float(_), Trait::Subtraction) => Known::FloatsSubtraction,
-        (Numeric::Float(_), Trait::Multiplication) => Known::FloatsMultiplication,
-        (Numeric::Float(_), Trait::Division) => Known::FloatsDivision,
+        (Numeric::Natural, Trait::Order) => Known::PreludeOrderOfNatural,
+        (Numeric::Natural, Trait::Addition) => Known::PreludeAdditionOfNatural,
+        (Numeric::Natural, Trait::Subtraction) => Known::PreludeSubtractionOfNatural,
+        (Numeric::Natural, Trait::Multiplication) => Known::PreludeMultiplicationOfNatural,
+        (Numeric::Natural, Trait::Division) => Known::PreludeDivisionOfNatural,
+        (Numeric::Natural, Trait::Remainder) => Known::PreludeRemainderOfNatural,
+        (Numeric::Integer, Trait::Order) => Known::PreludeOrderOfInteger,
+        (Numeric::Integer, Trait::Addition) => Known::PreludeAdditionOfInteger,
+        (Numeric::Integer, Trait::Subtraction) => Known::PreludeSubtractionOfInteger,
+        (Numeric::Integer, Trait::Multiplication) => Known::PreludeMultiplicationOfInteger,
+        (Numeric::Integer, Trait::Division) => Known::PreludeDivisionOfInteger,
+        (Numeric::Integer, Trait::Remainder) => Known::PreludeRemainderOfInteger,
+        (Numeric::Part, Trait::Order) => Known::MemoryOrderOfPart,
+        (Numeric::Part, Trait::Addition) => Known::MemoryAdditionOfPart,
+        (Numeric::Part, Trait::Multiplication) => Known::MemoryMultiplicationOfPart,
+        (Numeric::Machine(..), Trait::Order) => Known::FixedIntegersOrderOfFixedInteger,
+        (Numeric::Machine(..), Trait::DecidableOrder) => {
+            Known::FixedIntegersDecidableOrderOfFixedInteger
+        }
+        (Numeric::Machine(..), Trait::DecidableEquality) => {
+            Known::FixedIntegersDecidableEqualityOfFixedInteger
+        }
+        (Numeric::Machine(..), Trait::Addition) => Known::FixedIntegersAdditionOfFixedInteger,
+        (Numeric::Machine(..), Trait::Subtraction) => Known::FixedIntegersSubtractionOfFixedInteger,
+        (Numeric::Machine(..), Trait::Multiplication) => {
+            Known::FixedIntegersMultiplicationOfFixedInteger
+        }
+        (Numeric::Machine(..), Trait::Division) => Known::FixedIntegersDivisionOfFixedInteger,
+        (Numeric::Machine(..), Trait::Remainder) => Known::FixedIntegersRemainderOfFixedInteger,
+        (Numeric::Float(_), Trait::Addition) => Known::FloatsAdditionOfFloat,
+        (Numeric::Float(_), Trait::Subtraction) => Known::FloatsSubtractionOfFloat,
+        (Numeric::Float(_), Trait::Multiplication) => Known::FloatsMultiplicationOfFloat,
+        (Numeric::Float(_), Trait::Division) => Known::FloatsDivisionOfFloat,
         _ => return None,
     })
 }

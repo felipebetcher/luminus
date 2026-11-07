@@ -38,7 +38,12 @@ fn apply<'r>(ctx: &mut Ctx<'_, 'r>, global: GlobalId, args: &[Value<'r>]) -> Ela
 
 /// `Natural` of the prelude.
 pub fn nat_type<'r>(ctx: &Ctx<'_, 'r>) -> Elab<'r, Value<'r>> {
-    let nat = builtin(ctx.cx().signature().builtins().type_con(Known::PreludeNat))?;
+    let nat = builtin(
+        ctx.cx()
+            .signature()
+            .builtins()
+            .type_con(Known::PreludeNatural),
+    )?;
     Ok(Value::TypeCon(nat, ctx.cx().region().run(Vec::new())))
 }
 
@@ -156,7 +161,7 @@ fn written_cells<'r>(
     let builtins = *ctx.cx().signature().builtins();
     let contents = builtin(builtins.global(Known::PreludeContents))?;
     let replicate = builtin(builtins.global(Known::PreludeReplicate))?;
-    let init = builtin(builtins.ctor(Known::PreludeContentCtorInit))?;
+    let init = builtin(builtins.ctor(Known::PreludeContentInitialized))?;
     // A list that carries its length is the list.
     let mut seen = lus_core::eval::force_at_with(ctx.cx(), *value, 0, Unfolding::No)?;
     if let Value::Rigid(Head::Form(form), spine) = &seen
@@ -323,7 +328,7 @@ fn named_cells<'r>(
             return Ok(None);
         }
         let content = builtin(builtins.type_con(Known::PreludeContent))?;
-        let init = builtin(builtins.ctor(Known::PreludeContentCtorInit))?;
+        let init = builtin(builtins.ctor(Known::PreludeContentInitialized))?;
         let replicate = builtin(builtins.global(Known::PreludeReplicate))?;
         let item = named(ctx, Way::Named, elem, item, depth)?.unwrap_or(*item);
         let cell = Value::TypeCon(content, ctx.cx().region().run(vec![*elem]));
@@ -335,7 +340,7 @@ fn named_cells<'r>(
         if matches!(ctx.force(count)?, Value::Nat(_)) {
             return Ok(Some(list));
         }
-        let length = builtin(builtins.global(Known::PreludeLengthReplicate))?;
+        let length = builtin(builtins.global(Known::PreludeLengthOfReplicateIsCount))?;
         let proof = apply(ctx, length, &args)?;
         return Ok(Some(lus_core::eval::form_value(
             ctx.cx().region(),
@@ -347,8 +352,8 @@ fn named_cells<'r>(
     let list = ctx.force(value)?;
     let of = match &list {
         Value::Ctor(id, args)
-            if builtins.ctor(Known::PreludeListCtorCons) == Some(*id)
-                || builtins.ctor(Known::PreludeListCtorNil) == Some(*id) =>
+            if builtins.ctor(Known::PreludeListPrepend) == Some(*id)
+                || builtins.ctor(Known::PreludeListNil) == Some(*id) =>
         {
             args.first().cloned()
         }
@@ -395,7 +400,7 @@ fn named_items<'r>(
     let mut rest = *list;
     let end = loop {
         match ctx.force(&rest)? {
-            Value::Ctor(id, args) if builtins.ctor(Known::PreludeListCtorCons) == Some(id) => {
+            Value::Ctor(id, args) if builtins.ctor(Known::PreludeListPrepend) == Some(id) => {
                 let [of, head, tail] = args.as_ref() else {
                     return Ok(*list);
                 };
@@ -409,7 +414,7 @@ fn named_items<'r>(
             return Err(ElabError::Core(CoreError::TooDeep));
         }
     };
-    let cons = builtin(builtins.ctor(Known::PreludeListCtorCons))?;
+    let cons = builtin(builtins.ctor(Known::PreludeListPrepend))?;
     Ok(heads.into_iter().rev().fold(end, |tail, (of, head)| {
         Value::Ctor(cons, ctx.cx().region().run(vec![of, head, tail]))
     }))
@@ -567,7 +572,7 @@ pub fn init_term<'r>(
         ctx.cx()
             .signature()
             .builtins()
-            .ctor(Known::PreludeContentCtorInit),
+            .ctor(Known::PreludeContentInitialized),
     )?;
     let head = ctx.add(Term::Ctor(id), origin);
     let elem = ctx.quote(elem)?;

@@ -627,64 +627,139 @@ enum Operands {
 /// Each number's own definitions are named only so the checker finds them,
 /// and a message writes the operator in their place (`lang.md` 2.12).
 const OPERATORS: [(Known, Operator, bool, Operands); 23] = [
-    (Known::PreludeAdd, Operator::Add, true, Operands::At(0)),
-    (Known::PreludeIntAdd, Operator::Add, true, Operands::At(0)),
-    (Known::PreludeExactSub, Operator::Sub, true, Operands::At(0)),
-    (Known::PreludeIntSub, Operator::Sub, true, Operands::At(0)),
-    (Known::PreludeMul, Operator::Mul, true, Operands::At(0)),
-    (Known::PreludeIntMul, Operator::Mul, true, Operands::At(0)),
-    (Known::PreludeExactDiv, Operator::Div, true, Operands::At(0)),
     (
-        Known::PreludeIntExactDiv,
+        Known::PreludeNaturalSum,
+        Operator::Add,
+        true,
+        Operands::At(0),
+    ),
+    (
+        Known::PreludeIntegerSum,
+        Operator::Add,
+        true,
+        Operands::At(0),
+    ),
+    (
+        Known::PreludeNaturalDifference,
+        Operator::Sub,
+        true,
+        Operands::At(0),
+    ),
+    (
+        Known::PreludeIntegerDifference,
+        Operator::Sub,
+        true,
+        Operands::At(0),
+    ),
+    (
+        Known::PreludeNaturalProduct,
+        Operator::Mul,
+        true,
+        Operands::At(0),
+    ),
+    (
+        Known::PreludeIntegerProduct,
+        Operator::Mul,
+        true,
+        Operands::At(0),
+    ),
+    (
+        Known::PreludeNaturalQuotient,
         Operator::Div,
         true,
         Operands::At(0),
     ),
-    (Known::PreludeExactRem, Operator::Rem, true, Operands::At(0)),
     (
-        Known::PreludeIntExactRem,
+        Known::PreludeIntegerQuotient,
+        Operator::Div,
+        true,
+        Operands::At(0),
+    ),
+    (
+        Known::PreludeNaturalRemainder,
         Operator::Rem,
         true,
         Operands::At(0),
     ),
-    (Known::PreludeLt, Operator::Less, true, Operands::At(0)),
-    (Known::PreludeIntLt, Operator::Less, true, Operands::At(0)),
-    (Known::PreludeLe, Operator::AtMost, true, Operands::At(0)),
-    (Known::PreludeIntLe, Operator::AtMost, true, Operands::At(0)),
-    (Known::MachineLess, Operator::Less, false, Operands::Last),
     (
-        Known::MachineLessEqual,
+        Known::PreludeIntegerRemainder,
+        Operator::Rem,
+        true,
+        Operands::At(0),
+    ),
+    (
+        Known::PreludeNaturalLess,
+        Operator::Less,
+        true,
+        Operands::At(0),
+    ),
+    (
+        Known::PreludeIntegerLess,
+        Operator::Less,
+        true,
+        Operands::At(0),
+    ),
+    (
+        Known::PreludeNaturalLessOrEqual,
+        Operator::AtMost,
+        true,
+        Operands::At(0),
+    ),
+    (
+        Known::PreludeIntegerLessOrEqual,
+        Operator::AtMost,
+        true,
+        Operands::At(0),
+    ),
+    (
+        Known::FixedIntegersFixedIntegerLess,
+        Operator::Less,
+        false,
+        Operands::Last,
+    ),
+    (
+        Known::FixedIntegersFixedIntegerLessOrEqual,
         Operator::AtMost,
         false,
         Operands::Last,
     ),
     (Known::FloatsBefore, Operator::Less, false, Operands::Last),
     (
-        Known::FloatsNotAfter,
+        Known::FloatsBeforeOrSame,
         Operator::AtMost,
         false,
         Operands::Last,
     ),
-    (Known::MemoryPartLt, Operator::Less, false, Operands::Last),
-    (Known::MemoryPartLe, Operator::AtMost, false, Operands::Last),
+    (Known::MemoryPartLess, Operator::Less, false, Operands::Last),
+    (
+        Known::MemoryPartLessOrEqual,
+        Operator::AtMost,
+        false,
+        Operands::Last,
+    ),
     (Known::FloatsSame, Operator::Equal, false, Operands::Last),
     (Known::MemoryPartSum, Operator::Add, false, Operands::At(0)),
-    (Known::MemoryPartOf, Operator::Mul, false, Operands::At(0)),
+    (
+        Known::MemoryPartProduct,
+        Operator::Mul,
+        false,
+        Operands::At(0),
+    ),
 ];
 
 /// The externs of an operator whose call gives the value and its equation,
 /// `(sum, same)`: the operator stands for the first field of the call, and
 /// the operands follow the keys (`lang.md` 2.12).
 const FIELD_OPERATORS: [(Known, Operator, usize); 9] = [
-    (Known::MachineAddExact, Operator::Add, 2),
-    (Known::MachineSubExact, Operator::Sub, 2),
-    (Known::MachineMulExact, Operator::Mul, 2),
-    (Known::MachineDivExact, Operator::Div, 2),
-    (Known::MachineRemExact, Operator::Rem, 2),
-    (Known::FloatsSum, Operator::Add, 1),
-    (Known::FloatsDifference, Operator::Sub, 1),
-    (Known::FloatsProduct, Operator::Mul, 1),
-    (Known::FloatsQuotient, Operator::Div, 1),
+    (Known::FixedIntegersFixedIntegerSum, Operator::Add, 2),
+    (Known::FixedIntegersFixedIntegerDifference, Operator::Sub, 2),
+    (Known::FixedIntegersFixedIntegerProduct, Operator::Mul, 2),
+    (Known::FixedIntegersFixedIntegerQuotient, Operator::Div, 2),
+    (Known::FixedIntegersFixedIntegerRemainder, Operator::Rem, 2),
+    (Known::FloatsFloatSum, Operator::Add, 1),
+    (Known::FloatsFloatDifference, Operator::Sub, 1),
+    (Known::FloatsFloatProduct, Operator::Mul, 1),
+    (Known::FloatsFloatQuotient, Operator::Div, 1),
 ];
 
 /// The functions of the prelude that read an instance of the trait of their
@@ -704,33 +779,33 @@ const TRAIT_OPERATORS: [(Known, Operator); 7] = [
 /// The instances the table gives (`lang.md` 4.7): a global, or a function of
 /// the keys of the number applied to them.
 const TABLE_INSTANCES: [Known; 27] = [
-    Known::PreludeNatOrder,
-    Known::PreludeNatAddition,
-    Known::PreludeNatSubtraction,
-    Known::PreludeNatMultiplication,
-    Known::PreludeNatDivision,
-    Known::PreludeNatRemainder,
-    Known::PreludeIntOrder,
-    Known::PreludeIntAddition,
-    Known::PreludeIntSubtraction,
-    Known::PreludeIntMultiplication,
-    Known::PreludeIntDivision,
-    Known::PreludeIntRemainder,
-    Known::MemoryPartOrder,
-    Known::MemoryPartAddition,
-    Known::MemoryPartMultiplication,
-    Known::MachineOrder,
-    Known::MachineDecidableOrder,
-    Known::MachineDecidableEquality,
-    Known::MachineAddition,
-    Known::MachineSubtraction,
-    Known::MachineMultiplication,
-    Known::MachineDivision,
-    Known::MachineRemainder,
-    Known::FloatsAddition,
-    Known::FloatsSubtraction,
-    Known::FloatsMultiplication,
-    Known::FloatsDivision,
+    Known::PreludeOrderOfNatural,
+    Known::PreludeAdditionOfNatural,
+    Known::PreludeSubtractionOfNatural,
+    Known::PreludeMultiplicationOfNatural,
+    Known::PreludeDivisionOfNatural,
+    Known::PreludeRemainderOfNatural,
+    Known::PreludeOrderOfInteger,
+    Known::PreludeAdditionOfInteger,
+    Known::PreludeSubtractionOfInteger,
+    Known::PreludeMultiplicationOfInteger,
+    Known::PreludeDivisionOfInteger,
+    Known::PreludeRemainderOfInteger,
+    Known::MemoryOrderOfPart,
+    Known::MemoryAdditionOfPart,
+    Known::MemoryMultiplicationOfPart,
+    Known::FixedIntegersOrderOfFixedInteger,
+    Known::FixedIntegersDecidableOrderOfFixedInteger,
+    Known::FixedIntegersDecidableEqualityOfFixedInteger,
+    Known::FixedIntegersAdditionOfFixedInteger,
+    Known::FixedIntegersSubtractionOfFixedInteger,
+    Known::FixedIntegersMultiplicationOfFixedInteger,
+    Known::FixedIntegersDivisionOfFixedInteger,
+    Known::FixedIntegersRemainderOfFixedInteger,
+    Known::FloatsAdditionOfFloat,
+    Known::FloatsSubtractionOfFloat,
+    Known::FloatsMultiplicationOfFloat,
+    Known::FloatsDivisionOfFloat,
 ];
 
 /// How many renamings the printer follows from one name to what it renames.
@@ -1197,7 +1272,7 @@ impl<'a> Printer<'a> {
         let head = self.store.term(fun)?;
         let is_coercion = match head {
             Term::Ctor(id) => {
-                builtins.ctor(Known::PreludeContentCtorInit) == Some(id)
+                builtins.ctor(Known::PreludeContentInitialized) == Some(id)
                     && builtins.type_con(Known::PreludeContent).is_some()
                     && self.signature.ctor(id).map(|decl| decl.type_con)
                         == builtins.type_con(Known::PreludeContent)
@@ -1411,7 +1486,7 @@ impl<'a> Printer<'a> {
         };
         // `Equal(T, a, b)` is of numbers where `T` is one; `==` of two
         // addresses is the equation of their numbers.
-        if is(Known::PreludeEq) {
+        if is(Known::PreludeEqual) {
             let operands = two(Operands::Last)?;
             let numbers = args.first().is_some_and(|ty| self.is_number_type(*ty));
             let addresses = operands.map(|operand| self.address_of(operand));
@@ -1480,8 +1555,8 @@ impl<'a> Printer<'a> {
         let Some(Term::Global(id, ..)) = self.store.term(fun) else {
             return None;
         };
-        let reads = builtins.global(Known::MachineNat) == Some(id)
-            || builtins.global(Known::MachineInt) == Some(id);
+        let reads = builtins.global(Known::FixedIntegersNatural) == Some(id)
+            || builtins.global(Known::FixedIntegersInteger) == Some(id);
         match reads {
             true => args.last().copied(),
             false => None,
@@ -1502,10 +1577,10 @@ impl<'a> Printer<'a> {
             return None;
         };
         let value = self.store.nat(literal)?;
-        if builtins.ctor(Known::PreludeIntCtorNonNeg) == Some(id) {
+        if builtins.ctor(Known::PreludeIntegerNonNegative) == Some(id) {
             return Some(value.to_string());
         }
-        if builtins.ctor(Known::PreludeIntCtorNeg) == Some(id) {
+        if builtins.ctor(Known::PreludeIntegerNegative) == Some(id) {
             return Some(format!("-{}", value + 1u32));
         }
         None
@@ -1555,8 +1630,8 @@ impl<'a> Printer<'a> {
             _ => None,
         };
         former.is_some()
-            && (former == builtins.type_con(Known::PreludeNat)
-                || former == builtins.type_con(Known::PreludeInt))
+            && (former == builtins.type_con(Known::PreludeNatural)
+                || former == builtins.type_con(Known::PreludeInteger))
     }
 
     /// The former a global of a declared type stands for: its body is the

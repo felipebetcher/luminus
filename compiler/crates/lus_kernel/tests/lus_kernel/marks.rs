@@ -123,10 +123,10 @@ impl Fx {
         let eat = b.declare_global("eat", eat_ty, None, Unfold::Transparent, GlobalKind::Extern);
         let builtins = b.signature.builtins_mut();
         builtins.set(Known::PreludeUnit, Found::Type(unit));
-        builtins.set(Known::PreludeNat, Found::Type(nat));
-        builtins.set(Known::PreludeNatCtorZero, Found::Ctor(zero));
-        builtins.set(Known::PreludeNatCtorSucc, Found::Ctor(succ));
-        builtins.set(Known::PreludeEq, Found::Type(eq));
+        builtins.set(Known::PreludeNatural, Found::Type(nat));
+        builtins.set(Known::PreludeNaturalZero, Found::Ctor(zero));
+        builtins.set(Known::PreludeNaturalSuccessor, Found::Ctor(succ));
+        builtins.set(Known::PreludeEqual, Found::Type(eq));
         Fx {
             b,
             u64,
@@ -800,7 +800,7 @@ fn a_copyable_loop_state_passed_on_twice_passes() {
 }
 
 /// `function (x: linear u64) -> u64 { loop again(a: <written> u64 = x) unbounded
-/// { again(a) } }`: the first value is length_field_counts_items at the class of its state.
+/// { again(a) } }`: the first value is counted at the class of its state.
 fn first_value(written: Written) -> (Fx, GlobalId) {
     let mut fx = Fx::new();
     let u64 = fx.u64_ty();
@@ -1298,7 +1298,7 @@ fn an_erased_definition_that_may_not_end_is_refused() {
 // ---- the value of a binding (`lang.md` 2.7) -------------------------------------
 
 /// `function (t: Token) -> tuple (a: u64, b: u64) { y: u64 = eat(t); (y, y)
-/// }`: the value of a binding runs once and is length_field_counts_items once, and its result
+/// }`: the value of a binding runs once and is counted once, and its result
 /// is used at the class of the binder.
 #[test]
 fn a_call_bound_at_a_copyable_type_runs_once() {
