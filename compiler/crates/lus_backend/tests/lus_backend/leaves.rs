@@ -52,7 +52,7 @@ impl Hand {
         // (`lang.md` 3.3), and the backend's table its layout.
         b.signature
             .builtins_mut()
-            .set(Known::FixedInteger, Found::Global(integer));
+            .set(Known::FixedIntegersFixedInteger, Found::Global(integer));
         Hand { p, u64_ty }
     }
 

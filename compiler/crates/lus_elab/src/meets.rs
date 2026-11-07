@@ -1010,7 +1010,7 @@ pub(crate) fn host_of_state<'r>(
     let (Some(host), Some(append), Some(nil)) = (
         builtins.global(Known::EffectsHost),
         builtins.global(Known::PreludeAppend),
-        builtins.ctor(Known::PreludeListCtorNil),
+        builtins.ctor(Known::PreludeListNil),
     ) else {
         return Ok(None);
     };
@@ -1195,7 +1195,7 @@ fn init_of_each<'r>(
         .cx()
         .signature()
         .builtins()
-        .ctor(Known::PreludeContentCtorInit)
+        .ctor(Known::PreludeContentInitialized)
     else {
         return Ok(None);
     };

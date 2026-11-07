@@ -65,10 +65,10 @@ fn arith() -> Arith {
     let not = fx.define("Not", not_ty, not_value, true);
     let fx_empty = fx.empty;
     let builtins = fx.b.signature.builtins_mut();
-    builtins.set(Known::PreludeAdd, Found::Global(add));
-    builtins.set(Known::PreludeSub, Found::Global(sub));
+    builtins.set(Known::PreludeNaturalSum, Found::Global(add));
+    builtins.set(Known::PreludeTruncatedDifference, Found::Global(sub));
     builtins.set(Known::PreludeHalf, Found::Global(half));
-    builtins.set(Known::MachineNat, Found::Global(nat_of));
+    builtins.set(Known::FixedIntegersNatural, Found::Global(nat_of));
     builtins.set(Known::PreludeNot, Found::Global(not));
     builtins.set(Known::PreludeEmpty, Found::Type(fx_empty));
     Arith {
@@ -441,7 +441,7 @@ fn an_equality_of_two_u64_states_no_fact() {
     // problem is the negated goal `natural(x) - natural(y) != 0` and the two bounds,
     // and nothing ends it.
     let mut ar = arith();
-    let Some(eq) = ar.fx.b.signature.builtins().type_con(Known::PreludeEq) else {
+    let Some(eq) = ar.fx.b.signature.builtins().type_con(Known::PreludeEqual) else {
         panic!("the fixture has Equal");
     };
     let u64 = ar.fx.u64_ty();
@@ -465,7 +465,7 @@ fn an_equality_of_two_u64_states_no_fact() {
     // `natural(x) - natural(y) >= 0` and `natural(y) - natural(x) >= 0`, and they pin the
     // difference to zero.
     let mut ar = arith();
-    let Some(eq) = ar.fx.b.signature.builtins().type_con(Known::PreludeEq) else {
+    let Some(eq) = ar.fx.b.signature.builtins().type_con(Known::PreludeEqual) else {
         panic!("the fixture has Equal");
     };
     let u64 = ar.fx.u64_ty();
@@ -520,8 +520,8 @@ fn the_bound_of_a_machine_number_comes_after_every_other_fact() {
 fn widths(ar: &mut Arith, number: usize) -> (TermId, TermId) {
     let builtins = *ar.fx.b.signature.builtins();
     let (Some(integer), Some(unsigned), Some(width)) = (
-        builtins.global(Known::FixedInteger),
-        builtins.ctor(Known::MachineSignCtorUnsigned),
+        builtins.global(Known::FixedIntegersFixedInteger),
+        builtins.ctor(Known::FixedIntegersSignUnsigned),
         builtins.ctors(Known::WIDTHS)[number],
     ) else {
         panic!("the fixture has the integers");
@@ -591,9 +591,10 @@ fn nat_op(ar: &mut Arith, number: usize, a: TermId, b: TermId) -> TermId {
     let by = fx.b.match_on(on, ops, nat, &branches);
     let body = fx.b.lam(&[op, x, y], by);
     let function = fx.b.define("natural_operation", ty, body);
-    fx.b.signature
-        .builtins_mut()
-        .set(Known::MachineNatOp, Found::Global(function));
+    fx.b.signature.builtins_mut().set(
+        Known::FixedIntegersNaturalOperation,
+        Found::Global(function),
+    );
     let op = fx.ctor(all[number]);
     fx.call(function, &[op, a, b])
 }
@@ -663,7 +664,7 @@ fn an_equation_states_its_left_side_minus_its_right_first() {
     // `a - b - 1 >= 0`. Facts 1 and 2 sum to `-1 >= 0`; facts 0 and 2 do not.
     fn lemma_with(parts: &[FactRef]) -> (Arith, GlobalId) {
         let mut ar = arith();
-        let Some(eq) = ar.fx.b.signature.builtins().type_con(Known::PreludeEq) else {
+        let Some(eq) = ar.fx.b.signature.builtins().type_con(Known::PreludeEqual) else {
             panic!("the fixture has Equal");
         };
         let nat = ar.fx.nat_ty();
@@ -801,7 +802,7 @@ fn eq_of(ar: &mut Arith, m: u64, n: u64) -> TermId {
     let fx = &mut ar.fx;
     let nat = fx.nat_ty();
     let (m, n) = (fx.lit(m), fx.lit(n));
-    let Some(eq) = fx.b.signature.builtins().type_con(Known::PreludeEq) else {
+    let Some(eq) = fx.b.signature.builtins().type_con(Known::PreludeEqual) else {
         panic!("the fixture declares `Equal`");
     };
     fx.type_app(eq, &[nat, m, n])
@@ -1663,7 +1664,7 @@ fn masks() -> Masks {
     builtins.set(Known::PreludeDepth, Found::Global(depth));
     builtins.set(Known::InvariantMask, Found::Global(mask));
     builtins.set(Known::InvariantBound, Found::Type(bound_con));
-    builtins.set(Known::InvariantBoundCtorAt, Found::Ctor(at));
+    builtins.set(Known::InvariantBoundAt, Found::Ctor(at));
     Masks {
         ar,
         depth,

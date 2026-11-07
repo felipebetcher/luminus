@@ -427,11 +427,11 @@ fn nat_constructor<'r>(cx: &Cx<'r>, number: &BigUint) -> Option<Applied<'r>> {
     let builtins = cx.signature().builtins();
     match nat::pred(number) {
         None => Some(Applied {
-            ctor: builtins.ctor(Known::PreludeNatCtorZero)?,
+            ctor: builtins.ctor(Known::PreludeNaturalZero)?,
             fields: Vec::new(),
         }),
         Some(before) => Some(Applied {
-            ctor: builtins.ctor(Known::PreludeNatCtorSucc)?,
+            ctor: builtins.ctor(Known::PreludeNaturalSuccessor)?,
             fields: vec![Value::Nat(cx.region().nat(before))],
         }),
     }

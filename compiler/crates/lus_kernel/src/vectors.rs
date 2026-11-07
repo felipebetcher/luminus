@@ -251,9 +251,9 @@ pub fn is_value_term<S: Terms>(kernel: &Kernel<'_, S>, at: TermId) -> bool {
 
 /// `FixedInteger(sign, width)` of two constructors of `Sign` and `Width`.
 fn lane_type(builtins: &Builtins, sign: CtorId, width: CtorId) -> Option<IntegerType> {
-    let sign = if builtins.ctor(Known::MachineSignCtorUnsigned) == Some(sign) {
+    let sign = if builtins.ctor(Known::FixedIntegersSignUnsigned) == Some(sign) {
         Sign::Unsigned
-    } else if builtins.ctor(Known::MachineSignCtorSigned) == Some(sign) {
+    } else if builtins.ctor(Known::FixedIntegersSignSigned) == Some(sign) {
         Sign::Signed
     } else {
         return None;

@@ -323,15 +323,18 @@ pub enum Declared {
 pub fn declared<'r>(cx: &Cx<'r>, id: GlobalId) -> Option<Declared> {
     let builtins = cx.signature().builtins();
     [
-        (builtins.global(Known::FixedInteger), Declared::Integer),
+        (
+            builtins.global(Known::FixedIntegersFixedInteger),
+            Declared::Integer,
+        ),
         (builtins.global(Known::FloatsFloat), Declared::Float),
         (builtins.global(Known::SimdVector), Declared::Vector),
         (builtins.global(Known::PreludeByte), Declared::Byte),
-        (builtins.global(Known::MemoryRef), Declared::Ref),
+        (builtins.global(Known::MemoryPointer), Declared::Ref),
         (builtins.global(Known::PreludeArray), Declared::Array),
         (builtins.global(Known::BytesUnaligned), Declared::Unaligned),
         (builtins.global(Known::ThreadsThread), Declared::Thread),
-        (builtins.global(Known::EffectsStr), Declared::Str),
+        (builtins.global(Known::EffectsText), Declared::Str),
     ]
     .into_iter()
     .find(|(known, _)| *known == Some(id))
@@ -769,8 +772,8 @@ fn scalar_bytes<'r>(
     };
     let (Some(byte), Some(nil), Some(cons)) = (
         builtins.global(Known::PreludeByte),
-        builtins.ctor(Known::PreludeListCtorNil),
-        builtins.ctor(Known::PreludeListCtorCons),
+        builtins.ctor(Known::PreludeListNil),
+        builtins.ctor(Known::PreludeListPrepend),
     ) else {
         return Ok(None);
     };
@@ -782,14 +785,15 @@ fn scalar_bytes<'r>(
         })
     };
     Ok(match (declared(cx, *id), args) {
-        (Some(Declared::Integer), [sign, width]) => match builtins.global(Known::BytesIntegerBytes)
-        {
-            Some(bytes) => {
-                let args = vec![*sign, *width, *value];
-                Some(Reps::defined(cx, bytes, args)?)
+        (Some(Declared::Integer), [sign, width]) => {
+            match builtins.global(Known::BytesFixedIntegerBytes) {
+                Some(bytes) => {
+                    let args = vec![*sign, *width, *value];
+                    Some(Reps::defined(cx, bytes, args)?)
+                }
+                None => None,
             }
-            None => None,
-        },
+        }
         // A float is seen as the bytes of its bits, those of the unsigned
         // integer of its width.
         (Some(Declared::Float), [precision]) => match (
@@ -928,10 +932,10 @@ impl<'r> Reps<'r> {
         let [ok, error] = builtins.ctors(Known::RESULTS);
         Some(Reps {
             region: cx.region(),
-            rep: builtins.global(Known::PreludeRep)?,
-            rep_type: builtins.global(Known::PreludeRepOf)?,
+            rep: builtins.global(Known::PreludeRepOf)?,
+            rep_type: builtins.global(Known::PreludeRep)?,
             rep_cells: builtins.global(Known::PreludeRepCells)?,
-            unit: builtins.ctor(Known::PreludeUnitCtorUnit)?,
+            unit: builtins.ctor(Known::PreludeUnitUnit)?,
             results: [ok?, error?],
         })
     }
@@ -2125,8 +2129,14 @@ fn bound<'r>(
         return None;
     };
     let strict = match store.term(head)? {
-        crate::term::Term::Global(id) if Some(id) == builtins.global(Known::PreludeLt) => true,
-        crate::term::Term::Global(id) if Some(id) == builtins.global(Known::PreludeLe) => false,
+        crate::term::Term::Global(id) if Some(id) == builtins.global(Known::PreludeNaturalLess) => {
+            true
+        }
+        crate::term::Term::Global(id)
+            if Some(id) == builtins.global(Known::PreludeNaturalLessOrEqual) =>
+        {
+            false
+        }
         _ => return None,
     };
     let [left, right] = store.terms(args) else {
@@ -2139,7 +2149,7 @@ fn bound<'r>(
         let crate::term::Term::Global(id) = store.term(head)? else {
             return None;
         };
-        if Some(id) != builtins.global(Known::MachineNat) {
+        if Some(id) != builtins.global(Known::FixedIntegersNatural) {
             return None;
         }
         let [_, of] = store.terms(args) else {
@@ -2197,8 +2207,8 @@ impl<'r> Writer<'r> {
             layout: builtins.global(Known::PreludeLayoutOf)?,
             layouts: all(&builtins.ctors(Known::LAYOUTS))?.try_into().ok()?,
             scalars: all(&builtins.ctors(Known::SCALARS))?.try_into().ok()?,
-            yes: builtins.ctor(Known::PreludeBoolCtorYes)?,
-            no: builtins.ctor(Known::PreludeBoolCtorNo)?,
+            yes: builtins.ctor(Known::PreludeBoolYes)?,
+            no: builtins.ctor(Known::PreludeBoolNo)?,
         })
     }
 

@@ -1557,8 +1557,8 @@ fn as_cast<'r>(
 ) -> Elab<'r, Option<TermId>> {
     let builtins = *ctx.cx().signature().builtins();
     let (Some(eq), Some(sym)) = (
-        builtins.type_con(Known::PreludeEq),
-        builtins.global(Known::PreludeSym),
+        builtins.type_con(Known::PreludeEqual),
+        builtins.global(Known::PreludeSymmetry),
     ) else {
         return Ok(None);
     };
@@ -2105,11 +2105,11 @@ fn same_constructor<'r>(
         }
         (Value::Nat(number), Value::Ctor(id, args))
         | (Value::Ctor(id, args), Value::Nat(number))
-            if builtins.ctor(Known::PreludeNatCtorSucc) == Some(*id) =>
+            if builtins.ctor(Known::PreludeNaturalSuccessor) == Some(*id) =>
         {
             let (Some(before), Some(nat), [inner]) = (
                 lus_core::nat::pred(number),
-                builtins.type_con(Known::PreludeNat),
+                builtins.type_con(Known::PreludeNatural),
                 args.as_ref(),
             ) else {
                 return Ok(None);
@@ -2813,7 +2813,7 @@ fn fields_of_the_value<'r>(
         .cx()
         .signature()
         .builtins()
-        .ctor(Known::PreludeNatCtorSucc);
+        .ctor(Known::PreludeNaturalSuccessor);
     let given: Vec<Value> = match (ctx.force(&shape.value)?, ctor) {
         (Value::Tuple(_, elements), None) => elements.to_vec(),
         (Value::Ctor(found, args), Some(ctor)) if found == ctor => {
@@ -2908,9 +2908,9 @@ fn stated_in_branch<'r>(
     let (Some(access), Some(shell), Some(init), Some(content_ty), Some(eq)) = (
         builtins.global(Known::MemoryAccess),
         builtins.global(Known::MemoryShell),
-        builtins.ctor(Known::PreludeContentCtorInit),
+        builtins.ctor(Known::PreludeContentInitialized),
         builtins.type_con(Known::PreludeContent),
-        builtins.type_con(Known::PreludeEq),
+        builtins.type_con(Known::PreludeEqual),
     ) else {
         return body(ctx);
     };
@@ -3029,7 +3029,12 @@ fn hypotheses_at<'r>(
     at: Loc,
     refined: bool,
 ) -> Elab<'r, Vec<Binder>> {
-    let Some(eq) = ctx.cx().signature().builtins().type_con(Known::PreludeEq) else {
+    let Some(eq) = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .type_con(Known::PreludeEqual)
+    else {
         return Ok(Vec::new());
     };
     let mut binders = Vec::with_capacity(owed.len());

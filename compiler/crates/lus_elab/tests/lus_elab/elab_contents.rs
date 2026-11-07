@@ -165,7 +165,7 @@ impl<'r> Fx<'_, 'r> {
         let depth = self.locals.depth();
         let from_term = ok(quote(self.cx, depth, from, QuoteMode::Folded));
         let ty = ok(type_of(self.cx, self.levels, &mut self.locals, from_term));
-        let eq = set(self.b.type_con(Known::PreludeEq), "Equal");
+        let eq = set(self.b.type_con(Known::PreludeEqual), "Equal");
         let head = self.cx.store_mut().add(Term::TypeCon(eq), Origin::CHECKER);
         let args = [
             ok(quote(self.cx, depth, &ty, QuoteMode::Folded)),
@@ -217,7 +217,7 @@ impl<'r> Fx<'_, 'r> {
     }
     fn add(&self, a: E, b: E) -> E {
         G(
-            set(self.b.global(Known::PreludeAdd), "natural_sum"),
+            set(self.b.global(Known::PreludeNaturalSum), "natural_sum"),
             vec![a, b],
         )
     }

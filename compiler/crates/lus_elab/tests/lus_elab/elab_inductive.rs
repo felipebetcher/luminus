@@ -864,17 +864,23 @@ fn the_builtin_types_and_constructors_are_read_by_the_names_of_the_prelude() {
     assert!(run.diagnostics().is_empty(), "{:?}", run.diagnostics());
     let known = *run.ctx().cx().signature().builtins();
     for (name, set) in [
-        ("zero", known.ctor(Known::PreludeNatCtorZero).is_some()),
-        ("successor", known.ctor(Known::PreludeNatCtorSucc).is_some()),
-        ("accessible", known.ctor(Known::PreludeAccCtorAcc).is_some()),
+        ("zero", known.ctor(Known::PreludeNaturalZero).is_some()),
+        (
+            "successor",
+            known.ctor(Known::PreludeNaturalSuccessor).is_some(),
+        ),
+        (
+            "accessible",
+            known.ctor(Known::PreludeAccessibleAccessible).is_some(),
+        ),
         ("content", known.type_con(Known::PreludeContent).is_some()),
         (
             "uninit",
-            known.ctor(Known::PreludeContentCtorUninit).is_some(),
+            known.ctor(Known::PreludeContentUninitialized).is_some(),
         ),
         (
             "before_last",
-            known.ctor(Known::PreludeContentCtorInit).is_some(),
+            known.ctor(Known::PreludeContentInitialized).is_some(),
         ),
         ("unit", known.type_con(Known::PreludeUnit).is_some()),
     ] {

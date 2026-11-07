@@ -114,7 +114,7 @@ pub fn obligation<'r>(
 ) -> Result<Obligation<'r>, CoreError> {
     let builtins = *cx.signature().builtins();
     let (Some(eq), Some(class)) = (
-        builtins.type_con(Known::PreludeEq),
+        builtins.type_con(Known::PreludeEqual),
         builtins.ctor(Known::PreludeQuotientClass),
     ) else {
         return Err(CoreError::Malformed);

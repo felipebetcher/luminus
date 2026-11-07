@@ -481,7 +481,7 @@ fn branches_out_of_constructor_order_are_refused() {
 /// asked; without it, `refl(Natural, x)`, which fits once `x` is `successor(p)`.
 fn same_as_itself(wrong: bool) -> (Fx, GlobalId) {
     let mut fx = Fx::new();
-    let eq = fx.b.signature.builtins().type_con(Known::PreludeEq);
+    let eq = fx.b.signature.builtins().type_con(Known::PreludeEqual);
     let Some(eq) = eq else {
         panic!("the fixture has Equal");
     };
@@ -547,7 +547,7 @@ fn a_scrutinee_that_is_a_variable_is_its_constructor_in_the_branch() {
 /// `successor(q)` branch gives `refl(Natural, q)`, of type `Equal(Natural, q, q)`.
 fn matched_twice(wrong: bool) -> (Fx, GlobalId) {
     let mut fx = Fx::new();
-    let Some(eq) = fx.b.signature.builtins().type_con(Known::PreludeEq) else {
+    let Some(eq) = fx.b.signature.builtins().type_con(Known::PreludeEqual) else {
         panic!("the fixture has Equal");
     };
     let Some(refl) =
@@ -693,7 +693,7 @@ fn a_match_on_nat_has_a_branch_for_zero_and_for_succ() {
 #[test]
 fn a_scrutinee_bound_by_a_let_is_its_constructor_in_the_branch() {
     let mut fx = Fx::new();
-    let Some(eq) = fx.b.signature.builtins().type_con(Known::PreludeEq) else {
+    let Some(eq) = fx.b.signature.builtins().type_con(Known::PreludeEqual) else {
         panic!("the fixture has Equal");
     };
     let Some(refl) =
@@ -748,7 +748,7 @@ fn a_scrutinee_bound_by_a_let_is_its_constructor_in_the_branch() {
 /// `Equal(Natural, q, successor(x))`, which `refl(Natural, x)` does not have.
 fn binding_matched_twice(wrong: bool) -> (Fx, GlobalId) {
     let mut fx = Fx::new();
-    let Some(eq) = fx.b.signature.builtins().type_con(Known::PreludeEq) else {
+    let Some(eq) = fx.b.signature.builtins().type_con(Known::PreludeEqual) else {
         panic!("the fixture has Equal");
     };
     let Some(refl) =
@@ -833,7 +833,7 @@ fn a_binding_matched_twice_is_its_value_in_both_matches() {
 /// annotation of `w` is not the type of `refl(Natural, successor(p))`.
 fn a_value_read_in_a_branch_on_its_binding(named: bool) -> (Fx, GlobalId) {
     let mut fx = Fx::new();
-    let Some(eq) = fx.b.signature.builtins().type_con(Known::PreludeEq) else {
+    let Some(eq) = fx.b.signature.builtins().type_con(Known::PreludeEqual) else {
         panic!("the fixture has Equal");
     };
     let Some(refl) =
@@ -1161,7 +1161,7 @@ fn a_branch_whose_equation_stayed_open_has_the_motive_at_the_scrutinee() {
 
 /// `refl`, the one constructor of `Equal`.
 fn refl_of(fx: &Fx) -> Option<CtorId> {
-    let eq = fx.b.signature.builtins().type_con(Known::PreludeEq)?;
+    let eq = fx.b.signature.builtins().type_con(Known::PreludeEqual)?;
     fx.b.signature
         .type_con(eq)
         .and_then(|decl| decl.ctors.first().copied())
@@ -1262,7 +1262,7 @@ fn a_match_that_computes_gives_its_hypothesis_refl() {
 /// result is `Equal(Natural, b, b)`, which `x` does not give.
 fn bound_pair(wrong: bool) -> (Fx, GlobalId) {
     let mut fx = Fx::new();
-    let Some(eq) = fx.b.signature.builtins().type_con(Known::PreludeEq) else {
+    let Some(eq) = fx.b.signature.builtins().type_con(Known::PreludeEqual) else {
         panic!("the fixture has Equal");
     };
     let Some(refl) =
@@ -1442,7 +1442,7 @@ fn a_hypothesis_of_another_type_is_refused() {
 /// `None` for nothing.
 fn kept_by_its_indices(args: Option<fn(&mut Fx) -> Vec<TermId>>) -> (Fx, GlobalId) {
     let mut fx = Fx::new();
-    let eq = fx.b.signature.builtins().type_con(Known::PreludeEq);
+    let eq = fx.b.signature.builtins().type_con(Known::PreludeEqual);
     let Some(eq) = eq else {
         panic!("the fixture has Eq");
     };
@@ -1518,7 +1518,7 @@ fn a_match_on_a_proof_of_one_value_is_its_branch_and_keeps_the_type_it_has() {
 /// the `match` would be `v` and the global would pass.
 fn lies_about_its_indices() -> (Fx, GlobalId) {
     let mut fx = Fx::new();
-    let eq = fx.b.signature.builtins().type_con(Known::PreludeEq);
+    let eq = fx.b.signature.builtins().type_con(Known::PreludeEqual);
     let Some(eq) = eq else {
         panic!("the fixture has Eq");
     };

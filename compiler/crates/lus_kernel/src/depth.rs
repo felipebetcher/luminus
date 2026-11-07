@@ -34,7 +34,7 @@ pub(crate) fn goal_on_depth<S: Terms>(
 ) -> Result<Option<(Value, Value)>, Refusal> {
     let builtins = lus_core::signature::Signature::builtins(kernel.signature);
     let (Some(succ), Some(depth)) = (
-        builtins.ctor(Known::PreludeNatCtorSucc),
+        builtins.ctor(Known::PreludeNaturalSuccessor),
         builtins.global(Known::PreludeDepth),
     ) else {
         return Ok(None);
@@ -78,7 +78,7 @@ pub(crate) fn below<S: Terms>(kernel: &Kernel<'_, S>, bound: Value, level: Value
     let succ = kernel
         .signature
         .builtins()
-        .ctor(Known::PreludeNatCtorSucc)?;
+        .ctor(Known::PreludeNaturalSuccessor)?;
     let above = Value::new(ValueKind::Ctor(succ, few![bound]));
     crate::arith::natural_at_most_call(kernel, above, level)
 }

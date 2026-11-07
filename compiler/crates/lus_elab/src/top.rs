@@ -1145,11 +1145,13 @@ fn made_unproved<'r>(
 /// structural check reports what it refused.
 fn can_fuel<'r>(ctx: &Ctx<'_, 'r>) -> bool {
     let builtins = ctx.cx().signature().builtins();
-    builtins.type_con(Known::PreludeNat).is_some()
-        && builtins.global(Known::PreludeLt).is_some()
-        && builtins.type_con(Known::PreludeAcc).is_some()
-        && builtins.ctor(Known::PreludeAccCtorAcc).is_some()
-        && builtins.global(Known::PreludeWfNat).is_some()
+    builtins.type_con(Known::PreludeNatural).is_some()
+        && builtins.global(Known::PreludeNaturalLess).is_some()
+        && builtins.type_con(Known::PreludeAccessible).is_some()
+        && builtins.ctor(Known::PreludeAccessibleAccessible).is_some()
+        && builtins
+            .global(Known::PreludeEveryNaturalIsAccessible)
+            .is_some()
 }
 
 /// LUS2017: a declaration writes bare `Type` where its class goes, as the
@@ -1232,7 +1234,7 @@ fn value_kind<'r>(
         // gives: any other would be a load from a symbol at each mention
         // (`lang.md` 2.2).
         Class4::Many | Class4::Unknown => {
-            let reference = ctx.cx().signature().builtins().global(Known::MemoryRef);
+            let reference = ctx.cx().signature().builtins().global(Known::MemoryPointer);
             match &forced {
                 Value::Rigid(Head::Global(former), _) if Some(*former) == reference => Ok(kind),
                 _ => Err(value_from_a_symbol(ctx, &value, loc)),
@@ -1941,7 +1943,7 @@ fn declare_first_root<'r>(ctx: &mut Ctx<'_, 'r>, mask: GlobalId) {
     let builtins = ctx.cx().signature().builtins();
     let (Some(first), Some(top)) = (
         builtins.global(Known::InvariantFirst),
-        builtins.ctor(Known::InvariantBoundCtorTop),
+        builtins.ctor(Known::InvariantBoundTop),
     ) else {
         return;
     };
@@ -2162,7 +2164,12 @@ fn note_equations<'r>(ctx: &mut Ctx<'_, 'r>, known: Known, id: GlobalId) -> Elab
                 *slot = no;
             }
         }
-        (Known::MachineLt | Known::MachineLe | Known::MachineNe, [proposition]) => {
+        (
+            Known::FixedIntegersDecideFixedIntegerLess
+            | Known::FixedIntegersDecideFixedIntegerLessOrEqual
+            | Known::FixedIntegersDecideFixedIntegerNotEqual,
+            [proposition],
+        ) => {
             let held = pi(ctx, *proposition);
             let yes = decided(ctx, held);
             let no = match negated(ctx, *proposition) {
@@ -2174,14 +2181,18 @@ fn note_equations<'r>(ctx: &mut Ctx<'_, 'r>, known: Known, id: GlobalId) -> Elab
             };
             let equations = ctx.cx_mut().signature_mut().builtins_mut().equations_mut();
             let (yes_slot, no_slot) = match known {
-                Known::MachineLe => (&mut equations.le_yes, &mut equations.le_no),
-                Known::MachineNe => (&mut equations.ne_yes, &mut equations.ne_no),
+                Known::FixedIntegersDecideFixedIntegerLessOrEqual => {
+                    (&mut equations.le_yes, &mut equations.le_no)
+                }
+                Known::FixedIntegersDecideFixedIntegerNotEqual => {
+                    (&mut equations.ne_yes, &mut equations.ne_no)
+                }
                 _ => (&mut equations.lt_yes, &mut equations.lt_no),
             };
             *yes_slot = Some(yes);
             *no_slot = no;
         }
-        (Known::MachineEq, [proposition]) => {
+        (Known::FixedIntegersDecideFixedIntegerEqual, [proposition]) => {
             if let Some(body) = negated(ctx, *proposition) {
                 let refuted = pi(ctx, body);
                 let no = decided(ctx, refuted);

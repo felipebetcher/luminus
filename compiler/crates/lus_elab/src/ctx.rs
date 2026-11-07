@@ -2676,7 +2676,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
         let Value::TypeCon(id, args) = forced else {
             return Ok(None);
         };
-        if self.cx.signature().builtins().type_con(Known::PreludeEq) != Some(id) {
+        if self.cx.signature().builtins().type_con(Known::PreludeEqual) != Some(id) {
             return Ok(None);
         }
         let [ty, left, right] = args.as_slice() else {

@@ -2776,9 +2776,9 @@ impl<'a, 'r> Lowering<'a, 'r> {
         let fail = |error| core_error(origin, error);
         let builtins = *self.cx.signature().builtins();
         let (Some(cons), Some(nil), Some(init)) = (
-            builtins.ctor(Known::PreludeListCtorCons),
-            builtins.ctor(Known::PreludeListCtorNil),
-            builtins.ctor(Known::PreludeContentCtorInit),
+            builtins.ctor(Known::PreludeListPrepend),
+            builtins.ctor(Known::PreludeListNil),
+            builtins.ctor(Known::PreludeContentInitialized),
         ) else {
             return Ok(None);
         };
@@ -3049,7 +3049,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
             // linker gives its name, a data symbol the program does not
             // define (`lang.md` 2.2 and 5).
             (GlobalKind::Extern, Value::Rigid(Head::Global(former), spine), _)
-                if Some(*former) == self.cx.signature().builtins().global(Known::MemoryRef) =>
+                if Some(*former) == self.cx.signature().builtins().global(Known::MemoryPointer) =>
             {
                 let [lus_core::value::Elim::App(args)] = spine.as_slice() else {
                     return Err(internal(origin, "a `Ref` that is not applied to one type"));

@@ -171,7 +171,7 @@ fn is_host_at_start<S: Terms>(
     ty: &Value,
     host: GlobalId,
 ) -> Result<bool, Refusal> {
-    let Some(nil) = kernel.signature.builtins().ctor(Known::PreludeListCtorNil) else {
+    let Some(nil) = kernel.signature.builtins().ctor(Known::PreludeListNil) else {
         return Ok(false);
     };
     let ty = whnf(kernel, ty)?;
@@ -247,7 +247,7 @@ fn is_first_root<S: Terms>(
     let (Some(mask), Some(first), Some(top)) = (
         builtins.global(Known::InvariantMask),
         builtins.global(Known::InvariantFirst),
-        builtins.ctor(Known::InvariantBoundCtorTop),
+        builtins.ctor(Known::InvariantBoundTop),
     ) else {
         return Ok(false);
     };
@@ -425,7 +425,7 @@ pub fn dies_in_static<S: Terms>(
     };
     let content = whnf(kernel, &content)?;
     if let ValueKind::Ctor(ctor, _) = content.kind()
-        && Some(*ctor) == builtins.ctor(Known::PreludeContentCtorUninit)
+        && Some(*ctor) == builtins.ctor(Known::PreludeContentUninitialized)
     {
         return Ok(false);
     }
@@ -662,7 +662,7 @@ fn check_device<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Result<()
     let refuse = |kernel: &Kernel<'_, S>| kernel.refuse_at(decl.ty, Why::Device);
     let (Some(device), Some(ctor), Some(at)) = (
         signature.builtins().type_con(Known::DeviceDevice),
-        signature.builtins().ctor(Known::DeviceDeviceCtorDevice),
+        signature.builtins().ctor(Known::DeviceDeviceDevice),
         signature.global(value),
     ) else {
         return Err(refuse(kernel));

@@ -123,10 +123,10 @@ impl Fx {
         let eat = b.declare_global("eat", eat_ty, None, Unfold::Transparent, GlobalKind::Extern);
         let builtins = b.signature.builtins_mut();
         builtins.set(Known::PreludeUnit, Found::Type(unit));
-        builtins.set(Known::PreludeNat, Found::Type(nat));
-        builtins.set(Known::PreludeNatCtorZero, Found::Ctor(zero));
-        builtins.set(Known::PreludeNatCtorSucc, Found::Ctor(succ));
-        builtins.set(Known::PreludeEq, Found::Type(eq));
+        builtins.set(Known::PreludeNatural, Found::Type(nat));
+        builtins.set(Known::PreludeNaturalZero, Found::Ctor(zero));
+        builtins.set(Known::PreludeNaturalSuccessor, Found::Ctor(succ));
+        builtins.set(Known::PreludeEqual, Found::Type(eq));
         Fx {
             b,
             u64,

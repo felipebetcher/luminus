@@ -74,10 +74,10 @@ impl World {
         };
 
         let builtins = fx.b.signature.builtins_mut();
-        builtins.set(Known::EffectsStr, Found::Global(str_ty));
+        builtins.set(Known::EffectsText, Found::Global(str_ty));
         builtins.set(Known::PreludeList, Found::Type(list));
-        builtins.set(Known::PreludeListCtorNil, Found::Ctor(nil));
-        builtins.set(Known::PreludeListCtorCons, Found::Ctor(cons));
+        builtins.set(Known::PreludeListNil, Found::Ctor(nil));
+        builtins.set(Known::PreludeListPrepend, Found::Ctor(cons));
         builtins.set(Known::PreludeReplicate, Found::Global(replicate));
         World {
             fx,
@@ -112,9 +112,9 @@ impl World {
 fn replicate_body(fx: &mut Fx, list: TypeConId, nil: CtorId, cons: CtorId) -> TermId {
     let builtins = *fx.b.signature.builtins();
     let (Some(nat), Some(zero), Some(succ)) = (
-        builtins.type_con(Known::PreludeNat),
-        builtins.ctor(Known::PreludeNatCtorZero),
-        builtins.ctor(Known::PreludeNatCtorSucc),
+        builtins.type_con(Known::PreludeNatural),
+        builtins.ctor(Known::PreludeNaturalZero),
+        builtins.ctor(Known::PreludeNaturalSuccessor),
     ) else {
         panic!("the fixture has Natural");
     };

@@ -244,7 +244,7 @@ fn takes_host_at_start<'r>(ctx: &Ctx<'_, 'r>, locals: &[SignatureLocal<'r>]) -> 
     let builtins = *ctx.cx().signature().builtins();
     let (Some(host), Some(nil)) = (
         builtins.global(Known::EffectsHost),
-        builtins.ctor(Known::PreludeListCtorNil),
+        builtins.ctor(Known::PreludeListNil),
     ) else {
         return Ok(false);
     };

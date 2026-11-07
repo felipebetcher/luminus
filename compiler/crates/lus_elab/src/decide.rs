@@ -161,38 +161,50 @@ pub(crate) fn decided<'r>(
 /// is a ghost function of them alone. `NaturalLess` is read before it
 /// unfolds to `NaturalLessOrEqual`.
 const BY_HEAD: [(Known, Known, Option<Known>); 11] = [
-    (Known::MachineLess, Known::MachineLt, None),
-    (Known::MachineLessEqual, Known::MachineLe, None),
-    (Known::FloatsBefore, Known::FloatsLess, None),
-    (Known::FloatsNotAfter, Known::FloatsLessEqual, None),
-    (Known::FloatsSame, Known::FloatsEqual, None),
     (
-        Known::PreludeLt,
+        Known::FixedIntegersFixedIntegerLess,
+        Known::FixedIntegersDecideFixedIntegerLess,
+        None,
+    ),
+    (
+        Known::FixedIntegersFixedIntegerLessOrEqual,
+        Known::FixedIntegersDecideFixedIntegerLessOrEqual,
+        None,
+    ),
+    (Known::FloatsBefore, Known::FloatsDecideBefore, None),
+    (
+        Known::FloatsBeforeOrSame,
+        Known::FloatsDecideBeforeOrSame,
+        None,
+    ),
+    (Known::FloatsSame, Known::FloatsDecideSame, None),
+    (
+        Known::PreludeNaturalLess,
         Known::PreludeDecideNaturalLess,
-        Some(Known::PreludeNat),
+        Some(Known::PreludeNatural),
     ),
     (
-        Known::PreludeLe,
+        Known::PreludeNaturalLessOrEqual,
         Known::PreludeDecideNaturalLessOrEqual,
-        Some(Known::PreludeNat),
+        Some(Known::PreludeNatural),
     ),
     (
-        Known::PreludeIntLt,
+        Known::PreludeIntegerLess,
         Known::PreludeDecideIntegerLess,
-        Some(Known::PreludeInt),
+        Some(Known::PreludeInteger),
     ),
     (
-        Known::PreludeIntLe,
+        Known::PreludeIntegerLessOrEqual,
         Known::PreludeDecideIntegerLessOrEqual,
-        Some(Known::PreludeInt),
+        Some(Known::PreludeInteger),
     ),
     (
-        Known::MemoryPartLt,
+        Known::MemoryPartLess,
         Known::MemoryDecidePartLess,
         Some(Known::MemoryPart),
     ),
     (
-        Known::MemoryPartLe,
+        Known::MemoryPartLessOrEqual,
         Known::MemoryDecidePartLessOrEqual,
         Some(Known::MemoryPart),
     ),
@@ -201,7 +213,7 @@ const BY_HEAD: [(Known, Known, Option<Known>); 11] = [
 /// The claims under `Not` that one instruction decides, read by their
 /// global head, with that instruction.
 const INVERSE_BY_HEAD: [(Known, Known, Option<Known>); 1] =
-    [(Known::FloatsSame, Known::FloatsNotEqual, None)];
+    [(Known::FloatsSame, Known::FloatsDecideNotSame, None)];
 
 /// An entry of the table and every argument it takes, by position in the
 /// order of its binders.
@@ -249,7 +261,7 @@ fn entry<'r>(
     let Value::TypeCon(id, args) = folded else {
         return Ok(None);
     };
-    if builtins.type_con(Known::PreludeEq) != Some(id) {
+    if builtins.type_con(Known::PreludeEqual) != Some(id) {
         return Ok(None);
     }
     let [ty, left, right] = args.as_slice() else {
@@ -258,8 +270,8 @@ fn entry<'r>(
     // Two addresses are compared by their numbers, one instruction each way.
     if let Some((pointee, at_left, at_right)) = addresses(ctx, left, right)? {
         let known = match negated {
-            false => Known::MemoryEqRef,
-            true => Known::MemoryNeRef,
+            false => Known::MemoryDecideAddressEqual,
+            true => Known::MemoryDecideAddressNotEqual,
         };
         return Ok(Some(Found {
             known,
@@ -270,8 +282,8 @@ fn entry<'r>(
     let ty = ctx.force(ty)?;
     if let Some((sign, width)) = lus_core::integer::keys_at(ctx.cx(), &ty, 0)? {
         let known = match negated {
-            false => Known::MachineEq,
-            true => Known::MachineNe,
+            false => Known::FixedIntegersDecideFixedIntegerEqual,
+            true => Known::FixedIntegersDecideFixedIntegerNotEqual,
         };
         return Ok(Some(Found {
             known,
@@ -285,8 +297,8 @@ fn entry<'r>(
         return Ok(None);
     }
     let known = match crate::numbers::number_of(ctx, &ty)? {
-        Some(crate::numbers::Number::Nat) => Known::PreludeEqNat,
-        Some(crate::numbers::Number::Int) => Known::PreludeEqInt,
+        Some(crate::numbers::Number::Nat) => Known::PreludeDecideNaturalEqual,
+        Some(crate::numbers::Number::Int) => Known::PreludeDecideIntegerEqual,
         None if crate::numbers::is_part(ctx, &ty) => Known::MemoryDecidePartEqual,
         None => return Ok(None),
     };

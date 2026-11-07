@@ -65,7 +65,7 @@ fn on_a_proof(fx: &mut Fx, matched: TermId, of: TermId) -> TermId {
 
 /// `refl` of the fixture's `Equal`.
 fn refl(fx: &Fx) -> CtorId {
-    let eq = fx.b.signature.builtins().type_con(Known::PreludeEq);
+    let eq = fx.b.signature.builtins().type_con(Known::PreludeEqual);
     let decl = eq.and_then(|eq| fx.b.signature.type_con(eq));
     match decl.and_then(|decl| decl.ctors.first().copied()) {
         Some(refl) => refl,

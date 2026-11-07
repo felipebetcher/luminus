@@ -227,8 +227,8 @@ fn array_form<'r>(ctx: &mut Ctx<'_, 'r>, form: TermId, ty: &Value<'r>) -> Elab<'
     let elem = parts.0;
     let builtins = ctx.cx().signature().builtins();
     let (Some(nil), Some(cons)) = (
-        builtins.ctor(Known::PreludeListCtorNil),
-        builtins.ctor(Known::PreludeListCtorCons),
+        builtins.ctor(Known::PreludeListNil),
+        builtins.ctor(Known::PreludeListPrepend),
     ) else {
         return Ok(form);
     };

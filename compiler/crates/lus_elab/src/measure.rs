@@ -127,7 +127,7 @@ fn nat_type<'r>(ctx: &Ctx<'_, 'r>, loc: Loc) -> Elab<'r, TypeConId> {
     ctx.cx()
         .signature()
         .builtins()
-        .type_con(Known::PreludeNat)
+        .type_con(Known::PreludeNatural)
         .ok_or_else(|| missing(loc, "Natural"))
 }
 
@@ -136,7 +136,7 @@ pub fn acc_type<'r>(ctx: &Ctx<'_, 'r>, loc: Loc) -> Elab<'r, TypeConId> {
     ctx.cx()
         .signature()
         .builtins()
-        .type_con(Known::PreludeAcc)
+        .type_con(Known::PreludeAccessible)
         .ok_or_else(|| missing(loc, "Accessible"))
 }
 
@@ -146,7 +146,7 @@ pub fn acc_ctor<'r>(ctx: &Ctx<'_, 'r>, loc: Loc) -> Elab<'r, CtorId> {
     ctx.cx()
         .signature()
         .builtins()
-        .ctor(Known::PreludeAccCtorAcc)
+        .ctor(Known::PreludeAccessibleAccessible)
         .ok_or_else(|| missing(loc, "accessible"))
 }
 
@@ -155,7 +155,7 @@ fn lt<'r>(ctx: &Ctx<'_, 'r>, loc: Loc) -> Elab<'r, GlobalId> {
     ctx.cx()
         .signature()
         .builtins()
-        .global(Known::PreludeLt)
+        .global(Known::PreludeNaturalLess)
         .ok_or_else(|| missing(loc, "NaturalLess"))
 }
 
@@ -164,7 +164,7 @@ fn wf_nat<'r>(ctx: &Ctx<'_, 'r>, loc: Loc) -> Elab<'r, GlobalId> {
     ctx.cx()
         .signature()
         .builtins()
-        .global(Known::PreludeWfNat)
+        .global(Known::PreludeEveryNaturalIsAccessible)
         .ok_or_else(|| missing(loc, "every_natural_is_accessible"))
 }
 

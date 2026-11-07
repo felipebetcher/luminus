@@ -224,7 +224,7 @@ fn printed_match_calls<'r>(
 /// equation `Eq(T, x, v)` says it has, where `ty`, under `depth` fresh
 /// variables, is one. Anything else defines nothing.
 fn defined_by<'r>(cx: &mut Cx<'r>, depth: Lvl, ty: TermId, outer: Lvl) {
-    let Some(eq) = cx.signature().builtins().type_con(Known::PreludeEq) else {
+    let Some(eq) = cx.signature().builtins().type_con(Known::PreludeEqual) else {
         return;
     };
     let env = cx.metas().fresh_env(cx.region(), depth);
@@ -1207,11 +1207,11 @@ fn constant_in<'r, V: Vars<'r>, S: Sink<'r>>(
     loop {
         match &rest {
             Value::Ctor(id, args)
-                if builtins.ctor(Known::PreludeListCtorNil) == Some(*id) && args.len() == 1 =>
+                if builtins.ctor(Known::PreludeListNil) == Some(*id) && args.len() == 1 =>
             {
                 break;
             }
-            Value::Ctor(id, args) if builtins.ctor(Known::PreludeListCtorCons) == Some(*id) => {
+            Value::Ctor(id, args) if builtins.ctor(Known::PreludeListPrepend) == Some(*id) => {
                 let [_, head, tail] = args.as_ref() else {
                     return quote_in(cx, sink, vars, depth, value, mode, rec);
                 };
@@ -1496,8 +1496,8 @@ fn literal_items<'r>(
 ) -> Result<Option<(Value<'r>, Vec<Value<'r>>)>, CoreError> {
     let builtins = cx.signature().builtins();
     let (Some(nil), Some(cons), Some(content)) = (
-        builtins.ctor(Known::PreludeListCtorNil),
-        builtins.ctor(Known::PreludeListCtorCons),
+        builtins.ctor(Known::PreludeListNil),
+        builtins.ctor(Known::PreludeListPrepend),
         builtins.type_con(Known::PreludeContent),
     ) else {
         return Ok(None);

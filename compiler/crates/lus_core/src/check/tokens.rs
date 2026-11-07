@@ -276,9 +276,9 @@ impl Pieces {
     fn of(builtins: &crate::signature::Builtins) -> Option<Pieces> {
         Some(Pieces {
             piece: builtins.type_con(Known::MemoryPiece)?,
-            one: builtins.ctor(Known::MemoryPieceCtorPiece)?,
-            nil: builtins.ctor(Known::PreludeListCtorNil)?,
-            cons: builtins.ctor(Known::PreludeListCtorCons)?,
+            one: builtins.ctor(Known::MemoryPiecePiece)?,
+            nil: builtins.ctor(Known::PreludeListNil)?,
+            cons: builtins.ctor(Known::PreludeListPrepend)?,
         })
     }
 }
@@ -287,7 +287,9 @@ impl Names {
     fn of<'r>(cx: &Cx<'r>) -> Result<Names, CoreError> {
         let builtins = cx.signature().builtins();
         Ok(Names {
-            ref_type: builtins.global(Known::MemoryRef).ok_or(CoreError::BadId)?,
+            ref_type: builtins
+                .global(Known::MemoryPointer)
+                .ok_or(CoreError::BadId)?,
             access: builtins
                 .global(Known::MemoryAccess)
                 .ok_or(CoreError::BadId)?,
@@ -298,10 +300,10 @@ impl Names {
                 .type_con(Known::PreludeContent)
                 .ok_or(CoreError::BadId)?,
             uninit: builtins
-                .ctor(Known::PreludeContentCtorUninit)
+                .ctor(Known::PreludeContentUninitialized)
                 .ok_or(CoreError::BadId)?,
             init: builtins
-                .ctor(Known::PreludeContentCtorInit)
+                .ctor(Known::PreludeContentInitialized)
                 .ok_or(CoreError::BadId)?,
             pieces: Pieces::of(builtins),
         })
@@ -352,7 +354,7 @@ pub fn ref_of<'r>(cx: &Cx<'r>, ty: Value<'r>, rec: u32) -> Result<Value<'r>, Cor
     let former = cx
         .signature()
         .builtins()
-        .global(Known::MemoryRef)
+        .global(Known::MemoryPointer)
         .ok_or(CoreError::BadId)?;
     applied(cx, former, vec![ty], rec)
 }
@@ -369,7 +371,7 @@ pub fn ref_of<'r>(cx: &Cx<'r>, ty: Value<'r>, rec: u32) -> Result<Value<'r>, Cor
 /// `crate::check::tokens::At::frame`, `crate::check::tokens::At::field`,
 /// `crate::check::tokens::At::mend`, `lus_elab::memory::pointee`.
 pub fn pointee<'r>(cx: &Cx<'r>, ty: &Value<'r>, rec: u32) -> Result<Option<Value<'r>>, CoreError> {
-    let Some(former) = cx.signature().builtins().global(Known::MemoryRef) else {
+    let Some(former) = cx.signature().builtins().global(Known::MemoryPointer) else {
         return Ok(None);
     };
     Ok(arguments(cx, ty, former, 1, rec)?.and_then(|args| args.first().cloned()))
@@ -518,7 +520,7 @@ pub fn whole<'r>(cx: &Cx<'r>) -> Result<Value<'r>, CoreError> {
     let whole = cx
         .signature()
         .builtins()
-        .ctor(Known::MemoryPartCtorWhole)
+        .ctor(Known::MemoryPartWhole)
         .ok_or(CoreError::BadId)?;
     Ok(Value::Ctor(
         whole,
@@ -1124,8 +1126,8 @@ impl<'r> At<'_, 'r> {
                 let items = force_at(self.cx, value, next)?;
                 let of = match &items {
                     Value::Ctor(id, args)
-                        if Some(*id) == builtins.ctor(Known::PreludeListCtorCons)
-                            || Some(*id) == builtins.ctor(Known::PreludeListCtorNil) =>
+                        if Some(*id) == builtins.ctor(Known::PreludeListPrepend)
+                            || Some(*id) == builtins.ctor(Known::PreludeListNil) =>
                     {
                         args.first().cloned()
                     }
@@ -1217,8 +1219,8 @@ impl<'r> At<'_, 'r> {
     ) -> Result<Value<'r>, CoreError> {
         let builtins = *self.cx.signature().builtins();
         let (Some(cons), Some(nil)) = (
-            builtins.ctor(Known::PreludeListCtorCons),
-            builtins.ctor(Known::PreludeListCtorNil),
+            builtins.ctor(Known::PreludeListPrepend),
+            builtins.ctor(Known::PreludeListNil),
         ) else {
             return Ok(items);
         };
@@ -1417,12 +1419,15 @@ impl<'r> At<'_, 'r> {
     ) -> Result<Option<Value<'r>>, CoreError> {
         let builtins = *self.cx.signature().builtins();
         let part_of = builtins
-            .global(Known::MemoryPartOf)
+            .global(Known::MemoryPartProduct)
             .ok_or(CoreError::BadId)?;
         // Each former with the number of its arguments.
         let parted = [
             (Some(Former::Global(self.names.access)), 4),
-            (builtins.global(Known::MemoryAlloc).map(Former::Global), 4),
+            (
+                builtins.global(Known::MemoryAllocation).map(Former::Global),
+                4,
+            ),
             (builtins.type_con(Known::DeviceDevice).map(Former::Type), 3),
             (
                 builtins.global(Known::InvariantStake).map(Former::Global),
@@ -2184,7 +2189,9 @@ impl<'r> At<'_, 'r> {
         let builtins = *self.cx.signature().builtins();
         let text = global_value(
             self.cx,
-            builtins.global(Known::EffectsStr).ok_or(CoreError::BadId)?,
+            builtins
+                .global(Known::EffectsText)
+                .ok_or(CoreError::BadId)?,
         )?;
         let id = match form {
             Form::Bytes(_) => return Ok(Ok(text)),

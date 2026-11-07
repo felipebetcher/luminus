@@ -938,7 +938,7 @@ impl Fm {
             .b
             .signature
             .builtins_mut()
-            .set(Known::MemoryPartLe, Found::Global(id));
+            .set(Known::MemoryPartLessOrEqual, Found::Global(id));
         id
     }
 

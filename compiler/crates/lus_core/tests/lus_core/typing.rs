@@ -672,10 +672,10 @@ fn a_literal_has_the_type_it_carries_or_the_checker_knows() {
     );
     p.b.signature
         .builtins_mut()
-        .set(Known::EffectsStr, Found::Global(str_type));
+        .set(Known::EffectsText, Found::Global(str_type));
     p.b.signature
         .builtins_mut()
-        .set(Known::MemoryRef, Found::Global(ref_type));
+        .set(Known::MemoryPointer, Found::Global(ref_type));
     let three = p.b.nat_lit(3);
     let word = p.b.u64_lit(7);
     let text = p.b.str_lit("hello");
@@ -2030,7 +2030,7 @@ fn with_eq() -> WithEq {
     let refl = p.b.declare_ctor(eq, "refl", &[], &[left_in_result]);
     p.b.signature
         .builtins_mut()
-        .set(Known::PreludeEq, Found::Type(eq));
+        .set(Known::PreludeEqual, Found::Type(eq));
     let word = p.b.declare_type_of("Word", &[], &[], Some(Class::Many));
     p.b.declare_ctor(word, "word", &[], &[]);
     WithEq { p, eq, refl, word }
@@ -2827,7 +2827,7 @@ fn cells() -> Cells {
     let _ = m.b.declare_ctor(eq, "refl", &[], &[left_in_result]);
     m.b.signature
         .builtins_mut()
-        .set(Known::PreludeEq, Found::Type(eq));
+        .set(Known::PreludeEqual, Found::Type(eq));
     let unit = m.b.declare_type_of("Unit", &[], &[], Some(Class::Many));
     let _ = m.b.declare_ctor(unit, "unit", &[], &[]);
     m.b.signature

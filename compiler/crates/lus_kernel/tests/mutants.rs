@@ -1241,7 +1241,7 @@ impl Finder<'_> {
         let facts = [
             builtins.global(Known::MemoryBounded),
             builtins.global(Known::MemoryApart),
-            builtins.global(Known::MemoryApartRanges),
+            builtins.global(Known::MemoryHeldRangesDoNotOverlap),
             builtins.global(Known::MemoryAgree),
             builtins.global(Known::MemoryBelowFrozen),
             builtins.global(Known::MemoryPlaced),
@@ -1318,8 +1318,9 @@ impl Finder<'_> {
                 self.keys_of_call(term, callee, &binders, args, path, scope);
             }
             Some(Term::Ctor(ctor))
-                if (Some(ctor) == builtins.ctor(Known::PreludeLexCtorFirst)
-                    || Some(ctor) == builtins.ctor(Known::PreludeLexCtorSecond))
+                if (Some(ctor) == builtins.ctor(Known::PreludeLexicographicLexicographicFirst)
+                    || Some(ctor)
+                        == builtins.ctor(Known::PreludeLexicographicLexicographicSecond))
                     && args.len() > 5
                     && !same_term(store, args[4], args[5]) =>
             {
@@ -1458,11 +1459,11 @@ fn refused_orders(
     // `load`, `store`, `compare_exchange` (`success`, then `failure`),
     // `read_modify_write` (`operation`, then `order`), `fence`.
     Some(match at {
-        0 => [builtins.ctor(Known::AtomicOrderCtorRelease), None],
-        1 => [builtins.ctor(Known::AtomicOrderCtorAcquire), None],
-        2 => [None, builtins.ctor(Known::AtomicOrderCtorRelease)],
+        0 => [builtins.ctor(Known::AtomicMemoryOrderRelease), None],
+        1 => [builtins.ctor(Known::AtomicMemoryOrderAcquire), None],
+        2 => [None, builtins.ctor(Known::AtomicMemoryOrderRelease)],
         3 => [None, None],
-        _ => [builtins.ctor(Known::AtomicOrderCtorRelaxed), None],
+        _ => [builtins.ctor(Known::AtomicMemoryOrderRelaxed), None],
     })
 }
 

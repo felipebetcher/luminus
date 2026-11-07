@@ -193,7 +193,7 @@ fn one_more(store: &mut TermStore, signature: &mut Signature, find: Find) {
     assert!(!arrays.is_empty(), "`f` names an array");
     let succ = signature
         .builtins()
-        .ctor(Known::PreludeNatCtorSucc)
+        .ctor(Known::PreludeNaturalSuccessor)
         .expect("the prelude has `Natural`");
     for (array, _) in arrays {
         let Some(Term::Array(elem, length)) = store.term(array) else {

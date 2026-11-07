@@ -215,7 +215,8 @@ impl<'r> Lowering<'_, 'r> {
         let held = match ty {
             Value::Rigid(lus_core::value::Head::Global(former), spine)
                 if decl.kind == GlobalKind::Extern
-                    && Some(*former) == self.cx.signature().builtins().global(Known::MemoryRef) =>
+                    && Some(*former)
+                        == self.cx.signature().builtins().global(Known::MemoryPointer) =>
             {
                 match spine.as_slice() {
                     [lus_core::value::Elim::App(args)] if args.len() == 1 => args[0],

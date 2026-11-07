@@ -120,8 +120,8 @@ pub(crate) fn check_literal<'r>(
             .ok_or_else(|| ElabError::never_reached(loc, "a key of `Vector` has no type"))
     };
     let keys = [
-        ("sign", sign_term, key_type(Known::MachineSign)?),
-        ("width", width_term, key_type(Known::MachineWidth)?),
+        ("sign", sign_term, key_type(Known::FixedIntegersSign)?),
+        ("width", width_term, key_type(Known::FixedIntegersWidth)?),
         ("lanes", lanes_term, key_type(Known::SimdLanes)?),
     ];
     let mut vector: Option<TermId> = None;

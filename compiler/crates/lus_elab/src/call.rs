@@ -3153,7 +3153,11 @@ fn left_out_slot<'r>(
     inside: bool,
 ) -> Elab<'r, LeftOut> {
     let name = ctx.text_of(binder.name);
-    let acc = ctx.cx().signature().builtins().type_con(Known::PreludeAcc);
+    let acc = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .type_con(Known::PreludeAccessible);
     let fuel = inside
         && binder.default.is_some()
         && matches!(ctx.force(ty)?, Value::TypeCon(found, _) if Some(found) == acc);

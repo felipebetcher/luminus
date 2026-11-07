@@ -182,19 +182,19 @@ impl Hand {
         // backend's table (`lang.md` 3.3): `Integer` at a closed width, and
         // `Pointer`.
         let builtins = b.signature.builtins_mut();
-        builtins.set(Known::FixedInteger, Found::Global(integer));
-        builtins.set(Known::MachineSign, Found::Type(sign));
+        builtins.set(Known::FixedIntegersFixedInteger, Found::Global(integer));
+        builtins.set(Known::FixedIntegersSign, Found::Type(sign));
         builtins.set(
-            Known::MachineSignCtorUnsigned,
+            Known::FixedIntegersSignUnsigned,
             Found::Ctor(keys["Unsigned"]),
         );
-        builtins.set(Known::MachineSignCtorSigned, Found::Ctor(keys["Signed"]));
-        builtins.set(Known::MachineWidth, Found::Type(width));
+        builtins.set(Known::FixedIntegersSignSigned, Found::Ctor(keys["Signed"]));
+        builtins.set(Known::FixedIntegersWidth, Found::Type(width));
         builtins.set_all(
             Known::WIDTHS,
             ["Bits8", "Bits16", "Bits32", "Bits64"].map(|name| Found::Ctor(keys[name])),
         );
-        builtins.set(Known::MemoryRef, Found::Global(reference));
+        builtins.set(Known::MemoryPointer, Found::Global(reference));
         Hand {
             b,
             names,
@@ -3379,14 +3379,14 @@ impl<'r> Rows<'r> {
         }
         // The keys it declares, and the types of the backend's table.
         let builtins = b.signature.builtins_mut();
-        builtins.set(Known::FixedInteger, Found::Global(integer));
-        builtins.set(Known::MachineSign, Found::Type(sign));
-        builtins.set(Known::MachineSignCtorUnsigned, Found::Ctor(unsigned));
-        builtins.set(Known::MachineWidth, Found::Type(width));
-        builtins.set(Known::MachineWidthCtorW8, Found::Ctor(w8));
-        builtins.set(Known::MachineWidthCtorW64, Found::Ctor(w64));
+        builtins.set(Known::FixedIntegersFixedInteger, Found::Global(integer));
+        builtins.set(Known::FixedIntegersSign, Found::Type(sign));
+        builtins.set(Known::FixedIntegersSignUnsigned, Found::Ctor(unsigned));
+        builtins.set(Known::FixedIntegersWidth, Found::Type(width));
+        builtins.set(Known::FixedIntegersWidthBits8, Found::Ctor(w8));
+        builtins.set(Known::FixedIntegersWidthBits64, Found::Ctor(w64));
         builtins.set(Known::PreludeByte, Found::Global(byte_id));
-        builtins.set(Known::MemoryRef, Found::Global(reference));
+        builtins.set(Known::MemoryPointer, Found::Global(reference));
         for (id, name) in &qualified {
             b.note_known(*id, name);
         }

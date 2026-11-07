@@ -45,7 +45,7 @@ pub fn decide<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<Option
             if builtins.type_con(Known::PreludeEmpty) == Some(id) && args.is_empty() {
                 return Ok(Some(false));
             }
-            if builtins.type_con(Known::PreludeEq) == Some(id)
+            if builtins.type_con(Known::PreludeEqual) == Some(id)
                 && let [_, left, right] = args.as_slice()
             {
                 let left = whnf(kernel, left)?;

@@ -370,7 +370,7 @@ fn states<'r>(ctx: &mut Ctx<'_, 'r>, head: &Head) -> Elab<'r, Vec<(Kind, TermId)
         let origin = Origin::CHECKER;
         let var = ctx.add(Term::Var(ix), origin);
         if let Some(keys) = unsigned(ctx.cx(), &local.ty)? {
-            if let Some(nat) = builtins.global(Known::MachineNat) {
+            if let Some(nat) = builtins.global(Known::FixedIntegersNatural) {
                 found.push((Kind::U64, number(ctx, nat, &keys, var)));
             }
             continue;
@@ -401,8 +401,8 @@ fn states<'r>(ctx: &mut Ctx<'_, 'r>, head: &Head) -> Elab<'r, Vec<(Kind, TermId)
 /// sides of any other type give no candidate.
 fn width<'r>(ctx: &mut Ctx<'_, 'r>, lower: ExprId, upper: ExprId) -> Option<TermId> {
     let builtins = *ctx.cx().signature().builtins();
-    let nat = builtins.global(Known::MachineNat)?;
-    let sub = builtins.global(Known::PreludeSub)?;
+    let nat = builtins.global(Known::FixedIntegersNatural)?;
+    let sub = builtins.global(Known::PreludeTruncatedDifference)?;
     let literal = |ctx: &Ctx<'_, 'r>, expr: ExprId| {
         matches!(ctx.expr(expr), Expr::Number(_) | Expr::Negative(_))
     };
