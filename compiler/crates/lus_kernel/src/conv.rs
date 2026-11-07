@@ -192,6 +192,105 @@ fn converts_here<S: Terms>(
     answer
 }
 
+/// Whether a term of type `found` stands where one of type `expected` is
+/// asked, in the context `cx` (`lang.md` 1.4): a type at one level is a type
+/// at every level above, so a sort fits a sort at a level at least its own,
+/// and a function type fits one with the same binders whose result it fits.
+/// Anything else fits where the two convert. Two terms compared with each
+/// other are compared by [`conv_in`], where two sorts are one level.
+///
+/// # Cost
+///
+/// One `whnf` of each side for each function type it goes through, then one
+/// [`conv_in`] of what is left; the binders are compared as conversion
+/// compares them.
+///
+/// # Called by
+///
+/// `crate::typing::fits`.
+pub(crate) fn fits_in<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    found: &Value,
+    expected: &Value,
+) -> Result<bool, Refusal> {
+    let depth = cx.depth();
+    let scope = Scope {
+        base: Some(cx.clone()),
+        from: depth.0,
+        types: Vec::new(),
+        built: Vec::new(),
+    };
+    let outer = std::mem::replace(&mut kernel.cache.scope, scope);
+    let outermost = kernel.cache.conv_nesting == 0;
+    let mark = kernel.cache.levels.len();
+    kernel.cache.conv_nesting += 1;
+    begin(kernel);
+    let mut below = Vec::new();
+    let answer = fitting(kernel, depth, found, expected, &mut below);
+    end(kernel);
+    kernel.cache.conv_nesting = kernel.cache.conv_nesting.saturating_sub(1);
+    if outermost {
+        kernel.cache.kept.clear();
+    }
+    let keep = matches!(answer, Ok(true));
+    let (global, place) = (kernel.global, kernel.cache.place);
+    if !keep {
+        kernel.cache.levels.truncate(mark);
+    } else {
+        if outermost {
+            let found: Vec<_> = kernel.cache.levels.drain(mark..).collect();
+            for (one, other) in found {
+                kernel.levels.at_most(one, other, global, place);
+                kernel.levels.at_most(other, one, global, place);
+            }
+        }
+        for (lower, upper) in below {
+            kernel.levels.at_most(lower, upper, global, place);
+        }
+    }
+    kernel.cache.scope = outer;
+    answer
+}
+
+/// One step of [`fits_in`] at `depth`, the pairs of a sort at most another
+/// gathered in `below`.
+fn fitting<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    depth: Lvl,
+    found: &Value,
+    expected: &Value,
+    below: &mut Vec<(Level, Level)>,
+) -> Result<bool, Refusal> {
+    let found = eval::whnf(kernel, found)?;
+    let expected = eval::whnf(kernel, expected)?;
+    match (found.kind(), expected.kind()) {
+        (ValueKind::Sort(lower, _), ValueKind::Sort(upper, _)) => {
+            if lower != upper {
+                if kernel.cache.levels_fixed > 0 {
+                    return Ok(false);
+                }
+                below.push((*lower, *upper));
+            }
+            Ok(true)
+        }
+        (ValueKind::Pi(one, c, one_class), ValueKind::Pi(other, d, other_class))
+            if one_class == other_class =>
+        {
+            let (answer, vars, types) = telescopes(kernel, depth, one, other, Mode::Unfold)?;
+            if answer != Answer::Equal {
+                return Ok(false);
+            }
+            bind(kernel, depth, types);
+            let inner = deeper(depth, vars.len());
+            let result = eval::open(kernel, c, &vars, Origin::CHECKER)?;
+            let other_result = eval::open(kernel, d, &vars, Origin::CHECKER)?;
+            fitting(kernel, inner, &result, &other_result, below)
+        }
+        _ => same(kernel, depth, &found, &expected),
+    }
+}
+
 /// What a conversion knows of the types of the variables below the depth
 /// it compares at: the context its caller gave, if any, which ends at the
 /// depth the conversion started at, and the type of each variable the

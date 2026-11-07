@@ -40,6 +40,7 @@ pub fn read_by_rule<'r>(
         path: Vec::new(),
         under: Vec::new(),
         pending: Vec::new(),
+        cumulative: false,
         reading_bound: false,
         same: crate::ids::IdMap::default(),
         found: Vec::new(),

@@ -6703,6 +6703,35 @@ impl<'s, 'r> Ctx<'s, 'r> {
         }
     }
 
+    /// [`Ctx::unify`] of the type `found` of a term with the type `expected`
+    /// asked of it, where a type at one level is a type at every level above
+    /// (`lang.md` 1.4): a sort in `found` may be at a lower level than the
+    /// one it meets in `expected`.
+    ///
+    /// # Cost
+    ///
+    /// As [`Ctx::unify`].
+    ///
+    /// # Called by
+    ///
+    /// `crate::expr::check_against`, `crate::expr::check_result`,
+    /// `crate::call::default_here`.
+    pub fn fit(&mut self, origin: Origin, found: &Value<'r>, expected: &Value<'r>) -> Elab<'r, ()> {
+        let at = self.unify_at(origin);
+        let types = self.types_in_scope();
+        let Ctx {
+            cx,
+            levels,
+            unifier,
+            ..
+        } = self;
+        match unifier.fit(cx, levels, at, types, found, expected) {
+            Ok(()) => Ok(()),
+            Err(UnifyError::Mismatch(mismatch)) => Err(ElabError::Mismatch(mismatch)),
+            Err(UnifyError::Core(error)) => Err(ElabError::Core(error)),
+        }
+    }
+
     /// Makes `found` equal to `expected`. An equation that waits is not an
     /// error yet.
     ///

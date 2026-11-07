@@ -3275,7 +3275,7 @@ fn default_here<'r>(
     let Some(found) = type_of_default(ctx, binders, list, metas, at, default)? else {
         return Ok(value);
     };
-    match ctx.unify(origin, &found, &wanted) {
+    match ctx.fit(origin, &found, &wanted) {
         Ok(()) => Ok(value),
         Err(ElabError::Mismatch(_)) => {
             let names = ctx.names();

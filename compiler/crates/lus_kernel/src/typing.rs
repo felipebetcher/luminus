@@ -1549,17 +1549,8 @@ fn fits<S: Terms>(
     expected: &Value,
     at: Origin,
 ) -> Result<bool, Refusal> {
-    let found = whnf(kernel, found)?;
-    let expected = whnf(kernel, expected)?;
-    if let (ValueKind::Sort(lower, _), ValueKind::Sort(upper, _)) = (found.kind(), expected.kind())
-    {
-        if lower != upper {
-            kernel.levels.at_most(*lower, *upper, kernel.global, at);
-        }
-        return Ok(true);
-    }
     kernel.cache.place = at;
-    crate::conv::conv_in(kernel, cx, &found, &expected)
+    crate::conv::fits_in(kernel, cx, found, expected)
 }
 
 /// The type of `ap(family, left, right, equal)`, the proof that a family of

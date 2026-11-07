@@ -467,6 +467,46 @@ pub fn convert_at<'r>(
     flex: &mut dyn FlexHandler<'r>,
     rec: u32,
 ) -> Result<Conv<'r>, CoreError> {
+    run_at(cx, levels, at, (left, right), flex, rec, false)
+}
+
+/// Whether a term of type `found` stands where one of type `expected` is
+/// asked, `types` as for [`convert_in`] (`lang.md` 1.4): a type at one level
+/// is a type at every level above, so a sort on the `found` side may be at a
+/// lower level than the sort it meets on the other side, at the top and in
+/// the result of a function type. Anywhere else, and wherever [`convert`]
+/// compares two values, two sorts are one level.
+///
+/// # Cost
+///
+/// That of [`convert`].
+///
+/// # Called by
+///
+/// `lus_elab::unify::Unifier::fit`, `lus_elab::unify::Unifier::round`.
+pub fn convert_against<'r>(
+    cx: &mut Cx<'r>,
+    levels: &mut LevelGraph,
+    at: ConvAt,
+    types: Option<std::rc::Rc<Vec<Value<'r>>>>,
+    (found, expected): (&Value<'r>, &Value<'r>),
+    flex: &mut dyn FlexHandler<'r>,
+) -> Result<Conv<'r>, CoreError> {
+    cx.with_scope_types(types, at.depth, |cx| {
+        run_at(cx, levels, at, (found, expected), flex, 0, true)
+    })
+}
+
+/// One run of a comparison, cumulative at its top where `cumulative` says.
+fn run_at<'r>(
+    cx: &mut Cx<'r>,
+    levels: &mut LevelGraph,
+    at: ConvAt,
+    (left, right): (&Value<'r>, &Value<'r>),
+    flex: &mut dyn FlexHandler<'r>,
+    rec: u32,
+    cumulative: bool,
+) -> Result<Conv<'r>, CoreError> {
     let mut run = Conversion {
         cx,
         levels,
@@ -474,6 +514,7 @@ pub fn convert_at<'r>(
         path: Vec::new(),
         under: Vec::new(),
         pending: Vec::new(),
+        cumulative,
         reading_bound: false,
         same: IdMap::default(),
         found: Vec::new(),
@@ -564,8 +605,14 @@ struct Conversion<'a, 'r> {
     /// sub-values stand.
     under: Vec<Name>,
     /// The `a = b` that `Sort` against `Sort` met, in order, and the use that
-    /// made each. They reach the graph only through `flush`.
-    pending: Vec<(LevelId, LevelId, Origin)>,
+    /// made each, or `a <= b` where the last is true. They reach the graph
+    /// only through `flush`.
+    pending: Vec<(LevelId, LevelId, Origin, bool)>,
+    /// True where the left side stands where the right side is expected, so
+    /// that a sort on the left may be at a lower level (`lang.md` 1.4): at the
+    /// top of a comparison [`convert_against`] makes, and in the result of a
+    /// function type under it. Anywhere else two sorts are one level.
+    cumulative: bool,
     /// True while every value is read as it is: while it asks whether a
     /// value is the value of a binding a branch defined.
     reading_bound: bool,
@@ -642,6 +689,7 @@ impl<'r> Conversion<'_, 'r> {
             path: Vec::new(),
             under: Vec::new(),
             pending: Vec::new(),
+            cumulative: false,
             reading_bound,
             same: IdMap::default(),
             found: Vec::new(),
@@ -1124,7 +1172,8 @@ impl<'r> Conversion<'_, 'r> {
         // `linear x: Natural` and of `free x: Natural` are two functions, which eta alone
         // would not see.
         if let (Value::Lam(left_closure), Value::Lam(right_closure)) = (left, right) {
-            return self.closures(at, (left, right), left_closure, right_closure);
+            // Two functions are values, compared as they are.
+            return self.plain(|run| run.closures(at, (left, right), left_closure, right_closure));
         }
         // Eta for functions. It comes before the glued rules because an
         // unapplied local function is a value that forcing leaves as it is:
@@ -1185,12 +1234,12 @@ impl<'r> Conversion<'_, 'r> {
         if let Some(items) = self.contents_of_an_unknown(at, left)?
             && let Some(values) = self.full_cells(at, right)?
         {
-            return self.values(at, &items, &values);
+            return self.plain(|run| run.values(at, &items, &values));
         }
         if let Some(items) = self.contents_of_an_unknown(at, right)?
             && let Some(values) = self.full_cells(at, left)?
         {
-            return self.values(at, &values, &items);
+            return self.plain(|run| run.values(at, &values, &items));
         }
         if matches!(left, Value::Unfold(..)) || matches!(right, Value::Unfold(..)) {
             return self.calls(at, left, right);
@@ -1272,7 +1321,9 @@ impl<'r> Conversion<'_, 'r> {
             } else {
                 (*left, numbers)
             };
-            return self.values(at.deeper()?, &left, &right).map(Some);
+            return self
+                .plain(|run| run.values(at.deeper()?, &left, &right))
+                .map(Some);
         }
         let computed = |run: &mut Self, parts: Option<[Value<'r>; 3]>| match parts {
             Some([ty, one, other]) => {
@@ -1287,7 +1338,8 @@ impl<'r> Conversion<'_, 'r> {
         }
         let left = left_now.unwrap_or(*left);
         let right = right_now.unwrap_or(*right);
-        self.values(at.deeper()?, &left, &right).map(Some)
+        self.plain(|run| run.values(at.deeper()?, &left, &right))
+            .map(Some)
     }
 
     /// Whether a value is stuck on a cast, or on a `match` on a proof: what
@@ -1844,16 +1896,22 @@ impl<'r> Conversion<'_, 'r> {
             right_levels.as_slice(),
         );
         let origin = at.origin;
-        self.pending
-            .extend(apart.into_iter().map(|(one, other)| (one, other, origin)));
+        self.pending.extend(
+            apart
+                .into_iter()
+                .map(|(one, other)| (one, other, origin, false)),
+        );
         true
     }
 
     /// Writes every level equality the comparison gathered, in the order they
     /// were met. Only an answer of `Equal` does this.
     fn flush(&mut self) -> Result<(), CoreError> {
-        for (left, right, origin) in std::mem::take(&mut self.pending) {
-            self.levels.add_eq(left, right, origin)?;
+        for (left, right, origin, below) in std::mem::take(&mut self.pending) {
+            match below {
+                true => self.levels.add_le(left, right, origin)?,
+                false => self.levels.add_eq(left, right, origin)?,
+            }
         }
         Ok(())
     }
@@ -2024,10 +2082,13 @@ impl<'r> Conversion<'_, 'r> {
         left: (FixId, &Env<'r>),
         right: (FixId, &Env<'r>),
     ) -> Result<Conv<'r>, CoreError> {
-        if left.0 == right.0 {
-            return self.envs(at, here, left.1, right.1);
-        }
-        self.fix_parts(at, here, left, right)
+        // A local function is a value, compared as it is.
+        self.plain(|run| {
+            if left.0 == right.0 {
+                return run.envs(at, here, left.1, right.1);
+            }
+            run.fix_parts(at, here, left, right)
+        })
     }
 
     /// Two local functions with different ids, compared by what they hold:
@@ -2224,6 +2285,16 @@ impl<'r> Conversion<'_, 'r> {
     /// rule for tuples and records (2.10). A local function against a lambda
     /// comes here too: the rule on binders names two lambdas.
     fn eta(&mut self, at: At, left: &Value<'r>, right: &Value<'r>) -> Result<Conv<'r>, CoreError> {
+        self.plain(|run| run.eta_plain(at, left, right))
+    }
+
+    /// [`Conversion::eta`], with the sorts it meets compared as one level.
+    fn eta_plain(
+        &mut self,
+        at: At,
+        left: &Value<'r>,
+        right: &Value<'r>,
+    ) -> Result<Conv<'r>, CoreError> {
         let (left_arity, right_arity) = (self.arity(left), self.arity(right));
         if let (Some(left_arity), Some(right_arity)) = (left_arity, right_arity)
             && left_arity != right_arity
@@ -2350,7 +2421,7 @@ impl<'r> Conversion<'_, 'r> {
                 decided_goal(self.cx, *right_id, right_spine, at.rec)?,
             ) =>
             {
-                match self.values(at, &left_goal, &right_goal)? {
+                match self.plain(|run| run.values(at, &left_goal, &right_goal))? {
                     Conv::Different { .. } => Ok(self.different(left, right)),
                     answer => Ok(answer),
                 }
@@ -2403,7 +2474,8 @@ impl<'r> Conversion<'_, 'r> {
             // by `class::fits`, never by conversion (`lang.md` 1.4).
             (Value::Sort(left_level, _), Value::Sort(right_level, _)) => {
                 if left_level != right_level {
-                    self.pending.push((*left_level, *right_level, at.origin));
+                    let pair = (*left_level, *right_level, at.origin, self.cumulative);
+                    self.pending.push(pair);
                 }
                 Ok(Conv::Equal)
             }
@@ -3140,8 +3212,23 @@ impl<'r> Conversion<'_, 'r> {
     /// whatever the answer, so a failed attempt leaves nothing behind.
     fn step<T>(&mut self, step: Step, work: impl FnOnce(&mut Self) -> T) -> T {
         self.path.push(step);
+        // Only the result of a function type keeps the comparison
+        // cumulative, as Rocq's `CUMUL` goes down the codomain of a product
+        // alone: a binder, an argument or a field is compared as it is.
+        let was = self.cumulative;
+        self.cumulative &= step == Step::Result;
         let answer = work(self);
+        self.cumulative = was;
         self.path.pop();
+        answer
+    }
+
+    /// Runs `work` with every sort it meets compared as one level: two
+    /// values met as parts of the two sides, where no step says so.
+    fn plain<T>(&mut self, work: impl FnOnce(&mut Self) -> T) -> T {
+        let was = std::mem::replace(&mut self.cumulative, false);
+        let answer = work(self);
+        self.cumulative = was;
         answer
     }
 
@@ -3541,6 +3628,34 @@ mod tests {
             "{:?}",
             levels.edges()
         );
+    }
+
+    #[test]
+    fn a_sort_where_one_is_expected_is_at_most_its_level() {
+        let region = crate::region::Region::new();
+        let mut cx = Cx::empty(&region);
+        let mut levels = LevelGraph::new();
+        let (found, expected) = (levels.fresh(), levels.fresh());
+        let answer = convert_against(
+            &mut cx,
+            &mut levels,
+            top(),
+            None,
+            (
+                &Value::Sort(found, SortClass::Any),
+                &Value::Sort(expected, SortClass::Any),
+            ),
+            &mut NoSolving,
+        );
+        assert!(matches!(answer, Ok(Conv::Equal)));
+        // A type at one level is a type at every level above (`lang.md` 1.4):
+        // the one edge `found <= expected`, where conversion makes two.
+        let edges: Vec<_> = levels
+            .edges()
+            .iter()
+            .map(|edge| (edge.from, edge.to, edge.strict))
+            .collect();
+        assert_eq!(edges, vec![(found, expected, false)]);
     }
 
     #[test]

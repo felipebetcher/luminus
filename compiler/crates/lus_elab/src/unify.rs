@@ -28,7 +28,7 @@ mod rename;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use lus_core::conv::{Conv, ConvAt, ConvMode, FlexHandler, Step, convert_in};
+use lus_core::conv::{Conv, ConvAt, ConvMode, FlexHandler, Step, convert_against, convert_in};
 use lus_core::error::CoreError;
 use lus_core::eval::{Cx, SavedDefs, Unfolding, force, force_at_with};
 use lus_core::ids::{Lvl, MetaId, Name, Origin, TelescopeId, TermId};
@@ -204,6 +204,10 @@ struct Postponed<'r> {
     /// still working out, and it either takes the equation back or lets it go
     /// again.
     held: bool,
+    /// True where the left side is the type of a term and the right side
+    /// the type asked of it: a sort on the left may be at a lower level
+    /// (`lang.md` 1.4). Otherwise the two are one value.
+    cumulative: bool,
     at: UnifyAt,
     left: Value<'r>,
     right: Value<'r>,
@@ -264,6 +268,21 @@ impl<'r> Postponed<'r> {
 
     /// Where its comparison stands. An equation is always tried again whole,
     /// so it is always tried in `Full` mode.
+    /// One comparison of the two sides, cumulative where the equation is.
+    fn convert(
+        &self,
+        cx: &mut Cx<'r>,
+        levels: &mut LevelGraph,
+        solver: &mut Solver<'_, 'r>,
+    ) -> Result<Conv<'r>, CoreError> {
+        let types = Some(Rc::clone(&self.types));
+        let pair = (&self.left, &self.right);
+        match self.cumulative {
+            true => convert_against(cx, levels, self.conv_at(), types, pair, solver),
+            false => convert_in(cx, levels, self.conv_at(), types, pair, solver),
+        }
+    }
+
     fn conv_at(&self) -> ConvAt {
         ConvAt {
             depth: self.at.depth(),
@@ -487,9 +506,47 @@ impl<'r> Unifier<'r> {
         left: &Value<'r>,
         right: &Value<'r>,
     ) -> Result<(), UnifyError<'r>> {
+        self.equation(cx, levels, (at, types), (left, right), false)
+    }
+
+    /// [`Unifier::unify`] of the type `found` of a term with the type
+    /// `expected` asked of it: a type at one level is a type at every level
+    /// above, so a sort in `found` may be at a lower level than the one it
+    /// meets, at the top and in the result of a function type (`lang.md`
+    /// 1.4).
+    ///
+    /// # Cost
+    ///
+    /// As [`Unifier::unify`].
+    ///
+    /// # Called by
+    ///
+    /// [`crate::ctx::Ctx::fit`].
+    pub fn fit(
+        &mut self,
+        cx: &mut Cx<'r>,
+        levels: &mut LevelGraph,
+        at: UnifyAt,
+        types: Rc<Vec<Value<'r>>>,
+        found: &Value<'r>,
+        expected: &Value<'r>,
+    ) -> Result<(), UnifyError<'r>> {
+        self.equation(cx, levels, (at, types), (found, expected), true)
+    }
+
+    /// One equation, made and tried, and kept where it waits.
+    fn equation(
+        &mut self,
+        cx: &mut Cx<'r>,
+        levels: &mut LevelGraph,
+        (at, types): (UnifyAt, Rc<Vec<Value<'r>>>),
+        (left, right): (&Value<'r>, &Value<'r>),
+        cumulative: bool,
+    ) -> Result<(), UnifyError<'r>> {
         let equation = Postponed {
             mark: self.fresh_mark(),
             held: false,
+            cumulative,
             at,
             left: *left,
             right: *right,
@@ -502,14 +559,7 @@ impl<'r> Unifier<'r> {
         self.made = None;
         let mut solver = Solver::new(&self.runtime, &self.reserved, &self.searched);
         Read::begin(cx);
-        let answer = convert_in(
-            cx,
-            levels,
-            equation.conv_at(),
-            Some(Rc::clone(&equation.types)),
-            (left, right),
-            &mut solver,
-        );
+        let answer = equation.convert(cx, levels, &mut solver);
         let answer = answer.inspect_err(|_| {
             let _ = Read::end(cx, levels);
         })?;
@@ -988,10 +1038,12 @@ impl<'r> Unifier<'r> {
                 metas.extend(mentioned_metas(cx, depth, &right).unwrap_or_default());
                 metas.sort();
                 metas.dedup();
+                // A part is an argument of a former, compared as it is.
                 out.push(Postponed {
                     left,
                     right,
                     metas,
+                    cumulative: false,
                     ..equation.clone()
                 });
             }
@@ -1029,14 +1081,7 @@ impl<'r> Unifier<'r> {
                 let mut solver = Solver::new(&self.runtime, &self.reserved, &self.searched);
                 let saved = cx.swap_defs(equation.defs.clone());
                 Read::begin(cx);
-                let answer = convert_in(
-                    cx,
-                    levels,
-                    equation.conv_at(),
-                    Some(Rc::clone(&equation.types)),
-                    (&equation.left, &equation.right),
-                    &mut solver,
-                );
+                let answer = equation.convert(cx, levels, &mut solver);
                 solved |= solver.solved;
                 let answer = answer.and_then(|answer| {
                     owe_levels(cx, levels, &solver.owed)?;
@@ -1132,6 +1177,7 @@ impl<'r> Unifier<'r> {
                 .map(|((left, right), mark)| Postponed {
                     mark,
                     held,
+                    cumulative: false,
                     at: equation.at.clone(),
                     left,
                     right,

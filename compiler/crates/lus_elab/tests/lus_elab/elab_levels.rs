@@ -108,3 +108,13 @@ fn a_solution_names_a_definition_at_the_levels_it_stands_at() {
         out.at_own_levels
     );
 }
+
+#[test]
+fn a_type_stands_where_a_type_above_it_is_asked() {
+    // Read as one level with the level `Holder` keeps, `u64` would put that
+    // level at the lowest one, and `Type` would then stand below it.
+    let out = std_lib::run(&lus_testkit::program!(
+        "a_type_stands_where_a_type_above_it_is_asked"
+    ));
+    clean(&out);
+}

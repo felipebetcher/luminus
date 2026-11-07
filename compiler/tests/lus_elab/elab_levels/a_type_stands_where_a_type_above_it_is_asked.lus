@@ -1,0 +1,17 @@
+// `Holder` keeps one level for the types it holds, at every mention
+// (`lang.md` 1.4). A type at a lower level stands where one at that level
+// is asked: `u64` and `Type` both fit it.
+Holder = type {
+    Holder(T: Type),
+};
+
+small = Holder.Holder(u64);
+big = Holder.Holder(Type);
+
+// The same in the result of a function type.
+Family = type {
+    Family(F: function (x: u64) -> Type),
+};
+
+plain = Family.Family(function (x: u64) -> Type { u64 });
+types = Family.Family(function (x: u64) -> Type { Type });

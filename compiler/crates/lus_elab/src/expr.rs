@@ -577,7 +577,7 @@ pub fn check_against<'r>(
     if let Some(viewed) = crate::memory::view(ctx, term, found, expected, origin)? {
         return Ok(viewed);
     }
-    let failed = match ctx.unify(origin, found, expected) {
+    let failed = match ctx.fit(origin, found, expected) {
         // The equation holds, or it waits on an unknown. One that waits may
         // still turn out to be a cast, so it is put off with the equation it
         // left behind (`lang.md` 2.3 and 3.4).
@@ -652,7 +652,7 @@ pub fn check_result<'r>(
     if crate::numbers::read_as(ctx, found, expected)?.is_some() {
         return Ok(Owed::Read);
     }
-    match ctx.unify(origin, found, expected) {
+    match ctx.fit(origin, found, expected) {
         Ok(()) => {
             let Some(waiting) = ctx.waiting_equation() else {
                 return Ok(Owed::Nothing);

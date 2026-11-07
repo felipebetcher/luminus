@@ -778,6 +778,17 @@ constraint holds down from below, the same for the same levels, and the
 lowest level for none. A type at one level is a type at every level above,
 so any constraint may name it, on either side.
 
+A term checked against the type asked of it fits where its type is that
+type at levels as low or lower: a sort fits a sort at a level at least its
+own, and a function type fits one with the same binders whose result it
+fits. A term is checked so as an argument against its parameter, as the
+value of a field, a default or a body against the type declared for it, and
+as the solution of a hole against the type of the hole. Two terms compared
+with each other are one where they convert, and conversion makes two sorts
+one level wherever it meets them: in the binders of a function type, the
+arguments of a call, the fields of a tuple type, and both sides of an
+equality.
+
 A mark on `Type` does not change its level. Two sorts are compared by level
 alone, and whether `X` belongs to `c Type` is decided by the class of `X`
 (rule 2 of 1.3), not by conversion: `Option(u64)` has type `Type`, and it is
