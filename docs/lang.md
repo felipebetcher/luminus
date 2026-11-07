@@ -1922,7 +1922,9 @@ where a function is wanted, the program writes the lambda
 **What is checked last.** An argument that takes its type from where it
 stands, a constructor `.name`, a number, a lambda, a tuple, a `match` or a
 `loop`, is checked after the other arguments when its type is still
-unknown. Implicit arguments written by name are checked before the other
+unknown. The type of a lambda is unknown while the function type it is
+checked against holds an unknown, which its binders would take: in
+`Sorted(function (a, b) { a < b }, items)` the list fixes `T` first. Implicit arguments written by name are checked before the other
 arguments, so in `cast(Family = function (x) { ArrayList(x) }, value = content,
 equal = same)` the two ends of `same` are known when the type of `content` is
 compared with `Family(from)`. A lambda for a tracked function type whose type still holds
@@ -2924,7 +2926,12 @@ outside the branch that is still at its own path there, unused, is that
 token: another of its type in scope does not stand for it. A `match` whose every
 branch never returns agrees with any tokens, as a `match` with no branches does: it never returns itself,
 control never gets past it, and the tokens its branches took are owed to no
-one. A token that one branch leaves and another does not is LUS4023. Where the branches leave an access
+one. A token that one branch leaves and another does not is LUS4023. Paths
+meet only at a `match` the program writes: a block, the `match` of one
+branch that it is, and a `match` the checker writes, as the step of an async
+function matches on its state (section 2.5), meet none, so a token left
+unused at their end is the usage error of section 2.7 (LUS4001), at its
+binding, whatever its type names. Where the branches leave an access
 with different contents and the scrutinee is a variable, the content after
 the `match` is the `match` of the scrutinee over what each branch left, so a
 later `match` on the same scrutinee reads it back. Where every branch left
@@ -6862,8 +6869,14 @@ nothing to give is written `-> constant Unit`.
 
 **Keys.** A binder `name: constant T` of a function that runs is a **key**. At a
 call it is written as any binder is: by name, or left out where it is `= _`
-or has a default, and found (section 2.3). The term found or written has to be closed, and the checker
-computes it as `constant` computes: its value form is the key's value. A closed
+or has a default, and found (section 2.3). At a call that is compiled, a
+counted callee in a position that runs outside the body of a function the
+checker runs, the term found or written has to be closed, and the checker
+computes it as `constant` computes: its value form is the key's value. A call
+that is not compiled chooses nothing, so there its key's argument is an
+erased argument as any other is, neither computed nor asked to be closed:
+`Sorted(Less, items)` in a type gives `Less` the instance of the table,
+which no copy of anything is compiled for. A closed
 term that is stuck is an error at the call (LUS2029, naming the head), since no
 copy of the body could be compiled for it. So a key of class `linear` is a
 constructor with no token inside, as a `constant` of class `linear` is. A term that
@@ -8277,7 +8290,12 @@ one: where the two types at that argument are again one former that
 unification takes apart, a `type`, `Pointer` or `Array`, the pairs that differ are
 the arguments of that former, and the rule is read on them. On
 failure the error is the ordinary type mismatch, followed by the equation it
-could not prove.
+could not prove. The place of a call meets its result before its entries are
+checked, so that what it fixes is known to them, except where the result
+names a binder whose entry the call writes: then it meets the result once
+those entries are checked, and never gives such an entry its type. So
+`make2(c = a, d = b, w)` where `Span(x, b)` is expected is a `Span(a, b)`,
+cast along `a == x`.
 
 The cast goes one argument at a time, left to right. With `A` as `F(a1, ...,
 an)` and `B` as `F(b1, ..., bn)`, the step for position `i` has the family

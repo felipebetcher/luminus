@@ -740,8 +740,13 @@ fn item_statement<'r>(run: &mut Elaboration<'_, 'r>, item: ItemRef, stmt: StmtId
             global,
         });
     }
-    let spelled = run.ctx.take_spellings();
-    run.diagnostics.extend(spelled);
+    // A node of the program that the checker copies into the parts of an
+    // async function is checked in each, and its spelling is said once.
+    for spelled in run.ctx.take_spellings() {
+        if !run.diagnostics.iter().any(|said| said.same_error(&spelled)) {
+            run.diagnostics.push(spelled);
+        }
+    }
     run.ctx.forget_claims();
     run.ctx.end_definition();
 }

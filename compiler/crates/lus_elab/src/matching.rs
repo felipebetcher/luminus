@@ -2198,8 +2198,12 @@ fn branch<'r>(
             && parens
             && pats.is_empty()
             && binders.iter().all(|binder| !must_be_written(binder))
+            && !ctx.is_made_pat(pat)
         {
-            return Err(write_bare(ctx, pat, name));
+            // The pattern means what `.Name` does: the definition is
+            // checked on.
+            let spelled = write_bare(ctx, pat, name);
+            ctx.spell(spelled);
         }
         let env = Env::empty().extend(ctx.cx().region(), params.iter().cloned());
         let path = shape.text.as_deref();
@@ -4441,8 +4445,12 @@ pub(crate) fn match_fields<'r>(
             && let Pat::Name(bound) = ctx.pat(inner)
             && bound.sym == label.sym
             && !alone
+            && !ctx.is_made_pat(inner)
         {
-            return Err(write_the_name(ctx, label, bound));
+            // The pattern means what the pun does: the definition is
+            // checked on.
+            let spelled = write_the_name(ctx, label, bound);
+            ctx.spell(spelled);
         }
         if let Some(before) = last
             && out_of_order(binders, before, at)
@@ -4920,18 +4928,11 @@ fn entry_error_fixed<'r>(
     message: String,
     rule: &str,
     replacement: String,
-) -> ElabError<'r> {
+) -> Diagnostic {
     let loc = ctx.loc_of_span(span);
-    let mut diagnostic = Diagnostic::new(codes::ENTRY_NOT_WRITTEN_AS_ASKED, loc, message)
-        .with_data("rule", Data::str(rule));
-    // A pattern the checker made for a part of an async function stands at
-    // the text of the whole function, which is no pattern to write again.
-    let source = ctx.session().sources.text(loc.file);
-    let written = source.get(span.range()).unwrap_or_default();
-    if written.len() <= replacement.len().saturating_mul(2).saturating_add(8) {
-        diagnostic = diagnostic.with_edit(loc, replacement);
-    }
-    ElabError::of(diagnostic)
+    Diagnostic::new(codes::ENTRY_NOT_WRITTEN_AS_ASKED, loc, message)
+        .with_data("rule", Data::str(rule))
+        .with_edit(loc, replacement)
 }
 
 /// The span of a pattern as the source wrote it.
@@ -4942,7 +4943,7 @@ fn pat_span<'r>(ctx: &Ctx<'_, 'r>, pat: PatId) -> Span {
 
 /// LUS2020: `.Yes()` where every field is left out: a pattern with no entry
 /// is written bare, as a value is (`lang.md` 2.6).
-fn write_bare<'r>(ctx: &mut Ctx<'_, 'r>, pat: PatId, name: Ident) -> ElabError<'r> {
+fn write_bare<'r>(ctx: &mut Ctx<'_, 'r>, pat: PatId, name: Ident) -> Diagnostic {
     let text = ctx.text(name.sym).to_string();
     let span = pat_span(ctx, pat);
     entry_error_fixed(
@@ -5058,7 +5059,7 @@ fn leave_it_out<'r>(ctx: &mut Ctx<'_, 'r>, label: Ident, pat: PatId) -> ElabErro
 }
 
 /// LUS2020: `name = name`, which the pun says once.
-fn write_the_name<'r>(ctx: &mut Ctx<'_, 'r>, label: Ident, bound: Ident) -> ElabError<'r> {
+fn write_the_name<'r>(ctx: &mut Ctx<'_, 'r>, label: Ident, bound: Ident) -> Diagnostic {
     let text = ctx.text(label.sym).to_string();
     entry_error_fixed(
         ctx,

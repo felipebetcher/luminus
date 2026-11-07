@@ -1976,6 +1976,23 @@ impl<'s, 'r> Ctx<'s, 'r> {
         self.ast().map_or(Expr::Error, |ast| *ast.expr(id))
     }
 
+    /// Whether the checker wrote the expression, as between the parts of an
+    /// async function (`lang.md` 2.5), and the program did not. It is read
+    /// as the checker reads what it writes: no error of spelling is said of
+    /// it, and no edit is made to its text, which is not its own.
+    ///
+    /// # Cost
+    ///
+    /// [`Ast::is_made_expr`].
+    pub fn is_made(&self, id: ExprId) -> bool {
+        self.ast().is_some_and(|ast| ast.is_made_expr(id))
+    }
+
+    /// Whether the checker wrote the pattern, as [`Ctx::is_made`].
+    pub fn is_made_pat(&self, id: PatId) -> bool {
+        self.ast().is_some_and(|ast| ast.is_made_pat(id))
+    }
+
     /// The pattern a node stands for.
     pub fn pat(&self, id: PatId) -> Pat {
         self.ast().map_or(Pat::Error, |ast| *ast.pat(id))
@@ -7166,17 +7183,24 @@ impl<'s, 'r> Ctx<'s, 'r> {
     }
 
     /// The spellings noted since the last call, each once, in the order of
-    /// the text. A definition elaborated twice notes them twice.
+    /// the text. A definition elaborated twice notes them twice; two
+    /// different errors at one place are two.
     pub(crate) fn take_spellings(&mut self) -> Vec<lus_diag::diagnostic::Diagnostic> {
         let mut taken = std::mem::take(&mut self.spellings);
-        taken.sort_by_key(|diagnostic| {
-            (
-                diagnostic.loc.file,
-                diagnostic.loc.span.start,
-                diagnostic.loc.span.end,
-            )
+        taken.sort_by(|one, other| {
+            let key = |diagnostic: &lus_diag::diagnostic::Diagnostic| {
+                (
+                    diagnostic.loc.file,
+                    diagnostic.loc.span.start,
+                    diagnostic.loc.span.end,
+                    diagnostic.code,
+                )
+            };
+            key(one)
+                .cmp(&key(other))
+                .then_with(|| one.message.cmp(&other.message))
         });
-        taken.dedup_by(|one, other| one.loc == other.loc);
+        taken.dedup_by(|one, other| one.same_error(other));
         taken
     }
 

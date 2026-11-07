@@ -126,7 +126,7 @@ pub fn assign<'r>(
     binders: &mut [Binder],
     entries: &[Entry<'r>],
 ) -> Elab<'r, ()> {
-    assign_or_wait(ctx, callee, binders, entries, Rule::Declared)
+    assign_or_wait(ctx, callee, binders, entries, false)
 }
 
 /// The roles as [`assign`] gives them, for a type whose class is not known
@@ -146,26 +146,17 @@ pub fn assign_waiting<'r>(
     binders: &mut [Binder],
     entries: &[Entry<'r>],
 ) -> Elab<'r, ()> {
-    assign_or_wait(ctx, callee, binders, entries, Rule::Waiting)
+    assign_or_wait(ctx, callee, binders, entries, true)
 }
 
-/// Which rule gives a counted callee's binders their roles.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Rule {
-    /// What the declaration writes: a default or `= _` is implicit.
-    Declared,
-    /// The same, for a type whose class is not known yet.
-    Waiting,
-}
-
+/// [`assign`], and [`assign_waiting`] where `waiting` is set.
 fn assign_or_wait<'r>(
     ctx: &mut Ctx<'_, 'r>,
     callee: Callee,
     binders: &mut [Binder],
     entries: &[Entry<'r>],
-    rule: Rule,
+    waiting: bool,
 ) -> Elab<'r, ()> {
-    let waiting = rule == Rule::Waiting;
     for (at, binder) in binders.iter_mut().enumerate() {
         let Some(entry) = entries.get(at) else {
             continue;
@@ -355,14 +346,14 @@ fn finds<'r>(
     let later = binders.iter().enumerate().skip(at.saturating_add(1));
     for (other, binder) in later {
         let target = to_u32(other.saturating_sub(at).saturating_sub(1));
-        if inverts(ctx, binder.ty, target, 0) {
+        if mentions(ctx, binder.ty, target, 0, false) {
             return Ok(true);
         }
     }
     let target = to_u32(binders.len().saturating_sub(at).saturating_sub(1));
     if results
         .iter()
-        .any(|result| inverts(ctx, *result, target, 0))
+        .any(|result| mentions(ctx, *result, target, 0, false))
     {
         return Ok(true);
     }
@@ -412,32 +403,6 @@ fn is_data<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, bool> {
     })
 }
 
-/// Whether the variable of index `target`, counted outside `depth` binders
-/// the walk opened, occurs where unification can solve it from the other
-/// side: anywhere. An application of a defined function counts, which the
-/// step of unification on stuck calls takes apart; so does a `match`, which
-/// the arguments of a call may make reduce, and a projection, whose record
-/// unification finds from a record of the same field (`lang.md` 2.3).
-fn inverts<'r>(ctx: &Ctx<'_, 'r>, term: TermId, target: u32, depth: u32) -> bool {
-    if depth >= MAX_WALK {
-        return false;
-    }
-    let store = ctx.cx().store();
-    let Some(found) = store.term(term) else {
-        return false;
-    };
-    match found {
-        Term::Var(Ix(index)) => index == target.saturating_add(depth),
-        Term::Meta(_) => false,
-        _ => match children(store, ctx.cx().signature(), found) {
-            Ok(parts) => parts
-                .iter()
-                .any(|child| inverts(ctx, child.term, target, depth.saturating_add(child.binders))),
-            Err(_) => false,
-        },
-    }
-}
-
 /// Whether the signature mentions a binder beside its own declaration: its
 /// variable occurs in the type or the default of a later binder, or in the
 /// result type, which stands under every binder. A binder that nothing
@@ -448,10 +413,10 @@ pub fn mentioned<'r>(ctx: &Ctx<'_, 'r>, binders: &[Binder], results: &[TermId], 
     for (other, binder) in later {
         // The type of binder `other` stands under the binders before it.
         let target = to_u32(other.saturating_sub(at).saturating_sub(1));
-        if mentions(ctx, binder.ty, target, 0)
+        if mentions(ctx, binder.ty, target, 0, true)
             || binder
                 .default
-                .is_some_and(|default| mentions(ctx, default, target, 0))
+                .is_some_and(|default| mentions(ctx, default, target, 0, true))
         {
             return true;
         }
@@ -459,7 +424,17 @@ pub fn mentioned<'r>(ctx: &Ctx<'_, 'r>, binders: &[Binder], results: &[TermId], 
     let target = to_u32(binders.len().saturating_sub(at).saturating_sub(1));
     results
         .iter()
-        .any(|result| mentions(ctx, *result, target, 0))
+        .any(|result| mentions(ctx, *result, target, 0, true))
+}
+
+/// Whether the result of a telescope of `count` binders mentions the binder
+/// at `at`: its variable occurs in one of `results`, which stand under every
+/// binder.
+pub fn result_mentions<'r>(ctx: &Ctx<'_, 'r>, count: usize, results: &[TermId], at: usize) -> bool {
+    let target = to_u32(count.saturating_sub(at).saturating_sub(1));
+    results
+        .iter()
+        .any(|result| mentions(ctx, *result, target, 0, false))
 }
 
 /// Whether a type is stated of values: a `type` or a declared former that
@@ -507,27 +482,45 @@ pub fn states_a_fact<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>, rec: u32) -> Elab<'r
 }
 
 /// Whether the variable of index `target`, counted outside `depth` binders
-/// the walk opened, occurs anywhere in a term. A form the walk does not
-/// open, a `match`, a binding or a loop, counts as a mention.
-fn mentions<'r>(ctx: &Ctx<'_, 'r>, term: TermId, target: u32, depth: u32) -> bool {
+/// the walk opened, occurs in a term. `unsure` is what a term the walk does
+/// not read through gives: one past its depth or that the store lacks, and,
+/// where it is true, a `match`, a binding, a loop, a decided hole and a form,
+/// which then count as a mention unopened. An unknown the elaborator put in
+/// is never looked into, as where a binder is read as implicit.
+///
+/// With `unsure` false it says where unification can solve the variable
+/// from the other side: anywhere. An application of a defined function
+/// counts, which the step of unification on stuck calls takes apart; so
+/// does a `match`, which the arguments of a call may make reduce, and a
+/// projection, whose record unification finds from a record of the same
+/// field (`lang.md` 2.3).
+fn mentions<'r>(ctx: &Ctx<'_, 'r>, term: TermId, target: u32, depth: u32, unsure: bool) -> bool {
     if depth >= MAX_WALK {
-        return true;
+        return unsure;
     }
     let store = ctx.cx().store();
     let Some(found) = store.term(term) else {
-        return true;
+        return unsure;
     };
     match found {
         Term::Var(Ix(index)) => index == target.saturating_add(depth),
-        // An unknown the elaborator put in is never looked into, as where
-        // a binder is read as implicit.
         Term::Meta(_) => false,
-        Term::Let(_) | Term::Match(_) | Term::Fix(_) | Term::Decided(_) | Term::Form(_) => true,
+        Term::Let(_) | Term::Match(_) | Term::Fix(_) | Term::Decided(_) | Term::Form(_)
+            if unsure =>
+        {
+            true
+        }
         _ => match children(store, ctx.cx().signature(), found) {
             Ok(parts) => parts.iter().any(|child| {
-                mentions(ctx, child.term, target, depth.saturating_add(child.binders))
+                mentions(
+                    ctx,
+                    child.term,
+                    target,
+                    depth.saturating_add(child.binders),
+                    unsure,
+                )
             }),
-            Err(_) => true,
+            Err(_) => unsure,
         },
     }
 }

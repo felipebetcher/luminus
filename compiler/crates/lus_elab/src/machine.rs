@@ -1247,7 +1247,8 @@ fn never<'r>(ctx: &Ctx<'_, 'r>, at: ExprId, what: &str) -> ElabError<'r> {
 
 /// A tree being built for parts of an async function, with the module's tree
 /// to copy the program's nodes from. Every node the checker writes stands
-/// where the async function is written.
+/// where the async function is written, and the tree marks it as made; a
+/// copy keeps the place of the node it copies, and is the program's.
 struct Gen<'a> {
     out: AstBuilder,
     src: &'a Ast,
@@ -1311,7 +1312,7 @@ impl<'a> Gen<'a> {
     }
 
     fn expr(&mut self, expr: Expr) -> ExprId {
-        self.out.add_expr(expr, self.span)
+        self.out.add_made_expr(expr, self.span)
     }
 
     fn name(&mut self, text: &str) -> ExprId {
@@ -1496,7 +1497,7 @@ impl<'a> Gen<'a> {
 
     fn pat_name(&mut self, sym: Symbol) -> PatId {
         self.out
-            .add_pat(Pat::Name(Ident::new(sym, self.span)), self.span)
+            .add_made_pat(Pat::Name(Ident::new(sym, self.span)), self.span)
     }
 
     fn pat_named(&mut self, text: &str) -> PatId {
@@ -1534,7 +1535,7 @@ impl<'a> Gen<'a> {
         let parens = !list.is_empty();
         let fields = self.out.add_field_pats(&list);
         let name = self.ident(text);
-        self.out.add_pat(
+        self.out.add_made_pat(
             Pat::Ctor {
                 name,
                 fields,
@@ -1564,7 +1565,7 @@ impl<'a> Gen<'a> {
             })
             .collect();
         let fields = self.out.add_field_pats(&list);
-        self.out.add_pat(Pat::Tuple(fields), self.span)
+        self.out.add_made_pat(Pat::Tuple(fields), self.span)
     }
 
     fn let_stmt(
@@ -1605,7 +1606,7 @@ impl<'a> Gen<'a> {
             Expr::Name(name) if self.through_args.contains(&name.sym) => {
                 let base = self.name("args#");
                 let path = Expr::Path { base, field: name };
-                return Ok(self.out.add_expr(path, span));
+                return Ok(self.out.add_made_expr(path, span));
             }
             leaf @ (Expr::Error
             | Expr::Type
@@ -6183,7 +6184,10 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             })
             .collect();
         let fields = self.tree.out.add_field_pats(&fields);
-        let pat = self.tree.out.add_pat(Pat::Tuple(fields), self.tree.span);
+        let pat = self
+            .tree
+            .out
+            .add_made_pat(Pat::Tuple(fields), self.tree.span);
         let cells = self.tree.name("cells#");
         out.push(self.tree.let_stmt(pat, None, cells, None));
     }

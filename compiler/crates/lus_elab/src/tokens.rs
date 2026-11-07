@@ -2169,9 +2169,12 @@ pub fn gives_tokens<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, bool>
     let Some(binders) = record_binders(ctx, &forced) else {
         return Ok(false);
     };
-    Ok(binders
-        .iter()
-        .any(|binder| binder.written == Written::Tracked || binder.role == Role::Found))
+    // A token field is found, or written where its declaration has no
+    // `= _` (`lang.md` 2.3).
+    Ok(binders.iter().any(|binder| {
+        binder.written == Written::Tracked
+            || matches!(binder.role, Role::Found | Role::Written { token: true })
+    }))
 }
 
 /// The value of a body with no value, where its result is a tuple type

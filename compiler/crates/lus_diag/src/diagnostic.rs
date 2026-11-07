@@ -56,6 +56,12 @@ pub enum Data {
 }
 
 impl Diagnostic {
+    /// Whether two diagnostics say one error: the same code, at the same
+    /// place, with the same message.
+    pub fn same_error(&self, other: &Diagnostic) -> bool {
+        self.code == other.code && self.loc == other.loc && self.message == other.message
+    }
+
     /// An error at `loc` with no data and no note.
     pub fn new(code: Code, loc: Loc, message: impl Into<String>) -> Self {
         Diagnostic {

@@ -1524,30 +1524,6 @@ fn written_as<'r>(
     }
 }
 
-/// Whether the source text of a call is the call: its callee written first,
-/// and each argument inside it in order. A tree the checker builds, the
-/// parts of an async function, holds nodes that stand at the text of the
-/// whole function, and those are no call the program wrote.
-pub(crate) fn written_here<'r>(ctx: &Ctx<'_, 'r>, call: ExprId, args: &[ExprId]) -> bool {
-    let Expr::Call { head, .. } = ctx.expr(call) else {
-        return false;
-    };
-    let whole = ctx.expr_loc(call).span;
-    let callee = ctx.expr_loc(head).span;
-    if callee.start != whole.start || !text_of(ctx, call).ends_with(')') {
-        return false;
-    }
-    let mut from = callee.end;
-    for arg in args {
-        let span = ctx.expr_loc(*arg).span;
-        if span.start < from || span.end > whole.end {
-            return false;
-        }
-        from = span.end;
-    }
-    true
-}
-
 /// LUS2046 for `written`, which is `replacement`, the spelling of `operator`.
 fn spelled<'r>(ctx: &mut Ctx<'_, 'r>, at: ExprId, operator: &str, replacement: &str) {
     let loc = ctx.expr_loc(at);
@@ -1655,7 +1631,7 @@ fn read_anyway<'r>(
         let Some((inner, number)) = reading(ctx, operand.expr) else {
             continue;
         };
-        if !written_here(ctx, operand.expr, &[inner]) {
+        if ctx.is_made(operand.expr) {
             continue;
         }
         if given || of_itself(ctx, other, op.compares())? {
@@ -1776,7 +1752,7 @@ pub(crate) fn spelled_call<'r>(
     if asked.numbers
         && let Some((arg, number)) = reading(ctx, call)
         && typed_alone(ctx, arg)
-        && written_here(ctx, call, &[arg])
+        && !ctx.is_made(call)
     {
         let text = text_of(ctx, arg);
         read_anyway_at(ctx, call, number, None, &text);
@@ -1800,10 +1776,10 @@ pub(crate) fn spelled_call<'r>(
         return Ok(());
     }
     let Asked { claim, numbers } = asked;
-    let values: Vec<ExprId> = written.iter().map(|arg| arg.value).collect();
-    if !written_here(ctx, call, &values) {
+    if ctx.is_made(call) {
         return Ok(());
     }
+    let values: Vec<ExprId> = written.iter().map(|arg| arg.value).collect();
     if op == BinOp::Ne {
         // `Not(Equal(a, b))` is `a != b`, and `Not(Same(a, b))` too.
         let [inner] = values.as_slice() else {
@@ -1989,8 +1965,7 @@ fn spelled_instance<'r>(
         .iter()
         .find(|(known, _, _)| global.is_some() && builtins.global(*known) == global)
         .copied();
-    let values: Vec<ExprId> = written.iter().map(|arg| arg.value).collect();
-    if !written_here(ctx, call, &values) {
+    if ctx.is_made(call) {
         return Ok(false);
     }
     let origin = ctx.origin_of_expr(call);
