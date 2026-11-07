@@ -149,10 +149,19 @@ fn walk_type<S: Terms>(
             let list = binders(kernel, telescope, Origin::CHECKER)?;
             let mut inner = cx.clone();
             let mut vars = Vec::with_capacity(list.len());
+            let mut walked: Vec<Value> = Vec::with_capacity(list.len());
             for binder in &list {
                 let field = binder_type(kernel, telescope, binder, &vars)?;
-                if !walk(kernel, &inner, &field, ask)? {
-                    return Ok(false);
+                // A field whose type is the value of an earlier one answers
+                // as it did: the value was made before the earlier fields
+                // were bound, so it mentions none of them. Walking it again
+                // would double the work at each level of a type nested in
+                // its own fields, as `(a: T, b: T)` is.
+                if !walked.iter().any(|done| done.same(&field)) {
+                    if !walk(kernel, &inner, &field, ask)? {
+                        return Ok(false);
+                    }
+                    walked.push(field.clone());
                 }
                 vars.push(Value::var(inner.depth()));
                 inner = inner.push(Local {
