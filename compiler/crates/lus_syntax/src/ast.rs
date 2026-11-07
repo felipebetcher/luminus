@@ -201,6 +201,25 @@ impl BinOp {
         )
     }
 
+    /// How tightly it binds: the level of `lang.md` 2.1, 1 for the six
+    /// comparisons, 2 for `+` and `-`, 3 for `*`, `/` and `%`. The parser
+    /// and the printer both read it.
+    pub fn level(self) -> u8 {
+        match self {
+            BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge | BinOp::EqEq | BinOp::Ne => 1,
+            BinOp::Add | BinOp::Sub => 2,
+            BinOp::Mul | BinOp::Div | BinOp::Rem => 3,
+        }
+    }
+
+    /// Whether this operator, written as an operand of `outer`, on its
+    /// `right` side or not, is grouped in `{ }`: it binds less tightly, or as
+    /// tightly on the right, and comparisons do not chain.
+    pub fn grouped_under(self, outer: BinOp, right: bool) -> bool {
+        let (inner, level) = (self.level(), outer.level());
+        inner < level || (inner == level && (right || self.compares()))
+    }
+
     /// How a program writes it.
     pub fn written(self) -> &'static str {
         match self {

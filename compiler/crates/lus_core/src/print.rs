@@ -32,7 +32,7 @@ use crate::ids::{
     Class, CtorId, FixId, GlobalId, IdMap, IdSet, Ix, LetId, Mark, MatchId, MetaId, Name,
 };
 use crate::ids::{TelescopeId, TermId, TypeConId};
-use crate::library::Known;
+use crate::library::{Known, OPERATORS, Operands, OperandsOf, TRAIT_OPERATORS};
 use crate::signature::Signature;
 use crate::store::TermStore;
 use crate::term::Unfold;
@@ -40,6 +40,7 @@ use crate::term::Written;
 use crate::term::{
     Binder, BranchData, FixKind, Form, MatchData, PiClass, Range, Role, SOME_VALUE, Term,
 };
+use lus_syntax::ast::BinOp;
 
 /// What the printer shows beyond the plain surface form.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
@@ -530,7 +531,7 @@ enum Place {
 struct Around {
     /// The operator it is an operand of; none for an argument whose binder
     /// is of `Natural` or `Integer`.
-    outer: Option<Operator>,
+    outer: Option<BinOp>,
     /// Whether it stands on the right of that operator.
     right: bool,
     /// Whether a number is given to it from outside: an operator of
@@ -549,156 +550,29 @@ const A_NUMBER: Around = Around {
     bare: true,
 };
 
-/// An operator a call is written as (`lang.md` 2.12). `>` and `>=` are
-/// `<` and `<=` with their operands swapped, and are written so.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Operator {
-    Add,
-    Sub,
-    Mul,
-    Div,
-    Rem,
-    Less,
-    AtMost,
-    Equal,
-    Unequal,
-}
-
-impl Operator {
-    fn text(self) -> &'static str {
-        match self {
-            Operator::Add => "+",
-            Operator::Sub => "-",
-            Operator::Mul => "*",
-            Operator::Div => "/",
-            Operator::Rem => "%",
-            Operator::Less => "<",
-            Operator::AtMost => "<=",
-            Operator::Equal => "==",
-            Operator::Unequal => "!=",
-        }
-    }
-
-    /// How tightly it binds, the levels of `lang.md` 2.1.
-    fn level(self) -> u8 {
-        match self {
-            Operator::Mul | Operator::Div | Operator::Rem => 3,
-            Operator::Add | Operator::Sub => 2,
-            _ => 1,
-        }
-    }
-
-    fn compares(self) -> bool {
-        self.level() == 1
-    }
-
-    /// Whether an operator `self` written as an operand of `outer`, on its
-    /// right or not, is grouped in `{ }`: it binds less tightly, or as
-    /// tightly on the right, and comparisons do not chain.
-    fn grouped_under(self, outer: Operator, right: bool) -> bool {
-        let (inner, level) = (self.level(), outer.level());
-        inner < level || (inner == level && (right || self.compares()))
-    }
-}
-
 /// A call written as an operator: the operator, its two operands, and
 /// whether it computes on `Natural` or `Integer`, where `natural(x)` and `integer(x)` may
 /// be written `x`.
 #[derive(Clone, Copy)]
 struct OperatorCall {
-    op: Operator,
+    op: BinOp,
     operands: [TermId; 2],
     numbers: bool,
 }
 
-/// Where the two operands of a call an operator stands for are among its
-/// arguments.
-#[derive(Clone, Copy)]
-enum Operands {
-    /// After this many arguments, the keys of the number; a proof the
-    /// operator owes follows them.
-    At(usize),
-    /// The last two, after the type or the keys.
-    Last,
-}
-
-/// The functions and the claims an operator stands for: the operator,
-/// whether they are of `Natural` or `Integer`, and where the operands are.
-/// Each number's own definitions are named only so the checker finds them,
-/// and a message writes the operator in their place (`lang.md` 2.12).
-const OPERATORS: [(Known, Operator, bool, Operands); 23] = [
-    (Known::PreludeAdd, Operator::Add, true, Operands::At(0)),
-    (Known::PreludeIntAdd, Operator::Add, true, Operands::At(0)),
-    (Known::PreludeExactSub, Operator::Sub, true, Operands::At(0)),
-    (Known::PreludeIntSub, Operator::Sub, true, Operands::At(0)),
-    (Known::PreludeMul, Operator::Mul, true, Operands::At(0)),
-    (Known::PreludeIntMul, Operator::Mul, true, Operands::At(0)),
-    (Known::PreludeExactDiv, Operator::Div, true, Operands::At(0)),
-    (
-        Known::PreludeIntExactDiv,
-        Operator::Div,
-        true,
-        Operands::At(0),
-    ),
-    (Known::PreludeExactRem, Operator::Rem, true, Operands::At(0)),
-    (
-        Known::PreludeIntExactRem,
-        Operator::Rem,
-        true,
-        Operands::At(0),
-    ),
-    (Known::PreludeLt, Operator::Less, true, Operands::At(0)),
-    (Known::PreludeIntLt, Operator::Less, true, Operands::At(0)),
-    (Known::PreludeLe, Operator::AtMost, true, Operands::At(0)),
-    (Known::PreludeIntLe, Operator::AtMost, true, Operands::At(0)),
-    (Known::MachineLess, Operator::Less, false, Operands::Last),
-    (
-        Known::MachineLessEqual,
-        Operator::AtMost,
-        false,
-        Operands::Last,
-    ),
-    (Known::FloatsBefore, Operator::Less, false, Operands::Last),
-    (
-        Known::FloatsNotAfter,
-        Operator::AtMost,
-        false,
-        Operands::Last,
-    ),
-    (Known::MemoryPartLt, Operator::Less, false, Operands::Last),
-    (Known::MemoryPartLe, Operator::AtMost, false, Operands::Last),
-    (Known::FloatsSame, Operator::Equal, false, Operands::Last),
-    (Known::MemoryPartSum, Operator::Add, false, Operands::At(0)),
-    (Known::MemoryPartOf, Operator::Mul, false, Operands::At(0)),
-];
-
 /// The externs of an operator whose call gives the value and its equation,
 /// `(sum, same)`: the operator stands for the first field of the call, and
 /// the operands follow the keys (`lang.md` 2.12).
-const FIELD_OPERATORS: [(Known, Operator, usize); 9] = [
-    (Known::MachineAddExact, Operator::Add, 2),
-    (Known::MachineSubExact, Operator::Sub, 2),
-    (Known::MachineMulExact, Operator::Mul, 2),
-    (Known::MachineDivExact, Operator::Div, 2),
-    (Known::MachineRemExact, Operator::Rem, 2),
-    (Known::FloatsSum, Operator::Add, 1),
-    (Known::FloatsDifference, Operator::Sub, 1),
-    (Known::FloatsProduct, Operator::Mul, 1),
-    (Known::FloatsQuotient, Operator::Div, 1),
-];
-
-/// The functions of the prelude that read an instance of the trait of their
-/// operation, `Less(T, order, a, b)` and `sum(T, addition, a, b, owes)`. At
-/// an instance the table gives each is the operator itself (`lang.md` 2.12,
-/// 4.7).
-const TRAIT_OPERATORS: [(Known, Operator); 7] = [
-    (Known::PreludeLess, Operator::Less),
-    (Known::PreludeLessOrEqual, Operator::AtMost),
-    (Known::PreludeSum, Operator::Add),
-    (Known::PreludeDifference, Operator::Sub),
-    (Known::PreludeProduct, Operator::Mul),
-    (Known::PreludeQuotientOf, Operator::Div),
-    (Known::PreludeRemainderOf, Operator::Rem),
+const FIELD_OPERATORS: [(Known, BinOp, usize); 9] = [
+    (Known::MachineAddExact, BinOp::Add, 2),
+    (Known::MachineSubExact, BinOp::Sub, 2),
+    (Known::MachineMulExact, BinOp::Mul, 2),
+    (Known::MachineDivExact, BinOp::Div, 2),
+    (Known::MachineRemExact, BinOp::Rem, 2),
+    (Known::FloatsSum, BinOp::Add, 1),
+    (Known::FloatsDifference, BinOp::Sub, 1),
+    (Known::FloatsProduct, BinOp::Mul, 1),
+    (Known::FloatsQuotient, BinOp::Div, 1),
 ];
 
 /// The instances the table gives (`lang.md` 4.7): a global, or a function of
@@ -1332,7 +1206,7 @@ impl<'a> Printer<'a> {
         let [lhs, rhs] = call.operands;
         for (right, (operand, other)) in [(false, (lhs, rhs)), (true, (rhs, lhs))] {
             if right {
-                let _ = write!(self.out, " {} ", call.op.text());
+                let _ = write!(self.out, " {} ", call.op.written());
             }
             let around = match call.numbers {
                 true => self.number_operand(call.op, given, right, other),
@@ -1357,7 +1231,7 @@ impl<'a> Printer<'a> {
     /// operator of arithmetic is given its number where the operator's is
     /// given, where the other operand has a type, or on the right of another
     /// operator of arithmetic, which gives the number first.
-    fn number_operand(&self, op: Operator, given: bool, right: bool, other: TermId) -> Around {
+    fn number_operand(&self, op: BinOp, given: bool, right: bool, other: TermId) -> Around {
         let untyped = self.untyped(other);
         let read = match self.store.term(other) {
             Some(Term::App(fun, args)) => {
@@ -1397,8 +1271,8 @@ impl<'a> Printer<'a> {
             };
             let inner_args = self.store.terms(inner_args).to_vec();
             let equal = self.operator_call(inner, &inner_args)?;
-            return (equal.op == Operator::Equal).then_some(OperatorCall {
-                op: Operator::Unequal,
+            return (equal.op == BinOp::EqEq).then_some(OperatorCall {
+                op: BinOp::Ne,
                 ..equal
             });
         }
@@ -1420,14 +1294,14 @@ impl<'a> Printer<'a> {
                 _ => operands,
             };
             return Some(OperatorCall {
-                op: Operator::Equal,
+                op: BinOp::EqEq,
                 operands,
                 numbers: numbers && addresses.iter().all(Option::is_none),
             });
         }
         // `Less(T, order, a, b)` and `sum(T, addition, a, b, owes)` at an
         // instance the table gives are the operator of `T`.
-        if let Some((_, op)) = TRAIT_OPERATORS.into_iter().find(|(known, _)| is(*known)) {
+        if let Some((_, Some(op), _)) = TRAIT_OPERATORS.into_iter().find(|(known, ..)| is(*known)) {
             let [ty, instance, ..] = args else {
                 return None;
             };
@@ -1440,11 +1314,11 @@ impl<'a> Printer<'a> {
                 numbers: self.is_number_type(*ty),
             });
         }
-        let (_, op, numbers, operands) = OPERATORS.into_iter().find(|(known, ..)| is(*known))?;
+        let row = OPERATORS.into_iter().find(|row| is(row.known))?;
         Some(OperatorCall {
-            op,
-            operands: two(operands)?,
-            numbers,
+            op: row.op,
+            operands: two(row.operands)?,
+            numbers: matches!(row.of, OperandsOf::Natural | OperandsOf::Integer),
         })
     }
 

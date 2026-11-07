@@ -14,13 +14,10 @@ use crate::token::TokenKind;
 /// How tightly an operator holds its two sides. The left power decides
 /// whether the loop takes the operator, and the right one what its right side
 /// may hold, so a left associative operator has the higher power on its right.
-/// The three levels are those of `lang.md` 2.1.
+/// The levels are those of [`BinOp::level`].
 fn power(op: BinOp) -> (u8, u8) {
-    match op {
-        BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge | BinOp::EqEq | BinOp::Ne => (1, 2),
-        BinOp::Add | BinOp::Sub => (3, 4),
-        BinOp::Mul | BinOp::Div | BinOp::Rem => (5, 6),
-    }
+    let left = op.level().saturating_mul(2).saturating_sub(1);
+    (left, left.saturating_add(1))
 }
 
 /// The operator a token writes after an operand, when it writes one. There

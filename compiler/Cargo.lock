@@ -375,6 +375,7 @@ dependencies = [
  "libc",
  "lus_core",
  "lus_image",
+ "lus_syntax",
  "lus_testkit",
  "num-bigint",
 ]

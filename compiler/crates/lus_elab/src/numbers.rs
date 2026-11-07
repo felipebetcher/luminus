@@ -19,7 +19,7 @@
 use lus_core::error::CoreError;
 use lus_core::ids::{Origin, TermId};
 use lus_core::integer::Sign;
-use lus_core::library::Known;
+use lus_core::library::{Known, OPERATORS, OperandsOf, TRAIT_OPERATORS, operator_known};
 use lus_core::term::Term;
 use lus_core::value::Value;
 use lus_diag::codes;
@@ -37,6 +37,16 @@ pub(crate) enum Number {
     Nat,
     /// `Integer`.
     Int,
+}
+
+impl Number {
+    /// The operands of the rows of the table of operators at this number.
+    fn operands(self) -> OperandsOf {
+        match self {
+            Number::Nat => OperandsOf::Natural,
+            Number::Int => OperandsOf::Integer,
+        }
+    }
 }
 
 /// What an operand is, read off its text.
@@ -909,19 +919,8 @@ fn arithmetic_of<'r>(
     let (a, b) = (*a, *b);
     // `-`, `/` and `%` owe what the machine's do, a proof their function
     // takes after the two numbers.
-    let known = match (number, op) {
-        (Number::Nat, BinOp::Add) => Known::PreludeAdd,
-        (Number::Nat, BinOp::Mul) => Known::PreludeMul,
-        (Number::Nat, BinOp::Sub) => Known::PreludeExactSub,
-        (Number::Nat, BinOp::Div) => Known::PreludeExactDiv,
-        (Number::Nat, BinOp::Rem) => Known::PreludeExactRem,
-        (Number::Int, BinOp::Add) => Known::PreludeIntAdd,
-        (Number::Int, BinOp::Sub) => Known::PreludeIntSub,
-        (Number::Int, BinOp::Mul) => Known::PreludeIntMul,
-        (Number::Int, BinOp::Div) => Known::PreludeIntExactDiv,
-        (Number::Int, BinOp::Rem) => Known::PreludeIntExactRem,
-        _ => return Err(ElabError::Core(CoreError::Malformed)),
-    };
+    let known =
+        operator_known(op, number.operands()).ok_or(ElabError::Core(CoreError::Malformed))?;
     let term = applied(ctx, known, &[(a, ty), (b, ty)], origin)?;
     Ok((term, number))
 }
@@ -1263,9 +1262,11 @@ fn number_claim<'r>(
     let [a, b] = terms.as_slice() else {
         return Err(ElabError::Core(CoreError::Malformed));
     };
-    let (less, at_most) = match number {
-        Number::Nat => (Known::PreludeLt, Known::PreludeLe),
-        Number::Int => (Known::PreludeIntLt, Known::PreludeIntLe),
+    let of = number.operands();
+    let (Some(less), Some(at_most)) =
+        (operator_known(BinOp::Lt, of), operator_known(BinOp::Le, of))
+    else {
+        return Err(ElabError::Core(CoreError::Malformed));
     };
     let (a, b) = ((*a, ty), (*b, ty));
     match op {
@@ -1310,20 +1311,18 @@ fn typed_claim<'r>(
     // The orders of the integers and of the floats, and their equalities:
     // the claims each comparison decides in code. A part is ordered by the
     // orders of `memory.lus` (`lang.md` 2.11).
-    let (less, at_most, same) = match (integer, float, part) {
-        (true, _, _) => (
-            Known::MachineLess,
-            Known::MachineLessEqual,
-            Known::PreludeEq,
-        ),
-        (_, true, _) => (
-            Known::FloatsBefore,
-            Known::FloatsNotAfter,
-            Known::FloatsSame,
-        ),
-        (_, _, true) => (Known::MemoryPartLt, Known::MemoryPartLe, Known::PreludeEq),
-        _ => (Known::PreludeLt, Known::PreludeLe, Known::PreludeEq),
+    let of = match (integer, float, part) {
+        (true, _, _) => OperandsOf::Machine,
+        (_, true, _) => OperandsOf::Float,
+        (_, _, true) => OperandsOf::Part,
+        _ => OperandsOf::Any,
     };
+    let same = match of {
+        OperandsOf::Float => Known::FloatsSame,
+        _ => Known::PreludeEq,
+    };
+    let order = |op| operator_known(op, of).unwrap_or(Known::PreludeEq);
+    let (less, at_most) = (order(BinOp::Lt), order(BinOp::Le));
     let ordered = integer || float || part;
     match op {
         BinOp::Lt if ordered => applied(ctx, less, &[a, b], origin),
@@ -1474,15 +1473,6 @@ fn shape<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId, rec: u32) -> Shape {
 
 // ---- The one spelling ---------------------------------------------------------
 
-/// How tightly an operator binds, the levels of `lang.md` 2.1.
-fn level(op: BinOp) -> u8 {
-    match op {
-        BinOp::Mul | BinOp::Div | BinOp::Rem => 3,
-        BinOp::Add | BinOp::Sub => 2,
-        _ => 1,
-    }
-}
-
 /// The text of an expression as the source wrote it.
 fn text_of<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId) -> String {
     let loc = ctx.expr_loc(expr);
@@ -1499,7 +1489,7 @@ fn text_of<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId) -> String {
 fn operand_text<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId, op: BinOp, right: bool) -> String {
     let text = text_of(ctx, expr);
     match ctx.expr(expr) {
-        Expr::Binary { op: inner, .. } if needs_group(op, inner, right) => format!("{{ {text} }}"),
+        Expr::Binary { op: inner, .. } if inner.grouped_under(op, right) => format!("{{ {text} }}"),
         _ if is_function(ctx, expr, 0) => format!("{{ {text} }}"),
         _ => text,
     }
@@ -1519,12 +1509,6 @@ fn is_function<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId, rec: u32) -> bool {
         }
         _ => false,
     }
-}
-
-/// Whether an operator `inner` that is an operand of `outer` is grouped.
-fn needs_group(outer: BinOp, inner: BinOp, right: bool) -> bool {
-    let (outer, inner_level) = (level(outer), level(inner));
-    inner_level < outer || (inner_level == outer && (right || inner.compares()))
 }
 
 /// The text `a operation b` that a name applied to `a` and `b` is written as, in
@@ -1550,7 +1534,7 @@ fn written_as<'r>(
         operand(b, read_b, true)
     );
     match ctx.ast().and_then(|ast| ast.stands_under(call)) {
-        Some(Under::Operator(outer, right)) if needs_group(outer, op, right) => {
+        Some(Under::Operator(outer, right)) if op.grouped_under(outer, right) => {
             format!("{{ {text} }}")
         }
         Some(Under::Fix) => format!("{{ {text} }}"),
@@ -1729,31 +1713,10 @@ impl Asked {
 /// as a call names it.
 fn operator_of<'r>(ctx: &mut Ctx<'_, 'r>, fun: TermId) -> Option<(Known, BinOp)> {
     let builtins = *ctx.cx().signature().builtins();
-    let table = [
-        (Known::PreludeAdd, BinOp::Add),
-        (Known::PreludeMul, BinOp::Mul),
-        (Known::PreludeExactSub, BinOp::Sub),
-        (Known::PreludeExactDiv, BinOp::Div),
-        (Known::PreludeExactRem, BinOp::Rem),
-        (Known::PreludeIntAdd, BinOp::Add),
-        (Known::PreludeIntSub, BinOp::Sub),
-        (Known::PreludeIntMul, BinOp::Mul),
-        (Known::PreludeIntExactDiv, BinOp::Div),
-        (Known::PreludeIntExactRem, BinOp::Rem),
-        (Known::PreludeLt, BinOp::Lt),
-        (Known::PreludeLe, BinOp::Le),
-        (Known::PreludeIntLt, BinOp::Lt),
-        (Known::PreludeIntLe, BinOp::Le),
-        (Known::MachineLess, BinOp::Lt),
-        (Known::MachineLessEqual, BinOp::Le),
-        (Known::FloatsBefore, BinOp::Lt),
-        (Known::FloatsNotAfter, BinOp::Le),
-        (Known::MemoryPartLt, BinOp::Lt),
-        (Known::MemoryPartLe, BinOp::Le),
-        (Known::FloatsSame, BinOp::EqEq),
-        (Known::PreludeEq, BinOp::EqEq),
-        (Known::PreludeNot, BinOp::Ne),
-    ];
+    let table = OPERATORS
+        .into_iter()
+        .filter(|row| row.spelled)
+        .map(|row| (row.known, row.op));
     let term = ctx.cx().store().term(fun)?;
     // A declared type is named by a global whose value is its former, and a
     // claim declared by recursion by the global itself: the head says which.
@@ -1913,21 +1876,6 @@ pub(crate) fn spelled_call<'r>(
     Ok(())
 }
 
-/// The functions of the prelude that read an instance of their trait, one
-/// for each operation: the operator each is where the table fills the
-/// instance, if any, and the field of the trait that is the operation.
-const GENERIC: [(Known, Option<BinOp>, &str); 9] = [
-    (Known::PreludeLess, Some(BinOp::Lt), "Less"),
-    (Known::PreludeLessOrEqual, Some(BinOp::Le), "LessOrEqual"),
-    (Known::PreludeSum, Some(BinOp::Add), "sum"),
-    (Known::PreludeDifference, Some(BinOp::Sub), "difference"),
-    (Known::PreludeProduct, Some(BinOp::Mul), "product"),
-    (Known::PreludeQuotientOf, Some(BinOp::Div), "quotient"),
-    (Known::PreludeRemainderOf, Some(BinOp::Rem), "remainder"),
-    (Known::PreludeMinimum, None, "minimum"),
-    (Known::PreludeMaximum, None, "maximum"),
-];
-
 /// A binder of a call whose type is a trait the table fills at a number of
 /// the language (`lang.md` 4.7).
 struct TableBinder {
@@ -2019,7 +1967,7 @@ fn spelled_instance<'r>(
         Some(Term::Global(global)) => Some(global),
         _ => None,
     };
-    let generic = GENERIC
+    let generic = TRAIT_OPERATORS
         .iter()
         .find(|(known, _, _)| global.is_some() && builtins.global(*known) == global)
         .copied();
@@ -2157,7 +2105,7 @@ pub(crate) fn is_operation<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId) -> bool {
         return false;
     };
     let builtins = ctx.cx().signature().builtins();
-    GENERIC
+    TRAIT_OPERATORS
         .iter()
         .any(|(known, _, _)| builtins.global(*known) == Some(global))
 }
@@ -2184,17 +2132,11 @@ pub(crate) fn own_definition<'r>(
     expected: &Value<'r>,
 ) -> Elab<'r, Option<lus_core::ids::GlobalId>> {
     let builtins = *ctx.cx().signature().builtins();
-    let Some(operation) = [
-        Known::PreludeLess,
-        Known::PreludeLessOrEqual,
-        Known::PreludeSum,
-        Known::PreludeDifference,
-        Known::PreludeProduct,
-        Known::PreludeQuotientOf,
-        Known::PreludeRemainderOf,
-    ]
-    .into_iter()
-    .find(|known| builtins.global(*known) == Some(global)) else {
+    let Some(op) = TRAIT_OPERATORS
+        .into_iter()
+        .find(|(known, ..)| builtins.global(*known) == Some(global))
+        .and_then(|(_, op, _)| op)
+    else {
         return Ok(None);
     };
     let Value::Pi(closure, _) = ctx.force(expected)? else {
@@ -2210,44 +2152,16 @@ pub(crate) fn own_definition<'r>(
     };
     let ty = ctx.eval_in(&closure.env, binder.ty)?;
     let ty = ctx.force(&ty)?;
-    #[derive(Clone, Copy, PartialEq, Eq)]
-    enum Of {
-        Nat,
-        Int,
-        Part,
-        Machine,
-    }
     let of = match number_of(ctx, &ty)? {
-        Some(Number::Nat) => Of::Nat,
-        Some(Number::Int) => Of::Int,
-        None if is_part(ctx, &ty) => Of::Part,
-        None if lus_core::integer::keys_at(ctx.cx(), &ty, 0)?.is_some() => Of::Machine,
+        Some(number) => number.operands(),
+        None if is_part(ctx, &ty) => OperandsOf::Part,
+        None if lus_core::integer::keys_at(ctx.cx(), &ty, 0)?.is_some() => OperandsOf::Machine,
         None => return Ok(None),
     };
-    let own = match (operation, of) {
-        (Known::PreludeLess, Of::Nat) => Known::PreludeLt,
-        (Known::PreludeLess, Of::Int) => Known::PreludeIntLt,
-        (Known::PreludeLess, Of::Part) => Known::MemoryPartLt,
-        (Known::PreludeLess, Of::Machine) => Known::MachineLess,
-        (Known::PreludeLessOrEqual, Of::Nat) => Known::PreludeLe,
-        (Known::PreludeLessOrEqual, Of::Int) => Known::PreludeIntLe,
-        (Known::PreludeLessOrEqual, Of::Part) => Known::MemoryPartLe,
-        (Known::PreludeLessOrEqual, Of::Machine) => Known::MachineLessEqual,
-        (Known::PreludeSum, Of::Nat) => Known::PreludeAdd,
-        (Known::PreludeSum, Of::Int) => Known::PreludeIntAdd,
-        (Known::PreludeSum, Of::Part) => Known::MemoryPartSum,
-        (Known::PreludeDifference, Of::Nat) => Known::PreludeExactSub,
-        (Known::PreludeDifference, Of::Int) => Known::PreludeIntSub,
-        (Known::PreludeProduct, Of::Nat) => Known::PreludeMul,
-        (Known::PreludeProduct, Of::Int) => Known::PreludeIntMul,
-        (Known::PreludeProduct, Of::Part) => Known::MemoryPartOf,
-        (Known::PreludeQuotientOf, Of::Nat) => Known::PreludeExactDiv,
-        (Known::PreludeQuotientOf, Of::Int) => Known::PreludeIntExactDiv,
-        (Known::PreludeRemainderOf, Of::Nat) => Known::PreludeExactRem,
-        (Known::PreludeRemainderOf, Of::Int) => Known::PreludeIntExactRem,
-        _ => return Ok(None),
-    };
-    Ok(builtins.global(own))
+    // An integer type has its own orders; its arithmetic is an extern that
+    // gives an equation too, and the table has no row of it.
+    let own = operator_known(op, of);
+    Ok(own.and_then(|own| builtins.global(own)))
 }
 
 /// The text of an expression as the source wrote it.
