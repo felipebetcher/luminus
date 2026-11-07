@@ -81,7 +81,9 @@ fn own(text: &str) -> (Vec<String>, String) {
 }
 
 /// One step of a binary search over any order, as `binary_search` takes it:
-/// the order is a key, and the step reads it through `equal` and `less`.
+/// the order is a key, and the step reads it through `equal` and `less`. The
+/// call leaves the key out, and the table gives the order of `u64` (`lang.md`
+/// 2.15).
 #[test]
 fn a_search_step_with_the_order_of_u64_as_its_key_elaborates() {
     assert_eq!(

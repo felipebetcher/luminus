@@ -212,7 +212,7 @@ fn a_function_type_with_dependent_binders_elaborates() {
         out.dump,
         "external ArrayList : function (T: Type, n: Natural) -> linear Type\n\
          roles ArrayList(T positional, n positional)\n\
-         extern head : function (T: Type, n: Natural, v: ArrayList(T, n)) -> T\n\
+         external head : function (T: Type, n: Natural, v: ArrayList(T, n)) -> T\n\
          roles head(T implicit, n implicit, v named)\n"
     );
 }
@@ -1000,13 +1000,19 @@ fn an_equation_that_only_waits_is_cannot_infer_with_that_equation() {
 fn a_runtime_hole_under_no_definition_is_still_solved() {
     // `Ctx::fresh_meta` announces every `Runtime` meta to the unifier, which
     // then solves it under the definitions that were in force here. There is
-    // none, so the hole is solved as any other.
+    // none, so the hole is solved as any other. `y` of `same` is found from
+    // the type `uses` expects, `same_nat(a)`, so the call leaves it out
+    // (`lang.md` 2.3).
     let out = with_calls(&lus_testkit::program!(
         "a_runtime_hole_under_no_definition_is_still_solved"
     ));
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(out.holes, 1);
-    assert!(out.dump.contains("uses(one, same(one))"), "{}", out.dump);
+    assert!(
+        out.dump.contains("uses(one, same(same_nat(one)))"),
+        "{}",
+        out.dump
+    );
 }
 
 #[test]

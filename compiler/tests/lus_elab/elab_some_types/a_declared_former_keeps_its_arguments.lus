@@ -1,6 +1,7 @@
 memory = std.memory;
 (Pointer, Part, Access, Region, heap, at_cell) = std.memory;
 (Shelf, Keeper, Rack, Seen, Tagged, Pool, Stack, Pair, Wrap, stir, odd) = std.shelf;
-public half = function (pair: Pair(1)) -> u64 {
-    pair.sum
+public external Span: function (a: Natural, b: Natural) -> free Type;
+public half = function (span: ghost Span(1)) -> u64 {
+    0
 };

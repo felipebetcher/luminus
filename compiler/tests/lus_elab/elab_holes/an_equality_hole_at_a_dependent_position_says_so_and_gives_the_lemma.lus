@@ -1,10 +1,10 @@
+public external measure: function (n: Natural = _, xs: Array(u64, n)) -> List(u64);
 public read_twice = function (
-    items: List(u64),
-    i: Natural = _,
-    j: Natural = _,
-    same: i == j,
-    fi: i < length(items),
-    fj: j < length(items),
-) -> nth(items, i, fi) == nth(items, j, fj) {
+    n: Natural = _,
+    m: Natural = _,
+    same: n == m,
+    xs: ghost Array(u64, n),
+    ys: ghost Array(u64, m),
+) -> measure(xs) == measure(ys) {
     _
 };

@@ -30,12 +30,12 @@ public bump = function (
     at: Pointer(u64),
     id: Name,
     cell: Cell(at, id, flag, 0),
-) -> (old: u64, new: ghost u64, cell: Cell(at, id, flag, new)) {
+) -> (old: u64, new: ghost u64, cell: Cell(at, id, flag, new) = _) {
     (old, new = after) = atomic.read_modify_write(
         at,
         by = 1,
         operation = .Sum,
-        open = flag_open(is_zero(0), .Reflexivity),
+        open = flag_open(is_zero(value = 0), .Reflexivity),
     );
     (old, new = after)
 };

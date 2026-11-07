@@ -37,13 +37,13 @@
 //!   no statement prints nothing.
 //!
 //! ```text
-//! pub double = function (x: free u64) -> free u64 { x + x };
+//! public double = function (x: free u64) -> free u64 { x + x };
 //! ```
 //!
 //! prints as
 //!
 //! ```text
-//! (def (pub) double
+//! (def (public) double
 //!   (function
 //!     (binder x
 //!       (type
@@ -711,7 +711,7 @@ mod tests {
 
     #[test]
     fn the_example_of_the_module_comment() {
-        // pub double = function (x: free u64) -> free u64 { x + x };
+        // public double = function (x: free u64) -> free u64 { x + x };
         let mut t = Tree::new();
         let u64_param = t.name("u64");
         let param_ty = t.expr(Expr::Marked {
@@ -751,7 +751,7 @@ mod tests {
         assert_eq!(
             t.print(&[def]),
             "\
-(def (pub) double
+(def (public) double
   (function
     (binder x
       (type

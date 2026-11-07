@@ -19,6 +19,6 @@ public low = function (slot: Pointer(Pointer(u64)), p: ghost Pointer(u64), acces
         access: Access(bytes.bytes_of(at = slot), contents(bytes.numbers(values)))) {
     frozen = bytes.freeze_bytes(count = 8, at = bytes.bytes_of(at = slot));
     byte = frozen.pieces(0, p, 0, .Reflexivity);
-    (values = frozen.values, byte = byte, number = bytes.value_piece(p, 0, _),
-     long = frozen.long)
+    (values = frozen.values, byte, number = bytes.value_piece(p, 0, _),
+     long = frozen.long, access = frozen.access)
 };

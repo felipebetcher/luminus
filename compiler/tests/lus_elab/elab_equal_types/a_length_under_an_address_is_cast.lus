@@ -1,5 +1,6 @@
 (Pointer) = std.memory;
 
-public probe = function (a: Natural, b: Natural, at: Pointer(Array(u64, a + b))) -> Pointer(Array(u64, b + a)) {
+public probe = function (a: Natural, b: Natural, same: a == b, at: Pointer(Array(u64, a)))
+    -> Pointer(Array(u64, b)) {
     at
 };

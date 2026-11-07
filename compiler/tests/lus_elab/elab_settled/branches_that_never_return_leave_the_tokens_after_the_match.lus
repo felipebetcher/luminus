@@ -5,14 +5,14 @@ effects = std.effects;
 public external Tok: tracked Type;
 public external use_tok: function (t: Tok = _) -> u64;
 public external halt: function (done: List(Event) = _, host: Host(done) = _) -> Empty;
-public never = function (done: List(Event), host: Host(done), c: u64) -> (host: Host(append(_, done)), got: u64) {
+public never = function (done: List(Event), host: Host(done), c: u64) -> (host: Host(append(_, done)) = _, got: u64) {
     puts(text = "b");
     match c == 0 {
         .Yes { match halt() { } }
         .No { match halt() { } }
     }
 };
-public bare = function (done: List(Event), host: Host(done), c: u64) -> (host: Host(append(_, done)), got: u64) {
+public bare = function (done: List(Event), host: Host(done), c: u64) -> (host: Host(append(_, done)) = _, got: u64) {
     v: u64 = match c == 0 {
         .Yes { c }
         .No { match halt() { } }
@@ -20,7 +20,7 @@ public bare = function (done: List(Event), host: Host(done), c: u64) -> (host: H
     puts(text = "b");
     (got = v)
 };
-public only = function (done: List(Event), host: Host(done), c: u64, t: Tok) -> (host: Host(append(_, done)), got: u64) {
+public only = function (done: List(Event), host: Host(done), c: u64, t: Tok) -> (host: Host(append(_, done)) = _, got: u64) {
     match c == 0 {
         .Yes { use_tok(); match halt() { } }
         .No { }

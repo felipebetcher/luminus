@@ -4,8 +4,8 @@ memory = std.memory;
 (Name, Stake, keep_half, open, cancel, send) = std.invariant;
 (Seen, twice, unshare) = std.atomic;
 public external keep_alloc: tracked function (at: Pointer(u64), half: Allocation(at, part = 1/2));
-public two_halves_sum_to_whole = function (name: Name, n: u64, stake: Stake(name, 1))
-    -> (count: u64, one: Stake(name, 1/2), other: Stake(name, 1/2)) {
+public halves = function (name: Name, n: u64, stake: Stake(name, 1))
+    -> (count: u64, one: Stake(name, 1/2) = _, other: Stake(name, 1/2) = _) {
     loop (i: u64 = n) unbounded {
         match i == 0 {
             .Yes { (count = i) }

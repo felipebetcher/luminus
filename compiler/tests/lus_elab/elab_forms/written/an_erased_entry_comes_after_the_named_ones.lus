@@ -1,5 +1,5 @@
 public f = function (a: u64, b: u64) -> u64 { a };
-public h = function (T: free Type = _, a: T) -> T { a };
+public external h: function (T: free Type = _, a: u64) -> T;
 public k = function (T: Type, n: u64) -> u64 { n };
 public e = function (a: Natural = _, b: Natural) -> a == a { .Reflexivity };
-public g = function (x: u64) -> u64 { h(T = u64, a = x) };
+public g = function (x: u64) -> u64 { y = h(T = u64, a = x); x };

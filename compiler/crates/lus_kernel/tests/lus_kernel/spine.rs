@@ -760,17 +760,30 @@ fn a_difference_of_marks_on_a_binder_is_not_equal() {
     let many = f.b().binder(Mark::Many, "x", nat);
     let owned = f.b().binder(Mark::One, "x", nat);
     let renamed = f.b().binder(Mark::Many, "y", nat);
-    let hidden = f.b().implicit(Mark::Many, "x", nat);
     let with_many = f.b().pi(&[many], nat);
     let with_owned = f.b().pi(&[owned], nat);
     let with_renamed = f.b().pi(&[renamed], nat);
-    let with_hidden = f.b().pi(&[hidden], nat);
     let info = CheckInfo::default();
     let mut k = kernel(&f.p.b, &info);
     assert!(!convertible(&mut k, with_many, with_owned));
-    assert!(!convertible(&mut k, with_many, with_hidden));
     // Names do not count.
     assert!(convertible(&mut k, with_many, with_renamed));
+}
+
+#[test]
+fn a_function_type_is_one_whether_its_binder_is_implicit_or_written() {
+    let mut f = Fixture::new();
+    let nat = f.nat();
+    // Whether a binder is implicit is how a call writes it (`lang.md` 2.3),
+    // not part of its type.
+    let written = f.b().binder(Mark::Many, "x", nat);
+    let hidden = f.b().implicit(Mark::Many, "x", nat);
+    let with_written = f.b().pi(&[written], nat);
+    let with_hidden = f.b().pi(&[hidden], nat);
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    assert!(convertible(&mut k, with_written, with_hidden));
+    assert!(convertible(&mut k, with_hidden, with_written));
 }
 
 /// `(left: Natural, right: <field>)`, a tuple type of two fields.

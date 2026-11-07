@@ -199,7 +199,7 @@ public length_of_replicate_is_count = function (T: Type = _, count: Natural = _,
     -> length(replicate(count, item)) == count {
     match count {
         .Zero { .Reflexivity }
-        .Successor(count1) { congruence(function (n) { .Successor(n) }, self(item, count = count1)) }
+        .Successor(count1) { congruence(function (n) { .Successor(n) }, self(item)) }
     }
 };
 public length_of_take_is_count = function (T: Type = _, items: List(T), count: Natural = _, fits: count <= length(items))
@@ -210,7 +210,7 @@ public length_of_take_is_count = function (T: Type = _, items: List(T), count: N
             match items {
                 .Nil { match fits { } }
                 .Prepend(_, tail) {
-                    congruence(function (n) { .Successor(n) }, self(tail, predecessor_keeps_less_or_equal(fits)))
+                    congruence(function (n) { .Successor(n) }, self(tail, fits))
                 }
             }
         }
@@ -362,7 +362,7 @@ public append_shifts_right_contents = function (
         .Prepend(_, tail) {
             match i {
                 .Zero { match past { } }
-                .Successor(i1) { self(tail, right, predecessor_keeps_less_or_equal(past)) }
+                .Successor(i1) { self(tail, right, i1, past) }
             }
         }
     }

@@ -216,7 +216,7 @@ fn a_string_literal_comes_with_its_frozen() {
     );
     assert!(
         out.dump
-            .contains("Frozen(Text, \"hello\", Init(Str, \"hello\"))"),
+            .contains("Frozen(Text, \"hello\", Initialized(Text, \"hello\"))"),
         "{}",
         out.dump
     );
@@ -256,7 +256,7 @@ fn the_address_of_a_local_that_ended_reads_nothing() {
         &lus_testkit::program!("the_address_of_a_local_that_ended_reads_nothing"),
     );
     assert!(
-        out.text.contains("no `Access(p, _, _)` is in scope"),
+        out.text.contains("no `Access(p, _)` is in scope"),
         "{}",
         out.text
     );

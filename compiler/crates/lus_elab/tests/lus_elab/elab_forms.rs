@@ -980,13 +980,16 @@ fn a_zero_function_is_an_erased_callee_whatever_its_result() {
     assert!(out.dump.starts_with("external h : "), "{}", out.dump);
 }
 
+/// A key of a function that runs is left out where its declaration writes
+/// a default (`lang.md` 2.3): `= _` would leave it to nothing, since a
+/// `u64` is no key of the table, so it is `= 4`.
 #[test]
 fn a_key_is_left_out_by_a_runtime_callee() {
     let out = classes(&lus_testkit::program!(
         "a_key_is_left_out_by_a_runtime_callee"
     ));
     assert!(out.errors.is_empty(), "{:?}", out.errors);
-    assert_eq!(out.roles, "f(n implicit, x named)\n");
+    assert_eq!(out.roles, "f(n defaulted, x named)\n");
     assert!(out.dump.contains("n: constant u64"), "{}", out.dump);
 }
 

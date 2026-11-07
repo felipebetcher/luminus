@@ -16,8 +16,8 @@ public external make: tracked function (
     Give: tracked Type,
     Get: tracked Type,
     Kept: tracked Type,
-    kept: Kept,
-    step: tracked function (kept: Kept, give: Give) -> (get: Get),
+    kept: Kept = _,
+    step: tracked function (kept: Kept = _, give: Give = _) -> (get: Get = _),
 ) -> (trade: Trade(Give, Get));
 Rest = function (s: Pointer(Stack), held: ghost Stack, index: Natural, in_bounds: index < length(held.items))
     -> tracked Type {

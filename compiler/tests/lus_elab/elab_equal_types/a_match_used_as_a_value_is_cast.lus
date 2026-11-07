@@ -3,6 +3,8 @@ public Span = type (from: Natural, to: Natural) { Span(width: u64) };
 public width_of = function (c: Natural, d: Natural, s: Span(c, d)) -> u64 {
     s.width
 };
-public probe = function (a: Natural, b: Natural, flag: Option(u64), s: Span(a + b, b)) -> u64 {
-    width_of(c = b + a, d = b, s = match flag { .None { s } .Some(value) { s } })
+public probe = function (
+    a: Natural, b: Natural, x: Natural, same: a == x, flag: Option(u64), s: Span(a, b),
+) -> u64 {
+    width_of(c = x, d = b, s = match flag { .None { s } .Some(value) { s } })
 };

@@ -25,11 +25,16 @@ use lus_backend::abi::{AbiError, Pass, classify, crossing};
 use lus_backend::layout::{Layouts, Target};
 use lus_backend::llvm::ty::symbol_declaration;
 use lus_backend::llvm::{EmitError, EmitOptions, emit};
+use lus_backend::lower::{Entries, lower_entries};
 use lus_backend::rir::verify::verify;
 use lus_backend::rir::{
     CArg, CType, Lay, LayoutId, MOST_LEAVES, Program, StructDef, Symbol, SymbolId, Ty, ValueId,
     VariantId,
 };
+use lus_core::ids::{GlobalId, Name};
+use lus_elab::files::{DiskFiles, Files, ReadError};
+use lus_elab::{collect, load, passes, top};
+use lus_testkit::with_big_stack;
 
 /// The C declarations every prototype below is written over.
 const C_TYPES: &str = r#"#include <stdint.h>
@@ -2103,14 +2108,126 @@ fn compiles(path: &Path, target: Target, object: &Path) {
 #[test]
 fn floats_across_c_have_their_ir() {
     // The program of `compiler/tests/build/floats_across_c`, which runs on
-    // the machine of the build: here its IR for both triples is written and
-    // compiled, so arm64 reads it too.
-    let path = lus_testkit::repo_root().join("compiler/tests/build/floats_across_c.rir");
-    let text = match fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(error) => panic!("cannot read {}: {error}", path.display()),
-    };
-    both_triples_of("floats_across_c", &text);
+    // the machine of the build: here it is lowered and its IR written for
+    // both triples and compiled, so arm64 reads it too.
+    let name = "floats_across_c";
+    let path = lus_testkit::repo_root().join(format!("compiler/tests/build/{name}/main.lus"));
+    let source = lus_testkit::read_text(&path);
+    let folder = temporary("abi_ir");
+    for target in [Target::Arm64Apple, Target::X8664Linux] {
+        let program = lowered_program(&source, target);
+        let found = match emit(&program, target, EmitOptions { facts: true }) {
+            Ok(found) => found,
+            Err(error) => panic!("{name} has no LLVM IR for {}: {error}", target.triple()),
+        };
+        let file = format!("{name}.{}.ll", target.triple());
+        lus_testkit::snapshot(&snapshots().join(&file), &found);
+        let path = folder.join(&file);
+        if let Err(error) = fs::write(&path, &found) {
+            panic!("cannot write {}: {error}", path.display());
+        }
+        compiles(&path, target, &folder.join(format!("{file}.o")));
+    }
+}
+
+/// The disk, and the file of a program in memory beside the library, where
+/// its module is `main`.
+struct WithMain {
+    main: (String, String),
+}
+
+impl Files for WithMain {
+    fn read(&self, path: &str) -> Result<String, ReadError> {
+        if self.main.0 == path {
+            Ok(self.main.1.clone())
+        } else {
+            DiskFiles.read(path)
+        }
+    }
+
+    fn identity(&self, path: &str) -> Option<String> {
+        if self.main.0 == path {
+            Some(path.to_string())
+        } else {
+            DiskFiles.identity(path)
+        }
+    }
+
+    fn list(&self, dir: &str) -> Option<Vec<String>> {
+        DiskFiles.list(dir)
+    }
+}
+
+/// The program whose `main` is in `source`, elaborated and checked over the
+/// library as `lus check` does, and lowered for `target` as `lus build` does.
+fn lowered_program(source: &str, target: Target) -> Program {
+    with_big_stack(move || {
+        let root = lus_testkit::repo_root();
+        let std = root.join("std").to_string_lossy().into_owned();
+        let at = root.join("main.lus").to_string_lossy().into_owned();
+        let files = WithMain {
+            main: (at.clone(), source.to_string()),
+        };
+        let mut session = load(&files, &[("std".to_string(), std)], &[at]);
+        collect(&mut session);
+        assert!(
+            session.diagnostics().is_empty(),
+            "{:?}",
+            session.diagnostics()
+        );
+        let mut run = top::elaborate(&session);
+        let errors = passes::run(&mut run);
+        assert!(run.diagnostics().is_empty(), "{:?}", run.diagnostics());
+        assert!(errors.is_empty(), "{errors:?}");
+        let Some(main) = run
+            .definitions()
+            .iter()
+            .find(|defined| {
+                session.name_of(defined.module) == "main"
+                    && run.ctx().text_of(defined.name) == "main"
+            })
+            .map(|defined| defined.global)
+        else {
+            panic!("the program defines no `main`");
+        };
+        // Each global by its module and its name, as `lus build` names them.
+        let signature = run.ctx().cx().signature();
+        let mut qualified = vec![String::new(); signature.global_count() as usize];
+        for declared in run.declared() {
+            let module = session.name_of(declared.module);
+            for index in declared.globals.0..declared.globals.1 {
+                let bare = signature
+                    .global(GlobalId::new(index))
+                    .map_or_else(String::new, |decl| run.ctx().text_of(decl.name));
+                if let Some(slot) = qualified.get_mut(index as usize) {
+                    *slot = format!("{module}.{bare}");
+                }
+            }
+        }
+        let global_name = move |id: GlobalId| {
+            qualified
+                .get(id.index() as usize)
+                .cloned()
+                .unwrap_or_default()
+        };
+        let texts = run.ctx().name_texts().to_vec();
+        let names = move |name: Name| {
+            texts
+                .get(name.0 as usize)
+                .cloned()
+                .unwrap_or_else(|| "_".to_string())
+        };
+        let info = run.check_info().clone();
+        let entries = Entries {
+            main: Some(main),
+            ..Entries::default()
+        };
+        let (cx, levels) = run.ctx_mut().core_mut();
+        match lower_entries(cx, levels, &info, &names, &global_name, entries, target) {
+            Ok((program, _)) => program,
+            Err(errors) => panic!("the lowering refused: {errors:?}"),
+        }
+    })
 }
 
 #[test]

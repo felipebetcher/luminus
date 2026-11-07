@@ -5,6 +5,6 @@ memory = std.memory;
 (Seen, twice, unshare) = std.atomic;
 public external keep_alloc: tracked function (at: Pointer(u64), half: Allocation(at, part = 1/2));
 public end = tracked function (name: Name, stake: Stake(name, 1)) {
-    keep_half(name = name);
+    keep_half(name);
     cancel(name = name);
 };

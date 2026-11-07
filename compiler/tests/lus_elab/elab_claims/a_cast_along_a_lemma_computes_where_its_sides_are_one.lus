@@ -1,6 +1,6 @@
 memory = std.memory;
 (Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
 (Event, Host, Text, puts) = std.effects;
-two: 1 + 1 == 2 = .Reflexivity;
+two: Equal(1 + 1, 2, T = Natural) = .Reflexivity;
 five: Natural = cast(Family = function (x: Natural) -> Type { Natural }, value = 5, equal = two);
 is_five: five == 5 = .Reflexivity;

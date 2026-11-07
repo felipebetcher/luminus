@@ -5,6 +5,6 @@ memory = std.memory;
 (Seen, twice, unshare) = std.atomic;
 public external keep_alloc: tracked function (at: Pointer(u64), half: Allocation(at, part = 1/2));
 public halve = tracked function (name: Name, other: Name, mine: Stake(name, 1), theirs: Stake(other, 1/2))
-    -> (rest: Stake(name, 1/2), theirs) {
-    keep_half(name = name);
+    -> (rest: Stake(name, 1/2) = _, theirs = _) {
+    keep_half(name);
 };

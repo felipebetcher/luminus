@@ -5,7 +5,7 @@ public width_of_tag = function (T: Type = _, item: ghost T, n: Natural, t: Tag(i
 };
 
 public probe = function (
-    T: Type, pair: (n: u64, item: T), a: Natural, b: Natural, t: Tag(pair.item, a + b),
+    T: Type, pair: ghost (n: u64, item: T), a: Natural, b: Natural, same: a == b, t: Tag(pair.item, a),
 ) -> u64 {
-    width_of_tag(item = pair.item, n = b + a, t)
+    width_of_tag(item = pair.item, n = b, t)
 };

@@ -1,0 +1,9 @@
+(Token, Fact, Part, Access, make, take, freeze, spend, pass, Box, List, Two) = std.tokens;
+Ops = free type { Ops(run: function (x: u64) -> u64) };
+burn = function (x: u64) -> u64 {
+    (token = made) = make();
+    spend(token = made, x)
+};
+burned: Ops = .Ops(run = burn);
+apply = function (y: u64, k: constant Ops) -> u64 { k.run(x = y) };
+bound = function (y: u64) -> u64 { z = apply(y, k = burned); z };

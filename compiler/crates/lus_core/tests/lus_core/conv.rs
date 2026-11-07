@@ -871,7 +871,7 @@ fn a_tuple_compares_its_fields_and_not_its_type() {
 // ---- globals and the two attempts -------------------------------------------
 
 #[test]
-fn add_of_zero_on_the_left_is_the_number_and_on_the_right_is_not() {
+fn add_of_zero_on_either_side_is_the_number() {
     let region = Region::new();
     let mut p = Prelude::new(true);
     let zero = p.b.ctor(p.zero);
@@ -881,11 +881,13 @@ fn add_of_zero_on_the_left_is_the_number_and_on_the_right_is_not() {
     let right = p.call(p.add, &[n, zero]);
 
     let mut run = Run::of(p, &region);
-    // One variable in the context: `n`.
+    // One variable in the context: `n`. `zero + n` computes to `n`;
+    // `n + zero` waits on `n` and is one linear form with `n` (`lang.md` 1.5,
+    // "Arithmetic").
     let (left, right) = (run.value(left, 1), run.value(right, 1));
     let n = Value::var(Lvl(0));
     assert_eq!(run.both_ways(1, &left, &n), "equal");
-    assert_eq!(run.both_ways(1, &right, &n), "different");
+    assert_eq!(run.both_ways(1, &right, &n), "equal");
 }
 
 #[test]

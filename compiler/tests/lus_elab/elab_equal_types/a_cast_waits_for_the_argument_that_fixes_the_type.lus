@@ -1,7 +1,7 @@
 public external Room: function (n: Natural) -> free Type;
 public external Tag: function (n: Natural) -> free Type;
-external probe: function (n: Natural = _, r: Room(n + .Zero), t: Tag(n)) -> u64;
+external probe: function (n: Natural = _, r: Room(n * n), t: Tag(n)) -> u64;
 
-public use_it = function (a: Natural, r: Room(a), t: Tag(a)) -> u64 {
+public use_it = function (a: Natural, b: Natural, same: b == a * a, r: Room(b), t: Tag(a)) -> u64 {
     probe(r, t)
 };

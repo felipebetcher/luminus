@@ -296,7 +296,7 @@ fn a_match_whose_branch_binds_a_call_is_bound_to_a_new_value() {
          public Mode = free type { public Off, public On };\n\
          public mode: Mode = .On;\n\
          public demo = function (done: List(effects.Event), host: Host(done))\n\
-         \x20   -> (host: Host(append(_, done))) {\n\
+         \x20   -> (host: Host(append(_, done)) = _) {\n\
          \x20   match mode {\n\
          \x20       .Off { }\n\
          \x20       .On {\n\

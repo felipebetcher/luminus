@@ -3,6 +3,8 @@ public Span = type (from: Natural, to: Natural) { Span(width: u64) };
 public width_of = function (c: Natural, d: Natural, s: Span(c, d)) -> u64 {
     s.width
 };
-public probe = function (a: Natural, b: Natural, s: Span(a + b, a + b)) -> u64 {
-    width_of(c = b + a, d = b + a, s)
+public probe = function (
+    a: Natural, b: Natural, x: Natural, y: Natural, one: a == x, two: b == y, s: Span(a, b),
+) -> u64 {
+    width_of(c = x, d = y, s)
 };

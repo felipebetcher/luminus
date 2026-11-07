@@ -4,7 +4,7 @@ memory = std.memory;
 (Name, Stake, keep_half, open, cancel, send) = std.invariant;
 (Seen, twice, unshare) = std.atomic;
 public external keep_alloc: tracked function (at: Pointer(u64), half: Allocation(at, part = 1/2));
-public share = tracked function (name: Name, stake: Stake(name, 1)) -> (rest: Stake(name, 1/2)) {
-    send(name = name, state = (count = 0));
+public share = tracked function (name: Name, stake: Stake(name, 1)) -> (rest: Stake(name, 1/2) = _) {
+    send(name, state = (count = 0));
     open(name = name);
 };

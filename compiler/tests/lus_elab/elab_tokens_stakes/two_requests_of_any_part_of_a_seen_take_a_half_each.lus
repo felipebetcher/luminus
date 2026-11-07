@@ -5,6 +5,6 @@ memory = std.memory;
 (Seen, twice, unshare) = std.atomic;
 public external keep_alloc: tracked function (at: Pointer(u64), half: Allocation(at, part = 1/2));
 public look = tracked function (at: Pointer(u64), id: Name, seen: Seen(at, id, 1)) {
-    twice(at, id = id);
+    twice(at, id);
     unshare(at, id = id);
 };

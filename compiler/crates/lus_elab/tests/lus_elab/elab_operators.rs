@@ -78,7 +78,7 @@ fn the_mid_point_of_a_range_is_the_three_bindings_of_the_reference() {
     // Each `+` and each `-` owes its obligation, and `/` that its divisor
     // is not zero.
     assert_eq!(
-        out.goals(),
+        out.own_goals(),
         vec![
             "Fits(Difference, upper, lower)".to_string(),
             "NotZero(2)".to_string(),
@@ -483,14 +483,14 @@ fn the_equation_of_a_sum_is_a_hypothesis_of_every_later_hole() {
     assert_eq!(out.codes(), Vec::<String>::new());
     // The obligation of `+` itself, and then the hole of the call.
     assert_eq!(
-        out.goals(),
+        out.own_goals(),
         vec![
             "Fits(Sum, a, b)".to_string(),
             "natural(a) <= natural(sum)".to_string(),
         ]
     );
     // What the program assumes comes first, then the equation.
-    let later = out.open_holes.last().map(|hole| hole.hypotheses.clone());
+    let later = out.own_holes.last().map(|hole| hole.hypotheses.clone());
     let later = later.unwrap_or_default();
     assert_eq!(
         later.last().map(String::as_str),
@@ -524,7 +524,9 @@ fn the_escapes_of_a_string_literal_are_resolved() {
     let text = "\"a\\nb\\t\\\\\\\"A\\0\"";
     assert_eq!(
         body(&out, "lines"),
-        format!("{{ _: ghost Frozen(Text, {text}, Initialized(Text, {text})) = Frozen({text}); {text}; }}")
+        format!(
+            "{{ _: ghost Frozen(Text, {text}, Initialized(Text, {text})) = Frozen({text}); {text}; }}"
+        )
     );
 }
 

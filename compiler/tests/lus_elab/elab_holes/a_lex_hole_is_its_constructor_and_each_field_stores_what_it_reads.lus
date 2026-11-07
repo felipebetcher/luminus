@@ -1,4 +1,4 @@
 public use_it = function (a: Natural = _, b: Natural, c: Natural = _, d: Natural, same: a == c, less: b < d) -> Natural {
-    goes_down: Lexicographic(function (small, big) { small < big }, function (small, big) { small < big }, (first = a, second = b), (first = c, second = d), A = Natural, B = Natural) = _;
+    goes_down: Lexicographic(Less, Less, (first = a, second = b), (first = c, second = d), A = Natural, B = Natural) = _;
     a
 };

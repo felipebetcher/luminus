@@ -4,7 +4,7 @@ memory = std.memory;
 public f = function (i: u64, n: u64) -> u64 {
     match i < n {
         .Yes(proof = p) {
-            same: decide(i < n) == .Yes(proof = p) = _;
+            same: { i < n } == .Yes(proof = p) = _;
             i
         }
         .No { n }

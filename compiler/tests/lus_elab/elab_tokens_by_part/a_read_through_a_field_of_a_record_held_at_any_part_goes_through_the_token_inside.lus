@@ -22,6 +22,6 @@ public get = function (
     T: free Type, solid: Solid(T), row: Pointer(Row(T = T)), held: ghost Row(T = T),
     read: Access(row, held, part = _),
     index: u64, in_bounds: index < length(held.items),
-) -> (got: T, same: got == nth(held.items, index, in_bounds), read) {
+) -> (got: T, same: got == nth(held.items, index, in_bounds) = _, read = _) {
     (got = row.buffer[index])
 };

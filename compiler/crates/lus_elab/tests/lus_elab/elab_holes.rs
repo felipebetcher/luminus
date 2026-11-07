@@ -641,8 +641,7 @@ fn a_fact_a_pattern_leaves_out_is_a_hypothesis_with_no_name() {
         nameless.hypotheses(0),
         vec![
             "the `proof` that `.Yes` leaves out at line 5: a <= b".to_string(),
-            "the hypothesis of the branch `.Yes` at line 5: decide_le(a, b) == Yes"
-                .to_string(),
+            "the hypothesis of the branch `.Yes` at line 5: decide_le(a, b) == Yes".to_string(),
         ]
     );
 }
@@ -855,8 +854,9 @@ fn an_equality_hole_that_fails_shows_the_two_forms_and_the_difference() {
 
 #[test]
 fn an_equality_hole_at_a_dependent_position_says_so_and_gives_the_lemma() {
-    // The type of `in_bounds` mentions `index`, so congruence is not taken
-    // there and a lemma covers it (`lang.md` 3.2).
+    // The type of `xs` mentions `n`, and no hypothesis names the cast of
+    // `xs` along `same`, so congruence is not taken there and a lemma
+    // covers it (`lang.md` 3.2).
     let out = run(&lus_testkit::program!(
         "an_equality_hole_at_a_dependent_position_says_so_and_gives_the_lemma"
     ));
@@ -868,7 +868,7 @@ fn an_equality_hole_at_a_dependent_position_says_so_and_gives_the_lemma() {
         "{:?}",
         out.notes()
     );
-    assert_eq!(out.field("lemma"), "nth(items, i, fi) == nth(items, j, fj)");
+    assert_eq!(out.field("lemma"), "measure(xs) == measure(ys)");
 }
 
 #[test]
@@ -909,7 +909,11 @@ fn the_goal_of_an_arithmetic_leaf_names_the_type_of_every_binder() {
     ));
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
-    assert!(body_of(&out, "use_it").contains("congruence("), "{}", out.dump);
+    assert!(
+        body_of(&out, "use_it").contains("congruence("),
+        "{}",
+        out.dump
+    );
     assert_eq!(
         out.decided,
         vec![
@@ -968,7 +972,11 @@ fn an_argument_that_is_a_call_is_put_to_arithmetic() {
     ));
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
-    assert!(body_of(&out, "use_it").contains("congruence("), "{}", out.dump);
+    assert!(
+        body_of(&out, "use_it").contains("congruence("),
+        "{}",
+        out.dump
+    );
 }
 
 // ---- what a limit leaves out (lang.md 3.1) ----------------------------------
@@ -1209,10 +1217,7 @@ fn a_later_index_whose_sides_have_two_types_is_no_hypothesis() {
     assert!(out.all_decided(), "{:?}", out.goals());
     assert_eq!(
         out.hypotheses(0),
-        vec![
-            "the hypothesis of the branch `.Mk(m)` at line 9: a + b == Successor(m)"
-                .to_string()
-        ]
+        vec!["the hypothesis of the branch `.Mk(m)` at line 9: a + b == Successor(m)".to_string()]
     );
 }
 
@@ -1228,8 +1233,7 @@ fn a_later_index_of_one_type_after_a_stuck_one_is_a_hypothesis_too() {
     assert_eq!(
         out.hypotheses(0),
         vec![
-            "the hypothesis of the branch `.Mk(k)` at line 6: a + b == Successor(k)"
-                .to_string(),
+            "the hypothesis of the branch `.Mk(k)` at line 6: a + b == Successor(k)".to_string(),
             "the hypothesis of the branch `.Mk(k)` at line 6: c == 0".to_string(),
         ]
     );

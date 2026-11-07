@@ -9,7 +9,7 @@ burned: Ops = .Ops(run = burn);
 calmed: Ops = .Ops(run = calm);
 Is = type (x: u64) { Is };
 apply = function (y: u64, k: constant Ops) -> u64 { k.run(x = y) };
-bound = function (y: u64) -> u64 { z = apply(y, k = burned); z };
+bound = function (y: u64) -> u64 { z = apply(y, k = calmed); z };
 typed = function (y: u64) -> u64 {
     proof: Is(apply(y, k = calmed)) = .Is;
     y

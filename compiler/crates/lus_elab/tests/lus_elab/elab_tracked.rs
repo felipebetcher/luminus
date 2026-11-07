@@ -89,8 +89,10 @@ fn refused(name: &str, code: &str, text: &str) -> Out {
 // ---- the library --------------------------------------------------------------
 
 /// The library elaborates, and its roles are what a call writes (`lang.md`
-/// 2.3): a binder declared `tracked` is found, one declared `free` is named in
-/// a tracked function too, and one of class `ghost` is implicit.
+/// 2.3): a binder is found or implicit only where its declaration writes
+/// `= _`, so the token of `take` and `spend` is written and the one of `pass`
+/// and `.Box` is found, and one declared `free` is named in a tracked
+/// function too.
 #[test]
 fn the_library_declares_its_tokens_and_what_takes_them() {
     let out = run(&lus_testkit::program!(
@@ -99,8 +101,9 @@ fn the_library_declares_its_tokens_and_what_takes_them() {
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
     snapshot(&snapshot_path("library.core"), &out.library);
     assert!(out.library.contains("external Token : tracked Type"));
-    assert!(out.library.contains("roles take(token found)"));
-    assert!(out.library.contains("roles spend(token found, x named)"));
+    assert!(out.library.contains("roles take(token written)"));
+    assert!(out.library.contains("roles spend(token written, x named)"));
+    assert!(out.library.contains("roles pass(token found)"));
     assert!(
         out.library
             .contains("roles Box.Box(token found, seal named)")
@@ -817,7 +820,9 @@ fn a_call_through_a_field_of_a_key_is_a_term_by_the_type_of_the_field() {
 /// that holds a code address holds no action (rule 6 of `lang.md` 1.3). A
 /// key is such a binder: the definition runs what the key holds. And the
 /// name of a record stands for the record, so it holds the action the
-/// record holds, as the record written out does.
+/// record holds, as the record written out does. What a key is given holds
+/// no action its type does not show, wherever the call stands (`lang.md`
+/// 2.15), so the call that gives `burned` is refused in code too.
 #[test]
 fn a_call_given_a_record_that_holds_an_action_is_no_term() {
     for case in 1..=3 {
@@ -827,8 +832,18 @@ fn a_call_given_a_record_that_holds_an_action_is_no_term() {
         assert_eq!(out.codes, vec!["LUS4021".to_string()], "{}", out.text);
         assert!(out.text.contains("stands in a type"), "{}", out.text);
     }
-    // In code the call is bound, and a record of a function that is no
-    // action is a term in a type.
+    let out = run(&lus_testkit::program!(
+        "a_call_given_a_record_that_holds_an_action_is_no_term_in_code"
+    ));
+    assert_eq!(out.codes, vec!["LUS4021".to_string()], "{}", out.text);
+    assert!(
+        out.text
+            .contains("the key `k` is given an action that its type does not show"),
+        "{}",
+        out.text
+    );
+    // A record of a function that is no action is given to a key in code,
+    // and is a term in a type.
     let out = run(&lus_testkit::program!(
         "a_call_given_a_record_that_holds_an_action_is_no_term"
     ));
