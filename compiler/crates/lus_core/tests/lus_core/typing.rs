@@ -2268,7 +2268,7 @@ fn a_branch_whose_hypothesis_is_no_eq_is_not_taken_by_evaluation() {
 }
 
 /// `function (w: Word, 0 n: Natural) -> Word { match n { successor(m) with (h:
-/// Eq(Natural, n, succ(m))) => body } }`, length_field_counts_items by the usage pass. The one
+/// Eq(Natural, n, succ(m))) => body } }`, counted by the usage pass. The one
 /// branch takes the erased `n` apart where one constructor is written, which
 /// reads nothing (`lang.md` 1.3, rule 5).
 fn usage_of(make_body: impl FnOnce(&mut WithEq) -> TermId) -> Vec<CheckCode> {

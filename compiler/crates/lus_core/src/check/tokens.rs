@@ -2309,7 +2309,7 @@ impl<'r> At<'_, 'r> {
 /// rule reads of a record is the whole of it: `record_of` evaluates the type of
 /// every field, and `crate::check::tokens::Record::classes` walks the class of
 /// each. The rules of a cut, a mend and an address of a field also compute the
-/// type of the cell of each field in the program with `task_cell_from_bytes_is_itself`, which reads
+/// type of the cell of each field in the program with `cell_of`, which reads
 /// the record twice and quotes the types of the fields it names; so cutting or
 /// mending a record of `n` fields reads the record at least `n` times,
 /// quadratic in `n`. A mend adds one [`typed_against`] of the content and one
@@ -2504,7 +2504,7 @@ pub struct CutPiece<'r> {
 ///
 /// One cut of the access: the record read under fresh variables, once more
 /// under the content when it is `.Initialized`, a class walk for each field, and
-/// `task_cell_from_bytes_is_itself` for each field in the program, quadratic in the number of fields
+/// `cell_of` for each field in the program, quadratic in the number of fields
 /// as [`form_type`] says.
 ///
 /// # Called by
@@ -2576,7 +2576,7 @@ pub fn cut_pieces<'r>(
 /// # Cost
 ///
 /// The record read once under fresh variables, a class walk for each field, and
-/// `task_cell_from_bytes_is_itself` for each field in the program: quadratic in the number of fields,
+/// `cell_of` for each field in the program: quadratic in the number of fields,
 /// as [`form_type`] says.
 ///
 /// # Called by
@@ -2615,7 +2615,7 @@ pub fn device_pieces<'r>(
 ///
 /// # Cost
 ///
-/// The record read once under fresh variables, and then `task_cell_from_bytes_is_itself` for the one
+/// The record read once under fresh variables, and then `cell_of` for the one
 /// field: the record read twice more, and the types of the entries the field
 /// names quoted once each.
 ///

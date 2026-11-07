@@ -87,7 +87,7 @@ pub fn quote<'r>(
 /// # Called by
 ///
 /// `lus_elab::unify::rename::Rename::form`, `crate::zonk::solution_of`,
-/// `crate::check::typing::lam_result`, `crate::check::tokens::task_cell_from_bytes_is_itself`,
+/// `crate::check::typing::lam_result`, `crate::check::tokens::cell_of`,
 /// `crate::check::nosize::Matcher::solved`.
 pub fn quote_at<'r>(
     cx: &mut Cx<'r>,

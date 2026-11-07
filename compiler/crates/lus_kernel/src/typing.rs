@@ -2636,14 +2636,12 @@ fn lam_type<S: Terms>(
     )))
 }
 
-/// The result that the function type `asked` gives a function of `count`
-/// binders written at `cx`, at the variables of those binders, when that
-/// result is an array type. The body of the function stands where that array
-/// is expected, so a list there is a value of it by its length (`lang.md`
-/// 2.10), which its own type never says. `None` for any other result: the
-/// type of the body is found and compared, as the type of any term is.
 /// Whether the function with this telescope and body is the value of the
 /// definition being checked: the one function with a type of its own.
+///
+/// # Cost
+///
+/// One read of the body of the global being checked.
 pub(crate) fn own_body<S: Terms>(
     kernel: &Kernel<'_, S>,
     telescope: TelescopeId,

@@ -225,7 +225,7 @@ fn checker_steps(name: &str, text: &str, names: &[&str]) -> Vec<u64> {
 fn most_turns() -> u64 {
     let names = ["first", "second", "third"];
     let text = lus_testkit::program!("churn_of_three");
-    let steps = checker_steps("length_field_counts_items", &text, &names);
+    let steps = checker_steps("counted", &text, &names);
     let [first, second, third] = steps.as_slice() else {
         unreachable!("three constants");
     };

@@ -3906,7 +3906,7 @@ impl Rule {
 ///
 /// # Mirrors
 ///
-/// `lus_kernel` computes the orders of two closed numbers when it reduces
+/// The kernel computes the orders of two closed numbers when it reduces
 /// their call, and keeps the call otherwise (`lang.md` 2.11).
 ///
 /// # Called by

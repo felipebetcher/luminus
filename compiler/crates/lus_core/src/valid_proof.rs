@@ -1375,7 +1375,7 @@ impl<'r> Build<'_, 'r> {
 ///
 /// # Called by
 ///
-/// `lus_elab::holes::Decide::array_of_plain_is_plain`.
+/// `lus_elab::holes::Decide::plain_array`.
 pub fn array_over_numbers<'r>(
     cx: &Cx<'r>,
     ty: &Value<'r>,

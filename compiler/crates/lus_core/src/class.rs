@@ -103,7 +103,7 @@ impl Class4 {
     ///
     /// # Mirrors
     ///
-    /// `lus_kernel::class::Class4::length_field_counts_items` checks this again: the class a use
+    /// `lus_kernel::class::Class4::counted` checks this again: the class a use
     /// is counted at when the class is not known (`lang.md` 1.3).
     pub fn counts_as(self) -> Class {
         match self {

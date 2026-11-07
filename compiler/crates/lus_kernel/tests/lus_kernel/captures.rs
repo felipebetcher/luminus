@@ -187,19 +187,11 @@ fn a_type_that_holds_a_fact_of_a_thread_in_a_field_is_not_objective() {
     let text =
         &lus_testkit::program!("a_type_that_holds_a_fact_of_a_thread_in_a_field_is_not_objective");
     assert_eq!(
-        judged(
-            text,
-            &["length_field_counts_items", "owned"],
-            objective::objective
-        ),
+        judged(text, &["counted", "owned"], objective::objective),
         vec![false, false]
     );
     assert_eq!(
-        judged(
-            text,
-            &["length_field_counts_items", "owned"],
-            objective::captured
-        ),
+        judged(text, &["counted", "owned"], objective::captured),
         vec![false, false]
     );
 }
@@ -212,7 +204,7 @@ fn a_declared_token_held_at_zero_counts_as_objective_in_a_capture_only() {
     let text = &lus_testkit::program!(
         "a_declared_token_held_at_zero_counts_as_objective_in_a_capture_only"
     );
-    let names = ["length_field_counts_items", "seen"];
+    let names = ["counted", "seen"];
     assert_eq!(judged(text, &names, objective::captured), vec![true, false]);
     assert_eq!(
         judged(text, &names, objective::objective),

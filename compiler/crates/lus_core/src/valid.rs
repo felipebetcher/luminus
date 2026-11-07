@@ -231,7 +231,7 @@ pub enum Why<'r> {
 /// # Called by
 ///
 /// `lus_elab::holes::Decide::valid_hole`,
-/// `lus_elab::holes::Decide::array_of_plain_is_plain`.
+/// `lus_elab::holes::Decide::plain_array`.
 pub fn valid_of<'r>(
     cx: &Cx<'r>,
     ty: &Value<'r>,

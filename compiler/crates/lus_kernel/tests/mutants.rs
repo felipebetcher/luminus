@@ -222,7 +222,7 @@ impl Mutation {
             Mutation::LetToZero => "a used binding at `ghost`",
             Mutation::LoopToZero => "a used loop state at `ghost`",
             Mutation::OpaqueToTransparent => "an opaque loop transparent",
-            Mutation::DropPositive => "drop a handles_are_positive parameter",
+            Mutation::DropPositive => "drop a positive parameter",
             Mutation::MayNotEndFalse => "an unbounded loop said to end",
             Mutation::DropHypothesisOfBranch => "drop a hypothesis of a branch",
             Mutation::IndexEquationsForSolved => "a solved branch given its index equations",
@@ -2324,7 +2324,7 @@ fn movable(store: &TermStore, term: TermId) -> bool {
     }
 }
 
-/// `term`, a [`movable`] term under exactly `env.count()` binders, with the
+/// `term`, a [`movable`] term under exactly `env.len()` binders, with the
 /// variable of each binder replaced by the term `env` gives it, the last one
 /// for the innermost.
 fn moved(store: &mut TermStore, term: TermId, env: &[TermId]) -> Option<TermId> {

@@ -388,7 +388,7 @@ fn rebuild(wrong: bool) -> (Fx, GlobalId) {
     let c_ty_there = shift(&mut fx.b, c_ty, 1);
     let body = fx.with_eq(body, c_ty_there);
     let value = fx.b.lam(&[n, c], body);
-    let global = fx.define("node_of_views_is_map", ty, value, false);
+    let global = fx.define("rebuild", ty, value, false);
     (fx, global)
 }
 
