@@ -947,6 +947,16 @@ impl<'r> Env<'r> {
         Env(None)
     }
 
+    /// The environment in which a term written at `depth` reads each
+    /// variable as itself.
+    ///
+    /// # Cost
+    ///
+    /// One value made for each of the `depth` variables, in `region`.
+    pub fn identity(region: &'r crate::region::Region, depth: Lvl) -> Env<'r> {
+        Env::empty().extend(region, (0..depth.0).map(|level| Value::var(Lvl(level))))
+    }
+
     /// How many values it holds.
     ///
     /// # Cost

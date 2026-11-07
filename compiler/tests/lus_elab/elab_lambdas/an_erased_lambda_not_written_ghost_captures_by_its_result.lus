@@ -1,0 +1,8 @@
+(Natural, Equal, Objective) = std.prelude;
+(View, Fact, In) = std.atomic;
+fine = function (v: View, seen: In(v), known: Fact) -> (f: function (n: Natural) -> Fact) {
+    (f = function (n) {
+        kept: In(v) = seen;
+        known
+    })
+};

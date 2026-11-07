@@ -228,6 +228,10 @@ impl Heads {
 /// converts with other forms of its number, so nothing may tell it apart
 /// from them by its head.
 ///
+/// # Cost
+///
+/// Eight looks in the table of the library.
+///
 /// # Called by
 ///
 /// `crate::arith::translate::print_into`.
@@ -250,6 +254,12 @@ impl<'r> Conversion<'_, 'r> {
     /// Whether `left` and `right`, found different as they stand, are one
     /// number by their linear forms. `None` where neither reads a sum, a
     /// product or a difference, or the two are not of one number.
+    ///
+    /// # Cost
+    ///
+    /// One walk of each side down to its atoms, then one comparison of each
+    /// atom with each distinct atom before it: quadratic in the count of
+    /// atoms.
     pub(super) fn arithmetic(
         &mut self,
         at: super::At,

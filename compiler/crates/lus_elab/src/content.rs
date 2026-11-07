@@ -252,8 +252,8 @@ fn named<'r>(
     }
 }
 
-/// A `cast` or a `cast_with` whose value is named, or `None` when `value`
-/// is neither or what it wraps stands as it is. The checker gives a value
+/// A `cast` whose value is named, or `None` when `value` is no cast or what
+/// it wraps stands as it is. The checker gives a value
 /// the type its place asks by a cast (`lang.md` 3.4), and a type names the
 /// cast as the call it is. The value it wraps is given at `Family(from)`,
 /// so it is named at that type, as an argument of any other call is
@@ -281,10 +281,6 @@ fn named_cast<'r>(
         && let [_, from, _, family, _, _] = args.as_ref()
     {
         (4, family, vec![*from])
-    } else if builtins.global(Known::PreludeCastWith) == Some(*id)
-        && let [_, _, family, held, from, _, _, _] = args.as_ref()
-    {
-        (6, family, vec![*held, *from])
     } else {
         return Ok(None);
     };

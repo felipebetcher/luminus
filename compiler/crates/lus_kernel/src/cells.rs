@@ -287,9 +287,8 @@ fn named_at<S: Terms>(
     }
 }
 
-/// A call of `cast` or of `cast_with` with the value it wraps named, or
-/// `None` when `value` is neither or what it wraps stands as it is. A cast
-/// gives a value the type its place asks (`lang.md` 3.4) and compiles to
+/// A call of `cast` with the value it wraps named, or `None` when `value`
+/// is no cast or what it wraps stands as it is. A cast gives a value the type its place asks (`lang.md` 3.4) and compiles to
 /// that value, so a type that names the cast names the value: a literal
 /// there is the list of its cells, every one full (`lang.md` 2.10). The
 /// value is given at `Family(from)`, and named at that type.
@@ -299,14 +298,11 @@ fn named_cast<S: Terms>(
     value: &Value,
 ) -> Result<Option<Value>, Refusal> {
     let builtins = lus_core::signature::Signature::builtins(kernel.signature);
-    let (cast, cast_with) = (
-        builtins.global(Known::PreludeCast),
-        builtins.global(Known::PreludeCastWith),
-    );
-    if cast.is_none() && cast_with.is_none() {
+    let cast = builtins.global(Known::PreludeCast);
+    if cast.is_none() {
         return Ok(None);
     }
-    let head = crate::eval::whnf_to(kernel, value, &[cast, cast_with])?;
+    let head = crate::eval::whnf_to(kernel, value, &[cast])?;
     let ValueKind::Global(id, spine) = head.kind() else {
         return Ok(None);
     };
@@ -319,10 +315,6 @@ fn named_cast<S: Terms>(
         && let [_, from, _, family, _, _] = args.as_slice()
     {
         (4, family, vec![from.clone()])
-    } else if cast_with == Some(*id)
-        && let [_, _, family, held, from, _, _, _] = args.as_slice()
-    {
-        (6, family, vec![held.clone(), from.clone()])
     } else {
         return Ok(None);
     };

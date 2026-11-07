@@ -2832,17 +2832,18 @@ impl<'a, 'r> Walk<'a, 'r> {
     }
 
     /// Whether a lambda of this function type may capture what is not
-    /// objective (`lang.md` 2.5, 3.8): a `ghost function` whose result is
-    /// objective, with its binders open and the facts `Objective` in scope,
-    /// or a function to a proposition, a proof that runs nothing and whose
-    /// result is objective by its sort. A `tracked function`, and a result
+    /// objective (`lang.md` 2.5, 3.8): an erased function, by its class and
+    /// not by how it is written, whose result is objective, with its binders
+    /// open and the facts `Objective` in scope; a proposition is objective by
+    /// its sort. A function that runs, a `tracked function`, and a result
     /// that is not decided, may not.
     ///
     /// # Cost
     ///
-    /// One evaluation of each binder's type and of the result; then for a
-    /// `ghost function` the facts in scope read once and one [`objective`] of
-    /// the result, and otherwise one [`class::is_claim`] of it.
+    /// One evaluation of each binder's type and of the result, one
+    /// [`class::class_of`] of the function type, then for an erased one a
+    /// [`class::is_claim`] of the result and, where it is no claim, the facts
+    /// in scope read once and one [`objective`] of it.
     fn gives_objective(
         &mut self,
         closure: &crate::value::Closure<'r>,
@@ -2869,13 +2870,30 @@ impl<'a, 'r> Walk<'a, 'r> {
         }
         let result = close_body(self.cx, closure, &values, rec)?;
         let opened = Lvl(depth.0.saturating_add(count(values.len())));
-        if kind == PiClass::Computed {
+        // A lambda that runs does what it does at the view of the thread
+        // that calls it, so it captures by the rules for the rest, whatever
+        // it gives.
+        let erased = match kind {
+            PiClass::Zero => true,
+            PiClass::Computed | PiClass::Tracked => {
+                let lookup = |level: Lvl| self.locals.ty(level).cloned();
+                let around = class::Locals::Lookup(depth, &lookup);
+                let function = Value::Pi(*closure, kind);
+                class::class_of(self.cx, around, &function)? == class::Class4::Zero
+            }
+        };
+        if !erased {
+            return Ok(false);
+        }
+        {
             let locals = &self.locals;
             let lookup = |level: Lvl| match level.0.checked_sub(depth.0) {
                 None => locals.ty(level).cloned(),
                 Some(at) => types.get(at as usize).cloned(),
             };
-            return class::is_claim(self.cx, class::Locals::Lookup(opened, &lookup), &result);
+            if class::is_claim(self.cx, class::Locals::Lookup(opened, &lookup), &result)? {
+                return Ok(true);
+            }
         }
         let known = self.objective_facts(rec)?;
         let locals = &self.locals;
@@ -2883,14 +2901,20 @@ impl<'a, 'r> Walk<'a, 'r> {
             None => locals.ty(level).cloned(),
             Some(at) => types.get(at as usize).cloned(),
         };
-        let found = objective(
+        // A result whose reach does not end within the limit is not decided,
+        // and the lambda captures by the rules for the rest (`lang.md` 2.5):
+        // the walk stopping is no refusal of the program.
+        match objective(
             self.cx,
             self.levels,
             class::Locals::Lookup(opened, &lookup),
             &result,
             &known,
-        )?;
-        Ok(found.is_yes())
+        ) {
+            Ok(found) => Ok(found.is_yes()),
+            Err(CoreError::TooDeep) => Ok(false),
+            Err(other) => Err(other),
+        }
     }
 
     /// The same for the types of the binders of a telescope, each under the
@@ -3194,7 +3218,9 @@ impl<'a, 'r> Walk<'a, 'r> {
                         Err(CoreError::Malformed) => {
                             let here = self.locals.len();
                             let past = count(names.len());
-                            for (telescope, body, inner, at) in lambdas_in(self.cx, branch.body)? {
+                            for (telescope, body, inner, at) in
+                                ruled_lambdas_in(self.cx, branch.body)?
+                            {
                                 let past = past.saturating_add(inner);
                                 self.facts_captured((telescope, body), (here, past), at, rec)?;
                             }
@@ -3231,7 +3257,7 @@ impl<'a, 'r> Walk<'a, 'r> {
             // binders it stands under left out.
             _ => {
                 let here = self.locals.len();
-                for (telescope, body, past, origin) in lambdas_in(self.cx, term)? {
+                for (telescope, body, past, origin) in ruled_lambdas_in(self.cx, term)? {
                     self.facts_captured((telescope, body), (here, past), origin, rec)?;
                 }
                 Ok(())
@@ -4449,6 +4475,40 @@ fn keep_of(leaves: Vec<Leaf>, flow: Flow) -> Vec<Leaf> {
             .filter(|leaf| leaf.uses.count != Count::Zero)
             .collect(),
     }
+}
+
+/// The lambdas under `term` that capture by the rules of `lang.md` 2.5, for
+/// a walk that cannot type them, as [`lambdas_in`] finds them: all but the
+/// family of an `ap`, which is a function to a sort (`lang.md` 1.5), erased
+/// with an objective result, and so captures anything.
+///
+/// # Cost
+///
+/// One [`lambdas_in`], and one walk of the term for its `ap`s.
+fn ruled_lambdas_in<'r>(
+    cx: &Cx<'r>,
+    term: TermId,
+) -> Result<Vec<(TelescopeId, TermId, u32, Origin)>, CoreError> {
+    let mut families = std::collections::BTreeSet::new();
+    let mut todo = vec![term];
+    let mut seen = std::collections::BTreeSet::new();
+    while let Some(at) = todo.pop() {
+        if !seen.insert(at) {
+            continue;
+        }
+        let node = cx.store().term(at).ok_or(CoreError::BadId)?;
+        if let Term::Ap(parts) = node
+            && let Some(data) = cx.store().ap(parts)
+            && let Some(Term::Lam(telescope, body)) = cx.store().term(data.family)
+        {
+            families.insert((telescope, body));
+        }
+        let children = crate::children::children(cx.store(), cx.signature(), node)?;
+        todo.extend(children.iter().map(|child| child.term));
+    }
+    let mut found = lambdas_in(cx, term)?;
+    found.retain(|(telescope, body, _, _)| !families.contains(&(*telescope, *body)));
+    Ok(found)
 }
 
 #[cfg(test)]

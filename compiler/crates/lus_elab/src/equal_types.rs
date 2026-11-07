@@ -390,12 +390,12 @@ pub fn try_cast<'r>(
         let ty_term = ctx.quote(&step.ty)?;
         let from_term = ctx.quote(&step.from)?;
         let to_term = ctx.quote(&step.to)?;
-        made = crate::bundled::cast_call(
+        made = cast_call(
             ctx,
             cast,
             [ty_term, from_term, to_term, step.family, made, proof],
             origin,
-        )?;
+        );
     }
     Ok(Cast::Made(made))
 }
@@ -486,13 +486,26 @@ pub fn cast_along<'r>(
     let ty_term = ctx.quote_named(&ty)?;
     let from_term = ctx.quote_named(&from)?;
     let to_term = ctx.quote_named(to)?;
-    let made = crate::bundled::cast_call(
+    let made = cast_call(
         ctx,
         cast,
         [ty_term, from_term, to_term, family, term, proof],
         origin,
-    )?;
+    );
     Ok(Some((made, made_ty)))
+}
+
+/// `cast(T, from, to, family, value, equal)` of the prelude. The family is a
+/// function to a type, which mentions anything of its scope (`lang.md` 2.5).
+fn cast_call<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    cast: GlobalId,
+    args: [TermId; 6],
+    origin: Origin,
+) -> TermId {
+    let head = ctx.add(Term::Global(cast), origin);
+    let args = ctx.cx_mut().store_mut().add_terms(&args);
+    ctx.add(Term::App(head, args), origin)
 }
 
 /// A former applied to arguments.
@@ -573,12 +586,12 @@ pub fn cast_over<'r>(
         implicit,
     )]);
     let family = ctx.add(Term::Lam(telescope, body), origin);
-    Ok(Some(crate::bundled::cast_call(
+    Ok(Some(cast_call(
         ctx,
         cast,
         [ty_term, from_term, to_term, family, term, proof],
         origin,
-    )?))
+    )))
 }
 
 /// A former that holds the position a step is at, in one of its `Type`

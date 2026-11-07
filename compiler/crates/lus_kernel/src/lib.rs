@@ -391,6 +391,9 @@ pub struct Kernel<'a, S: Terms = TermStore> {
     /// run.
     pub function_kinds:
         BTreeMap<GlobalId, (Option<lus_core::check::Kind>, lus_core::read_set::Kept)>,
+    /// The rules of computation of the globals checked so far, by the head
+    /// of their left side (`lang.md` 1.5). It reads the signature only.
+    pub(crate) rules: rewrite::Rules,
     /// What typing learned in each branch of a `match`: the locals the
     /// branch defines, by the global whose typing met it, the body of the
     /// branch and the depth of the context it stands in. The rules of
@@ -654,6 +657,7 @@ impl<'a, S: Terms> Kernel<'a, S> {
             global: kept.global,
             formulas: kept.formulas,
             function_kinds: kept.function_kinds,
+            rules: rewrite::Rules::default(),
             refinements: kept.refinements,
             tracked_functions: kept.tracked_functions,
             code_bindings: kept.code_bindings,

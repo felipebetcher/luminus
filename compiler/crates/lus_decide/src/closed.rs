@@ -1,13 +1,14 @@
-//! A family of a cast and a function of a `congruence` that the checker builds,
-//! closed over what they would capture (`lang.md` 2.5). A lambda mentions no
-//! variable of the scope around it whose type `Objective` refutes or does
-//! not decide, and the families the checker writes name the values a cast is
-//! about: the content held, the item stored, the cells cut. So each such
-//! value is taken out: the family takes one first binder, a tuple of the
-//! values it names, and the call of `cast_with` or `congruence_with` of the
-//! prelude gives it that tuple. The types its binder and its result have are
-//! functions of the tuple too. The tuple is built in the body, not in a
-//! lambda, and the family names nothing of the scope that the rule keeps out.
+//! The function of a `congruence` that the checker builds, closed over what
+//! it would capture (`lang.md` 2.5, 3.4). Its result is a value of any type,
+//! so it captures by the rules for the rest, and the functions the checker
+//! writes name the values a move is about: the content held, the item
+//! stored, the cells cut. So each such value is taken out: the function
+//! takes one first binder, a tuple of the values it names, and the call of
+//! `congruence_with` of the prelude gives it that tuple. The types its
+//! binder and its result have are functions of the tuple too. The tuple is
+//! built in the body, not in a lambda, and the function names nothing of
+//! the scope that the rule keeps out. The family of a cast is a function to
+//! a type, which captures anything, and is never closed.
 //!
 //! A value is a variable with the fields taken from it, `vector.items` or
 //! `data.pointer`, and not the whole variable: a family that names the address of
@@ -18,7 +19,7 @@
 //! taken whole, applied to the locals of its site: what its arguments are
 //! typed by stays as it was (`lang.md` 3.1).
 //!
-//! The scope is the locals where the checker writes a cast, or the binders
+//! The scope is the locals where the checker writes a move, or the binders
 //! a proof stands under: the goal of a decided hole, whose proof is a chain
 //! of `congruence` over the terms of the goal (`lang.md` 3.2), or the scope of a
 //! read of cells.
@@ -171,26 +172,6 @@ impl<'r> Run<'_, 'r> {
     }
 }
 
-/// `cast(T, from, to, family, value, equal)` of the prelude, as `cast_with`
-/// over the family closed where it names a value the rule keeps out. A
-/// proof among the arguments has the calls of its chain closed too.
-pub fn cast<'r>(
-    cx: &mut Cx<'r>,
-    levels: &mut LevelGraph,
-    scope: &Scope<'r>,
-    cast: GlobalId,
-    args: [TermId; 6],
-    origin: Origin,
-) -> Result<TermId, CoreError> {
-    let mut run = Run { cx, levels, scope };
-    let mut chained = args;
-    for arg in &mut chained {
-        let written = scopes_written(&mut run, *arg)?;
-        *arg = chain(&mut run, written)?;
-    }
-    cast_in(&mut run, cast, chained, origin)
-}
-
 /// `congruence(A, B, f, a, b, equal)` of the prelude, as `congruence_with` over the
 /// function closed where it names a value the rule keeps out. A proof among
 /// the arguments has the calls of its chain closed too.
@@ -211,104 +192,8 @@ pub fn cong<'r>(
     cong_in(&mut run, cong, chained, origin)
 }
 
-/// `ap(family, left, right, equal)` of `lang.md` 1.5, closed where the family
-/// names a value the rule keeps out (section 2.5): then it is the `ap` of
-/// a family over the pair of those values and its binder, between the pairs
-/// of the values with each side, along the pair of `.Reflexivity` and `equal`, which
-/// the equality of two pairs computes to. A proof among the arguments has
-/// the calls of its chain closed too.
-///
-/// # Cost
-///
-/// That of [`congruence`]: one closing of the family, and a few terms written.
-pub fn ap<'r>(
-    cx: &mut Cx<'r>,
-    levels: &mut LevelGraph,
-    scope: &Scope<'r>,
-    args: [TermId; 5],
-    origin: Origin,
-) -> Result<TermId, CoreError> {
-    let mut run = Run { cx, levels, scope };
-    let mut chained = args;
-    for arg in &mut chained {
-        let written = scopes_written(&mut run, *arg)?;
-        *arg = chain(&mut run, written)?;
-    }
-    let [ty, family, left, right, eq] = chained;
-    if let Some(closed) = close(&mut run, family, &[ty], origin)?
-        && let [index] = closed.types.as_slice()
-        && still_typed(&mut run, family, closed.function)?
-    {
-        let index = *index;
-        return ap_closed(&mut run, &closed, index, [left, right, eq], origin);
-    }
-    let data = lus_core::term::ApData {
-        family,
-        left,
-        right,
-        eq,
-    };
-    Ok(run.cx.store_mut().add_ap(data, origin))
-}
-
-/// The `ap` of [`ap`] over the pair of the values `closed` holds and the
-/// binder of the family: `index` is the type of that binder as a function
-/// of the values.
-fn ap_closed<'r>(
-    run: &mut Run<'_, 'r>,
-    closed: &Closed,
-    index: TermId,
-    sides: [TermId; 3],
-    origin: Origin,
-) -> Core<TermId> {
-    let family = lus_core::equality::ClosedFamily {
-        held_ty: closed.held_ty,
-        held: closed.held,
-        function: closed.function,
-        index,
-    };
-    let names = [run.scope.held, run.scope.blank];
-    lus_core::equality::closed_ap(run.cx, &family, sides, (run.scope.depth, names), origin)
-}
-
-/// `family`, a function of one binder of type `index` standing in `scope`,
-/// closed over the values it names that the rule keeps out (`lang.md` 2.5),
-/// as [`congruence`] closes its function. `None` where it names none of them, or
-/// the closed function would not be typed where the family was.
-///
-/// # Cost
-///
-/// That of the closing in [`congruence`].
-pub fn close_family<'r>(
-    cx: &mut Cx<'r>,
-    levels: &mut LevelGraph,
-    scope: &Scope<'r>,
-    (family, index): (TermId, TermId),
-    origin: Origin,
-) -> Result<Option<lus_core::equality::ClosedFamily>, CoreError> {
-    let mut run = Run { cx, levels, scope };
-    let family = scopes_written(&mut run, family)?;
-    let index = scopes_written(&mut run, index)?;
-    let Some(closed) = close(&mut run, family, &[index], origin)? else {
-        return Ok(None);
-    };
-    let [index] = closed.types.as_slice() else {
-        return Ok(None);
-    };
-    let index = *index;
-    if !still_typed(&mut run, family, closed.function)? {
-        return Ok(None);
-    }
-    Ok(Some(lus_core::equality::ClosedFamily {
-        held_ty: closed.held_ty,
-        held: closed.held,
-        function: closed.function,
-        index,
-    }))
-}
-
-/// A proof that stands in `scope`, with each `congruence` and each `cast` of its
-/// chain closed where its function names a value the rule keeps out. What
+/// A proof that stands in `scope`, with each `congruence` of its chain
+/// closed where its function names a value the rule keeps out. What
 /// stands under a binder of the proof is left as it is.
 pub fn closed_proof<'r>(
     cx: &mut Cx<'r>,
@@ -341,46 +226,16 @@ fn chain<'r>(run: &mut Run<'_, 'r>, proof: TermId) -> Core<TermId> {
     }
     let builtins = *run.cx.signature().builtins();
     let head = run.cx.store().term(fun);
-    if let (Some(Term::Global(id)), Ok(six)) = (head, <[TermId; 6]>::try_from(made.as_slice())) {
-        if Some(id) == builtins.global(Known::PreludeCongruence) {
-            return cong_in(run, id, six, origin);
-        }
-        if Some(id) == builtins.global(Known::PreludeCast) {
-            return cast_in(run, id, six, origin);
-        }
+    if let (Some(Term::Global(id)), Ok(six)) = (head, <[TermId; 6]>::try_from(made.as_slice()))
+        && Some(id) == builtins.global(Known::PreludeCongruence)
+    {
+        return cong_in(run, id, six, origin);
     }
     if made == list {
         return Ok(proof);
     }
     let range = run.cx.store_mut().add_terms(&made);
     Ok(run.add(Term::App(fun, range), origin))
-}
-
-fn cast_in<'r>(
-    run: &mut Run<'_, 'r>,
-    cast: GlobalId,
-    [ty, from, to, family, value, eq]: [TermId; 6],
-    origin: Origin,
-) -> Core<TermId> {
-    let with = run.cx.signature().builtins().global(Known::PreludeCastWith);
-    if let Some(with) = with
-        && let Some(closed) = close(run, family, &[ty], origin)?
-        && let [ty] = closed.types.as_slice()
-        && still_typed(run, family, closed.function)?
-    {
-        let args = [
-            closed.held_ty,
-            *ty,
-            closed.function,
-            closed.held,
-            from,
-            to,
-            value,
-            eq,
-        ];
-        return Ok(call(run, with, &args, origin));
-    }
-    Ok(call(run, cast, &[ty, from, to, family, value, eq], origin))
 }
 
 fn cong_in<'r>(

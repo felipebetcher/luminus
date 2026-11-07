@@ -222,17 +222,14 @@ impl Names {
 /// Whether `left` and `right`, found different as they stand, are one
 /// number by their readings: `None` where neither reads a sum, a product or
 /// a difference, or the two are not of one number. Two atoms are one where
-/// `same` says they convert.
+/// `same` says they convert. The arithmetic of the checker's conversion
+/// reads the same, from `lang.md` 1.5.
 ///
 /// # Cost
 ///
 /// One walk of each side down to its atoms, then one comparison of each
 /// atom with each distinct atom before it: quadratic in the count of atoms,
 /// a few in any number a program writes.
-///
-/// # Mirrors
-///
-/// `lus_core::conv::Conversion::arithmetic`, from `lang.md` 1.5.
 ///
 /// # Called by
 ///

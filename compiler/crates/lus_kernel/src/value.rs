@@ -994,6 +994,10 @@ impl ValueKind {
 
     /// A `cast` that does not reduce, of `value` from `from` to `to`, with
     /// `spine` waiting on it.
+    ///
+    /// # Cost
+    ///
+    /// One allocation of the parts.
     pub fn cast(from: Value, to: Value, value: Value, spine: Spine) -> ValueKind {
         ValueKind::Cast(Box::new(CastValue {
             from,
@@ -1415,6 +1419,10 @@ impl Env {
 
     /// The variables bound last at once, the first one first, and the
     /// environment before them; `None` when no variable is in scope.
+    ///
+    /// # Cost
+    ///
+    /// Constant: a look at the first cell.
     ///
     /// # Called by
     ///

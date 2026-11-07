@@ -16,7 +16,7 @@
 use lus_core::store::Terms;
 use std::collections::{BTreeMap, BTreeSet};
 
-use lus_core::ids::{Class, CtorId, Lvl, MatchId, Origin, TelescopeId, TermId, TypeConId};
+use lus_core::ids::{Class, CtorId, Ix, Lvl, MatchId, Origin, TelescopeId, TermId, TypeConId};
 use lus_core::library::Known;
 use lus_core::term::{Binder, BranchData, MatchData, SortClass, Term, Written};
 use num_bigint::BigUint;
@@ -462,8 +462,8 @@ fn claim_taken<S: Terms>(
 
 /// True when a proof of `ty`, an application of `type_con`, is taken apart
 /// wherever any value is expected: `type_con` has at most one constructor,
-/// and each field of it is a claim whose type does not name `type_con`
-/// (rule 4 of `lang.md` 1.3).
+/// and each field of it is a claim, or a value an index of the result fixes,
+/// whose type does not name `type_con` (rule 4 of `lang.md` 1.3).
 fn anywhere<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -493,13 +493,25 @@ fn anywhere<S: Terms>(
     if list.iter().any(|binder| names(kernel, binder.ty, type_con)) {
         return Ok(false);
     }
+    // A field an index of the result is, as written, is that index.
+    let count = list.len();
+    let indices = kernel.store.terms(decl.result_indices).to_vec();
+    let fixed = |place: usize| {
+        let ix = u32::try_from(count.saturating_sub(place.saturating_add(1))).unwrap_or(u32::MAX);
+        indices
+            .iter()
+            .any(|index| kernel.store.term(*index) == Some(Term::Var(Ix(ix))))
+    };
+    let fixed: Vec<bool> = (0..count).map(fixed).collect();
     let fields = Telescope::of_term(Env::new().extend(params), decl.fields);
     let list = binders(kernel, &fields, Origin::CHECKER)?;
     let mut inner = cx.clone();
     let mut vars = Vec::with_capacity(list.len());
-    for binder in &list {
+    for (place, binder) in list.iter().enumerate() {
         let field = eval::binder_type(kernel, &fields, binder, &vars)?;
-        if !crate::claims::is_claim(kernel, &inner, &field)? {
+        if !fixed.get(place).copied().unwrap_or(false)
+            && !crate::claims::is_claim(kernel, &inner, &field)?
+        {
             return Ok(false);
         }
         vars.push(Value::var(inner.depth()));

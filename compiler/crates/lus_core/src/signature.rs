@@ -814,6 +814,10 @@ pub struct Signature {
     /// The lemmas: the globals whose type ends, past its function types, in
     /// a claim. Evaluation never unfolds one (`lang.md` 1.5).
     lemmas: Vec<bool>,
+    /// The rules of computation, by the head of their left side (`lang.md`
+    /// 1.5): a cache read off the types and bodies of the globals, emptied
+    /// with the class formulas.
+    rules: crate::rewrite::Index,
     /// How each global is compiled, one for each global. Typing reads none
     /// of it (`lang.md` 2.2).
     compiles: Vec<Compile>,
@@ -1443,6 +1447,21 @@ impl Signature {
         Ok(())
     }
 
+    /// The rules of computation whose left side calls `head` (`lang.md`
+    /// 1.5).
+    ///
+    /// # Cost
+    ///
+    /// A read of each global added since the last question, and of each
+    /// that stated a rule and waited for its body; then one look in a table.
+    pub fn rules_at(
+        &self,
+        store: &crate::store::TermStore,
+        head: GlobalId,
+    ) -> Vec<crate::rewrite::Rule> {
+        self.rules.at(self, store, head)
+    }
+
     /// True when the global is a lemma (`lang.md` 1.5).
     ///
     /// # Cost
@@ -1849,6 +1868,7 @@ impl Signature {
 
     /// Empties every cached class formula, one cell for each type former.
     fn forget_class_formulas(&mut self) {
+        self.rules.forget();
         self.formulas.clear();
         self.formulas
             .resize_with(self.type_cons.len(), Memo::default);
@@ -2103,6 +2123,7 @@ impl Signature {
             .retain(|id, _| (id.index() as usize) < mark.globals);
         self.actions.truncate(mark.globals);
         self.lemmas.truncate(mark.globals);
+        self.rules.forget();
         self.compiles.truncate(mark.globals);
         self.objective
             .retain(|id, _| (id.index() as usize) < mark.globals);

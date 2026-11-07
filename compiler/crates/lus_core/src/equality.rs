@@ -65,7 +65,8 @@ pub type EqNames = [Name; 4];
 ///
 /// # Mirrors
 ///
-/// `lus_kernel` computes the same rows from `lang.md` 1.5.
+/// `lus_kernel::equality::unfolded` computes the same rows from `lang.md`
+/// 1.5.
 ///
 /// # Called by
 ///
@@ -75,17 +76,11 @@ pub fn unfold_eq<'r>(
     depth: Lvl,
     (ty, left, right): (&Value<'r>, &Value<'r>, &Value<'r>),
     names: EqNames,
-    closer: Option<&mut dyn FamilyCloser<'r>>,
     rec: u32,
 ) -> Result<Option<Value<'r>>, CoreError> {
     if rec >= MAX_DEPTH {
         return Err(CoreError::TooDeep);
     }
-    let mut none = NoClosing;
-    let closer: &mut dyn FamilyCloser<'r> = match closer {
-        Some(closer) => closer,
-        None => &mut none,
-    };
     let builtins = *cx.signature().builtins();
     let (Some(eq), Some(unit), Some(empty)) = (
         builtins.type_con(Known::PreludeEqual),
@@ -138,10 +133,10 @@ pub fn unfold_eq<'r>(
                 .ok_or(CoreError::BadId)?
                 .to_vec();
             let fields = Fields {
-                outer: identity(cx, depth),
+                outer: Env::identity(cx.region(), depth),
                 binders: &binders,
             };
-            fields.equalities(cx, depth, eq, (&mine, &theirs), &mut *closer)?
+            fields.equalities(cx, depth, eq, (&mine, &theirs))?
         }
         // Two classes are equal where their values are `Equivalent`, and a
         // side not written as a class is stuck: a quotient has no eta
@@ -175,25 +170,7 @@ pub fn unfold_eq<'r>(
                 let former = if one == other { unit } else { empty };
                 return Ok(Some(Value::TypeCon(former, cx.region().run(Vec::new()))));
             }
-            let mut left_now = written(cx, *left, rec)?;
-            let mut right_now = written(cx, *right, rec)?;
-            // A side of a type of one constructor is that constructor of its
-            // fields, by eta (`lang.md` 1.5 and 2.10): where the other side
-            // is written with it, or neither is, the side is read through
-            // its projections.
-            if let Value::TypeCon(id, _) = ty
-                && (left_now.is_none() || right_now.is_none())
-                && let Some(only) = only_constructor(cx, id)?
-            {
-                if left_now.is_none() {
-                    left_now = Some(by_eta(cx, only, left)?);
-                }
-                if right_now.is_none() {
-                    right_now = Some(by_eta(cx, only, right)?);
-                }
-            }
-            let (left, right) = (left_now, right_now);
-            match (left, right) {
+            match sides(cx, &ty, (left, right), rec)? {
                 (Some((one, mine)), Some((two, theirs))) if one == two => {
                     let Value::TypeCon(id, args) = ty else {
                         return Ok(None);
@@ -213,7 +190,7 @@ pub fn unfold_eq<'r>(
                         outer: Env::empty().extend(cx.region(), args.iter().take(params).cloned()),
                         binders: &binders,
                     };
-                    fields.equalities(cx, depth, eq, (&mine, &theirs), &mut *closer)?
+                    fields.equalities(cx, depth, eq, (&mine, &theirs))?
                 }
                 (Some(_), Some(_)) => Some(term_of_former(cx, empty)),
                 _ => None,
@@ -251,17 +228,19 @@ pub fn unfold_eq<'r>(
     let Some(term) = built else {
         return Ok(None);
     };
-    let env = identity(cx, depth);
+    let env = Env::identity(cx.region(), depth);
     eval_at(cx, &env, term, rec).map(Some)
 }
 
 /// The type of the field `field` of `proof`, a proof of `Equal(ty, left,
 /// right)`, where the equality computes to a tuple: the equality of that
-/// field of the two sides, read without writing a term. `None` where it
-/// computes to no tuple. Where the field's type mentions an earlier field,
-/// the field of the left side is cast along `proof` itself: what a proof is
-/// is never read, and the typing pass reads the row as [`unfold_eq`] writes
-/// it.
+/// field of the two sides, read without writing a term, for the readers
+/// that hold the core and do not write into it. `None` where it computes to
+/// no tuple. The sides are read as [`unfold_eq`] reads them. Where the
+/// field's type mentions an earlier field, the field of the left side is
+/// cast along `proof` itself, where the row casts it along an `ap`: two
+/// casts are compared by their types and values, never by their proofs
+/// (`lang.md` 1.5), so the two types convert.
 ///
 /// # Cost
 ///
@@ -302,8 +281,8 @@ pub fn field_of_eq<'r>(
             (closure.env, binders, mine, theirs)
         }
         Value::TypeCon(id, args) => {
-            let (Some((one, mine)), Some((two, theirs))) =
-                (written(cx, *left, rec)?, written(cx, *right, rec)?)
+            let forced = Value::TypeCon(id, args);
+            let (Some((one, mine)), Some((two, theirs))) = sides(cx, &forced, (left, right), rec)?
             else {
                 return Ok(None);
             };
@@ -559,8 +538,8 @@ impl Rows {
 
     /// The row of two tuple types of one length: the equality of each field
     /// type, under the earlier fields of the source and their casts forward.
-    /// `Empty` for another length, or where one is a some-type and the
-    /// other is not.
+    /// `Empty` for another length. A some-type is a tuple type (`lang.md`
+    /// 2.13), and against a plain one it is compared by this row.
     fn tuples<'r>(
         &self,
         cx: &mut Cx<'r>,
@@ -584,10 +563,7 @@ impl Rows {
             .telescope(target)
             .ok_or(CoreError::BadId)?
             .to_vec();
-        if source.len() != target.len()
-            || crate::check::tokens::is_some_type(cx, &source)
-                != crate::check::tokens::is_some_type(cx, &target)
-        {
+        if source.len() != target.len() {
             return Ok(Some(empty));
         }
         let outer = self.outer();
@@ -731,15 +707,6 @@ fn kinds_apart<'r>(
         crate::class::Class4::Unknown => None,
         _ => Some(true),
     })
-}
-
-/// The environment in which a term written at `depth` reads each variable
-/// as itself.
-fn identity<'r>(cx: &Cx<'r>, depth: Lvl) -> Env<'r> {
-    Env::empty().extend(
-        cx.region(),
-        (0..depth.0).map(|level| Value::var(Lvl(level))),
-    )
 }
 
 /// The row of an integer type, `FixedInteger(sign, width)`: the equality of the
@@ -896,7 +863,6 @@ impl<'r> Fields<'_, 'r> {
         depth: Lvl,
         eq: TypeConId,
         (mine, theirs): (&[Value<'r>], &[Value<'r>]),
-        closer: &mut dyn FamilyCloser<'r>,
     ) -> Result<Option<TermId>, CoreError> {
         let binders = self.binders;
         if mine.len() != binders.len() || theirs.len() != binders.len() {
@@ -923,7 +889,7 @@ impl<'r> Fields<'_, 'r> {
             }
             let here = eval_at(cx, &left_env, binder.ty, 0)?;
             let from = quote(cx, at, &here, QuoteMode::Folded)?;
-            let proof = self.along(cx, (depth, place), (mine, theirs), &made, &mut *closer)?;
+            let proof = self.along(cx, (depth, place), (mine, theirs), &made)?;
             let cast = cx.store_mut().add_cast(
                 crate::term::CastData {
                     from,
@@ -953,7 +919,6 @@ impl<'r> Fields<'_, 'r> {
         (depth, place): (Lvl, usize),
         (mine, theirs): (&[Value<'r>], &[Value<'r>]),
         made: &[Binder],
-        closer: &mut dyn FamilyCloser<'r>,
     ) -> Result<TermId, CoreError> {
         let binders = self.binders;
         let earlier = crate::count(place);
@@ -996,9 +961,8 @@ impl<'r> Fields<'_, 'r> {
         let left = tuple(cx, prefix, &left);
         let right = quoted(cx, theirs, depth)?;
         let right = tuple(cx, prefix, &right);
-        // Where the family names a value the capture rule keeps out of a
-        // lambda, it is closed over it (`lang.md` 2.5).
-        let closed = closer.close(cx, family, prefix)?;
+        // The family is a function to a type, an erased lambda whose result
+        // is objective, so it mentions anything of its scope (`lang.md` 2.5).
         let up = |cx: &mut Cx<'r>, term: TermId| crate::weaken::weaken(cx, term, depth, earlier);
         let (family, left, right) = (up(cx, family)?, up(cx, left)?, up(cx, right)?);
         // The earlier fields of the row, as a tuple of the row of the
@@ -1025,170 +989,16 @@ impl<'r> Fields<'_, 'r> {
             .map(|field| Rows::var(cx, Lvl(depth.0.saturating_add(field)), at))
             .collect::<Result<_, _>>()?;
         let proofs = tuple(cx, row, &proofs);
-        match closed {
-            Some(closed) => {
-                let closed = closed.weakened(cx, depth, earlier)?;
-                closed_ap(
-                    cx,
-                    &closed,
-                    [left, right, proofs],
-                    (at, [Name(0), Name(0)]),
-                    Origin::CHECKER,
-                )
-            }
-            None => Ok(cx.store_mut().add_ap(
-                crate::term::ApData {
-                    family,
-                    left,
-                    right,
-                    eq: proofs,
-                },
-                Origin::CHECKER,
-            )),
-        }
+        Ok(cx.store_mut().add_ap(
+            crate::term::ApData {
+                family,
+                left,
+                right,
+                eq: proofs,
+            },
+            Origin::CHECKER,
+        ))
     }
-}
-
-/// A family closed over the values of the scope it named that the capture
-/// rule keeps out of a lambda (`lang.md` 2.5), as terms where the family
-/// stands.
-#[derive(Clone, Copy, Debug)]
-pub struct ClosedFamily {
-    /// The tuple type of the values, each field typed by the ones before.
-    pub held_ty: TermId,
-    /// The tuple of the values, as they stand in the scope.
-    pub held: TermId,
-    /// `function (held, x) { .. }`, which names none of them.
-    pub function: TermId,
-    /// The type of the family's binder, as `function (held) { .. }`.
-    pub index: TermId,
-}
-
-impl ClosedFamily {
-    /// The same, written `by` binders further in than `depth`.
-    ///
-    /// # Cost
-    ///
-    /// One [`crate::weaken::weaken`] of each of the four terms.
-    pub fn weakened(&self, cx: &mut Cx<'_>, depth: Lvl, by: u32) -> Result<Self, CoreError> {
-        Ok(ClosedFamily {
-            held_ty: crate::weaken::weaken(cx, self.held_ty, depth, by)?,
-            held: crate::weaken::weaken(cx, self.held, depth, by)?,
-            function: crate::weaken::weaken(cx, self.function, depth, by)?,
-            index: crate::weaken::weaken(cx, self.index, depth, by)?,
-        })
-    }
-}
-
-/// What closes the family of an `ap` the table writes, where the caller
-/// knows the scope the rule reads (`lang.md` 2.5).
-pub trait FamilyCloser<'r> {
-    /// `family`, a function of one binder of type `index`, closed over what
-    /// it names that the rule keeps out, or `None` where it names nothing
-    /// of that kind.
-    fn close(
-        &mut self,
-        cx: &mut Cx<'r>,
-        family: TermId,
-        index: TermId,
-    ) -> Result<Option<ClosedFamily>, CoreError>;
-}
-
-/// The closer of a caller that writes nothing into the program: a family
-/// stays as it is.
-struct NoClosing;
-
-impl<'r> FamilyCloser<'r> for NoClosing {
-    fn close(
-        &mut self,
-        _: &mut Cx<'r>,
-        _: TermId,
-        _: TermId,
-    ) -> Result<Option<ClosedFamily>, CoreError> {
-        Ok(None)
-    }
-}
-
-/// `ap(family, left, right, equal)` with the family closed: the `ap` of a
-/// family over the pair of the values `closed` holds and its binder,
-/// between the pairs of the values with each side, along the pair of
-/// `.Reflexivity` and `equal`, which the equality of two pairs computes to (`lang.md`
-/// 1.5). Every term stands at `depth`; `names` names the two fields of the
-/// pair.
-///
-/// # Cost
-///
-/// A few terms written, and two [`crate::weaken::weaken`] walks of each of
-/// `closed`'s terms and of the sides.
-pub fn closed_ap(
-    cx: &mut Cx<'_>,
-    closed: &ClosedFamily,
-    [left, right, eq]: [TermId; 3],
-    (depth, [held_name, blank]): (Lvl, [Name; 2]),
-    origin: Origin,
-) -> Result<TermId, CoreError> {
-    let builtins = *cx.signature().builtins();
-    let (Some(refl), Some(equal)) = (
-        builtins.ctor(Known::PreludeEqualReflexivity),
-        builtins.type_con(Known::PreludeEqual),
-    ) else {
-        return Err(CoreError::Malformed);
-    };
-    let apply = |cx: &mut Cx<'_>, head: TermId, args: &[TermId]| {
-        let range = cx.store_mut().add_terms(args);
-        cx.store_mut().add(Term::App(head, range), origin)
-    };
-    let up = |cx: &mut Cx<'_>, term: TermId| crate::weaken::weaken(cx, term, depth, 1);
-    // `(held: H, x: index(held))`.
-    let index_up = up(cx, closed.index)?;
-    let first = cx.store_mut().add(Term::Var(Ix(0)), origin);
-    let x_ty = apply(cx, index_up, &[first]);
-    let pair = cx.store_mut().add_telescope(&[
-        Binder::new(held_name, closed.held_ty, Written::None, false),
-        Binder::new(blank, x_ty, Written::None, false),
-    ]);
-    let pair = cx.store_mut().add(Term::TupleTy(pair, None), origin);
-    // `function (p: pair) { function(p.held, p.x) }`.
-    let function = up(cx, closed.function)?;
-    let whole = cx.store_mut().add(Term::Var(Ix(0)), origin);
-    let held = cx.store_mut().add(Term::Proj(whole, 0, held_name), origin);
-    let x = cx.store_mut().add(Term::Proj(whole, 1, blank), origin);
-    let body = apply(cx, function, &[held, x]);
-    let parameter = cx
-        .store_mut()
-        .add_telescope(&[Binder::new(blank, pair, Written::None, false)]);
-    let family = cx.store_mut().add(Term::Lam(parameter, body), origin);
-    let tuple = |cx: &mut Cx<'_>, ty: TermId, fields: &[TermId]| {
-        let fields = cx.store_mut().add_terms(fields);
-        cx.store_mut().add(Term::Tuple(ty, fields), origin)
-    };
-    let one = tuple(cx, pair, &[closed.held, left]);
-    let other = tuple(cx, pair, &[closed.held, right]);
-    // `(.Reflexivity, equal)`, typed as the equality of the two pairs computes.
-    let former = cx.store_mut().add(Term::TypeCon(equal), origin);
-    let first_ty = apply(cx, former, &[closed.held_ty, closed.held, closed.held]);
-    let index_up = up(cx, closed.index)?;
-    let held_up = up(cx, closed.held)?;
-    let left_up = up(cx, left)?;
-    let right_up = up(cx, right)?;
-    let x_there = apply(cx, index_up, &[held_up]);
-    let former_up = cx.store_mut().add(Term::TypeCon(equal), origin);
-    let second_ty = apply(cx, former_up, &[x_there, left_up, right_up]);
-    let row = cx.store_mut().add_telescope(&[
-        Binder::new(held_name, first_ty, Written::None, false),
-        Binder::new(blank, second_ty, Written::None, false),
-    ]);
-    let row = cx.store_mut().add(Term::TupleTy(row, None), origin);
-    let reflexive = cx.store_mut().add(Term::Ctor(refl), origin);
-    let reflexive = apply(cx, reflexive, &[closed.held_ty, closed.held]);
-    let proof = tuple(cx, row, &[reflexive, eq]);
-    let data = crate::term::ApData {
-        family,
-        left: one,
-        right: other,
-        eq: proof,
-    };
-    Ok(cx.store_mut().add_ap(data, origin))
 }
 
 /// A value written with a constructor, as that constructor and its fields:
@@ -1227,14 +1037,43 @@ fn written<'r>(
     })
 }
 
-/// The constructor of a `type` that has exactly one, with no index to
-/// refine: what eta reads a value of it as.
-fn only_constructor(cx: &Cx<'_>, id: TypeConId) -> Result<Option<crate::ids::CtorId>, CoreError> {
-    let owner = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
-    Ok(match owner.ctors.as_slice() {
-        [only] => Some(*only),
-        _ => None,
-    })
+/// The two sides of an `Equal` at the `type` `ty`, each as a constructor
+/// and its fields, where it is written with one. A side of a type of one
+/// constructor is that constructor of its fields, by eta (`lang.md` 1.5 and
+/// 2.10): where the other side is written with it, or neither is, the side
+/// is read through its projections.
+///
+/// # Cost
+///
+/// One force of each side, and one projection of each field of a side read
+/// by eta.
+#[allow(clippy::type_complexity)]
+fn sides<'r>(
+    cx: &Cx<'r>,
+    ty: &Value<'r>,
+    (left, right): (&Value<'r>, &Value<'r>),
+    rec: u32,
+) -> Result<
+    (
+        Option<(crate::ids::CtorId, Vec<Value<'r>>)>,
+        Option<(crate::ids::CtorId, Vec<Value<'r>>)>,
+    ),
+    CoreError,
+> {
+    let mut left_now = written(cx, *left, rec)?;
+    let mut right_now = written(cx, *right, rec)?;
+    if let Value::TypeCon(id, _) = ty
+        && (left_now.is_none() || right_now.is_none())
+        && let Some((only, _)) = crate::class::only_constructor(cx, *id)?
+    {
+        if left_now.is_none() {
+            left_now = Some(by_eta(cx, only, left)?);
+        }
+        if right_now.is_none() {
+            right_now = Some(by_eta(cx, only, right)?);
+        }
+    }
+    Ok((left_now, right_now))
 }
 
 /// A value of a type of one constructor, `only`, as that constructor of its

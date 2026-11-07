@@ -7,13 +7,68 @@ use super::{At, Conversion};
 use crate::error::CoreError;
 use crate::eval::{Unfolding, eval_at, force_at_with};
 use crate::ids::Ix;
-use crate::rewrite::{Rule, has_rules, rules_for};
+use crate::library::Known;
+use crate::rewrite::Rule;
 use crate::term::Term;
 use crate::value::{Env, Value};
+
+/// `value` read once by a rule of computation whose left side it matches,
+/// or `None` where it matches none (`lang.md` 1.5): for a reader that meets
+/// a call where it is stuck, as the arithmetic of 3.1 meets an atom. A
+/// parameter met twice in a left side matches where its two values convert,
+/// in a comparison that solves nothing.
+///
+/// # Cost
+///
+/// One force of the value, and for each rule at its head one walk of the
+/// pattern against it; one evaluation of the right side that matched.
+///
+/// # Mirrors
+///
+/// `lus_kernel::rewrite::read_by_rule` reads the same, from `lang.md` 1.5.
+pub fn read_by_rule<'r>(
+    cx: &mut crate::eval::Cx<'r>,
+    levels: &mut crate::level::LevelGraph,
+    depth: crate::ids::Lvl,
+    value: &Value<'r>,
+) -> Result<Option<Value<'r>>, CoreError> {
+    let mut none = super::NoSolving;
+    let mut run = Conversion {
+        cx,
+        levels,
+        flex: &mut none,
+        path: Vec::new(),
+        under: Vec::new(),
+        pending: Vec::new(),
+        reading_bound: false,
+        same: crate::ids::IdMap::default(),
+        found: Vec::new(),
+        asked: 0,
+        apart: crate::ids::IdMap::default(),
+        quiet: true,
+        quiet_apart: crate::ids::IdMap::default(),
+    };
+    let at = super::ConvAt {
+        depth,
+        mode: super::ConvMode::Full,
+        origin: crate::ids::Origin::CHECKER,
+    };
+    let found = run.rewritten(At::of(at, 0), value)?;
+    if found.is_some() {
+        run.flush()?;
+    }
+    Ok(found)
+}
 
 impl<'r> Conversion<'_, 'r> {
     /// `value` read once by a rule whose left side it matches, or `None`
     /// where it is no call of a head that has rules, or matches none.
+    ///
+    /// # Cost
+    ///
+    /// One force of the value, and for each rule at its head one walk of
+    /// the pattern against it, each repeated parameter compared in full;
+    /// one evaluation of the right side that matched.
     pub(super) fn rewritten(
         &mut self,
         at: At,
@@ -23,12 +78,7 @@ impl<'r> Conversion<'_, 'r> {
         let Some((head, _)) = written.call() else {
             return Ok(None);
         };
-        let (signature, store) = (self.cx.signature(), self.cx.store());
-        if !has_rules(signature, store, head) {
-            return Ok(None);
-        }
-        let rules = rules_for(signature, store, head, None);
-        for rule in rules {
+        for rule in self.cx.rules_at(head) {
             let mut bound: Vec<Option<Value<'r>>> = vec![None; rule.binders as usize];
             if !self.matches(at, &rule, rule.lhs, &written, &mut bound)? {
                 continue;
@@ -68,7 +118,10 @@ impl<'r> Conversion<'_, 'r> {
                 Some(earlier) => self.converts(at, &earlier, value),
             };
         }
-        let value = force_at_with(self.cx, *value, at.rec, Unfolding::No)?;
+        let value = written(
+            self.cx,
+            force_at_with(self.cx, *value, at.rec, Unfolding::No)?,
+        );
         match node {
             Term::Nat(_) => {
                 let literal = eval_at(self.cx, &Env::empty(), pattern, at.rec)?;
@@ -99,4 +152,28 @@ impl<'r> Conversion<'_, 'r> {
             _ => Ok(false),
         }
     }
+}
+
+/// A value as a pattern reads it: a closed `Natural` is `.Zero`, or
+/// `.Successor` of the number before it (`lang.md` 2.11), so a pattern of
+/// either matches a literal. Any other value is as it stands.
+///
+/// # Cost
+///
+/// For a number, one subtraction and one value made.
+fn written<'r>(cx: &crate::eval::Cx<'r>, value: Value<'r>) -> Value<'r> {
+    let Value::Nat(number) = value else {
+        return value;
+    };
+    let builtins = cx.signature().builtins();
+    let found = match crate::nat::pred(number.get()) {
+        None => builtins
+            .ctor(Known::PreludeNaturalZero)
+            .map(|zero| Value::Ctor(zero, cx.region().run(Vec::new()))),
+        Some(before) => builtins.ctor(Known::PreludeNaturalSuccessor).map(|succ| {
+            let before = Value::Nat(cx.region().nat(before));
+            Value::Ctor(succ, cx.region().run(vec![before]))
+        }),
+    };
+    found.unwrap_or(value)
 }

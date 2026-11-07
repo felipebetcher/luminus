@@ -9,7 +9,6 @@ std/prelude.lus
   congruence: erased
   cast: not erased
   congruence_with: erased
-  cast_with: not erased
   Computes: erased
   Option: erased
   Result: erased

@@ -427,3 +427,19 @@ fn a_hole_in_a_lambda_that_names_a_field_of_a_local_mentions_that_field() {
         Vec::new()
     );
 }
+
+#[test]
+fn a_lambda_that_runs_and_gives_a_proposition_captures_no_fact_of_its_thread() {
+    // `lang.md` 2.5: a lambda that runs acts at the view of the thread that
+    // calls it, so it captures by the rules for the rest even where it gives
+    // a proposition. The checker reports LUS4028; the kernel refuses the
+    // core it wrote all the same.
+    let text = &lus_testkit::program!(
+        "a_lambda_that_runs_and_gives_a_proposition_captures_no_fact_of_its_thread"
+    );
+    let names = ["runs"];
+    assert_eq!(
+        kernel_says_past("runs", text, &names, &|_, _, _| {}, &["LUS4028"]),
+        vec![("runs".to_string(), Why::Subjective)]
+    );
+}
