@@ -7159,6 +7159,10 @@ impl<'s, 'r> Ctx<'s, 'r> {
     /// Whether a spelling was noted at this place, and drops it when `drop`
     /// is true: a claim written whole by name is one error, not one for each
     /// name inside it.
+    ///
+    /// # Cost
+    ///
+    /// A scan of the spellings noted, and with `drop` a second one.
     pub(crate) fn spelled_at(&mut self, at: lus_diag::span::Loc, drop: bool) -> bool {
         let found = self.spellings.iter().any(|diagnostic| diagnostic.loc == at);
         if drop {
@@ -7169,6 +7173,10 @@ impl<'s, 'r> Ctx<'s, 'r> {
 
     /// The spelling noted at this place, taken off the list: the whole of
     /// what it stands in is the error instead.
+    ///
+    /// # Cost
+    ///
+    /// Two scans of the spellings noted.
     pub(crate) fn take_spelling_at(
         &mut self,
         at: lus_diag::span::Loc,
@@ -7185,6 +7193,10 @@ impl<'s, 'r> Ctx<'s, 'r> {
     /// The spellings noted since the last call, each once, in the order of
     /// the text. A definition elaborated twice notes them twice; two
     /// different errors at one place are two.
+    ///
+    /// # Cost
+    ///
+    /// A sort of the spellings noted, by place, code and message.
     pub(crate) fn take_spellings(&mut self) -> Vec<lus_diag::diagnostic::Diagnostic> {
         let mut taken = std::mem::take(&mut self.spellings);
         taken.sort_by(|one, other| {

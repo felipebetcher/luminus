@@ -179,6 +179,13 @@ pub fn unapplied<'r>(
 
 /// [`unapplied`] of a global named `name` in the source.
 ///
+/// # Cost
+///
+/// Two reads of function types and a copy of their telescopes, then the
+/// lambda: a call made by the checker as its body
+/// ([`crate::call::apply_named`]), one check of its result against the
+/// expected one, and a look at each binder the name's call writes.
+///
 /// # Called by
 ///
 /// [`unapplied`], `crate::numbers::spelled_lambda`.

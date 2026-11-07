@@ -389,10 +389,12 @@ fn an_implicit_field_given_by_name_is_taken() {
     assert_eq!(out.codes(), Vec::<String>::new());
     // Nothing gives the binding a type, so `k` is written where nothing
     // else finds it (`lang.md` 2.3), and the field written by name keeps
-    // the term the source wrote.
+    // the term the source wrote. The type of the binding is met after that
+    // field, which its index names (`lang.md` 3.4), so it reads the index
+    // computed.
     assert_eq!(
         out.dump,
-        "x : NaturalAtMost(0, Successor(0))\nx = LessOrEqualStep(0, Zero, LessOrEqualReflexive(0))\n"
+        "x : NaturalAtMost(0, 1)\nx = LessOrEqualStep(0, Zero, LessOrEqualReflexive(0))\n"
     );
 }
 
