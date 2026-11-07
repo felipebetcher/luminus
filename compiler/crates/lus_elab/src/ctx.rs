@@ -4676,6 +4676,10 @@ impl<'s, 'r> Ctx<'s, 'r> {
         asked_by: Option<AskedBy>,
     ) -> Elab<'r, (TermId, Value<'r>)> {
         let decides = self.proves_a_proposition(ty);
+        // A `_` whose type waits on an unknown is classified at the end of
+        // the definition, once its type is known (`lang.md` 3.1, "When"):
+        // its scope is read here, where it stands.
+        let later = !decides && crate::holes::waits_on_unknown(&self.cx, ty);
         if decides {
             // A problem that names two tokens reads the fact of the pair
             // (`lang.md` 4.6). A goal of a function type names what it is
@@ -4692,7 +4696,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
         let made = self.fresh_meta(ty, origin);
         self.set_position(was);
         let (term, value) = made?;
-        self.note_hole_site(&value, Some(ty), origin, asked_by, decides);
+        self.note_hole_site(&value, Some(ty), origin, asked_by, decides, later);
         if decides {
             self.decide_in_place(&value, ty, origin)?;
         }
@@ -4793,7 +4797,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             if let Some((_, made)) = ctx.hole_under_parameters(ty, origin, None)? {
                 return ctx.unify(origin, value, &made);
             }
-            ctx.note_hole_site(value, Some(ty), origin, None, true);
+            ctx.note_hole_site(value, Some(ty), origin, None, true, false);
             ctx.decide_in_place(value, ty, origin)
         })
     }
@@ -4869,6 +4873,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
         origin: Origin,
         asked_by: Option<AskedBy>,
         decides: bool,
+        later: bool,
     ) {
         if let Value::Flex(meta, _) = value {
             if decides {
@@ -4886,7 +4891,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             {
                 self.cx.metas_mut().set_closed(*meta, closed);
             }
-            let mut site = self.site_here(&abstraction, origin, decides, goal);
+            let mut site = self.site_here(&abstraction, origin, decides || later, goal);
             site.meta = Some(*meta);
             site.asked_by = asked_by;
             self.hole_sites.push(site);
@@ -6426,6 +6431,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
     /// is left.
     fn decide_holes(&mut self) -> Elab<'r, ()> {
         self.holes_decided = true;
+        self.classify_late_holes();
         let base = self.meta_base;
         let first_hole = self.found_holes.len();
         let Ctx {
@@ -6489,6 +6495,36 @@ impl<'s, 'r> Ctx<'s, 'r> {
             return Err(ElabError::Hole(at));
         }
         end_error(ended)
+    }
+
+    /// Marks erased every `_` of the definition still open whose type is a
+    /// goal the checker decides now that unification has fixed it, so it is
+    /// decided with the rest (`lang.md` 3.1, "When"): a proof is erased
+    /// wherever it is written (section 3).
+    ///
+    /// # Cost
+    ///
+    /// One [`crate::holes::decides_a_hole`] for each `_` of the definition
+    /// that is open and not erased.
+    fn classify_late_holes(&mut self) {
+        let metas: Vec<MetaId> = self.sites().iter().filter_map(|site| site.1.meta).collect();
+        for site in metas {
+            // A `_` may have been made one with an unknown the call made for
+            // its binder: that unknown is the hole now.
+            let meta = match lus_core::eval::force(&self.cx, Value::Flex(site, Spine::new())) {
+                Ok(Value::Flex(meta, _)) => meta,
+                _ => continue,
+            };
+            let open = !self.cx.metas().is_solved(meta)
+                && self.cx.metas().mode(meta) == Some(MetaMode::Runtime);
+            let Some(ty) = self.cx.metas().ty(meta).cloned().filter(|_| open) else {
+                continue;
+            };
+            if self.proves_a_proposition(&ty) {
+                self.cx.metas_mut().set_erased(meta);
+                self.unifier.note_searched(meta);
+            }
+        }
     }
 
     /// The error of the first cast of `lang.md` 3.4 that stands before a place

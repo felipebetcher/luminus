@@ -2171,6 +2171,16 @@ impl Translation {
                         [a, b] if id == builtins.global(Known::PreludeSub) => {
                             return self.sub(kernel, a, b);
                         }
+                        // `natural_difference(a, b, fits)` is `a - b`, and
+                        // `fits` says `b <= a`: one fact of what is being
+                        // read, stated where it is met (`lang.md` 3.1).
+                        [a, b, _] if id == builtins.global(Known::PreludeExactSub) => {
+                            let a = self.term(kernel, a)?;
+                            let b = self.term(kernel, b)?;
+                            let difference = a.minus(&b);
+                            self.problem.facts.push(difference.clone());
+                            return Ok(difference);
+                        }
                         [of] if id == builtins.global(Known::PreludeHalf) => {
                             return self.half(kernel, of);
                         }
@@ -3588,10 +3598,11 @@ fn floor_div(value: &BigInt, by: &BigInt) -> BigInt {
 /// by its rule whatever body the function has. Where no rule fits it, it is
 /// read through its body where that reduces, and is one atom where it is
 /// stuck.
-fn rule_heads(builtins: &lus_core::signature::Builtins) -> [Option<GlobalId>; 14] {
+fn rule_heads(builtins: &lus_core::signature::Builtins) -> [Option<GlobalId>; 15] {
     [
         builtins.global(Known::PreludeAdd),
         builtins.global(Known::PreludeSub),
+        builtins.global(Known::PreludeExactSub),
         builtins.global(Known::PreludeHalf),
         builtins.global(Known::PreludeMul),
         builtins.global(Known::PreludeDiv),

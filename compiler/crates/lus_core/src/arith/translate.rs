@@ -56,6 +56,7 @@ use crate::region::Region;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::arith::certificate::{Certificate, EndAt, FactRef};
+use crate::arith::goal::{Head as GoalHead, Order, goal_head};
 use crate::arith::linear::{BigInt, Linear, Unknown, gcd};
 use crate::arith::problem::{Guarded, Problem};
 use crate::arith::rational::Rational;
@@ -996,78 +997,60 @@ impl<'a, 'r> Translation<'a, 'r> {
     }
 
     /// The proposition a type states, or `None` when it is not of a goal form.
-    ///
-    /// The head is read twice, as `lang.md` 3.1 states the forms: `Not` is a
-    /// definition whose body is a function type, so it is gone once anything
-    /// is unfolded, and so are the orders, which are definitions by cases or
-    /// by recursion and are read one call at a time; while `Equal` is a
-    /// definition whose body is the type former, so only the forced head
-    /// names it.
+    /// Its head is read as [`goal_head`] reads it, before each step of
+    /// computing it (`lang.md` 3.1).
     fn read_prop(
         &mut self,
         cx: &mut Cx<'r>,
         ty: &Value<'r>,
     ) -> Result<Option<Read<'r>>, CoreError> {
         // `Not(Not(P))` is read as `P`: every proposition read here is
-        // decidable, so the two say the same (`lang.md` 3.1). A `Not` is found
-        // through the calls that compute to it ([`negated_of`]).
+        // decidable, so the two say the same (`lang.md` 3.1).
         let mut negated = false;
-        let mut inner = *ty;
+        let mut inner = goal_head(cx, ty)?;
         for _ in 0..MAX_DEPTH {
-            match negated_of(cx, &self.builtins, &inner)? {
-                Some(only) => {
-                    negated = !negated;
-                    inner = only;
+            let GoalHead::Not(only) = inner else {
+                break;
+            };
+            negated = !negated;
+            inner = goal_head(cx, &only)?;
+        }
+        let prop = match inner {
+            GoalHead::Order(order, left, right) => match order {
+                Order::NaturalLessOrEqual => Prop::Le(left, right),
+                // `NaturalLess(a, b)` is `NaturalLessOrEqual(.Successor(a), b)`.
+                Order::NaturalLess => {
+                    let Some(successor) = self.builtins.ctor(Known::PreludeNatCtorSucc) else {
+                        return Ok(None);
+                    };
+                    let after = Value::Ctor(successor, cx.region().run(vec![left]));
+                    Prop::Le(after, right)
                 }
-                None => break,
+                Order::IntegerLessOrEqual => Prop::IntLe(left, right),
+                Order::IntegerLess => Prop::IntLt(left, right),
+                Order::PartLessOrEqual => Prop::PartLe(left, right),
+                Order::PartLess => Prop::PartLt(left, right),
+            },
+            GoalHead::Computed(Value::TypeCon(id, args))
+                if self.builtins.type_con(Known::PreludeEq) == Some(id) =>
+            {
+                let [ty, left, right] = args.as_ref() else {
+                    return Ok(None);
+                };
+                let (left, right) = (*left, *right);
+                if is_nat(cx, &self.builtins, ty)? {
+                    Prop::Eq(left, right)
+                } else if is_int(cx, &self.builtins, ty)? {
+                    Prop::IntEq(left, right)
+                } else if is_part(cx, &self.builtins, ty)? {
+                    Prop::PartEq(left, right)
+                } else {
+                    return Ok(None);
+                }
             }
-        }
-        // `NaturalLessOrEqual` is a definition by recursion on its arguments,
-        // so it is read before anything unfolds it (`lang.md` 2.11).
-        if let Some((left, right)) = nat_order(cx, &inner)? {
-            let prop = Prop::Le(left, right);
-            return Ok(Some(Read { prop, negated }));
-        }
-        // The orders of `Integer` are definitions by cases on their arguments,
-        // so they are read before anything unfolds them.
-        if let Some((strict, left, right)) = int_order(cx, &inner)? {
-            let prop = match strict {
-                true => Prop::IntLt(left, right),
-                false => Prop::IntLe(left, right),
-            };
-            return Ok(Some(Read { prop, negated }));
-        }
-        // The orders of parts are definitions by cross products, so they
-        // are read before anything unfolds them, wherever a call unfolds to
-        // one.
-        if let Some((strict, left, right)) = part_order(cx, &inner)? {
-            let prop = match strict {
-                true => Prop::PartLt(left, right),
-                false => Prop::PartLe(left, right),
-            };
-            return Ok(Some(Read { prop, negated }));
-        }
-        let forced = force_at(cx, inner, 0)?;
-        let Value::TypeCon(id, args) = forced else {
-            return Ok(None);
+            _ => return Ok(None),
         };
-        if self.builtins.type_con(Known::PreludeEq) == Some(id)
-            && let [ty, left, right] = args.as_ref()
-        {
-            if is_nat(cx, &self.builtins, ty)? {
-                let prop = Prop::Eq(*left, *right);
-                return Ok(Some(Read { prop, negated }));
-            }
-            if is_int(cx, &self.builtins, ty)? {
-                let prop = Prop::IntEq(*left, *right);
-                return Ok(Some(Read { prop, negated }));
-            }
-            if is_part(cx, &self.builtins, ty)? {
-                let prop = Prop::PartEq(*left, *right);
-                return Ok(Some(Read { prop, negated }));
-            }
-        }
-        Ok(None)
+        Ok(Some(Read { prop, negated }))
     }
 
     /// Puts what the proposition says into the problem.
@@ -1271,6 +1254,11 @@ impl<'a, 'r> Translation<'a, 'r> {
                         jobs.push(Job::Read(right));
                         jobs.push(Job::Read(left));
                     }
+                    Shape::Exact(left, right) => {
+                        jobs.push(Job::Exact);
+                        jobs.push(Job::Read(right));
+                        jobs.push(Job::Read(left));
+                    }
                     Shape::Half(inner) => {
                         let args = vec![inner];
                         jobs.push(Job::Half(value, args));
@@ -1441,6 +1429,15 @@ impl<'a, 'r> Translation<'a, 'r> {
                     let right = done.pop().ok_or(CoreError::Malformed)?;
                     let left = done.pop().ok_or(CoreError::Malformed)?;
                     done.push(left.add(&right));
+                }
+                // `natural_difference(a, b, fits)` is `a - b`, and `fits`
+                // states `a - b >= 0` of what is being read (`lang.md` 3.1).
+                Job::Exact => {
+                    let right = done.pop().ok_or(CoreError::Malformed)?;
+                    let left = done.pop().ok_or(CoreError::Malformed)?;
+                    let difference = minus(&left, &right);
+                    self.fact(difference.clone());
+                    done.push(difference);
                 }
                 Job::Sub(call, args) => {
                     let right = done.pop().ok_or(CoreError::Malformed)?;
@@ -2066,6 +2063,9 @@ enum Job<'r> {
     ReadInt(Value<'r>),
     /// Take two terms and leave the first less the second, not truncated.
     Minus,
+    /// The same for a `natural_difference`, whose proof states that the
+    /// difference is at least zero.
+    Exact,
     /// Take one term and multiply it by this number.
     Scale(BigInt),
     /// Take what this `natural_total_quotient` or `natural_total_remainder` call divides, name the quotient by
@@ -2270,6 +2270,9 @@ enum Shape<'r> {
     Add(Value<'r>, Value<'r>),
     /// `truncated_difference(a, b)`, which truncates at zero.
     Sub(Value<'r>, Value<'r>),
+    /// `natural_difference(a, b, fits)`, which is `a - b` exactly: `fits`
+    /// says `b <= a`.
+    Exact(Value<'r>, Value<'r>),
     /// `half(t)`.
     Half(Value<'r>),
     /// `size(Array(T, n))`: the call, then `T` and `n`.
@@ -2408,6 +2411,7 @@ fn named_in_the_table(builtins: &Builtins, id: GlobalId) -> bool {
     [
         builtins.global(Known::PreludeAdd),
         builtins.global(Known::PreludeSub),
+        builtins.global(Known::PreludeExactSub),
         builtins.global(Known::PreludeHalf),
         builtins.global(Known::PreludePow2),
         builtins.global(Known::PreludeMul),
@@ -2484,6 +2488,7 @@ fn one_step<'r>(cx: &Cx<'r>, value: &Value<'r>) -> Result<Option<Value<'r>>, Cor
     let named = [
         builtins.global(Known::PreludeAdd),
         builtins.global(Known::PreludeSub),
+        builtins.global(Known::PreludeExactSub),
         builtins.global(Known::PreludeHalf),
         builtins.global(Known::PreludePow2),
         builtins.global(Known::PreludeMul),
@@ -2576,6 +2581,11 @@ fn shape_by_head<'r>(
             && let [left, right] = args.as_ref()
         {
             return Ok(Some(Shape::Sub(*left, *right)));
+        }
+        if builtins.global(Known::PreludeExactSub) == Some(id)
+            && let [left, right, _] = args.as_ref()
+        {
+            return Ok(Some(Shape::Exact(*left, *right)));
         }
         if builtins.global(Known::PreludeHalf) == Some(id)
             && let [only] = args.as_ref()
@@ -2984,214 +2994,6 @@ fn is_nat<'r>(cx: &Cx<'r>, builtins: &Builtins, ty: &Value<'r>) -> Result<bool, 
     })
 }
 
-/// The two sides of `NaturalLessOrEqual(a, b)`, when the type is that call or a
-/// call that unfolds to it. `None` for any other type.
-///
-/// `NaturalLessOrEqual` is a definition by recursion on `a`, then on `b` (`lang.md`
-/// 2.11), so a forced one at an open `a` is a `match` that names nothing, and
-/// one at closed numbers is `Unit` or `Empty`. The call is read where it
-/// stands instead. `NaturalLess(a, b)` is read by its own head as
-/// `NaturalLessOrEqual(.Successor(a), b)`, which is what one step of it gives: at two
-/// closed numbers that step computes the order itself, to `Unit` or
-/// `Empty`, and would leave no call to read (`lang.md` 2.11).
-/// `FixedIntegerLess(sign, width, x, y)` of `fixed_integers.lus` at an unsigned type reaches
-/// one of the two in a few steps.
-///
-/// # Cost
-///
-/// As [`int_order`]: at most `MAX_DEPTH` calls unfolded one at a time.
-///
-/// # Called by
-///
-/// [`Translation::read_prop`], `lus_elab::holes::goal_kind`,
-/// `lus_elab::holes::shape_of`, and the readers of the elaborator that look
-/// for a bound of a natural number.
-pub fn nat_order<'r>(
-    cx: &Cx<'r>,
-    ty: &Value<'r>,
-) -> Result<Option<(Value<'r>, Value<'r>)>, CoreError> {
-    let builtins = *cx.signature().builtins();
-    let orders = (
-        builtins.global(Known::PreludeLe),
-        builtins.global(Known::PreludeLt),
-    );
-    let Some((strict, left, right)) = order_call(cx, ty, orders)? else {
-        return Ok(None);
-    };
-    if !strict {
-        return Ok(Some((left, right)));
-    }
-    let Some(successor) = builtins.ctor(Known::PreludeNatCtorSucc) else {
-        return Ok(None);
-    };
-    let after = Value::Ctor(successor, cx.region().run(vec![left]));
-    Ok(Some((after, right)))
-}
-
-/// The two sides of `FixedIntegerLessOrEqual(x, y)` or `FixedIntegerLess(x, y)`, with true for the strict
-/// one, when the type is one of the two or is a call that unfolds to one.
-/// `None` for any other type.
-///
-/// Both are definitions by cases on `x` and `y` (`lang.md` 2.11), so a
-/// forced one is a `match` on a variable and names neither. The type is
-/// unfolded one call at a time instead, until the call is one of the two:
-/// `FixedIntegerLess(sign, width, a, b)` of `fixed_integers.lus` at a signed type is
-/// `FixedIntegerLess(integer(a), integer(b))` after one step.
-///
-/// # Cost
-///
-/// One [`force_at_with`] without unfolding. Then it unfolds one call at a time,
-/// one more [`force_at_with`] each, until the call is `FixedIntegerLessOrEqual` or `FixedIntegerLess` or the
-/// type stops unfolding: at most `MAX_DEPTH` steps, past which it gives
-/// `TooDeep`.
-///
-/// # Called by
-///
-/// [`Translation::read_prop`], `lus_elab::holes::shape_of`.
-pub fn int_order<'r>(
-    cx: &Cx<'r>,
-    ty: &Value<'r>,
-) -> Result<Option<(bool, Value<'r>, Value<'r>)>, CoreError> {
-    let builtins = *cx.signature().builtins();
-    let orders = (
-        builtins.global(Known::PreludeIntLe),
-        builtins.global(Known::PreludeIntLt),
-    );
-    order_call(cx, ty, orders)
-}
-
-/// The two sides of `PartLessOrEqual(p, q)` or `PartLess(p, q)`, with true for the
-/// strict one, when the type is one of the two or is a call that unfolds to
-/// one: the order of parts is read where its call stands, before it unfolds
-/// to its cross products (`lang.md` 3.1). `rules.Invariant(.Some(value = 1))`,
-/// whose field is a function that gives `PartLessOrEqual(p, 1)` on `.Some(value =
-/// p)`, is `PartLessOrEqual(1, 1)` after the steps that apply it.
-///
-/// # Cost
-///
-/// As [`int_order`]: at most `MAX_DEPTH` calls unfolded one at a time.
-///
-/// # Called by
-///
-/// [`Translation::read_prop`].
-pub fn part_order<'r>(
-    cx: &Cx<'r>,
-    ty: &Value<'r>,
-) -> Result<Option<(bool, Value<'r>, Value<'r>)>, CoreError> {
-    let builtins = *cx.signature().builtins();
-    let orders = (
-        builtins.global(Known::MemoryPartLe),
-        builtins.global(Known::MemoryPartLt),
-    );
-    order_call(cx, ty, orders)
-}
-
-/// The two sides of a call of `less_or_equal` or of `less`, with true for `less`, when the
-/// type unfolds to one, one call at a time.
-///
-/// # Cost
-///
-/// One [`force_at_with`] without unfolding, then one more for each call
-/// unfolded: at most `MAX_DEPTH`, past which it gives `TooDeep`.
-///
-/// Another order of the table is where the walk stops: unfolding it only
-/// leads into its own cases, and `NaturalLessOrEqual` of two closed numbers would
-/// recurse once for each unit of the smaller.
-///
-/// # Called by
-///
-/// [`nat_order`], [`int_order`], [`part_order`].
-fn order_call<'r>(
-    cx: &Cx<'r>,
-    ty: &Value<'r>,
-    (le, lt): (Option<GlobalId>, Option<GlobalId>),
-) -> Result<Option<(bool, Value<'r>, Value<'r>)>, CoreError> {
-    if le.is_none() && lt.is_none() {
-        return Ok(None);
-    }
-    let builtins = *cx.signature().builtins();
-    let others = [
-        builtins.global(Known::PreludeLe),
-        builtins.global(Known::PreludeIntLe),
-        builtins.global(Known::PreludeIntLt),
-        builtins.global(Known::MemoryPartLe),
-        builtins.global(Known::MemoryPartLt),
-    ];
-    let mut at = force_at_with(cx, *ty, 0, Unfolding::No)?;
-    for _ in 0..MAX_DEPTH {
-        if let Some((id, args)) = global_call(cx.region(), &at) {
-            if let [left, right] = args.as_ref() {
-                if le == Some(id) {
-                    return Ok(Some((false, *left, *right)));
-                }
-                if lt == Some(id) {
-                    return Ok(Some((true, *left, *right)));
-                }
-            }
-            if others.contains(&Some(id)) {
-                return Ok(None);
-            }
-        }
-        let Value::Unfold(_, _, work) = &at else {
-            return Ok(None);
-        };
-        at = force_at_with(cx, work.get(cx, 0)?, 0, Unfolding::No)?;
-    }
-    Err(CoreError::TooDeep)
-}
-
-/// The `P` of a type that is `Not(P)` as written, or a call that computes
-/// to `Not(P)`: a proposition whose head is no goal form is computed one
-/// call at a time, and read as soon as its head is one (`lang.md` 3.1). So
-/// the `Misses(.Sum, a, b)` an `.Error` of `checked_sum` carries is
-/// `Not(Fits(.Sum, a, b))` on an unsigned type. A call of an order of `Integer`
-/// or of parts is a goal form where it stands, and is read there as no
-/// `Not`. `None` where no `Not` stands.
-///
-/// # Cost
-///
-/// As [`order_call`]: one [`force_at_with`] without unfolding, then one more
-/// for each call unfolded, at most `MAX_DEPTH`, past which it gives
-/// `TooDeep`.
-///
-/// # Called by
-///
-/// [`Translation::read_prop`], `why_not`.
-fn negated_of<'r>(
-    cx: &Cx<'r>,
-    builtins: &Builtins,
-    ty: &Value<'r>,
-) -> Result<Option<Value<'r>>, CoreError> {
-    let Some(not) = builtins.global(Known::PreludeNot) else {
-        return Ok(None);
-    };
-    let orders = [
-        builtins.global(Known::PreludeIntLe),
-        builtins.global(Known::PreludeIntLt),
-        builtins.global(Known::MemoryPartLe),
-        builtins.global(Known::MemoryPartLt),
-    ];
-    let mut at = force_at_with(cx, *ty, 0, Unfolding::No)?;
-    for _ in 0..MAX_DEPTH {
-        if let Some((id, args)) = global_call(cx.region(), &at) {
-            if id == not {
-                return Ok(match args.as_ref() {
-                    [only] => Some(*only),
-                    _ => None,
-                });
-            }
-            if orders.contains(&Some(id)) {
-                return Ok(None);
-            }
-        }
-        let Value::Unfold(_, _, work) = &at else {
-            return Ok(None);
-        };
-        at = force_at_with(cx, work.get(cx, 0)?, 0, Unfolding::No)?;
-    }
-    Err(CoreError::TooDeep)
-}
-
 /// True when this type is `Integer` of the prelude, whose equations decided
 /// arithmetic reads (`lang.md` 3.1).
 ///
@@ -3257,12 +3059,8 @@ fn array_parts<'r>(
 /// A global applied to its arguments, whether it has a body to unfold or not.
 /// A global applied to nothing gives an empty list.
 fn global_call<'r>(region: &'r Region, value: &Value<'r>) -> Option<(GlobalId, Args<'r>)> {
-    let (id, spine) = match value {
-        Value::Rigid(Head::Global(id), spine) => (*id, spine),
-        Value::Unfold(UnfoldHead::Global(id), spine, _) => (*id, spine),
-        _ => return None,
-    };
-    let args = match spine.as_slice() {
+    let (id, spine) = value.global_spine()?;
+    let args = match spine {
         [] => region.run(Vec::new()),
         [Elim::App(args)] => Args::clone(args),
         // A projection or a `match` on the result is another term, and the
@@ -3274,9 +3072,9 @@ fn global_call<'r>(region: &'r Region, value: &Value<'r>) -> Option<(GlobalId, A
 
 /// Why a type is not of a goal form, in a sentence that needs no name.
 fn why_not<'r>(cx: &mut Cx<'r>, builtins: &Builtins, ty: &Value<'r>) -> Result<String, CoreError> {
-    let (negated, inner) = match negated_of(cx, builtins, ty)? {
-        Some(only) => (true, only),
-        None => (false, *ty),
+    let (negated, inner) = match goal_head(cx, ty)? {
+        GoalHead::Not(only) => (true, only),
+        _ => (false, *ty),
     };
     let forced = force_at(cx, inner, 0)?;
     let at_another_type = matches!(

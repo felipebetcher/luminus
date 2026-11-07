@@ -750,7 +750,7 @@ fn depth_at_most<'r>(
     };
     // `NaturalLessOrEqual` is a definition by recursion, read where its call
     // stands; `NaturalLess` reaches it in one step (`lang.md` 2.11).
-    let Some((left, bound)) = crate::arith::translate::nat_order(cx, value)? else {
+    let Some((left, bound)) = crate::arith::goal::natural_at_most(cx, value)? else {
         return Ok(None);
     };
     let (left, bound) = (&left, &bound);

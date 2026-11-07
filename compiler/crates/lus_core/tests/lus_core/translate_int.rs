@@ -11,10 +11,11 @@
 //! is never below zero, so what is checked first is how a term of type `Integer`
 //! is written with such unknowns.
 
+use lus_core::arith::goal::{Head, Order, goal_head};
 use lus_core::arith::linear::{BigInt, Linear, Unknown};
 use lus_core::arith::problem::Guarded;
 use lus_core::arith::rational::Rational;
-use lus_core::arith::translate::{Kind, Translated, int_order, translate};
+use lus_core::arith::translate::{Kind, Translated, translate};
 use lus_core::error::CoreError;
 use lus_core::eval::{Cx, eval};
 use lus_core::ids::{CtorId, GlobalId, Lvl, Mark, TermId, TypeConId};
@@ -701,10 +702,13 @@ fn an_order_of_int_is_read_through_the_definition_that_gives_it() {
     let (cx, _) = f.take_cx(&region);
     let goal = value(&cx, goal, 2);
     // `FixedIntegerLess(a, b)` is `FixedIntegerLess(integer(a), integer(b))` after one step.
-    let Some((strict, _, _)) = ok(int_order(&cx, &goal)) else {
-        panic!("the definition was not read as an order of `Integer`");
-    };
-    assert!(strict);
+    assert!(
+        matches!(
+            ok(goal_head(&cx, &goal)),
+            Head::Order(Order::IntegerLess, ..)
+        ),
+        "the definition was not read as an order of `Integer`"
+    );
 }
 
 #[test]
@@ -720,7 +724,10 @@ fn a_type_that_is_no_order_of_int_is_not_read_as_one() {
     let (cx, _) = f.take_cx(&region);
     for ty in [le, same] {
         let ty = value(&cx, ty, 2);
-        assert!(ok(int_order(&cx, &ty)).is_none());
+        assert!(!matches!(
+            ok(goal_head(&cx, &ty)),
+            Head::Order(Order::IntegerLess | Order::IntegerLessOrEqual, ..)
+        ));
     }
 }
 

@@ -13,12 +13,11 @@
 //! negates with its two cases swapped. The decision's type is `Decision(P)`
 //! with `P` as written.
 
+use lus_core::arith::goal::{Decision, Entry as GoalEntry};
 use lus_core::error::CoreError;
-use lus_core::eval::{Unfolding, force_at_with};
 use lus_core::ids::{GlobalId, Origin, TermId};
 use lus_core::library::Known;
-use lus_core::region::Thin;
-use lus_core::value::{Args, Elim, Head, UnfoldHead, Value};
+use lus_core::value::Value;
 use lus_diag::codes;
 use lus_diag::diagnostic::Diagnostic;
 use lus_syntax::ast::{Arg, Expr, ExprId, Range};
@@ -63,7 +62,7 @@ pub(crate) fn form<'r>(
     crate::numbers::spelled_decide(ctx, expr, arg.value);
     let value = ctx.eval(claim)?;
     let origin = ctx.origin_of_expr(expr);
-    let Some(made) = decided(ctx, &value, origin, 0)? else {
+    let Some(made) = decided(ctx, &value, origin)? else {
         let names = ctx.names();
         let shown = ctx.show(&value, &names);
         let loc = ctx.expr_loc(arg.value);
@@ -102,232 +101,59 @@ pub(crate) fn is_form<'r>(ctx: &mut Ctx<'_, 'r>, head: ExprId) -> bool {
 ///
 /// # Cost
 ///
-/// One force of the head for each step of computing the claim, at most 64,
-/// and one call of the entry, or one for each `Not` around it.
+/// One [`lus_core::arith::goal::decision`] of the claim, and one call of the
+/// entry, or one for each `Not` around it.
 ///
 /// # Called by
 ///
-/// [`form`], `crate::holes`, which decides a goal of the table this way.
+/// [`form`], `crate::numbers::decided_comparison`.
 pub(crate) fn decided<'r>(
     ctx: &mut Ctx<'_, 'r>,
     claim: &Value<'r>,
     origin: Origin,
-    rec: u32,
 ) -> Elab<'r, Option<Applied<'r>>> {
-    if rec >= 64 {
+    let Some(decision) = lus_core::arith::goal::decision(ctx.cx(), claim)? else {
         return Ok(None);
-    }
-    let builtins = *ctx.cx().signature().builtins();
-    let folded = force_at_with(ctx.cx(), *claim, 0, Unfolding::No)?;
-    if let Some((id, args)) = global_call(&folded)
-        && builtins.global(Known::PreludeNot) == Some(id)
-    {
-        let Some(inner) = args.first().copied() else {
-            return Ok(None);
-        };
-        // The inequality of two integers, of two floats and of two addresses
-        // is one instruction, the inverse of the equality, as `!=` is.
-        if let Some(found) = entry(ctx, &inner, true)? {
-            return call_with_all(ctx, found, origin);
-        }
-        let Some(made) = decided(ctx, &inner, origin, rec + 1)? else {
-            return Ok(None);
-        };
-        let Some(not) = builtins.global(Known::PreludeDecideNot) else {
-            return Ok(None);
-        };
-        let quoted = ctx.quote(&inner)?;
-        let sort = crate::numbers::type_here(ctx, quoted)?;
-        let entries = [
-            ("P", Entry::Term(quoted, sort)),
-            ("decided", Entry::Term(made.term, made.result)),
-        ];
-        return crate::call::apply_named(ctx, not, &entries, origin, "decide_not").map(Some);
-    }
-    if let Some(found) = entry(ctx, &folded, false)? {
-        return call_with_all(ctx, found, origin);
-    }
-    match folded {
-        Value::Unfold(_, _, lazy) => {
-            let next = lazy.get(ctx.cx(), 0)?;
-            decided(ctx, &next, origin, rec + 1)
-        }
-        _ => Ok(None),
-    }
+    };
+    applied(ctx, decision, origin)
 }
 
-/// The claims of the table read by their global head, before it unfolds:
-/// the claim, its entry, and the type of the two operands where the entry
-/// is a ghost function of them alone. `NaturalLess` is read before it
-/// unfolds to `NaturalLessOrEqual`.
-const BY_HEAD: [(Known, Known, Option<Known>); 11] = [
-    (Known::MachineLess, Known::MachineLt, None),
-    (Known::MachineLessEqual, Known::MachineLe, None),
-    (Known::FloatsBefore, Known::FloatsLess, None),
-    (Known::FloatsNotAfter, Known::FloatsLessEqual, None),
-    (Known::FloatsSame, Known::FloatsEqual, None),
-    (
-        Known::PreludeLt,
-        Known::PreludeDecideNaturalLess,
-        Some(Known::PreludeNat),
-    ),
-    (
-        Known::PreludeLe,
-        Known::PreludeDecideNaturalLessOrEqual,
-        Some(Known::PreludeNat),
-    ),
-    (
-        Known::PreludeIntLt,
-        Known::PreludeDecideIntegerLess,
-        Some(Known::PreludeInt),
-    ),
-    (
-        Known::PreludeIntLe,
-        Known::PreludeDecideIntegerLessOrEqual,
-        Some(Known::PreludeInt),
-    ),
-    (
-        Known::MemoryPartLt,
-        Known::MemoryDecidePartLess,
-        Some(Known::MemoryPart),
-    ),
-    (
-        Known::MemoryPartLe,
-        Known::MemoryDecidePartLessOrEqual,
-        Some(Known::MemoryPart),
-    ),
-];
-
-/// The claims under `Not` that one instruction decides, read by their
-/// global head, with that instruction.
-const INVERSE_BY_HEAD: [(Known, Known, Option<Known>); 1] =
-    [(Known::FloatsSame, Known::FloatsNotEqual, None)];
-
-/// An entry of the table and every argument it takes, by position in the
-/// order of its binders.
-struct Found<'r> {
-    /// The entry.
-    known: Known,
-    /// Its arguments.
-    args: Vec<Value<'r>>,
-    /// The type of its last two arguments, the operands, where it is known
-    /// without asking the core.
-    operands: Option<Value<'r>>,
-}
-
-/// The entry that decides `claim` as it stands, with no step of computing
-/// it. With `negated`, the claim stands under `Not`, and the entry is the
-/// instruction that decides `Not` of it, where one does.
-fn entry<'r>(
+/// The term of a decision: the call of its entry, or `decide_not` around the
+/// decision of what a `Not` negates.
+fn applied<'r>(
     ctx: &mut Ctx<'_, 'r>,
-    claim: &Value<'r>,
-    negated: bool,
-) -> Elab<'r, Option<Found<'r>>> {
-    let builtins = *ctx.cx().signature().builtins();
-    let folded = force_at_with(ctx.cx(), *claim, 0, Unfolding::No)?;
-    if let Some((id, args)) = global_call(&folded) {
-        let table: &[(Known, Known, Option<Known>)] = match negated {
-            false => &BY_HEAD,
-            true => &INVERSE_BY_HEAD,
-        };
-        let Some((_, known, operands)) = table
-            .iter()
-            .find(|(head, _, _)| builtins.global(*head) == Some(id))
-            .copied()
-        else {
-            return Ok(None);
-        };
-        let operands = operands
-            .and_then(|number| builtins.type_con(number))
-            .map(|number| Value::TypeCon(number, ctx.cx().region().run(Vec::new())));
-        return Ok(Some(Found {
-            known,
-            args: args.to_vec(),
-            operands,
-        }));
-    }
-    let Value::TypeCon(id, args) = folded else {
+    decision: Decision<'r>,
+    origin: Origin,
+) -> Elab<'r, Option<Applied<'r>>> {
+    let (inner, decision) = match decision {
+        Decision::Entry(found) => return call_with_all(ctx, found, origin),
+        Decision::Not(inner, decision) => (inner, *decision),
+    };
+    let Some(made) = applied(ctx, decision, origin)? else {
         return Ok(None);
     };
-    if builtins.type_con(Known::PreludeEq) != Some(id) {
-        return Ok(None);
-    }
-    let [ty, left, right] = args.as_slice() else {
-        return Ok(None);
-    };
-    // Two addresses are compared by their numbers, one instruction each way.
-    if let Some((pointee, at_left, at_right)) = addresses(ctx, left, right)? {
-        let known = match negated {
-            false => Known::MemoryEqRef,
-            true => Known::MemoryNeRef,
-        };
-        return Ok(Some(Found {
-            known,
-            args: vec![pointee, at_left, at_right],
-            operands: None,
-        }));
-    }
-    let ty = ctx.force(ty)?;
-    if let Some((sign, width)) = lus_core::integer::keys_at(ctx.cx(), &ty, 0)? {
-        let known = match negated {
-            false => Known::MachineEq,
-            true => Known::MachineNe,
-        };
-        return Ok(Some(Found {
-            known,
-            args: vec![sign, width, *left, *right],
-            operands: Some(ty),
-        }));
-    }
-    // The equality of two numbers of the prelude or two parts is a ghost
-    // function by recursion, and `Not` of it is `decide_not` around it.
-    if negated {
-        return Ok(None);
-    }
-    let known = match crate::numbers::number_of(ctx, &ty)? {
-        Some(crate::numbers::Number::Nat) => Known::PreludeEqNat,
-        Some(crate::numbers::Number::Int) => Known::PreludeEqInt,
-        None if crate::numbers::is_part(ctx, &ty) => Known::MemoryDecidePartEqual,
-        None => return Ok(None),
-    };
-    Ok(Some(Found {
-        known,
-        args: vec![*left, *right],
-        operands: Some(ty),
-    }))
-}
-
-/// The type pointed to and the two pointers, where both sides of an
-/// equality are `address(at = p)`.
-fn addresses<'r>(
-    ctx: &mut Ctx<'_, 'r>,
-    left: &Value<'r>,
-    right: &Value<'r>,
-) -> Elab<'r, Option<(Value<'r>, Value<'r>, Value<'r>)>> {
-    let builtins = *ctx.cx().signature().builtins();
-    let Some(address) = builtins.global(Known::MemoryAddress) else {
-        return Ok(None);
-    };
-    let left = force_at_with(ctx.cx(), *left, 0, Unfolding::No)?;
-    let right = force_at_with(ctx.cx(), *right, 0, Unfolding::No)?;
-    let (Some((one, of_left)), Some((other, of_right))) = (global_call(&left), global_call(&right))
+    let Some(not) = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .global(Known::PreludeDecideNot)
     else {
         return Ok(None);
     };
-    if one != address || other != address {
-        return Ok(None);
-    }
-    let ([pointee, at_left], [_, at_right]) = (of_left.as_slice(), of_right.as_slice()) else {
-        return Ok(None);
-    };
-    Ok(Some((*pointee, *at_left, *at_right)))
+    let quoted = ctx.quote(&inner)?;
+    let sort = crate::numbers::type_here(ctx, quoted)?;
+    let entries = [
+        ("P", Entry::Term(quoted, sort)),
+        ("decided", Entry::Term(made.term, made.result)),
+    ];
+    crate::call::apply_named(ctx, not, &entries, origin, "decide_not").map(Some)
 }
 
 /// A call of an entry given every argument, keys and operands, by name in
 /// the order of its binders.
 fn call_with_all<'r>(
     ctx: &mut Ctx<'_, 'r>,
-    found: Found<'r>,
+    found: GoalEntry<'r>,
     origin: Origin,
 ) -> Elab<'r, Option<Applied<'r>>> {
     let builtins = *ctx.cx().signature().builtins();
@@ -371,19 +197,4 @@ fn binder_names<'r>(ctx: &mut Ctx<'_, 'r>, global: GlobalId) -> Elab<'r, Vec<Str
         .iter()
         .map(|binder| ctx.text_of(binder.name))
         .collect())
-}
-
-/// A global applied to its arguments, whether it has a body to unfold or not.
-fn global_call<'r>(value: &Value<'r>) -> Option<(GlobalId, Args<'r>)> {
-    let (id, spine) = match value {
-        Value::Rigid(Head::Global(id), spine) => (*id, spine),
-        Value::Unfold(UnfoldHead::Global(id), spine, _) => (*id, spine),
-        _ => return None,
-    };
-    let args = match spine.as_slice() {
-        [] => Thin::empty(),
-        [Elim::App(args)] => Args::clone(args),
-        _ => return None,
-    };
-    Some((id, args))
 }

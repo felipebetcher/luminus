@@ -457,7 +457,7 @@ fn decided_comparison<'r>(
     let origin = ctx.origin_of_expr(expr);
     let (claimed, _) = claim(ctx, expr)?;
     let value = ctx.eval(claimed)?;
-    let Some(made) = crate::decide::decided(ctx, &value, origin, 0)? else {
+    let Some(made) = crate::decide::decided(ctx, &value, origin)? else {
         return Ok(None);
     };
     let builtins = *ctx.cx().signature().builtins();
@@ -953,6 +953,15 @@ fn number_of_operands<'r>(
             return Ok(number);
         }
     }
+    // Under a claim, operands that are all literals are numbers: `Natural`,
+    // or `Integer` where one is negative (`lang.md` 2.11, 2.12).
+    if claim
+        && let Some(negative) = operands.iter().try_fold(false, |negative, operand| {
+            literal_leaves(ctx, operand.expr, 0).map(|one| negative || one)
+        })
+    {
+        return Ok(if negative { Number::Int } else { Number::Nat });
+    }
     // Nothing has a type: the operand is read alone, which says so.
     let lhs = operands.first().map_or(expr, |operand| operand.expr);
     let read = crate::expr::infer(ctx, lhs)?;
@@ -1172,6 +1181,31 @@ fn untyped_claim<'r>(
             negated(ctx, same, origin)
         }
         _ => Err(ElabError::Core(CoreError::Malformed)),
+    }
+}
+
+/// Whether every leaf of an operand is a literal, through operators of
+/// arithmetic and blocks that only group, and whether one is negative.
+/// `None` where a leaf is no literal.
+fn literal_leaves<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId, rec: u32) -> Option<bool> {
+    if rec >= lus_core::error::MAX_DEPTH {
+        return None;
+    }
+    match ctx.expr(expr) {
+        Expr::Number(_) => Some(false),
+        Expr::Negative(_) => Some(true),
+        // `m/n` is a part, which meets no other number (`lang.md` 2.11).
+        Expr::Binary { .. } if crate::memory::is_fraction(ctx, expr) => None,
+        Expr::Binary { op, lhs, rhs } if !op.compares() => {
+            let left = literal_leaves(ctx, lhs, rec.saturating_add(1))?;
+            let right = literal_leaves(ctx, rhs, rec.saturating_add(1))?;
+            Some(left || right)
+        }
+        Expr::Block {
+            stmts,
+            tail: Some(tail),
+        } if ctx.stmt_list(stmts).is_empty() => literal_leaves(ctx, tail, rec.saturating_add(1)),
+        _ => None,
     }
 }
 

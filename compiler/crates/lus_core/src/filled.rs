@@ -111,7 +111,7 @@ pub enum Known<'r> {
 ///
 /// # Called by
 ///
-/// [`known_of`], `lus_elab::holes::shape_of`.
+/// [`known_of`].
 pub fn filled_of<'r>(
     cx: &Cx<'r>,
     ty: &Value<'r>,

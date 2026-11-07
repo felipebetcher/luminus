@@ -955,6 +955,19 @@ impl<'r> MetaStore<'r> {
         )
     }
 
+    /// Marks a meta erased: a hole whose type turned out a proposition at
+    /// the end of its definition, which a proof fills wherever it stands
+    /// (`lang.md` 3.1, "When").
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
+    pub fn set_erased(&mut self, meta: MetaId) {
+        if let Some(entry) = self.metas.get_mut(meta.index() as usize) {
+            entry.mode = MetaMode::Erased;
+        }
+    }
+
     /// The mode of a meta.
     pub fn mode(&self, meta: MetaId) -> Option<MetaMode> {
         Some(self.metas.get(meta.index() as usize)?.mode)

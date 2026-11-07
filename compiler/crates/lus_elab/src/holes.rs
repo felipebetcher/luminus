@@ -48,11 +48,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use lus_core::arith::certificate::check;
+use lus_core::arith::goal::{Head as GoalHead, Order, goal_head};
 use lus_core::arith::problem::Problem;
 use lus_core::arith::rational::Rational;
 use lus_core::arith::translate::{
-    self, Kind, NotInFragment, Reading, Translated, int_order, is_int, is_part, nat_order,
-    part_order, translate_terms,
+    self, Kind, NotInFragment, Reading, Translated, is_int, is_part, translate_terms,
 };
 use lus_core::check::nosize::is_fact_of;
 use lus_core::check::nosize::{NoSize, SizeReason, covered_by, is_hypothesis, no_size};
@@ -64,7 +64,7 @@ use lus_core::eval::{
     Cx, Decisions, SavedDefs, Unfolding, close_body, eval_at, force, force_at_with, open_telescope,
     project,
 };
-use lus_core::filled::{Filled, Why as FilledWhy, filled, filled_of, known_of};
+use lus_core::filled::{Filled, Why as FilledWhy, filled, known_of};
 use lus_core::ids::{
     CtorId, DecidedId, GlobalId, Ix, Lvl, Mark, MetaId, Name, Origin, TermId, TypeConId,
 };
@@ -693,14 +693,6 @@ impl<'r> HoleSolver<'r> for Decide<'_, 'r> {
         // The type of a meta is closed, so it is quoted under no binder. This
         // is the goal itself, and reading it back gives the binders.
         let closed = quote(cx, Lvl(0), &ty, QuoteMode::Folded)?;
-        // A goal that computes to `Unit` holds, and its proof is `.Unit`, as
-        // a binder of type `Unit` is (`lang.md` 2.3): an order of two closed
-        // numbers computes so (`lang.md` 3.1).
-        if let Some(proof) = unit_proof(cx, closed, arity)? {
-            let value = lus_core::meta::opened(cx, meta, proof)?;
-            lus_core::meta::solve_with_value(cx, meta, value)?;
-            return Ok(true);
-        }
         let Some(parts) = parts_of_goal(cx, closed, arity)? else {
             return Ok(false);
         };
@@ -1906,6 +1898,15 @@ impl<'r> Decide<'_, 'r> {
             Some(Shape::Filled(ty, value)) => {
                 self.filled_hole(cx, levels, scope, (&ty, &value), closed)?
             }
+            // A goal that computes to `Unit` holds by its one value
+            // (`lang.md` 3.1).
+            Some(Shape::Holds) => {
+                let Some(unit) = cx.signature().builtins().ctor(Known::PreludeUnitCtorUnit) else {
+                    return Ok((None, hole));
+                };
+                let term = cx.store_mut().add(Term::Ctor(unit), Origin::CHECKER);
+                Ok(under_the_binders(cx, scope, parts, term)?)
+            }
             // The type is no goal form after all: nothing here decides it, and
             // the unknown is reported as the unknown it is (`lang.md` 2.2).
             None => {
@@ -1914,6 +1915,18 @@ impl<'r> Decide<'_, 'r> {
                 }
                 return Ok((None, hole));
             }
+        };
+        // A hypothesis that computes to `Empty` refutes any goal the
+        // procedure did not prove (`lang.md` 3.1).
+        let made = match made {
+            Err(error) => {
+                let goal = scope.goal;
+                match self.by_a_contradiction(cx, scope, &goal, parts)? {
+                    Some(term) => Ok(under_the_binders(cx, scope, parts, term)?),
+                    None => Err(error),
+                }
+            }
+            made => made,
         };
         if made.is_err()
             && let Some(unshown) = &unshown
@@ -7466,7 +7479,7 @@ fn is_closed_value<'r>(cx: &mut Cx<'r>, value: &Value<'r>) -> Result<bool, CoreE
 /// [`Decide::closure_of`], [`typed_sort`],
 /// [`shape_of`], `crate::measure_search::states`.
 pub(crate) fn is_nat<'r>(
-    cx: &mut Cx<'r>,
+    cx: &Cx<'r>,
     builtins: &Builtins,
     ty: &Value<'r>,
 ) -> Result<bool, CoreError> {
@@ -9104,53 +9117,6 @@ fn parts_of_goal<'r>(cx: &Cx<'r>, goal: TermId, locals: u32) -> Result<Option<Pa
     }))
 }
 
-/// The proof of a goal that computes to `Unit` under the binders of its
-/// scope: `.Unit`, under a lambda over those binders where it has some.
-/// `None` for any other goal.
-///
-/// # Cost
-///
-/// One evaluation of the goal under fresh variables and one force of it.
-///
-/// # Called by
-///
-/// `Decide::solve`.
-fn unit_proof<'r>(
-    cx: &mut Cx<'r>,
-    goal: TermId,
-    locals: u32,
-) -> Result<Option<Value<'r>>, CoreError> {
-    let builtins = cx.signature().builtins();
-    let (Some(unit), Some(made)) = (
-        builtins.type_con(Known::PreludeUnit),
-        builtins.ctor(Known::PreludeUnitCtorUnit),
-    ) else {
-        return Ok(None);
-    };
-    let (telescope, result) = match locals {
-        0 => (None, goal),
-        _ => match cx.store().term(goal) {
-            Some(Term::Pi(id, body, _)) => (Some(id), body),
-            _ => return Ok(None),
-        },
-    };
-    let count = match telescope {
-        Some(id) => cx.store().telescope_len(id),
-        None => 0,
-    };
-    let value = eval_at(cx, &fresh_env(cx, Lvl(count)), result, 0)?;
-    let forced = force_at_with(cx, value, 0, Unfolding::Yes)?;
-    if !matches!(forced, Value::TypeCon(id, _) if id == unit) {
-        return Ok(None);
-    }
-    let proof = cx.store_mut().add(Term::Ctor(made), Origin::CHECKER);
-    let proof = match telescope {
-        Some(id) => cx.store_mut().add(Term::Lam(id, proof), Origin::CHECKER),
-        None => proof,
-    };
-    Ok(Some(eval_at(cx, &Env::empty(), proof, 0)?))
-}
-
 /// How deep a stack of `Not` a goal form may be. Nothing real writes two.
 const MAX_NOT: u32 = 64;
 
@@ -9203,15 +9169,23 @@ pub(crate) fn decides_a_hole<'r>(cx: &Cx<'r>, ty: &Value<'r>, rec: u32) -> Optio
     decides_a_hole(cx, &result, rec.saturating_add(1))
 }
 
-/// Which procedure decides this type, and `None` when no hole of it is decided
-/// at all.
+/// True when the head of a type waits on an unknown, as 3.1 reads it: a
+/// `_` of it may be a goal once unification fixes the unknown, so it is
+/// classified at the end of its definition (`lang.md` 3.1, "When").
 ///
-/// The head is read twice. First as the source wrote it, with nothing
-/// unfolded: `Not` is a definition that gives a function type, so unfolding it
-/// would lose the one name that says what it is, and the orders are
-/// definitions by cases or by recursion, read one call at a time. Then in
-/// head normal form: `Equal` is a definition whose body is the type former,
-/// so nothing but the forced head names it.
+/// # Cost
+///
+/// One [`goal_head`] of the type.
+///
+/// # Called by
+///
+/// `crate::ctx::Ctx::hole_here`.
+pub(crate) fn waits_on_unknown<'r>(cx: &Cx<'r>, ty: &Value<'r>) -> bool {
+    matches!(goal_head(cx, ty), Ok(GoalHead::Computed(Value::Flex(..))))
+}
+
+/// Which procedure decides this type, and `None` when no hole of it is decided
+/// at all: the kind of its [`shape_of`].
 ///
 /// A type the checker cannot force is no goal form. Forcing a type that is
 /// not one may not end, and this solver may not turn a hole that nothing
@@ -9220,104 +9194,17 @@ pub(crate) fn decides_a_hole<'r>(cx: &Cx<'r>, ty: &Value<'r>, rec: u32) -> Optio
 ///
 /// # Cost
 ///
-/// Two forces of the head of the type, one without unfolding and one with,
-/// a [`nat_order`] and an [`int_order`] read of it, and some lookups: no walk of the type. A `Not` is
-/// looked through at most `MAX_NOT` (64) times, one force each.
+/// One [`shape_of`].
 ///
 /// # Called by
 ///
 /// [`decides_a_hole`], `crate::ctx::Ctx::hole_under_parameters`,
 /// `crate::memory::facts_of`.
-pub(crate) fn goal_kind<'r>(cx: &Cx<'r>, ty: &Value<'r>, rec: u32) -> Option<GoalKind> {
-    if rec >= MAX_NOT {
-        return None;
-    }
-    let builtins = *cx.signature().builtins();
-    let folded = force_at_with(cx, *ty, 0, Unfolding::No).ok()?;
-    if let Some((id, args)) = global_call(&folded) {
-        if builtins.global(Known::PreludeNot) == Some(id) {
-            // `Not` of a goal form is a goal form of the same kind: the `no`
-            // branch of a decision is decided by the same procedure.
-            return goal_kind(cx, args.first()?, rec.saturating_add(1));
-        }
-        if builtins.global(Known::PreludeLt) == Some(id) {
-            return Some(GoalKind::Arithmetic);
-        }
-        // The comparisons of floats are claims of the table of `decide`:
-        // a hypothesis `Not(Not(P))` decides them (`lang.md` 3.1).
-        if let Some(equality) = float_claim(&builtins, id) {
-            return Some(match equality {
-                true => GoalKind::Equality,
-                false => GoalKind::Arithmetic,
-            });
-        }
-        // `Filled` is a definition, read where it is written (`lang.md`
-        // 3.1).
-        if builtins.global(Known::PreludeFilled) == Some(id) {
-            return Some(GoalKind::Cells);
-        }
-        // So is `NoSize` (`lang.md` 3.3).
-        if builtins.global(Known::PreludeNoSize) == Some(id) {
-            return Some(GoalKind::Layout);
-        }
-    }
-    // `NaturalLessOrEqual` is a definition by recursion and the orders of
-    // `Integer` definitions by cases, so a forced one names none of them
-    // (`lang.md` 3.1).
-    // The order of parts is read by its own head too, before it unfolds to
-    // the order of its cross products: a claim on parts is one on rationals
-    // (`lang.md` 3.1).
-    if matches!(nat_order(cx, ty), Ok(Some(_)))
-        || matches!(int_order(cx, ty), Ok(Some(_)))
-        || matches!(part_order(cx, ty), Ok(Some(_)))
-    {
-        return Some(GoalKind::Arithmetic);
-    }
-    match force_at_with(cx, *ty, 0, Unfolding::Yes).ok()? {
-        // `Empty` is decided from the hypotheses alone (`lang.md` 3.1).
-        ref forced @ Value::TypeCon(..) if is_empty_type(cx, forced) => Some(GoalKind::Arithmetic),
-        Value::TypeCon(id, _) => type_con_kind(&builtins, id),
-        // `Objective` is declared, and stays stuck as well (`lang.md` 3.8).
-        Value::Rigid(Head::Global(id), _)
-            if builtins.global(Known::PreludeObjective) == Some(id)
-                || builtins.global(Known::PreludeCapturable) == Some(id) =>
-        {
-            Some(GoalKind::Objective)
-        }
-        // `Splits` is declared the same way (`lang.md` 3.7).
-        Value::Rigid(Head::Global(id), _) if builtins.global(Known::PreludeSplits) == Some(id) => {
-            Some(GoalKind::Parts)
-        }
-        // And so is `NoMask` (`lang.md` 4.8).
-        Value::Rigid(Head::Global(id), _) if builtins.global(Known::PreludeNoMask) == Some(id) => {
-            Some(GoalKind::Masks)
-        }
-        // The orders of parts are declared, and stay stuck as well.
-        Value::Rigid(Head::Global(id), _) if is_part_order(&builtins, id) => {
-            Some(GoalKind::Arithmetic)
-        }
-        _ => None,
-    }
-}
-
-/// `Some(true)` for `Same` of `floats.lus`, `Some(false)` for `Before` and
-/// `BeforeOrSame`: the claims of the table of `decide` on floats, which no
-/// procedure reads and a hypothesis decides (`lang.md` 3.1). `None` for
-/// any other global.
-fn float_claim(builtins: &Builtins, id: GlobalId) -> Option<bool> {
-    if builtins.global(Known::FloatsSame) == Some(id) {
-        return Some(true);
-    }
-    let order = builtins.global(Known::FloatsBefore) == Some(id)
-        || builtins.global(Known::FloatsNotAfter) == Some(id);
-    order.then_some(false)
-}
-
-/// True for `PartLessOrEqual` and `PartLess` of `memory.lus`, the orders of parts that
-/// arithmetic decides (`lang.md` 3.1).
-fn is_part_order(builtins: &Builtins, id: GlobalId) -> bool {
-    builtins.global(Known::MemoryPartLe) == Some(id)
-        || builtins.global(Known::MemoryPartLt) == Some(id)
+pub(crate) fn goal_kind<'r>(cx: &Cx<'r>, ty: &Value<'r>, _rec: u32) -> Option<GoalKind> {
+    shape_of(cx, ty, 0)
+        .ok()
+        .flatten()
+        .map(|shape| kind_of(&shape))
 }
 
 /// True when a forced type is the prelude's `Empty`, the one goal form of
@@ -9328,18 +9215,14 @@ fn is_part_order(builtins: &Builtins, id: GlobalId) -> bool {
 /// # Cost
 ///
 /// Constant time: a match and a lookup.
-///
-/// # Called by
-///
-/// [`goal_kind`], [`search_hint`], [`translate_goal`], [`shape_of`],
-/// [`Decide::counterexample`].
 pub(crate) fn is_empty_type<'r>(cx: &Cx<'r>, forced: &Value<'r>) -> bool {
-    match forced {
-        Value::TypeCon(id, args) => {
-            args.is_empty() && cx.signature().builtins().type_con(Known::PreludeEmpty) == Some(*id)
-        }
-        _ => false,
-    }
+    lus_core::arith::goal::is_empty(cx.signature().builtins(), forced)
+}
+
+/// True when the goal is `Empty` as 3.1 reads it: no head of a goal form
+/// on the way, and `Empty` once computed.
+fn is_empty_goal<'r>(cx: &Cx<'r>, goal: &Value<'r>) -> Result<bool, CoreError> {
+    Ok(matches!(goal_head(cx, goal)?, GoalHead::Computed(forced) if is_empty_type(cx, &forced)))
 }
 
 /// The facts of a translated problem the search tries first: those of the
@@ -9350,7 +9233,7 @@ fn search_hint<'r>(
     goal: &Value<'r>,
     translated: &Translated<'r>,
 ) -> Result<Vec<u32>, CoreError> {
-    Ok(match is_empty_type(cx, &force(cx, *goal)?) {
+    Ok(match is_empty_goal(cx, goal)? {
         true => Vec::new(),
         false => translated.goal.clone(),
     })
@@ -9369,32 +9252,14 @@ fn translate_goal<'r>(
     facts: &[(TermId, Value<'r>)],
     kept: Option<(&mut translate::Kept<'r>, usize)>,
 ) -> Result<Result<Translated<'r>, NotInFragment>, CoreError> {
-    let forced = force_at_with(cx, *goal, 0, Unfolding::Yes)?;
     let mut none = translate::Kept::default();
     let kept = kept.unwrap_or((&mut none, 0));
-    if is_empty_type(cx, &forced) {
+    if is_empty_goal(cx, goal)? {
         return Ok(Ok(translate::translate_empty_kept(
             cx, levels, depth, facts, kept,
         )?));
     }
     translate::translate_kept(cx, levels, depth, goal, facts, kept)
-}
-
-/// The kind of a goal whose head is an inductive type.
-fn type_con_kind(builtins: &Builtins, id: TypeConId) -> Option<GoalKind> {
-    if builtins.type_con(Known::PreludeLex) == Some(id) {
-        return Some(GoalKind::Arithmetic);
-    }
-    if builtins.type_con(Known::PreludeEq) == Some(id) {
-        return Some(GoalKind::Equality);
-    }
-    // `Valid` and `Kept` (`lang.md` 3.5).
-    if builtins.type_con(Known::BytesValid) == Some(id)
-        || builtins.type_con(Known::BytesKept) == Some(id)
-    {
-        return Some(GoalKind::Bytes);
-    }
-    None
 }
 
 /// What a goal really is, once its head is read (`lang.md` section 3).
@@ -9432,42 +9297,28 @@ enum Shape<'r> {
     Kept(Value<'r>, Value<'r>, Value<'r>),
     /// `Filled(T, value)`.
     Filled(Value<'r>, Value<'r>),
+    /// A proposition that computes to `Unit`, which `.Unit` proves.
+    Holds,
 }
 
-/// Which procedure decides a goal, with what it needs out of the type.
-fn shape_of<'r>(cx: &mut Cx<'r>, ty: &Value<'r>, rec: u32) -> Result<Option<Shape<'r>>, CoreError> {
+/// Which procedure decides a goal, with what it needs out of the type. The
+/// head is read as [`goal_head`] reads it, before each step of computing it
+/// (`lang.md` 3.1); what has no head of a goal form on the way is read once
+/// computed.
+fn shape_of<'r>(cx: &Cx<'r>, ty: &Value<'r>, rec: u32) -> Result<Option<Shape<'r>>, CoreError> {
     if rec >= MAX_NOT {
         return Ok(None);
     }
     let builtins = *cx.signature().builtins();
-    let folded = force_at_with(cx, *ty, 0, Unfolding::No)?;
-    if let Some((id, _)) = global_call(&folded)
-        && builtins.global(Known::PreludeFilled) == Some(id)
-    {
-        return Ok(filled_of(cx, &folded, 0)?.map(|(ty, value)| Shape::Filled(ty, value)));
-    }
-    if let Some((id, args)) = global_call(&folded)
-        && builtins.global(Known::PreludeNoSize) == Some(id)
-    {
-        return Ok(args.first().map(|ty| Shape::NoSize(*ty)));
-    }
-    if let Some((id, args)) = global_call(&folded) {
-        if builtins.global(Known::PreludeNot) == Some(id) {
-            let Some(inner) = args.first() else {
-                return Ok(None);
-            };
-            let inner = *inner;
+    let forced = match goal_head(cx, ty)? {
+        GoalHead::Not(inner) => {
             // `Not(P)` of a `P` that is no comparison, a `Not` or `Empty`, is
             // a goal of function type: `P` is a hypothesis and the goal is
             // `Empty` (`lang.md` 3.1).
-            let inner_folded = force_at_with(cx, inner, 0, Unfolding::No)?;
-            let negation = matches!(
-                global_call(&inner_folded),
-                Some((id, _)) if builtins.global(Known::PreludeNot) == Some(id)
-            );
-            let inner_forced = force_at_with(cx, inner, 0, Unfolding::Yes)?;
-            if negation || is_empty_type(cx, &inner_forced) {
-                return Ok(None);
+            match goal_head(cx, &inner)? {
+                GoalHead::Not(_) => return Ok(None),
+                GoalHead::Computed(forced) if is_empty_type(cx, &forced) => return Ok(None),
+                _ => {}
             }
             return Ok(match shape_of(cx, &inner, rec.saturating_add(1))? {
                 // `Not(NaturalLessOrEqual(a, b))` and `Not(Equal(Natural, a, b))` are read as
@@ -9477,28 +9328,40 @@ fn shape_of<'r>(cx: &mut Cx<'r>, ty: &Value<'r>, rec: u32) -> Result<Option<Shap
                 _ => None,
             });
         }
-        if let Some(equality) = float_claim(&builtins, id) {
-            return Ok(Some(Shape::Float { equality }));
+        // The level of an invariant owes it of the depth of its content
+        // (`lang.md` 3.6).
+        GoalHead::Order(Order::NaturalLess, left, level) => {
+            return Ok(Some(match depth_of(cx, &left, 0)? {
+                Some(of) => Shape::Depth { of, level },
+                None => Shape::Arithmetic,
+            }));
         }
-        if builtins.global(Known::PreludeLt) == Some(id) {
-            // The level of an invariant owes it of the depth of its content
-            // (`lang.md` 3.6).
-            if let [left, level] = &args[..]
-                && let Some(of) = depth_of(cx, left, 0)?
-            {
-                let level = *level;
-                return Ok(Some(Shape::Depth { of, level }));
-            }
-            return Ok(Some(Shape::Arithmetic));
+        GoalHead::Order(..) => return Ok(Some(Shape::Arithmetic)),
+        GoalHead::Call(id, args) => {
+            return Ok(if builtins.global(Known::PreludeFilled) == Some(id) {
+                match args.as_slice() {
+                    [ty, value] => Some(Shape::Filled(*ty, *value)),
+                    _ => None,
+                }
+            } else if builtins.global(Known::PreludeNoSize) == Some(id) {
+                args.first().map(|ty| Shape::NoSize(*ty))
+            } else {
+                // The comparisons of floats are claims of the table of
+                // `decide`: a hypothesis `Not(Not(P))` decides them
+                // (`lang.md` 3.1).
+                let equality = builtins.global(Known::FloatsSame) == Some(id);
+                Some(Shape::Float { equality })
+            });
         }
-    }
-    if nat_order(cx, ty)?.is_some() || int_order(cx, ty)?.is_some() || part_order(cx, ty)?.is_some()
-    {
-        return Ok(Some(Shape::Arithmetic));
-    }
-    let forced = force_at_with(cx, *ty, 0, Unfolding::Yes)?;
+        GoalHead::Computed(forced) => forced,
+    };
+    // `Empty` is decided from the hypotheses alone, and a goal that computes
+    // to `Unit` holds by `.Unit` (`lang.md` 3.1).
     if is_empty_type(cx, &forced) {
         return Ok(Some(Shape::Arithmetic));
+    }
+    if lus_core::arith::goal::is_unit(&builtins, &forced) {
+        return Ok(Some(Shape::Holds));
     }
     match forced {
         Value::TypeCon(id, args) => {
@@ -9517,9 +9380,9 @@ fn shape_of<'r>(cx: &mut Cx<'r>, ty: &Value<'r>, rec: u32) -> Result<Option<Shap
                     return Ok(None);
                 };
                 let (ty, left, right) = (*ty, *left, *right);
-                if is_nat(cx, &builtins, &ty)?
-                    || is_int(cx, &builtins, &ty)?
+                if is_int(cx, &builtins, &ty)?
                     || is_part(cx, &builtins, &ty)?
+                    || is_nat(cx, &builtins, &ty)?
                 {
                     return Ok(Some(Shape::Arithmetic));
                 }
@@ -9541,9 +9404,6 @@ fn shape_of<'r>(cx: &mut Cx<'r>, ty: &Value<'r>, rec: u32) -> Result<Option<Shap
                 return Ok(None);
             };
             Ok(args.first().map(|ty| Shape::Splits(*ty)))
-        }
-        Value::Rigid(Head::Global(id), _) if is_part_order(&builtins, id) => {
-            Ok(Some(Shape::Arithmetic))
         }
         ref forced @ Value::Rigid(Head::Global(id), _)
             if builtins.global(Known::PreludeObjective) == Some(id) =>
@@ -9567,7 +9427,7 @@ fn shape_of<'r>(cx: &mut Cx<'r>, ty: &Value<'r>, rec: u32) -> Result<Option<Shap
 /// The code a goal of this shape reports when it fails.
 fn kind_of<'r>(shape: &Shape<'r>) -> GoalKind {
     match shape {
-        Shape::Arithmetic | Shape::Lex(_) => GoalKind::Arithmetic,
+        Shape::Arithmetic | Shape::Lex(_) | Shape::Holds => GoalKind::Arithmetic,
         Shape::Equality { .. } | Shape::NotEquality | Shape::Float { equality: true } => {
             GoalKind::Equality
         }
@@ -10568,105 +10428,28 @@ fn same_claim<'r>(
     }
 }
 
-/// The claims of the table of `decide` read by their global head, with the
-/// entry that decides each (`lang.md` 2.12). An entry takes the arguments
-/// of its claim, in their order.
-const DECIDED_BY_HEAD: [(Known, Known); 11] = [
-    (Known::MachineLess, Known::MachineLt),
-    (Known::MachineLessEqual, Known::MachineLe),
-    (Known::FloatsBefore, Known::FloatsLess),
-    (Known::FloatsNotAfter, Known::FloatsLessEqual),
-    (Known::FloatsSame, Known::FloatsEqual),
-    (Known::PreludeLt, Known::PreludeDecideNaturalLess),
-    (Known::PreludeLe, Known::PreludeDecideNaturalLessOrEqual),
-    (Known::PreludeIntLt, Known::PreludeDecideIntegerLess),
-    (Known::PreludeIntLe, Known::PreludeDecideIntegerLessOrEqual),
-    (Known::MemoryPartLt, Known::MemoryDecidePartLess),
-    (Known::MemoryPartLe, Known::MemoryDecidePartLessOrEqual),
-];
-
 /// The term `decide(claim)` elaborates to, under `depth` binders: the
 /// entry of the table of `decide` applied to every argument it takes, keys
-/// and operands (`lang.md` 2.12). The head of the claim is read before
-/// each step of computing it, as `decide` reads it. `None` where no step
-/// reaches an entry, or where the entry does not take the arguments the
-/// claim gives.
+/// and operands (`lang.md` 2.12), as [`lus_core::arith::goal::decision`]
+/// finds it. `None` where no step reaches an entry, where the entry does not
+/// take the arguments the claim gives, or where the claim is `Not` of a row
+/// that no one instruction decides: `decide_not` owes `Objective(P)`, which
+/// is not built here.
 ///
 /// # Cost
 ///
-/// One force of the head for each step, at most `MAX_NOT`, then one quote
-/// of each argument.
+/// One [`lus_core::arith::goal::decision`], then one quote of each argument.
 fn decision_of<'r>(
     cx: &mut Cx<'r>,
     depth: Lvl,
     claim: &Value<'r>,
 ) -> Result<Option<TermId>, CoreError> {
-    let builtins = *cx.signature().builtins();
-    let mut at = *claim;
-    for _ in 0..MAX_NOT {
-        let folded = force_at_with(cx, at, 0, Unfolding::No)?;
-        if let Some((id, args)) = global_call(&folded)
-            && let Some((_, entry)) = DECIDED_BY_HEAD
-                .iter()
-                .find(|(head, _)| builtins.global(*head) == Some(id))
-        {
-            return entry_applied(cx, depth, *entry, args.as_ref());
+    match lus_core::arith::goal::decision(cx, claim)? {
+        Some(lus_core::arith::goal::Decision::Entry(found)) => {
+            entry_applied(cx, depth, found.known, &found.args)
         }
-        if let Value::TypeCon(id, args) = &folded
-            && builtins.type_con(Known::PreludeEq) == Some(*id)
-        {
-            let [ty, left, right] = args.as_ref() else {
-                return Ok(None);
-            };
-            return equality_decided(cx, depth, (ty, left, right));
-        }
-        let Value::Unfold(_, _, work) = &folded else {
-            return Ok(None);
-        };
-        at = work.get(cx, 0)?;
+        _ => Ok(None),
     }
-    Ok(None)
-}
-
-/// The entry that decides `Equal(ty, left, right)`, applied: between two
-/// `address(at = p)`, between two values of an integer type, of `Natural`, of
-/// `Integer` or of `Part` (`lang.md` 2.12). `None` at any other type.
-fn equality_decided<'r>(
-    cx: &mut Cx<'r>,
-    depth: Lvl,
-    (ty, left, right): (&Value<'r>, &Value<'r>, &Value<'r>),
-) -> Result<Option<TermId>, CoreError> {
-    let builtins = *cx.signature().builtins();
-    let address = builtins.global(Known::MemoryAddress);
-    let one = force_at_with(cx, *left, 0, Unfolding::No)?;
-    let other = force_at_with(cx, *right, 0, Unfolding::No)?;
-    if let (Some((first, of_one)), Some((second, of_other))) =
-        (global_call(&one), global_call(&other))
-        && address == Some(first)
-        && address == Some(second)
-        && let ([pointee, at_one], [_, at_other]) = (of_one.as_ref(), of_other.as_ref())
-    {
-        let args = [*pointee, *at_one, *at_other];
-        return entry_applied(cx, depth, Known::MemoryEqRef, &args);
-    }
-    let forced = force_at_with(cx, *ty, 0, Unfolding::Yes)?;
-    if let Some((sign, width)) = lus_core::integer::keys_at(cx, &forced, 0)? {
-        let args = [sign, width, *left, *right];
-        return entry_applied(cx, depth, Known::MachineEq, &args);
-    }
-    let Value::TypeCon(id, _) = forced else {
-        return Ok(None);
-    };
-    let entry = if builtins.type_con(Known::PreludeNat) == Some(id) {
-        Known::PreludeEqNat
-    } else if builtins.type_con(Known::PreludeInt) == Some(id) {
-        Known::PreludeEqInt
-    } else if builtins.type_con(Known::MemoryPart) == Some(id) {
-        Known::MemoryDecidePartEqual
-    } else {
-        return Ok(None);
-    };
-    entry_applied(cx, depth, entry, &[*left, *right])
 }
 
 /// An entry of the table of `decide` applied to these arguments, under
