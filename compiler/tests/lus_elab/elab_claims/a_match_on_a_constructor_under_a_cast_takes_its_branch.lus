@@ -9,6 +9,6 @@ identifier = function (x: Natural) -> Natural { x };
 equal: plus_zero == identifier = function (x) { add_zero() };
 Pin = type (f: function (n: Natural) -> Natural) { At: Self(identifier) };
 back: identifier == plus_zero = symmetry(equal);
-moved: Pin(plus_zero) = cast(Family = function (f: function (n: Natural) -> Natural) -> Type { Pin(f) }, value = Pin.At, equal = back);
+moved: Pin(plus_zero) = cast(Family = function (f: function (n: Natural) -> Natural) -> Type { Pin(f) }, value = Pin.At);
 read = function (p: Pin(plus_zero)) -> Natural { match p { .At { 3 } } };
 three: read(moved) == 3 = .Reflexivity;

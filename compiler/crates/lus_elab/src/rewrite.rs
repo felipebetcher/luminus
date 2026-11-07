@@ -12,7 +12,7 @@ use lus_core::error::CoreError;
 use lus_core::eval::{Unfolding, eval_at, force_at_with};
 use lus_core::ids::{GlobalId, Lvl, Origin};
 use lus_core::level::LevelGraph;
-use lus_core::rewrite::{Refused, Rule, refused, stated, while_checking};
+use lus_core::rewrite::{Refused, Rule, refused, stated};
 use lus_core::value::{Elim, Env, Head, Spine, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
@@ -60,7 +60,12 @@ pub(crate) fn check<'r>(ctx: &mut Ctx<'_, 'r>, global: GlobalId, at: Origin) -> 
             let name = ctx.show(&Value::Rigid(Head::Global(other), Spine::new()), &names);
             Some(format!("its left side overlaps that of the rule `{name}`"))
         }
-        None => while_checking(rule, || pairs(ctx, &rule))?,
+        None => {
+            let before = ctx.cx_mut().check_rule(Some(rule));
+            let found = pairs(ctx, &rule);
+            ctx.cx_mut().check_rule(before);
+            found?
+        }
     };
     match text {
         None => Ok(()),

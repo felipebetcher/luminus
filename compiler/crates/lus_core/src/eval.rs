@@ -477,6 +477,10 @@ pub struct Cx<'r> {
     /// type to skip a proof and to take a value of a type of no field as its
     /// one value (`lang.md` 1.5). `None` outside [`Cx::with_scope_types`].
     scope_types: Option<Rc<Vec<Value<'r>>>>,
+    /// The rule of computation whose pairs with the definitions are being
+    /// checked: it holds there, at the smaller instances its pairs compute
+    /// to, and nowhere else (`lang.md` 1.5).
+    rule_checked: Option<crate::rewrite::Rule>,
     store: TermStore,
     signature: Signature,
     metas: MetaStore<'r>,
@@ -569,6 +573,7 @@ impl<'r> Cx<'r> {
     ) -> Cx<'r> {
         Cx {
             scope_types: None,
+            rule_checked: None,
             region,
             store,
             signature,
@@ -640,6 +645,43 @@ impl<'r> Cx<'r> {
         answer
     }
 
+    /// Reads `rule` as a rule from now on, or no rule under check where it
+    /// is `None`, and gives the one read before. The check of a rule's own
+    /// pairs reads it: an instance of its left side split at a constructor
+    /// computes to smaller instances of it, which the rule reads, and
+    /// termination makes that an induction (`lang.md` 1.5).
+    ///
+    /// # Cost
+    ///
+    /// Constant.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::rewrite::check`.
+    pub fn check_rule(
+        &mut self,
+        rule: Option<crate::rewrite::Rule>,
+    ) -> Option<crate::rewrite::Rule> {
+        std::mem::replace(&mut self.rule_checked, rule)
+    }
+
+    /// The rules of computation whose left side calls `head`: those of the
+    /// signature, and the one being checked (`lang.md` 1.5).
+    ///
+    /// # Cost
+    ///
+    /// That of [`Signature::rules_at`].
+    pub fn rules_at(&self, head: GlobalId) -> Vec<crate::rewrite::Rule> {
+        let mut found = self.signature.rules_at(&self.store, head);
+        if let Some(rule) = self.rule_checked
+            && rule.head == head
+            && !found.contains(&rule)
+        {
+            found.push(rule);
+        }
+        found
+    }
+
     /// The type of the variable at `level` of the scope, where the
     /// comparison that runs knows it.
     ///
@@ -669,6 +711,7 @@ impl<'r> Cx<'r> {
     pub fn rebrand<'q>(self, region: &'q Region) -> Cx<'q> {
         Cx {
             scope_types: None,
+            rule_checked: self.rule_checked,
             region,
             store: self.store,
             signature: self.signature,

@@ -178,10 +178,6 @@ table! {
     /// it would capture as its first binder (`lang.md` 2.5).
     PreludeCongruenceWith: "prelude" "congruence_with" Global;
     ///
-    /// `cast_with` of the prelude: `cast` under a family that takes what it
-    /// would capture as its first binder (`lang.md` 2.5).
-    PreludeCastWith: "prelude" "cast_with" Global;
-    ///
     /// `Quotient` of the prelude: the values of a type, where two related
     /// values are one value (`lang.md` 1.5, 2.6).
     PreludeQuotient: "prelude" "Quotient" Type;

@@ -11,8 +11,6 @@ use lus_core::level::LevelGraph;
 use lus_core::quotient::{Obligation, is_quotient, obligation};
 use lus_core::term::{BranchData, Term};
 use lus_core::value::Value;
-use lus_diag::codes;
-use lus_diag::diagnostic::{Data, Diagnostic};
 
 use crate::ctx::Ctx;
 use crate::error::{Elab, ElabError};
@@ -60,7 +58,6 @@ pub(crate) fn respects<'r>(
     )?;
     let goal = match owed {
         Obligation::None => return Ok(None),
-        Obligation::Depends => return Err(depends(ctx, at)),
         Obligation::Owes(goal) => goal,
     };
     // A local whose type is what the `match` owes proves it: a lemma the
@@ -92,19 +89,4 @@ pub(crate) fn respects<'r>(
     }
     let (term, _) = ctx.hole_asked_by(&goal, at, None)?;
     Ok(Some(term))
-}
-
-/// LUS2050: a `match` on a quotient whose type depends on the class it
-/// reads.
-fn depends<'r>(ctx: &Ctx<'_, 'r>, at: Origin) -> ElabError<'r> {
-    ElabError::of(
-        Diagnostic::new(
-            codes::QUOTIENT_TYPE_DEPENDS_ON_ITS_CLASS,
-            ctx.loc(at),
-            "the type of a `match` on a quotient depends on the class it reads: \
-             two related values would give values of two types"
-                .to_string(),
-        )
-        .with_data("rule", Data::str("lang.md 2.6".to_string())),
-    )
 }

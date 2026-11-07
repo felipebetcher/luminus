@@ -41,6 +41,10 @@ enum Ask {
 /// type, each field of a tuple type, and each branch of a `match` that does
 /// not reduce. A variable or a call reads the type of its head through its
 /// spine. Nothing is kept.
+///
+/// # Mirrors
+///
+/// [`lus_core::class::is_claim`], the same question asked by the checker.
 pub fn is_claim<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -266,8 +270,9 @@ fn declared_claim<S: Terms>(kernel: &Kernel<'_, S>, id: TypeConId) -> bool {
     kernel.signature.type_con(id).is_some_and(|decl| decl.claim)
 }
 
-/// True when the former `id` has one constructor with no field and no index:
-/// its one value is all there is of it (`lang.md` 1.5).
+/// True when the former `id` has one constructor with no field, whatever
+/// its indices: its one value is all there is of it, and at indices the
+/// constructor does not fix there is no value (`lang.md` 1.5).
 fn one_value<S: Terms>(kernel: &Kernel<'_, S>, id: TypeConId) -> bool {
     let (signature, store) = (kernel.signature, kernel.store);
     let Some(decl) = signature.type_con(id) else {
@@ -276,10 +281,9 @@ fn one_value<S: Terms>(kernel: &Kernel<'_, S>, id: TypeConId) -> bool {
     let [only] = decl.ctors.as_slice() else {
         return false;
     };
-    store.telescope_len(decl.indices) == 0
-        && signature
-            .ctor(*only)
-            .is_some_and(|ctor| store.telescope_len(ctor.fields) == 0)
+    signature
+        .ctor(*only)
+        .is_some_and(|ctor| store.telescope_len(ctor.fields) == 0)
 }
 
 /// True when `id` is a former of tokens that states all there is of them: a

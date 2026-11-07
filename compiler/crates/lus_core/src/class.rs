@@ -73,7 +73,7 @@ use crate::ids::{Class, CtorId, GlobalId, Lvl, MatchId, Name, TermId, TypeConId}
 use crate::library::Known;
 use crate::nat::BigUint;
 use crate::signature::GlobalKind;
-use crate::term::{Binder, BranchData, PiClass, SortClass, Written};
+use crate::term::{Binder, BranchData, PiClass, SortClass, Term, Written};
 use crate::value::{Closure, Elim, Env, FormValue, Head, Spine, UnfoldHead, Value};
 
 /// The class of a type, or `Unknown` when nothing says it: a variable whose
@@ -523,7 +523,8 @@ pub fn misfit<'r>(
 ///
 /// # Mirrors
 ///
-/// `lus_kernel` asks the same of a type from `lang.md` alone.
+/// [`lus_kernel::claims::is_claim`] asks the same of a type from `lang.md`
+/// alone.
 pub fn is_claim<'r>(
     cx: &Cx<'r>,
     locals: Locals<'_, 'r>,
@@ -531,6 +532,28 @@ pub fn is_claim<'r>(
 ) -> Result<bool, CoreError> {
     let mut walk = Walk::new(cx, locals, None);
     walk.claim(*ty, 0)
+}
+
+/// Whether a type is a claim by its head as written, with no definition
+/// unfolded: a former declared a proposition, `Equal` among them, or a call
+/// of a definition whose type ends in `proposition Type` (rule 4 of
+/// `lang.md` 1.3). For a reader that must not compute the type, as the
+/// evaluation of a cast. A claim it does not see is no claim to it.
+///
+/// # Cost
+///
+/// One force of the type with nothing unfolded, and for a call the type of
+/// its head read through its spine.
+pub fn is_claim_by_head<'r>(cx: &Cx<'r>, ty: &Value<'r>) -> Result<bool, CoreError> {
+    let glued = force_at_with(cx, *ty, 0, Unfolding::No)?;
+    if let Value::TypeCon(id, _) = glued {
+        return Ok(cx.signature().type_con(id).ok_or(CoreError::BadId)?.claim);
+    }
+    let Some((id, spine)) = a_call(&glued) else {
+        return Ok(false);
+    };
+    let mut walk = Walk::new(cx, Locals::closed_in(cx), None);
+    Ok(walk.sort_ending(Head::Global(id), &spine, 0)? == Some(SortClass::Prop))
 }
 
 /// Whether a closed type is the type of a lemma: past its function types it
@@ -571,15 +594,17 @@ pub fn lemma_by_type<'r>(cx: &Cx<'r>, ty: TermId) -> Result<bool, CoreError> {
 }
 
 /// Whether a proof of the claim `id` is taken apart wherever any value is
-/// expected (rule 4 of `lang.md` 1.3): the claim has at most one
-/// constructor, and each field of it is a claim whose type does not name
-/// the claim. Any other claim is taken apart only where a claim is expected,
-/// or where no constructor fits.
+/// expected (rule 4 of `lang.md` 1.3), as Lean and Rocq eliminate a
+/// singleton: the claim has at most one constructor, and each field of it is
+/// a claim, or a value an index of the constructor's result fixes, whose type
+/// does not name the claim. Any other claim is taken apart only where a claim
+/// is expected, or where no constructor fits.
 ///
 /// # Cost
 ///
-/// For the one constructor, its fields opened once over fresh variables, and
-/// one [`Walk::claim`] and one walk of the term of each field type.
+/// For the one constructor, a look at its result indices, its fields opened
+/// once over fresh variables, and one [`Walk::claim`] and one walk of the term
+/// of each field type.
 pub fn taken_apart_anywhere<'r>(cx: &Cx<'r>, id: TypeConId) -> Result<bool, CoreError> {
     let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
     let ctor = match decl.ctors.as_slice() {
@@ -588,12 +613,24 @@ pub fn taken_apart_anywhere<'r>(cx: &Cx<'r>, id: TypeConId) -> Result<bool, Core
         _ => return Ok(false),
     };
     let params = decl.params;
-    let fields = cx.signature().ctor(ctor).ok_or(CoreError::BadId)?.fields;
+    let ctor_decl = cx.signature().ctor(ctor).ok_or(CoreError::BadId)?;
+    let fields = ctor_decl.fields;
     let binders = cx
         .store()
         .telescope(fields)
         .ok_or(CoreError::BadId)?
         .to_vec();
+    // A field that an index of the result is, as written: its value is the
+    // index, which the type of the proof says.
+    let indices = cx.store().terms(ctor_decl.result_indices).to_vec();
+    let fixed: Vec<bool> = (0..binders.len())
+        .map(|place| {
+            let ix = crate::count(binders.len().saturating_sub(place.saturating_add(1)));
+            indices
+                .iter()
+                .any(|index| cx.store().term(*index) == Some(Term::Var(crate::ids::Ix(ix))))
+        })
+        .collect();
     for binder in &binders {
         if names_former(cx, binder.ty, id, 0)? {
             return Ok(false);
@@ -624,7 +661,10 @@ pub fn taken_apart_anywhere<'r>(cx: &Cx<'r>, id: TypeConId) -> Result<bool, Core
             let first = walk.inner.len().saturating_sub(fresh.len());
             let types: Vec<Option<Value<'r>>> = walk.inner[first..].to_vec();
             let mut all = Ok(true);
-            for ty in types {
+            for (place, ty) in types.into_iter().enumerate() {
+                if fixed.get(place).copied().unwrap_or(false) {
+                    continue;
+                }
                 match ty.map(|ty| walk.claim(ty, 0)).unwrap_or(Ok(false)) {
                     Ok(true) => {}
                     other => {
@@ -679,10 +719,37 @@ pub fn type_of_stuck<'r>(
     walk.type_through(head, &spine, 0)
 }
 
+/// The one constructor of the `type` `id`, and whether the type has
+/// indices: what eta reads a value of it as (`lang.md` 1.5). `None` for a
+/// type of more or fewer constructors, and for a quotient, whose value only
+/// a `match` reads (2.6). Conversion reads a record by eta where it has no
+/// index (2.10); the row of `Equal` and the one value of a type of no field
+/// read it whatever its indices.
+///
+/// # Cost
+///
+/// A look at the declaration.
+pub fn only_constructor(cx: &Cx<'_>, id: TypeConId) -> Result<Option<(CtorId, bool)>, CoreError> {
+    let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
+    let [only] = decl.ctors.as_slice() else {
+        return Ok(None);
+    };
+    if crate::quotient::is_quotient(cx.signature(), id) {
+        return Ok(None);
+    }
+    Ok(Some((*only, cx.store().telescope_len(decl.indices) != 0)))
+}
+
+/// Whether the constructor `ctor` has no field.
+fn fieldless(cx: &Cx<'_>, ctor: CtorId) -> Result<bool, CoreError> {
+    let fields = cx.signature().ctor(ctor).ok_or(CoreError::BadId)?.fields;
+    Ok(cx.store().telescope_len(fields) == 0)
+}
+
 /// Whether a type has exactly one value, the constructor or the tuple of no
-/// field it names: a `type` of one constructor with no field and no index,
-/// or a tuple type of no field. Eta makes any value of it that value
-/// (`lang.md` 1.5).
+/// field it names: a `type` of one constructor with no field, whatever its
+/// indices, or a tuple type of no field. Eta makes any value of it that
+/// value (`lang.md` 1.5).
 ///
 /// # Cost
 ///
@@ -690,16 +757,13 @@ pub fn type_of_stuck<'r>(
 pub fn one_value<'r>(cx: &Cx<'r>, ty: &Value<'r>) -> Result<Option<Value<'r>>, CoreError> {
     Ok(match force_at(cx, *ty, 0)? {
         Value::TypeCon(id, args) => {
-            let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
-            let [ctor] = decl.ctors.as_slice() else {
+            let Some((ctor, _)) = only_constructor(cx, id)? else {
                 return Ok(None);
             };
-            let ctor = *ctor;
-            let fields = cx.signature().ctor(ctor).ok_or(CoreError::BadId)?.fields;
-            if cx.store().telescope_len(decl.indices) != 0 || cx.store().telescope_len(fields) != 0
-            {
+            if !fieldless(cx, ctor)? {
                 return Ok(None);
             }
+            let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
             let params = cx.store().telescope_len(decl.params) as usize;
             Some(Value::Ctor(
                 ctor,
@@ -2718,16 +2782,10 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
             return Ok(true);
         }
         Ok(match force_at(self.cx, ty, rec)? {
-            Value::TypeCon(id, _) => {
-                let decl = self.cx.signature().type_con(id).ok_or(CoreError::BadId)?;
-                match decl.ctors.as_slice() {
-                    [only] => {
-                        let ctor = self.cx.signature().ctor(*only).ok_or(CoreError::BadId)?;
-                        self.cx.store().telescope_len(ctor.fields) == 0
-                    }
-                    _ => false,
-                }
-            }
+            Value::TypeCon(id, _) => match only_constructor(self.cx, id)? {
+                Some((only, _)) => fieldless(self.cx, only)?,
+                None => false,
+            },
             Value::TupleTy(closure, _) => {
                 let fresh = self.open(&closure, next)?;
                 let opened = fresh.len();

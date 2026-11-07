@@ -1,22 +1,21 @@
-// A family in the type of a field of a record mentions `arguments`, a binder of
-// the function type that holds it: the lambda captures it, as a lambda in
-// any type does (lang.md 2.5). `Arguments` is a type the record chooses, so the
-// capture asks `Objective(Arguments)` in scope, which `Fixed` has as a binder.
+// A lambda in the type of a field of a record mentions `arguments`, a binder
+// of the function type that holds it: the lambda captures it, as a lambda in
+// any type does (lang.md 2.5). It gives a value of `Arguments`, a type the
+// record chooses, so its result is not known to be objective and the capture
+// asks `Objective(Arguments)` in scope, which `Fixed` has as a binder.
 
-Fam = type (G: function (u: Unit) -> Type) { Fam };
+Fam = type (A: Type, G: function (u: Unit) -> A) { Fam };
 
 Rec = free type {
     Rec(
         Arguments: Type,
-        Out: function (arguments: ghost Arguments) -> Type,
-        step: function (arguments: ghost Arguments, k: Fam(function (u) { Out(arguments) })) -> u64,   //~ ERROR LUS4028
+        step: function (arguments: ghost Arguments, k: Fam(Arguments, function (u) { arguments })) -> u64,   //~ ERROR LUS4028
     ),
 };
 
 Fixed = free type {
     Fixed(
         Arguments: Type,
-        Out: function (arguments: ghost Arguments) -> Type,
-        step: function (arguments: ghost Arguments, objective: Objective(Arguments), k: Fam(function (u) { Out(arguments) })) -> u64,
+        step: function (arguments: ghost Arguments, objective: Objective(Arguments), k: Fam(Arguments, function (u) { arguments })) -> u64,
     ),
 };

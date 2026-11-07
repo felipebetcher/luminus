@@ -85,10 +85,9 @@ pub(crate) fn equality<'r>(
 /// `motive` the type of the `match` at the class of `b`; `names` names the
 /// three parameters, for the errors that print them. Each hypothesis of
 /// the branch is a proof, which no rule reads (`lang.md` 1.5), so `related`
-/// stands for it. `None` where that type is a claim, whose
-/// two values are one, or where it differs at the class of `a` and at the
-/// class of `b`: a `match` whose type depends on the class it reads owes
-/// what no proof gives here, and is refused.
+/// stands for it. `None` where that type is a claim, whose two values are
+/// one. Where it differs at the class of `a` and at the class of `b`,
+/// `branch(a)` is cast to the type at `b`, as Lean's `Quot.rec` owes.
 ///
 /// # Cost
 ///
@@ -98,12 +97,12 @@ pub(crate) fn equality<'r>(
 ///
 /// # Mirrors
 ///
-/// `lus_kernel` asks the same of each `match` on a quotient, from `lang.md`
-/// 2.6.
+/// [`lus_kernel::quotient::respected`] asks the same of each match on a
+/// quotient, from `lang.md` 2.6.
 ///
 /// # Called by
 ///
-/// `crate::check::typing`, `lus_elab::quotient::respects`.
+/// The typing of a match on a quotient, and `lus_elab::quotient::respects`.
 pub fn obligation<'r>(
     cx: &mut Cx<'r>,
     depth: Lvl,
@@ -140,15 +139,13 @@ pub fn obligation<'r>(
     if crate::class::is_claim(shared, crate::class::Locals::Lookup(inner, &lookup), &at_b)? {
         return Ok(Obligation::None);
     }
-    if !crate::conv::converts_unsolved(
+    let depends = !crate::conv::converts_unsolved(
         cx,
         &mut crate::level::LevelGraph::new(),
         inner,
         &at_a,
         &at_b,
-    )? {
-        return Ok(Obligation::Depends);
-    }
+    )?;
     let proof = Value::var(Lvl(depth.0.saturating_add(2)));
     let under = |value: Value<'r>| {
         let held = env.push(region, value);
@@ -157,12 +154,70 @@ pub fn obligation<'r>(
     let one = eval_at(cx, &under(a), branch, 0)?;
     let other = eval_at(cx, &under(b), branch, 0)?;
     let mode = crate::quote::QuoteMode::Folded;
+    // A type that depends on the class is two types at two related values:
+    // the branch at `a` is cast to the type at `b`, along `ap` of the type
+    // over the quotient, between the two classes, which `Step` of `related`
+    // proves equal (`lang.md` 1.5, 2.6).
+    let one = match depends {
+        false => crate::quote::quote(cx, inner, &one, mode)?,
+        true => {
+            let step = builtins
+                .ctor(Known::PreludeEquivalentStep)
+                .ok_or(CoreError::Malformed)?;
+            let quotient = Value::TypeCon(
+                builtins
+                    .type_con(Known::PreludeQuotient)
+                    .ok_or(CoreError::Malformed)?,
+                region.run(vec![*carrier, *related, *objective]),
+            );
+            let quotient = crate::quote::quote(cx, inner, &quotient, mode)?;
+            let classes = Value::var(inner);
+            let body = eval_at(cx, &env.push(region, classes), motive, 0)?;
+            let body = crate::quote::quote(cx, Lvl(inner.0.saturating_add(1)), &body, mode)?;
+            let stepped = Value::Ctor(
+                step,
+                region.run(vec![*carrier, *related, *objective, a, b, proof]),
+            );
+            let parts = [
+                crate::quote::quote(cx, inner, &at_a, mode)?,
+                crate::quote::quote(cx, inner, &at_b, mode)?,
+                crate::quote::quote(cx, inner, &one, mode)?,
+                crate::quote::quote(cx, inner, &class_of(a), mode)?,
+                crate::quote::quote(cx, inner, &class_of(b), mode)?,
+                crate::quote::quote(cx, inner, &stepped, mode)?,
+            ];
+            let [from, to, value, left, right, along] = parts;
+            let origin = crate::ids::Origin::CHECKER;
+            let store = cx.store_mut();
+            let blank = names[0];
+            let parameter = store.add_telescope(&[Binder::new(blank, quotient, Written::None, false)]);
+            let family = store.add(Term::Lam(parameter, body), origin);
+            let eq = store.add_ap(
+                crate::term::ApData {
+                    family,
+                    left,
+                    right,
+                    eq: along,
+                },
+                origin,
+            );
+            store.add_cast(
+                crate::term::CastData {
+                    from,
+                    to,
+                    eq,
+                    value,
+                },
+                origin,
+            )
+        }
+    };
     let carrier_outer = crate::quote::quote(cx, depth, carrier, mode)?;
     let carrier_inner = crate::quote::quote(cx, Lvl(depth.0.saturating_add(1)), carrier, mode)?;
     let related_term = crate::quote::quote(cx, Lvl(depth.0.saturating_add(2)), related, mode)?;
     let parts = [
         crate::quote::quote(cx, inner, &at_b, mode)?,
-        crate::quote::quote(cx, inner, &one, mode)?,
+        one,
         crate::quote::quote(cx, inner, &other, mode)?,
     ];
     let origin = crate::ids::Origin::CHECKER;
@@ -184,7 +239,7 @@ pub fn obligation<'r>(
     let args = store.add_terms(&parts);
     let equal = store.add(Term::App(head, args), origin);
     let goal = store.add(Term::Pi(telescope, equal, PiClass::Computed), origin);
-    let identity = identity(cx, depth);
+    let identity = Env::identity(cx.region(), depth);
     Ok(Obligation::Owes(eval_at(cx, &identity, goal, 0)?))
 }
 
@@ -194,14 +249,5 @@ pub enum Obligation<'r> {
     None,
     /// The proof of this function type.
     Owes(Value<'r>),
-    /// Nothing can be owed: its type depends on the class it reads.
-    Depends,
 }
 
-/// The environment that reads each variable below `depth` as itself.
-fn identity<'r>(cx: &Cx<'r>, depth: Lvl) -> Env<'r> {
-    Env::empty().extend(
-        cx.region(),
-        (0..depth.0).map(|level| Value::var(Lvl(level))),
-    )
-}

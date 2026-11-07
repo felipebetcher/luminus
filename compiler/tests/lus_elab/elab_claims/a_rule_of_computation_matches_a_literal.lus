@@ -1,0 +1,22 @@
+// A pattern `.Successor(a)` of a rule of computation matches a literal: a
+// closed `Natural` is `.Zero` or `.Successor` of the number before it (lang.md
+// 1.5, 2.11). `add` recurses on `b`, so `add(3, b)` waits on `b`, and the rule
+// reads it as `.Successor(add(2, b))`.
+
+add = function (a: Natural, b: Natural) -> Natural {
+    match b {
+        .Zero { a }
+        .Successor(c) { .Successor(self(a, c)) }
+    }
+};
+
+add_successor_left = function (a: Natural, b: Natural) -> Computes(add(.Successor(a), b), .Successor(add(a, b))) {
+    match b {
+        .Zero { .Reflexivity }
+        .Successor(c) { congruence(function (n) { Natural.Successor(n) }, self(a, c)) }
+    }
+};
+
+probe = function (b: Natural) -> add(3, b) == .Successor(add(2, b)) {
+    .Reflexivity
+};

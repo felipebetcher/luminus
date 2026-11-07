@@ -2,7 +2,7 @@
 (u64, natural_sum) = std.fixed_integers;
 (View, Token, Fact, In, ViewLessOrEqual, At, at_elimination, at_step) = std.atomic;
 (Inside, family, apply, run, lemma, Sealed, Open) = std.atomic;
-closed = function (T: Type = _, objective: Objective(T), x: T = _)
-    -> (f: function (p: x == x) -> Unit) {
-    (f = function (p: x == x) { .Unit })
+closed = function (T: Type = _, objective: Objective(T), x: ghost T = _)
+    -> (f: function (p: x == x, other: T) -> T) {
+    (f = function (p: x == x, other: T) -> T { other })
 };

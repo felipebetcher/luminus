@@ -9,9 +9,7 @@
 //! before the definition it checks now is read. The lemma proves each
 //! rule, so each reading is a true equation.
 
-use std::cell::RefCell;
-
-use lus_core::ids::{GlobalId, IdMap, Ix, Lvl, TermId};
+use lus_core::ids::{CtorId, GlobalId, IdMap, Ix, Lvl, TermId};
 use lus_core::library::Known;
 use lus_core::signature::GlobalKind;
 use lus_core::store::Terms;
@@ -31,12 +29,13 @@ struct Rule {
     rhs: TermId,
 }
 
-thread_local! {
-    /// The rules of the signature last read, by the head of their left
-    /// side, with the address of that signature and how many of its globals
-    /// were read.
-    static RULES: RefCell<(usize, u32, IdMap<GlobalId, Vec<Rule>>)> =
-        RefCell::new((0, 0, IdMap::default()));
+/// The rules of the signature by the head of their left side: those of the
+/// globals below `scanned`. The kernel checks the globals in order, each
+/// with its body, so a global read once is read for good.
+#[derive(Default)]
+pub(crate) struct Rules {
+    scanned: u32,
+    at: IdMap<GlobalId, Vec<Rule>>,
 }
 
 /// The rule the global `id` states, if any.
@@ -78,35 +77,53 @@ fn rule_of<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Option<(GlobalId, 
 }
 
 /// The rules at `head` whose lemmas come before the definition checked now.
-fn rules_at<S: Terms>(kernel: &Kernel<'_, S>, head: GlobalId) -> Vec<Rule> {
-    let address = kernel.signature as *const _ as usize;
-    let count = kernel.signature.global_count();
-    RULES.with(|table| {
-        let mut table = table.borrow_mut();
-        // Every global below the one checked now was checked before it, with
-        // its body, so a global read once is read for good.
-        let now = kernel.global.index().min(count);
-        if table.0 != address || count < table.1 {
-            *table = (address, 0, IdMap::default());
+///
+/// # Cost
+///
+/// One read of each global checked since the last call, and one look in
+/// the table.
+fn rules_at<S: Terms>(kernel: &mut Kernel<'_, S>, head: GlobalId) -> Vec<Rule> {
+    let now = kernel.global.index().min(kernel.signature.global_count());
+    for index in kernel.rules.scanned..now {
+        if let Some((at, rule)) = rule_of(kernel, GlobalId::new(index)) {
+            kernel.rules.at.entry(at).or_default().push(rule);
         }
-        for index in table.1..now {
-            if let Some((at, rule)) = rule_of(kernel, GlobalId::new(index)) {
-                table.2.entry(at).or_default().push(rule);
+    }
+    kernel.rules.scanned = kernel.rules.scanned.max(now);
+    kernel
+        .rules
+        .at
+        .get(&head)
+        .map(|rules| {
+            rules
+                .iter()
+                .filter(|rule| rule.lemma.index() < now)
+                .copied()
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// A value written with a constructor, as that constructor and what it
+/// holds. A closed `Natural` is `.Zero`, or `.Successor` of the number
+/// before it (`lang.md` 2.11), so a pattern of either matches a literal.
+///
+/// # Cost
+///
+/// A copy of what a constructor holds; for a number, one subtraction.
+fn written<S: Terms>(kernel: &Kernel<'_, S>, value: &Value) -> Option<(CtorId, Vec<Value>)> {
+    match value.kind() {
+        ValueKind::Ctor(ctor, held) => Some((*ctor, held.as_slice().to_vec())),
+        ValueKind::Nat(number) => {
+            let builtins = kernel.signature.builtins();
+            if *number == num_bigint::BigUint::ZERO {
+                return Some((builtins.ctor(Known::PreludeNaturalZero)?, Vec::new()));
             }
+            let before = Value::new(ValueKind::Nat(number - 1u32));
+            Some((builtins.ctor(Known::PreludeNaturalSuccessor)?, vec![before]))
         }
-        table.1 = table.1.max(now);
-        table
-            .2
-            .get(&head)
-            .map(|rules| {
-                rules
-                    .iter()
-                    .filter(|rule| rule.lemma.index() < now)
-                    .copied()
-                    .collect()
-            })
-            .unwrap_or_default()
-    })
+        _ => None,
+    }
 }
 
 /// The callee and the arguments of a call of a global.
@@ -120,8 +137,37 @@ fn call(value: &Value) -> Option<(GlobalId, &[Value])> {
     }
 }
 
+/// `value` read once by a rule of computation it matches, or `None`, for a
+/// reader that meets a call where it is stuck, as the reading of a goal of
+/// `lang.md` 3.1 meets an atom. A parameter met twice matches where its two
+/// values convert in full.
+///
+/// # Cost
+///
+/// That of [`read`].
+///
+/// # Mirrors
+///
+/// [`lus_core::conv::rewrite::read_by_rule`] reads the same, from `lang.md`
+/// 1.5.
+#[allow(dead_code)]
+pub(crate) fn read_by_rule<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    depth: Lvl,
+    value: &Value,
+) -> Result<Option<Value>, Refusal> {
+    read(kernel, depth, value, crate::conv::full)
+}
+
 /// `value` read once by a rule it matches, or `None`. `same` compares two
 /// values met at one parameter.
+///
+/// # Cost
+///
+/// One look in the index of the rules at the head of the call, and for each
+/// rule there one walk of its left side against the value, each repeated
+/// parameter compared by `same`; one evaluation of the right side that
+/// matched.
 ///
 /// # Called by
 ///
@@ -176,12 +222,10 @@ fn matches<S: Terms>(
             let literal = eval(kernel, &Env::new(), pattern)?;
             Ok(same(kernel, depth, &literal, value)? == Answer::Equal)
         }
-        Term::Ctor(ctor) => Ok(matches!(value.kind(), ValueKind::Ctor(found, _) if *found == ctor)),
+        Term::Ctor(ctor) => Ok(written(kernel, value).is_some_and(|(found, _)| found == ctor)),
         Term::App(callee, args) => {
-            let found: Vec<Value> = match (kernel.store.term(callee), value.kind()) {
-                (Some(Term::Ctor(ctor)), ValueKind::Ctor(found, held)) if *found == ctor => {
-                    held.as_slice().to_vec()
-                }
+            let found: Vec<Value> = match (kernel.store.term(callee), written(kernel, value)) {
+                (Some(Term::Ctor(ctor)), Some((found, held))) if found == ctor => held,
                 (Some(Term::Global(id)), _) => match call(value) {
                     Some((found, held)) if found == id => held.to_vec(),
                     _ => return Ok(false),
