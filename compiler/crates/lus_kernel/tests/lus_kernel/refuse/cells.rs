@@ -60,12 +60,16 @@ impl Mem {
         builtins.set(Known::PreludeListCtorNil, Found::Ctor(nil));
         builtins.set(Known::PreludeListCtorCons, Found::Ctor(cons));
         builtins.set(Known::PreludeReplicate, Found::Global(replicate));
-        let (Some(init), Some(uninit), Some(unit_ty)) = (
+        let (Some(init), Some(uninit)) = (
             builtins.ctor(Known::PreludeContentCtorInit),
             builtins.ctor(Known::PreludeContentCtorUninit),
-            builtins.type_con(Known::PreludeUnit),
         ) else {
-            panic!("the fixture has Content and Unit");
+            panic!("the fixture has Content");
+        };
+        // The `Unit` of the fixture that runs, a `free type`: the prelude's is
+        // a claim, and a function that gives it is erased.
+        let Some(unit_ty) = fx.b.signature.ctor(fx.unit).map(|decl| decl.type_con) else {
+            panic!("the fixture has unit");
         };
         let content = match fx.b.signature.ctor(init) {
             Some(decl) => decl.type_con,

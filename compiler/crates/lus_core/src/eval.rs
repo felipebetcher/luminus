@@ -2583,12 +2583,16 @@ fn closed_number<'r>(
 ) -> Result<Option<BigUint>, CoreError> {
     let mut layers = BigUint::ZERO;
     let mut current = value;
-    let mut step = depth;
+    // How deep the walk stands: one more for each call it unfolds. A
+    // `successor` layer is peeled in the loop and costs no depth, so the
+    // closed length of a long list, a chain as long as the list, is a
+    // number as the same length written as a literal is.
+    let mut depth = depth;
     loop {
-        if step >= MAX_DEPTH {
+        if depth >= MAX_DEPTH {
             return Err(CoreError::TooDeep);
         }
-        step = step.saturating_add(1);
+        let step = depth.saturating_add(1);
         // A name stands for a constructor the checker built over a smaller
         // value, which would be a number already had it been closed: the
         // walk stops there, and does not go down every name of the chain
@@ -2619,6 +2623,7 @@ fn closed_number<'r>(
             // A constant takes no argument, so unfolding it runs no call.
             glued @ Value::Unfold(UnfoldHead::Global(_), _, _) if glued_constant(&glued) => {
                 current = force_at(cx, glued, step)?;
+                depth = step;
             }
             Value::Unfold(UnfoldHead::Global(id), spine, glued) => {
                 let [Elim::App(args)] = spine.as_slice() else {
@@ -2646,6 +2651,7 @@ fn closed_number<'r>(
                     return Ok(None);
                 }
                 current = unfolded;
+                depth = step;
             }
             // `self` of a definition, a loop or a local function, on closed
             // arguments, is read the same way.
@@ -2665,6 +2671,7 @@ fn closed_number<'r>(
                     return Ok(None);
                 }
                 current = unfolded;
+                depth = step;
             }
             _ => return Ok(None),
         }
@@ -3978,12 +3985,13 @@ fn offset_of<'r>(
     let add = builtins.global(Known::PreludeAdd);
     let mut offset = BigUint::ZERO;
     let mut current = value;
-    let mut step = depth;
+    if depth >= MAX_DEPTH {
+        return Err(CoreError::TooDeep);
+    }
+    // Each layer, a `.Successor` or a sum, is peeled in the loop and unfolds
+    // nothing, so it costs no depth: each is forced as deep as the first.
+    let step = depth.saturating_add(1);
     loop {
-        if step >= MAX_DEPTH {
-            return Err(CoreError::TooDeep);
-        }
-        step = step.saturating_add(1);
         match force_at_with(cx, current, step, Unfolding::No)? {
             Value::Nat(number) => return Ok((None, nat::add(number.get(), &offset))),
             Value::Ctor(made, args)

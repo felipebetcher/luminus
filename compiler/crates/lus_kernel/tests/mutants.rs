@@ -1519,9 +1519,13 @@ fn erased_part(program: &Program, node: Term, slot: Slot) -> bool {
 }
 
 /// Whether the argument at `at` of a call of `head` is erased: the callee
-/// is an erased definition, or its binder there is held at `ghost`.
+/// is an erased definition, or its binder there is held at `ghost`, or it
+/// is a decided hole, a proof applied to the locals of its site.
 fn erased_arg(program: &Program, head: TermId, at: usize) -> bool {
     match program.store.term(head) {
+        // A decided hole is a proof: nothing of it runs, and the locals it
+        // is applied to are only mentioned (`lang.md` 1.2, 3.1).
+        Some(Term::Decided(_)) => true,
         Some(Term::Global(callee)) => {
             program.info.erased.get(callee.index() as usize) == Some(&lus_core::check::Kind::Erased)
                 || callee_binders(program, callee)
@@ -3064,7 +3068,23 @@ fn every_mutation_that_breaks_a_rule_is_made_in_the_corpus() {
     lus_testkit::with_big_stack(|| {
         let mut seen = BTreeSet::new();
         let mut missing: BTreeSet<Mutation> = MADE.into_iter().collect();
-        for run in corpus() {
+        // The library comes first and holds a place for most mutations.
+        // A program of a few lines is written around one form, and is
+        // loaded in a fraction of the time a long one takes, so the rest
+        // are read from the shortest up: the places that only one such
+        // program holds come long before the corpus ends.
+        let mut runs = corpus();
+        let size = |run: &Run| -> u64 {
+            run.inputs
+                .iter()
+                .filter_map(|path| std::fs::metadata(path).ok())
+                .map(|meta| meta.len())
+                .sum()
+        };
+        if let Some(rest) = runs.get_mut(1..) {
+            rest.sort_by_cached_key(size);
+        }
+        for run in runs {
             if missing.is_empty() {
                 break;
             }
