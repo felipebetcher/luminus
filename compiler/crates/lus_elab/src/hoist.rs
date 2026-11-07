@@ -620,6 +620,10 @@ fn operators<'r>(
         Expr::Name(_) if actions == Walk::Actions && runs_here(ctx, ast, expr) => {
             found.push(expr);
         }
+        // The argument of `decide(P)` is a proposition, read where a sort is
+        // expected: an operator in it is its claim, and nothing in it runs
+        // (`lang.md` 2.12).
+        Expr::Call { head, .. } if crate::decide::is_form(ctx, head) => {}
         Expr::Call { head, args } => {
             operators(ctx, ast, head, actions, found);
             let keys = key_names(ctx, ast, expr);

@@ -45,10 +45,7 @@ pub(crate) fn form<'r>(
     head: ExprId,
     args: Range<Arg>,
 ) -> Elab<'r, Option<(TermId, Value<'r>)>> {
-    let Expr::Name(name) = ctx.expr(head) else {
-        return Ok(None);
-    };
-    if ctx.text(name.sym) != "decide" || crate::names::resolve(ctx, name).is_ok() {
+    if !is_form(ctx, head) {
         return Ok(None);
     }
     let args = ctx.args(args);
@@ -85,6 +82,19 @@ pub(crate) fn form<'r>(
     let wanted = Value::TypeCon(decision, ctx.cx().region().run(vec![value]));
     let term = crate::expr::check_against(ctx, made.term, &made.result, &wanted, origin)?;
     Ok(Some((term, wanted)))
+}
+
+/// True when a call of `head` is the form `decide(P)`: the name `decide`
+/// where no definition of that name is in scope.
+///
+/// # Called by
+///
+/// [`form`], `crate::hoist::operators`.
+pub(crate) fn is_form<'r>(ctx: &mut Ctx<'_, 'r>, head: ExprId) -> bool {
+    let Expr::Name(name) = ctx.expr(head) else {
+        return false;
+    };
+    ctx.text(name.sym) == "decide" && crate::names::resolve(ctx, name).is_err()
 }
 
 /// The call that decides `claim`, read by its head before each step, or
