@@ -2366,7 +2366,7 @@ function is a statement (section 2.7).
 
 **A function with no value.** `function (binders) { body }` without `-> T`
 gives nothing back. Its body has no value, and a call of it is a statement:
-`memory.deallocate_libc(Text, text, access, allocation);`. Binding the result of such a
+`memory.deallocate_libc(at = text);`. Binding the result of such a
 call is an error (LUS2027). Such a function runs: its type is not of class `ghost`. A token
 it takes does not come back.
 
@@ -9429,10 +9429,10 @@ gave, and that C's `free` takes back. Nothing allocates in it from Luminus, so i
 ```
 public libc: Region = .Libc;
 public external deallocate_libc: function (
-    T: linear Type,
+    T: linear Type = _,
     at: Pointer(T),
-    access: Access(at, .Uninitialized),
-    allocation: Allocation(at, by = libc),
+    access: Access(at, .Uninitialized) = _,
+    allocation: Allocation(at, by = libc) = _,
 );
 ```
 
@@ -10566,7 +10566,7 @@ public PartialOrder = ghost type (T: Type) {
         LessOrEqual: function (a: T, b: T) -> proposition Type = function (a, b) { Or(Less(a, b), a == b) },
         irreflexive: function (a: T, less: Less(a, a)) -> Empty,
         transitive: function (a: T, b: T, c: T, ab: Less(a, b), bc: Less(b, c)) -> Less(a, c),
-        to_less_or_equal: function (a: T, b: T = _, either: Or(Less(a, b), a == b)) -> LessOrEqual(a, b),
+        to_less_or_equal: function (a: T, b: T, either: Or(Less(a, b), a == b)) -> LessOrEqual(a, b),
         from_less_or_equal: function (a: T, b: T, at_most: LessOrEqual(a, b)) -> Or(Less(a, b), a == b),
     ),
 };
@@ -10736,7 +10736,7 @@ and `minimum` and `maximum` are written once over a `DecidableOrder`:
 ```
 public Less = function (T: Type = _, order: constant Order(T) = _, a: T, b: T) -> proposition Type { order.Less(a, b) };
 
-public minimum = function (T: free Type = _, decidable_order: constant DecidableOrder(T), a: T, b: T) -> T {
+public minimum = function (T: free Type = _, decidable_order: constant DecidableOrder(T) = _, a: T, b: T) -> T {
     match decidable_order.decide(a, b) {
         .Less { a }
         .Equal { a }
