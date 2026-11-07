@@ -1,0 +1,4 @@
+hole main.lus:3:5
+  goal a <= b
+  hypothesis known: a <= b
+  decided
