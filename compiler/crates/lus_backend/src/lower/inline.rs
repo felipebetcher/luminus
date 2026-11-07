@@ -50,8 +50,13 @@ pub fn inline_matched_calls(program: &mut Program) {
             let mut function = function.clone();
             // From the last block to the first, so that the blocks put in
             // after one move none still to be read.
+            let mut here = false;
             for block in (0..function.blocks.len()).rev() {
-                changed |= inline_at(program, &mut function, block);
+                here |= inline_at(program, &mut function, block);
+            }
+            if here {
+                drop_unreachable(&mut function);
+                changed = true;
             }
             if let Some(slot) = program.functions.get_mut(index) {
                 *slot = function;
@@ -247,7 +252,7 @@ fn next_value(function: &Function) -> u32 {
 }
 
 /// The blocks an end goes to, each passed through `to`.
-fn retarget(end: &mut End, to: impl Fn(BlockId) -> BlockId) {
+fn retarget(end: &mut End, mut to: impl FnMut(BlockId) -> BlockId) {
     match end {
         End::Jump { to: target, .. } => *target = to(*target),
         End::Switch { arms, .. } => {
@@ -270,6 +275,41 @@ fn rename(end: &mut End, to: impl Fn(ValueId) -> ValueId) {
         }
         End::Switch { on, .. } => *on = to(*on),
         End::Unreachable => {}
+    }
+}
+
+/// Drops the blocks no path from the entry reaches: the arm of a
+/// constructor the callee never gives, once each return jumps to its own.
+fn drop_unreachable(function: &mut Function) {
+    let mut reached = vec![false; function.blocks.len()];
+    let mut stack = vec![0usize];
+    while let Some(at) = stack.pop() {
+        match reached.get_mut(at) {
+            Some(seen) if !*seen => *seen = true,
+            _ => continue,
+        }
+        if let Some(block) = function.blocks.get(at) {
+            let mut end = block.end.clone();
+            retarget(&mut end, |to| {
+                stack.push(to.index() as usize);
+                to
+            });
+        }
+    }
+    let mut number = Vec::with_capacity(reached.len());
+    let mut kept = 0u32;
+    for seen in &reached {
+        number.push(kept);
+        kept = kept.saturating_add(u32::from(*seen));
+    }
+    let blocks = std::mem::take(&mut function.blocks);
+    for (mut block, seen) in blocks.into_iter().zip(reached) {
+        if seen {
+            retarget(&mut block.end, |to| {
+                BlockId::new(number.get(to.index() as usize).copied().unwrap_or(u32::MAX))
+            });
+            function.blocks.push(block);
+        }
     }
 }
 

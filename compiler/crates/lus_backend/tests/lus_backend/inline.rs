@@ -227,3 +227,29 @@ b2():
 ";
     assert!(inlined(passed).contains("call forward"));
 }
+
+#[test]
+fn the_arm_of_a_constructor_the_callee_never_gives_goes() {
+    // `twice` only gives `Some`: the arm of `None` is reached by no path,
+    // and a block no path reaches does not verify.
+    let text = "variant Maybe { None; Some(i8); }
+function twice(v0: i8, v1: i8) -> (Maybe) total {
+b0(v0: i8, v1: i8):
+    v2 = int add i8 v0, v1
+    v3 = make Maybe.Some(v2)
+    return v3
+}
+function pick(v0: i8, v1: i8) -> (i8) total {
+b0(v0: i8, v1: i8):
+    v2 = call twice(v0, v1)
+    switch v2 { None => b1, Some => b2 }
+b1():
+    v3 = const i8 0
+    return v3
+b2(v4: i8):
+    return v4
+}
+";
+    let pick = inlined(text);
+    assert!(!pick.contains("call") && !pick.contains("const i8 0"), "{pick}");
+}
