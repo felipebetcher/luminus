@@ -4,6 +4,7 @@
 
 use lus_core::ids::{GlobalId, LevelId, TermId};
 use lus_core::instance::{Mention, Scheme};
+use lus_core::library::{Found, Known};
 use lus_core::signature::GlobalKind;
 use lus_core::term::Term;
 use lus_kernel::Why;
@@ -247,4 +248,49 @@ fn an_external_at_a_level_an_earlier_global_made_keeps_it() {
 #[test]
 fn an_external_at_a_level_an_earlier_global_made_fits_above_it() {
     an_external_at_an_earlier_level(false).accepted();
+}
+
+/// `K = function (T: Type@k) -> Type@m { Type@k }` as a name the library
+/// knows, `P: Type@m = Type@x;`, and `U: Type@x = K(Type@j);` against `U` at
+/// a level above `m`. The body of `K` reads `k` past its binder, so `K` keeps
+/// one level for each own level, `m` too (`lang.md` 1.4): `U` asks
+/// `m <= x` against `x < m`.
+fn a_known_name_that_reads_its_level(broken: bool) -> Case {
+    let mut fx = Fx::new();
+    let (k, m, x, j) = (fx.b.level(), fx.b.level(), fx.b.level(), fx.b.level());
+    let binder_ty = fx.sort_at(k);
+    let binder = fx.erased("T", binder_ty);
+    let result = fx.sort_at(m);
+    let ty = fx.b.pi(&[binder], result);
+    let inner = fx.sort_at(k);
+    let body = fx.b.lam(&[binder], inner);
+    let known = fx.define("K", ty, body, true);
+    fx.b.signature
+        .builtins_mut()
+        .set(Known::PreludeArrayLength, Found::Global(known));
+    let ty = fx.sort_at(m);
+    let body = fx.sort_at(x);
+    let _ = fx.define("P", ty, body, true);
+    let ty = if broken {
+        fx.sort_at(x)
+    } else {
+        let above = fx.b.level();
+        fx.sort_at(above)
+    };
+    let argument = fx.sort_at(j);
+    let body = fx.call(known, &[argument]);
+    let body = fx.here(body);
+    let u = fx.define("U", ty, body, true);
+    let info = fx.info();
+    fx.case(info, u)
+}
+
+#[test]
+fn a_known_name_whose_body_reads_its_level_keeps_every_level() {
+    a_known_name_that_reads_its_level(true).refused_for(Why::Universe);
+}
+
+#[test]
+fn a_known_name_whose_body_reads_its_level_is_used_above_it() {
+    a_known_name_that_reads_its_level(false).accepted();
 }
