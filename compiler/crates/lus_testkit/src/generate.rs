@@ -56,7 +56,7 @@ pub fn program(seed: u64) -> Generated {
     );
     text.push_str(HEADER);
     text.push_str(&writer.top);
-    text.push_str("main = function (host: Host(.Nil)) -> (host: Host(_)) {\n");
+    text.push_str("main = function (host: Host(.Nil)) -> (host: Host(_) = _) {\n");
     text.push_str(&writer.main);
     text.push_str("    puts(text = \"done\");\n};\n");
     Generated {
@@ -73,35 +73,34 @@ memory = std.memory;
 bytes = std.bytes;
 (Mask, first) = std.invariant;
 atomic = std.atomic;
-orders = std.ord;
-Ord = std.ord.Ord;
 
 Box = type { Box(p: Pointer(u64)) };
 
-put = function (p: Pointer(u64), old: ghost u64, w: Access(p, old), value: u64) -> (w: Access(p, value)) {
+put = function (p: Pointer(u64), old: ghost u64 = _, w: Access(p, old) = _, value: u64) -> (w: Access(p, value) = _) {
     mutable p.dereference = value;
 };
 
 poke = function (
-    p: ghost Pointer(u64),
-    old: ghost u64,
-    w: Access(p, old),
+    p: ghost Pointer(u64) = _,
+    old: ghost u64 = _,
+    w: Access(p, old) = _,
     b: Pointer(Box),
-    rb: Access(b, .Box(p), part = _),
+    rb: Access(b, .Box(p), part = _) = _,
     value: u64,
-) -> (w: Access(p, value), rb) {
+) -> (w: Access(p, value) = _, rb = _) {
     q = b.p;
     mutable q.dereference = value;
 };
 
-take = function (at: Pointer(u64), v: ghost u64, access: Access(at, v)) -> (got: u64, access: Access(at, .Uninitialized)) {
+take = function (at: Pointer(u64), v: ghost u64 = _, access: Access(at, v) = _) -> (got: u64, access: Access(at, .Uninitialized) = _) {
     (got = at.dereference)
 };
 
-larger = function (T: free Type, a: T, b: T, ord: constant Ord(T)) -> T {
-    match ord.lt(a, b) {
-        .Yes { b }
-        .No { a }
+larger = function (T: free Type = _, decidable_order: constant DecidableOrder(T) = _, a: T, b: T) -> T {
+    match decidable_order.decide(a, b) {
+        .Less { b }
+        .Equal { b }
+        .Greater { a }
     }
 };
 
@@ -217,7 +216,7 @@ impl Int {
     }
 
     fn width(self) -> String {
-        format!(".W{}", self.bits)
+        format!(".Bits{}", self.bits)
     }
 
     fn min(self) -> i128 {
@@ -1002,13 +1001,13 @@ fn int_func_text(funcs: &[IntFunc], func: &IntFunc) -> String {
                     Conversion::Wrap => {
                         let _ = writeln!(
                             out,
-                            "    (to = {name}) = convert_wrap(x = {x}, sign = {sign}, width = {width});"
+                            "    (to = {name}) = wrapping_convert(sign = {sign}, width = {width}, x = {x});"
                         );
                     }
                     Conversion::Checked(fallback) => {
                         let _ = writeln!(
                             out,
-                            "    {name}: {ty} = match convert_checked(x = {x}, sign = {sign}, width = {width}) {{"
+                            "    {name}: {ty} = match checked_convert(sign = {sign}, width = {width}, x = {x}) {{"
                         );
                         let _ = writeln!(out, "        .Some(value = (to = t{at})) {{ t{at} }}");
                         let _ = writeln!(out, "        .None {{ {} }}", o(*fallback));
@@ -1134,13 +1133,13 @@ impl Writer {
             let body = std::mem::replace(&mut self.main, before);
             let params = std::mem::take(&mut self.params);
             let name = self.fresh("test");
-            let mut binders = vec!["done: List(Event), host: Host(done)".to_string()];
+            let mut binders = vec!["done: List(Event) = _, host: Host(done) = _".to_string()];
             let mut args = Vec::new();
             for (param, ty, value) in &params {
                 binders.push(format!("{param}: {}", ty.name()));
                 args.push(format!("{param} = {value}"));
             }
-            let mut result = "host: Host(append(_, done))".to_string();
+            let mut result = "host: Host(append(_, done)) = _".to_string();
             if let Some((taken, given)) = tokens {
                 binders.push(taken);
                 result.push_str(", ");
@@ -1345,11 +1344,11 @@ impl Writer {
                     let _ = writeln!(body, "    r{step} = p.dereference;");
                     let _ = writeln!(
                         body,
-                        "    (product = h{step}) = mul_wrap(a = {acc}, b = 31);"
+                        "    (product = h{step}) = wrapping_product(a = {acc}, b = 31);"
                     );
                     let _ = writeln!(
                         body,
-                        "    (sum = g{step}) = add_wrap(a = h{step}, b = r{step});"
+                        "    (sum = g{step}) = wrapping_sum(a = h{step}, b = r{step});"
                     );
                     got = U64.wrap(U64.wrap(got * 31) + cell);
                     acc = format!("g{step}");
@@ -1371,14 +1370,14 @@ impl Writer {
             }
         };
         let copy_params = if through_copy {
-            ", b: Pointer(Box), rb: Access(b, .Box(p), part = _)"
+            ", b: Pointer(Box), rb: Access(b, .Box(p), part = _) = _"
         } else {
             ""
         };
-        let copy_result = if through_copy { ", rb" } else { "" };
+        let copy_result = if through_copy { ", rb = _" } else { "" };
         let _ = writeln!(
             self.top,
-            "{name} = function (p: Pointer(u64), old: ghost u64, w: Access(p, old){copy_params}, x: u64, y: u64, z: u64)\n    -> (got: u64, w: Access(p, {last}){copy_result}) {{"
+            "{name} = function (p: Pointer(u64), old: ghost u64 = _, w: Access(p, old) = _{copy_params}, x: u64, y: u64, z: u64)\n    -> (got: u64, w: Access(p, {last}) = _{copy_result}) {{"
         );
         self.top.push_str(&body);
         let _ = writeln!(self.top, "    (got = {acc})\n}};\n");
@@ -1410,22 +1409,22 @@ impl Writer {
         let name = self.fresh("s");
         let kind = self.rng.below(if ty.signed { 2 } else { 3 });
         let step = match kind {
-            0 => "(sum = next) = add_wrap(a = total, b = values[i]);".to_string(),
+            0 => "(sum = next) = wrapping_sum(a = total, b = values[i]);".to_string(),
             1 => format!("next: {ty_name} = {{ xor(a = total, b = values[i]).result }};"),
-            _ => "(product = scaled) = mul_wrap(a = total, b = 3);\n        (sum = next) = add_wrap(a = scaled, b = values[i]);".to_string(),
+            _ => "(product = scaled) = wrapping_product(a = total, b = 3);\n        (sum = next) = wrapping_sum(a = scaled, b = values[i]);".to_string(),
         };
         let _ = writeln!(
             self.top,
             "{name} = function (
-    n: Natural,
-    items: List({ty_name}),
+    n: Natural = _,
+    items: List({ty_name}) = _,
     values: Pointer(Array({ty_name}, n)),
-    long: Equal(length(items), n),
-    read: Access(values, items),
+    long: length(items) == n = _,
+    read: Access(values, items) = _,
     count: u64,
-    count_ok: Equal(natural(count), n),
+    count_ok: count == n = _,
     seed: {ty_name},
-) -> (total: {ty_name}, read) {{
+) -> (total: {ty_name}, read = _) {{
     loop (i: u64 = 0, total: {ty_name} = seed) {{
         .Yes = i < count else {{ .No {{ (total) }} }};
         {step}
@@ -1507,8 +1506,8 @@ impl Writer {
             self.top,
             "{name} = function (r: {record}, k: u64) -> (r: {record}) {{
     .{record}({}) = r;
-    (to = kk) = convert_wrap(x = k, sign = {}, width = {});
-    (sum = n) = add_wrap(a = f{}, b = kk);
+    (to = kk) = wrapping_convert(sign = {}, width = {}, x = k);
+    (sum = n) = wrapping_sum(a = f{}, b = kk);
     (r = .{record}({}))
 }};
 ",
@@ -1638,11 +1637,11 @@ impl Writer {
             for at in 0..fields.len() {
                 let _ = writeln!(
                     arms,
-                    "            (to = w{at}) = convert_wrap(x = g{at}, sign = .Unsigned, width = .Bits64);"
+                    "            (to = w{at}) = wrapping_convert(sign = .Unsigned, width = .Bits64, x = g{at});"
                 );
                 let _ = writeln!(
                     arms,
-                    "            (sum = s{at}) = add_wrap(a = w{at}, b = {acc});"
+                    "            (sum = s{at}) = wrapping_sum(a = w{at}, b = {acc});"
                 );
                 acc = format!("s{at}");
             }
@@ -1724,9 +1723,9 @@ impl Writer {
         let start = ty.operand(&mut self.rng);
         let _ = writeln!(
             self.top,
-            "public {cell} = memory.static(value = {start}, T = {ty_name});
+            "public {cell} = memory.static(T = {ty_name}, value = {start});
 
-{store} = function (value: ghost {ty_name}, access: Access({cell}, value), x: {ty_name}) -> (access: Access({cell}, x)) {{
+{store} = function (value: ghost {ty_name} = _, access: Access({cell}, value) = _, x: {ty_name}) -> (access: Access({cell}, x) = _) {{
     mutable {cell}.dereference = x;
 }};
 "
@@ -1737,8 +1736,8 @@ impl Writer {
         let _ = writeln!(self.main, "    {store}(x = {});", cells[0]);
         self.compare(&format!("{cell}.dereference"), ty, value);
         (
-            format!("before: ghost {ty_name}, access: Access({cell}, before)"),
-            format!("access: Access({cell}, {})", cells[0]),
+            format!("before: ghost {ty_name} = _, access: Access({cell}, before) = _"),
+            format!("access: Access({cell}, {}) = _", cells[0]),
         )
     }
 
@@ -1821,7 +1820,7 @@ impl Writer {
                         (self.fresh("old"), self.fresh("new"), self.fresh("added"));
                     let _ = writeln!(
                         self.main,
-                        "    (old = {old}, new = {new}, updated = {added}, seen = {lent}, saw = {here}) = atomic.sequential_read_modify_write(at = {cell}.pointer, by = {by}, operation = .Add, saw = {saw});"
+                        "    (old = {old}, new = {new}, updated = {added}, seen = {lent}, saw = {here}) = atomic.sequential_read_modify_write(at = {cell}.pointer, by = {by}, operation = .Sum, saw = {saw});"
                     );
                     self.compare(&old, U64, value);
                     value += by;
@@ -1832,7 +1831,7 @@ impl Writer {
                         (self.fresh("old"), self.fresh("new"), self.fresh("taken"));
                     let _ = writeln!(
                         self.main,
-                        "    (old = {old}, new = {new}, updated = {taken}, seen = {lent}, saw = {here}) = atomic.sequential_read_modify_write(at = {cell}.pointer, by = {by}, operation = .Sub, saw = {saw});"
+                        "    (old = {old}, new = {new}, updated = {taken}, seen = {lent}, saw = {here}) = atomic.sequential_read_modify_write(at = {cell}.pointer, by = {by}, operation = .Difference, saw = {saw});"
                     );
                     self.compare(&old, U64, value);
                     value -= by;
@@ -1857,8 +1856,8 @@ impl Writer {
         );
         self.compare(&cell, U64, value);
         (
-            "root: Mask(first, .Top)".to_string(),
-            "root: Mask(first, .Top)".to_string(),
+            "root: Mask(first, .Top) = _".to_string(),
+            "root: Mask(first, .Top) = _".to_string(),
         )
     }
 
@@ -1901,7 +1900,7 @@ impl Writer {
         let by = ty.operand(&mut self.rng);
         let kind = self.rng.below(3);
         let step = match kind {
-            0 => format!("(sum = next) = add_wrap(a = accessible, b = {by});"),
+            0 => format!("(sum = next) = wrapping_sum(a = accessible, b = {by});"),
             1 => format!("next: {ty_name} = xor(a = accessible, b = {by}).result;"),
             _ => format!("next: {ty_name} = or(a = accessible, b = {by}).result;"),
         };
@@ -1974,8 +1973,8 @@ impl Writer {
         let name = self.fresh("va");
         let _ = writeln!(
             self.top,
-            "{name} = function (n: u64, some: NaturalLess(0, natural(n)), x: u64, y: u64) -> u64 {{
-    (at, access) = alloca(count = n, T = u64);
+            "{name} = function (n: u64, some: 0 < natural(n) = _, x: u64, y: u64) -> u64 {{
+    (at, access) = alloca(T = u64, count = n);
     mutable at[0] = y;
     mutable at[n - 1] = x;
     a = at[0];
@@ -2089,12 +2088,7 @@ impl Writer {
         let ty = INTS[self.rng.index(INTS.len())];
         let (a, b) = (ty.value(&mut self.rng), ty.value(&mut self.rng));
         let cells = self.inputs(ty, &[a, b]);
-        let got = format!(
-            "larger(a = {}, b = {}, ord = orders.of_{})",
-            cells[0],
-            cells[1],
-            ty.name()
-        );
+        let got = format!("larger(a = {}, b = {})", cells[0], cells[1]);
         self.compare(&got, ty, a.max(b));
     }
 }
