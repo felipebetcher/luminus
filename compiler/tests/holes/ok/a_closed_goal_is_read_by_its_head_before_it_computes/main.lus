@@ -1,0 +1,20 @@
+// A proposition is read by its head as written before it is computed
+// (lang.md 3.1): `LessOrEqual(1, 2)` at `Natural` is the order of `Natural`,
+// read by its type argument while its instance is open, and decided as an
+// order. A goal that is no goal form as written and computes to `Unit` holds
+// by `.Unit`: `Holds(2 < three)` below computes so.
+
+Holds = function (P: proposition Type = _, decision: Decision(P)) -> proposition Type {
+    match decision {
+        .Yes { Unit }
+        .No { Empty }
+    }
+};
+
+fact: LessOrEqual(1, 2, T = Natural) = _;
+
+known = function () -> Natural {
+    three: Natural = 3;
+    holds: Holds(2 < three) = _;
+    three
+};

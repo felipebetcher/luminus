@@ -5911,8 +5911,11 @@ types stay a type error, since an instruction takes one width.
 Two operands that nothing gives a type, two literals, are numbers decided at
 the end of the definition, as section 2.11 says: `2 < 3` where a sort is
 expected is `NaturalLess(2, 3)`, `-1 < 2` is `IntegerLess(-1, 2)`, and `1/2
-+ 1/3 < p` with `p: Part` is `PartLess(part_sum(1/2, 1/3), p)`. In code that
-runs two literals stay LUS2002.
++ 1/3 < p` with `p: Part` is `PartLess(part_sum(1/2, 1/3), p)`. In a
+proposition an operator of arithmetic whose leaves are all literals is a
+number at once, `Natural`, or `Integer` where a leaf is negative: `40 * 40 ==
+1600` is `Equal(natural_product(40, 40), 1600)`. In code that runs two
+literals stay LUS2002.
 
 **Deciding a proposition.** `decide(P)` is a form of the checker with a fixed
 table, as an operator is. `P` is read where a sort is expected, so a
@@ -7226,6 +7229,16 @@ written is no goal form is the proposition computed, and the result read if
 its head is one. It is computed one call at a time, and read as soon as its
 head is a goal form: a call of a definition whose body is `PartLessOrEqual(p, q)`
 is read as that order, and not as the body of `PartLessOrEqual`.
+`Less(a, b)` and `LessOrEqual(a, b)` of the prelude at `Natural`, `Integer` or
+`Part` whose instance is not known yet are read as that number's own order,
+by their type argument: the table fills the instance at the end of the
+definition (section 4.7), and the call at the table's instance computes to
+the number's own order in one step. A goal that is no goal form as written
+and computes to `Unit`, a type of one value, holds by `.Unit`. A goal that
+the procedure of its form does not prove holds where a hypothesis in scope
+computes to `Empty`: its proof is the `match` with no branch on that
+hypothesis. The head as written comes first, so `0 < 1` is an order that 3.1
+decides, and `4 < 4` fails as `4 < 4` and not as `Empty`.
 
 There are two sorts of unknown. An unknown of the first, the integer sort,
 stands for a natural number and carries `x >= 0`. A term of type `Integer` may be
@@ -7234,6 +7247,10 @@ as one unknown less a constant (below). An unknown of the second, the rational
 sort, stands for a rational, and a `Part` is one that is above zero.
 
 - **Terms.** `Natural` literals, `.Zero`, `.Successor`, `natural_sum`, `truncated_difference` (truncated),
+  `natural_difference(a, b, fits)`, which is `a - b` with no case: `fits` says
+  `b <= a`, and `a - b >= 0` is one fact of the problem, stated after the facts
+  its two sides state, where the term is read and as part of what is read
+  there, a hypothesis or the goal,
   `half`, `natural_product` by a literal, and `natural_total_quotient` and `natural_total_remainder` by a literal are interpreted,
   and `power_of_two(w)` at a closed `w` is a closed number. A literal here is a term
   that computes to a closed number: `power_of_two(3)` is one. A call all of whose
@@ -7487,6 +7504,11 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   it stands, when its own type holds no unknown. Any other
   is decided last, after unification has fixed the expected type, so a hole
   can stand for a field or an argument whose type depends on its neighbours.
+  A `_` whose type waits on an unknown where it is written, as one of type
+  `1 <= 2` does while the number of the literals is open, is classified
+  there too: at the end of its definition it is a decided hole when its type
+  is then a goal, and it is erased, as a proof is, even in a position that
+  runs.
   A goal the search for a token asks is decided
   where its statement stands, with the hypotheses in scope there (section 4.6).
   Such a goal may need a fact whose proof holds a hole of the program, the

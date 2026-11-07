@@ -897,7 +897,7 @@ fn bindings<'r>(
 }
 
 /// The cell of the local an operator binds as the whole value of `name =
-/// a + b;`, when the rest of its block takes its `.ref`: it is a local with
+/// a + b;`, when the rest of its block takes its `.pointer`: it is a local with
 /// an address, a cell from its binding to the end of its scope, as the local
 /// of any other binding is (`lang.md` 2.10 and 2.12). `from` is where the
 /// locals of the binding start.

@@ -1,0 +1,9 @@
+// `natural_difference(a, b, fits)` is `a - b` with no case, and `a - b >= 0`
+// is a fact of what it is read in (lang.md 3.1, "Terms"): the proof that
+// `count <= capacity` is in the term, so no hypothesis states it.
+
+joined = function (count: Natural, capacity: Natural, fits: count <= capacity) -> Natural {
+    room = capacity - count;
+    total: count + room <= capacity = _;
+    room
+};

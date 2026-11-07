@@ -1,0 +1,12 @@
+// A `_` whose type waits on an unknown where it is written is classified at
+// the end of its definition, once its type is fixed (lang.md 3.1, "When"):
+// `1 <= 2` waits for the number of its literals, and the `_` given for
+// `less` waits for the instance the table fills.
+
+p: 1 <= 2 = _;
+
+two = function () -> 1 < 2 { _ };
+
+one = function (T: Type = _, order: constant Order(T) = _, a: T, b: T, less: order.Less(a, b)) -> Unit { .Unit };
+
+uses = function (n: Natural) -> Unit { one(n, n + 1, _) };

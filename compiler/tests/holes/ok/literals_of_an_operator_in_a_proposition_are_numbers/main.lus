@@ -1,0 +1,7 @@
+// In a proposition an operator of arithmetic whose leaves are all literals is
+// a number at once, `Natural` here (lang.md 2.12): `40 * 40 == 1600` is
+// `Equal(natural_product(40, 40), 1600)`, and both sides compute to `1600`.
+
+product: 40 * 40 == 1600 = .Reflexivity;
+
+decided: 40 * 40 < 1601 = _;

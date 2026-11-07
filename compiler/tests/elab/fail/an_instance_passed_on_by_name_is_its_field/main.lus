@@ -1,0 +1,12 @@
+// An instance a call passes by name to `Less` is the field of that instance
+// (lang.md 2.12): `Less(a, b, order = order)` is `order.Less(a, b)`, LUS2046,
+// in a body generic over `T` too, where the table fills nothing. The twin
+// that writes the field is legal.
+
+below = function (T: Type = _, order: constant Order(T) = _, a: T, b: T) -> proposition Type {
+    Less(a, b, order = order)   //~ ERROR LUS2046
+};
+
+written = function (T: Type = _, order: constant Order(T) = _, a: T, b: T) -> proposition Type {
+    order.Less(a, b)
+};
