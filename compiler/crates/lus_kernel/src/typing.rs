@@ -2601,10 +2601,16 @@ fn lam_type<S: Terms>(
     // lambda captures only what is objective.
     // A function to a proposition, `Not(P)` among them, is one too, so its
     // result is objective whatever class its type is computed at.
+    // A result whose reach does not end within the limit is not decided,
+    // and such a lambda captures by the rules for the rest (2.5): the walk
+    // stopping is no refusal of the program.
     let by_result = crate::claims::is_claim(kernel, &inner, &body_ty)?
         || (matches!(kind, Kind::Erased) && {
             let facts = facts_in_scope(kernel, &inner)?;
-            crate::objective::objective(kernel, &inner, &body_ty, &facts)?
+            match crate::objective::objective(kernel, &inner, &body_ty, &facts) {
+                Err(refusal) if refusal.why == Why::Limit => false,
+                decided => decided?,
+            }
         });
     if !by_result {
         objective_captures(kernel, around, Term::Lam(telescope, body), at)?;
