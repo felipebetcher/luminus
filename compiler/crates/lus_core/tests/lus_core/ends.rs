@@ -324,7 +324,7 @@ fn the_origin_is_the_loop_itself() {
 fn the_origin_is_the_mention_of_the_global() {
     let mut p = Prelude::new(false);
     let spin = define_spinner(&mut p.b, "spin", p.nat_ty, Origin(10));
-    let mention = p.b.add_at(Term::Global(spin), Origin(31));
+    let mention = p.b.add_at(Term::global(spin), Origin(31));
     let term = p.b.app(mention, &[]);
     let info = run(&p.b.store, &p.b.signature, &[&[spin]]);
     assert_eq!(
@@ -354,7 +354,7 @@ fn the_value_of_a_let_comes_before_its_body() {
     let spin = define_spinner(&mut p.b, "spin", p.nat_ty, Origin(10));
     let info = run(&p.b.store, &p.b.signature, &[&[spin]]);
     let spinner = unbounded_loop(&mut p.b, "other", p.nat_ty, Origin(41));
-    let mention = p.b.add_at(Term::Global(spin), Origin(42));
+    let mention = p.b.add_at(Term::global(spin), Origin(42));
     let body = p.b.app(mention, &[]);
     let term = p.b.let_in("x", p.nat_ty, spinner, body);
     assert_eq!(
@@ -369,7 +369,7 @@ fn the_body_of_a_let_is_reached_when_its_value_holds_nothing() {
     let spin = define_spinner(&mut p.b, "spin", p.nat_ty, Origin(10));
     let info = run(&p.b.store, &p.b.signature, &[&[spin]]);
     let value = p.unary(0);
-    let mention = p.b.add_at(Term::Global(spin), Origin(42));
+    let mention = p.b.add_at(Term::global(spin), Origin(42));
     let body = p.b.app(mention, &[]);
     let term = p.b.let_in("x", p.nat_ty, value, body);
     assert_eq!(
@@ -490,7 +490,7 @@ fn a_loop_is_found_before_what_is_inside_it() {
     let mut p = Prelude::new(false);
     let spin = define_spinner(&mut p.b, "spin", p.nat_ty, Origin(10));
     let info = run(&p.b.store, &p.b.signature, &[&[spin]]);
-    let mention = p.b.add_at(Term::Global(spin), Origin(111));
+    let mention = p.b.add_at(Term::global(spin), Origin(111));
     let inside = p.b.app(mention, &[]);
     let name = p.b.name("outer");
     let telescope = p.b.telescope(&[]);

@@ -591,7 +591,7 @@ fn an_opaque_global_stays_rigid() {
     let value = ok(eval(&cx, &Env::empty(), term));
     let forced = ok(force(&cx, value));
     assert!(
-        matches!(forced, Value::Rigid(Head::Global(_), _)),
+        matches!(forced, Value::Rigid(Head::Global(_, ..), _)),
         "{forced:?}"
     );
     // Its body is never reached, however hard a caller looks.
@@ -1034,7 +1034,7 @@ fn the_nat_of_u64_rule_reads_a_fixed_integer_as_a_number() {
     let mut cx = unary.b.take_cx(&region);
     let value = ok(eval(&cx, &Env::empty(), term));
     assert!(
-        matches!(value, Value::Rigid(Head::Global(_), _)),
+        matches!(value, Value::Rigid(Head::Global(_, ..), _)),
         "{value:?}"
     );
     assert_eq!(
@@ -1797,7 +1797,7 @@ fn a_repeat_literal_is_replicate() {
     let literal = m.b.repeat(m.u64_ty, nine, three);
     let cx = memory_cx(&region, &mut m);
     let value = forced(&cx, 0, literal);
-    let Value::Rigid(Head::Global(id), spine) = &value else {
+    let Value::Rigid(Head::Global(id, ..), spine) = &value else {
         panic!("`replicate` is an external here, so its call stays");
     };
     assert_eq!(*id, m.replicate);
@@ -1982,7 +1982,7 @@ fn ctor_of<'r>(value: &Value<'r>) -> Option<(CtorId, Value<'r>)> {
 /// True when a value is a call of `global` that no rule computed, or a field
 /// of one.
 fn stuck_at(value: &Value, global: GlobalId) -> bool {
-    matches!(value, Value::Rigid(Head::Global(id), _) if *id == global)
+    matches!(value, Value::Rigid(Head::Global(id, ..), _) if *id == global)
 }
 
 #[test]

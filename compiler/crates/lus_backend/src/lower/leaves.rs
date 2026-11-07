@@ -396,7 +396,7 @@ impl<'r> Leaves<'r> {
     /// about it: they give a declared type the size the table gives it.
     fn declared_of(&self, forced: &Value<'r>) -> Option<Declared> {
         match forced {
-            Value::Rigid(Head::Global(id), spine)
+            Value::Rigid(Head::Global(id, ..), spine)
                 if spine.iter().all(|elim| matches!(elim, Elim::App(_))) =>
             {
                 self.declared.get(id).copied()
@@ -417,7 +417,7 @@ impl<'r> Leaves<'r> {
     ) -> Result<Option<(bool, Ty)>, LeafError> {
         let mut ask = Ask { cx, levels, names };
         let forced = force(ask.cx, *ty)?;
-        let Value::Rigid(Head::Global(_), spine) = &forced else {
+        let Value::Rigid(Head::Global(_, ..), spine) = &forced else {
             return Ok(None);
         };
         match self.declared_of(&forced) {
@@ -733,7 +733,7 @@ impl<'r> Leaves<'r> {
         let forced = force(cx, *ty).ok()?;
         let builtins = *cx.signature().builtins();
         let of = match &forced {
-            Value::Rigid(Head::Global(id), spine)
+            Value::Rigid(Head::Global(id, ..), spine)
                 if builtins.global(Known::MemoryRef) == Some(*id) =>
             {
                 match spine.as_slice() {
@@ -990,7 +990,7 @@ impl<'r> Leaves<'r> {
         ask: &mut Ask<'_, 'r>,
         forced: &Value<'r>,
     ) -> Result<Option<Ty>, LeafError> {
-        let Value::Rigid(Head::Global(_), spine) = forced else {
+        let Value::Rigid(Head::Global(_, ..), spine) = forced else {
             return Ok(None);
         };
         if self.declared_of(forced) != Some(Declared::Integer) {
@@ -1037,7 +1037,7 @@ impl<'r> Leaves<'r> {
         forced: &Value<'r>,
     ) -> Result<Shape<'r>, LeafError> {
         match forced {
-            Value::Rigid(Head::Global(id), spine) => {
+            Value::Rigid(Head::Global(id, ..), spine) => {
                 match self.declared_of(forced) {
                     // `Thread(R)` is one word whatever `R` is: the address
                     // of the block of the thread (`lang.md` 5).
@@ -2252,7 +2252,7 @@ fn stuck<'r>(
         | Head::Form(_)
         | Head::Cast(_)
         | Head::Ap(_) => true,
-        Head::Global(id) => {
+        Head::Global(id, ..) => {
             let decl = ask.cx.signature().global(*id).ok_or(CoreError::BadId)?;
             waits || decl.kind == GlobalKind::Def
         }
@@ -2294,7 +2294,7 @@ fn numbered(members: &[Option<Lay>]) -> Vec<Option<u32>> {
 /// Whether a forced type is `Text` itself, not behind a `Pointer`.
 fn is_bare_str<'r>(ask: &Ask<'_, 'r>, forced: &Value<'r>) -> bool {
     let builtins = ask.cx.signature().builtins();
-    matches!(forced, Value::Rigid(Head::Global(id), spine)
+    matches!(forced, Value::Rigid(Head::Global(id, ..), spine)
         if spine.is_empty() && builtins.global(Known::EffectsStr) == Some(*id))
 }
 

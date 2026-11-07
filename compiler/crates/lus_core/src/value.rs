@@ -191,8 +191,8 @@ impl<'r> Value<'r> {
     /// [`Value::call`], `crate::strict::memory::call_of`.
     pub fn global_spine(&self) -> Option<(GlobalId, &[Elim<'r>])> {
         match self {
-            Value::Rigid(Head::Global(id), spine) => Some((*id, spine)),
-            Value::Unfold(UnfoldHead::Global(id), spine, _) => Some((*id, spine)),
+            Value::Rigid(Head::Global(id, ..), spine) => Some((*id, spine)),
+            Value::Unfold(UnfoldHead::Global(id, ..), spine, _) => Some((*id, spine)),
             _ => None,
         }
     }
@@ -238,7 +238,7 @@ impl Value<'_> {
     /// `crate::arith::translate::identities`.
     pub(crate) fn identity(&self) -> Option<Identity> {
         let (tag, a, b, c, spine) = match self {
-            Value::Rigid(Head::Var(_) | Head::Global(_) | Head::Decided(_), spine)
+            Value::Rigid(Head::Var(_) | Head::Global(_, ..) | Head::Decided(_), spine)
                 if spine.is_empty() =>
             {
                 return None;
@@ -246,7 +246,7 @@ impl Value<'_> {
             Value::Rigid(head, spine) => {
                 let (tag, a, b) = match head {
                     Head::Var(level) => (0, level.0 as usize, 0),
-                    Head::Global(id) => (1, id.index() as usize, 0),
+                    Head::Global(id, ..) => (1, id.index() as usize, 0),
                     Head::Fix(id, env) => (2, id.index() as usize, env.address()),
                     Head::Decided(id) => (3, id.index() as usize, 0),
                     Head::Bound(id, env) => (4, id.index() as usize, env.address()),
@@ -294,8 +294,9 @@ impl Value<'_> {
 pub enum Head<'r> {
     /// A local variable, by de Bruijn level.
     Var(Lvl),
-    /// A global with no body, or an opaque one.
-    Global(GlobalId),
+    /// A global with no body, or an opaque one, at the levels of its
+    /// mention (`lang.md` 1.4).
+    Global(GlobalId, Levels<'r>),
     /// An opaque `Fix`: a loop that is `unbounded`, which never unfolds. The
     /// environment is the one it was made in, so that quoting can write it
     /// back out.
@@ -432,8 +433,9 @@ impl<'r> FormValue<'r> {
 /// force yet.
 #[derive(Clone, Copy, Debug)]
 pub enum UnfoldHead<'r> {
-    /// A transparent global with a body.
-    Global(GlobalId),
+    /// A transparent global with a body, at the levels of its mention
+    /// (`lang.md` 1.4).
+    Global(GlobalId, Levels<'r>),
     /// A transparent `Fix`, with the environment it was made in.
     Fix(FixId, Env<'r>),
     /// A binding of the scope, by its level, glued to its value. It reads
@@ -442,6 +444,11 @@ pub enum UnfoldHead<'r> {
     /// value that read the binding (`lang.md` 2.6, 2.7).
     Local(Lvl),
 }
+
+/// The levels a mention of a global stands at: one for each own level of
+/// its scheme, in the order of the scheme (`lang.md` 1.4). The run of none
+/// is the global at its own levels.
+pub type Levels<'r> = Thin<'r, LevelId>;
 
 /// The arguments of one call. They are a run in the region, so putting them
 /// on a spine and keeping them for a glued call costs a copy of four bytes.
@@ -474,7 +481,7 @@ impl Former {
     /// `lus_elab::moves::parted_of`.
     pub fn of<'r>(forced: &Value<'r>) -> Option<(Former, Args<'r>)> {
         match forced {
-            Value::Rigid(Head::Global(id), spine) => match spine.as_slice() {
+            Value::Rigid(Head::Global(id, ..), spine) => match spine.as_slice() {
                 [Elim::App(args)] => Some((Former::Global(*id), *args)),
                 _ => None,
             },
@@ -503,7 +510,10 @@ impl Former {
     /// Constant: it builds the value of one call from the shared arguments.
     pub fn applied<'r>(self, args: Args<'r>) -> Value<'r> {
         match self {
-            Former::Global(id) => Value::Rigid(Head::Global(id), Spine::one(Elim::App(args))),
+            Former::Global(id) => Value::Rigid(
+                Head::Global(id, crate::region::Thin::empty()),
+                Spine::one(Elim::App(args)),
+            ),
             Former::Type(id) => Value::TypeCon(id, args),
         }
     }
@@ -897,6 +907,19 @@ struct Node<'r> {
     /// The trees after this one: `previous` for a tree of one, and what came
     /// after the two joined trees otherwise.
     next: Env<'r>,
+    /// The levels a sort of a term read in this environment stands at,
+    /// where it is read as the body or the type of a global at an instance
+    /// (`lang.md` 1.4). Every node of an environment holds the same.
+    levels: Option<Ref<'r, Renaming<'r>>>,
+}
+
+/// The own levels of a global, sorted, and the level each stands at in one
+/// mention of it (`lang.md` 1.4). A level that is not among them stands at
+/// itself.
+#[derive(Clone, Copy)]
+struct Renaming<'r> {
+    own: Thin<'r, LevelId>,
+    to: Levels<'r>,
 }
 
 /// What one block holds.
@@ -1100,7 +1123,63 @@ impl<'r> Env<'r> {
             size,
             prev: *self,
             next,
+            levels: self.first().and_then(|first| first.levels),
         }
+    }
+
+    /// The environment of no value in which a sort at an own level of a
+    /// global, one of `own`, sorted, stands at the level of `to` at its
+    /// place, as in the body and the type of the global at that instance
+    /// (`lang.md` 1.4). An empty instance is the global at its own levels,
+    /// and gives the empty environment.
+    ///
+    /// # Cost
+    ///
+    /// A copy of `own` into the region and one node, which holds no value:
+    /// a tree of no value at the end of the list, which no walk to a value
+    /// goes into.
+    pub fn at_levels(region: &'r Region, own: &[LevelId], to: Levels<'r>) -> Env<'r> {
+        if to.is_empty() {
+            return Env::empty();
+        }
+        let renaming = Renaming {
+            own: region.run_of(own),
+            to,
+        };
+        Env(Some(region.alloc(Node {
+            held: Held::Many(Thin::empty()),
+            len: 0,
+            lineage: Some(Lineage { top: None, vars: 0 }),
+            count: 0,
+            size: 1,
+            prev: Env::empty(),
+            next: Env::empty(),
+            levels: Some(region.alloc(renaming)),
+        })))
+    }
+
+    /// The level a sort at `level` stands at in a term read in this
+    /// environment (`lang.md` 1.4).
+    ///
+    /// # Cost
+    ///
+    /// A binary search of the own levels of the instance it reads, when it
+    /// reads one.
+    pub fn stands_at(&self, level: LevelId) -> LevelId {
+        let Some(renaming) = self.first().and_then(|first| first.levels) else {
+            return level;
+        };
+        let renaming = renaming.get();
+        match renaming.own.as_slice().binary_search(&level) {
+            Ok(at) => renaming.to.as_slice().get(at).copied().unwrap_or(level),
+            Err(_) => level,
+        }
+    }
+
+    /// True when a sort read in this environment may stand at another level
+    /// than its own: the environment reads a global at an instance.
+    pub fn renames_levels(&self) -> bool {
+        self.first().is_some_and(|first| first.levels.is_some())
     }
 
     /// The type of the variable bound at a level, when it was said.
@@ -1292,8 +1371,9 @@ const READ_NOTHING: u32 = u32::MAX - 1;
 pub enum Work<'r> {
     /// None: the cell was filled when it was made.
     Ready,
-    /// The body of a global, read in no environment.
-    Global(GlobalId, TermId),
+    /// The body of a global, read in no environment but the levels of its
+    /// mention.
+    Global(GlobalId, TermId, Levels<'r>),
     /// A term read in an environment.
     Eval(Env<'r>, TermId),
     /// The body of a local function made in that environment, called with
@@ -1479,9 +1559,10 @@ impl<'r> Lazy<'r> {
             // A `Lazy` with no work and an empty cell cannot be made: `ready`
             // fills the cell and `new` gives the work.
             Work::Ready => Err(CoreError::Malformed),
-            Work::Global(id, body) => {
+            Work::Global(id, body, levels) => {
                 crate::read_set::body(*id);
-                let value = eval::eval_at(cx, &Env::empty(), *body, depth)?;
+                let env = eval::levels_env(cx, *id, *levels);
+                let value = eval::eval_at(cx, &env, *body, depth)?;
                 crate::named::named_constant(cx, *id, value, depth)
             }
             Work::Eval(env, term) => eval::eval_at(cx, env, *term, depth),
@@ -1524,7 +1605,7 @@ impl<'r> Lazy<'r> {
     ///
     /// [`Lazy::get`], [`crate::eval::force_at`].
     pub fn peek(&self, cx: &Cx<'r>) -> Option<Value<'r>> {
-        if let Work::Global(id, _) = &self.glued.work {
+        if let Work::Global(id, ..) = &self.glued.work {
             crate::read_set::body(*id);
         }
         let cell = &self.glued.cell;
@@ -1589,7 +1670,9 @@ mod tests {
     fn a_value_and_what_holds_one_are_made_of_four_byte_parts() {
         assert_eq!((size_of::<Value>(), align_of::<Value>()), (28, 4));
         assert_eq!(size_of::<Option<Value>>(), 28);
-        assert_eq!(size_of::<Node>(), 64);
+        // A node holds the levels its terms are read at, the same in every
+        // node of an environment, so a sort reads them in one step.
+        assert_eq!(size_of::<Node>(), 68);
         // The cell of a glued value, with the place of the reads its work
         // made.
         assert_eq!(size_of::<Cell<Option<Cache>>>(), 44);

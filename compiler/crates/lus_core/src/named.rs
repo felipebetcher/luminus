@@ -111,8 +111,8 @@ fn named_cells<'r>(
     };
     // A repeat is read as it is written, before it unfolds.
     let seen = force_at_with(cx, *value, depth, Unfolding::No)?;
-    if let Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _) =
-        &seen
+    if let Value::Rigid(Head::Global(id, ..), spine)
+    | Value::Unfold(UnfoldHead::Global(id, ..), spine, _) = &seen
         && *id == replicate
         && let [Elim::App(args)] = spine.as_slice()
         && let [of, count, item] = args.as_ref()
@@ -123,7 +123,7 @@ fn named_cells<'r>(
         let item = named(cx, elem, item, depth)?.unwrap_or(*item);
         let cell = Value::TypeCon(content, cx.region().run(vec![*elem]));
         let full = Value::Ctor(init, cx.region().run(vec![*elem, item]));
-        let head = global_value(cx, replicate)?;
+        let head = global_value(cx, replicate, crate::value::Levels::empty())?;
         let args = cx.region().run([cell, *count, full]);
         return Ok(Some(apply_at(cx, head, args, depth)?));
     }
@@ -144,7 +144,7 @@ fn named_cells<'r>(
         return Ok(None);
     }
     let items = named_items(cx, elem, &list, depth)?;
-    let head = global_value(cx, contents)?;
+    let head = global_value(cx, contents, crate::value::Levels::empty())?;
     Ok(Some(apply_at(
         cx,
         head,

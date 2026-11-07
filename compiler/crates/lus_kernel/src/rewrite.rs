@@ -54,7 +54,7 @@ fn rule_of<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Option<(GlobalId, 
     let Term::App(callee, args) = store.term(result)? else {
         return None;
     };
-    if store.term(callee)? != Term::Global(computes) {
+    if !matches!(store.term(callee)?, Term::Global(id, _) if id == computes) {
         return None;
     }
     let [_, lhs, rhs] = store.terms(args) else {
@@ -63,7 +63,7 @@ fn rule_of<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Option<(GlobalId, 
     let Term::App(head, _) = store.term(*lhs)? else {
         return None;
     };
-    let Term::Global(head) = store.term(head)? else {
+    let Term::Global(head, ..) = store.term(head)? else {
         return None;
     };
     Some((
@@ -112,7 +112,7 @@ fn rules_at<S: Terms>(kernel: &Kernel<'_, S>, head: GlobalId) -> Vec<Rule> {
 /// The callee and the arguments of a call of a global.
 fn call(value: &Value) -> Option<(GlobalId, &[Value])> {
     match value.kind() {
-        ValueKind::Global(id, spine) => match spine.as_slice() {
+        ValueKind::Global(id, spine, ..) => match spine.as_slice() {
             [Elim::App(args)] => Some((*id, args.as_slice())),
             _ => None,
         },
@@ -182,7 +182,7 @@ fn matches<S: Terms>(
                 (Some(Term::Ctor(ctor)), ValueKind::Ctor(found, held)) if *found == ctor => {
                     held.as_slice().to_vec()
                 }
-                (Some(Term::Global(id)), _) => match call(value) {
+                (Some(Term::Global(id, ..)), _) => match call(value) {
                     Some((found, held)) if found == id => held.to_vec(),
                     _ => return Ok(false),
                 },

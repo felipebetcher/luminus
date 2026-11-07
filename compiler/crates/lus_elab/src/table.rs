@@ -132,7 +132,7 @@ pub(crate) fn fill<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Fill> 
     let Some(global) = builtins.global(known) else {
         return Ok(Fill::Nothing);
     };
-    let head = ctx.add(Term::Global(global), Origin::CHECKER);
+    let head = ctx.add(Term::global(global), Origin::CHECKER);
     let keys = match number {
         Numeric::Natural | Numeric::Integer | Numeric::Part => return Ok(Fill::Instance(head)),
         Numeric::Machine(sign, width) => vec![ctx.quote(&sign)?, ctx.quote(&width)?],
@@ -218,7 +218,7 @@ fn numeric<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<Numeric
         return Ok(Some(Numeric::Machine(sign, width)));
     }
     let float = ctx.cx().signature().builtins().global(Known::FloatsFloat);
-    if let Value::Rigid(Head::Global(id), spine) = ty
+    if let Value::Rigid(Head::Global(id, ..), spine) = ty
         && Some(*id) == float
         && let [Elim::App(keys)] = &spine[..]
         && let [precision] = &keys[..]

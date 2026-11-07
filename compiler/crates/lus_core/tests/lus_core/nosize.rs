@@ -804,7 +804,10 @@ fn an_id_the_signature_does_not_hold_is_an_error_and_not_a_panic() {
         no_size(&mut cx, &mut levels, Lvl(0), &former, &[], &[]).err(),
         Some(CoreError::BadId)
     );
-    let declared = Value::Rigid(Head::Global(GlobalId::new(0)), Spine::new());
+    let declared = Value::Rigid(
+        Head::Global(GlobalId::new(0), lus_core::region::Thin::empty()),
+        Spine::new(),
+    );
     assert_eq!(
         no_size(&mut cx, &mut levels, Lvl(0), &declared, &[], &[]).err(),
         Some(CoreError::BadId)

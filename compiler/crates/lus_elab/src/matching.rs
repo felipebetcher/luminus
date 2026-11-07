@@ -692,7 +692,7 @@ enum Key {
 fn key_of<'r>(ctx: &Ctx<'_, 'r>, term: TermId, under: u32) -> Option<Key> {
     match ctx.cx().store().term(term)? {
         Term::App(head, _) => key_of(ctx, head, under),
-        Term::Global(global) => Some(Key::Global(global)),
+        Term::Global(global, ..) => Some(Key::Global(global)),
         Term::Ctor(ctor) => Some(Key::Ctor(ctor)),
         Term::TypeCon(type_con) => Some(Key::TypeCon(type_con)),
         Term::Var(ix) => ix.0.checked_sub(under).map(|outer| Key::Var(Ix(outer))),
@@ -1673,7 +1673,7 @@ fn as_cast<'r>(
             .cx_mut()
             .store_mut()
             .add_terms(&[ty_term, left_term, right_term, proof]);
-        let head = ctx.add(Term::Global(sym), at);
+        let head = ctx.add(Term::global(sym), at);
         (right_term, left_term, ctx.add(Term::App(head, args), at))
     };
     // The proof the cast is along has no level of its own: `congruence` at a
@@ -3360,7 +3360,7 @@ impl<'r> Inline<'_, 'r> {
                 };
                 Term::MetaIn(meta, args)
             }
-            Term::Global(_)
+            Term::Global(_, ..)
             | Term::TypeCon(_)
             | Term::Ctor(_)
             | Term::Sort(..)
@@ -4550,7 +4550,7 @@ fn is_path<'r>(ctx: &Ctx<'_, 'r>, term: TermId, depth: u32) -> bool {
         return false;
     }
     match ctx.cx().store().term(term) {
-        Some(Term::Var(_) | Term::Global(_)) => true,
+        Some(Term::Var(_) | Term::Global(_, ..)) => true,
         Some(Term::Proj(base, ..)) => is_path(ctx, base, depth.saturating_add(1)),
         _ => false,
     }
@@ -4564,7 +4564,7 @@ fn no_constructors<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>, origin: Origin) ->
     let text = ctx.show(ty, &names);
     let loc = ctx.loc(origin);
     let declared = match ty {
-        Value::Rigid(Head::Global(global), _) => {
+        Value::Rigid(Head::Global(global, ..), _) => {
             ctx.cx()
                 .signature()
                 .global(*global)

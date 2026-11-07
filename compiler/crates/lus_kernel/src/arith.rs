@@ -620,7 +620,7 @@ fn is_empty<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool, Re
 /// computed (`lang.md` 3.1).
 fn premise<S: Terms>(kernel: &mut Kernel<'_, S>, goal: &Value) -> Result<Option<Value>, Refusal> {
     if is_not(kernel, goal)
-        && let ValueKind::Global(_, spine) = goal.kind()
+        && let ValueKind::Global(_, spine, ..) = goal.kind()
         && let [Elim::App(args)] = spine.as_slice()
         && let [inner] = args.as_slice()
     {
@@ -685,7 +685,7 @@ pub(crate) fn natural_at_most<S: Terms>(
         return Ok(None);
     };
     let normal = whnf_to(kernel, value, &[Some(le), lt])?;
-    let ValueKind::Global(id, spine) = normal.kind() else {
+    let ValueKind::Global(id, spine, ..) = normal.kind() else {
         return Ok(None);
     };
     let [Elim::App(args)] = spine.as_slice() else {
@@ -726,13 +726,14 @@ pub(crate) fn natural_at_most_call<S: Terms>(
     Some(Value::new(ValueKind::Global(
         le,
         few![Elim::App(few![a, b])],
+        None,
     )))
 }
 
 /// True when `value` is a call of `Not` of the prelude.
 fn is_not<S: Terms>(kernel: &Kernel<'_, S>, value: &Value) -> bool {
     let not = kernel.signature.builtins().global(Known::PreludeNot);
-    matches!(value.kind(), ValueKind::Global(id, spine) if Some(*id) == not && spine.len() == 1)
+    matches!(value.kind(), ValueKind::Global(id, spine, ..) if Some(*id) == not && spine.len() == 1)
 }
 
 /// Checks that `evidence` proves `goal`.
@@ -1665,7 +1666,7 @@ fn read_proposition<S: Terms>(
     stops.push(builtins.global(Known::PreludeNot));
     let normal = whnf_to(kernel, ty, &stops)?;
     if is_not(kernel, &normal)
-        && let ValueKind::Global(_, spine) = normal.kind()
+        && let ValueKind::Global(_, spine, ..) = normal.kind()
         && let [Elim::App(args)] = spine.as_slice()
         && let [inner] = args.as_slice()
     {
@@ -1673,7 +1674,7 @@ fn read_proposition<S: Terms>(
         // so the two say the same (`lang.md` 3.1).
         let twice = whnf_to(kernel, inner, &stops)?;
         if is_not(kernel, &twice)
-            && let ValueKind::Global(_, spine) = twice.kind()
+            && let ValueKind::Global(_, spine, ..) = twice.kind()
             && let [Elim::App(args)] = spine.as_slice()
             && let [claim] = args.as_slice()
         {
@@ -1685,7 +1686,7 @@ fn read_proposition<S: Terms>(
         });
     }
     let prop = match normal.kind() {
-        ValueKind::Global(id, spine)
+        ValueKind::Global(id, spine, ..)
             if Some(*id) == builtins.global(Known::PreludeIntLe)
                 || Some(*id) == builtins.global(Known::PreludeIntLt) =>
         {
@@ -1704,7 +1705,7 @@ fn read_proposition<S: Terms>(
         // recursion, and `NaturalLess(a, b)` at its call as
         // `NaturalLessOrEqual(.Successor(a), b)`: at two closed numbers the step
         // that unfolds either is `Unit` or `Empty` (`lang.md` 2.11).
-        ValueKind::Global(id, spine)
+        ValueKind::Global(id, spine, ..)
             if Some(*id) == builtins.global(Known::PreludeLe)
                 || Some(*id) == builtins.global(Known::PreludeLt) =>
         {
@@ -1751,7 +1752,7 @@ fn read_proposition<S: Terms>(
         }
         // The orders of parts are read where their call stands, before it
         // unfolds to its cross products (`lang.md` 3.1).
-        ValueKind::Global(id, spine)
+        ValueKind::Global(id, spine, ..)
             if Some(*id) == builtins.global(Known::MemoryPartLe)
                 || Some(*id) == builtins.global(Known::MemoryPartLt) =>
         {
@@ -2006,7 +2007,7 @@ impl Translation {
                 builtins.global(Known::MemoryPartOf),
             ],
         )?;
-        if let ValueKind::Global(id, spine) = normal.kind()
+        if let ValueKind::Global(id, spine, ..) = normal.kind()
             && let [Elim::App(args)] = spine.as_slice()
         {
             let id = Some(*id);
@@ -2159,7 +2160,7 @@ impl Translation {
             {
                 return Ok(Lin::default());
             }
-            ValueKind::Global(id, spine) => {
+            ValueKind::Global(id, spine, ..) => {
                 if let [Elim::App(args)] = spine.as_slice() {
                     let id = Some(*id);
                     match args.as_slice() {
@@ -2534,7 +2535,7 @@ impl Translation {
         if let Some(read) = self.int_ctor(kernel, value)? {
             return Ok(read);
         }
-        if let ValueKind::Global(id, spine) = value.kind()
+        if let ValueKind::Global(id, spine, ..) = value.kind()
             && let [Elim::App(args)] = spine.as_slice()
         {
             let id = Some(*id);
@@ -2759,7 +2760,9 @@ impl Translation {
         let measured = whnf(kernel, of)?;
         let (elem, len) = match measured.kind() {
             ValueKind::Array(elem, len) => (elem.clone(), len.clone()),
-            ValueKind::Global(id, spine) if Some(*id) == builtins.global(Known::PreludeArray) => {
+            ValueKind::Global(id, spine, ..)
+                if Some(*id) == builtins.global(Known::PreludeArray) =>
+            {
                 match spine.as_slice() {
                     [Elim::App(args)] => match args.as_slice() {
                         [elem, len] => (elem.clone(), len.clone()),
@@ -2776,7 +2779,7 @@ impl Translation {
             let n = self.term(kernel, &len)?;
             return Ok(n.times(&BigInt::from(laid.numbers().size)));
         }
-        let of_elem = Value::new(ValueKind::Global(size, few![Elim::App(few![elem])]));
+        let of_elem = Value::new(ValueKind::Global(size, few![Elim::App(few![elem])], None));
         let e = self.term(kernel, &of_elem)?;
         let n = self.term(kernel, &len)?;
         let before = self.kinds.len();
@@ -2843,7 +2846,7 @@ impl Translation {
             return Ok(None);
         };
         let normal = whnf_to(kernel, value, &rule_heads(builtins))?;
-        let ValueKind::Global(id, spine) = normal.kind() else {
+        let ValueKind::Global(id, spine, ..) = normal.kind() else {
             return Ok(None);
         };
         let [Elim::App(args)] = spine.as_slice() else {
@@ -2886,7 +2889,7 @@ impl Translation {
             Sign::Signed => builtins.global(Known::MachineInt),
         };
         let normal = whnf_to(kernel, value, &rule_heads(builtins))?;
-        let ValueKind::Global(id, spine) = normal.kind() else {
+        let ValueKind::Global(id, spine, ..) = normal.kind() else {
             return Ok(None);
         };
         let [Elim::App(args)] = spine.as_slice() else {
@@ -2908,7 +2911,11 @@ impl Translation {
         if integers::width_of(kernel, &width)?.is_some() {
             return Ok(None);
         }
-        let mut count = Value::new(ValueKind::Global(bits, few![Elim::App(vec![width].into())]));
+        let mut count = Value::new(ValueKind::Global(
+            bits,
+            few![Elim::App(vec![width].into())],
+            None,
+        ));
         if sign == Sign::Signed {
             let one = Value::new(ValueKind::Nat(BigUint::from(1u32)));
             count = call(difference, &count, &one);
@@ -2916,6 +2923,7 @@ impl Translation {
         let top = Value::new(ValueKind::Global(
             power,
             few![Elim::App(vec![count].into())],
+            None,
         ));
         self.term(kernel, &top).map(Some)
     }
@@ -2987,7 +2995,7 @@ impl Translation {
             // `depth` of a part that nothing computes is read as an atom of
             // its own, unless that part is `P`: it would be read again.
             let itself = match normal.kind() {
-                ValueKind::Global(id, spine) if *id == depth => match spine.as_slice() {
+                ValueKind::Global(id, spine, ..) if *id == depth => match spine.as_slice() {
                     [Elim::App(args)] => match args.as_slice() {
                         [part] => crate::conv::conv(kernel, self.depth, part, of)?,
                         _ => true,
@@ -3168,14 +3176,18 @@ fn either_sign(first: u32) -> Lin {
 /// The call of `function` on two arguments.
 fn call(function: GlobalId, first: &Value, second: &Value) -> Value {
     let args = vec![first.clone(), second.clone()];
-    Value::new(ValueKind::Global(function, few![Elim::App(args.into())]))
+    Value::new(ValueKind::Global(
+        function,
+        few![Elim::App(args.into())],
+        None,
+    ))
 }
 
 /// True when `value` is a call of one of `heads`.
 fn is_call_of(value: &Value, heads: &[Option<GlobalId>]) -> bool {
     matches!(
         value.kind(),
-        ValueKind::Global(id, spine)
+        ValueKind::Global(id, spine, ..)
             if heads.contains(&Some(*id)) && matches!(spine.as_slice(), [Elim::App(_)])
     )
 }
@@ -3248,7 +3260,7 @@ fn read_number<S: Terms>(
                 _ => Ok(None),
             }
         }
-        ValueKind::Global(id, spine) if is_call_of(&normal, &heads) => {
+        ValueKind::Global(id, spine, ..) if is_call_of(&normal, &heads) => {
             let [Elim::App(args)] = spine.as_slice() else {
                 return Ok(None);
             };
@@ -3262,7 +3274,7 @@ fn read_number<S: Terms>(
                 };
                 closed.push(Value::new(ValueKind::Nat(arg)));
             }
-            let call = Value::new(ValueKind::Global(*id, few![Elim::App(closed.into())]));
+            let call = Value::new(ValueKind::Global(*id, few![Elim::App(closed.into())], None));
             closed_number(kernel, &call)
         }
         _ => Ok(None),
@@ -3277,7 +3289,7 @@ fn closed_call<S: Terms>(
     cx: &Context,
     value: &Value,
 ) -> Result<bool, Refusal> {
-    let ValueKind::Global(_, spine) = value.kind() else {
+    let ValueKind::Global(_, spine, ..) = value.kind() else {
         return Ok(false);
     };
     let [Elim::App(args)] = spine.as_slice() else {

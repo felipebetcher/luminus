@@ -643,7 +643,7 @@ fn rebind<'r>(
 /// Whether a term is a path: a local or a global, and fields of it.
 fn is_path<'r>(ctx: &Ctx<'_, 'r>, term: TermId) -> bool {
     match ctx.cx().store().term(term) {
-        Some(Term::Var(_) | Term::Global(_)) => true,
+        Some(Term::Var(_) | Term::Global(_, ..)) => true,
         Some(Term::Proj(base, ..)) => is_path(ctx, base),
         _ => false,
     }
@@ -780,9 +780,9 @@ fn stable<'r>(value: &Value<'r>, rec: u32) -> bool {
         })
     };
     match value {
-        Value::Rigid(Head::Var(_) | Head::Global(_), spine) => spine_stable(spine),
+        Value::Rigid(Head::Var(_) | Head::Global(_, ..), spine) => spine_stable(spine),
         Value::Rigid(Head::Form(form), spine) => all(&form.values()) && spine_stable(spine),
-        Value::Unfold(lus_core::value::UnfoldHead::Global(_), spine, _) => spine_stable(spine),
+        Value::Unfold(lus_core::value::UnfoldHead::Global(_, ..), spine, _) => spine_stable(spine),
         Value::Ctor(_, args) | Value::TypeCon(_, args) => all(args),
         Value::Nat(_) | Value::Integer(..) | Value::Str(_) | Value::Sort(..) => true,
         _ => false,
@@ -823,7 +823,7 @@ fn former_of<'r>(
     ty: &Value<'r>,
 ) -> Elab<'r, Option<(GlobalId, Vec<Value<'r>>)>> {
     Ok(match ctx.force(ty)? {
-        Value::Rigid(Head::Global(id), spine) => match spine.as_slice() {
+        Value::Rigid(Head::Global(id, ..), spine) => match spine.as_slice() {
             [Elim::App(args)] => Some((id, args.to_vec())),
             _ => None,
         },
@@ -1546,9 +1546,10 @@ impl Shape {
         match self.head {
             ShapeHead::TypeCon(id) => Value::TypeCon(id, region.run(args)),
             ShapeHead::Ctor(id) => Value::Ctor(id, region.run(args)),
-            ShapeHead::Global(id) => {
-                Value::Rigid(Head::Global(id), Spine::one(Elim::App(region.run(args))))
-            }
+            ShapeHead::Global(id) => Value::Rigid(
+                Head::Global(id, lus_core::region::Thin::empty()),
+                Spine::one(Elim::App(region.run(args))),
+            ),
         }
     }
 }
@@ -1559,7 +1560,7 @@ fn shape_of<'r>(value: &Value<'r>) -> Option<Shape> {
     let (head, arity) = match value {
         Value::TypeCon(id, args) => (ShapeHead::TypeCon(*id), args.len()),
         Value::Ctor(id, args) => (ShapeHead::Ctor(*id), args.len()),
-        Value::Rigid(Head::Global(id), spine) => match spine.as_slice() {
+        Value::Rigid(Head::Global(id, ..), spine) => match spine.as_slice() {
             [Elim::App(args)] => (ShapeHead::Global(*id), args.len()),
             _ => return None,
         },
@@ -1572,7 +1573,7 @@ fn shape_of<'r>(value: &Value<'r>) -> Option<Shape> {
 fn arguments<'r>(value: &Value<'r>) -> Option<Vec<Value<'r>>> {
     match value {
         Value::TypeCon(_, args) | Value::Ctor(_, args) => Some(args.to_vec()),
-        Value::Rigid(Head::Global(_), spine) => match spine.as_slice() {
+        Value::Rigid(Head::Global(_, ..), spine) => match spine.as_slice() {
             [Elim::App(args)] => Some(args.to_vec()),
             _ => None,
         },

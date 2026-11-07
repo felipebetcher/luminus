@@ -232,15 +232,12 @@ fn call<'r>(
     // its future: a call of `name#future`. A call that names only keys is
     // the machine at those keys (`lang.md` 2.5).
     let future = match ctx.cx().store().term(fun) {
-        Some(Term::Global(global)) => crate::machine::future_of(ctx, global)
+        Some(Term::Global(global, ..)) => crate::machine::future_of(ctx, global)
             .filter(|_| !crate::machine::names_only_keys(ctx, global, &ctx.args(args))),
         _ => None,
     };
     let (fun, fun_ty) = match future {
-        Some(global) => {
-            let ty = crate::expr::mention_type(ctx, global, origin)?;
-            (ctx.add(Term::Global(global), origin), ty)
-        }
+        Some(global) => crate::generalize::mention(ctx, global, origin)?,
         None => (fun, fun_ty),
     };
     // A proof of `Equal` at a function type is a function: it is applied at
@@ -257,7 +254,7 @@ fn call<'r>(
     // that is not run: it stands as the value of a definition at the top
     // level, where it makes a cell, and anywhere else it is an extern with
     // no equation (`lang.md` 2.2 and 2.15).
-    if let Some(Term::Global(global)) = ctx.cx().store().term(fun)
+    if let Some(Term::Global(global, ..)) = ctx.cx().store().term(fun)
         && ctx.cx().signature().runs_in_checker(global)
     {
         let makes_a_cell =
@@ -290,7 +287,7 @@ fn call<'r>(
     // binders as any runtime callee does.
     if callee_kind == Callee::Erased
         && written.iter().any(|arg| arg.name.is_some())
-        && let Some(Term::Global(global)) = ctx.cx().store().term(fun)
+        && let Some(Term::Global(global, ..)) = ctx.cx().store().term(fun)
         && lus_core::check::closed::Table::new()
             .may_not_end(ctx.cx(), global)
             .unwrap_or(false)
@@ -308,7 +305,7 @@ fn call<'r>(
         return crate::some::former(ctx, origin, (fun, &closure), &written, name, expected);
     }
     let global = match ctx.cx().store().term(fun) {
-        Some(Term::Global(global)) => Some(global),
+        Some(Term::Global(global, ..)) => Some(global),
         _ => None,
     };
     // A call the checker builds, as between the parts of an async function,
@@ -394,7 +391,7 @@ fn orders_admitted<'r>(
     if ctx.stands_erased() {
         return Ok(());
     }
-    let Some(Term::Global(global)) = ctx.cx().store().term(fun) else {
+    let Some(Term::Global(global, ..)) = ctx.cx().store().term(fun) else {
         return Ok(());
     };
     let instructions = ctx.cx().signature().builtins().globals(Known::INSTRUCTIONS);
@@ -637,7 +634,7 @@ fn from_inside<'r>(ctx: &Ctx<'_, 'r>, callee: ExprId, fun: TermId) -> bool {
             LocalKind::SelfFunction(_) | LocalKind::SelfLoop(_)
         );
     }
-    let Some(Term::Global(global)) = ctx.cx().store().term(fun) else {
+    let Some(Term::Global(global, ..)) = ctx.cx().store().term(fun) else {
         return false;
     };
     let Some(definition) = ctx.definition() else {
@@ -2187,13 +2184,12 @@ pub fn apply_named<'r>(
     origin: Origin,
     name: &str,
 ) -> Elab<'r, Applied<'r>> {
-    let fun_ty = crate::expr::mention_type(ctx, global, origin)?;
+    let (fun, fun_ty) = crate::generalize::mention(ctx, global, origin)?;
     let Value::Pi(closure, _) = ctx.force(&fun_ty)? else {
         return Err(ElabError::Core(CoreError::Malformed));
     };
     let binders = Binders::of_function(&closure);
     let given = apply_binders(ctx, &binders, entries, origin, (name, Some(global)))?;
-    let fun = ctx.add(Term::Global(global), origin);
     let range = ctx.cx_mut().store_mut().add_terms(&given.terms);
     let term = ctx.add(Term::App(fun, range), origin);
     let result = ctx.close(&closure, &given.values)?;
@@ -2572,7 +2568,7 @@ fn is_written_value_form<'r>(ctx: &Ctx<'_, 'r>, term: TermId) -> bool {
                 | Term::Str(_)
                 | Term::Lam(..)
                 | Term::Ctor(_)
-                | Term::Global(_)
+                | Term::Global(_, ..)
                 | Term::TypeCon(_)
         )
     )
@@ -3506,14 +3502,14 @@ fn array_parts<'r>(
     // A global whose body is a function is no name of the former, and the
     // call reads no more of that body than this: a call of a lemma does not
     // rest on its proof.
-    if let Some(Term::Global(id)) = ctx.cx().store().term(fun)
+    if let Some(Term::Global(id, ..)) = ctx.cx().store().term(fun)
         && ctx.cx().signature().body_is_function(ctx.cx().store(), id) == Some(true)
     {
         return None;
     }
     let head = ctx.eval(fun).and_then(|head| ctx.force(&head)).ok()?;
     match head {
-        Value::Rigid(Head::Global(id), ref spine) if id == array && spine.is_empty() => {
+        Value::Rigid(Head::Global(id, ..), ref spine) if id == array && spine.is_empty() => {
             Some((*elem, *len))
         }
         _ => None,

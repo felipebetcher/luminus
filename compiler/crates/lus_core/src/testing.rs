@@ -177,7 +177,7 @@ impl Builder {
 
     /// A definition, an `external` or an `axiom`.
     pub fn global(&mut self, id: GlobalId) -> TermId {
-        self.add(Term::Global(id))
+        self.add(Term::global(id))
     }
 
     /// An inductive type former.

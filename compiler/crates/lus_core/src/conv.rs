@@ -67,9 +67,9 @@ use crate::level::LevelGraph;
 use crate::library::Known;
 use crate::nat::{self, BigUint};
 use crate::term::BranchData;
-use crate::value::UnfoldHead;
 use crate::value::Value;
 use crate::value::{Args, Closure, Elim, Env, FormValue, Head, Identity, Lazy, Spine};
+use crate::value::{Levels, UnfoldHead};
 
 /// Where the declared types of a list of arguments are read, so that
 /// conversion skips the arguments whose declared type is a claim or a type
@@ -1144,8 +1144,8 @@ impl<'r> Conversion<'_, 'r> {
         // 2.3). The arguments are compared where the calls stand, and an
         // unknown among them is found there: nothing is unfolded.
         if let (
-            Value::Unfold(UnfoldHead::Global(left_id), left_spine, _),
-            Value::Unfold(UnfoldHead::Global(right_id), right_spine, _),
+            Value::Unfold(UnfoldHead::Global(left_id, ..), left_spine, _),
+            Value::Unfold(UnfoldHead::Global(right_id, ..), right_spine, _),
         ) = (left, right)
             && left_id == right_id
             && Some(*left_id)
@@ -1162,8 +1162,8 @@ impl<'r> Conversion<'_, 'r> {
         // unfolding them runs into the unknown inside the layout, where the
         // equation can no longer wait for it (`lang.md` 2.3).
         if let (
-            Value::Unfold(UnfoldHead::Global(left_id), left_spine, _),
-            Value::Unfold(UnfoldHead::Global(right_id), right_spine, _),
+            Value::Unfold(UnfoldHead::Global(left_id, ..), left_spine, _),
+            Value::Unfold(UnfoldHead::Global(right_id, ..), right_spine, _),
         ) = (left, right)
             && left_id == right_id
             && Some(*left_id) == self.cx.signature().builtins().global(Known::PreludeFilled)
@@ -1604,7 +1604,8 @@ impl<'r> Conversion<'_, 'r> {
     /// The type of a global, where a spine on it is compared.
     fn callee_type(&self, value: &Value<'r>) -> Result<Declared<'r>, CoreError> {
         let id = match value {
-            Value::Rigid(Head::Global(id), _) | Value::Unfold(UnfoldHead::Global(id), _, _) => *id,
+            Value::Rigid(Head::Global(id, ..), _)
+            | Value::Unfold(UnfoldHead::Global(id, ..), _, _) => *id,
             // A variable of the scope is read by its type, where the caller
             // knows it.
             Value::Rigid(Head::Var(level), _) => {
@@ -1695,7 +1696,7 @@ impl<'r> Conversion<'_, 'r> {
     ) -> Result<Conv<'r>, CoreError> {
         if let (Value::Unfold(left_head, left_spine, _), Value::Unfold(right_head, right_spine, _)) =
             (left, right)
-            && same_head(self.cx.signature(), left_head, right_head)
+            && same_head(left_head, right_head)
         {
             let attempt = self.attempt(at, |run, at| {
                 run.glued(
@@ -1787,7 +1788,7 @@ impl<'r> Conversion<'_, 'r> {
         at: At,
         value: &Value<'r>,
     ) -> Result<Option<Value<'r>>, CoreError> {
-        let Value::Unfold(UnfoldHead::Global(id), spine, _) = value else {
+        let Value::Unfold(UnfoldHead::Global(id, ..), spine, _) = value else {
             return Ok(None);
         };
         if Some(*id)
@@ -1858,21 +1859,29 @@ impl<'r> Conversion<'_, 'r> {
         }
     }
 
-    /// Whether the globals `left` and `right` are one definition, or copies
-    /// of it, with the levels that make them one term gathered as equalities
-    /// (`lang.md` 1.4): a copy against its definition is compared by its
-    /// arguments, as two calls of one definition are, and a recursion at a
-    /// variable is never unfolded to tell them apart.
-    fn one_definition(&mut self, at: At, left: GlobalId, right: GlobalId) -> bool {
-        match crate::instance::one_definition(self.cx.signature(), left, right) {
-            Some(levels) => {
-                let origin = at.origin;
-                self.pending
-                    .extend(levels.into_iter().map(|(one, other)| (one, other, origin)));
-                true
-            }
-            None => false,
+    /// Whether two mentions are of one global, with the levels at which
+    /// their instances stand apart gathered as equalities (`lang.md` 1.4):
+    /// two calls of one definition are compared by their arguments, and a
+    /// recursion at a variable is never unfolded to tell two instances
+    /// apart.
+    fn one_definition(
+        &mut self,
+        at: At,
+        (left, left_levels): (GlobalId, &Levels<'r>),
+        (right, right_levels): (GlobalId, &Levels<'r>),
+    ) -> bool {
+        if left != right {
+            return false;
         }
+        let apart = crate::instance::apart(
+            self.cx.signature().scheme(left),
+            left_levels.as_slice(),
+            right_levels.as_slice(),
+        );
+        let origin = at.origin;
+        self.pending
+            .extend(apart.into_iter().map(|(one, other)| (one, other, origin)));
+        true
     }
 
     /// Writes every level equality the comparison gathered, in the order they
@@ -1992,8 +2001,8 @@ impl<'r> Conversion<'_, 'r> {
     /// for a call that is no constant's.
     fn higher(&self, left: &Value<'r>, right: &Value<'r>) -> Option<bool> {
         let (
-            Value::Unfold(UnfoldHead::Global(left_id), _, _),
-            Value::Unfold(UnfoldHead::Global(right_id), _, _),
+            Value::Unfold(UnfoldHead::Global(left_id, ..), _, _),
+            Value::Unfold(UnfoldHead::Global(right_id, ..), _, _),
         ) = (left, right)
         else {
             return None;
@@ -2021,8 +2030,10 @@ impl<'r> Conversion<'_, 'r> {
         right: (&UnfoldHead<'r>, &Spine<'r>),
     ) -> Result<Conv<'r>, CoreError> {
         let mut places = Places::default();
-        if let (UnfoldHead::Global(left_id), UnfoldHead::Global(right_id)) = (left.0, right.0) {
-            self.one_definition(at, *left_id, *right_id);
+        if let (UnfoldHead::Global(left_id, mine), UnfoldHead::Global(right_id, theirs)) =
+            (left.0, right.0)
+        {
+            self.one_definition(at, (*left_id, mine), (*right_id, theirs));
         }
         if let (UnfoldHead::Fix(left_id, left_env), UnfoldHead::Fix(right_id, right_env)) =
             (left.0, right.0)
@@ -2385,7 +2396,7 @@ impl<'r> Conversion<'_, 'r> {
                 // against another head it waits, and is no difference yet.
                 let same_global = matches!(
                     (left_head, right_head),
-                    (Head::Global(one), Head::Global(other)) if one == other
+                    (Head::Global(one, ..), Head::Global(other, ..)) if one == other
                 );
                 if !same_global
                     && let Some(meta) = self.lane_waits(left, at)?.or(self.lane_waits(right, at)?)
@@ -2545,7 +2556,7 @@ impl<'r> Conversion<'_, 'r> {
 
     /// The unknown a call of `lane` waits on, when its vector is one.
     fn lane_waits(&self, value: &Value<'r>, at: At) -> Result<Option<MetaId>, CoreError> {
-        let Value::Rigid(Head::Global(id), spine) = value else {
+        let Value::Rigid(Head::Global(id, ..), spine) = value else {
             return Ok(None);
         };
         if self.cx.signature().builtins().global(Known::SimdLane) != Some(*id) {
@@ -2570,8 +2581,8 @@ impl<'r> Conversion<'_, 'r> {
             (Head::Var(left_level), Head::Var(right_level)) if left_level == right_level => {
                 Ok(Conv::Equal)
             }
-            (Head::Global(left_id), Head::Global(right_id))
-                if self.one_definition(at, *left_id, *right_id) =>
+            (Head::Global(left_id, mine), Head::Global(right_id, theirs))
+                if self.one_definition(at, (*left_id, mine), (*right_id, theirs)) =>
             {
                 Ok(Conv::Equal)
             }
@@ -3263,26 +3274,20 @@ fn same_variable<'r>(left: &Value<'r>, right: &Value<'r>) -> bool {
 fn same_rigid_head<'r>(left: &Head<'r>, right: &Head<'r>) -> bool {
     match (left, right) {
         (Head::Var(one), Head::Var(other)) => one == other,
-        (Head::Global(one), Head::Global(other)) => one == other,
+        (Head::Global(one, ..), Head::Global(other, ..)) => one == other,
         _ => false,
     }
 }
 
 /// True when two glued calls may be compared without unfolding. Two calls of
-/// one definition are, or of copies of it, at the levels that make them one
-/// (`lang.md` 1.4); so are two calls of local functions, whether or not they
+/// one definition are, at the levels that make them one (`lang.md` 1.4); so
+/// are two calls of local functions, whether or not they
 /// are the same one, because a local function is compared by what it holds and
 /// an id is only a shortcut for "the same term". What the head holds is
 /// compared apart, as part of the attempt.
-fn same_head<'r>(
-    signature: &crate::signature::Signature,
-    left: &UnfoldHead<'r>,
-    right: &UnfoldHead<'r>,
-) -> bool {
+fn same_head<'r>(left: &UnfoldHead<'r>, right: &UnfoldHead<'r>) -> bool {
     match (left, right) {
-        (UnfoldHead::Global(left), UnfoldHead::Global(right)) => {
-            left == right || crate::instance::one_definition(signature, *left, *right).is_some()
-        }
+        (UnfoldHead::Global(left, ..), UnfoldHead::Global(right, ..)) => left == right,
         (UnfoldHead::Fix(..), UnfoldHead::Fix(..)) => true,
         _ => false,
     }
@@ -3357,7 +3362,7 @@ pub fn full_cells<'r>(
     let mut heads: Vec<(Value, Value)> = Vec::new();
     let mut rest = *list;
     let mut end = loop {
-        if let Value::Unfold(UnfoldHead::Global(id), spine, _) = &rest
+        if let Value::Unfold(UnfoldHead::Global(id, ..), spine, _) = &rest
             && Some(*id) == builtins.global(Known::PreludeContents)
             && let [Elim::App(args)] = spine.as_slice()
             && let [_, items] = args.as_ref()

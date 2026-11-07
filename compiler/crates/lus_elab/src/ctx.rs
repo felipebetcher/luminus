@@ -1410,10 +1410,6 @@ pub struct Ctx<'s, 'r> {
     /// each: they are elaborated with a fuel the checker makes
     /// (`lang.md` 2.14).
     fuelled: BTreeMap<SourceExpr, ()>,
-    /// True while the statement is elaborated again because it closed a
-    /// cycle of levels: each mention of a definition polymorphic in its
-    /// levels is then a copy at levels of its own (`lang.md` 1.4).
-    level_copies: bool,
     /// The arguments given to a binder of type `c Type` in the definition
     /// being elaborated, checked by class once its holes are decided
     /// (`lang.md` 1.3).
@@ -1667,7 +1663,6 @@ impl<'s, 'r> Ctx<'s, 'r> {
             instances: Vec::new(),
             searches: Vec::new(),
             fuelled: BTreeMap::new(),
-            level_copies: false,
             class_checks: Vec::new(),
             const_sites: Vec::new(),
             key_sites: Vec::new(),
@@ -1814,7 +1809,6 @@ impl<'s, 'r> Ctx<'s, 'r> {
             instances: Vec::new(),
             searches: Vec::new(),
             fuelled: self.fuelled,
-            level_copies: self.level_copies,
             class_checks: Vec::new(),
             const_sites: Vec::new(),
             key_sites: Vec::new(),
@@ -3794,7 +3788,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             return Ok(false);
         }
         Ok(match self.force(ty)? {
-            Value::Rigid(lus_core::value::Head::Global(global), _) => {
+            Value::Rigid(lus_core::value::Head::Global(global, ..), _) => {
                 self.read_facts.contains(&global)
             }
             _ => false,
@@ -4230,12 +4224,12 @@ impl<'s, 'r> Ctx<'s, 'r> {
             SelfFunction::Definition(global) | SelfFunction::Type(global, _, 0),
         ) = local.kind
         {
-            let term = self.add(Term::Global(global), origin);
+            let term = self.add(Term::global(global), origin);
             let value = self.eval(term)?;
             return Ok((term, value));
         }
         if let LocalKind::SelfFunction(SelfFunction::Type(global, first, count)) = local.kind {
-            let head = self.add(Term::Global(global), origin);
+            let head = self.add(Term::global(global), origin);
             let mut args = Vec::with_capacity(count as usize);
             for at in 0..count {
                 let level = Lvl(first.0.saturating_add(at));
@@ -6225,18 +6219,6 @@ impl<'s, 'r> Ctx<'s, 'r> {
     /// Linear in the sites: it builds the set again.
     pub fn set_fuelled(&mut self, fuelled: &[SourceExpr]) {
         self.fuelled = fuelled.iter().map(|site| (*site, ())).collect();
-    }
-
-    /// Says whether a mention of a definition polymorphic in its levels is a
-    /// copy at levels of its own (`lang.md` 1.4).
-    pub fn set_level_copies(&mut self, copies: bool) {
-        self.level_copies = copies;
-    }
-
-    /// Whether a mention of a definition polymorphic in its levels is a copy
-    /// at levels of its own.
-    pub fn level_copies(&self) -> bool {
-        self.level_copies
     }
 
     /// Whether the `loop` or the function this expression of the tree being

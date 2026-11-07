@@ -362,6 +362,7 @@ impl Simd {
         let call = Value::new(ValueKind::Global(
             self.lane,
             vec![Elim::App(args.into())].into(),
+            None,
         ));
         let normal = whnf(&mut kernel, &call)
             .unwrap_or_else(|refusal| panic!("the kernel refused with {refusal:?}"));

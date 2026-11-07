@@ -461,11 +461,11 @@ impl<'f> Walk<'f> {
         let array = kernel.signature.builtins().global(Known::PreludeArray);
         match normal.kind() {
             ValueKind::Array(elem, _) => self.read(kernel, cx, elem),
-            ValueKind::Global(id, spine) if Some(*id) == array => match spine.as_slice() {
+            ValueKind::Global(id, spine, ..) if Some(*id) == array => match spine.as_slice() {
                 [Elim::App(args)] if args.len() == 2 => self.read(kernel, cx, &args[0]),
                 _ => self.open(kernel, cx, ty, &normal),
             },
-            ValueKind::Global(id, spine)
+            ValueKind::Global(id, spine, ..)
                 if spine.iter().all(|elim| matches!(elim, Elim::App(_)))
                     && kernel.signature.global(*id).map(|decl| decl.kind)
                         == Some(GlobalKind::Extern) =>
@@ -771,8 +771,11 @@ impl<'f> Walk<'f> {
                             }
                         }
                         _ => {
-                            let whole =
-                                Value::new(ValueKind::Global(id, spine.iter().cloned().collect()));
+                            let whole = Value::new(ValueKind::Global(
+                                id,
+                                spine.iter().cloned().collect(),
+                                None,
+                            ));
                             self.atom(kernel, cx, &whole);
                         }
                     }
@@ -906,7 +909,7 @@ impl<'f> Walk<'f> {
     fn atom<S: Terms>(&mut self, kernel: &Kernel<'_, S>, cx: &Context, ty: &Value) {
         if let Some(depth) = kernel.signature.builtins().global(Known::PreludeDepth) {
             let atom = Elim::App(few![ty.clone()]);
-            let atom = Value::new(ValueKind::Global(depth, few![atom]));
+            let atom = Value::new(ValueKind::Global(depth, few![atom], None));
             self.bounds.push((cx.clone(), atom));
         }
     }
@@ -1200,7 +1203,7 @@ fn depth_argument<S: Terms>(
     };
     let normal = whnf(kernel, bound)?;
     Ok(match normal.kind() {
-        ValueKind::Global(id, spine) if *id == depth => match spine.as_slice() {
+        ValueKind::Global(id, spine, ..) if *id == depth => match spine.as_slice() {
             [Elim::App(args)] => match args.as_slice() {
                 [of] => Some(of.clone()),
                 _ => None,
@@ -1333,7 +1336,7 @@ fn fit_heads<S: Terms>(
                 None => return Ok(false),
             }
         }
-        (ValueKind::Global(left, left_spine), ValueKind::Global(right, right_spine))
+        (ValueKind::Global(left, left_spine, ..), ValueKind::Global(right, right_spine, ..))
             if left == right =>
         {
             match spine_pairs(left_spine, right_spine) {
@@ -1432,7 +1435,7 @@ pub fn no_mask_of<S: Terms>(
     };
     let normal = whnf(kernel, fact)?;
     Ok(match normal.kind() {
-        ValueKind::Global(id, spine) if *id == no_mask => match spine.as_slice() {
+        ValueKind::Global(id, spine, ..) if *id == no_mask => match spine.as_slice() {
             [Elim::App(args)] => match args.as_slice() {
                 [of] => Some(of.clone()),
                 _ => None,

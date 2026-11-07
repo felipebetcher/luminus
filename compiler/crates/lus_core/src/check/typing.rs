@@ -372,8 +372,15 @@ pub fn type_of_at<'r>(
             let level = Lvl::of_index(locals.depth(), ix).ok_or(CoreError::BadId)?;
             locals.ty(level).cloned().ok_or(CoreError::BadId)
         }
-        Term::Global(id) => {
+        Term::Global(id, written) => {
             let ty = cx.signature().global(id).ok_or(CoreError::BadId)?.ty;
+            // A definition is read at the instance its mention writes
+            // (`lang.md` 1.4).
+            if !written.is_empty() {
+                let at = crate::eval::mention_levels(cx, &Env::empty(), id, written)?;
+                let env = crate::eval::levels_env(cx, id, at);
+                return eval_at(cx, &env, ty, next);
+            }
             let scheme = cx.signature().mention_scheme(id).cloned();
             let ty = at_mention(cx, levels, scheme.as_ref(), ty, term)?;
             eval_at(cx, &Env::empty(), ty, next)
@@ -773,7 +780,7 @@ fn sized_type<'r>(
     };
     let env = *locals.env();
     let items = eval_at(cx, &env, list, rec)?;
-    let head = global_value(cx, length)?;
+    let head = global_value(cx, length, crate::value::Levels::empty())?;
     let measured = apply(cx, head, cx.region().run([cell, items]))?;
     if !same(cx, levels, locals.depth(), &measured, long, rec)? {
         return Err(CoreError::Malformed);
@@ -821,7 +828,7 @@ pub fn push_let<'r>(
 /// string literal. It is what evaluating that name would give, so a declared
 /// type former is stuck and a definition is glued to its body.
 fn global_type<'r>(cx: &mut Cx<'r>, id: GlobalId, rec: u32) -> Result<Value<'r>, CoreError> {
-    let global = cx.store_mut().add(Term::Global(id), Origin::CHECKER);
+    let global = cx.store_mut().add(Term::global(id), Origin::CHECKER);
     eval_at(cx, &Env::empty(), global, rec)
 }
 
@@ -903,7 +910,7 @@ fn at_mention<'r>(
     };
     let origin = cx.store().origin(at).unwrap_or(Origin::CHECKER);
     let renamed = crate::instance::mention(levels, scheme, origin)?;
-    crate::instance::rename(cx, ty, &renamed, &std::collections::BTreeMap::new())
+    crate::instance::rename(cx, ty, &renamed)
 }
 
 /// The type of an inductive type former: a `Pi` over its parameters and then
@@ -1204,7 +1211,7 @@ pub fn has_length<'r>(
     let Some(length) = cx.signature().builtins().global(Known::PreludeLength) else {
         return Ok(false);
     };
-    let length = global_value(cx, length)?;
+    let length = global_value(cx, length, crate::value::Levels::empty())?;
     let plain = apply(cx, length, cx.region().run([*item, *list]))?;
     decided_equal(cx, levels, locals, &plain, len, rec)
 }
@@ -1246,7 +1253,7 @@ pub fn content_length<'r>(
         let Some(global) = global else {
             return Ok(None);
         };
-        let head = global_value(cx, global)?;
+        let head = global_value(cx, global, crate::value::Levels::empty())?;
         apply(cx, head, cx.region().run(args)).map(Some)
     };
     // The items written out, counted down to what they end in.
@@ -1493,7 +1500,8 @@ fn array_type<'r>(
 /// not: a fact is read by its head before its definition is opened.
 fn call_args<'r>(value: &Value<'r>, global: GlobalId) -> Option<Args<'r>> {
     match value {
-        Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _)
+        Value::Rigid(Head::Global(id, ..), spine)
+        | Value::Unfold(UnfoldHead::Global(id, ..), spine, _)
             if *id == global =>
         {
             match spine.as_slice() {
@@ -1642,8 +1650,8 @@ fn layout_at<'r>(
             args_layout(cx, levels, locals, former, args, walk, next)
         }
         (
-            Value::Rigid(Head::Global(left_id), left),
-            Value::Rigid(Head::Global(right_id), right),
+            Value::Rigid(Head::Global(left_id, ..), left),
+            Value::Rigid(Head::Global(right_id, ..), right),
         ) if left_id == right_id => {
             let (left, right) = match (left.as_slice(), right.as_slice()) {
                 ([Elim::App(left)], [Elim::App(right)]) => (*left, *right),
@@ -2975,7 +2983,7 @@ pub fn typed_against<'r>(
     let array = cx.signature().builtins().global(Known::PreludeArray);
     match force_at(cx, *expected, next)? {
         Value::Sort(..) | Value::Array(..) => return Ok(true),
-        Value::Rigid(Head::Global(id), _) if Some(id) == array => return Ok(true),
+        Value::Rigid(Head::Global(id, ..), _) if Some(id) == array => return Ok(true),
         _ => {}
     }
     let node = cx.store().term(term).ok_or(CoreError::BadId)?;

@@ -49,7 +49,7 @@ pub fn is_address_form<S: Terms>(
 ) -> Result<bool, Refusal> {
     let store = kernel.store;
     match store.term(term) {
-        Some(Term::Global(id)) => {
+        Some(Term::Global(id, ..)) => {
             let declared = kernel
                 .signature
                 .global(id)
@@ -71,7 +71,7 @@ pub fn is_address_form<S: Terms>(
             _ => Ok(false),
         },
         Some(Term::App(head, args)) => {
-            let Some(Term::Global(called)) = store.term(head) else {
+            let Some(Term::Global(called, ..)) = store.term(head) else {
                 return Ok(false);
             };
             if Some(called) != kernel.signature.builtins().global(Known::MemoryAtCell) {
@@ -131,7 +131,7 @@ pub fn is_address_value<S: Terms>(
         let next = match at.kind() {
             ValueKind::ConstantAt(_) | ValueKind::ValueAt(..) => return Ok(true),
             ValueKind::FieldAt(record, _) | ValueKind::ArmAt(record, ..) => record.clone(),
-            ValueKind::Global(id, spine) if spine.is_empty() => {
+            ValueKind::Global(id, spine, ..) if spine.is_empty() => {
                 let declared = kernel
                     .signature
                     .global(*id)
@@ -139,7 +139,7 @@ pub fn is_address_value<S: Terms>(
                 return Ok(declared && points_to(kernel, *id)?.is_some());
             }
             // `at_cell(T, n, at, i)`, at a number inside the array.
-            ValueKind::Global(id, spine)
+            ValueKind::Global(id, spine, ..)
                 if Some(*id) == kernel.signature.builtins().global(Known::MemoryAtCell) =>
             {
                 let [Elim::App(args)] = spine.as_slice() else {
@@ -189,7 +189,7 @@ pub(crate) fn points_to<S: Terms>(
     };
     let declared = eval(kernel, &Env::new(), decl.ty)?;
     let declared = whnf(kernel, &declared)?;
-    let ValueKind::Global(former, spine) = declared.kind() else {
+    let ValueKind::Global(former, spine, ..) = declared.kind() else {
         return Ok(None);
     };
     let [Elim::App(args)] = spine.as_slice() else {
@@ -259,6 +259,7 @@ pub(crate) fn check_cell<S: Terms>(
         let address = Value::new(ValueKind::Global(
             reference,
             few![Elim::App(few![held.clone()])],
+            None,
         ));
         if !conv(kernel, Lvl(0), &declared, &address)? {
             return Err(refuse(kernel));
@@ -285,10 +286,11 @@ pub(crate) fn check_cell<S: Terms>(
         let value = crate::cells::named(kernel, &cx, &value, &held)?;
         let content = Value::new(ValueKind::Ctor(init, few![held.clone(), value]));
         let whole = crate::forms::whole(kernel, Origin::CHECKER)?;
-        let at = Value::new(ValueKind::Global(id, Few::new()));
+        let at = Value::new(ValueKind::Global(id, Few::new(), None));
         let expected = Value::new(ValueKind::Global(
             access,
             few![Elim::App(few![held, at, content, whole])],
+            None,
         ));
         let found = eval(kernel, &Env::new(), token.ty)?;
         if !conv(kernel, Lvl(0), &found, &expected)? {

@@ -842,7 +842,7 @@ impl<'r> Walk<'_, 'r> {
         // and no declared scalar is laid out with a part no byte holds,
         // wherever it stands (`lang.md` 3.5, section 5).
         let laid_by_class = !matches!(&forced, Value::Array(..))
-            && !matches!(&forced, Value::Rigid(Head::Global(id), _)
+            && !matches!(&forced, Value::Rigid(Head::Global(id, ..), _)
                 if crate::layout::declared(cx, *id).is_some());
         if laid_by_class {
             match self.class(cx, &forced)? {
@@ -859,7 +859,7 @@ impl<'r> Walk<'_, 'r> {
             }
             Value::TypeCon(id, args) => self.former(cx, *id, args, forced, next),
             Value::Array(parts) => self.array(cx, parts.0, &parts.1, forced, next),
-            Value::Rigid(Head::Global(id), spine) => {
+            Value::Rigid(Head::Global(id, ..), spine) => {
                 let args: &[Value] = match spine.as_slice() {
                     [] => &[],
                     [Elim::App(args)] => args,
@@ -1288,7 +1288,10 @@ impl<'r> Judge<'_, 'r> {
             builtins.global(Known::PreludeByte),
         ) {
             (Some(content), Some(byte)) => {
-                let byte = Value::Rigid(Head::Global(byte), Spine::new());
+                let byte = Value::Rigid(
+                    Head::Global(byte, crate::region::Thin::empty()),
+                    Spine::new(),
+                );
                 Some(Value::TypeCon(content, self.cx.region().run(vec![byte])))
             }
             _ => None,
@@ -1311,13 +1314,15 @@ impl<'r> Judge<'_, 'r> {
         let array = self.cx.signature().builtins().global(Known::PreludeArray);
         let length = match force_at(self.cx, ty, 0)? {
             Value::Array(parts) => parts.1,
-            Value::Rigid(Head::Global(id), spine) if array == Some(id) => match spine.as_slice() {
-                [Elim::App(args)] => match &args[..] {
-                    [_, length] => *length,
+            Value::Rigid(Head::Global(id, ..), spine) if array == Some(id) => {
+                match spine.as_slice() {
+                    [Elim::App(args)] => match &args[..] {
+                        [_, length] => *length,
+                        _ => return Ok(None),
+                    },
                     _ => return Ok(None),
-                },
-                _ => return Ok(None),
-            },
+                }
+            }
             _ => return Ok(None),
         };
         Ok(Some(force_at(self.cx, length, 0)?))
@@ -1338,7 +1343,7 @@ impl<'r> Judge<'_, 'r> {
         let length = self
             .cx
             .store_mut()
-            .add(Term::Global(length), Origin::CHECKER);
+            .add(Term::global(length), Origin::CHECKER);
         let length = eval_at(self.cx, &Env::empty(), length, 0)?;
         let args = vec![*entry, *list];
         Ok(Some(apply(self.cx, length, self.cx.region().run(args))?))
@@ -1630,13 +1635,15 @@ impl<'r> Judge<'_, 'r> {
         let array = self.cx.signature().builtins().global(Known::PreludeArray);
         let cells = match &forced {
             Value::Array(parts) => Some((parts.0, parts.1)),
-            Value::Rigid(Head::Global(id), spine) if array == Some(*id) => match spine.as_slice() {
-                [Elim::App(args)] => match &args[..] {
-                    [elem, length] => Some((*elem, *length)),
+            Value::Rigid(Head::Global(id, ..), spine) if array == Some(*id) => {
+                match spine.as_slice() {
+                    [Elim::App(args)] => match &args[..] {
+                        [elem, length] => Some((*elem, *length)),
+                        _ => None,
+                    },
                     _ => None,
-                },
-                _ => None,
-            },
+                }
+            }
             _ => None,
         };
         if let Some((elem, _)) = cells
@@ -1733,7 +1740,7 @@ impl<'r> Judge<'_, 'r> {
         // An `Unaligned` of an address is no `Pointer`: no term of it is one.
         let is_ref = matches!(
             &forced,
-            Value::Rigid(Head::Global(id), _)
+            Value::Rigid(Head::Global(id, ..), _)
                 if self.cx.signature().builtins().global(Known::MemoryRef) == Some(*id)
         );
         let whole = is_ref && matches!(laid.runs.as_slice(), [only] if only.need == Need::Address);
@@ -2313,7 +2320,7 @@ impl<'r> Judge<'_, 'r> {
         ) {
             (Some(size), _) => Some(Value::Nat(self.cx.region().nat(size.into()))),
             (None, Some(size)) if target.outer => {
-                let size = global_value(self.cx, size)?;
+                let size = global_value(self.cx, size, crate::value::Levels::empty())?;
                 Some(apply(self.cx, size, self.cx.region().run(vec![target.ty]))?)
             }
             _ => None,

@@ -84,7 +84,7 @@ pub fn is_literal_call<S: Terms>(
     value: &Value,
 ) -> Result<bool, Refusal> {
     let from_bits = kernel.signature.builtins().global(Known::FloatsFromBits);
-    let ValueKind::Global(id, spine) = value.kind() else {
+    let ValueKind::Global(id, spine, ..) = value.kind() else {
         return Ok(false);
     };
     if from_bits != Some(*id) {
@@ -145,7 +145,7 @@ pub fn float_literal<S: Terms>(
 ) -> Result<Option<(Precision, u64)>, Refusal> {
     let from_bits = kernel.signature.builtins().global(Known::FloatsFromBits);
     let value = whnf(kernel, value)?;
-    let ValueKind::Global(id, spine) = value.kind() else {
+    let ValueKind::Global(id, spine, ..) = value.kind() else {
         return Ok(None);
     };
     if from_bits != Some(*id) {
@@ -198,7 +198,7 @@ pub fn is_literal_term<S: Terms>(kernel: &Kernel<'_, S>, at: TermId) -> bool {
     let Some(from_bits) = builtins.global(Known::FloatsFromBits) else {
         return false;
     };
-    if store.term(head) != Some(Term::Global(from_bits)) {
+    if !matches!(store.term(head), Some(Term::Global(id, _)) if id == from_bits) {
         return false;
     }
     let precisions = builtins.ctors(Known::PRECISIONS);
@@ -1010,6 +1010,7 @@ fn made<S: Terms>(
     Ok(Some(Value::new(ValueKind::Global(
         from_bits,
         few![Elim::App(args), Elim::Proj(0)],
+        None,
     ))))
 }
 

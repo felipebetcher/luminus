@@ -556,7 +556,7 @@ enum Callee {
 impl Callee {
     fn term(self) -> Term {
         match self {
-            Callee::Global(id) => Term::Global(id),
+            Callee::Global(id) => Term::global(id),
             Callee::Ctor(id) => Term::Ctor(id),
         }
     }
@@ -831,7 +831,7 @@ impl<'r> Run<'_, '_, 'r> {
                     proof: same_proof,
                 });
                 let nat = self.nat_ty()?;
-                let moved = self.value(Term::Global(n.content_at), &[*t, *content, *k])?;
+                let moved = self.value(Term::global(n.content_at), &[*t, *content, *k])?;
                 let family = self.family(current, &[2], &nat)?;
                 let lifted = self.cong((&nat, &content_ty), family, (index, k), same_proof)?;
                 self.trans(&content_ty, (current, &moved, w), lifted, at_k)?
@@ -910,7 +910,7 @@ impl<'r> Run<'_, '_, 'r> {
             let [_, items] = inner.as_slice() else {
                 return Ok(None);
             };
-            let length = self.value(Term::Global(n.length), &[*t, *items])?;
+            let length = self.value(Term::global(n.length), &[*t, *items])?;
             let in_bounds = self.lt(index, &length)?;
             let Some(proof) = self.decide(&in_bounds)? else {
                 return Ok(self.unproved(Lemma::ContentAtContents, in_bounds));
@@ -1004,7 +1004,7 @@ impl<'r> Run<'_, '_, 'r> {
             let [t, count, items] = inner.as_slice() else {
                 return Ok(None);
             };
-            let length = self.value(Term::Global(n.length), &[*t, *items])?;
+            let length = self.value(Term::global(n.length), &[*t, *items])?;
             let fits = self.le(count, &length)?;
             match self.decide(&fits)? {
                 Some(proof) => {
@@ -1063,7 +1063,7 @@ impl<'r> Run<'_, '_, 'r> {
             return Ok(None);
         };
         let (elem, count) = (self.quote(&parts.0)?, self.quote(&parts.1)?);
-        let instance = self.app(Term::Global(array_len), &[elem, count, term]);
+        let instance = self.app(Term::global(array_len), &[elem, count, term]);
         let nat = self.nat_ty()?;
         self.record(Rule::ArrayLength, Vec::new(), path, current, nat, instance)
     }
@@ -1100,7 +1100,7 @@ impl<'r> Run<'_, '_, 'r> {
             },
             _ => return Ok(None),
         };
-        let length = self.value(Term::Global(n.length), &[*t, *items])?;
+        let length = self.value(Term::global(n.length), &[*t, *items])?;
         let in_range = self.lt(i, &length)?;
         let Some(proof) = self.decide(&in_range)? else {
             return Ok(None);
@@ -1172,7 +1172,7 @@ impl<'r> Run<'_, '_, 'r> {
                 };
                 let ty = self.quote(&a_ty)?;
                 let (one, two) = (self.quote(&left)?, self.quote(&right)?);
-                let turned = self.app(Term::Global(sym), &[ty, one, two, proof]);
+                let turned = self.app(Term::global(sym), &[ty, one, two, proof]);
                 self.push_step(Rule::Hypothesis(number), path, value, &left, a_ty, turned);
                 return Ok(Some(left));
             }
@@ -1511,8 +1511,8 @@ impl<'r> Run<'_, '_, 'r> {
         let next = rec.saturating_add(1);
         let forced = force_at_with(self.cx, *value, rec, Unfolding::No)?;
         let args: Vec<Value> = match &forced {
-            Value::Rigid(Head::Global(id), spine)
-            | Value::Unfold(UnfoldHead::Global(id), spine, _) => {
+            Value::Rigid(Head::Global(id, ..), spine)
+            | Value::Unfold(UnfoldHead::Global(id, ..), spine, _) => {
                 if *id == self.scope.names.length {
                     into.push(forced);
                     return Ok(());
@@ -1572,7 +1572,7 @@ impl<'r> Run<'_, '_, 'r> {
         }
         terms.extend_from_slice(proofs);
         let id = self.scope.names.lemma(lemma).ok_or(CoreError::Malformed)?;
-        Ok(self.app(Term::Global(id), &terms))
+        Ok(self.app(Term::global(id), &terms))
     }
 
     fn builtin<T>(&self, pick: impl Fn(&Builtins) -> Option<T>) -> Result<T, CoreError> {
@@ -1598,17 +1598,17 @@ impl<'r> Run<'_, '_, 'r> {
     fn length_of(&mut self, cells: &Value<'r>, t: &Value<'r>) -> Result<Value<'r>, CoreError> {
         let content_ty = self.content_ty(t)?;
         let length = self.scope.names.length;
-        self.value(Term::Global(length), &[content_ty, *cells])
+        self.value(Term::global(length), &[content_ty, *cells])
     }
 
     fn lt(&mut self, a: &Value<'r>, b: &Value<'r>) -> Result<Value<'r>, CoreError> {
         let lt = self.builtin(|b| b.global(Known::PreludeLt))?;
-        self.value(Term::Global(lt), &[*a, *b])
+        self.value(Term::global(lt), &[*a, *b])
     }
 
     fn le(&mut self, a: &Value<'r>, b: &Value<'r>) -> Result<Value<'r>, CoreError> {
         let le = self.builtin(|b| b.global(Known::PreludeLe))?;
-        self.value(Term::Global(le), &[*a, *b])
+        self.value(Term::global(le), &[*a, *b])
     }
 
     fn equal(&mut self, a: &Value<'r>, b: &Value<'r>) -> Result<Value<'r>, CoreError> {
@@ -1619,7 +1619,7 @@ impl<'r> Run<'_, '_, 'r> {
     fn not_equal(&mut self, a: &Value<'r>, b: &Value<'r>) -> Result<Value<'r>, CoreError> {
         let not = self.builtin(|b| b.global(Known::PreludeNot))?;
         let equal = self.equal(a, b)?;
-        self.value(Term::Global(not), &[equal])
+        self.value(Term::global(not), &[equal])
     }
 
     fn equation(
@@ -1889,7 +1889,7 @@ fn trans<'r>(
         ab,
         bc,
     ];
-    Ok(app(cx, Term::Global(trans), &args))
+    Ok(app(cx, Term::global(trans), &args))
 }
 
 /// A decided term of `goal` in the scope of `locals`: the `Decided` whose
@@ -2208,20 +2208,19 @@ fn reads_in<'r>(
     let next = rec.saturating_add(1);
     let forced = force_at_with(cx, *value, rec, Unfolding::No)?;
     let args: Vec<Value> = match &forced {
-        Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _) => {
-            match spine.as_slice() {
-                [Elim::App(_)] if *id == names.content_at => {
-                    into.push(forced);
-                    return Ok(());
-                }
-                [Elim::App(args)] if *id == names.length && of_a_content(cx, names, args)? => {
-                    into.push(forced);
-                    return Ok(());
-                }
-                [Elim::App(args)] => args.to_vec(),
-                _ => Vec::new(),
+        Value::Rigid(Head::Global(id, ..), spine)
+        | Value::Unfold(UnfoldHead::Global(id, ..), spine, _) => match spine.as_slice() {
+            [Elim::App(_)] if *id == names.content_at => {
+                into.push(forced);
+                return Ok(());
             }
-        }
+            [Elim::App(args)] if *id == names.length && of_a_content(cx, names, args)? => {
+                into.push(forced);
+                return Ok(());
+            }
+            [Elim::App(args)] => args.to_vec(),
+            _ => Vec::new(),
+        },
         Value::Ctor(_, args) | Value::TypeCon(_, args) => args.to_vec(),
         _ => Vec::new(),
     };
@@ -2503,7 +2502,7 @@ fn decision_of<'r>(
             nesting: 0,
         };
         let eq_nat = run.scope.names.eq_nat;
-        run.value(Term::Global(eq_nat), &[*left, *right])?
+        run.value(Term::global(eq_nat), &[*left, *right])?
     };
     let branches = decision_branches(cx, scope, &decision)?;
     Ok((decision, branches))
@@ -2782,7 +2781,7 @@ pub fn full<'r>(
     let t = quote(cx, scope, t)?;
     let cells = quote(cx, scope, cells)?;
     let index = quote(cx, scope, i)?;
-    let read = app(cx, Term::Global(names.content_at), &[t, cells, index]);
+    let read = app(cx, Term::global(names.content_at), &[t, cells, index]);
     let read = eval_at(cx, scope.locals.env(), read, 0)?;
     full_content(cx, scope, &read)
 }
@@ -2966,7 +2965,7 @@ fn normal_hypothesis<'r>(
             quote(cx, scope, &left_normal)?,
             steps,
         ];
-        let back = app(cx, Term::Global(sym), &args);
+        let back = app(cx, Term::global(sym), &args);
         proof = trans(
             cx,
             scope,

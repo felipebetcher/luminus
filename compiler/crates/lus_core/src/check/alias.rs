@@ -332,7 +332,7 @@ fn is_ref(store: &TermStore, builtins: &Builtins, ty: TermId) -> bool {
     let Some(Term::App(head, _)) = store.term(ty) else {
         return false;
     };
-    matches!(store.term(head), Some(Term::Global(id)) if builtins.global(Known::MemoryRef) == Some(id))
+    matches!(store.term(head), Some(Term::Global(id, ..)) if builtins.global(Known::MemoryRef) == Some(id))
 }
 
 /// The address of the type of a token, `Access(T, at, ..)` or
@@ -341,7 +341,7 @@ fn token_address(store: &TermStore, builtins: &Builtins, ty: TermId) -> Option<(
     let Term::App(head, args) = store.term(ty)? else {
         return None;
     };
-    let Term::Global(id) = store.term(head)? else {
+    let Term::Global(id, ..) = store.term(head)? else {
         return None;
     };
     let access = builtins.global(Known::MemoryAccess) == Some(id);
@@ -369,7 +369,7 @@ fn made_from(store: &TermStore, builtins: &Builtins, term: TermId, ix: u32, rec:
             _ => false,
         },
         Some(Term::App(head, args)) => {
-            let Some(Term::Global(id)) = store.term(head) else {
+            let Some(Term::Global(id, ..)) = store.term(head) else {
                 return false;
             };
             if builtins.global(Known::MemoryAtCell) != Some(id)
@@ -431,7 +431,7 @@ fn same_address(store: &TermStore, left: TermId, right: TermId, shift: u32, rec:
     };
     match (one, other) {
         (Term::Var(Ix(one)), Term::Var(Ix(other))) => other.checked_add(shift) == Some(one),
-        (Term::Global(one), Term::Global(other)) => one == other,
+        (Term::Global(one, ..), Term::Global(other, ..)) => one == other,
         (Term::Proj(one, number, _), Term::Proj(other, same, _)) => {
             number == same && same_address(store, one, other, shift, next)
         }
@@ -579,7 +579,7 @@ impl Walk<'_> {
             Term::Var(Ix(ix)) => self.var(ix),
             // A type holds nothing that runs, and a closed value nothing of
             // a parameter.
-            Term::Global(_)
+            Term::Global(_, ..)
             | Term::TypeCon(_)
             | Term::Ctor(_)
             | Term::Meta(_)
@@ -858,7 +858,7 @@ impl Walk<'_> {
                 let args = self.all(args, rec);
                 held(&args)
             }
-            Term::Global(id) => self.call_global(id, args, rec),
+            Term::Global(id, ..) => self.call_global(id, args, rec),
             Term::Fix(id) => self.enter_loop(id, args, rec),
             _ => {
                 let callee = self.abs(head, rec);

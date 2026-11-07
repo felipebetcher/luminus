@@ -1234,8 +1234,8 @@ fn former_parts<'r>(cx: &mut Cx<'r>, left: &Value<'r>, right: &Value<'r>) -> Opt
 /// The global a stuck or glued call is a call of, with what waits on it.
 fn global_call<'a, 'r>(value: &'a Value<'r>) -> Option<(GlobalId, &'a Spine<'r>)> {
     match value {
-        Value::Unfold(UnfoldHead::Global(id), spine, _) => Some((*id, spine)),
-        Value::Rigid(Head::Global(id), spine) => Some((*id, spine)),
+        Value::Unfold(UnfoldHead::Global(id, ..), spine, _) => Some((*id, spine)),
+        Value::Rigid(Head::Global(id, ..), spine) => Some((*id, spine)),
         _ => None,
     }
 }
@@ -1289,7 +1289,7 @@ fn waits_on_its_arguments<'r>(
     value: &Value<'r>,
 ) -> Result<bool, CoreError> {
     let forced = force_at_with(cx, *value, 0, Unfolding::No)?;
-    let Value::Rigid(Head::Global(id), spine) = forced else {
+    let Value::Rigid(Head::Global(id, ..), spine) = forced else {
         return Ok(false);
     };
     let has_body = cx

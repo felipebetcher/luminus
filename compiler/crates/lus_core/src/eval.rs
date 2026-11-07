@@ -31,7 +31,7 @@ use crate::store::TermStore;
 use crate::term::{FixKind, Form, MatchData, Range, Role, Term};
 use crate::term::{Unfold, Written};
 use crate::value::{ApValue, Args, CastValue, Closure, Elim, Env, FormValue, Head, Lazy, Spine};
-use crate::value::{UnfoldHead, Value, Work};
+use crate::value::{Levels, UnfoldHead, Value, Work};
 
 /// A variable that a `match` gave a definition.
 #[derive(Clone)]
@@ -1732,7 +1732,12 @@ impl<'r> Cx<'r> {
     /// cut short. A change to any of these drops every shared cell. The cell
     /// itself still knows when its value rests on a local definition, and
     /// computes it again where that one is gone.
-    fn global_work(&self, id: GlobalId, body: TermId) -> Lazy<'r> {
+    fn global_work(&self, id: GlobalId, body: TermId, levels: Levels<'r>) -> Lazy<'r> {
+        // A mention at an instance reads the body at other levels than the
+        // one cell of the global holds (`lang.md` 1.4).
+        if !levels.is_empty() {
+            return Lazy::new(self.region, Work::Global(id, body, levels));
+        }
         let stands = self.stands();
         let mut globals = self.globals.borrow_mut();
         if globals.stands != stands {
@@ -1745,7 +1750,7 @@ impl<'r> Cx<'r> {
         {
             return *work;
         }
-        let work = Lazy::new(self.region, Work::Global(id, body));
+        let work = Lazy::new(self.region, Work::Global(id, body, levels));
         if globals.values.len() <= at {
             globals.values.resize_with(at.saturating_add(1), || None);
         }
@@ -1816,7 +1821,10 @@ pub fn eval_at<'r>(
     let node = cx.store.term(term).ok_or(CoreError::BadId)?;
     match node {
         Term::Var(ix) => env.lookup(ix).cloned().ok_or(CoreError::BadId),
-        Term::Global(id) => global_value(cx, id),
+        Term::Global(id, written) => {
+            let levels = mention_levels(cx, env, id, written)?;
+            global_value(cx, id, levels)
+        }
         Term::TypeCon(id) => Ok(Value::TypeCon(id, no_values())),
         Term::Ctor(id) => ctor_value(cx, id, no_values(), next),
         // A solved meta is seen through by `force`, not here: the folded form
@@ -1826,7 +1834,7 @@ pub fn eval_at<'r>(
             let values = eval_list(cx, env, cx.store.terms(args), next)?;
             Ok(Value::Flex(id, Spine::one(Elim::Scope(values))))
         }
-        Term::Sort(level, class) => Ok(Value::Sort(level, class)),
+        Term::Sort(level, class) => Ok(Value::Sort(env.stands_at(level), class)),
         Term::Pi(telescope, body, class) => Ok(Value::Pi(
             Closure {
                 env: *env,
@@ -1905,7 +1913,7 @@ pub fn eval_at<'r>(
                 .builtins()
                 .global(Known::PreludeReplicate)
                 .ok_or(CoreError::Malformed)?;
-            let head = global_value(cx, replicate)?;
+            let head = global_value(cx, replicate, crate::value::Levels::empty())?;
             let args = eval_list(cx, env, &[elem, count, item], next)?;
             apply_at(cx, head, args, next)
         }
@@ -2264,7 +2272,7 @@ fn plain_at<'r>(
         (Value::Rigid(Head::Var(a), xs), Value::Rigid(Head::Var(b), ys)) => {
             a == b && spines(xs, ys)?
         }
-        (Value::Rigid(Head::Global(a), xs), Value::Rigid(Head::Global(b), ys)) => {
+        (Value::Rigid(Head::Global(a, ..), xs), Value::Rigid(Head::Global(b, ..), ys)) => {
             a == b && spines(xs, ys)?
         }
         (Value::TypeCon(a, xs), Value::TypeCon(b, ys)) => a == b && all(xs, ys)?,
@@ -2431,7 +2439,11 @@ fn no_values<'r>() -> Args<'r> {
 /// # Called by
 ///
 /// [`eval_at`], [`builtin_call`].
-pub(crate) fn global_value<'r>(cx: &Cx<'r>, id: GlobalId) -> Result<Value<'r>, CoreError> {
+pub(crate) fn global_value<'r>(
+    cx: &Cx<'r>,
+    id: GlobalId,
+    levels: Levels<'r>,
+) -> Result<Value<'r>, CoreError> {
     let decl = cx.signature.global(id).ok_or(CoreError::BadId)?;
     match (decl.presence(), decl.unfold) {
         // A lemma never unfolds: its value is a proof, and no rule reads one
@@ -2440,12 +2452,64 @@ pub(crate) fn global_value<'r>(cx: &Cx<'r>, id: GlobalId) -> Result<Value<'r>, C
             if !cx.signature.is_action(id) && !cx.signature.is_lemma(id) =>
         {
             Ok(Value::Unfold(
-                UnfoldHead::Global(id),
+                UnfoldHead::Global(id, levels),
                 Spine::new(),
-                cx.global_work(id, body),
+                cx.global_work(id, body, levels),
             ))
         }
-        _ => Ok(Value::Rigid(Head::Global(id), Spine::new())),
+        _ => Ok(Value::Rigid(Head::Global(id, levels), Spine::new())),
+    }
+}
+
+/// The levels a mention of `id` whose instance writes the sorts `written`
+/// stands at, read in `env` (`lang.md` 1.4). An empty instance is the global
+/// at its own levels, which `env` may rename too: a mention of a definition
+/// in its own body, read at an instance of it.
+///
+/// # Cost
+///
+/// Nothing for an empty instance read at no instance. Otherwise one read of
+/// each sort, or of each own level, a binary search of each in what `env`
+/// renames, and a run of that many levels in the region.
+pub(crate) fn mention_levels<'r>(
+    cx: &Cx<'r>,
+    env: &Env<'r>,
+    id: GlobalId,
+    written: crate::term::Range<TermId>,
+) -> Result<Levels<'r>, CoreError> {
+    if written.is_empty() {
+        if !env.renames_levels() {
+            return Ok(Levels::empty());
+        }
+        let Some(own) = cx.signature.scheme(id).map(|scheme| scheme.own.as_slice()) else {
+            return Ok(Levels::empty());
+        };
+        if own.iter().all(|&level| env.stands_at(level) == level) {
+            return Ok(Levels::empty());
+        }
+        return Ok(cx.region.run(own.iter().map(|&level| env.stands_at(level))));
+    }
+    let mut levels = Vec::with_capacity(written.len() as usize);
+    for &sort in cx.store.terms(written) {
+        match cx.store.term(sort) {
+            Some(Term::Sort(level, _)) => levels.push(env.stands_at(level)),
+            _ => return Err(CoreError::Malformed),
+        }
+    }
+    Ok(cx.region.run_of(&levels))
+}
+
+/// The environment the body and the type of `id` are read in at the levels
+/// `levels`: each own level of it at the level of its place in `levels`
+/// (`lang.md` 1.4).
+///
+/// # Cost
+///
+/// Nothing for its own levels; otherwise [`Env::at_levels`].
+pub(crate) fn levels_env<'r>(cx: &Cx<'r>, id: GlobalId, levels: Levels<'r>) -> Env<'r> {
+    match cx.signature.scheme(id) {
+        Some(scheme) if !levels.is_empty() => Env::at_levels(cx.region, &scheme.own, levels),
+        _ => Env::empty(),
     }
 }
 
@@ -2621,11 +2685,11 @@ fn closed_number<'r>(
                 }
             }
             // A constant takes no argument, so unfolding it runs no call.
-            glued @ Value::Unfold(UnfoldHead::Global(_), _, _) if glued_constant(&glued) => {
+            glued @ Value::Unfold(UnfoldHead::Global(_, ..), _, _) if glued_constant(&glued) => {
                 current = force_at(cx, glued, step)?;
                 depth = step;
             }
-            Value::Unfold(UnfoldHead::Global(id), spine, glued) => {
+            Value::Unfold(UnfoldHead::Global(id, levels), spine, glued) => {
                 let [Elim::App(args)] = spine.as_slice() else {
                     return Ok(None);
                 };
@@ -2644,10 +2708,10 @@ fn closed_number<'r>(
                 // on what is not closed is no number.
                 let unfolded = force_at(
                     cx,
-                    Value::Unfold(UnfoldHead::Global(id), spine, glued),
+                    Value::Unfold(UnfoldHead::Global(id, levels), spine, glued),
                     step,
                 )?;
-                if matches!(unfolded, Value::Unfold(UnfoldHead::Global(_), _, _)) {
+                if matches!(unfolded, Value::Unfold(UnfoldHead::Global(_, ..), _, _)) {
                     return Ok(None);
                 }
                 current = unfolded;
@@ -2698,7 +2762,7 @@ fn is_closed<'r>(cx: &Cx<'r>, value: &Value<'r>, depth: u32) -> Result<bool, Cor
     Ok(match force_at_with(cx, *value, step, Unfolding::No)? {
         Value::Nat(_) | Value::Integer(..) => true,
         Value::Ctor(_, args) => args_closed(cx, &args, step)?,
-        Value::Unfold(UnfoldHead::Global(_) | UnfoldHead::Fix(..), spine, _) => {
+        Value::Unfold(UnfoldHead::Global(_, ..) | UnfoldHead::Fix(..), spine, _) => {
             match spine.as_slice() {
                 [] => true,
                 [Elim::App(args)] => args_closed(cx, args, step)?,
@@ -2711,7 +2775,7 @@ fn is_closed<'r>(cx: &Cx<'r>, value: &Value<'r>, depth: u32) -> Result<bool, Cor
 
 /// True for a glued global with nothing applied to it.
 fn glued_constant<'r>(value: &Value<'r>) -> bool {
-    matches!(value, Value::Unfold(UnfoldHead::Global(_), spine, _) if spine.is_empty())
+    matches!(value, Value::Unfold(UnfoldHead::Global(_, ..), spine, _) if spine.is_empty())
 }
 
 /// An argument of a builtin as a closed number, when it is one: forced, and
@@ -2758,7 +2822,7 @@ pub fn repeat_of<'r>(
     let Some(replicate) = cx.signature.builtins().global(Known::PreludeReplicate) else {
         return Ok(None);
     };
-    let Value::Unfold(UnfoldHead::Global(id), spine, _) =
+    let Value::Unfold(UnfoldHead::Global(id, ..), spine, _) =
         force_at_with(cx, *value, depth, Unfolding::No)?
     else {
         return Ok(None);
@@ -2838,7 +2902,7 @@ pub fn cells_of<'r>(
     let mut writes = Vec::new();
     let mut current = *value;
     loop {
-        let Value::Unfold(UnfoldHead::Global(id), spine, _) =
+        let Value::Unfold(UnfoldHead::Global(id, ..), spine, _) =
             force_at_with(cx, current, depth, Unfolding::No)?
         else {
             return Ok(None);
@@ -2946,7 +3010,7 @@ pub fn apply_at<'r>(
                 return Ok(value);
             }
             if spine.is_empty()
-                && let Head::Global(id) = &head
+                && let Head::Global(id, ..) = &head
                 && let Some(value) = builtin_call(cx, *id, &args, next)?
             {
                 return Ok(value);
@@ -2961,7 +3025,7 @@ pub fn apply_at<'r>(
         Value::Unfold(head, mut spine, work) => {
             let fix = match &head {
                 UnfoldHead::Fix(id, _) => Some(*id),
-                UnfoldHead::Global(_) | UnfoldHead::Local(_) => None,
+                UnfoldHead::Global(_, ..) | UnfoldHead::Local(_) => None,
             };
             if args.is_empty() && is_call_already(cx, &fix, &spine) {
                 return Ok(Value::Unfold(head, spine, work));
@@ -2971,7 +3035,7 @@ pub fn apply_at<'r>(
             // it when the call's value is asked, and then the body.
             let mut waits = None;
             if spine.is_empty()
-                && let UnfoldHead::Global(id) = &head
+                && let UnfoldHead::Global(id, ..) = &head
                 && let Some(rule) = cx.rule_of(*id)
             {
                 // An order of two numbers keeps its head until it is forced,
@@ -2986,10 +3050,13 @@ pub fn apply_at<'r>(
             // A call that is no term never reduces: it stays the call as it
             // is written, stuck on its head (rule 6 of `lang.md` 1.3).
             if spine.is_empty()
-                && let UnfoldHead::Global(id) = &head
+                && let UnfoldHead::Global(id, levels) = &head
                 && !arguments_are_known(cx, *id, &args, next)?
             {
-                return Ok(Value::Rigid(Head::Global(*id), Spine::one(Elim::App(args))));
+                return Ok(Value::Rigid(
+                    Head::Global(*id, *levels),
+                    Spine::one(Elim::App(args)),
+                ));
             }
             // A local function runs its body here and not through the value it
             // was: only a call knows what to put under its binders.
@@ -3170,7 +3237,10 @@ fn call_gives_a_new_value<'r>(
     // A call through a variable, or a field of one, is read by the type of
     // its callee, whatever the signature holds.
     if let Some(Term::App(fun, _)) = cx.store.term(value)
-        && !matches!(cx.store.term(fun), Some(Term::Global(_) | Term::Ctor(_)))
+        && !matches!(
+            cx.store.term(fun),
+            Some(Term::Global(_, ..) | Term::Ctor(_))
+        )
     {
         let callee = eval_at(cx, env, fun, depth)?;
         let callee = force_at(cx, callee, depth)?;
@@ -3190,7 +3260,7 @@ fn call_gives_a_new_value<'r>(
         return Ok(false);
     };
     let called = match cx.store.term(fun).ok_or(CoreError::BadId)? {
-        Term::Global(id) => Some(id),
+        Term::Global(id, ..) => Some(id),
         Term::Ctor(_) => return Ok(false),
         // A field of an instance is the definition the instance holds
         // there (`lang.md` 4.7).
@@ -3244,12 +3314,12 @@ pub fn callee_global<'r>(
         let at = depth.saturating_add(step);
         current = force_at_with(cx, current, at, Unfolding::No)?;
         match &current {
-            Value::Rigid(Head::Global(id), spine) if spine.is_empty() => return Ok(Some(*id)),
-            Value::Unfold(UnfoldHead::Global(id), spine, _) if spine.is_empty() => {
+            Value::Rigid(Head::Global(id, ..), spine) if spine.is_empty() => return Ok(Some(*id)),
+            Value::Unfold(UnfoldHead::Global(id, ..), spine, _) if spine.is_empty() => {
                 return Ok(Some(*id));
             }
             // A path of fields on a definition: the definition is read.
-            Value::Unfold(UnfoldHead::Global(_), spine, work)
+            Value::Unfold(UnfoldHead::Global(_, ..), spine, work)
                 if spine.iter().all(|elim| matches!(elim, Elim::Proj(..))) =>
             {
                 current = work.get(cx, at)?;
@@ -3483,7 +3553,7 @@ fn hides_action_in<'r>(
     }
     // A definition that is no action is glued: a function is no action, and
     // a record is read by what it holds.
-    if matches!(value, Value::Unfold(UnfoldHead::Global(_), spine, _) if spine.is_empty()) {
+    if matches!(value, Value::Unfold(UnfoldHead::Global(_, ..), spine, _) if spine.is_empty()) {
         let forced = force_at(cx, *value, next)?;
         if matches!(
             forced,
@@ -3503,7 +3573,7 @@ fn hides_action_in<'r>(
     };
     let forced = force_at(cx, *value, next)?;
     match &forced {
-        Value::Rigid(Head::Global(id), spine)
+        Value::Rigid(Head::Global(id, ..), spine)
             if spine.is_empty() && cx.signature.is_action(*id) =>
         {
             match ty {
@@ -3602,7 +3672,7 @@ fn code_in<'r>(cx: &Cx<'r>, value: &Value<'r>, depth: u32) -> Result<Code, CoreE
     // 2.15). A function is its code address. Any other value holds what
     // its value form holds: the name of a record of functions stands for
     // the record, and holds the actions it holds.
-    if matches!(value, Value::Unfold(UnfoldHead::Global(_), spine, _) if spine.is_empty()) {
+    if matches!(value, Value::Unfold(UnfoldHead::Global(_, ..), spine, _) if spine.is_empty()) {
         let forced = force_at(cx, *value, next)?;
         if matches!(
             forced,
@@ -3643,7 +3713,9 @@ fn code_in<'r>(cx: &Cx<'r>, value: &Value<'r>, depth: u32) -> Result<Code, CoreE
             let binders = cx.store.telescope_len(data.telescope).saturating_add(1);
             runs(&made_in, binders, data.body)
         }
-        Value::Rigid(Head::Global(id), spine) if cx.signature.is_action(id) || spine.is_empty() => {
+        Value::Rigid(Head::Global(id, ..), spine)
+            if cx.signature.is_action(id) || spine.is_empty() =>
+        {
             Ok(match cx.signature.is_action(id) {
                 true => Code::Action,
                 false => Code::Closed,
@@ -3708,7 +3780,7 @@ fn arguments_stand<'r>(cx: &Cx<'r>, args: &[Value<'r>], depth: u32) -> Result<bo
             continue;
         };
         let stands = match &head {
-            UnfoldHead::Global(_) => spine.is_empty(),
+            UnfoldHead::Global(_, ..) => spine.is_empty(),
             UnfoldHead::Fix(id, _) => fix_is_waiting(cx, *id, &spine),
             // `force_at_with` reads through every binding.
             UnfoldHead::Local(_) => false,
@@ -3744,7 +3816,7 @@ pub fn waiting_rule_value<'r>(
     value: &Value<'r>,
     depth: u32,
 ) -> Result<Option<Value<'r>>, CoreError> {
-    let Value::Unfold(UnfoldHead::Global(id), spine, work) = value else {
+    let Value::Unfold(UnfoldHead::Global(id, ..), spine, work) = value else {
         return Ok(None);
     };
     let Some((Elim::App(args), rest)) = spine.split_first() else {
@@ -3967,7 +4039,7 @@ fn common_offset<'r>(
     }
     let left = with_offset(cx, left_base, &(left_offset - &common), depth)?;
     let right = with_offset(cx, right_base, &(right_offset - &common), depth)?;
-    let order = global_value(cx, id)?;
+    let order = global_value(cx, id, crate::value::Levels::empty())?;
     let args = cx.region().run(vec![left, right]);
     apply_at(cx, order, args, depth.saturating_add(1)).map(Some)
 }
@@ -4006,7 +4078,7 @@ fn offset_of<'r>(
                 offset = nat::add(&offset, &BigUint::from(1u32));
                 current = *only;
             }
-            Value::Unfold(UnfoldHead::Global(called), spine, _) if add == Some(called) => {
+            Value::Unfold(UnfoldHead::Global(called, ..), spine, _) if add == Some(called) => {
                 let [Elim::App(args)] = spine.as_slice() else {
                     return Ok((Some(current), offset));
                 };
@@ -4043,7 +4115,7 @@ fn with_offset<'r>(
     let Some(add) = cx.signature.builtins().global(Known::PreludeAdd) else {
         return Err(CoreError::BadId);
     };
-    let sum = global_value(cx, add)?;
+    let sum = global_value(cx, add, crate::value::Levels::empty())?;
     apply_at(
         cx,
         sum,
@@ -4255,7 +4327,7 @@ fn rule_call<'r>(
             };
             let cell = Value::TypeCon(content, cx.region().run([*elem]));
             let full = Value::Ctor(init, cx.region().run([*elem, item]));
-            let head = global_value(cx, replicate)?;
+            let head = global_value(cx, replicate, crate::value::Levels::empty())?;
             apply_at(
                 cx,
                 head,
@@ -4383,12 +4455,12 @@ fn lane_call<'r>(
         let Some([sign, width, lanes, before]) = passed else {
             return Ok(None);
         };
-        let head = global_value(cx, lane)?;
+        let head = global_value(cx, lane, crate::value::Levels::empty())?;
         let args = cx.region().run([sign, width, lanes, before, *i]);
         apply_at(cx, head, args, depth).map(Some)
     };
     loop {
-        let Value::Rigid(Head::Global(id), spine) = force_at(cx, vector, depth)? else {
+        let Value::Rigid(Head::Global(id, ..), spine) = force_at(cx, vector, depth)? else {
             return stuck(passed);
         };
         let [Elim::App(call), Elim::Proj(0, _)] = &spine[..] else {
@@ -4419,7 +4491,7 @@ fn lane_call<'r>(
                 continue;
             }
         }
-        let head = global_value(cx, pattern)?;
+        let head = global_value(cx, pattern, crate::value::Levels::empty())?;
         let args = cx.region().run([*sign, *width, *x]);
         return apply_at(cx, head, args, depth).map(Some);
     }
@@ -4685,7 +4757,12 @@ fn float_literal<'r>(
     else {
         return Ok(None);
     };
-    let call = apply_at(cx, global_value(cx, from_bits)?, args, depth)?;
+    let call = apply_at(
+        cx,
+        global_value(cx, from_bits, crate::value::Levels::empty())?,
+        args,
+        depth,
+    )?;
     project_at(cx, call, 0, name, depth).map(Some)
 }
 
@@ -5968,7 +6045,7 @@ pub fn force_written<'r>(
     let mut current = value;
     for _ in 0..MAX_DEPTH {
         match force_at_with(cx, current, depth, Unfolding::No)? {
-            Value::Unfold(UnfoldHead::Global(_), spine, work) if spine.is_empty() => {
+            Value::Unfold(UnfoldHead::Global(_, ..), spine, work) if spine.is_empty() => {
                 current = work.get(cx, depth)?;
             }
             other => return Ok(other),
@@ -5995,12 +6072,11 @@ pub fn written_call<'r>(
     depth: u32,
 ) -> Result<Option<(GlobalId, Args<'r>)>, CoreError> {
     Ok(match force_written(cx, *value, depth)? {
-        Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _) => {
-            match spine.as_slice() {
-                [Elim::App(args)] => Some((id, *args)),
-                _ => None,
-            }
-        }
+        Value::Rigid(Head::Global(id, ..), spine)
+        | Value::Unfold(UnfoldHead::Global(id, ..), spine, _) => match spine.as_slice() {
+            [Elim::App(args)] => Some((id, *args)),
+            _ => None,
+        },
         _ => None,
     })
 }
@@ -6169,7 +6245,7 @@ fn read_as_written<'r>(
     if unfolding != Unfolding::Yes {
         return Ok(false);
     }
-    let UnfoldHead::Global(id) = head else {
+    let UnfoldHead::Global(id, ..) = head else {
         return Ok(false);
     };
     let builtins = cx.signature().builtins();
@@ -6220,7 +6296,7 @@ pub fn force_borrowed<'a, 'r>(
         Value::Unfold(head, spine, _) => {
             let waiting = match head {
                 UnfoldHead::Fix(id, _) => fix_is_waiting(cx, *id, spine),
-                UnfoldHead::Global(_) | UnfoldHead::Local(_) => false,
+                UnfoldHead::Global(_, ..) | UnfoldHead::Local(_) => false,
             };
             let written = read_as_written(cx, head, spine, unfolding, depth)?;
             waiting || written || unfolding == Unfolding::No
@@ -6228,7 +6304,7 @@ pub fn force_borrowed<'a, 'r>(
         // A meta of a definition left behind finds no value but is solved.
         Value::Flex(meta, _) => cx.metas.lookup(*meta).is_none() && !cx.metas.has_solution(*meta),
         Value::Rigid(Head::Var(level), _) => cx.def_or_name(*level).is_none(),
-        Value::Rigid(Head::Global(id), spine) => {
+        Value::Rigid(Head::Global(id, ..), spine) => {
             cx.rule_of(*id).is_none() || !matches!(spine.first(), Some(Elim::App(_)))
         }
         Value::Rigid(Head::Form(form), _) => {
@@ -6270,7 +6346,7 @@ fn force_loop<'r>(
                 // is nothing to compute until it is called.
                 let waiting = match &head {
                     UnfoldHead::Fix(id, _) => fix_is_waiting(cx, *id, &spine),
-                    UnfoldHead::Global(_) | UnfoldHead::Local(_) => false,
+                    UnfoldHead::Global(_, ..) | UnfoldHead::Local(_) => false,
                 };
                 let written = read_as_written(cx, &head, &spine, unfolding, step)?;
                 if waiting || written || unfolding == Unfolding::No {
@@ -6304,10 +6380,12 @@ fn force_loop<'r>(
             // unfolding and `Unfolding::No` does it too. The rest of the spine
             // waited on the call and runs on what the rule gives, as it does
             // for a variable with a definition right above.
-            Value::Rigid(Head::Global(id), spine) => match numbers_now(cx, id, &spine, step)? {
-                Some((value, rest)) => current = apply_spine(cx, value, rest, step)?,
-                None => return Ok(Value::Rigid(Head::Global(id), spine)),
-            },
+            Value::Rigid(Head::Global(id, levels), spine) => {
+                match numbers_now(cx, id, &spine, step)? {
+                    Some((value, rest)) => current = apply_spine(cx, value, rest, step)?,
+                    None => return Ok(Value::Rigid(Head::Global(id, levels), spine)),
+                }
+            }
             // A list with the proof of its length is the list (`lang.md`
             // 2.10): the proof is carried for the types that name it.
             Value::Rigid(Head::Form(form), spine)
@@ -6773,9 +6851,9 @@ mod tests {
         let decl =
             |body| GlobalDecl::new(Name(0), seven, body, Unfold::Transparent, GlobalKind::Def);
         let inner = signature.add_global(decl(Some(seven)));
-        let named = store.add(Term::Global(inner), crate::ids::Origin::CHECKER);
+        let named = store.add(Term::global(inner), crate::ids::Origin::CHECKER);
         let outer = signature.add_global(decl(Some(named)));
-        let term = store.add(Term::Global(outer), crate::ids::Origin::CHECKER);
+        let term = store.add(Term::global(outer), crate::ids::Origin::CHECKER);
         let region = crate::region::Region::new();
         let cx = Cx::new(&region, store, signature, MetaStore::new());
         let value = eval(&cx, &Env::empty(), term).unwrap_or(Value::integer(IntegerType::U64, 0));
@@ -6808,7 +6886,7 @@ mod tests {
             Unfold::Transparent,
             GlobalKind::Def,
         ));
-        let term = store.add(Term::Global(id), crate::ids::Origin::CHECKER);
+        let term = store.add(Term::global(id), crate::ids::Origin::CHECKER);
         let region = crate::region::Region::new();
         let cx = Cx::new(&region, store, signature, MetaStore::new());
 
@@ -6845,8 +6923,8 @@ mod tests {
             |body| GlobalDecl::new(Name(0), seven, body, Unfold::Transparent, GlobalKind::Def);
         let id = signature.add_global(decl(Some(seven)));
         let later = signature.add_global(decl(None));
-        let term = store.add(Term::Global(id), crate::ids::Origin::CHECKER);
-        let forward = store.add(Term::Global(later), crate::ids::Origin::CHECKER);
+        let term = store.add(Term::global(id), crate::ids::Origin::CHECKER);
+        let forward = store.add(Term::global(later), crate::ids::Origin::CHECKER);
         let region = crate::region::Region::new();
         let mut cx = Cx::new(&region, store, signature, MetaStore::new());
         fn seven_of<'r>(cx: &Cx<'r>, term: TermId) -> Result<Value<'r>, CoreError> {
@@ -6866,7 +6944,7 @@ mod tests {
         // body is read from then on.
         assert!(matches!(
             seven_of(&cx, forward),
-            Ok(Value::Rigid(Head::Global(_), _))
+            Ok(Value::Rigid(Head::Global(_, ..), _))
         ));
         assert_eq!(cx.signature_mut().set_global_body(later, seven), Ok(()));
         assert!(matches!(
@@ -6931,7 +7009,7 @@ mod tests {
         // A call of a function with no body is stuck with its `()` kept, so
         // it is never the same value as the function.
         let stuck = eval(&cx, &env, loose_call).and_then(|value| force(&cx, value));
-        let Ok(Value::Rigid(Head::Global(id), spine)) = stuck else {
+        let Ok(Value::Rigid(Head::Global(id, ..), spine)) = stuck else {
             panic!("a call of an axiom is stuck");
         };
         assert_eq!(id, loose);

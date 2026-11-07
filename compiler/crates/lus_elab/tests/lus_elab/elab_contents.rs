@@ -117,7 +117,7 @@ impl<'r> Fx<'_, 'r> {
                 let ix = u32::try_from(depth - 1 - at).unwrap_or(0);
                 return add(self.cx, Term::Var(Ix(ix)));
             }
-            G(id, args) => (Term::Global(*id), args),
+            G(id, args) => (Term::global(*id), args),
             C(id, args) => (Term::Ctor(*id), args),
             T(id, args) => (Term::TypeCon(*id), args),
         };

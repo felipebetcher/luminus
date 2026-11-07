@@ -53,7 +53,7 @@ pub(crate) fn goal_on_depth<S: Terms>(
         _ => return Ok(None),
     };
     Ok(match of.kind() {
-        ValueKind::Global(id, spine) if *id == depth => match spine.as_slice() {
+        ValueKind::Global(id, spine, ..) if *id == depth => match spine.as_slice() {
             [Elim::App(args)] => match args.as_slice() {
                 [content] => Some((content.clone(), level)),
                 _ => None,

@@ -120,8 +120,7 @@ pub(crate) fn words_against_numbers<S: Terms>(
         builtins.type_con(Known::PreludeNat),
         builtins.type_con(Known::PreludeInt),
     );
-    let word =
-        |value: &Value| matches!(value.kind(), ValueKind::Global(id, _) if Some(*id) == integer);
+    let word = |value: &Value| matches!(value.kind(), ValueKind::Global(id, _, ..) if Some(*id) == integer);
     let number = |value: &Value| matches!(value.kind(), ValueKind::TypeCon(id, _) if Some(*id) == nat || Some(*id) == int);
     let of = whnf(kernel, of)?;
     let other_of = whnf(kernel, other_of)?;
@@ -149,7 +148,7 @@ fn words<S: Terms>(
         return Ok(None);
     };
     let unsigned_ctor = builtins.ctor(Known::MachineSignCtorUnsigned);
-    let ValueKind::Global(head, spine) = of.kind() else {
+    let ValueKind::Global(head, spine, ..) = of.kind() else {
         return Ok(None);
     };
     if *head != integer {
@@ -172,7 +171,7 @@ fn words<S: Terms>(
                 .collect(),
         };
         let reader = if unsigned { nat_of } else { int_of };
-        Value::new(ValueKind::Global(reader, few![Elim::App(args)]))
+        Value::new(ValueKind::Global(reader, few![Elim::App(args)], None))
     };
     let number = Value::new(ValueKind::TypeCon(
         if unsigned { nat } else { int },
@@ -744,7 +743,7 @@ fn former_of<S: Terms>(kernel: &Kernel<'_, S>, ty: &Value) -> Option<Former> {
         ValueKind::Sort(..) => Former::Sort,
         ValueKind::TupleTy(..) => Former::Tuple,
         ValueKind::Array(..) => Former::Array,
-        ValueKind::Global(id, _) => {
+        ValueKind::Global(id, _, ..) => {
             let decl = kernel.signature.global(*id)?;
             if decl.kind != GlobalKind::Extern || decl.body().is_some() {
                 return None;

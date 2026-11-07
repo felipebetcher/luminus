@@ -262,7 +262,7 @@ impl<'r> Checked<'r> {
 
     /// A call of a global with every argument.
     fn call(&mut self, id: GlobalId, args: &[TermId]) -> TermId {
-        let head = self.add(Term::Global(id));
+        let head = self.add(Term::global(id));
         let range = self.cx.store_mut().add_terms(args);
         self.add(Term::App(head, range))
     }
@@ -731,7 +731,7 @@ fn twice_of_a_known_function_reduces_in_a_type() {
     let succ = checked.w.succ;
     let twice = checked.w.twice;
     let wrap = checked.w.wrap;
-    let handed = checked.add(Term::Global(succ));
+    let handed = checked.add(Term::global(succ));
     let one = checked.add(Term::Integer(IntegerType::U64, 1));
     let call = checked.call(twice, &[handed, one]);
     let written = checked.call(wrap, &[call]);
@@ -801,7 +801,7 @@ fn twice_of_a_parameter_does_not_reduce() {
     checked.cx.hold_in_program(Lvl(0));
     let (value, term) = twice_of_a_variable(&mut checked);
     assert!(!term);
-    assert!(matches!(&value, Value::Rigid(Head::Global(id), _) if *id == twice));
+    assert!(matches!(&value, Value::Rigid(Head::Global(id, ..), _) if *id == twice));
     checked.cx.leave_program(Lvl(0));
 }
 
@@ -833,12 +833,12 @@ fn a_call_that_is_given_an_action_never_reduces() {
     let burn = w.t.b.define("burn", ty, body);
     let mut checked = w.check(&region);
     let twice = checked.w.twice;
-    let handed = checked.add(Term::Global(burn));
+    let handed = checked.add(Term::global(burn));
     let one = checked.add(Term::Integer(IntegerType::U64, 1));
     let call = checked.call(twice, &[handed, one]);
     let value = ok(eval(&checked.cx, &Env::empty(), call));
     let value = ok(force(&checked.cx, value));
-    assert!(matches!(&value, Value::Rigid(Head::Global(id), _) if *id == twice));
+    assert!(matches!(&value, Value::Rigid(Head::Global(id, ..), _) if *id == twice));
     // A lambda whose body runs an action is one too.
     let (mint, spend, num) = (checked.w.mint, checked.w.t.spend, checked.w.t.u64_ty);
     let arg = checked.add(Term::Var(Ix(0)));
@@ -851,12 +851,12 @@ fn a_call_that_is_given_an_action_never_reduces() {
     let one = checked.add(Term::Integer(IntegerType::U64, 1));
     let call = checked.call(twice, &[lambda, one]);
     let value = ok(eval(&checked.cx, &Env::empty(), call));
-    assert!(matches!(&value, Value::Rigid(Head::Global(id), _) if *id == twice));
+    assert!(matches!(&value, Value::Rigid(Head::Global(id, ..), _) if *id == twice));
     // And the action itself never unfolds, though it has a body.
     let one = checked.add(Term::Integer(IntegerType::U64, 1));
     let call = checked.call(burn, &[one]);
     let value = ok(eval(&checked.cx, &Env::empty(), call));
-    assert!(matches!(&value, Value::Rigid(Head::Global(id), _) if *id == burn));
+    assert!(matches!(&value, Value::Rigid(Head::Global(id, ..), _) if *id == burn));
 }
 
 /// `cast`-shaped and `absurd`-shaped functions are no actions, so a call of
@@ -1256,7 +1256,7 @@ fn a_call_of_an_action_that_runs_in_a_tracked_function_is_refused() {
     let other = w.t.b.written(Written::None, "other", w.t.heap_ty);
     let ty = w.t.b.tracked_pi(&[heap, other], w.t.heap_ty);
     let taken = w.t.b.var(1);
-    let head = w.t.b.add_at(Term::Global(w.t.spend), Origin(7));
+    let head = w.t.b.add_at(Term::global(w.t.spend), Origin(7));
     let value = w.t.b.app(head, &[taken]);
     let rest = w.t.b.var(1);
     let num = w.t.u64_ty;

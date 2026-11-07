@@ -293,7 +293,7 @@ impl<'r> Build<'_, 'r> {
     }
 
     fn global(&self, id: GlobalId, args: Vec<Value<'r>>) -> Result<Value<'r>, CoreError> {
-        let head = global_value(self.cx, id)?;
+        let head = global_value(self.cx, id, crate::value::Levels::empty())?;
         apply(self.cx, head, self.cx.region().run(args))
     }
 
@@ -749,7 +749,7 @@ impl<'r> Build<'_, 'r> {
     /// The arguments of a declared type former `id`.
     fn declared_args(&self, forced: &Value<'r>, id: Option<GlobalId>) -> Option<Vec<Value<'r>>> {
         match forced {
-            Value::Rigid(Head::Global(found), spine) if Some(*found) == id => {
+            Value::Rigid(Head::Global(found, ..), spine) if Some(*found) == id => {
                 match spine.as_slice() {
                     [Elim::App(args)] => Some(args.to_vec()),
                     [] => Some(Vec::new()),
@@ -868,7 +868,7 @@ impl<'r> Build<'_, 'r> {
                     let (ty, value) = (*ty, *value);
                     if self.prover.in_hand(self.cx, &value)? {
                         return Ok(Some(self.call(
-                            Term::Global(self.names.held_bounded),
+                            Term::global(self.names.held_bounded),
                             &[ty, value],
                             Vec::new(),
                         )?));
@@ -1001,7 +1001,7 @@ impl<'r> Build<'_, 'r> {
                         return Ok(None);
                     };
                     return Ok(Some(self.call(
-                        Term::Global(read_numbers_at),
+                        Term::global(read_numbers_at),
                         &args,
                         vec![inside],
                     )?));
@@ -1012,13 +1012,13 @@ impl<'r> Build<'_, 'r> {
                     return Ok(None);
                 };
                 Ok(Some(self.call(
-                    Term::Global(read_numbers),
+                    Term::global(read_numbers),
                     &args,
                     vec![long],
                 )?))
             }
             Some((id, [from, to, address])) if id == address_as => Ok(Some(self.call(
-                Term::Global(read_address),
+                Term::global(read_address),
                 &[*from, *to, *address],
                 Vec::new(),
             )?)),
@@ -1086,7 +1086,7 @@ impl<'r> Build<'_, 'r> {
             } else {
                 continue;
             };
-            let term = self.call(Term::Global(lemma), &args, Vec::new())?;
+            let term = self.call(Term::global(lemma), &args, Vec::new())?;
             let ty = self.param_type(lemma, &args, usize::MAX)?;
             lemmas.push((term, ty));
         }
@@ -1126,7 +1126,7 @@ impl<'r> Build<'_, 'r> {
             proofs.push(proof);
         }
         Ok(Some(self.call(
-            Term::Global(exact_to_bytes),
+            Term::global(exact_to_bytes),
             &args,
             proofs,
         )?))
@@ -1155,7 +1155,7 @@ impl<'r> Build<'_, 'r> {
             return Ok(None);
         };
         Ok(Some(self.call(
-            Term::Global(read_number_at),
+            Term::global(read_number_at),
             &args,
             vec![inside],
         )?))
@@ -1168,8 +1168,10 @@ impl<'r> Build<'_, 'r> {
         for _ in 0..MAX_DEPTH {
             let folded = self.force(&current, Unfolding::No)?;
             let (id, spine) = match &folded {
-                Value::Rigid(Head::Global(id), spine) => (Some(*id), spine.as_slice()),
-                Value::Unfold(UnfoldHead::Global(id), spine, _) => (Some(*id), spine.as_slice()),
+                Value::Rigid(Head::Global(id, ..), spine) => (Some(*id), spine.as_slice()),
+                Value::Unfold(UnfoldHead::Global(id, ..), spine, _) => {
+                    (Some(*id), spine.as_slice())
+                }
                 _ => (None, &[][..]),
             };
             match (id, spine) {
@@ -1247,13 +1249,13 @@ impl<'r> Build<'_, 'r> {
                 continue;
             }
             if lemma == bytes_len {
-                return Ok(Some(self.call(Term::Global(lemma), &args, Vec::new())?));
+                return Ok(Some(self.call(Term::global(lemma), &args, Vec::new())?));
             }
             let whole = self.param_type(lemma, &args, 2)?;
             let Some(whole) = self.prove(&whole, 1)? else {
                 return Ok(None);
             };
-            return Ok(Some(self.call(Term::Global(lemma), &args, vec![whole])?));
+            return Ok(Some(self.call(Term::global(lemma), &args, vec![whole])?));
         }
         Ok(None)
     }
@@ -1287,7 +1289,7 @@ impl<'r> Build<'_, 'r> {
             if self.prover.in_hand(self.cx, &made)? {
                 let ref_ty = self.ref_of(&to)?;
                 return Ok(Some(self.call(
-                    Term::Global(self.names.held_bounded),
+                    Term::global(self.names.held_bounded),
                     &[ref_ty, made],
                     Vec::new(),
                 )?));
@@ -1305,14 +1307,14 @@ impl<'r> Build<'_, 'r> {
         if self.prover.in_hand(self.cx, &of)? {
             let ref_ty = self.ref_of(&from)?;
             let bound = self.call(
-                Term::Global(self.names.held_bounded),
+                Term::global(self.names.held_bounded),
                 &[ref_ty, of],
                 Vec::new(),
             )?;
             let fits = self.param_type(bounded_smaller, &args, 4)?;
             if let Some(fits) = self.prover.arithmetic(self.cx, self.levels, &fits)? {
                 return Ok(Some(self.call(
-                    Term::Global(bounded_smaller),
+                    Term::global(bounded_smaller),
                     &args,
                     vec![bound, fits],
                 )?));
@@ -1332,7 +1334,7 @@ impl<'r> Build<'_, 'r> {
                 let name = telescope.first().ok_or(CoreError::Malformed)?.name;
                 let low = self.term(Term::Proj(bound, 0, name), Vec::new());
                 return Ok(Some(self.call(
-                    Term::Global(bounded_as),
+                    Term::global(bounded_as),
                     &args,
                     vec![low, high],
                 )?));
@@ -1347,7 +1349,7 @@ impl<'r> Build<'_, 'r> {
             return Ok(None);
         };
         Ok(Some(self.call(
-            Term::Global(bounded_as),
+            Term::global(bounded_as),
             &args,
             vec![low, high],
         )?))
@@ -1421,7 +1423,7 @@ fn array_of<'r>(cx: &Cx<'r>, forced: &Value<'r>) -> Option<(Value<'r>, Value<'r>
     if let Value::Array(parts) = forced {
         return Some((parts.0, parts.1));
     }
-    let Value::Rigid(Head::Global(found), spine) = forced else {
+    let Value::Rigid(Head::Global(found, ..), spine) = forced else {
         return None;
     };
     if Some(*found) != cx.signature().builtins().global(Known::PreludeArray) {

@@ -40,7 +40,7 @@ fn var(b: &mut Builder, ix: u32, origin: u32) -> TermId {
 }
 
 fn global_at(b: &mut Builder, id: GlobalId, origin: u32) -> TermId {
-    b.add_at(Term::Global(id), Origin(origin))
+    b.add_at(Term::global(id), Origin(origin))
 }
 
 fn app_at(b: &mut Builder, origin: u32, fun: TermId, args: &[TermId]) -> TermId {
@@ -424,7 +424,7 @@ impl Setup {
     /// stands on can be pointed at.
     fn heap_at(&mut self, origin: u32) -> TermId {
         let id = match self.b.store.term(self.heap) {
-            Some(Term::Global(id)) => id,
+            Some(Term::Global(id, ..)) => id,
             _ => panic!("the fixture holds `Heap` as a global"),
         };
         global_at(&mut self.b, id, origin)
@@ -4163,7 +4163,7 @@ fn token_path(t: &mut Tokens, base: &str, fields: &[&str]) -> Datum {
 
 /// A binder of the type `Heap` written at a place of its own.
 fn heap_binder(t: &mut Tokens, name: &str, origin: u32) -> Binder {
-    let Some(Term::Global(id)) = t.b.store.term(t.heap_ty) else {
+    let Some(Term::Global(id, ..)) = t.b.store.term(t.heap_ty) else {
         panic!("the fixture holds `Heap` as a global");
     };
     let ty = global_at(&mut t.b, id, origin);

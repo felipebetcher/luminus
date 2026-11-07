@@ -1032,7 +1032,7 @@ fn shift_from(b: &mut Builder, term: TermId, by: u32, cutoff: u32) -> TermId {
             Term::Form(b.store.add_form(form))
         }
         Term::Var(_)
-        | Term::Global(_)
+        | Term::Global(_, ..)
         | Term::TypeCon(_)
         | Term::Ctor(_)
         | Term::Meta(_)

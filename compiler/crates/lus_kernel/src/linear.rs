@@ -76,7 +76,7 @@ impl Names {
     /// The callee and the arguments of a call.
     fn call(value: &Value) -> Option<(GlobalId, &[Value])> {
         match value.kind() {
-            ValueKind::Global(id, spine) => match spine.as_slice() {
+            ValueKind::Global(id, spine, ..) => match spine.as_slice() {
                 [Elim::App(args)] => Some((*id, args.as_slice())),
                 _ => None,
             },

@@ -469,7 +469,7 @@ fn what_runs<'r>(cx: &Cx<'r>, length: TermId) -> TermId {
         return length;
     };
     match (store.term(head), store.terms(args)) {
-        (Some(Term::Global(id)), [_, count]) if Some(id) == nat => *count,
+        (Some(Term::Global(id, ..)), [_, count]) if Some(id) == nat => *count,
         _ => length,
     }
 }

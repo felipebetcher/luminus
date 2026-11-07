@@ -255,7 +255,7 @@ pub enum Float {
 /// `crate::layout::Walk::lay`.
 pub fn float_at<'r>(cx: &Cx<'r>, ty: &Value<'r>, rec: u32) -> Result<Float, CoreError> {
     let builtins = *cx.signature().builtins();
-    let Value::Rigid(Head::Global(id), spine) = force_at(cx, *ty, rec)? else {
+    let Value::Rigid(Head::Global(id, ..), spine) = force_at(cx, *ty, rec)? else {
         return Ok(Float::Other);
     };
     if builtins.global(Known::FloatsFloat) != Some(id) {
@@ -337,7 +337,7 @@ pub fn literal_at<'r>(
 ) -> Result<Option<(Precision, u64)>, CoreError> {
     let builtins = *cx.signature().builtins();
     let forced = force_at(cx, *value, rec)?;
-    let Value::Rigid(Head::Global(id), spine) = &forced else {
+    let Value::Rigid(Head::Global(id, ..), spine) = &forced else {
         return Ok(None);
     };
     if builtins.global(Known::FloatsFromBits) != Some(*id) {
@@ -380,7 +380,7 @@ pub fn literal_at<'r>(
 pub fn literal_call<'r>(cx: &Cx<'r>, value: &Value<'r>, rec: u32) -> Result<bool, CoreError> {
     let builtins = *cx.signature().builtins();
     let forced = force_at(cx, *value, rec)?;
-    let Value::Rigid(Head::Global(id), spine) = &forced else {
+    let Value::Rigid(Head::Global(id, ..), spine) = &forced else {
         return Ok(false);
     };
     if builtins.global(Known::FloatsFromBits) != Some(*id) {
@@ -433,7 +433,7 @@ pub fn is_literal_term<'r>(cx: &Cx<'r>, term: crate::ids::TermId) -> bool {
     let Some(from_bits) = builtins.global(Known::FloatsFromBits) else {
         return false;
     };
-    if store.term(head) != Some(Term::Global(from_bits)) {
+    if !matches!(store.term(head), Some(Term::Global(id, _)) if id == from_bits) {
         return false;
     }
     let precisions = builtins.ctors(Known::PRECISIONS);

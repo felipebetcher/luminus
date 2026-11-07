@@ -175,7 +175,7 @@ fn mentions<S: Terms>(
         let node = store.term(at)?;
         match node {
             Term::TypeCon(id) => out.push(Node::Type(id)),
-            Term::Global(id) => out.push(Node::Global(id)),
+            Term::Global(id, ..) => out.push(Node::Global(id)),
             _ => {}
         }
         parts_into(store, signature, node, &mut parts)?;
@@ -360,7 +360,7 @@ impl<S: Terms> Walker<'_, '_, S> {
     /// that is no `Type` opens it: it has a body that reaches the cycle, and
     /// is not being opened already.
     fn opens(&mut self, head: TermId) -> Result<Option<GlobalId>, Refusal> {
-        let Some(Term::Global(id)) = self.store().term(head) else {
+        let Some(Term::Global(id, ..)) = self.store().term(head) else {
             return Ok(None);
         };
         Ok(self.opens_global(id)?.then_some(id))
@@ -442,7 +442,7 @@ impl<S: Terms> Walker<'_, '_, S> {
                 },
             },
             Term::TypeCon(id) => Ok(self.is_self(id)),
-            Term::Global(id) => self.reaches(id),
+            Term::Global(id, ..) => self.reaches(id),
             Term::Ctor(id) if self.strict.is_some() => self.ctor_of_self(id),
             Term::App(head, args) if self.skip_params => {
                 let store = self.kernel.store;
@@ -532,9 +532,9 @@ impl<S: Terms> Walker<'_, '_, S> {
                     .is_some_and(|tainted| tainted.contains(&level.0));
                 Ok(is_target || tainted || self.occurs_spine(spine)?)
             }
-            ValueKind::Global(id, spine) if !spine.is_empty() && self.opens_global(*id)? => {
+            ValueKind::Global(id, spine, ..) if !spine.is_empty() && self.opens_global(*id)? => {
                 let (opened, _) = self.unfolded(value.clone())?;
-                if matches!(opened.kind(), ValueKind::Global(same, _) if *same == *id) {
+                if matches!(opened.kind(), ValueKind::Global(same, _, ..) if *same == *id) {
                     return Ok(true);
                 }
                 self.opening.push(*id);
@@ -542,7 +542,7 @@ impl<S: Terms> Walker<'_, '_, S> {
                 self.opening.pop();
                 found
             }
-            ValueKind::Global(id, spine) => Ok(self.reaches(*id)? || self.occurs_spine(spine)?),
+            ValueKind::Global(id, spine, ..) => Ok(self.reaches(*id)? || self.occurs_spine(spine)?),
             ValueKind::Sort(..)
             | ValueKind::Nat(_)
             | ValueKind::Integer(..)
@@ -841,7 +841,7 @@ impl<S: Terms> Walker<'_, '_, S> {
                     .collect();
                 match store.term(head).ok_or_else(|| self.malformed(head))? {
                     Term::TypeCon(id) => self.former(id, items),
-                    Term::Global(id)
+                    Term::Global(id, ..)
                         if signature.global(id).is_some_and(|decl| decl.lacks_body()) =>
                     {
                         self.declared(id, items)
@@ -872,7 +872,7 @@ impl<S: Terms> Walker<'_, '_, S> {
         let (value, opened) = self.unfolded(value)?;
         // A call of a global whose body the walk stands in is read by what
         // the global uses positively (`lang.md` 2.4).
-        if let ValueKind::Global(id, spine) = value.kind()
+        if let ValueKind::Global(id, spine, ..) = value.kind()
             && (opened.contains(id) || self.inside.contains(id))
         {
             return self.through_itself(*id, spine);
@@ -892,7 +892,9 @@ impl<S: Terms> Walker<'_, '_, S> {
     fn unfolded(&mut self, value: Value) -> Result<(Value, Vec<GlobalId>), Refusal> {
         let signature = self.kernel.signature;
         let unfolds = match value.kind() {
-            ValueKind::Global(id, _) => signature.global(*id).is_some_and(|decl| decl.has_body()),
+            ValueKind::Global(id, _, ..) => {
+                signature.global(*id).is_some_and(|decl| decl.has_body())
+            }
             ValueKind::Fix(..) => true,
             _ => false,
         };
@@ -902,7 +904,7 @@ impl<S: Terms> Walker<'_, '_, S> {
         }
         let mut value = value;
         loop {
-            if let ValueKind::Global(id, _) = value.kind()
+            if let ValueKind::Global(id, _, ..) = value.kind()
                 && signature.global(*id).is_some_and(|decl| decl.has_body())
             {
                 if opened.contains(id) || self.inside.contains(id) {
@@ -1049,7 +1051,7 @@ impl<S: Terms> Walker<'_, '_, S> {
             args.push(Value::new(ValueKind::Var(Lvl(level), Few::new())));
         }
         let arity = u32::try_from(args.len()).unwrap_or(u32::MAX);
-        let call = Value::new(ValueKind::Global(id, few![Elim::App(args.into())]));
+        let call = Value::new(ValueKind::Global(id, few![Elim::App(args.into())], None));
         let mut walker = Walker {
             kernel: &mut *self.kernel,
             target,
@@ -1099,7 +1101,7 @@ impl<S: Terms> Walker<'_, '_, S> {
                 Some(args) => self.head_variable(*level, args),
                 None => Ok(false),
             },
-            ValueKind::Global(id, spine)
+            ValueKind::Global(id, spine, ..)
                 if signature.global(*id).is_some_and(|decl| decl.lacks_body()) =>
             {
                 match applied(spine) {
@@ -1379,7 +1381,7 @@ fn fresh_env(count: u32) -> Env {
 fn split_match(value: &Value) -> Option<(Value, MatchId, Env)> {
     let spine = match value.kind() {
         ValueKind::Var(_, spine)
-        | ValueKind::Global(_, spine)
+        | ValueKind::Global(_, spine, ..)
         | ValueKind::Fix(_, _, spine)
         | ValueKind::Decided(_, spine) => spine,
         _ => return None,
@@ -1390,7 +1392,9 @@ fn split_match(value: &Value) -> Option<(Value, MatchId, Env)> {
     let before: Few<Elim> = before.iter().cloned().collect();
     let kind = match value.kind() {
         ValueKind::Var(level, _) => ValueKind::Var(*level, before),
-        ValueKind::Global(global, _) => ValueKind::Global(*global, before),
+        ValueKind::Global(global, _, instance) => {
+            ValueKind::Global(*global, before, instance.clone())
+        }
         ValueKind::Fix(fix, made, _) => ValueKind::Fix(*fix, made.clone(), before),
         ValueKind::Decided(decided, _) => ValueKind::Decided(*decided, before),
         _ => return None,

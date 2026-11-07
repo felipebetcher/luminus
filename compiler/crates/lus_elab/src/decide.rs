@@ -376,8 +376,8 @@ fn binder_names<'r>(ctx: &mut Ctx<'_, 'r>, global: GlobalId) -> Elab<'r, Vec<Str
 /// A global applied to its arguments, whether it has a body to unfold or not.
 fn global_call<'r>(value: &Value<'r>) -> Option<(GlobalId, Args<'r>)> {
     let (id, spine) = match value {
-        Value::Rigid(Head::Global(id), spine) => (*id, spine),
-        Value::Unfold(UnfoldHead::Global(id), spine, _) => (*id, spine),
+        Value::Rigid(Head::Global(id, ..), spine) => (*id, spine),
+        Value::Unfold(UnfoldHead::Global(id, ..), spine, _) => (*id, spine),
         _ => return None,
     };
     let args = match spine.as_slice() {

@@ -1506,7 +1506,7 @@ fn a_tracked_function_given_as_an_argument_takes_no_token_from_outside() {
     // takes from outside.
     for objective in [false, true] {
         let (mut tk, g) = tracked_lambda(Given::Captures);
-        let Some(Term::Global(heap)) = tk.t.b.store.term(tk.t.heap_ty) else {
+        let Some(Term::Global(heap, ..)) = tk.t.b.store.term(tk.t.heap_ty) else {
             panic!("the fixture declares `Heap`");
         };
         tk.t.b.signature.set_objective(heap, objective);

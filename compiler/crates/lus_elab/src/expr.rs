@@ -1217,9 +1217,7 @@ fn value_of<'r>(
     match resolved {
         Resolved::Local(at) => local_value(ctx, origin, at, expected),
         Resolved::Global(global) => {
-            let global = crate::generalize::at_use(ctx, global, origin)?;
-            let term = ctx.add(Term::Global(global), origin);
-            let ty = mention_type(ctx, global, origin)?;
+            let (term, ty) = crate::generalize::mention(ctx, global, origin)?;
             // In an erased position a constant whose value is an array
             // written out is the list of the contents of its cells, as a
             // value given to a binder is (`lang.md` 2.10 and 2.15).
@@ -1379,7 +1377,7 @@ pub fn mention_type<'r>(
         .ty;
     let (cx, levels) = ctx.core_mut();
     let renamed = lus_core::instance::mention(levels, &scheme, origin)?;
-    let ty = lus_core::instance::rename(cx, ty, &renamed, &std::collections::BTreeMap::new())?;
+    let ty = lus_core::instance::rename(cx, ty, &renamed)?;
     ctx.eval_in(&Env::empty(), ty)
 }
 

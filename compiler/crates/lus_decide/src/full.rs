@@ -128,9 +128,9 @@ pub fn proof<'r>(
         .add(Term::Lam(telescope, family), Origin::CHECKER);
     // The steps proved `Equal(content, .Initialized(v))`, and the cast goes from
     // `.Initialized(v)` to the content.
-    let back = app(cx, Term::Global(sym), &[of, written, from, same]);
+    let back = app(cx, Term::global(sym), &[of, written, from, same]);
     let args = [of, from, written, family, proved, back];
-    Ok(Some(app(cx, Term::Global(cast), &args)))
+    Ok(Some(app(cx, Term::global(cast), &args)))
 }
 
 /// The value each side of a split of the goal `Full(T, content)` holds, in

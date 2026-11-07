@@ -63,7 +63,7 @@ use super::{Instance, InstanceArg, LowerError, TypeKey};
 fn key_value<'r>(cx: &Cx<'r>, arg: &Value<'r>) -> Result<Value<'r>, CoreError> {
     let mut at = *arg;
     for _ in 0..MAX_DEPTH {
-        let Value::Unfold(UnfoldHead::Global(id), spine, work) = &at else {
+        let Value::Unfold(UnfoldHead::Global(id, ..), spine, work) = &at else {
             return Ok(at);
         };
         let Some(decl) = cx.signature().global(*id) else {
@@ -695,7 +695,7 @@ fn mentions(store: &TermStore, root: TermId) -> Result<Vec<usize>, CoreError> {
         }
         *slot = true;
         let term = store.term(id).ok_or(CoreError::BadId)?;
-        if let Term::Global(global) = term {
+        if let Term::Global(global, ..) = term {
             out.push(global.index() as usize);
         }
         children(store, &term, &mut todo)?;

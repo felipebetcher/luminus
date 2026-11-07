@@ -28,7 +28,7 @@ use crate::eval::force_at_with;
 use crate::eval::open_telescope;
 use crate::eval::{Cx, DefStamp, Unfolding, close_body, eval_at, force_at};
 use crate::ids::{DecidedId, FixId, FormId, IdMap, Ix, LetId, Lvl, MatchId, MetaId, NatId};
-use crate::ids::{Origin, TelescopeId, TermId};
+use crate::ids::{GlobalId, Origin, TelescopeId, TermId};
 use crate::library::Known;
 use crate::nat::BigUint;
 use crate::print::InBranch;
@@ -144,7 +144,7 @@ fn printed_calls_at<'r>(
     let next = rec.saturating_add(1);
     let node = cx.store().term(term).ok_or(CoreError::BadId)?;
     if let Term::App(fun, _) = node
-        && let Some(Term::Global(id)) = cx.store().term(fun)
+        && let Some(Term::Global(id, ..)) = cx.store().term(fun)
         && cx.has_rule(id)
     {
         // A call that cannot be read or tried here is written as it is.
@@ -906,7 +906,7 @@ fn quote_in<'r, V: Vars<'r>, S: Sink<'r>>(
                     let ix = vars.index_in(cx, *level, depth).ok_or(CoreError::BadId)?;
                     sink.term(cx, Term::Var(ix))
                 }
-                Head::Global(id) => sink.term(cx, Term::Global(*id)),
+                Head::Global(id, levels) => quote_global(cx, sink, *id, *levels),
                 Head::Fix(id, env) => {
                     quote_fix(cx, sink, vars, depth, *id, &env.clone(), mode, next)?
                 }
@@ -963,7 +963,7 @@ fn quote_in<'r, V: Vars<'r>, S: Sink<'r>>(
                 return quote_in(cx, sink, vars, depth, &ruled, mode, next);
             }
             let base = match head {
-                UnfoldHead::Global(id) => sink.term(cx, Term::Global(*id)),
+                UnfoldHead::Global(id, levels) => quote_global(cx, sink, *id, *levels),
                 UnfoldHead::Fix(id, env) => {
                     quote_fix(cx, sink, vars, depth, *id, &env.clone(), mode, next)?
                 }
@@ -1746,6 +1746,27 @@ fn quote_bound<'r, V: Vars<'r>, S: Sink<'r>>(
         },
     );
     Ok(sink.term(cx, Term::Let(made)))
+}
+
+/// A mention of `id` at the levels `levels`: one sort for each, the run of
+/// none for its own levels (`lang.md` 1.4).
+///
+/// # Cost
+///
+/// One node for each level and one for the mention.
+fn quote_global<'r, S: Sink<'r>>(
+    cx: &mut Cx<'r>,
+    sink: S,
+    id: GlobalId,
+    levels: crate::value::Levels<'r>,
+) -> TermId {
+    let sorts: Vec<TermId> = levels
+        .as_slice()
+        .iter()
+        .map(|&level| sink.term(cx, Term::Sort(level, crate::term::SortClass::Any)))
+        .collect();
+    let instance = sink.terms(cx, &sorts);
+    sink.term(cx, Term::Global(id, instance))
 }
 
 #[allow(clippy::too_many_arguments)]

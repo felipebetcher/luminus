@@ -1100,7 +1100,7 @@ impl<'r> Lowering<'_, 'r> {
 
 /// The type a `Pointer` points to, when the forced type is one.
 fn ref_pointee<'r>(cx: &Cx<'r>, forced: &Value<'r>) -> Option<Value<'r>> {
-    let Value::Rigid(Head::Global(id), spine) = forced else {
+    let Value::Rigid(Head::Global(id, ..), spine) = forced else {
         return None;
     };
     let [Elim::App(args)] = spine.as_slice() else {

@@ -1056,9 +1056,9 @@ pub(crate) fn waiting_match<S: Terms>(
             };
             (Value::var(*lvl), local.ty.clone(), spine)
         }
-        ValueKind::Global(id, spine) => {
-            let ty = crate::eval::declared_type(kernel, *id, Origin::CHECKER)?;
-            let head = Value::new(ValueKind::Global(*id, Few::new()));
+        ValueKind::Global(id, spine, instance) => {
+            let ty = crate::eval::type_at(kernel, *id, instance, Origin::CHECKER)?;
+            let head = Value::new(ValueKind::Global(*id, Few::new(), instance.clone()));
             (head, ty, spine)
         }
         _ => return Ok(None),
@@ -1315,7 +1315,7 @@ impl<S: Terms> Walk<'_, '_, S> {
                     }
                 }
             }
-            ValueKind::Global(id, spine) => {
+            ValueKind::Global(id, spine, ..) => {
                 if Some(*id) == builtins.global(Known::EffectsStr) && spine.is_empty() {
                     return Ok(Class4::Many);
                 }
@@ -1527,7 +1527,7 @@ impl<S: Terms> Walk<'_, '_, S> {
             });
         }
         let ty = crate::eval::declared_type(self.kernel, id, Origin::CHECKER)?;
-        let head = Value::new(ValueKind::Global(id, Few::new()));
+        let head = Value::new(ValueKind::Global(id, Few::new(), None));
         // A projection of a declared value is read as a variable is: only
         // the declared type or former itself states its class.
         let states = decl.lacks_body() && spine.iter().all(|elim| matches!(elim, Elim::App(_)));
@@ -1549,7 +1549,7 @@ impl<S: Terms> Walk<'_, '_, S> {
         if self.through {
             return Ok(None);
         }
-        let ValueKind::Global(id, spine) = ty.kind() else {
+        let ValueKind::Global(id, spine, ..) = ty.kind() else {
             return Ok(None);
         };
         if !crate::eval::unfoldable(self.kernel, *id)
@@ -1570,7 +1570,7 @@ impl<S: Terms> Walk<'_, '_, S> {
     /// since the `match` it leaves does not name the definition. `None` for
     /// any other type.
     fn call_that_waits(&mut self, cx: &Context, ty: &Value) -> Result<Option<Class4>, Refusal> {
-        let ValueKind::Global(id, spine) = ty.kind() else {
+        let ValueKind::Global(id, spine, ..) = ty.kind() else {
             return Ok(None);
         };
         if !crate::eval::unfoldable(self.kernel, *id) {
@@ -1581,7 +1581,7 @@ impl<S: Terms> Walk<'_, '_, S> {
             ValueKind::Var(_, spine) | ValueKind::Decided(_, spine) => {
                 spine.iter().any(|elim| matches!(elim, Elim::Match(..)))
             }
-            ValueKind::Global(head, spine) => {
+            ValueKind::Global(head, spine, ..) => {
                 spine.iter().any(|elim| matches!(elim, Elim::Match(..)))
                     || self
                         .kernel

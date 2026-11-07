@@ -502,13 +502,13 @@ fn formed<'r>(ctx: &Ctx<'_, 'r>, former: Former, args: Vec<Value<'r>>) -> Value<
             match <[Value; 2]>::try_from(args) {
                 Ok([of, count]) => Value::Array(ctx.cx().region().alloc((of, count))),
                 Err(args) => Value::Rigid(
-                    Head::Global(id),
+                    Head::Global(id, lus_core::region::Thin::empty()),
                     Spine::one(Elim::App(ctx.cx().region().run(args))),
                 ),
             }
         }
         Former::Declared(id) => Value::Rigid(
-            Head::Global(id),
+            Head::Global(id, lus_core::region::Thin::empty()),
             Spine::one(Elim::App(ctx.cx().region().run(args))),
         ),
     }
@@ -796,7 +796,7 @@ fn applied<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<Applied
     }
     // A call of a defined former whose body is stuck, on a `match` of an
     // argument: the call is the former at its arguments (`lang.md` 3.4).
-    if let Value::Unfold(lus_core::value::UnfoldHead::Global(id), spine, _) = ty
+    if let Value::Unfold(lus_core::value::UnfoldHead::Global(id, ..), spine, _) = ty
         && ends_in_a_type(ctx, *id)
         && let [Elim::App(args)] = spine.as_slice()
     {
@@ -818,7 +818,7 @@ fn applied_pair<'r>(
     other: &Value<'r>,
 ) -> Elab<'r, (Option<Applied<'r>>, Option<Applied<'r>>)> {
     let glued = |ty: &Value<'r>| match ty {
-        Value::Unfold(lus_core::value::UnfoldHead::Global(id), spine, _) => {
+        Value::Unfold(lus_core::value::UnfoldHead::Global(id, ..), spine, _) => {
             match spine.as_slice() {
                 [Elim::App(args)] => Some((*id, args.to_vec())),
                 _ => None,
@@ -854,7 +854,7 @@ fn applied_forced<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<
         // declaration of one. A global whose type ends in anything else gives
         // back a value, so a difference found in a call of it is a difference
         // of that value and not of a type former.
-        Value::Rigid(Head::Global(id), spine) if ends_in_a_type(ctx, id) => {
+        Value::Rigid(Head::Global(id, ..), spine) if ends_in_a_type(ctx, id) => {
             match spine.as_slice() {
                 [] => Some(Applied {
                     former: Former::Declared(id),
@@ -1053,7 +1053,7 @@ fn family<'r>(
         }
         let head = match level.former {
             Former::Inductive(id) => ctx.add(Term::TypeCon(id), origin),
-            Former::Declared(id) => ctx.add(Term::Global(id), origin),
+            Former::Declared(id) => ctx.add(Term::global(id), origin),
         };
         let range = ctx.cx_mut().store_mut().add_terms(&written);
         body = ctx.add(Term::App(head, range), origin);

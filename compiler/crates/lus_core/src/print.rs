@@ -959,7 +959,7 @@ impl<'a> Printer<'a> {
         let next = depth.saturating_add(1);
         match term {
             Term::Var(ix) => self.variable(ix),
-            Term::Global(id) => self.global_name(id),
+            Term::Global(id, ..) => self.global_name(id),
             Term::TypeCon(id) => self.type_con_name(id),
             Term::Ctor(id) => self.ctor_name(id),
             // The scope a meta reads is part of the meta, and is not shown.
@@ -1202,7 +1202,7 @@ impl<'a> Printer<'a> {
                     && self.signature.ctor(id).map(|decl| decl.type_con)
                         == builtins.type_con(Known::PreludeContent)
             }
-            Term::Global(id) => builtins.global(Known::PreludeContents) == Some(id),
+            Term::Global(id, ..) => builtins.global(Known::PreludeContents) == Some(id),
             _ => false,
         };
         if !is_coercion {
@@ -1286,7 +1286,7 @@ impl<'a> Printer<'a> {
         let Some(Term::App(fun, args)) = self.store.term(base) else {
             return false;
         };
-        let Some(Term::Global(id)) = self.store.term(fun) else {
+        let Some(Term::Global(id, ..)) = self.store.term(fun) else {
             return false;
         };
         let builtins = self.signature.builtins();
@@ -1379,7 +1379,7 @@ impl<'a> Printer<'a> {
     fn operator_call(&self, fun: TermId, args: &[TermId]) -> Option<OperatorCall> {
         let builtins = self.signature.builtins();
         let (global, former) = match self.store.term(fun)? {
-            Term::Global(id) => (Some(id), self.former_of(id)),
+            Term::Global(id, ..) => (Some(id), self.former_of(id)),
             Term::TypeCon(id) => (None, Some(id)),
             _ => return None,
         };
@@ -1455,7 +1455,7 @@ impl<'a> Printer<'a> {
             Some(Term::App(fun, _)) => fun,
             _ => term,
         };
-        let Some(Term::Global(id)) = self.store.term(head) else {
+        let Some(Term::Global(id, ..)) = self.store.term(head) else {
             return false;
         };
         let builtins = self.signature.builtins();
@@ -1477,7 +1477,7 @@ impl<'a> Printer<'a> {
     /// The value `x` of a call `natural(x)` or `integer(x)`.
     fn reading(&self, fun: TermId, args: &[TermId]) -> Option<TermId> {
         let builtins = self.signature.builtins();
-        let Some(Term::Global(id)) = self.store.term(fun) else {
+        let Some(Term::Global(id, ..)) = self.store.term(fun) else {
             return None;
         };
         let reads = builtins.global(Known::MachineNat) == Some(id)
@@ -1516,7 +1516,7 @@ impl<'a> Printer<'a> {
         let Some(Term::App(fun, args)) = self.store.term(term) else {
             return None;
         };
-        let Some(Term::Global(id)) = self.store.term(fun) else {
+        let Some(Term::Global(id, ..)) = self.store.term(fun) else {
             return None;
         };
         if self.signature.builtins().global(Known::MemoryAddress) != Some(id) {
@@ -1551,7 +1551,7 @@ impl<'a> Printer<'a> {
         let builtins = self.signature.builtins();
         let former = match self.store.term(ty) {
             Some(Term::TypeCon(id)) => Some(id),
-            Some(Term::Global(id)) => self.former_of(id),
+            Some(Term::Global(id, ..)) => self.former_of(id),
             _ => None,
         };
         former.is_some()
@@ -1810,13 +1810,13 @@ impl<'a> Printer<'a> {
         };
         match self.store.term(fun) {
             // A renaming takes the parameters of what it renames.
-            Some(Term::Global(id)) if self.alias_target(id).is_some() => self
+            Some(Term::Global(id, ..)) if self.alias_target(id).is_some() => self
                 .alias_target(id)
                 .map(|target| self.slots(target))
                 .unwrap_or_default(),
             // A global's parameters are the binders of its type, when that
             // type is a function type.
-            Some(Term::Global(id)) => {
+            Some(Term::Global(id, ..)) => {
                 let Some(decl) = self.signature.global(id) else {
                     return Vec::new();
                 };
@@ -2033,7 +2033,7 @@ impl<'a> Printer<'a> {
         }
         match self.store.term(ty)? {
             Term::TupleTy(telescope, _) => Some(telescope),
-            Term::Global(id) => {
+            Term::Global(id, ..) => {
                 let body = self.signature.global(id)?.body()?;
                 self.tuple_binders(body, depth.saturating_add(1))
             }
@@ -2414,7 +2414,7 @@ impl<'a> Printer<'a> {
             .alias_target(id)
             .and_then(|target| self.store.term(target))
         {
-            Some(Term::Global(target)) => target,
+            Some(Term::Global(target, ..)) => target,
             Some(Term::TypeCon(target)) => return self.type_con_name(target),
             _ => id,
         };
@@ -2455,7 +2455,7 @@ impl<'a> Printer<'a> {
                 break;
             };
             match self.store.term(body) {
-                Some(Term::Global(target))
+                Some(Term::Global(target, ..))
                     if target != at && self.modules.of_global(target, "").is_some() =>
                 {
                     found = Some(body);

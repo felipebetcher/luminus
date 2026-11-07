@@ -1263,10 +1263,16 @@ fn a_term_deeper_than_the_checker_allows_is_an_error() {
     let mut deep = Value::var(Lvl(0));
     for _ in 0..(MAX_DEPTH + 16) {
         let args = region.run([Value::var(Lvl(0)), deep]);
-        deep = Value::Rigid(Head::Global(add), Spine::one(Elim::App(args)));
+        deep = Value::Rigid(
+            Head::Global(add, lus_core::region::Thin::empty()),
+            Spine::one(Elim::App(args)),
+        );
     }
     let args = region.run([deep, Value::Nat(region.nat(BigUint::ZERO))]);
-    let goal = Value::Rigid(Head::Global(le), Spine::one(Elim::App(args)));
+    let goal = Value::Rigid(
+        Head::Global(le, lus_core::region::Thin::empty()),
+        Spine::one(Elim::App(args)),
+    );
     let answer = translate(&mut cx, &mut levels, Lvl(1), &goal, &[]);
     assert_eq!(answer.err(), Some(CoreError::TooDeep));
 }
@@ -1286,7 +1292,10 @@ fn a_long_chain_of_succ_is_one_number_added() {
         long = Value::Ctor(succ, region.run([long]));
     }
     let args = region.run([long, Value::Nat(region.nat(BigUint::ZERO))]);
-    let goal = Value::Rigid(Head::Global(le), Spine::one(Elim::App(args)));
+    let goal = Value::Rigid(
+        Head::Global(le, lus_core::region::Thin::empty()),
+        Spine::one(Elim::App(args)),
+    );
     let answer = translate(&mut cx, &mut levels, Lvl(1), &goal, &[]);
     let Ok(Ok(read)) = answer else {
         panic!("the chain is not read: {answer:?}");

@@ -768,7 +768,7 @@ fn same_tree(store: &TermStore, left: TermId, right: TermId) -> bool {
         return false;
     };
     let shallow = match (a, b) {
-        (Term::Global(x), Term::Global(y)) => x == y,
+        (Term::Global(x, ..), Term::Global(y, ..)) => x == y,
         (Term::TypeCon(x), Term::TypeCon(y)) => x == y,
         (Term::Ctor(x), Term::Ctor(y)) => x == y,
         (Term::Integer(IntegerType::U64, x), Term::Integer(IntegerType::U64, y)) => x == y,
@@ -907,7 +907,7 @@ impl Finder<'_> {
         let Some(Term::App(head, args)) = store.term(data.value) else {
             return None;
         };
-        let Some(Term::Global(callee)) = store.term(head) else {
+        let Some(Term::Global(callee, ..)) = store.term(head) else {
             return None;
         };
         let binders = callee_binders(self.program, callee)?;
@@ -1257,7 +1257,7 @@ impl Finder<'_> {
         let in_fact = holder.is_some_and(|&(holder, slot)| {
             matches!(slot, Slot::Arg(_))
                 && matches!(store.term(holder), Some(Term::App(head, _))
-                    if matches!(store.term(head), Some(Term::Global(id)) if facts.contains(&Some(id))))
+                    if matches!(store.term(head), Some(Term::Global(id, ..)) if facts.contains(&Some(id))))
         });
         let mutation = match in_fact {
             true => Mutation::FactFromUsedToken,
@@ -1284,7 +1284,7 @@ impl Finder<'_> {
         let store = &self.program.store;
         let builtins = *self.program.signature.builtins();
         match store.term(head) {
-            Some(Term::Global(callee)) => {
+            Some(Term::Global(callee, ..)) => {
                 if Some(callee) == builtins.global(Known::MemoryRetype) && args.len() == 4 {
                     self.node(Mutation::RetypeLarger, path, term, Make::RetypeLarger);
                 }
@@ -1423,7 +1423,7 @@ fn passed_on(
     let store = &program.store;
     let node = store.term(term)?;
     if let Term::App(head, args) = node
-        && let Some(Term::Global(callee)) = store.term(head)
+        && let Some(Term::Global(callee, ..)) = store.term(head)
     {
         for (at, &arg) in store.terms(args).iter().enumerate() {
             let given = match store.term(arg) {
@@ -1526,7 +1526,7 @@ fn erased_arg(program: &Program, head: TermId, at: usize) -> bool {
         // A decided hole is a proof: nothing of it runs, and the locals it
         // is applied to are only mentioned (`lang.md` 1.2, 3.1).
         Some(Term::Decided(_)) => true,
-        Some(Term::Global(callee)) => {
+        Some(Term::Global(callee, ..)) => {
             program.info.erased.get(callee.index() as usize) == Some(&lus_core::check::Kind::Erased)
                 || callee_binders(program, callee)
                     .and_then(|binders| binders.get(at).copied())
@@ -1580,7 +1580,7 @@ fn zero_type(program: &Program, ty: TermId) -> bool {
             .signature
             .type_con(id)
             .is_some_and(|decl| decl.class == Some(Held::Zero)),
-        Some(Term::Global(id)) => {
+        Some(Term::Global(id, ..)) => {
             let Some(mut at) = program.signature.global(id).map(|decl| decl.ty) else {
                 return false;
             };
@@ -1614,7 +1614,7 @@ fn runtime_use(program: &Program, term: TermId, var: u32, skip: Option<u32>) -> 
             }
             // A call of a `tracked` definition emits no code, so it reads
             // nothing of its arguments that runs (`lang.md` 1.2).
-            if matches!(store.term(head), Some(Term::Global(callee))
+            if matches!(store.term(head), Some(Term::Global(callee, ..))
                 if program.info.erased.get(callee.index() as usize)
                     == Some(&lus_core::check::Kind::Tracked))
             {
@@ -1679,7 +1679,7 @@ fn runtime_type(program: &Program, ty: TermId) -> bool {
             .signature
             .type_con(id)
             .is_some_and(|decl| matches!(decl.class, Some(Held::Many | Held::One | Held::Tracked))),
-        Some(Term::Global(id)) => {
+        Some(Term::Global(id, ..)) => {
             let Some(mut at) = program.signature.global(id).map(|decl| decl.ty) else {
                 return false;
             };
@@ -1729,10 +1729,12 @@ fn length_computes(program: &Program, list: TermId) -> bool {
         Some(Term::List(..) | Term::Repeat(..) | Term::Ctor(_)) => true,
         Some(Term::App(head, args)) => match store.term(head) {
             Some(Term::Ctor(_)) => true,
-            Some(Term::Global(id)) if Some(id) == builtins.global(Known::PreludeReplicate) => true,
+            Some(Term::Global(id, ..)) if Some(id) == builtins.global(Known::PreludeReplicate) => {
+                true
+            }
             // The bytes of a value are cut to the size of its type by `fit`,
             // so their length is that size (`lang.md` 3.5).
-            Some(Term::Global(id))
+            Some(Term::Global(id, ..))
                 if [
                     builtins.global(Known::BytesToBytes),
                     builtins.global(Known::BytesContentBytes),
@@ -1741,7 +1743,7 @@ fn length_computes(program: &Program, list: TermId) -> bool {
             {
                 true
             }
-            Some(Term::Global(id))
+            Some(Term::Global(id, ..))
                 if [
                     builtins.global(Known::PreludeAppend),
                     builtins.global(Known::PreludeTake),
@@ -1772,7 +1774,7 @@ fn length_computes(program: &Program, list: TermId) -> bool {
         // A type names a top-level constant by its name, which unfolds to
         // its value where a step needs what it holds (`lang.md` 2.10): its
         // length is the length of its body.
-        Some(Term::Global(id)) => program.signature.global(id).is_some_and(|decl| {
+        Some(Term::Global(id, ..)) => program.signature.global(id).is_some_and(|decl| {
             decl.kind == GlobalKind::Def
                 && decl.unfold == Unfold::Transparent
                 && decl
@@ -1845,7 +1847,7 @@ fn same_lifted(
         (Term::Decided(x), Term::Decided(y)) => x == y,
         (Term::Form(x), Term::Form(y)) => x == y,
         (Term::Proj(_, x, _), Term::Proj(_, y, _)) => x == y,
-        (Term::Global(x), Term::Global(y)) => x == y,
+        (Term::Global(x, ..), Term::Global(y, ..)) => x == y,
         (Term::TypeCon(x), Term::TypeCon(y)) => x == y,
         (Term::Ctor(x), Term::Ctor(y)) => x == y,
         (Term::Integer(t, x), Term::Integer(u, y)) => t == u && x == y,
@@ -1890,7 +1892,7 @@ fn is_token_type(program: &Program, ty: TermId) -> bool {
             .signature
             .type_con(id)
             .is_some_and(|decl| decl.class == Some(Held::Tracked)),
-        Some(Term::Global(id)) => {
+        Some(Term::Global(id, ..)) => {
             let Some(mut at) = program.signature.global(id).map(|decl| decl.ty) else {
                 return false;
             };
@@ -1924,7 +1926,7 @@ fn same_term(store: &TermStore, left: TermId, right: TermId) -> bool {
                 }
         }
         (Term::Proj(_, x, _), Term::Proj(_, y, _)) => x == y,
-        (Term::Global(x), Term::Global(y)) => x == y,
+        (Term::Global(x, ..), Term::Global(y, ..)) => x == y,
         (Term::TypeCon(x), Term::TypeCon(y)) => x == y,
         (Term::Ctor(x), Term::Ctor(y)) => x == y,
         (Term::Integer(t, x), Term::Integer(u, y)) => t == u && x == y,
@@ -1950,7 +1952,7 @@ fn liftable(store: &TermStore, term: TermId) -> bool {
         Some(
             Term::Var(_)
             | Term::Decided(_)
-            | Term::Global(_)
+            | Term::Global(_, ..)
             | Term::TypeCon(_)
             | Term::Ctor(_)
             | Term::Nat(_)
@@ -1983,7 +1985,7 @@ fn lifted(store: &mut TermStore, term: TermId, by: u32, under: u32) -> Option<Te
         Term::Var(ix) if ix.0 >= under => Term::Var(Ix(ix.0 + by)),
         Term::Var(_)
         | Term::Decided(_)
-        | Term::Global(_)
+        | Term::Global(_, ..)
         | Term::TypeCon(_)
         | Term::Ctor(_)
         | Term::Nat(_)
@@ -2306,7 +2308,7 @@ fn index_parts(store: &TermStore, branch: &lus_core::term::BranchData) -> Option
 /// with no variable, so that [`moved`] can read it in another scope.
 fn movable(store: &TermStore, term: TermId) -> bool {
     match store.term(term) {
-        Some(Term::Var(_) | Term::Global(_) | Term::TypeCon(_) | Term::Ctor(_))
+        Some(Term::Var(_) | Term::Global(_, ..) | Term::TypeCon(_) | Term::Ctor(_))
         | Some(Term::Nat(_) | Term::Integer(IntegerType::U64, _) | Term::Str(_) | Term::Sort(..)) => {
             true
         }
@@ -2720,7 +2722,7 @@ fn former_of(program: &Program, ty: TermId) -> Option<TypeConId> {
     for _ in 0..=program.signature.global_count() {
         match program.store.term(ty)? {
             Term::TypeCon(id) => return Some(id),
-            Term::Global(id) => ty = program.signature.global(id)?.body()?,
+            Term::Global(id, ..) => ty = program.signature.global(id)?.body()?,
             _ => return None,
         }
     }

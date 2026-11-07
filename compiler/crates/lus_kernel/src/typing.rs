@@ -894,7 +894,7 @@ pub(crate) fn checked_type<S: Terms>(
             Some(local) => Ok(local.ty.clone()),
             None => Err(kernel.refuse(at, Why::Malformed)),
         },
-        Term::Global(id) => eval::declared_type(kernel, id, at),
+        Term::Global(id, written) => eval::mention_type(kernel, id, written, at),
         Term::App(fun, args) => {
             let fun_ty = match store.term(fun) {
                 // A bare constructor or type former is typed without a
@@ -1023,9 +1023,9 @@ fn type_of_term<S: Terms>(
             Some(local) => Ok(local.ty.clone()),
             None => Err(kernel.refuse(at, Why::Malformed)),
         },
-        Term::Global(id) => {
+        Term::Global(id, written) => {
             ending::mention_in(kernel, cx, id, at)?;
-            global_type(kernel, id, at)
+            global_type(kernel, id, written, at)
         }
         Term::TypeCon(id) => type_con_type(kernel, id, at),
         Term::Ctor(id) => {
@@ -1111,13 +1111,14 @@ fn type_of_term<S: Terms>(
             let Some(text) = builtins.global(Known::EffectsStr) else {
                 return Err(kernel.refuse(at, Why::Malformed));
             };
-            let text = Value::new(ValueKind::Global(text, Few::new()));
+            let text = Value::new(ValueKind::Global(text, Few::new(), None));
             let Some(reference) = builtins.global(Known::MemoryRef) else {
                 return Err(kernel.refuse(at, Why::Malformed));
             };
             Ok(Value::new(ValueKind::Global(
                 reference,
                 few![Elim::App(few![text])],
+                None,
             )))
         }
         Term::Decided(id) => decided_type(kernel, id, at),
@@ -1991,6 +1992,7 @@ fn gives_const<S: Terms>(kernel: &Kernel<'_, S>, telescope: TelescopeId) -> bool
 pub(crate) fn global_type<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     id: GlobalId,
+    written: lus_core::term::Range<lus_core::ids::TermId>,
     at: Origin,
 ) -> Result<Value, Refusal> {
     let Some(decl) = kernel.signature.global(id).copied() else {
@@ -1999,7 +2001,7 @@ pub(crate) fn global_type<S: Terms>(
     if decl.kind == GlobalKind::Def && decl.lacks_body() {
         return Err(kernel.refuse(at, Why::NoBody));
     }
-    eval::declared_type(kernel, id, at)
+    eval::mention_type(kernel, id, written, at)
 }
 
 /// The `Pi` of a type former's parameters and indices to `Type` at its level,
@@ -2796,7 +2798,7 @@ fn app_type<S: Terms>(
     let kind = match (callee, fun_ty.kind()) {
         (Callee::Function, ValueKind::Pi(_, _, PiClass::Tracked)) => Some(Kind::Tracked),
         (Callee::Function, _) => match store.term(fun) {
-            Some(Term::Global(id)) => class::kind_of_global(kernel, id, at)?,
+            Some(Term::Global(id, ..)) => class::kind_of_global(kernel, id, at)?,
             _ => class::kind_of_function(kernel, cx, &fun_ty)?,
         },
         _ => None,
@@ -2841,20 +2843,20 @@ fn app_type<S: Terms>(
         // and the instance a key of a call that runs is built for: none of
         // these is a mention (`lang.md` 2.8).
         let held = match store.term(arg) {
-            Some(Term::Global(id))
+            Some(Term::Global(id, written))
                 if (matches!(store.term(fun), Some(Term::Ctor(_)))
                     && ending::held_name(kernel, cx, fun, number, id))
                     || ((ending::forms_a_type(store, kernel.signature, fun)
                         || (binder.key && cx.position() == Position::Runtime))
                         && ending::held_argument(kernel, id)) =>
             {
-                Some(id)
+                Some((id, written))
             }
             _ => None,
         };
         match held {
-            Some(id) => {
-                let found = global_type(kernel, id, place(kernel, arg))?;
+            Some((id, written)) => {
+                let found = global_type(kernel, id, written, place(kernel, arg))?;
                 if !crate::conv::conv(kernel, arg_cx.depth(), &found, &expected)? {
                     return Err(kernel.refuse_at(arg, Why::Mismatch));
                 }
@@ -2952,7 +2954,7 @@ fn app_type<S: Terms>(
     // `held` of the prelude proves `Filled` of a value the program has in
     // hand, and `held_bounded` of `bytes.lus` that its addresses are
     // bounded, of no other value (`lang.md` 2.10).
-    if let Some(Term::Global(id)) = store.term(fun)
+    if let Some(Term::Global(id, ..)) = store.term(fun)
         && [
             kernel.signature.builtins().global(Known::PreludeHeld),
             kernel.signature.builtins().global(Known::BytesHeldBounded),
@@ -2983,7 +2985,7 @@ fn app_type<S: Terms>(
         // The keys of a global called where it runs choose its instance,
         // and the orders of the instructions it reaches (`lang.md` 2.15,
         // 4.10).
-        if counted && let Some(Term::Global(callee)) = store.term(fun) {
+        if counted && let Some(Term::Global(callee, ..)) = store.term(fun) {
             let keys: Vec<Value> = list
                 .iter()
                 .zip(&values)
@@ -3310,7 +3312,7 @@ pub(crate) fn may_not_end<S: Terms>(kernel: &Kernel<'_, S>, term: TermId) -> boo
             return true;
         };
         match node {
-            Term::Global(id) if crate::listed_endless(info, id) => return true,
+            Term::Global(id, ..) if crate::listed_endless(info, id) => return true,
             Term::Fix(id)
                 if store.fix_data(id).map(|data| data.unfold) != Some(Unfold::Transparent) =>
             {
@@ -3639,7 +3641,7 @@ pub fn is_value_form<S: Terms>(
             | Term::Nat(_)
             | Term::Str(_)
             | Term::Lam(..)
-            | Term::Global(_)
+            | Term::Global(_, ..)
             | Term::Ctor(_)
             | Term::TypeCon(_)
             | Term::Sort(..)
@@ -3692,7 +3694,7 @@ pub fn is_value_form<S: Terms>(
                     // stands for the value it computes: a value that holds a
                     // lambda is written so, since the lambda is code
                     // (`lang.md` 2.15).
-                    Some(Term::Global(global)) if kernel.signature.runs_in_checker(global) => {
+                    Some(Term::Global(global, ..)) if kernel.signature.runs_in_checker(global) => {
                         todo.extend(args.iter().map(|&arg| (arg, depth)));
                     }
                     Some(Term::Ctor(ctor)) => {
@@ -3847,7 +3849,7 @@ fn proj_type<S: Terms>(
         ending::projection_in(kernel, cx, base, field, at)?,
         kernel.store.term(base),
     ) {
-        (true, Some(Term::Global(id))) => global_type(kernel, id, at)?,
+        (true, Some(Term::Global(id, written))) => global_type(kernel, id, written, at)?,
         _ => type_of(kernel, cx, base)?,
     };
     // A proof of an equality of tuples is projected as the tuple of
@@ -4011,6 +4013,7 @@ fn integer_type<S: Terms>(
     Ok(Value::new(ValueKind::Global(
         integer,
         few![Elim::App(keys.into())],
+        None,
     )))
 }
 

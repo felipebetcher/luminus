@@ -631,7 +631,7 @@ pub(crate) fn layout_value<S: Terms>(
     let call = |of: &Value| writer.call(of);
     match ty.kind() {
         ValueKind::Array(elem, len) => return Ok(Some(writer.array(call(elem), len.clone()))),
-        ValueKind::Global(id, spine) => {
+        ValueKind::Global(id, spine, ..) => {
             let args: &[Value] = match spine.as_slice() {
                 [] => &[],
                 [Elim::App(args)] => args,
@@ -690,7 +690,7 @@ pub(crate) fn rep_value<S: Terms>(
     if let ValueKind::Array(elem, _) = ty.kind() {
         return Ok(Some(cells(elem)));
     }
-    if let ValueKind::Global(id, spine) = ty.kind()
+    if let ValueKind::Global(id, spine, ..) = ty.kind()
         && let [Elim::App(args)] = spine.as_slice()
     {
         let pack = kernel.signature.builtins().global(Known::BytesPack);
@@ -699,7 +699,8 @@ pub(crate) fn rep_value<S: Terms>(
             (Some(Declared::Unaligned), [of]) => {
                 let packed = eval::whnf_to(kernel, value, &[pack])?;
                 return Ok(match packed.kind() {
-                    ValueKind::Global(id, spine) if Some(*id) == pack => match spine.as_slice() {
+                    ValueKind::Global(id, spine, ..) if Some(*id) == pack => match spine.as_slice()
+                    {
                         [Elim::App(given)] => given
                             .get(1)
                             .map(|item| Reps::call(rep.rep, vec![of.clone(), item.clone()])),
@@ -836,7 +837,7 @@ fn vector_rep<S: Terms>(
     size: &BigUint,
 ) -> Result<Option<Value>, Refusal> {
     let builtins = *kernel.signature.builtins();
-    let ValueKind::Global(id, spine) = ty.kind() else {
+    let ValueKind::Global(id, spine, ..) = ty.kind() else {
         return Ok(None);
     };
     let (Some(Declared::Vector), [Elim::App(args)]) =
@@ -903,7 +904,7 @@ pub(crate) fn lane_count<S: Terms>(
 /// `T` and its pieces. No rule gives the view of another scalar.
 fn scalar_rep<S: Terms>(kernel: &Kernel<'_, S>, ty: &Value, value: &Value) -> Option<Value> {
     let builtins = kernel.signature.builtins();
-    let ValueKind::Global(id, spine) = ty.kind() else {
+    let ValueKind::Global(id, spine, ..) = ty.kind() else {
         return None;
     };
     let args = match spine.as_slice() {
@@ -939,6 +940,7 @@ fn scalar_rep<S: Terms>(kernel: &Kernel<'_, S>, ty: &Value, value: &Value) -> Op
             let byte = Value::new(ValueKind::Global(
                 builtins.global(Known::PreludeByte)?,
                 Few::new(),
+                None,
             ));
             let nil = Value::new(ValueKind::Ctor(
                 builtins.ctor(Known::PreludeListCtorNil)?,
@@ -981,7 +983,7 @@ impl Reps {
     }
 
     fn call(id: GlobalId, args: Vec<Value>) -> Value {
-        Value::new(ValueKind::Global(id, few![Elim::App(args.into())]))
+        Value::new(ValueKind::Global(id, few![Elim::App(args.into())], None))
     }
 
     fn ctor(&self, ctor: CtorId, args: Vec<Value>) -> Value {
@@ -1118,7 +1120,7 @@ fn lay<S: Terms>(
             Some(false) => Some(Laid::erased()),
             _ => None,
         }),
-        ValueKind::Global(id, spine) => {
+        ValueKind::Global(id, spine, ..) => {
             let args: &[Value] = match spine.as_slice() {
                 [] => &[],
                 [Elim::App(args)] => args,
@@ -1608,7 +1610,7 @@ fn former_at_head<S: Terms>(kernel: &Kernel<'_, S>, ty: &Value) -> bool {
         | ValueKind::Pi(..)
         | ValueKind::TupleTy(..)
         | ValueKind::Sort(..) => true,
-        ValueKind::Global(id, spine) => {
+        ValueKind::Global(id, spine, ..) => {
             matches!(spine.as_slice(), [] | [Elim::App(_)])
                 && kernel
                     .signature
@@ -1670,7 +1672,7 @@ fn names_only_whnf<S: Terms>(
             };
             args
         }
-        ValueKind::Global(_, spine) => {
+        ValueKind::Global(_, spine, ..) => {
             let Some(args) = arguments(spine) else {
                 return Ok(false);
             };
@@ -1972,7 +1974,7 @@ fn record_layout<S: Terms>(
 /// Whether `ty` is an unsigned integer type, `FixedInteger(.Unsigned, width)`.
 fn unsigned<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool, Refusal> {
     let ty = whnf(kernel, ty)?;
-    let ValueKind::Global(id, spine) = ty.kind() else {
+    let ValueKind::Global(id, spine, ..) = ty.kind() else {
         return Ok(false);
     };
     let [Elim::App(args)] = spine.as_slice() else {
@@ -2071,7 +2073,7 @@ fn bound<S: Terms>(kernel: &Kernel<'_, S>, ty: TermId, ix: Ix) -> Option<Bound> 
         return None;
     };
     let strict = match store.term(head)? {
-        Term::Global(id) if Some(id) == builtins.global(Known::PreludeLt) => true,
+        Term::Global(id, ..) if Some(id) == builtins.global(Known::PreludeLt) => true,
         term if names_le(kernel, term) => false,
         _ => return None,
     };
@@ -2088,7 +2090,7 @@ fn bound<S: Terms>(kernel: &Kernel<'_, S>, ty: TermId, ix: Ix) -> Option<Bound> 
             return false;
         };
         let nat = builtins.global(Known::MachineNat);
-        matches!(store.term(head), Some(Term::Global(id)) if Some(id) == nat)
+        matches!(store.term(head), Some(Term::Global(id, ..)) if Some(id) == nat)
             && matches!(store.terms(args), [_, x] if store.term(*x) == Some(Term::Var(ix)))
     };
     if names_field(*left) {
@@ -2109,7 +2111,7 @@ fn bound<S: Terms>(kernel: &Kernel<'_, S>, ty: TermId, ix: Ix) -> Option<Bound> 
 /// function by recursion on its two numbers (`lang.md` 1.3, section 5).
 fn names_le<S: Terms>(kernel: &Kernel<'_, S>, term: Term) -> bool {
     let le = kernel.signature.builtins().global(Known::PreludeLe);
-    matches!(term, Term::Global(id) if Some(id) == le)
+    matches!(term, Term::Global(id, ..) if Some(id) == le)
 }
 
 /// The least multiple of `by` that is at least `offset`. An alignment is
@@ -2175,6 +2177,7 @@ impl Writer {
         Value::new(ValueKind::Global(
             self.layout,
             few![Elim::App(few![of.clone()])],
+            None,
         ))
     }
 

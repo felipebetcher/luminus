@@ -268,7 +268,7 @@ pub fn has_the_length<'r>(
     };
     let long = {
         let item = ctx.quote(&item)?;
-        let head = ctx.add(Term::Global(length), origin);
+        let head = ctx.add(Term::global(length), origin);
         let args = ctx.cx_mut().store_mut().add_terms(&[item, term]);
         let call = ctx.add(Term::App(head, args), origin);
         ctx.eval(call)?
@@ -541,7 +541,7 @@ pub(crate) fn opened_back<'r>(
         for part in [&ty, &opened.held, &opened.now, &opened.proof] {
             terms.push(ctx.quote(part)?);
         }
-        let head = ctx.add(Term::Global(sym), origin);
+        let head = ctx.add(Term::global(sym), origin);
         let range = ctx.cx_mut().store_mut().add_terms(&terms);
         return Ok(Some(ctx.add(Term::App(head, range), origin)));
     }
@@ -880,7 +880,7 @@ pub(crate) fn applied<'r>(
 ) -> Elab<'r, Value<'r>> {
     match former.into() {
         Former::Global(global) => {
-            let head = ctx.add(Term::Global(global), Origin::CHECKER);
+            let head = ctx.add(Term::global(global), Origin::CHECKER);
             let head = ctx.eval(head)?;
             Ok(lus_core::eval::apply(
                 ctx.cx(),
@@ -2902,7 +2902,7 @@ fn known_at_index<'r>(
     }
     terms.push(var(ctx, same, origin)?);
     terms.push(ctx.quote(&known.steps)?);
-    let head = ctx.add(Term::Global(trans), origin);
+    let head = ctx.add(Term::global(trans), origin);
     let range = ctx.cx_mut().store_mut().add_terms(&terms);
     let joined = ctx.add(Term::App(head, range), origin);
     let joined_ty = Value::TypeCon(eq, ctx.cx().region().run(vec![content_ty, read, value]));
@@ -3281,8 +3281,8 @@ fn full_in_hand<'r>(
     let folded =
         lus_core::eval::force_at_with(ctx.cx(), *content, 0, lus_core::eval::Unfolding::No)?;
     let (head, spine) = match &folded {
-        Value::Rigid(Head::Global(head), spine)
-        | Value::Unfold(lus_core::value::UnfoldHead::Global(head), spine, _) => (*head, spine),
+        Value::Rigid(Head::Global(head, ..), spine)
+        | Value::Unfold(lus_core::value::UnfoldHead::Global(head, ..), spine, _) => (*head, spine),
         _ => return Ok(None),
     };
     let [Elim::App(args)] = spine.as_slice() else {
@@ -3330,7 +3330,7 @@ fn full_in_hand<'r>(
         terms.push(ctx.quote(part)?);
     }
     terms.extend([all, inside]);
-    let head = ctx.add(Term::Global(filled_at), origin);
+    let head = ctx.add(Term::global(filled_at), origin);
     let range = ctx.cx_mut().store_mut().add_terms(&terms);
     let proof = ctx.add(Term::App(head, range), origin);
     Ok(Some(ctx.eval(proof)?))
@@ -3666,7 +3666,7 @@ fn length_of_cells<'r>(
         }
         terms.push(ctx.quote(value)?);
     }
-    let head = ctx.add(Term::Global(array_len), origin);
+    let head = ctx.add(Term::global(array_len), origin);
     let range = ctx.cx_mut().store_mut().add_terms(&terms);
     let call = ctx.add(Term::App(head, range), origin);
     let mut calls = vec![call];
@@ -3685,8 +3685,10 @@ fn length_of_cells<'r>(
             let folded =
                 lus_core::eval::force_at_with(ctx.cx(), current, 0, lus_core::eval::Unfolding::No)?;
             let (id, spine) = match &folded {
-                Value::Rigid(Head::Global(id), spine) => (*id, spine),
-                Value::Unfold(lus_core::value::UnfoldHead::Global(id), spine, _) => (*id, spine),
+                Value::Rigid(Head::Global(id, ..), spine) => (*id, spine),
+                Value::Unfold(lus_core::value::UnfoldHead::Global(id, ..), spine, _) => {
+                    (*id, spine)
+                }
                 _ => break,
             };
             let [Elim::App(written)] = spine.as_slice() else {
@@ -3702,7 +3704,7 @@ fn length_of_cells<'r>(
             for part in [elem, base, index, value] {
                 terms.push(ctx.quote(part)?);
             }
-            let head = ctx.add(Term::Global(length_update), origin);
+            let head = ctx.add(Term::global(length_update), origin);
             let range = ctx.cx_mut().store_mut().add_terms(&terms);
             calls.push(ctx.add(Term::App(head, range), origin));
             current = *base;
@@ -4070,7 +4072,7 @@ impl<'r> Write<'r> {
                 for part in [&elem, &cells, &nat_i, &forgotten, &written] {
                     terms.push(ctx.quote(part)?);
                 }
-                let head = ctx.add(Term::Global(update_update), origin);
+                let head = ctx.add(Term::global(update_update), origin);
                 let range = ctx.cx_mut().store_mut().add_terms(&terms);
                 let lemma = ctx.add(Term::App(head, range), origin);
                 let field = access_field(ctx, level)?;
@@ -4462,7 +4464,7 @@ fn names_constant_address<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Option<Glo
     if !matches!(pointee(ctx, &ty), Ok(Some(_))) {
         return None;
     }
-    let Some(Term::Global(global)) = ctx.cx().store().term(term) else {
+    let Some(Term::Global(global, ..)) = ctx.cx().store().term(term) else {
         return None;
     };
     if !ctx.cx().signature().global(global)?.has_body() {
@@ -4848,7 +4850,7 @@ fn address_of_place<'r>(
 fn top_address<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Option<(Value<'r>, Value<'r>)> {
     let global = top_global(ctx, expr)?;
     let (term, ty) = global;
-    let Some(Term::Global(id)) = ctx.cx().store().term(term) else {
+    let Some(Term::Global(id, ..)) = ctx.cx().store().term(term) else {
         return None;
     };
     let declared = ctx.cx().signature().global(id).is_some_and(|decl| {
@@ -4866,8 +4868,7 @@ fn top_address<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Option<(Value<'r>, Va
 fn top_global<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Option<(TermId, Value<'r>)> {
     let global = crate::names::global_named(ctx, expr)?;
     let origin = ctx.origin_of_expr(expr);
-    let ty = crate::expr::mention_type(ctx, global, origin).ok()?;
-    Some((ctx.add(Term::Global(global), origin), ty))
+    crate::generalize::mention(ctx, global, origin).ok()
 }
 
 /// The constant a path of field and index steps starts at, when it has a
@@ -5009,7 +5010,7 @@ fn local_constant_value<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Elab<'r, (Te
 /// The one reading behind both: `named` admits a declared name with no body.
 fn constant_named<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId, named: bool) -> Option<GlobalId> {
     let (term, ty) = top_global(ctx, expr)?;
-    let Some(Term::Global(global)) = ctx.cx().store().term(term) else {
+    let Some(Term::Global(global, ..)) = ctx.cx().store().term(term) else {
         return None;
     };
     // A forward declaration has no body either, and is no value yet.
@@ -5558,7 +5559,7 @@ fn placed<'r>(ctx: &mut Ctx<'_, 'r>, at: &Value<'r>) -> Elab<'r, Option<Placed>>
     let mut at = ctx.force(at)?;
     for _ in 0..crate::path::MAX_PATH {
         let outer = match &at {
-            Value::Rigid(Head::Global(id), spine) if spine.is_empty() => {
+            Value::Rigid(Head::Global(id, ..), spine) if spine.is_empty() => {
                 let cell = ctx.cx().signature().static_cell(*id).is_some();
                 return Ok(cell.then_some(Placed::Static(*id)));
             }
@@ -5575,7 +5576,7 @@ fn placed<'r>(ctx: &mut Ctx<'_, 'r>, at: &Value<'r>) -> Elab<'r, Option<Placed>>
             },
             // A cell, a range, or the same address at another type: each
             // names its base third.
-            Value::Rigid(Head::Global(id), spine)
+            Value::Rigid(Head::Global(id, ..), spine)
                 if Some(*id) == builtins.global(Known::MemoryAtCell)
                     || Some(*id) == builtins.global(Known::MemoryAtOffset)
                     || Some(*id) == builtins.global(Known::MemoryRetype) =>
@@ -6246,7 +6247,7 @@ pub fn forget<'r>(
         written.push(ctx.quote(part)?);
     }
     written.push(term);
-    let head = ctx.add(Term::Global(forget), origin);
+    let head = ctx.add(Term::global(forget), origin);
     let range = ctx.cx_mut().store_mut().add_terms(&written);
     let call = ctx.add(Term::App(head, range), origin);
     let result = applied(ctx, forget, vec![*cell, *at, *content, value])?;
@@ -6927,8 +6928,8 @@ fn stated_view<'r>(
     for token in tokens {
         let forced = ctx.force(&token.ty)?;
         let args = match &forced {
-            Value::Rigid(Head::Global(id), spine)
-            | Value::Unfold(lus_core::value::UnfoldHead::Global(id), spine, _)
+            Value::Rigid(Head::Global(id, ..), spine)
+            | Value::Unfold(lus_core::value::UnfoldHead::Global(id, ..), spine, _)
                 if *id == access || *id == shell =>
             {
                 // An access has four arguments, and a shell five.

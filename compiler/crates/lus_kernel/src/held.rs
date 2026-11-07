@@ -152,7 +152,7 @@ fn start_of_main<S: Terms>(
         let Some(data) = store.let_data(let_id) else {
             break;
         };
-        let Some(Term::Global(bound)) = store.term(data.value) else {
+        let Some(Term::Global(bound, ..)) = store.term(data.value) else {
             break;
         };
         if !Held::ALL.iter().any(|kind| kind.holds(signature, bound)) {
@@ -175,7 +175,7 @@ fn is_host_at_start<S: Terms>(
         return Ok(false);
     };
     let ty = whnf(kernel, ty)?;
-    let ValueKind::Global(id, spine) = ty.kind() else {
+    let ValueKind::Global(id, spine, ..) = ty.kind() else {
         return Ok(false);
     };
     let [Elim::App(args)] = spine.as_slice() else {
@@ -251,9 +251,13 @@ fn is_first_root<S: Terms>(
     ) else {
         return Ok(false);
     };
-    let thread = Value::new(ValueKind::Global(first, Few::new()));
+    let thread = Value::new(ValueKind::Global(first, Few::new(), None));
     let top = Value::new(ValueKind::Ctor(top, Few::new()));
-    let expected = Value::new(ValueKind::Global(mask, few![Elim::App(few![thread, top])]));
+    let expected = Value::new(ValueKind::Global(
+        mask,
+        few![Elim::App(few![thread, top])],
+        None,
+    ));
     conv(kernel, depth, ty, &expected)
 }
 
@@ -264,7 +268,7 @@ fn is_access<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool, R
         return Ok(false);
     };
     let ty = whnf(kernel, ty)?;
-    let ValueKind::Global(former, spine) = ty.kind() else {
+    let ValueKind::Global(former, spine, ..) = ty.kind() else {
         return Ok(false);
     };
     let [Elim::App(args)] = spine.as_slice() else {
@@ -279,7 +283,7 @@ fn is_access<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool, R
     let at = whnf(kernel, at)?;
     Ok(matches!(
         at.kind(),
-        ValueKind::Global(cell, spine)
+        ValueKind::Global(cell, spine, ..)
             if spine.is_empty() && kernel.signature.static_cell(*cell).is_some()
     ))
 }
@@ -304,7 +308,7 @@ fn is_blocking<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool,
     };
     let ty = whnf(kernel, ty)?;
     Ok(
-        matches!(ty.kind(), ValueKind::Global(former, spine) if *former == blocking && spine.is_empty()),
+        matches!(ty.kind(), ValueKind::Global(former, spine, ..) if *former == blocking && spine.is_empty()),
     )
 }
 
@@ -365,13 +369,13 @@ fn is_inside<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool, R
     // from a cell or a range to its array.
     loop {
         let outer = match at.kind() {
-            ValueKind::Global(cell, spine) if spine.is_empty() => {
+            ValueKind::Global(cell, spine, ..) if spine.is_empty() => {
                 return Ok(kernel.signature.static_cell(*cell).is_some());
             }
             ValueKind::FieldAt(record, _) | ValueKind::ArmAt(record, ..) => record.clone(),
             // A cell, a range, or the same address at another type
             // (`lang.md` 2.10): each names its base third.
-            ValueKind::Global(step, spine)
+            ValueKind::Global(step, spine, ..)
                 if Some(*step) == builtins.global(Known::MemoryAtCell)
                     || Some(*step) == builtins.global(Known::MemoryAtOffset)
                     || Some(*step) == builtins.global(Known::MemoryRetype) =>
@@ -441,7 +445,7 @@ fn cell_token<S: Terms>(
 ) -> Result<Option<(Value, Value, Value)>, Refusal> {
     let builtins = lus_core::signature::Signature::builtins(kernel.signature);
     let ty = whnf(kernel, ty)?;
-    let ValueKind::Global(former, spine) = ty.kind() else {
+    let ValueKind::Global(former, spine, ..) = ty.kind() else {
         return Ok(None);
     };
     let arity = if Some(*former) == builtins.global(Known::MemoryAccess) {
@@ -488,13 +492,13 @@ fn only_bound<S: Terms>(
     let why = held.why();
     let maker = held.maker(signature);
     let token_at = |term: TermId| match store.term(term) {
-        Some(Term::Global(id)) if held.holds(signature, id) => Some(id),
+        Some(Term::Global(id, ..)) if held.holds(signature, id) => Some(id),
         _ => None,
     };
     // The head of a call is its first part. It is told by its place, since
     // an argument may be the same node as the head.
     let mention = |holder: Term, place: usize, part: TermId| match (holder, store.term(part)) {
-        (Term::App(..), Some(Term::Global(id))) if place == 0 && Some(id) == maker => {
+        (Term::App(..), Some(Term::Global(id, ..))) if place == 0 && Some(id) == maker => {
             Some(Mention::Maker)
         }
         _ => token_at(part).map(Mention::Token),
@@ -638,7 +642,7 @@ fn globals_in<S: Terms>(kernel: &Kernel<'_, S>, terms: Vec<TermId>) -> FxSet<Glo
         let Some(term) = store.term(at) else {
             continue;
         };
-        if let Term::Global(id) = term {
+        if let Term::Global(id, ..) = term {
             found.insert(id);
         }
         if parts_and_defaults_into(store, kernel.signature, term, &mut parts).is_some() {
@@ -688,7 +692,7 @@ fn check_device<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Result<()
         return Err(refuse(kernel));
     };
     let whole = crate::forms::whole(kernel, Origin::CHECKER)?;
-    let at = Value::new(ValueKind::Global(value, Few::new()));
+    let at = Value::new(ValueKind::Global(value, Few::new(), None));
     let params = few![held, at, whole];
     let expected = Value::new(ValueKind::TypeCon(device, params.clone()));
     let found = eval(kernel, &Env::new(), decl.ty)?;

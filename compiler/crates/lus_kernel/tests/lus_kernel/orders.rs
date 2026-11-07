@@ -156,7 +156,7 @@ fn give_order(
         }
         let Some(term) = store.term(at) else { continue };
         if let Term::App(head, args) = term
-            && store.term(head) == Some(Term::Global(callee))
+            && matches!(store.term(head), Some(Term::Global(id, _)) if id == callee)
         {
             let list: Vec<TermId> = store.terms(args).to_vec();
             if list

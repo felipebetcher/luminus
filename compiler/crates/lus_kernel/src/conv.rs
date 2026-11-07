@@ -36,9 +36,10 @@ use crate::eval::{
     self, begin, binder_count, binder_type, binders, end, enter, fresh, leave, open, whnf,
 };
 use crate::fx::FxMap;
+use crate::level::Level;
 use crate::typing::{Context, Local};
 use crate::value::few;
-use crate::value::{Closure, Elim, Env, Few, Telescope, Value, ValueKind};
+use crate::value::{Closure, Elim, Env, Few, Instance, Telescope, Value, ValueKind};
 use crate::{Kernel, Refusal, Why, bound};
 
 /// True when `left` and `right`, under `depth` variables, are convertible.
@@ -481,7 +482,7 @@ fn by_its_indices<S: Terms>(
     // on is in their spine; one a call unfolds to is met where it unfolds.
     let spine = match value.kind() {
         ValueKind::Var(_, spine)
-        | ValueKind::Global(_, spine)
+        | ValueKind::Global(_, spine, ..)
         | ValueKind::Fix(_, _, spine)
         | ValueKind::Decided(_, spine) => spine,
         _ => return Ok(None),
@@ -609,11 +610,9 @@ fn compare_forms<S: Terms>(
             // A builtin that a literal rule computes, `natural` among them, does
             // not unfold, but two calls of it are still equal by their
             // arguments.
-            let signature = kernel.signature;
             let one_global = matches!(
                 (left.kind(), right.kind()),
-                (ValueKind::Global(one, _), ValueKind::Global(other, _))
-                    if signature.base_of(*one) == signature.base_of(*other)
+                (ValueKind::Global(one, ..), ValueKind::Global(other, ..)) if one == other
             );
             if one_call || one_global {
                 // The arguments differ, or could only be told apart by
@@ -757,7 +756,7 @@ fn unfold_height<S: Terms>(
 /// True when `value` is a call of `replicate` or `update`.
 fn kept_head<S: Terms>(kernel: &Kernel<'_, S>, value: &Value) -> bool {
     let builtins = kernel.signature.builtins();
-    matches!(value.kind(), ValueKind::Global(id, _)
+    matches!(value.kind(), ValueKind::Global(id, _, ..)
         if builtins.global(Known::PreludeReplicate) == Some(*id) || builtins.global(Known::PreludeUpdate) == Some(*id))
 }
 
@@ -859,10 +858,8 @@ fn unfold_repeat<S: Terms>(kernel: &mut Kernel<'_, S>, value: Value) -> Result<V
 /// arguments are worth comparing before either is unfolded.
 fn same_call<S: Terms>(kernel: &Kernel<'_, S>, left: &Value, right: &Value) -> bool {
     match (left.kind(), right.kind()) {
-        (ValueKind::Global(one, _), ValueKind::Global(other, _)) => {
-            kernel.signature.base_of(*one) == kernel.signature.base_of(*other)
-                && eval::unfoldable(kernel, *one)
-                && eval::unfoldable(kernel, *other)
+        (ValueKind::Global(one, ..), ValueKind::Global(other, ..)) => {
+            one == other && eval::unfoldable(kernel, *one) && eval::unfoldable(kernel, *other)
         }
         (ValueKind::Fix(one, ..), ValueKind::Fix(other, ..)) => {
             fix_unfolds(kernel, *one) && fix_unfolds(kernel, *other)
@@ -881,11 +878,11 @@ fn call_args<S: Terms>(
     mode: Mode,
 ) -> Result<Answer, Refusal> {
     match (left.kind(), right.kind()) {
-        (ValueKind::Global(id, s), ValueKind::Global(other, t)) => {
-            if !one_definition(kernel, *id, *other) {
+        (ValueKind::Global(id, s, mine), ValueKind::Global(other, t, theirs)) => {
+            if !one_definition(kernel, (*id, mine), (*other, theirs)) {
                 return Ok(Answer::Different);
             }
-            let head = Value::new(ValueKind::Global(*id, Few::new()));
+            let head = Value::new(ValueKind::Global(*id, Few::new(), mine.clone()));
             spines(kernel, depth, Some(&head), s, t, mode)
         }
         (ValueKind::Fix(one, e, s), ValueKind::Fix(other, f, t)) => {
@@ -900,19 +897,29 @@ fn call_args<S: Terms>(
     }
 }
 
-/// Whether the globals `one` and `other` are one definition, or copies of
-/// it, with the levels that make them one term gathered as equalities
-/// (`lang.md` 1.4). A copy against its definition is compared by its
-/// arguments, as two calls of one definition are, so a recursion at a
-/// variable is never unfolded to tell them apart. Where levels are fixed,
-/// only mentions at one set of levels are one.
-fn one_definition<S: Terms>(kernel: &mut Kernel<'_, S>, one: GlobalId, other: GlobalId) -> bool {
-    let Some(levels) = crate::instance::one_definition(kernel.signature, one, other) else {
+/// Whether two mentions are of one global, with the nodes at which their
+/// instances stand apart gathered as equalities (`lang.md` 1.4). Two calls
+/// of one definition are compared by their arguments, so a recursion at a
+/// variable is never unfolded to tell two instances apart. Where levels are
+/// fixed, only mentions at one instance are one.
+fn one_definition<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    (one, mine): (GlobalId, &Instance),
+    (other, theirs): (GlobalId, &Instance),
+) -> bool {
+    if one != other {
         return false;
+    }
+    let own = |kernel: &mut Kernel<'_, S>, instance: &Instance| -> Vec<Level> {
+        match instance {
+            Some(nodes) => nodes.to_vec(),
+            None => eval::own_nodes(kernel, one),
+        }
     };
-    let levels: Vec<_> = levels
+    let (left, right) = (own(kernel, mine), own(kernel, theirs));
+    let levels: Vec<_> = left
         .into_iter()
-        .map(|(mine, theirs)| (kernel.levels.of_core(mine), kernel.levels.of_core(theirs)))
+        .zip(right)
         .filter(|(mine, theirs)| mine != theirs)
         .collect();
     if levels.is_empty() {
@@ -969,8 +976,8 @@ fn declared_at<S: Terms>(
 ) -> Result<Option<Value>, Refusal> {
     Ok(match value.kind() {
         ValueKind::Var(lvl, spine) if spine.is_empty() => scope_type(kernel, depth, *lvl),
-        ValueKind::Global(id, spine) if spine.is_empty() => {
-            Some(eval::declared_type(kernel, *id, Origin::CHECKER)?)
+        ValueKind::Global(id, spine, instance) if spine.is_empty() => {
+            Some(eval::type_at(kernel, *id, instance, Origin::CHECKER)?)
         }
         ValueKind::Fix(id, env, spine) if spine.is_empty() => {
             let Some(data) = kernel.store.fix_data(*id) else {
@@ -1150,11 +1157,11 @@ fn shapes<S: Terms>(
             }
             spines(kernel, depth, Some(&Value::var(*one)), s, t, mode)
         }
-        (V::Global(one, s), V::Global(other, t)) => {
-            if !one_definition(kernel, *one, *other) {
+        (V::Global(one, s, mine), V::Global(other, t, theirs)) => {
+            if !one_definition(kernel, (*one, mine), (*other, theirs)) {
                 return Ok(Answer::Different);
             }
-            let head = Value::new(ValueKind::Global(*one, Few::new()));
+            let head = Value::new(ValueKind::Global(*one, Few::new(), mine.clone()));
             spines(kernel, depth, Some(&head), s, t, mode)
         }
         (V::Fix(one, e, s), V::Fix(other, f, t)) => {
@@ -1603,7 +1610,9 @@ fn declared_after<S: Terms>(
             Some(ty) => ty,
             None => return Ok(None),
         },
-        ValueKind::Global(id, _) => eval::declared_type(kernel, *id, Origin::CHECKER)?,
+        ValueKind::Global(id, _, instance) => {
+            eval::type_at(kernel, *id, instance, Origin::CHECKER)?
+        }
         ValueKind::Fix(id, env, _) => {
             let Some(data) = kernel.store.fix_data(*id) else {
                 return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));

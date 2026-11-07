@@ -308,7 +308,7 @@ fn kind_parts<'v>(kind: &'v ValueKind, visit: &mut dyn FnMut(Part<'v>)) -> Optio
             spine_parts(spine, visit);
             return Some(*lvl);
         }
-        ValueKind::Global(_, spine) | ValueKind::Decided(_, spine) => spine_parts(spine, visit),
+        ValueKind::Global(_, spine, ..) | ValueKind::Decided(_, spine) => spine_parts(spine, visit),
         ValueKind::Sort(..)
         | ValueKind::Nat(_)
         | ValueKind::Integer(..)
@@ -636,6 +636,11 @@ thread_local! {
 /// a variable of a context.
 pub const FIRST_PLACEHOLDER: u32 = 1 << 31;
 
+/// The nodes a mention of a global stands at: one for each own level of its
+/// scheme, in the order of the scheme (`lang.md` 1.4). `None` is the global at
+/// its own levels.
+pub type Instance = Option<Rc<Vec<Level>>>;
+
 /// The shapes a value takes. Functions and tuples are n-ary, as the terms
 /// are (`lang.md` 2.3).
 #[derive(Debug)]
@@ -643,8 +648,9 @@ pub enum ValueKind {
     /// A variable, with the eliminations waiting on it.
     Var(Lvl, Spine),
     /// A global with no body, an opaque one, or a transparent one not unfolded
-    /// yet, with the eliminations waiting on it.
-    Global(GlobalId, Spine),
+    /// yet, with the eliminations waiting on it, at the levels of its mention
+    /// (`lang.md` 1.4).
+    Global(GlobalId, Spine, Instance),
     /// `Type` at a node of the kernel's level graph, with the types it admits
     /// by their class (`lang.md` 1.4).
     Sort(Level, SortClass),
@@ -1639,7 +1645,7 @@ impl Dismantle {
     fn kind(&mut self, kind: &mut ValueKind) {
         match std::mem::replace(kind, EMPTIED) {
             ValueKind::Var(_, spine)
-            | ValueKind::Global(_, spine)
+            | ValueKind::Global(_, spine, ..)
             | ValueKind::Decided(_, spine) => self.spine(spine),
             ValueKind::Sort(..)
             | ValueKind::Nat(_)
@@ -1731,9 +1737,9 @@ fn node_holds_parts(node: &Node) -> bool {
 /// environment, so dropping it frees no part.
 fn holds_parts(kind: &ValueKind) -> bool {
     match kind {
-        ValueKind::Var(_, spine) | ValueKind::Global(_, spine) | ValueKind::Decided(_, spine) => {
-            !spine.is_empty()
-        }
+        ValueKind::Var(_, spine)
+        | ValueKind::Global(_, spine, ..)
+        | ValueKind::Decided(_, spine) => !spine.is_empty(),
         ValueKind::Tuple(args) | ValueKind::TypeCon(_, args) | ValueKind::Ctor(_, args) => {
             !args.is_empty()
         }
@@ -1976,6 +1982,7 @@ mod tests {
         let waiting = Value::new(ValueKind::Global(
             GlobalId::new(0),
             few![Elim::Match(MatchId::new(0), env)],
+            None,
         ));
         assert!(waiting.reach().may_mention(Lvl(7)));
         assert!(!waiting.reach().may_mention(Lvl(8)));
@@ -2101,6 +2108,7 @@ mod tests {
                         6 => ValueKind::Global(
                             GlobalId::new(0),
                             few![Elim::Match(MatchId::new(0), Env::new().push(below))],
+                            None,
                         ),
                         _ => ValueKind::Lam(
                             Telescope::of_term(Env::new(), TelescopeId::new(0)),

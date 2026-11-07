@@ -341,7 +341,8 @@ fn chain<'r>(run: &mut Run<'_, 'r>, proof: TermId) -> Core<TermId> {
     }
     let builtins = *run.cx.signature().builtins();
     let head = run.cx.store().term(fun);
-    if let (Some(Term::Global(id)), Ok(six)) = (head, <[TermId; 6]>::try_from(made.as_slice())) {
+    if let (Some(Term::Global(id, ..)), Ok(six)) = (head, <[TermId; 6]>::try_from(made.as_slice()))
+    {
         if Some(id) == builtins.global(Known::PreludeCong) {
             return cong_in(run, id, six, origin);
         }
@@ -513,7 +514,7 @@ fn calls_typed<'r>(
 
 /// A call of a global.
 fn call<'r>(run: &mut Run<'_, 'r>, global: GlobalId, args: &[TermId], origin: Origin) -> TermId {
-    let head = run.add(Term::Global(global), origin);
+    let head = run.add(Term::global(global), origin);
     let range = run.cx.store_mut().add_terms(args);
     run.add(Term::App(head, range), origin)
 }

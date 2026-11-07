@@ -137,7 +137,7 @@ fn sized_type<S: Terms>(
 /// A former applied to every argument.
 fn applied_to(former: impl Into<Former>, args: Vec<Value>) -> Value {
     match former.into() {
-        Former::Global(id) => Value::new(ValueKind::Global(id, few![Elim::App(args.into())])),
+        Former::Global(id) => Value::new(ValueKind::Global(id, few![Elim::App(args.into())], None)),
         Former::Type(id) => Value::new(ValueKind::TypeCon(id, args.into())),
     }
 }
@@ -155,7 +155,7 @@ fn arguments<S: Terms>(
     };
     let normal = whnf(kernel, ty)?;
     Ok(match (id.into(), normal.kind()) {
-        (Former::Global(id), ValueKind::Global(head, spine)) if *head == id => {
+        (Former::Global(id), ValueKind::Global(head, spine, ..)) if *head == id => {
             match spine.as_slice() {
                 [Elim::App(args)] if args.len() == count => Some(args.to_vec()),
                 _ => None,
@@ -830,7 +830,7 @@ fn occurring_in<S: Terms>(
             }
             spine_of = spine;
         }
-        ValueKind::Global(_, spine) | ValueKind::Decided(_, spine) => spine_of = spine,
+        ValueKind::Global(_, spine, ..) | ValueKind::Decided(_, spine) => spine_of = spine,
         ValueKind::Sort(..)
         | ValueKind::Nat(_)
         | ValueKind::Integer(..)
@@ -1653,14 +1653,14 @@ pub(crate) fn type_of_form<S: Terms>(
                 return Err(kernel.refuse(at, Why::ErasedUse));
             }
             let text = named(kernel, builtins.global(Known::EffectsStr), at)?;
-            Ok(Value::new(ValueKind::Global(text, Few::new())))
+            Ok(Value::new(ValueKind::Global(text, Few::new(), None)))
         }
         // The literal is the address of its bytes, and nobody writes or
         // frees them (`lang.md` 2.11).
         Form::Frozen(id) => {
             let text = named(kernel, builtins.global(Known::EffectsStr), at)?;
             let frozen = named(kernel, builtins.global(Known::MemoryFrozen), at)?;
-            let text = Value::new(ValueKind::Global(text, Few::new()));
+            let text = Value::new(ValueKind::Global(text, Few::new(), None));
             let bytes = Value::new(ValueKind::Bytes(id));
             let content = init(kernel, &text, bytes, at)?;
             let literal = Value::new(ValueKind::Str(id));
@@ -1682,7 +1682,7 @@ pub(crate) fn type_of_form<S: Terms>(
         Form::ConstantFrozen(global) => {
             let ty = constant_type(kernel, cx, global, at)?;
             let frozen = named(kernel, builtins.global(Known::MemoryFrozen), at)?;
-            let held = Value::new(ValueKind::Global(global, Few::new()));
+            let held = Value::new(ValueKind::Global(global, Few::new(), None));
             let content = init(kernel, &ty, held, at)?;
             let address = Value::new(ValueKind::ConstantAt(global));
             Ok(applied_to(frozen, vec![ty, address, content]))
@@ -1740,7 +1740,7 @@ fn constant_type<S: Terms>(
         return Err(kernel.refuse(at, Why::Mismatch));
     }
     crate::ending::mention_in(kernel, cx, global, at)?;
-    let ty = typing::global_type(kernel, global, at)?;
+    let ty = typing::global_type(kernel, global, lus_core::term::Range::empty(), at)?;
     let normal = whnf(kernel, &ty)?;
     if matches!(normal.kind(), ValueKind::Pi(..)) {
         return Err(kernel.refuse(at, Why::Mismatch));
@@ -2265,7 +2265,7 @@ fn bind_erased<S: Terms>(
         };
     }
     let pairs: Option<Vec<(Value, Value)>> = match (pattern.kind(), target.kind()) {
-        (ValueKind::Global(a, left), ValueKind::Global(b, right)) if a == b => {
+        (ValueKind::Global(a, left, ..), ValueKind::Global(b, right, ..)) if a == b => {
             spine_pairs(left, right)
         }
         (ValueKind::Var(a, left), ValueKind::Var(b, right)) if a == b => spine_pairs(left, right),
@@ -2314,7 +2314,7 @@ fn bind_erased<S: Terms>(
 /// argument.
 fn same_head(one: &Value, other: &Value) -> bool {
     match (one.kind(), other.kind()) {
-        (ValueKind::Global(a, _), ValueKind::Global(b, _)) => a == b,
+        (ValueKind::Global(a, _, ..), ValueKind::Global(b, _, ..)) => a == b,
         (ValueKind::Var(a, _), ValueKind::Var(b, _)) => a == b,
         (ValueKind::TypeCon(a, _), ValueKind::TypeCon(b, _)) => a == b,
         (ValueKind::Ctor(a, _), ValueKind::Ctor(b, _)) => a == b,
@@ -2885,7 +2885,7 @@ fn shell_names<S: Terms>(
 fn fixed_by_type<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool, Refusal> {
     let normal = whnf(kernel, ty)?;
     let (id, spine) = match normal.kind() {
-        ValueKind::Global(id, spine) => (*id, spine),
+        ValueKind::Global(id, spine, ..) => (*id, spine),
         ValueKind::TypeCon(id, _) => {
             let signature = kernel.signature;
             let fieldless = |ctor| {

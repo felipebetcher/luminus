@@ -379,7 +379,7 @@ fn an_opaque_global_is_stuck() {
     let value = normal(&mut k, term);
     assert!(matches!(
         value.as_ref().map(Value::kind),
-        Ok(ValueKind::Global(id, _)) if *id == global
+        Ok(ValueKind::Global(id, _, ..)) if *id == global
     ));
 }
 

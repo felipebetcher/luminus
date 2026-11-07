@@ -2070,7 +2070,7 @@ pub(crate) fn mentions(value: &Value, lvl: Lvl) -> bool {
                         }
                         push_spine(&mut stack, spine);
                     }
-                    ValueKind::Global(_, spine) | ValueKind::Decided(_, spine) => {
+                    ValueKind::Global(_, spine, ..) | ValueKind::Decided(_, spine) => {
                         push_spine(&mut stack, spine);
                     }
                     ValueKind::Sort(..)

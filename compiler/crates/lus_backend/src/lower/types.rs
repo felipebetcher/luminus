@@ -202,7 +202,7 @@ impl<'r> TypeKeys<'r> {
         // environment of its own, so the call reads the same under the
         // placeholder as what it unfolds to.
         let as_written = match ty {
-            Value::Unfold(UnfoldHead::Global(_), ..) => quoted(cx, ty)?,
+            Value::Unfold(UnfoldHead::Global(_, ..), ..) => quoted(cx, ty)?,
             _ => written,
         };
         // The placeholder is a variable nothing defines. A local definition
@@ -459,7 +459,7 @@ fn free_in<'r>(
             }
             Ok(())
         }
-        Term::Global(_)
+        Term::Global(_, ..)
         | Term::TypeCon(_)
         | Term::Ctor(_)
         | Term::Meta(_)
@@ -588,7 +588,7 @@ pub(crate) fn children(
         Term::Const(written, value) => todo.extend([written, value]),
         Term::Cast(parts) | Term::Ap(parts) => terms(parts, todo),
         Term::Var(_)
-        | Term::Global(_)
+        | Term::Global(_, ..)
         | Term::TypeCon(_)
         | Term::Ctor(_)
         | Term::Meta(_)
@@ -654,7 +654,7 @@ fn same_term(store: &TermStore, one: TermId, other: TermId, rec: u32) -> Result<
     let right = store.term(other).ok_or(CoreError::BadId)?;
     Ok(match (left, right) {
         (Term::Var(a), Term::Var(b)) => a == b,
-        (Term::Global(a), Term::Global(b)) => a == b,
+        (Term::Global(a, ..), Term::Global(b, ..)) => a == b,
         (Term::TypeCon(a), Term::TypeCon(b)) => a == b,
         (Term::Ctor(a), Term::Ctor(b)) => a == b,
         (Term::Sort(a, _), Term::Sort(b, _)) => a == b,

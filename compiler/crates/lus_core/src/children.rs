@@ -227,7 +227,6 @@ pub fn each_child<S: Terms + ?Sized>(
     };
     match node {
         Term::Var(_)
-        | Term::Global(_)
         | Term::TypeCon(_)
         | Term::Ctor(_)
         | Term::Meta(_)
@@ -236,6 +235,8 @@ pub fn each_child<S: Terms + ?Sized>(
         | Term::Integer(..)
         | Term::Str(_)
         | Term::Decided(_) => {}
+        // The sorts of an instance, one for each own level (`lang.md` 1.4).
+        Term::Global(_, levels) => terms(out, levels),
         Term::MetaIn(_, args) => terms(out, args),
         Term::Pi(telescope, result, _) | Term::Lam(telescope, result) => {
             let count = telescope_children(store, telescope, 0, out)?;
@@ -360,8 +361,8 @@ fn with_children(
 ) -> Result<Term, CoreError> {
     let mut next = || parts.next().ok_or(CoreError::Malformed);
     Ok(match node {
+        Term::Global(id, levels) => Term::Global(id, terms_with(store, levels.len(), &mut next)?),
         Term::Var(_)
-        | Term::Global(_)
         | Term::TypeCon(_)
         | Term::Ctor(_)
         | Term::Meta(_)
@@ -549,7 +550,7 @@ pub fn running_parts<S: Terms + ?Sized>(
     let terms = |range, held: bool| store.terms(range).iter().map(move |&part| (part, held));
     Ok(match node {
         Term::Var(_)
-        | Term::Global(_)
+        | Term::Global(_, ..)
         | Term::TypeCon(_)
         | Term::Ctor(_)
         | Term::Meta(_)

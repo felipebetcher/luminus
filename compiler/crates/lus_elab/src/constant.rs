@@ -209,7 +209,7 @@ fn cast_value<'r>(ctx: &Ctx<'_, 'r>, form: TermId) -> TermId {
             break;
         };
         match (store.term(head), store.terms(args)) {
-            (Some(Term::Global(id)), [_, _, _, _, value, _]) if id == cast => at = *value,
+            (Some(Term::Global(id, ..)), [_, _, _, _, value, _]) if id == cast => at = *value,
             _ => break,
         }
     }
@@ -407,7 +407,7 @@ fn is_value_form<'r>(ctx: &Ctx<'_, 'r>, term: TermId) -> bool {
                 | Term::Str(_)
                 | Term::Lam(..)
                 | Term::Ctor(_)
-                | Term::Global(_)
+                | Term::Global(_, ..)
         )
     )
 }
@@ -794,7 +794,7 @@ fn calls_a_checker_function<'r>(ctx: &Ctx<'_, 'r>, term: TermId) -> bool {
     let Some(Term::App(head, _)) = store.term(term) else {
         return false;
     };
-    matches!(store.term(head), Some(Term::Global(global)) if ctx.cx().signature().runs_in_checker(global))
+    matches!(store.term(head), Some(Term::Global(global, ..)) if ctx.cx().signature().runs_in_checker(global))
 }
 
 /// The term of an argument a key was given, as the node that holds it says.
@@ -821,7 +821,7 @@ fn is_key_form<'r>(ctx: &mut Ctx<'_, 'r>, term: TermId) -> Elab<'r, bool> {
             | Term::Nat(_)
             | Term::Str(_)
             | Term::Lam(..)
-            | Term::Global(_)
+            | Term::Global(_, ..)
             | Term::Ctor(_)
             | Term::TypeCon(_)
             | Term::Sort(..)
@@ -881,7 +881,7 @@ fn repeats_written<'r>(ctx: &mut Ctx<'_, 'r>, term: TermId) -> Elab<'r, TermId> 
         Term::App(head, args) => {
             let args = ctx.cx().store().terms(args).to_vec();
             match ctx.cx().store().term(head) {
-                Some(Term::Global(id)) if id == replicate => {
+                Some(Term::Global(id, ..)) if id == replicate => {
                     let [elem, count, item] = args.as_slice() else {
                         return Ok(term);
                     };

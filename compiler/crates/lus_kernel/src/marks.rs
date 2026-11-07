@@ -1117,7 +1117,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
             Some(
                 Term::Var(_)
                 | Term::Proj(..)
-                | Term::Global(_)
+                | Term::Global(_, ..)
                 | Term::Tuple(..)
                 | Term::Decided(_)
                 | Term::Ctor(_)
@@ -1242,7 +1242,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
                 // anything else is taken apart by a binding first.
                 Root::Other => Err(self.refuse(at, Why::Malformed)),
             },
-            Term::Global(id) => {
+            Term::Global(id, ..) => {
                 self.mention(id, at)?;
                 Ok(Flow::empty())
             }
@@ -1491,7 +1491,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
             return Err(self.refuse(at, Why::Arity));
         }
         let mut flow = match store.term(fun) {
-            Some(Term::Global(id)) => {
+            Some(Term::Global(id, ..)) => {
                 let fun_at = self.origin(fun);
                 self.mention(id, fun_at)?;
                 Flow::empty()
@@ -2317,7 +2317,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
                     fields.reverse();
                     return Ok(Root::Path(lvl, fields));
                 }
-                Some(Term::Global(id)) => return Ok(Root::Global(id)),
+                Some(Term::Global(id, ..)) => return Ok(Root::Global(id)),
                 _ => return Ok(Root::Other),
             }
         }

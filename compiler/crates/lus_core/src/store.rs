@@ -1235,13 +1235,16 @@ impl TermStore {
             let mut copied = term;
             match term {
                 Term::Var(_)
-                | Term::Global(_)
                 | Term::TypeCon(_)
                 | Term::Ctor(_)
                 | Term::Meta(_)
                 | Term::Sort(..)
                 | Term::Integer(..)
                 | Term::Str(_) => {}
+                Term::Global(id, list) => {
+                    let held = self.reach_list(list, false, reached, delta, &mut todo);
+                    copied = Term::Global(id, held.unwrap_or(list));
+                }
                 Term::Nat(at) => {
                     if let Some(value) = self.nat(at) {
                         delta.nats.push((at, value.clone()));
@@ -2100,7 +2103,8 @@ fn leaf_slot(term: Term, origin: Origin) -> Option<(usize, usize)> {
     }
     let (kind, number) = match term {
         Term::Var(ix) => (0, ix.0),
-        Term::Global(id) => (1, id.index()),
+        // A mention at an instance is no leaf: it holds its sorts.
+        Term::Global(id, levels) if levels.is_empty() => (1, id.index()),
         Term::Ctor(id) => (2, id.index()),
         Term::TypeCon(id) => (3, id.index()),
         _ => return None,
@@ -2117,7 +2121,7 @@ fn node_hash(term: Term, origin: Origin) -> u64 {
     let range = |range: Range<TermId>| pair(range.start, range.len);
     let (variant, first, second): (u64, u64, u64) = match term {
         Term::Var(ix) => (0, ix.0.into(), 0),
-        Term::Global(id) => (1, id.index().into(), 0),
+        Term::Global(id, levels) => (1, id.index().into(), range(levels)),
         Term::TypeCon(id) => (2, id.index().into(), 0),
         Term::Ctor(id) => (3, id.index().into(), 0),
         Term::Meta(id) => (4, id.index().into(), 0),
@@ -2324,7 +2328,7 @@ mod tests {
     #[test]
     fn a_call_or_a_list_the_checker_made_is_shared_by_its_terms() {
         let mut store = TermStore::new();
-        let head = store.add(Term::Global(GlobalId::new(0)), Origin::CHECKER);
+        let head = store.add(Term::global(GlobalId::new(0)), Origin::CHECKER);
         let arg = store.add(Term::Var(Ix(0)), Origin::CHECKER);
         let first = store.add_terms(&[arg]);
         let call = store.add(Term::App(head, first), Origin::CHECKER);
@@ -2348,7 +2352,7 @@ mod tests {
     #[test]
     fn a_call_taken_back_or_cut_is_not_given_out_again() {
         let mut store = TermStore::new();
-        let head = store.add(Term::Global(GlobalId::new(0)), Origin::CHECKER);
+        let head = store.add(Term::global(GlobalId::new(0)), Origin::CHECKER);
         let arg = store.add(Term::Var(Ix(0)), Origin::CHECKER);
         let mark = store.mark();
         let args = store.add_terms(&[arg]);

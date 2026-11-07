@@ -43,7 +43,7 @@ use crate::top::Elaboration;
 
 /// The version of the bytes of what the cache keeps. It is part of the
 /// identity of the compiler, which names the store, so no row repeats it.
-const VERSION: u32 = 20;
+const VERSION: u32 = 21;
 
 /// Whether two verdicts of the kernel, each in its bytes with the map that
 /// moves its ids into one run, say the same of that run.
@@ -177,14 +177,8 @@ fn entry_refs(entry: &mut Entry) -> Vec<&mut Ref> {
         for global in &mut whole.globals {
             refs.extend(global.cell.as_mut().map(|(_, _, access)| access));
             refs.extend(global.device.as_mut());
-            for scheme in [&mut global.scheme, &mut global.mention]
-                .into_iter()
-                .flatten()
-            {
+            if let Some(scheme) = &mut global.marks.scheme {
                 scheme.refs(&mut refs);
-            }
-            if let Some(instance) = &mut global.instance {
-                instance.refs(&mut refs);
             }
             if let Some(((_, ty), (_, body))) = &mut global.shapes {
                 refs.extend(ty.iter_mut());
@@ -1608,49 +1602,58 @@ pub(crate) struct GlobalOut {
     kind: lus_core::signature::GlobalKind,
     /// Whether it is the global of the statement's item.
     of_item: bool,
-    ghost: bool,
-    checker: bool,
-    variadic: Option<u32>,
-    c_symbol: Option<String>,
-    action: bool,
-    compile: lus_core::signature::Compile,
-    objective: Option<bool>,
+    /// What the signature says of it beside its declaration.
+    marks: MarksOut,
     /// Its cell of static memory: the places of the type and the value, and
     /// the global of its access.
     cell: Option<(u32, u32, Ref)>,
     /// The global of its device.
     device: Option<Ref>,
-    /// Its scheme of levels, as a definition polymorphic in them.
-    scheme: Option<SchemeOut>,
-    /// The scheme its mentions are read under.
-    mention: Option<SchemeOut>,
-    /// What it is a copy of at levels of its own.
-    instance: Option<InstanceOut>,
     /// The shape of its type and what a read of its body finds, each with
     /// what it names: a run that takes the statement reads them off this.
     shapes: Option<(KeptShape, KeptShape)>,
 }
 
-/// A scheme of levels (`lus_core::instance::Scheme`) with what it names by
-/// reference: its levels and the copies it makes.
+/// The record of what the signature says of a global beside its declaration
+/// (`lus_core::signature::GlobalMarks`), whole, with its C symbol by its text
+/// and its scheme by reference. The module it is defined in is a number of
+/// the run, which the run that takes the statement gives it.
+#[derive(Clone, Debug)]
+pub(crate) struct MarksOut {
+    ghost: bool,
+    runs_in_checker: bool,
+    variadic: Option<u32>,
+    c_symbol: Option<String>,
+    action: bool,
+    lemma: bool,
+    compile: lus_core::signature::Compile,
+    objective: Option<bool>,
+    scheme: Option<SchemeOut>,
+}
+
+lus_image::image_struct!(MarksOut {
+    ghost,
+    runs_in_checker,
+    variadic,
+    c_symbol,
+    action,
+    lemma,
+    compile,
+    objective,
+    scheme
+});
+
+/// A scheme of levels (`lus_core::instance::Scheme`) with its levels by
+/// reference, and whether a mention of its global stands at new levels at
+/// each typing rather than at the instance it writes.
 #[derive(Clone, Debug)]
 pub(crate) struct SchemeOut {
     own: Vec<Ref>,
     edges: Vec<(Ref, Ref, bool)>,
-    inner: Vec<Ref>,
+    fresh: bool,
 }
 
-lus_image::image_struct!(SchemeOut { own, edges, inner });
-
-/// What a copy at levels of its own is a copy of
-/// (`lus_core::instance::Instance`), by reference.
-#[derive(Clone, Debug)]
-pub(crate) struct InstanceOut {
-    base: Ref,
-    levels: Vec<(Ref, Ref)>,
-}
-
-lus_image::image_struct!(InstanceOut { base, levels });
+lus_image::image_struct!(SchemeOut { own, edges, fresh });
 
 impl SchemeOut {
     /// Every reference it holds, to change.
@@ -1660,7 +1663,6 @@ impl SchemeOut {
             refs.push(from);
             refs.push(to);
         }
-        refs.extend(self.inner.iter_mut());
     }
 
     /// The scheme by the ids of this run.
@@ -1682,11 +1684,10 @@ impl SchemeOut {
                 .map(|level| id(level).map(LevelId::new))
                 .collect::<Option<_>>()?,
             edges,
-            inner: self
-                .inner
-                .iter()
-                .map(|copy| id(copy).map(GlobalId::new))
-                .collect::<Option<_>>()?,
+            mention: match self.fresh {
+                true => lus_core::instance::Mention::Fresh,
+                false => lus_core::instance::Mention::Instance,
+            },
         })
     }
 
@@ -1710,58 +1711,7 @@ impl SchemeOut {
                 .map(|level| reference(Outside::Level(*level)))
                 .collect::<Option<_>>()?,
             edges,
-            inner: scheme
-                .inner
-                .iter()
-                .map(|copy| reference(Outside::Global(*copy)))
-                .collect::<Option<_>>()?,
-        })
-    }
-}
-
-impl InstanceOut {
-    /// Every reference it holds, to change.
-    fn refs<'a>(&'a mut self, refs: &mut Vec<&'a mut Ref>) {
-        refs.push(&mut self.base);
-        for (from, to) in &mut self.levels {
-            refs.push(from);
-            refs.push(to);
-        }
-    }
-
-    /// The instance by the ids of this run.
-    fn resolved(
-        &self,
-        binding: &slots::Binding,
-        starts: [u32; 4],
-        limits: [u32; 4],
-    ) -> Option<lus_core::instance::Instance> {
-        let id = |reference| resolved(binding, starts, limits, reference);
-        let mut levels = Vec::with_capacity(self.levels.len());
-        for (from, to) in &self.levels {
-            levels.push((LevelId::new(id(from)?), LevelId::new(id(to)?)));
-        }
-        Some(lus_core::instance::Instance {
-            base: GlobalId::new(id(&self.base)?),
-            levels,
-        })
-    }
-
-    /// The instance by reference, as `reference` names what it holds.
-    fn of(
-        instance: &lus_core::instance::Instance,
-        reference: &mut dyn FnMut(Outside) -> Option<Ref>,
-    ) -> Option<InstanceOut> {
-        let mut levels = Vec::with_capacity(instance.levels.len());
-        for &(from, to) in &instance.levels {
-            levels.push((
-                reference(Outside::Level(from))?,
-                reference(Outside::Level(to))?,
-            ));
-        }
-        Some(InstanceOut {
-            base: reference(Outside::Global(instance.base))?,
-            levels,
+            fresh: scheme.mention == lus_core::instance::Mention::Fresh,
         })
     }
 }
@@ -1776,18 +1726,9 @@ lus_image::image_struct!(GlobalOut {
     unfold,
     kind,
     of_item,
-    ghost,
-    checker,
-    variadic,
-    c_symbol,
-    action,
-    compile,
-    objective,
+    marks,
     cell,
     device,
-    scheme,
-    mention,
-    instance,
     shapes
 });
 
@@ -2120,18 +2061,9 @@ struct HeldGlobal {
     id: GlobalId,
     decl: lus_core::signature::GlobalDecl,
     of_item: bool,
-    ghost: bool,
-    checker: bool,
-    variadic: Option<u32>,
-    c_symbol: Option<lus_core::ids::Name>,
-    action: bool,
-    compile: lus_core::signature::Compile,
-    objective: Option<bool>,
+    marks: lus_core::signature::GlobalMarks,
     cell: Option<lus_core::signature::StaticCell>,
     device: Option<GlobalId>,
-    scheme: Option<lus_core::instance::Scheme>,
-    mention: Option<lus_core::instance::Scheme>,
-    instance: Option<lus_core::instance::Instance>,
 }
 
 /// Where the time of the cache went in a run.
@@ -3190,11 +3122,7 @@ fn apply_whole(
             Some(scheme) => scheme.resolved(binding, starts, limits).map(Some),
             None => Some(None),
         };
-        let instance = match &made.instance {
-            Some(instance) => Some(instance.resolved(binding, starts, limits)?),
-            None => None,
-        };
-        levels_of.push((scheme(&made.scheme)?, scheme(&made.mention)?, instance));
+        levels_of.push(scheme(&made.marks.scheme)?);
     }
     let mut knowns = Vec::with_capacity(whole.knowns.len());
     for (known, reference) in &whole.knowns {
@@ -3246,7 +3174,7 @@ fn apply_whole(
             made.kind,
         );
         let id = ctx
-            .declare_global_as(made.of_item.then_some(item), decl, Some(made.action))
+            .declare_global_as(made.of_item.then_some(item), decl, Some(made.marks.action))
             .ok()?;
         if id.index() != globals + count_of(at) {
             return None;
@@ -3254,24 +3182,23 @@ fn apply_whole(
         if made.of_item {
             item_global = Some((id, name));
         }
+        let c_symbol = made.marks.c_symbol.as_deref().map(|text| ctx.made_name(text));
         let signature = ctx.cx_mut().signature_mut();
-        if made.ghost {
-            signature.set_ghost(id).ok()?;
-        }
-        if made.checker {
-            signature.set_runs_in_checker(id).ok()?;
-        }
-        if let Some(fixed) = made.variadic {
-            signature.set_variadic(id, fixed).ok()?;
-        }
-        signature.set_compile(id, made.compile).ok()?;
-        if let Some(answer) = made.objective {
-            signature.set_objective(id, answer);
-        }
-        if let Some(symbol) = &made.c_symbol {
-            let symbol = ctx.made_name(symbol);
-            ctx.cx_mut().signature_mut().set_c_symbol(id, symbol).ok()?;
-        }
+        // The record is the one the statement left, in the module of this
+        // run.
+        let marks = lus_core::signature::GlobalMarks {
+            ghost: made.marks.ghost,
+            module: signature.marks_of(id)?.module,
+            runs_in_checker: made.marks.runs_in_checker,
+            variadic: made.marks.variadic,
+            c_symbol,
+            action: made.marks.action,
+            lemma: made.marks.lemma,
+            compile: made.marks.compile,
+            objective: made.marks.objective,
+            scheme: levels_of.get(at)?.clone(),
+        };
+        signature.set_marks(id, marks).ok()?;
     }
     for (at, access) in cells {
         let made = whole.globals.get(at)?;
@@ -3291,20 +3218,6 @@ fn apply_whole(
             .signature_mut()
             .set_device(GlobalId::new(globals + count_of(at)), GlobalId::new(device))
             .ok()?;
-    }
-    // What the end of the statement read of its levels (`lang.md` 1.4).
-    for (at, (scheme, mention, instance)) in levels_of.into_iter().enumerate() {
-        let id = GlobalId::new(globals + count_of(at));
-        let signature = ctx.cx_mut().signature_mut();
-        if let Some(scheme) = scheme {
-            signature.set_scheme(id, scheme);
-        }
-        if let Some(scheme) = mention {
-            signature.set_mention_scheme(id, scheme);
-        }
-        if let Some(instance) = instance {
-            signature.set_instance(id, instance);
-        }
     }
     // A name of the table is noted where the statement noted it: the name
     // of a type or constructor as its type is made, from the definition
@@ -3500,18 +3413,9 @@ fn record_whole(
             id,
             decl,
             of_item: of == Some(item),
-            ghost: signature.is_ghost(id),
-            checker: signature.runs_in_checker(id),
-            variadic: signature.variadic(id),
-            c_symbol: signature.c_symbol(id),
-            action: signature.is_action(id),
-            compile: signature.compile(id),
-            objective: signature.objective_by_name(id),
+            marks: signature.marks_of(id).cloned().unwrap_or_default(),
             cell: signature.static_cell(id).copied(),
             device: signature.device_of(id),
-            scheme: signature.scheme(id).cloned(),
-            mention: signature.mention_scheme(id).cloned(),
-            instance: signature.instance(id).cloned(),
         });
     }
     read_set::resume(was);
@@ -5110,19 +5014,12 @@ fn entry_of(
                 )?),
                 None => None,
             };
-            let (scheme, mention, instance) = {
-                let mut named = |outside| reference(&mut recorder, ctx, starts, ends, outside);
-                let mut scheme_of = |scheme: &Option<lus_core::instance::Scheme>| match scheme {
-                    Some(scheme) => SchemeOut::of(scheme, &mut named).map(Some),
-                    None => Some(None),
-                };
-                let scheme = scheme_of(&global.scheme)?;
-                let mention = scheme_of(&global.mention)?;
-                let instance = match &global.instance {
-                    Some(instance) => Some(InstanceOut::of(instance, &mut named)?),
-                    None => None,
-                };
-                (scheme, mention, instance)
+            let scheme = match &global.marks.scheme {
+                Some(scheme) => {
+                    let mut named = |outside| reference(&mut recorder, ctx, starts, ends, outside);
+                    Some(SchemeOut::of(scheme, &mut named)?)
+                }
+                None => None,
             };
             globals.push(GlobalOut {
                 name: ctx.text_of(global.decl.name),
@@ -5131,18 +5028,19 @@ fn entry_of(
                 unfold: global.decl.unfold,
                 kind: global.decl.kind,
                 of_item: global.of_item,
-                ghost: global.ghost,
-                checker: global.checker,
-                variadic: global.variadic,
-                c_symbol: global.c_symbol.map(|name| ctx.text_of(name)),
-                action: global.action,
-                compile: global.compile,
-                objective: global.objective,
+                marks: MarksOut {
+                    ghost: global.marks.ghost,
+                    runs_in_checker: global.marks.runs_in_checker,
+                    variadic: global.marks.variadic,
+                    c_symbol: global.marks.c_symbol.map(|name| ctx.text_of(name)),
+                    action: global.marks.action,
+                    lemma: global.marks.lemma,
+                    compile: global.marks.compile,
+                    objective: global.marks.objective,
+                    scheme,
+                },
                 cell,
                 device,
-                scheme,
-                mention,
-                instance,
                 shapes,
             });
         }

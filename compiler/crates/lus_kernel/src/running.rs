@@ -137,7 +137,7 @@ pub(crate) fn mentions<S: Terms>(
                     found.outside.insert(outer - 1 - level);
                 }
             }
-            Term::Global(id) => {
+            Term::Global(id, ..) => {
                 found.globals.insert(id);
             }
             Term::App(head, args) => {
@@ -149,7 +149,7 @@ pub(crate) fn mentions<S: Terms>(
                     if erased.get(place).copied().unwrap_or(false) {
                         continue;
                     }
-                    if builds && matches!(store.term(arg), Some(Term::Global(_))) {
+                    if builds && matches!(store.term(arg), Some(Term::Global(_, ..))) {
                         continue;
                     }
                     todo.push((arg, scope.clone()));
@@ -208,7 +208,7 @@ pub(crate) fn mentions<S: Terms>(
             }
             Term::Tuple(_, fields) => {
                 for &field in store.terms(fields) {
-                    if !matches!(store.term(field), Some(Term::Global(_))) {
+                    if !matches!(store.term(field), Some(Term::Global(_, ..))) {
                         todo.push((field, scope.clone()));
                     }
                 }
@@ -220,7 +220,7 @@ pub(crate) fn mentions<S: Terms>(
                 // boxed)`, is a mention of `boxed` where it stands.
                 if closed_path(kernel, at) {
                     let value = eval(kernel, &Env::new(), at)?;
-                    if let ValueKind::Global(id, spine) = whnf(kernel, &value)?.kind()
+                    if let ValueKind::Global(id, spine, ..) = whnf(kernel, &value)?.kind()
                         && spine.is_empty()
                     {
                         found.globals.insert(*id);
@@ -282,7 +282,7 @@ fn closed_path<S: Terms>(kernel: &Kernel<'_, S>, term: TermId) -> bool {
     loop {
         match kernel.store.term(at) {
             Some(Term::Proj(base, _, _)) => at = base,
-            Some(Term::Global(_)) => return true,
+            Some(Term::Global(_, ..)) => return true,
             _ => return false,
         }
     }
@@ -350,7 +350,9 @@ fn in_code<S: Terms>(kernel: &Kernel<'_, S>, value: TermId) -> bool {
         return false;
     };
     match store.term(head) {
-        Some(Term::Global(id)) => kernel.is_action(id) || crate::listed_endless(kernel.info, id),
+        Some(Term::Global(id, ..)) => {
+            kernel.is_action(id) || crate::listed_endless(kernel.info, id)
+        }
         Some(Term::Var(_) | Term::Proj(..) | Term::App(..)) => true,
         _ => false,
     }
@@ -370,7 +372,7 @@ fn erased_args<S: Terms>(
     let store = kernel.store;
     let telescope = match store.term(head) {
         Some(Term::TypeCon(_) | Term::Decided(_)) => return Ok(vec![true; count]),
-        Some(Term::Global(id)) => {
+        Some(Term::Global(id, ..)) => {
             let Some(decl) = kernel.signature.global(id).copied() else {
                 return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
             };

@@ -489,7 +489,7 @@ fn global_edges<'r>(ctx: &Ctx<'_, 'r>, ids: &[GlobalId]) -> Vec<Vec<usize>> {
             let mut out = BTreeSet::new();
             if let Some(body) = body {
                 for term in nodes(ctx.cx(), body) {
-                    if let Term::Global(other) = term
+                    if let Term::Global(other, ..) = term
                         && let Some(at) = places.get(&other.index())
                     {
                         out.insert(*at);
@@ -562,7 +562,7 @@ fn type_cons_in<'r>(ctx: &Ctx<'_, 'r>, term: TermId, globals: (u32, u32)) -> BTr
                 Term::TypeCon(id) => {
                     out.insert(id);
                 }
-                Term::Global(id) => {
+                Term::Global(id, ..) => {
                     if !(globals.0..globals.1).contains(&id.index()) || !seen.insert(id.index()) {
                         continue;
                     }

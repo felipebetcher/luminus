@@ -624,7 +624,7 @@ fn stuck_calls_of_one_global(
     ]);
     // The call is built as a value, since its arguments are metas.
     let add = run.p.add;
-    let head = run.cx.store_mut().add(Term::Global(add), Origin::CHECKER);
+    let head = run.cx.store_mut().add(Term::global(add), Origin::CHECKER);
     let head = ok(eval(&run.cx, &Env::empty(), head));
     let call = ok(apply(&run.cx, head, args));
     (run, left_meta, right_meta, call, right)
@@ -705,7 +705,7 @@ fn a_failure_among_the_equations_of_the_step_stands_where_the_step_stood() {
         Value::Nat(region.nat(0u32.into())),
     ]);
     let add = run.p.add;
-    let head = run.cx.store_mut().add(Term::Global(add), Origin::CHECKER);
+    let head = run.cx.store_mut().add(Term::global(add), Origin::CHECKER);
     let head = ok(eval(&run.cx, &Env::empty(), head));
     let left = ok(apply(&run.cx, head, args));
     run.assert_unify_at(STEP, &["a", "b"], &left, &right);

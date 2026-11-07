@@ -1148,8 +1148,8 @@ fn given<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, bool> {
     let host = builtins.global(Known::EffectsHost);
     let mask = builtins.global(Known::InvariantMask);
     Ok(match ctx.force(ty)? {
-        Value::Rigid(Head::Global(id), _)
-        | Value::Unfold(lus_core::value::UnfoldHead::Global(id), _, _) => {
+        Value::Rigid(Head::Global(id, ..), _)
+        | Value::Unfold(lus_core::value::UnfoldHead::Global(id, ..), _, _) => {
             Some(id) == host || Some(id) == mask
         }
         _ => false,
@@ -2234,7 +2234,7 @@ fn gives_a_future<'r>(ctx: &mut Ctx<'_, 'r>, src: &Ast, expr: ExprId) -> bool {
     // A marked former is named by the global of its definition.
     match head {
         Some(Term::TypeCon(id)) => id == future,
-        Some(Term::Global(id)) => {
+        Some(Term::Global(id, ..)) => {
             ctx.item_of_global(id)
                 .and_then(|item| ctx.type_of_item(item))
                 == Some(future)
@@ -3722,7 +3722,7 @@ fn slots_by_callee<'r>(
             continue;
         };
         let slot = match store.term(machine) {
-            Some(Term::Global(id)) => *first.entry(id).or_insert(*at),
+            Some(Term::Global(id, ..)) => *first.entry(id).or_insert(*at),
             _ => *at,
         };
         slots.insert(*at, slot);
@@ -8636,7 +8636,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
                     },
                 }
             }
-            Term::Integer(..) | Term::Str(_) | Term::Global(_) | Term::Ctor(_) => true,
+            Term::Integer(..) | Term::Str(_) | Term::Global(_, ..) | Term::Ctor(_) => true,
             Term::Const(..) => true,
             Term::Proj(base, _, _) => {
                 self.computes_nothing(seen, held, keys, base, depth, rec + 1)?
@@ -8668,7 +8668,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
                 .signature()
                 .type_con(id)
                 .is_some_and(|decl| decl.class == Some(lus_core::ids::Class::Zero)),
-            Some(Term::Global(id)) => {
+            Some(Term::Global(id, ..)) => {
                 let Some(decl) = cx.signature().global(id) else {
                     return false;
                 };
@@ -8763,7 +8763,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
                     Some(Term::App(head, _)) => head,
                     _ => base,
                 };
-                let Some(Term::Global(id)) = store.term(base) else {
+                let Some(Term::Global(id, ..)) = store.term(base) else {
                     return false;
                 };
                 if !globals.insert(id) {
@@ -8814,7 +8814,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
                     .into_iter()
                     .any(|one| self.holds_a_type_in(one, formers, globals, rec + 1))
             }
-            Some(Term::Global(id)) => {
+            Some(Term::Global(id, ..)) => {
                 if !globals.insert(id) {
                     return false;
                 }
@@ -8857,7 +8857,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         // by, a function to the type: the same equation.
         let is_eq = |head: TermId| match store.term(head) {
             Some(Term::TypeCon(id)) => builtins.type_con(Known::PreludeEq) == Some(id),
-            Some(Term::Global(id)) => cx
+            Some(Term::Global(id, ..)) => cx
                 .signature()
                 .global(id)
                 .and_then(|decl| {
@@ -8882,7 +8882,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
                 // An equation of two addresses, as `index` gives of the
                 // address of a cell (`lang.md` 2.5, 3.2).
                 let address = |head: TermId| {
-                    matches!(store.term(head), Some(Term::Global(found))
+                    matches!(store.term(head), Some(Term::Global(found, ..))
                         if Some(found) == builtins.global(Known::MemoryRef))
                 };
                 match over {
@@ -8894,8 +8894,8 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
                     _ => false,
                 }
             }
-            Some(Term::Global(id)) if builtins.global(Known::PreludeLe) == Some(id) => true,
-            Some(Term::Global(_)) => self.declared_zero(ty),
+            Some(Term::Global(id, ..)) if builtins.global(Known::PreludeLe) == Some(id) => true,
+            Some(Term::Global(_, ..)) => self.declared_zero(ty),
             _ => false,
         }
     }
@@ -9802,7 +9802,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         match store.term(ty) {
             Some(Term::Array(..)) => return true,
             Some(Term::App(head, _))
-                if matches!(store.term(head), Some(Term::Global(found))
+                if matches!(store.term(head), Some(Term::Global(found, ..))
                     if Some(found) == cx.signature().builtins().global(Known::MemoryRef)) =>
             {
                 return false;

@@ -307,7 +307,7 @@ fn named_cast<S: Terms>(
         return Ok(None);
     }
     let head = crate::eval::whnf_to(kernel, value, &[cast, cast_with])?;
-    let ValueKind::Global(id, spine) = head.kind() else {
+    let ValueKind::Global(id, spine, ..) = head.kind() else {
         return Ok(None);
     };
     let [Elim::App(args)] = spine.as_slice() else {
@@ -340,6 +340,7 @@ fn named_cast<S: Terms>(
     Ok(Some(Value::new(ValueKind::Global(
         *id,
         few![Elim::App(args)],
+        None,
     ))))
 }
 
@@ -397,12 +398,16 @@ fn named_cells<S: Terms>(
         return Ok(None);
     };
     let call = |function: GlobalId, args: Vec<Value>| {
-        Value::new(ValueKind::Global(function, few![Elim::App(args.into())]))
+        Value::new(ValueKind::Global(
+            function,
+            few![Elim::App(args.into())],
+            None,
+        ))
     };
     let head = crate::eval::whnf_to(kernel, value, &[Some(replicate), Some(contents)])?;
     let of = match head.kind() {
         // `[e; n]`: each cell is the full content of `e`.
-        ValueKind::Global(id, spine) if *id == replicate => match spine.as_slice() {
+        ValueKind::Global(id, spine, ..) if *id == replicate => match spine.as_slice() {
             [Elim::App(args)] => match args.as_slice() {
                 [of, count, item] => {
                     if !conv(kernel, cx.depth(), of, elem)? {
@@ -579,6 +584,7 @@ pub(crate) fn array_content<S: Terms>(
             let long = Value::new(ValueKind::Global(
                 length,
                 few![Elim::App(few![cell, items])],
+                None,
             ));
             length_decided(kernel, cx, &long, len)? || {
                 let same = nat_type(kernel, at)
@@ -957,9 +963,9 @@ fn held_by_name_at<S: Terms>(
     let mut value = value.clone();
     loop {
         if crate::eval::names_constant(kernel, &value)?
-            && let ValueKind::Global(id, spine) = value.kind()
+            && let ValueKind::Global(id, spine, instance) = value.kind()
         {
-            let ty = crate::eval::declared_type(kernel, *id, Origin::CHECKER)?;
+            let ty = crate::eval::type_at(kernel, *id, instance, Origin::CHECKER)?;
             if !matches!(
                 class::class_of(kernel, cx, &ty)?,
                 Class4::One | Class4::Many
@@ -967,7 +973,7 @@ fn held_by_name_at<S: Terms>(
                 return Ok(None);
             }
             return Ok(Some(Named {
-                base: Value::new(ValueKind::Global(*id, Few::new())),
+                base: Value::new(ValueKind::Global(*id, Few::new(), instance.clone())),
                 spine: spine.clone(),
                 ty: Some(ty),
             }));
@@ -1016,7 +1022,7 @@ fn given_values<S: Terms>(
     cx: &Context,
     value: &Value,
 ) -> Result<Option<Named>, Refusal> {
-    let ValueKind::Global(id, spine) = value.kind() else {
+    let ValueKind::Global(id, spine, instance) = value.kind() else {
         return Ok(None);
     };
     let Some((Elim::App(args), fields)) = spine.split_first() else {
@@ -1028,7 +1034,7 @@ fn given_values<S: Terms>(
     if class::kind_of_global(kernel, *id, Origin::CHECKER)? != Some(Kind::Runs) {
         return Ok(None);
     }
-    let ty = crate::eval::declared_type(kernel, *id, Origin::CHECKER)?;
+    let ty = crate::eval::type_at(kernel, *id, instance, Origin::CHECKER)?;
     let ty = whnf(kernel, &ty)?;
     let ValueKind::Pi(telescope, closure, _) = ty.kind() else {
         return Ok(None);
@@ -1069,7 +1075,11 @@ fn given_values<S: Terms>(
     }
     let result = crate::eval::open(kernel, closure, &earlier, Origin::CHECKER)?;
     Ok(Some(Named {
-        base: Value::new(ValueKind::Global(*id, few![Elim::App(args.clone())])),
+        base: Value::new(ValueKind::Global(
+            *id,
+            few![Elim::App(args.clone())],
+            instance.clone(),
+        )),
         spine: fields.iter().cloned().collect(),
         ty: Some(result),
     }))
@@ -1082,5 +1092,5 @@ fn is_integer_type<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<b
         return Ok(false);
     };
     let normal = whnf(kernel, ty)?;
-    Ok(matches!(normal.kind(), ValueKind::Global(id, _) if *id == integer))
+    Ok(matches!(normal.kind(), ValueKind::Global(id, _, ..) if *id == integer))
 }

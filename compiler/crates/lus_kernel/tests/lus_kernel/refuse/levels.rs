@@ -2,6 +2,10 @@
 //! a strict step (`lang.md` 1.4). `Type` used as a value of `Type` at level
 //! `k` gives a step from its own level up to `k`.
 
+use lus_core::ids::{GlobalId, LevelId, TermId};
+use lus_core::instance::{Mention, Scheme};
+use lus_core::signature::GlobalKind;
+use lus_core::term::Term;
 use lus_kernel::Why;
 
 use crate::fixture::{Case, Fx};
@@ -69,64 +73,178 @@ fn two_definitions_whose_levels_only_go_up_pass() {
     two_definitions(false).accepted();
 }
 
-/// What the body of the copy in [`a_copy`] is.
-enum Body {
-    /// `Type@l2`: the body of `T` at the levels the copy says.
-    Renamed,
-    /// A variable: no copy of the body of `T`.
-    Another,
-    /// `Type@m`, at a level the copy does not rename `l` to.
-    Elsewhere,
-}
-
-/// `T: Type@k = Type@l;` and a copy of it at `k2` and `l2`, used as a value
-/// of `T`: `U: T = Copy;`. The copy is checked as a definition at its own
-/// levels, and is also `T` at the levels it says (`lang.md` 1.4), since
-/// conversion takes the two as one head once those levels are equal. So a
-/// body that is no copy of `T`'s, or a sort at another level than the one
-/// the copy renames its level to, is refused before its levels are read.
-fn a_copy(body: Body) -> Case {
-    let mut fx = Fx::new();
+/// `T: Type@k = Type@l;` with the scheme `l < k`, read at own levels or at
+/// an instance written on the mention (`lang.md` 1.4).
+fn polymorphic(fx: &mut Fx) -> (GlobalId, LevelId, LevelId) {
     let k = fx.b.level();
     let l = fx.b.level();
     let ty = fx.sort_at(k);
-    let base_body = fx.sort_at(l);
-    let t = fx.define("T", ty, base_body, true);
-    let k2 = fx.b.level();
-    let l2 = fx.b.level();
-    let copy_ty = fx.sort_at(k2);
-    let copy_body = match body {
-        Body::Renamed => fx.sort_at(l2),
-        Body::Another => fx.var(0),
-        Body::Elsewhere => {
-            let m = fx.b.level();
-            fx.sort_at(m)
-        }
-    };
-    let copy_body = fx.here(copy_body);
-    let copy = fx.define("T", copy_ty, copy_body, true);
-    fx.b.signature.set_instance(
-        copy,
-        lus_core::instance::Instance {
-            base: t,
-            levels: vec![(k, k2), (l, l2)],
+    let body = fx.sort_at(l);
+    let t = fx.define("T", ty, body, true);
+    fx.b.signature.set_scheme(
+        t,
+        Scheme {
+            own: vec![k, l],
+            edges: vec![(l, k, true)],
+            mention: Mention::Instance,
         },
     );
+    (t, k, l)
+}
+
+/// A mention of `global` that writes the instance `levels`.
+fn at_instance(fx: &mut Fx, global: GlobalId, levels: &[LevelId]) -> TermId {
+    let sorts: Vec<TermId> = levels.iter().map(|&level| fx.sort_at(level)).collect();
+    let instance = fx.b.store.add_terms(&sorts);
+    fx.b.add(Term::Global(global, instance))
+}
+
+/// `W: T = T;`: `T` unfolds to `Type@l`, and `T` is a value of `Type@k`, so
+/// the body asks `k <= l` against `l < k`. At own levels that is a cycle; at
+/// two instances, `W: T.{k1, l1} = T.{k2, l2}`, it asks `k2 <= l1` only.
+fn a_value_of_itself(instances: bool) -> Case {
+    let mut fx = Fx::new();
+    let (t, _, _) = polymorphic(&mut fx);
+    let (ty, body) = if instances {
+        let levels: Vec<LevelId> = (0..4).map(|_| fx.b.level()).collect();
+        (
+            at_instance(&mut fx, t, &levels[..2]),
+            at_instance(&mut fx, t, &levels[2..]),
+        )
+    } else {
+        (fx.b.global(t), fx.b.global(t))
+    };
+    let body = fx.here(body);
+    let w = fx.define("W", ty, body, true);
     let info = fx.info();
-    fx.case(info, copy)
+    fx.case(info, w)
 }
 
 #[test]
-fn a_copy_that_is_its_definition_but_for_levels_passes() {
-    a_copy(Body::Renamed).accepted();
+fn a_definition_at_two_instances_is_a_value_of_itself() {
+    a_value_of_itself(true).accepted();
 }
 
 #[test]
-fn a_copy_with_another_body_is_refused() {
-    a_copy(Body::Another).refused(Why::Copy);
+fn a_definition_at_its_own_levels_is_no_value_of_itself() {
+    a_value_of_itself(false).refused_for(Why::Universe);
+}
+
+/// What the instance of `T` in [`an_instance`] names.
+enum Places {
+    /// The levels of the scheme the checker read.
+    Own,
+    /// A level the scheme says is own, which an earlier global names.
+    Earlier,
+    /// Levels of a global with no scheme.
+    NoScheme,
+}
+
+/// `U: Type@m = T.{k2, l2};`. The kernel reads the places of an instance off
+/// the checker's scheme and takes each as an own level of its own reading
+/// of the scheme: a level an earlier global names was made in an earlier
+/// statement, and a global with no scheme takes no instance.
+fn an_instance(places: Places) -> Case {
+    let mut fx = Fx::new();
+    let earlier = fx.b.level();
+    if matches!(places, Places::Earlier) {
+        let above = fx.b.level();
+        let ty = fx.sort_at(above);
+        let body = fx.sort_at(earlier);
+        let _ = fx.define("O", ty, body, true);
+    }
+    let (t, k, l) = polymorphic(&mut fx);
+    match places {
+        Places::Own => {}
+        Places::Earlier => {
+            let ty = fx.sort_at(k);
+            let body = fx.sort_at(earlier);
+            let named = fx.define("S", ty, body, true);
+            fx.b.signature.set_scheme(
+                named,
+                Scheme {
+                    own: vec![earlier, k],
+                    edges: vec![(earlier, k, true)],
+                    mention: Mention::Instance,
+                },
+            );
+            let levels = [fx.b.level(), fx.b.level()];
+            let m = fx.b.level();
+            let ty = fx.sort_at(m);
+            let body = at_instance(&mut fx, named, &levels);
+            let body = fx.here(body);
+            let u = fx.define("U", ty, body, true);
+            let info = fx.info();
+            return fx.case(info, u);
+        }
+        Places::NoScheme => {
+            let _ = (k, l);
+        }
+    }
+    let target = match places {
+        Places::NoScheme => {
+            let k0 = fx.b.level();
+            let ty = fx.sort_at(k0);
+            let body = fx.sort_at(l);
+            fx.define("N", ty, body, true)
+        }
+        _ => t,
+    };
+    let levels = [fx.b.level(), fx.b.level()];
+    let m = fx.b.level();
+    let ty = fx.sort_at(m);
+    let body = at_instance(&mut fx, target, &levels);
+    let body = fx.here(body);
+    let u = fx.define("U", ty, body, true);
+    let info = fx.info();
+    fx.case(info, u)
 }
 
 #[test]
-fn a_copy_with_a_sort_at_a_level_it_does_not_rename_to_is_refused() {
-    a_copy(Body::Elsewhere).refused(Why::Copy);
+fn an_instance_of_own_levels_passes() {
+    an_instance(Places::Own).accepted();
+}
+
+#[test]
+fn an_instance_of_a_level_an_earlier_global_names_is_refused() {
+    an_instance(Places::Earlier).refused(Why::Instance);
+}
+
+#[test]
+fn an_instance_of_a_global_with_no_scheme_is_refused() {
+    an_instance(Places::NoScheme).refused(Why::Instance);
+}
+
+/// `O: Type@o2 = Type@o; P: Type@o = Type@x;`, an `external E: Type@o`, and
+/// `U: Type@x = E;` against `U: Type@o = E;`. A mention of an `external`
+/// stands at new levels only for the levels its statement made (`lang.md`
+/// 1.4): `o` is a level of `O`, one at every mention, so `U` asks `o <= x`
+/// against `x < o`.
+fn an_external_at_an_earlier_level(broken: bool) -> Case {
+    let mut fx = Fx::new();
+    let (o, o2, x) = (fx.b.level(), fx.b.level(), fx.b.level());
+    let ty = fx.sort_at(o2);
+    let body = fx.sort_at(o);
+    let _ = fx.define("O", ty, body, true);
+    let ty = fx.sort_at(o);
+    let body = fx.sort_at(x);
+    let _ = fx.define("P", ty, body, true);
+    let ty = fx.sort_at(o);
+    let e = fx.declare("E", ty, None, GlobalKind::Extern, true);
+    let ty = if broken { fx.sort_at(x) } else { fx.sort_at(o) };
+    let body = fx.b.global(e);
+    let body = fx.here(body);
+    let u = fx.define("U", ty, body, true);
+    let info = fx.info();
+    fx.case(info, u)
+}
+
+#[test]
+fn an_external_at_a_level_an_earlier_global_made_keeps_it() {
+    an_external_at_an_earlier_level(true).refused_for(Why::Universe);
+}
+
+#[test]
+fn an_external_at_a_level_an_earlier_global_made_fits_above_it() {
+    an_external_at_an_earlier_level(false).accepted();
 }

@@ -355,7 +355,7 @@ impl<'r> Walk<'_, 'r> {
         // The callee is a global, or the definition a field of an instance
         // holds (`lang.md` 4.7).
         let callee = match self.cx.store().term(fun).ok_or(CoreError::BadId)? {
-            Term::Global(id) => Some(id),
+            Term::Global(id, ..) => Some(id),
             Term::Var(_) | Term::Proj(..) => {
                 callee_global(self.cx, eval_at(self.cx, &scope.here, fun, rec)?, rec)?
             }
@@ -560,8 +560,8 @@ fn key_form<'r>(cx: &Cx<'r>, value: &Value<'r>, rec: u32) -> Result<Option<KeyFo
     let next = rec.saturating_add(1);
     // The name of a definition is held as it is written, and not as the
     // function it unfolds to.
-    if let Value::Unfold(UnfoldHead::Global(id), spine, _) | Value::Rigid(Head::Global(id), spine) =
-        value
+    if let Value::Unfold(UnfoldHead::Global(id, ..), spine, _)
+    | Value::Rigid(Head::Global(id, ..), spine) = value
         && spine.is_empty()
     {
         return Ok(Some(KeyForm::Global(*id)));

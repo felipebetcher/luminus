@@ -263,7 +263,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
     fn follows(&mut self, ty: &Value) -> Result<bool, Refusal> {
         let builtins = lus_core::signature::Signature::builtins(self.kernel.signature);
         let ty = whnf(self.kernel, ty)?;
-        let ValueKind::Global(id, spine) = ty.kind() else {
+        let ValueKind::Global(id, spine, ..) = ty.kind() else {
             return Ok(false);
         };
         if Some(*id) != builtins.global(Known::InvariantOpened) {
@@ -291,7 +291,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
     fn cells_of(&mut self, ty: &Value) -> Result<Option<Value>, Refusal> {
         let builtins = lus_core::signature::Signature::builtins(self.kernel.signature);
         let ty = whnf(self.kernel, ty)?;
-        let ValueKind::Global(id, spine) = ty.kind() else {
+        let ValueKind::Global(id, spine, ..) = ty.kind() else {
             return Ok(None);
         };
         if Some(*id) != builtins.global(Known::InvariantOpened) {
@@ -490,7 +490,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
             Term::Meta(_) | Term::MetaIn(..) => Err(self.refuse(at, Why::Meta)),
             // A name, a literal, a type and a proof run nothing.
             Term::Var(_)
-            | Term::Global(_)
+            | Term::Global(_, ..)
             | Term::TypeCon(_)
             | Term::Ctor(_)
             | Term::Sort(..)
@@ -703,7 +703,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
             }
             Some(Term::TypeCon(_) | Term::Decided(_)) => return Ok(()),
             Some(Term::Ctor(_)) => return self.built(cx, fun, &args, scale, state, at),
-            Some(Term::Global(_)) => {}
+            Some(Term::Global(_, ..)) => {}
             _ => self.walk(cx, fun, scale, state)?,
         }
         let (telescope, closure, kind) = self.head(cx, fun, at)?;
@@ -768,7 +768,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
         if kind == Kind::Runs && (before.open() || state.open()) {
             let builtins = self.kernel.signature.builtins();
             let callee = match store.term(fun) {
-                Some(Term::Global(id)) => Some(id),
+                Some(Term::Global(id, ..)) => Some(id),
                 _ => None,
             };
             let sequential = callee.is_some()
@@ -821,7 +821,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
                 Some(local) => local.ty.clone(),
                 None => return Err(self.refuse(at, Why::Malformed)),
             },
-            Some(Term::Global(id)) => match self.kernel.signature.global(id) {
+            Some(Term::Global(id, ..)) => match self.kernel.signature.global(id) {
                 Some(decl) => eval(self.kernel, &Env::new(), decl.ty)?,
                 None => return Err(self.refuse(at, Why::Malformed)),
             },
@@ -829,7 +829,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
             _ => typing::type_of(self.kernel, cx, fun)?,
         };
         let kind = match store.term(fun) {
-            Some(Term::Global(id)) => action::kind_of(self.kernel, id, &ty)?,
+            Some(Term::Global(id, ..)) => action::kind_of(self.kernel, id, &ty)?,
             Some(Term::Lam(..) | Term::Fix(_)) if self.tracked.contains(&fun) => Kind::Tracked,
             Some(Term::Lam(..) | Term::Fix(_)) => Kind::Runs,
             _ => class::kind_of_function(self.kernel, cx, &ty)?.unwrap_or(Kind::Runs),

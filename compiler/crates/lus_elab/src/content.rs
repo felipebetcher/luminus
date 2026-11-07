@@ -26,7 +26,7 @@ fn builtin<'r, X>(found: Option<X>) -> Elab<'r, X> {
 
 /// A global applied to values, evaluated.
 fn apply<'r>(ctx: &mut Ctx<'_, 'r>, global: GlobalId, args: &[Value<'r>]) -> Elab<'r, Value<'r>> {
-    let head = ctx.add(Term::Global(global), Origin::CHECKER);
+    let head = ctx.add(Term::global(global), Origin::CHECKER);
     let mut terms = Vec::with_capacity(args.len());
     for arg in args {
         terms.push(ctx.quote(arg)?);
@@ -166,8 +166,8 @@ fn written_cells<'r>(
         let list = *list;
         seen = lus_core::eval::force_at_with(ctx.cx(), list, 0, Unfolding::No)?;
     }
-    let (Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _)) =
-        &seen
+    let (Value::Rigid(Head::Global(id, ..), spine)
+    | Value::Unfold(UnfoldHead::Global(id, ..), spine, _)) = &seen
     else {
         return Ok(None);
     };
@@ -262,8 +262,8 @@ fn named_cast<'r>(
 ) -> Elab<'r, Option<Value<'r>>> {
     let builtins = *ctx.cx().signature().builtins();
     let seen = lus_core::eval::force_at_with(ctx.cx(), *value, 0, Unfolding::No)?;
-    let (Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _)) =
-        &seen
+    let (Value::Rigid(Head::Global(id, ..), spine)
+    | Value::Unfold(UnfoldHead::Global(id, ..), spine, _)) = &seen
     else {
         return Ok(None);
     };
@@ -313,8 +313,8 @@ fn named_cells<'r>(
     let builtins = *ctx.cx().signature().builtins();
     // A repeat is read as it is written, before it unfolds.
     let seen = lus_core::eval::force_at_with(ctx.cx(), *value, 0, Unfolding::No)?;
-    if let Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _) =
-        &seen
+    if let Value::Rigid(Head::Global(id, ..), spine)
+    | Value::Unfold(UnfoldHead::Global(id, ..), spine, _) = &seen
         && builtins.global(Known::PreludeReplicate) == Some(*id)
         && let [Elim::App(args)] = spine.as_slice()
         && let [of, count, item] = args.as_ref()
@@ -588,7 +588,7 @@ pub fn contents_term<'r>(
             .builtins()
             .global(Known::PreludeContents),
     )?;
-    let head = ctx.add(Term::Global(id), origin);
+    let head = ctx.add(Term::global(id), origin);
     let elem = ctx.quote(elem)?;
     let range = ctx.cx_mut().store_mut().add_terms(&[elem, items]);
     Ok(ctx.add(Term::App(head, range), origin))

@@ -666,7 +666,7 @@ mod tests {
                 continue;
             }
             if matches!(cx.store().term(decl.ty), Some(Term::Sort(..))) {
-                types.push(cx.store_mut().add(Term::Global(id), Origin::CHECKER));
+                types.push(cx.store_mut().add(Term::global(id), Origin::CHECKER));
             }
         }
         let kernel = lus_kernel::layouts(cx.store(), cx.signature(), &info, &types);

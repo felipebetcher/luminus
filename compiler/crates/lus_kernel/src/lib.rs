@@ -31,7 +31,6 @@ pub mod formation;
 pub mod forms;
 pub mod fx;
 pub mod held;
-pub mod instance;
 pub mod integers;
 pub mod level;
 mod linear;
@@ -116,9 +115,10 @@ pub enum Why {
     Reading(reading::Differs),
     /// The universe levels form a cycle through a strict step (`lang.md` 1.4).
     Universe,
-    /// A definition at levels of its own is not the definition it is a copy
-    /// of with other levels (`lang.md` 1.4).
-    Copy,
+    /// A mention writes an instance that is no instance of its global: it
+    /// has no scheme of its own levels, or another number of them
+    /// (`lang.md` 1.4).
+    Instance,
     /// A type former is mentioned where it is not strictly positive, or a
     /// parameter is used against its entry in the table of positive
     /// parameters (`lang.md` 2.4). It names the constructor and its field.
@@ -293,7 +293,7 @@ impl fmt::Display for Why {
                  found for"
             }
             Why::Universe => "the universe levels form a cycle",
-            Why::Copy => "a copy at other levels is not the definition it copies",
+            Why::Instance => "the levels a mention writes are no instance of its global",
             Why::Positivity { .. } => "a type is mentioned where it is not strictly positive",
             Why::Recursion => "a recursive call or a loop call breaks the rules of recursion",
             Why::Ending(_) => "the table of what may not end is wrong for this definition",
@@ -1116,21 +1116,24 @@ impl Checking {
         let mut runs: BTreeMap<GlobalId, verdict::Runs> = BTreeMap::new();
         let refusals = &mut self.refusals;
         let refused = |refusals: &[Refusal], id: GlobalId| refusals.iter().any(|r| r.global == id);
+        level::note_names(&mut kernel, globals);
+        let typing_order = level::typing_order(&kernel, globals);
         // Typing comes first for every global: the rules of recursion of a
         // cycle read what typing learned in the branches of every member of
         // it.
-        for &id in globals {
+        for &id in &typing_order {
             if let Some(&at) = taken_at.get(&id) {
                 if let Some(take) = taking.get_mut(at) {
+                    // The scheme is read off the constraints the typing
+                    // left, as off a typing run now.
+                    let first = kernel.levels.constraints().len();
+                    let made = kernel.levels.nodes();
                     take.typed(&mut kernel.levels, id);
+                    level::note_scheme(&mut kernel, id, first, made);
                 }
                 continue;
             }
             if refused(refusals, id) {
-                continue;
-            }
-            if let Err(refusal) = instance::check(&kernel, id) {
-                refusals.push(refusal);
                 continue;
             }
             let first = kernel.levels.constraints().len();
@@ -1526,7 +1529,7 @@ fn mentions_of<S: Terms>(store: &S, signature: &Signature, terms: Vec<TermId>) -
             continue;
         };
         match term {
-            Term::Global(global) => {
+            Term::Global(global, ..) => {
                 found.globals.insert(global);
             }
             Term::TypeCon(type_con) => {
@@ -1695,7 +1698,7 @@ mod tests {
             Why::Tagged,
             Why::Claim,
             Why::ClaimField,
-            Why::Copy,
+            Why::Instance,
         ];
         let mut counted = 0;
         for why in &all {
@@ -1747,7 +1750,7 @@ mod tests {
                 | Why::Tagged
                 | Why::Claim
                 | Why::ClaimField
-                | Why::Copy => 1,
+                | Why::Instance => 1,
             };
         }
         assert_eq!(counted, 48);

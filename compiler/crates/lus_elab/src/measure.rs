@@ -45,8 +45,8 @@ pub struct Built {
 pub fn one<'r>(ctx: &mut Ctx<'_, 'r>, value: TermId, loc: Loc, origin: Origin) -> Elab<'r, Built> {
     let nat = nat_type(ctx, loc)?;
     let ty = ctx.add(Term::TypeCon(nat), origin);
-    let less = ctx.add(Term::Global(lt(ctx, loc)?), origin);
-    let all = ctx.add(Term::Global(wf_nat(ctx, loc)?), origin);
+    let less = ctx.add(Term::global(lt(ctx, loc)?), origin);
+    let all = ctx.add(Term::global(wf_nat(ctx, loc)?), origin);
     let fuel = accessible(ctx, ty, less, value, loc, origin)?;
     Ok(Built {
         ty,
@@ -77,7 +77,7 @@ pub fn first_fuel<'r>(
     // The core writes every argument, the implicit ones too (`lang.md` 2.3).
     let global = wf_nat(ctx, loc)?;
     let args = [at_firsts];
-    let head = ctx.add(Term::Global(global), origin);
+    let head = ctx.add(Term::global(global), origin);
     let term = applied(ctx, head, &args, origin);
     let ty = result_of(ctx, global, &args)?;
     Ok((term, ty))

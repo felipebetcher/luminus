@@ -126,9 +126,8 @@ pub fn filled_of<'r>(
     };
     // `Filled` is a definition, so the goal is read as it is written.
     let (id, spine) = match force_at_with(cx, *ty, rec, Unfolding::No)? {
-        Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _) => {
-            (id, spine)
-        }
+        Value::Rigid(Head::Global(id, ..), spine)
+        | Value::Unfold(UnfoldHead::Global(id, ..), spine, _) => (id, spine),
         _ => return Ok(None),
     };
     if id != former {
@@ -264,7 +263,7 @@ fn by_computation<'r>(
     else {
         return Ok(None);
     };
-    let head = crate::eval::global_value(cx, filled)?;
+    let head = crate::eval::global_value(cx, filled, crate::value::Levels::empty())?;
     let goal = crate::eval::apply(cx, head, cx.region().run([*ty, *value]))?;
     let Value::TypeCon(id, args) = force_at(cx, goal, 0)? else {
         return Ok(None);
@@ -430,7 +429,7 @@ impl<'r> Types<'_, 'r> {
                 self.formers.pop();
                 Ok(found)
             }
-            Value::Rigid(Head::Global(id), spine) => {
+            Value::Rigid(Head::Global(id, ..), spine) => {
                 let args: &[Value] = match spine.as_slice() {
                     [] => &[],
                     [Elim::App(args)] => args,
@@ -556,7 +555,8 @@ pub fn in_hand<'r>(
         }
         // A call of a function that runs, given values, gives values
         // (`lang.md` 2.10).
-        Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _)
+        Value::Rigid(Head::Global(id, levels), spine)
+        | Value::Unfold(UnfoldHead::Global(id, levels), spine, _)
             if matches!(spine.first(), Some(Elim::App(_))) =>
         {
             let Some(Elim::App(args)) = spine.first() else {
@@ -566,7 +566,8 @@ pub fn in_hand<'r>(
                 return Ok(false);
             };
             let call = Spine::one(Elim::App(*args));
-            let base = crate::eval::apply_spine(cx, crate::eval::global_value(cx, id)?, call, rec)?;
+            let head = crate::eval::global_value(cx, id, levels)?;
+            let base = crate::eval::apply_spine(cx, head, call, rec)?;
             (
                 base,
                 Spine::of(cx.region(), spine.get(1..).unwrap_or_default()),
@@ -575,11 +576,12 @@ pub fn in_hand<'r>(
         }
         // A type keeps the name of a constant, and the name is a value in
         // hand that is closed (`lang.md` 2.10).
-        Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _) => {
+        Value::Rigid(Head::Global(id, levels), spine)
+        | Value::Unfold(UnfoldHead::Global(id, levels), spine, _) => {
             let Some(ty) = constant_type(cx, id, rec)? else {
                 return Ok(false);
             };
-            (crate::eval::global_value(cx, id)?, spine, ty)
+            (crate::eval::global_value(cx, id, levels)?, spine, ty)
         }
         _ => return Ok(false),
     };
@@ -875,7 +877,10 @@ impl Steps {
     }
 
     fn call<'r>(region: &'r Region, id: GlobalId, args: Vec<Value<'r>>) -> Value<'r> {
-        Value::Rigid(Head::Global(id), Spine::one(Elim::App(region.run(args))))
+        Value::Rigid(
+            Head::Global(id, crate::region::Thin::empty()),
+            Spine::one(Elim::App(region.run(args))),
+        )
     }
 
     /// `.Unit`, the proof where nothing is asked.
@@ -886,7 +891,8 @@ impl Steps {
     /// `has_array(layout(ty))`, which computes where it is forced.
     fn has_array<'r>(&self, cx: &Cx<'r>, ty: &Value<'r>) -> Result<Value<'r>, CoreError> {
         let layout = Steps::call(cx.region(), self.layout, vec![*ty]);
-        let has_array = crate::eval::global_value(cx, self.has_array)?;
+        let has_array =
+            crate::eval::global_value(cx, self.has_array, crate::value::Levels::empty())?;
         crate::eval::apply(cx, has_array, cx.region().run([layout]))
     }
 }
@@ -964,7 +970,7 @@ impl<'r> Read<'_, 'r> {
             };
             let of = match force_at(self.cx, *of, 0)? {
                 Value::Array(parts) => parts.0,
-                Value::Rigid(Head::Global(id), spine) if array == Some(id) => {
+                Value::Rigid(Head::Global(id, ..), spine) if array == Some(id) => {
                     match spine.as_slice() {
                         [Elim::App(args)] => match &args[..] {
                             [of, _] => *of,
@@ -1103,7 +1109,7 @@ impl<'r> Read<'_, 'r> {
                 let elem = parts.0;
                 self.cells(&elem, *value, Some(ty), &mut 0, next)
             }
-            Value::Rigid(Head::Global(id), spine) => {
+            Value::Rigid(Head::Global(id, ..), spine) => {
                 let args: &[Value] = match spine.as_slice() {
                     [Elim::App(args)] => args,
                     _ => return unwritten(self),

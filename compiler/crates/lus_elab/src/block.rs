@@ -1229,7 +1229,7 @@ pub(crate) fn settled<'r>(
     // A call of a global whose arguments are settled is settled as it is
     // written. Unfolding it would only write its value out, and a content
     // such as `replicate(n, x)` would become a list of `n` cells.
-    if let Value::Unfold(lus_core::value::UnfoldHead::Global(id), spine, _) = ty
+    if let Value::Unfold(lus_core::value::UnfoldHead::Global(id, ..), spine, _) = ty
         && let Some(made) = settled_call(ctx, *id, spine, depth, rec)?
     {
         return Ok(Some(made));
@@ -1249,7 +1249,7 @@ pub(crate) fn settled<'r>(
         Value::Rigid(head, spine) => {
             let below = match head {
                 Head::Var(level) => *level < depth,
-                Head::Global(_) => true,
+                Head::Global(_, ..) => true,
                 _ => false,
             };
             if !below {
@@ -1329,7 +1329,7 @@ fn settled_call<'r>(
     depth: Lvl,
     rec: u32,
 ) -> Elab<'r, Option<Value<'r>>> {
-    let head = ctx.add(Term::Global(id), Origin::CHECKER);
+    let head = ctx.add(Term::global(id), Origin::CHECKER);
     let mut made = ctx.eval(head)?;
     for elim in spine {
         let lus_core::value::Elim::App(list) = elim else {
@@ -1659,8 +1659,8 @@ fn copies<'r>(value: &Value<'r>, depth: Lvl) -> bool {
             *level < depth && spine.is_empty()
         }
         // A top-level definition read whole is a constant.
-        Value::Rigid(lus_core::value::Head::Global(_), spine)
-        | Value::Unfold(lus_core::value::UnfoldHead::Global(_), spine, _) => spine.is_empty(),
+        Value::Rigid(lus_core::value::Head::Global(_, ..), spine)
+        | Value::Unfold(lus_core::value::UnfoldHead::Global(_, ..), spine, _) => spine.is_empty(),
         Value::Integer(..) | Value::Nat(_) | Value::Str(_) => true,
         Value::Sort(..) | Value::TypeCon(..) | Value::Pi(..) | Value::TupleTy(..) => true,
         Value::Ctor(_, items) | Value::Tuple(_, items) => {

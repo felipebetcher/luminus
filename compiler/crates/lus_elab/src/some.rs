@@ -537,7 +537,7 @@ fn former_text<'r>(
             .type_con(id)
             .map(|decl| ctx.text_of(decl.name))
             .unwrap_or_default(),
-        Value::Rigid(Head::Global(id), _) => ctx
+        Value::Rigid(Head::Global(id, ..), _) => ctx
             .cx()
             .signature()
             .global(id)
@@ -562,7 +562,9 @@ pub fn pack_found<'r>(
     };
     let same = match (ctx.force(found)?, value) {
         (Value::TypeCon(one, _), Value::TypeCon(other, _)) => one == other,
-        (Value::Rigid(Head::Global(one), _), Value::Rigid(Head::Global(other), _)) => one == other,
+        (Value::Rigid(Head::Global(one, ..), _), Value::Rigid(Head::Global(other, ..), _)) => {
+            one == other
+        }
         _ => false,
     };
     if !same {
@@ -620,8 +622,8 @@ fn read_off<'r>(
 /// The global a stuck or glued call is a call of, with what waits on it.
 fn global_call<'a, 'r>(value: &'a Value<'r>) -> Option<(GlobalId, &'a Spine<'r>)> {
     match value {
-        Value::Unfold(UnfoldHead::Global(id), spine, _) => Some((*id, spine)),
-        Value::Rigid(Head::Global(id), spine) => Some((*id, spine)),
+        Value::Unfold(UnfoldHead::Global(id, ..), spine, _) => Some((*id, spine)),
+        Value::Rigid(Head::Global(id, ..), spine) => Some((*id, spine)),
         _ => None,
     }
 }
