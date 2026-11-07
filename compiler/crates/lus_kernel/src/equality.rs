@@ -7,12 +7,14 @@
 //! as it stands first, and as what it stands for where that does not tell;
 //! typing reads it so where a proof is called or projected.
 //!
-//! What is not computed this far stays `Equal` as written: two sides one of
-//! which is stuck, a tuple or a constructor one of whose fields has a type
-//! that names an earlier field, two function types, two applications of one
-//! former, and integers, floats, addresses and other declared types but for
-//! two literals that differ. Two values of an integer type stand for the
-//! equality of their numbers.
+//! A field whose type names an earlier field is compared cast along `ap` of
+//! its type over the earlier fields, and two function types and two tuple
+//! types by the types of their binders and fields. What is not computed
+//! this far stays `Equal` as written: two sides one of which is stuck, at a
+//! type of more than one constructor, two applications of one former, and
+//! floats, addresses and other declared types but for two literals that
+//! differ. Two values of an integer type stand for the equality of their
+//! numbers.
 
 use lus_core::store::Terms;
 
@@ -43,6 +45,10 @@ pub(crate) fn is_eq<S: Terms>(kernel: &Kernel<'_, S>, id: TypeConId) -> bool {
 /// what the row that applies reads: the binders of a function type or of a
 /// tuple type, or the `whnf` of the two sides and the fields of their
 /// constructor. Nothing is kept.
+///
+/// # Mirrors
+///
+/// [`lus_core::equality::unfold_eq`], the rows as the checker writes them.
 pub(crate) fn unfolded<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -106,6 +112,10 @@ pub(crate) fn unfolded<S: Terms>(
 /// Whether two equalities, by their arguments, are one of two words and one
 /// of two numbers, `Natural` or `Integer`: the case where their arguments differ and
 /// what they stand for may not (`lang.md` 1.5).
+///
+/// # Cost
+///
+/// A `whnf` of the type each of the two is at, and a look at its head.
 pub(crate) fn words_against_numbers<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     one: &Few<Value>,
@@ -222,13 +232,10 @@ fn types<S: Terms>(
                 binders(kernel, one, Origin::CHECKER)?,
                 binders(kernel, other, Origin::CHECKER)?,
             );
+            // A some-type is a tuple type (`lang.md` 2.13), and against a
+            // plain one it is compared by the rule for tuples.
             if list.len() != other_list.len() {
                 return Ok(empty(kernel));
-            }
-            if crate::forms::is_some_type(kernel, one)?
-                != crate::forms::is_some_type(kernel, other)?
-            {
-                return Ok(None);
             }
             tuples(kernel, id, of, (one, &list), (other, &other_list)).map(Some)
         }
@@ -683,7 +690,9 @@ fn constructors<S: Terms>(
         });
     }
     // A value of a type of one constructor is that constructor of its
-    // projections, by eta (`lang.md` 1.5 and 2.10).
+    // projections, by eta, whatever indices it refines: an equality of the
+    // indices is a proof of an `Equal`, of which there is one (`lang.md`
+    // 1.5 and 2.10).
     if mine.is_none() || theirs.is_none() {
         let only = match kernel.signature.type_con(*type_con) {
             Some(owner) => match owner.ctors.as_slice() {

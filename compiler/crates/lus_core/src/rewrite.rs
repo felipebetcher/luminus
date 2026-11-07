@@ -14,7 +14,7 @@
 //! instance of it also computes by the definitions, its parameters split
 //! into constructors, the two results convert.
 
-use std::cell::RefCell;
+use std::sync::Mutex;
 
 use crate::ids::{GlobalId, IdMap, Ix, TermId};
 use crate::library::Known;
@@ -96,123 +96,72 @@ fn head_of(store: &TermStore, term: TermId) -> Option<GlobalId> {
     }
 }
 
-thread_local! {
-    /// The rules of the signature last read, by the head of their left side.
-    static TABLE: RefCell<Table> = RefCell::new(Table::default());
-    /// The rule whose pairs are being checked: it holds there, at the
-    /// smaller instances its pairs compute to, and nowhere else.
-    static CANDIDATE: RefCell<Option<Rule>> = const { RefCell::new(None) };
+/// The rules of a signature by the head of their left side, read off its
+/// globals as the checker asks: a cache the signature holds, emptied where a
+/// type or a body changes, so it never outlives what it read.
+#[derive(Default)]
+pub struct Index(Mutex<Table>);
+
+impl Clone for Index {
+    fn clone(&self) -> Self {
+        Index(Mutex::new(self.table().clone()))
+    }
 }
 
-/// The rules of one signature, read as it grows: the globals below
-/// `scanned` were read, and those of `waiting` state a rule and had no body
-/// yet when they were.
-#[derive(Default)]
+/// The globals below `scanned` were read, and those of `waiting` state a
+/// rule and had no body yet when they were.
+#[derive(Clone, Default)]
 struct Table {
-    address: usize,
     scanned: u32,
     rules: IdMap<GlobalId, Vec<Rule>>,
     waiting: Vec<GlobalId>,
 }
 
-impl Table {
-    /// Reads what the signature gained since the last reading: the globals
-    /// added, and the bodies of those that waited for one.
-    fn update(&mut self, signature: &Signature, store: &TermStore) {
-        let address = signature as *const Signature as usize;
+impl Index {
+    fn table(&self) -> std::sync::MutexGuard<'_, Table> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Empties the cache: the next question reads every global again.
+    ///
+    /// # Cost
+    ///
+    /// The drop of the table.
+    pub(crate) fn forget(&mut self) {
+        *self
+            .0
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Table::default();
+    }
+
+    /// The rules whose left side calls `head`.
+    ///
+    /// # Cost
+    ///
+    /// A read of each global added since the last question, and of each that
+    /// stated a rule and waited for its body; then one look in the table.
+    pub(crate) fn at(&self, signature: &Signature, store: &TermStore, head: GlobalId) -> Vec<Rule> {
+        let mut table = self.table();
         let count = signature.global_count();
-        if self.address != address || count < self.scanned {
-            *self = Table {
-                address,
-                ..Table::default()
-            };
-        }
-        for index in self.scanned..count {
+        for index in table.scanned..count {
             let id = GlobalId::new(index);
             if stated(signature, store, id).is_some() {
-                self.waiting.push(id);
+                table.waiting.push(id);
             }
         }
-        self.scanned = count;
-        let rules = &mut self.rules;
-        self.waiting
-            .retain(|id| match rule_of(signature, store, *id) {
-                Some(rule) => {
-                    rules.entry(rule.head).or_default().push(rule);
-                    false
-                }
-                None => true,
-            });
+        table.scanned = count;
+        let Table { rules, waiting, .. } = &mut *table;
+        waiting.retain(|id| match rule_of(signature, store, *id) {
+            Some(rule) => {
+                rules.entry(rule.head).or_default().push(rule);
+                false
+            }
+            None => true,
+        });
+        rules.get(&head).cloned().unwrap_or_default()
     }
-}
-
-/// Runs `work` with `rule` read as a rule, as the check of its own pairs
-/// needs: an instance of its left side split at a constructor computes to
-/// smaller instances of it, which the rule reads, and termination makes
-/// that an induction.
-///
-/// # Called by
-///
-/// `lus_elab::rewrite::check`.
-pub fn while_checking<T>(rule: Rule, work: impl FnOnce() -> T) -> T {
-    let before = CANDIDATE.with(|slot| slot.borrow_mut().replace(rule));
-    let made = work();
-    CANDIDATE.with(|slot| *slot.borrow_mut() = before);
-    made
-}
-
-/// The rules whose left side calls `head`, below `before` where it is given:
-/// the rules of the definitions checked before the one that asks.
-///
-/// # Cost
-///
-/// One look in a table kept for the signature; a read of each global added
-/// since the last call, and of each that stated a rule and waited for its
-/// body.
-pub fn rules_for(
-    signature: &Signature,
-    store: &TermStore,
-    head: GlobalId,
-    before: Option<GlobalId>,
-) -> Vec<Rule> {
-    TABLE.with(|table| {
-        let mut table = table.borrow_mut();
-        table.update(signature, store);
-        let mut found: Vec<Rule> = table
-            .rules
-            .get(&head)
-            .map(|rules| {
-                rules
-                    .iter()
-                    .filter(|rule| before.is_none_or(|limit| rule.lemma.index() < limit.index()))
-                    .copied()
-                    .collect()
-            })
-            .unwrap_or_default();
-        if let Some(rule) = CANDIDATE.with(|slot| *slot.borrow())
-            && rule.head == head
-            && !found.contains(&rule)
-        {
-            found.push(rule);
-        }
-        found
-    })
-}
-
-/// Whether some rule has its left side at `head`: what a caller asks before
-/// it tries to match.
-///
-/// # Cost
-///
-/// That of [`rules_for`].
-pub fn has_rules(signature: &Signature, store: &TermStore, head: GlobalId) -> bool {
-    let candidate = CANDIDATE.with(|slot| slot.borrow().is_some_and(|rule| rule.head == head));
-    candidate
-        || TABLE.with(|table| {
-            let mut table = table.borrow_mut();
-            table.update(signature, store);
-            table.rules.contains_key(&head)
-        })
 }
 
 /// Why a lemma whose result is `Computes` is no rule.

@@ -12,7 +12,7 @@ use lus_core::term::MatchData;
 
 use crate::eval::{apply, binder_type, binders, eval, open, whnf};
 use crate::typing::{Context, Local, type_of};
-use crate::value::{Value, ValueKind, few};
+use crate::value::{Few, Value, ValueKind, few};
 use crate::{Kernel, Refusal, Why};
 
 /// Whether `id` is the former `Quotient` of the prelude.
@@ -21,6 +21,10 @@ pub(crate) fn is_quotient<S: Terms>(kernel: &Kernel<'_, S>, id: TypeConId) -> bo
 }
 
 /// Whether `id` is `.Class`, the constructor of `Quotient`.
+///
+/// # Cost
+///
+/// One look in the table of the prelude.
 pub(crate) fn is_class<S: Terms>(kernel: &Kernel<'_, S>, id: CtorId) -> bool {
     kernel
         .signature
@@ -33,17 +37,23 @@ pub(crate) fn is_class<S: Terms>(kernel: &Kernel<'_, S>, id: CtorId) -> bool {
 /// scrutinee in weak head normal form (`lang.md` 2.6). Its one branch, with
 /// no catch-all, stands under the field `x` and its hypotheses, which are
 /// proofs and are read as `related`. With `a`,
-/// `b` and `related` fresh, of `T`, `T` and `Related(a, b)`: the type of the
-/// `match` at `.Class(a)` and at `.Class(b)` is one type; where it is a
-/// claim nothing is owed; otherwise the `match` holds a proof whose type is
-/// a function of three parameters, of those three types, to
-/// `Equal(motive(.Class(b)), branch(a), branch(b))`. A `match` on anything
+/// `b` and `related` fresh, of `T`, `T` and `Related(a, b)`: where the type
+/// of the `match` at `.Class(b)` is a claim nothing is owed; otherwise the
+/// `match` holds a proof whose type is a function of three parameters, of
+/// those three types, to `Equal(motive(.Class(b)), branch(a), branch(b))`,
+/// with `branch(a)` cast from the type at `.Class(a)` where the two types
+/// differ. A `match` on anything
 /// else holds no such proof.
 ///
 /// # Cost
 ///
 /// Two evaluations of the motive and of the branch, the type of the proof,
 /// and five conversions.
+///
+/// # Mirrors
+///
+/// [`lus_core::quotient::obligation`], what the checker says a match on a
+/// quotient owes.
 ///
 /// # Called by
 ///
@@ -119,9 +129,7 @@ pub(crate) fn respected<S: Terms>(
     if crate::claims::is_claim(kernel, &inner, &at_b)? {
         return Ok(());
     }
-    if !crate::conv::conv_in(kernel, &inner, &at_a, &at_b)? {
-        return Err(kernel.refuse(at, Why::Mismatch));
-    }
+    let depends = !crate::conv::conv_in(kernel, &inner, &at_a, &at_b)?;
     let Some(proof) = data.respects else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
@@ -138,6 +146,12 @@ pub(crate) fn respected<S: Terms>(
     };
     let one = eval(kernel, &under(&a), branch.body)?;
     let other = eval(kernel, &under(&b), branch.body)?;
+    // Where the type depends on the class, the branch at `a` is cast to the
+    // type at `b` (`lang.md` 2.6). No proof is built: no rule reads one.
+    let one = match depends {
+        false => one,
+        true => Value::new(ValueKind::cast(at_a, at_b.clone(), one, Few::new())),
+    };
     let owed = Value::new(ValueKind::TypeCon(eq, few![at_b, one, other]));
     let held = type_of(kernel, cx, proof)?;
     let held = whnf(kernel, &held)?;

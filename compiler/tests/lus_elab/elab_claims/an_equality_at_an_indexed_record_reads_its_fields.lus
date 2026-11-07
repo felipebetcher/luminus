@@ -1,0 +1,11 @@
+// The row of `Equal` reads a side of a type of one constructor by eta, whatever
+// index the constructor refines (lang.md 1.5): two values of `Box(n)` are equal
+// where their fields are.
+
+Box = type (n: Natural) {
+    Box(item: Natural): Self(item),
+};
+
+same = function (n: Natural, a: Box(n), b: Box(n), equal: a.item == b.item) -> a == b {
+    (item = equal)
+};

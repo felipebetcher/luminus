@@ -222,14 +222,15 @@ fn congruence_needs_the_equation_of_the_arguments() {
     assert_ne!(out.codes, Vec::<String>::new(), "{}", out.text);
 }
 
-/// The family of the cast in the equality of a dependent field is closed
-/// over a value a lambda may not capture, as the casts the checker writes
-/// are: `v` is of a type variable, and the field's type names it. The type
-/// of `h.items` holds that cast, and `k` is bound at it.
+/// The family of the `ap` in the equality of a dependent field names a
+/// value of a type variable: `v`, which the field's type names. It is a
+/// function to a sort, erased with an objective result, so it captures
+/// anything (`lang.md` 1.5, 2.5). The type of `h.items` holds that cast, and
+/// `k` is bound at it.
 #[test]
-fn the_family_of_a_dependent_field_is_closed() {
+fn the_family_of_a_dependent_field_names_a_value_of_a_type_variable() {
     let out = run(&lus_testkit::program!(
-        "the_family_of_a_dependent_field_is_closed"
+        "the_family_of_a_dependent_field_names_a_value_of_a_type_variable"
     ));
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
 }
@@ -267,4 +268,47 @@ fn function_types_of_two_kinds_are_unequal() {
         "function_types_of_two_kinds_are_unequal_2"
     ));
     assert_eq!(out.codes, vec!["LUS2001".to_string()], "{}", out.text);
+}
+
+/// A program that the checker and the kernel accept.
+fn checks(text: &str) {
+    let out = run(text);
+    assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
+    assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
+}
+
+/// A pattern `.Successor(a)` of a rule of computation matches a literal, a
+/// closed `Natural` written with that constructor (`lang.md` 1.5, 2.11).
+#[test]
+fn a_rule_of_computation_matches_a_literal() {
+    checks(&lus_testkit::program!(
+        "a_rule_of_computation_matches_a_literal"
+    ));
+}
+
+/// A proposition of one constructor whose field an index fixes is taken
+/// apart where data is expected (rule 4 of `lang.md` 1.3).
+#[test]
+fn a_proposition_whose_field_an_index_fixes_gives_data() {
+    checks(&lus_testkit::program!(
+        "a_proposition_whose_field_an_index_fixes_gives_data"
+    ));
+}
+
+/// The row of `Equal` reads a side of an indexed record by eta (`lang.md`
+/// 1.5).
+#[test]
+fn an_equality_at_an_indexed_record_reads_its_fields() {
+    checks(&lus_testkit::program!(
+        "an_equality_at_an_indexed_record_reads_its_fields"
+    ));
+}
+
+/// A `match` on a quotient whose type depends on the class owes the branch
+/// at one value cast to the type at the other (`lang.md` 2.6).
+#[test]
+fn a_match_on_a_quotient_whose_type_depends_on_the_class() {
+    checks(&lus_testkit::program!(
+        "a_match_on_a_quotient_whose_type_depends_on_the_class"
+    ));
 }

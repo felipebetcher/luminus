@@ -104,6 +104,32 @@ fn an_erased_lambda_captures_no_fact_of_its_thread() {
     assert!(text.contains("part: In"), "{text}");
 }
 
+/// A lambda that runs captures by the rules for the rest even where it gives
+/// a proposition (`lang.md` 2.5): it acts at the view of the thread that
+/// calls it. `elsewhere` runs `f` on another thread, as `spawn` runs its
+/// function, and with `seen` captured `f` would take the token out of `kept`
+/// there, on a thread that has not seen `v`.
+#[test]
+fn a_lambda_that_runs_and_gives_a_proposition_captures_no_fact_of_its_thread() {
+    let text = fails(
+        "LUS4028",
+        &lus_testkit::program!(
+            "a_lambda_that_runs_and_gives_a_proposition_captures_no_fact_of_its_thread"
+        ),
+    );
+    assert!(text.contains("variable: seen"), "{text}");
+}
+
+/// A lambda is erased by the class of its type, written `ghost function` or
+/// not: `function (n: Natural) -> Fact` is of class `ghost`, and its result
+/// is objective, so it captures `seen` (`lang.md` 2.5).
+#[test]
+fn an_erased_lambda_not_written_ghost_captures_by_its_result() {
+    passes(&lus_testkit::program!(
+        "an_erased_lambda_not_written_ghost_captures_by_its_result"
+    ));
+}
+
 /// A local function is a function value too, and captures none.
 #[test]
 fn a_local_function_captures_no_fact_of_its_thread() {

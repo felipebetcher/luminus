@@ -122,21 +122,6 @@ public congruence_with = function (
     }
 };
 
-public cast_with = function (
-    H: Type,
-    T: function (held: H) -> Type,
-    Family: function (held: H, x: T(held)) -> Type,
-    held: ghost H,
-    from: ghost T(held),
-    to: ghost T(held),
-    value: Family(held, from),
-    equal: from == to,
-) -> Family(held, to) {
-    match equal {
-        .Reflexivity { value }
-    }
-};
-
 // ---- Rules of computation ---------------------------------------------------
 
 // Computes(from, to): `from == to`, stated as a rule of computation. A lemma

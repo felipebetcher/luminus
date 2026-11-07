@@ -103,10 +103,10 @@ public cast = function (
     }
 };
 
-// The same two under a function and a family that take a value as their
-// first binder: what they would capture of the scope around them is given
-// to them (lang.md 2.5). The checker writes these where a family it builds
-// would name what a lambda does not capture (lang.md 3.4).
+// `congruence` under a function that takes a value as its first binder:
+// what it would capture of the scope around it is given to it (lang.md
+// 2.5). The checker writes it where a function it builds would name what a
+// lambda does not capture (lang.md 3.4).
 public congruence_with = function (
     H: Type = _,
     A: function (held: H) -> Type,
@@ -119,21 +119,6 @@ public congruence_with = function (
 ) -> f(held, a) == f(held, b) {
     match equal {
         .Reflexivity { .Reflexivity }
-    }
-};
-
-public cast_with = function (
-    H: Type,
-    T: function (held: H) -> Type,
-    Family: function (held: H, x: T(held)) -> Type,
-    held: ghost H,
-    from: ghost T(held),
-    to: ghost T(held),
-    value: Family(held, from),
-    equal: from == to,
-) -> Family(held, to) {
-    match equal {
-        .Reflexivity { value }
     }
 };
 

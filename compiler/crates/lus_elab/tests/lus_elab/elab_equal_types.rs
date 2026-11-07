@@ -502,20 +502,22 @@ fn a_later_position_that_takes_no_cast_leaves_no_equation_behind() {
     assert!(out.goals().is_empty(), "{:?}", out.goals());
 }
 
-// ---- a family closed over what it would capture ------------------------------
+// ---- a family and what it names ----------------------------------------------
 
 #[test]
-fn a_family_that_names_a_value_of_a_type_variable_takes_it_as_a_binder() {
-    // `item: T` with no `Objective(T)` is no capture (`lang.md` 2.5), so the
-    // family takes it from a tuple and the cast is `cast_with` (3.4).
+fn a_family_names_a_value_of_a_type_variable() {
+    // A family is a function to a type, an erased lambda whose result is
+    // objective, so it mentions `item: T` with no `Objective(T)` (`lang.md`
+    // 2.5, 3.4), and the cast is `cast` along it.
     let out = run(&lus_testkit::program!(
-        "a_family_that_names_a_value_of_a_type_variable_takes_it_as_a_binder"
+        "a_family_names_a_value_of_a_type_variable"
     ));
     assert!(out.is_clean(), "{:#?}", out.shown());
     let body = out.body("probe");
-    assert!(body.contains("cast_with((item'1: T)"), "{body}");
-    assert!(body.contains("Tag(T, held.item, n)"), "{body}");
-    assert!(!body.contains("cast(Natural"), "{body}");
+    assert!(
+        body.contains("cast(Natural, a, b, function (n: Natural) { Tag(T, item, n); }"),
+        "{body}"
+    );
 }
 
 #[test]
@@ -527,33 +529,29 @@ fn a_family_whose_values_are_objective_stays_as_it_is() {
     assert!(out.is_clean(), "{:#?}", out.shown());
     let body = out.body("probe");
     assert!(body.contains("cast(Natural, a, b, "), "{body}");
-    assert!(!body.contains("cast_with("), "{body}");
 }
 
 #[test]
-fn a_family_takes_the_field_it_names_and_not_the_whole_variable() {
-    // `pair.item` is taken alone: the tuple holds the field, and `pair`,
-    // which holds a value of `T` too, is named nowhere in the family.
+fn a_family_names_a_field_of_a_variable() {
+    // `pair.item` is named as the field it is, in the family as anywhere.
     let out = run(&lus_testkit::program!(
-        "a_family_takes_the_field_it_names_and_not_the_whole_variable"
+        "a_family_names_a_field_of_a_variable"
     ));
     assert!(out.is_clean(), "{:#?}", out.shown());
     let body = out.body("probe");
-    assert!(body.contains("cast_with((item: T)"), "{body}");
-    assert!(body.contains("(pair.item)"), "{body}");
+    assert!(body.contains("{ Tag(T, pair.item, n); }"), "{body}");
 }
 
-/// The closed family through the kernel: the tuple is typed, the family is
-/// typed where the tuple stands for its values, and `cast_with` gives it the
-/// tuple.
+/// The family through the kernel: it names a value of a type variable, and
+/// the kernel types it in the scope of the cast.
 #[test]
-fn a_family_closed_over_a_value_checks_in_the_kernel() {
+fn a_family_that_names_a_value_of_a_type_variable_checks_in_the_kernel() {
     let out = std_lib::run(&lus_testkit::program!(
-        "a_family_closed_over_a_value_checks_in_the_kernel"
+        "a_family_that_names_a_value_of_a_type_variable_checks_in_the_kernel"
     ));
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
     assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
-    assert!(out.dump.contains("cast_with("), "{}", out.dump);
+    assert!(out.dump.contains("cast("), "{}", out.dump);
 }
 
 /// A proof the checker writes for a hole is a chain of `congruence`, and the

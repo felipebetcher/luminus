@@ -460,7 +460,7 @@ fn compare_values<S: Terms>(
 }
 
 /// The full comparison of two atoms of a number.
-fn full<S: Terms>(
+pub(crate) fn full<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     depth: Lvl,
     left: &Value,
@@ -472,6 +472,38 @@ fn full<S: Terms>(
 /// `value` read as the branch of the first `match` it waits on that
 /// [`branch_by_its_indices`] takes, with the rest of its spine run on that
 /// branch; `None` where it waits on no such `match`.
+/// The `match` a value waits on last, with its environment and the
+/// proposition its scrutinee proves, where that scrutinee is a proof: the
+/// `match` holds the type of a scrutinee that is one (`lang.md` 1.5).
+/// `None` for any other value.
+///
+/// # Cost
+///
+/// A look at the last elimination, and for a `match` on a proof one
+/// evaluation of the proposition.
+fn on_a_proof<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    value: &Value,
+) -> Result<Option<(MatchId, Env, Value)>, Refusal> {
+    let spine = match value.kind() {
+        ValueKind::Var(_, spine)
+        | ValueKind::Global(_, spine)
+        | ValueKind::Fix(_, _, spine)
+        | ValueKind::Decided(_, spine) => spine,
+        ValueKind::Proof(proof) => &proof.spine,
+        _ => return Ok(None),
+    };
+    let Some(Elim::Match(id, env)) = spine.last() else {
+        return Ok(None);
+    };
+    let (id, env) = (*id, env.clone());
+    let Some(of) = kernel.store.match_data(id).and_then(|data| data.of) else {
+        return Ok(None);
+    };
+    let claim = eval::eval(kernel, &env, of)?;
+    Ok(Some((id, env, claim)))
+}
+
 fn by_its_indices<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     depth: Lvl,
@@ -998,6 +1030,18 @@ fn shapes<S: Terms>(
     mode: Mode,
 ) -> Result<Answer, Refusal> {
     use ValueKind as V;
+    // Two `match`es on proofs of one proposition are told apart by their
+    // motives and branches alone: the two proofs are one value (`lang.md`
+    // 1.5).
+    if let (Some(one), Some(other)) = (on_a_proof(kernel, left)?, on_a_proof(kernel, right)?)
+        && compare(kernel, depth, &one.2, &other.2, mode)? == Answer::Equal
+    {
+        return if one.0 == other.0 {
+            match_envs(kernel, depth, one.0, (&one.1, &other.1), mode)
+        } else {
+            matches(kernel, depth, (one.0, &one.1), (other.0, &other.1), mode)
+        };
+    }
     match (left.kind(), right.kind()) {
         (V::Lam(one, c), V::Lam(other, d)) => {
             let (found, vars, types) = telescopes(kernel, depth, one, other, mode)?;
@@ -1330,7 +1374,8 @@ fn casts<S: Terms>(
 }
 
 /// What `value` is once Cast-Reflexivity drops it, when it is a `cast` whose two
-/// types convert: its value, with what waited on the cast. `None` for any
+/// types convert, or whose target is a proposition: its value, with what
+/// waited on the cast. `None` for any
 /// other value. In the mode that unfolds nothing, two types that only
 /// computing could tell apart leave the cast as it is.
 fn refl<S: Terms>(
@@ -1343,11 +1388,16 @@ fn refl<S: Terms>(
         return Ok(None);
     };
     let (from, to, cast, spine) = (&held.from, &held.to, &held.value, &held.spine);
-    kernel.cache.levels_fixed = kernel.cache.levels_fixed.saturating_add(1);
-    let found = compare(kernel, depth, from, to, mode);
-    kernel.cache.levels_fixed = kernel.cache.levels_fixed.saturating_sub(1);
-    if found? != Answer::Equal {
-        return Ok(None);
+    // Between two propositions a cast is its value, as any proof is
+    // (`lang.md` 1.5).
+    let cx = scope_at(kernel, depth);
+    if !crate::claims::is_claim(kernel, &cx, to)? {
+        kernel.cache.levels_fixed = kernel.cache.levels_fixed.saturating_add(1);
+        let found = compare(kernel, depth, from, to, mode);
+        kernel.cache.levels_fixed = kernel.cache.levels_fixed.saturating_sub(1);
+        if found? != Answer::Equal {
+            return Ok(None);
+        }
     }
     let dropped = eval::replay(kernel, cast.clone(), spine, Origin::CHECKER)?;
     Ok(Some(whnf(kernel, &dropped)?))
@@ -1849,7 +1899,17 @@ fn taken<S: Terms>(
             else {
                 return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
             };
-            for child in children {
+            // The scrutinee of a `match` on a proof, its first part, is no
+            // value it reads: two such `match`es are compared by the
+            // proposition, the motive and the branches (`lang.md` 1.5).
+            let on_a_proof = match node {
+                Term::Match(id) => kernel
+                    .store
+                    .match_data(id)
+                    .is_some_and(|data| data.of.is_some()),
+                _ => false,
+            };
+            for child in children.iter().skip(usize::from(on_a_proof)).copied() {
                 let Some(inner) = kernel.store.term(child.term) else {
                     return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
                 };

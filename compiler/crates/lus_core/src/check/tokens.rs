@@ -1014,10 +1014,7 @@ fn cell_of<'r>(
     let term = cx
         .store_mut()
         .add(Term::TupleTy(telescope, None), Origin::CHECKER);
-    let env = Env::empty().extend(
-        cx.region(),
-        (0..depth.0).map(|level| Value::var(Lvl(level))),
-    );
+    let env = Env::identity(cx.region(), depth);
     let ty = eval_at(cx, &env, term, rec)?;
     Ok(CellType { left_out, ty })
 }

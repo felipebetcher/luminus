@@ -1474,8 +1474,8 @@ fn inductive<'r>(
     };
     // Which constructor proved a claim is no data: a `match` on a proof
     // gives a claim, refutes, or takes apart a claim of at most one
-    // constructor whose fields are claims that do not name it (rule 4 of
-    // `lang.md` 1.3).
+    // constructor whose fields are claims or values its indices fix, that
+    // do not name it (rule 4 of `lang.md` 1.3).
     if shape.of.is_some()
         && (!branches.is_empty() || default_body.is_some())
         && !lus_core::class::taken_apart_anywhere(ctx.cx(), type_con)?
@@ -1678,7 +1678,15 @@ fn as_cast<'r>(
     };
     // The proof the cast is along has no level of its own: `congruence` at a
     // sort would put every motive below one level (`lang.md` 1.4).
-    let equal = crate::bundled::ap_call(ctx, [ty_term, family, from_side, to_side, along], at)?;
+    let equal = ctx.cx_mut().store_mut().add_ap(
+        lus_core::term::ApData {
+            family,
+            left: from_side,
+            right: to_side,
+            eq: along,
+        },
+        at,
+    );
     // The motive at each side, as a binding of the side: no lambda is
     // written in the types, since one would capture what the motive names
     // of the scope (`lang.md` 2.5).

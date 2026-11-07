@@ -450,9 +450,12 @@ position that runs or is tracked is reported at the mention (LUS4002).
    proposition, as an `Accessible` does: the checker computes with it (section 2.14).
    A `match` on a proof of a proposition of more than one constructor gives a
    proof, or refutes with no branch: which constructor proved a proposition is
-   no data. A proposition of at most one constructor, whose fields are propositions
-   that do not name it, is taken apart wherever any value is expected:
-   `Empty` refutes. A proposition of one constructor with a field that is no
+   no data. A proposition of at most one constructor, whose fields are
+   propositions or values that an index of its result fixes, none of which
+   names it, is taken apart wherever any value is expected, as Lean and Rocq
+   eliminate a singleton: `Empty` refutes, and a `match` on a proof of
+   `Equal` gives data, as the cast of section 1.5. Which constructor proved it is no question, and a
+   field an index fixes is the index the type of the proof states. A proposition of one constructor with a field that is no
    proposition is taken apart only where a proof is expected. A field of a proof
    is read only where its type is a proposition, in a type too: two proofs are
    one value, and their fields would be one. Data taken out of a proof is
@@ -781,17 +784,21 @@ A value `e` of a tuple type is convertible with the tuple of its fields,
 index with that constructor applied to its fields, `.C(a = e.a, b = e.b)`,
 where the tuple or the constructor has a field. A quotient is no such
 `type` (below). A type of one constructor
-with no field and no index, or a tuple type of no field, has one value, that
-constructor or that tuple: a value of it is that value wherever conversion
-reads its type, the type it is declared at or the type of the variable it
-is. So `u: Unit` is convertible with `Unit.Unit`.
+with no field, whatever its indices, or a tuple type of no field, has one
+value, that constructor or that tuple: a value of it is that value wherever
+conversion reads its type, the type it is declared at or the type of the
+variable it is. So `u: Unit` is convertible with `Unit.Unit`. At indices the
+constructor does not fix the type has no value, and the rule says nothing
+of a value it does not have.
 
 **Propositions.** Two proofs of one proposition are convertible. Conversion takes two
 applications apart argument by argument, and skips two arguments whose
 binder is declared of a proposition, two fields whose type is a proposition and two
 items of a list of propositions: it reads the declared type, of a former, a
 constructor, a global or a variable of the scope, and never asks which terms
-are proofs. A comparison knows the type of each variable of the scope it is
+are proofs. Two `match`es on proofs of one proposition, `match p { }` and
+`match q { }` among them, are compared by their motives and branches, and
+not by the two proofs: a `match` on a proof holds the proposition it is on. A comparison knows the type of each variable of the scope it is
 made in, and of none other.
 
 **Lemmas.** A function whose result type is a proposition is a **lemma**. A call
@@ -818,11 +825,11 @@ the checker computes from `T` once the head of `T` is known:
 | an integer type `FixedInteger(sign, width)` | `Equal(natural(a), natural(b))` where `sign` is unsigned, and `Equal(integer(a), integer(b))` where it is signed or not known |
 | a tuple type | the tuple of the equalities of the fields, each under the earlier ones |
 | a `type`, `a` and `b` written with one constructor | the tuple of the equalities of its fields, each under the earlier ones |
-| a `type` of one constructor and no index, `a` or `b` not written with it | the same tuple, the side not written with the constructor read through its projections (**Eta**) |
+| a `type` of one constructor, `a` or `b` not written with it | the same tuple, the side not written with the constructor read through its projections (**Eta**), whatever indices the constructor refines |
 | a `type`, `a` and `b` written with two constructors | `Empty` |
 | `Quotient(r, T = U, objective = o)`, `a` and `b` written `.Class(u)` and `.Class(v)` | `Equivalent(r, u, v, T = U, objective = o)`, with the `objective` of the quotient |
 | `Type`: two function types of one kind | the equality of the parameter types, and under it the equality of the result types; `Empty` where they have different counts of parameters |
-| `Type`: two tuple types | the equality of each field type, under the earlier fields cast from one to the other; `Empty` where they have different lengths |
+| `Type`: two tuple types, a some-type among them (section 2.13) | the equality of each field type, under the earlier fields cast from one to the other; `Empty` where they have different lengths |
 | `Type`: two function types of two kinds | `Empty` |
 | `Type`: two different formers, or a former and a function type, neither a proposition | `Empty` |
 | `Type`: two applications of one former | a proposition whose projections give, for each constructor, the equality of the types of its fields, and nothing more |
@@ -840,7 +847,10 @@ is the tuple of `Equal(n, m)` and of the equality of `xs` cast along it with
 `ys`, so `(e, f)` proves it from `e: Equal(n, m)` and `f: Equal(cast(Family =
 function (k: Natural) -> Type { Array(u64, k) }, value = xs, equal = e), ys)`. Where
 `a` or `b` is stuck, `Equal(a, b)` is stuck with it, but at a type of one
-constructor, where the stuck side is read by eta. Two function types are of
+constructor, where the stuck side is read by eta. That holds where the
+constructor refines an index too: the row reads the fields alone, and an
+equality of the indices it would also need is a proof of an `Equal`, of
+which there is one (below). Two function types are of
 one kind where conversion makes them one (section 2.5): a written `ghost
 function` and one whose class, computed, is `ghost`. Where a computed class
 is not known yet, their equality stays as it is written, since an instance
@@ -908,10 +918,8 @@ result is a sort `S`, `a` and `b` of `T`, and `e: Equal(a, b)`, is a proof of
 `Equal(F(a), F(b))` at `S`. It is a primitive with no level of its own: its
 type is read off `F`, and the `Equal` at `S` it proves, as the one a `cast` is
 along, adds no constraint between levels (section 1.4). Only the checker
-writes it, as the proof of each cast it writes. Where `F` would capture a
-value that section 2.5 keeps out of a lambda, it is written over the pair of
-those values and its binder, between the pairs of the values with `a` and
-with `b`, along the pair of `.Reflexivity` and `e`.
+writes it, as the proof of each cast it writes. `F` gives a sort, so it
+mentions anything of its scope (section 2.5).
 
 **Cast-Reflexivity.** Where `A` and `B` are convertible, `cast(A, B, e, x)` is
 convertible with `x`, whatever `e` is. The rule applies once the two types
@@ -978,7 +986,12 @@ the two are compared again. `lhs` is a call of a definition whose arguments
 are patterns: a parameter of the lemma, a constructor or a call of a
 definition applied to patterns, or a literal; every parameter of the lemma
 stands in it, and one that stands twice matches where its two values
-convert. The lemma is the proof, so each reading is a true equation. A rule
+convert. A literal `Natural` matches `.Zero` or `.Successor` of a pattern as
+the constructors it is written with (section 2.11). The lemma is the proof,
+so each reading is a true equation. A rule does not fire in evaluation,
+which would loop on a rule such as commutativity; the readers that meet a
+call where it is stuck, conversion and the procedures of 3.1 and 3.2, read
+it by the rules. A rule
 holds after its lemma, once the lemma is checked, and is refused (LUS2051)
 unless it keeps conversion a decision:
 
@@ -2449,12 +2462,13 @@ stands behind a function value is true at every view, and a function value
 is objective: it goes to another thread in a field, in the state of `spawn`
 or in a content, as it is.
 
-**Capture by the result.** A lambda whose type, given by its place or its
-own, is a function to a proposition, or a `ghost function` to an
-objective result, decided under its binders with the facts in scope, may
-mention any variable of its scope, a fact of the thread included. `Not(P)`
-is `function (proof: P) -> Empty`, a function to a proposition, so a
-refutation captures freely whatever class its type is computed at. A fact of a thread holds at every view above the one it was had
+**Capture by the result.** An erased lambda, one whose type, given by its
+place or its own, is of class `ghost` (section 1.2), written `ghost
+function` or not, whose result is objective, decided under its binders
+with the facts in scope, may mention any variable of its scope, a fact of
+the thread included. A proposition is objective by its sort. `Not(P)` is
+`function (proof: P) -> Empty`, of class `ghost`, so a refutation
+captures freely. A fact of a thread holds at every view above the one it was had
 at (section 4.10), and a value of an objective type is the same at every
 view. So such a function, made at one view, holds at every view: used at
 a view `w`, its argument holds at the join of `w` and the view it was made
@@ -2465,7 +2479,11 @@ result is `Empty`, captures `less: order.Less(a, b)` and anything else
 of the scope. A lambda that runs, a tracked one, a local function, and an
 erased lambda whose result is not objective or not decided capture by the
 rules above: a lambda that gives `In(v)` and captures an `In(v)` is
-LUS4028.
+LUS4028. A lambda that runs captures by those rules even where it gives a
+proposition: it acts at the view of the thread that calls it, so
+`function (n: linear u64, kept: At(Token, v)) -> Done` that captures
+`seen: In(v)` would take the token out of `kept` on a thread that has not
+seen `v`.
 
 A hole that the checker decides inside a lambda mentions what its goal
 mentions and what the hypotheses it holds mention (section 3.1), and nothing
@@ -3011,9 +3029,11 @@ for two related values: a proof of `function (a: T, b: T, related:
 Related(a, b)) -> Equal(R, branch(a), branch(b))`, with `R` its type and
 `branch(a)` the branch at `x = a`. A hypothesis of the branch is a proof,
 which no rule reads (section 1.5), so `related` stands for it there. Where `R`
-is a proposition the `match` owes nothing: two proofs of it are one. Otherwise `R`
-is one type at `.Class(a)` and at `.Class(b)`, or the `match` is an error
-(LUS2050), and the core holds the proof in the `match`. The checker asks for
+is a proposition the `match` owes nothing: two proofs of it are one. Where `R`
+depends on the class, `R(.Class(a))` and `R(.Class(b))` are two types, and
+the `match` owes `Equal(R(.Class(b)), cast(R(.Class(a)), R(.Class(b)), ap(R,
+.Class(a), .Class(b), .Step(related)), branch(a)), branch(b))`, as Lean's
+`Quot.rec` owes. The core holds the proof in the `match`. The checker asks for
 it where the `match` stands: a local of the scope whose type is what is owed
 proves it, as a lemma bound before the `match` does, and otherwise it is a hole
 of that type, decided as any hole is (section 3), whose failure is the error.
@@ -8334,19 +8354,21 @@ tries nothing else: the error is the ordinary mismatch, and the program writes
 the `cast` with its `Family`. `F` is a `type`, a declared former, or a stuck
 call of a type former. Tuple types and function types are compared as they are.
 
-A family the checker writes names nothing of the scope that a lambda does
-not capture (section 2.5). Where it would, the checker takes those values
-out: the family takes first a tuple of them, `function (held: H, x: T(held))
-{ .. }`, and the checker writes `cast_with` of the prelude, which gives the
-family the tuple, in place of `cast`. A value is a variable with the fields
+A family is a function to a type, an erased lambda whose result is
+objective, so it mentions anything of its scope (section 2.5). The function
+of a `congruence` gives a value of any type, and names nothing of the scope
+that a lambda does not capture. Where the function of a `congruence` that a
+move of 4.6 writes, or of a proof the checker writes for a hole or a
+request, would, the checker takes those values out: the function takes
+first a tuple of them, `function (held: H, x: A(held)) { .. }`, and the
+checker writes `congruence_with` of the prelude, which gives the function
+the tuple, in place of `congruence`. A value is a variable with the fields
 taken from it, `vector.items`, not the whole variable. The tuple also takes
-each other value the family names whose type names one it takes, so the
-family is typed where the tuple stands for them, and a decided hole of the
-family that reads one, whole. A value the scope knows to be one taken, by a
-`match` around it or a binding, is written as that one. The function of a
-`congruence` that a move of 4.6 writes, and each `congruence` and `cast` of a proof the
-checker writes for a hole or a request, is closed the same way, with
-`congruence_with`. Both are erased: nothing of them runs.
+each other value the function names whose type names one it takes, so the
+function is typed where the tuple stands for them, and a decided hole of
+the function that reads one, whole. A value the scope knows to be one
+taken, by a `match` around it or a binding, is written as that one. It is
+erased: nothing of it runs.
 `Pointer`, `Array` and `FixedInteger` are formers the checker knows, and each is
 injective: unification takes `Pointer(A)` against `Pointer(B)` apart into one equation,
 and `Array(T, m)` against `Array(U, n)` and `FixedInteger(s, w)` against `FixedInteger(t,
@@ -15030,7 +15052,7 @@ the compiler's.
 
 | File | Contents |
 |---|---|
-| `prelude.lus` | `Unit`, `Empty`, `Not`, `absurd`; `Equal`, `symmetry`, `transitivity`, `congruence`, `cast`, and the forms of the two that the checker writes, `congruence_with` and `cast_with` (section 3.4); `Option`, `Result`, `Decision`, `Maybe`, `Bool`; `NoSize`, `Splits`, `Objective`, `Capturable`, `NoMask`, `depth`; `Natural`, `natural_sum`, `truncated_difference`, `half`, `power_of_two`, `natural_product`, `natural_total_quotient`, `natural_total_remainder`, `natural_difference`, `natural_quotient`, `natural_remainder`, `Bitwise`, `bitwise`, `natural_minimum`, `natural_maximum`, `ones`, `leading_zeros`, `trailing_zeros`, `reverse_digits`, `rotation`, `NaturalLessOrEqual`, `NaturalLess`, `decide_natural_equal`, and the lemmas of the order, `successor_keeps_less_or_equal`, `natural_less_or_equal_is_transitive`, `dropping_successor_keeps_less_or_equal`, `predecessor_keeps_less_or_equal`, `predecessor_keeps_less`, `less_chain_gives_successor_less`, `less_gives_successor_less_or_equal` and `difference_with_successor_is_one_less`, and of the counts of bits, `ones_are_at_most_width`, `leading_zeros_are_below_width` and `trailing_zeros_are_below_width`; `Integer`, `signed_difference`, `integer_negation`, `magnitude` and its law `magnitude_same`, `integer_sum`, `integer_difference`, `integer_product`, `integer_total_quotient`, `integer_total_remainder`, `integer_quotient`, `integer_remainder`, `floored_quotient`, `modulo`, `integer_minimum`, `integer_maximum`, `IntegerLessOrEqual`, `IntegerLess`, `decide_integer_equal`; `Comparison`, `Or`, the traits of operations `Order`, `DecidableOrder`, `PartialOrder`, `DecidableEquality`, `Addition`, `Subtraction`, `Multiplication`, `Division` and `Remainder`, the instances of the table at `Natural` and `Integer`, `order_of_natural` to `remainder_of_integer`, the entries of `decide` at `Natural` and `Integer`, `decide_natural_less`, `decide_natural_less_or_equal`, `decide_integer_less` and `decide_integer_less_or_equal` beside the two of equality, `decide_not`, `decided_is_double_negation`, `InPlaceDecider`, and `Less`, `LessOrEqual`, `sum`, `difference`, `product`, `quotient`, `remainder`, `minimum` and `maximum` (section 4.7); `Accessible`, `every_natural_below_is_accessible`, `every_natural_is_accessible`, `Lexicographic`, `lexicographic_accessible`, `lexicographic_pairs_are_accessible`; `List`, `length`, `append`, `replicate`, `take`, `drop`, `with_last`, `set_nth`, `nth`, and the lemmas of lists, `prepend_same`, `append_with_empty_right_is_itself`, `append_is_associative`, `equal_tails_give_equal_appends`, `append_with_empty_left_is_itself`, `append_prepend_front`, `length_of_append_is_sum_of_lengths`, `appending_one_adds_one_to_length`, `length_of_replicate_is_count`, `length_of_take_is_count`, `length_of_take_is_minimum`, `length_of_drop_is_difference`, `setting_element_keeps_length`, `replicate_splits_at_any_point`, `taking_left_length_gives_left`, `dropping_left_length_gives_right`, `take_then_drop_rebuild_list`, `take_of_replicate_is_shorter_replicate`, `drop_of_replicate_is_shorter_replicate`, `take_past_end_is_whole_list` and `drop_past_end_is_empty`; `Byte`, `Scalar`, `Layout`, `layout`, `size_of`, `align_of`, `Rep`, `ScalarRep`, `rep`, `rep_cells` (section 2.10); `Array`, `Content`, `equal_initialized_give_equal_values`, `array_length`, `AllFull`, `OnSide`, `FilledRep`, `Full`, `full_content_is_initialized_filled_value` (section 4.6), `Filled`, `Solid`, `contents`, `content_at`, `update`, and the lemmas of contents, `update_writes_its_index`, `update_keeps_other_indices`, `append_keeps_left_contents`, `append_shifts_right_contents`, `every_content_of_replicate_is_value`, `contents_hold_initialized_elements`, `take_keeps_contents_below_count`, `drop_shifts_contents_by_count`, `update_keeps_length`, `contents_keep_length`, `update_inside_items_sets_element`, `writing_next_cell_appends_item` and `writing_next_spare_cell_appends_item`; the thirteen lemmas of the content of a piece of an array (section 2.10), `take_of_longer_take_is_take`, `drop_of_take_is_take_of_drop`, `drop_twice_is_drop_of_sum`, `drop_one_more_is_drop_of_successor`, `drop_at_index_starts_with_its_content`, `one_cell_at_index_is_its_content`, `three_pieces_rebuild_list`, `pieces_around_cell_rebuild_list`, `pieces_around_new_value_are_update`, `update_after_cell_moves_into_pieces`, `writing_own_content_changes_nothing`, `second_update_overwrites_first` and `equal_contents_give_equal_arrays`; the steps of `Filled` (section 3.1), `either`, `either_no_gives_both_no`, `has_array`, `representation_without_array_is_filled`, `value_without_array_is_filled`, `type_without_array_is_solid`, `held`, `FilledCells`, `prepend_keeps_cells_filled`, `append_keeps_cells_filled`, `contents_of_solid_type_are_filled`, `replicate_of_filled_is_filled`, `take_keeps_cells_filled`, `drop_keeps_cells_filled`, `update_with_filled_keeps_cells_filled` and `content_of_filled_cells_is_full`. Every lemma has its proof. `std.prelude`, always in scope |
+| `prelude.lus` | `Unit`, `Empty`, `Not`, `absurd`; `Equal`, `symmetry`, `transitivity`, `congruence`, `cast`, and the form of `congruence` that the checker writes, `congruence_with` (section 3.4); `Option`, `Result`, `Decision`, `Maybe`, `Bool`; `NoSize`, `Splits`, `Objective`, `Capturable`, `NoMask`, `depth`; `Natural`, `natural_sum`, `truncated_difference`, `half`, `power_of_two`, `natural_product`, `natural_total_quotient`, `natural_total_remainder`, `natural_difference`, `natural_quotient`, `natural_remainder`, `Bitwise`, `bitwise`, `natural_minimum`, `natural_maximum`, `ones`, `leading_zeros`, `trailing_zeros`, `reverse_digits`, `rotation`, `NaturalLessOrEqual`, `NaturalLess`, `decide_natural_equal`, and the lemmas of the order, `successor_keeps_less_or_equal`, `natural_less_or_equal_is_transitive`, `dropping_successor_keeps_less_or_equal`, `predecessor_keeps_less_or_equal`, `predecessor_keeps_less`, `less_chain_gives_successor_less`, `less_gives_successor_less_or_equal` and `difference_with_successor_is_one_less`, and of the counts of bits, `ones_are_at_most_width`, `leading_zeros_are_below_width` and `trailing_zeros_are_below_width`; `Integer`, `signed_difference`, `integer_negation`, `magnitude` and its law `magnitude_same`, `integer_sum`, `integer_difference`, `integer_product`, `integer_total_quotient`, `integer_total_remainder`, `integer_quotient`, `integer_remainder`, `floored_quotient`, `modulo`, `integer_minimum`, `integer_maximum`, `IntegerLessOrEqual`, `IntegerLess`, `decide_integer_equal`; `Comparison`, `Or`, the traits of operations `Order`, `DecidableOrder`, `PartialOrder`, `DecidableEquality`, `Addition`, `Subtraction`, `Multiplication`, `Division` and `Remainder`, the instances of the table at `Natural` and `Integer`, `order_of_natural` to `remainder_of_integer`, the entries of `decide` at `Natural` and `Integer`, `decide_natural_less`, `decide_natural_less_or_equal`, `decide_integer_less` and `decide_integer_less_or_equal` beside the two of equality, `decide_not`, `decided_is_double_negation`, `InPlaceDecider`, and `Less`, `LessOrEqual`, `sum`, `difference`, `product`, `quotient`, `remainder`, `minimum` and `maximum` (section 4.7); `Accessible`, `every_natural_below_is_accessible`, `every_natural_is_accessible`, `Lexicographic`, `lexicographic_accessible`, `lexicographic_pairs_are_accessible`; `List`, `length`, `append`, `replicate`, `take`, `drop`, `with_last`, `set_nth`, `nth`, and the lemmas of lists, `prepend_same`, `append_with_empty_right_is_itself`, `append_is_associative`, `equal_tails_give_equal_appends`, `append_with_empty_left_is_itself`, `append_prepend_front`, `length_of_append_is_sum_of_lengths`, `appending_one_adds_one_to_length`, `length_of_replicate_is_count`, `length_of_take_is_count`, `length_of_take_is_minimum`, `length_of_drop_is_difference`, `setting_element_keeps_length`, `replicate_splits_at_any_point`, `taking_left_length_gives_left`, `dropping_left_length_gives_right`, `take_then_drop_rebuild_list`, `take_of_replicate_is_shorter_replicate`, `drop_of_replicate_is_shorter_replicate`, `take_past_end_is_whole_list` and `drop_past_end_is_empty`; `Byte`, `Scalar`, `Layout`, `layout`, `size_of`, `align_of`, `Rep`, `ScalarRep`, `rep`, `rep_cells` (section 2.10); `Array`, `Content`, `equal_initialized_give_equal_values`, `array_length`, `AllFull`, `OnSide`, `FilledRep`, `Full`, `full_content_is_initialized_filled_value` (section 4.6), `Filled`, `Solid`, `contents`, `content_at`, `update`, and the lemmas of contents, `update_writes_its_index`, `update_keeps_other_indices`, `append_keeps_left_contents`, `append_shifts_right_contents`, `every_content_of_replicate_is_value`, `contents_hold_initialized_elements`, `take_keeps_contents_below_count`, `drop_shifts_contents_by_count`, `update_keeps_length`, `contents_keep_length`, `update_inside_items_sets_element`, `writing_next_cell_appends_item` and `writing_next_spare_cell_appends_item`; the thirteen lemmas of the content of a piece of an array (section 2.10), `take_of_longer_take_is_take`, `drop_of_take_is_take_of_drop`, `drop_twice_is_drop_of_sum`, `drop_one_more_is_drop_of_successor`, `drop_at_index_starts_with_its_content`, `one_cell_at_index_is_its_content`, `three_pieces_rebuild_list`, `pieces_around_cell_rebuild_list`, `pieces_around_new_value_are_update`, `update_after_cell_moves_into_pieces`, `writing_own_content_changes_nothing`, `second_update_overwrites_first` and `equal_contents_give_equal_arrays`; the steps of `Filled` (section 3.1), `either`, `either_no_gives_both_no`, `has_array`, `representation_without_array_is_filled`, `value_without_array_is_filled`, `type_without_array_is_solid`, `held`, `FilledCells`, `prepend_keeps_cells_filled`, `append_keeps_cells_filled`, `contents_of_solid_type_are_filled`, `replicate_of_filled_is_filled`, `take_keeps_cells_filled`, `drop_keeps_cells_filled`, `update_with_filled_keeps_cells_filled` and `content_of_filled_cells_is_full`. Every lemma has its proof. `std.prelude`, always in scope |
 | `fixed_integers.lus` | `Sign`, `Width`, `bits`, and `FixedInteger`, the one former of the integer types, with its eight definitions `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32` and `i64`; `natural` and `integer`, with `integer_natural`, `integer_low`, `integer_high`, `range_low`, `range_high`, the bounds `integer_range_low` and `integer_range_high`, and `integer_injective`; `unsigned_value_is_below_power_of_two`, `equal_naturals_give_equal_unsigned` and `equal_nonnegatives_give_equal_naturals`, proved; `pattern`; `Arithmetic`, `natural_operation`, `integer_operation`, and the formers of what an operation owes and gives, `Is`, `Fits`, `Under`, `Misses`, `FixedIntegerLess`, `FixedIntegerLessOrEqual`, `NotZero`, `Divides`, `DivisionMisses`, `Counts`, `Shifts`, `ShiftMisses`, `shift`, `ShiftedRight`, `Complement`, `Minimum` and `Maximum`; the externals that the operators stand for, `fixed_integer_sum`, `fixed_integer_difference`, `fixed_integer_product`, `fixed_integer_quotient`, `fixed_integer_remainder`, `and`, `or`, `xor`, `shift_left`, `shift_right`, `less`, `less_or_equal`, `equal` and `not_equal`; the wrapping forms `wrapping_sum`, `wrapping_difference` and `wrapping_product`; the checked forms `checked_sum`, `checked_difference`, `checked_product`, `checked_quotient`, `checked_remainder`, `checked_shift_left` and `checked_shift_right`; the conversions `convert`, `checked_convert` and `wrapping_convert`; the operations called by name, `not`, `count_ones`, `count_leading_zeros`, `count_trailing_zeros`, `swap_bytes`, `reverse_bits`, `fixed_integer_minimum`, `fixed_integer_maximum`, `rotate_left`, `rotate_right`, `wide_product`, `sum_with_carry` and `difference_with_borrow` (section 2.11). `std.fixed_integers`, always in scope; the instances of the table at the integer types, each a function of the sign and the width, `order_of_fixed_integer`, `decidable_order_of_fixed_integer`, `decidable_equality_of_fixed_integer`, `addition_of_fixed_integer`, `subtraction_of_fixed_integer`, `multiplication_of_fixed_integer`, `division_of_fixed_integer` and `remainder_of_fixed_integer` (section 4.7) |
 | `floats.lus` | `Precision`, `width_of`, `exponent_bits`, `fraction_bits`, and `Float`, the one former of the float types, with its two definitions `f32` and `f64`; `bits_of`, with `to_bits`, `from_bits` and `equal_bits_give_equal_naturals`; the fields `sign_place`, `sign_bit`, `unsigned_bits`, `exponent_field`, `fraction_field` and `exponent_top`; `Class` and `class_of`; `negation`, `absolute`, `copy_sign` and `is_negative`; `is_nan`, `is_infinite`, `is_zero` and `is_subnormal`; `order_key`, `Ordered`, `Before`, `BeforeOrSame` and `Same`, with `decide_before`, `decide_before_or_same`, `decide_same` and `decide_not_same`; `bias`, `significand`, `scale`, `truncated`, `saturated`, `round_up` and `rounded`, with `to_integer` and `from_integer`; the value and the rounding, the outcomes of the arithmetic, with its six externals, and `converted_outcome`, with `to_precision` (section 2.11). `std.floats`; the instances of the table at the floats, each a function of the precision, `addition_of_float`, `subtraction_of_float`, `multiplication_of_float` and `division_of_float` (section 4.7) |
 | `rounding.lus` | the error of a rounding, proved (section 2.11): `unit_roundoff`, `half_least`, `least_normal`, `point_of`; `rounding_error_is_bounded`, `normal_rounding_error_is_relative`, `representable_rational_rounds_to_itself`, `float_value_rounds_to_itself`, `small_integer_rounds_to_itself`, `rounded_fraction_is_rounded_rational`; of each of `sum`, `difference`, `product`, `quotient` and `fused`, the lemmas `_rounded`, `_error` and `_error_normal`, and `sum_error_is_always_relative` and `difference_error_is_always_relative`; `small_integer_sum_is_exact`, `small_integer_difference_is_exact`, `small_integer_product_is_exact`, `small_integer_fused_multiply_add_is_exact`; `sterbenz_difference_is_exact`; `half_unit_in_last_place`, `root_midpoint` and `square_root_midpoint`, with `integer_square_root_bounds_number`; and the lemmas they stand on, of `length_of`, `binary_logarithm`, the digits kept and their value. `std.rounding` |
@@ -15530,7 +15552,7 @@ A dump of the core, `lus dump core`, writes every call by its name.
 | LUS2045 | data taken out of a proof | The proposition, and what was taken out of it: "this `match` on a proof of `Reach(a, b)` gives a `Natural`: which constructor proved a proposition is no data, so it gives a proposition or refutes", and "this reads data out of a proof of `Holds(xs)`: only a field that is a proposition is read". The fix is a `ghost type` for the data (rule 4 of 1.3). |
 | LUS2046 | a second spelling of what an operator, a name or the table writes | What to write and why: "write `a + b`: `+` is the spelling of `natural_sum(a, b)`", "write `a < b`: `<` is the spelling of `Less(a, b)` at `u64`", "write `a < b`: `decide(Less(a, b))` is what `<` decides", "write `i`: `<` reads `i` by `natural`", "write `capacity`: where a `Natural` is expected, `capacity` is read by `natural`", "leave `decidable_order` out: the table gives `u64` that instance", "write `order.Less(a, b)`: the instance is passed, and its field is the relation", "write `Less`: this lambda is `Less` at `u64`", the text that replaces the call, the argument or the lambda, grouped in `{ }` where what stands around it would bind otherwise (sections 2.12, 4.7). The definition is checked as the name says, so every one is reported. |
 | LUS2047 | a field of a proposition is not objective | The constructor, the field and its type, and the part of the type that is not objective, with what to write: declare the type a `ghost type`, or state the fact about the view value and hold the `In(v)` beside it, out of the proposition (section 1.3, rule 4). For a field whose type is a type parameter, the fix is the parameter `objective: Objective(T) = _` on the former, which a call leaves out (section 2.3). |
-| LUS2050 | a `match` on a quotient whose type depends on the class | The `match`: its type at two related values is two types, so no proof can say that the two values give one (section 2.6). |
+| LUS2050 | retired | Was "a `match` on a quotient whose type depends on the class". The `match` owes the branch at one value cast to the type at the other (section 2.6). |
 | LUS2051 | a lemma that states a rule is no rule of computation | The lemma, and why: its left side is no pattern over every parameter, its right side is not below its left side in the order of the rules, it overlaps another rule, named, or a pair it makes with a definition does not convert (section 1.5). |
 | LUS2052 | an entry that leaving out gives as well | The binder: "`name` is what the checker finds here: leave it out" for a binder declared `= _`, "`name` is given its default: leave it out", "`name = _` asks what leaving it out asks". The checker tells it by checking the call again without the entry. The fix takes the entry out. A call inside one that has this error asks it again once that one is fixed (section 2.3). |
 | LUS2053 | `= _` on a binder that nothing finds | The binder: no later binder and no result fixes it where unification inverts, and it is no proof, token or key the checker finds. The fix takes `= _` off (section 2.3). |
@@ -15568,7 +15590,7 @@ A dump of the core, `lus dump core`, writes every call by its name.
 | LUS4024 | more than one instruction while an atomic invariant is open | The statement, and where the `Opened` that is still held there was given: the `open` of the `.Atomic` or the `.Sequential` invariant, or the binder of an `Opened` that came in as a parameter. The statement is a second atomic instruction, a call that runs, a read or a write of a cell, the frame of a local cell, a `match` on a value in the program, or a loop. The count is one for every such `Opened` held, and a tracked call that takes one and gives one keeps it. A call that runs and takes or gives such an `Opened` is refused where it stands, and a function that runs with one among its binders or in its result where it is declared: at the binder, or at the function. An `Opened` whose kind is not forced follows the rule. A call of a tracked or an erased function, a constructor, `prophecy.resolve`, a statement on an erased or a tracked value, a binding with a pattern that one constructor fits, a list literal, `x.pointer` of a local and the address of a field are not refused. A machine operation in an argument of the instruction is a call that runs (section 4.8). |
 | LUS4025 | a mask, an open invariant or a `Blocking` is stored | The type of a field of a `type` that mentions a `Mask`, an `Opened` or a `Blocking`. A hole of `NoMask(S)` that fails, as the one `spawn` owes of its state, `invariant.create` of its content and `trade.make` of its kept part: the type and where the one it mentions stands in it. A function type and the `Give` and the `Get` of a `Trade` mention none (section 4.8). |
 | LUS4026 | an order that its instruction does not admit | The instruction, the order the call gives, and the orders the instruction admits (section 4.10): a load or the `failure` of a compare and exchange at `.Release` or `.AcquireRelease`, a store at `.Acquire` or `.AcquireRelease`, a fence at `.Relaxed`. An order that is a key of the function the call stands in is judged where that function is called. |
-| LUS4028 | a lambda captures a fact that is not objective | The variable, where the lambda or the local function mentions it, whether `Objective` says no of its type or does not decide it, and the part of the type that is not objective, with the field it stands in. A captured variable whose type `Objective` refutes or does not decide, of any class, is an `In`, an `Acquires`, a `Releases`, or a type that holds one in a field: the lambda takes the fact as a binder, and its caller gives it. Where the type is a type variable of any sort, an application of a variable or a call that does not reduce, the fact `Objective(P)` in scope allows the capture (sections 2.5 and 3.8). A lambda of a `ghost function` type whose result is objective captures any of them, and is never this error (section 2.5). |
+| LUS4028 | a lambda captures a fact that is not objective | The variable, where the lambda or the local function mentions it, whether `Objective` says no of its type or does not decide it, and the part of the type that is not objective, with the field it stands in. A captured variable whose type `Objective` refutes or does not decide, of any class, is an `In`, an `Acquires`, a `Releases`, or a type that holds one in a field: the lambda takes the fact as a binder, and its caller gives it. Where the type is a type variable of any sort, an application of a variable or a call that does not reduce, the fact `Objective(P)` in scope allows the capture (sections 2.5 and 3.8). An erased lambda, of a function type of class `ghost`, whose result is objective captures any of them, and is never this error (section 2.5). |
 | LUS4029 | an instruction that a sequential invariant does not admit | The instruction, and where the `Opened` of the `.Sequential(cells)` invariant that is held there was given. The instruction is one that takes an order, "an instruction over a `Cell`", a `fence`, or an instruction over a sequential cell whose address is not one of `cells`: "`other` is not one of the cells of the invariant". Under such an `Opened` the one instruction is `sequential_load`, `sequential_store`, `sequential_compare_exchange` or `sequential_read_modify_write` at an address that `cells` lists (section 4.8). |
 | LUS4030 | a write in an erased position to a local bound outside it | The write and the local: "`x` is bound outside this erased position, where nothing runs: write the change as a statement, `mutable x = ...;`" (section 2.7). |
 | LUS5001 | recursion is not structural | The call. The message says to write a `fuel`, or to write a `loop`. |

@@ -6,7 +6,7 @@ Box = ghost type (T: Type) { public Box(item: T) };
 inside = function (T: Type = _, objective: Objective(T), b: Box(T) = _) -> b == b {
     match b {
         .Box(item) {
-            f = function (n: Natural) -> item == item { .Reflexivity };
+            f = function (n: Natural, p: item == item, other: T) -> T { other };
             .Reflexivity
         }
     }

@@ -2594,27 +2594,6 @@ fn lam_type<S: Terms>(
         None => type_of(kernel, &inner, body)?,
     };
     gives_no_choice(kernel, &inner, &body_ty, kind, at)?;
-    // An erased lambda whose result is objective may mention any variable
-    // of its scope, a fact of the thread included: a fact of a thread holds
-    // at every view above the one it was had at, so a function to what holds
-    // at every view holds at every view too (`lang.md` 2.5, 4.10). Any other
-    // lambda captures only what is objective.
-    // A function to a proposition, `Not(P)` among them, is one too, so its
-    // result is objective whatever class its type is computed at.
-    // A result whose reach does not end within the limit is not decided,
-    // and such a lambda captures by the rules for the rest (2.5): the walk
-    // stopping is no refusal of the program.
-    let by_result = crate::claims::is_claim(kernel, &inner, &body_ty)?
-        || (matches!(kind, Kind::Erased) && {
-            let facts = facts_in_scope(kernel, &inner)?;
-            match crate::objective::objective(kernel, &inner, &body_ty, &facts) {
-                Err(refusal) if refusal.why == Why::Limit => false,
-                decided => decided?,
-            }
-        });
-    if !by_result {
-        objective_captures(kernel, around, Term::Lam(telescope, body), at)?;
-    }
     let first = kernel.cache.placeholders(count);
     let map: BTreeMap<Lvl, Value> = (0..count)
         .map(|at| {
@@ -2625,7 +2604,7 @@ fn lam_type<S: Terms>(
         })
         .collect();
     let value = eval::substitute(kernel, &body_ty, &map)?;
-    Ok(Value::new(ValueKind::Pi(
+    let function = Value::new(ValueKind::Pi(
         Telescope::of_term(cx.env().clone(), telescope),
         Closure::Value {
             first,
@@ -2633,7 +2612,37 @@ fn lam_type<S: Terms>(
             value,
         },
         PiClass::Computed,
-    )))
+    ));
+    // An erased lambda whose result is objective may mention any variable
+    // of its scope, a fact of the thread included: a fact of a thread holds
+    // at every view above the one it was had at, so a function to what holds
+    // at every view holds at every view too (`lang.md` 2.5, 4.10). A
+    // proposition is objective by its sort. The lambda is erased by the
+    // class of the function type it is checked against, or else of its own
+    // type. A lambda that runs does what it does at the view of the thread
+    // that calls it, which need not be above the one a captured fact was
+    // had at, so it captures only what is objective, whatever it gives.
+    // A result whose reach does not end within the limit is not decided,
+    // and such a lambda captures by the rules for the rest (2.5): the walk
+    // stopping is no refusal of the program.
+    let erased = match around.opens {
+        Some(opens) => opens == Kind::Erased,
+        None => {
+            crate::class::kind_of_function(kernel, around, &function)? == Some(Kind::Erased)
+        }
+    };
+    let by_result = erased
+        && (crate::claims::is_claim(kernel, &inner, &body_ty)? || {
+            let facts = facts_in_scope(kernel, &inner)?;
+            match crate::objective::objective(kernel, &inner, &body_ty, &facts) {
+                Err(refusal) if refusal.why == Why::Limit => false,
+                decided => decided?,
+            }
+        });
+    if !by_result {
+        objective_captures(kernel, around, Term::Lam(telescope, body), at)?;
+    }
+    Ok(function)
 }
 
 /// Whether the function with this telescope and body is the value of the

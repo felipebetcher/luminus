@@ -1,0 +1,13 @@
+// A proposition of one constructor whose field an index of its result fixes
+// is taken apart wherever any value is expected (rule 4 of lang.md 1.3): the
+// field is the index the type of the proof states.
+
+Is = proposition type (n: Natural) {
+    Is(m: Natural = _): Self(m),
+};
+
+get = function (n: Natural, proof: Is(n)) -> Natural {
+    match proof {
+        .Is(m = k) { k }
+    }
+};

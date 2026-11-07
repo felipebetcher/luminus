@@ -22,3 +22,7 @@ public external lemma: tracked function (v: View = _, f: function (n: Natural) -
 (Objective) = std.prelude;
 public Sealed = ghost type (S: ghost Type) { Sealed(empty: S, plain: Objective(S)) };
 public Open = ghost type (S: ghost Type) { public Open(empty: S, plain: Objective(S)) };
+public external Done: proposition Type;
+public external read_through: function (n: linear u64, token: Token) -> Done;
+public external elsewhere: function (v: View = _, f: function (n: linear u64, kept: At(Token, v)) -> Done, kept: At(Token, v))
+    -> Done;

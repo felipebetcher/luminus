@@ -1067,19 +1067,12 @@ impl Walk<'_> {
         }
     }
 
-    /// The argument `cast` and `cast_with` of the prelude give back, for a
-    /// call of one of them. Each is a `match` on a proof of `Equal` that gives
-    /// that argument as it is (`lang.md` 3.4), and every other binder is a
-    /// type, a family of types, a value of class `ghost` or the proof.
+    /// The argument `cast` of the prelude gives back, for a call of it. It
+    /// is a `match` on a proof of `Equal` that gives that argument as it is
+    /// (`lang.md` 3.4), and every other binder is a type, a family of types,
+    /// a value of class `ghost` or the proof.
     fn transported(&self, id: GlobalId) -> Option<(usize, usize)> {
-        let b = &self.builtins;
-        if b.global(Known::PreludeCast) == Some(id) {
-            Some((4, 6))
-        } else if b.global(Known::PreludeCastWith) == Some(id) {
-            Some((6, 8))
-        } else {
-            None
-        }
+        (self.builtins.global(Known::PreludeCast) == Some(id)).then_some((4, 6))
     }
 
     /// A call of something whose body is not read: a declaration, or a

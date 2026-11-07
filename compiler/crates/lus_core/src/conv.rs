@@ -47,6 +47,8 @@
 mod linear;
 mod rewrite;
 
+pub use rewrite::read_by_rule;
+
 pub(crate) use linear::reads_call;
 
 use crate::region::Region;
@@ -620,6 +622,36 @@ struct Seen<'r> {
 }
 
 impl<'r> Conversion<'_, 'r> {
+    /// A run under this one that solves nothing: it reads the bindings of
+    /// the scope where `reading_bound` is false, and starts from the pairs
+    /// `apart` already found different.
+    ///
+    /// # Cost
+    ///
+    /// Constant: every table starts empty but `apart`, which is moved.
+    fn quiet<'b>(
+        &'b mut self,
+        none: &'b mut NoSolving,
+        reading_bound: bool,
+        apart: IdMap<Pair, Seen<'r>>,
+    ) -> Conversion<'b, 'r> {
+        Conversion {
+            cx: &mut *self.cx,
+            levels: &mut *self.levels,
+            flex: none,
+            path: Vec::new(),
+            under: Vec::new(),
+            pending: Vec::new(),
+            reading_bound,
+            same: IdMap::default(),
+            found: Vec::new(),
+            asked: 0,
+            apart,
+            quiet: true,
+            quiet_apart: IdMap::default(),
+        }
+    }
+
     // ---- the top of the comparison -----------------------------------------
 
     /// Whether two values are the same. Inside a branch that defines a
@@ -713,21 +745,8 @@ impl<'r> Conversion<'_, 'r> {
         left: &Value<'r>,
         right: &Value<'r>,
     ) -> Result<bool, CoreError> {
-        let mut run = Conversion {
-            cx: &mut *self.cx,
-            levels: &mut *self.levels,
-            flex: &mut NoSolving,
-            path: Vec::new(),
-            under: Vec::new(),
-            pending: Vec::new(),
-            reading_bound: self.reading_bound,
-            same: IdMap::default(),
-            found: Vec::new(),
-            asked: 0,
-            apart: IdMap::default(),
-            quiet: true,
-            quiet_apart: IdMap::default(),
-        };
+        let mut none = NoSolving;
+        let mut run = self.quiet(&mut none, self.reading_bound, IdMap::default());
         let full = At {
             mode: ConvMode::Full,
             ..at
@@ -984,21 +1003,8 @@ impl<'r> Conversion<'_, 'r> {
         for term in &wanted {
             own.push(eval_at(self.cx, &under, *term, at.rec)?);
         }
-        let mut run = Conversion {
-            cx: &mut *self.cx,
-            levels: &mut *self.levels,
-            flex: &mut NoSolving,
-            path: Vec::new(),
-            under: Vec::new(),
-            pending: Vec::new(),
-            reading_bound: self.reading_bound,
-            same: IdMap::default(),
-            found: Vec::new(),
-            asked: 0,
-            apart: IdMap::default(),
-            quiet: true,
-            quiet_apart: IdMap::default(),
-        };
+        let mut none = NoSolving;
+        let mut run = self.quiet(&mut none, self.reading_bound, IdMap::default());
         for (index, constructor) in indices.iter().zip(&own) {
             if !run.values(at, index, constructor)?.is_equal() {
                 return Ok(None);
@@ -1053,21 +1059,8 @@ impl<'r> Conversion<'_, 'r> {
         start: &Value<'r>,
         bound: &Value<'r>,
     ) -> Result<bool, CoreError> {
-        let mut run = Conversion {
-            cx: &mut *self.cx,
-            levels: &mut *self.levels,
-            flex: &mut NoSolving,
-            path: Vec::new(),
-            under: Vec::new(),
-            pending: Vec::new(),
-            reading_bound: true,
-            same: IdMap::default(),
-            found: Vec::new(),
-            asked: 0,
-            apart: IdMap::default(),
-            quiet: true,
-            quiet_apart: IdMap::default(),
-        };
+        let mut none = NoSolving;
+        let mut run = self.quiet(&mut none, true, IdMap::default());
         Ok(run.values(at, start, bound)?.is_equal())
     }
 
@@ -1270,7 +1263,7 @@ impl<'r> Conversion<'_, 'r> {
             let side = if here { one } else { other };
             let [ty, a, b] = side;
             let Some(numbers) =
-                crate::equality::unfold_eq(self.cx, at.depth, (&ty, &a, &b), names, None, at.rec)?
+                crate::equality::unfold_eq(self.cx, at.depth, (&ty, &a, &b), names, at.rec)?
             else {
                 return Ok(None);
             };
@@ -1287,7 +1280,6 @@ impl<'r> Conversion<'_, 'r> {
                 at.depth,
                 (&ty, &one, &other),
                 names,
-                None,
                 at.rec,
             ),
             None => Ok(None),
@@ -1363,7 +1355,10 @@ impl<'r> Conversion<'_, 'r> {
         let region = self.cx.region();
         if let Head::Cast(cast) = head {
             let (from, to) = (cast.from, cast.to);
-            if self.converts(at, &from, &to)? {
+            // A cast to a proposition is its value, as any proof is (`lang.md`
+            // 1.5). The type is read by its head: computing it may cost what
+            // the comparison never needs.
+            if crate::class::is_claim_by_head(self.cx, &to)? || self.converts(at, &from, &to)? {
                 return apply_spine(self.cx, cast.value, *spine, at.rec).map(Some);
             }
             // A constructor cast between two applications of its `type` is
@@ -1469,21 +1464,8 @@ impl<'r> Conversion<'_, 'r> {
     /// run only where it holds.
     fn converts(&mut self, at: At, left: &Value<'r>, right: &Value<'r>) -> Result<bool, CoreError> {
         let apart = self.take_quiet();
-        let mut run = Conversion {
-            cx: &mut *self.cx,
-            levels: &mut *self.levels,
-            flex: &mut NoSolving,
-            path: Vec::new(),
-            under: Vec::new(),
-            pending: Vec::new(),
-            reading_bound: self.reading_bound,
-            same: IdMap::default(),
-            found: Vec::new(),
-            asked: 0,
-            apart,
-            quiet: true,
-            quiet_apart: IdMap::default(),
-        };
+        let mut none = NoSolving;
+        let mut run = self.quiet(&mut none, self.reading_bound, apart);
         let full = At {
             mode: ConvMode::Full,
             ..at
@@ -1743,21 +1725,8 @@ impl<'r> Conversion<'_, 'r> {
             // that unfold apart (`lang.md` 1.5).
             if unknown && matches!(unfolded, Conv::Different { .. }) {
                 let apart = self.take_quiet();
-                let mut run = Conversion {
-                    cx: &mut *self.cx,
-                    levels: &mut *self.levels,
-                    flex: &mut NoSolving,
-                    path: Vec::new(),
-                    under: Vec::new(),
-                    pending: Vec::new(),
-                    reading_bound: self.reading_bound,
-                    same: IdMap::default(),
-                    found: Vec::new(),
-                    asked: 0,
-                    apart,
-                    quiet: true,
-                    quiet_apart: IdMap::default(),
-                };
+                let mut none = NoSolving;
+                let mut run = self.quiet(&mut none, self.reading_bound, apart);
                 let args = run.glued(
                     at,
                     (left, right),
@@ -2392,6 +2361,15 @@ impl<'r> Conversion<'_, 'r> {
                 {
                     return Ok(Conv::Stuck(meta));
                 }
+                // Two `match`es on proofs of one proposition are told apart
+                // by their motives and branches alone: the two proofs are
+                // one value (`lang.md` 1.5).
+                if let (Some(one), Some(other)) =
+                    (self.on_a_proof(at, left_spine)?, self.on_a_proof(at, right_spine)?)
+                    && self.converts(at, &one.2, &other.2)?
+                {
+                    return self.match_elim(at, (left, right), (one.0, &one.1), (other.0, &other.1));
+                }
                 let heads = if left_spine.is_empty() && right_spine.is_empty() {
                     self.heads(at, left_head, right_head)?
                 } else {
@@ -2528,17 +2506,14 @@ impl<'r> Conversion<'_, 'r> {
     /// (`lang.md` 1.5). `None` for any other.
     fn record(&self, id: CtorId) -> Result<Option<(usize, Vec<Name>)>, CoreError> {
         let ctor = self.cx.signature().ctor(id).ok_or(CoreError::BadId)?;
+        if crate::class::only_constructor(self.cx, ctor.type_con)? != Some((id, false)) {
+            return Ok(None);
+        }
         let owner = self
             .cx
             .signature()
             .type_con(ctor.type_con)
             .ok_or(CoreError::BadId)?;
-        if owner.ctors.len() != 1
-            || self.cx.store().telescope_len(owner.indices) != 0
-            || crate::quotient::is_quotient(self.cx.signature(), ctor.type_con)
-        {
-            return Ok(None);
-        }
         let params = self.cx.store().telescope_len(owner.params) as usize;
         Ok(Some((params, self.telescope_names(ctor.fields))))
     }
@@ -2874,6 +2849,31 @@ impl<'r> Conversion<'_, 'r> {
             }
         }
         Ok(places.done())
+    }
+
+    /// The `match` a spine ends in, with its environment and the proposition
+    /// its scrutinee proves, where that scrutinee is a proof: the `match`
+    /// holds the type of a scrutinee that is one (`lang.md` 1.5).
+    ///
+    /// # Cost
+    ///
+    /// A look at the last elimination, and for a `match` on a proof one
+    /// evaluation of the proposition.
+    #[allow(clippy::type_complexity)]
+    fn on_a_proof(
+        &mut self,
+        at: At,
+        spine: &Spine<'r>,
+    ) -> Result<Option<(MatchId, Env<'r>, Value<'r>)>, CoreError> {
+        let Some(Elim::Match(id, env)) = spine.last() else {
+            return Ok(None);
+        };
+        let data = self.cx.store().match_data(*id).ok_or(CoreError::BadId)?;
+        let Some(of) = data.of else {
+            return Ok(None);
+        };
+        let claim = eval_at(self.cx, env, of, at.rec)?;
+        Ok(Some((*id, *env, claim)))
     }
 
     /// Two stuck `match` eliminations. The same `match` is compared by its

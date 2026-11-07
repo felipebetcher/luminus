@@ -367,21 +367,9 @@ impl<'a, 'r, R: Rules<'r>> Walk<'a, 'r, R> {
         self.class(&forced).map(Some)
     }
 
-    /// The class of a type where the walk stands.
-    ///
-    /// # Cost
-    ///
-    /// One [`class_of`] of `ty`, with a closure that looks a variable up in the
-    /// caller's locals or in `inner`. The cost is that of [`class_of`]; the
-    /// walk adds a clone of the type of a variable per lookup.
-    ///
-    /// # Called by
-    ///
-    /// `crate::depth::Depth::function`, `crate::objective::Judge::declared`,
-    /// `crate::check::nosize::is_runtime`,
-    /// `crate::check::chosen::Holds::function`, [`Walk::class_of_whole`].
-    /// Whether a type where the walk stands is of sort `proposition`: what its
-    /// declaration says, before the branches it unfolds to (rule 2 of
+    /// Whether a type where the walk stands is of sort
+    /// [`crate::term::SortClass::Prop`]: what its declaration says, before
+    /// the branches it unfolds to (rule 2 of
     /// `lang.md` 1.3).
     ///
     /// # Cost
@@ -401,6 +389,19 @@ impl<'a, 'r, R: Rules<'r>> Walk<'a, 'r, R> {
         crate::class::is_claim(self.cx, Locals::Lookup(self.level(), &lookup), ty)
     }
 
+    /// The class of a type where the walk stands.
+    ///
+    /// # Cost
+    ///
+    /// One [`class_of`] of `ty`, with a closure that looks a variable up in the
+    /// caller's locals or in `inner`. The cost is that of [`class_of`]; the
+    /// walk adds a clone of the type of a variable per lookup.
+    ///
+    /// # Called by
+    ///
+    /// `crate::depth::Depth::function`, `crate::objective::Judge::declared`,
+    /// `crate::check::nosize::is_runtime`,
+    /// `crate::check::chosen::Holds::function`, [`Walk::class_of_whole`].
     pub(crate) fn class(&self, ty: &Value<'r>) -> Result<Class4, CoreError> {
         let outer = self.outer.depth();
         let lookup = |level: Lvl| match level.0.checked_sub(outer) {

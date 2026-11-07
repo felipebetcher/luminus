@@ -2,6 +2,6 @@
 (u64, natural_sum) = std.fixed_integers;
 (View, Token, Fact, In, ViewLessOrEqual, At, at_elimination, at_step) = std.atomic;
 (Inside, family, apply, run, lemma, Sealed, Open) = std.atomic;
-binder = function (v: View = _, seen: In(v) = _) -> (f: function (p: seen == seen) -> Unit) {
-    (f = function (p: seen == seen) { .Unit })
+binder = function (T: Type = _, v: View = _, seen: In(v) = _) -> (f: function (p: seen == seen, other: T) -> T) {
+    (f = function (p: seen == seen, other: T) -> T { other })
 };

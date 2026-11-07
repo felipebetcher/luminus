@@ -1,0 +1,18 @@
+// A `match` on a quotient whose type depends on the class it reads owes the
+// branch at one value cast to the type at the other (lang.md 2.6). `Tag(q)` has
+// one constructor and no field, so the two sides are one value and the hole of
+// what the `match` owes is decided.
+
+Same = function (a: Natural, b: Natural) -> proposition Type { a == b };
+
+Bag = Quotient(Same);
+
+Tag = type (q: Bag) {
+    Tag,
+};
+
+tag = function (q: Bag) -> Tag(q) {
+    match q {
+        .Class(value = x) { Tag.Tag }
+    }
+};
