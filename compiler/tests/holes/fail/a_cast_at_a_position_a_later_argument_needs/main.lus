@@ -16,5 +16,5 @@ public probe = function (
     two: b <= b,
     r: Room(one),
 ) -> u64 {
-    room_of(r, n = b, ok = two)   //~ ERROR LUS2001
+    room_of(n = b, ok = two, r)   //~ ERROR LUS2001
 };

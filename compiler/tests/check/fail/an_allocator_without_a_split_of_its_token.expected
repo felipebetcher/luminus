@@ -1,0 +1,27 @@
+error[LUS2002]: cannot infer: cannot infer `split`; write `split = ...`
+   --> compiler/tests/check/fail/an_allocator_without_a_split_of_its_token/main.lus:104:19
+    |
+104 | none: Allocator = .Allocator(   //~ ERROR LUS2002
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = type: tracked function (instance: Name, T: Type, at: Pointer(T), p: Part, q: Part, allocation: Whole(instance, at, p + q)) -> (left: Whole(instance, at, p), right: Whole(instance, at, q))
+    = unknown: ?9
+    = binder: split
+    = write: split = ...
+
+error[LUS2054]: a binder left out whose declaration writes no `= _`: missing `split = ...`: `split` does not run, and its declaration writes no `= _`; write it, or write `= _` where it is declared
+   --> compiler/tests/check/fail/an_allocator_without_a_split_of_its_token/main.lus:104:19
+    |
+104 | none: Allocator = .Allocator(   //~ ERROR LUS2002
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = binders: split
+    = edit: std/memory.lus:1400:75: insert ` = _`
+
+error[LUS2001]: type mismatch: expected `tracked function (instance: Name, T: Type, at: Pointer(T), p: Part, q: Part, allocation: Whole(instance, at, p + q)) -> (left: Whole(instance, at, p), right: Whole(instance, at, q))`, found `tracked function (instance: Name, T: Type, at: Pointer(T), p: Part, q: Part, allocation: Whole(instance, at, p + q)) -> (allocation'1: Whole(instance, at, p + q))`
+   --> compiler/tests/check/fail/an_allocator_without_a_split_of_its_token/main.lus:130:13
+    |
+130 |     split = keep,   //~ ERROR LUS2001
+    |             ^^^^
+    = expected: tracked function (instance: Name, T: Type, at: Pointer(T), p: Part, q: Part, allocation: Whole(instance, at, p + q)) -> (left: Whole(instance, at, p), right: Whole(instance, at, q))
+    = found: tracked function (instance: Name, T: Type, at: Pointer(T), p: Part, q: Part, allocation: Whole(instance, at, p + q)) -> (allocation'1: Whole(instance, at, p + q))
+    = difference: at = the result, expected = (left: Whole(instance, at, p), right: Whole(instance, at, q)), found = (allocation'1: Whole(instance, at, p + q))
+3 errors

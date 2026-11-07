@@ -11,7 +11,7 @@ external Ticket: tracked Type;
 external take: tracked function () -> (ticket: Ticket);
 external give_back: tracked function (ticket: Ticket = _);
 
-bad = function (done: List(Event), host: Host(done), a: u64, b: u64) -> Result((done: List(Event), host: Host(done)), Exited) {
+bad = function (done: List(Event), host: Host(done), a: u64, b: u64) -> Result((done: List(Event) = _, host: Host(done) = _), Exited) {
     take();
     give_back();
     .Yes = a < b else {
