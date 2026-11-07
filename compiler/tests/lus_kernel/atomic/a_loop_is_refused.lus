@@ -7,8 +7,8 @@
 read = function (cell: u64, name: Name, level: Natural, thread: ThreadId, bound: Natural,
     shared: Invariant(name, .Atomic, level), top: Mask(thread, bound), flag: Flag) -> (value: u64, mask: Mask(thread, bound)) {
     (inside = held, opened = key, mask = low) = open(handle = shared, mask = top);
-    length_field_counts_items = loop (go: Flag = flag) { cell };
-    (value = found, inside = after) = load(at = length_field_counts_items, inside = held);
+    counted = loop (go: Flag = flag) { cell };
+    (value = found, inside = after) = load(at = counted, inside = held);
     (mask = back) = close(handle = shared, opened = key, inside = after, mask = low);
     (value = found, mask = back)
 };

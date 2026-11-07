@@ -59,7 +59,7 @@
 //! its value form, lowered in place as operands, and never a call
 //! (`lang.md` 5).
 //!
-//! **Constants.** The value a `.ref` of a constant points to is in read-only
+//! **Constants.** The value a `.pointer` of a constant points to is in read-only
 //! static data, where every value form is emitted, once (`constant.rs`,
 //! `lang.md` 2.15).
 //!
@@ -158,7 +158,7 @@ use memory::{Block, Fields, HeldParts, LeafPaths, Part, Repeat, SlotPlan};
 /// program's entry. A root is lowered at the one instance that fixes
 /// nothing, so a root has no `Type` binder and no key. Each of `constants`
 /// is a top-level definition that is a value in the program: its value goes
-/// into read-only static data, where `.ref` of it points (`lang.md` 2.15).
+/// into read-only static data, where `.pointer` of it points (`lang.md` 2.15).
 /// Each of `exports` that is a C symbol is lowered as a root is, and C calls
 /// it under its name (`lang.md` 5).
 /// `names` gives the text of a name and `global_name` the qualified name of

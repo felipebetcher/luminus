@@ -1,4 +1,4 @@
-//! A constant in read-only static data: the value `.ref` of a constant
+//! A constant in read-only static data: the value `.pointer` of a constant
 //! points to (`lang.md` 2.15 and 5).
 //!
 //! A constant is a closed value form, and a value form lowers to operands
@@ -116,7 +116,7 @@ impl<'r> Lowering<'_, 'r> {
     }
 
     /// The place in read-only static data of the value of a top-level
-    /// definition, which `.ref` of it is the address of (`lang.md` 2.15 and
+    /// definition, which `.pointer` of it is the address of (`lang.md` 2.15 and
     /// 5). The value goes there once: the place is made the first time the
     /// program takes the address, and it is that one place at every mention
     /// after.
@@ -158,7 +158,7 @@ impl<'r> Lowering<'_, 'r> {
     }
 
     /// The place in read-only static data of the value of a key or of a
-    /// local constant, which `.ref` of it is the address of (`lang.md`
+    /// local constant, which `.pointer` of it is the address of (`lang.md`
     /// 2.15). The value is the one of this copy of the body. Two of one
     /// value are one place, as the checker reads them.
     pub(super) fn value_data(

@@ -1153,7 +1153,7 @@ pub struct StructDef {
 
 /// A place in static data: what it holds, and the value of each leaf of it,
 /// in the order of the leaves. A constant is read-only: it is the value a
-/// `.ref` of a constant points to (`lang.md` 2.15 and 5). A cell of static
+/// `.pointer` of a constant points to (`lang.md` 2.15 and 5). A cell of static
 /// memory is written by the program, and holds these values when the
 /// program starts (`lang.md` 2.2 and 5).
 #[derive(Clone, PartialEq, Eq, Debug)]

@@ -2457,7 +2457,7 @@ fn materialized<'r>(
         "index",
     )?;
     crate::tokens::settle_statement(ctx, floor)?;
-    let name = ctx.made_name(&format!("{}.ref", place.text));
+    let name = ctx.made_name(&format!("{}.pointer", place.text));
     let at_ty = ref_of(ctx, place.cell)?;
     with_tuple(
         ctx,
@@ -3466,7 +3466,7 @@ fn side_not_full_by_case<'r>(
         // A field of the case is no local here: the content that names one
         // is not shown.
         let shown = match crate::block::settled(ctx, &there, ctx.depth(), 0)? {
-            _ if is_uninit(ctx, &there)? => ".Uninit".to_string(),
+            _ if is_uninit(ctx, &there)? => ".Uninitialized".to_string(),
             Some(_) => ctx.show(&there, &names),
             None => "not known".to_string(),
         };
@@ -4674,7 +4674,7 @@ fn bind_address<'r>(
         field_has_a_cell(ctx, expr, &place)?;
         materialized(ctx, place, origin, Some(expected), &mut |ctx, place| {
             let here = ctx.locals_len();
-            let name = ctx.made_name(&format!("{}.ref", place.text));
+            let name = ctx.made_name(&format!("{}.pointer", place.text));
             let value = ctx.eval(place.at)?;
             let ty = ctx.quote(&place.at_ty)?;
             let level = ctx.push_defined(None, name, place.at_ty, value);

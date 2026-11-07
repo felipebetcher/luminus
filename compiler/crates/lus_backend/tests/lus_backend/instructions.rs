@@ -3606,15 +3606,15 @@ fn one(function: &mut FunctionBuilder<'_>, op: Op) -> ValueId {
 ///
 /// ```text
 /// cell: u64 = 0x0807060504030201;
-/// raw = bytes_of(cell.ref);
+/// raw = bytes_of(cell.pointer);
 /// second = value(raw[1]);                    // 2
 /// mut raw[0] = number(171);
 /// held = read(value_at(raw));                // 0x08070605040302AB
-/// copy_bytes(count = 8, source = raw, target = bytes_of(other.ref));
-/// freeze_bytes(count = 8, at = bytes_of(other.ref));
-/// there: Pointer(u64) = cell.ref;                // an address in a cell,
+/// copy_bytes(count = 8, source = raw, target = bytes_of(other.pointer));
+/// freeze_bytes(count = 8, at = bytes_of(other.pointer));
+/// there: Pointer(u64) = cell.pointer;                // an address in a cell,
 /// for i in 0..8 { back_raw[i] = there_raw[i] }   // copied byte by byte
-/// through = read(read(back.ref));            // and read through
+/// through = read(read(back.pointer));            // and read through
 /// ```
 ///
 /// The status is `second` and the low byte of what `other` holds, 173, or 1
@@ -3668,7 +3668,7 @@ fn bytes_program() -> Program {
     let start = one(f, Op::ConstI64(0x0807_0605_0403_0201));
     store(f, cell, start);
     let none = Vec::new();
-    // raw = bytes_of(cell.ref): the same address.
+    // raw = bytes_of(cell.pointer): the same address.
     let (raw, _) = call(
         &plans.bytes_of,
         f,
@@ -3736,7 +3736,7 @@ fn bytes_program() -> Program {
     );
     assert_eq!(back, vec![cell]);
     let held = load(f, back[0], Ty::I64);
-    // copy_bytes(count = 8, source = raw, target = bytes_of(other.ref)).
+    // copy_bytes(count = 8, source = raw, target = bytes_of(other.pointer)).
     let (other_raw, _) = call(
         &plans.bytes_of,
         f,
@@ -3757,7 +3757,7 @@ fn bytes_program() -> Program {
         none.clone(),
     ];
     call(&plans.copy_bytes, f, at, &args);
-    // freeze_bytes(count = 8, at = bytes_of(other.ref)): a loop.
+    // freeze_bytes(count = 8, at = bytes_of(other.pointer)): a loop.
     let args = [
         none.clone(),
         vec![count],
