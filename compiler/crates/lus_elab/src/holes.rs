@@ -5920,7 +5920,7 @@ impl<'r> Decide<'_, 'r> {
         }
         // For `Empty` every hypothesis is read, and the numbers are a model of
         // them all (`lang.md` 3.1).
-        let refuting = is_empty_type(cx, &force(cx, *goal)?);
+        let refuting = is_empty_goal(cx, goal)?;
         let shared = self.shared_with_the_goal(cx, scope, (translated, held), refuting)?;
         // The parameters of a goal written as a function type are in what
         // the goal shows, and the goal is no `Empty` as it is written.
@@ -9643,25 +9643,20 @@ impl<'r> Decide<'_, 'r> {
     ) -> Result<Result<Value<'r>, Box<HoleError>>, CoreError> {
         Ok(match self.arithmetic_hole(cx, levels, scope, closed)? {
             Ok(value) => Ok(value),
+            // The goal `Empty` itself is read by 3.2 too: a hypothesis that
+            // two values differ, whose sides the closure makes equal, proves
+            // it. A hypothesis `Empty` is tried after every procedure
+            // ([`Decide::run_in`]).
             Err(why) => {
-                let goal = scope.goal;
-                match self.by_a_contradiction(cx, scope, &goal, parts)? {
+                let arity = u32::try_from(parts.names.len()).unwrap_or(u32::MAX);
+                let empty = is_empty_goal(cx, &scope.goal)?;
+                let found = match empty && scope.depth == Lvl(arity) {
+                    true => self.by_a_difference(cx, levels, scope, parts)?,
+                    false => None,
+                };
+                match found {
                     Some(term) => Ok(under_the_binders(cx, scope, parts, term)?),
-                    None => {
-                        // The goal `Empty` itself is read by 3.2 too: a
-                        // hypothesis that two values differ, whose sides
-                        // the closure makes equal, proves it.
-                        let forced = force_at_with(cx, goal, 0, Unfolding::Yes)?;
-                        let arity = u32::try_from(parts.names.len()).unwrap_or(u32::MAX);
-                        let found = match is_empty_type(cx, &forced) && scope.depth == Lvl(arity) {
-                            true => self.by_a_difference(cx, levels, scope, parts)?,
-                            false => None,
-                        };
-                        match found {
-                            Some(term) => Ok(under_the_binders(cx, scope, parts, term)?),
-                            None => Err(why),
-                        }
-                    }
+                    None => Err(why),
                 }
             }
         })

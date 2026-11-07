@@ -956,8 +956,12 @@ fn quote_in<'r, V: Vars<'r>, S: Sink<'r>>(
         Value::Unfold(head, spine, _) => {
             // A printer writes a call whose rule waits as what the rule
             // gives, as a rule that fired when the call was made gave it, and
-            // the call itself where the rule cannot be tried.
+            // the call itself where the rule cannot be tried. An order of two
+            // numbers is the proposition as written, `4 < 4` and not
+            // `Empty` (`lang.md` 3.1).
+            let order = matches!(head, UnfoldHead::Global(id) if cx.rules_when_forced(*id));
             if cx.is_printing()
+                && !order
                 && let Ok(Some(ruled)) = crate::eval::waiting_rule_value(cx, value, rec)
             {
                 return quote_in(cx, sink, vars, depth, &ruled, mode, next);

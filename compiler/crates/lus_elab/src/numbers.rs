@@ -1919,9 +1919,6 @@ fn table_binders<'r>(
         if !crate::table::is_trait(ctx, &ty)? {
             continue;
         }
-        let Some(instance) = crate::table::instance(ctx, &ty)? else {
-            continue;
-        };
         let Some(value) = matched.values.get(at).copied() else {
             continue;
         };
@@ -1929,12 +1926,17 @@ fn table_binders<'r>(
         let by_name = written
             .iter()
             .any(|arg| arg.name.is_some_and(|given| ctx.text(given.sym) == name));
-        let table = ctx.eval(instance)?;
-        // Whether the value is the table's is a question of conversion,
-        // which fixes nothing of the definition.
-        let checkpoint = ctx.checkpoint();
-        let is_the_table = ctx.unify(origin, &value, &table).is_ok();
-        ctx.rewind(checkpoint);
+        // A trait the table fills nothing of, as at a parameter `T`, is still
+        // a binder an instance is passed to (`lang.md` 2.12). Whether the
+        // value is the table's is a question of conversion, which solves
+        // nothing (`lang.md` 4.7).
+        let is_the_table = match crate::table::instance(ctx, &ty)? {
+            Some(instance) => {
+                let table = ctx.eval(instance)?;
+                crate::call::converts_as_is(ctx, &value, &table)?
+            }
+            None => false,
+        };
         found.push(TableBinder {
             name,
             written: by_name,

@@ -1,7 +1,7 @@
 (Pointer, Access) = std.memory;
 memory = std.memory;
 bytes = std.bytes;
-public probe = function (no: Empty) -> u64 {
-    fact: Filled(absurd(T = Array(u64, 2), e = no)) = _;
+public probe = function (make: function () -> Empty) -> u64 {
+    fact: Filled(absurd(T = Array(u64, 2), e = make())) = _;
     0
 };

@@ -779,12 +779,15 @@ fn a_goal_is_read_under_what_a_match_branch_refines() {
     ));
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
-    // The goal of the `.Nil` branch is a closed number, which computes to
-    // `Unit` and stands as no hole. The one of the other branch is read under
-    // what the branch says `items` is.
+    // The goal of each branch is read under what the branch says `items` is:
+    // `length([])` in the `.Nil` branch, a goal of closed numbers read by its
+    // head as written (`lang.md` 3.1).
     assert_eq!(
         out.goals(),
-        vec!["length(tail) <= length(Prepend(head, tail))".to_string()]
+        vec![
+            "0 <= length([])".to_string(),
+            "length(tail) <= length(Prepend(head, tail))".to_string()
+        ]
     );
 }
 

@@ -244,8 +244,18 @@ fn a_call_given_an_erased_array_is_not_in_hand() {
     ));
 }
 
+/// A hypothesis `Empty` in scope refutes any goal, `Filled` too
+/// (`lang.md` 3.1).
+#[test]
+fn a_goal_under_a_hypothesis_empty_holds() {
+    accepted(&lus_testkit::program!(
+        "a_goal_under_a_hypothesis_empty_holds"
+    ));
+}
+
 /// `absurd` gives a `T` of no known class, so a call of it is no value in
-/// hand, at an array type too (`lang.md` 2.10).
+/// hand, at an array type too (`lang.md` 2.10). The `Empty` it takes apart
+/// is no hypothesis in scope, which would refute the goal.
 #[test]
 fn absurd_at_an_array_type_is_not_in_hand() {
     refused(

@@ -744,7 +744,7 @@ impl<'r> Cx<'r> {
     /// # Cost
     ///
     /// One look in the table of rules.
-    fn rules_when_forced(&self, id: GlobalId) -> bool {
+    pub(crate) fn rules_when_forced(&self, id: GlobalId) -> bool {
         matches!(self.rule_of(id), Some(Rule::AtMost | Rule::Below))
     }
 
