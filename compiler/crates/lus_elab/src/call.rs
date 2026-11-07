@@ -1328,60 +1328,7 @@ fn match_with<'r>(
         ctx.hole_for_left_out(&meta, &ty, origin)?;
     }
     drain_casts(ctx, waiting)?;
-    // The argument of a key has to be closed, which is known once the holes
-    // of the definition are decided (`lang.md` 2.15). Where the argument
-    // runs, its node is kept apart, so that the core can hold the argument
-    // with its value form once the checker has computed it.
-    let runs_here = ctx.position() == Position::Runtime;
-    // In the body of a function the checker runs nothing is compiled once
-    // per key: a call there runs in the checker, with what that run holds
-    // (`lang.md` 2.15).
-    let checker = ctx.checker_body();
-    for (at, binder) in list.iter().enumerate() {
-        if !binder.key || checker {
-            continue;
-        }
-        let (Some(value), Ok(ty)) = (
-            metas.get(at).cloned(),
-            binder_type(ctx, binders, &metas, at, *binder),
-        ) else {
-            continue;
-        };
-        let loc = ctx.loc(origin);
-        let name = ctx.text_of(binder.name);
-        let mut node = None;
-        if runs_here
-            && let Some(Some(term)) = terms.get(at).copied()
-            && !is_written_value_form(ctx, term)
-        {
-            let at_term = ctx.cx().store().origin(term).unwrap_or(origin);
-            // Until the checker has run the argument, its value is the one
-            // the program holds: an array a type reads as the list of its
-            // full cells, a constant `k` bound to `[a, b]`, is `[a, b]` here
-            // (`lang.md` 2.10, 2.15), as the value form will be.
-            let value = ctx.eval(term)?;
-            let value = crate::content::as_written(ctx, &ty, value)?;
-            let meanwhile = ctx.quote(&value)?;
-            // The checker writes the value over this node once it has run
-            // the argument, so the node is shared with no other.
-            let held = ctx
-                .cx_mut()
-                .store_mut()
-                .add_apart(Term::Const(term, meanwhile), at_term);
-            if let Some(slot) = terms.get_mut(at) {
-                *slot = Some(held);
-            }
-            node = Some(held);
-        }
-        ctx.note_key(crate::ctx::KeySite {
-            scope: ctx.scope(),
-            loc,
-            name,
-            value,
-            node,
-            ty,
-        });
-    }
+    hold_keys(ctx, binders, &list, &metas, &mut terms, origin)?;
     if let Some((at, hole)) = plan.runtime_holes.first() {
         return Err(runtime_hole(ctx, &list, &metas, *at, *hole));
     }
@@ -2148,6 +2095,75 @@ impl<'r> Applied<'r> {
     }
 }
 
+/// The argument of each key, held apart where it runs: it has to be closed,
+/// which is known once the holes of the definition are decided, and the core
+/// holds it with its value form once the checker has computed it (`lang.md`
+/// 2.15).
+///
+/// # Called by
+///
+/// The calls of the source and [`apply_binders`].
+fn hold_keys<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    binders: &Binders<'r>,
+    list: &[Binder],
+    metas: &[Value<'r>],
+    terms: &mut [Option<TermId>],
+    origin: Origin,
+) -> Elab<'r, ()> {
+    let runs_here = ctx.position() == Position::Runtime;
+    // In the body of a function the checker runs nothing is compiled once
+    // per key: a call there runs in the checker, with what that run holds
+    // (`lang.md` 2.15).
+    let checker = ctx.checker_body();
+    for (at, binder) in list.iter().enumerate() {
+        if !binder.key || checker {
+            continue;
+        }
+        let (Some(value), Ok(ty)) = (
+            metas.get(at).cloned(),
+            binder_type(ctx, binders, metas, at, *binder),
+        ) else {
+            continue;
+        };
+        let loc = ctx.loc(origin);
+        let name = ctx.text_of(binder.name);
+        let mut node = None;
+        if runs_here
+            && let Some(Some(term)) = terms.get(at).copied()
+            && !is_written_value_form(ctx, term)
+        {
+            let at_term = ctx.cx().store().origin(term).unwrap_or(origin);
+            // Until the checker has run the argument, its value is the one
+            // the program holds: an array a type reads as the list of its
+            // full cells, a constant `k` bound to `[a, b]`, is `[a, b]` here
+            // (`lang.md` 2.10, 2.15), as the value form will be.
+            let value = ctx.eval(term)?;
+            let value = crate::content::as_written(ctx, &ty, value)?;
+            let meanwhile = ctx.quote(&value)?;
+            // The checker writes the value over this node once it has run
+            // the argument, so the node is shared with no other.
+            let held = ctx
+                .cx_mut()
+                .store_mut()
+                .add_apart(Term::Const(term, meanwhile), at_term);
+            if let Some(slot) = terms.get_mut(at) {
+                *slot = Some(held);
+            }
+            node = Some(held);
+        }
+        ctx.note_key(crate::ctx::KeySite {
+            scope: ctx.scope(),
+            loc,
+            name,
+            value,
+            node,
+            ty,
+        });
+    }
+    Ok(())
+}
+
 /// A call of a declared function of the library that the checker writes
 /// itself, as a read through an address is a call of `read` (`lang.md`
 /// 2.10). It is elaborated as a call of the source is: the entries are given
@@ -2375,6 +2391,11 @@ pub fn apply_binders<'r>(
         }
     }
     drain_casts(ctx, waiting)?;
+    // A key the table filled where the call runs is held as one the
+    // program writes; in an erased position nothing of it runs.
+    if ctx.position() == Position::Runtime {
+        hold_keys(ctx, binders, &list, &values, &mut terms, origin)?;
+    }
     let given_at = vec![None; list.len()];
     note_class_checks(ctx, binders, &list, &values, &terms, &given_at, origin)?;
     let terms = terms.into_iter().flatten().collect::<Vec<TermId>>();
