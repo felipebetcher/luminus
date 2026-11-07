@@ -1314,9 +1314,13 @@ fn kernel_readings(name: &str, text: &str, definition: &str) -> Vec<Option<Probl
     over_the_library(name, text, |run| {
         let ctx = run.ctx();
         let cx = ctx.cx();
+        // The definitions come in the order of the modules, and a module
+        // after every module it imports: the program's own is the last of
+        // that name, past one of the library, as `product` of the prelude.
         let Some(global) = run
             .definitions()
             .iter()
+            .rev()
             .find(|defined| ctx.text_of(defined.name) == definition)
             .map(|defined| defined.global)
         else {
