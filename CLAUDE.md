@@ -54,3 +54,10 @@ the archive.
 
 - Decide what you can yourself; ask only what you cannot.
 - `compiler/check.sh` runs format, lints and every test.
+- Test the least that proves a change. While iterating, run the one test the
+  change concerns, or `lus check` on one program. Run the suites the change
+  can affect once, when the work is done; after a later fix, rerun only the
+  tests it touches. One run at a time, with `LUS_CACHE_DIR` set to a folder of
+  your own.
+- To tell an old failure from a new one, compare with the list of failures of
+  the base branch's last full run, not with a new run of the base.
