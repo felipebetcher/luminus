@@ -12,7 +12,7 @@ Held = linear type { Held };
 external close: function (held: Held) -> u64;
 external spend: function (held: Held) -> u64;
 
-bad = function (done: List(Event), host: Host(done), held: Held, a: u64, b: u64) -> Result((done: List(Event), host: Host(done)), Exited) {
+bad = function (done: List(Event), host: Host(done), held: Held, a: u64, b: u64) -> Result((done: List(Event) = _, host: Host(done) = _), Exited) {
     closed = close(held);
     .Yes = a < b else {
         .No { .Error(reason = exit(status = spend(held))) }   //~ ERROR LUS4001

@@ -85,7 +85,7 @@ take_back_array = function (
 };
 
 keep = tracked function (instance: Name, T: Type, at: Pointer(T), p: Part, q: Part, allocation: Whole(instance, at, p + q))
-    -> (allocation: Whole(instance, at, p + q)) {
+    -> (allocation: Whole(instance, at, p + q) = _) {
 };
 
 join = tracked function (instance: Name, T: Type, at: Pointer(T), p: Part, q: Part, left: Whole(instance, at, p), right: Whole(instance, at, q))
@@ -102,6 +102,7 @@ leak = tracked function (instance: Name, T: Type, at: Pointer(T), part: Part, al
 };
 
 none: Allocator = .Allocator(   //~ ERROR LUS2002
+    //~^ ERROR LUS2054
     Instance = Name,
     State,
     Owned = Whole,
@@ -126,8 +127,8 @@ twice: Allocator = .Allocator(
     resize,
     deallocate = take_back,
     deallocate_array = take_back_array,
-    join,   //~ ERROR LUS2001
+    split = keep,   //~ ERROR LUS2001
+    join,
     leak,
     home = function (here) { heap_instance },
-    split = keep,
 );

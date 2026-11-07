@@ -1,12 +1,12 @@
 (Pointer, Access) = std.memory;
-step_of = function (T: Type, item: T, k: Natural, next: Natural, grown: next == .Successor(k),
+step_of = function (T: Type = _, item: T, k: Natural, next: Natural, grown: next == .Successor(k),
                     spare: Natural, rest: Natural, room: spare == .Successor(rest)) -> update(append(replicate(k, .Initialized(item)), replicate(spare, .Uninitialized)), k, .Initialized(item)) == append(replicate(next, .Initialized(item)), replicate(rest, .Uninitialized)) {
     .Reflexivity = grown;
     .Reflexivity = room;
     match k {
         .Zero { .Reflexivity }
         .Successor(k1) {
-            prepend_same(self(item, .Reflexivity, k1, .Reflexivity, .Successor(k1), .Successor(rest), rest), head = .Initialized(item))
+            prepend_same(self(item, k1, .Successor(k1), .Reflexivity, .Successor(rest), rest, .Reflexivity))
         }
     }
 };
@@ -21,7 +21,7 @@ fill = function (n: Natural, buffer: Pointer(Array(u64, n)), access: Access(buff
         .Yes = i < count else { .No { (i) } };
         mutable buffer[i] = value;
         next = i + 1;
-        step = step_of(value, _, _, k = i, next = next, spare = sub(n, i), rest = sub(n, next));
+        step = step_of(value, i, next, _, truncated_difference(n, i), truncated_difference(n, next), _);
         self(i = next)
     }
 };

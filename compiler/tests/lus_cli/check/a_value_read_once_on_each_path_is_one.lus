@@ -1,20 +1,20 @@
 (Event, Host, puts, exit, Exited) = std.effects;
 Flag = linear type { up, down };
 make = function (n: u64) -> Flag {
-    match decide_same(a = n, b = 3) {
+    match n == 3 {
         .Yes { .up }
         .No { .down }
     }
 };
-spend = function (done: List(Event), host: Host(done), flag: Flag) -> (host: Host(append(_, done)) = _) {
+spend = function (done: List(Event) = _, host: Host(done) = _, flag: Flag) -> (host: Host(append(_, done)) = _) {
     match flag {
         .up { puts(text = "up"); }
         .down { puts(text = "down"); }
     }
 };
-run = function (done: List(Event), host: Host(done), n: u64) -> Result((host: Host(append(_, done))), Exited) {
+run = function (done: List(Event), host: Host(done), n: u64) -> Result((host: Host(append(_, done)) = _), Exited) {
     flag = make(n);
-    .Yes = decide_before(a = n, b = 9) else {
+    .Yes = n < 9 else {
         .No {
             spend(flag);
             .Error(reason = exit(status = 1))

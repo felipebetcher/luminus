@@ -1,0 +1,21 @@
+error[LUS2001]: type mismatch: expected `cast(Family, value = cast(Family, value = v)) == v`, found `cast(Family, value = cast(Family, value = v)) == cast(Family, value = cast(Family, value = v))`
+  --> compiler/tests/elab/fail/a_cast_along_a_proof_of_two_values_waits_on_it/main.lus:11:5
+   |
+11 |     .Reflexivity   //~ ERROR LUS2001
+   |     ^^^^^^^^^^^^
+   = expected: cast(Family, value = cast(Family, value = v)) == v
+   = found: cast(Family, value = cast(Family, value = v)) == cast(Family, value = cast(Family, value = v))
+   = difference: at = argument 2, expected = v, found = cast(Family(b), Family(a), ap(function (_: Natural) { Family(_); }, b, a, symmetry(p)), cast(Family, value = v))
+note: the equation section 3.4 could not prove: `cast(Family, value = cast(Family, value = v)) == v`
+  --> compiler/tests/elab/fail/a_cast_along_a_proof_of_two_values_waits_on_it/main.lus:11:5
+note: this hole has to prove `cast(Family, value = cast(Family, value = v))` equal to `v`
+  --> compiler/tests/elab/fail/a_cast_along_a_proof_of_two_values_waits_on_it/main.lus:11:5
+note: left: cast(Family, value = cast(Family, value = v))
+  --> compiler/tests/elab/fail/a_cast_along_a_proof_of_two_values_waits_on_it/main.lus:11:5
+note: right: v
+  --> compiler/tests/elab/fail/a_cast_along_a_proof_of_two_values_waits_on_it/main.lus:11:5
+note: hypotheses: p
+  --> compiler/tests/elab/fail/a_cast_along_a_proof_of_two_values_waits_on_it/main.lus:11:5
+note: difference: at = the whole type, left = cast(Family(b), Family(a), ap(function (_: Natural) { Family(_); }, b, a, symmetry(p)), cast(Family, value = v)), right = v
+  --> compiler/tests/elab/fail/a_cast_along_a_proof_of_two_values_waits_on_it/main.lus:11:5
+1 error

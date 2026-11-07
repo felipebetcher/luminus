@@ -1,0 +1,11 @@
+error[LUS4028]: a lambda captures a fact that is not objective: `seen` is a fact of the thread that holds it: its type holds `In`: the lambda takes it as a binder, and its caller gives it
+  --> compiler/tests/elab/fail/a_lambda_that_gives_a_fact_of_a_thread_captures_one/main.lus:12:27
+   |
+12 |     use(v, function (n) { seen })   //~ ERROR LUS4028
+   |                           ^^^^
+   = variable: seen
+   = objective: no
+   = part: In
+note: the function that captures it
+  --> compiler/tests/elab/fail/a_lambda_that_gives_a_fact_of_a_thread_captures_one/main.lus:12:12
+1 error

@@ -1,8 +1,8 @@
 (Event, Host, exit, Exited) = std.effects;
-external halt: function (done: List(Event), host: Host(done)) -> Empty;
+external halt: function (done: List(Event) = _, host: Host(done) = _) -> Empty;
 pair = function (n: u64) -> (a: u64, b: u64) { (a = n, b = n) };
 go = function (done: List(Event), host: Host(done), n: u64) -> Exited {
-    (a = x) = match decide_before(a = n, b = 9) {
+    (a = x) = match n < 9 {
         .Yes { pair(n) }
         .No { match halt() { } }
     };

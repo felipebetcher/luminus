@@ -1,4 +1,16 @@
 public Natural = free type { public Zero, public Successor(before: Self) };
-public NaturalLessOrEqual = type (m: Natural, n: Natural) {
-    public view_less_or_equal_is_reflexive: Self(m, m),
+public Unit = proposition type { public Unit };
+public Empty = proposition type { };
+
+// `m <= n`, by recursion on the two numbers, as the prelude of std/ writes it.
+NaturalLessOrEqual = function (m: Natural, n: Natural) -> proposition Type {
+    match m {
+        .Zero { Unit }
+        .Successor(before = m1) {
+            match n {
+                .Zero { Empty }
+                .Successor(before = n1) { self(m1, n1) }
+            }
+        }
+    }
 };

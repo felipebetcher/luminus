@@ -7,6 +7,6 @@
 sum = function (a: Natural, b: Natural) -> Natural { a };
 
 bad: List(Natural) = sum(   //~ ERROR LUS2001
-    a = .Zero,
-    b = Unit,
+    .Zero,
+    Unit,
 );
