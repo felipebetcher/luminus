@@ -632,14 +632,14 @@ carve_keeps = function (
                                             );
                                             match case_of(x = map_lookup(natural_key, parts, length(chunks))) {
                                                 .Full(some, value = r) {
-                                                    .Out(_, _, far) = before(length(chunks), some, q = r);
+                                                    .Out(_, _, _, far) = before(length(chunks), some);
                                                     below = chunk_at_below(chunks, length(chunks), far);
                                                     absurd()
                                                 }
                                                 .Empty(none) {
                                                     match case_of(x = map_lookup(natural_key, infos, length(chunks))) {
                                                         .Full(some, value = a) {
-                                                            below = known_before(length(chunks), some, a = a);
+                                                            below = known_before(length(chunks), a, some);
                                                             absurd()
                                                         }
                                                         .Empty(nothing) {
@@ -650,7 +650,7 @@ carve_keeps = function (
                                                             );
                                                             whole = part_one(symmetry(met));
                                                             agreed = transitivity(known_joined, join_with_none(info_joins, k1, nothing));
-                                                            .Out(_, _, _, info = info)
+                                                            .Out(info, _, _, _)
                                                         }
                                                     }
                                                 }
@@ -668,15 +668,15 @@ carve_keeps = function (
                                         differ,
                                     );
                                     parts_at = transitivity(symmetry(none_join(part_joins, other)), transitivity(symmetry(joined), held));
-                                    .Out(less_or_equal, was_known, was_away, info = was) = before(parts_at, i = j, q = q);
+                                    .Out(was, less_or_equal, was_known, was_away) = before(j, parts_at);
                                     below = chunk_at_below(chunks, j, was_away);
                                     kept = chunk_at_snoc_before(chunks, .Away(info), j, below);
                                     agreed = transitivity(known_joined, transitivity(none_join(info_joins, other_known), was_known));
-                                    .Out(less_or_equal, agreed, kept, info = was)
+                                    .Out(was, less_or_equal, agreed, kept)
                                 }
                             }
                         },
-                        function (j, known, a = a) {
+                        function (j, a, known) {
                             known_joined = logical.lookup_in_join_is_join_of_lookups(
                                 info_joins,
                                 natural_key,
@@ -698,7 +698,7 @@ carve_keeps = function (
                                         symmetry(none_join(info_joins, other_known)),
                                         transitivity(symmetry(known_joined), known),
                                     );
-                                    below = known_before(j, infos_at, a = a);
+                                    below = known_before(j, a, infos_at);
                                     _
                                 }
                             }
@@ -829,7 +829,7 @@ give_keeps = function (
                                         .Reflexivity {
                                             one = logical.lookup_in_singleton_at_key_is_value(natural_key, i, 1, F = Part);
                                             more = transitivity(joined, join_both(part_joins, one, held));
-                                            .Out(less_or_equal, _, _) = before(i, more, q = 1 + q);
+                                            .Out(_, less_or_equal, _, _) = before(i, more);
                                             absurd()
                                         }
                                     }
@@ -844,17 +844,17 @@ give_keeps = function (
                                         differ,
                                     );
                                     parts_at = transitivity(joined, transitivity(none_join(part_joins, other), held));
-                                    .Out(less_or_equal, was_known, was_away, info = was) = before(parts_at, i = j, q = q);
+                                    .Out(was, less_or_equal, was_known, was_away) = before(j, parts_at);
                                     agreed = transitivity(
                                         symmetry(none_join(info_joins, other_known)),
                                         transitivity(symmetry(known_joined), was_known),
                                     );
                                     kept = transitivity(set_back_other(chunks, i, info.k, j, differ), was_away);
-                                    .Out(less_or_equal, agreed, kept, info = was)
+                                    .Out(was, less_or_equal, agreed, kept)
                                 }
                             }
                         },
-                        function (j, known, a = a) {
+                        function (j, a, known) {
                             known_joined = logical.lookup_in_join_is_join_of_lookups(
                                 info_joins,
                                 natural_key,
@@ -867,7 +867,7 @@ give_keeps = function (
                                 map_lookup(natural_key, map_singleton(natural_key, i, .Known(info)), j),
                                 known,
                             );
-                            below = known_before(j, transitivity(known_joined, some), a = v);
+                            below = known_before(j, v, transitivity(known_joined, some));
                             same = length_set_back(chunks, i, info.k);
                             _
                         },
@@ -1060,8 +1060,8 @@ give_back = tracked function (
                             whole_bytes = replicate_splits_at_any_point(
                                 .Uninitialized,
                                 size(Array(u64, k)),
-                                fits,
                                 cell,
+                                fits,
                                 T = Content(Byte),
                             );
                             memory.mend(at = bytes_of(at = at_offset(block, lo, count = k)), k = cell, within = fits);
@@ -1079,8 +1079,8 @@ give_back = tracked function (
                     }
                 }
                 .Successor(j) {
-                    (holds = given) = self(lo = lo + k, chunks = after, i = j, info = info, away = away, holds = later);
-                    (holds = .Away(wide = wide, fits = fits, aligned = aligned, slack = slack, more = given))
+                    (holds = given) = self(lo = lo + k, chunks = after, i = j, info, away, holds = later);
+                    (holds = .Away(wide, fits, aligned, slack, more = given))
                 }
             }
         }

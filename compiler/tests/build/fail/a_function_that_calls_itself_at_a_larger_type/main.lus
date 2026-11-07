@@ -14,10 +14,10 @@ grow = function (T: free Type, n: u64, x: T, fuel: Accessible(Less, n, T = Natur
     .Yes = 0 < n else {
         .No { 0 }
     };
-    self(n = n - 1, x = .Pair(left = x, right = x), T = Pair(T), fuel = fuel.below(_))   //~ ERROR LUS6004
+    self(T = Pair(T), n = n - 1, x = .Pair(left = x, right = x), fuel = fuel.below(_))   //~ ERROR LUS6004
 };
 
 public main = function (host: Host(.Nil)) -> Exited {
     first: u8 = byte_in();
-    exit(status = grow(n = 3, x = first, T = u8))
+    exit(status = grow(T = u8, n = 3, x = first))
 };
