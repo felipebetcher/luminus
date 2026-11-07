@@ -13,8 +13,17 @@ Point = type { Point(x: u64, y: u64) };
 point_order: DecidableOrder(Point) = constant {
     decidable_orders.by_key(
         key = function (p) { (first = p.x, second = p.y) },
-        key_order = decidable_orders.pair(),
-        injective = function (same) { same },
+        key_order = decidable_orders.pair(A = u64, B = u64),
+        injective = function (same, a = a, b = b) {
+            match a {
+                .Point(x = ax, y = ay) {
+                    match b {
+                        .Point(x = bx, y = by) { _ }
+                    }
+                }
+            }
+        },
+        T = Point,
     )
 };
 

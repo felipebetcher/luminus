@@ -13,8 +13,8 @@ decidable_orders = std.decidable_orders;
 main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     words: Array(u64, 2) = [3, 5];
     smaller = minimum(a = words[0], b = words[1]);
-    larger = minimum(a = words[0], b = words[1]);
-    least = maximum(a = words[0], b = words[1]);
+    larger = minimum(decidable_order = decidable_orders.reversed(), a = words[0], b = words[1]);
+    least = maximum(decidable_order = decidable_orders.reversed(), a = words[0], b = words[1]);
     match smaller == 3 {
         .Yes { puts(text = "the minimum of 3 and 5 is 3"); }
         .No { puts(text = "the minimum is wrong"); }

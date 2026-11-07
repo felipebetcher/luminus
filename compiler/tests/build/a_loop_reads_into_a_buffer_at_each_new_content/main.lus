@@ -83,7 +83,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     };
     room: Array(u8, 4) = [0, 0, 0, 0];
     .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
-    .Some(value = (at = cell)) = memory.allocate(T = TaskCell(pulls, (file = c, size = 4, buffer = room.pointer, bound = driver.no_bound, open = co))).made else {
+    .Some(value = (at = cell)) = memory.allocate(T = TaskCell(pulls, (file = c, size = 4, buffer = room.pointer, items = _, long = _, bound = driver.no_bound, open = co, access = _))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     fut = pulls(file = c, size = 4, buffer = room.pointer, bound = driver.no_bound, open = co);
