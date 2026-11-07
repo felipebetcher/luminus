@@ -610,7 +610,7 @@ pub(crate) fn text_of<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId) -> String {
                 at = base;
             }
             Expr::Deref(base) => {
-                parts.push(".deref".to_string());
+                parts.push(".dereference".to_string());
                 at = base;
             }
             Expr::Index { base, .. } => {

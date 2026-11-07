@@ -20,7 +20,7 @@
 //! A `constant` inside the term is its value form: typing checks the two apart.
 //!
 //! The machine stops at a head that does not reduce, wherever what runs
-//! needs it: a runtime variable, an extern with no equation or a machine
+//! needs it: a runtime variable, an external with no equation or a machine
 //! extern on what is not a literal, a definition that may not end, an
 //! `unbounded` loop, or a function that takes a cell (`lang.md` 2.8, 2.15).
 //!
@@ -1744,7 +1744,7 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
         }
         // `splat` and `insert` on closed operands of value form give a vector
         // constant: the call is its own value, and one step (`lang.md`
-        // 2.15). On any other operands each is an extern with no equation.
+        // 2.15). On any other operands each is an external with no equation.
         if Some(id) == builtins.global(Known::SimdSplat)
             || Some(id) == builtins.global(Known::SimdInsert)
         {

@@ -3007,7 +3007,7 @@ pub(crate) fn pending_full<'r>(ctx: &mut Ctx<'_, 'r>) -> Elab<'r, ()> {
         let text = match made.argument(ctx, "at") {
             Some((at, _)) => {
                 let names = ctx.names();
-                format!("{}.deref", ctx.show(&at, &names))
+                format!("{}.dereference", ctx.show(&at, &names))
             }
             None => "the cell".to_string(),
         };

@@ -1589,7 +1589,7 @@ impl Externs {
                     .unwrap_or_default();
                 if error.len() != state.len() {
                     return Err(
-                        ask.internal("the result of an extern is not the variant it declares")
+                        ask.internal("the result of an external is not the variant it declares")
                     );
                 }
                 let answer = Answer {
@@ -1600,7 +1600,7 @@ impl Externs {
                 (answer, state.clone())
             }
             Some(_) => {
-                return Err(ask.internal("the result of an extern is not the variant it declares"));
+                return Err(ask.internal("the result of an external is not the variant it declares"));
             }
             None => match ask.result_ctors()? {
                 (id, ctors)
@@ -1619,7 +1619,7 @@ impl Externs {
                 }
                 _ => {
                     return Err(
-                        ask.internal("the result of an extern is not the variant it declares")
+                        ask.internal("the result of an external is not the variant it declares")
                     );
                 }
             },
@@ -1717,10 +1717,10 @@ impl Externs {
             .signature()
             .global(ask.call.extern_id)
             .map(|decl| (decl.name, decl.kind))
-            .ok_or_else(|| ask.internal("a call names an extern the signature does not have"))?;
+            .ok_or_else(|| ask.internal("a call names an external the signature does not have"))?;
         if kind != GlobalKind::Extern {
             return Err(
-                ask.internal("the table of externs was asked about a global that is no extern")
+                ask.internal("the table of externals was asked about a global that is no external")
             );
         }
         // The symbol written after `=`, or the name (`lang.md` 2.2).
@@ -2062,12 +2062,12 @@ impl Externs {
         }
         let internal = |what| LowerError::Internal { origin, what };
         if !is_name(name) {
-            return Err(internal("an extern has a name that is no C symbol"));
+            return Err(internal("an external has a name that is no C symbol"));
         }
         let id = leaves
             .builder_mut()
             .symbol_with(name, params, variadic, result)
-            .map_err(|_| internal("the runtime IR refused what the table of externs declared"))?;
+            .map_err(|_| internal("the runtime IR refused what the table of externals declared"))?;
         self.symbols.insert(name.to_string(), id);
         Ok(id)
     }
@@ -2190,7 +2190,7 @@ fn declare_variant_in<'r>(
         .variant(&name, ctors)
         .map_err(|_| LowerError::Internal {
             origin,
-            what: "the runtime IR refused what the table of externs declared",
+            what: "the runtime IR refused what the table of externals declared",
         })
 }
 
@@ -2398,7 +2398,7 @@ impl<'r> Ask<'_, '_, 'r> {
 
     /// The error of the builder refusing what the table asked of it.
     fn built(&self, _error: &BuildError) -> LowerError {
-        self.internal("the runtime IR refused what the table of externs declared")
+        self.internal("the runtime IR refused what the table of externals declared")
     }
 
     /// The error of the table of leaves about a type: LUS6002 when the type
@@ -2413,7 +2413,7 @@ impl<'r> Ask<'_, '_, 'r> {
                 ty,
                 why,
             ),
-            LeafError::Core(_) => self.internal("the core refused a type an extern names"),
+            LeafError::Core(_) => self.internal("the core refused a type an external names"),
             LeafError::Build(_) => self.internal("the runtime IR refused the layout of a type"),
             LeafError::Internal(what) => self.internal(what),
             // A type deeper than the walk goes is a limit of the compiler
@@ -2480,9 +2480,9 @@ impl<'r> Ask<'_, '_, 'r> {
         let ty = in_program(self.call.args)
             .last()
             .map(|(_, arg)| arg.ty)
-            .ok_or_else(|| self.internal("an argument of an extern is missing"))?;
+            .ok_or_else(|| self.internal("an argument of an external is missing"))?;
         let forced = force(self.cx, ty)
-            .map_err(|_| self.internal("an argument of an extern whose type is no type"))?;
+            .map_err(|_| self.internal("an argument of an external whose type is no type"))?;
         let Value::Pi(pi, _) = forced else {
             return Err(self.internal("a thread runs a value that is no function"));
         };
@@ -2517,7 +2517,7 @@ impl<'r> Ask<'_, '_, 'r> {
             .args
             .first()
             .and_then(|arg| arg.value)
-            .ok_or_else(|| self.internal("the type argument of an extern is not given"))
+            .ok_or_else(|| self.internal("the type argument of an external is not given"))
     }
 
     /// `size(T)` or `align(T)` of `memory.lus`, by `known`, at the type
@@ -2769,7 +2769,7 @@ impl<'r> Ask<'_, '_, 'r> {
         });
         match held {
             Some(ty) => Ok((self.answer(ty)?, ty)),
-            None => Err(self.internal("the result of an extern is not the variant it declares")),
+            None => Err(self.internal("the result of an external is not the variant it declares")),
         }
     }
 
@@ -2790,7 +2790,7 @@ impl<'r> Ask<'_, '_, 'r> {
                 held,
                 empty,
             }),
-            _ => Err(self.internal("the result of an extern is not the variant it declares")),
+            _ => Err(self.internal("the result of an external is not the variant it declares")),
         }
     }
 
@@ -2798,7 +2798,7 @@ impl<'r> Ask<'_, '_, 'r> {
     fn result_ctors(&mut self) -> Result<(VariantId, Vec<Vec<Ty>>), LowerError> {
         let result = *self.call.result;
         let [Ty::Variant(id)] = self.leaves_of(&result)?[..] else {
-            return Err(self.internal("the result of an extern is not the variant it declares"));
+            return Err(self.internal("the result of an external is not the variant it declares"));
         };
         let program = self.leaves.builder().program();
         let def = program
@@ -3350,13 +3350,13 @@ impl Plan {
         args: &[Vec<ValueId>],
     ) -> Result<Lowered, LowerError> {
         if args.len() != self.args {
-            return Err(self.internal("a call of an extern with the wrong number of arguments"));
+            return Err(self.internal("a call of an external with the wrong number of arguments"));
         }
         let mut operands = Vec::with_capacity(self.operands.len());
         for index in &self.operands {
             let leaves = args
                 .get(*index)
-                .ok_or_else(|| self.internal("an argument of an extern is missing"))?;
+                .ok_or_else(|| self.internal("an argument of an external is missing"))?;
             operands.push(leaves.as_slice());
         }
         let mut out = Emit {
@@ -4005,7 +4005,7 @@ impl<'a> Emit<'_, 'a> {
                 origin: self.origin,
             };
         }
-        self.internal("the runtime IR refused an instruction of an extern")
+        self.internal("the runtime IR refused an instruction of an external")
     }
 
     /// The leaves of the operand `index`.
@@ -4013,14 +4013,14 @@ impl<'a> Emit<'_, 'a> {
         self.operands
             .get(index)
             .copied()
-            .ok_or_else(|| self.internal("an argument of an extern is missing"))
+            .ok_or_else(|| self.internal("an argument of an external is missing"))
     }
 
     /// The leaves of each operand, when the call has `N` of them: the
     /// binders in the program are those its row takes.
     fn operands<const N: usize>(&self) -> Result<[&'a [ValueId]; N], LowerError> {
         <[&[ValueId]; N]>::try_from(self.operands.as_slice()).map_err(|_| {
-            self.internal("a call of an extern with other arguments in the program than its row")
+            self.internal("a call of an external with other arguments in the program than its row")
         })
     }
 
@@ -4031,14 +4031,14 @@ impl<'a> Emit<'_, 'a> {
             ones.push(self.only(leaves)?);
         }
         <[ValueId; N]>::try_from(ones)
-            .map_err(|_| self.internal("an extern has other operands than it was given"))
+            .map_err(|_| self.internal("an external has other operands than it was given"))
     }
 
     /// The one leaf of an operand.
     fn only(&self, leaves: &[ValueId]) -> Result<ValueId, LowerError> {
         match leaves {
             [leaf] => Ok(*leaf),
-            _ => Err(self.internal("an argument of an extern is not one leaf")),
+            _ => Err(self.internal("an argument of an external is not one leaf")),
         }
     }
 

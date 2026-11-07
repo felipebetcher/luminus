@@ -52,7 +52,7 @@ pub fn print_module<'r>(run: &mut Elaboration<'_, 'r>, module: ModuleId) -> Stri
         let cell = run.ctx().cx().signature().static_cell(global).copied();
         let word = match kind {
             GlobalKind::Extern if cell.is_some() => "static ",
-            GlobalKind::Extern => "extern ",
+            GlobalKind::Extern => "external ",
             GlobalKind::Def => "",
         };
         let found = inferred(run, global);

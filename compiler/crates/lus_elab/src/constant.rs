@@ -498,7 +498,7 @@ fn describe<'r>(ctx: &Ctx<'_, 'r>, loc: Loc, stuck: Stuck) -> (String, String) {
         Stuck::Extern(id) => {
             let kind = ctx.cx().signature().global(id).map(|decl| decl.kind);
             let what = if kind == Some(GlobalKind::Extern) {
-                "an extern with no equation"
+                "an external with no equation"
             } else if is_self_definition(ctx, id) {
                 "the function this `constant` stands in, whose body is not known yet"
             } else {

@@ -179,7 +179,7 @@ codes! {
     /// `Less(a, b)` at `u64` for `a < b`, a lambda that is one, an instance
     /// of the table passed by name, `decide` of what an operator decides,
     /// or `natural` or `integer` of an operand that is read so anyway.
-    WRITE_THE_OPERATOR = 2046, "a name written where an operator is the spelling";
+    WRITE_THE_OPERATOR = 2046, "a second spelling of what an operator, a name or the table writes";
     /// A field of a constructor of a `proposition type` that is no
     /// proposition, no value the result's indices fix, and of no type that
     /// is objective (`lang.md` 2.4, 3.8).

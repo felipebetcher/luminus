@@ -1081,7 +1081,7 @@ impl<'a> Printer<'a> {
             }
             // What the source wrote, and not the value it computed.
             Term::Const(written, _) => {
-                self.out.push_str("const ");
+                self.out.push_str("constant ");
                 self.term(written, Place::Head, next);
             }
             Term::Form(id) => match self.store.form(id) {
@@ -1102,7 +1102,7 @@ impl<'a> Printer<'a> {
             Form::Field(at, _, name) => {
                 self.term(at, Place::Head, depth);
                 let field = (self.names)(name);
-                let _ = write!(self.out, ".{field}.ref");
+                let _ = write!(self.out, ".{field}.pointer");
             }
             // The field of a constructor is written by its name, as the
             // program writes it in the branch that holds that constructor.
@@ -1118,7 +1118,7 @@ impl<'a> Printer<'a> {
                     Some(name) => (self.names)(name),
                     None => field.to_string(),
                 };
-                let _ = write!(self.out, ".{field}.ref");
+                let _ = write!(self.out, ".{field}.pointer");
             }
             Form::Bytes(id) => match self.store.str_bytes(id) {
                 Some(bytes) => self.out.push_str(&quoted(bytes)),
@@ -1132,23 +1132,23 @@ impl<'a> Printer<'a> {
             }
             Form::ConstantRef(id) => {
                 self.global_name(id);
-                self.out.push_str(".ref");
+                self.out.push_str(".pointer");
             }
             Form::ConstantFrozen(id) => {
                 self.out.push_str("Frozen(");
                 self.global_name(id);
-                self.out.push_str(".ref)");
+                self.out.push_str(".pointer)");
             }
             // The type rides along for the checkers, and the source wrote
             // the value alone.
             Form::ValueRef(_, value) => {
                 self.term(value, Place::Head, depth);
-                self.out.push_str(".ref");
+                self.out.push_str(".pointer");
             }
             Form::ValueFrozen(_, value) => {
                 self.out.push_str("Frozen(");
                 self.term(value, Place::Head, depth);
-                self.out.push_str(".ref)");
+                self.out.push_str(".pointer)");
             }
             // The proof of the length is erased, and the list is what the
             // source wrote.
@@ -2370,7 +2370,7 @@ impl<'a> Printer<'a> {
             None => self.out.push_str(written_text(binder.written)),
         }
         if binder.key {
-            self.out.push_str("const ");
+            self.out.push_str("constant ");
         }
         self.term(binder.ty, Place::Top, depth);
         if let Some(default) = binder.default {
@@ -2634,7 +2634,7 @@ mod tests {
     fn the_first_field_of_the_call_of_an_operators_extern_is_the_operator() {
         let mut b = Builder::new();
         let (one, two, key) = (b.nat_lit(1), b.nat_lit(2), b.nat_lit(0));
-        let extern_sum = known(&mut b, "machine.fixed_integer_sum");
+        let extern_sum = known(&mut b, "fixed_integers.fixed_integer_sum");
         let call = b.app(extern_sum, &[key, key, one, two, key, key]);
         let value = b.proj(call, 0, "sum");
         assert_eq!(with_operators(&b, value), "1 + 2");
@@ -2649,7 +2649,7 @@ mod tests {
         let (one, two, key) = (b.nat_lit(1), b.nat_lit(2), b.nat_lit(0));
         let ty = b.sort();
         let less = known(&mut b, "prelude.Less");
-        let order_of = known(&mut b, "machine.order_of_fixed_integer");
+        let order_of = known(&mut b, "fixed_integers.order_of_fixed_integer");
         let order = b.app(order_of, &[key, key]);
         let claim = b.app(less, &[ty, order, one, two]);
         assert_eq!(with_operators(&b, claim), "1 < 2");

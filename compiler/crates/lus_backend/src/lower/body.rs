@@ -3043,7 +3043,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
                 })
             }
             (GlobalKind::Extern, Value::Pi(..), _) => {
-                Err(internal(origin, "an extern used as a function value"))
+                Err(internal(origin, "an external used as a function value"))
             }
             // A declared value whose type is a `Pointer(T)` is the address the
             // linker gives its name, a data symbol the program does not

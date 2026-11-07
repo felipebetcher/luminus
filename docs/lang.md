@@ -27,7 +27,7 @@ Two layers, and only the first is the language:
   library. An address is a value, a `Pointer(T)`. The right to use it is a
   token, an `Access` or an `Allocation`, which the checker counts and the program
   does not run (sections 2.10 and 4.6). The checker reads from the types of
-  the externs that a read asks an access of the cell, a write the whole
+  the externals that a read asks an access of the cell, a write the whole
   access, and `deallocate` the access, `.Uninitialized`, with the `Allocation`.
 
 The `external` declarations are the trust boundary of a program. Everything
@@ -37,7 +37,7 @@ lists the pairs and says where a lemma states less than its `external`.
 
 The checker is trusted too, and it is more than the rules of section 1. Its
 trusted parts are named here: closed `Natural` values computed in binary
-and a repeat of a closed count read by its count (section 2.11), the equations of the externs of `fixed_integers.lus` on literals
+and a repeat of a closed count read by its count (section 2.11), the equations of the externals of `fixed_integers.lus` on literals
 (2.15), the backend's table of instructions (section 5), and five forms of
 memory and of proof that are built into it:
 
@@ -771,7 +771,7 @@ are at every level, as the equality of CIC^obs is (section 1.5).
 Two terms are **convertible** when computation brings them to one form, up
 to the rules of this section. Computation unfolds a definition, takes a
 `match` on a constructor, calls a lambda, reads a field of a tuple or of a
-constructor written out, and reduces the externs of section 2.15 on
+constructor written out, and reduces the externals of section 2.15 on
 literals. A binder's type, `.Reflexivity`, unification and a hole compare by
 conversion.
 
@@ -1121,7 +1121,7 @@ The grammar leaves these to rules:
   states its kind (section 1.2).
 - **`...`.** One entry of the binder list may be `...`, after at least one
   binder, in the function type that is the whole type of an `external`, and
-  nowhere else: not in a function with a body, a type that is no extern's,
+  nowhere else: not in a function with a body, a type that is no external's,
   a function type inside another, or one marked `ghost` or `tracked`. It
   declares a C function that takes more arguments than it names (section
   5). Anywhere else, twice, or first, it is a syntax error (LUS0001).
@@ -1290,7 +1290,7 @@ also says what exists when the program runs:
 section 1.2.
 
 One that runs exists at runtime. It is an instruction when the backend's
-table has it, as the externs of `fixed_integers.lus` that the operators stand for
+table has it, as the externals of `fixed_integers.lus` that the operators stand for
 are, and otherwise an external symbol with the C calling convention. Section
 5 states its C prototype, and that one symbol has one C type (LUS6006). When
 it neither takes nor gives a value used once, it is a function of its
@@ -1312,7 +1312,7 @@ allowed.
 
 **Declared types.** A declared type or former writes its class in the place
 of `Type` (rule 2 of 1.3): `external Byte: free Type`, `external Blocking: tracked
-Type`, `extern Exposed: function (T: Type = _, at: Pointer(T)) -> ghost Type`, `extern Pointer: function (T: Type) -> free Type`.
+Type`, `external Exposed: function (T: Type = _, at: Pointer(T)) -> ghost Type`, `external Pointer: function (T: Type) -> free Type`.
 Bare `Type` in a declaration is the error "declare the class" (LUS2017). The
 class says what the type is:
 
@@ -3641,7 +3641,7 @@ scope the error is LUS4018, and where part 1 is asked and less is held it is
 LUS4019; both say where the access went (section 4.6).
 
 A read and a write are calls of three functions of `memory.lus`, as an
-operator is a call of an extern of `fixed_integers.lus` (section 2.12). Each is one
+operator is a call of an external of `fixed_integers.lus` (section 2.12). Each is one
 load or one store (section 5):
 
 ```
@@ -4268,7 +4268,7 @@ for a binder held in the program is a value in hand or of an integer type.
 An argument for a binder held at `ghost` is not looked at: what runs cannot read
 it. A function that runs, given values, gives values, and a field in the
 program of such a call is in hand as a field of a name is. So `length_field_counts_items =
-counted_of(count = n);`, with `counted_of` an `extern` or a definition, names
+counted_of(count = n);`, with `counted_of` an `external` or a definition, names
 a value in hand, and `length_field_counts_items.items[i]` reads a full cell. `id(cells)`, with
 `cells: ghost Array(T, n)`, is no value in hand, and neither is a call of a local
 function, of a function value or of a field of a key, a call stuck on a
@@ -4723,7 +4723,7 @@ the bits below it; `exponent_field(p, b)` and `fraction_field(p, b)`; and
 a NaN with any other, and an exponent of zero is a zero with a fraction of
 zero and a subnormal number with any other.
 
-Every operation is an extern of `floats.lus`, each one instruction (section
+Every operation is an external of `floats.lus`, each one instruction (section
 5), declared once for the two types: the precision is a key, found from the
 type of a float operand. Below, `p` is the precision and `b(x)` is
 `bits_of(x)`:
@@ -4926,7 +4926,7 @@ that is not closed, at the count or past it, `lane` is stuck, as neither
 statement speaks of it. So the lanes of a vector literal compute: with `v`
 above, `lane(v, 2)` is `30`, and `Equal(lane(v, 2), 30)` holds by `.Reflexivity`.
 
-Every operation is an extern of `simd.lus`, each one instruction or intrinsic
+Every operation is an external of `simd.lus`, each one instruction or intrinsic
 (section 5), declared once for every vector type: the sign, the width and the
 count are keys, found from the type of a vector operand. Each states its result
 lane by lane, as a function of the form `function (i: Natural, below: NaturalLess(i,
@@ -5396,7 +5396,7 @@ type with the same value are one. `unsigned_value_is_below_power_of_two`, `Natur
 on an unsigned type, and `equal_naturals_give_equal_unsigned`, the same as `integer_injective` over `natural`, are
 proved from them and `integer_natural`.
 
-**The operations.** Every operation on integers is an extern of `fixed_integers.lus`,
+**The operations.** Every operation on integers is an external of `fixed_integers.lus`,
 and each is one instruction (section 5):
 
 | Externs | What each is |
@@ -5495,7 +5495,7 @@ by `w - 1`. The equations of the two in two words are exact: nothing is lost,
 and 3.1 reads from them that a carry out and a borrow out are 0 or 1.
 
 **Conversions.** There is no implicit conversion: a value of one integer type
-never stands where another is expected. Three externs go from any integer type
+never stands where another is expected. Three externals go from any integer type
 to any other, between two signs too:
 
 ```
@@ -5675,7 +5675,7 @@ The names the checker treats specially are the definitions of `prelude.lus`,
 `fixed_integers.lus` and `memory.lus` themselves: `Natural`, `natural_sum`, `truncated_difference`, `half`, `power_of_two`,
 `natural_product`, `natural_total_quotient`, `natural_total_remainder`, `Integer` with its functions and orders, `natural`, `integer`, `Equal`,
 `NaturalLessOrEqual`, `NaturalLess`, `Not`, `List`, `length`, `replicate`, `update`, `contents`, `content_at`, `Accessible`, `every_natural_is_accessible`, `Full`, `Part` with its
-functions and orders, `size`, `align`, and the externs of `fixed_integers.lus` that
+functions and orders, `size`, `align`, and the externals of `fixed_integers.lus` that
 compute. A local definition with one of those names is just another function,
 and an atom.
 
@@ -5687,7 +5687,7 @@ assumes the bound of its type for every `natural(x)` and `integer(x)` it meets:
 `unsigned_value_is_below_power_of_two` the lemma it reads the bound of an unsigned `x` off. And it reads
 `integer(x)` of an unsigned `x` as `natural(x)`: `integer_natural`.
 
-The externs of `fixed_integers.lus` that compute, the ones the operators stand for,
+The externals of `fixed_integers.lus` that compute, the ones the operators stand for,
 their checked and wrapping forms, the conversions and the operations called
 by name, reduce on literals to the value their equation names. Every other declared function has no equation and
 never reduces (section 2.15). A checked form decides when the program runs what
@@ -5711,13 +5711,13 @@ position says whether it runs:
   expected and an operand is a `Natural`, an `Integer` or a constructor of one.
 - Anywhere else an operator is the machine's: on the numbers of the
   machine, the eight integer types and the two float types, and `==` and
-  `!=` on two addresses. Each is sugar for an extern of `fixed_integers.lus`, of
+  `!=` on two addresses. Each is sugar for an external of `fixed_integers.lus`, of
   `floats.lus` or of `memory.lus`, and each of those is one instruction
   (section 5). In a position that runs it runs, and in an erased one it is
   erased.
 
 An operator of the machine takes two operands of one integer type, and it
-takes their sign and their width: the keys of its extern are found from the
+takes their sign and their width: the keys of its external are found from the
 type of an operand, and the result of an arithmetic operator has that type.
 An operand with no type of its own takes the type of the other: a literal,
 and a `match` or a block whose value is a literal in some branch, `match done
@@ -5745,12 +5745,12 @@ their width:
 Operands run left to right. Each operand that runs is bound in front of the
 operator in the order it is written (**Hoisting**, below), so `f() > g()`
 runs `f` first and `g() < f()` runs `g` first: two programs. `>` and `>=`
-give their extern the two operands the other way round, `icmp ult b, a`,
+give their external the two operands the other way round, `icmp ult b, a`,
 which is `icmp ugt a, b`, one instruction.
 
 `+` does not wrap and does not trap. It compiles only when the checker proves
 that the sum fits, and when it cannot, the error is the counterexample. Where
-the proof is not available the program calls the checked extern by name and
+the proof is not available the program calls the checked external by name and
 handles the `Result` (section 2.11). Wrapping is by name too: `wrapping_sum`,
 `wrapping_difference` and `wrapping_product` owe nothing, and give the value modulo `power_of_two(w)`.
 
@@ -6072,7 +6072,7 @@ arithmetic names its result and its equation, as one on a shift does: `(sum
 The result is named after the operation at every number: `sum`,
 `difference`, `product`, `quotient`, `remainder`. `minimum(a, b)` and
 `maximum(a, b)` of two integers of one type, where the table fills the
-instance, are one `min` or `max` instruction, the externs
+instance, are one `min` or `max` instruction, the externals
 `fixed_integer_minimum` and `fixed_integer_maximum` of `fixed_integers.lus`, and
 their tuple pattern names `(minimum, same)` and `(maximum, same)`: `(minimum
 = m, same = e) = minimum(a, b);`. 3.1 reads the value as `natural_minimum`
@@ -6089,7 +6089,7 @@ t2 = t1 / 2;                       // e2: t2 == natural_total_quotient(t1, 2)
 mid = lower + t2;                  // e3: mid == lower + t2
 ```
 
-with fresh names, each binding a call of the extern its operator stands for.
+with fresh names, each binding a call of the external its operator stands for.
 The equations `e1`, `e2`, `e3` cannot be named by the program, but they are in
 scope as hypotheses for every later hole. Code that needs an equation by name,
 for a `cast` for instance, binds the operator with a tuple pattern (above).
@@ -6111,7 +6111,7 @@ An operator of the machine in an erased position is bound in front of a
 statement of that position, a statement of a block there, which is erased
 too, so nothing of it runs: `p: ghost u64 = { t: u64 = a + b; t * 2 };`.
 Where no such statement stands, in a type, an erased argument or the erased
-value of a binding, it is the call of its extern where it stands, erased with
+value of a binding, it is the call of its external where it stands, erased with
 it; its equation is then no hypothesis of the holes after it, and a comparison
 is its `Decision`. A proposition and a function of a number are never bound in front:
 each stands where it is written, and is erased.
@@ -6604,7 +6604,7 @@ of that form is the same term. A literal whose items are closed but not all
 literals computes to it: `constant`, a key and a top-level definition of a
 vector type take it, so `ones: u32x4 = [1, 1, 1, 1];` is a constant, and in
 code that runs `[n + 1, 2, 3, 4]`, with `n` a key, is a closed computation
-(below). On closed operands `splat` and `insert` are no externs with no
+(below). On closed operands `splat` and `insert` are no externals with no
 equation: each gives a value form, as `from_bits` does. Code that runs
 receives a vector constant as one constant vector, and `.pointer` of a constant
 of a vector type is the address of that vector in read-only static data. A
@@ -6644,7 +6644,7 @@ is the length of the value `e` computes, and where only 3.1 decides that
 length, `e` holds the cast that proves it (section 3.4), so `[5, 6]` given
 to `table: constant Array(u32, n)` under `Equal(n, 2)` is its value form.
 Otherwise it is an error that names the head that stopped
-it (LUS2029): "stuck at `input`, a parameter", "stuck at `puts`, an extern with
+it (LUS2029): "stuck at `input`, a parameter", "stuck at `puts`, an external with
 no equation", "stuck at `spin`, which may not end", and an operation whose
 operands do not meet what it owes, "stuck at `fixed_integer_sum`, whose result does not
 fit", "stuck at `fixed_integer_quotient`, whose divisor is zero". That is the one error: the
@@ -6945,7 +6945,7 @@ that the checker has memory of its own: cells, addresses and their tokens, with
 the layouts of the target (section 5). The allocators of `memory.lus`, `allocate`,
 `allocate_array`, `resize_array`, `deallocate` and `deallocate_array`, the functions of a
 read and a write, `move_array`, `index` and `slice` have equations there, as
-the externs of `fixed_integers.lus` have on literals, so `ArrayList`, and an allocator
+the externals of `fixed_integers.lus` have on literals, so `ArrayList`, and an allocator
 written in Luminus, run there unchanged. The cell of an `alloca` is the cell
 of a local there as in any code (section 4.2): as many empty cells as its
 count, written cell by cell, and ended at the `}` of its block. The address of a field,
@@ -7029,7 +7029,7 @@ section with no variable of the program in scope, and section 2.2 states them.
 
 **What the checker evaluates.**
 
-- An extern of `fixed_integers.lus` that an operator stands for, applied to literals,
+- An external of `fixed_integers.lus` that an operator stands for, applied to literals,
   reduces to the value its equation names: `4000 + 96` is `4096` with the proof
   `.Reflexivity`, `3 < 4` is `.Yes`, and so for the others. A checked form reduces to
   `.Ok` of the value when it fits and to `.Error` when it does not, and the
@@ -7037,7 +7037,7 @@ section with no variable of the program in scope, and section 2.2 states them.
   its own for it. A wrapping form and a conversion reduce the same way:
   `checked_convert` reduces to `.Some` of the value where it fits the target,
   and to `.None` where it does not. These are among the names the checker
-  treats specially (section 2.11). An extern of `floats.lus` that gives a
+  treats specially (section 2.11). An external of `floats.lus` that gives a
   float or an integer, on float literals, and `from_integer` on an integer
   literal, reduces the same way, with `.Reflexivity` for its equation, and a float
   it gives is the float literal of its bits: `negation` of 1.0 is
@@ -8013,7 +8013,7 @@ A lemma is no hypothesis: what it states is one only where the program calls
 it, and the closure instantiates no lemma on the terms of the goal.
 
 - Both sides and every hypothesis are first brought to normal form by
-  computation. Computation includes the externs of `fixed_integers.lus` on literals
+  computation. Computation includes the externals of `fixed_integers.lus` on literals
   (section 2.15), and the steps of the contents of 3.1. The closure itself does
   not compute. A value whose normal form is deeper than the checker goes is
   left out, a limit of 3.1: a goal not proved where one was left out is
@@ -9221,7 +9221,7 @@ one, of `heap`, and only the whole one frees. So a value that holds an
 what is shared is not freed until its parts are joined.
 
 **Allocation.** An allocator gives and takes back cells by five operations,
-the fields of `Allocator` (section 4.7). For `malloc` they are the externs
+the fields of `Allocator` (section 4.7). For `malloc` they are the externals
 of `memory.lus` over `Heap(instance = instance)`:
 
 ```
@@ -10563,7 +10563,7 @@ have the shape of `Addition`: `Owes`, what the operation owes, nothing by
 default, and the operation, `sum`, `difference`, `product`, `quotient` or
 `remainder`. The class of a field is computed at the instance (rule 2 of
 1.3), so the `sum` of `Addition(Natural)` is erased and the `sum` of
-`Addition(u64)` runs. At a number the operator is the extern itself, which
+`Addition(u64)` runs. At a number the operator is the external itself, which
 gives the equation of section 2.12; the instance's field wraps it and gives
 the value alone, so generic code knows of a sum its type and nothing more.
 
@@ -10675,7 +10675,7 @@ larger = minimum(a = x, b = y, decidable_order = decidable_orders.reversed()); /
 Where the table fills the instance, each of these is the operation of the
 number: `Less(i, count)` is `i < count`, which the program writes so (section
 2.12), and the name stands unapplied, `Sorted(Less, items)`. `minimum` and
-`maximum` there elaborate to the extern of the number, as an operator does:
+`maximum` there elaborate to the external of the number, as an operator does:
 one `min` or `max` instruction at an integer type, whose equation a tuple
 pattern names, `(minimum = m, same = e) = minimum(a = x, b = y);`, and whose
 value 3.1 reads as `natural_minimum` or `integer_minimum` of the numbers. No
@@ -10783,7 +10783,7 @@ back. It chooses the type of its instances, `Instance`, and three formers
 over an instance: `State(instance)`, what a program holds to reach it,
 `Owned(instance, at, part)`, the right to free a cell it gave, and `Fits(T)`,
 what it asks of the type of a cell. Its five operations have the types of
-the externs of section 4.2, with `State(instance)` in the place of `Heap(instance = instance)`,
+the externals of section 4.2, with `State(instance)` in the place of `Heap(instance = instance)`,
 `Owned(instance, …)` in the place of `Allocation` and `Fits(T)` in the place of
 `Unit`. `split`, `join` and `leak` are the moves of `split_allocation`,
 `join_allocation` and `leak` over `Owned`:
@@ -11716,7 +11716,7 @@ public external end: tracked function (V: Type = _, name: Name = _, values: List
   (LUS4001), as any token is: it is ended, or given to a caller.
 - A prophecy is resolved with a value that runs, or with an erased value
   that reads no prophecy. `resolve` is the first of the two, and the library
-  has none of the second. An atomic extern whose signature takes
+  has none of the second. An atomic external whose signature takes
   `Prophecy(name, values)` and gives `Equal(values, .Prepend(v, rest))` with
   `Prophecy(name, rest)` resolves the next value to the `v` it reads.
 - A `Prophecy` is used once and has no part: it is not split, and an access
@@ -13619,7 +13619,7 @@ A wait takes a ring that is there by a compare and
 exchange of `1` for `0`, and otherwise sleeps until a ring, which it takes:
 two rings with no wait between them are one. So a side that waits on a
 condition looks at it after it is woken, as a channel does (below).
-`wait_bell` and `ring_bell` are externs, written in C.
+`wait_bell` and `ring_bell` are externals, written in C.
 
 **Channels.** A channel of `channel.lus` carries messages of a type `T`
 from one sender to one receiver, across tasks, threads and drivers. It is
@@ -14368,7 +14368,7 @@ definition and every tracked function. After that:
   two things:
   - an **instruction**, when the backend has it in its table. It is lowered
     in place, after monomorphization, so it may use the size of `T`. The
-    table has the externs of `fixed_integers.lus` that the operators stand for,
+    table has the externals of `fixed_integers.lus` that the operators stand for,
     lowered per width and sign, with their checked and wrapping forms. It
     has the three conversions, lowered per pair of types: to a wider type a
     zero extension where the source is unsigned and a sign extension where
@@ -14510,7 +14510,7 @@ definition and every tracked function. After that:
     Access(buffer, old), value: u64) -> (access: Access(buffer, [value;
     natural(n)]));` is `void fill(size_t, uint64_t *, uint64_t)`. The symbol
     is the name written after `=` in the declaration, or else the name of
-    the extern (section 2.2). A symbol has one C type: two `external`
+    the external (section 2.2). A symbol has one C type: two `external`
     declarations of one symbol with different arguments in the program, or
     one generic `external` called at two `T` with different layouts, are an
     error (LUS6006). An erased function, a tracked function and an
@@ -14614,7 +14614,7 @@ attribute of LLVM: it is the layout of the type, above.
 All of it is `external` declarations plus definitions. The library is in
 `std/`, under the root `std`; the programs are in `examples/`.
 
-The names the checker knows (section 2.11) and the externs of the backend's
+The names the checker knows (section 2.11) and the externals of the backend's
 table (section 5) are names of these files under the root `std`. A file of
 a program named like one of them, `app.memory`, is not the library: its
 `external`s are C symbols, whatever their names.
@@ -14645,8 +14645,8 @@ the compiler's.
 | File | Contents |
 |---|---|
 | `prelude.lus` | `Unit`, `Empty`, `Not`, `absurd`; `Equal`, `symmetry`, `transitivity`, `congruence`, `cast`, and the forms of the two that the checker writes, `congruence_with` and `cast_with` (section 3.4); `Option`, `Result`, `Decision`, `Maybe`, `Bool`; `NoSize`, `Splits`, `Objective`, `Capturable`, `NoMask`, `depth`; `Natural`, `natural_sum`, `truncated_difference`, `half`, `power_of_two`, `natural_product`, `natural_total_quotient`, `natural_total_remainder`, `natural_difference`, `natural_quotient`, `natural_remainder`, `Bitwise`, `bitwise`, `natural_minimum`, `natural_maximum`, `ones`, `leading_zeros`, `trailing_zeros`, `reverse_digits`, `rotation`, `NaturalLessOrEqual`, `NaturalLess`, `decide_natural_equal`, and the lemmas of the order, `zero_is_at_most_every_natural`, `successor_keeps_less_or_equal`, `natural_less_or_equal_is_transitive`, `dropping_successor_keeps_less_or_equal`, `predecessor_keeps_less_or_equal`, `predecessor_keeps_less`, `less_chain_gives_successor_less`, `less_gives_successor_less_or_equal` and `difference_with_successor_is_one_less`, and of the counts of bits, `ones_are_at_most_width`, `leading_zeros_are_below_width` and `trailing_zeros_are_below_width`; `Integer`, `signed_difference`, `integer_negation`, `magnitude` and its law `magnitude_same`, `integer_sum`, `integer_difference`, `integer_product`, `integer_total_quotient`, `integer_total_remainder`, `integer_quotient`, `integer_remainder`, `floored_quotient`, `modulo`, `integer_minimum`, `integer_maximum`, `IntegerLessOrEqual`, `IntegerLess`, `decide_integer_equal`; `Comparison`, `Or`, the traits of operations `Order`, `DecidableOrder`, `PartialOrder`, `DecidableEquality`, `Addition`, `Subtraction`, `Multiplication`, `Division` and `Remainder`, the instances of the table at `Natural` and `Integer`, `order_of_natural` to `remainder_of_integer`, the entries of `decide` at `Natural` and `Integer`, `decide_natural_less`, `decide_natural_less_or_equal`, `decide_integer_less` and `decide_integer_less_or_equal` beside the two of equality, `decide_not`, `decided_is_double_negation`, `InPlaceDecider`, and `Less`, `LessOrEqual`, `sum`, `difference`, `product`, `quotient`, `remainder`, `minimum` and `maximum` (section 4.7); `Accessible`, `every_natural_below_is_accessible`, `every_natural_is_accessible`, `Lexicographic`, `lexicographic_accessible`, `lexicographic_pairs_are_accessible`; `List`, `length`, `append`, `replicate`, `take`, `drop`, `with_last`, `set_nth`, `nth`, `element_ignores_bound_proof`, and the lemmas of lists, `prepend_same`, `append_with_empty_right_is_itself`, `append_is_associative`, `equal_tails_give_equal_appends`, `append_with_empty_left_is_itself`, `append_prepend_front`, `length_of_append_is_sum_of_lengths`, `appending_one_adds_one_to_length`, `length_of_replicate_is_count`, `length_of_take_is_count`, `length_of_take_is_minimum`, `length_of_drop_is_difference`, `setting_element_keeps_length`, `replicate_splits_at_any_point`, `taking_left_length_gives_left`, `dropping_left_length_gives_right`, `take_then_drop_rebuild_list`, `take_of_replicate_is_shorter_replicate`, `drop_of_replicate_is_shorter_replicate`, `take_past_end_is_whole_list` and `drop_past_end_is_empty`; `Byte`, `Scalar`, `Layout`, `layout`, `size_of`, `align_of`, `Rep`, `ScalarRep`, `rep`, `rep_cells` (section 2.10); `Array`, `Content`, `equal_initialized_give_equal_values`, `array_length`, `AllFull`, `OnSide`, `FilledRep`, `Full`, `full_content_is_initialized_filled_value` (section 4.6), `Filled`, `Solid`, `contents`, `content_at`, `update`, and the lemmas of contents, `update_writes_its_index`, `update_keeps_other_indices`, `append_keeps_left_contents`, `append_shifts_right_contents`, `every_content_of_replicate_is_value`, `contents_hold_initialized_elements`, `take_keeps_contents_below_count`, `drop_shifts_contents_by_count`, `update_keeps_length`, `contents_keep_length`, `update_inside_items_sets_element`, `writing_next_cell_appends_item` and `writing_next_spare_cell_appends_item`; the thirteen lemmas of the content of a piece of an array (section 2.10), `take_of_longer_take_is_take`, `drop_of_take_is_take_of_drop`, `drop_twice_is_drop_of_sum`, `drop_one_more_is_drop_of_successor`, `drop_at_index_starts_with_its_content`, `one_cell_at_index_is_its_content`, `three_pieces_rebuild_list`, `pieces_around_cell_rebuild_list`, `pieces_around_new_value_are_update`, `update_after_cell_moves_into_pieces`, `writing_own_content_changes_nothing`, `second_update_overwrites_first` and `equal_contents_give_equal_arrays`; the steps of `Filled` (section 3.1), `either`, `either_no_gives_both_no`, `has_array`, `representation_without_array_is_filled`, `value_without_array_is_filled`, `type_without_array_is_solid`, `held`, `FilledCells`, `prepend_keeps_cells_filled`, `append_keeps_cells_filled`, `contents_of_solid_type_are_filled`, `replicate_of_filled_is_filled`, `take_keeps_cells_filled`, `drop_keeps_cells_filled`, `update_with_filled_keeps_cells_filled` and `content_of_filled_cells_is_full`. Every lemma has its proof. `std.prelude`, always in scope |
-| `fixed_integers.lus` | `Sign`, `Width`, `bits`, and `FixedInteger`, the one former of the integer types, with its eight definitions `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32` and `i64`; `natural` and `integer`, with `integer_natural`, `integer_low`, `integer_high`, `range_low`, `range_high`, the bounds `integer_range_low` and `integer_range_high`, and `integer_injective`; `unsigned_value_is_below_power_of_two`, `equal_naturals_give_equal_unsigned` and `equal_nonnegatives_give_equal_naturals`, proved; `pattern`; `Arithmetic`, `natural_operation`, `integer_operation`, and the formers of what an operation owes and gives, `Is`, `Fits`, `Under`, `Misses`, `FixedIntegerLess`, `FixedIntegerLessOrEqual`, `NotZero`, `Divides`, `DivisionMisses`, `Counts`, `Shifts`, `ShiftMisses`, `shift`, `ShiftedRight`, `Complement`, `Minimum` and `Maximum`; the externs that the operators stand for, `fixed_integer_sum`, `fixed_integer_difference`, `fixed_integer_product`, `fixed_integer_quotient`, `fixed_integer_remainder`, `and`, `or`, `xor`, `shift_left`, `shift_right`, `less`, `less_or_equal`, `equal` and `not_equal`; the wrapping forms `wrapping_sum`, `wrapping_difference` and `wrapping_product`; the checked forms `checked_sum`, `checked_difference`, `checked_product`, `checked_quotient`, `checked_remainder`, `checked_shift_left` and `checked_shift_right`; the conversions `convert`, `checked_convert` and `wrapping_convert`; the operations called by name, `not`, `count_ones`, `count_leading_zeros`, `count_trailing_zeros`, `swap_bytes`, `reverse_bits`, `fixed_integer_minimum`, `fixed_integer_maximum`, `rotate_left`, `rotate_right`, `wide_product`, `sum_with_carry` and `difference_with_borrow` (section 2.11). `std.fixed_integers`, always in scope; the instances of the table at the integer types, each a function of the sign and the width, `order_of_fixed_integer`, `decidable_order_of_fixed_integer`, `decidable_equality_of_fixed_integer`, `addition_of_fixed_integer`, `subtraction_of_fixed_integer`, `multiplication_of_fixed_integer`, `division_of_fixed_integer` and `remainder_of_fixed_integer` (section 4.7) |
-| `floats.lus` | `Precision`, `width_of`, `exponent_bits`, `fraction_bits`, and `Float`, the one former of the float types, with its two definitions `f32` and `f64`; `bits_of`, with `to_bits`, `from_bits` and `equal_bits_give_equal_naturals`; the fields `sign_place`, `sign_bit`, `unsigned_bits`, `exponent_field`, `fraction_field` and `exponent_top`; `Class` and `class_of`; `negation`, `absolute`, `copy_sign` and `is_negative`; `is_nan`, `is_infinite`, `is_zero` and `is_subnormal`; `order_key`, `Ordered`, `Before`, `BeforeOrSame` and `Same`, with `decide_before`, `decide_before_or_same`, `decide_same` and `decide_not_same`; `bias`, `significand`, `scale`, `truncated`, `saturated`, `round_up` and `rounded`, with `to_integer` and `from_integer`; the value and the rounding, the outcomes of the arithmetic, with its six externs, and `converted_outcome`, with `to_precision` (section 2.11). `std.floats`; the instances of the table at the floats, each a function of the precision, `addition_of_float`, `subtraction_of_float`, `multiplication_of_float` and `division_of_float` (section 4.7) |
+| `fixed_integers.lus` | `Sign`, `Width`, `bits`, and `FixedInteger`, the one former of the integer types, with its eight definitions `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32` and `i64`; `natural` and `integer`, with `integer_natural`, `integer_low`, `integer_high`, `range_low`, `range_high`, the bounds `integer_range_low` and `integer_range_high`, and `integer_injective`; `unsigned_value_is_below_power_of_two`, `equal_naturals_give_equal_unsigned` and `equal_nonnegatives_give_equal_naturals`, proved; `pattern`; `Arithmetic`, `natural_operation`, `integer_operation`, and the formers of what an operation owes and gives, `Is`, `Fits`, `Under`, `Misses`, `FixedIntegerLess`, `FixedIntegerLessOrEqual`, `NotZero`, `Divides`, `DivisionMisses`, `Counts`, `Shifts`, `ShiftMisses`, `shift`, `ShiftedRight`, `Complement`, `Minimum` and `Maximum`; the externals that the operators stand for, `fixed_integer_sum`, `fixed_integer_difference`, `fixed_integer_product`, `fixed_integer_quotient`, `fixed_integer_remainder`, `and`, `or`, `xor`, `shift_left`, `shift_right`, `less`, `less_or_equal`, `equal` and `not_equal`; the wrapping forms `wrapping_sum`, `wrapping_difference` and `wrapping_product`; the checked forms `checked_sum`, `checked_difference`, `checked_product`, `checked_quotient`, `checked_remainder`, `checked_shift_left` and `checked_shift_right`; the conversions `convert`, `checked_convert` and `wrapping_convert`; the operations called by name, `not`, `count_ones`, `count_leading_zeros`, `count_trailing_zeros`, `swap_bytes`, `reverse_bits`, `fixed_integer_minimum`, `fixed_integer_maximum`, `rotate_left`, `rotate_right`, `wide_product`, `sum_with_carry` and `difference_with_borrow` (section 2.11). `std.fixed_integers`, always in scope; the instances of the table at the integer types, each a function of the sign and the width, `order_of_fixed_integer`, `decidable_order_of_fixed_integer`, `decidable_equality_of_fixed_integer`, `addition_of_fixed_integer`, `subtraction_of_fixed_integer`, `multiplication_of_fixed_integer`, `division_of_fixed_integer` and `remainder_of_fixed_integer` (section 4.7) |
+| `floats.lus` | `Precision`, `width_of`, `exponent_bits`, `fraction_bits`, and `Float`, the one former of the float types, with its two definitions `f32` and `f64`; `bits_of`, with `to_bits`, `from_bits` and `equal_bits_give_equal_naturals`; the fields `sign_place`, `sign_bit`, `unsigned_bits`, `exponent_field`, `fraction_field` and `exponent_top`; `Class` and `class_of`; `negation`, `absolute`, `copy_sign` and `is_negative`; `is_nan`, `is_infinite`, `is_zero` and `is_subnormal`; `order_key`, `Ordered`, `Before`, `BeforeOrSame` and `Same`, with `decide_before`, `decide_before_or_same`, `decide_same` and `decide_not_same`; `bias`, `significand`, `scale`, `truncated`, `saturated`, `round_up` and `rounded`, with `to_integer` and `from_integer`; the value and the rounding, the outcomes of the arithmetic, with its six externals, and `converted_outcome`, with `to_precision` (section 2.11). `std.floats`; the instances of the table at the floats, each a function of the precision, `addition_of_float`, `subtraction_of_float`, `multiplication_of_float` and `division_of_float` (section 4.7) |
 | `rounding.lus` | the error of a rounding, proved (section 2.11): `unit_roundoff`, `half_least`, `least_normal`, `point_of`; `rounding_error_is_bounded`, `normal_rounding_error_is_relative`, `representable_rational_rounds_to_itself`, `float_value_rounds_to_itself`, `small_integer_rounds_to_itself`, `rounded_fraction_is_rounded_rational`; of each of `sum`, `difference`, `product`, `quotient` and `fused`, the lemmas `_rounded`, `_error` and `_error_normal`, and `sum_error_is_always_relative` and `difference_error_is_always_relative`; `small_integer_sum_is_exact`, `small_integer_difference_is_exact`, `small_integer_product_is_exact`, `small_integer_fused_multiply_add_is_exact`; `sterbenz_difference_is_exact`; `half_unit_in_last_place`, `root_midpoint` and `square_root_midpoint`, with `integer_square_root_bounds_number`; and the lemmas they stand on, of `length_of`, `binary_logarithm`, the digits kept and their value. `std.rounding` |
 | `simd.lus` | `Lanes`, `count`, and `Vector`, the one former of the vector types, with its sixteen definitions of 128 and 256 bits, `u8x16` to `i64x2` and `u8x32` to `i64x4`; `lane`, with `lane_bound` and `vector_injective`; `value_of` and `vector_bits`; the values of a statement, `integer_before`, `natural_same`, `mask_lane`, `top_set` and `pick`; `splat`, `extract` and `insert`; `shuffled`, `indices_below` and `shuffle`; `wrapping_sum`, `wrapping_difference`, `wrapping_product`, `lanes_minimum` and `lanes_maximum`; `and`, `or`, `xor`, `not`, `shift_left`, `shift_right`, `rotate_left`, `rotate_right`, `count_ones`, `count_leading_zeros`, `count_trailing_zeros`, `swap_bytes` and `reverse_bits`; `lanes_less`, `lanes_equal` and `select`; `sum_lanes`, `bits_lanes`, `least_lanes` and `greatest_lanes`, with `reduce_sum`, `reduce_and`, `reduce_or`, `reduce_xor`, `reduce_minimum` and `reduce_maximum`; `cell_bits`, `load_lanes`, `load_lanes_aligned`, `store_lanes` and `store_lanes_aligned` (section 2.10). `std.simd` |
 | `memory.lus` | `Pointer`; `Part` and `Above`, `part_top`, `part_bottom`, `part_fraction`, `part_sum`, `part_half`, `part_product`, `PartLessOrEqual`, `PartLess`; `Access`, `Shell`, `Piece`, `Frozen`; `read`, `move_out`, `write` and their forms at an index, `read_at`, `move_out_at`, `write_at`; `size`, `align`, `retype` with its three laws, `retype_same`, `retype_retype` and `address_retype`; `at_cell`, `at_offset`, `index`, `slice`, and the three laws of addresses, `offset_of_offset`, `cell_of_offset_range_is_shifted_cell` and `offset_whole`, and `address_offset`, the law of their numbers; `decide_address_equal`, `decide_address_not_equal`, `address`, `with_address`, with `with_address_same`, `with_address_twice` and `moving_back_to_own_number_restores_address`, `Exposed`, `expose`, `from_exposed`; the moves of the checker, `forget`, `forget_at`, `spread`, `gather`, `split_part`, `join_part`, `split_allocation`, `join_allocation`, `cut`, `mend`, `as_cell`, `as_array`, `freeze` and `thaw`, and the five facts, `bounded`, `apart`, `held_ranges_do_not_overlap`, `agree`, `below_frozen` and `placed` (section 4.6); `Aligned`; `Region`, `heap`, `heap_instance`, `Heap`, `Allocation`; the trait `Allocator` and its one instance `malloc` over `allocate`, `allocate_array`, `resize_array`, `deallocate`, `deallocate_array`, with `HeapState`, `HeapAllocation` and `HeapFits`; `size_word` and `align_word`; `move_array`, `leak`, `alloca`; `libc` with `deallocate_libc`; `static`; `checker_heap` and `close_checker_heap`, the state of `malloc` in the checker's memory (section 2.15); the order of parts and its entries of `decide`, `decide_part_equal`, `decide_part_less` and `decide_part_less_or_equal`, and the instances of the table at `Part`, `order_of_part`, `addition_of_part` and `multiplication_of_part` (sections 2.12, 4.7) |
@@ -14707,7 +14707,7 @@ The pattern for machine operations is always the same: a proof of "no
 overflow" as an erased argument, and a tuple result carrying the equality
 with the mathematical operation. Where the proof is not available, a checked
 variant returns a `Result`, whose `.Error` carries the refutation. The
-externs of `fixed_integers.lus` are generic in the sign and the width of their
+externals of `fixed_integers.lus` are generic in the sign and the width of their
 operands, which are keys (section 2.15): each is declared once, finds its
 keys from the type of an operand, and is lowered per sign and width
 (section 5).
@@ -14786,7 +14786,7 @@ uses, `open`, `read`, `write`, `close`, `fstat`, `clock_gettime`,
 and not `public`; what it exports is named in full words. A record that C
 fills whole where it succeeds, the `struct stat` of `fstat`, the `timespec`
 of `clock_gettime` and the `sockaddr_in` of `accept` and `getsockname`,
-goes in as an empty cell from `alloca`, and the extern gives its cells back
+goes in as an empty cell from `alloca`, and the external gives its cells back
 with a fact that they are full where the call succeeded. Each call takes the
 `Host` and gives it back with what it did in front (section 4.2). `read`
 writes its event in its type, `Host(.Prepend(.Read(descriptor, fresh), done))`
@@ -15085,7 +15085,7 @@ A dump of the core, `lus dump core`, writes every call by its name.
 | LUS1001 | retired | Was "a binding takes the name of a module". A module is a value, and a binding may hide one (section 2.9). |
 | LUS1002 | a path from a root reaches no file | The path, the name that was not found, and the directory that was looked in: "`std` has no `array_list`". A path whose last name is a folder: "a path from a root ends in a file". A file that is there and cannot be read: the file and why. |
 | LUS1003 | modules form a cycle | The modules along the cycle. |
-| LUS1004 | unknown name | The name, where it was looked for, and up to three names that are close to it. `self` outside a function or a `loop`, and `Self` outside a `type`, are unknown there. So is a name of the library that a form of the language stands for, when the run does not have it: the extern of an operator and the fuel of a recursion (the prelude and `fixed_integers.lus`), `Pointer` of `memory.lus` for `.pointer` and a write through an index, `List` of the prelude for a list or array literal, and `cast` of the prelude for a token found by a proof of its argument (section 4.6). The error names the form in a note. |
+| LUS1004 | unknown name | The name, where it was looked for, and up to three names that are close to it. `self` outside a function or a `loop`, and `Self` outside a `type`, are unknown there. So is a name of the library that a form of the language stands for, when the run does not have it: the external of an operator and the fuel of a recursion (the prelude and `fixed_integers.lus`), `Pointer` of `memory.lus` for `.pointer` and a write through an index, `List` of the prelude for a list or array literal, and `cast` of the prelude for a token found by a proof of its argument (section 4.6). The error names the form in a note. |
 | LUS1005 | a name is not pub | The name, its module, and where it is defined. A constructor that its type's module does not export, written where the type is expected: "`.ArrayList` is a constructor of `ArrayList` that `std.array_list` does not export: build it with a function of `std.array_list`". |
 | LUS1006 | a forward declaration has no definition | The name. |
 | LUS1007 | a name is defined twice | The name and the first definition. A name that one pattern binds twice: "give each variable its own name". |
@@ -15112,7 +15112,7 @@ A dump of the core, `lus dump core`, writes every call by its name.
 | LUS2013 | a match on a value whose type has no constructors to look at | The type, and whether it is declared with `external`, or what it is when it is not a declared type: a function type, `Type`. A `match` on an address whose cell holds no `type`, or a `type` whose constructors refine an index: the type of the cell; or whose content holds a value that is no name, no path and no constructor: that value (section 2.6). |
 | LUS2014 | a constructor has no branch | The constructors that fit and have none, each as the branch to write, with its fields named. A `match` on a tuple with no branch: a tuple has one. |
 | LUS2015 | an integer literal does not fit | The literal, the integer type that is expected, and the lowest and the highest value it holds. |
-| LUS2016 | an operator cannot be used here | The reason: an operator of the machine in a position that runs, where nothing binds it in front. In a type and in an erased argument an operator is a proposition, a function of a number, or its extern's call where it stands (section 2.12), and none of these is this error. |
+| LUS2016 | an operator cannot be used here | The reason: an operator of the machine in a position that runs, where nothing binds it in front. In a type and in an erased argument an operator is a proposition, a function of a number, or its external's call where it stands (section 2.12), and none of these is this error. |
 | LUS2017 | a declaration writes bare `Type` | The declaration: "declare the class", `ghost Type`, `tracked Type`, `linear Type` or `free Type`. |
 | LUS2018 | a prefix that does not fit, says nothing, or stands inside a larger type | The prefix, the type it stands on, and its class: `free Heap` and `linear Heap` do not fit, `tracked Heap`, `free u64` and `ghost Natural` say nothing, `tracked u64` says "write `ghost u64`", `Option(ghost Thread(R))` stands inside a larger type. So are `linear function` and `free function`, `ghost function` on a function that its result erases already, a binder of a type known to be used once in a `ghost function` that does not write `ghost`, `ghost` or `tracked` at the head of a result, a mark before `type` that a field used once does not allow, `constant` on a value form, on a term of class `ghost`, a proof or a `Natural`, or inside `constant`, `ghost` on a key, the type `constant T` anywhere but at the head of the type of a binder or of a result, and what is chosen at compile time anywhere but on a definition at the top level or a declared function: a key, a result `constant U`, or a `Type` or family binder of a function that runs, on a lambda, a local function or a function a definition gives back, but a result `constant U` on a local function a block binds by its name; such a local function that names a local of the scope: "`f` names `n`, a local of the scope: give `n` to it as a binder"; and a binder or a result in the program of a type that holds a function type with one (section 2.15). The type `constant T` on a key and at the head of a result stands on a type of any class: `-> constant Unit` is no error (section 2.15). The key of an async function after a parameter that is not one: "the key `T` of an async function stands after a parameter that is not one", fix "move `T` before the parameters that are not keys" (section 2.5). |
 | LUS2019 | a class argument does not fit | The argument, its class, and the class the binder asks for: a `T: free Type` given a type that is not `free`, a `T: linear Type` given a type that is not in the program, a `P: tracked Type` given one that is. A binder written `linear` whose type at the call is not in the program: "`x` is written `linear`, so its type is in the program at each call" (section 1.2). For a `match` where a sort is expected, the branch whose class the sort does not hold (rule 2 of 1.3). The result type of an async function that is a token alone: "the result of an async function is a value its frame holds, and this type holds no value of the program", fix "give the token back beside a value, `-> (value: T, token: P)`, or keep it outside the task and give the task what it needs" (section 2.5). |
@@ -15125,7 +15125,7 @@ A dump of the core, `lus dump core`, writes every call by its name.
 | LUS2026 | a catch-all that covers one constructor | The catch-all and the constructor: "`_` covers only `.None`; write `.None`", "`other` covers only `.Prepend`; write `.Prepend(_, _) as other`". |
 | LUS2027 | a block has a value, and none is expected here | The expression, and the function or the branch that expects none. The fix is a `;`, or a `-> T` on the function. A binding of a call that has no value: the call, which "has no value". |
 | LUS2028 | a closed computation without `constant` | The subterm: "`crc_step(crc = 255)` depends on nothing: write `constant crc_step(crc = 255)` for the checker to compute it, or give it an input". |
-| LUS2029 | a `constant` is stuck | The head that stopped it, and what it is: "stuck at `input`, a parameter", "stuck at `puts`, an extern with no equation", "stuck at `spin`, which may not end", "stuck at `fixed_integer_quotient`, whose divisor is zero": an operation whose operands do not meet what it owes. It is the one error of such an operation: its hole is not reported (section 2.15). The value of a top-level definition is computed by the checker, and one that is stuck is this error: "call it from a function" (section 2.2). So is a call of `memory.static` that is not the value of a top-level definition: "stuck at `static`". |
+| LUS2029 | a `constant` is stuck | The head that stopped it, and what it is: "stuck at `input`, a parameter", "stuck at `puts`, an external with no equation", "stuck at `spin`, which may not end", "stuck at `fixed_integer_quotient`, whose divisor is zero": an operation whose operands do not meet what it owes. It is the one error of such an operation: its hole is not reported (section 2.15). The value of a top-level definition is computed by the checker, and one that is stuck is this error: "call it from a function" (section 2.2). So is a call of `memory.static` that is not the value of a top-level definition: "stuck at `static`". |
 | LUS2030 | a key or a constant given a term that is not closed | The key and the variable of the program the term mentions: "`n` is a key: give it a constant". For an instance, the instances of that type in scope: "`ord` is a key: give it an instance, `ord = ord.of_u64`". For a binding of type `constant T`, the binding: "`k` is a constant: give it a closed value". |
 | LUS2031 | a declared value that nothing can give | The declaration or the definition, and its type. A declared or top-level value of class `linear` or `tracked`: each mention would be a fresh value used once, from nothing; a module that hands out a resource writes a function. A declared value of class `free` whose type is no `Pointer(T)`: each mention would be a load from a symbol; "declare its address". A declared value of type `Empty`: it would prove anything (section 2.2). |
 | LUS2032 | a binding takes a name already in scope | The name and where it was bound: "`x` already exists: write `mutable x = e`". There is no shadowing (section 2.7). |

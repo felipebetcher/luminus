@@ -192,7 +192,7 @@ impl<'a> Printer<'a> {
             } => {
                 self.open("def");
                 if is_pub {
-                    self.word("(pub)");
+                    self.word("(public)");
                 }
                 self.ident(name);
                 self.attributes(level + 1, id);
@@ -210,7 +210,7 @@ impl<'a> Printer<'a> {
             } => {
                 self.open("external");
                 if is_pub {
-                    self.word("(pub)");
+                    self.word("(public)");
                 }
                 self.ident(name);
                 self.attributes(level + 1, id);
@@ -525,7 +525,7 @@ impl<'a> Printer<'a> {
     fn field_pat(&mut self, level: usize, field: FieldPat) {
         self.open("field_pat");
         if field.is_pub {
-            self.word("(pub)");
+            self.word("(public)");
         }
         if let Some(name) = field.name {
             self.ident(name);
@@ -539,7 +539,7 @@ impl<'a> Printer<'a> {
     fn ctor(&mut self, level: usize, ctor: CtorDecl) {
         self.open("ctor_decl");
         if ctor.is_pub {
-            self.word("(pub)");
+            self.word("(public)");
         }
         self.ident(ctor.name);
         if !ctor.fields.is_empty() {
