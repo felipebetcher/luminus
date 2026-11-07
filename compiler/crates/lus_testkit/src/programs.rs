@@ -38,6 +38,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::memory_files::plain;
 use crate::{read_text, repo_root};
 
 /// The directory of the programs of the test module `module`, as
@@ -77,12 +78,19 @@ pub fn program_files(package: &str, module: &str, name: &str) -> Vec<(String, St
 /// their paths. A directory that cannot be read fails the test.
 pub fn lus_files(dir: &Path) -> Vec<(String, String)> {
     let mut found = Vec::new();
-    walk(dir, "", &mut found);
+    each_file(dir, "", &mut |path, inner| {
+        if inner.ends_with(".lus") {
+            found.push((inner.to_string(), read_text(path)));
+        }
+    });
     found.sort();
     found
 }
 
-fn walk(dir: &Path, below: &str, found: &mut Vec<(String, String)>) {
+/// Calls `visit` on every file below `dir`, with its path on disk and its
+/// path below `dir` after `below`. A directory that cannot be read fails the
+/// test.
+fn each_file(dir: &Path, below: &str, visit: &mut impl FnMut(&Path, &str)) {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(error) => panic!("cannot read {}: {error}", dir.display()),
@@ -101,9 +109,9 @@ fn walk(dir: &Path, below: &str, found: &mut Vec<(String, String)>) {
             format!("{below}/{name}")
         };
         if path.is_dir() {
-            walk(&path, &inner, found);
-        } else if name.ends_with(".lus") {
-            found.push((inner, read_text(&path)));
+            each_file(&path, &inner, visit);
+        } else {
+            visit(&path, &inner);
         }
     }
 }
@@ -139,27 +147,11 @@ fn parse_roots(dir: &Path, program: &Path, text: &str) -> Vec<(String, PathBuf)>
         };
         let path = match path.trim() {
             "*" => program.to_path_buf(),
-            path => plain(&dir.join(path)),
+            path => PathBuf::from(plain(&dir.join(path).to_string_lossy())),
         };
         found.push((name.trim().to_string(), path));
     }
     found
-}
-
-/// A path with each `dir/..` and each `.` taken out by its text alone, so
-/// that a root prints as the path it names.
-fn plain(path: &Path) -> PathBuf {
-    let mut made = PathBuf::new();
-    for part in path.components() {
-        match part {
-            std::path::Component::CurDir => {}
-            std::path::Component::ParentDir if made.file_name().is_some() => {
-                made.pop();
-            }
-            other => made.push(other),
-        }
-    }
-    made
 }
 
 /// The files of the root `name` of a program in `dir`, each at the path
@@ -180,7 +172,8 @@ pub fn root_files(dir: &Path, name: &str, under: &str) -> Vec<(String, String)> 
 /// of the root `fixture` under `fixture/` when its roots name one, and
 /// `main.lus` holding `main`.
 pub fn over(dir: &Path, main: &str) -> Vec<(String, String)> {
-    let mut found = root_files(dir, "std", "lib");
+    let (std, lib) = LIBRARY;
+    let mut found = root_files(dir, std, lib);
     if roots(dir).iter().any(|(name, _)| name == FIXTURE) {
         found.extend(root_files(dir, FIXTURE, FIXTURE));
     }
@@ -192,10 +185,14 @@ pub fn over(dir: &Path, main: &str) -> Vec<(String, String)> {
 /// beside `std`.
 pub const FIXTURE: &str = "fixture";
 
+/// The root of the library and the directory a test puts it in, in memory.
+const LIBRARY: (&str, &str) = ("std", "lib");
+
 /// The roots of the files at `paths` as [`over`] lays them out: `std` at
 /// `lib/`, and `fixture` at `fixture/` when a file stands there.
 pub fn memory_roots<'a>(paths: impl IntoIterator<Item = &'a str>) -> Vec<(String, String)> {
-    let mut found = vec![("std".to_string(), "lib".to_string())];
+    let (std, lib) = LIBRARY;
+    let mut found = vec![(std.to_string(), lib.to_string())];
     let prefix = format!("{FIXTURE}/");
     if paths.into_iter().any(|path| path.starts_with(&prefix)) {
         found.push((FIXTURE.to_string(), FIXTURE.to_string()));
@@ -212,29 +209,20 @@ pub fn copy_program(package: &str, module: &str, name: &str, to: &Path) {
 }
 
 fn copy_dir(from: &Path, to: &Path) {
-    let entries = match fs::read_dir(from) {
-        Ok(entries) => entries,
-        Err(error) => panic!("cannot read {}: {error}", from.display()),
-    };
-    if let Err(error) = fs::create_dir_all(to) {
-        panic!("cannot make {}: {error}", to.display());
-    }
-    for entry in entries {
-        let path = match entry {
-            Ok(entry) => entry.path(),
-            Err(error) => panic!("cannot read {}: {error}", from.display()),
-        };
-        let Some(name) = path.file_name() else {
-            continue;
-        };
-        if path.is_dir() {
-            copy_dir(&path, &to.join(name));
-        } else if name != "roots"
-            && let Err(error) = fs::copy(&path, to.join(name))
+    each_file(from, "", &mut |path, inner| {
+        if path.file_name().is_some_and(|name| name == "roots") {
+            return;
+        }
+        let target = to.join(inner);
+        if let Some(parent) = target.parent()
+            && let Err(error) = fs::create_dir_all(parent)
         {
+            panic!("cannot make {}: {error}", parent.display());
+        }
+        if let Err(error) = fs::copy(path, &target) {
             panic!("cannot copy {}: {error}", path.display());
         }
-    }
+    });
 }
 
 /// The program `NAME` of the test module this is written in: the text of
