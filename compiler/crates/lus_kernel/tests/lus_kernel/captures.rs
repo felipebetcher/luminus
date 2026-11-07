@@ -390,6 +390,8 @@ fn decided_under(
 fn a_hole_in_a_lambda_mentions_what_its_goal_and_its_hypotheses_mention() {
     // `lang.md` 2.5: a hole decided inside a lambda mentions what its goal
     // and the hypotheses it holds mention, and nothing else of the scope.
+    // The lambda runs and gives a tuple: a lambda to a proposition captures
+    // by its result, and may mention an `In`.
     let names = ["holed"];
     let unchanged = kernel_says(
         "holed",
