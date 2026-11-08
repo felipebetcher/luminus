@@ -353,7 +353,7 @@ impl Simd {
     fn lane_of(&self, lanes: CtorId, v: &Value, i: u64) -> Option<u64> {
         let info = self.fx.info();
         let mut kernel = self.kernel(&info);
-        let ctor = |id| Value::new(ValueKind::Ctor(id, Default::default()));
+        let ctor = |id| Value::new(ValueKind::ctor(id, Default::default()));
         let args = vec![
             ctor(self.unsigned),
             ctor(self.widths[3]),

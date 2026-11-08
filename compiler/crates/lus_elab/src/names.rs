@@ -7,8 +7,8 @@
 //! type only, with no look-through.
 
 use lus_core::ids::{CtorId, GlobalId, Lvl, Origin, TermId, TypeConId};
-use lus_core::term::{Binder, Term};
-use lus_core::value::{Env, Value};
+use lus_core::term::Binder;
+use lus_core::value::Value;
 use lus_diag::codes::{self};
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::{Loc, Span};
@@ -40,7 +40,7 @@ pub fn constructor_of<'r>(
     sym: Symbol,
 ) -> Elab<'r, Option<CtorId>> {
     let forced = ctx.force(expected)?;
-    let Value::TypeCon(type_con, _) = forced else {
+    let Value::TypeCon(type_con, _, ..) = forced else {
         return Ok(None);
     };
     let Some(ctor) = ctx.ctor_of(type_con, sym) else {
@@ -82,7 +82,7 @@ pub fn type_constructor<'r>(
     let origin = ctx.origin_of_expr(expr);
     let same = match expected {
         Some(expected) => match ctx.force(expected)? {
-            Value::TypeCon(found, _) if found == type_con => Some(*expected),
+            Value::TypeCon(found, _, ..) if found == type_con => Some(*expected),
             _ => None,
         },
         None => None,
@@ -142,10 +142,10 @@ fn type_of_base<'r>(ctx: &mut Ctx<'_, 'r>, base: ExprId) -> Elab<'r, Option<Type
 /// The type former a global stands for, when its value is one with no
 /// argument applied.
 fn global_type_con<'r>(ctx: &mut Ctx<'_, 'r>, global: GlobalId) -> Option<TypeConId> {
-    let term = ctx.add(Term::global(global), Origin::CHECKER);
+    let term = lus_core::make::add_global(ctx.cx_mut(), global, Origin::CHECKER);
     let value = ctx.eval(term).ok()?;
     match ctx.force(&value).ok()? {
-        Value::TypeCon(type_con, args) if args.is_empty() => Some(type_con),
+        Value::TypeCon(type_con, args, ..) if args.is_empty() => Some(type_con),
         _ => None,
     }
 }
@@ -161,30 +161,22 @@ fn open_type<'r>(
         return Err(ElabError::Core(lus_core::error::CoreError::BadId));
     };
     let mut binders: Vec<Binder> = Vec::new();
-    for telescope in [decl.params, decl.indices] {
+    for telescope in [decl.own_params, decl.own_indices] {
         let Some(found) = ctx.cx().store().telescope(telescope) else {
             return Err(ElabError::Core(lus_core::error::CoreError::BadId));
         };
         binders.extend_from_slice(found);
     }
-    // The mention stands at levels of its own (`lang.md` 1.4).
-    let renamed = match ctx.cx().signature().former_scheme(type_con).cloned() {
-        Some(scheme) => {
-            let (_, levels) = ctx.core_mut();
-            lus_core::instance::mention(levels, &scheme, origin)?
-        }
-        None => std::collections::BTreeMap::new(),
-    };
+    // A new mention, whose parameters and indices are read at its levels
+    // (`lang.md` 1.4).
+    let levels = lus_core::make::levels(ctx.cx(), lus_core::make::Owner::Former(type_con));
+    let read = lus_core::eval::read_former(ctx.cx(), type_con, levels)?;
     let was = ctx.set_position(Position::Erased);
     let made: Elab<Vec<Value>> = (|ctx: &mut Ctx<'_, 'r>| {
-        let mut env = Env::empty();
+        let mut env = read.env;
         let mut args = Vec::with_capacity(binders.len());
         for binder in &binders {
-            let declared = match renamed.is_empty() {
-                true => binder.ty,
-                false => lus_core::instance::rename(ctx.cx_mut(), binder.ty, &renamed)?,
-            };
-            let ty = ctx.eval_in(&env, declared)?;
+            let ty = ctx.eval_in(&env, binder.ty)?;
             let (_, value) = ctx.fresh_meta(&ty, origin)?;
             env = env.push(ctx.cx().region(), value);
             args.push(value);
@@ -192,7 +184,11 @@ fn open_type<'r>(
         Ok(args)
     })(ctx);
     ctx.set_position(was);
-    Ok(Value::TypeCon(type_con, ctx.cx().region().run(made?)))
+    Ok(Value::TypeCon(
+        type_con,
+        ctx.cx().region().run(made?),
+        levels,
+    ))
 }
 
 /// LUS2024 for `Type.name` where the type has no constructor of that name.
@@ -487,7 +483,7 @@ pub fn no_constructor<'r>(
     // export: that is what the error says (`lang.md` 2.9). A type with
     // parameters left out is read through its former.
     let former = match ctx.force(expected) {
-        Ok(Value::TypeCon(type_con, _)) => Some(type_con),
+        Ok(Value::TypeCon(type_con, _, ..)) => Some(type_con),
         Ok(Value::TupleTy(closure, _)) => some_type_former(ctx, &closure),
         _ => None,
     };
@@ -505,7 +501,7 @@ pub fn no_constructor<'r>(
     let names = ctx.names();
     let mut shown = ctx.show(&forced, &names);
     let (message, ctors) = match &forced {
-        Value::TypeCon(type_con, _) => {
+        Value::TypeCon(type_con, _, ..) => {
             shown = named_from_here(ctx, *type_con, shown);
             let ctors = visible_ctors(ctx, *type_con);
             let listed = ctors
@@ -570,7 +566,7 @@ fn some_type_former<'r>(
     }
     let ty = ctx.eval_in(&env, last.ty).ok()?;
     match ctx.force(&ty).ok()? {
-        Value::TypeCon(type_con, _) => Some(type_con),
+        Value::TypeCon(type_con, _, ..) => Some(type_con),
         _ => None,
     }
 }

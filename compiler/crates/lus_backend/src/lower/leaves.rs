@@ -1108,7 +1108,7 @@ impl<'r> Leaves<'r> {
                     telescope: closure.telescope,
                 })
             }
-            Value::TypeCon(id, args) => self.inductive(ask, depth, *id, args),
+            Value::TypeCon(id, args, ..) => self.inductive(ask, depth, *id, args),
             _ => Err(LeafError::Internal(
                 "a value that is no type stands as a type",
             )),
@@ -1124,7 +1124,7 @@ impl<'r> Leaves<'r> {
         args: &[Value<'r>],
     ) -> Result<Shape<'r>, LeafError> {
         let decl = ask.cx.signature().type_con(id).ok_or(CoreError::BadId)?;
-        let (params_id, indices, ctors) = (decl.params, decl.indices, decl.ctors.clone());
+        let (params_id, indices, ctors) = (decl.own_params, decl.own_indices, decl.ctors.clone());
         let store = ask.cx.store();
         let params = store.telescope_len(params_id) as usize;
         if args.len() != params.saturating_add(store.telescope_len(indices) as usize) {
@@ -1148,7 +1148,7 @@ impl<'r> Leaves<'r> {
                 .signature()
                 .ctor(ctor)
                 .ok_or(CoreError::BadId)?
-                .fields;
+                .own_fields;
             let fields =
                 open_ctor_fields(ask.cx, ask.levels, params_id, fields, under_params, depth)?;
             check_type_fields(ask, &fields, depth)?;
@@ -2067,7 +2067,7 @@ pub fn integer_key<'r>(
     names: &dyn Fn(Name) -> String,
     value: &Value<'r>,
 ) -> Result<Option<IntegerKey>, CoreError> {
-    let Value::Ctor(ctor, fields) = force(cx, *value)? else {
+    let Value::Ctor(ctor, fields, ..) = force(cx, *value)? else {
         return Ok(None);
     };
     if !fields.is_empty() {
@@ -2175,7 +2175,7 @@ fn ctor_telescope<'r>(ask: &Ask<'_, 'r>, ctor: CtorId) -> Result<TelescopeId, Le
         .signature()
         .ctor(ctor)
         .ok_or(CoreError::BadId)?
-        .fields)
+        .own_fields)
 }
 
 /// The depth above every field of a telescope that [`open_fields`] opened
@@ -2318,12 +2318,12 @@ fn count_of<'r>(ask: &mut Ask<'_, 'r>, depth: Lvl, length: &Value<'r>) -> Result
                     .and_then(|base| base.checked_add(layers))
                     .ok_or(LeafError::TooDeep);
             }
-            Value::Ctor(id, args)
+            Value::Ctor(id, args, ..)
                 if builtins.ctor(Known::PreludeNaturalZero) == Some(id) && args.is_empty() =>
             {
                 return Ok(layers);
             }
-            Value::Ctor(id, args)
+            Value::Ctor(id, args, ..)
                 if builtins.ctor(Known::PreludeNaturalSuccessor) == Some(id) && args.len() == 1 =>
             {
                 let pred = args.first().cloned().ok_or(CoreError::Malformed)?;

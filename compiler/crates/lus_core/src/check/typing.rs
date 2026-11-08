@@ -35,7 +35,7 @@ use crate::count;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::force_at_with;
 use crate::eval::{Cx, Unfolding, close_body, eval_at, force_at, open_telescope};
-use crate::eval::{apply, global_value, project_at, see_through_local};
+use crate::eval::{apply, project_at, see_through_local};
 use crate::ids::{Class, CtorId, GlobalId, Ix, Lvl, Origin, TelescopeId};
 use crate::ids::{TermId, TypeConId};
 use crate::index_unify::{Indices, says_nothing, unify_indices_at};
@@ -372,21 +372,16 @@ pub fn type_of_at<'r>(
             let level = Lvl::of_index(locals.depth(), ix).ok_or(CoreError::BadId)?;
             locals.ty(level).cloned().ok_or(CoreError::BadId)
         }
+        // A global is read at the instance its mention writes, and at the
+        // levels of its own statement where it writes none (`lang.md` 1.4).
         Term::Global(id, written) => {
             let ty = cx.signature().global(id).ok_or(CoreError::BadId)?.ty;
-            // A definition is read at the instance its mention writes
-            // (`lang.md` 1.4).
-            if !written.is_empty() {
-                let at = crate::eval::mention_levels(cx, &Env::empty(), id, written)?;
-                let env = crate::eval::levels_env(cx, id, at);
-                return eval_at(cx, &env, ty, next);
-            }
-            let scheme = cx.signature().mention_scheme(id).cloned();
-            let ty = at_mention(cx, levels, scheme.as_ref(), ty, term)?;
-            eval_at(cx, &Env::empty(), ty, next)
+            let at = crate::eval::mention_levels(cx, &Env::empty(), id, written)?;
+            let env = crate::eval::levels_env(cx, id, at);
+            eval_at(cx, &env, ty, next)
         }
-        Term::TypeCon(id) => type_con_type(cx, levels, id, term, next),
-        Term::Ctor(id) => ctor_type(cx, levels, id, term, next),
+        Term::TypeCon(id, ..) => type_con_type(cx, id, term, next),
+        Term::Ctor(id, ..) => ctor_type(cx, id, term, next),
         // No metavariable should reach the core, so one here is a malformed
         // term rather than a term with a type.
         Term::Meta(_) | Term::MetaIn(..) => Err(CoreError::BadId),
@@ -501,7 +496,11 @@ pub fn type_of_at<'r>(
                 .builtins()
                 .type_con(Known::PreludeNatural)
                 .ok_or(CoreError::BadId)?;
-            Ok(Value::TypeCon(id, cx.region().run(Vec::new())))
+            Ok(crate::make::type_con_value(
+                cx,
+                id,
+                cx.region().run(Vec::new()),
+            ))
         }
         // A literal of an integer type carries it: `FixedInteger` of
         // `fixed_integers.lus` at the two constructors of its keys.
@@ -541,7 +540,14 @@ pub fn type_of_at<'r>(
                 .type_con(Known::PreludeEqual)
                 .ok_or(CoreError::BadId)?;
             let args = cx.region().run(vec![sort, from, to]);
-            of_type(cx, levels, locals, data.eq, &Value::TypeCon(eq, args), next)?;
+            of_type(
+                cx,
+                levels,
+                locals,
+                data.eq,
+                &crate::make::type_con_value(cx, eq, args),
+                next,
+            )?;
             of_type(cx, levels, locals, data.value, &from, next)?;
             Ok(to)
         }
@@ -586,12 +592,16 @@ pub fn type_of_at<'r>(
                 levels,
                 locals,
                 data.eq,
-                &Value::TypeCon(eq, between),
+                &crate::make::type_con_value(cx, eq, between),
                 next,
             )?;
             let one = apply(cx, family, cx.region().run([left]))?;
             let other = apply(cx, family, cx.region().run([right]))?;
-            Ok(Value::TypeCon(eq, cx.region().run(vec![sort, one, other])))
+            Ok(crate::make::type_con_value(
+                cx,
+                eq,
+                cx.region().run(vec![sort, one, other]),
+            ))
         }
         // A built-in form of memory that is refused where it stands has no
         // type: the pass that counts says why (`check::usage`).
@@ -690,7 +700,7 @@ fn respects_type<'r>(
             Some(_) => Err(CoreError::Malformed),
         };
     }
-    let Value::TypeCon(_, args) = force_at(cx, *scrutinee_ty, rec)? else {
+    let Value::TypeCon(_, args, ..) = force_at(cx, *scrutinee_ty, rec)? else {
         return Err(CoreError::Malformed);
     };
     let [carrier, related, objective] = args.as_slice() else {
@@ -707,6 +717,7 @@ fn respects_type<'r>(
     let hypotheses = cx.store().telescope_len(branch.hypotheses);
     let owed = crate::quotient::obligation(
         cx,
+        levels,
         locals.depth(),
         &env,
         (carrier, related, objective),
@@ -752,11 +763,11 @@ fn sized_type<'r>(
     // cells, so it is such a list here too.
     let found = type_of_at(cx, levels, locals, list, rec)?;
     let (cell, elem) = match force_at(cx, found, rec)? {
-        Value::TypeCon(id, args) if id == list_id => {
+        Value::TypeCon(id, args, ..) if id == list_id => {
             let [cell] = args.as_ref() else {
                 return Err(CoreError::Malformed);
             };
-            let Value::TypeCon(held, inner) = force_at(cx, *cell, rec)? else {
+            let Value::TypeCon(held, inner, ..) = force_at(cx, *cell, rec)? else {
                 return Err(CoreError::Malformed);
             };
             let ([elem], true) = (inner.as_ref(), held == content) else {
@@ -765,13 +776,13 @@ fn sized_type<'r>(
             (*cell, *elem)
         }
         Value::Array(parts) => (
-            Value::TypeCon(content, cx.region().run(vec![parts.0])),
+            crate::make::type_con_value(cx, content, cx.region().run(vec![parts.0])),
             parts.0,
         ),
         _ => return Err(CoreError::Malformed),
     };
     let stated = type_of_at(cx, levels, locals, proof, rec)?;
-    let Value::TypeCon(id, sides) = force_at(cx, stated, rec)? else {
+    let Value::TypeCon(id, sides, ..) = force_at(cx, stated, rec)? else {
         return Err(CoreError::Malformed);
     };
     let ([_, long, count], true) = (sides.as_ref(), id == eq) else {
@@ -779,7 +790,7 @@ fn sized_type<'r>(
     };
     let env = *locals.env();
     let items = eval_at(cx, &env, list, rec)?;
-    let head = global_value(cx, length, crate::value::Levels::empty())?;
+    let head = crate::make::global_value(cx, length)?;
     let measured = apply(cx, head, cx.region().run([cell, items]))?;
     if !same(cx, levels, locals.depth(), &measured, long, rec)? {
         return Err(CoreError::Malformed);
@@ -827,7 +838,7 @@ pub fn push_let<'r>(
 /// string literal. It is what evaluating that name would give, so a declared
 /// type former is stuck and a definition is glued to its body.
 fn global_type<'r>(cx: &mut Cx<'r>, id: GlobalId, rec: u32) -> Result<Value<'r>, CoreError> {
-    let global = cx.store_mut().add(Term::global(id), Origin::CHECKER);
+    let global = crate::make::add_global(cx, id, Origin::CHECKER);
     eval_at(cx, &Env::empty(), global, rec)
 }
 
@@ -888,42 +899,17 @@ fn lam_result<'r>(
     quote_at(cx, depth, &result, QuoteMode::Folded, rec)
 }
 
-/// `ty`, a part of the statement of a declaration whose every mention stands
-/// at levels of its own, read at new levels for the mention `at` under
-/// `scheme` (`lang.md` 1.4); `ty` itself where there is no scheme.
-///
-/// # Cost
-///
-/// Nothing without a scheme. With one, a new level for each of its own
-/// levels, a constraint for each of its edges, and one walk of `ty` with a
-/// new node for each node above a renamed sort.
-fn at_mention<'r>(
-    cx: &mut Cx<'r>,
-    levels: &mut LevelGraph,
-    scheme: Option<&crate::instance::Scheme>,
-    ty: TermId,
-    at: TermId,
-) -> Result<TermId, CoreError> {
-    let Some(scheme) = scheme.filter(|scheme| !scheme.own.is_empty()) else {
-        return Ok(ty);
-    };
-    let origin = cx.store().origin(at).unwrap_or(Origin::CHECKER);
-    let renamed = crate::instance::mention(levels, scheme, origin)?;
-    crate::instance::rename(cx, ty, &renamed)
-}
-
 /// The type of an inductive type former: a `Pi` over its parameters and then
 /// its indices, to `Type` at its level, at the levels of the mention `at`.
 fn type_con_type<'r>(
     cx: &mut Cx<'r>,
-    levels: &mut LevelGraph,
     id: TypeConId,
     at: TermId,
     rec: u32,
 ) -> Result<Value<'r>, CoreError> {
     let (params, indices, level) = {
         let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
-        (decl.params, decl.indices, decl.level)
+        (decl.own_params, decl.own_indices, decl.own_level)
     };
     let mut binders = cx
         .store()
@@ -943,9 +929,38 @@ fn type_con_type<'r>(
             Origin::CHECKER,
         )
     };
-    let scheme = cx.signature().former_scheme(id).cloned();
-    let ty = at_mention(cx, levels, scheme.as_ref(), ty, at)?;
+    let ty = at_former(cx, id, ty, at)?;
     eval_at(cx, &Env::empty(), ty, rec)
+}
+
+/// `ty`, a type the declaration of the former `id` states, at the levels
+/// of the mention `at` of it or of one of its constructors: the instance it
+/// writes, and the levels of its own statement where it writes none
+/// (`lang.md` 1.4).
+///
+/// # Cost
+///
+/// Nothing for an empty instance; otherwise one walk of `ty` with a new
+/// node for each node above a renamed sort.
+fn at_former<'r>(
+    cx: &mut Cx<'r>,
+    id: TypeConId,
+    ty: TermId,
+    at: TermId,
+) -> Result<TermId, CoreError> {
+    let Some(scheme) = cx.signature().former_scheme(id).cloned() else {
+        return Ok(ty);
+    };
+    let written = match cx.store().term(at) {
+        Some(Term::TypeCon(_, written) | Term::Ctor(_, written)) => written,
+        _ => crate::term::Range::empty(),
+    };
+    let written = crate::eval::former_levels(cx, &Env::empty(), id, written)?;
+    if written.is_empty() {
+        return Ok(ty);
+    }
+    let renamed = crate::instance::written_mention(&scheme, written.as_slice());
+    crate::instance::rename_mention(cx, ty, &renamed, &scheme)
 }
 
 /// The type of a constructor: a `Pi` over the parameters of its type, erased
@@ -953,7 +968,6 @@ fn type_con_type<'r>(
 /// the result indices (`lang.md` 2.4), at the levels of the mention `at`.
 fn ctor_type<'r>(
     cx: &mut Cx<'r>,
-    levels: &mut LevelGraph,
     id: CtorId,
     at: TermId,
     rec: u32,
@@ -963,7 +977,7 @@ fn ctor_type<'r>(
         .signature()
         .type_con(decl.type_con)
         .ok_or(CoreError::BadId)?
-        .params;
+        .own_params;
     let params = cx
         .store()
         .telescope(params_id)
@@ -971,16 +985,31 @@ fn ctor_type<'r>(
         .to_vec();
     let fields = cx
         .store()
-        .telescope(decl.fields)
+        .telescope(decl.own_fields)
         .ok_or(CoreError::BadId)?
         .to_vec();
-    let indices = cx.store().terms(decl.result_indices).to_vec();
+    let indices = cx.store().terms(decl.own_result_indices).to_vec();
     // The result stands under the parameters and then the fields, and the
     // indices the constructor declares are written there already.
     let under = count(params.len()).saturating_add(count(fields.len()));
+    // The result is the former at the levels of the mention: its own
+    // levels here, which the reading at the mention renames.
+    let own: Vec<crate::ids::LevelId> = cx
+        .signature()
+        .former_scheme(decl.type_con)
+        .map(|scheme| scheme.own.clone())
+        .unwrap_or_default();
+    let sorts: Vec<TermId> = own
+        .iter()
+        .map(|&level| {
+            cx.store_mut()
+                .add(Term::Sort(level, SortClass::Any), Origin::CHECKER)
+        })
+        .collect();
+    let instance = cx.store_mut().add_terms(&sorts);
     let head = cx
         .store_mut()
-        .add(Term::TypeCon(decl.type_con), Origin::CHECKER);
+        .add(Term::TypeCon(decl.type_con, instance), Origin::CHECKER);
     let mut args = Vec::with_capacity(params.len().saturating_add(indices.len()));
     for at in 0..count(params.len()) {
         let ix = under.saturating_sub(1).saturating_sub(at);
@@ -1011,8 +1040,7 @@ fn ctor_type<'r>(
         Term::Pi(telescope, result, PiClass::Computed),
         Origin::CHECKER,
     );
-    let scheme = cx.signature().former_scheme(decl.type_con).cloned();
-    let pi = at_mention(cx, levels, scheme.as_ref(), pi, at)?;
+    let pi = at_former(cx, decl.type_con, pi, at)?;
     eval_at(cx, &Env::empty(), pi, rec)
 }
 
@@ -1029,7 +1057,7 @@ fn check_scrutinee<'r>(
 ) -> Result<Value<'r>, CoreError> {
     let forced = force_at(cx, *ty, rec)?;
     match &forced {
-        Value::TypeCon(found, _) if data.type_con == Some(*found) => Ok(forced),
+        Value::TypeCon(found, _, ..) if data.type_con == Some(*found) => Ok(forced),
         Value::TupleTy(_, _) if data.type_con.is_none() => Ok(forced),
         _ => Err(CoreError::Malformed),
     }
@@ -1167,8 +1195,8 @@ fn is_content_of_array<'r>(
         return Ok(false);
     };
     let depth = locals.depth();
-    let cell = Value::TypeCon(content, cx.region().run(vec![parts.0]));
-    let cells = Value::TypeCon(list, cx.region().run(vec![cell]));
+    let cell = crate::make::type_con_value(cx, content, cx.region().run(vec![parts.0]));
+    let cells = crate::make::type_con_value(cx, list, cx.region().run(vec![cell]));
     if !same(cx, levels, depth, found, &cells, rec)? {
         return Ok(false);
     }
@@ -1210,7 +1238,7 @@ pub fn has_length<'r>(
     let Some(length) = cx.signature().builtins().global(Known::PreludeLength) else {
         return Ok(false);
     };
-    let length = global_value(cx, length, crate::value::Levels::empty())?;
+    let length = crate::make::global_value(cx, length)?;
     let plain = apply(cx, length, cx.region().run([*item, *list]))?;
     decided_equal(cx, levels, locals, &plain, len, rec)
 }
@@ -1252,7 +1280,7 @@ pub fn content_length<'r>(
         let Some(global) = global else {
             return Ok(None);
         };
-        let head = global_value(cx, global, crate::value::Levels::empty())?;
+        let head = crate::make::global_value(cx, global)?;
         apply(cx, head, cx.region().run(args)).map(Some)
     };
     // The items written out, counted down to what they end in.
@@ -1260,7 +1288,9 @@ pub fn content_length<'r>(
     let mut rest = force_at_with(cx, *list, rec, Unfolding::No)?;
     loop {
         let tail = match &rest {
-            Value::Ctor(id, fields) if Some(*id) == builtins.ctor(Known::PreludeListPrepend) => {
+            Value::Ctor(id, fields, ..)
+                if Some(*id) == builtins.ctor(Known::PreludeListPrepend) =>
+            {
                 fields.last().cloned()
             }
             _ => None,
@@ -1272,7 +1302,7 @@ pub fn content_length<'r>(
         rest = force_at_with(cx, tail, rec, Unfolding::No)?;
     }
     let of_rest = 'read: {
-        if matches!(&rest, Value::Ctor(id, _) if Some(*id) == builtins.ctor(Known::PreludeListNil))
+        if matches!(&rest, Value::Ctor(id, _, ..) if Some(*id) == builtins.ctor(Known::PreludeListNil))
         {
             break 'read Some(Value::Nat(cx.region().nat(BigUint::ZERO)));
         }
@@ -1396,8 +1426,8 @@ fn is_array_as_content<'r>(
     ) else {
         return Ok(false);
     };
-    let cell = Value::TypeCon(content, cx.region().run(vec![parts.0]));
-    let cells = Value::TypeCon(list, cx.region().run(vec![cell]));
+    let cell = crate::make::type_con_value(cx, content, cx.region().run(vec![parts.0]));
+    let cells = crate::make::type_con_value(cx, list, cx.region().run(vec![cell]));
     same(cx, levels, depth, expected, &cells, rec)
 }
 
@@ -1468,7 +1498,7 @@ fn is_nat<'r>(
         .type_con(Known::PreludeNatural)
         .ok_or(CoreError::BadId)?;
     match force_at(cx, ty, rec)? {
-        Value::TypeCon(id, args) if id == nat && args.is_empty() => Ok(()),
+        Value::TypeCon(id, args, ..) if id == nat && args.is_empty() => Ok(()),
         _ => Err(CoreError::Malformed),
     }
 }
@@ -1480,7 +1510,11 @@ fn list_of<'r>(cx: &Cx<'r>, elem: Value<'r>) -> Result<Value<'r>, CoreError> {
         .builtins()
         .type_con(Known::PreludeList)
         .ok_or(CoreError::BadId)?;
-    Ok(Value::TypeCon(list, cx.region().run([elem])))
+    Ok(crate::make::type_con_value(
+        cx,
+        list,
+        cx.region().run([elem]),
+    ))
 }
 
 /// `Content(elem)`, the prelude's content of one cell.
@@ -1490,7 +1524,11 @@ fn cell_of<'r>(cx: &Cx<'r>, elem: Value<'r>) -> Result<Value<'r>, CoreError> {
         .builtins()
         .type_con(Known::PreludeContent)
         .ok_or(CoreError::BadId)?;
-    Ok(Value::TypeCon(cell, cx.region().run([elem])))
+    Ok(crate::make::type_con_value(
+        cx,
+        cell,
+        cx.region().run([elem]),
+    ))
 }
 
 /// The type `[T; n]` is a type when `T` is a type of class `linear` or `free` and `n`
@@ -1547,7 +1585,7 @@ fn decided_equal<'r>(
     };
     let mut sides = Vec::new();
     for entry in &locals.entries {
-        if let Value::TypeCon(id, args) = force_at(cx, entry.ty, rec)?
+        if let Value::TypeCon(id, args, ..) = force_at(cx, entry.ty, rec)?
             && id == eq
             && let [_, left, right] = args.as_ref()
         {
@@ -1649,10 +1687,12 @@ fn layout_at<'r>(
         )? && decided_equal(
             cx, levels, locals, &left.1, &right.1, next,
         )?),
-        (Value::TypeCon(left_id, left), Value::TypeCon(right_id, right)) if left_id == right_id => {
+        (Value::TypeCon(left_id, left, at), Value::TypeCon(right_id, right, ..))
+            if left_id == right_id =>
+        {
             let (params, indices) = {
                 let decl = cx.signature().type_con(*left_id).ok_or(CoreError::BadId)?;
-                (decl.params, decl.indices)
+                (decl.own_params, decl.own_indices)
             };
             let mut binders = cx
                 .store()
@@ -1661,7 +1701,8 @@ fn layout_at<'r>(
                 .to_vec();
             binders.extend_from_slice(cx.store().telescope(indices).ok_or(CoreError::BadId)?);
             let args = (left.as_ref(), right.as_ref());
-            let former = (Former::Type(*left_id), binders.as_slice(), Env::empty());
+            let env = crate::eval::former_env(cx, *left_id, *at);
+            let former = (Former::Type(*left_id), binders.as_slice(), env);
             args_layout(cx, levels, locals, former, args, walk, next)
         }
         (
@@ -1785,7 +1826,7 @@ fn fields_move<'r>(
 ) -> Result<bool, CoreError> {
     let (params, ctors) = {
         let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
-        (decl.params, decl.ctors.clone())
+        (decl.own_params, decl.ctors.clone())
     };
     let params = cx
         .store()
@@ -1806,7 +1847,11 @@ fn fields_move<'r>(
         }
     }
     for ctor in ctors {
-        let fields = cx.signature().ctor(ctor).ok_or(CoreError::BadId)?.fields;
+        let fields = cx
+            .signature()
+            .ctor(ctor)
+            .ok_or(CoreError::BadId)?
+            .own_fields;
         let fields = cx
             .store()
             .telescope(fields)
@@ -1962,7 +2007,7 @@ fn equality_row<'r>(
     ty: &Value<'r>,
     rec: u32,
 ) -> Result<Option<Value<'r>>, CoreError> {
-    let Value::TypeCon(id, args) = force_at(cx, *ty, rec)? else {
+    let Value::TypeCon(id, args, ..) = force_at(cx, *ty, rec)? else {
         return Ok(None);
     };
     if cx.signature().builtins().type_con(Known::PreludeEqual) != Some(id) {
@@ -2029,7 +2074,7 @@ pub fn field_type_at<'r>(
     let forced = force_at(cx, *base_type, next)?;
     // A proof of `Equal` that computes to a tuple has the fields of that
     // tuple, each the equality of a field of the two sides (`lang.md` 1.5).
-    if let Value::TypeCon(id, args) = &forced
+    if let Value::TypeCon(id, args, ..) = &forced
         && cx.signature().builtins().type_con(Known::PreludeEqual) == Some(*id)
         && let [ty, left, right] = args.as_slice()
     {
@@ -2047,7 +2092,7 @@ pub fn field_type_at<'r>(
                 .to_vec();
             field_under(cx, closure.env, &binders, base, field, next)
         }
-        Value::TypeCon(id, args) => {
+        Value::TypeCon(id, args, at) => {
             let (only, params_id) = {
                 let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
                 // A path is allowed on a type with exactly one constructor,
@@ -2059,19 +2104,19 @@ pub fn field_type_at<'r>(
                 if crate::quotient::is_quotient(cx.signature(), id) {
                     return Err(CoreError::Malformed);
                 }
-                (*only, decl.params)
+                (*only, decl.own_params)
             };
             let params = cx.store().telescope_len(params_id) as usize;
             let decl = *cx.signature().ctor(only).ok_or(CoreError::BadId)?;
             let binders = cx
                 .store()
-                .telescope(decl.fields)
+                .telescope(decl.own_fields)
                 .ok_or(CoreError::BadId)?
                 .to_vec();
             // The fields of the constructor stand under the parameters of the
             // type, which the scrutinee's type holds first.
             let given = args.get(..params).ok_or(CoreError::Malformed)?.to_vec();
-            let env = Env::empty().extend(cx.region(), given);
+            let env = crate::eval::former_env(cx, id, at).extend(cx.region(), given);
             field_under(cx, env, &binders, base, field, next)
         }
         // A field of anything else is a term that cannot be.
@@ -2571,12 +2616,12 @@ fn open_branch<'r>(
         None => Taken::Whole(tuple_branch(cx, locals, &subject, branch, entered, rec)?),
     };
     let indexed = match &subject.forced {
-        Value::TypeCon(id, _) => {
+        Value::TypeCon(id, _, ..) => {
             let indices = cx
                 .signature()
                 .type_con(*id)
                 .ok_or(CoreError::BadId)?
-                .indices;
+                .own_indices;
             cx.store().telescope_len(indices) > 0
         }
         _ => false,
@@ -2678,12 +2723,12 @@ fn fields_of_the_value<'r>(
         (Value::Tuple(_, given), Value::Tuple(_, bound)) if given.len() == bound.len() => {
             bound.iter().cloned().zip(given.iter().cloned()).collect()
         }
-        (Value::Ctor(found, given), Value::Ctor(ctor, bound))
+        (Value::Ctor(found, given, ..), Value::Ctor(ctor, bound, ..))
             if found == *ctor && given.len() == bound.len() =>
         {
             bound.iter().cloned().zip(given.iter().cloned()).collect()
         }
-        (Value::Nat(number), Value::Ctor(ctor, bound)) if succ == Some(*ctor) => {
+        (Value::Nat(number), Value::Ctor(ctor, bound, ..)) if succ == Some(*ctor) => {
             match (crate::nat::pred(&number), bound.as_ref()) {
                 (Some(before), [only]) => vec![(*only, Value::Nat(cx.region().nat(before)))],
                 _ => Vec::new(),
@@ -2836,7 +2881,7 @@ fn read_hypotheses<'r>(
         }
         let env = *locals.env();
         let ty = eval_at(cx, &env, binder.ty, rec)?;
-        let Value::TypeCon(id, args) = force_at(cx, ty, rec)? else {
+        let Value::TypeCon(id, args, ..) = force_at(cx, ty, rec)? else {
             return Err(CoreError::Malformed);
         };
         let [of, left, right] = args.as_ref() else {
@@ -3009,7 +3054,7 @@ pub fn typed_against<'r>(
     }
     let node = cx.store().term(term).ok_or(CoreError::BadId)?;
     let parts = match node {
-        Term::App(fun, args) if matches!(cx.store().term(fun), Some(Term::Ctor(_))) => {
+        Term::App(fun, args) if matches!(cx.store().term(fun), Some(Term::Ctor(_, ..))) => {
             let callee = type_of_at(cx, levels, locals, fun, next)?;
             Some((callee, cx.store().terms(args).to_vec(), false))
         }
@@ -3076,7 +3121,7 @@ fn ctor_branch<'r>(
     entered: &mut Entered,
     rec: u32,
 ) -> Result<Taken<'r>, CoreError> {
-    let (Value::TypeCon(type_con, applied), Some(ctor)) = (&subject.forced, branch.ctor) else {
+    let (Value::TypeCon(type_con, applied, at), Some(ctor)) = (&subject.forced, branch.ctor) else {
         return Err(CoreError::Malformed);
     };
     let decl = *cx.signature().ctor(ctor).ok_or(CoreError::BadId)?;
@@ -3087,7 +3132,7 @@ fn ctor_branch<'r>(
     }
     let (params_id, indices_id) = {
         let owner = cx.signature().type_con(*type_con).ok_or(CoreError::BadId)?;
-        (owner.params, owner.indices)
+        (owner.own_params, owner.own_indices)
     };
     let arity = cx.store().telescope_len(params_id) as usize;
     if applied.len() < arity {
@@ -3095,7 +3140,7 @@ fn ctor_branch<'r>(
     }
     let params: Vec<Value> = applied.iter().take(arity).cloned().collect();
     let indices: Vec<Value> = applied.iter().skip(arity).cloned().collect();
-    let written = cx.store().terms(decl.result_indices).to_vec();
+    let written = cx.store().terms(decl.own_result_indices).to_vec();
     let index_binders = cx
         .store()
         .telescope(indices_id)
@@ -3107,7 +3152,7 @@ fn ctor_branch<'r>(
 
     let binders = cx
         .store()
-        .telescope(decl.fields)
+        .telescope(decl.own_fields)
         .ok_or(CoreError::BadId)?
         .to_vec();
     // The body of a constructor's branch stands under the fields the
@@ -3118,7 +3163,10 @@ fn ctor_branch<'r>(
     if cx.store().names(branch.names).len() > binders.len() {
         return Err(CoreError::Malformed);
     }
-    let mut env = Env::empty().extend(cx.region(), params.iter().cloned());
+    // The fields are read at the levels of the scrutinee's type (`lang.md`
+    // 1.4).
+    let base = crate::eval::former_env(cx, *type_con, *at);
+    let mut env = base.extend(cx.region(), params.iter().cloned());
     let mut fields = Vec::with_capacity(binders.len());
     for binder in &binders {
         let ty = eval_at(cx, &env, binder.ty, rec)?;
@@ -3134,7 +3182,7 @@ fn ctor_branch<'r>(
     // The type of an index is read at the indices before it, where the
     // telescope of the type former puts it: the scrutinee's side at the
     // scrutinee's indices, the constructor's side at its own.
-    let mut scrutinee_env = Env::empty().extend(cx.region(), params.iter().cloned());
+    let mut scrutinee_env = base.extend(cx.region(), params.iter().cloned());
     let mut ctor_env = scrutinee_env;
     let mut queue: VecDeque<Equation> = VecDeque::with_capacity(written.len());
     for ((term, index), binder) in written.iter().zip(indices.iter()).zip(&index_binders) {
@@ -3196,7 +3244,7 @@ fn ctor_branch<'r>(
 
     let mut whole = params;
     whole.extend(fields);
-    Ok(Taken::Whole(Value::Ctor(ctor, cx.region().run(whole))))
+    Ok(Taken::Whole(Value::Ctor(ctor, cx.region().run(whole), *at)))
 }
 
 /// The equations of the fields when both sides of `equation` are one
@@ -3213,15 +3261,21 @@ fn split<'r>(
     let other = force_at(cx, equation.ctor, rec)?;
     let builtins = *cx.signature().builtins();
     match (&scrutinee, &other) {
-        (Value::Ctor(one, mine), Value::Ctor(two, theirs)) if one == two => {
+        (Value::Ctor(one, mine, mine_levels), Value::Ctor(two, theirs, their_levels))
+            if one == two =>
+        {
             let Some(decl) = cx.signature().ctor(*one) else {
                 return Ok(None);
             };
             let Some(owner) = cx.signature().type_con(decl.type_con) else {
                 return Ok(None);
             };
-            let params = cx.store().telescope_len(owner.params) as usize;
-            let Some(binders) = cx.store().telescope(decl.fields).map(<[Binder]>::to_vec) else {
+            let params = cx.store().telescope_len(owner.own_params) as usize;
+            let Some(binders) = cx
+                .store()
+                .telescope(decl.own_fields)
+                .map(<[Binder]>::to_vec)
+            else {
                 return Ok(None);
             };
             let whole = params.saturating_add(binders.len());
@@ -3235,8 +3289,10 @@ fn split<'r>(
             }
             // Each side's fields stand under its own parameters.
             let envs = (
-                Env::empty().extend(cx.region(), mine.iter().take(params).cloned()),
-                Env::empty().extend(cx.region(), theirs.iter().take(params).cloned()),
+                crate::eval::former_env(cx, decl.type_con, *mine_levels)
+                    .extend(cx.region(), mine.iter().take(params).cloned()),
+                crate::eval::former_env(cx, decl.type_con, *their_levels)
+                    .extend(cx.region(), theirs.iter().take(params).cloned()),
             );
             let binders = (binders.as_slice(), binders.as_slice());
             Ok(Some(pairs_of(
@@ -3267,8 +3323,8 @@ fn split<'r>(
             let binders = (binders.0.as_slice(), binders.1.as_slice());
             Ok(Some(pairs_of(cx, envs, binders, (mine, theirs), rec)?))
         }
-        (Value::Nat(number), Value::Ctor(id, args))
-        | (Value::Ctor(id, args), Value::Nat(number))
+        (Value::Nat(number), Value::Ctor(id, args, ..))
+        | (Value::Ctor(id, args, ..), Value::Nat(number))
             if builtins.ctor(Known::PreludeNaturalSuccessor) == Some(*id) =>
         {
             let (Some(before), Some(nat), [inner]) = (
@@ -3284,7 +3340,7 @@ fn split<'r>(
             } else {
                 (*inner, before)
             };
-            let ty = Value::TypeCon(nat, cx.region().run(Vec::new()));
+            let ty = crate::make::type_con_value(cx, nat, cx.region().run(Vec::new()));
             Ok(Some(vec![Equation {
                 scrutinee: left,
                 scrutinee_ty: ty,

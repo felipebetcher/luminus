@@ -16,7 +16,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use lus_core::ids::GlobalId;
+use std::collections::BTreeSet;
+
+use lus_core::ids::{GlobalId, TermId};
+use lus_core::term::Term;
 use lus_diag::text::render_text;
 use lus_elab::{dump, passes, top};
 use lus_testkit::{repo_root, snapshot};
@@ -34,6 +37,48 @@ pub struct Out {
     pub dump: String,
     /// What the kernel refuses of a run with no error, each as it prints.
     pub kernel: Vec<String>,
+    /// For each definition of `main.lus` with a scheme of levels, its name
+    /// and how many levels a mention of it writes besides its mark
+    /// (`lang.md` 1.4).
+    pub own_levels: Vec<(String, usize)>,
+    /// For each definition of `main.lus` with a scheme of levels, its name
+    /// and how many inner levels it has, which a mention reads at its mark.
+    pub inner_levels: Vec<(String, usize)>,
+    /// For each definition of `main.lus`, its name and how many mentions
+    /// its type and its body write of another global, former or constructor
+    /// with a scheme at that one's own levels: outside its statement a
+    /// mention writes an instance (`lang.md` 1.4), so each count is zero.
+    /// [`run`] asserts it of a program it accepts.
+    pub at_own_levels: Vec<(String, usize)>,
+}
+
+impl Out {
+    /// How many levels a mention of the definition `name` writes besides
+    /// its mark: none for one with no scheme.
+    pub fn own_levels_of(&self, name: &str) -> usize {
+        self.own_levels
+            .iter()
+            .find(|(found, _)| found == name)
+            .map_or(0, |(_, count)| *count)
+    }
+
+    /// How many inner levels the definition `name` has: none for one with
+    /// no scheme.
+    pub fn inner_levels_of(&self, name: &str) -> usize {
+        self.inner_levels
+            .iter()
+            .find(|(found, _)| found == name)
+            .map_or(0, |(_, count)| *count)
+    }
+
+    /// How many mentions of other definitions `name` writes at their own
+    /// levels.
+    pub fn at_own_levels_of(&self, name: &str) -> usize {
+        self.at_own_levels
+            .iter()
+            .find(|(found, _)| found == name)
+            .map_or(0, |(_, count)| *count)
+    }
 }
 
 /// Elaborates one file, runs the passes over its core, and then the kernel
@@ -117,6 +162,76 @@ fn run_over(beside: &[(&str, &str)], main: &str) -> Out {
             Some(module) => dump::print_module(&mut run, module),
             None => String::new(),
         };
+        let main_module = session.module_by_name("main");
+        let schemes: Vec<(String, usize, usize)> = run
+            .declared()
+            .iter()
+            .filter(|declared| Some(declared.module) == main_module)
+            .flat_map(|declared| (declared.globals.0..declared.globals.1).map(GlobalId::new))
+            .filter_map(|global| {
+                let signature = run.ctx().cx().signature();
+                let scheme = signature.scheme(global)?;
+                let name = signature.global(global)?.name;
+                let written = scheme.own.len() - usize::from(scheme.mark.is_some());
+                Some((run.ctx().text_of(name), written, scheme.inner.len()))
+            })
+            .collect();
+        let own_levels = schemes
+            .iter()
+            .map(|(name, own, _)| (name.clone(), *own))
+            .collect();
+        let inner_levels = schemes
+            .into_iter()
+            .map(|(name, _, inner)| (name, inner))
+            .collect();
+        let at_own_levels: Vec<(String, usize)> = run
+            .declared()
+            .iter()
+            .filter(|declared| Some(declared.module) == main_module)
+            .flat_map(|declared| (declared.globals.0..declared.globals.1).map(GlobalId::new))
+            .filter_map(|global| {
+                let (store, signature) = (run.ctx().cx().store(), run.ctx().cx().signature());
+                let decl = signature.global(global)?;
+                let mut todo: Vec<TermId> =
+                    [Some(decl.ty), decl.body()].into_iter().flatten().collect();
+                let mut seen = BTreeSet::new();
+                let mut count = 0;
+                while let Some(at) = todo.pop() {
+                    if !seen.insert(at) {
+                        continue;
+                    }
+                    let node = store.term(at)?;
+                    // The scheme a mention stands under, and the global of
+                    // the statement that made it.
+                    let (scheme, owner, instance) = match node {
+                        Term::Global(id, instance) => (signature.scheme(id), Some(id), instance),
+                        Term::TypeCon(id, instance) => (
+                            signature.former_scheme(id),
+                            signature.former_global(id),
+                            instance,
+                        ),
+                        Term::Ctor(id, instance) => {
+                            let former = signature.ctor(id)?.type_con;
+                            (
+                                signature.former_scheme(former),
+                                signature.former_global(former),
+                                instance,
+                            )
+                        }
+                        _ => (None, None, lus_core::term::Range::empty()),
+                    };
+                    if owner != Some(global)
+                        && instance.is_empty()
+                        && scheme.is_some_and(|scheme| !scheme.own.is_empty())
+                    {
+                        count += 1;
+                    }
+                    let parts = lus_core::children::children(store, signature, node).ok()?;
+                    todo.extend(parts.into_iter().map(|child| child.term));
+                }
+                Some((run.ctx().text_of(decl.name), count))
+            })
+            .collect();
         let mut diagnostics = run.diagnostics().to_vec();
         diagnostics.extend(passes::run(&mut run));
         // The kernel checks the definitions of `main.lus`: the library is
@@ -167,6 +282,14 @@ fn run_over(beside: &[(&str, &str)], main: &str) -> Out {
             }
             false => Vec::new(),
         };
+        // A mention the checker wrote of another statement with no instance
+        // is a fault of the compiler (`lang.md` 1.4).
+        if diagnostics.is_empty() {
+            assert!(
+                at_own_levels.iter().all(|(_, count)| *count == 0),
+                "mentions at the own levels of another statement: {at_own_levels:?}"
+            );
+        }
         Out {
             codes: diagnostics
                 .iter()
@@ -179,6 +302,9 @@ fn run_over(beside: &[(&str, &str)], main: &str) -> Out {
                 .join("\n"),
             dump,
             kernel,
+            own_levels,
+            inner_levels,
+            at_own_levels,
         }
     })
 }

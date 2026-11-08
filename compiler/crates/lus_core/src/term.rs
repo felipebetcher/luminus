@@ -109,11 +109,14 @@ pub enum Term {
     /// the scheme, at the level the mention gives it (`lang.md` 1.4). An
     /// empty run is the global at its own levels.
     Global(GlobalId, Range<TermId>),
-    /// An inductive type former. It is applied with `App`.
-    TypeCon(TypeConId),
-    /// A constructor. It is applied with `App`, and bare when it has no fields
-    /// and its type has no parameters.
-    Ctor(CtorId),
+    /// An inductive type former at an instance of its levels, as a global
+    /// is (`lang.md` 1.4). It is applied with `App`. An empty run is the
+    /// former as the checker writes it: at levels of its own at each typing.
+    TypeCon(TypeConId, Range<TermId>),
+    /// A constructor, at an instance of the levels of its former. It is
+    /// applied with `App`, and bare when it has no fields and its type has
+    /// no parameters.
+    Ctor(CtorId, Range<TermId>),
     /// An unknown the elaborator has not solved yet, applied to the
     /// variables of the scope it was made in. It stands where the levels of
     /// that scope are the variables of that scope (`lang.md` 2.3).
@@ -301,15 +304,37 @@ pub enum Form {
     Sized(TermId, TermId),
 }
 
+/// A mention with an empty instance stands at the levels of its own
+/// statement (`lang.md` 1.4). The checker writes one only inside that
+/// statement, before its scheme exists; every other mention it writes is
+/// made by `crate::make`. Past the check, where levels are erased, any
+/// mention may write none.
 impl Term {
-    /// The global `id` at its own levels: a mention with an empty instance
-    /// (`lang.md` 1.4).
+    /// The global `id` with an empty instance.
     ///
     /// # Cost
     ///
     /// Constant time.
-    pub fn global(id: GlobalId) -> Term {
+    pub fn own_global(id: GlobalId) -> Term {
         Term::Global(id, Range::empty())
+    }
+
+    /// The former `id` with an empty instance.
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
+    pub fn own_type_con(id: TypeConId) -> Term {
+        Term::TypeCon(id, Range::empty())
+    }
+
+    /// The constructor `id` with an empty instance.
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
+    pub fn own_ctor(id: CtorId) -> Term {
+        Term::Ctor(id, Range::empty())
     }
 }
 
@@ -740,7 +765,7 @@ pub struct FixData {
     pub unfold: Unfold,
 }
 
-lus_image::image_enum!(Term { 0 = Var(a0), 1 = Global(a0, a1), 2 = TypeCon(a0), 3 = Ctor(a0), 4 = Meta(a0), 5 = MetaIn(a0, a1), 6 = Sort(a0, a1), 7 = Pi(a0, a1, a2), 8 = Lam(a0, a1), 9 = App(a0, a1), 10 = Let(a0), 11 = TupleTy(a0, a1), 12 = Tuple(a0, a1), 13 = Proj(a0, a1, a2), 14 = Match(a0), 15 = Fix(a0), 16 = Nat(a0), 17 = Integer(a0, a1), 18 = Str(a0), 19 = Decided(a0), 20 = Array(a0, a1), 21 = List(a0, a1), 22 = Repeat(a0, a1, a2), 23 = Const(a0, a1), 24 = Form(a0), 25 = Cast(a0), 26 = Ap(a0) });
+lus_image::image_enum!(Term { 0 = Var(a0), 1 = Global(a0, a1), 2 = TypeCon(a0, a1), 3 = Ctor(a0, a1), 4 = Meta(a0), 5 = MetaIn(a0, a1), 6 = Sort(a0, a1), 7 = Pi(a0, a1, a2), 8 = Lam(a0, a1), 9 = App(a0, a1), 10 = Let(a0), 11 = TupleTy(a0, a1), 12 = Tuple(a0, a1), 13 = Proj(a0, a1, a2), 14 = Match(a0), 15 = Fix(a0), 16 = Nat(a0), 17 = Integer(a0, a1), 18 = Str(a0), 19 = Decided(a0), 20 = Array(a0, a1), 21 = List(a0, a1), 22 = Repeat(a0, a1, a2), 23 = Const(a0, a1), 24 = Form(a0), 25 = Cast(a0), 26 = Ap(a0) });
 lus_image::image_struct!(Binder {
     name,
     ty,

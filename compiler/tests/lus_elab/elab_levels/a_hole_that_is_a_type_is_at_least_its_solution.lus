@@ -1,0 +1,37 @@
+// A hole whose type is a `Type` is solved with a type at that level or
+// below. Unification solves the hole and never checks the type of what it
+// found, so the level of the solution is read where the hole is solved.
+pick = function (A: Type = _, x: A) -> A {
+    x
+};
+
+// The hole is `Type`, one level above the level of `u64`.
+kind = pick(x = u64);
+
+// The hole is `p.Item`, a field that is a type: it is at the level the
+// field is declared at, which `types` puts above the lowest one.
+Packed = free type {
+    Packed(Item: Type, size: u64),
+};
+
+keep = function (p: Packed, v: p.Item) -> p.Item {
+    pick(x = v)
+};
+
+types = Packed.Packed(Item = Type, size = 0);
+
+// The hole of `again` is solved with the hole of `wrap`, and that one with
+// `T`: the first is at the level of the second.
+wrap = function (A: Type = _, x: A) -> List(A) {
+    .Prepend(x, .Nil)
+};
+
+again = function (A: Type = _, l: List(A)) -> List(A) {
+    l
+};
+
+twice = function (T: Type, v: T) -> List(T) {
+    again(wrap(v))
+};
+
+big = twice(Type, u64);

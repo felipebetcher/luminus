@@ -74,7 +74,7 @@ pub fn check_positivity<S: Terms>(
     let malformed = kernel.refuse(Origin::CHECKER, Why::Malformed);
     let decl = signature.type_con(id).ok_or(malformed)?;
     let selves = cycle_of(store, signature, id).ok_or(malformed)?;
-    let params = store.telescope_len(decl.params);
+    let params = store.telescope_len(decl.own_params);
     let marked: Vec<u32> = (0..params)
         .filter(|param| positive_param(kernel.info, id, *param))
         .collect();
@@ -84,7 +84,7 @@ pub fn check_positivity<S: Terms>(
     let mut reach = BTreeMap::new();
     let mut reach_typed = BTreeMap::new();
     for ctor in &decl.ctors {
-        let fields = signature.ctor(*ctor).ok_or(malformed)?.fields;
+        let fields = signature.ctor(*ctor).ok_or(malformed)?.own_fields;
         let binders = store.telescope(fields).ok_or(malformed)?;
         for (field, binder) in binders.iter().enumerate() {
             let field = u32::try_from(field).unwrap_or(u32::MAX);
@@ -96,7 +96,7 @@ pub fn check_positivity<S: Terms>(
             targets.extend(marked.iter().map(|param| Target::Param(Lvl(*param))));
             // The type of each variable in scope: the parameters, then the
             // fields before this one, each under the variables before it.
-            let param_binders = store.telescope(decl.params).ok_or(malformed)?;
+            let param_binders = store.telescope(decl.own_params).ok_or(malformed)?;
             let before = param_binders
                 .iter()
                 .chain(binders.iter().take(field as usize));
@@ -174,7 +174,7 @@ fn mentions<S: Terms>(
         }
         let node = store.term(at)?;
         match node {
-            Term::TypeCon(id) => out.push(Node::Type(id)),
+            Term::TypeCon(id, ..) => out.push(Node::Type(id)),
             Term::Global(id, ..) => out.push(Node::Global(id)),
             _ => {}
         }
@@ -441,14 +441,14 @@ impl<S: Terms> Walker<'_, '_, S> {
                     None => Ok(false),
                 },
             },
-            Term::TypeCon(id) => Ok(self.is_self(id)),
+            Term::TypeCon(id, ..) => Ok(self.is_self(id)),
             Term::Global(id, ..) => self.reaches(id),
-            Term::Ctor(id) if self.strict.is_some() => self.ctor_of_self(id),
+            Term::Ctor(id, ..) if self.strict.is_some() => self.ctor_of_self(id),
             Term::App(head, args) if self.skip_params => {
                 let store = self.kernel.store;
                 let head_node = store.term(head).ok_or_else(|| self.malformed(head))?;
                 let skip = match head_node {
-                    Term::Ctor(ctor) => self.ctor_params(ctor)?,
+                    Term::Ctor(ctor, ..) => self.ctor_params(ctor)?,
                     _ => 0,
                 };
                 if skip == 0 && self.occurs_term(env, local, head)? {
@@ -569,9 +569,11 @@ impl<S: Terms> Walker<'_, '_, S> {
                 self.occurs_telescope(&telescope.env, &binders)
             }
             ValueKind::Tuple(fields) => self.occurs_values(fields),
-            ValueKind::TypeCon(id, args) => Ok(self.is_self(*id) || self.occurs_values(args)?),
-            ValueKind::Ctor(id, _) if self.strict.is_some() && self.ctor_of_self(*id)? => Ok(true),
-            ValueKind::Ctor(id, args) => {
+            ValueKind::TypeCon(id, args, ..) => Ok(self.is_self(*id) || self.occurs_values(args)?),
+            ValueKind::Ctor(id, _, ..) if self.strict.is_some() && self.ctor_of_self(*id)? => {
+                Ok(true)
+            }
+            ValueKind::Ctor(id, args, ..) => {
                 let skip = if self.skip_params {
                     self.ctor_params(*id)?
                 } else {
@@ -671,7 +673,7 @@ impl<S: Terms> Walker<'_, '_, S> {
             .ctor(id)
             .and_then(|decl| signature.type_con(decl.type_con))
             .ok_or_else(|| self.kernel.refuse(Origin::CHECKER, Why::Malformed))?;
-        Ok(self.store().telescope_len(owner.params) as usize)
+        Ok(self.store().telescope_len(owner.own_params) as usize)
     }
 
     fn is_self(&self, id: TypeConId) -> bool {
@@ -813,7 +815,7 @@ impl<S: Terms> Walker<'_, '_, S> {
                 let value = env.get(ix).cloned().ok_or_else(|| self.malformed(term))?;
                 self.positive_value(value)
             }
-            Term::TypeCon(id) => self.former(id, Vec::new()),
+            Term::TypeCon(id, ..) => self.former(id, Vec::new()),
             Term::Pi(binders, body, _) => {
                 let binders = store
                     .telescope(binders)
@@ -840,7 +842,7 @@ impl<S: Terms> Walker<'_, '_, S> {
                     .map(|arg| Item::Term(env.clone(), *arg))
                     .collect();
                 match store.term(head).ok_or_else(|| self.malformed(head))? {
-                    Term::TypeCon(id) => self.former(id, items),
+                    Term::TypeCon(id, ..) => self.former(id, items),
                     Term::Global(id, ..)
                         if signature.global(id).is_some_and(|decl| decl.lacks_body()) =>
                     {
@@ -1080,7 +1082,7 @@ impl<S: Terms> Walker<'_, '_, S> {
             return self.stuck_match(scrutinee, id, &env);
         }
         match value.kind() {
-            ValueKind::TypeCon(id, args) => {
+            ValueKind::TypeCon(id, args, ..) => {
                 let items = args.iter().cloned().map(Item::Value).collect();
                 self.former(*id, items)
             }
@@ -1246,8 +1248,13 @@ impl<S: Terms> Walker<'_, '_, S> {
         }
         let store = self.kernel.store;
         let malformed = self.kernel.refuse(Origin::CHECKER, Why::Malformed);
-        let params =
-            store.telescope_len(self.kernel.signature.type_con(id).ok_or(malformed)?.params);
+        let params = store.telescope_len(
+            self.kernel
+                .signature
+                .type_con(id)
+                .ok_or(malformed)?
+                .own_params,
+        );
         for (at, arg) in args.into_iter().enumerate() {
             let at = u32::try_from(at).unwrap_or(u32::MAX);
             let fine = if at < params && positive_param(self.kernel.info, id, at) {

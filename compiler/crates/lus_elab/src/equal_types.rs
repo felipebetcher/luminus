@@ -42,6 +42,18 @@ enum Former {
 struct Applied<'r> {
     former: Former,
     args: Vec<Value<'r>>,
+    /// What the binders of the former are read in: at the levels of the
+    /// mention (`lang.md` 1.4).
+    base: Env<'r>,
+}
+
+/// What the binders of `former` are read in at the mention whose instance
+/// is `levels` (`lang.md` 1.4).
+fn base_of<'r>(ctx: &Ctx<'_, 'r>, former: Former, levels: lus_core::value::Levels<'r>) -> Env<'r> {
+    match former {
+        Former::Inductive(id) => lus_core::eval::former_env(ctx.cx(), id, levels),
+        Former::Declared(id) => lus_core::eval::levels_env(ctx.cx(), id, levels),
+    }
 }
 
 /// One step of `lang.md` 3.4, worked out before any of them is made: the
@@ -365,7 +377,7 @@ pub fn try_cast<'r>(
             Some(cells) => vec![cells.list, cells.from, cells.to],
             None => vec![step.ty, step.from, step.to],
         };
-        let goal = Value::TypeCon(eq, ctx.cx().region().run(sides));
+        let goal = lus_core::make::type_con_value(ctx.cx(), eq, ctx.cx().region().run(sides));
         // An equation that cannot be stated over the locals in scope has no
         // cast, and the mismatch stands (`lang.md` 3.4).
         let (proof, _) = match ctx.hole_asked_by(&goal, origin, Some(AskedBy::Cast(stands_at))) {
@@ -424,7 +436,7 @@ pub fn argument_type<'r>(
         return Ok(None);
     };
     let binders = binders_of(ctx, found.former)?;
-    binder_type(ctx, &binders, &found.args, place)
+    binder_type(ctx, found.base, &binders, &found.args, place)
 }
 
 /// One step of `lang.md` 3.4 along a proof that is in hand: a term of type
@@ -462,7 +474,7 @@ pub fn cast_along<'r>(
         return Ok(None);
     };
     let binders = binders_of(ctx, left.former)?;
-    let Some(ty) = binder_type(ctx, &binders, &left.args, place)? else {
+    let Some(ty) = binder_type(ctx, left.base, &binders, &left.args, place)? else {
         return Ok(None);
     };
     let Some(from) = left.args.get(place).cloned() else {
@@ -503,7 +515,7 @@ fn cast_call<'r>(
     args: [TermId; 6],
     origin: Origin,
 ) -> TermId {
-    let head = ctx.add(Term::global(cast), origin);
+    let head = lus_core::make::add_global(ctx.cx_mut(), cast, origin);
     let args = ctx.cx_mut().store_mut().add_terms(&args);
     ctx.add(Term::App(head, args), origin)
 }
@@ -511,20 +523,28 @@ fn cast_call<'r>(
 /// A former applied to arguments.
 fn formed<'r>(ctx: &Ctx<'_, 'r>, former: Former, args: Vec<Value<'r>>) -> Value<'r> {
     match former {
-        Former::Inductive(id) => Value::TypeCon(id, ctx.cx().region().run(args)),
+        Former::Inductive(id) => {
+            lus_core::make::type_con_value(ctx.cx(), id, ctx.cx().region().run(args))
+        }
         Former::Declared(id)
             if Some(id) == ctx.cx().signature().builtins().global(Known::PreludeArray) =>
         {
             match <[Value; 2]>::try_from(args) {
                 Ok([of, count]) => Value::Array(ctx.cx().region().alloc((of, count))),
                 Err(args) => Value::Rigid(
-                    Head::Global(id, lus_core::region::Thin::empty()),
+                    Head::Global(
+                        id,
+                        lus_core::make::levels(ctx.cx(), lus_core::make::Owner::Global(id)),
+                    ),
                     Spine::one(Elim::App(ctx.cx().region().run(args))),
                 ),
             }
         }
         Former::Declared(id) => Value::Rigid(
-            Head::Global(id, lus_core::region::Thin::empty()),
+            Head::Global(
+                id,
+                lus_core::make::levels(ctx.cx(), lus_core::make::Owner::Global(id)),
+            ),
             Spine::one(Elim::App(ctx.cx().region().run(args))),
         ),
     }
@@ -639,7 +659,7 @@ fn steps_under<'r>(
     // already replaced, the ones after are not yet (`lang.md` 3.4).
     let mut args = left.args.clone();
     for place in differ {
-        let Some(ty) = binder_type(ctx, &binders, &args, place)? else {
+        let Some(ty) = binder_type(ctx, left.base, &binders, &args, place)? else {
             return Ok(Err(Cast::Nothing));
         };
         let (Some(from), Some(to)) = (args.get(place).cloned(), right.args.get(place).cloned())
@@ -667,7 +687,7 @@ fn steps_under<'r>(
                         .to_string(),
                 )));
             };
-            if depends_later(ctx, &binders, &args, place)? {
+            if depends_later(ctx, left.base, &binders, &args, place)? {
                 return Ok(Err(Cast::Stops(the_family_is_no_type(
                     ctx, &binders, place,
                 ))));
@@ -687,7 +707,7 @@ fn steps_under<'r>(
             }
             continue;
         }
-        if depends_later(ctx, &binders, &args, place)? {
+        if depends_later(ctx, left.base, &binders, &args, place)? {
             return Ok(Err(Cast::Stops(the_family_is_no_type(
                 ctx, &binders, place,
             ))));
@@ -812,13 +832,14 @@ fn applied<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<Applied
     }
     // A call of a defined former whose body is stuck, on a `match` of an
     // argument: the call is the former at its arguments (`lang.md` 3.4).
-    if let Value::Unfold(lus_core::value::UnfoldHead::Global(id, ..), spine, _) = ty
+    if let Value::Unfold(lus_core::value::UnfoldHead::Global(id, levels), spine, _) = ty
         && ends_in_a_type(ctx, *id)
         && let [Elim::App(args)] = spine.as_slice()
     {
         return Ok(Some(Applied {
             former: Former::Declared(*id),
             args: args.to_vec(),
+            base: base_of(ctx, Former::Declared(*id), *levels),
         }));
     }
     Ok(None)
@@ -834,24 +855,29 @@ fn applied_pair<'r>(
     other: &Value<'r>,
 ) -> Elab<'r, (Option<Applied<'r>>, Option<Applied<'r>>)> {
     let glued = |ty: &Value<'r>| match ty {
-        Value::Unfold(lus_core::value::UnfoldHead::Global(id, ..), spine, _) => {
+        Value::Unfold(lus_core::value::UnfoldHead::Global(id, levels), spine, _) => {
             match spine.as_slice() {
-                [Elim::App(args)] => Some((*id, args.to_vec())),
+                [Elim::App(args)] => Some((*id, args.to_vec(), *levels)),
                 _ => None,
             }
         }
         _ => None,
     };
-    if let (Some((a, left)), Some((b, right))) = (glued(one), glued(other))
+    if let (Some((a, left, mine)), Some((b, right, theirs))) = (glued(one), glued(other))
         && a == b
         && ends_in_a_type(ctx, a)
     {
         let former = Former::Declared(a);
         return Ok((
-            Some(Applied { former, args: left }),
+            Some(Applied {
+                former,
+                args: left,
+                base: base_of(ctx, former, mine),
+            }),
             Some(Applied {
                 former,
                 args: right,
+                base: base_of(ctx, former, theirs),
             }),
         ));
     }
@@ -861,24 +887,27 @@ fn applied_pair<'r>(
 /// [`applied`] of the type forced.
 fn applied_forced<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<Applied<'r>>> {
     Ok(match ctx.force(ty)? {
-        Value::TypeCon(id, args) => Some(Applied {
+        Value::TypeCon(id, args, levels) => Some(Applied {
             former: Former::Inductive(id),
             args: args.to_vec(),
+            base: base_of(ctx, Former::Inductive(id), levels),
         }),
         // A global is a former when its type ends in `Type`: an `axiom`, an
         // `external`, a definition of a function type to `Type`, or a forward
         // declaration of one. A global whose type ends in anything else gives
         // back a value, so a difference found in a call of it is a difference
         // of that value and not of a type former.
-        Value::Rigid(Head::Global(id, ..), spine) if ends_in_a_type(ctx, id) => {
+        Value::Rigid(Head::Global(id, levels), spine) if ends_in_a_type(ctx, id) => {
             match spine.as_slice() {
                 [] => Some(Applied {
                     former: Former::Declared(id),
                     args: Vec::new(),
+                    base: base_of(ctx, Former::Declared(id), levels),
                 }),
                 [Elim::App(args)] => Some(Applied {
                     former: Former::Declared(id),
                     args: args.to_vec(),
+                    base: base_of(ctx, Former::Declared(id), levels),
                 }),
                 _ => None,
             }
@@ -892,6 +921,8 @@ fn applied_forced<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<
             .map(|id| Applied {
                 former: Former::Declared(id),
                 args: vec![of.0, of.1],
+                // An array as a value names no instance of `Array`.
+                base: Env::empty(),
             }),
         _ => None,
     })
@@ -922,8 +953,8 @@ fn binders_of<'r>(ctx: &Ctx<'_, 'r>, former: Former) -> Elab<'r, Vec<Binder>> {
             let Some(decl) = ctx.cx().signature().type_con(id) else {
                 return Err(CoreError::BadId.into());
             };
-            let mut binders = store.telescope(decl.params).unwrap_or(&[]).to_vec();
-            binders.extend_from_slice(store.telescope(decl.indices).unwrap_or(&[]));
+            let mut binders = store.telescope(decl.own_params).unwrap_or(&[]).to_vec();
+            binders.extend_from_slice(store.telescope(decl.own_indices).unwrap_or(&[]));
             binders
         }
         Former::Declared(id) => {
@@ -969,6 +1000,7 @@ fn differing_positions<'r>(
 /// The type of the binder at a place, under the arguments before it.
 fn binder_type<'r>(
     ctx: &mut Ctx<'_, 'r>,
+    base: Env<'r>,
     binders: &[Binder],
     args: &[Value<'r>],
     place: usize,
@@ -977,7 +1009,7 @@ fn binder_type<'r>(
         return Ok(None);
     };
     // A former is closed, so its binders stand on nothing but each other.
-    let env = Env::empty().extend(
+    let env = base.extend(
         ctx.cx().region(),
         args.get(..place).unwrap_or_default().iter().cloned(),
     );
@@ -994,6 +1026,7 @@ fn binder_type<'r>(
 /// a later type that is the same under both mentions neither.
 fn depends_later<'r>(
     ctx: &mut Ctx<'_, 'r>,
+    base: Env<'r>,
     binders: &[Binder],
     args: &[Value<'r>],
     place: usize,
@@ -1017,8 +1050,8 @@ fn depends_later<'r>(
             *a = one;
             *b = two;
         }
-        let first = ctx.eval_in(&Env::empty().extend(ctx.cx().region(), with_one), binder.ty)?;
-        let second = ctx.eval_in(&Env::empty().extend(ctx.cx().region(), with_two), binder.ty)?;
+        let first = ctx.eval_in(&base.extend(ctx.cx().region(), with_one), binder.ty)?;
+        let second = ctx.eval_in(&base.extend(ctx.cx().region(), with_two), binder.ty)?;
         let (cx, levels) = ctx.core_mut();
         if !convert(cx, levels, at, &first, &second, &mut NoSolving)?.is_equal() {
             return Ok(true);
@@ -1068,8 +1101,8 @@ fn family<'r>(
             continue;
         }
         let head = match level.former {
-            Former::Inductive(id) => ctx.add(Term::TypeCon(id), origin),
-            Former::Declared(id) => ctx.add(Term::global(id), origin),
+            Former::Inductive(id) => ctx.add_mention(lus_core::make::Head::Former(id), origin),
+            Former::Declared(id) => ctx.add_mention(lus_core::make::Head::Global(id), origin),
         };
         let range = ctx.cx_mut().store_mut().add_terms(&written);
         body = ctx.add(Term::App(head, range), origin);

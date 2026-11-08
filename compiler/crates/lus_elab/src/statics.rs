@@ -101,8 +101,12 @@ pub fn define<'r>(
     // A literal is named in a type as the list of its full cells
     // (`lang.md` 2.10).
     let content = crate::content::as_named(ctx, &held_value, content)?;
-    let content = Value::Ctor(init, ctx.cx().region().run(vec![held_value, content]));
-    let at = ctx.add(Term::global(global), origin);
+    let content = lus_core::make::ctor_value(
+        ctx.cx(),
+        init,
+        ctx.cx().region().run(vec![held_value, content]),
+    );
+    let at = ctx.add_mention(lus_core::make::Head::Global(global), origin);
     let at = ctx.eval_in(&Env::empty(), at)?;
     let token = crate::memory::applied(ctx, access, vec![held_value, at, content, part])?;
     let token = ctx.quote(&token)?;
@@ -155,7 +159,7 @@ pub(crate) fn whole_part<'r>(ctx: &mut Ctx<'_, 'r>, former: Former) -> Elab<'r, 
             };
             telescope
         }
-        Former::Type(former) => signature.type_con(former).ok_or_else(bad)?.params,
+        Former::Type(former) => signature.type_con(former).ok_or_else(bad)?.own_params,
     };
     let default = store
         .telescope(telescope)
@@ -213,7 +217,7 @@ pub fn under_accesses<'r>(
     ctx.truncate_locals(outer);
     let mut body = body?;
     for (access, decl) in bound.into_iter().rev() {
-        let value = ctx.add(Term::global(access), origin);
+        let value = ctx.add_mention(lus_core::make::Head::Global(access), origin);
         let id = ctx.cx_mut().store_mut().add_let(LetData {
             name: decl.name,
             ty: decl.ty,

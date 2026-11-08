@@ -408,7 +408,7 @@ fn orders_admitted<'r>(
         let Some(orders) = lus_core::check::order::admitted(instruction, place) else {
             continue;
         };
-        let Value::Ctor(ctor, _) = ctx.force(value)? else {
+        let Value::Ctor(ctor, _, ..) = ctx.force(value)? else {
             continue;
         };
         let Some(order) = Order::of(ctx.cx().signature().builtins(), ctor) else {
@@ -568,7 +568,7 @@ pub(crate) fn bare_constructor<'r>(
     let Some(decl) = ctx.cx().signature().ctor(ctor) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
-    let fields = ctx.cx().store().telescope(decl.fields).unwrap_or(&[]);
+    let fields = ctx.cx().store().telescope(decl.own_fields).unwrap_or(&[]);
     let written = fields.iter().any(|field| {
         matches!(
             field.role,
@@ -1781,7 +1781,7 @@ fn build_units<'r>(
         let ty = binder_type(ctx, binders, metas, at, *binder)?;
         let is_unit = matches!(
             ctx.force(&ty)?,
-            Value::TypeCon(id, ref args) if id == unit && args.is_empty()
+            Value::TypeCon(id, ref args, ..) if id == unit && args.is_empty()
         );
         // A binder of a type known and other than `Unit` is left as it is
         // whatever its unknown holds, so a call its unknown was solved to,
@@ -1794,7 +1794,8 @@ fn build_units<'r>(
             continue;
         }
         if is_unit {
-            let value = Value::Ctor(ctor, ctx.cx().region().run(Vec::new()));
+            let value =
+                lus_core::make::ctor_value(ctx.cx(), ctor, ctx.cx().region().run(Vec::new()));
             ctx.unify(origin, &value, meta)?;
         } else {
             // The type waits for an unknown, as the sign of an operation
@@ -1920,12 +1921,13 @@ pub fn settle_units<'r>(ctx: &mut Ctx<'_, 'r>) -> Elab<'r, ()> {
     for (meta, ty, origin) in ctx.take_pending_units() {
         // The type first: an unknown of another type is left as it is, and
         // nothing it was solved to is run.
-        if !matches!(ctx.force(&ty)?, Value::TypeCon(id, ref args) if id == unit && args.is_empty())
+        if !matches!(ctx.force(&ty)?, Value::TypeCon(id, ref args, ..) if id == unit && args.is_empty())
         {
             continue;
         }
         if matches!(ctx.force(&meta)?, Value::Flex(..)) {
-            let value = Value::Ctor(ctor, ctx.cx().region().run(Vec::new()));
+            let value =
+                lus_core::make::ctor_value(ctx.cx(), ctor, ctx.cx().region().run(Vec::new()));
             ctx.unify(origin, &value, &meta)?;
         }
     }
@@ -2607,9 +2609,9 @@ fn is_written_value_form<'r>(ctx: &Ctx<'_, 'r>, term: TermId) -> bool {
                 | Term::Nat(_)
                 | Term::Str(_)
                 | Term::Lam(..)
-                | Term::Ctor(_)
+                | Term::Ctor(_, ..)
                 | Term::Global(..)
-                | Term::TypeCon(_)
+                | Term::TypeCon(_, ..)
         )
     )
 }
@@ -3192,7 +3194,7 @@ fn left_out_slot<'r>(
         .type_con(Known::PreludeAccessible);
     let fuel = inside
         && binder.default.is_some()
-        && matches!(ctx.force(ty)?, Value::TypeCon(found, _) if Some(found) == acc);
+        && matches!(ctx.force(ty)?, Value::TypeCon(found, _, ..) if Some(found) == acc);
     let write = match fuel {
         true => format!("{name} = {name}.below(p)"),
         false => format!("{name} = ..."),
@@ -3275,7 +3277,7 @@ fn default_here<'r>(
     let Some(found) = type_of_default(ctx, binders, list, metas, at, default)? else {
         return Ok(value);
     };
-    match ctx.unify(origin, &found, &wanted) {
+    match ctx.fit(origin, &found, &wanted) {
         Ok(()) => Ok(value),
         Err(ElabError::Mismatch(_)) => {
             let names = ctx.names();

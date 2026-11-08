@@ -134,18 +134,18 @@ pub fn reached_after(
                 todo.extend(body);
                 None
             }
-            Term::TypeCon(former) => Some(former),
-            Term::Ctor(ctor) => signature.ctor(ctor).map(|ctor| ctor.type_con),
+            Term::TypeCon(former, ..) => Some(former),
+            Term::Ctor(ctor, ..) => signature.ctor(ctor).map(|ctor| ctor.type_con),
             _ => None,
         };
         if let Some(former) = former.filter(|former| formers.insert(*former))
             && let Some(decl) = signature.type_con(former)
         {
-            telescopes.extend([decl.params, decl.indices]);
+            telescopes.extend([decl.own_params, decl.own_indices]);
             for ctor in &decl.ctors {
                 if let Some(ctor) = signature.ctor(*ctor) {
-                    telescopes.push(ctor.fields);
-                    todo.extend(store.terms(ctor.result_indices));
+                    telescopes.push(ctor.own_fields);
+                    todo.extend(store.terms(ctor.own_result_indices));
                 }
             }
         }
@@ -263,13 +263,15 @@ fn pattern(store: &TermStore, term: TermId, binders: u32, seen: &mut [bool]) -> 
             }
             true
         }
-        Some(Term::Nat(_)) | Some(Term::Ctor(_)) => true,
+        Some(Term::Nat(_)) | Some(Term::Ctor(_, ..)) => true,
         Some(Term::App(callee, args)) => {
-            matches!(store.term(callee), Some(Term::Ctor(_) | Term::Global(..)))
-                && store
-                    .terms(args)
-                    .iter()
-                    .all(|arg| pattern(store, *arg, binders, seen))
+            matches!(
+                store.term(callee),
+                Some(Term::Ctor(_, ..) | Term::Global(..))
+            ) && store
+                .terms(args)
+                .iter()
+                .all(|arg| pattern(store, *arg, binders, seen))
         }
         _ => false,
     }
@@ -329,13 +331,13 @@ fn shape(store: &TermStore, term: TermId) -> Option<Shape> {
     Some(match store.term(term)? {
         Term::Var(Ix(ix)) => Shape::Var(ix),
         Term::Nat(id) => Shape::Node(Head::Nat(store.nat(id)?.clone()), Vec::new()),
-        Term::Ctor(ctor) => Shape::Node(Head::Ctor(ctor), Vec::new()),
+        Term::Ctor(ctor, ..) => Shape::Node(Head::Ctor(ctor), Vec::new()),
         Term::Integer(ty, bits) => Shape::Node(Head::Integer(ty, bits), Vec::new()),
         Term::Global(id, ..) => Shape::Node(Head::Global(id.index()), Vec::new()),
         Term::App(callee, args) => {
             let head = match store.term(callee)? {
                 Term::Global(id, ..) => Head::Global(id.index()),
-                Term::Ctor(ctor) => Head::Ctor(ctor),
+                Term::Ctor(ctor, ..) => Head::Ctor(ctor),
                 _ => return None,
             };
             let args = store

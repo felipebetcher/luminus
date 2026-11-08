@@ -67,11 +67,14 @@ pub enum Value<'r> {
     /// evaluated only if someone quotes the tuple; conversion ignores it.
     Tuple(Lazy<'r>, Args<'r>),
     /// An inductive type former applied to its parameters and then its
-    /// indices. It may hold fewer than it takes.
-    TypeCon(TypeConId, Args<'r>),
+    /// indices, at the levels of its mention (`lang.md` 1.4): none where the
+    /// checker wrote it, which stands at levels of its own at each typing.
+    /// It may hold fewer than it takes.
+    TypeCon(TypeConId, Args<'r>, Levels<'r>),
     /// A constructor applied to the parameters of its type and then its
-    /// fields. It may hold fewer than it takes, and never more.
-    Ctor(CtorId, Args<'r>),
+    /// fields, at the levels of its mention. It may hold fewer than it takes,
+    /// and never more.
+    Ctor(CtorId, Args<'r>, Levels<'r>),
     /// A closed natural number, in binary (`lang.md` 2.11).
     Nat(Ref<'r, BigUint>),
     /// A literal of an integer type: the type and the bits (`lang.md` 2.11).
@@ -120,6 +123,19 @@ impl fmt::Debug for Bits {
 }
 
 impl<'r> Value<'r> {
+    /// The former `id` applied to `args` with no instance: at the levels of
+    /// its own statement (`lang.md` 1.4). A mention from another statement
+    /// is made by `crate::make::type_con_value`.
+    pub fn own_type_con(id: TypeConId, args: Args<'r>) -> Value<'r> {
+        Value::TypeCon(id, args, Levels::empty())
+    }
+
+    /// The constructor `id` applied to `args` with no instance, as
+    /// [`Value::own_type_con`].
+    pub fn own_ctor(id: CtorId, args: Args<'r>) -> Value<'r> {
+        Value::Ctor(id, args, Levels::empty())
+    }
+
     /// The value of a variable that nothing has defined.
     pub fn var(level: Lvl) -> Value<'r> {
         Value::Rigid(Head::Var(level), Spine::new())
@@ -193,6 +209,19 @@ impl<'r> Value<'r> {
         match self {
             Value::Rigid(Head::Global(id, ..), spine) => Some((*id, spine)),
             Value::Unfold(UnfoldHead::Global(id, ..), spine, _) => Some((*id, spine)),
+            _ => None,
+        }
+    }
+
+    /// The levels of the instance a global stands at, glued or not.
+    ///
+    /// # Cost
+    ///
+    /// Constant.
+    pub fn global_levels(&self) -> Option<Levels<'r>> {
+        match self {
+            Value::Rigid(Head::Global(_, levels), _) => Some(*levels),
+            Value::Unfold(UnfoldHead::Global(_, levels), _, _) => Some(*levels),
             _ => None,
         }
     }
@@ -292,9 +321,13 @@ impl Value<'_> {
                 )
             }
             Value::Tuple(lazy, fields) => (17, lazy.address(), fields.as_ptr().addr(), 0, None),
-            Value::TypeCon(_, args) | Value::Ctor(_, args) if args.is_empty() => return None,
-            Value::TypeCon(id, args) => (18, id.index() as usize, args.as_ptr().addr(), 0, None),
-            Value::Ctor(id, args) => (19, id.index() as usize, args.as_ptr().addr(), 0, None),
+            Value::TypeCon(_, args, ..) | Value::Ctor(_, args, ..) if args.is_empty() => {
+                return None;
+            }
+            Value::TypeCon(id, args, ..) => {
+                (18, id.index() as usize, args.as_ptr().addr(), 0, None)
+            }
+            Value::Ctor(id, args, ..) => (19, id.index() as usize, args.as_ptr().addr(), 0, None),
             Value::Array(parts) => (20, parts.offset(), 0, 0, None),
             Value::Sort(..) | Value::Nat(_) | Value::Integer(..) | Value::Str(_) => return None,
         };
@@ -499,7 +532,7 @@ impl Former {
                 [Elim::App(args)] => Some((Former::Global(*id), *args)),
                 _ => None,
             },
-            Value::TypeCon(id, args) => Some((Former::Type(*id), *args)),
+            Value::TypeCon(id, args, ..) => Some((Former::Type(*id), *args)),
             _ => None,
         }
     }
@@ -522,13 +555,13 @@ impl Former {
     /// # Cost
     ///
     /// Constant: it builds the value of one call from the shared arguments.
-    pub fn applied<'r>(self, args: Args<'r>) -> Value<'r> {
+    pub fn applied<'r>(self, cx: &crate::eval::Cx<'r>, args: Args<'r>) -> Value<'r> {
         match self {
             Former::Global(id) => Value::Rigid(
-                Head::Global(id, crate::region::Thin::empty()),
+                Head::Global(id, crate::make::levels(cx, crate::make::Owner::Global(id))),
                 Spine::one(Elim::App(args)),
             ),
-            Former::Type(id) => Value::TypeCon(id, args),
+            Former::Type(id) => crate::make::type_con_value(cx, id, args),
         }
     }
 }
@@ -934,6 +967,12 @@ struct Node<'r> {
 struct Renaming<'r> {
     own: Thin<'r, LevelId>,
     to: Levels<'r>,
+    /// The inner levels of the definition, sorted, each read as the inner
+    /// level the mark of the mention names.
+    inner: Thin<'r, LevelId>,
+    /// The level that marks the mention, where the definition has inner
+    /// levels.
+    mark: Option<LevelId>,
 }
 
 /// What one block holds.
@@ -1154,21 +1193,35 @@ impl<'r> Env<'r> {
     /// The environment of no value in which a sort at an own level of a
     /// global, one of `own`, sorted, stands at the level of `to` at its
     /// place, as in the body and the type of the global at that instance
-    /// (`lang.md` 1.4). An empty instance is the global at its own levels,
+    /// (`lang.md` 1.4); a sort at one of its inner levels `inner`, sorted,
+    /// stands at the inner level that the level `mark`, an own level, stands
+    /// at there names. An empty instance is the global at its own levels,
     /// and gives the empty environment.
     ///
     /// # Cost
     ///
-    /// A copy of `own` into the region and one node, which holds no value:
-    /// a tree of no value at the end of the list, which no walk to a value
-    /// goes into.
-    pub fn at_levels(region: &'r Region, own: &[LevelId], to: Levels<'r>) -> Env<'r> {
+    /// A copy of `own` and `inner` into the region and one node, which holds
+    /// no value: a tree of no value at the end of the list, which no walk to
+    /// a value goes into.
+    pub fn at_levels(
+        region: &'r Region,
+        own: &[LevelId],
+        to: Levels<'r>,
+        inner: &[LevelId],
+        mark: Option<LevelId>,
+    ) -> Env<'r> {
         if to.is_empty() {
             return Env::empty();
         }
+        let mark = mark.and_then(|mark| {
+            let at = own.binary_search(&mark).ok()?;
+            to.as_slice().get(at).copied()
+        });
         let renaming = Renaming {
             own: region.run_of(own),
             to,
+            inner: region.run_of(inner),
+            mark,
         };
         Env(Some(region.alloc(Node {
             held: Held::Many(Thin::empty()),
@@ -1189,14 +1242,19 @@ impl<'r> Env<'r> {
     ///
     /// A binary search of the own levels of the instance it reads, when it
     /// reads one.
-    pub fn stands_at(&self, level: LevelId) -> LevelId {
+    pub fn stands_at(&self, cx: &crate::eval::Cx<'r>, level: LevelId) -> LevelId {
         let Some(renaming) = self.first().and_then(|first| first.levels) else {
             return level;
         };
         let renaming = renaming.get();
-        match renaming.own.as_slice().binary_search(&level) {
-            Ok(at) => renaming.to.as_slice().get(at).copied().unwrap_or(level),
-            Err(_) => level,
+        if let Ok(at) = renaming.own.as_slice().binary_search(&level) {
+            return renaming.to.as_slice().get(at).copied().unwrap_or(level);
+        }
+        match renaming.mark {
+            Some(mark) if renaming.inner.as_slice().binary_search(&level).is_ok() => {
+                cx.inner_level(level, mark)
+            }
+            _ => level,
         }
     }
 

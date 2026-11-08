@@ -68,28 +68,6 @@ fn two_steps_that_are_not_strict_are_no_cycle() {
 }
 
 #[test]
-fn a_max_is_above_both_its_inputs() {
-    let mut graph = Graph::new();
-    let (a, b, above) = (graph.fresh(), graph.fresh(), graph.fresh());
-    let (global, origin) = at(0, 4);
-    let max = graph.max(&[a, b], global, origin);
-    // Both inputs are at most the max, and nothing holds it down.
-    let found: Vec<(Level, Level, bool)> = graph
-        .constraints()
-        .iter()
-        .map(|c| (c.lower, c.upper, c.strict))
-        .collect();
-    assert_eq!(found, vec![(a, max, false), (b, max, false)]);
-    graph.less(max, above, global, origin);
-    assert_eq!(Program::new().check(graph.clone()), Ok(()));
-    // The max below one of its inputs is a cycle through the strict step.
-    graph.less(max, b, global, Origin(9));
-    let refused = Program::new().check(graph).err();
-    assert_eq!(refused.map(|refusal| refusal.why), Some(Why::Universe));
-    assert_eq!(refused.map(|refusal| refusal.origin), Some(Origin(9)));
-}
-
-#[test]
 fn type_in_type_is_a_cycle() {
     // `Sort(l)` as a value of `Sort(l)`.
     let mut graph = Graph::new();

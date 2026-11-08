@@ -40,7 +40,7 @@ use crate::count;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{
     Cx, OpenBinder, Unfolding, apply_at, close_body, eval_at, force_at, force_at_with,
-    global_value, open_telescope,
+    open_telescope,
 };
 use crate::ids::{
     CtorId, FixId, GlobalId, IdMap, IdSet, Lvl, MatchId, Name, TelescopeId, TermId, TypeConId,
@@ -512,9 +512,9 @@ impl<'r> Run<'_, 'r> {
         };
         match &value {
             // Rule 2.
-            Value::TypeCon(id, args) if self.look.has_type(*id) => self.in_self(*id, args, at),
+            Value::TypeCon(id, args, ..) if self.look.has_type(*id) => self.in_self(*id, args, at),
             // Rule 5.
-            Value::TypeCon(id, args) => self.in_former(*id, args, at),
+            Value::TypeCon(id, args, ..) => self.in_former(*id, args, at),
             // Rule 3.
             Value::Pi(closure, _) => self.in_function(closure, at),
             // Rule 4.
@@ -712,7 +712,7 @@ impl<'r> Run<'_, 'r> {
             let fields = match branch.ctor {
                 Some(ctor) => {
                     let decl = self.cx.signature().ctor(ctor).ok_or(CoreError::BadId)?;
-                    store.telescope_len(decl.fields)
+                    store.telescope_len(decl.own_fields)
                 }
                 // A tuple branch binds every field of the tuple, and the names
                 // its pattern wrote are what says how many there are.
@@ -942,7 +942,7 @@ impl<'r> Run<'_, 'r> {
         let vars: Vec<Value<'r>> = (0..arity).map(|level| Value::var(Lvl(level))).collect();
         let call = apply_at(
             self.cx,
-            global_value(self.cx, id, crate::value::Levels::empty())?,
+            crate::make::global_value(self.cx, id)?,
             self.cx.region().run(vars),
             0,
         )?;
@@ -1072,13 +1072,13 @@ impl<'r> Run<'_, 'r> {
         let at = at.deeper()?;
         let value = force_at_with(self.cx, value, at.depth, Unfolding::No)?;
         match value {
-            Value::TypeCon(id, args) => {
+            Value::TypeCon(id, args, ..) => {
                 if self.look.has_type(id) {
                     return Ok(Some(Hit::Type(id)));
                 }
                 self.occurs_in_all(&args, at)
             }
-            Value::Ctor(id, args) => {
+            Value::Ctor(id, args, ..) => {
                 // Where nothing being defined may stand, a value of a type of
                 // the group may not either (rule 8).
                 if self.strict.is_some() {
@@ -1264,7 +1264,7 @@ impl<'r> Run<'_, 'r> {
             let bound = match branch.ctor {
                 Some(ctor) => {
                     let decl = self.cx.signature().ctor(ctor).ok_or(CoreError::BadId)?;
-                    self.cx.store().telescope_len(decl.fields)
+                    self.cx.store().telescope_len(decl.own_fields)
                 }
                 // A tuple branch binds every field of the tuple, and the names
                 // its pattern wrote are what says how many there are.
@@ -1380,7 +1380,7 @@ impl<'r> Run<'_, 'r> {
             }
             let node = store.term(at).ok_or(CoreError::BadId)?;
             match node {
-                Term::TypeCon(former) if self.look.has_type(former) => names_one = true,
+                Term::TypeCon(former, ..) if self.look.has_type(former) => names_one = true,
                 Term::Meta(_) => names_one = true,
                 Term::Global(other, ..) => named.push(other),
                 _ => {}
@@ -1489,7 +1489,7 @@ struct Field<'r> {
 /// variables, the parameter of place `i` at level `i`.
 fn fields_of<'r>(cx: &Cx<'r>, id: TypeConId) -> Result<Vec<Field<'r>>, CoreError> {
     let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
-    let (params, ctors) = (decl.params, decl.ctors.clone());
+    let (params, ctors) = (decl.own_params, decl.ctors.clone());
     let (opened, env) = open_binders(cx, params, &Env::empty(), 0)?;
     let outer: Vec<Option<Bound>> = opened
         .into_iter()
@@ -1497,7 +1497,11 @@ fn fields_of<'r>(cx: &Cx<'r>, id: TypeConId) -> Result<Vec<Field<'r>>, CoreError
         .collect();
     let mut fields = Vec::new();
     for ctor in ctors {
-        let telescope = cx.signature().ctor(ctor).ok_or(CoreError::BadId)?.fields;
+        let telescope = cx
+            .signature()
+            .ctor(ctor)
+            .ok_or(CoreError::BadId)?
+            .own_fields;
         let (open, _) = open_binders(cx, telescope, &env, 0)?;
         let mut scope = outer.clone();
         for (place, (binder, ty)) in open.into_iter().enumerate() {
@@ -1566,7 +1570,7 @@ fn params_of<'r>(cx: &Cx<'r>, id: TypeConId) -> Result<Vec<Binder>, CoreError> {
     let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
     Ok(cx
         .store()
-        .telescope(decl.params)
+        .telescope(decl.own_params)
         .ok_or(CoreError::BadId)?
         .to_vec())
 }

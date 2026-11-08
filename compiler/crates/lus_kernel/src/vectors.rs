@@ -216,7 +216,7 @@ pub fn is_value_term<S: Terms>(kernel: &Kernel<'_, S>, at: TermId) -> bool {
             }
             _ => return false,
         };
-        let (Some(Term::Ctor(sign)), Some(Term::Ctor(width)), Some(Term::Ctor(lanes))) =
+        let (Some(Term::Ctor(sign, ..)), Some(Term::Ctor(width, ..)), Some(Term::Ctor(lanes, ..))) =
             (store.term(sign), store.term(width), store.term(lanes))
         else {
             return false;

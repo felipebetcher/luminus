@@ -121,7 +121,7 @@ fn value_type<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<Value<'r
 /// The `type` a some-type is some value of.
 fn former_of<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<TypeConId>> {
     Ok(match value_type(ctx, ty)? {
-        Some(Value::TypeCon(id, _)) => Some(id),
+        Some(Value::TypeCon(id, _, ..)) => Some(id),
         _ => None,
     })
 }
@@ -140,11 +140,11 @@ fn is_left_out<'r>(ctx: &Ctx<'_, 'r>, binder: &Binder) -> bool {
 fn is_a_type<'r>(ctx: &mut Ctx<'_, 'r>, term: TermId) -> Elab<'r, bool> {
     let head = ctx.eval(term)?;
     Ok(match ctx.force(&head)? {
-        Value::TypeCon(_, args) => args.is_empty(),
+        Value::TypeCon(_, args, ..) => args.is_empty(),
         Value::Lam(closure) => {
             let store = ctx.cx().store();
             match store.term(closure.body) {
-                Some(Term::App(head, _)) => matches!(store.term(head), Some(Term::TypeCon(_))),
+                Some(Term::App(head, _)) => matches!(store.term(head), Some(Term::TypeCon(_, ..))),
                 _ => false,
             }
         }
@@ -218,7 +218,22 @@ pub fn former<'r>(
     ctx.set_position(was);
     ctx.truncate_locals(here);
     let term = made?;
-    let sort = Value::Sort(ctx.fresh_level(), SortClass::Any);
+    // Some value of a former is a tuple type: at the greatest of the levels
+    // of the parameters it leaves out and of the value (`lang.md` 1.4, 2.3).
+    let types = ctx.types_in_scope();
+    let outer = |ix: u32| {
+        let at = types.len().checked_sub((ix as usize).checked_add(1)?)?;
+        types.get(at).copied()
+    };
+    let read = {
+        let (cx, levels) = ctx.core_mut();
+        lus_core::check::written::level_of_type(cx, levels, term, origin, &outer)?
+    };
+    let level = match read {
+        Some(level) => level,
+        None => ctx.fresh_level(),
+    };
+    let sort = Value::Sort(level, SortClass::Any);
     match expected {
         Some(expected) => {
             let term = crate::expr::check_against(ctx, term, &sort, expected, origin)?;
@@ -355,14 +370,14 @@ pub fn of_type<'r>(
     ty: &Value<'r>,
     origin: Origin,
 ) -> Elab<'r, Option<Value<'r>>> {
-    let Value::TypeCon(id, args) = ctx.force(ty)? else {
+    let Value::TypeCon(id, args, at) = ctx.force(ty)? else {
         return Ok(None);
     };
     let Some(decl) = ctx.cx().signature().type_con(id).cloned() else {
         return Err(ElabError::Core(CoreError::BadId));
     };
     let mut binders: Vec<Binder> = Vec::new();
-    for telescope in [decl.params, decl.indices] {
+    for telescope in [decl.own_params, decl.own_indices] {
         let found = ctx
             .cx()
             .store()
@@ -373,13 +388,13 @@ pub fn of_type<'r>(
     if binders.len() != args.len() || !binders.iter().any(|binder| is_left_out(ctx, binder)) {
         return Ok(None);
     }
-    let left_out = left_out_of_cell(ctx, id, &binders, &args)?;
+    let left_out = left_out_of_cell(ctx, (id, at), &binders, &args)?;
     if !left_out.iter().any(|left| *left) {
         return Ok(None);
     }
     let here = ctx.locals_len();
     let made: Elab<TermId> = (|ctx: &mut Ctx<'_, 'r>| {
-        let mut env = Env::empty();
+        let mut env = lus_core::eval::former_env(ctx.cx(), id, at);
         let mut given = Vec::with_capacity(binders.len());
         for ((binder, arg), left) in binders.iter().zip(args.iter()).zip(&left_out) {
             let value = match *left {
@@ -392,7 +407,11 @@ pub fn of_type<'r>(
             env = env.push(ctx.cx().region(), value);
             given.push(value);
         }
-        let applied = ctx.quote(&Value::TypeCon(id, ctx.cx().region().run(given)))?;
+        let applied = ctx.quote(&lus_core::make::type_con_value(
+            ctx.cx(),
+            id,
+            ctx.cx().region().run(given),
+        ))?;
         close(ctx, origin, applied, here)
     })(ctx);
     ctx.truncate_locals(here);
@@ -424,7 +443,7 @@ pub fn of_type<'r>(
 /// [`of_type`].
 fn left_out_of_cell<'r>(
     ctx: &mut Ctx<'_, 'r>,
-    id: TypeConId,
+    (id, levels): (TypeConId, lus_core::value::Levels<'r>),
     binders: &[Binder],
     args: &[Value<'r>],
 ) -> Elab<'r, Vec<bool>> {
@@ -434,7 +453,7 @@ fn left_out_of_cell<'r>(
         .collect();
     let laid = |ctx: &Ctx<'_, 'r>, given: Vec<Value<'r>>| -> Elab<'r, bool> {
         let types = ctx.types_in_scope();
-        let ty = Value::TypeCon(id, ctx.cx().region().run(given));
+        let ty = Value::TypeCon(id, ctx.cx().region().run(given), levels);
         let locals = lus_core::class::Locals::Types(&types);
         Ok(lus_core::layout::laid(ctx.cx(), locals, &ty)?.is_some())
     };
@@ -448,7 +467,8 @@ fn left_out_of_cell<'r>(
         }
         let here = ctx.locals_len();
         let read: Elab<bool> = (|ctx: &mut Ctx<'_, 'r>| {
-            let env = Env::empty().extend(ctx.cx().region(), args[..at].iter().cloned());
+            let env = lus_core::eval::former_env(ctx.cx(), id, levels)
+                .extend(ctx.cx().region(), args[..at].iter().cloned());
             let ty = ctx.eval_in(&env, binder.ty)?;
             let var = Value::var(ctx.push_bound(None, binder.name, ty, Some(Mark::Erased)));
             let mut given = args.to_vec();
@@ -531,7 +551,7 @@ fn former_text<'r>(
     }
     let value = ctx.eval_in(&env, last.ty)?;
     Ok(match ctx.force(&value)? {
-        Value::TypeCon(id, _) => ctx
+        Value::TypeCon(id, _, ..) => ctx
             .cx()
             .signature()
             .type_con(id)
@@ -561,7 +581,7 @@ pub fn pack_found<'r>(
         return Ok(None);
     };
     let same = match (ctx.force(found)?, value) {
-        (Value::TypeCon(one, _), Value::TypeCon(other, _)) => one == other,
+        (Value::TypeCon(one, _, ..), Value::TypeCon(other, _, ..)) => one == other,
         (Value::Rigid(Head::Global(one, ..), _), Value::Rigid(Head::Global(other, ..), _)) => {
             one == other
         }

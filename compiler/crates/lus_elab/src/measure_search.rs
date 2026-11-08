@@ -384,7 +384,7 @@ fn states<'r>(ctx: &mut Ctx<'_, 'r>, head: &Head) -> Elab<'r, Vec<(Kind, TermId)
         };
         // `length` takes the type of the items first, which the core writes
         // as it writes every implicit argument (`lang.md` 2.3).
-        if let Value::TypeCon(id, args) = ctx.force(&local.ty)?
+        if let Value::TypeCon(id, args, ..) = ctx.force(&local.ty)?
             && id == list
             && let [item] = &args[..]
         {
@@ -423,7 +423,7 @@ fn width<'r>(ctx: &mut Ctx<'_, 'r>, lower: ExprId, upper: ExprId) -> Option<Term
 fn number<'r>(ctx: &mut Ctx<'_, 'r>, nat: GlobalId, keys: &[CtorId], x: TermId) -> TermId {
     let mut args: Vec<TermId> = keys
         .iter()
-        .map(|ctor| ctx.add(Term::Ctor(*ctor), Origin::CHECKER))
+        .map(|ctor| lus_core::make::add_ctor(ctx.cx_mut(), *ctor, Origin::CHECKER))
         .collect();
     args.push(x);
     call(ctx, nat, &args)
@@ -432,7 +432,7 @@ fn number<'r>(ctx: &mut Ctx<'_, 'r>, nat: GlobalId, keys: &[CtorId], x: TermId) 
 /// A global applied to its arguments.
 fn call<'r>(ctx: &mut Ctx<'_, 'r>, global: GlobalId, args: &[TermId]) -> TermId {
     let origin = Origin::CHECKER;
-    let head = ctx.add(Term::global(global), origin);
+    let head = lus_core::make::add_global(ctx.cx_mut(), global, origin);
     let range = ctx.cx_mut().store_mut().add_terms(args);
     ctx.add(Term::App(head, range), origin)
 }

@@ -129,15 +129,33 @@ fn through_the_kernel(name: &str, text: &str) -> Result<(), Vec<Refusal>> {
     )
 }
 
-/// Every `constant` of the core, as the term written and its value form, in
-/// the order the checker wrote them.
-fn constants(store: &TermStore) -> Vec<(TermId, TermId)> {
-    (0..store.term_count())
-        .filter_map(|at| match store.term(TermId::new(at)) {
-            Some(Term::Const(written, form)) => Some((written, form)),
-            _ => None,
-        })
-        .collect()
+/// The constants the globals of the program hold, as `(written, form)`, in
+/// the order of the store. The end of a statement renames the levels of its
+/// terms, and a copy it leaves behind is no part of the program.
+fn constants(store: &TermStore, signature: &Signature) -> Vec<(TermId, TermId)> {
+    let mut todo: Vec<TermId> = (0..signature.global_count())
+        .filter_map(|at| signature.global(GlobalId::new(at)))
+        .flat_map(|decl| [Some(decl.ty), decl.body()])
+        .flatten()
+        .collect();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut found = Vec::new();
+    while let Some(at) = todo.pop() {
+        if !seen.insert(at) {
+            continue;
+        }
+        let Some(term) = store.term(at) else {
+            continue;
+        };
+        if let Term::Const(written, form) = term {
+            found.push((written, form));
+        }
+        let _ = lus_core::children::each_child(store, signature, term, &mut |child| {
+            todo.push(child.term);
+        });
+    }
+    found.sort();
+    found
 }
 
 #[test]
@@ -214,7 +232,7 @@ fn a_stored_value_that_differs_from_what_is_computed_does_not_agree() {
         |store, signature, info, _, _, _| {
             let mut kernel = Kernel::new(store, signature, info);
             let cx = Context::new();
-            let found = constants(store);
+            let found = constants(store, signature);
             let [(powers, table), (others, other)] = found.as_slice() else {
                 panic!("two constants are expected: {found:?}");
             };
@@ -239,7 +257,7 @@ fn a_run_past_its_steps_is_cut_short_and_one_within_them_ends() {
     let answers = checked("limit", text, |store, signature, info, _, _, _| {
         let mut kernel = Kernel::new(store, signature, info);
         let cx = Context::new();
-        let found = constants(store);
+        let found = constants(store, signature);
         let [(powers, _)] = found.as_slice() else {
             panic!("one constant is expected: {found:?}");
         };
@@ -265,7 +283,7 @@ fn the_kernel_counts_the_steps_the_checker_counted() {
         kernel.some_value = some;
         let kcx = Context::new();
         let mut answers = Vec::new();
-        for (term, _) in constants(cx.store()) {
+        for (term, _) in constants(cx.store(), cx.signature()) {
             let never = |_| false;
             let env = Env::empty();
             let scope = lus_core::strict::Scope {
@@ -361,7 +379,7 @@ fn alloca_is_computed_in_the_checker() {
             let mut kernel = Kernel::new(store, signature, info);
             kernel.some_value = some;
             let cx = Context::new();
-            let found = constants(store);
+            let found = constants(store, signature);
             let [(term, form)] = found.as_slice() else {
                 panic!("one constant is expected: {found:?}");
             };

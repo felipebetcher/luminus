@@ -62,8 +62,7 @@ use crate::arith::rational::Rational;
 use crate::conv::converts_unsolved;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{
-    Cx, Decisions, Unfolding, apply_at, close_body, force_at, force_at_with, global_value,
-    open_telescope,
+    Cx, Decisions, Unfolding, apply_at, close_body, force_at, force_at_with, open_telescope,
 };
 use crate::ids::{GlobalId, IdMap, Lvl, TermId};
 use crate::integer::{IntegerType, Sign, Width, nat_at, sign_at, width_at};
@@ -1022,7 +1021,7 @@ impl<'a, 'r> Translation<'a, 'r> {
                     let Some(successor) = self.builtins.ctor(Known::PreludeNaturalSuccessor) else {
                         return Ok(None);
                     };
-                    let after = Value::Ctor(successor, cx.region().run(vec![left]));
+                    let after = crate::make::ctor_value(cx, successor, cx.region().run(vec![left]));
                     Prop::Le(after, right)
                 }
                 Order::IntegerLessOrEqual => Prop::IntLe(left, right),
@@ -1030,7 +1029,7 @@ impl<'a, 'r> Translation<'a, 'r> {
                 Order::PartLessOrEqual => Prop::PartLe(left, right),
                 Order::PartLess => Prop::PartLt(left, right),
             },
-            GoalHead::Computed(Value::TypeCon(id, args))
+            GoalHead::Computed(Value::TypeCon(id, args, ..))
                 if self.builtins.type_con(Known::PreludeEqual) == Some(id) =>
             {
                 let [ty, left, right] = args.as_ref() else {
@@ -1270,7 +1269,7 @@ impl<'a, 'r> Translation<'a, 'r> {
                             .ok_or(CoreError::Malformed)?;
                         let of_one = apply_at(
                             cx,
-                            global_value(cx, size, crate::value::Levels::empty())?,
+                            crate::make::global_value(cx, size)?,
                             cx.region().run([elem]),
                             0,
                         )?;
@@ -2026,7 +2025,7 @@ impl<'a, 'r> Translation<'a, 'r> {
         let region = cx.region();
         let mut count = apply_at(
             cx,
-            global_value(cx, bits, crate::value::Levels::empty())?,
+            crate::make::global_value(cx, bits)?,
             region.run([width]),
             0,
         )?;
@@ -2034,14 +2033,14 @@ impl<'a, 'r> Translation<'a, 'r> {
             let one = Value::Nat(region.nat(BigUint::from(1u32)));
             count = apply_at(
                 cx,
-                global_value(cx, difference, crate::value::Levels::empty())?,
+                crate::make::global_value(cx, difference)?,
                 region.run([count, one]),
                 0,
             )?;
         }
         Ok(Some(apply_at(
             cx,
-            global_value(cx, power, crate::value::Levels::empty())?,
+            crate::make::global_value(cx, power)?,
             region.run([count]),
             0,
         )?))
@@ -2858,7 +2857,7 @@ fn nat_of_unsigned<'r>(
     let args = cx.region().run([*width, *of]);
     Ok(Some(apply_at(
         cx,
-        global_value(cx, nat, crate::value::Levels::empty())?,
+        crate::make::global_value(cx, nat)?,
         args,
         0,
     )?))
@@ -2888,7 +2887,7 @@ fn of_closed_numbers<'r>(
 /// One of the two constructors of `Integer` applied to its `Natural`, and `None` for
 /// the rest. A closed integer is one of the two with a closed number.
 fn int_literal_shape<'r>(builtins: &Builtins, value: &Value<'r>) -> Option<IntShape<'r>> {
-    let Value::Ctor(id, args) = value else {
+    let Value::Ctor(id, args, ..) = value else {
         return None;
     };
     let [only] = args.as_ref() else {
@@ -2925,12 +2924,12 @@ fn closed_nat_at<'r>(
     let forced = force_at(cx, *value, 0)?;
     match &forced {
         Value::Nat(number) => return Ok(Some((**number).clone())),
-        Value::Ctor(id, args)
+        Value::Ctor(id, args, ..)
             if builtins.ctor(Known::PreludeNaturalZero) == Some(*id) && args.is_empty() =>
         {
             return Ok(Some(BigUint::ZERO));
         }
-        Value::Ctor(id, args) if builtins.ctor(Known::PreludeNaturalSuccessor) == Some(*id) => {
+        Value::Ctor(id, args, ..) if builtins.ctor(Known::PreludeNaturalSuccessor) == Some(*id) => {
             let [pred] = args.as_ref() else {
                 return Ok(None);
             };
@@ -2976,7 +2975,7 @@ fn closed_int<'r>(
     builtins: &Builtins,
     value: &Value<'r>,
 ) -> Result<Option<BigInt>, CoreError> {
-    let Value::Ctor(id, args) = force_at(cx, *value, 0)? else {
+    let Value::Ctor(id, args, ..) = force_at(cx, *value, 0)? else {
         return Ok(None);
     };
     let [only] = args.as_ref() else {
@@ -3002,12 +3001,12 @@ fn closed_int<'r>(
 fn number_shape<'r>(builtins: &Builtins, value: &Value<'r>) -> Option<Shape<'r>> {
     match value {
         Value::Nat(number) => Some(Shape::Number((**number).clone())),
-        Value::Ctor(id, args)
+        Value::Ctor(id, args, ..)
             if builtins.ctor(Known::PreludeNaturalZero) == Some(*id) && args.is_empty() =>
         {
             Some(Shape::Number(BigUint::ZERO))
         }
-        Value::Ctor(id, args) if builtins.ctor(Known::PreludeNaturalSuccessor) == Some(*id) => {
+        Value::Ctor(id, args, ..) if builtins.ctor(Known::PreludeNaturalSuccessor) == Some(*id) => {
             match args.as_ref() {
                 [only] => Some(Shape::Succ(*only)),
                 _ => None,
@@ -3021,7 +3020,7 @@ fn number_shape<'r>(builtins: &Builtins, value: &Value<'r>) -> Option<Shape<'r>>
 /// `lang.md` 3.1 gives it to decided equality instead.
 fn is_nat<'r>(cx: &Cx<'r>, builtins: &Builtins, ty: &Value<'r>) -> Result<bool, CoreError> {
     Ok(match force_at(cx, *ty, 0)? {
-        Value::TypeCon(id, args) => {
+        Value::TypeCon(id, args, ..) => {
             builtins.type_con(Known::PreludeNatural) == Some(id) && args.is_empty()
         }
         _ => false,
@@ -3040,7 +3039,7 @@ fn is_nat<'r>(cx: &Cx<'r>, builtins: &Builtins, ty: &Value<'r>) -> Result<bool, 
 /// [`Translation::read_prop`], `lus_elab::holes::shape_of`.
 pub fn is_int<'r>(cx: &Cx<'r>, builtins: &Builtins, ty: &Value<'r>) -> Result<bool, CoreError> {
     Ok(match force_at(cx, *ty, 0)? {
-        Value::TypeCon(id, args) => {
+        Value::TypeCon(id, args, ..) => {
             builtins.type_con(Known::PreludeInteger) == Some(id) && args.is_empty()
         }
         _ => false,
@@ -3059,7 +3058,7 @@ pub fn is_int<'r>(cx: &Cx<'r>, builtins: &Builtins, ty: &Value<'r>) -> Result<bo
 /// [`Translation::read_prop`], `lus_elab::holes::shape_of`.
 pub fn is_part<'r>(cx: &Cx<'r>, builtins: &Builtins, ty: &Value<'r>) -> Result<bool, CoreError> {
     Ok(match force_at(cx, *ty, 0)? {
-        Value::TypeCon(id, args) => {
+        Value::TypeCon(id, args, ..) => {
             builtins.type_con(Known::MemoryPart) == Some(id) && args.is_empty()
         }
         _ => false,
@@ -3099,7 +3098,7 @@ fn why_not<'r>(cx: &mut Cx<'r>, builtins: &Builtins, ty: &Value<'r>) -> Result<S
     let forced = force_at(cx, inner, 0)?;
     let at_another_type = matches!(
         &forced,
-        Value::TypeCon(id, args) if builtins.type_con(Known::PreludeEqual) == Some(*id) && args.len() == 3
+        Value::TypeCon(id, args, ..) if builtins.type_con(Known::PreludeEqual) == Some(*id) && args.len() == 3
     );
     let forms = "`NaturalLessOrEqual`, `NaturalLess`, `IntegerLessOrEqual`, `IntegerLess`, `PartLessOrEqual`, `PartLess`, an `Equal` over `Natural`, \
                  `Integer` or `Part`, or `Not` of one of those";
@@ -3231,7 +3230,7 @@ fn print_into<'r>(
             return Some(());
         }
         // A constructor of `Natural` converts with a number, and has no print.
-        Value::Ctor(id, args) => {
+        Value::Ctor(id, args, ..) => {
             let builtins = cx.signature().builtins();
             if [Known::PreludeNaturalZero, Known::PreludeNaturalSuccessor]
                 .into_iter()
@@ -3247,7 +3246,7 @@ fn print_into<'r>(
             }
             return Some(());
         }
-        Value::TypeCon(id, args) => {
+        Value::TypeCon(id, args, ..) => {
             hasher.write_u64(7);
             hasher.write_u64(id.index() as u64);
             hasher.write_usize(args.len());
@@ -3314,7 +3313,7 @@ fn identities<'r>(args: &[Value<'r>]) -> Option<Vec<Identity>> {
                 Value::Rigid(Head::Global(id, ..), spine) if spine.is_empty() => {
                     Some([usize::MAX - 1, id.index() as usize, 0, 0, 0, 0])
                 }
-                Value::Ctor(id, args) if args.is_empty() => {
+                Value::Ctor(id, args, ..) if args.is_empty() => {
                     Some([usize::MAX - 2, id.index() as usize, 0, 0, 0, 0])
                 }
                 _ => None,
@@ -3381,7 +3380,7 @@ mod tests {
         let (mut cx, prelude) = prelude_cx(&region);
         let one = Value::Nat(region.nat(BigUint::from(1u32)));
         let zero = Value::Nat(region.nat(BigUint::ZERO));
-        let written = Value::Ctor(prelude.succ, region.run(vec![zero]));
+        let written = Value::own_ctor(prelude.succ, region.run(vec![zero]));
         let mut levels = LevelGraph::new();
         assert_eq!(
             converts_unsolved(&mut cx, &mut levels, Lvl(0), &one, &written),

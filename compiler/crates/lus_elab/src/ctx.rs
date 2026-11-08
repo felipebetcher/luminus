@@ -2096,6 +2096,16 @@ impl<'s, 'r> Ctx<'s, 'r> {
         self.cx.store_mut().add(term, origin)
     }
 
+    /// Adds a new mention of `head` at `origin`, at an instance of its own
+    /// (`lang.md` 1.4).
+    ///
+    /// # Cost
+    ///
+    /// [`lus_core::make::add`].
+    pub fn add_mention(&mut self, head: lus_core::make::Head, origin: Origin) -> TermId {
+        lus_core::make::add(&mut self.cx, head, origin)
+    }
+
     /// The value of a term in the environment of the locals in scope.
     ///
     /// # Cost
@@ -2163,6 +2173,42 @@ impl<'s, 'r> Ctx<'s, 'r> {
         self.levels.fresh()
     }
 
+    /// The level of a function type or a tuple type whose parts were each put
+    /// at most at `level`, by the constraints from `first_edge` on: the
+    /// greatest of the levels of its parts (`lang.md` 1.4), with `level` at
+    /// most it. Where a constraint puts anything else above or below `level`,
+    /// `level` itself.
+    ///
+    /// # Cost
+    ///
+    /// A read of the constraints from `first_edge` on, and one
+    /// [`LevelGraph::above`].
+    pub fn greatest_below(
+        &mut self,
+        level: LevelId,
+        first_edge: u32,
+        origin: Origin,
+    ) -> Elab<'r, LevelId> {
+        let mut parts = Vec::new();
+        for edge in self
+            .levels
+            .edges()
+            .get(first_edge as usize..)
+            .unwrap_or(&[])
+        {
+            match (edge.from == level, edge.to == level) {
+                (false, true) if edge.steps == 0 => parts.push((edge.from, 0)),
+                (false, false) => {}
+                _ => return Ok(level),
+            }
+        }
+        let greatest = self.levels.above(&parts, origin)?;
+        if greatest != level {
+            self.levels.add_le(level, greatest, origin)?;
+        }
+        Ok(greatest)
+    }
+
     /// `a <= b`, which a type at level `a` used where one at level `b` is
     /// expected records (`lang.md` 1.4).
     ///
@@ -2171,6 +2217,8 @@ impl<'s, 'r> Ctx<'s, 'r> {
     /// One edge added to the level graph; the cycle is looked for at the end of
     /// the run ([`lus_core::level::LevelGraph::add_le`]).
     pub fn level_le(&mut self, a: LevelId, b: LevelId, origin: Origin) -> Elab<'r, ()> {
+        let a = self.levels.resolve(&self.cx, a)?;
+        let b = self.levels.resolve(&self.cx, b)?;
         self.levels.add_le(a, b, origin)?;
         Ok(())
     }
@@ -2183,6 +2231,8 @@ impl<'s, 'r> Ctx<'s, 'r> {
     /// One edge added to the level graph; the cycle is looked for at the end of
     /// the run ([`lus_core::level::LevelGraph::add_lt`]).
     pub fn level_lt(&mut self, a: LevelId, b: LevelId, origin: Origin) -> Elab<'r, ()> {
+        let a = self.levels.resolve(&self.cx, a)?;
+        let b = self.levels.resolve(&self.cx, b)?;
         self.levels.add_lt(a, b, origin)?;
         Ok(())
     }
@@ -2682,7 +2732,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
     /// [`lus_core::equality::unfold_eq`].
     pub fn unfold_equality(&mut self, ty: &Value<'r>) -> Elab<'r, Option<Value<'r>>> {
         let forced = self.force(ty)?;
-        let Value::TypeCon(id, args) = forced else {
+        let Value::TypeCon(id, args, ..) = forced else {
             return Ok(None);
         };
         if self.cx.signature().builtins().type_con(Known::PreludeEqual) != Some(id) {
@@ -4228,12 +4278,14 @@ impl<'s, 'r> Ctx<'s, 'r> {
             SelfFunction::Definition(global) | SelfFunction::Type(global, _, 0),
         ) = local.kind
         {
-            let term = self.add(Term::global(global), origin);
+            // The definition itself, in its own statement: at its own
+            // levels (`lang.md` 1.4).
+            let term = self.add(Term::own_global(global), origin);
             let value = self.eval(term)?;
             return Ok((term, value));
         }
         if let LocalKind::SelfFunction(SelfFunction::Type(global, first, count)) = local.kind {
-            let head = self.add(Term::global(global), origin);
+            let head = self.add(Term::own_global(global), origin);
             let mut args = Vec::with_capacity(count as usize);
             for at in 0..count {
                 let level = Lvl(first.0.saturating_add(at));
@@ -4851,7 +4903,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
         // A function type to `Empty` is a `Not`, written or under a name:
         // its `P` is read where the goal stands (`lang.md` 3.1).
         let empty = self.cx.signature().builtins().type_con(Known::PreludeEmpty);
-        if matches!(self.force(&result)?, Value::TypeCon(id, _) if Some(id) == empty) {
+        if matches!(self.force(&result)?, Value::TypeCon(id, _, ..) if Some(id) == empty) {
             self.truncate_locals(here);
             return Ok(None);
         }
@@ -6665,6 +6717,35 @@ impl<'s, 'r> Ctx<'s, 'r> {
         }
     }
 
+    /// [`Ctx::unify`] of the type `found` of a term with the type `expected`
+    /// asked of it, where a type at one level is a type at every level above
+    /// (`lang.md` 1.4): a sort in `found` may be at a lower level than the
+    /// one it meets in `expected`.
+    ///
+    /// # Cost
+    ///
+    /// As [`Ctx::unify`].
+    ///
+    /// # Called by
+    ///
+    /// `crate::expr::check_against`, `crate::expr::check_result`,
+    /// `crate::call::default_here`.
+    pub fn fit(&mut self, origin: Origin, found: &Value<'r>, expected: &Value<'r>) -> Elab<'r, ()> {
+        let at = self.unify_at(origin);
+        let types = self.types_in_scope();
+        let Ctx {
+            cx,
+            levels,
+            unifier,
+            ..
+        } = self;
+        match unifier.fit(cx, levels, at, types, found, expected) {
+            Ok(()) => Ok(()),
+            Err(UnifyError::Mismatch(mismatch)) => Err(ElabError::Mismatch(mismatch)),
+            Err(UnifyError::Core(error)) => Err(ElabError::Core(error)),
+        }
+    }
+
     /// Makes `found` equal to `expected`. An equation that waits is not an
     /// error yet.
     ///
@@ -6960,7 +7041,12 @@ impl<'s, 'r> Ctx<'s, 'r> {
         let declared = self.cx.signature().global_count() < globals_before
             || self.cx.signature().type_con_count() < type_cons_before;
         self.cx.metas_mut().rewind(metas);
-        self.levels.rewind(levels);
+        // A term kept past the rewind may name a level made since, as the
+        // instance of a mention: the levels stay with the terms, and so do
+        // their constraints, which only ever refuse more.
+        if !keep_terms {
+            self.levels.rewind(levels);
+        }
         // A term or an unknown that what is kept names is handed out again,
         // but for what was read before the checkpoint.
         self.hole_reads.go_back(binder_types);

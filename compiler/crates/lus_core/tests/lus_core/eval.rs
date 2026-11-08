@@ -171,10 +171,10 @@ impl Prelude {
         loop {
             match current {
                 Value::Nat(number) => return Some(total + &*number),
-                Value::Ctor(ctor, ref args) if ctor == self.zero && args.is_empty() => {
+                Value::Ctor(ctor, ref args, ..) if ctor == self.zero && args.is_empty() => {
                     return Some(total);
                 }
-                Value::Ctor(ctor, ref args) if ctor == self.succ && args.len() == 1 => {
+                Value::Ctor(ctor, ref args, ..) if ctor == self.succ && args.len() == 1 => {
                     total += 1u32;
                     current = force(cx, *args.first()?).ok()?;
                 }
@@ -648,7 +648,7 @@ fn an_unapplied_local_function_is_a_value() {
     let forced = ok(force(&cx, value));
     assert!(matches!(forced, Value::Unfold(..)), "{forced:?}");
 
-    let zero = Value::Ctor(p.zero, region.run(Vec::new()));
+    let zero = Value::own_ctor(p.zero, region.run(Vec::new()));
     let called = ok(apply(&cx, forced, region.run([zero])));
     assert_eq!(p.number(&cx, called), Some(big(1)));
 }
@@ -1708,7 +1708,7 @@ fn succ_of_a_sum_with_an_unknown_is_one_step_and_not_a_million() {
     let term = binary.b.app(head, &[sum]);
     let cx = binary.b.take_cx(&region);
     let value = ok(eval(&cx, &context(&region, 1), term));
-    let Value::Ctor(id, args) = value else {
+    let Value::Ctor(id, args, ..) = value else {
         panic!("successor of a stuck sum is the constructor: {value:?}");
     };
     assert_eq!(id, binary.succ);
@@ -1720,7 +1720,7 @@ fn succ_of_a_sum_with_an_unknown_is_one_step_and_not_a_million() {
             .unwrap_or(Value::integer(IntegerType::U64, 0)),
     ));
     assert!(
-        matches!(&inner, Value::Ctor(id, _) if *id == binary.succ),
+        matches!(&inner, Value::Ctor(id, _, ..) if *id == binary.succ),
         "{inner:?}"
     );
 }
@@ -1769,7 +1769,7 @@ fn a_list_literal_is_the_list_of_the_prelude() {
     let literal = m.b.list(m.u64_ty, &[one, two]);
     let cx = memory_cx(&region, &mut m);
     let value = forced(&cx, 0, literal);
-    let Value::Ctor(first, outer) = &value else {
+    let Value::Ctor(first, outer, ..) = &value else {
         panic!("a list literal is no constructor");
     };
     assert_eq!(*first, m.cons);
@@ -1777,7 +1777,7 @@ fn a_list_literal_is_the_list_of_the_prelude() {
         outer.get(1).and_then(Value::as_integer),
         Some((IntegerType::U64, 1))
     ));
-    let Some(Value::Ctor(second, inner)) = outer.get(2) else {
+    let Some(Value::Ctor(second, inner, ..)) = outer.get(2) else {
         panic!("the tail is no constructor");
     };
     assert_eq!(*second, m.cons);
@@ -1785,7 +1785,7 @@ fn a_list_literal_is_the_list_of_the_prelude() {
         inner.get(1).and_then(Value::as_integer),
         Some((IntegerType::U64, 2))
     ));
-    assert!(matches!(inner.get(2), Some(Value::Ctor(id, _)) if *id == m.nil));
+    assert!(matches!(inner.get(2), Some(Value::Ctor(id, _, ..)) if *id == m.nil));
 }
 
 #[test]
@@ -1974,7 +1974,7 @@ fn word_of(value: &Value) -> Option<u64> {
 /// of `.Yes`, `.No`, `.Ok` or `.Error`.
 fn ctor_of<'r>(value: &Value<'r>) -> Option<(CtorId, Value<'r>)> {
     match value {
-        Value::Ctor(id, args) => Some((*id, *args.last()?)),
+        Value::Ctor(id, args, ..) => Some((*id, *args.last()?)),
         _ => None,
     }
 }
@@ -2011,7 +2011,7 @@ fn add_exact_computes_up_to_the_largest_word_and_no_further() {
         vec![Some(4096), Some(0), Some(u64::MAX), Some(u64::MAX)]
     );
     assert!(stuck_at(&values[4], add), "{:?}", values[4]);
-    assert!(matches!(values[5], Value::Ctor(id, _) if id == refl));
+    assert!(matches!(values[5], Value::Ctor(id, _, ..) if id == refl));
 }
 
 #[test]
@@ -2095,8 +2095,12 @@ fn eq_decides_and_an_equality_holds_by_refl() {
     let found: Vec<Option<(CtorId, bool)>> = values
         .iter()
         .map(|value| {
-            ctor_of(value)
-                .map(|(id, proof)| (id, matches!(proof, Value::Ctor(made, _) if made == refl)))
+            ctor_of(value).map(|(id, proof)| {
+                (
+                    id,
+                    matches!(proof, Value::Ctor(made, _, ..) if made == refl),
+                )
+            })
         })
         .collect();
     assert_eq!(

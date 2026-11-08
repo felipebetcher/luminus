@@ -834,8 +834,8 @@ impl<'a> Printer<'a> {
         match term {
             Term::Var(ix) => self.variable(ix),
             Term::Global(id, ..) => self.global_name(id),
-            Term::TypeCon(id) => self.type_con_name(id),
-            Term::Ctor(id) => self.ctor_name(id),
+            Term::TypeCon(id, ..) => self.type_con_name(id),
+            Term::Ctor(id, ..) => self.ctor_name(id),
             // The scope a meta reads is part of the meta, and is not shown.
             Term::Meta(id) | Term::MetaIn(id, _) => {
                 let _ = write!(self.out, "?{}", self.meta_number(id));
@@ -985,7 +985,7 @@ impl<'a> Printer<'a> {
                 let name = self
                     .signature
                     .ctor(ctor)
-                    .and_then(|decl| self.store.telescope(decl.fields))
+                    .and_then(|decl| self.store.telescope(decl.own_fields))
                     .and_then(|fields| fields.get(field as usize))
                     .map(|binder| binder.name);
                 let field = match name {
@@ -1070,7 +1070,7 @@ impl<'a> Printer<'a> {
         let builtins = self.signature.builtins();
         let head = self.store.term(fun)?;
         let is_coercion = match head {
-            Term::Ctor(id) => {
+            Term::Ctor(id, ..) => {
                 builtins.ctor(Known::PreludeContentInitialized) == Some(id)
                     && builtins.type_con(Known::PreludeContent).is_some()
                     && self.signature.ctor(id).map(|decl| decl.type_con)
@@ -1254,7 +1254,7 @@ impl<'a> Printer<'a> {
         let builtins = self.signature.builtins();
         let (global, former) = match self.store.term(fun)? {
             Term::Global(id, ..) => (Some(id), self.former_of(id)),
-            Term::TypeCon(id) => (None, Some(id)),
+            Term::TypeCon(id, ..) => (None, Some(id)),
             _ => return None,
         };
         let is = |known: Known| match former {
@@ -1366,7 +1366,7 @@ impl<'a> Printer<'a> {
     /// program writes `n` and `-(n + 1)` (`lang.md` 2.11).
     fn int_literal(&self, fun: TermId, args: &[TermId]) -> Option<String> {
         let builtins = self.signature.builtins();
-        let Some(Term::Ctor(id)) = self.store.term(fun) else {
+        let Some(Term::Ctor(id, ..)) = self.store.term(fun) else {
             return None;
         };
         let [value] = args else {
@@ -1407,14 +1407,14 @@ impl<'a> Printer<'a> {
             Some(
                 Term::Nat(_)
                 | Term::Integer(..)
-                | Term::Ctor(_)
+                | Term::Ctor(_, ..)
                 | Term::Meta(_)
                 | Term::MetaIn(..)
                 | Term::Decided(_),
             ) => true,
             Some(Term::App(fun, _)) => matches!(
                 self.store.term(fun),
-                Some(Term::Ctor(_) | Term::Decided(_) | Term::Meta(_) | Term::MetaIn(..))
+                Some(Term::Ctor(_, ..) | Term::Decided(_) | Term::Meta(_) | Term::MetaIn(..))
             ),
             _ => false,
         }
@@ -1424,7 +1424,7 @@ impl<'a> Printer<'a> {
     fn is_number_type(&self, ty: TermId) -> bool {
         let builtins = self.signature.builtins();
         let former = match self.store.term(ty) {
-            Some(Term::TypeCon(id)) => Some(id),
+            Some(Term::TypeCon(id, ..)) => Some(id),
             Some(Term::Global(id, ..)) => self.former_of(id),
             _ => None,
         };
@@ -1444,7 +1444,7 @@ impl<'a> Printer<'a> {
             body = head;
         }
         match self.store.term(body) {
-            Some(Term::TypeCon(former)) => Some(former),
+            Some(Term::TypeCon(former, ..)) => Some(former),
             _ => None,
         }
     }
@@ -1517,7 +1517,10 @@ impl<'a> Printer<'a> {
         // A constructor with nothing left to write is written bare, and so is
         // a type former with no parameters. A function with no explicit
         // parameters keeps its empty parentheses (`lang.md` 2.3).
-        let bare = matches!(self.store.term(fun), Some(Term::Ctor(_) | Term::TypeCon(_)));
+        let bare = matches!(
+            self.store.term(fun),
+            Some(Term::Ctor(_, ..) | Term::TypeCon(_, ..))
+        );
         if written.is_empty() && (bare || left > 0) {
             return;
         }
@@ -1628,7 +1631,10 @@ impl<'a> Printer<'a> {
     /// `decide_le()`, which says nothing of what it was called on. A
     /// constructor or a type former written bare is left as it is.
     fn write_left_out(&self, fun: TermId, slots: &[Slot], shown: &mut [Shown]) {
-        if matches!(self.store.term(fun), Some(Term::Ctor(_) | Term::TypeCon(_))) {
+        if matches!(
+            self.store.term(fun),
+            Some(Term::Ctor(_, ..) | Term::TypeCon(_, ..))
+        ) {
             return;
         }
         let implicit = |position: usize| {
@@ -1701,29 +1707,29 @@ impl<'a> Printer<'a> {
             }
             // A type former takes its parameters, then its indices, as an
             // erased callee (`lang.md` 2.3).
-            Some(Term::TypeCon(id)) => {
+            Some(Term::TypeCon(id, ..)) => {
                 let Some(decl) = self.signature.type_con(id) else {
                     return Vec::new();
                 };
-                let mut slots = of_telescope(decl.params);
-                slots.extend(of_telescope(decl.indices));
+                let mut slots = of_telescope(decl.own_params);
+                slots.extend(of_telescope(decl.own_indices));
                 slots
             }
             // A constructor takes the parameters of its type first, and those
             // are never written (`lang.md` 2.3), then its fields.
-            Some(Term::Ctor(id)) => {
+            Some(Term::Ctor(id, ..)) => {
                 let Some(decl) = self.signature.ctor(id) else {
                     return Vec::new();
                 };
                 let mut slots: Vec<Slot> = self
                     .signature
                     .type_con(decl.type_con)
-                    .and_then(|owner| self.store.telescope(owner.params))
+                    .and_then(|owner| self.store.telescope(owner.own_params))
                     .unwrap_or(&[])
                     .iter()
                     .map(Slot::hidden)
                     .collect();
-                slots.extend(of_telescope(decl.fields));
+                slots.extend(of_telescope(decl.own_fields));
                 slots
             }
             // A local function: a `Fix` calling itself, or a binder whose type
@@ -2054,7 +2060,7 @@ impl<'a> Printer<'a> {
         let fields = branch
             .ctor
             .and_then(|ctor| self.signature.ctor(ctor))
-            .map(|decl| decl.fields)
+            .map(|decl| decl.own_fields)
             .and_then(|id| self.store.telescope(id))
             .unwrap_or(&[])
             .to_vec();
@@ -2108,7 +2114,7 @@ impl<'a> Printer<'a> {
         let fields = branch
             .ctor
             .and_then(|ctor| self.signature.ctor(ctor))
-            .map(|decl| decl.fields)
+            .map(|decl| decl.own_fields)
             .and_then(|id| self.store.telescope(id))
             .unwrap_or(&[])
             .to_vec();
@@ -2289,7 +2295,7 @@ impl<'a> Printer<'a> {
             .and_then(|target| self.store.term(target))
         {
             Some(Term::Global(target, ..)) => target,
-            Some(Term::TypeCon(target)) => return self.type_con_name(target),
+            Some(Term::TypeCon(target, ..)) => return self.type_con_name(target),
             _ => id,
         };
         match self.signature.global(id) {
@@ -2335,7 +2341,9 @@ impl<'a> Printer<'a> {
                     found = Some(body);
                     at = target;
                 }
-                Some(Term::TypeCon(target)) if self.modules.of_type_con(target, "").is_some() => {
+                Some(Term::TypeCon(target, ..))
+                    if self.modules.of_type_con(target, "").is_some() =>
+                {
                     return Some(body);
                 }
                 _ => break,

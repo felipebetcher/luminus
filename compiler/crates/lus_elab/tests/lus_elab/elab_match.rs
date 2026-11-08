@@ -133,7 +133,7 @@ fn evaluated(run: &mut Elaboration, name: &str, args: &[u64]) -> Option<String> 
         .find(|defined| run.ctx().text_of(defined.name) == name)?
         .global;
     let ctx = run.ctx_mut();
-    let head = ctx.add(Term::global(global), Origin::CHECKER);
+    let head = ctx.add(Term::own_global(global), Origin::CHECKER);
     let mut written = Vec::with_capacity(args.len());
     for number in args {
         let id = ctx.cx_mut().store_mut().add_nat(BigUint::from(*number));

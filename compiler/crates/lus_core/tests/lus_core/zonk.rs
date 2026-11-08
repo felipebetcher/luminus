@@ -423,7 +423,7 @@ fn an_unsolved_meta_inside_a_solution_is_found_through_it() {
     // `?0 = successor(?1)` with `?1` open: the hole is still there, one step in.
     let solved = fresh_next(&mut cx, 0);
     let open = fresh_next(&mut cx, 1);
-    let inside = Value::Ctor(f.succ, region.run(vec![Value::Flex(open, Spine::new())]));
+    let inside = Value::own_ctor(f.succ, region.run(vec![Value::Flex(open, Spine::new())]));
     assert!(lus_core::meta::solve_with_value(&mut cx, solved, inside).is_ok());
     assert_eq!(has_unsolved_meta(&cx, term), Some(open));
 }
@@ -489,7 +489,7 @@ fn a_zonked_term_means_what_the_term_it_came_from_meant() {
     solve_next(&mut cx, 1, one);
     solve_next(&mut cx, 2, one);
     solve_next(&mut cx, 3, next);
-    solve_next(&mut cx, 4, Value::Ctor(f.zero, region.run(Vec::new())));
+    solve_next(&mut cx, 4, Value::own_ctor(f.zero, region.run(Vec::new())));
     solve_next(&mut cx, 5, left);
 
     for (depth, term) in [
@@ -862,7 +862,7 @@ fn a_type_former_holds_no_solved_meta_once_it_is_zonked() {
     let fields = cx
         .signature()
         .ctor(cons)
-        .map(|decl| decl.fields)
+        .map(|decl| decl.own_fields)
         .and_then(|id| cx.store().telescope(id))
         .unwrap_or(&[])
         .to_vec();
@@ -876,7 +876,7 @@ fn a_type_former_holds_no_solved_meta_once_it_is_zonked() {
     let indices = cx
         .signature()
         .ctor(cons)
-        .map(|decl| decl.result_indices)
+        .map(|decl| decl.own_result_indices)
         .unwrap_or(Range::empty());
     let written = cx.store().terms(indices).to_vec();
     assert_eq!(written.len(), 1);
@@ -908,10 +908,13 @@ fn a_type_former_with_nothing_solved_is_left_as_it_stands() {
     let mut f = Fixture::new();
     let nat = f.nat;
     let mut cx = f.b.take_cx(&region);
-    let before = cx.signature().type_con(nat).map(|decl| decl.params);
+    let before = cx.signature().type_con(nat).map(|decl| decl.own_params);
     let count = cx.store().term_count();
     ok(zonk_type_con(&mut cx, nat));
-    assert_eq!(cx.signature().type_con(nat).map(|decl| decl.params), before);
+    assert_eq!(
+        cx.signature().type_con(nat).map(|decl| decl.own_params),
+        before
+    );
     assert_eq!(cx.store().term_count(), count);
 }
 
@@ -930,8 +933,8 @@ fn metas_of_type_con(cx: &Cx, id: TypeConId) -> Vec<MetaId> {
         return Vec::new();
     };
     let mut found = Vec::new();
-    metas_of_telescope(cx, decl.params, &mut found);
-    metas_of_telescope(cx, decl.indices, &mut found);
+    metas_of_telescope(cx, decl.own_params, &mut found);
+    metas_of_telescope(cx, decl.own_indices, &mut found);
     for &ctor in &decl.ctors.clone() {
         found.extend(metas_of_ctor(cx, ctor));
     }
@@ -943,7 +946,7 @@ fn metas_of_ctor(cx: &Cx, id: CtorId) -> Vec<MetaId> {
     let Some(decl) = cx.signature().ctor(id) else {
         return Vec::new();
     };
-    let (fields, indices) = (decl.fields, decl.result_indices);
+    let (fields, indices) = (decl.own_fields, decl.own_result_indices);
     let mut found = Vec::new();
     metas_of_telescope(cx, fields, &mut found);
     for &term in &cx.store().terms(indices).to_vec() {
@@ -969,8 +972,8 @@ fn metas_of_term(cx: &Cx, term: TermId, found: &mut Vec<MetaId>) {
     match node {
         Term::Var(_)
         | Term::Global(..)
-        | Term::TypeCon(_)
-        | Term::Ctor(_)
+        | Term::TypeCon(_, ..)
+        | Term::Ctor(_, ..)
         | Term::Sort(..)
         | Term::Nat(_)
         | Term::Integer(..)

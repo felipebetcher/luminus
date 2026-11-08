@@ -522,7 +522,7 @@ fn fields_of<'r>(value: &Value<'r>, into: &mut Vec<Lvl>, rec: u32) {
         return;
     }
     let fields = match value {
-        Value::Ctor(_, fields) | Value::Tuple(_, fields) => fields,
+        Value::Ctor(_, fields, ..) | Value::Tuple(_, fields) => fields,
         _ => return,
     };
     for field in fields.iter() {
@@ -537,7 +537,7 @@ fn fields_of<'r>(value: &Value<'r>, into: &mut Vec<Lvl>, rec: u32) {
 /// may be a call whose rule waits for its value to be asked.
 fn is_one<'r>(ctx: &Ctx<'_, 'r>, part: &Value<'r>) -> Elab<'r, bool> {
     let whole = ctx.cx().signature().builtins().ctor(Known::MemoryPartWhole);
-    let Value::Ctor(id, fields) = part else {
+    let Value::Ctor(id, fields, ..) = part else {
         return Ok(false);
     };
     let ([field], true) = (fields.as_ref(), Some(*id) == whole) else {
@@ -1299,9 +1299,9 @@ pub fn state_pair<'r>(
             };
             entries.push(("T", Entry::Term(ctx.quote(cell)?, cell_ty)));
         }
-        let part_ty = builtins
-            .type_con(Known::MemoryPart)
-            .map(|part| Value::TypeCon(part, ctx.cx().region().run(Vec::new())));
+        let part_ty = builtins.type_con(Known::MemoryPart).map(|part| {
+            lus_core::make::type_con_value(ctx.cx(), part, ctx.cx().region().run(Vec::new()))
+        });
         for (name, goal) in goals {
             // The two parts are written before the proof of their sum,
             // which no unknown stands in.

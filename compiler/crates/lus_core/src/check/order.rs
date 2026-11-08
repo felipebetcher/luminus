@@ -410,7 +410,7 @@ impl<'r> Walk<'_, 'r> {
                 let Some(value) = self.judged(scope, arg, rec)? else {
                     continue;
                 };
-                let Value::Ctor(ctor, _) = force_at(self.cx, value, rec)? else {
+                let Value::Ctor(ctor, _, ..) = force_at(self.cx, value, rec)? else {
                     continue;
                 };
                 let Some(order) = Order::of(self.cx.signature().builtins(), ctor) else {
@@ -608,8 +608,8 @@ fn key_form<'r>(cx: &Cx<'r>, value: &Value<'r>, rec: u32) -> Result<Option<KeyFo
         Ok(Some(forms))
     };
     Ok(match force_at(cx, *value, next)? {
-        Value::Ctor(id, args) => all(&args)?.map(|forms| KeyForm::Ctor(id, forms)),
-        Value::TypeCon(id, args) => all(&args)?.map(|forms| KeyForm::TypeCon(id, forms)),
+        Value::Ctor(id, args, ..) => all(&args)?.map(|forms| KeyForm::Ctor(id, forms)),
+        Value::TypeCon(id, args, ..) => all(&args)?.map(|forms| KeyForm::TypeCon(id, forms)),
         Value::Tuple(_, fields) => all(&fields)?.map(KeyForm::Tuple),
         Value::Nat(n) => Some(KeyForm::Nat((*n).clone())),
         forced @ Value::Integer(..) => forced

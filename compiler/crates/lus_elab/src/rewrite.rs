@@ -124,7 +124,7 @@ fn pairs<'r>(ctx: &mut Ctx<'_, 'r>, rule: &Rule) -> Elab<'r, Option<String>> {
             _ => Vec::new(),
         }
     };
-    let cx = ctx.cx_mut();
+    let (cx, levels) = ctx.core_mut();
     let region = cx.region();
     let vars: Vec<Value<'r>> = (0..binders).map(|level| Value::var(Lvl(level))).collect();
     let env = Env::empty().extend(region, vars.iter().copied());
@@ -144,7 +144,7 @@ fn pairs<'r>(ctx: &mut Ctx<'_, 'r>, rule: &Rule) -> Elab<'r, Option<String>> {
             return Ok(None);
         }
         let rhs = eval_at(cx, &env, rule.rhs, 0)?;
-        return Ok(match same(cx, Lvl(binders), &computed, &rhs)? {
+        return Ok(match same(cx, levels, Lvl(binders), &computed, &rhs)? {
             true => None,
             false => Some(
                 "its left side computes to a value that does not convert with its right side"
@@ -159,30 +159,30 @@ fn pairs<'r>(ctx: &mut Ctx<'_, 'r>, rule: &Rule) -> Elab<'r, Option<String>> {
     };
     let before = Env::empty().extend(region, vars.iter().take(place).copied());
     let ty = eval_at(cx, &before, binder.ty, 0)?;
-    let Value::TypeCon(type_con, args) = force_at_with(cx, ty, 0, Unfolding::Yes)? else {
+    let Value::TypeCon(type_con, args, ..) = force_at_with(cx, ty, 0, Unfolding::Yes)? else {
         return Ok(None);
     };
     let Some(owner) = cx.signature().type_con(type_con).cloned() else {
         return Ok(None);
     };
-    let params = cx.store().telescope_len(owner.params) as usize;
+    let params = cx.store().telescope_len(owner.own_params) as usize;
     for ctor in owner.ctors.iter().copied() {
         let Some(decl) = cx.signature().ctor(ctor).copied() else {
             continue;
         };
-        if !decl.result_indices.is_empty() {
+        if !decl.own_result_indices.is_empty() {
             return Ok(Some(
                 "a parameter it waits on is of a type with indices".to_string(),
             ));
         }
-        let fields = cx.store().telescope_len(decl.fields);
+        let fields = cx.store().telescope_len(decl.own_fields);
         let made: Vec<Value<'r>> = args
             .iter()
             .take(params)
             .copied()
             .chain((0..fields).map(|field| Value::var(Lvl(binders + field))))
             .collect();
-        let split = Value::Ctor(ctor, region.run(made));
+        let split = lus_core::make::ctor_value(cx, ctor, region.run(made));
         let values: Vec<Value<'r>> = vars
             .iter()
             .enumerate()
@@ -195,7 +195,7 @@ fn pairs<'r>(ctx: &mut Ctx<'_, 'r>, rule: &Rule) -> Elab<'r, Option<String>> {
         if computed.call().is_some_and(|(head, _)| head == rule.head) {
             continue;
         }
-        if !same(cx, Lvl(binders + fields), &computed, &rhs)? {
+        if !same(cx, levels, Lvl(binders + fields), &computed, &rhs)? {
             return Ok(Some(
                 "at a constructor of a parameter it waits on, its left side computes to a value \
                  that does not convert with its right side"
@@ -208,6 +208,7 @@ fn pairs<'r>(ctx: &mut Ctx<'_, 'r>, rule: &Rule) -> Elab<'r, Option<String>> {
 
 fn same<'r>(
     cx: &mut lus_core::eval::Cx<'r>,
+    levels: &mut LevelGraph,
     depth: Lvl,
     one: &Value<'r>,
     other: &Value<'r>,
@@ -217,6 +218,9 @@ fn same<'r>(
         mode: ConvMode::Full,
         origin: Origin::CHECKER,
     };
-    let mut levels = LevelGraph::new();
-    Ok(convert(cx, &mut levels, at, one, other, &mut NoSolving)?.is_equal())
+    // Only asked: what the comparison records of levels is taken back.
+    let mark = levels.mark();
+    let equal = convert(cx, levels, at, one, other, &mut NoSolving).map(|answer| answer.is_equal());
+    levels.rewind(mark);
+    equal
 }

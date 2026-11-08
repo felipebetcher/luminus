@@ -228,7 +228,7 @@ fn defined_by<'r>(cx: &mut Cx<'r>, depth: Lvl, ty: TermId, outer: Lvl) {
         return;
     };
     let env = cx.metas().fresh_env(cx.region(), depth);
-    let Ok(Value::TypeCon(id, args)) =
+    let Ok(Value::TypeCon(id, args, ..)) =
         eval_at(cx, &env, ty, 0).and_then(|value| force_at_with(cx, value, 0, Unfolding::No))
     else {
         return;
@@ -963,7 +963,7 @@ fn quote_in<'r, V: Vars<'r>, S: Sink<'r>>(
                 && let Ok(Some(ruled)) = crate::eval::waiting_rule_value(cx, value, rec)
             {
                 let decided = matches!(head, UnfoldHead::Global(id, ..) if cx.rules_when_forced(*id))
-                    && matches!(ruled, Value::TypeCon(_, ref args) if args.is_empty());
+                    && matches!(ruled, Value::TypeCon(_, ref args, ..) if args.is_empty());
                 if !decided {
                     return quote_in(cx, sink, vars, depth, &ruled, mode, next);
                 }
@@ -999,8 +999,9 @@ fn quote_in<'r, V: Vars<'r>, S: Sink<'r>>(
             let range = quote_terms(cx, sink, vars, depth, fields, mode, next)?;
             Ok(sink.term(cx, Term::Tuple(ty, range)))
         }
-        Value::TypeCon(id, args) => {
-            let base = sink.term(cx, Term::TypeCon(*id));
+        Value::TypeCon(id, args, levels) => {
+            let instance = quote_levels(cx, sink, *levels);
+            let base = sink.term(cx, Term::TypeCon(*id, instance));
             quote_call(cx, sink, vars, depth, base, args, mode, next)
         }
         // A list of values built to its end is the literal `[a, b]` it is
@@ -1016,8 +1017,9 @@ fn quote_in<'r, V: Vars<'r>, S: Sink<'r>>(
             let range = sink.terms(cx, &items);
             Ok(sink.term(cx, Term::List(elem, range)))
         }
-        Value::Ctor(id, args) => {
-            let base = sink.term(cx, Term::Ctor(*id));
+        Value::Ctor(id, args, levels) => {
+            let instance = quote_levels(cx, sink, *levels);
+            let base = sink.term(cx, Term::Ctor(*id, instance));
             quote_call(cx, sink, vars, depth, base, args, mode, next)
         }
         Value::Nat(number) => {
@@ -1212,12 +1214,12 @@ fn constant_in<'r, V: Vars<'r>, S: Sink<'r>>(
     let mut rest = force_at(cx, *value, next)?;
     loop {
         match &rest {
-            Value::Ctor(id, args)
+            Value::Ctor(id, args, ..)
                 if builtins.ctor(Known::PreludeListNil) == Some(*id) && args.len() == 1 =>
             {
                 break;
             }
-            Value::Ctor(id, args) if builtins.ctor(Known::PreludeListPrepend) == Some(*id) => {
+            Value::Ctor(id, args, ..) if builtins.ctor(Known::PreludeListPrepend) == Some(*id) => {
                 let [_, head, tail] = args.as_ref() else {
                     return quote_in(cx, sink, vars, depth, value, mode, rec);
                 };
@@ -1252,13 +1254,13 @@ fn quote_fields<'r, V: Vars<'r>, S: Sink<'r>>(
 ) -> Result<TermId, CoreError> {
     let next = rec.saturating_add(1);
     match (ty, force_at_with(cx, *value, next, Unfolding::No)?) {
-        (Value::TypeCon(id, given), Value::Ctor(ctor, args)) => {
+        (Value::TypeCon(id, given, ..), Value::Ctor(ctor, args, levels)) => {
             let decl = cx.signature().type_con(*id).ok_or(CoreError::BadId)?;
-            let params = cx.store().telescope_len(decl.params) as usize;
+            let params = cx.store().telescope_len(decl.own_params) as usize;
             let fields = cx
                 .signature()
                 .ctor(ctor)
-                .and_then(|decl| cx.store().telescope(decl.fields))
+                .and_then(|decl| cx.store().telescope(decl.own_fields))
                 .ok_or(CoreError::BadId)?
                 .to_vec();
             let (Some(at_params), Some(written)) = (given.get(..params), args.get(params..)) else {
@@ -1276,7 +1278,8 @@ fn quote_fields<'r, V: Vars<'r>, S: Sink<'r>>(
                 mode,
                 next,
             )?;
-            let mut env = Env::empty().extend(cx.region(), at_params.iter().cloned());
+            let mut env = crate::eval::former_env(cx, *id, levels)
+                .extend(cx.region(), at_params.iter().cloned());
             for (binder, field) in fields.iter().zip(written) {
                 let field_ty = eval_at(cx, &env, binder.ty, next)?;
                 terms.push(constant_in(
@@ -1284,7 +1287,8 @@ fn quote_fields<'r, V: Vars<'r>, S: Sink<'r>>(
                 )?);
                 env = env.push(cx.region(), *field);
             }
-            let base = sink.term(cx, Term::Ctor(ctor));
+            let instance = quote_levels(cx, sink, levels);
+            let base = sink.term(cx, Term::Ctor(ctor, instance));
             if terms.is_empty() {
                 return Ok(base);
             }
@@ -1508,7 +1512,7 @@ fn literal_items<'r>(
     ) else {
         return Ok(None);
     };
-    let Value::Ctor(id, args) = value else {
+    let Value::Ctor(id, args, ..) = value else {
         return Ok(None);
     };
     if *id != nil && *id != cons {
@@ -1517,7 +1521,7 @@ fn literal_items<'r>(
     let Some(elem) = args.first() else {
         return Ok(None);
     };
-    if matches!(force_at(cx, *elem, rec)?, Value::TypeCon(of, _) if of == content) {
+    if matches!(force_at(cx, *elem, rec)?, Value::TypeCon(of, _, ..) if of == content) {
         return Ok(None);
     }
     let mut items = Vec::new();
@@ -1527,8 +1531,8 @@ fn literal_items<'r>(
             return Ok(None);
         }
         match rest {
-            Value::Ctor(id, args) if *id == nil && args.len() == 1 => break,
-            Value::Ctor(id, args) if *id == cons => {
+            Value::Ctor(id, args, ..) if *id == nil && args.len() == 1 => break,
+            Value::Ctor(id, args, ..) if *id == cons => {
                 let [_, head, tail] = args.as_ref() else {
                     return Ok(None);
                 };
@@ -1766,13 +1770,27 @@ fn quote_global<'r, S: Sink<'r>>(
     id: GlobalId,
     levels: crate::value::Levels<'r>,
 ) -> TermId {
+    let instance = quote_levels(cx, sink, levels);
+    sink.term(cx, Term::Global(id, instance))
+}
+
+/// The instance of a mention at `levels`: one sort for each, the run of
+/// none where it writes none (`lang.md` 1.4).
+///
+/// # Cost
+///
+/// One node for each level.
+fn quote_levels<'r, S: Sink<'r>>(
+    cx: &mut Cx<'r>,
+    sink: S,
+    levels: crate::value::Levels<'r>,
+) -> crate::term::Range<TermId> {
     let sorts: Vec<TermId> = levels
         .as_slice()
         .iter()
         .map(|&level| sink.term(cx, Term::Sort(level, crate::term::SortClass::Any)))
         .collect();
-    let instance = sink.terms(cx, &sorts);
-    sink.term(cx, Term::Global(id, instance))
+    sink.terms(cx, &sorts)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2020,7 +2038,7 @@ mod tests {
             crate::meta::solve_with_value(&mut cx, solved, Value::integer(IntegerType::U64, 2));
         assert!(given.is_ok());
         let args: Args = region.run([Value::Flex(solved, Spine::new())]);
-        let value = Value::Ctor(crate::ids::CtorId::new(0), args);
+        let value = Value::own_ctor(crate::ids::CtorId::new(0), args);
         let first = quote(&mut cx, Lvl(0), &value, QuoteMode::Folded);
         let other = cx.metas_mut().fresh(ty, MetaMode::Erased, Origin::CHECKER);
         let given =
@@ -2073,7 +2091,7 @@ mod tests {
             return;
         };
         let args: Args = region.run([value]);
-        let value = Value::Ctor(crate::ids::CtorId::new(0), args);
+        let value = Value::own_ctor(crate::ids::CtorId::new(0), args);
         let before = cx.store().mark();
         let found = unsolved_metas(&mut cx, Lvl(0), &value);
         assert_eq!(found, Ok(vec![meta]));

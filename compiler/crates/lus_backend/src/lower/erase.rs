@@ -798,13 +798,13 @@ pub fn ctor_fields<'r>(
             Origin::CHECKER,
             "a type the signature does not hold",
         ))?
-        .params;
+        .own_params;
     let env = Env::empty().extend(cx.region(), params.iter().cloned());
     let outer = |level: Lvl| locals.ty(level).cloned();
     let opened = open_with(
         cx,
         levels,
-        decl.fields,
+        decl.own_fields,
         env,
         locals.depth(),
         &outer,
@@ -939,7 +939,7 @@ fn calls_tracked<'r>(
         }
         // A constructor builds a value, and a `loop` and a local function
         // run.
-        Some(Term::Ctor(_) | Term::Fix(_)) => return Ok(false),
+        Some(Term::Ctor(_, ..) | Term::Fix(_)) => return Ok(false),
         _ => {
             let mut locals = scope.locals().clone();
             type_of_at(cx, levels, &mut locals, fun, 0)?
@@ -1080,14 +1080,14 @@ pub fn match_kind<'r>(
     let erased = !in_cell && !tracked && erased_scrutinee(cx, scope, data.scrutinee);
     let (id, args) = match &forced {
         Value::TupleTy(..) => return Ok(MatchKind::OneBranch),
-        Value::TypeCon(id, args) => (*id, *args),
+        Value::TypeCon(id, args, ..) => (*id, *args),
         _ => return Err(internal(origin, "a match on a value that is not a type")),
     };
     let decl = cx
         .signature()
         .type_con(id)
         .ok_or(internal(origin, "a type the signature does not hold"))?;
-    let (params_id, ctors) = (decl.params, decl.ctors.clone());
+    let (params_id, ctors) = (decl.own_params, decl.ctors.clone());
     match ctors.len() {
         0 => return Ok(MatchKind::Refuted),
         1 => return Ok(MatchKind::OneBranch),
@@ -1194,7 +1194,7 @@ pub fn runtime_position_check<'r>(
         Term::Nat(_)
         | Term::Sort(..)
         | Term::Pi(..)
-        | Term::TypeCon(_)
+        | Term::TypeCon(_, ..)
         | Term::TupleTy(..)
         | Term::Decided(_) => Err(internal(
             origin,
@@ -1245,7 +1245,7 @@ fn fits<'r>(
     let decl = *cx.signature().ctor(ctor).ok_or(CoreError::BadId)?;
     let binders = cx
         .store()
-        .telescope(decl.fields)
+        .telescope(decl.own_fields)
         .ok_or(CoreError::BadId)?
         .to_vec();
     let mut env = Env::empty().extend(cx.region(), params.iter().cloned());
@@ -1255,14 +1255,14 @@ fn fits<'r>(
             Value::var(Lvl(depth.0.saturating_add(count(place)))),
         );
     }
-    let written = cx.store().terms(decl.result_indices).to_vec();
+    let written = cx.store().terms(decl.own_result_indices).to_vec();
     if written.len() != indices.len() {
         return Err(CoreError::Malformed);
     }
     // Each equation carries the type of the scrutinee's side, so that two
     // values of a type that has one value are not read as a clash (`lang.md`
     // 2.6).
-    let types = index_types(cx, decl.type_con, params, indices, 0)?;
+    let types = index_types(cx, (decl.type_con, lus_core::value::Levels::empty()), params, indices, 0)?;
     let mut types = types.into_iter();
     let mut equations = Vec::with_capacity(written.len());
     for (term, index) in written.iter().zip(indices.iter()) {
@@ -1359,6 +1359,7 @@ pub fn core_error(origin: Origin, error: CoreError) -> LowerError {
         CoreError::AlreadySolved => "this metavariable was solved already",
         CoreError::Malformed => "a core term that cannot be",
         CoreError::Unreachable => "a branch that the indices rule out",
+        CoreError::NoInstance => "a mention of another statement that writes no instance",
     };
     internal(origin, what)
 }

@@ -577,7 +577,7 @@ pub fn check_against<'r>(
     if let Some(viewed) = crate::memory::view(ctx, term, found, expected, origin)? {
         return Ok(viewed);
     }
-    let failed = match ctx.unify(origin, found, expected) {
+    let failed = match ctx.fit(origin, found, expected) {
         // The equation holds, or it waits on an unknown. One that waits may
         // still turn out to be a cast, so it is put off with the equation it
         // left behind (`lang.md` 2.3 and 3.4).
@@ -652,7 +652,7 @@ pub fn check_result<'r>(
     if crate::numbers::read_as(ctx, found, expected)?.is_some() {
         return Ok(Owed::Read);
     }
-    match ctx.unify(origin, found, expected) {
+    match ctx.fit(origin, found, expected) {
         Ok(()) => {
             let Some(waiting) = ctx.waiting_equation() else {
                 return Ok(Owed::Nothing);
@@ -1345,39 +1345,6 @@ pub fn global_type<'r>(ctx: &mut Ctx<'_, 'r>, global: GlobalId) -> Elab<'r, Valu
         .global(global)
         .ok_or(CoreError::BadId)?
         .ty;
-    ctx.eval_in(&Env::empty(), ty)
-}
-
-/// The type of the mention of `global` at `origin`: its declared type, at new
-/// levels for its free ones where every mention of it stands at levels of
-/// its own, an `external` or the name of a `type` (`lang.md` 1.4).
-///
-/// # Cost
-///
-/// [`global_type`], and with a scheme a new level for each of its own
-/// levels, a constraint for each of its edges, and one walk of the type.
-///
-/// # Called by
-///
-/// [`value_of`], `crate::call::apply_named`, `crate::lambda::unapplied`,
-/// `crate::memory::top_global`, `crate::numbers::applied`.
-pub fn mention_type<'r>(
-    ctx: &mut Ctx<'_, 'r>,
-    global: GlobalId,
-    origin: Origin,
-) -> Elab<'r, Value<'r>> {
-    let Some(scheme) = ctx.cx().signature().mention_scheme(global).cloned() else {
-        return global_type(ctx, global);
-    };
-    let ty = ctx
-        .cx()
-        .signature()
-        .global(global)
-        .ok_or(CoreError::BadId)?
-        .ty;
-    let (cx, levels) = ctx.core_mut();
-    let renamed = lus_core::instance::mention(levels, &scheme, origin)?;
-    let ty = lus_core::instance::rename(cx, ty, &renamed)?;
     ctx.eval_in(&Env::empty(), ty)
 }
 

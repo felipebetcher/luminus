@@ -274,7 +274,7 @@ fn a_self_name_passed_as_a_value_is_refused() {
     let apply_ty = p.b.pi(&[g, n], p.nat_ty);
     let apply = p.b.declare("apply", apply_ty);
     let id = declare(&mut p, "f");
-    let itself = p.b.add_at(Term::global(id), Origin(6));
+    let itself = p.b.add_at(Term::own_global(id), Origin(6));
     let n = p.b.var(0);
     let body = p.call(apply, &[itself, n]);
     let binder = p.b.binder(Mark::Many, "n", p.nat_ty);
@@ -1054,7 +1054,7 @@ fn an_unbounded_loop_makes_its_entry_true() {
 fn a_mention_of_a_true_entry_makes_the_entry_true() {
     let mut p = Prelude::new(false);
     let looped = spin(&mut p, Origin(21));
-    let mention = p.b.add_at(Term::global(looped), Origin(22));
+    let mention = p.b.add_at(Term::own_global(looped), Origin(22));
     let id = p.b.define("user", p.nat_ty, mention);
     let globals = [looped, id];
     let only_spin = Table {
@@ -1079,7 +1079,7 @@ fn nested(p: &mut Prelude, depth: usize) -> Vec<GlobalId> {
     for level in 0..depth {
         let binder = p.b.binder(Mark::Many, "inner", field_ty);
         let ty = p.b.tuple_ty(&[binder]);
-        let held = p.b.add(Term::global(globals[level]));
+        let held = p.b.add(Term::own_global(globals[level]));
         let record = p.b.tuple(ty, &[held]);
         globals.push(p.b.define(&format!("r{level}"), ty, record));
         field_ty = ty;

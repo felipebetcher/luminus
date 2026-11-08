@@ -515,7 +515,7 @@ fn variable_path<'r>(
             Resolved::Global(global) => {
                 let ty = ctx.cx().signature().global(global)?.ty;
                 let ty = ctx.eval_in(&lus_core::value::Env::empty(), ty).ok()?;
-                let term = ctx.add(Term::global(global), Origin::CHECKER);
+                let term = lus_core::make::add_global(ctx.cx_mut(), global, Origin::CHECKER);
                 let value = ctx.eval(term).ok()?;
                 Some((value, ty))
             }
@@ -1407,7 +1407,7 @@ fn tuple_of_value_and_equation<'r>(
                 ctx.cx().region().run(fields),
             );
             let args = vec![*result, Value::var(bound), tuple];
-            let ty = Value::TypeCon(eq, ctx.cx().region().run(args));
+            let ty = lus_core::make::type_con_value(ctx.cx(), eq, ctx.cx().region().run(args));
             let term = ctx.quote(&ty)?;
             let name = ctx.no_name();
             ctx.push_bound(None, name, ty, Some(Mark::Erased));
@@ -1614,7 +1614,7 @@ fn float_known(operation: Operation) -> Option<Known> {
 fn float_entries<'r>(
     ctx: &mut Ctx<'_, 'r>,
     ty: &Value<'r>,
-    entries: &mut Vec<(&str, Entry)>,
+    entries: &mut Vec<(&str, Entry<'r>)>,
 ) -> Elab<'r, Option<Value<'r>>> {
     let builtins = *ctx.cx().signature().builtins();
     let Some(precision_type) = builtins.type_con(Known::FloatsPrecision) else {
@@ -1638,7 +1638,10 @@ fn float_entries<'r>(
     let none = lus_core::region::Thin::empty();
     entries.push((
         "precision",
-        Entry::Term(term, Value::TypeCon(precision_type, none)),
+        Entry::Term(
+            term,
+            lus_core::make::type_con_value(ctx.cx(), precision_type, none),
+        ),
     ));
     Ok(Some(precision))
 }
@@ -1668,10 +1671,19 @@ pub(crate) fn key_entries<'r>(
     let (sign, width) = (ctx.force(&sign)?, ctx.force(&width)?);
     let sign = ctx.quote(&sign)?;
     let width = ctx.quote(&width)?;
-    entries.push(("sign", Entry::Term(sign, Value::TypeCon(sign_type, none()))));
+    entries.push((
+        "sign",
+        Entry::Term(
+            sign,
+            lus_core::make::type_con_value(ctx.cx(), sign_type, none()),
+        ),
+    ));
     entries.push((
         "width",
-        Entry::Term(width, Value::TypeCon(width_type, none())),
+        Entry::Term(
+            width,
+            lus_core::make::type_con_value(ctx.cx(), width_type, none()),
+        ),
     ));
     Ok(())
 }

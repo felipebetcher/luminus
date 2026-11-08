@@ -1133,7 +1133,7 @@ fn proposition<'r>(
 /// apart.
 fn same_head<'r>(asked: &Value<'r>, held: &Value<'r>) -> bool {
     match (asked, held) {
-        (Value::TypeCon(one, _), Value::TypeCon(other, _)) => one == other,
+        (Value::TypeCon(one, _, ..), Value::TypeCon(other, _, ..)) => one == other,
         (Value::Rigid(Head::Global(one, ..), _), Value::Rigid(Head::Global(other, ..), _)) => {
             one == other
         }
@@ -1200,7 +1200,7 @@ fn is_device<'r>(ctx: &Ctx<'_, 'r>, asked: &Value<'r>) -> bool {
         .signature()
         .builtins()
         .type_con(Known::DeviceDevice);
-    device.is_some() && matches!(asked, Value::TypeCon(id, _) if Some(*id) == device)
+    device.is_some() && matches!(asked, Value::TypeCon(id, _, ..) if Some(*id) == device)
 }
 
 /// Whether a request is for an `Access`, which its address chooses.
@@ -1765,7 +1765,7 @@ fn note_use<'r>(ctx: &mut Ctx<'_, 'r>, root: Lvl, fields: Vec<u32>, at: Loc, by:
     // (`lang.md` 2.6), and a field left out of the pattern is in scope by
     // itself too.
     let parts: Vec<(Lvl, Vec<u32>)> = match ctx.local_at(root).map(|local| &local.kind) {
-        Some(LocalKind::Defined(Value::Ctor(_, args))) if fields.is_empty() => {
+        Some(LocalKind::Defined(Value::Ctor(_, args, ..))) if fields.is_empty() => {
             args.iter().filter_map(path_of_value).collect()
         }
         _ => Vec::new(),
@@ -1899,9 +1899,9 @@ pub fn held_in<'r>(
 fn record_binders<'r>(ctx: &Ctx<'_, 'r>, forced: &Value<'r>) -> Option<Vec<Binder>> {
     let telescope = match forced {
         Value::TupleTy(closure, _) => closure.telescope,
-        Value::TypeCon(type_con, _) => {
+        Value::TypeCon(type_con, _, ..) => {
             let ctor = crate::path::the_one_constructor(ctx, *type_con)?;
-            ctx.cx().signature().ctor(ctor)?.fields
+            ctx.cx().signature().ctor(ctor)?.own_fields
         }
         _ => return None,
     };
@@ -2016,7 +2016,7 @@ fn walk<'r>(
         out.candidates.push(node.clone());
     }
     let Some(binders) = record_binders(ctx, &forced) else {
-        if let (Some(Held::Tracked), Value::TypeCon(type_con, _)) = (held, &forced) {
+        if let (Some(Held::Tracked), Value::TypeCon(type_con, _, ..)) = (held, &forced) {
             out.wholes.push(Whole {
                 at: node,
                 type_con: *type_con,
@@ -2024,9 +2024,9 @@ fn walk<'r>(
         }
         return Ok(());
     };
-    if let Value::TypeCon(former, _) = &forced {
+    if let Value::TypeCon(former, _, ..) = &forced {
         for one in above.iter() {
-            let same_former = matches!(one, Value::TypeCon(other, _) if other == former);
+            let same_former = matches!(one, Value::TypeCon(other, _, ..) if other == former);
             if same_former && crate::call::converts_as_is(ctx, one, &forced)? {
                 out.cut = true;
                 return Ok(());
@@ -2616,7 +2616,7 @@ fn answers<'r>(
     ctx.counts_mut().candidates += 1;
     let held = ctx.force(held)?;
     match (asked, &held) {
-        (Value::TypeCon(one, left), Value::TypeCon(other, right)) => {
+        (Value::TypeCon(one, left, ..), Value::TypeCon(other, right, ..)) => {
             if one != other || left.len() != right.len() {
                 return Ok(Answer::No);
             }
@@ -2712,7 +2712,7 @@ impl From<lus_core::value::Former> for Former {
 /// The former of a type whose head is forced.
 fn former_of<'r>(forced: &Value<'r>) -> Former {
     match forced {
-        Value::TypeCon(id, _) => Former::Type(*id),
+        Value::TypeCon(id, _, ..) => Former::Type(*id),
         Value::Rigid(Head::Global(id, ..), _) => Former::Declared(*id),
         _ => Former::Other,
     }
@@ -2861,7 +2861,7 @@ fn access_answers<'r>(
             // constructor: the content is brought to that form first, a move
             // of its own (`lang.md` 4.6).
             if place == 2
-                && let Value::Ctor(asked, _) = &wanted
+                && let Value::Ctor(asked, _, ..) = &wanted
                 && Some(*asked)
                     == ctx
                         .cx()
@@ -2886,7 +2886,7 @@ fn access_answers<'r>(
             }
             // A content that is asked full, whatever it holds, is not one
             // that is `.Uninitialized`, and the other way.
-            if let (2, Value::Ctor(asked, _), Value::Ctor(found, _)) =
+            if let (2, Value::Ctor(asked, _, ..), Value::Ctor(found, _, ..)) =
                 (place, &wanted, ctx.force(has)?)
                 && *asked != found
             {
@@ -3045,7 +3045,7 @@ fn recount<'r>(
     ) else {
         return Ok(None);
     };
-    let nat = Value::TypeCon(nat, ctx.cx().region().run(Vec::new()));
+    let nat = lus_core::make::type_con_value(ctx.cx(), nat, ctx.cx().region().run(Vec::new()));
     let crate::memory::Rest4::Cast(crate::memory::Along::Argument(proof)) =
         crate::memory::same_by_proof(ctx, &count, &held_count, &nat, request.origin)?
     else {
@@ -3262,7 +3262,7 @@ fn same_argument<'r>(
 fn is_number<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, bool> {
     let builtins = *ctx.cx().signature().builtins();
     Ok(match ctx.force(ty)? {
-        Value::TypeCon(id, args) if args.is_empty() => {
+        Value::TypeCon(id, args, ..) if args.is_empty() => {
             Some(id) == builtins.type_con(Known::PreludeNatural)
                 || Some(id) == builtins.type_con(Known::PreludeInteger)
         }
@@ -3291,7 +3291,7 @@ fn other_former<'r>(
     let asked = ctx.force(asked)?;
     let held = ctx.force(held)?;
     let (left, right): (Vec<Value>, Vec<Value>) = match (&asked, &held) {
-        (Value::Ctor(one, left), Value::Ctor(other, right)) => {
+        (Value::Ctor(one, left, ..), Value::Ctor(other, right, ..)) => {
             if one != other {
                 return Ok(true);
             }
@@ -3300,7 +3300,7 @@ fn other_former<'r>(
             }
             (left.to_vec(), right.to_vec())
         }
-        (Value::TypeCon(one, left), Value::TypeCon(other, right)) => {
+        (Value::TypeCon(one, left, ..), Value::TypeCon(other, right, ..)) => {
             if one != other {
                 return Ok(true);
             }
@@ -3327,8 +3327,8 @@ fn other_former<'r>(
             }
         }
         // A closed number is its constructors (`lang.md` 2.11).
-        (Value::Ctor(id, fields), Value::Nat(number))
-        | (Value::Nat(number), Value::Ctor(id, fields)) => {
+        (Value::Ctor(id, fields, ..), Value::Nat(number))
+        | (Value::Nat(number), Value::Ctor(id, fields, ..)) => {
             let builtins = ctx.cx().signature().builtins();
             let (zero, succ) = (
                 builtins.ctor(Known::PreludeNaturalZero),
@@ -3436,7 +3436,7 @@ fn exited_in_scope<'r>(
         if !matches!(local.kind, LocalKind::Bound | LocalKind::Defined(_)) {
             continue;
         }
-        if matches!(ctx.force(&local.ty)?, Value::TypeCon(id, _) if id == exited) {
+        if matches!(ctx.force(&local.ty)?, Value::TypeCon(id, _, ..) if id == exited) {
             return Ok(Some((local.level, exited)));
         }
     }
@@ -3464,7 +3464,7 @@ fn stopped_trace<'r>(
     let Some(list) = ctx.cx().signature().builtins().type_con(Known::PreludeList) else {
         return Ok(());
     };
-    let ty = Value::TypeCon(list, ctx.cx().region().run(vec![item]));
+    let ty = lus_core::make::type_con_value(ctx.cx(), list, ctx.cx().region().run(vec![item]));
     let ix = stopped.0.to_index(ctx.depth()).ok_or(CoreError::BadId)?;
     let scrutinee = ctx.add(Term::Var(ix), request.origin);
     let under = Lvl(ctx.depth().0.saturating_add(1));
@@ -3647,8 +3647,8 @@ fn build<'r>(
             }
             Plan::Tuple(*closure, *class)
         }
-        Value::TypeCon(type_con, args) => {
-            let fits = match fitting(ctx, *type_con, args, request.origin) {
+        Value::TypeCon(type_con, args, levels) => {
+            let fits = match fitting(ctx, (*type_con, *levels), args, request.origin) {
                 Ok(fits) => fits,
                 // An index that is still an unknown says nothing yet.
                 Err(_) if pass != Pass::Last => return Ok(Built::Waits),
@@ -3661,7 +3661,7 @@ fn build<'r>(
                 .cx()
                 .signature()
                 .ctor(*only)
-                .and_then(|decl| ctx.cx().store().telescope(decl.fields))
+                .and_then(|decl| ctx.cx().store().telescope(decl.own_fields))
                 .ok_or(CoreError::BadId)?
                 .to_vec();
             if !found_only(&binders) {
@@ -3744,14 +3744,14 @@ enum Plan<'r> {
 /// `lang.md` 1.3 counts them.
 fn fitting<'r>(
     ctx: &mut Ctx<'_, 'r>,
-    type_con: TypeConId,
+    (type_con, levels): (TypeConId, lus_core::value::Levels<'r>),
     args: &[Value<'r>],
     origin: Origin,
 ) -> Elab<'r, Vec<CtorId>> {
     let Some(decl) = ctx.cx().signature().type_con(type_con).cloned() else {
         return Err(ElabError::Core(CoreError::BadId));
     };
-    let arity = ctx.cx().store().telescope_len(decl.params) as usize;
+    let arity = ctx.cx().store().telescope_len(decl.own_params) as usize;
     if args.len() < arity {
         return Err(ElabError::Core(CoreError::Malformed));
     }
@@ -3759,7 +3759,8 @@ fn fitting<'r>(
     let indices: Vec<Value> = args.iter().skip(arity).cloned().collect();
     let mut fits = Vec::new();
     for ctor in &decl.ctors {
-        if crate::matching::fits(ctx, *ctor, &params, &indices, origin)? {
+        let given = crate::matching::Params::of(ctx, (type_con, levels), &params);
+        if crate::matching::fits(ctx, *ctor, given, &indices, origin)? {
             fits.push(*ctor);
         }
     }
@@ -4180,11 +4181,11 @@ fn inside_a_token<'r>(
     none: ElabError<'r>,
 ) -> Elab<'r, ElabError<'r>> {
     for whole in scan.wholes.iter().filter(|one| one.at.used.is_none()) {
-        let Value::TypeCon(_, args) = ctx.force(&whole.at.ty)? else {
+        let Value::TypeCon(_, args, levels) = ctx.force(&whole.at.ty)? else {
             continue;
         };
         // An index that is still an unknown leaves no one constructor.
-        let Ok(fits) = fitting(ctx, whole.type_con, &args, request.origin) else {
+        let Ok(fits) = fitting(ctx, (whole.type_con, levels), &args, request.origin) else {
             continue;
         };
         let [only] = fits.as_slice() else {
@@ -4242,7 +4243,7 @@ fn holds_the_former<'r>(ctx: &Ctx<'_, 'r>, ctor: CtorId, asked: &Value<'r>, rec:
     let Some(decl) = ctx.cx().signature().ctor(ctor) else {
         return false;
     };
-    let Some(fields) = ctx.cx().store().telescope(decl.fields) else {
+    let Some(fields) = ctx.cx().store().telescope(decl.own_fields) else {
         return false;
     };
     let store = ctx.cx().store();
@@ -4252,11 +4253,11 @@ fn holds_the_former<'r>(ctx: &Ctx<'_, 'r>, ctor: CtorId, asked: &Value<'r>, rec:
             other => other,
         };
         match (head, asked) {
-            (Some(Term::TypeCon(one)), Value::TypeCon(other, _)) if one == *other => true,
+            (Some(Term::TypeCon(one, ..)), Value::TypeCon(other, _, ..)) if one == *other => true,
             (Some(Term::Global(one, ..)), Value::Rigid(Head::Global(other, ..), _)) => {
                 one == *other
             }
-            (Some(Term::TypeCon(inner)), _) => {
+            (Some(Term::TypeCon(inner, ..)), _) => {
                 ctx.cx().signature().type_con(inner).is_some_and(|decl| {
                     decl.ctors
                         .iter()

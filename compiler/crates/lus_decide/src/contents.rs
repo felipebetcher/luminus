@@ -36,11 +36,10 @@ use lus_core::ids::{CtorId, GlobalId, Ix, Lvl, Mark, Name, Origin, TermId, TypeC
 use lus_core::level::LevelGraph;
 use lus_core::library::Known;
 use lus_core::quote::{QuoteMode, quote_at};
-use lus_core::region::Region;
 use lus_core::signature::Builtins;
 use lus_core::store::{Evidence, Refutation};
 use lus_core::term::{Binder, BranchData, DecidedData, MatchData, PiClass, Term, Written};
-use lus_core::value::{Elim, Head, UnfoldHead, Value};
+use lus_core::value::{Elim, Head, Levels, UnfoldHead, Value};
 
 use crate::closure::{Closure, Node, Reason};
 use crate::omega::{Decision, decide};
@@ -313,8 +312,13 @@ struct Held<'r> {
 /// (`lang.md` 3.1). Where a `match` branch defined some of them, the types
 /// of the others may hold only under those definitions (`lang.md` 2.6), and
 /// who knows the definitions closes the goal over the binders it needs.
-pub type Close<'a, 'r> =
-    &'a mut dyn FnMut(&mut Cx<'r>, &Value<'r>, &[TermId], Evidence) -> Result<TermId, CoreError>;
+pub type Close<'a, 'r> = &'a mut dyn FnMut(
+    &mut Cx<'r>,
+    &mut LevelGraph,
+    &Value<'r>,
+    &[TermId],
+    Evidence,
+) -> Result<TermId, CoreError>;
 
 /// The hypotheses 3.1 makes of the ones a goal is read under (`lang.md`
 /// 3.1): of the values that differ, of the values that are literals, and of
@@ -546,18 +550,20 @@ fn normalize_at<'r>(
     })
 }
 
-/// The head of a call or of a constructor.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Callee {
-    Global(GlobalId),
-    Ctor(CtorId),
+/// The head of a call or of a constructor, with the levels of the instance
+/// it stands at.
+#[derive(Clone, Copy, Debug)]
+enum Callee<'r> {
+    Global(GlobalId, Levels<'r>),
+    Ctor(CtorId, Levels<'r>),
 }
 
-impl Callee {
-    fn term(self) -> Term {
+impl<'r> Callee<'r> {
+    /// The head as a term, at the instance it stood at (`lang.md` 1.4).
+    fn term(self, cx: &mut Cx<'r>) -> Term {
         match self {
-            Callee::Global(id) => Term::global(id),
-            Callee::Ctor(id) => Term::Ctor(id),
+            Callee::Global(id, levels) => Term::Global(id, lus_core::make::instance_at(cx, levels)),
+            Callee::Ctor(id, levels) => Term::Ctor(id, lus_core::make::instance_at(cx, levels)),
         }
     }
 }
@@ -568,13 +574,13 @@ fn parts<'r>(
     cx: &Cx<'r>,
     value: &Value<'r>,
     rec: u32,
-) -> Result<Option<(Callee, Vec<Value<'r>>)>, CoreError> {
+) -> Result<Option<(Callee<'r>, Vec<Value<'r>>)>, CoreError> {
     let forced = force_at_with(cx, *value, rec, Unfolding::No)?;
-    if let Some((id, args)) = forced.call() {
-        return Ok(Some((Callee::Global(id), args.to_vec())));
+    if let (Some((id, args)), Some(levels)) = (forced.call(), forced.global_levels()) {
+        return Ok(Some((Callee::Global(id, levels), args.to_vec())));
     }
     Ok(match &forced {
-        Value::Ctor(id, args) => Some((Callee::Ctor(*id), args.to_vec())),
+        Value::Ctor(id, args, levels) => Some((Callee::Ctor(*id, *levels), args.to_vec())),
         _ => None,
     })
 }
@@ -586,7 +592,7 @@ fn call_of<'r>(
     id: GlobalId,
 ) -> Result<Option<Vec<Value<'r>>>, CoreError> {
     Ok(match parts(cx, value, 0)? {
-        Some((Callee::Global(found), args)) if found == id => Some(args),
+        Some((Callee::Global(found, _), args)) if found == id => Some(args),
         _ => None,
     })
 }
@@ -606,33 +612,33 @@ impl<'r> Run<'_, '_, 'r> {
     ///
     /// A list inside a list that is read is read too: a write under a
     /// reader is read over, whatever stands between them.
-    fn positions(&self, head: Callee, place: Place) -> Vec<(usize, Place)> {
+    fn positions(&self, head: Callee<'r>, place: Place) -> Vec<(usize, Place)> {
         let n = self.scope.names;
         let builtins = *self.cx.signature().builtins();
         match head {
-            Callee::Global(id) if id == n.content_at => vec![(1, Place::Read), (2, Place::Free)],
-            Callee::Global(id) if id == n.length => vec![(1, Place::Read)],
-            Callee::Global(id) if id == n.update => {
+            Callee::Global(id, _) if id == n.content_at => vec![(1, Place::Read), (2, Place::Free)],
+            Callee::Global(id, _) if id == n.length => vec![(1, Place::Read)],
+            Callee::Global(id, _) if id == n.update => {
                 vec![(1, place), (2, Place::Free), (3, Place::Free)]
             }
-            Callee::Global(id) if id == n.set_nth => {
+            Callee::Global(id, _) if id == n.set_nth => {
                 vec![(1, Place::Free), (2, Place::Free), (3, Place::Free)]
             }
-            Callee::Global(id) if id == n.append => vec![(1, place), (2, place)],
-            Callee::Global(id) if id == n.take || id == n.drop => {
+            Callee::Global(id, _) if id == n.append => vec![(1, place), (2, place)],
+            Callee::Global(id, _) if id == n.take || id == n.drop => {
                 vec![(1, Place::Free), (2, place)]
             }
-            Callee::Global(id) if id == n.replicate => vec![(1, Place::Free), (2, Place::Free)],
-            Callee::Global(id) if id == n.contents => vec![(1, Place::Free)],
-            Callee::Global(id)
+            Callee::Global(id, _) if id == n.replicate => vec![(1, Place::Free), (2, Place::Free)],
+            Callee::Global(id, _) if id == n.contents => vec![(1, Place::Free)],
+            Callee::Global(id, _)
                 if Some(id) == builtins.global(Known::PreludeNaturalSum)
                     || Some(id) == builtins.global(Known::PreludeTruncatedDifference) =>
             {
                 vec![(0, Place::Free), (1, Place::Free)]
             }
-            Callee::Ctor(id) if id == n.init => vec![(1, Place::Free)],
-            Callee::Ctor(id) if id == n.cons => vec![(1, Place::Free), (2, Place::Free)],
-            Callee::Ctor(id) if Some(id) == builtins.ctor(Known::PreludeNaturalSuccessor) => {
+            Callee::Ctor(id, _) if id == n.init => vec![(1, Place::Free)],
+            Callee::Ctor(id, _) if id == n.cons => vec![(1, Place::Free), (2, Place::Free)],
+            Callee::Ctor(id, _) if Some(id) == builtins.ctor(Known::PreludeNaturalSuccessor) => {
                 vec![(0, Place::Free)]
             }
             _ => Vec::new(),
@@ -644,7 +650,7 @@ impl<'r> Run<'_, '_, 'r> {
     fn known_list(&self, value: &Value<'r>) -> Result<bool, CoreError> {
         let n = self.scope.names;
         Ok(match parts(self.cx, value, 0)? {
-            Some((Callee::Global(id), _)) => [
+            Some((Callee::Global(id, _), _)) => [
                 n.update,
                 n.append,
                 n.replicate,
@@ -654,7 +660,7 @@ impl<'r> Run<'_, '_, 'r> {
                 n.set_nth,
             ]
             .contains(&id),
-            Some((Callee::Ctor(id), _)) => id == n.nil || id == n.cons,
+            Some((Callee::Ctor(id, _), _)) => id == n.nil || id == n.cons,
             None => false,
         })
     }
@@ -703,7 +709,8 @@ impl<'r> Run<'_, '_, 'r> {
             }
         }
         let current = if changed {
-            self.value(head.term(), &args)?
+            let head = head.term(self.cx);
+            self.value(head, &args)?
         } else {
             *value
         };
@@ -718,14 +725,14 @@ impl<'r> Run<'_, '_, 'r> {
     fn step(
         &mut self,
         current: &Value<'r>,
-        head: Callee,
+        head: Callee<'r>,
         args: &[Value<'r>],
         path: &[u32],
         place: Place,
     ) -> Result<Option<Value<'r>>, CoreError> {
         let n = *self.scope.names;
         match head {
-            Callee::Global(id) if id == n.content_at => {
+            Callee::Global(id, _) if id == n.content_at => {
                 let [t, content, index] = args else {
                     return Ok(None);
                 };
@@ -741,7 +748,7 @@ impl<'r> Run<'_, '_, 'r> {
                 }
                 Ok(computed)
             }
-            Callee::Global(id) if id == n.length => {
+            Callee::Global(id, _) if id == n.length => {
                 let [_, list] = args else {
                     return Ok(None);
                 };
@@ -754,7 +761,7 @@ impl<'r> Run<'_, '_, 'r> {
                 let nat = self.nat_ty()?;
                 self.computation(current, path, nat)
             }
-            Callee::Global(id) if id == n.update && place == Place::Free => {
+            Callee::Global(id, _) if id == n.update && place == Place::Free => {
                 self.set_nth_step(current, args, path)
             }
             _ => Ok(None),
@@ -783,7 +790,7 @@ impl<'r> Run<'_, '_, 'r> {
             self.gathered.asked = Some(Blocked::List(*content));
             return Ok(None);
         };
-        let Callee::Global(id) = head else {
+        let Callee::Global(id, _) = head else {
             return Ok(None);
         };
         if id == n.update {
@@ -831,7 +838,10 @@ impl<'r> Run<'_, '_, 'r> {
                     proof: same_proof,
                 });
                 let nat = self.nat_ty()?;
-                let moved = self.value(Term::global(n.content_at), &[*t, *content, *k])?;
+                let moved = {
+                    let made = lus_core::make::global(self.cx, n.content_at);
+                    self.value(made, &[*t, *content, *k])
+                }?;
                 let family = self.family(current, &[2], &nat)?;
                 let lifted = self.cong((&nat, &content_ty), family, (index, k), same_proof)?;
                 self.trans(&content_ty, (current, &moved, w), lifted, at_k)?
@@ -910,7 +920,10 @@ impl<'r> Run<'_, '_, 'r> {
             let [_, items] = inner.as_slice() else {
                 return Ok(None);
             };
-            let length = self.value(Term::global(n.length), &[*t, *items])?;
+            let length = {
+                let made = lus_core::make::global(self.cx, n.length);
+                self.value(made, &[*t, *items])
+            }?;
             let in_bounds = self.lt(index, &length)?;
             let Some(proof) = self.decide(&in_bounds)? else {
                 return Ok(self.unproved(Lemma::ContentAtContents, in_bounds));
@@ -977,7 +990,7 @@ impl<'r> Run<'_, '_, 'r> {
     ) -> Result<Option<Value<'r>>, CoreError> {
         let n = *self.scope.names;
         let nat = self.nat_ty()?;
-        let Some((Callee::Global(id), inner)) = parts(self.cx, list, 0)? else {
+        let Some((Callee::Global(id, _), inner)) = parts(self.cx, list, 0)? else {
             return Ok(None);
         };
         let (lemma, args, sides): (Lemma, Vec<Value>, Vec<Side>) = if id == n.update {
@@ -1004,7 +1017,10 @@ impl<'r> Run<'_, '_, 'r> {
             let [t, count, items] = inner.as_slice() else {
                 return Ok(None);
             };
-            let length = self.value(Term::global(n.length), &[*t, *items])?;
+            let length = {
+                let made = lus_core::make::global(self.cx, n.length);
+                self.value(made, &[*t, *items])
+            }?;
             let fits = self.le(count, &length)?;
             match self.decide(&fits)? {
                 Some(proof) => {
@@ -1063,7 +1079,10 @@ impl<'r> Run<'_, '_, 'r> {
             return Ok(None);
         };
         let (elem, count) = (self.quote(&parts.0)?, self.quote(&parts.1)?);
-        let instance = self.app(Term::global(array_len), &[elem, count, term]);
+        let instance = {
+            let made = lus_core::make::global(self.cx, array_len);
+            self.app(made, &[elem, count, term])
+        };
         let nat = self.nat_ty()?;
         self.record(Rule::ArrayLength, Vec::new(), path, current, nat, instance)
     }
@@ -1094,13 +1113,16 @@ impl<'r> Run<'_, '_, 'r> {
             return Ok(None);
         };
         let v = match parts(self.cx, written, 0)? {
-            Some((Callee::Ctor(id), fields)) if id == n.init => match fields.as_slice() {
+            Some((Callee::Ctor(id, _), fields)) if id == n.init => match fields.as_slice() {
                 [_, v] => *v,
                 _ => return Ok(None),
             },
             _ => return Ok(None),
         };
-        let length = self.value(Term::global(n.length), &[*t, *items])?;
+        let length = {
+            let made = lus_core::make::global(self.cx, n.length);
+            self.value(made, &[*t, *items])
+        }?;
         let in_range = self.lt(i, &length)?;
         let Some(proof) = self.decide(&in_range)? else {
             return Ok(None);
@@ -1177,7 +1199,10 @@ impl<'r> Run<'_, '_, 'r> {
                 };
                 let ty = self.quote(&a_ty)?;
                 let (one, two) = (self.quote(&left)?, self.quote(&right)?);
-                let turned = self.app(Term::global(sym), &[ty, one, two, proof]);
+                let turned = {
+                    let made = lus_core::make::global(self.cx, sym);
+                    self.app(made, &[ty, one, two, proof])
+                };
                 self.push_step(Rule::Hypothesis(number), path, value, &left, a_ty, turned);
                 return Ok(Some(left));
             }
@@ -1365,7 +1390,13 @@ impl<'r> Run<'_, '_, 'r> {
                 problem: translated.problem.clone(),
                 certificate,
             }));
-            return Ok(Some(close(self.cx, goal, &terms, evidence)?));
+            return Ok(Some(close(
+                self.cx,
+                self.scope.levels,
+                goal,
+                &terms,
+                evidence,
+            )?));
         }
         Ok(Some(decided(
             self.cx,
@@ -1527,7 +1558,7 @@ impl<'r> Run<'_, '_, 'r> {
                     _ => Vec::new(),
                 }
             }
-            Value::Ctor(_, args) | Value::TypeCon(_, args) => args.to_vec(),
+            Value::Ctor(_, args, ..) | Value::TypeCon(_, args, ..) => args.to_vec(),
             _ => Vec::new(),
         };
         for arg in args {
@@ -1577,7 +1608,10 @@ impl<'r> Run<'_, '_, 'r> {
         }
         terms.extend_from_slice(proofs);
         let id = self.scope.names.lemma(lemma).ok_or(CoreError::Malformed)?;
-        Ok(self.app(Term::global(id), &terms))
+        Ok({
+            let made = lus_core::make::global(self.cx, id);
+            self.app(made, &terms)
+        })
     }
 
     fn builtin<T>(&self, pick: impl Fn(&Builtins) -> Option<T>) -> Result<T, CoreError> {
@@ -1586,34 +1620,52 @@ impl<'r> Run<'_, '_, 'r> {
 
     fn nat_ty(&mut self) -> Result<Value<'r>, CoreError> {
         let nat = self.builtin(|b| b.type_con(Known::PreludeNatural))?;
-        self.value(Term::TypeCon(nat), &[])
+        {
+            let made = lus_core::make::type_con(self.cx, nat);
+            self.value(made, &[])
+        }
     }
 
     fn content_ty(&mut self, t: &Value<'r>) -> Result<Value<'r>, CoreError> {
         let cell = self.scope.names.content;
-        self.value(Term::TypeCon(cell), std::slice::from_ref(t))
+        {
+            let made = lus_core::make::type_con(self.cx, cell);
+            self.value(made, std::slice::from_ref(t))
+        }
     }
 
     fn list_ty(&mut self, element: &Value<'r>) -> Result<Value<'r>, CoreError> {
         let list = self.scope.names.list;
-        self.value(Term::TypeCon(list), std::slice::from_ref(element))
+        {
+            let made = lus_core::make::type_con(self.cx, list);
+            self.value(made, std::slice::from_ref(element))
+        }
     }
 
     /// `length(cells)` of a content whose element type is `T`.
     fn length_of(&mut self, cells: &Value<'r>, t: &Value<'r>) -> Result<Value<'r>, CoreError> {
         let content_ty = self.content_ty(t)?;
         let length = self.scope.names.length;
-        self.value(Term::global(length), &[content_ty, *cells])
+        {
+            let made = lus_core::make::global(self.cx, length);
+            self.value(made, &[content_ty, *cells])
+        }
     }
 
     fn lt(&mut self, a: &Value<'r>, b: &Value<'r>) -> Result<Value<'r>, CoreError> {
         let lt = self.builtin(|b| b.global(Known::PreludeNaturalLess))?;
-        self.value(Term::global(lt), &[*a, *b])
+        {
+            let made = lus_core::make::global(self.cx, lt);
+            self.value(made, &[*a, *b])
+        }
     }
 
     fn le(&mut self, a: &Value<'r>, b: &Value<'r>) -> Result<Value<'r>, CoreError> {
         let le = self.builtin(|b| b.global(Known::PreludeNaturalLessOrEqual))?;
-        self.value(Term::global(le), &[*a, *b])
+        {
+            let made = lus_core::make::global(self.cx, le);
+            self.value(made, &[*a, *b])
+        }
     }
 
     fn equal(&mut self, a: &Value<'r>, b: &Value<'r>) -> Result<Value<'r>, CoreError> {
@@ -1624,7 +1676,10 @@ impl<'r> Run<'_, '_, 'r> {
     fn not_equal(&mut self, a: &Value<'r>, b: &Value<'r>) -> Result<Value<'r>, CoreError> {
         let not = self.builtin(|b| b.global(Known::PreludeNot))?;
         let equal = self.equal(a, b)?;
-        self.value(Term::global(not), &[equal])
+        {
+            let made = lus_core::make::global(self.cx, not);
+            self.value(made, &[equal])
+        }
     }
 
     fn equation(
@@ -1634,7 +1689,10 @@ impl<'r> Run<'_, '_, 'r> {
         b: &Value<'r>,
     ) -> Result<Value<'r>, CoreError> {
         let eq = self.builtin(|b| b.type_con(Known::PreludeEqual))?;
-        self.value(Term::TypeCon(eq), &[*ty, *a, *b])
+        {
+            let made = lus_core::make::type_con(self.cx, eq);
+            self.value(made, &[*ty, *a, *b])
+        }
     }
 
     fn sides_of_eq(
@@ -1712,7 +1770,7 @@ fn sides_of_eq<'r>(
         return Ok(None);
     };
     Ok(match force_at(cx, *ty, 0)? {
-        Value::TypeCon(id, args) if id == eq => match args.as_ref() {
+        Value::TypeCon(id, args, ..) if id == eq => match args.as_ref() {
             [a, left, right] => Some((*a, *left, *right)),
             _ => None,
         },
@@ -1793,7 +1851,8 @@ fn with_hole<'r>(
     if usize::try_from(at).map_or(true, |at| at >= args.len()) {
         return Err(CoreError::Malformed);
     }
-    Ok(app(cx, head.term(), &terms))
+    let head = head.term(cx);
+    Ok(app(cx, head, &terms))
 }
 
 /// Whether `path` leads to a subterm of `term`: each step is an argument of
@@ -1842,7 +1901,8 @@ fn replace<'r>(
     for arg in &args {
         terms.push(quote(cx, scope, arg)?);
     }
-    let term = app(cx, head.term(), &terms);
+    let head = head.term(cx);
+    let term = app(cx, head, &terms);
     eval_at(cx, scope.locals.env(), term, 0)
 }
 
@@ -1894,7 +1954,10 @@ fn trans<'r>(
         ab,
         bc,
     ];
-    Ok(app(cx, Term::global(trans), &args))
+    Ok({
+        let made = lus_core::make::global(cx, trans);
+        app(cx, made, &args)
+    })
 }
 
 /// A decided term of `goal` in the scope of `locals`: the `Decided` whose
@@ -2174,7 +2237,8 @@ pub fn equations<'r>(
             }
         };
         let ty = type_of_value(cx, scope, &read)?;
-        let equation = Value::TypeCon(eq, cx.region().run(vec![ty, read, term]));
+        let equation =
+            lus_core::make::type_con_value(cx, eq, cx.region().run(vec![ty, read, term]));
         found.push((read, equation, proof));
     }
     Ok(found)
@@ -2226,7 +2290,7 @@ fn reads_in<'r>(
             [Elim::App(args)] => args.to_vec(),
             _ => Vec::new(),
         },
-        Value::Ctor(_, args) | Value::TypeCon(_, args) => args.to_vec(),
+        Value::Ctor(_, args, ..) | Value::TypeCon(_, args, ..) => args.to_vec(),
         _ => Vec::new(),
     };
     for arg in args {
@@ -2247,7 +2311,7 @@ fn of_a_content<'r>(
     let [element, list] = args else {
         return Ok(false);
     };
-    if matches!(force_at(cx, *element, 0)?, Value::TypeCon(id, _) if id == names.content) {
+    if matches!(force_at(cx, *element, 0)?, Value::TypeCon(id, _, ..) if id == names.content) {
         return Ok(true);
     }
     Ok(call_of(cx, list, names.set_nth)?.is_some())
@@ -2507,7 +2571,10 @@ fn decision_of<'r>(
             nesting: 0,
         };
         let eq_nat = run.scope.names.eq_nat;
-        run.value(Term::global(eq_nat), &[*left, *right])?
+        {
+            let made = lus_core::make::global(run.cx, eq_nat);
+            run.value(made, &[*left, *right])
+        }?
     };
     let branches = decision_branches(cx, scope, &decision)?;
     Ok((decision, branches))
@@ -2531,7 +2598,7 @@ fn under_split<'r, T>(
     let hypothesis = split_hypothesis(cx, scope, left, right, holds)?;
     under(cx, scope, hypothesis, |cx, scope| {
         let field = Value::var(Lvl(scope.depth().0.saturating_sub(1)));
-        let matched = branch.equation(cx.region(), &decision, field);
+        let matched = branch.equation(cx, &decision, field);
         under(cx, scope, matched, inside)
     })
 }
@@ -2550,9 +2617,14 @@ struct DecisionBranch<'r> {
 
 impl<'r> DecisionBranch<'r> {
     /// `Equal(Decision(P), scrutinee, .C(field))`: the hypothesis of the branch.
-    fn equation(&self, region: &'r Region, scrutinee: &Value<'r>, field: Value<'r>) -> Value<'r> {
-        let taken = Value::Ctor(self.ctor, region.run(vec![self.of, field]));
-        Value::TypeCon(self.eq, region.run(vec![self.decision, *scrutinee, taken]))
+    fn equation(&self, cx: &Cx<'r>, scrutinee: &Value<'r>, field: Value<'r>) -> Value<'r> {
+        let region = cx.region();
+        let taken = lus_core::make::ctor_value(cx, self.ctor, region.run(vec![self.of, field]));
+        lus_core::make::type_con_value(
+            cx,
+            self.eq,
+            region.run(vec![self.decision, *scrutinee, taken]),
+        )
     }
 }
 
@@ -2565,7 +2637,7 @@ fn decision_branches<'r>(
 ) -> Result<[DecisionBranch<'r>; 2], CoreError> {
     let ty = type_of_value(cx, scope, decision)?;
     let ty = force_at(cx, ty, 0)?;
-    let Value::TypeCon(dec, args) = &ty else {
+    let Value::TypeCon(dec, args, ..) = &ty else {
         return Err(CoreError::Malformed);
     };
     let [of] = args.as_ref() else {
@@ -2624,7 +2696,7 @@ fn decision_match<'r>(
 ) -> Result<TermId, CoreError> {
     let decision = eval_at(cx, scope.locals.env(), scrutinee, 0)?;
     let dec = match &branches[0].decision {
-        Value::TypeCon(dec, _) => *dec,
+        Value::TypeCon(dec, _, ..) => *dec,
         _ => return Err(CoreError::Malformed),
     };
     let depth = scope.depth();
@@ -2635,7 +2707,7 @@ fn decision_match<'r>(
     let mut made = Vec::with_capacity(2);
     for (branch, body) in branches.iter().zip([yes, no]) {
         // The hypothesis stands under the field.
-        let matched = branch.equation(cx.region(), &decision, Value::var(depth));
+        let matched = branch.equation(cx, &decision, Value::var(depth));
         let ty = quote_at(cx, inner, &matched, QuoteMode::Folded, 0)?;
         let names = cx.store_mut().add_names(&[]);
         let hypotheses =
@@ -2676,7 +2748,7 @@ fn reach_at<'r>(
     let normal = normalize(cx, scope, term)?;
     let reached = match want {
         Some(want) => {
-            matches!(parts(cx, &normal.term, 0)?, Some((Callee::Ctor(id), _)) if id == want)
+            matches!(parts(cx, &normal.term, 0)?, Some((Callee::Ctor(id, _), _)) if id == want)
         }
         None => normal.undecided.is_none(),
     };
@@ -2765,7 +2837,7 @@ pub fn full<'r>(
 ) -> Result<Option<(Value<'r>, TermId)>, CoreError> {
     let names = *scope.names;
     let list_ty = type_of_value(cx, scope, cells)?;
-    let Value::TypeCon(list, args) = force_at(cx, list_ty, 0)? else {
+    let Value::TypeCon(list, args, ..) = force_at(cx, list_ty, 0)? else {
         return Ok(None);
     };
     let [content_ty] = args.as_ref() else {
@@ -2774,7 +2846,7 @@ pub fn full<'r>(
     if list != names.list {
         return Ok(None);
     }
-    let Value::TypeCon(cell, args) = force_at(cx, *content_ty, 0)? else {
+    let Value::TypeCon(cell, args, ..) = force_at(cx, *content_ty, 0)? else {
         return Ok(None);
     };
     let [t] = args.as_ref() else {
@@ -2786,7 +2858,10 @@ pub fn full<'r>(
     let t = quote(cx, scope, t)?;
     let cells = quote(cx, scope, cells)?;
     let index = quote(cx, scope, i)?;
-    let read = app(cx, Term::global(names.content_at), &[t, cells, index]);
+    let read = {
+        let made = lus_core::make::global(cx, names.content_at);
+        app(cx, made, &[t, cells, index])
+    };
     let read = eval_at(cx, scope.locals.env(), read, 0)?;
     full_content(cx, scope, &read)
 }
@@ -2845,7 +2920,7 @@ pub(crate) fn init_value<'r>(
     value: &Value<'r>,
 ) -> Result<Option<Value<'r>>, CoreError> {
     Ok(match parts(cx, value, 0)? {
-        Some((Callee::Ctor(id), args)) if id == names.init => match args.as_slice() {
+        Some((Callee::Ctor(id, _), args)) if id == names.init => match args.as_slice() {
             [_, v] => Some(*v),
             _ => None,
         },
@@ -2970,7 +3045,10 @@ fn normal_hypothesis<'r>(
             quote(cx, scope, &left_normal)?,
             steps,
         ];
-        let back = app(cx, Term::global(sym), &args);
+        let back = {
+            let made = lus_core::make::global(cx, sym);
+            app(cx, made, &args)
+        };
         proof = trans(
             cx,
             scope,

@@ -398,7 +398,7 @@ pub fn captures_in_erased<'r>(
     let walked = match walk.cx.store().term(body) {
         // A `type` holds its lambdas in the types of its parameters and of
         // the fields of its constructors, which are no term of the body.
-        Some(Term::TypeCon(former)) => walk.facts_of_former(former),
+        Some(Term::TypeCon(former, ..)) => walk.facts_of_former(former),
         _ => walk.facts_in(body, 0),
     };
     let errors = walk.errors;
@@ -880,8 +880,8 @@ impl<'a, 'r> Walk<'a, 'r> {
             // A constructor with no field, a type former, a literal, a
             // decided hole (its goal is a type, an erased position): nothing
             // to count.
-            Term::TypeCon(_)
-            | Term::Ctor(_)
+            Term::TypeCon(_, ..)
+            | Term::Ctor(_, ..)
             | Term::Nat(_)
             | Term::Integer(..)
             | Term::Str(_)
@@ -1380,7 +1380,7 @@ impl<'a, 'r> Walk<'a, 'r> {
             Base::Global(id) => {
                 let declared = self.cx.signature().global(id).ok_or(CoreError::BadId)?.ty;
                 let ty = eval_at(self.cx, &Env::empty(), declared, rec)?;
-                let head = self.cx.store_mut().add(Term::global(id), Origin::CHECKER);
+                let head = crate::make::add_global(self.cx, id, Origin::CHECKER);
                 let value = eval_at(self.cx, &Env::empty(), head, rec)?;
                 (Class::Many, value, ty)
             }
@@ -1506,7 +1506,7 @@ impl<'a, 'r> Walk<'a, 'r> {
             self.see_call(term, fun, typed, rec)?;
             return Ok(Flow::Normal);
         }
-        let builds = matches!(self.cx.store().term(fun), Some(Term::Ctor(_)));
+        let builds = matches!(self.cx.store().term(fun), Some(Term::Ctor(_, ..)));
         let ty = type_of_at(self.cx, self.levels, &mut self.locals, fun, rec)?;
         let env = *self.locals.env();
         let mut values = Vec::with_capacity(args.len());
@@ -1644,7 +1644,12 @@ impl<'a, 'r> Walk<'a, 'r> {
         rec: u32,
     ) -> Result<Option<(PiClass, Value<'r>)>, CoreError> {
         let head = self.cx.store().term(fun).ok_or(CoreError::BadId)?;
-        if !self.watches() || matches!(head, Term::Fix(_) | Term::Ctor(_) | Term::TypeCon(_)) {
+        if !self.watches()
+            || matches!(
+                head,
+                Term::Fix(_) | Term::Ctor(_, ..) | Term::TypeCon(_, ..)
+            )
+        {
             return Ok(None);
         }
         let ty = type_of_at(self.cx, self.levels, &mut self.locals, fun, rec)?;
@@ -1761,7 +1766,7 @@ impl<'a, 'r> Walk<'a, 'r> {
         Ok(Some(
             match self.cx.store().term(fun).ok_or(CoreError::BadId)? {
                 Term::Fix(_) => return Ok(None),
-                Term::Ctor(_) | Term::TypeCon(_) => Runs::Nothing,
+                Term::Ctor(_, ..) | Term::TypeCon(_, ..) => Runs::Nothing,
                 Term::Global(id, ..)
                     if builtins.globals(Known::INSTRUCTIONS).contains(&Some(id))
                         || builtins
@@ -1876,7 +1881,7 @@ impl<'a, 'r> Walk<'a, 'r> {
             Value::Rigid(Head::Global(id, ..), _) => {
                 builtins.global(Known::MemoryAccess) == Some(id)
             }
-            Value::TypeCon(id, _) => builtins.type_con(Known::PreludeFull) == Some(id),
+            Value::TypeCon(id, _, ..) => builtins.type_con(Known::PreludeFull) == Some(id),
             _ => false,
         })
     }
@@ -2308,13 +2313,13 @@ impl<'a, 'r> Walk<'a, 'r> {
     ) -> Result<Option<TelescopeId>, CoreError> {
         match force_at(self.cx, *ty, rec)? {
             Value::TupleTy(closure, _) => Ok(Some(closure.telescope)),
-            Value::TypeCon(id, _) => {
+            Value::TypeCon(id, _, ..) => {
                 let decl = self.cx.signature().type_con(id).ok_or(CoreError::BadId)?;
                 let [only] = decl.ctors.as_slice() else {
                     return Ok(None);
                 };
                 let ctor = *self.cx.signature().ctor(*only).ok_or(CoreError::BadId)?;
-                Ok(Some(ctor.fields))
+                Ok(Some(ctor.own_fields))
             }
             _ => Ok(None),
         }
@@ -2440,7 +2445,9 @@ impl<'a, 'r> Walk<'a, 'r> {
             }
             // A `Device`, whatever its address and its part: a register
             // does not end (`lang.md` 4.2).
-            Value::TypeCon(id, _) if Some(id) == builtins.type_con(Known::DeviceDevice) => Ok(true),
+            Value::TypeCon(id, _, ..) if Some(id) == builtins.type_con(Known::DeviceDevice) => {
+                Ok(true)
+            }
             // The `Blocking` of the first thread ends with the thread
             // (`lang.md` 4.2).
             Value::Rigid(Head::Global(id, ..), spine)
@@ -2471,7 +2478,7 @@ impl<'a, 'r> Walk<'a, 'r> {
                         if Some(id) == builtins.global(Known::InvariantFirst) && spine.is_empty()
                 ) && matches!(
                     bound,
-                    Value::Ctor(ctor, _) if Some(ctor) == builtins.ctor(Known::InvariantBoundTop)
+                    Value::Ctor(ctor, _, ..) if Some(ctor) == builtins.ctor(Known::InvariantBoundTop)
                 ))
             }
             forced @ Value::TupleTy(..) => {
@@ -2497,7 +2504,7 @@ impl<'a, 'r> Walk<'a, 'r> {
         let Some(future) = self.cx.signature().builtins().type_con(Known::DriverFuture) else {
             return Ok(false);
         };
-        Ok(matches!(force_at(self.cx, *ty, rec)?, Value::TypeCon(id, _) if id == future))
+        Ok(matches!(force_at(self.cx, *ty, rec)?, Value::TypeCon(id, _, ..) if id == future))
     }
 
     /// The cell of static memory of a token of type `ty` that `main` may
@@ -2546,7 +2553,7 @@ impl<'a, 'r> Walk<'a, 'r> {
                 };
                 let empty = matches!(
                     force_at(self.cx, *content, rec)?,
-                    Value::Ctor(ctor, _) if Some(ctor) == builtins.ctor(Known::PreludeContentUninitialized)
+                    Value::Ctor(ctor, _, ..) if Some(ctor) == builtins.ctor(Known::PreludeContentUninitialized)
                 );
                 if empty {
                     return Ok(None);
@@ -3107,7 +3114,7 @@ impl<'a, 'r> Walk<'a, 'r> {
             .signature()
             .type_con(former)
             .ok_or(CoreError::BadId)?;
-        let (params, indices, ctors) = (decl.params, decl.indices, decl.ctors.clone());
+        let (params, indices, ctors) = (decl.own_params, decl.own_indices, decl.ctors.clone());
         let here = self.locals.len();
         let origin = Origin::CHECKER;
         let walked = (|| {
@@ -3121,7 +3128,7 @@ impl<'a, 'r> Walk<'a, 'r> {
                     .signature()
                     .ctor(ctor)
                     .ok_or(CoreError::BadId)?
-                    .fields;
+                    .own_fields;
                 self.open_types(fields, origin, 0)?;
                 self.shrink(opened);
             }
@@ -3138,8 +3145,8 @@ impl<'a, 'r> Walk<'a, 'r> {
         match node {
             Term::Var(_)
             | Term::Global(..)
-            | Term::TypeCon(_)
-            | Term::Ctor(_)
+            | Term::TypeCon(_, ..)
+            | Term::Ctor(_, ..)
             | Term::Meta(_)
             | Term::Sort(..)
             | Term::Nat(_)
@@ -3297,7 +3304,7 @@ impl<'a, 'r> Walk<'a, 'r> {
     fn head_of(&self, ty: &Value<'r>) -> Option<Datum> {
         match ty {
             Value::Rigid(Head::Global(id, ..), _) => Some(Datum::Global(*id)),
-            Value::TypeCon(id, _) => Some(Datum::TypeCon(*id)),
+            Value::TypeCon(id, _, ..) => Some(Datum::TypeCon(*id)),
             Value::Rigid(Head::Var(level), _) => {
                 let slot = self.slots.get(level.0 as usize)?;
                 Some(Datum::Name(slot.name))
@@ -3372,12 +3379,12 @@ impl<'a, 'r> Walk<'a, 'r> {
         }
         let (mut env, telescope) = match force_at(self.cx, *ty, rec)? {
             Value::TupleTy(closure, _) => (closure.env, closure.telescope),
-            Value::TypeCon(id, args) => {
+            Value::TypeCon(id, args, levels) => {
                 let decl = self.cx.signature().type_con(id).ok_or(CoreError::BadId)?;
                 let [only] = decl.ctors.as_slice() else {
                     return Ok(());
                 };
-                let params = self.cx.store().telescope_len(decl.params) as usize;
+                let params = self.cx.store().telescope_len(decl.own_params) as usize;
                 let ctor = *self.cx.signature().ctor(*only).ok_or(CoreError::BadId)?;
                 let Some(given) = args.get(..params) else {
                     return Ok(());
@@ -3388,8 +3395,9 @@ impl<'a, 'r> Walk<'a, 'r> {
                     return Ok(());
                 }
                 (
-                    Env::empty().extend(self.cx.region(), given.iter().cloned()),
-                    ctor.fields,
+                    crate::eval::former_env(self.cx, id, levels)
+                        .extend(self.cx.region(), given.iter().cloned()),
+                    ctor.own_fields,
                 )
             }
             _ => return Ok(()),
@@ -4227,7 +4235,7 @@ impl<'a, 'r> Walk<'a, 'r> {
             }
             // A type whose other constructors are never built is the one
             // that is: there is nothing to tell apart (`lang.md` 5).
-            if let Value::TypeCon(id, args) = force_at(self.cx, ty, rec)?
+            if let Value::TypeCon(id, args, ..) = force_at(self.cx, ty, rec)?
                 && crate::layout::built_alone(self.cx, id, &args, depth.0)?.is_some()
             {
                 return Ok(false);
@@ -4238,7 +4246,7 @@ impl<'a, 'r> Walk<'a, 'r> {
         }
         // A type of several constructors that needs no tag is its fields
         // alone, at offset 0 (`lang.md` 3.3, section 5).
-        let Value::TypeCon(id, args) = force_at(self.cx, ty, rec)? else {
+        let Value::TypeCon(id, args, ..) = force_at(self.cx, ty, rec)? else {
             return Ok(false);
         };
         let several = self
@@ -4263,7 +4271,7 @@ impl<'a, 'r> Walk<'a, 'r> {
             .signature()
             .ctor(ctor)
             .ok_or(CoreError::BadId)?
-            .fields;
+            .own_fields;
         let declared = self
             .cx
             .store()

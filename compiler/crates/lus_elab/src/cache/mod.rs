@@ -43,7 +43,7 @@ use crate::top::Elaboration;
 
 /// The version of the bytes of what the cache keeps. It is part of the
 /// identity of the compiler, which names the store, so no row repeats it.
-const VERSION: u32 = 22;
+const VERSION: u32 = 24;
 
 /// Whether two verdicts of the kernel, each in its bytes with the map that
 /// moves its ids into one run, say the same of that run.
@@ -167,9 +167,11 @@ fn entry_refs(entry: &mut Entry) -> Vec<&mut Ref> {
         refs.push(from);
         refs.push(to);
     }
+    entry.notes.refs(&mut refs);
     for made in &mut entry.types {
         refs.push(&mut made.level);
-        if let Some(former) = &mut made.former {
+        if let Some((global, former)) = &mut made.former {
+            refs.push(global);
             former.refs(&mut refs);
         }
     }
@@ -243,7 +245,9 @@ fn difference(would: &Would, kept: &Kept, held: &[u8], bound: &[Entity]) -> Opti
         ("body", was.body == made.body && was.ty == made.ty),
         (
             "levels",
-            was.levels == made.levels && same(&was.edges, &made.edges),
+            was.levels == made.levels
+                && same(&was.edges, &made.edges)
+                && same(&was.notes, &made.notes),
         ),
         // What the passes found, and not what they read: the reads are
         // what a later run checks, and two runs may note them otherwise.
@@ -376,9 +380,9 @@ fn open_entry(bytes: &[u8]) -> Option<Entry> {
 }
 
 /// A constraint between two levels as an entry keeps it: the lower level,
-/// the higher, whether it is strict, and the place of the statement it came
-/// from, if any.
-type KeptEdge = (Ref, Ref, bool, Option<(u32, u32)>);
+/// the higher, how many steps the higher is above, and the place of the
+/// statement it came from, if any.
+type KeptEdge = (Ref, Ref, u32, Option<(u32, u32)>);
 
 /// What an entry holds: the terms of a body or of a statement, in slots,
 /// and what the statement made.
@@ -392,6 +396,8 @@ pub(crate) struct Entry {
     ty: Option<u32>,
     levels: u32,
     edges: Vec<KeptEdge>,
+    /// The marks, inner levels and links the statement noted.
+    notes: NotesOut,
     passes: Option<Passes>,
     types: Vec<TypeOut>,
     ctors: Vec<CtorOut>,
@@ -409,6 +415,7 @@ lus_image::image_struct!(Entry {
     ty,
     levels,
     edges,
+    notes,
     passes,
     types,
     ctors,
@@ -1645,24 +1652,43 @@ lus_image::image_struct!(MarksOut {
 });
 
 /// A scheme of levels (`lus_core::instance::Scheme`) with its levels by
-/// reference, and whether a mention of its global stands at new levels at
-/// each typing rather than at the instance it writes.
+/// reference.
 #[derive(Clone, Debug)]
 pub(crate) struct SchemeOut {
     own: Vec<Ref>,
-    edges: Vec<(Ref, Ref, bool)>,
-    fresh: bool,
+    edges: Vec<(Ref, Ref, u32)>,
+    /// The own levels a field of a `type` names.
+    kept: Vec<Ref>,
+    inner: Vec<Ref>,
+    mark: Option<Ref>,
+    within: Vec<(Ref, Ref, u32)>,
+    aliases: Vec<(Vec<Ref>, Ref)>,
 }
 
-lus_image::image_struct!(SchemeOut { own, edges, fresh });
+lus_image::image_struct!(SchemeOut {
+    own,
+    edges,
+    kept,
+    inner,
+    mark,
+    within,
+    aliases
+});
 
 impl SchemeOut {
     /// Every reference it holds, to change.
     fn refs<'a>(&'a mut self, refs: &mut Vec<&'a mut Ref>) {
         refs.extend(self.own.iter_mut());
-        for (from, to, _) in &mut self.edges {
+        refs.extend(self.kept.iter_mut());
+        for (from, to, _) in self.edges.iter_mut().chain(self.within.iter_mut()) {
             refs.push(from);
             refs.push(to);
+        }
+        refs.extend(self.inner.iter_mut());
+        refs.extend(self.mark.as_mut());
+        for (path, stands) in &mut self.aliases {
+            refs.extend(path.iter_mut());
+            refs.push(stands);
         }
     }
 
@@ -1673,22 +1699,31 @@ impl SchemeOut {
         starts: [u32; 4],
         limits: [u32; 4],
     ) -> Option<lus_core::instance::Scheme> {
-        let id = |reference| resolved(binding, starts, limits, reference);
-        let mut edges = Vec::with_capacity(self.edges.len());
-        for (from, to, strict) in &self.edges {
-            edges.push((LevelId::new(id(from)?), LevelId::new(id(to)?), *strict));
+        let level =
+            |reference: &Ref| resolved(binding, starts, limits, reference).map(LevelId::new);
+        let levels = |list: &[Ref]| list.iter().map(level).collect::<Option<Vec<LevelId>>>();
+        let edges = |list: &[(Ref, Ref, u32)]| -> Option<Vec<(LevelId, LevelId, u32)>> {
+            let mut out = Vec::with_capacity(list.len());
+            for (from, to, steps) in list {
+                out.push((level(from)?, level(to)?, *steps));
+            }
+            Some(out)
+        };
+        let mut aliases = Vec::with_capacity(self.aliases.len());
+        for (path, stands) in &self.aliases {
+            aliases.push((levels(path)?, level(stands)?));
         }
         Some(lus_core::instance::Scheme {
-            own: self
-                .own
-                .iter()
-                .map(|level| id(level).map(LevelId::new))
-                .collect::<Option<_>>()?,
-            edges,
-            mention: match self.fresh {
-                true => lus_core::instance::Mention::Fresh,
-                false => lus_core::instance::Mention::Instance,
+            own: levels(&self.own)?,
+            edges: edges(&self.edges)?,
+            kept: levels(&self.kept)?,
+            inner: levels(&self.inner)?,
+            mark: match &self.mark {
+                Some(mark) => Some(level(mark)?),
+                None => None,
             },
+            within: edges(&self.within)?,
+            aliases,
         })
     }
 
@@ -1697,24 +1732,217 @@ impl SchemeOut {
         scheme: &lus_core::instance::Scheme,
         reference: &mut dyn FnMut(Outside) -> Option<Ref>,
     ) -> Option<SchemeOut> {
-        let mut edges = Vec::with_capacity(scheme.edges.len());
-        for &(from, to, strict) in &scheme.edges {
-            edges.push((
-                reference(Outside::Level(from))?,
-                reference(Outside::Level(to))?,
-                strict,
+        let own = level_refs(&scheme.own, reference)?;
+        let kept = level_refs(&scheme.kept, reference)?;
+        let inner = level_refs(&scheme.inner, reference)?;
+        let edges_out = edge_refs(&scheme.edges, reference)?;
+        let within = edge_refs(&scheme.within, reference)?;
+        let mark = match scheme.mark {
+            Some(mark) => Some(reference(Outside::Level(mark))?),
+            None => None,
+        };
+        let mut aliases = Vec::with_capacity(scheme.aliases.len());
+        for (path, stands) in &scheme.aliases {
+            aliases.push((
+                level_refs(path, reference)?,
+                reference(Outside::Level(*stands))?,
             ));
         }
         Some(SchemeOut {
-            own: scheme
-                .own
-                .iter()
-                .map(|level| reference(Outside::Level(*level)))
-                .collect::<Option<_>>()?,
-            edges,
-            fresh: scheme.mention == lus_core::instance::Mention::Fresh,
+            own,
+            edges: edges_out,
+            kept,
+            inner,
+            mark,
+            within,
+            aliases,
         })
     }
+}
+
+/// What a statement noted in the level graph besides its constraints
+/// (`lus_core::level::Notes`), by reference: a level of the instance of a
+/// mark that is an inner level is the level of the body and the mark it is
+/// read at.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct NotesOut {
+    marks: Vec<MarkOut>,
+    inners: Vec<(Ref, Ref, Ref)>,
+    links: Vec<(Ref, Ref)>,
+}
+
+lus_image::image_struct!(NotesOut {
+    marks,
+    inners,
+    links
+});
+
+/// A mark and the mention it marks (`lus_core::level::Marked`), by
+/// reference.
+#[derive(Clone, Debug)]
+pub(crate) struct MarkOut {
+    mark: Ref,
+    global: Ref,
+    levels: Vec<(Ref, Option<Ref>)>,
+    written_by: Option<Ref>,
+    inner_of: Option<(Ref, Ref)>,
+}
+
+lus_image::image_struct!(MarkOut {
+    mark,
+    global,
+    levels,
+    written_by,
+    inner_of
+});
+
+impl NotesOut {
+    /// Every reference it holds, to change.
+    fn refs<'a>(&'a mut self, refs: &mut Vec<&'a mut Ref>) {
+        for out in &mut self.marks {
+            refs.push(&mut out.mark);
+            refs.push(&mut out.global);
+            for (level, mark) in &mut out.levels {
+                refs.push(level);
+                refs.extend(mark.as_mut());
+            }
+            refs.extend(out.written_by.as_mut());
+            if let Some((body, mark)) = &mut out.inner_of {
+                refs.push(body);
+                refs.push(mark);
+            }
+        }
+        for (mark, body, level) in &mut self.inners {
+            refs.push(mark);
+            refs.push(body);
+            refs.push(level);
+        }
+        for (one, other) in &mut self.links {
+            refs.push(one);
+            refs.push(other);
+        }
+    }
+
+    /// The notes by reference, as `reference` names what they hold.
+    fn of(
+        notes: &lus_core::level::Notes,
+        cx: &lus_core::eval::Cx<'_>,
+        reference: &mut dyn FnMut(Outside) -> Option<Ref>,
+    ) -> Option<NotesOut> {
+        let mut out = NotesOut::default();
+        for (mark, marked) in &notes.marks {
+            let mut levels = Vec::with_capacity(marked.levels.len());
+            for &level in &marked.levels {
+                levels.push(match cx.inner_parts(level) {
+                    Some((body, at)) => (
+                        reference(Outside::Level(body))?,
+                        Some(reference(Outside::Level(at))?),
+                    ),
+                    None => (reference(Outside::Level(level))?, None),
+                });
+            }
+            out.marks.push(MarkOut {
+                mark: reference(Outside::Level(*mark))?,
+                global: reference(Outside::Global(marked.global))?,
+                levels,
+                written_by: match marked.written_by {
+                    Some(global) => Some(reference(Outside::Global(global))?),
+                    None => None,
+                },
+                inner_of: match marked.inner_of {
+                    Some((body, at)) => Some((
+                        reference(Outside::Level(body))?,
+                        reference(Outside::Level(at))?,
+                    )),
+                    None => None,
+                },
+            });
+        }
+        for &(mark, body, level) in &notes.inners {
+            out.inners.push((
+                reference(Outside::Level(mark))?,
+                reference(Outside::Level(body))?,
+                reference(Outside::Level(level))?,
+            ));
+        }
+        for &(one, other) in &notes.links {
+            out.links.push((
+                reference(Outside::Level(one))?,
+                reference(Outside::Level(other))?,
+            ));
+        }
+        Some(out)
+    }
+
+    /// The notes by the ids of this run.
+    fn resolved(
+        &self,
+        cx: &lus_core::eval::Cx<'_>,
+        binding: &slots::Binding,
+        starts: [u32; 4],
+        limits: [u32; 4],
+    ) -> Option<lus_core::level::Notes> {
+        let id = |reference: &Ref| resolved(binding, starts, limits, reference);
+        let level = |reference: &Ref| id(reference).map(LevelId::new);
+        let mut notes = lus_core::level::Notes::default();
+        for out in &self.marks {
+            let mut levels = Vec::with_capacity(out.levels.len());
+            for (at, mark) in &out.levels {
+                levels.push(match mark {
+                    Some(mark) => cx.inner_level(level(at)?, level(mark)?),
+                    None => level(at)?,
+                });
+            }
+            notes.marks.push((
+                level(&out.mark)?,
+                lus_core::level::Marked {
+                    global: GlobalId::new(id(&out.global)?),
+                    levels,
+                    written_by: match &out.written_by {
+                        Some(global) => Some(GlobalId::new(id(global)?)),
+                        None => None,
+                    },
+                    inner_of: match &out.inner_of {
+                        Some((body, mark)) => Some((level(body)?, level(mark)?)),
+                        None => None,
+                    },
+                },
+            ));
+        }
+        for (mark, body, at) in &self.inners {
+            notes.inners.push((level(mark)?, level(body)?, level(at)?));
+        }
+        for (one, other) in &self.links {
+            notes.links.push((level(one)?, level(other)?));
+        }
+        Some(notes)
+    }
+}
+
+/// The levels `list` by reference.
+fn level_refs(
+    list: &[LevelId],
+    reference: &mut dyn FnMut(Outside) -> Option<Ref>,
+) -> Option<Vec<Ref>> {
+    list.iter()
+        .map(|&level| reference(Outside::Level(level)))
+        .collect()
+}
+
+/// The constraints `list`, `(from, to, steps)`, by reference.
+fn edge_refs(
+    list: &[(LevelId, LevelId, u32)],
+    reference: &mut dyn FnMut(Outside) -> Option<Ref>,
+) -> Option<Vec<(Ref, Ref, u32)>> {
+    let mut out = Vec::with_capacity(list.len());
+    for &(from, to, steps) in list {
+        out.push((
+            reference(Outside::Level(from))?,
+            reference(Outside::Level(to))?,
+            steps,
+        ));
+    }
+    Some(out)
 }
 
 /// A shape or what a read finds, with what it names as an entry names it.
@@ -1768,8 +1996,9 @@ pub(crate) struct TypeOut {
     claim: bool,
     of_item: bool,
     is_pub: bool,
-    /// The scheme a mention of it is read under.
-    former: Option<SchemeOut>,
+    /// The scheme a mention of it is read under, and the global of its
+    /// statement, whose scheme it is.
+    former: Option<(Ref, SchemeOut)>,
 }
 
 lus_image::image_struct!(TypeOut {
@@ -1899,6 +2128,7 @@ struct Current {
     /// async functions.
     builtins: lus_core::signature::Builtins,
     edges: u32,
+    notes: lus_core::level::NotesAt,
     had_global: bool,
     machines: usize,
     /// The async function the statement is a part of, or the record of,
@@ -2018,6 +2248,7 @@ impl Statement {
 struct Recording {
     levels: u32,
     edges: u32,
+    notes: lus_core::level::NotesAt,
     globals: u32,
     type_cons: u32,
     ctors: u32,
@@ -2040,7 +2271,8 @@ struct Pending {
     global: GlobalId,
     own_made: bool,
     levels: (u32, u32),
-    edges: Vec<(LevelId, LevelId, bool, Origin)>,
+    edges: Vec<(LevelId, LevelId, u32, Origin)>,
+    notes: lus_core::level::Notes,
     /// What the statement left besides, when it is kept whole.
     whole: Option<WholeHeld>,
     /// The counts the statement ended with, set as it ends.
@@ -2627,6 +2859,7 @@ pub(crate) fn begin_statement(ctx: &mut Ctx<'_, '_>, item: ItemRef, stmt: StmtId
     let starts = counts(ctx);
     let builtins = *ctx.cx().signature().builtins();
     let edges = ctx.levels().edge_count();
+    let notes = ctx.levels().notes_at();
     let had_global = ctx.global_of_item(item).is_some();
     let machines = ctx.machine_count();
     // The fuels of a plain function are in the tree the checker builds for
@@ -2667,6 +2900,7 @@ pub(crate) fn begin_statement(ctx: &mut Ctx<'_, '_>, item: ItemRef, stmt: StmtId
                 base,
                 builtins,
                 edges,
+                notes,
                 had_global,
                 machines,
                 machine,
@@ -3096,18 +3330,21 @@ fn apply_whole(
         outside.push(resolved(binding, starts, limits, reference)?);
     }
     let mut edges = Vec::with_capacity(entry.edges.len());
-    for (from, to, strict, place) in &entry.edges {
+    for (from, to, steps, place) in &entry.edges {
         edges.push((
             resolved(binding, starts, limits, from)?,
             resolved(binding, starts, limits, to)?,
-            *strict,
+            *steps,
             *place,
         ));
     }
     let mut type_levels = Vec::with_capacity(entry.types.len());
     for made in &entry.types {
         let former = match &made.former {
-            Some(former) => Some(former.resolved(binding, starts, limits)?),
+            Some((global, former)) => Some((
+                GlobalId::new(resolved(binding, starts, limits, global)?),
+                former.resolved(binding, starts, limits)?,
+            )),
             None => None,
         };
         type_levels.push((resolved(binding, starts, limits, &made.level)?, former));
@@ -3139,19 +3376,16 @@ fn apply_whole(
     for _ in 0..entry.levels {
         ctx.fresh_level();
     }
-    for (from, to, strict, place) in edges {
+    for (from, to, steps, place) in edges {
         let (from, to) = (LevelId::new(from), LevelId::new(to));
         let origin = match place {
             Some(place) => place_origin(ctx, place, &tokens, start)?,
             None => Origin::CHECKER,
         };
-        let added = if strict {
-            ctx.levels_mut().add_lt(from, to, origin)
-        } else {
-            ctx.levels_mut().add_le(from, to, origin)
-        };
-        added.ok()?;
+        ctx.levels_mut().add_steps(from, to, steps, origin).ok()?;
     }
+    let notes = entry.notes.resolved(ctx.cx(), binding, starts, limits)?;
+    ctx.levels_mut().take_notes(notes);
     // The piece is read once, each op as it goes into the store.
     let bytes = std::mem::take(&mut entry.piece.0);
     let piece = PieceImage::read(&bytes)?;
@@ -3456,11 +3690,12 @@ fn record_whole(
         .collect();
     let state = ctx.cache()?;
     let current = state.current()?;
-    let (file, span, tokens, edges_at) = (
+    let (file, span, tokens, edges_at, notes_at) = (
         current.file,
         current.span,
         current.tokens.clone(),
         current.edges,
+        current.notes,
     );
     let plain = current
         .machine
@@ -3478,14 +3713,15 @@ fn record_whole(
     let mut recorder = Recorder::new(&mut answers, &[here], &own);
     record_reads(&mut recorder, reads, &[]);
     let parts = recorder.into_parts();
-    let edges: Vec<(LevelId, LevelId, bool, Origin)> = ctx
+    let edges: Vec<(LevelId, LevelId, u32, Origin)> = ctx
         .levels()
         .edges()
         .get(edges_at as usize..)
         .unwrap_or(&[])
         .iter()
-        .map(|edge| (edge.from, edge.to, edge.strict, edge.origin))
+        .map(|edge| (edge.from, edge.to, edge.steps, edge.origin))
         .collect();
+    let notes = ctx.levels().notes_since(notes_at);
     Some(Pending {
         item,
         starts,
@@ -3501,6 +3737,7 @@ fn record_whole(
         own_made: true,
         levels: (starts[Kind::Level as usize], ends[Kind::Level as usize]),
         edges,
+        notes,
         whole: Some(WholeHeld {
             globals,
             knowns,
@@ -3747,6 +3984,7 @@ pub(crate) fn before_body(
     }
     let [globals, type_cons, ctors, levels] = counts(ctx);
     let edges = ctx.levels().edge_count();
+    let notes = ctx.levels().notes_at();
     let state = ctx.cache_mut()?;
     state.bodies += 1;
     let epoch = state.bodies;
@@ -3760,6 +3998,7 @@ pub(crate) fn before_body(
     let recording = Recording {
         levels,
         edges,
+        notes,
         globals,
         type_cons,
         ctors,
@@ -3869,18 +4108,21 @@ fn load(
         outside.push(resolved(binding, starts, limits, reference)?);
     }
     let mut edges = Vec::with_capacity(entry.edges.len());
-    for (from, to, strict, place) in &entry.edges {
+    for (from, to, steps, place) in &entry.edges {
         edges.push((
             resolved(binding, starts, limits, from)?,
             resolved(binding, starts, limits, to)?,
-            *strict,
+            *steps,
             *place,
         ));
     }
     let mut type_levels = Vec::with_capacity(entry.types.len());
     for made in &entry.types {
         let former = match &made.former {
-            Some(former) => Some(former.resolved(binding, starts, limits)?),
+            Some((global, former)) => Some((
+                GlobalId::new(resolved(binding, starts, limits, global)?),
+                former.resolved(binding, starts, limits)?,
+            )),
             None => None,
         };
         type_levels.push((resolved(binding, starts, limits, &made.level)?, former));
@@ -3894,19 +4136,16 @@ fn load(
     for _ in 0..entry.levels {
         ctx.fresh_level();
     }
-    for (from, to, strict, place) in edges {
+    for (from, to, steps, place) in edges {
         let (from, to) = (LevelId::new(from), LevelId::new(to));
         let origin = match place {
             Some(place) => place_origin(ctx, place, &tokens, start)?,
             None => Origin::CHECKER,
         };
-        let added = if strict {
-            ctx.levels_mut().add_lt(from, to, origin)
-        } else {
-            ctx.levels_mut().add_le(from, to, origin)
-        };
-        added.ok()?;
+        ctx.levels_mut().add_steps(from, to, steps, origin).ok()?;
     }
+    let notes = entry.notes.resolved(ctx.cx(), binding, starts, limits)?;
+    ctx.levels_mut().take_notes(notes);
     // The piece is read once, each op as it goes into the store.
     let bytes = std::mem::take(&mut entry.piece.0);
     let piece = PieceImage::read(&bytes)?;
@@ -3978,7 +4217,7 @@ fn make_types(
     entry: &Entry,
     imported: &lus_core::store::portable::Imported,
     (first_type, first_ctor): (u32, u32),
-    levels: &[(u32, Option<lus_core::instance::Scheme>)],
+    levels: &[(u32, Option<(GlobalId, lus_core::instance::Scheme)>)],
 ) -> Option<()> {
     let state = ctx.cache()?;
     let mut syms = Vec::with_capacity(entry.ctors.len());
@@ -3994,9 +4233,9 @@ fn make_types(
             .signature_mut()
             .add_type_con(lus_core::signature::TypeConDecl {
                 name,
-                params: imported.telescope(made.params),
-                indices: imported.telescope(made.indices),
-                level: LevelId::new(*level),
+                own_params: imported.telescope(made.params),
+                own_indices: imported.telescope(made.indices),
+                own_level: LevelId::new(*level),
                 class: made.class,
                 ctors: Vec::new(),
                 tagged: None,
@@ -4011,10 +4250,10 @@ fn make_types(
                 .set_type_con_tagged(id, width)
                 .ok()?;
         }
-        if let Some(former) = former {
+        if let Some((global, former)) = former {
             ctx.cx_mut()
                 .signature_mut()
-                .set_former_scheme(id, former.clone());
+                .set_former_scheme(id, *global, former.clone());
         }
     }
     for (at, made) in entry.ctors.iter().enumerate() {
@@ -4030,8 +4269,8 @@ fn make_types(
             .add_ctor(lus_core::signature::CtorDecl {
                 name,
                 type_con: TypeConId::new(first_type + made.type_con),
-                fields: imported.telescope(made.fields),
-                result_indices: imported.list(made.result, made.result_len),
+                own_fields: imported.telescope(made.fields),
+                own_result_indices: imported.list(made.result, made.result_len),
                 number: 0,
                 visible,
             })
@@ -4335,14 +4574,15 @@ pub(crate) fn after_body(ctx: &mut Ctx<'_, '_>, closed: &mut Table, global: Glob
         .as_ref()
         .map(|(hash, named)| (*hash, recorder.outs(named)));
     let parts = recorder.into_parts();
-    let edges: Vec<(LevelId, LevelId, bool, Origin)> = ctx
+    let edges: Vec<(LevelId, LevelId, u32, Origin)> = ctx
         .levels()
         .edges()
         .get(recording.edges as usize..)
         .unwrap_or(&[])
         .iter()
-        .map(|edge| (edge.from, edge.to, edge.strict, edge.origin))
+        .map(|edge| (edge.from, edge.to, edge.steps, edge.origin))
         .collect();
+    let notes = ctx.levels().notes_since(recording.notes);
     let pending = Pending {
         item,
         starts,
@@ -4358,6 +4598,7 @@ pub(crate) fn after_body(ctx: &mut Ctx<'_, '_>, closed: &mut Table, global: Glob
         own_made,
         levels: (recording.levels, levels),
         edges,
+        notes,
         whole: None,
         ends: None,
         would: None,
@@ -4823,12 +5064,17 @@ fn entry_of(
             }
             return None;
         };
-        type_levels.push(decl.level);
-        type_formers.push(ctx.cx().signature().former_scheme(id).cloned());
+        type_levels.push(decl.own_level);
+        let signature = ctx.cx().signature();
+        type_formers.push(
+            signature
+                .former_global(id)
+                .zip(signature.former_scheme(id).cloned()),
+        );
         types.push(TypeOut {
             name: ctx.text_of(decl.name),
-            params: export.telescope(decl.params).ok()?,
-            indices: export.telescope(decl.indices).ok()?,
+            params: export.telescope(decl.own_params).ok()?,
+            indices: export.telescope(decl.own_indices).ok()?,
             level: Ref::Name(String::new()),
             class: decl.class,
             tagged: decl.tagged,
@@ -4856,9 +5102,9 @@ fn entry_of(
             name: ctx.text_of(decl.name),
             sym: ctx.session().interner.get(found.sym).to_string(),
             type_con,
-            fields: export.telescope(decl.fields).ok()?,
-            result: export.list(decl.result_indices).ok()?,
-            result_len: decl.result_indices.len,
+            fields: export.telescope(decl.own_fields).ok()?,
+            result: export.list(decl.own_result_indices).ok()?,
+            result_len: decl.own_result_indices.len,
             everywhere: decl.visible == lus_core::signature::Visible::Everywhere,
             is_pub: found.is_pub,
         });
@@ -4967,19 +5213,25 @@ fn entry_of(
     let unfolded = recorder.bodies_read();
     copied_names(ctx, &mut recorder, &held_names, &unfolded);
     let mut edges = Vec::with_capacity(pending.edges.len());
-    for ((from, to, strict, _), place) in pending.edges.iter().zip(edge_places) {
+    for ((from, to, steps, _), place) in pending.edges.iter().zip(edge_places) {
         edges.push((
             reference(&mut recorder, ctx, starts, ends, Outside::Level(*from))?,
             reference(&mut recorder, ctx, starts, ends, Outside::Level(*to))?,
-            *strict,
+            *steps,
             place,
         ));
     }
+    let notes = {
+        let cx = ctx.cx();
+        let mut named = |outside| reference(&mut recorder, ctx, starts, ends, outside);
+        NotesOut::of(&pending.notes, cx, &mut named)?
+    };
     for ((made, level), former) in types.iter_mut().zip(type_levels).zip(&type_formers) {
         made.level = reference(&mut recorder, ctx, starts, ends, Outside::Level(level))?;
-        if let Some(former) = former {
+        if let Some((global, former)) = former {
             let mut named = |outside| reference(&mut recorder, ctx, starts, ends, outside);
-            made.former = Some(SchemeOut::of(former, &mut named)?);
+            let global = named(Outside::Global(*global))?;
+            made.former = Some((global, SchemeOut::of(former, &mut named)?));
         }
     }
     let mut whole_out = None;
@@ -5125,6 +5377,7 @@ fn entry_of(
         ty: ty_at,
         levels: pending.levels.1 - pending.levels.0,
         edges,
+        notes,
         passes,
         types,
         ctors,

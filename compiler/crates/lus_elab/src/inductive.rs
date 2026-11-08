@@ -768,10 +768,12 @@ fn fixed_by_indices<'r>(ctx: &Ctx<'_, 'r>, arg: TermId, ix: u32, rec: u32) -> bo
     let store = ctx.cx().store();
     match store.term(arg) {
         Some(Term::Var(found)) => found.0 == ix,
-        Some(Term::App(head, given)) if matches!(store.term(head), Some(Term::Ctor(_))) => store
-            .terms(given)
-            .iter()
-            .any(|one| fixed_by_indices(ctx, *one, ix, rec.saturating_add(1))),
+        Some(Term::App(head, given)) if matches!(store.term(head), Some(Term::Ctor(_, ..))) => {
+            store
+                .terms(given)
+                .iter()
+                .any(|one| fixed_by_indices(ctx, *one, ix, rec.saturating_add(1)))
+        }
         _ => false,
     }
 }
@@ -942,9 +944,9 @@ fn declare<'r>(
     let indices = ctx.cx_mut().store_mut().add_telescope(indices);
     ctx.cx_mut().signature_mut().add_type_con(TypeConDecl {
         name,
-        params,
-        indices,
-        level,
+        own_params: params,
+        own_indices: indices,
+        own_level: level,
         class: class.map(|stated| stated.class),
         claim: class.is_some_and(|stated| stated.claim),
         ctors: Vec::new(),
@@ -974,8 +976,8 @@ fn add_constructors<'r>(
         let id = ctx.cx_mut().signature_mut().add_ctor(CtorDecl {
             name: ctor.name,
             type_con,
-            fields: ctor.fields,
-            result_indices,
+            own_fields: ctor.fields,
+            own_result_indices: result_indices,
             // `add_ctor` gives it its place in the type.
             number: 0,
             visible,
@@ -1027,7 +1029,7 @@ fn value_of<'r>(
     binders: &[Binder],
     origin: Origin,
 ) -> Elab<'r, TermId> {
-    let head = ctx.add(Term::TypeCon(type_con), origin);
+    let head = ctx.add_mention(lus_core::make::Head::Former(type_con), origin);
     if binders.is_empty() {
         return Ok(head);
     }
@@ -1402,7 +1404,7 @@ fn applied_to_scope<'r>(
         };
         args.push(ctx.add(Term::Var(ix), origin));
     }
-    let head = ctx.add(Term::TypeCon(type_con), origin);
+    let head = ctx.add_mention(lus_core::make::Head::Former(type_con), origin);
     let range = ctx.cx_mut().store_mut().add_terms(&args);
     let applied = ctx.add(Term::App(head, range), origin);
     let body = match telescope {
@@ -1573,11 +1575,11 @@ pub fn apply_constructor<'r>(
     let Some(owner) = ctx.cx().signature().type_con(decl.type_con) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
-    let count = ctx.cx().store().telescope_len(owner.params) as usize;
-    let arity = count.saturating_add(ctx.cx().store().telescope_len(owner.indices) as usize);
+    let count = ctx.cx().store().telescope_len(owner.own_params) as usize;
+    let arity = count.saturating_add(ctx.cx().store().telescope_len(owner.own_indices) as usize);
     // The expected type selected this constructor, so the type is that
     // constructor's own and is applied whole.
-    let Value::TypeCon(type_con, values) = ctx.force(expected)? else {
+    let Value::TypeCon(type_con, values, at) = ctx.force(expected)? else {
         return Err(ElabError::Core(CoreError::Malformed));
     };
     if type_con != decl.type_con || values.len() != arity {
@@ -1599,12 +1601,14 @@ pub fn apply_constructor<'r>(
             _ => *param,
         });
     }
-    let env = Env::empty().extend(ctx.cx().region(), forced);
-    let result_indices = ctx.cx().store().terms(decl.result_indices).to_vec();
+    // The fields are read at the levels of the expected type (`lang.md` 1.4).
+    let base = lus_core::eval::former_env(ctx.cx(), type_con, at);
+    let env = base.extend(ctx.cx().region(), forced);
+    let result_indices = ctx.cx().store().terms(decl.own_result_indices).to_vec();
     let binders = Binders {
         results: result_indices.clone(),
         env,
-        telescope: decl.fields,
+        telescope: decl.own_fields,
     };
     // Between choosing the constructor and checking its fields: the indices of the constructor's
     // result meet the indices of the expected type. `refl` against
@@ -1633,7 +1637,14 @@ pub fn apply_constructor<'r>(
         Some(&mut between),
         made,
     )?;
-    let head = ctx.add(Term::Ctor(ctor), origin);
+    // The constructor stands at the instance of its type.
+    let sorts: Vec<TermId> = at
+        .as_slice()
+        .iter()
+        .map(|&level| ctx.add(Term::Sort(level, lus_core::term::SortClass::Any), origin))
+        .collect();
+    let instance = ctx.cx_mut().store_mut().add_terms(&sorts);
+    let head = ctx.add(Term::Ctor(ctor, instance), origin);
     let mut terms = Vec::with_capacity(count.saturating_add(matched.terms.len()));
     for param in &params {
         terms.push(ctx.quote(param)?);
@@ -1658,7 +1669,7 @@ pub fn apply_constructor<'r>(
     for index in &result_indices {
         args.push(ctx.eval_in(&inner, *index)?);
     }
-    let found = Value::TypeCon(type_con, ctx.cx().region().run(args));
+    let found = Value::TypeCon(type_con, ctx.cx().region().run(args), at);
     crate::expr::check_against(ctx, term, &found, expected, origin)
 }
 

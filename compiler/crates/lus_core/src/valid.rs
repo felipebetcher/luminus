@@ -44,13 +44,13 @@ use crate::class::{Class4, Locals, class_of};
 use crate::conv::{ConvAt, ConvMode, NoSolving, convert_at};
 use crate::count;
 use crate::error::{CoreError, MAX_DEPTH};
-use crate::eval::{Cx, Unfolding, apply, eval_at, force_at, force_at_with, global_value};
+use crate::eval::{Cx, Unfolding, apply, eval_at, force_at, force_at_with};
 use crate::ids::{Lvl, Name, Origin, TypeConId};
 use crate::integer::{Integer, integer_at};
 use crate::level::LevelGraph;
 use crate::library::Known;
 use crate::nat::BigUint;
-use crate::term::{Binder, Term, Written};
+use crate::term::{Binder, Written};
 use crate::value::{Elim, Env, Head, Spine, Value};
 
 /// The most runs a layout or a list of bytes is read as. A type or a list
@@ -240,7 +240,7 @@ pub fn valid_of<'r>(
     let Some(former) = cx.signature().builtins().type_con(Known::BytesValid) else {
         return Ok(None);
     };
-    let Value::TypeCon(id, args) = force_at(cx, *ty, rec)? else {
+    let Value::TypeCon(id, args, ..) = force_at(cx, *ty, rec)? else {
         return Ok(None);
     };
     if id != former {
@@ -270,7 +270,11 @@ pub fn kept_goal<'r>(
         return Ok(None);
     };
     let args = vec![*ty, *bytes, *part];
-    Ok(Some(Value::TypeCon(former, cx.region().run(args))))
+    Ok(Some(crate::make::type_con_value(
+        cx,
+        former,
+        cx.region().run(args),
+    )))
 }
 
 /// Whether `bytes` is a value of the type `ty`. Both stand under `locals`.
@@ -857,7 +861,7 @@ impl<'r> Walk<'_, 'r> {
                 let binders = binders.ok_or(CoreError::BadId)?.to_vec();
                 self.fields(cx, &binders, closure.env, next)
             }
-            Value::TypeCon(id, args) => self.former(cx, *id, args, forced, next),
+            Value::TypeCon(id, args, ..) => self.former(cx, *id, args, forced, next),
             Value::Array(parts) => self.array(cx, parts.0, &parts.1, forced, next),
             Value::Rigid(Head::Global(id, ..), spine) => {
                 let args: &[Value] = match spine.as_slice() {
@@ -901,7 +905,7 @@ impl<'r> Walk<'_, 'r> {
     ) -> Result<Laid<'r>, CoreError> {
         let length = match force_at(cx, *length, rec)? {
             Value::Nat(number) => u64::try_from(&*number).ok(),
-            Value::Ctor(id, args)
+            Value::Ctor(id, args, ..)
                 if cx.signature().builtins().ctor(Known::PreludeNaturalZero) == Some(id)
                     && args.is_empty() =>
             {
@@ -993,7 +997,7 @@ impl<'r> Walk<'_, 'r> {
             }
         }
         let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
-        let params = cx.store().telescope_len(decl.params) as usize;
+        let params = cx.store().telescope_len(decl.own_params) as usize;
         let ctors = decl.ctors.clone();
         let Some(given) = args.get(..params) else {
             return self.open(whole);
@@ -1001,7 +1005,13 @@ impl<'r> Walk<'_, 'r> {
         if ctors.is_empty() {
             return self.open(whole);
         }
-        let env = Env::empty().extend(cx.region(), given.iter().cloned());
+        // The fields at the levels of the mention (`lang.md` 1.4).
+        let levels = match whole {
+            Value::TypeCon(_, _, levels) => levels,
+            _ => crate::value::Levels::empty(),
+        };
+        let env =
+            crate::eval::former_env(cx, id, levels).extend(cx.region(), given.iter().cloned());
         self.formers.push(id);
         let mut records = Vec::with_capacity(ctors.len());
         for ctor in &ctors {
@@ -1289,10 +1299,17 @@ impl<'r> Judge<'_, 'r> {
         ) {
             (Some(content), Some(byte)) => {
                 let byte = Value::Rigid(
-                    Head::Global(byte, crate::region::Thin::empty()),
+                    Head::Global(
+                        byte,
+                        crate::make::levels(self.cx, crate::make::Owner::Global(byte)),
+                    ),
                     Spine::new(),
                 );
-                Some(Value::TypeCon(content, self.cx.region().run(vec![byte])))
+                Some(crate::make::type_con_value(
+                    self.cx,
+                    content,
+                    self.cx.region().run(vec![byte]),
+                ))
             }
             _ => None,
         };
@@ -1340,10 +1357,7 @@ impl<'r> Judge<'_, 'r> {
         ) else {
             return Ok(None);
         };
-        let length = self
-            .cx
-            .store_mut()
-            .add(Term::global(length), Origin::CHECKER);
+        let length = crate::make::add_global(self.cx, length, Origin::CHECKER);
         let length = eval_at(self.cx, &Env::empty(), length, 0)?;
         let args = vec![*entry, *list];
         Ok(Some(apply(self.cx, length, self.cx.region().run(args))?))
@@ -1431,12 +1445,14 @@ impl<'r> Judge<'_, 'r> {
                 continue;
             }
             match force_at(self.cx, folded, 0)? {
-                Value::Ctor(id, args)
+                Value::Ctor(id, args, ..)
                     if builtins.ctor(Known::PreludeListNil) == Some(id) && args.len() <= 1 =>
                 {
                     return Ok(());
                 }
-                Value::Ctor(id, args) if builtins.ctor(Known::PreludeListPrepend) == Some(id) => {
+                Value::Ctor(id, args, ..)
+                    if builtins.ctor(Known::PreludeListPrepend) == Some(id) =>
+                {
                     let [_, head, tail] = args.as_ref() else {
                         return Err(CoreError::Malformed);
                     };
@@ -1493,10 +1509,12 @@ impl<'r> Judge<'_, 'r> {
         }
         let builtins = *self.cx.signature().builtins();
         match force_at(self.cx, *entry, 0)? {
-            Value::Ctor(id, _) if builtins.ctor(Known::PreludeContentUninitialized) == Some(id) => {
+            Value::Ctor(id, _, ..)
+                if builtins.ctor(Known::PreludeContentUninitialized) == Some(id) =>
+            {
                 Ok(Kind::Uninit)
             }
-            Value::Ctor(id, args)
+            Value::Ctor(id, args, ..)
                 if builtins.ctor(Known::PreludeContentInitialized) == Some(id) =>
             {
                 match args.last() {
@@ -1524,7 +1542,7 @@ impl<'r> Judge<'_, 'r> {
             Some((id, [points, of, piece])) if builtins.global(Known::BytesPiece) == Some(id) => {
                 let piece = match force_at(self.cx, *piece, 0)? {
                     Value::Nat(number) => u64::try_from(&*number).ok(),
-                    Value::Ctor(id, args)
+                    Value::Ctor(id, args, ..)
                         if builtins.ctor(Known::PreludeNaturalZero) == Some(id)
                             && args.is_empty() =>
                     {
@@ -1671,9 +1689,9 @@ impl<'r> Judge<'_, 'r> {
                     return self.field_runs(&binders, env, values, laid.size, from, into, next);
                 }
             }
-            (Value::TypeCon(id, args), Value::Ctor(ctor, values)) => {
+            (Value::TypeCon(id, args, levels), Value::Ctor(ctor, values, ..)) => {
                 let decl = self.cx.signature().type_con(*id).ok_or(CoreError::BadId)?;
-                let params = self.cx.store().telescope_len(decl.params) as usize;
+                let params = self.cx.store().telescope_len(decl.own_params) as usize;
                 let ctors = decl.ctors.clone();
                 let number = ctors.iter().position(|known| known == ctor);
                 let fields = crate::layout::ctor_fields(self.cx, *ctor)?;
@@ -1682,7 +1700,8 @@ impl<'r> Judge<'_, 'r> {
                     && let Some(values) = values.get(params..)
                     && values.len() == fields.len()
                 {
-                    let env = Env::empty().extend(self.cx.region(), given.iter().cloned());
+                    let env = crate::eval::former_env(self.cx, *id, *levels)
+                        .extend(self.cx.region(), given.iter().cloned());
                     let choice = match laid.runs.as_slice() {
                         [only] => match only.need {
                             Need::Tag(choice) | Need::Niche(choice) => {
@@ -1867,7 +1886,7 @@ impl<'r> Judge<'_, 'r> {
                         let count = count.min(*left);
                         let uninit = matches!(
                             force_at(self.cx, *item, 0)?,
-                            Value::Ctor(id, _) if builtins.ctor(Known::PreludeContentUninitialized) == Some(id)
+                            Value::Ctor(id, _, ..) if builtins.ctor(Known::PreludeContentUninitialized) == Some(id)
                         );
                         if uninit {
                             into.push(run(Kind::Uninit, count.saturating_mul(each.size)));
@@ -1895,12 +1914,14 @@ impl<'r> Judge<'_, 'r> {
                 continue;
             }
             match force_at(self.cx, folded, 0)? {
-                Value::Ctor(id, args)
+                Value::Ctor(id, args, ..)
                     if builtins.ctor(Known::PreludeListNil) == Some(id) && args.len() <= 1 =>
                 {
                     return Ok(true);
                 }
-                Value::Ctor(id, args) if builtins.ctor(Known::PreludeListPrepend) == Some(id) => {
+                Value::Ctor(id, args, ..)
+                    if builtins.ctor(Known::PreludeListPrepend) == Some(id) =>
+                {
                     let [_, head, tail] = args.as_ref() else {
                         return Err(CoreError::Malformed);
                     };
@@ -1933,10 +1954,12 @@ impl<'r> Judge<'_, 'r> {
         let builtins = *self.cx.signature().builtins();
         let (elem, each) = cell;
         let kind = match force_at(self.cx, *content, 0)? {
-            Value::Ctor(id, _) if builtins.ctor(Known::PreludeContentUninitialized) == Some(id) => {
+            Value::Ctor(id, _, ..)
+                if builtins.ctor(Known::PreludeContentUninitialized) == Some(id) =>
+            {
                 Kind::Uninit
             }
-            Value::Ctor(id, args)
+            Value::Ctor(id, args, ..)
                 if builtins.ctor(Known::PreludeContentInitialized) == Some(id) =>
             {
                 match args.last() {
@@ -2324,7 +2347,7 @@ impl<'r> Judge<'_, 'r> {
         ) {
             (Some(size), _) => Some(Value::Nat(self.cx.region().nat(size.into()))),
             (None, Some(size)) if target.outer => {
-                let size = global_value(self.cx, size, crate::value::Levels::empty())?;
+                let size = crate::make::global_value(self.cx, size)?;
                 Some(apply(self.cx, size, self.cx.region().run(vec![target.ty]))?)
             }
             _ => None,

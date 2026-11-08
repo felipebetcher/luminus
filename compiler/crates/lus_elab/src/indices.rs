@@ -94,7 +94,7 @@ fn collect<'r>(
         return Ok(());
     }
     let args: Vec<Value> = match &value {
-        Value::TypeCon(_, args) | Value::Ctor(_, args) => args.to_vec(),
+        Value::TypeCon(_, args, ..) | Value::Ctor(_, args, ..) => args.to_vec(),
         Value::Tuple(_, fields) => fields.to_vec(),
         Value::Rigid(Head::Global(..), spine) => match spine.as_slice() {
             [Elim::App(args)] => args.to_vec(),
@@ -117,7 +117,7 @@ fn built<'r>(ctx: &mut Ctx<'_, 'r>, value: &Value<'r>) -> Elab<'r, Option<Part<'
             [Elim::App(args)] => call_type(ctx, *id, args)?,
             _ => None,
         },
-        Value::Ctor(id, args) if recursive_ctor(ctx, *id)? => ctor_type(ctx, *id, args),
+        Value::Ctor(id, args, ..) if recursive_ctor(ctx, *id)? => ctor_type(ctx, *id, args),
         _ => None,
     };
     let Some(ty) = ty else {
@@ -154,7 +154,7 @@ fn call_type<'r>(
     // built over a smaller one, a `List` or a `Natural`. A call that gives a
     // type, or a value of any other type, is no index.
     let result = ctx.close(&closure, args)?;
-    let Value::TypeCon(own, _) = ctx.force(&result)? else {
+    let Value::TypeCon(own, _, ..) = ctx.force(&result)? else {
         return Ok(None);
     };
     let ctors = ctx
@@ -176,9 +176,10 @@ fn call_type<'r>(
 fn ctor_type<'r>(ctx: &Ctx<'_, 'r>, id: CtorId, args: &[Value<'r>]) -> Option<Value<'r>> {
     let cx = ctx.cx();
     let own = cx.signature().ctor(id)?.type_con;
-    let params = cx.signature().type_con(own)?.params;
+    let params = cx.signature().type_con(own)?.own_params;
     let count = cx.store().telescope_len(params) as usize;
-    Some(Value::TypeCon(
+    Some(lus_core::make::type_con_value(
+        ctx.cx(),
         own,
         ctx.cx().region().run_of(args.get(..count)?),
     ))
@@ -208,10 +209,10 @@ fn recursive_ctor<'r>(ctx: &Ctx<'_, 'r>, id: CtorId) -> Elab<'r, bool> {
         return Ok(false);
     };
     let own = decl.type_con;
-    let Some(params) = cx.signature().type_con(own).map(|ty| ty.params) else {
+    let Some(params) = cx.signature().type_con(own).map(|ty| ty.own_params) else {
         return Ok(false);
     };
-    let Some(fields) = cx.store().telescope(decl.fields) else {
+    let Some(fields) = cx.store().telescope(decl.own_fields) else {
         return Ok(false);
     };
     let fields = fields.to_vec();
@@ -226,7 +227,7 @@ fn recursive_ctor<'r>(ctx: &Ctx<'_, 'r>, id: CtorId) -> Elab<'r, bool> {
         let Ok(ty) = ctx.eval_in(&env, field.ty) else {
             continue;
         };
-        if matches!(ctx.force(&ty), Ok(Value::TypeCon(found, _)) if found == own) {
+        if matches!(ctx.force(&ty), Ok(Value::TypeCon(found, _, ..)) if found == own) {
             return Ok(true);
         }
         env = env.push(ctx.cx().region(), Value::var(Lvl(env.len())));

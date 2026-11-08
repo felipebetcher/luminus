@@ -91,8 +91,8 @@ fn check_item<'r>(
             continue;
         };
         let mut mentioned = Mentioned::default();
-        mentioned.telescope(ctx, decl.fields);
-        for index in ctx.cx().store().terms(decl.result_indices) {
+        mentioned.telescope(ctx, decl.own_fields);
+        for index in ctx.cx().store().terms(decl.own_result_indices) {
             mentioned.term(ctx, *index);
         }
         if let Some(private) = mentioned.first_private(ctx, owners, item) {
@@ -185,7 +185,7 @@ impl Mentioned {
                         self.globals.push(global);
                     }
                 }
-                Term::TypeCon(type_con) => {
+                Term::TypeCon(type_con, ..) => {
                     if self.seen_types.insert(type_con) {
                         self.types.push(type_con);
                     }

@@ -1,0 +1,46 @@
+// The proof by recursion unfolds `all` at the levels it stands at, and the
+// recursive call it meets solves a hole of `tails`. The solution names
+// `all` at those levels, never at its own.
+Wrap = type (A: Type) {
+    Wrap(value: A),
+};
+
+unwrap = function (A: Type = _, m: Wrap(A)) -> A {
+    match m {
+        .Wrap(value) { value }
+    }
+};
+
+all = function (A: Type = _, l: List(Wrap(A))) -> List(A) {
+    match l {
+        .Nil { .Nil }
+        .Prepend(first, r) { .Prepend(unwrap(m = first), self(r)) }
+    }
+};
+
+each = function (A: Type = _, x: A, n: Natural) -> List(Wrap(A)) {
+    match n {
+        .Zero { .Nil }
+        .Successor(m) { .Prepend(.Wrap(value = x), self(x, m)) }
+    }
+};
+
+same = function (A: Type = _, x: A, n: Natural) -> List(A) {
+    match n {
+        .Zero { .Nil }
+        .Successor(m) { .Prepend(x, self(x, m)) }
+    }
+};
+
+tails = function (A: Type = _, h: A = _, xs: List(A) = _, ys: List(A) = _, e: xs == ys) -> List.Prepend(h, xs) == List.Prepend(h, ys) {
+    match e {
+        .Reflexivity { .Reflexivity }
+    }
+};
+
+all_each = function (A: Type, x: A, n: Natural) -> all(each(x, n)) == same(x, n) {
+    match n {
+        .Zero { .Reflexivity }
+        .Successor(m) { tails(self(A, x, m)) }
+    }
+};

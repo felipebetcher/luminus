@@ -1,0 +1,21 @@
+// The level of the type `Equal` is read at is bounded from below by the
+// level of `Natural` alone: it is that level.
+one = function () -> u64 {
+    same: Natural == Natural = .Reflexivity;
+    0
+};
+
+// Here by the levels of `Natural` and of `u64`: it is the greatest of them.
+several = function () -> u64 {
+    same: (first: Natural, second: u64) == (first: Natural, second: u64) = .Reflexivity;
+    0
+};
+
+// A level the type of a binder names stays a level of its own: lower, the
+// function would take fewer types.
+pass = function (T: Type) -> Type {
+    T
+};
+
+small = pass(u64);
+big = pass(Type);

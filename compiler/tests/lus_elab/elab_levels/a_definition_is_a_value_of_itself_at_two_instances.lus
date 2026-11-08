@@ -1,0 +1,5 @@
+// `Z` is `X`, so `W` asks `Z` as a value of `Z`: at one level that level
+// would be below itself, and each mention stands at an instance of its own.
+X = Type;
+Z = X;
+W: Z = Z;

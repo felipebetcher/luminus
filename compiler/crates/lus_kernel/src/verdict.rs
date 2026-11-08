@@ -118,8 +118,8 @@ struct Step {
     lower: Node,
     /// The level above.
     upper: Node,
-    /// True for `lower < upper`, false for `lower <= upper`.
-    strict: bool,
+    /// How many levels `upper` is at least above `lower`.
+    steps: u32,
     /// The global whose check asked for it.
     global: GlobalId,
 }
@@ -191,7 +191,7 @@ lus_image::image_struct!(Member {
 lus_image::image_struct!(Step {
     lower,
     upper,
-    strict,
+    steps,
     global
 });
 lus_image::image_tuple!(Node(0: word));
@@ -313,7 +313,7 @@ fn relocate_steps(steps: &[Step], map: &mut dyn Relocate) -> Option<Vec<Step>> {
         moved.push(Step {
             lower: relocate_node(step.lower, map)?,
             upper: relocate_node(step.upper, map)?,
-            strict: step.strict,
+            steps: step.steps,
             global: map.global(step.global)?,
         });
     }
@@ -460,11 +460,7 @@ fn replay(graph: &mut Graph, steps: &[Step], own: &mut BTreeMap<u32, Level>) {
     for step in steps {
         let lower = node_in(graph, step.lower, own);
         let upper = node_in(graph, step.upper, own);
-        if step.strict {
-            graph.less(lower, upper, step.global, Origin::CHECKER);
-        } else {
-            graph.at_most(lower, upper, step.global, Origin::CHECKER);
-        }
+        graph.steps(lower, upper, step.steps, step.global, Origin::CHECKER);
     }
 }
 
@@ -679,7 +675,7 @@ fn steps_of(
         steps.push(Step {
             lower: node_of(constraint.lower, core, made)?,
             upper: node_of(constraint.upper, core, made)?,
-            strict: constraint.strict,
+            steps: constraint.steps,
             global: constraint.global,
         });
     }
@@ -760,7 +756,7 @@ mod tests {
                     typing: vec![Step {
                         lower: Node(0),
                         upper: Node(OWN),
-                        strict: true,
+                        steps: 1,
                         global: one,
                     }],
                     rest: Vec::new(),
@@ -772,7 +768,7 @@ mod tests {
                     rest: vec![Step {
                         lower: Node(OWN),
                         upper: Node(OWN | 1),
-                        strict: false,
+                        steps: 0,
                         global: two,
                     }],
                 },
@@ -1038,7 +1034,7 @@ mod tests {
         // `Own(0)` is one node in both.
         assert_eq!(constraints[0].upper, constraints[1].lower);
         assert_ne!(constraints[1].lower, constraints[1].upper);
-        assert!(constraints[0].strict && !constraints[1].strict);
+        assert!(constraints[0].steps == 1 && constraints[1].steps == 0);
         assert!(constraints.iter().all(|c| c.origin == Origin::CHECKER));
     }
 }

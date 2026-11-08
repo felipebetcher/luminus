@@ -278,7 +278,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
         };
         let kind = whnf(self.kernel, &kind)?;
         Ok(match kind.kind() {
-            ValueKind::Ctor(ctor, _) => {
+            ValueKind::Ctor(ctor, _, ..) => {
                 Some(*ctor) == builtins.ctor(Known::InvariantKindAtomic)
                     || Some(*ctor) == builtins.ctor(Known::InvariantKindSequential)
             }
@@ -306,7 +306,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
         };
         let kind = whnf(self.kernel, &kind)?;
         Ok(match kind.kind() {
-            ValueKind::Ctor(ctor, fields)
+            ValueKind::Ctor(ctor, fields, ..)
                 if Some(*ctor) == builtins.ctor(Known::InvariantKindSequential) =>
             {
                 fields.last().cloned()
@@ -340,7 +340,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
         let mut cells = whnf(self.kernel, cells)?;
         loop {
             let (item, rest) = match cells.kind() {
-                ValueKind::Ctor(_, fields) => match fields.as_slice() {
+                ValueKind::Ctor(_, fields, ..) => match fields.as_slice() {
                     [.., item, rest] => (item.clone(), rest.clone()),
                     _ => return Ok(false),
                 },
@@ -491,8 +491,8 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
             // A name, a literal, a type and a proof run nothing.
             Term::Var(_)
             | Term::Global(..)
-            | Term::TypeCon(_)
-            | Term::Ctor(_)
+            | Term::TypeCon(_, ..)
+            | Term::Ctor(_, ..)
             | Term::Sort(..)
             | Term::Pi(..)
             | Term::TupleTy(..)
@@ -701,8 +701,8 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
                 let fix_at = self.origin(fun);
                 return self.looped(cx, id, &args, scale, state, fix_at);
             }
-            Some(Term::TypeCon(_) | Term::Decided(_)) => return Ok(()),
-            Some(Term::Ctor(_)) => return self.built(cx, fun, &args, scale, state, at),
+            Some(Term::TypeCon(_, ..) | Term::Decided(_)) => return Ok(()),
+            Some(Term::Ctor(_, ..)) => return self.built(cx, fun, &args, scale, state, at),
             Some(Term::Global(..)) => {}
             _ => self.walk(cx, fun, scale, state)?,
         }
@@ -855,13 +855,13 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
     ) -> Result<(), Refusal> {
         let store = self.kernel.store;
         let signature = self.kernel.signature;
-        let Some(Term::Ctor(ctor)) = store.term(fun) else {
+        let Some(Term::Ctor(ctor, ..)) = store.term(fun) else {
             return Err(self.refuse(at, Why::Malformed));
         };
         let found = signature.ctor(ctor).and_then(|decl| {
             let owner = signature.type_con(decl.type_con)?;
-            let params = store.telescope(owner.params)?.len();
-            let fields = store.telescope(decl.fields)?.to_vec();
+            let params = store.telescope(owner.own_params)?.len();
+            let fields = store.telescope(decl.own_fields)?.to_vec();
             Some((params, fields))
         });
         let Some((params, fields)) = found else {

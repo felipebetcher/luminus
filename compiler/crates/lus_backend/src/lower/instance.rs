@@ -395,16 +395,16 @@ fn takes_and_gives_host<'r>(
     let taken = taken.ty;
     let nil = cx.signature().builtins().ctor(Known::PreludeListNil);
     let at_start = |cx: &Cx<'r>, done: &Value<'r>| -> Result<bool, CoreError> {
-        Ok(matches!(force(cx, *done)?, Value::Ctor(id, _) if Some(id) == nil))
+        Ok(matches!(force(cx, *done)?, Value::Ctor(id, _, ..) if Some(id) == nil))
     };
     match host_at(cx, &taken, host)? {
         Some(done) if at_start(cx, &done)? => {}
         _ => return Ok(false),
     }
     let given = force(cx, close_body(cx, &closure, &params, 0)?)?;
-    let is_exited = |ty: &Value<'r>| matches!(ty, Value::TypeCon(id, args) if Some(*id) == exited && args.is_empty());
+    let is_exited = |ty: &Value<'r>| matches!(ty, Value::TypeCon(id, args, ..) if Some(*id) == exited && args.is_empty());
     let given = match given {
-        Value::TypeCon(id, args) if Some(id) == result && args.len() == 2 => {
+        Value::TypeCon(id, args, ..) if Some(id) == result && args.len() == 2 => {
             if !is_exited(&force(cx, args[1])?) {
                 return Ok(false);
             }

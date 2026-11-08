@@ -47,8 +47,10 @@ pub(crate) fn respects<'r>(
         ctx.made_name("b"),
         ctx.made_name("related"),
     ];
+    let (cx, levels) = ctx.core_mut();
     let owed = obligation(
-        ctx.cx_mut(),
+        cx,
+        levels,
         depth,
         &env,
         (carrier, related, objective),

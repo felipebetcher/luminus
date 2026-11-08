@@ -272,7 +272,7 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
         let Some(made) = made else {
             return Err(self.malformed(at));
         };
-        let ValueKind::TypeCon(option, option_args) = made.kind() else {
+        let ValueKind::TypeCon(option, option_args, ..) = made.kind() else {
             return Err(self.malformed(at));
         };
         let signature = self.kernel.signature;
@@ -280,7 +280,7 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
             decl.ctors.iter().copied().find(|ctor| {
                 signature
                     .ctor(*ctor)
-                    .is_some_and(|data| self.kernel.store.telescope_len(data.fields) == 1)
+                    .is_some_and(|data| self.kernel.store.telescope_len(data.own_fields) == 1)
             })
         });
         let Some(some) = some else {
@@ -288,6 +288,6 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
         };
         let mut fields = option_args.clone();
         fields.push(Value::new(ValueKind::Tuple(parts.into())));
-        Ok(Value::new(ValueKind::Ctor(some, fields)))
+        Ok(Value::new(ValueKind::ctor(some, fields)))
     }
 }

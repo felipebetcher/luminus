@@ -185,17 +185,17 @@ fn mention_in_former(
         .global(name)
         .and_then(|decl| decl.body())
         .expect("the former has a body");
-    let Some(Term::TypeCon(former)) = store.term(body) else {
+    let Some(Term::TypeCon(former, ..)) = store.term(body) else {
         panic!("the global is no former");
     };
     let ctor = signature.type_con(former).expect("the former").ctors[0];
-    let fields = signature.ctor(ctor).expect("the constructor").fields;
+    let fields = signature.ctor(ctor).expect("the constructor").own_fields;
     let same = store.telescope(fields).expect("the fields")[1].ty;
     let Some(Term::App(head, args)) = store.term(same) else {
         panic!("the field is no equation");
     };
     let of = store.terms(args)[0];
-    let token = store.add(Term::global(token), Origin::CHECKER);
+    let token = store.add(Term::own_global(token), Origin::CHECKER);
     let args = store.add_terms(&[of, token, token]);
     assert!(store.overwrite_shared(same, Term::App(head, args), Origin::CHECKER));
 }
@@ -248,7 +248,7 @@ fn the_access_mentioned_outside_the_start_of_main_is_refused() {
         let Some(Term::Pi(_, result, _)) = store.term(ty) else {
             panic!("the function has a function type");
         };
-        let token = store.add(Term::global(access), Origin::CHECKER);
+        let token = store.add(Term::own_global(access), Origin::CHECKER);
         let fields = store.add_terms(&[token]);
         let body = store.add(Term::Tuple(result, fields), Origin::CHECKER);
         rewrite(store, signature, keep, body);
@@ -267,7 +267,7 @@ fn a_call_of_static_in_a_body_is_refused() {
             .builtins()
             .global(Known::MemoryStatic)
             .expect("the library declares `static`");
-        let head = store.add(Term::global(maker), Origin::CHECKER);
+        let head = store.add(Term::own_global(maker), Origin::CHECKER);
         let args = store.add_terms(&[cell.ty, cell.value]);
         let body = store.add(Term::App(head, args), Origin::CHECKER);
         rewrite(store, signature, place, body);

@@ -344,8 +344,8 @@ impl<'r> Rules<'r> for Size<'_, 'r> {
         let decl = walk.cx.signature().type_con(id).ok_or(CoreError::BadId)?;
         let store = walk.cx.store();
         let arity = store
-            .telescope_len(decl.params)
-            .saturating_add(store.telescope_len(decl.indices));
+            .telescope_len(decl.own_params)
+            .saturating_add(store.telescope_len(decl.own_indices));
         // A former that does not hold every parameter and every index is not
         // a type yet, so nothing can be said of it.
         if count(args.len()) != arity {
@@ -365,7 +365,7 @@ impl<'r> Rules<'r> for Size<'_, 'r> {
     /// (`lang.md` 3.3, section 5).
     fn formed(
         walk: &mut Walk<'_, 'r, Self>,
-        id: TypeConId,
+        (id, at): (TypeConId, crate::value::Levels<'r>),
         given: &[Value<'r>],
         rec: u32,
     ) -> Result<NoSize, CoreError> {
@@ -378,7 +378,8 @@ impl<'r> Rules<'r> for Size<'_, 'r> {
         for (place, &first) in ctors.iter().enumerate() {
             for &second in ctors.iter().skip(place.saturating_add(1)) {
                 let pair = (first, second);
-                if let Some(reason) = results_unify(walk.cx, walk.levels, depth, given, pair, rec)?
+                if let Some(reason) =
+                    results_unify(walk.cx, walk.levels, depth, (given, at), pair, rec)?
                 {
                     return Ok(NoSize::No(reason));
                 }
@@ -866,9 +867,9 @@ pub fn by_computation<'r>(cx: &Cx<'r>, ty: &Value<'r>) -> Result<Option<Value<'r
     let Some(no_size) = cx.signature().builtins().global(Known::PreludeNoSize) else {
         return Ok(None);
     };
-    let head = crate::eval::global_value(cx, no_size, crate::value::Levels::empty())?;
+    let head = crate::make::global_value(cx, no_size)?;
     let goal = crate::eval::apply(cx, head, cx.region().run([*ty]))?;
-    let Value::TypeCon(_, args) = force_at(cx, goal, 0)? else {
+    let Value::TypeCon(_, args, ..) = force_at(cx, goal, 0)? else {
         return Ok(None);
     };
     let [_, size, _] = args.as_ref() else {
@@ -985,7 +986,7 @@ impl<'r> Matcher<'r> {
                 }
                 self.spines(cx, levels, first, second, rec)
             }
-            (Value::TypeCon(one, first), Value::TypeCon(other, second)) => {
+            (Value::TypeCon(one, first, ..), Value::TypeCon(other, second, ..)) => {
                 if one != other {
                     return Ok(false);
                 }
@@ -1186,16 +1187,18 @@ fn results_unify<'r>(
     cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     depth: Lvl,
-    given: &[Value<'r>],
+    (given, at): (&[Value<'r>], crate::value::Levels<'r>),
     pair: (CtorId, CtorId),
     rec: u32,
 ) -> Result<Option<SizeReason>, CoreError> {
     let (first, second) = pair;
-    let under_params = Env::empty().extend(cx.region(), given.iter().cloned());
     let left = cx.signature().ctor(first).ok_or(CoreError::BadId)?;
-    let (owner, left_fields, left_results) = (left.type_con, left.fields, left.result_indices);
+    // The constructors at the levels of the mention (`lang.md` 1.4).
+    let under_params =
+        crate::eval::former_env(cx, left.type_con, at).extend(cx.region(), given.iter().cloned());
+    let (owner, left_fields, left_results) = (left.type_con, left.own_fields, left.own_result_indices);
     let right = cx.signature().ctor(second).ok_or(CoreError::BadId)?;
-    let (right_fields, right_results) = (right.fields, right.result_indices);
+    let (right_fields, right_results) = (right.own_fields, right.own_result_indices);
     // The fields of the two constructors are different variables, so the
     // second lot stands above the first.
     let left_arity = cx.store().telescope_len(left_fields);
@@ -1216,7 +1219,7 @@ fn results_unify<'r>(
     }
     // Each equation carries its type, so that two values of a type that has
     // one value are not read as a clash (`lang.md` 2.6).
-    let types = index_types(cx, owner, given, &lefts, rec)?;
+    let types = index_types(cx, (owner, at), given, &lefts, rec)?;
     let mut types = types.into_iter();
     let equations: Vec<Equation> = lefts
         .into_iter()

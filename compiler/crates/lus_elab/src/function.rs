@@ -258,7 +258,7 @@ fn takes_host_at_start<'r>(ctx: &Ctx<'_, 'r>, locals: &[SignatureLocal<'r>]) -> 
     if global != host {
         return Ok(false);
     }
-    Ok(matches!(ctx.force(done)?, Value::Ctor(ctor, _) if ctor == nil))
+    Ok(matches!(ctx.force(done)?, Value::Ctor(ctor, _, ..) if ctor == nil))
 }
 
 /// The body of `main`, with a token of the first thread in scope from its
@@ -276,7 +276,7 @@ fn under_first_root<'r>(
         return Err(ElabError::Core(CoreError::BadId));
     };
     let ty_value = ctx.eval_in(&Env::empty(), ty)?;
-    let value = ctx.add(Term::global(root), origin);
+    let value = ctx.add_mention(lus_core::make::Head::Global(root), origin);
     let name = ctx.made_name(named);
     let outer = ctx.locals_len();
     ctx.push_bound(None, name, ty_value, None);
@@ -328,6 +328,7 @@ pub fn signature_of_class<'r>(
     let outer = ctx.locals_len();
     let around = *ctx.env();
     let level = ctx.fresh_level();
+    let first_edge = ctx.levels().edge_count();
     let was = ctx.set_position(Position::Erased);
     // The binders are no part of a result that is being read around them.
     let outside = ctx.set_parameters(None);
@@ -339,6 +340,7 @@ pub fn signature_of_class<'r>(
     ctx.set_parameters(outside);
     ctx.set_position(was);
     let (mut binders, entries, locals, result, result_ty, class, pending, hidden) = made?;
+    let level = ctx.greatest_below(level, first_edge, origin)?;
     let callee = match class {
         PiClass::Zero => Callee::Erased,
         // A tracked function is a counted callee, as one that runs is
@@ -1553,7 +1555,7 @@ fn takes_its_type<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId) -> bool {
 pub fn unit_type<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Elab<'r, TermId> {
     let (unit, _) = crate::block::unit_of(ctx, ctx.expr_loc(expr))?;
     let origin = ctx.origin_of_expr(expr);
-    Ok(ctx.add(Term::TypeCon(unit), origin))
+    Ok(ctx.add_mention(lus_core::make::Head::Former(unit), origin))
 }
 
 /// Whether a function calls itself: it has a label, or its body writes

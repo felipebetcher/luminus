@@ -26,7 +26,7 @@ fn builtin<'r, X>(found: Option<X>) -> Elab<'r, X> {
 
 /// A global applied to values, evaluated.
 fn apply<'r>(ctx: &mut Ctx<'_, 'r>, global: GlobalId, args: &[Value<'r>]) -> Elab<'r, Value<'r>> {
-    let head = ctx.add(Term::global(global), Origin::CHECKER);
+    let head = ctx.add_mention(lus_core::make::Head::Global(global), Origin::CHECKER);
     let mut terms = Vec::with_capacity(args.len());
     for arg in args {
         terms.push(ctx.quote(arg)?);
@@ -44,13 +44,21 @@ pub fn nat_type<'r>(ctx: &Ctx<'_, 'r>) -> Elab<'r, Value<'r>> {
             .builtins()
             .type_con(Known::PreludeNatural),
     )?;
-    Ok(Value::TypeCon(nat, ctx.cx().region().run(Vec::new())))
+    Ok(lus_core::make::type_con_value(
+        ctx.cx(),
+        nat,
+        ctx.cx().region().run(Vec::new()),
+    ))
 }
 
 /// `List(T)`.
 pub fn list_type<'r>(ctx: &Ctx<'_, 'r>, elem: Value<'r>) -> Elab<'r, Value<'r>> {
     let list = builtin(ctx.cx().signature().builtins().type_con(Known::PreludeList))?;
-    Ok(Value::TypeCon(list, ctx.cx().region().run([elem])))
+    Ok(lus_core::make::type_con_value(
+        ctx.cx(),
+        list,
+        ctx.cx().region().run([elem]),
+    ))
 }
 
 /// `contents(T, items)`: a list of values as a list of full contents.
@@ -190,7 +198,7 @@ fn written_cells<'r>(
     }
     if *id == replicate
         && let [_, count, cell] = args.as_ref()
-        && let Value::Ctor(made, fields) = ctx.force(cell)?
+        && let Value::Ctor(made, fields, ..) = ctx.force(cell)?
         && made == init
         && let [_, item] = fields.as_ref()
     {
@@ -235,7 +243,7 @@ fn named<'r>(
             Way::Named => named_cells(ctx, &parts.0, value, deeper),
             Way::Written => written_cells(ctx, &parts.0, value, deeper),
         },
-        Value::TypeCon(former, args) => named_record(ctx, way, former, &args, value, deeper),
+        Value::TypeCon(former, args, ..) => named_record(ctx, way, former, &args, value, deeper),
         Value::TupleTy(closure, _) => {
             let Value::Tuple(stated, fields) = written(ctx, value)? else {
                 return Ok(None);
@@ -327,8 +335,10 @@ fn named_cells<'r>(
         let init = builtin(builtins.ctor(Known::PreludeContentInitialized))?;
         let replicate = builtin(builtins.global(Known::PreludeReplicate))?;
         let item = named(ctx, Way::Named, elem, item, depth)?.unwrap_or(*item);
-        let cell = Value::TypeCon(content, ctx.cx().region().run(vec![*elem]));
-        let full = Value::Ctor(init, ctx.cx().region().run(vec![*elem, item]));
+        let cell =
+            lus_core::make::type_con_value(ctx.cx(), content, ctx.cx().region().run(vec![*elem]));
+        let full =
+            lus_core::make::ctor_value(ctx.cx(), init, ctx.cx().region().run(vec![*elem, item]));
         let args = [cell, *count, full];
         let list = apply(ctx, replicate, &args)?;
         // A count that is no number leaves the length to a proof, which the
@@ -347,7 +357,7 @@ fn named_cells<'r>(
     // literal, and its name is no list of values (`lang.md` 2.10).
     let list = ctx.force(value)?;
     let of = match &list {
-        Value::Ctor(id, args)
+        Value::Ctor(id, args, ..)
             if builtins.ctor(Known::PreludeListPrepend) == Some(*id)
                 || builtins.ctor(Known::PreludeListNil) == Some(*id) =>
         {
@@ -396,7 +406,7 @@ fn named_items<'r>(
     let mut rest = *list;
     let end = loop {
         match ctx.force(&rest)? {
-            Value::Ctor(id, args) if builtins.ctor(Known::PreludeListPrepend) == Some(id) => {
+            Value::Ctor(id, args, ..) if builtins.ctor(Known::PreludeListPrepend) == Some(id) => {
                 let [of, head, tail] = args.as_ref() else {
                     return Ok(*list);
                 };
@@ -412,7 +422,7 @@ fn named_items<'r>(
     };
     let cons = builtin(builtins.ctor(Known::PreludeListPrepend))?;
     Ok(heads.into_iter().rev().fold(end, |tail, (of, head)| {
-        Value::Ctor(cons, ctx.cx().region().run(vec![of, head, tail]))
+        lus_core::make::ctor_value(ctx.cx(), cons, ctx.cx().region().run(vec![of, head, tail]))
     }))
 }
 
@@ -429,18 +439,18 @@ fn named_record<'r>(
     value: &Value<'r>,
     depth: u32,
 ) -> Elab<'r, Option<Value<'r>>> {
-    let Value::Ctor(ctor, values) = written(ctx, value)? else {
+    let Value::Ctor(ctor, values, at) = written(ctx, value)? else {
         return Ok(None);
     };
     let Some(decl) = ctx.cx().signature().type_con(former) else {
         return Ok(None);
     };
-    let params = ctx.cx().store().telescope_len(decl.params) as usize;
+    let params = ctx.cx().store().telescope_len(decl.own_params) as usize;
     let fields = ctx
         .cx()
         .signature()
         .ctor(ctor)
-        .and_then(|decl| ctx.cx().store().telescope(decl.fields))
+        .and_then(|decl| ctx.cx().store().telescope(decl.own_fields))
         .ok_or(CoreError::BadId)?
         .to_vec();
     let (Some(given), Some(written), Some(head)) = (
@@ -453,13 +463,18 @@ fn named_record<'r>(
     if written.len() != fields.len() {
         return Ok(None);
     }
-    let env = Env::empty().extend(ctx.cx().region(), given.iter().cloned());
+    let env = lus_core::eval::former_env(ctx.cx(), former, at)
+        .extend(ctx.cx().region(), given.iter().cloned());
     let Some(named) = named_fields(ctx, way, &fields, env, written, depth)? else {
         return Ok(None);
     };
     let mut all = head.to_vec();
     all.extend(named);
-    Ok(Some(Value::Ctor(ctor, ctx.cx().region().run(all))))
+    Ok(Some(lus_core::make::ctor_value(
+        ctx.cx(),
+        ctor,
+        ctx.cx().region().run(all),
+    )))
 }
 
 /// The fields of a value written out, each named at its type, or `None`
@@ -498,7 +513,7 @@ pub fn content_elem<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Optio
         .builtins()
         .type_con(Known::PreludeContent);
     Ok(match ctx.force(ty)? {
-        Value::TypeCon(id, args) if Some(id) == content => args.first().cloned(),
+        Value::TypeCon(id, args, ..) if Some(id) == content => args.first().cloned(),
         _ => None,
     })
 }
@@ -507,7 +522,7 @@ pub fn content_elem<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Optio
 pub fn list_elem<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<Value<'r>>> {
     let list = ctx.cx().signature().builtins().type_con(Known::PreludeList);
     Ok(match ctx.force(ty)? {
-        Value::TypeCon(id, args) if Some(id) == list => args.first().cloned(),
+        Value::TypeCon(id, args, ..) if Some(id) == list => args.first().cloned(),
         _ => None,
     })
 }
@@ -570,7 +585,7 @@ pub fn init_term<'r>(
             .builtins()
             .ctor(Known::PreludeContentInitialized),
     )?;
-    let head = ctx.add(Term::Ctor(id), origin);
+    let head = ctx.add_mention(lus_core::make::Head::Ctor(id), origin);
     let elem = ctx.quote(elem)?;
     let range = ctx.cx_mut().store_mut().add_terms(&[elem, value]);
     Ok(ctx.add(Term::App(head, range), origin))
@@ -589,7 +604,7 @@ pub fn contents_term<'r>(
             .builtins()
             .global(Known::PreludeContents),
     )?;
-    let head = ctx.add(Term::global(id), origin);
+    let head = ctx.add_mention(lus_core::make::Head::Global(id), origin);
     let elem = ctx.quote(elem)?;
     let range = ctx.cx_mut().store_mut().add_terms(&[elem, items]);
     Ok(ctx.add(Term::App(head, range), origin))

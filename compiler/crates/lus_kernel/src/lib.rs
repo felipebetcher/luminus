@@ -1538,10 +1538,10 @@ fn mentions_of<S: Terms>(store: &S, signature: &Signature, terms: Vec<TermId>) -
             Term::Global(global, ..) => {
                 found.globals.insert(global);
             }
-            Term::TypeCon(type_con) => {
+            Term::TypeCon(type_con, ..) => {
                 found.formers.insert(type_con);
             }
-            Term::Ctor(ctor) => {
+            Term::Ctor(ctor, ..) => {
                 if let Some(ctor) = signature.ctor(ctor) {
                     found.formers.insert(ctor.type_con);
                 }
@@ -1609,7 +1609,7 @@ pub(crate) fn bound_type_con<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> 
         _ => body,
     };
     match store.term(head)? {
-        Term::TypeCon(type_con) => Some(type_con),
+        Term::TypeCon(type_con, ..) => Some(type_con),
         _ => None,
     }
 }

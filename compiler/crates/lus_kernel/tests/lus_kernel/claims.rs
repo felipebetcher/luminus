@@ -23,9 +23,9 @@ fn claim(fx: &mut Fx, name: &str, ctors: &[(&str, Vec<Binder>)]) -> (TypeConId, 
     let level = fx.b.level();
     let id = fx.b.signature.add_type_con(TypeConDecl {
         name,
-        params,
-        indices,
-        level,
+        own_params: params,
+        own_indices: indices,
+        own_level: level,
         class: Some(Class::Zero),
         claim: true,
         ctors: Vec::new(),
@@ -532,9 +532,9 @@ fn on_a_proof_variable(same_index: bool) -> (Fx, GlobalId) {
     let level = fx.b.level();
     let same = fx.b.signature.add_type_con(TypeConDecl {
         name,
-        params,
-        indices,
-        level,
+        own_params: params,
+        own_indices: indices,
+        own_level: level,
         class: Some(Class::Zero),
         claim: true,
         ctors: Vec::new(),
@@ -944,9 +944,9 @@ fn small(fx: &mut Fx) -> TypeConId {
     let level = fx.b.level();
     let id = fx.b.signature.add_type_con(TypeConDecl {
         name,
-        params,
-        indices,
-        level,
+        own_params: params,
+        own_indices: indices,
+        own_level: level,
         class: Some(Class::Zero),
         claim: true,
         ctors: Vec::new(),

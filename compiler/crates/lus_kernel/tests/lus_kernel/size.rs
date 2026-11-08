@@ -2429,9 +2429,9 @@ fn tagged_type(m: &mut Machine, name: &str, width: u32, ctors: &[&[(Mark, TermId
     let level = fx.b.level();
     let ty = fx.b.signature.add_type_con(TypeConDecl {
         name,
-        params: empty,
-        indices: empty,
-        level,
+        own_params: empty,
+        own_indices: empty,
+        own_level: level,
         class: Some(Class::Many),
         claim: false,
         ctors: Vec::new(),

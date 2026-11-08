@@ -7,7 +7,7 @@
 
 use crate::class::{self, Class4, class_of};
 use crate::error::{CoreError, MAX_DEPTH};
-use crate::eval::{Cx, Unfolding, apply_at, eval_at, force_at, force_at_with, global_value};
+use crate::eval::{Cx, Unfolding, apply_at, eval_at, force_at, force_at_with};
 use crate::ids::{CtorId, GlobalId, TypeConId};
 use crate::library::Known;
 use crate::term::Binder;
@@ -76,7 +76,7 @@ fn named<'r>(
     let forced = force_at(cx, *ty, depth)?;
     match &forced {
         Value::Array(parts) => named_cells(cx, &parts.0, value, deeper),
-        Value::TypeCon(former, args) => {
+        Value::TypeCon(former, args, ..) => {
             // A value of a type of class `ghost` is no value the program has.
             if class_of(cx, class::Locals::Types(&[]), &forced)? == Class4::Zero {
                 return Ok(None);
@@ -121,15 +121,15 @@ fn named_cells<'r>(
             return Ok(None);
         }
         let item = named(cx, elem, item, depth)?.unwrap_or(*item);
-        let cell = Value::TypeCon(content, cx.region().run(vec![*elem]));
-        let full = Value::Ctor(init, cx.region().run(vec![*elem, item]));
-        let head = global_value(cx, replicate, crate::value::Levels::empty())?;
+        let cell = crate::make::type_con_value(cx, content, cx.region().run(vec![*elem]));
+        let full = crate::make::ctor_value(cx, init, cx.region().run(vec![*elem, item]));
+        let head = crate::make::global_value(cx, replicate)?;
         let args = cx.region().run([cell, *count, full]);
         return Ok(Some(apply_at(cx, head, args, depth)?));
     }
     let list = force_at(cx, *value, depth)?;
     let of = match &list {
-        Value::Ctor(id, args)
+        Value::Ctor(id, args, ..)
             if Some(*id) == builtins.ctor(Known::PreludeListPrepend)
                 || Some(*id) == builtins.ctor(Known::PreludeListNil) =>
         {
@@ -144,7 +144,7 @@ fn named_cells<'r>(
         return Ok(None);
     }
     let items = named_items(cx, elem, &list, depth)?;
-    let head = global_value(cx, contents, crate::value::Levels::empty())?;
+    let head = crate::make::global_value(cx, contents)?;
     Ok(Some(apply_at(
         cx,
         head,
@@ -160,7 +160,7 @@ fn is_content<'r>(
     content: TypeConId,
     depth: u32,
 ) -> Result<bool, CoreError> {
-    Ok(matches!(force_at(cx, *of, depth)?, Value::TypeCon(id, _) if id == content))
+    Ok(matches!(force_at(cx, *of, depth)?, Value::TypeCon(id, _, ..) if id == content))
 }
 
 /// The list `list`, each element named at `elem`.
@@ -180,7 +180,7 @@ fn named_items<'r>(
     let mut rest = *list;
     let end = loop {
         match force_at(cx, rest, depth)? {
-            Value::Ctor(id, args) if id == cons => {
+            Value::Ctor(id, args, ..) if id == cons => {
                 let [of, head, tail] = args.as_ref() else {
                     return Ok(*list);
                 };
@@ -192,7 +192,7 @@ fn named_items<'r>(
         }
     };
     Ok(heads.into_iter().rev().fold(end, |tail, (of, head)| {
-        Value::Ctor(cons, cx.region().run(vec![of, head, tail]))
+        crate::make::ctor_value(cx, cons, cx.region().run(vec![of, head, tail]))
     }))
 }
 
@@ -214,13 +214,13 @@ fn named_record<'r>(
     value: &Value<'r>,
     depth: u32,
 ) -> Result<Option<Value<'r>>, CoreError> {
-    let Value::Ctor(ctor, values) = force_at(cx, *value, depth)? else {
+    let Value::Ctor(ctor, values, levels) = force_at(cx, *value, depth)? else {
         return Ok(None);
     };
     let Some(decl) = cx.signature().type_con(former) else {
         return Ok(None);
     };
-    let params = cx.store().telescope_len(decl.params) as usize;
+    let params = cx.store().telescope_len(decl.own_params) as usize;
     let fields = ctor_fields(cx, ctor)?;
     let (Some(given), Some(head), Some(written)) = (
         args.get(..params),
@@ -232,13 +232,18 @@ fn named_record<'r>(
     if written.len() != fields.len() {
         return Ok(None);
     }
-    let env = Env::empty().extend(cx.region(), given.iter().cloned());
+    let env =
+        crate::eval::former_env(cx, former, levels).extend(cx.region(), given.iter().cloned());
     let Some(named) = named_fields(cx, &fields, env, written, depth)? else {
         return Ok(None);
     };
     let mut all = head.to_vec();
     all.extend(named);
-    Ok(Some(Value::Ctor(ctor, cx.region().run(all))))
+    Ok(Some(crate::make::ctor_value(
+        cx,
+        ctor,
+        cx.region().run(all),
+    )))
 }
 
 /// The binders of the fields of the constructor `ctor`.
@@ -246,7 +251,7 @@ fn ctor_fields<'r>(cx: &Cx<'r>, ctor: CtorId) -> Result<Vec<Binder>, CoreError> 
     let decl = cx.signature().ctor(ctor).ok_or(CoreError::BadId)?;
     Ok(cx
         .store()
-        .telescope(decl.fields)
+        .telescope(decl.own_fields)
         .ok_or(CoreError::BadId)?
         .to_vec())
 }

@@ -145,14 +145,14 @@ fn the_proofs_the_checker_wrote_are_accepted_and_others_are_refused() {
         // `value_without_array_is_filled(T, value, .Reflexivity)`: `has_array(layout(T))` is
         // `.Yes` at an array, so `.Reflexivity` proves nothing of it.
         let mut store = program.store.clone();
-        let laid = call(&mut store, Term::global(layout), &[of]);
+        let laid = call(&mut store, Term::own_global(layout), &[of]);
         let laid = store.add(laid, Origin::CHECKER);
-        let asked = call(&mut store, Term::global(has_array), &[laid]);
+        let asked = call(&mut store, Term::own_global(has_array), &[laid]);
         let asked = store.add(asked, Origin::CHECKER);
-        let bool_ty = store.add(Term::TypeCon(bool_type), Origin::CHECKER);
-        let equal = call(&mut store, Term::Ctor(refl), &[bool_ty, asked]);
+        let bool_ty = store.add(Term::own_type_con(bool_type), Origin::CHECKER);
+        let equal = call(&mut store, Term::own_ctor(refl), &[bool_ty, asked]);
         let equal = store.add(equal, Origin::CHECKER);
-        let wrong = call(&mut store, Term::global(no_array), &[of, value, equal]);
+        let wrong = call(&mut store, Term::own_global(no_array), &[of, value, equal]);
         store.overwrite_shared(proof, wrong, Origin::CHECKER);
         assert!(
             !program.check(&store),
@@ -161,12 +161,12 @@ fn the_proofs_the_checker_wrote_are_accepted_and_others_are_refused() {
         // `held(T, value)`: the value is written by the program, and no
         // value in hand.
         let mut store = program.store.clone();
-        let wrong = call(&mut store, Term::global(held), &[of, value]);
+        let wrong = call(&mut store, Term::own_global(held), &[of, value]);
         store.overwrite_shared(proof, wrong, Origin::CHECKER);
         assert!(!program.check(&store), "`held` of a value not in hand");
         // `.Unit`: the cells are a chain of proofs, not nothing.
         let mut store = program.store.clone();
-        store.overwrite_shared(proof, Term::Ctor(unit), Origin::CHECKER);
+        store.overwrite_shared(proof, Term::own_ctor(unit), Origin::CHECKER);
         assert!(!program.check(&store), "`.Unit` for cells");
     }
 }

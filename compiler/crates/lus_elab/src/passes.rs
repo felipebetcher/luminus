@@ -552,7 +552,7 @@ fn field_types<'r>(ctx: &Ctx<'_, 'r>, id: TypeConId) -> Vec<TermId> {
         let Some(ctor) = signature.ctor(ctor) else {
             continue;
         };
-        let Some(fields) = ctx.cx().store().telescope(ctor.fields) else {
+        let Some(fields) = ctx.cx().store().telescope(ctor.own_fields) else {
             continue;
         };
         out.extend(fields.iter().map(|binder| binder.ty));
@@ -569,7 +569,7 @@ fn type_cons_in<'r>(ctx: &Ctx<'_, 'r>, term: TermId, globals: (u32, u32)) -> BTr
     while let Some(root) = todo.pop() {
         for node in nodes(ctx.cx(), root) {
             match node {
-                Term::TypeCon(id) => {
+                Term::TypeCon(id, ..) => {
                     out.insert(id);
                 }
                 Term::Global(id, ..) => {
@@ -1297,7 +1297,7 @@ fn field_names<'r>(ctx: &Ctx<'_, 'r>, branch: &BranchData) -> Vec<Name> {
     let Some(decl) = ctx.cx().signature().ctor(ctor) else {
         return written;
     };
-    let declared = binder_names(ctx, decl.fields);
+    let declared = binder_names(ctx, decl.own_fields);
     declared
         .iter()
         .enumerate()

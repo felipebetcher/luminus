@@ -299,7 +299,7 @@ pub fn precision_at<'r>(
 }
 
 fn precision_of<'r>(builtins: &Builtins, value: &Value<'r>) -> Option<Precision> {
-    let Value::Ctor(ctor, args) = value else {
+    let Value::Ctor(ctor, args, ..) = value else {
         return None;
     };
     if !args.is_empty() {
@@ -441,7 +441,7 @@ pub fn is_literal_term<'r>(cx: &Cx<'r>, term: crate::ids::TermId) -> bool {
         [precision, bits] => {
             matches!(
                 store.term(*precision),
-                Some(Term::Ctor(ctor)) if precisions.contains(&Some(ctor))
+                Some(Term::Ctor(ctor, ..)) if precisions.contains(&Some(ctor))
             ) && matches!(store.term(*bits), Some(Term::Integer(..)))
         }
         _ => false,

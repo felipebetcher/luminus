@@ -488,18 +488,18 @@ fn field_types<'r>(
         return Ok(unknown);
     };
     let (mut env, telescope) = match (ctx.force(ty)?, branch.ctor) {
-        (Value::TypeCon(type_con, args), Some(ctor)) => {
+        (Value::TypeCon(type_con, args, at), Some(ctor)) => {
             let signature = ctx.cx().signature();
             let (Some(decl), Some(made)) = (signature.type_con(type_con), signature.ctor(ctor))
             else {
                 return Ok(unknown);
             };
-            let params = ctx.cx().store().telescope_len(decl.params) as usize;
-            let mut env = Env::empty();
+            let params = ctx.cx().store().telescope_len(decl.own_params) as usize;
+            let mut env = lus_core::eval::former_env(ctx.cx(), type_con, at);
             for arg in args.iter().take(params) {
                 env = env.push(ctx.cx().region(), *arg);
             }
-            (env, made.fields)
+            (env, made.own_fields)
         }
         (Value::TupleTy(closure, _), None) => (closure.env, closure.telescope),
         _ => return Ok(unknown),
@@ -571,7 +571,7 @@ fn scrutinee_type<'r>(
             here = here.under(ctx.cx().region(), None);
         }
         let stated = ctx.eval_in(&here.env, first.ty)?;
-        let Value::TypeCon(id, sides) = ctx.force(&stated)? else {
+        let Value::TypeCon(id, sides, ..) = ctx.force(&stated)? else {
             continue;
         };
         let Some(ty) = sides.first().filter(|_| id == eq) else {
@@ -664,7 +664,7 @@ pub fn by_case<'r>(
     question: &Value<'r>,
     made: (Origin, &str),
 ) -> Elab<'r, Option<Kind<'r>>> {
-    let Value::TypeCon(_, sides) = ctx.force(question)? else {
+    let Value::TypeCon(_, sides, ..) = ctx.force(question)? else {
         return Ok(None);
     };
     let [ty, _, at] = sides.as_ref() else {
@@ -788,7 +788,7 @@ fn stable<'r>(value: &Value<'r>, rec: u32) -> bool {
         Value::Rigid(Head::Var(_) | Head::Global(..), spine) => spine_stable(spine),
         Value::Rigid(Head::Form(form), spine) => all(&form.values()) && spine_stable(spine),
         Value::Unfold(lus_core::value::UnfoldHead::Global(..), spine, _) => spine_stable(spine),
-        Value::Ctor(_, args) | Value::TypeCon(_, args) => all(args),
+        Value::Ctor(_, args, ..) | Value::TypeCon(_, args, ..) => all(args),
         Value::Nat(_) | Value::Integer(..) | Value::Str(_) | Value::Sort(..) => true,
         _ => false,
     }
@@ -974,7 +974,7 @@ fn stuck_on<'r>(ctx: &mut Ctx<'_, 'r>, value: &Value<'r>, rec: u32) -> Elab<'r, 
                 })
                 .collect()
         }
-        Value::TypeCon(_, args) | Value::Ctor(_, args) => args.to_vec(),
+        Value::TypeCon(_, args, ..) | Value::Ctor(_, args, ..) => args.to_vec(),
         _ => Vec::new(),
     };
     for arg in &args {
@@ -999,7 +999,7 @@ fn tied_to<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>, at: &Value<'r>) -> Elab<'r
     let types: Vec<Value> = ctx.locals().iter().map(|local| local.ty).collect();
     let mut out = Vec::new();
     for local in types {
-        let Value::TypeCon(id, args) = ctx.force(&local)? else {
+        let Value::TypeCon(id, args, ..) = ctx.force(&local)? else {
             continue;
         };
         let [of, left, right] = args.as_ref() else {
@@ -1117,7 +1117,7 @@ fn constructors_of<'r>(ctx: &mut Ctx<'_, 'r>, level: Lvl) -> Elab<'r, (TypeConId
     let Some(ty) = ctx.local_at(level).map(|local| local.ty) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
-    let Value::TypeCon(type_con, _) = ctx.force(&ty)? else {
+    let Value::TypeCon(type_con, _, ..) = ctx.force(&ty)? else {
         return Err(ElabError::Core(CoreError::Malformed));
     };
     match ctx.cx().signature().type_con(type_con) {
@@ -1521,7 +1521,7 @@ fn join<'r>(
                         next,
                     )?);
                 }
-                return Ok(shape.with(ctx.cx().region(), args));
+                return Ok(shape.with(ctx.cx(), args));
             }
         }
     }
@@ -1551,13 +1551,18 @@ enum ShapeHead {
 }
 
 impl Shape {
-    /// The value of this head over `arguments`.
-    fn with<'r>(&self, region: &'r Region, args: Vec<Value<'r>>) -> Value<'r> {
+    /// The value of a new mention of this head over `arguments` (`lang.md`
+    /// 1.4).
+    fn with<'r>(&self, cx: &lus_core::eval::Cx<'r>, args: Vec<Value<'r>>) -> Value<'r> {
+        let region = cx.region();
         match self.head {
-            ShapeHead::TypeCon(id) => Value::TypeCon(id, region.run(args)),
-            ShapeHead::Ctor(id) => Value::Ctor(id, region.run(args)),
+            ShapeHead::TypeCon(id) => lus_core::make::type_con_value(cx, id, region.run(args)),
+            ShapeHead::Ctor(id) => lus_core::make::ctor_value(cx, id, region.run(args)),
             ShapeHead::Global(id) => Value::Rigid(
-                Head::Global(id, lus_core::region::Thin::empty()),
+                Head::Global(
+                    id,
+                    lus_core::make::levels(cx, lus_core::make::Owner::Global(id)),
+                ),
                 Spine::one(Elim::App(region.run(args))),
             ),
         }
@@ -1568,8 +1573,8 @@ impl Shape {
 /// a declared global applied once, which nothing unfolds.
 fn shape_of<'r>(value: &Value<'r>) -> Option<Shape> {
     let (head, arity) = match value {
-        Value::TypeCon(id, args) => (ShapeHead::TypeCon(*id), args.len()),
-        Value::Ctor(id, args) => (ShapeHead::Ctor(*id), args.len()),
+        Value::TypeCon(id, args, ..) => (ShapeHead::TypeCon(*id), args.len()),
+        Value::Ctor(id, args, ..) => (ShapeHead::Ctor(*id), args.len()),
         Value::Rigid(Head::Global(id, ..), spine) => match spine.as_slice() {
             [Elim::App(args)] => (ShapeHead::Global(*id), args.len()),
             _ => return None,
@@ -1582,7 +1587,7 @@ fn shape_of<'r>(value: &Value<'r>) -> Option<Shape> {
 /// The arguments under the head of a value.
 fn arguments<'r>(value: &Value<'r>) -> Option<Vec<Value<'r>>> {
     match value {
-        Value::TypeCon(_, args) | Value::Ctor(_, args) => Some(args.to_vec()),
+        Value::TypeCon(_, args, ..) | Value::Ctor(_, args, ..) => Some(args.to_vec()),
         Value::Rigid(Head::Global(..), spine) => match spine.as_slice() {
             [Elim::App(args)] => Some(args.to_vec()),
             _ => None,

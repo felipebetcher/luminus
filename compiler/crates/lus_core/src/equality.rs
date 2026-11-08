@@ -97,7 +97,11 @@ pub fn unfold_eq<'r>(
         is_claim(cx, Locals::Lookup(depth, &lookup), value)
     };
     if claim(cx, &ty)? {
-        return Ok(Some(Value::TypeCon(unit, cx.region().run(Vec::new()))));
+        return Ok(Some(crate::make::type_con_value(
+            cx,
+            unit,
+            cx.region().run(Vec::new()),
+        )));
     }
     let built = match ty {
         Value::Pi(..) => pointwise(cx, depth, eq, (&ty, left, right))?,
@@ -141,7 +145,7 @@ pub fn unfold_eq<'r>(
         // Two classes are equal where their values are `Equivalent`, and a
         // side not written as a class is stuck: a quotient has no eta
         // (`lang.md` 1.5).
-        Value::TypeCon(id, args) if crate::quotient::is_quotient(cx.signature(), id) => {
+        Value::TypeCon(id, args, ..) if crate::quotient::is_quotient(cx.signature(), id) => {
             match (
                 written(cx, *left, rec)?,
                 written(cx, *right, rec)?,
@@ -168,26 +172,31 @@ pub fn unfold_eq<'r>(
                 (force_at(cx, *left, rec)?, force_at(cx, *right, rec)?)
             {
                 let former = if one == other { unit } else { empty };
-                return Ok(Some(Value::TypeCon(former, cx.region().run(Vec::new()))));
+                return Ok(Some(crate::make::type_con_value(
+                    cx,
+                    former,
+                    cx.region().run(Vec::new()),
+                )));
             }
             match sides(cx, &ty, (left, right), rec)? {
                 (Some((one, mine)), Some((two, theirs))) if one == two => {
-                    let Value::TypeCon(id, args) = ty else {
+                    let Value::TypeCon(id, args, levels) = ty else {
                         return Ok(None);
                     };
                     let decl = cx.signature().ctor(one).ok_or(CoreError::BadId)?;
                     let owner = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
-                    let params = cx.store().telescope_len(owner.params) as usize;
+                    let params = cx.store().telescope_len(owner.own_params) as usize;
                     let binders = cx
                         .store()
-                        .telescope(decl.fields)
+                        .telescope(decl.own_fields)
                         .ok_or(CoreError::BadId)?
                         .to_vec();
                     if mine.len() != binders.len() || theirs.len() != binders.len() {
                         return Ok(None);
                     }
                     let fields = Fields {
-                        outer: Env::empty().extend(cx.region(), args.iter().take(params).cloned()),
+                        outer: crate::eval::former_env(cx, id, levels)
+                            .extend(cx.region(), args.iter().take(params).cloned()),
                         binders: &binders,
                     };
                     fields.equalities(cx, depth, eq, (&mine, &theirs))?
@@ -280,8 +289,8 @@ pub fn field_of_eq<'r>(
             let (mine, theirs) = (side(left)?, side(right)?);
             (closure.env, binders, mine, theirs)
         }
-        Value::TypeCon(id, args) => {
-            let forced = Value::TypeCon(id, args);
+        Value::TypeCon(id, args, levels) => {
+            let forced = Value::TypeCon(id, args, levels);
             let (Some((one, mine)), Some((two, theirs))) = sides(cx, &forced, (left, right), rec)?
             else {
                 return Ok(None);
@@ -291,13 +300,14 @@ pub fn field_of_eq<'r>(
             }
             let decl = cx.signature().ctor(one).ok_or(CoreError::BadId)?;
             let owner = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
-            let params = cx.store().telescope_len(owner.params) as usize;
+            let params = cx.store().telescope_len(owner.own_params) as usize;
             let binders = cx
                 .store()
-                .telescope(decl.fields)
+                .telescope(decl.own_fields)
                 .ok_or(CoreError::BadId)?
                 .to_vec();
-            let outer = Env::empty().extend(cx.region(), args.iter().take(params).cloned());
+            let outer = crate::eval::former_env(cx, id, levels)
+                .extend(cx.region(), args.iter().take(params).cloned());
             (outer, binders, mine, theirs)
         }
         _ => return Ok(None),
@@ -317,7 +327,8 @@ pub fn field_of_eq<'r>(
             cast_of(cx, (here, there), *proof, *one, rec)?
         }
     };
-    Ok(Some(Value::TypeCon(
+    Ok(Some(crate::make::type_con_value(
+        cx,
         eq,
         cx.region().run(vec![there, one, *other]),
     )))
@@ -742,7 +753,7 @@ fn numbers_of_words<'r>(
     let width = quote(cx, depth, &width, QuoteMode::Folded)?;
     let read_of = |cx: &mut Cx<'r>, side: &Value<'r>| -> Result<TermId, CoreError> {
         let side = quote(cx, depth, side, QuoteMode::Folded)?;
-        let head = cx.store_mut().add(Term::global(read), Origin::CHECKER);
+        let head = crate::make::add_global(cx, read, Origin::CHECKER);
         let args = match unsigned {
             true => cx.store_mut().add_terms(&[width, side]),
             false => cx.store_mut().add_terms(&[sign, width, side]),
@@ -757,12 +768,12 @@ fn numbers_of_words<'r>(
 
 /// A former applied to nothing, as a term.
 fn term_of_former(cx: &mut Cx<'_>, id: TypeConId) -> TermId {
-    cx.store_mut().add(Term::TypeCon(id), Origin::CHECKER)
+    crate::make::add_type_con(cx, id, Origin::CHECKER)
 }
 
 /// `Equal(ty, left, right)` as a term.
 fn equation(cx: &mut Cx<'_>, eq: TypeConId, parts: [TermId; 3]) -> TermId {
-    let head = cx.store_mut().add(Term::TypeCon(eq), Origin::CHECKER);
+    let head = crate::make::add_type_con(cx, eq, Origin::CHECKER);
     let args = cx.store_mut().add_terms(&parts);
     cx.store_mut().add(Term::App(head, args), Origin::CHECKER)
 }
@@ -1009,14 +1020,14 @@ fn written<'r>(
     rec: u32,
 ) -> Result<Option<(crate::ids::CtorId, Vec<Value<'r>>)>, CoreError> {
     Ok(match force_at(cx, value, rec)? {
-        Value::Ctor(id, args) => {
+        Value::Ctor(id, args, ..) => {
             let decl = cx.signature().ctor(id).ok_or(CoreError::BadId)?;
             let owner = cx
                 .signature()
                 .type_con(decl.type_con)
                 .ok_or(CoreError::BadId)?;
-            let params = cx.store().telescope_len(owner.params) as usize;
-            let fields = cx.store().telescope_len(decl.fields) as usize;
+            let params = cx.store().telescope_len(owner.own_params) as usize;
+            let fields = cx.store().telescope_len(decl.own_fields) as usize;
             if args.len() != params.saturating_add(fields) {
                 return Ok(None);
             }
@@ -1062,7 +1073,7 @@ fn sides<'r>(
 > {
     let mut left_now = written(cx, *left, rec)?;
     let mut right_now = written(cx, *right, rec)?;
-    if let Value::TypeCon(id, _) = ty
+    if let Value::TypeCon(id, _, ..) = ty
         && (left_now.is_none() || right_now.is_none())
         && let Some((only, _)) = crate::class::only_constructor(cx, *id)?
     {
@@ -1084,7 +1095,7 @@ fn by_eta<'r>(
     side: &Value<'r>,
 ) -> Result<(crate::ids::CtorId, Vec<Value<'r>>), CoreError> {
     let decl = cx.signature().ctor(only).ok_or(CoreError::BadId)?;
-    let count = cx.store().telescope_len(decl.fields) as usize;
+    let count = cx.store().telescope_len(decl.own_fields) as usize;
     let fields = (0..count)
         .map(|place| project(cx, *side, crate::count(place), Name(0)))
         .collect::<Result<Vec<_>, _>>()?;
@@ -1106,7 +1117,7 @@ enum Former {
 
 fn former<'r>(cx: &Cx<'r>, value: Value<'r>, rec: u32) -> Result<Option<Former>, CoreError> {
     Ok(match force_at(cx, value, rec)? {
-        Value::TypeCon(id, _) => Some(Former::Type(id)),
+        Value::TypeCon(id, _, ..) => Some(Former::Type(id)),
         Value::Pi(..) => Some(Former::Function),
         Value::Sort(..) => Some(Former::Sort),
         Value::TupleTy(..) => Some(Former::Tuple),

@@ -57,7 +57,7 @@ pub fn declare<'r>(ctx: &mut Ctx<'_, 'r>, value: GlobalId) -> Elab<'r, ()> {
         return Ok(());
     }
     let part = crate::statics::whole_part(ctx, Former::Type(device))?;
-    let at = ctx.add(Term::global(value), Origin::CHECKER);
+    let at = ctx.add_mention(lus_core::make::Head::Global(value), Origin::CHECKER);
     let at = ctx.eval_in(&Env::empty(), at)?;
     let args = vec![*held, at, part];
     let token = crate::memory::applied(ctx, Former::Type(device), args.clone())?;
@@ -70,7 +70,7 @@ pub fn declare<'r>(ctx: &mut Ctx<'_, 'r>, value: GlobalId) -> Elab<'r, ()> {
         let param = ctx.quote(arg)?;
         params.push(zonk(ctx.cx_mut(), depth, param)?);
     }
-    let head = ctx.add(Term::Ctor(ctor), Origin::CHECKER);
+    let head = ctx.add_mention(lus_core::make::Head::Ctor(ctor), Origin::CHECKER);
     let params = ctx.cx_mut().store_mut().add_terms(&params);
     let made = ctx.add(Term::App(head, params), Origin::CHECKER);
     let text = format!("the device of `{}`", ctx.text_of(decl.name));
@@ -127,7 +127,7 @@ pub fn under_devices<'r>(
     ctx.truncate_locals(outer);
     let mut body = body?;
     for (device, decl) in bound.into_iter().rev() {
-        let value = ctx.add(Term::global(device), origin);
+        let value = ctx.add_mention(lus_core::make::Head::Global(device), origin);
         let id = ctx.cx_mut().store_mut().add_let(LetData {
             name: decl.name,
             ty: decl.ty,

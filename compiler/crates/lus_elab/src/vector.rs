@@ -60,7 +60,7 @@ pub(crate) fn check_literal<'r>(
     };
     // The keys of both calls are those of the type, as values the call
     // takes as they are written: each is a constructor (`lang.md` 2.15).
-    let closed = matches!(ctx.force(sign)?, Value::Ctor(_, ref args) if args.is_empty());
+    let closed = matches!(ctx.force(sign)?, Value::Ctor(_, ref args, ..) if args.is_empty());
     let count = match vector_at(ctx.cx(), forced, 0)? {
         Vector::Closed(shape) if closed => shape.lanes.count(),
         _ => {
@@ -116,7 +116,7 @@ pub(crate) fn check_literal<'r>(
     let key_type = |known: Known| -> Elab<'r, Value<'r>> {
         builtins
             .type_con(known)
-            .map(|id| Value::TypeCon(id, lus_core::region::Thin::empty()))
+            .map(|id| lus_core::make::type_con_value(ctx.cx(), id, lus_core::region::Thin::empty()))
             .ok_or_else(|| ElabError::never_reached(loc, "a key of `Vector` has no type"))
     };
     let keys = [

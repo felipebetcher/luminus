@@ -34,6 +34,11 @@ pub enum CoreError {
     /// checked body with values in place of its keys (`lang.md` 2.15), and
     /// the branch cannot be reached in that copy.
     Unreachable,
+    /// A mention of a global, a former or a constructor of another statement
+    /// that writes no instance though it has a scheme (`lang.md` 1.4). The
+    /// checker writes one at every such mention, so it is a fault of the
+    /// compiler.
+    NoInstance,
 }
 
 impl fmt::Display for CoreError {
@@ -46,6 +51,7 @@ impl fmt::Display for CoreError {
             CoreError::AlreadySolved => "this metavariable was solved already",
             CoreError::Malformed => "a core term that cannot be",
             CoreError::Unreachable => "a branch that the indices rule out",
+            CoreError::NoInstance => "a mention of another statement that writes no instance",
         };
         out.write_str(text)
     }
@@ -67,6 +73,7 @@ mod tests {
             CoreError::AlreadySolved,
             CoreError::Malformed,
             CoreError::Unreachable,
+            CoreError::NoInstance,
         ] {
             assert!(!error.to_string().is_empty());
         }

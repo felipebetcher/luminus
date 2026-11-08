@@ -216,7 +216,7 @@ pub(crate) fn check_former_objective<S: Terms>(
     if !decl.claim {
         return Ok(());
     }
-    let (params, ctors) = (decl.params, decl.ctors.clone());
+    let (params, ctors) = (decl.own_params, decl.ctors.clone());
     let telescope = Telescope::of_term(Env::new(), params);
     let (cx, vars) = crate::class::open_binders(kernel, &Context::new(), &telescope)?;
     let env = Env::new().extend(&vars);
@@ -228,7 +228,7 @@ pub(crate) fn check_former_objective<S: Terms>(
         let Some(data) = kernel.signature.ctor(ctor) else {
             return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
         };
-        let (fields, indices) = (data.fields, data.result_indices);
+        let (fields, indices) = (data.own_fields, data.own_result_indices);
         let count = kernel.store.telescope_len(fields);
         let fixed = fixed_by_indices(kernel, kernel.store.terms(indices), count);
         let telescope = Telescope::of_term(env.clone(), fields);
@@ -279,7 +279,7 @@ fn fixed_by_indices<S: Terms>(
                     fixed.insert(number);
                 }
             }
-            Some(Term::App(head, args)) if matches!(store.term(head), Some(Term::Ctor(_))) => {
+            Some(Term::App(head, args)) if matches!(store.term(head), Some(Term::Ctor(_, ..))) => {
                 todo.extend(store.terms(args).iter().copied());
             }
             _ => {}

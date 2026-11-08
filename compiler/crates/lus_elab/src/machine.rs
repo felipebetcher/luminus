@@ -813,8 +813,8 @@ pub fn await_here<'r>(
     let loc = ctx.expr_loc(expr);
     let (unit, ctor) = crate::block::unit_of(ctx, loc)?;
     let origin = ctx.origin_of_expr(expr);
-    let term = ctx.add(Term::Ctor(ctor), origin);
-    let ty = ctx.add(Term::TypeCon(unit), origin);
+    let term = ctx.add_mention(lus_core::make::Head::Ctor(ctor), origin);
+    let ty = ctx.add_mention(lus_core::make::Head::Former(unit), origin);
     let ty = ctx.eval(ty)?;
     Ok((term, ty))
 }
@@ -2234,7 +2234,7 @@ fn gives_a_future<'r>(ctx: &mut Ctx<'_, 'r>, src: &Ast, expr: ExprId) -> bool {
     };
     // A marked former is named by the global of its definition.
     match head {
-        Some(Term::TypeCon(id)) => id == future,
+        Some(Term::TypeCon(id, ..)) => id == future,
         Some(Term::Global(id, ..)) => {
             ctx.item_of_global(id)
                 .and_then(|item| ctx.type_of_item(item))
@@ -8640,7 +8640,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
                     },
                 }
             }
-            Term::Integer(..) | Term::Str(_) | Term::Global(..) | Term::Ctor(_) => true,
+            Term::Integer(..) | Term::Str(_) | Term::Global(..) | Term::Ctor(_, ..) => true,
             Term::Const(..) => true,
             Term::Proj(base, _, _) => {
                 self.computes_nothing(seen, held, keys, base, depth, rec + 1)?
@@ -8668,7 +8668,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             _ => ty,
         };
         match store.term(head) {
-            Some(Term::TypeCon(id)) => cx
+            Some(Term::TypeCon(id, ..)) => cx
                 .signature()
                 .type_con(id)
                 .is_some_and(|decl| decl.class == Some(lus_core::ids::Class::Zero)),
@@ -8783,14 +8783,14 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
                 let Some(Term::App(made, given)) = store.term(body) else {
                     return false;
                 };
-                let Some(Term::Ctor(ctor)) = store.term(made) else {
+                let Some(Term::Ctor(ctor, ..)) = store.term(made) else {
                     return false;
                 };
                 let params = cx
                     .signature()
                     .ctor(ctor)
                     .and_then(|ctor| cx.signature().type_con(ctor.type_con))
-                    .and_then(|decl| store.telescope(decl.params))
+                    .and_then(|decl| store.telescope(decl.own_params))
                     .map_or(0, <[_]>::len);
                 let at = params.saturating_add(index as usize);
                 let Some(field) = store.terms(given).get(at).copied() else {
@@ -8801,7 +8801,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             _ => ty,
         };
         match store.term(head) {
-            Some(Term::TypeCon(id)) => {
+            Some(Term::TypeCon(id, ..)) => {
                 if !formers.insert(id) {
                     return false;
                 }
@@ -8811,7 +8811,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
                     .map(|decl| decl.ctors.clone())
                     .unwrap_or_default()
                     .into_iter()
-                    .filter_map(|ctor| cx.signature().ctor(ctor).map(|ctor| ctor.fields))
+                    .filter_map(|ctor| cx.signature().ctor(ctor).map(|ctor| ctor.own_fields))
                     .flat_map(binders)
                     .collect();
                 fields
@@ -8860,7 +8860,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         // `Equal` written in a signature is the global the prelude defines it
         // by, a function to the type: the same equation.
         let is_eq = |head: TermId| match store.term(head) {
-            Some(Term::TypeCon(id)) => builtins.type_con(Known::PreludeEqual) == Some(id),
+            Some(Term::TypeCon(id, ..)) => builtins.type_con(Known::PreludeEqual) == Some(id),
             Some(Term::Global(id, ..)) => cx
                 .signature()
                 .global(id)
@@ -8874,7 +8874,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
                 })
                 .is_some_and(|inner| {
                     matches!(inner, Term::App(head, _)
-                    if matches!(store.term(head), Some(Term::TypeCon(found))
+                    if matches!(store.term(head), Some(Term::TypeCon(found, ..))
                         if builtins.type_con(Known::PreludeEqual) == Some(found)))
                 }),
             _ => false,
@@ -8890,7 +8890,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
                         if Some(found) == builtins.global(Known::MemoryPointer))
                 };
                 match over {
-                    Some(Term::TypeCon(found)) => {
+                    Some(Term::TypeCon(found, ..)) => {
                         Some(found) == number(Known::PreludeNatural)
                             || Some(found) == number(Known::PreludeInteger)
                     }
@@ -9020,7 +9020,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             let decl = signature.ctor(*ctor).ok_or_else(missing)?;
             let mut binders = cx
                 .store()
-                .telescope(decl.fields)
+                .telescope(decl.own_fields)
                 .unwrap_or_default()
                 .to_vec();
             binders.sort_by_key(|binder| {
@@ -9059,11 +9059,11 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
                     depth = level;
                 }
                 Term::Const(_, value) => term = value,
-                Term::Ctor(ctor) if operation => {
+                Term::Ctor(ctor, ..) if operation => {
                     return Some(self.ctx.text_of(signature.ctor(ctor)?.name));
                 }
                 Term::App(head, args) => {
-                    let Some(Term::Ctor(ctor)) = store.term(head) else {
+                    let Some(Term::Ctor(ctor, ..)) = store.term(head) else {
                         return None;
                     };
                     let name = self.ctx.text_of(signature.ctor(ctor)?.name);

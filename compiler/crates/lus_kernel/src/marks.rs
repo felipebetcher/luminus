@@ -1120,12 +1120,12 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
                 | Term::Global(..)
                 | Term::Tuple(..)
                 | Term::Decided(_)
-                | Term::Ctor(_)
+                | Term::Ctor(_, ..)
                 | Term::Nat(_)
                 | Term::Integer(..)
                 | Term::Str(_),
             ) => true,
-            Some(Term::App(head, _)) if matches!(store.term(head), Some(Term::Ctor(_))) => true,
+            Some(Term::App(head, _)) if matches!(store.term(head), Some(Term::Ctor(_, ..))) => true,
             _ => return self.count(scope, term, scale),
         };
         if scale == Class::Zero || value {
@@ -1248,12 +1248,12 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
             }
             Term::Meta(_) | Term::MetaIn(..) => Err(self.refuse(at, Why::Meta)),
             // Types are erased (`lang.md` 1.3), and so is a proof.
-            Term::TypeCon(_)
+            Term::TypeCon(_, ..)
             | Term::Sort(..)
             | Term::Pi(..)
             | Term::TupleTy(..)
             | Term::Decided(_)
-            | Term::Ctor(_)
+            | Term::Ctor(_, ..)
             | Term::Nat(_)
             | Term::Integer(..)
             | Term::Str(_) => Ok(Flow::empty()),
@@ -1336,7 +1336,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
                 let built = matches!(store.term(data.value), Some(Term::Tuple(..)))
                     || matches!(
                         store.term(data.value),
-                        Some(Term::App(head, _)) if matches!(store.term(head), Some(Term::Ctor(_)))
+                        Some(Term::App(head, _)) if matches!(store.term(head), Some(Term::Ctor(_, ..)))
                     );
                 let value_scale = match class == Class::Tracked && built {
                     true => times(scale, Class::Tracked),
@@ -1479,8 +1479,8 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
                 let fix_at = self.origin(fun);
                 return self.count_loop(scope, id, &args, scale, fix_at);
             }
-            Some(Term::TypeCon(_) | Term::Decided(_)) => return Ok(Flow::empty()),
-            Some(Term::Ctor(ctor)) => self.ctor_classes(scope, ctor, &args, scale, at)?,
+            Some(Term::TypeCon(_, ..) | Term::Decided(_)) => return Ok(Flow::empty()),
+            Some(Term::Ctor(ctor, ..)) => self.ctor_classes(scope, ctor, &args, scale, at)?,
             _ => {
                 let (telescope, kind) = self.head_function(scope, fun, at)?;
                 callee = kind;
@@ -1525,8 +1525,8 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
         let signature = self.kernel.signature;
         let found = signature.ctor(ctor).and_then(|decl| {
             let owner = signature.type_con(decl.type_con)?;
-            let params = store.telescope(owner.params)?.len();
-            let fields = store.telescope(decl.fields)?.to_vec();
+            let params = store.telescope(owner.own_params)?.len();
+            let fields = store.telescope(decl.own_fields)?.to_vec();
             Some((params, fields))
         });
         let Some((params, fields)) = found else {
@@ -1889,7 +1889,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
                         let taking = Some((ctor, params.as_slice()));
                         self.open_branch(scope, &data, &ty, taking, whole, at)?
                     } else {
-                        let Some(fields) = signature.ctor(ctor).map(|decl| decl.fields) else {
+                        let Some(fields) = signature.ctor(ctor).map(|decl| decl.own_fields) else {
                             return Err(self.refuse(at, Why::Malformed));
                         };
                         let telescope = Telescope::of_term(Env::new().extend(&params), fields);
@@ -2428,16 +2428,16 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
                 binders(self.kernel, telescope, at)?,
                 telescope.env.clone(),
             ))),
-            ValueKind::TypeCon(id, args) => {
+            ValueKind::TypeCon(id, args, ..) => {
                 let found = signature.type_con(*id).and_then(|decl| {
                     let [only] = decl.ctors.as_slice() else {
                         return None;
                     };
                     let ctor = signature.ctor(*only)?;
-                    let params = store.telescope_len(decl.params) as usize;
-                    let indices = store.telescope_len(decl.indices) as usize;
+                    let params = store.telescope_len(decl.own_params) as usize;
+                    let indices = store.telescope_len(decl.own_indices) as usize;
                     let whole = args.len() == params.saturating_add(indices);
-                    let fields = store.telescope(ctor.fields)?;
+                    let fields = store.telescope(ctor.own_fields)?;
                     let given = args.get(..params)?;
                     whole.then(|| (fields.to_vec(), Env::new().extend(given)))
                 });

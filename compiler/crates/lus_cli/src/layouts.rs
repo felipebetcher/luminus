@@ -653,8 +653,10 @@ mod tests {
                 continue;
             };
             let store = cx.store();
-            if store.telescope_len(decl.params) == 0 && store.telescope_len(decl.indices) == 0 {
-                types.push(cx.store_mut().add(Term::TypeCon(id), Origin::CHECKER));
+            if store.telescope_len(decl.own_params) == 0
+                && store.telescope_len(decl.own_indices) == 0
+            {
+                types.push(cx.store_mut().add(Term::own_type_con(id), Origin::CHECKER));
             }
         }
         for index in 0..cx.signature().global_count() {
@@ -666,7 +668,7 @@ mod tests {
                 continue;
             }
             if matches!(cx.store().term(decl.ty), Some(Term::Sort(..))) {
-                types.push(cx.store_mut().add(Term::global(id), Origin::CHECKER));
+                types.push(cx.store_mut().add(Term::own_global(id), Origin::CHECKER));
             }
         }
         let kernel = lus_kernel::layouts(cx.store(), cx.signature(), &info, &types);

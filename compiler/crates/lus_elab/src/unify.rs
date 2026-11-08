@@ -28,7 +28,7 @@ mod rename;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use lus_core::conv::{Conv, ConvAt, ConvMode, FlexHandler, Step, convert_in};
+use lus_core::conv::{Conv, ConvAt, ConvMode, FlexHandler, Step, convert_against, convert_in};
 use lus_core::error::CoreError;
 use lus_core::eval::{Cx, SavedDefs, Unfolding, force, force_at_with};
 use lus_core::ids::{Lvl, MetaId, Name, Origin, TelescopeId, TermId};
@@ -204,6 +204,10 @@ struct Postponed<'r> {
     /// still working out, and it either takes the equation back or lets it go
     /// again.
     held: bool,
+    /// True where the left side is the type of a term and the right side
+    /// the type asked of it: a sort on the left may be at a lower level
+    /// (`lang.md` 1.4). Otherwise the two are one value.
+    cumulative: bool,
     at: UnifyAt,
     left: Value<'r>,
     right: Value<'r>,
@@ -264,6 +268,21 @@ impl<'r> Postponed<'r> {
 
     /// Where its comparison stands. An equation is always tried again whole,
     /// so it is always tried in `Full` mode.
+    /// One comparison of the two sides, cumulative where the equation is.
+    fn convert(
+        &self,
+        cx: &mut Cx<'r>,
+        levels: &mut LevelGraph,
+        solver: &mut Solver<'_, 'r>,
+    ) -> Result<Conv<'r>, CoreError> {
+        let types = Some(Rc::clone(&self.types));
+        let pair = (&self.left, &self.right);
+        match self.cumulative {
+            true => convert_against(cx, levels, self.conv_at(), types, pair, solver),
+            false => convert_in(cx, levels, self.conv_at(), types, pair, solver),
+        }
+    }
+
     fn conv_at(&self) -> ConvAt {
         ConvAt {
             depth: self.at.depth(),
@@ -487,9 +506,47 @@ impl<'r> Unifier<'r> {
         left: &Value<'r>,
         right: &Value<'r>,
     ) -> Result<(), UnifyError<'r>> {
+        self.equation(cx, levels, (at, types), (left, right), false)
+    }
+
+    /// [`Unifier::unify`] of the type `found` of a term with the type
+    /// `expected` asked of it: a type at one level is a type at every level
+    /// above, so a sort in `found` may be at a lower level than the one it
+    /// meets, at the top and in the result of a function type (`lang.md`
+    /// 1.4).
+    ///
+    /// # Cost
+    ///
+    /// As [`Unifier::unify`].
+    ///
+    /// # Called by
+    ///
+    /// [`crate::ctx::Ctx::fit`].
+    pub fn fit(
+        &mut self,
+        cx: &mut Cx<'r>,
+        levels: &mut LevelGraph,
+        at: UnifyAt,
+        types: Rc<Vec<Value<'r>>>,
+        found: &Value<'r>,
+        expected: &Value<'r>,
+    ) -> Result<(), UnifyError<'r>> {
+        self.equation(cx, levels, (at, types), (found, expected), true)
+    }
+
+    /// One equation, made and tried, and kept where it waits.
+    fn equation(
+        &mut self,
+        cx: &mut Cx<'r>,
+        levels: &mut LevelGraph,
+        (at, types): (UnifyAt, Rc<Vec<Value<'r>>>),
+        (left, right): (&Value<'r>, &Value<'r>),
+        cumulative: bool,
+    ) -> Result<(), UnifyError<'r>> {
         let equation = Postponed {
             mark: self.fresh_mark(),
             held: false,
+            cumulative,
             at,
             left: *left,
             right: *right,
@@ -502,18 +559,12 @@ impl<'r> Unifier<'r> {
         self.made = None;
         let mut solver = Solver::new(&self.runtime, &self.reserved, &self.searched);
         Read::begin(cx);
-        let answer = convert_in(
-            cx,
-            levels,
-            equation.conv_at(),
-            Some(Rc::clone(&equation.types)),
-            (left, right),
-            &mut solver,
-        );
+        let answer = equation.convert(cx, levels, &mut solver);
         let answer = answer.inspect_err(|_| {
             let _ = Read::end(cx, levels);
         })?;
         let solved = solver.solved;
+        owe_levels(cx, levels, &solver.owed)?;
         match answer {
             Conv::Equal => {
                 let _ = Read::end(cx, levels);
@@ -608,6 +659,8 @@ impl<'r> Unifier<'r> {
         let env = cx.metas().scope(meta).ok_or(CoreError::BadId)?.env;
         let solution = lus_core::eval::eval(cx, &env, term)?;
         cx.metas_mut().solve(meta, solution, term)?;
+        let origin = cx.metas().origin(meta).unwrap_or(Origin::CHECKER);
+        owe_levels(cx, levels, &[(meta, origin)])?;
         self.round(cx, levels)?;
         Ok(true)
     }
@@ -985,10 +1038,12 @@ impl<'r> Unifier<'r> {
                 metas.extend(mentioned_metas(cx, depth, &right).unwrap_or_default());
                 metas.sort();
                 metas.dedup();
+                // A part is an argument of a former, compared as it is.
                 out.push(Postponed {
                     left,
                     right,
                     metas,
+                    cumulative: false,
                     ..equation.clone()
                 });
             }
@@ -1026,15 +1081,12 @@ impl<'r> Unifier<'r> {
                 let mut solver = Solver::new(&self.runtime, &self.reserved, &self.searched);
                 let saved = cx.swap_defs(equation.defs.clone());
                 Read::begin(cx);
-                let answer = convert_in(
-                    cx,
-                    levels,
-                    equation.conv_at(),
-                    Some(Rc::clone(&equation.types)),
-                    (&equation.left, &equation.right),
-                    &mut solver,
-                );
+                let answer = equation.convert(cx, levels, &mut solver);
                 solved |= solver.solved;
+                let answer = answer.and_then(|answer| {
+                    owe_levels(cx, levels, &solver.owed)?;
+                    Ok(answer)
+                });
                 // The local definitions of the equation are still in force, so
                 // that a difference is read under them, as the comparison was.
                 let decided = match answer {
@@ -1125,6 +1177,7 @@ impl<'r> Unifier<'r> {
                 .map(|((left, right), mark)| Postponed {
                     mark,
                     held,
+                    cumulative: false,
                     at: equation.at.clone(),
                     left,
                     right,
@@ -1216,7 +1269,7 @@ fn former_parts<'r>(cx: &mut Cx<'r>, left: &Value<'r>, right: &Value<'r>) -> Opt
     let left = force(cx, *left).ok()?;
     let right = force(cx, *right).ok()?;
     match (left, right) {
-        (Value::TypeCon(left, left_args), Value::TypeCon(right, right_args))
+        (Value::TypeCon(left, left_args, ..), Value::TypeCon(right, right_args, ..))
             if left == right && left_args.len() == right_args.len() =>
         {
             Some(
@@ -1349,6 +1402,9 @@ struct Solver<'a, 'r> {
     /// The holes the search decides, which an equation with another unknown
     /// leaves open.
     searched: &'a BTreeSet<MetaId>,
+    /// Each meta this run solved, with the use that solved it: what
+    /// [`owe_levels`] reads once the comparison is over.
+    owed: Vec<(MetaId, Origin)>,
 }
 
 impl<'a, 'r> Solver<'a, 'r> {
@@ -1363,6 +1419,7 @@ impl<'a, 'r> Solver<'a, 'r> {
             runtime,
             reserved,
             searched,
+            owed: Vec::new(),
         }
     }
 
@@ -1453,8 +1510,57 @@ impl<'a, 'r> Solver<'a, 'r> {
         let solution = lus_core::eval::eval(cx, &env, term)?;
         cx.metas_mut().solve(meta, solution, term)?;
         self.solved = true;
+        self.owed.push((meta, at.origin));
         Ok(true)
     }
+}
+
+/// Records what each meta of `owed` owes the graph of levels: a meta whose
+/// type is a `Type` is a type at that level or below (`lang.md` 1.4). A
+/// comparison solves a meta with a value and never types that value, so the
+/// level of its solution is read here, as the check of an argument the
+/// source wrote records it.
+///
+/// # Cost
+///
+/// For each meta whose type is a `Type`, one walk of its solution through
+/// its applications and its tuple and function types
+/// ([`lus_core::check::written::level_of_type`]); a variable is one lookup
+/// in the tree of scopes.
+///
+/// # Called by
+///
+/// [`Unifier::unify`], [`Unifier::solve_written`], `Unifier::round`.
+fn owe_levels<'r>(
+    cx: &Cx<'r>,
+    levels: &mut LevelGraph,
+    owed: &[(MetaId, Origin)],
+) -> Result<(), CoreError> {
+    for &(meta, origin) in owed {
+        let Some(&ty) = cx.metas().ty(meta) else {
+            continue;
+        };
+        let Value::Sort(declared, _) = force(cx, ty)? else {
+            continue;
+        };
+        let Some(term) = cx.metas().solution_term(meta) else {
+            continue;
+        };
+        let depth = cx.metas().depth(meta);
+        // The type of a variable of the scope of the meta, which the level
+        // of a variable that is a type, or of a field of one, is read off.
+        let outer = |ix: u32| -> Option<Value<'r>> {
+            let level = depth.0.checked_sub(ix.checked_add(1)?)?;
+            cx.metas().scope_type(meta, Lvl(level))
+        };
+        let found = lus_core::check::written::level_of_type(cx, levels, term, origin, &outer)?;
+        if let Some(found) = found {
+            let found = levels.resolve(cx, found)?;
+            let declared = levels.resolve(cx, declared)?;
+            levels.add_le(found, declared, origin)?;
+        }
+    }
+    Ok(())
 }
 
 impl<'r> FlexHandler<'r> for Solver<'_, 'r> {
@@ -1740,7 +1846,7 @@ mod tests {
         let region = Region::new();
         let mut p = Prelude::new(true);
         let mut cx = p.b.take_cx(&region);
-        let ty = Value::TypeCon(p.nat, Thin::empty());
+        let ty = Value::own_type_con(p.nat, Thin::empty());
         let meta = cx.metas_mut().fresh(ty, MetaMode::Erased, Origin::CHECKER);
         let nowhere = BTreeMap::new();
         let none = BTreeSet::new();

@@ -59,7 +59,7 @@ fn is_part<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, bool> {
     };
     Ok(matches!(
         ctx.force(ty)?,
-        Value::TypeCon(id, ref args) if id == part && args.is_empty()
+        Value::TypeCon(id, ref args, ..) if id == part && args.is_empty()
     ))
 }
 
@@ -168,8 +168,9 @@ pub fn content_of_array<'r>(
     ) else {
         return Ok(None);
     };
-    let cell = Value::TypeCon(content, ctx.cx().region().run(vec![parts.0]));
-    let cells = Value::TypeCon(list, ctx.cx().region().run(vec![cell]));
+    let cell =
+        lus_core::make::type_con_value(ctx.cx(), content, ctx.cx().region().run(vec![parts.0]));
+    let cells = lus_core::make::type_con_value(ctx.cx(), list, ctx.cx().region().run(vec![cell]));
     Ok(Some((cells, parts.1)))
 }
 
@@ -204,8 +205,10 @@ pub fn array_as_content<'r>(
     ) else {
         return Ok(None);
     };
-    let cell = Value::TypeCon(content, ctx.cx().region().run(vec![parts.0]));
-    Ok(Some(Value::TypeCon(
+    let cell =
+        lus_core::make::type_con_value(ctx.cx(), content, ctx.cx().region().run(vec![parts.0]));
+    Ok(Some(lus_core::make::type_con_value(
+        ctx.cx(),
         list,
         ctx.cx().region().run(vec![cell]),
     )))
@@ -268,7 +271,7 @@ pub fn has_the_length<'r>(
     };
     let long = {
         let item = ctx.quote(&item)?;
-        let head = ctx.add(Term::global(length), origin);
+        let head = ctx.add_mention(lus_core::make::Head::Global(length), origin);
         let args = ctx.cx_mut().store_mut().add_terms(&[item, term]);
         let call = ctx.add(Term::App(head, args), origin);
         ctx.eval(call)?
@@ -276,8 +279,9 @@ pub fn has_the_length<'r>(
     if crate::call::converts_as_is(ctx, &long, len)? {
         return Ok(Length::Held);
     }
-    let nat = Value::TypeCon(nat, ctx.cx().region().run(Vec::new()));
-    let goal = Value::TypeCon(eq, ctx.cx().region().run(vec![nat, long, *len]));
+    let nat = lus_core::make::type_con_value(ctx.cx(), nat, ctx.cx().region().run(Vec::new()));
+    let goal =
+        lus_core::make::type_con_value(ctx.cx(), eq, ctx.cx().region().run(vec![nat, long, *len]));
     Ok(match ctx.ask(&goal, origin)? {
         Asked::Proved(proof) => Length::Proved(proof),
         // The error states the length as it was read, which is what the
@@ -285,7 +289,11 @@ pub fn has_the_length<'r>(
         // length owed, the steps knew more than the goal did, so the error
         // states the length of the goal that failed, not one that holds.
         Asked::Refuted(error) => {
-            let read_goal = Value::TypeCon(eq, ctx.cx().region().run(vec![nat, read, *len]));
+            let read_goal = lus_core::make::type_con_value(
+                ctx.cx(),
+                eq,
+                ctx.cx().region().run(vec![nat, read, *len]),
+            );
             match ctx.ask(&read_goal, origin)? {
                 Asked::Refuted(shown) => Length::Owed(read, shown),
                 Asked::Proved(_) => Length::Owed(long, error),
@@ -363,10 +371,15 @@ pub fn sized_meta<'r>(
     let was = ctx.set_erased(ErasedAs::Argument);
     let made: Elab<_> = (|ctx: &mut Ctx<'_, 'r>| {
         let (list, list_value) = ctx.fresh_meta(ty, origin)?;
-        let cell = Value::TypeCon(content, ctx.cx().region().run(vec![parts.0]));
+        let cell =
+            lus_core::make::type_con_value(ctx.cx(), content, ctx.cx().region().run(vec![parts.0]));
         let long = applied(ctx, length, vec![cell, list_value])?;
-        let nat = Value::TypeCon(nat, ctx.cx().region().run(Vec::new()));
-        let fact = Value::TypeCon(eq, ctx.cx().region().run(vec![nat, long, parts.1]));
+        let nat = lus_core::make::type_con_value(ctx.cx(), nat, ctx.cx().region().run(Vec::new()));
+        let fact = lus_core::make::type_con_value(
+            ctx.cx(),
+            eq,
+            ctx.cx().region().run(vec![nat, long, parts.1]),
+        );
         let (proof, proof_value) = ctx.fresh_meta(&fact, origin)?;
         Ok((list, list_value, proof, proof_value, fact))
     })(ctx);
@@ -444,13 +457,18 @@ pub fn left_out_with_length<'r>(
         }
         return Ok(term);
     }
-    let cell = Value::TypeCon(content, ctx.cx().region().run(vec![parts.0]));
+    let cell =
+        lus_core::make::type_con_value(ctx.cx(), content, ctx.cx().region().run(vec![parts.0]));
     let long = applied(ctx, length, vec![cell, *value])?;
     if crate::call::converts_as_is(ctx, &long, &parts.1)? {
         return Ok(term);
     }
-    let nat = Value::TypeCon(nat, ctx.cx().region().run(Vec::new()));
-    let fact = Value::TypeCon(eq, ctx.cx().region().run(vec![nat, long, parts.1]));
+    let nat = lus_core::make::type_con_value(ctx.cx(), nat, ctx.cx().region().run(Vec::new()));
+    let fact = lus_core::make::type_con_value(
+        ctx.cx(),
+        eq,
+        ctx.cx().region().run(vec![nat, long, parts.1]),
+    );
     let was = ctx.set_erased(ErasedAs::Argument);
     let made = ctx.fresh_meta(&fact, origin);
     ctx.set_position(was);
@@ -541,12 +559,16 @@ pub(crate) fn opened_back<'r>(
             .builtins()
             .type_con(Known::PreludeContent);
         let content = content.ok_or(ElabError::Core(CoreError::BadId))?;
-        let ty = Value::TypeCon(content, ctx.cx().region().run(vec![opened.cell]));
+        let ty = lus_core::make::type_con_value(
+            ctx.cx(),
+            content,
+            ctx.cx().region().run(vec![opened.cell]),
+        );
         let mut terms = Vec::with_capacity(4);
         for part in [&ty, &opened.held, &opened.now, &opened.proof] {
             terms.push(ctx.quote(part)?);
         }
-        let head = ctx.add(Term::global(sym), origin);
+        let head = ctx.add_mention(lus_core::make::Head::Global(sym), origin);
         let range = ctx.cx_mut().store_mut().add_terms(&terms);
         return Ok(Some(ctx.add(Term::App(head, range), origin)));
     }
@@ -885,7 +907,7 @@ pub(crate) fn applied<'r>(
 ) -> Elab<'r, Value<'r>> {
     match former.into() {
         Former::Global(global) => {
-            let head = ctx.add(Term::global(global), Origin::CHECKER);
+            let head = ctx.add_mention(lus_core::make::Head::Global(global), Origin::CHECKER);
             let head = ctx.eval(head)?;
             Ok(lus_core::eval::apply(
                 ctx.cx(),
@@ -893,7 +915,7 @@ pub(crate) fn applied<'r>(
                 ctx.cx().region().run(args),
             )?)
         }
-        former @ Former::Type(_) => Ok(former.applied(ctx.cx().region().run(args))),
+        former @ Former::Type(_) => Ok(former.applied(ctx.cx(), ctx.cx().region().run(args))),
     }
 }
 
@@ -1336,7 +1358,8 @@ fn ends<'r>(
             .builtins()
             .ctor(Known::PreludeContentUninitialized)
             .ok_or(ElabError::Core(CoreError::BadId))?;
-        let empty = Value::Ctor(uninit, ctx.cx().region().run(vec![cell.ty]));
+        let empty =
+            lus_core::make::ctor_value(ctx.cx(), uninit, ctx.cx().region().run(vec![cell.ty]));
         let checkpoint = ctx.checkpoint();
         match ask_end(ctx, cell, &at, Some(empty), (&text, loc, origin)) {
             Ok(asked) => found = Some(asked),
@@ -1363,7 +1386,7 @@ fn ends<'r>(
     let form = ctx.cx_mut().store_mut().add_form(Form::End(frame, node));
     let end = ctx.add(Term::Form(form), origin);
     let (unit, _) = crate::block::unit_of(ctx, loc)?;
-    let unit_ty = Value::TypeCon(unit, ctx.cx().region().run(Vec::new()));
+    let unit_ty = lus_core::make::type_con_value(ctx.cx(), unit, ctx.cx().region().run(Vec::new()));
     let unit_term = ctx.quote(&unit_ty)?;
     let hidden = ctx.no_name();
     ctx.push_bound(None, hidden, unit_ty, None);
@@ -1406,7 +1429,11 @@ fn ask_end<'r>(
         let held = match &content_asked {
             Some(asked) => *asked,
             None => {
-                let held = Value::TypeCon(content, ctx.cx().region().run(vec![cell.ty]));
+                let held = lus_core::make::type_con_value(
+                    ctx.cx(),
+                    content,
+                    ctx.cx().region().run(vec![cell.ty]),
+                );
                 ctx.fresh_meta(&held, origin)?.1
             }
         };
@@ -1535,7 +1562,7 @@ pub(crate) fn is_uninit<'r>(ctx: &Ctx<'_, 'r>, content: &Value<'r>) -> Elab<'r, 
         .signature()
         .builtins()
         .ctor(Known::PreludeContentUninitialized);
-    Ok(matches!(ctx.force(content)?, Value::Ctor(id, _) if Some(id) == uninit))
+    Ok(matches!(ctx.force(content)?, Value::Ctor(id, _, ..) if Some(id) == uninit))
 }
 
 /// What a full content holds: `v` of `.Initialized(v)`.
@@ -1549,7 +1576,7 @@ pub(crate) fn held_value<'r>(
         .builtins()
         .ctor(Known::PreludeContentInitialized);
     Ok(match ctx.force(content)? {
-        Value::Ctor(id, args) if Some(id) == init => args.get(1).cloned(),
+        Value::Ctor(id, args, ..) if Some(id) == init => args.get(1).cloned(),
         _ => None,
     })
 }
@@ -1944,7 +1971,7 @@ fn arm_field<'r>(
         .cx()
         .signature()
         .ctor(ctor)
-        .and_then(|decl| ctx.cx().store().telescope(decl.fields))
+        .and_then(|decl| ctx.cx().store().telescope(decl.own_fields))
         .ok_or(ElabError::Core(CoreError::BadId))?
         .to_vec();
     let Some(number) = binders.iter().position(|binder| binder.name == wanted) else {
@@ -1997,7 +2024,7 @@ fn branch_constructor<'r>(
     ctx: &mut Ctx<'_, 'r>,
     variant: &Value<'r>,
 ) -> Elab<'r, Option<lus_core::ids::CtorId>> {
-    let (Some(eq), Value::TypeCon(of, _)) = (
+    let (Some(eq), Value::TypeCon(of, _, ..)) = (
         ctx.cx()
             .signature()
             .builtins()
@@ -2017,7 +2044,7 @@ fn branch_constructor<'r>(
             continue;
         }
         let ty = local.ty;
-        let Value::TypeCon(id, args) = ctx.force(&ty)? else {
+        let Value::TypeCon(id, args, ..) = ctx.force(&ty)? else {
             continue;
         };
         let [of_ty, _, right] = args.as_ref() else {
@@ -2026,7 +2053,7 @@ fn branch_constructor<'r>(
         if id != eq {
             continue;
         }
-        let Value::Ctor(ctor, _) = ctx.force(right)? else {
+        let Value::Ctor(ctor, _, ..) = ctx.force(right)? else {
             continue;
         };
         let of_variant = ctx
@@ -2104,7 +2131,7 @@ pub(crate) fn place_of_match<'r>(
         if !crate::call::converts_as_is(ctx, address, at)? {
             continue;
         }
-        if let Value::Ctor(id, parts) = ctx.force(content)?
+        if let Value::Ctor(id, parts, ..) = ctx.force(content)?
             && id == init
             && let [_, value] = parts.as_ref()
         {
@@ -2146,9 +2173,11 @@ pub(crate) fn place_of_match<'r>(
     // Otherwise the move that brings an access out of a token around it, as
     // for any request (`lang.md` 4.6).
     let (_, value) = ctx.fresh_meta(cell, origin)?;
-    let part_ty = Value::TypeCon(part_ty, ctx.cx().region().run(Vec::new()));
+    let part_ty =
+        lus_core::make::type_con_value(ctx.cx(), part_ty, ctx.cx().region().run(Vec::new()));
     let (_, part) = ctx.fresh_meta(&part_ty, origin)?;
-    let content = Value::Ctor(init, ctx.cx().region().run(vec![*cell, value]));
+    let content =
+        lus_core::make::ctor_value(ctx.cx(), init, ctx.cx().region().run(vec![*cell, value]));
     let asked = applied(ctx, access, vec![*cell, *at, content, part])?;
     let loc = ctx.loc(origin);
     let names = ctx.names();
@@ -2230,7 +2259,7 @@ fn through_shell<'r>(
                 // (`lang.md` 2.2, 5).
                 Some(lus_core::layout::Laid::Niche(records, ..)) => {
                     let former = match ctx.force(cell)? {
-                        Value::TypeCon(id, _) => {
+                        Value::TypeCon(id, _, ..) => {
                             ctx.cx().signature().type_con(id).map(|decl| decl.name)
                         }
                         _ => None,
@@ -2680,7 +2709,8 @@ pub(crate) fn with_tuple<'r>(
                     ctx.cx().region().run(values),
                 );
                 let args = vec![ty, Value::var(bound), tuple];
-                let equation = Value::TypeCon(eq, ctx.cx().region().run(args));
+                let equation =
+                    lus_core::make::type_con_value(ctx.cx(), eq, ctx.cx().region().run(args));
                 let term = ctx.quote(&equation)?;
                 let hidden = ctx.no_name();
                 ctx.push_bound(None, hidden, equation, Some(Mark::Erased));
@@ -2906,19 +2936,32 @@ fn known_at_index<'r>(
     };
     // trans(Content(T), .Initialized(got), content, .Initialized(v), same, steps)
     let elem = known.elem;
-    let content_ty = Value::TypeCon(content, ctx.cx().region().run(vec![elem]));
-    let read = Value::Ctor(init, ctx.cx().region().run(vec![elem, Value::var(got)]));
-    let value = Value::Ctor(init, ctx.cx().region().run(vec![elem, known.value]));
+    let content_ty =
+        lus_core::make::type_con_value(ctx.cx(), content, ctx.cx().region().run(vec![elem]));
+    let read = lus_core::make::ctor_value(
+        ctx.cx(),
+        init,
+        ctx.cx().region().run(vec![elem, Value::var(got)]),
+    );
+    let value = lus_core::make::ctor_value(
+        ctx.cx(),
+        init,
+        ctx.cx().region().run(vec![elem, known.value]),
+    );
     let mut terms = Vec::with_capacity(6);
     for part in [&content_ty, &read, &known.held, &value] {
         terms.push(ctx.quote(part)?);
     }
     terms.push(var(ctx, same, origin)?);
     terms.push(ctx.quote(&known.steps)?);
-    let head = ctx.add(Term::global(trans), origin);
+    let head = ctx.add_mention(lus_core::make::Head::Global(trans), origin);
     let range = ctx.cx_mut().store_mut().add_terms(&terms);
     let joined = ctx.add(Term::App(head, range), origin);
-    let joined_ty = Value::TypeCon(eq, ctx.cx().region().run(vec![content_ty, read, value]));
+    let joined_ty = lus_core::make::type_con_value(
+        ctx.cx(),
+        eq,
+        ctx.cx().region().run(vec![content_ty, read, value]),
+    );
     let ty = ctx.quote(&joined_ty)?;
     let here = ctx.locals_len();
     let defs = ctx.cx().def_count();
@@ -3000,7 +3043,7 @@ fn filled_proof<'r>(
 /// Whether a type is `Full(content)` of the prelude.
 pub(crate) fn is_full<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, bool> {
     let full = ctx.cx().signature().builtins().type_con(Known::PreludeFull);
-    Ok(matches!(ctx.force(ty)?, Value::TypeCon(id, _) if Some(id) == full))
+    Ok(matches!(ctx.force(ty)?, Value::TypeCon(id, _, ..) if Some(id) == full))
 }
 
 /// Decides the `Full` proof of each call of the source that left it out and
@@ -3038,7 +3081,7 @@ fn full<'r>(ctx: &mut Ctx<'_, 'r>, made: &Applied<'r>, text: &str, origin: Origi
     };
     // A content that is `.Initialized(v)` is full by its one constructor, where
     // every cell of every array in `v` is (`lang.md` 3.1).
-    if let Value::TypeCon(_, args) = ctx.force(&goal)?
+    if let Value::TypeCon(_, args, ..) = ctx.force(&goal)?
         && let [cell, content] = args.as_ref()
         && let Some(value) = held_value(ctx, content)?
         && let Some(full_of) = ctx.cx().signature().builtins().ctor(Known::PreludeFullFull)
@@ -3047,11 +3090,15 @@ fn full<'r>(ctx: &mut Ctx<'_, 'r>, made: &Applied<'r>, text: &str, origin: Origi
         let _ = content;
         let filled = filled_proof(ctx, &cell, &value, text, origin)?;
         let filled = ctx.eval(filled)?;
-        let proof = Value::Ctor(full_of, ctx.cx().region().run(vec![cell, value, filled]));
+        let proof = lus_core::make::ctor_value(
+            ctx.cx(),
+            full_of,
+            ctx.cx().region().run(vec![cell, value, filled]),
+        );
         return ctx.unify(origin, &proof, &unknown);
     }
     let content = match ctx.force(&goal)? {
-        Value::TypeCon(_, args) => match args.as_ref() {
+        Value::TypeCon(_, args, ..) => match args.as_ref() {
             [_, content] => Some(*content),
             _ => None,
         },
@@ -3277,7 +3324,7 @@ fn full_in_hand<'r>(
     else {
         return Ok(None);
     };
-    let Value::TypeCon(id, args) = ctx.force(goal)? else {
+    let Value::TypeCon(id, args, ..) = ctx.force(goal)? else {
         return Ok(None);
     };
     let [_, content] = args.as_ref() else {
@@ -3328,7 +3375,8 @@ fn full_in_hand<'r>(
     let Some(all) = owed(ctx, &all_goal)? else {
         return Ok(None);
     };
-    let cell = Value::TypeCon(content_type, ctx.cx().region().run(vec![*elem]));
+    let cell =
+        lus_core::make::type_con_value(ctx.cx(), content_type, ctx.cx().region().run(vec![*elem]));
     let count = applied(ctx, length, vec![cell, *cells])?;
     let inside_goal = applied(ctx, lt, vec![*at, count])?;
     let Some(inside) = owed(ctx, &inside_goal)? else {
@@ -3339,7 +3387,7 @@ fn full_in_hand<'r>(
         terms.push(ctx.quote(part)?);
     }
     terms.extend([all, inside]);
-    let head = ctx.add(Term::global(filled_at), origin);
+    let head = ctx.add_mention(lus_core::make::Head::Global(filled_at), origin);
     let range = ctx.cx_mut().store_mut().add_terms(&terms);
     let proof = ctx.add(Term::App(head, range), origin);
     Ok(Some(ctx.eval(proof)?))
@@ -3370,7 +3418,11 @@ pub(crate) fn opening<'r>(
     ) else {
         return Ok(None);
     };
-    let goal = Value::TypeCon(full, ctx.cx().region().run(vec![*cell, *content]));
+    let goal = lus_core::make::type_con_value(
+        ctx.cx(),
+        full,
+        ctx.cx().region().run(vec![*cell, *content]),
+    );
     // A fact in scope that the content is full says it as it stands
     // (`lang.md` 4.6).
     let depth = ctx.depth();
@@ -3469,7 +3521,7 @@ fn side_not_full_by_case<'r>(
             under = under.push(ctx.cx().region(), Value::var(Lvl(depth.saturating_add(at))));
         }
         let there = ctx.eval_in(&under, branch.body)?;
-        if matches!(ctx.force(&there)?, Value::Ctor(found, _) if found == init) {
+        if matches!(ctx.force(&there)?, Value::Ctor(found, _, ..) if found == init) {
             continue;
         }
         // A field of the case is no local here: the content that names one
@@ -3568,8 +3620,12 @@ fn side_not_full<'r>(
         builtins.type_con(Known::PreludeNatural),
         builtins.global(Known::PreludeNot),
     ) {
-        let nat = Value::TypeCon(nat, ctx.cx().region().run(Vec::new()));
-        let same = Value::TypeCon(eq, ctx.cx().region().run(vec![nat, *left, *right]));
+        let nat = lus_core::make::type_con_value(ctx.cx(), nat, ctx.cx().region().run(Vec::new()));
+        let same = lus_core::make::type_con_value(
+            ctx.cx(),
+            eq,
+            ctx.cx().region().run(vec![nat, *left, *right]),
+        );
         let other = match holds {
             true => applied(ctx, not, vec![same])?,
             false => same,
@@ -3675,7 +3731,7 @@ fn length_of_cells<'r>(
         }
         terms.push(ctx.quote(value)?);
     }
-    let head = ctx.add(Term::global(array_len), origin);
+    let head = ctx.add_mention(lus_core::make::Head::Global(array_len), origin);
     let range = ctx.cx_mut().store_mut().add_terms(&terms);
     let call = ctx.add(Term::App(head, range), origin);
     let mut calls = vec![call];
@@ -3713,7 +3769,7 @@ fn length_of_cells<'r>(
             for part in [elem, base, index, value] {
                 terms.push(ctx.quote(part)?);
             }
-            let head = ctx.add(Term::global(length_update), origin);
+            let head = ctx.add_mention(lus_core::make::Head::Global(length_update), origin);
             let range = ctx.cx_mut().store_mut().add_terms(&terms);
             calls.push(ctx.add(Term::App(head, range), origin));
             current = *base;
@@ -3818,7 +3874,7 @@ fn knowing<'r>(
         .builtins()
         .type_con(Known::PreludeEqual);
     let refl = match ctx.force(&ty)? {
-        Value::TypeCon(id, _) if Some(id) == eq => {
+        Value::TypeCon(id, _, ..) if Some(id) == eq => {
             ctx.cx()
                 .signature()
                 .type_con(id)
@@ -4059,7 +4115,8 @@ impl<'r> Write<'r> {
             return Err(ElabError::Core(CoreError::Malformed));
         };
         let elem = self.cell;
-        let nat_ty = Value::TypeCon(nat, ctx.cx().region().run(Vec::new()));
+        let nat_ty =
+            lus_core::make::type_con_value(ctx.cx(), nat, ctx.cx().region().run(Vec::new()));
         let nat_term = ctx.quote(&nat_i)?;
         let entries = [self.at_entry(ctx)?, ("i", Entry::Term(nat_term, nat_ty))];
         let name = (origin, "forget_at", self.text.as_str());
@@ -4072,20 +4129,20 @@ impl<'r> Write<'r> {
                 let Some((value, _)) = wrote.argument(ctx, "value") else {
                     return Err(ElabError::Core(CoreError::Malformed));
                 };
-                let written = Value::Ctor(init, ctx.cx().region().run(vec![elem, value]));
-                let forgotten = Value::Ctor(uninit, ctx.cx().region().run(vec![elem]));
+                let written = lus_core::make::ctor_value(ctx.cx(), init, ctx.cx().region().run(vec![elem, value]));
+                let forgotten = lus_core::make::ctor_value(ctx.cx(), uninit, ctx.cx().region().run(vec![elem]));
                 let folded = applied(
                     ctx,
                     update,
                     vec![elem, cells, nat_i, written],
                 )?;
                 let folded = sized_update(ctx, &array, (&cells, &nat_i, &written), folded)?;
-                let to = Value::Ctor(init, ctx.cx().region().run(vec![array, folded]));
+                let to = lus_core::make::ctor_value(ctx.cx(), init, ctx.cx().region().run(vec![array, folded]));
                 let mut terms = Vec::with_capacity(5);
                 for part in [&elem, &cells, &nat_i, &forgotten, &written] {
                     terms.push(ctx.quote(part)?);
                 }
-                let head = ctx.add(Term::global(update_update), origin);
+                let head = ctx.add_mention(lus_core::make::Head::Global(update_update), origin);
                 let range = ctx.cx_mut().store_mut().add_terms(&terms);
                 let lemma = ctx.add(Term::App(head, range), origin);
                 let field = access_field(ctx, level)?;
@@ -4135,8 +4192,8 @@ fn sized_update<'r>(
         return Err(ElabError::Core(CoreError::Malformed));
     };
     let (elem, count) = (parts.0, parts.1);
-    let cell = Value::TypeCon(content, ctx.cx().region().run(vec![elem]));
-    let nat = Value::TypeCon(nat, ctx.cx().region().run(Vec::new()));
+    let cell = lus_core::make::type_con_value(ctx.cx(), content, ctx.cx().region().run(vec![elem]));
+    let nat = lus_core::make::type_con_value(ctx.cx(), nat, ctx.cx().region().run(Vec::new()));
     let long = applied(ctx, length, vec![cell, folded])?;
     let short = applied(ctx, length, vec![cell, *cells])?;
     let first = applied(ctx, length_update, vec![elem, *cells, *index, *value])?;
@@ -4228,7 +4285,7 @@ fn index_nat<'r>(
     };
     let mut args: Vec<Value> = keys
         .into_iter()
-        .map(|ctor| Value::Ctor(ctor, ctx.cx().region().run(Vec::new())))
+        .map(|ctor| lus_core::make::ctor_value(ctx.cx(), ctor, ctx.cx().region().run(Vec::new())))
         .collect();
     args.push(*index);
     applied(ctx, nat, args)
@@ -5458,7 +5515,11 @@ fn same_or_refuted<'r>(
     if crate::address::below_by_a_step(ctx, asked, held)? {
         return Ok(Ok(Same::Below));
     }
-    let goal = Value::TypeCon(eq, ctx.cx().region().run(vec![*ty, *held, *asked]));
+    let goal = lus_core::make::type_con_value(
+        ctx.cx(),
+        eq,
+        ctx.cx().region().run(vec![*ty, *held, *asked]),
+    );
     match ctx.ask_quietly(&goal, origin) {
         Ok(Asked::Proved(proof)) => Ok(Ok(Same::Proved(proof))),
         Ok(Asked::Waits(_)) => Ok(Ok(Same::Waits)),
@@ -5503,13 +5564,18 @@ fn counterexample<'r>(
             );
             let (inner, inner_held, inner_asked) = match numbers {
                 (Some(held), Some(asked), Some(nat)) => (
-                    Value::TypeCon(nat, ctx.cx().region().run(Vec::new())),
+                    lus_core::make::type_con_value(
+                        ctx.cx(),
+                        nat,
+                        ctx.cx().region().run(Vec::new()),
+                    ),
                     held,
                     asked,
                 ),
                 _ => (inner, inner_held, inner_asked),
             };
-            let goal = Value::TypeCon(
+            let goal = lus_core::make::type_con_value(
+                ctx.cx(),
                 eq,
                 ctx.cx().region().run(vec![inner, inner_held, inner_asked]),
             );
@@ -5846,7 +5912,8 @@ pub fn same_by_proof<'r>(
         return Ok(Rest4::Yes);
     }
     // Two constructors are never the same value: `.Uninitialized` is no `.Initialized`.
-    if let (Value::Ctor(one, _), Value::Ctor(other, _)) = (ctx.force(asked)?, ctx.force(held)?)
+    if let (Value::Ctor(one, _, ..), Value::Ctor(other, _, ..)) =
+        (ctx.force(asked)?, ctx.force(held)?)
         && one != other
     {
         return Ok(Rest4::Differs);
@@ -5866,7 +5933,7 @@ pub fn same_by_proof<'r>(
         Some((list, from, to)) => (vec![list, from, to], true),
         None => (vec![*ty, *held, *asked], false),
     };
-    let goal = Value::TypeCon(eq, ctx.cx().region().run(goal));
+    let goal = lus_core::make::type_con_value(ctx.cx(), eq, ctx.cx().region().run(goal));
     Ok(match ctx.ask_quietly(&goal, origin)? {
         Asked::Proved(proof) if cells => Rest4::Cast(Along::Cells(proof)),
         Asked::Proved(proof) => Rest4::Cast(Along::Argument(proof)),
@@ -5891,7 +5958,7 @@ pub(crate) fn cells_of_contents<'r>(
     ) else {
         return Ok(None);
     };
-    let Value::TypeCon(id, args) = ctx.force(ty)? else {
+    let Value::TypeCon(id, args, ..) = ctx.force(ty)? else {
         return Ok(None);
     };
     let [cell] = &*args else {
@@ -5906,8 +5973,9 @@ pub(crate) fn cells_of_contents<'r>(
     let (Some(from), Some(to)) = (held_value(ctx, from)?, held_value(ctx, to)?) else {
         return Ok(None);
     };
-    let held = Value::TypeCon(content, ctx.cx().region().run(vec![parts.0]));
-    let list = Value::TypeCon(list, ctx.cx().region().run(vec![held]));
+    let held =
+        lus_core::make::type_con_value(ctx.cx(), content, ctx.cx().region().run(vec![parts.0]));
+    let list = lus_core::make::type_con_value(ctx.cx(), list, ctx.cx().region().run(vec![held]));
     Ok(Some((list, from, to)))
 }
 
@@ -6002,7 +6070,7 @@ fn differing_field<'r>(
     let (Some(held), Some(asked)) = (held_value(ctx, held)?, held_value(ctx, asked)?) else {
         return Ok(None);
     };
-    let (Value::Ctor(one, held), Value::Ctor(other, asked)) =
+    let (Value::Ctor(one, held, ..), Value::Ctor(other, asked, ..)) =
         (ctx.force(&held)?, ctx.force(&asked)?)
     else {
         return Ok(None);
@@ -6015,7 +6083,7 @@ fn differing_field<'r>(
         .signature()
         .ctor(one)
         .ok_or(CoreError::BadId)?
-        .fields;
+        .own_fields;
     let names: Vec<Name> = ctx
         .cx()
         .store()
@@ -6059,8 +6127,9 @@ pub(crate) fn empty_cells<'r>(
     ) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
-    let cell = Value::TypeCon(content, ctx.cx().region().run(vec![*elem]));
-    let empty = Value::Ctor(uninit, ctx.cx().region().run(vec![*elem]));
+    let cell =
+        lus_core::make::type_con_value(ctx.cx(), content, ctx.cx().region().run(vec![*elem]));
+    let empty = lus_core::make::ctor_value(ctx.cx(), uninit, ctx.cx().region().run(vec![*elem]));
     applied(ctx, replicate, vec![cell, *count, empty])
 }
 
@@ -6265,7 +6334,7 @@ pub fn forget<'r>(
         written.push(ctx.quote(part)?);
     }
     written.push(term);
-    let head = ctx.add(Term::global(forget), origin);
+    let head = ctx.add_mention(lus_core::make::Head::Global(forget), origin);
     let range = ctx.cx_mut().store_mut().add_terms(&written);
     let call = ctx.add(Term::App(head, range), origin);
     let result = applied(ctx, forget, vec![*cell, *at, *content, value])?;
@@ -6873,7 +6942,8 @@ pub fn view<'r>(
     ) else {
         return Ok(None);
     };
-    let content = Value::Ctor(uninit, ctx.cx().region().run(vec![pointed]));
+    let content =
+        lus_core::make::ctor_value(ctx.cx(), uninit, ctx.cx().region().run(vec![pointed]));
     let asked = applied(ctx, access, vec![pointed, address, content, part])?;
     let checkpoint = ctx.checkpoint();
     let request = crate::tokens::request_here(ctx, "the address", &asked, &[], origin)?;
@@ -6961,7 +7031,7 @@ fn stated_view<'r>(
         // A token that states the content, or a token at the full type,
         // which an empty cell was taken to: its access, or the shell its cut
         // left.
-        let full = matches!(ctx.force(&args[2])?, Value::Ctor(id, _) if id == init);
+        let full = matches!(ctx.force(&args[2])?, Value::Ctor(id, _, ..) if id == init);
         if !full && is_some_type(ctx, &args[0])? {
             continue;
         }

@@ -356,9 +356,9 @@ fn walk_in(
     let holds = |id| holds_at(info, id, fields);
     let record = |part: TermId| is_record(store, part);
     match node {
-        Term::App(head, args) if matches!(store.term(head), Some(Term::Ctor(_))) => {
+        Term::App(head, args) if matches!(store.term(head), Some(Term::Ctor(_, ..))) => {
             let ctor = match store.term(head) {
-                Some(Term::Ctor(ctor)) => Some(ctor),
+                Some(Term::Ctor(ctor, ..)) => Some(ctor),
                 _ => None,
             };
             let params = params_of(store, signature, ctor);
@@ -476,7 +476,7 @@ fn walk_in(
 /// a tuple.
 fn is_record(store: &TermStore, term: TermId) -> bool {
     match store.term(term) {
-        Some(Term::App(head, _)) => matches!(store.term(head), Some(Term::Ctor(_))),
+        Some(Term::App(head, _)) => matches!(store.term(head), Some(Term::Ctor(_, ..))),
         Some(Term::Tuple(..)) => true,
         _ => false,
     }
@@ -487,7 +487,7 @@ fn is_record(store: &TermStore, term: TermId) -> bool {
 fn params_of(store: &TermStore, signature: &Signature, ctor: Option<CtorId>) -> usize {
     ctor.and_then(|ctor| signature.ctor(ctor))
         .and_then(|decl| signature.type_con(decl.type_con))
-        .map_or(0, |owner| store.telescope_len(owner.params) as usize)
+        .map_or(0, |owner| store.telescope_len(owner.own_params) as usize)
 }
 
 /// Whether the argument at `place` of a constructor applied to `params`
@@ -592,13 +592,13 @@ pub fn held_field(
         match store.term(at)? {
             Term::Global(id, ..) if followed.insert(id) => at = signature.global(id)?.body()?,
             Term::App(head, args) => {
-                let Some(Term::Ctor(ctor)) = store.term(head) else {
+                let Some(Term::Ctor(ctor, ..)) = store.term(head) else {
                     return None;
                 };
                 let decl = signature.ctor(ctor)?;
                 let owner = signature.type_con(decl.type_con)?;
-                let params = store.telescope_len(owner.params) as usize;
-                let fields = store.telescope_len(decl.fields) as usize;
+                let params = store.telescope_len(owner.own_params) as usize;
+                let fields = store.telescope_len(decl.own_fields) as usize;
                 let args = store.terms(args);
                 if args.len() != params.saturating_add(fields) {
                     return None;
@@ -705,7 +705,7 @@ fn record_holds(
         }
         let (held, ctor): (&[TermId], _) = match store.term(at) {
             Some(Term::App(head, args)) => match store.term(head) {
-                Some(Term::Ctor(ctor)) => (store.terms(args), Some(ctor)),
+                Some(Term::Ctor(ctor, ..)) => (store.terms(args), Some(ctor)),
                 _ => continue,
             },
             Some(Term::Tuple(_, fields)) => (store.terms(fields), None),
@@ -773,11 +773,15 @@ pub fn fill_code_only<'r>(
 ) -> Result<(), CoreError> {
     for &id in group {
         let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
-        let (params, ctors) = (decl.params, decl.ctors.clone());
+        let (params, ctors) = (decl.own_params, decl.ctors.clone());
         let mut types = Vec::new();
         let env = open_types(cx, params, Env::empty(), &mut types)?;
         for ctor in ctors {
-            let fields = cx.signature().ctor(ctor).ok_or(CoreError::BadId)?.fields;
+            let fields = cx
+                .signature()
+                .ctor(ctor)
+                .ok_or(CoreError::BadId)?
+                .own_fields;
             let mut inner = types.clone();
             open_types(cx, fields, env, &mut inner)?;
             let lookup = |level: Lvl| inner.get(level.0 as usize).cloned();
@@ -882,7 +886,7 @@ fn open_types<'r>(
 /// [`term_may_not_end_at`].
 pub fn forms_a_type(store: &TermStore, signature: &Signature, head: TermId) -> bool {
     match store.term(head) {
-        Some(Term::TypeCon(_)) => true,
+        Some(Term::TypeCon(_, ..)) => true,
         Some(Term::Global(id, ..)) => {
             let Some(mut at) = signature.global(id).map(|decl| decl.ty) else {
                 return false;

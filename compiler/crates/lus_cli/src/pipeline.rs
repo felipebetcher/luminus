@@ -338,11 +338,11 @@ fn roots_in(signature: &Signature, globals: (u32, u32), type_cons: (u32, u32)) -
         let Some(decl) = signature.type_con(TypeConId::new(at)) else {
             continue;
         };
-        roots.telescopes.extend([decl.params, decl.indices]);
+        roots.telescopes.extend([decl.own_params, decl.own_indices]);
         for ctor in &decl.ctors {
             if let Some(ctor) = signature.ctor(*ctor) {
-                roots.telescopes.push(ctor.fields);
-                roots.lists.push(ctor.result_indices);
+                roots.telescopes.push(ctor.own_fields);
+                roots.lists.push(ctor.own_result_indices);
             }
         }
     }

@@ -159,15 +159,16 @@ fn give_order(
             && matches!(store.term(head), Some(Term::Global(id, _)) if id == callee)
         {
             let list: Vec<TermId> = store.terms(args).to_vec();
+            // A constructor stands at the instance of its former, if any.
             if list
                 .iter()
-                .any(|arg| store.term(*arg) == Some(Term::Ctor(from)))
+                .any(|arg| matches!(store.term(*arg), Some(Term::Ctor(ctor, _)) if ctor == from))
             {
-                let given = store.add(Term::Ctor(to), Origin::CHECKER);
+                let given = store.add(Term::own_ctor(to), Origin::CHECKER);
                 let made: Vec<TermId> = list
                     .iter()
                     .map(|arg| match store.term(*arg) {
-                        Some(Term::Ctor(ctor)) if ctor == from => given,
+                        Some(Term::Ctor(ctor, ..)) if ctor == from => given,
                         _ => *arg,
                     })
                     .collect();

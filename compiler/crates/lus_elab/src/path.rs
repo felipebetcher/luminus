@@ -15,7 +15,7 @@ use lus_core::error::CoreError;
 use lus_core::eval::{OpenBinder, open_telescope, project};
 use lus_core::ids::{CtorId, Ix, Name, Origin, TermId, TypeConId};
 use lus_core::term::{LetData, Term, Written};
-use lus_core::value::{Args, Closure, Env, Value};
+use lus_core::value::{Args, Closure, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::Span;
@@ -328,7 +328,9 @@ pub(crate) fn fields_of<'r>(
 ) -> Elab<'r, Option<Vec<Field<'r>>>> {
     match forced {
         Value::TupleTy(closure, _) => tuple_fields(ctx, closure, base).map(Some),
-        Value::TypeCon(type_con, args) => record_fields(ctx, *type_con, args, base),
+        Value::TypeCon(type_con, args, levels) => {
+            record_fields(ctx, (*type_con, *levels), args, base)
+        }
         _ => Ok(None),
     }
 }
@@ -355,7 +357,7 @@ fn tuple_fields<'r>(
 /// (`lang.md` 2.10). `None` when the type is not one of those.
 fn record_fields<'r>(
     ctx: &mut Ctx<'_, 'r>,
-    type_con: TypeConId,
+    type_con: (TypeConId, lus_core::value::Levels<'r>),
     args: &Args<'r>,
     base: &Value<'r>,
 ) -> Elab<'r, Option<Vec<Field<'r>>>> {
@@ -377,7 +379,7 @@ fn record_fields<'r>(
 /// parameters the expected type carries. `None` when the type takes no path.
 pub(crate) fn record_closure<'r>(
     ctx: &mut Ctx<'_, 'r>,
-    type_con: TypeConId,
+    (type_con, levels): (TypeConId, lus_core::value::Levels<'r>),
     args: &Args<'r>,
 ) -> Elab<'r, Option<Closure<'r>>> {
     let Some(only) = the_one_constructor(ctx, type_con) else {
@@ -394,18 +396,22 @@ pub(crate) fn record_closure<'r>(
     // A constructor that refines an index takes a path too: its fields name
     // the parameters and never the indices, so the path reads the field and
     // not the equation of the index (`lang.md` 2.10).
-    let fields = decl.fields;
+    let fields = decl.own_fields;
     let Some(owner) = ctx.cx().signature().type_con(type_con) else {
         return Ok(None);
     };
-    let params = ctx.cx().store().telescope_len(owner.params) as usize;
+    let params = ctx.cx().store().telescope_len(owner.own_params) as usize;
     if args.len() < params {
         return Err(ElabError::Core(CoreError::Malformed));
     }
     // The fields of a constructor stand under the parameters of its type, and
     // the expected type carries those first, before its indices.
-    let env = Env::empty().extend(ctx.cx().region(), args.iter().take(params).cloned());
-    let body = ctx.add(Term::Ctor(only), Origin::CHECKER);
+    // The fields, and the constructor, at the levels of the type (`lang.md`
+    // 1.4).
+    let env = lus_core::eval::former_env(ctx.cx(), type_con, levels)
+        .extend(ctx.cx().region(), args.iter().take(params).cloned());
+    let instance = lus_core::make::instance_at(ctx.cx_mut(), levels);
+    let body = ctx.add(Term::Ctor(only, instance), Origin::CHECKER);
     Ok(Some(Closure {
         env,
         telescope: fields,
@@ -516,9 +522,9 @@ fn is_path<'r>(ctx: &Ctx<'_, 'r>, term: TermId, depth: u32) -> bool {
 fn field_names<'r>(ctx: &mut Ctx<'_, 'r>, forced: &Value<'r>) -> Vec<String> {
     let telescope = match forced {
         Value::TupleTy(closure, _) => Some(closure.telescope),
-        Value::TypeCon(type_con, _) => the_one_constructor(ctx, *type_con)
+        Value::TypeCon(type_con, _, ..) => the_one_constructor(ctx, *type_con)
             .and_then(|ctor| ctx.cx().signature().ctor(ctor))
-            .map(|decl| decl.fields),
+            .map(|decl| decl.own_fields),
         _ => None,
     };
     let Some(telescope) = telescope else {

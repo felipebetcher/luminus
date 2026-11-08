@@ -22,7 +22,7 @@ use lus_core::error::CoreError;
 use lus_core::eval::project;
 use lus_core::ids::{Lvl, Name, Origin, TelescopeId, TermId, TypeConId};
 use lus_core::term::{Binder, LetData, Term, Written};
-use lus_core::value::{Args, Env, Value};
+use lus_core::value::{Args, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_syntax::ast::{Ident, StmtId};
@@ -441,7 +441,7 @@ pub(crate) fn whole<'r>(
         originals,
     };
     match &forced {
-        Value::TypeCon(type_con, args) => {
+        Value::TypeCon(type_con, args, ..) => {
             let (type_con, args) = (*type_con, *args);
             record_whole(ctx, origin, &record, type_con, &args)
         }
@@ -474,13 +474,17 @@ fn record_whole<'r>(
         return Err(ElabError::Core(CoreError::BadId));
     };
     // The arguments of the type are its parameters and then its indices.
-    let indices = ctx.cx().store().terms(decl.result_indices).to_vec();
-    let arity = telescope_len(ctx, owner.params).saturating_add(indices.len());
+    let indices = ctx.cx().store().terms(decl.own_result_indices).to_vec();
+    let arity = telescope_len(ctx, owner.own_params).saturating_add(indices.len());
     if args.len() != arity {
         return Err(ElabError::Core(CoreError::Malformed));
     }
-    let param_binders = telescope(ctx, owner.params)?;
-    let field_binders = telescope(ctx, decl.fields)?;
+    let param_binders = telescope(ctx, owner.own_params)?;
+    let field_binders = telescope(ctx, decl.own_fields)?;
+    // A new mention of the constructor, whose declaration is read at its
+    // levels (`lang.md` 1.4).
+    let levels = lus_core::make::levels(ctx.cx(), lus_core::make::Owner::Former(type_con));
+    let base = lus_core::eval::former_env(ctx.cx(), type_con, levels);
 
     // A rebind may change the type, so the parameters are worked out again
     // from the fields. They stand in the parameters of a constructor, which is
@@ -488,7 +492,7 @@ fn record_whole<'r>(
     let mut params: Vec<(TermId, Value)> = Vec::with_capacity(param_binders.len());
     let was = ctx.set_position(Position::Erased);
     let made: Elab<()> = (|ctx: &mut Ctx<'_, 'r>| {
-        let mut env = Env::empty();
+        let mut env = base;
         for binder in &param_binders {
             let ty = ctx.eval_in(&env, binder.ty)?;
             let (term, value) = ctx.fresh_meta(&ty, origin)?;
@@ -500,7 +504,7 @@ fn record_whole<'r>(
     ctx.set_position(was);
     made?;
 
-    let mut env = Env::empty().extend(ctx.cx().region(), params.iter().map(|(_, value)| *value));
+    let mut env = base.extend(ctx.cx().region(), params.iter().map(|(_, value)| *value));
     let mut terms: Vec<TermId> = params.iter().map(|(term, _)| *term).collect();
     for (at, binder) in field_binders.iter().enumerate() {
         let wanted = ctx.eval_in(&env, binder.ty)?;
@@ -510,7 +514,8 @@ fn record_whole<'r>(
         terms.push(term);
     }
 
-    let head = ctx.add(Term::Ctor(only), origin);
+    let instance = lus_core::make::instance_at(ctx.cx_mut(), levels);
+    let head = ctx.add(Term::Ctor(only, instance), origin);
     // A constructor that refines an index builds a value at the index it
     // fixes at its fields as they are now (`lang.md` 2.10).
     let mut values: Vec<Value> = params.iter().map(|(_, value)| *value).collect();
@@ -518,7 +523,7 @@ fn record_whole<'r>(
         values.push(ctx.eval_in(&env, index)?);
     }
     let values: Args = ctx.cx().region().run(values);
-    let ty = Value::TypeCon(type_con, values);
+    let ty = Value::TypeCon(type_con, values, levels);
     if terms.is_empty() {
         return Ok((head, ty));
     }

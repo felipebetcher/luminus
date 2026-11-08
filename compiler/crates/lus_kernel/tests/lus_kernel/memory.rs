@@ -263,14 +263,14 @@ impl Arrays {
         let mut at = value.clone();
         loop {
             let next = match at.kind() {
-                ValueKind::Ctor(ctor, args) if *ctor == self.cons => match args.as_slice() {
+                ValueKind::Ctor(ctor, args, ..) if *ctor == self.cons => match args.as_slice() {
                     [_, head, tail] => {
                         out.push(word_of(head)?);
                         tail.clone()
                     }
                     _ => return None,
                 },
-                ValueKind::Ctor(ctor, _) if *ctor == self.nil => return Some(out),
+                ValueKind::Ctor(ctor, _, ..) if *ctor == self.nil => return Some(out),
                 _ => return None,
             };
             at = next;
@@ -578,7 +578,7 @@ fn a_write_through_the_address_of_a_field_leaves_the_other_field() {
     let Outcome::Value(value) = &outcome else {
         panic!("{outcome:?}");
     };
-    let ValueKind::Ctor(ctor, fields) = value.kind() else {
+    let ValueKind::Ctor(ctor, fields, ..) = value.kind() else {
         panic!("{value:?}");
     };
     assert_eq!(*ctor, fm.point_of);
@@ -708,7 +708,7 @@ fn the_cell_of_a_field_that_mentions_another_is_read_and_written_at_its_some_typ
     };
     assert!(
         matches!(parts.as_slice(), [_, rows_value]
-            if matches!(rows_value.kind(), ValueKind::Ctor(ctor, args)
+            if matches!(rows_value.kind(), ValueKind::Ctor(ctor, args, ..)
                 if *ctor == rows && args.first().and_then(word_of) == Some(3))),
         "{got:?}"
     );
@@ -730,14 +730,14 @@ fn the_cell_of_a_field_that_mentions_another_is_read_and_written_at_its_some_typ
     let Outcome::Value(got) = &outcome else {
         panic!("{outcome:?}");
     };
-    let ValueKind::Ctor(ctor, fields) = got.kind() else {
+    let ValueKind::Ctor(ctor, fields, ..) = got.kind() else {
         panic!("{got:?}");
     };
     assert_eq!(*ctor, fm.buf_of);
     assert!(
         matches!(fields.as_slice(), [cap, rows_value]
             if word_of(cap) == Some(3)
-                && matches!(rows_value.kind(), ValueKind::Ctor(ctor, args)
+                && matches!(rows_value.kind(), ValueKind::Ctor(ctor, args, ..)
                     if *ctor == rows && args.first().and_then(word_of) == Some(5))),
         "{got:?}"
     );

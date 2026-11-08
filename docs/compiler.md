@@ -502,10 +502,25 @@ makes, where an address is a symbol and not a number, and where `read` and
 `write` of `memory.lus` have their equations.
 
 **Universe levels** are checked once, after the last module
-(`lus_core::level`). The levels of the types the checker wrote in a body
-join the graph at the end of the statement that set it
-(`lus_core::check::written`), so they are part of what the statement made
-and an entry of it keeps them, each at its place.
+(`lus_core::level`). A mention writes an instance from when it is made,
+the checker's as the program's (`lus_core::make`): where a level graph is
+at hand its levels are made there, under the scheme, with the mark noted;
+where none is, as in a rule of evaluation, `Cx` names them, and the graph
+gives them their levels, under the scheme, the first time it reads one, as
+it gives an inner level its level. Either way no constraint names them
+before the scheme does. The terms of a declaration are read at the
+instance of the mention that reads them (`eval::read_former`,
+`eval::read_ctor`); as written they stand at the levels of their own
+statement (`own_params`, `own_fields`), which the check of the declaration
+and a walk that evaluates nothing read. The levels of the types the checker
+wrote in the terms of a statement, the goals and the hypotheses of its
+decided holes too, join the graph before its levels are named at their
+least (`lus_core::check::written`, from `generalize::close`), so they are
+part of what the statement made and an entry of it keeps them, each at its
+place. There a mention of another statement that has a scheme and writes
+no instance is a fault of the compiler, LUS9003. The graph also notes each
+mark and each inner level made at a mark (`lang.md` 1.4), and an entry keeps
+those its statement noted.
 
 ### 3.4 The core and its passes
 
@@ -655,7 +670,9 @@ What it checks, for each definition, in this order:
    whose key an order rests on (`order`, 2.15, 4.10).
 
 Then the universe levels, once, on a graph the kernel builds itself
-(`level`, 1.4). A type former that no definition is bound to is checked with
+(`level`, 1.4). It reads which levels an instance writes off the checker's
+scheme, as it reads the places of an instance, and every constraint off its
+own check. A type former that no definition is bound to is checked with
 the first definition that mentions it.
 
 Typing runs over every definition before the rest, and records what the

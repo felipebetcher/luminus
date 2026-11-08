@@ -111,8 +111,8 @@ pub fn zonk_at<'r>(
         // Nothing of these holds a term or a meta.
         Term::Var(_)
         | Term::Global(..)
-        | Term::TypeCon(_)
-        | Term::Ctor(_)
+        | Term::TypeCon(_, ..)
+        | Term::Ctor(_, ..)
         | Term::Sort(..)
         | Term::Nat(_)
         | Term::Integer(..)
@@ -360,7 +360,7 @@ pub fn zonk_terms_at<'r>(
 /// `lus_elab::top::zonk_new_types`.
 pub fn zonk_type_con<'r>(cx: &mut Cx<'r>, id: TypeConId) -> Result<(), CoreError> {
     let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
-    let (params, indices) = (decl.params, decl.indices);
+    let (params, indices) = (decl.own_params, decl.own_indices);
     let ctors = decl.ctors.clone();
     let zonked_params = zonk_telescope(cx, Lvl(0), params)?;
     let under_params = under_telescope(cx, Lvl(0), params);
@@ -381,7 +381,7 @@ pub fn zonk_type_con<'r>(cx: &mut Cx<'r>, id: TypeConId) -> Result<(), CoreError
 /// of its type.
 fn zonk_ctor<'r>(cx: &mut Cx<'r>, id: CtorId, under_params: Lvl) -> Result<(), CoreError> {
     let decl = cx.signature().ctor(id).ok_or(CoreError::BadId)?;
-    let (fields, result_indices) = (decl.fields, decl.result_indices);
+    let (fields, result_indices) = (decl.own_fields, decl.own_result_indices);
     let zonked_fields = zonk_telescope(cx, under_params, fields)?;
     let under_fields = under_telescope(cx, under_params, fields);
     let zonked_indices = zonk_terms(cx, under_fields, result_indices)?;
@@ -717,7 +717,9 @@ fn unsolved_in_value<'r>(cx: &Cx<'r>, value: &Value<'r>, rec: u32) -> Option<Met
             unsolved_in_closure(cx, closure, next)
         }
         Value::Tuple(_, fields) => unsolved_in_values(cx, fields, next),
-        Value::TypeCon(_, args) | Value::Ctor(_, args) => unsolved_in_values(cx, args, next),
+        Value::TypeCon(_, args, ..) | Value::Ctor(_, args, ..) => {
+            unsolved_in_values(cx, args, next)
+        }
         Value::Array(parts) => unsolved_in_values(cx, &[parts.0, parts.1], next),
     }
 }

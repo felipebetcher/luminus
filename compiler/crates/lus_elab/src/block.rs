@@ -610,7 +610,11 @@ fn in_front<'r>(
     if defaulted {
         let (unit, _) = unit_of(ctx, ctx.expr_loc(block))?;
         let none = ctx.cx().region().run(Vec::new());
-        ctx.unify(origin, &expected, &Value::TypeCon(unit, none))?;
+        ctx.unify(
+            origin,
+            &expected,
+            &lus_core::make::type_con_value(ctx.cx(), unit, none),
+        )?;
     }
     let Some(Tupled { ty, fields }) = frame.and_then(|frame| frame.made) else {
         // A loop that changes no local from outside, where the statement
@@ -996,13 +1000,18 @@ fn match_walk<'r>(
     // A content the branches leave may be a `match` that a `match` inside
     // a branch left (`lang.md` 2.6), and the type a local leaves with may
     // be read off its term: what the walk found of them outlives the walk.
-    ctx.rewind(checkpoint);
     // A walk that failed says nothing: the `match` is elaborated where it
     // stands, and gives its error there.
     let found = match made.is_ok() {
         true => found,
         false => None,
     };
+    // What the walk found may name the instance of a mention it wrote: what
+    // it stands on stays.
+    if found.is_some() {
+        ctx.note_kept_terms();
+    }
+    ctx.rewind(checkpoint);
     Ok(Walked {
         carried: carried?,
         found,
@@ -1045,6 +1054,9 @@ fn left_types<'r>(
             Some(ty) => one.ty = ty,
             None => return Err(type_names_the_branch(ctx, block, one)),
         }
+        // The type outlives the walk, and may name the instance of a mention
+        // the walk wrote: what it stands on stays.
+        ctx.note_kept_terms();
     }
     Ok(carried)
 }
@@ -1238,10 +1250,10 @@ pub(crate) fn settled<'r>(
     }
     let forced = ctx.force(ty)?;
     Ok(match &forced {
-        Value::TypeCon(id, list) => settled_all(ctx, list, depth, rec)?
-            .map(|made| Value::TypeCon(*id, ctx.cx().region().run(made))),
-        Value::Ctor(id, list) => settled_all(ctx, list, depth, rec)?
-            .map(|made| Value::Ctor(*id, ctx.cx().region().run(made))),
+        Value::TypeCon(id, list, ..) => settled_all(ctx, list, depth, rec)?
+            .map(|made| lus_core::make::type_con_value(ctx.cx(), *id, ctx.cx().region().run(made))),
+        Value::Ctor(id, list, ..) => settled_all(ctx, list, depth, rec)?
+            .map(|made| lus_core::make::ctor_value(ctx.cx(), *id, ctx.cx().region().run(made))),
         Value::Nat(_) | Value::Integer(..) | Value::Str(_) => Some(forced),
         // A part is a number, and the bytes of a literal are a constant: a
         // built-in form that holds no value names nothing (`lang.md` 2.10).
@@ -1331,7 +1343,7 @@ fn settled_call<'r>(
     depth: Lvl,
     rec: u32,
 ) -> Elab<'r, Option<Value<'r>>> {
-    let head = ctx.add(Term::global(id), Origin::CHECKER);
+    let head = ctx.add_mention(lus_core::make::Head::Global(id), Origin::CHECKER);
     let mut made = ctx.eval(head)?;
     for elim in spine {
         let lus_core::value::Elim::App(list) = elim else {
@@ -1665,7 +1677,7 @@ fn copies<'r>(value: &Value<'r>, depth: Lvl) -> bool {
         | Value::Unfold(lus_core::value::UnfoldHead::Global(..), spine, _) => spine.is_empty(),
         Value::Integer(..) | Value::Nat(_) | Value::Str(_) => true,
         Value::Sort(..) | Value::TypeCon(..) | Value::Pi(..) | Value::TupleTy(..) => true,
-        Value::Ctor(_, items) | Value::Tuple(_, items) => {
+        Value::Ctor(_, items, ..) | Value::Tuple(_, items) => {
             items.iter().all(|item| copies(item, depth))
         }
         _ => false,
@@ -1946,8 +1958,8 @@ fn no_value<'r>(ctx: &mut Ctx<'_, 'r>, block: ExprId, expected: &Value<'r>) -> E
     if asks_for_a_value(ctx, expected, unit)? {
         return Err(block_has_no_value(ctx, block, expected));
     }
-    let term = ctx.add(Term::Ctor(ctor), origin);
-    let ty = ctx.add(Term::TypeCon(unit), origin);
+    let term = ctx.add_mention(lus_core::make::Head::Ctor(ctor), origin);
+    let ty = ctx.add_mention(lus_core::make::Head::Former(unit), origin);
     let found = ctx.eval(ty)?;
     check_against(ctx, term, &found, expected, origin)
 }
@@ -1991,7 +2003,7 @@ fn asks_for_a_value<'r>(
 ) -> Elab<'r, bool> {
     Ok(match ctx.force(expected)? {
         Value::Flex(..) => false,
-        Value::TypeCon(id, args) => id != unit || !args.is_empty(),
+        Value::TypeCon(id, args, ..) => id != unit || !args.is_empty(),
         _ => true,
     })
 }
@@ -2000,7 +2012,7 @@ fn asks_for_a_value<'r>(
 fn asks_for_no_value<'r>(ctx: &mut Ctx<'_, 'r>, expected: &Value<'r>) -> Elab<'r, bool> {
     let unit = ctx.cx().signature().builtins().type_con(Known::PreludeUnit);
     Ok(match ctx.force(expected)? {
-        Value::TypeCon(id, args) => Some(id) == unit && args.is_empty(),
+        Value::TypeCon(id, args, ..) => Some(id) == unit && args.is_empty(),
         _ => false,
     })
 }
@@ -2171,7 +2183,7 @@ pub(crate) fn exited_end<'r>(
     else {
         return Ok(None);
     };
-    let bare = matches!(ctx.force(ty)?, Value::TypeCon(id, _) if id == exited);
+    let bare = matches!(ctx.force(ty)?, Value::TypeCon(id, _, ..) if id == exited);
     let depth = ctx.depth();
     // The calls bound in front of the value run first.
     let store = ctx.cx().store();
@@ -2192,7 +2204,11 @@ pub(crate) fn exited_end<'r>(
         // A call is bound first, as a scrutinee that runs is (`lang.md`
         // 2.6).
         _ if bare => {
-            let ty = ctx.quote(&Value::TypeCon(exited, ctx.cx().region().run(Vec::new())))?;
+            let ty = ctx.quote(&lus_core::make::type_con_value(
+                ctx.cx(),
+                exited,
+                ctx.cx().region().run(Vec::new()),
+            ))?;
             let var = ctx.add(Term::Var(lus_core::ids::Ix(0)), origin);
             let body = no_branch_on(
                 ctx,
@@ -2256,7 +2272,7 @@ fn exited_inside<'r>(
         Some(Term::Var(ix)) => {
             return Ok(is_exited_var(ctx, ix, (exited, lets))?.then_some(term));
         }
-        Some(Term::App(fun, args)) if matches!(store.term(fun), Some(Term::Ctor(_))) => args,
+        Some(Term::App(fun, args)) if matches!(store.term(fun), Some(Term::Ctor(_, ..))) => args,
         Some(Term::Tuple(_, fields)) => fields,
         _ => return Ok(None),
     };
@@ -2286,7 +2302,7 @@ fn is_exited_var<'r>(
             Some(Term::App(fun, args)) if store.terms(args).is_empty() => store.term(fun),
             other => other,
         };
-        return Ok(matches!(head, Some(Term::TypeCon(id)) if id == exited));
+        return Ok(matches!(head, Some(Term::TypeCon(id, ..)) if id == exited));
     }
     let outer = from_inner - lets.len();
     let Some(level) = (ctx.depth().0 as usize).checked_sub(outer) else {
@@ -2296,7 +2312,7 @@ fn is_exited_var<'r>(
         if local.level.0 as usize == level
             && matches!(local.kind, LocalKind::Bound | LocalKind::Defined(_))
         {
-            return Ok(matches!(ctx.force(&local.ty)?, Value::TypeCon(id, _) if id == exited));
+            return Ok(matches!(ctx.force(&local.ty)?, Value::TypeCon(id, _, ..) if id == exited));
         }
         if (local.level.0 as usize) < level {
             break;
@@ -2436,7 +2452,7 @@ fn declared_unit<'r>(ctx: &Ctx<'_, 'r>, global: lus_core::ids::GlobalId) -> bool
         return true;
     };
     let unit = ctx.cx().signature().builtins().type_con(Known::PreludeUnit);
-    matches!(store.term(result), Some(Term::TypeCon(id)) if Some(id) == unit)
+    matches!(store.term(result), Some(Term::TypeCon(id, ..)) if Some(id) == unit)
 }
 
 /// Whether the operator that is the whole value of a binding was bound in

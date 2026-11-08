@@ -74,8 +74,8 @@ impl<'r> Fixture<'r> {
     /// asks for it, moved into a context, and the two open terms a test needs.
     fn new(region: &'r Region, binary: bool) -> Fixture<'r> {
         let mut prelude = Prelude::new(binary);
-        let nat_ty = Value::TypeCon(prelude.nat, args(region, Vec::new()));
-        let pair_ty = Value::TypeCon(prelude.pair, args(region, vec![nat_ty, nat_ty]));
+        let nat_ty = Value::own_type_con(prelude.nat, args(region, Vec::new()));
+        let pair_ty = Value::own_type_con(prelude.pair, args(region, vec![nat_ty, nat_ty]));
         let (nat, zero, succ, pair_of, add) = (
             prelude.nat,
             prelude.zero,
@@ -88,7 +88,7 @@ impl<'r> Fixture<'r> {
 
         // The builder handed its store over, so what is left is added here.
         let store = cx.store_mut();
-        let head = store.add(Term::global(add), Origin::CHECKER);
+        let head = store.add(Term::own_global(add), Origin::CHECKER);
         let first = store.add(Term::Var(Ix(1)), Origin::CHECKER);
         let second = store.add(Term::Var(Ix(0)), Origin::CHECKER);
         let arguments = store.add_terms(&[first, second]);
@@ -129,18 +129,18 @@ impl<'r> Fixture<'r> {
 
     /// `zero`, as a constructor value and not as a number.
     fn zero(&self) -> Value<'r> {
-        Value::Ctor(self.zero, args(self.cx.region(), Vec::new()))
+        Value::own_ctor(self.zero, args(self.cx.region(), Vec::new()))
     }
 
     /// `successor(value)`.
     fn succ(&self, value: Value<'r>) -> Value<'r> {
-        Value::Ctor(self.succ, args(self.cx.region(), vec![value]))
+        Value::own_ctor(self.succ, args(self.cx.region(), vec![value]))
     }
 
     /// `pair(A, B, first, second)`: a value holds the parameters of its type
     /// in front of its fields.
     fn pair(&self, params: (Value<'r>, Value<'r>), fields: (Value<'r>, Value<'r>)) -> Value<'r> {
-        Value::Ctor(
+        Value::own_ctor(
             self.pair_of,
             args(
                 self.cx.region(),
@@ -159,7 +159,7 @@ impl<'r> Fixture<'r> {
 /// under the binder it is index 1.
 fn a_function_type(cx: &mut Cx<'_>, nat: lus_core::ids::TypeConId) -> TermId {
     let store = cx.store_mut();
-    let ty = store.add(Term::TypeCon(nat), Origin::CHECKER);
+    let ty = store.add(Term::own_type_con(nat), Origin::CHECKER);
     let binder = Binder::new(Name(0), ty, Written::from_mark(Mark::Many), false);
     let telescope = store.add_telescope(&[binder]);
     let result = store.add(Term::Var(Ix(1)), Origin::CHECKER);
@@ -206,7 +206,7 @@ fn a_variable_against_a_value_that_does_not_mention_it_is_defined() {
     // The definition is in force at once, so the variable forces to `successor(n)`.
     let forced = ok(force(&f.cx, Value::var(Lvl(1))));
     assert!(
-        matches!(forced, Value::Ctor(id, _) if id == f.succ),
+        matches!(forced, Value::Ctor(id, _, ..) if id == f.succ),
         "found {forced:?}"
     );
 }
@@ -354,7 +354,7 @@ fn a_variable_a_decided_hole_is_applied_to_and_its_goal_does_not_read_is_defined
     let mut f = Fixture::new(&region, true);
     let nat = f.nat;
     let store = f.cx.store_mut();
-    let ty = store.add(Term::TypeCon(nat), Origin::CHECKER);
+    let ty = store.add(Term::own_type_con(nat), Origin::CHECKER);
     let binder = Binder::new(Name(0), ty, Written::from_mark(Mark::Many), false);
     let telescope = store.add_telescope(&[binder]);
     let goal = store.add(Term::Pi(telescope, ty, PiClass::Computed), Origin::CHECKER);
@@ -372,7 +372,7 @@ fn a_variable_the_goal_of_a_decided_hole_reads_is_open() {
     let mut f = Fixture::new(&region, true);
     let nat = f.nat;
     let store = f.cx.store_mut();
-    let ty = store.add(Term::TypeCon(nat), Origin::CHECKER);
+    let ty = store.add(Term::own_type_con(nat), Origin::CHECKER);
     let binder = Binder::new(Name(0), ty, Written::from_mark(Mark::Many), false);
     let telescope = store.add_telescope(&[binder]);
     let result = store.add(Term::Var(Ix(0)), Origin::CHECKER);
@@ -563,11 +563,11 @@ fn the_fields_of_a_constructor_pair_are_the_equations_that_answer() {
     };
     // `successor(zero) = successor(successor(n))` gives `zero = successor(n)`.
     assert!(
-        matches!(left, Value::Ctor(id, _) if *id == f.zero),
+        matches!(left, Value::Ctor(id, _, ..) if *id == f.zero),
         "found {left:?}"
     );
     assert!(
-        matches!(right, Value::Ctor(id, _) if *id == f.succ),
+        matches!(right, Value::Ctor(id, _, ..) if *id == f.succ),
         "found {right:?}"
     );
 }
@@ -646,8 +646,8 @@ fn a_constructor_that_holds_fewer_than_its_parameters_is_open() {
     // parameters without looking made both sides "no fields at all" and the
     // answer a wrong `Yes`.
     let mut f = Fixture::new(&region, true);
-    let one = Value::Ctor(f.pair_of, args(&region, vec![f.nat_ty, f.nat_ty]));
-    let other = Value::Ctor(f.pair_of, args(&region, vec![f.pair_ty, f.nat_ty]));
+    let one = Value::own_ctor(f.pair_of, args(&region, vec![f.nat_ty, f.nat_ty]));
+    let other = Value::own_ctor(f.pair_of, args(&region, vec![f.pair_ty, f.nat_ty]));
     let answer = f.run(0, &[(one, other)]);
     assert!(matches!(answer, Indices::Open { .. }), "found {answer:?}");
 }
@@ -657,7 +657,7 @@ fn a_constructor_that_holds_fewer_than_its_fields_is_open_on_either_side() {
     let region = Region::new();
     let mut f = Fixture::new(&region, true);
     let whole = f.pair((f.nat_ty, f.nat_ty), (f.zero(), f.var(0)));
-    let partial = Value::Ctor(f.pair_of, args(&region, vec![f.nat_ty, f.nat_ty, f.zero()]));
+    let partial = Value::own_ctor(f.pair_of, args(&region, vec![f.nat_ty, f.nat_ty, f.zero()]));
     let answer = f.run(1, &[(whole, partial)]);
     assert!(matches!(answer, Indices::Open { .. }), "found {answer:?}");
     let answer = f.run(1, &[(partial, whole)]);

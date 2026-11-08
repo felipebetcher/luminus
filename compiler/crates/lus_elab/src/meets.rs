@@ -140,9 +140,11 @@ impl<'r> Leaving<'r> {
         for (open, content) in self.open.iter().zip(contents) {
             if let Some(slot) = args.get_mut(open.arg) {
                 *slot = match (&open.init, &open.trace) {
-                    (Some((init, elem)), _) => {
-                        Value::Ctor(*init, ctx.cx().region().run([*elem, *content]))
-                    }
+                    (Some((init, elem)), _) => lus_core::make::ctor_value(
+                        ctx.cx(),
+                        *init,
+                        ctx.cx().region().run([*elem, *content]),
+                    ),
                     (None, Some((append, item, before))) => lus_core::eval::apply(
                         ctx.cx(),
                         *append,
@@ -893,7 +895,8 @@ pub fn contents_by_branch<'r>(
                         value,
                         found.branches,
                     ) {
-                        Ok(Some(inner)) => Ok(Some(Value::Ctor(
+                        Ok(Some(inner)) => Ok(Some(lus_core::make::ctor_value(
+                            ctx.cx(),
                             *init,
                             ctx.cx().region().run([*elem, inner]),
                         ))),
@@ -1034,7 +1037,8 @@ pub(crate) fn host_of_state<'r>(
     // `done`.
     let before = match trace.call() {
         Some((called, [_, front, rest]))
-            if called == append && matches!(ctx.force(front)?, Value::Ctor(id, _) if id == nil) =>
+            if called == append
+                && matches!(ctx.force(front)?, Value::Ctor(id, _, ..) if id == nil) =>
         {
             *rest
         }
@@ -1179,13 +1183,13 @@ fn trace_field<'r>(
     if !matches!(ctx.force(ty)?.call(), Some((global, _)) if global == host) {
         return Ok(None);
     }
-    let Value::TypeCon(id, args) = ctx.force(&open.ty)? else {
+    let Value::TypeCon(id, args, ..) = ctx.force(&open.ty)? else {
         return Ok(None);
     };
     let ([item], true) = (&*args, id == list) else {
         return Ok(None);
     };
-    let global = ctx.add(lus_core::term::Term::global(append), Origin::CHECKER);
+    let global = ctx.add_mention(lus_core::make::Head::Global(append), Origin::CHECKER);
     let append = ctx.eval(global)?;
     Ok(Some((append, *item, *before)))
 }
@@ -1209,7 +1213,7 @@ fn init_of_each<'r>(
     let value_of =
         |ctx: &mut Ctx<'_, 'r>, content: &Value<'r>| -> Elab<'r, Option<(Value<'r>, Value<'r>)>> {
             match ctx.force(content)? {
-                Value::Ctor(ctor, args) if ctor == init && args.len() == 2 => {
+                Value::Ctor(ctor, args, ..) if ctor == init && args.len() == 2 => {
                     Ok(Some((args[0], args[1])))
                 }
                 _ => Ok(None),
@@ -1442,7 +1446,7 @@ impl<'r> Former<'r> {
                 .extend(ctx.cx().region(), asked.iter().take(arg).cloned());
             let binder_ty = ctx.eval_in(&env, binder.ty)?;
             match ctx.force(&binder_ty)? {
-                Value::TypeCon(id, _) if id == content || host => open.push((
+                Value::TypeCon(id, _, ..) if id == content || host => open.push((
                     Open {
                         arg,
                         name: binder.name,
@@ -1639,7 +1643,8 @@ fn mend_variants<'r>(ctx: &mut Ctx<'_, 'r>, depth: Lvl, origin: Origin) -> Elab<
         {
             continue;
         }
-        let content_ty = Value::TypeCon(
+        let content_ty = lus_core::make::type_con_value(
+            ctx.cx(),
             builtins
                 .type_con(Known::PreludeContent)
                 .ok_or(ElabError::Core(lus_core::error::CoreError::BadId))?,
@@ -1647,7 +1652,8 @@ fn mend_variants<'r>(ctx: &mut Ctx<'_, 'r>, depth: Lvl, origin: Origin) -> Elab<
         );
         let checkpoint = ctx.checkpoint();
         let (_, content) = ctx.fresh_meta(&content_ty, origin)?;
-        let part = Value::TypeCon(part_ty, ctx.cx().region().run(Vec::new()));
+        let part =
+            lus_core::make::type_con_value(ctx.cx(), part_ty, ctx.cx().region().run(Vec::new()));
         let (_, part) = ctx.fresh_meta(&part, origin)?;
         let asked = crate::memory::applied(ctx, access, vec![*cell, *at, content, part])?;
         let request = tokens::request_here(ctx, "the end of the branch", &asked, &[], origin)?;

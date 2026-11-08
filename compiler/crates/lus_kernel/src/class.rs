@@ -1126,7 +1126,7 @@ pub fn check_declared<S: Terms>(kernel: &mut Kernel<'_, S>, id: TypeConId) -> Re
     if decl.class != Some(Class::Many) {
         return Ok(());
     }
-    let (params, ctors) = (decl.params, decl.ctors.clone());
+    let (params, ctors) = (decl.own_params, decl.ctors.clone());
     let store = kernel.store;
     // The fields are read over the parameters as variables, and a field that
     // is a parameter is read as the parameter's sort says: the class is
@@ -1140,7 +1140,7 @@ pub fn check_declared<S: Terms>(kernel: &mut Kernel<'_, S>, id: TypeConId) -> Re
             .kernel
             .signature
             .ctor(ctor)
-            .and_then(|decl| store.telescope(decl.fields))
+            .and_then(|decl| store.telescope(decl.own_fields))
             .map(<[Binder]>::to_vec)
         else {
             return Err(walk.refuse(Why::Malformed));
@@ -1304,7 +1304,7 @@ impl<S: Terms> Walk<'_, '_, S> {
                 }
                 Ok(class)
             }
-            ValueKind::TypeCon(id, args) => {
+            ValueKind::TypeCon(id, args, ..) => {
                 let declared = self.kernel.signature.type_con(*id).map(|decl| decl.class);
                 match declared {
                     None => Err(self.refuse(Why::Malformed)),
@@ -1813,11 +1813,11 @@ impl<S: Terms> Walk<'_, '_, S> {
         let read = scrutinee.as_ref().map(|scrutinee| scrutinee.kind());
         // The parameters of the `type`, and the context they stand in.
         let params = match (data.type_con, read) {
-            (Some(type_con), Some(ValueKind::TypeCon(found, args))) if *found == type_con => {
+            (Some(type_con), Some(ValueKind::TypeCon(found, args, ..))) if *found == type_con => {
                 let Some(former) = self.kernel.signature.type_con(type_con) else {
                     return Err(self.refuse(Why::Malformed));
                 };
-                let count = store.telescope_len(former.params) as usize;
+                let count = store.telescope_len(former.own_params) as usize;
                 let Some(params) = args.get(..count) else {
                     return Err(self.refuse(Why::Malformed));
                 };
@@ -1830,7 +1830,7 @@ impl<S: Terms> Walk<'_, '_, S> {
                 let Some(former) = self.kernel.signature.type_con(type_con) else {
                     return Err(self.refuse(Why::Malformed));
                 };
-                let telescope = Telescope::of_term(Env::new(), former.params);
+                let telescope = Telescope::of_term(Env::new(), former.own_params);
                 Some(open_binders(self.kernel, cx, &telescope)?)
             }
             (None, _) => None,
@@ -1842,10 +1842,10 @@ impl<S: Terms> Walk<'_, '_, S> {
                     let Some(decl) = self.kernel.signature.ctor(ctor) else {
                         return Err(self.refuse(Why::Malformed));
                     };
-                    if store.telescope(decl.fields).is_none() {
+                    if store.telescope(decl.own_fields).is_none() {
                         return Err(self.refuse(Why::Malformed));
                     }
-                    let fields = Telescope::of_term(Env::new().extend(params), decl.fields);
+                    let fields = Telescope::of_term(Env::new().extend(params), decl.own_fields);
                     let (inner, vars) = open_binders(self.kernel, outer, &fields)?;
                     let branch_env = env.extend(&vars);
                     (inner, branch_env)
@@ -1883,7 +1883,7 @@ impl<S: Terms> Walk<'_, '_, S> {
             ValueKind::TupleTy(telescope, _) => {
                 (telescope.clone(), binders(self.kernel, telescope, at)?)
             }
-            ValueKind::TypeCon(id, args) => {
+            ValueKind::TypeCon(id, args, ..) => {
                 let Some((telescope, list)) = self.record(*id, args)? else {
                     return Ok(None);
                 };
@@ -1926,17 +1926,18 @@ impl<S: Terms> Walk<'_, '_, S> {
         let Some(ctor) = signature.ctor(*only) else {
             return Err(self.refuse(Why::Malformed));
         };
-        let params = store.telescope_len(decl.params) as usize;
-        let indices = store.telescope_len(decl.indices) as usize;
+        let params = store.telescope_len(decl.own_params) as usize;
+        let indices = store.telescope_len(decl.own_indices) as usize;
         if args.len() != params.saturating_add(indices) {
             return Ok(None);
         }
-        let (Some(list), Some(given)) = (store.telescope(ctor.fields), args.get(..params)) else {
+        let (Some(list), Some(given)) = (store.telescope(ctor.own_fields), args.get(..params))
+        else {
             return Err(self.refuse(Why::Malformed));
         };
         let telescope = Telescope {
             env: Env::new().extend(given),
-            id: ctor.fields,
+            id: ctor.own_fields,
             rest: None,
             implicit_first: false,
             made: None,
@@ -1970,7 +1971,7 @@ impl<S: Terms> Walk<'_, '_, S> {
         {
             return Ok(Formula::Constant(Class4::of(class)));
         }
-        let (params, ctors) = (decl.params, decl.ctors.clone());
+        let (params, ctors) = (decl.own_params, decl.ctors.clone());
         let own = self.in_progress.len();
         let outer_touched = self.touched.take();
         self.in_progress.push(id);
@@ -2009,7 +2010,7 @@ impl<S: Terms> Walk<'_, '_, S> {
                 .kernel
                 .signature
                 .ctor(ctor)
-                .and_then(|decl| store.telescope(decl.fields))
+                .and_then(|decl| store.telescope(decl.own_fields))
                 .map(<[Binder]>::to_vec)
             else {
                 return Err(self.refuse(Why::Malformed));
@@ -2052,7 +2053,7 @@ impl<S: Terms> Walk<'_, '_, S> {
             return Err(self.refuse(Why::Malformed));
         };
         let ctors = decl.ctors.clone();
-        let count = self.kernel.store.telescope_len(decl.params) as usize;
+        let count = self.kernel.store.telescope_len(decl.own_params) as usize;
         let Some(params) = args.get(..count) else {
             return Err(self.refuse(Why::Malformed));
         };
@@ -2104,7 +2105,7 @@ impl<S: Terms> Walk<'_, '_, S> {
                 }
                 Ok(Formula::Param(lvl.0 as usize))
             }
-            ValueKind::TypeCon(id, args) => {
+            ValueKind::TypeCon(id, args, ..) => {
                 let inner = self.formula(*id)?;
                 self.substitute(cx, &inner, args, params)
             }
@@ -2347,7 +2348,7 @@ impl<S: Terms> Walk<'_, '_, S> {
             .kernel
             .signature
             .ctor(ctor)
-            .and_then(|decl| store.telescope(decl.fields))
+            .and_then(|decl| store.telescope(decl.own_fields))
             .map(<[Binder]>::to_vec)
         else {
             return Err(self.refuse(Why::Malformed));
@@ -2878,7 +2879,7 @@ mod rules {
             let info = CheckInfo::default();
             let mut kernel = Kernel::new(&fx.b.store, &fx.b.signature, &info);
             for former in order {
-                let ty = Value::new(ValueKind::TypeCon(former, Few::new()));
+                let ty = Value::new(ValueKind::type_con(former, Few::new()));
                 let class = class_of(&mut kernel, &Context::new(), &ty);
                 assert_eq!(class.ok(), Some(Class4::One), "{former:?}");
             }
@@ -3154,7 +3155,7 @@ mod rules {
                 Err(refusal) => panic!("u64 does not evaluate: {refusal:?}"),
             };
             for _ in 0..crate::eval::MAX_DEPTH {
-                ty = Value::new(ValueKind::TypeCon(fx.option, few![ty]));
+                ty = Value::new(ValueKind::type_con(fx.option, few![ty]));
             }
             class_of(&mut kernel, &Context::new(), &ty).map_err(|refusal| refusal.why)
         });

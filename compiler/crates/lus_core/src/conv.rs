@@ -82,10 +82,12 @@ use crate::value::{Levels, UnfoldHead};
 enum Declared<'r> {
     /// No declared type is read.
     Nothing,
-    /// The parameters and then the indices of a type former.
-    Former(crate::ids::TypeConId),
-    /// The parameters of the type of a constructor, and then its fields.
-    Ctor(CtorId),
+    /// The parameters and then the indices of a type former, at the levels
+    /// of the mention (`lang.md` 1.4).
+    Former(crate::ids::TypeConId, Levels<'r>),
+    /// The parameters of the type of a constructor, and then its fields, at
+    /// the levels of the mention.
+    Ctor(CtorId, Levels<'r>),
     /// The binders of the type of the callee, a function type.
     Callee(Value<'r>),
     /// The fields of the type a tuple was written with.
@@ -467,6 +469,46 @@ pub fn convert_at<'r>(
     flex: &mut dyn FlexHandler<'r>,
     rec: u32,
 ) -> Result<Conv<'r>, CoreError> {
+    run_at(cx, levels, at, (left, right), flex, rec, false)
+}
+
+/// Whether a term of type `found` stands where one of type `expected` is
+/// asked, `types` as for [`convert_in`] (`lang.md` 1.4): a type at one level
+/// is a type at every level above, so a sort on the `found` side may be at a
+/// lower level than the sort it meets on the other side, at the top and in
+/// the result of a function type. Anywhere else, and wherever [`convert`]
+/// compares two values, two sorts are one level.
+///
+/// # Cost
+///
+/// That of [`convert`].
+///
+/// # Called by
+///
+/// `lus_elab::unify::Unifier::fit`, `lus_elab::unify::Unifier::round`.
+pub fn convert_against<'r>(
+    cx: &mut Cx<'r>,
+    levels: &mut LevelGraph,
+    at: ConvAt,
+    types: Option<std::rc::Rc<Vec<Value<'r>>>>,
+    (found, expected): (&Value<'r>, &Value<'r>),
+    flex: &mut dyn FlexHandler<'r>,
+) -> Result<Conv<'r>, CoreError> {
+    cx.with_scope_types(types, at.depth, |cx| {
+        run_at(cx, levels, at, (found, expected), flex, 0, true)
+    })
+}
+
+/// One run of a comparison, cumulative at its top where `cumulative` says.
+fn run_at<'r>(
+    cx: &mut Cx<'r>,
+    levels: &mut LevelGraph,
+    at: ConvAt,
+    (left, right): (&Value<'r>, &Value<'r>),
+    flex: &mut dyn FlexHandler<'r>,
+    rec: u32,
+    cumulative: bool,
+) -> Result<Conv<'r>, CoreError> {
     let mut run = Conversion {
         cx,
         levels,
@@ -474,6 +516,7 @@ pub fn convert_at<'r>(
         path: Vec::new(),
         under: Vec::new(),
         pending: Vec::new(),
+        cumulative,
         reading_bound: false,
         same: IdMap::default(),
         found: Vec::new(),
@@ -564,8 +607,14 @@ struct Conversion<'a, 'r> {
     /// sub-values stand.
     under: Vec<Name>,
     /// The `a = b` that `Sort` against `Sort` met, in order, and the use that
-    /// made each. They reach the graph only through `flush`.
-    pending: Vec<(LevelId, LevelId, Origin)>,
+    /// made each, or `a <= b`, or two marks of mentions found to be one term.
+    /// They reach the graph only through `flush`.
+    pending: Vec<(LevelId, LevelId, Origin, Gathered)>,
+    /// True where the left side stands where the right side is expected, so
+    /// that a sort on the left may be at a lower level (`lang.md` 1.4): at the
+    /// top of a comparison [`convert_against`] makes, and in the result of a
+    /// function type under it. Anywhere else two sorts are one level.
+    cumulative: bool,
     /// True while every value is read as it is: while it asks whether a
     /// value is the value of a binding a branch defined.
     reading_bound: bool,
@@ -596,6 +645,18 @@ struct Conversion<'a, 'r> {
 
 /// Two glued calls by their identity, and the depth they stand at.
 type SameKey = (Identity, Identity, Lvl);
+
+/// What a pair of levels a comparison gathered asks of the level graph.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Gathered {
+    /// The two levels are one.
+    Equal,
+    /// The first is at most the second.
+    Below,
+    /// The two levels mark two mentions found to be one term, whose inner
+    /// levels are then one (`lang.md` 1.4).
+    Marks,
+}
 
 /// How far `pending` and `found` reached at a point of the run, so that what
 /// came after it can be taken back.
@@ -642,6 +703,7 @@ impl<'r> Conversion<'_, 'r> {
             path: Vec::new(),
             under: Vec::new(),
             pending: Vec::new(),
+            cumulative: false,
             reading_bound,
             same: IdMap::default(),
             found: Vec::new(),
@@ -804,9 +866,9 @@ impl<'r> Conversion<'_, 'r> {
         let fieldless = |value: &Value<'r>| -> Result<bool, CoreError> {
             Ok(match value {
                 Value::Tuple(_, fields) => fields.is_empty(),
-                Value::Ctor(id, _) => {
+                Value::Ctor(id, _, ..) => {
                     let ctor = self.cx.signature().ctor(*id).ok_or(CoreError::BadId)?;
-                    self.cx.store().telescope_len(ctor.fields) == 0
+                    self.cx.store().telescope_len(ctor.own_fields) == 0
                 }
                 _ => false,
             })
@@ -824,7 +886,7 @@ impl<'r> Conversion<'_, 'r> {
             }
         };
         let same_one = |one: &Value<'r>, other: &Value<'r>| match (one, other) {
-            (Value::Ctor(a, _), Value::Ctor(b, _)) => a == b,
+            (Value::Ctor(a, _, ..), Value::Ctor(b, _, ..)) => a == b,
             (Value::Tuple(_, a), Value::Tuple(_, b)) => a.is_empty() && b.is_empty(),
             _ => false,
         };
@@ -880,7 +942,7 @@ impl<'r> Conversion<'_, 'r> {
                 )
                 .map(Some)
             }
-            (Value::Ctor(id, args), Value::Rigid(..)) => match self.record(*id)? {
+            (Value::Ctor(id, args, levels), Value::Rigid(..)) => match self.record(*id)? {
                 Some((params, names)) => {
                     let mut projected = args.get(..params).unwrap_or_default().to_vec();
                     projected.extend(self.projections(&right, &names)?);
@@ -889,13 +951,13 @@ impl<'r> Conversion<'_, 'r> {
                         here,
                         (args, &projected),
                         Step::Argument,
-                        Declared::Ctor(*id),
+                        Declared::Ctor(*id, *levels),
                     )
                     .map(Some)
                 }
                 None => Ok(None),
             },
-            (Value::Rigid(..), Value::Ctor(id, args)) => match self.record(*id)? {
+            (Value::Rigid(..), Value::Ctor(id, args, levels)) => match self.record(*id)? {
                 Some((params, names)) => {
                     let mut projected = args.get(..params).unwrap_or_default().to_vec();
                     projected.extend(self.projections(&left, &names)?);
@@ -904,7 +966,7 @@ impl<'r> Conversion<'_, 'r> {
                         here,
                         (&projected, args),
                         Step::Argument,
-                        Declared::Ctor(*id),
+                        Declared::Ctor(*id, *levels),
                     )
                     .map(Some)
                 }
@@ -981,15 +1043,15 @@ impl<'r> Conversion<'_, 'r> {
             return Ok(None);
         };
         let ctor = *ctor;
-        let params = decl.params;
+        let params = decl.own_params;
         let made = *signature.ctor(ctor).ok_or(CoreError::BadId)?;
         let store = self.cx.store();
-        if store.telescope_len(made.fields) != 0 {
+        if store.telescope_len(made.own_fields) != 0 {
             return Ok(None);
         }
         let arity = store.telescope_len(params) as usize;
         let written: Vec<TermId> = store.terms(invert).to_vec();
-        let wanted: Vec<TermId> = store.terms(made.result_indices).to_vec();
+        let wanted: Vec<TermId> = store.terms(made.own_result_indices).to_vec();
         if written.len() != arity.saturating_add(wanted.len()) {
             return Ok(None);
         }
@@ -1124,7 +1186,8 @@ impl<'r> Conversion<'_, 'r> {
         // `linear x: Natural` and of `free x: Natural` are two functions, which eta alone
         // would not see.
         if let (Value::Lam(left_closure), Value::Lam(right_closure)) = (left, right) {
-            return self.closures(at, (left, right), left_closure, right_closure);
+            // Two functions are values, compared as they are.
+            return self.plain(|run| run.closures(at, (left, right), left_closure, right_closure));
         }
         // Eta for functions. It comes before the glued rules because an
         // unapplied local function is a value that forcing leaves as it is:
@@ -1185,12 +1248,12 @@ impl<'r> Conversion<'_, 'r> {
         if let Some(items) = self.contents_of_an_unknown(at, left)?
             && let Some(values) = self.full_cells(at, right)?
         {
-            return self.values(at, &items, &values);
+            return self.plain(|run| run.values(at, &items, &values));
         }
         if let Some(items) = self.contents_of_an_unknown(at, right)?
             && let Some(values) = self.full_cells(at, left)?
         {
-            return self.values(at, &values, &items);
+            return self.plain(|run| run.values(at, &values, &items));
         }
         if matches!(left, Value::Unfold(..)) || matches!(right, Value::Unfold(..)) {
             return self.calls(at, left, right);
@@ -1206,7 +1269,7 @@ impl<'r> Conversion<'_, 'r> {
 
     /// The parts of an application of `Equal`: its type and its two sides.
     fn equality_parts(&self, value: &Value<'r>) -> Option<[Value<'r>; 3]> {
-        let Value::TypeCon(id, args) = value else {
+        let Value::TypeCon(id, args, ..) = value else {
             return None;
         };
         if self.cx.signature().builtins().type_con(Known::PreludeEqual) != Some(*id) {
@@ -1248,7 +1311,7 @@ impl<'r> Conversion<'_, 'r> {
             let numbers = |run: &mut Self, ty: &Value<'r>| -> Result<bool, CoreError> {
                 let builtins = *run.cx.signature().builtins();
                 Ok(match crate::eval::force_at(run.cx, *ty, at.rec)? {
-                    Value::TypeCon(id, _) => {
+                    Value::TypeCon(id, _, ..) => {
                         builtins.type_con(Known::PreludeNatural) == Some(id)
                             || builtins.type_con(Known::PreludeInteger) == Some(id)
                     }
@@ -1272,7 +1335,9 @@ impl<'r> Conversion<'_, 'r> {
             } else {
                 (*left, numbers)
             };
-            return self.values(at.deeper()?, &left, &right).map(Some);
+            return self
+                .plain(|run| run.values(at.deeper()?, &left, &right))
+                .map(Some);
         }
         let computed = |run: &mut Self, parts: Option<[Value<'r>; 3]>| match parts {
             Some([ty, one, other]) => {
@@ -1287,7 +1352,8 @@ impl<'r> Conversion<'_, 'r> {
         }
         let left = left_now.unwrap_or(*left);
         let right = right_now.unwrap_or(*right);
-        self.values(at.deeper()?, &left, &right).map(Some)
+        self.plain(|run| run.values(at.deeper()?, &left, &right))
+            .map(Some)
     }
 
     /// Whether a value is stuck on a cast, or on a `match` on a proof: what
@@ -1401,7 +1467,7 @@ impl<'r> Conversion<'_, 'r> {
         at: At,
         cast: &crate::value::CastValue<'r>,
     ) -> Result<Option<Value<'r>>, CoreError> {
-        let Value::Ctor(ctor, args) = force_at(self.cx, cast.value, at.rec)? else {
+        let Value::Ctor(ctor, args, ..) = force_at(self.cx, cast.value, at.rec)? else {
             return Ok(None);
         };
         let from = force_at(self.cx, cast.from, at.rec)?;
@@ -1414,14 +1480,15 @@ impl<'r> Conversion<'_, 'r> {
         if fits {
             return Ok(Some(pushed));
         }
-        let (Value::Ctor(_, whole), Value::TypeCon(id, theirs)) = (&pushed, &to) else {
+        let (Value::Ctor(_, whole, ..), Value::TypeCon(id, theirs, levels)) = (&pushed, &to) else {
             return Ok(None);
         };
         let decl = self.cx.signature().ctor(ctor).ok_or(CoreError::BadId)?;
         let owner = self.cx.signature().type_con(*id).ok_or(CoreError::BadId)?;
-        let params = self.cx.store().telescope_len(owner.params) as usize;
-        let under = Env::empty().extend(self.cx.region(), whole.iter().cloned());
-        let written = self.cx.store().terms(decl.result_indices).to_vec();
+        let params = self.cx.store().telescope_len(owner.own_params) as usize;
+        let under = crate::eval::former_env(self.cx, *id, *levels)
+            .extend(self.cx.region(), whole.iter().cloned());
+        let written = self.cx.store().terms(decl.own_result_indices).to_vec();
         for (term, index) in written.into_iter().zip(theirs.iter().skip(params)) {
             let fixed = eval_at(self.cx, &under, term, at.rec)?;
             if !self.converts(at, &fixed, index)? {
@@ -1509,29 +1576,31 @@ impl<'r> Conversion<'_, 'r> {
         let signature = self.cx.signature();
         match declared {
             Declared::Nothing => Ok(None),
-            Declared::Former(id) => {
-                let decl = signature.type_con(id).ok_or(CoreError::BadId)?;
-                let params = self.cx.store().telescope_len(decl.params) as usize;
-                let (params_id, indices_id) = (decl.params, decl.indices);
+            Declared::Former(id, levels) => {
+                let read = crate::eval::read_former(self.cx, id, levels)?;
+                let params = self.cx.store().telescope_len(read.params) as usize;
+                let (params_id, indices_id) = (read.params, read.indices);
                 match place < params {
-                    true => self.telescope_type(at, Env::empty(), params_id, args, place),
+                    true => self.telescope_type(at, read.env, params_id, args, place),
                     false => {
-                        let env = Env::empty()
+                        let env = read
+                            .env
                             .extend(self.cx.region(), args.iter().take(params).cloned());
                         let rest = args.get(params..).unwrap_or_default();
                         self.telescope_type(at, env, indices_id, rest, place - params)
                     }
                 }
             }
-            Declared::Ctor(id) => {
-                let ctor = signature.ctor(id).ok_or(CoreError::BadId)?;
-                let owner = signature.type_con(ctor.type_con).ok_or(CoreError::BadId)?;
-                let params = self.cx.store().telescope_len(owner.params) as usize;
-                let (params_id, fields_id) = (owner.params, ctor.fields);
+            Declared::Ctor(id, levels) => {
+                let read = crate::eval::read_ctor(self.cx, id, levels)?;
+                let owner = signature.type_con(read.type_con).ok_or(CoreError::BadId)?;
+                let params = self.cx.store().telescope_len(owner.own_params) as usize;
+                let (params_id, fields_id) = (owner.own_params, read.fields);
                 match place < params {
-                    true => self.telescope_type(at, Env::empty(), params_id, args, place),
+                    true => self.telescope_type(at, read.env, params_id, args, place),
                     false => {
-                        let env = Env::empty()
+                        let env = read
+                            .env
                             .extend(self.cx.region(), args.iter().take(params).cloned());
                         let rest = args.get(params..).unwrap_or_default();
                         self.telescope_type(at, env, fields_id, rest, place - params)
@@ -1844,16 +1913,87 @@ impl<'r> Conversion<'_, 'r> {
             right_levels.as_slice(),
         );
         let origin = at.origin;
-        self.pending
-            .extend(apart.into_iter().map(|(one, other)| (one, other, origin)));
+        self.pending.extend(
+            apart
+                .into_iter()
+                .map(|(one, other)| (one, other, origin, Gathered::Equal)),
+        );
+        // The inner levels each reads are one where the two are one term.
+        let scheme = self.cx.signature().scheme(left);
+        if let Some(place) = scheme.and_then(|scheme| {
+            scheme
+                .mark
+                .and_then(|mark| scheme.own.binary_search(&mark).ok())
+        }) && let (Some(&one), Some(&other)) = (
+            left_levels.as_slice().get(place),
+            right_levels.as_slice().get(place),
+        ) && one != other
+        {
+            self.pending.push((one, other, origin, Gathered::Marks));
+        }
         true
+    }
+
+    /// Two mentions of the former `id` are one type where the levels its
+    /// fields name are one (`lang.md` 1.4): those equalities are gathered as
+    /// those of two sorts are. A mention that writes no instance stands at
+    /// the own levels of the former there.
+    fn kept_levels(
+        &mut self,
+        at: At,
+        id: crate::ids::TypeConId,
+        (left, right): (Levels<'r>, Levels<'r>),
+    ) {
+        if left.is_empty() && right.is_empty() {
+            return;
+        }
+        let Some(scheme) = self.cx.signature().former_scheme(id) else {
+            return;
+        };
+        let pairs: Vec<(LevelId, LevelId)> = scheme
+            .own
+            .iter()
+            .enumerate()
+            .filter(|(_, own)| scheme.kept.binary_search(own).is_ok())
+            .map(|(place, &own)| {
+                let side = |levels: Levels<'r>| *levels.as_slice().get(place).unwrap_or(&own);
+                (side(left), side(right))
+            })
+            .filter(|(one, other)| one != other)
+            .collect();
+        let origin = at.origin;
+        self.pending.extend(
+            pairs
+                .into_iter()
+                .map(|(one, other)| (one, other, origin, Gathered::Equal)),
+        );
+        // The inner levels each reads are one where the two are one type.
+        if let Some(place) = scheme
+            .mark
+            .and_then(|mark| scheme.own.binary_search(&mark).ok())
+            && let (Some(&one), Some(&other)) =
+                (left.as_slice().get(place), right.as_slice().get(place))
+            && one != other
+        {
+            self.pending.push((one, other, origin, Gathered::Marks));
+        }
     }
 
     /// Writes every level equality the comparison gathered, in the order they
     /// were met. Only an answer of `Equal` does this.
     fn flush(&mut self) -> Result<(), CoreError> {
-        for (left, right, origin) in std::mem::take(&mut self.pending) {
-            self.levels.add_eq(left, right, origin)?;
+        for (left, right, origin, gathered) in std::mem::take(&mut self.pending) {
+            if gathered == Gathered::Marks {
+                self.levels.link_marks(self.cx, left, right, origin)?;
+                continue;
+            }
+            // An inner level is a level of the graph once it is asked for.
+            let left = self.levels.resolve(self.cx, left)?;
+            let right = self.levels.resolve(self.cx, right)?;
+            match gathered {
+                Gathered::Below => self.levels.add_le(left, right, origin)?,
+                _ => self.levels.add_eq(left, right, origin)?,
+            }
         }
         Ok(())
     }
@@ -2024,10 +2164,13 @@ impl<'r> Conversion<'_, 'r> {
         left: (FixId, &Env<'r>),
         right: (FixId, &Env<'r>),
     ) -> Result<Conv<'r>, CoreError> {
-        if left.0 == right.0 {
-            return self.envs(at, here, left.1, right.1);
-        }
-        self.fix_parts(at, here, left, right)
+        // A local function is a value, compared as it is.
+        self.plain(|run| {
+            if left.0 == right.0 {
+                return run.envs(at, here, left.1, right.1);
+            }
+            run.fix_parts(at, here, left, right)
+        })
     }
 
     /// Two local functions with different ids, compared by what they hold:
@@ -2224,6 +2367,16 @@ impl<'r> Conversion<'_, 'r> {
     /// rule for tuples and records (2.10). A local function against a lambda
     /// comes here too: the rule on binders names two lambdas.
     fn eta(&mut self, at: At, left: &Value<'r>, right: &Value<'r>) -> Result<Conv<'r>, CoreError> {
+        self.plain(|run| run.eta_plain(at, left, right))
+    }
+
+    /// [`Conversion::eta`], with the sorts it meets compared as one level.
+    fn eta_plain(
+        &mut self,
+        at: At,
+        left: &Value<'r>,
+        right: &Value<'r>,
+    ) -> Result<Conv<'r>, CoreError> {
         let (left_arity, right_arity) = (self.arity(left), self.arity(right));
         if let (Some(left_arity), Some(right_arity)) = (left_arity, right_arity)
             && left_arity != right_arity
@@ -2350,7 +2503,7 @@ impl<'r> Conversion<'_, 'r> {
                 decided_goal(self.cx, *right_id, right_spine, at.rec)?,
             ) =>
             {
-                match self.values(at, &left_goal, &right_goal)? {
+                match self.plain(|run| run.values(at, &left_goal, &right_goal))? {
                     Conv::Different { .. } => Ok(self.different(left, right)),
                     answer => Ok(answer),
                 }
@@ -2403,7 +2556,12 @@ impl<'r> Conversion<'_, 'r> {
             // by `class::fits`, never by conversion (`lang.md` 1.4).
             (Value::Sort(left_level, _), Value::Sort(right_level, _)) => {
                 if left_level != right_level {
-                    self.pending.push((*left_level, *right_level, at.origin));
+                    let gathered = match self.cumulative {
+                        true => Gathered::Below,
+                        false => Gathered::Equal,
+                    };
+                    let pair = (*left_level, *right_level, at.origin, gathered);
+                    self.pending.push(pair);
                 }
                 Ok(Conv::Equal)
             }
@@ -2450,37 +2608,38 @@ impl<'r> Conversion<'_, 'r> {
                 Step::Field,
                 Declared::Tuple(*ty),
             ),
-            (Value::TypeCon(left_id, left_args), Value::TypeCon(right_id, right_args))
-                if left_id == right_id =>
-            {
+            (
+                Value::TypeCon(left_id, left_args, left_levels),
+                Value::TypeCon(right_id, right_args, right_levels),
+            ) if left_id == right_id => {
+                self.kept_levels(at, *left_id, (*left_levels, *right_levels));
                 self.args(
                     at,
                     (left, right),
                     (left_args, right_args),
                     Step::Argument,
-                    Declared::Former(*left_id),
+                    Declared::Former(*left_id, *left_levels),
                 )
             }
-            (Value::Ctor(left_id, left_args), Value::Ctor(right_id, right_args))
-                if left_id == right_id =>
-            {
-                self.args(
-                    at,
-                    (left, right),
-                    (left_args, right_args),
-                    Step::Argument,
-                    Declared::Ctor(*left_id),
-                )
-            }
+            (
+                Value::Ctor(left_id, left_args, left_levels),
+                Value::Ctor(right_id, right_args, ..),
+            ) if left_id == right_id => self.args(
+                at,
+                (left, right),
+                (left_args, right_args),
+                Step::Argument,
+                Declared::Ctor(*left_id, *left_levels),
+            ),
             (Value::Nat(left_number), Value::Nat(right_number)) => {
                 Ok(self.answer(left_number == right_number, left, right))
             }
             // A closed number against the constructors it stands for
             // (`lang.md` 2.11), in both directions.
-            (Value::Nat(number), Value::Ctor(id, args)) => {
+            (Value::Nat(number), Value::Ctor(id, args, ..)) => {
                 self.number(at, (left, right), number, (*id, args), false)
             }
-            (Value::Ctor(id, args), Value::Nat(number)) => {
+            (Value::Ctor(id, args, ..), Value::Nat(number)) => {
                 self.number(at, (left, right), number, (*id, args), true)
             }
             // Two literals of one integer type are the same when their
@@ -2527,8 +2686,8 @@ impl<'r> Conversion<'_, 'r> {
             .signature()
             .type_con(ctor.type_con)
             .ok_or(CoreError::BadId)?;
-        let params = self.cx.store().telescope_len(owner.params) as usize;
-        Ok(Some((params, self.telescope_names(ctor.fields))))
+        let params = self.cx.store().telescope_len(owner.own_params) as usize;
+        Ok(Some((params, self.telescope_names(ctor.own_fields))))
     }
 
     /// The unknown a call of `lane` waits on, when its vector is one.
@@ -3084,7 +3243,7 @@ impl<'r> Conversion<'_, 'r> {
         if names.len() < fields as usize {
             let declared = match branch.ctor {
                 Some(ctor) => match self.cx.signature().ctor(ctor) {
-                    Some(decl) => self.telescope_names(decl.fields),
+                    Some(decl) => self.telescope_names(decl.own_fields),
                     None => Vec::new(),
                 },
                 None => Vec::new(),
@@ -3140,8 +3299,23 @@ impl<'r> Conversion<'_, 'r> {
     /// whatever the answer, so a failed attempt leaves nothing behind.
     fn step<T>(&mut self, step: Step, work: impl FnOnce(&mut Self) -> T) -> T {
         self.path.push(step);
+        // Only the result of a function type keeps the comparison
+        // cumulative, as Rocq's `CUMUL` goes down the codomain of a product
+        // alone: a binder, an argument or a field is compared as it is.
+        let was = self.cumulative;
+        self.cumulative &= step == Step::Result;
         let answer = work(self);
+        self.cumulative = was;
         self.path.pop();
+        answer
+    }
+
+    /// Runs `work` with every sort it meets compared as one level: two
+    /// values met as parts of the two sides, where no step says so.
+    fn plain<T>(&mut self, work: impl FnOnce(&mut Self) -> T) -> T {
+        let was = std::mem::replace(&mut self.cumulative, false);
+        let answer = work(self);
+        self.cumulative = was;
         answer
     }
 
@@ -3372,12 +3546,12 @@ pub fn full_cells<'r>(
             break *items;
         }
         match force_at(cx, rest, rec)? {
-            Value::Ctor(id, args) if id == nil => {
+            Value::Ctor(id, args, ..) if id == nil => {
                 let [content] = args.as_ref() else {
                     return Ok(None);
                 };
                 // The cells are of `Content(T)`, and the values of `T`.
-                let Value::TypeCon(former, of) = force_at(cx, *content, rec)? else {
+                let Value::TypeCon(former, of, ..) = force_at(cx, *content, rec)? else {
                     return Ok(None);
                 };
                 let [elem] = of.as_ref() else {
@@ -3386,13 +3560,13 @@ pub fn full_cells<'r>(
                 if Some(former) != builtins.type_con(Known::PreludeContent) {
                     return Ok(None);
                 }
-                break Value::Ctor(nil, cx.region().run([*elem]));
+                break crate::make::ctor_value(cx, nil, cx.region().run([*elem]));
             }
-            Value::Ctor(id, args) if id == cons => {
+            Value::Ctor(id, args, ..) if id == cons => {
                 let [_, head, tail] = args.as_ref() else {
                     return Ok(None);
                 };
-                let Value::Ctor(full, cell) = force_at(cx, *head, rec)? else {
+                let Value::Ctor(full, cell, ..) = force_at(cx, *head, rec)? else {
                     return Ok(None);
                 };
                 let [elem, value] = cell.as_ref() else {
@@ -3408,7 +3582,7 @@ pub fn full_cells<'r>(
         }
     };
     for (elem, value) in heads.into_iter().rev() {
-        end = Value::Ctor(cons, cx.region().run([elem, value, end]));
+        end = crate::make::ctor_value(cx, cons, cx.region().run([elem, value, end]));
     }
     Ok(Some(end))
 }
@@ -3435,7 +3609,7 @@ fn holds_unknown<'r>(cx: &Cx<'r>, value: &Value<'r>, rec: u32) -> Result<bool, C
     Ok(match force_at_with(cx, *value, rec, Unfolding::No)? {
         Value::Flex(..) => true,
         Value::Rigid(_, spine) | Value::Unfold(_, spine, _) => spine_holds(&spine)?,
-        Value::Ctor(_, args) | Value::TypeCon(_, args) | Value::Tuple(_, args) => {
+        Value::Ctor(_, args, ..) | Value::TypeCon(_, args, ..) | Value::Tuple(_, args) => {
             let mut found = false;
             for arg in args.iter() {
                 found = found || holds_unknown(cx, arg, next)?;
@@ -3541,6 +3715,34 @@ mod tests {
             "{:?}",
             levels.edges()
         );
+    }
+
+    #[test]
+    fn a_sort_where_one_is_expected_is_at_most_its_level() {
+        let region = crate::region::Region::new();
+        let mut cx = Cx::empty(&region);
+        let mut levels = LevelGraph::new();
+        let (found, expected) = (levels.fresh(), levels.fresh());
+        let answer = convert_against(
+            &mut cx,
+            &mut levels,
+            top(),
+            None,
+            (
+                &Value::Sort(found, SortClass::Any),
+                &Value::Sort(expected, SortClass::Any),
+            ),
+            &mut NoSolving,
+        );
+        assert!(matches!(answer, Ok(Conv::Equal)));
+        // A type at one level is a type at every level above (`lang.md` 1.4):
+        // the one edge `found <= expected`, where conversion makes two.
+        let edges: Vec<_> = levels
+            .edges()
+            .iter()
+            .map(|edge| (edge.from, edge.to, edge.steps))
+            .collect();
+        assert_eq!(edges, vec![(found, expected, 0)]);
     }
 
     #[test]

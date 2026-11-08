@@ -227,8 +227,6 @@ pub fn each_child<S: Terms + ?Sized>(
     };
     match node {
         Term::Var(_)
-        | Term::TypeCon(_)
-        | Term::Ctor(_)
         | Term::Meta(_)
         | Term::Sort(..)
         | Term::Nat(_)
@@ -236,7 +234,9 @@ pub fn each_child<S: Terms + ?Sized>(
         | Term::Str(_)
         | Term::Decided(_) => {}
         // The sorts of an instance, one for each own level (`lang.md` 1.4).
-        Term::Global(_, levels) => terms(out, levels),
+        Term::Global(_, levels) | Term::TypeCon(_, levels) | Term::Ctor(_, levels) => {
+            terms(out, levels)
+        }
         Term::MetaIn(_, args) => terms(out, args),
         Term::Pi(telescope, result, _) | Term::Lam(telescope, result) => {
             let count = telescope_children(store, telescope, 0, out)?;
@@ -362,9 +362,9 @@ fn with_children(
     let mut next = || parts.next().ok_or(CoreError::Malformed);
     Ok(match node {
         Term::Global(id, levels) => Term::Global(id, terms_with(store, levels.len(), &mut next)?),
+        Term::TypeCon(id, levels) => Term::TypeCon(id, terms_with(store, levels.len(), &mut next)?),
+        Term::Ctor(id, levels) => Term::Ctor(id, terms_with(store, levels.len(), &mut next)?),
         Term::Var(_)
-        | Term::TypeCon(_)
-        | Term::Ctor(_)
         | Term::Meta(_)
         | Term::Sort(..)
         | Term::Nat(_)
@@ -551,8 +551,8 @@ pub fn running_parts<S: Terms + ?Sized>(
     Ok(match node {
         Term::Var(_)
         | Term::Global(..)
-        | Term::TypeCon(_)
-        | Term::Ctor(_)
+        | Term::TypeCon(_, ..)
+        | Term::Ctor(_, ..)
         | Term::Meta(_)
         | Term::MetaIn(..)
         | Term::Sort(..)
@@ -577,10 +577,13 @@ pub fn running_parts<S: Terms + ?Sized>(
         Term::App(fun, args) => {
             let mut parts = vec![(fun, false)];
             match store.term(fun).ok_or(CoreError::BadId)? {
-                Term::Ctor(id) => {
+                Term::Ctor(id, ..) => {
                     let ctor = signature.ctor(id).ok_or(CoreError::BadId)?;
                     let decl = signature.type_con(ctor.type_con).ok_or(CoreError::BadId)?;
-                    let params = store.telescope(decl.params).ok_or(CoreError::BadId)?.len();
+                    let params = store
+                        .telescope(decl.own_params)
+                        .ok_or(CoreError::BadId)?
+                        .len();
                     parts.extend(terms(args, true).skip(params));
                 }
                 _ => parts.extend(terms(args, false)),
@@ -650,7 +653,7 @@ pub fn branch_fields<S: Terms + ?Sized>(
     match branch.ctor {
         Some(ctor) => signature
             .ctor(ctor)
-            .map(|decl| store.telescope_len(decl.fields))
+            .map(|decl| store.telescope_len(decl.own_fields))
             .ok_or(CoreError::BadId),
         None => Ok(count(store.names(branch.names).len())),
     }

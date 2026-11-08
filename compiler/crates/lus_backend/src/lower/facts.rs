@@ -177,7 +177,7 @@ pub fn facts_of(of: &FactsOf<'_>) -> (FunctionFacts, Vec<(usize, Lay)>) {
 /// (`fixed_integers.lus`), so `x` has one bit set.
 pub fn power_of_two<'r>(cx: &Cx<'r>, ty: &Value<'r>) -> Option<Lvl> {
     let builtins = cx.signature().builtins();
-    let Value::TypeCon(former, args) = ty else {
+    let Value::TypeCon(former, args, ..) = ty else {
         return None;
     };
     if builtins.type_con(Known::PreludeEqual) != Some(*former) {

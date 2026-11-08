@@ -555,8 +555,8 @@ impl Bare {
             Value::Rigid(Head::Form(form), _) if !matches!(**form, FormValue::Sized(..)) => {
                 Some(Bare::Form)
             }
-            Value::Ctor(id, _) => Some(Bare::Ctor(*id)),
-            Value::TypeCon(id, _) => Some(Bare::TypeCon(*id)),
+            Value::Ctor(id, _, ..) => Some(Bare::Ctor(*id)),
+            Value::TypeCon(id, _, ..) => Some(Bare::TypeCon(*id)),
             Value::Nat(_) => Some(Bare::Nat),
             Value::Integer(..) => Some(Bare::Integer),
             Value::Str(_) => Some(Bare::Str),
@@ -731,7 +731,7 @@ impl<'r> Currying<'_, 'r> {
                 let Some((Elim::Proj(number, name), before)) = spine.split_last() else {
                     return Ok(None);
                 };
-                let global = self.cx.store_mut().add(Term::global(*id), Origin::CHECKER);
+                let global = lus_core::make::add_global(self.cx, *id, Origin::CHECKER);
                 let head = eval_at(self.cx, &Env::empty(), global, rec)?;
                 let base = apply_spine(self.cx, head, Spine::of(self.cx.region(), before), rec)?;
                 (number, name, base)
@@ -953,12 +953,9 @@ fn split<'r>(region: &'r Region, forced: &Value<'r>) -> (Value<'r>, HeadKind, Ve
         // no body to unfold, so it stands as a leaf like an `axiom` does, and
         // the whole call is `Global`: congruence may be taken at the positions
         // its telescope leaves free (`lang.md` 3.2).
-        Value::Unfold(UnfoldHead::Global(id, ..), spine, _) => match spine.as_slice() {
+        Value::Unfold(UnfoldHead::Global(id, levels), spine, _) => match spine.as_slice() {
             [Elim::App(args)] => (
-                Value::Rigid(
-                    Head::Global(*id, lus_core::region::Thin::empty()),
-                    Spine::new(),
-                ),
+                Value::Rigid(Head::Global(*id, *levels), Spine::new()),
                 HeadKind::Global(*id),
                 args.to_vec(),
             ),
@@ -993,13 +990,13 @@ fn split<'r>(region: &'r Region, forced: &Value<'r>) -> (Value<'r>, HeadKind, Ve
             };
             (Value::Rigid(*head, Spine::of(region, &before)), kind, args)
         }
-        Value::Ctor(id, held) => (
-            Value::Ctor(*id, region.run(Vec::new())),
+        Value::Ctor(id, held, levels) => (
+            Value::Ctor(*id, region.run(Vec::new()), *levels),
             HeadKind::Ctor(*id),
             held.to_vec(),
         ),
-        Value::TypeCon(id, held) => (
-            Value::TypeCon(*id, region.run(Vec::new())),
+        Value::TypeCon(id, held, levels) => (
+            Value::TypeCon(*id, region.run(Vec::new()), *levels),
             HeadKind::TypeCon(*id),
             held.to_vec(),
         ),
@@ -1162,7 +1159,7 @@ fn declared<'r>(cx: &Cx<'r>, kind: HeadKind) -> Result<Option<Declared>, CoreErr
         }
         HeadKind::TypeCon(id) => {
             let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
-            let (params, indices) = (decl.params, decl.indices);
+            let (params, indices) = (decl.own_params, decl.own_indices);
             let mut types = telescope_types(cx, params)?;
             types.extend(telescope_types(cx, indices)?);
             // The result of a type former is `Type`, which mentions nothing.
@@ -1178,10 +1175,10 @@ fn declared<'r>(cx: &Cx<'r>, kind: HeadKind) -> Result<Option<Declared>, CoreErr
                 .signature()
                 .type_con(decl.type_con)
                 .ok_or(CoreError::BadId)?;
-            let mut types = telescope_types(cx, owner.params)?;
+            let mut types = telescope_types(cx, owner.own_params)?;
             let params = types.len();
-            types.extend(telescope_types(cx, decl.fields)?);
-            let result = cx.store().terms(decl.result_indices).to_vec();
+            types.extend(telescope_types(cx, decl.own_fields)?);
+            let result = cx.store().terms(decl.own_result_indices).to_vec();
             Ok(Some(Declared {
                 types,
                 result,
@@ -1400,7 +1397,10 @@ impl<'r> Proofs<'_, 'r> {
 
     /// `symmetry(T, a, b, equal)`: the equality the other way round.
     fn sym(&mut self, ty: TermId, a: TermId, b: TermId, eq: TermId) -> TermId {
-        app(self.cx, Term::global(self.sym), &[ty, a, b, eq])
+        {
+            let made = lus_core::make::global(self.cx, self.sym);
+            app(self.cx, made, &[ty, a, b, eq])
+        }
     }
 
     /// `transitivity(T, a, b, c, ab, bc)`: two equalities joined at `b`.
@@ -1412,7 +1412,10 @@ impl<'r> Proofs<'_, 'r> {
         bc: TermId,
     ) -> TermId {
         let (a, b, c) = ends;
-        app(self.cx, Term::global(self.trans), &[ty, a, b, c, ab, bc])
+        {
+            let made = lus_core::make::global(self.cx, self.trans);
+            app(self.cx, made, &[ty, a, b, c, ab, bc])
+        }
     }
 
     /// `congruence(A, B, f, a, b, equal)`: the same function on both sides.
@@ -1425,11 +1428,8 @@ impl<'r> Proofs<'_, 'r> {
     ) -> TermId {
         let (from_ty, to_ty) = types;
         let (a, b) = sides;
-        app(
-            self.cx,
-            Term::global(self.cong),
-            &[from_ty, to_ty, family, a, b, eq],
-        )
+        let cong = lus_core::make::global(self.cx, self.cong);
+        app(self.cx, cong, &[from_ty, to_ty, family, a, b, eq])
     }
 
     /// `refl` at a term, which proves it equal to itself.
@@ -1452,9 +1452,11 @@ impl<'r> Proofs<'_, 'r> {
 /// knows `Equal` and that constructor has no field.
 pub(crate) fn refl_of<'r>(cx: &Cx<'r>, eq: Option<TypeConId>) -> Option<(CtorId, u32)> {
     let decl = cx.signature().type_con(eq?)?;
-    let params = cx.store().telescope_len(decl.params);
+    let params = cx.store().telescope_len(decl.own_params);
     let ctor = *decl.ctors.first()?;
-    let fields = cx.store().telescope_len(cx.signature().ctor(ctor)?.fields);
+    let fields = cx
+        .store()
+        .telescope_len(cx.signature().ctor(ctor)?.own_fields);
     if fields != 0 || params == 0 {
         return None;
     }
@@ -1475,7 +1477,10 @@ pub(crate) fn refl_at<'r>(
     for _ in 1..arity {
         args.push(term);
     }
-    app(cx, Term::Ctor(ctor), &args)
+    {
+        let made = lus_core::make::ctor(cx, ctor);
+        app(cx, made, &args)
+    }
 }
 
 // ---- the union-find that carries a proof -------------------------------------
@@ -2481,7 +2486,10 @@ fn cong_of_parts<'r>(
     for part in parts {
         match part {
             Part::Shared => {}
-            Part::Proof => proofs.push(run.add(Term::Ctor(unit))),
+            Part::Proof => proofs.push({
+                let made = lus_core::make::ctor(run.cx, unit);
+                run.add(made)
+            }),
             Part::Equal(made) => proofs.push(*made),
         }
     }
@@ -2524,8 +2532,8 @@ fn head_binders<'r>(cx: &Cx<'r>, kind: HeadKind) -> Result<Option<Vec<Binder>>, 
         }
         HeadKind::TypeCon(id) => {
             let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
-            let mut binders = telescope(decl.params)?;
-            binders.extend(telescope(decl.indices)?);
+            let mut binders = telescope(decl.own_params)?;
+            binders.extend(telescope(decl.own_indices)?);
             Some(binders)
         }
         HeadKind::Ctor(id) => {
@@ -2534,8 +2542,8 @@ fn head_binders<'r>(cx: &Cx<'r>, kind: HeadKind) -> Result<Option<Vec<Binder>>, 
                 .signature()
                 .type_con(decl.type_con)
                 .ok_or(CoreError::BadId)?;
-            let mut binders = telescope(owner.params)?;
-            binders.extend(telescope(decl.fields)?);
+            let mut binders = telescope(owner.own_params)?;
+            binders.extend(telescope(decl.own_fields)?);
             Some(binders)
         }
         HeadKind::Opaque => None,
@@ -2636,7 +2644,7 @@ fn at_declared<'r>(
     let builtins = *run.cx.signature().builtins();
     match force_at(run.cx, have, 0)? {
         Value::Array(_) => Ok(Some((node_ty, made))),
-        Value::TypeCon(id, _) if Some(id) == builtins.type_con(library::Known::PreludeList) => {
+        Value::TypeCon(id, _, ..) if Some(id) == builtins.type_con(library::Known::PreludeList) => {
             let Some(array_eq) =
                 builtins.global(library::Known::PreludeEqualContentsGiveEqualArrays)
             else {
@@ -2644,7 +2652,8 @@ fn at_declared<'r>(
             };
             let elem = quote_at(run.cx, run.depth, &array.0, QuoteMode::Folded, 0)?;
             let count = quote_at(run.cx, run.depth, &array.1, QuoteMode::Folded, 0)?;
-            let cast = app(run.cx, Term::global(array_eq), &[elem, count, a, b, made]);
+            let head = lus_core::make::global(run.cx, array_eq);
+            let cast = app(run.cx, head, &[elem, count, a, b, made]);
             Ok(Some((declared, cast)))
         }
         _ => Ok(None),
@@ -2675,7 +2684,7 @@ fn proves_at<'r>(
         return Ok(false);
     };
     let found = type_of_at(run.cx, run.levels, run.locals, made, 0)?;
-    let Value::TypeCon(id, args) = force_at(run.cx, found, 0)? else {
+    let Value::TypeCon(id, args, ..) = force_at(run.cx, found, 0)? else {
         return Ok(false);
     };
     let Some(first) = args.first().filter(|_| id == eq) else {

@@ -40,6 +40,7 @@ pub fn read_by_rule<'r>(
         path: Vec::new(),
         under: Vec::new(),
         pending: Vec::new(),
+        cumulative: false,
         reading_bound: false,
         same: crate::ids::IdMap::default(),
         found: Vec::new(),
@@ -127,11 +128,13 @@ impl<'r> Conversion<'_, 'r> {
                 let literal = eval_at(self.cx, &Env::empty(), pattern, at.rec)?;
                 self.converts(at, &literal, &value)
             }
-            Term::Ctor(ctor) => Ok(matches!(value, Value::Ctor(found, _) if found == ctor)),
+            Term::Ctor(ctor, ..) => Ok(matches!(value, Value::Ctor(found, _, ..) if found == ctor)),
             Term::App(callee, args) => {
                 let callee = self.cx.store().term(callee).ok_or(CoreError::BadId)?;
                 let found: Vec<Value<'r>> = match (callee, &value) {
-                    (Term::Ctor(ctor), Value::Ctor(found, held)) if *found == ctor => held.to_vec(),
+                    (Term::Ctor(ctor, ..), Value::Ctor(found, held, ..)) if *found == ctor => {
+                        held.to_vec()
+                    }
                     (Term::Global(id, ..), _) => match value.call() {
                         Some((found, held)) if found == id => held.to_vec(),
                         _ => return Ok(false),
@@ -169,10 +172,10 @@ fn written<'r>(cx: &crate::eval::Cx<'r>, value: Value<'r>) -> Value<'r> {
     let found = match crate::nat::pred(number.get()) {
         None => builtins
             .ctor(Known::PreludeNaturalZero)
-            .map(|zero| Value::Ctor(zero, cx.region().run(Vec::new()))),
+            .map(|zero| crate::make::ctor_value(cx, zero, cx.region().run(Vec::new()))),
         Some(before) => builtins.ctor(Known::PreludeNaturalSuccessor).map(|succ| {
             let before = Value::Nat(cx.region().nat(before));
-            Value::Ctor(succ, cx.region().run(vec![before]))
+            crate::make::ctor_value(cx, succ, cx.region().run(vec![before]))
         }),
     };
     found.unwrap_or(value)

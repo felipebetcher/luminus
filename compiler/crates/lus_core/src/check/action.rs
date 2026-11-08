@@ -507,7 +507,7 @@ pub(crate) fn erased_part<'r>(cx: &Cx<'r>, node: Term, at: usize) -> Result<bool
             match store.term(fun).ok_or(CoreError::BadId)? {
                 // The binders of a former are erased (`lang.md` 2.3), and a
                 // decided hole stands for a proof.
-                Term::TypeCon(_) | Term::Decided(_) => Ok(true),
+                Term::TypeCon(_, ..) | Term::Decided(_) => Ok(true),
                 // The answer reads the declared type alone, so it is kept
                 // for the next call of the same global.
                 Term::Global(id, ..) => {
@@ -603,12 +603,12 @@ fn projected(
     let fields = match store.term(value).ok_or(CoreError::BadId)? {
         Term::Tuple(_, fields) => store.terms(fields).to_vec(),
         Term::App(head, args) => {
-            let Some(Term::Ctor(ctor)) = store.term(head) else {
+            let Some(Term::Ctor(ctor, ..)) = store.term(head) else {
                 return Ok(None);
             };
             let decl = signature.ctor(ctor).ok_or(CoreError::BadId)?;
             let owner = signature.type_con(decl.type_con).ok_or(CoreError::BadId)?;
-            let params = store.telescope_len(owner.params) as usize;
+            let params = store.telescope_len(owner.own_params) as usize;
             store.terms(args).iter().skip(params).copied().collect()
         }
         _ => return Ok(None),
@@ -806,15 +806,16 @@ fn branch_typed<'r>(
     match (force_at(cx, ty, rec)?, ctor) {
         // The fields of a constructor stand under the parameters of its
         // type, which the type of the scrutinee holds first.
-        (Value::TypeCon(id, args), Some(ctor)) => {
+        (Value::TypeCon(id, args, levels), Some(ctor)) => {
             let owner = signature.type_con(id).ok_or(CoreError::BadId)?;
-            let params = cx.store().telescope_len(owner.params) as usize;
+            let params = cx.store().telescope_len(owner.own_params) as usize;
             let decl = signature.ctor(ctor).ok_or(CoreError::BadId)?;
             let Some(given) = args.get(..params) else {
                 return Ok(*env);
             };
-            let types = Env::empty().extend(cx.region(), given.iter().cloned());
-            Ok(typed_telescope(cx, env, &types, decl.fields, rec)?.0)
+            let types =
+                crate::eval::former_env(cx, id, levels).extend(cx.region(), given.iter().cloned());
+            Ok(typed_telescope(cx, env, &types, decl.own_fields, rec)?.0)
         }
         (Value::TupleTy(closure, _), None) => {
             Ok(typed_telescope(cx, env, &closure.env, closure.telescope, rec)?.0)

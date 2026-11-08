@@ -3,7 +3,7 @@
 //! `k` gives a step from its own level up to `k`.
 
 use lus_core::ids::{GlobalId, LevelId, TermId};
-use lus_core::instance::{Mention, Scheme};
+use lus_core::instance::Scheme;
 use lus_core::library::{Found, Known};
 use lus_core::signature::GlobalKind;
 use lus_core::term::Term;
@@ -86,8 +86,9 @@ fn polymorphic(fx: &mut Fx) -> (GlobalId, LevelId, LevelId) {
         t,
         Scheme {
             own: vec![k, l],
-            edges: vec![(l, k, true)],
-            mention: Mention::Instance,
+            edges: vec![(l, k, 1)],
+            kept: Vec::new(),
+            ..Scheme::default()
         },
     );
     (t, k, l)
@@ -165,8 +166,9 @@ fn an_instance(places: Places) -> Case {
                 named,
                 Scheme {
                     own: vec![earlier, k],
-                    edges: vec![(earlier, k, true)],
-                    mention: Mention::Instance,
+                    edges: vec![(earlier, k, 1)],
+                    kept: Vec::new(),
+                    ..Scheme::default()
                 },
             );
             let levels = [fx.b.level(), fx.b.level()];

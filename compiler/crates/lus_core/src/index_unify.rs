@@ -122,18 +122,19 @@ pub fn says_nothing<'r>(cx: &Cx<'r>, depth: Lvl, ty: &Value<'r>) -> Result<bool,
 /// `crate::check::nosize::results_unify`, `lus_backend::lower::erase::fits`.
 pub fn index_types<'r>(
     cx: &Cx<'r>,
-    type_con: TypeConId,
+    (type_con, levels): (TypeConId, crate::value::Levels<'r>),
     params: &[Value<'r>],
     indices: &[Value<'r>],
     rec: u32,
 ) -> Result<Vec<Value<'r>>, CoreError> {
-    let decl = cx.signature().type_con(type_con).ok_or(CoreError::BadId)?;
+    // The indices at the levels of the mention (`lang.md` 1.4).
+    let read = crate::eval::read_former(cx, type_con, levels)?;
     let binders = cx
         .store()
-        .telescope(decl.indices)
+        .telescope(read.indices)
         .ok_or(CoreError::BadId)?
         .to_vec();
-    let mut env = Env::empty().extend(cx.region(), params.iter().copied());
+    let mut env = read.env.extend(cx.region(), params.iter().copied());
     let mut types = Vec::with_capacity(binders.len());
     for (binder, index) in binders.iter().zip(indices) {
         types.push(eval_at(cx, &env, binder.ty, rec)?);
@@ -433,7 +434,7 @@ fn written_without<'r>(
         Value::Rigid(Head::Global(..), spine) | Value::Unfold(UnfoldHead::Global(..), spine, _) => {
             spine_without(&spine)
         }
-        Value::Ctor(_, held) | Value::TypeCon(_, held) => all(&held),
+        Value::Ctor(_, held, ..) | Value::TypeCon(_, held, ..) => all(&held),
         Value::Nat(_) | Value::Integer(..) | Value::Str(_) => Ok(true),
         _ => Ok(false),
     }
@@ -507,22 +508,24 @@ fn field_types<'r>(
         .signature()
         .type_con(decl.type_con)
         .ok_or(CoreError::BadId)?;
-    let params = cx.store().telescope_len(owner.params) as usize;
-    let given: Vec<Value<'r>> = match value {
-        Value::Ctor(_, args) => args.iter().take(params).copied().collect(),
+    let params = cx.store().telescope_len(owner.own_params) as usize;
+    let (given, levels): (Vec<Value<'r>>, crate::value::Levels<'r>) = match value {
+        Value::Ctor(_, args, levels) => (args.iter().take(params).copied().collect(), *levels),
         // A closed number is `zero` or `successor`, whose type has no
         // parameter.
-        _ => Vec::new(),
+        _ => (Vec::new(), crate::value::Levels::empty()),
     };
     if given.len() != params {
         return Ok(None);
     }
+    // The fields at the levels of the mention (`lang.md` 1.4).
+    let read = crate::eval::read_ctor(cx, applied.ctor, levels)?;
     let binders = cx
         .store()
-        .telescope(decl.fields)
+        .telescope(read.fields)
         .ok_or(CoreError::BadId)?
         .to_vec();
-    let mut env = Env::empty().extend(cx.region(), given);
+    let mut env = read.env.extend(cx.region(), given);
     let mut types = Vec::with_capacity(binders.len());
     for (binder, field) in binders.iter().zip(&applied.fields) {
         types.push(eval_at(cx, &env, binder.ty, rec)?);
@@ -569,11 +572,11 @@ pub(crate) struct Applied<'r> {
 /// `crate::check::nosize::Matcher::pattern`.
 pub(crate) fn as_constructor<'r>(cx: &Cx<'r>, value: &Value<'r>) -> Option<Applied<'r>> {
     match value {
-        Value::Ctor(ctor, args) => {
+        Value::Ctor(ctor, args, ..) => {
             let decl = cx.signature().ctor(*ctor)?;
             let owner = cx.signature().type_con(decl.type_con)?;
-            let params = cx.store().telescope_len(owner.params);
-            let fields = cx.store().telescope_len(decl.fields);
+            let params = cx.store().telescope_len(owner.own_params);
+            let fields = cx.store().telescope_len(decl.own_fields);
             if count(args.len()) != params.saturating_add(fields) {
                 return None;
             }
@@ -721,11 +724,11 @@ pub(crate) fn occurs<'r>(
         // An unsolved metavariable may be solved with anything, so nothing
         // below it can be read.
         Value::Flex(_, _) => Ok(Occurs::Elsewhere),
-        Value::Ctor(_, args) => in_values(cx, level, depth, &args, rigid, next),
+        Value::Ctor(_, args, ..) => in_values(cx, level, depth, &args, rigid, next),
         // A tuple is injective in its fields, as a constructor is; its type
         // is not part of the value that conversion compares.
         Value::Tuple(_, fields) => in_values(cx, level, depth, &fields, rigid, next),
-        Value::TypeCon(_, args) => in_values(cx, level, depth, &args, false, next),
+        Value::TypeCon(_, args, ..) => in_values(cx, level, depth, &args, false, next),
         Value::Pi(closure, _) | Value::Lam(closure) => {
             let fresh = fresh_variables(cx, &closure, depth)?;
             let under = Lvl(depth.0.saturating_add(count(fresh.len())));

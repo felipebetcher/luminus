@@ -608,9 +608,9 @@ fn eval_term<S: Terms>(
             for &item in store.terms(items) {
                 values.push(eval(kernel, env, item)?);
             }
-            let mut list = make_ctor(kernel, nil, few![elem.clone()], at)?;
+            let mut list = make_ctor(kernel, nil, few![elem.clone()], None, at)?;
             for item in values.into_iter().rev() {
-                list = make_ctor(kernel, cons, few![elem.clone(), item, list], at)?;
+                list = make_ctor(kernel, cons, few![elem.clone(), item, list], None, at)?;
             }
             list
         }
@@ -652,16 +652,22 @@ fn eval_term<S: Terms>(
             None => global_value(kernel, id),
             Some(nodes) => Value::new(ValueKind::Global(id, Few::new(), Some(nodes))),
         },
-        Term::TypeCon(id) => Value::new(ValueKind::TypeCon(id, Few::new())),
-        Term::Ctor(id) => make_ctor(kernel, id, Few::new(), at)?,
+        Term::TypeCon(id, written) => {
+            let instance = former_instance_at(kernel, env, id, written, at)?;
+            Value::new(ValueKind::TypeCon(id, Few::new(), instance))
+        }
+        Term::Ctor(id, written) => {
+            let Some(former) = kernel.signature.ctor(id).map(|decl| decl.type_con) else {
+                return Err(kernel.refuse(at, Why::Malformed));
+            };
+            let instance = former_instance_at(kernel, env, former, written, at)?;
+            make_ctor(kernel, id, Few::new(), instance, at)?
+        }
         Term::Meta(_) | Term::MetaIn(..) => return Err(kernel.refuse(at, Why::Meta)),
         // A sort of a mention at levels of its own stands at the level the
         // mention gives it (`lang.md` 1.4).
         Term::Sort(level, class) => {
-            let at = match env.level(level) {
-                Some(at) => at,
-                None => kernel.levels.of_core(level),
-            };
+            let at = level_in(kernel, env, level);
             Value::new(ValueKind::Sort(at, class))
         }
         Term::Pi(telescope, body, class) => Value::new(ValueKind::Pi(
@@ -794,7 +800,7 @@ fn eval_taken_apart<S: Terms>(
 /// [`eval_taken_apart`].
 fn holds_a_lambda(value: &Value) -> bool {
     let fields = match value.kind() {
-        ValueKind::Ctor(_, args) => args.as_slice(),
+        ValueKind::Ctor(_, args, ..) => args.as_slice(),
         ValueKind::Tuple(fields) => fields.as_slice(),
         _ => return false,
     };
@@ -857,6 +863,7 @@ pub(crate) fn make_ctor<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     id: CtorId,
     args: Few<Value>,
+    instance: Instance,
     at: Origin,
 ) -> Result<Value, Refusal> {
     let builtins = kernel.signature.builtins();
@@ -872,7 +879,7 @@ pub(crate) fn make_ctor<S: Terms>(
         step(kernel, at)?;
         return Ok(Value::new(ValueKind::Nat(next)));
     }
-    Ok(Value::new(ValueKind::Ctor(id, args)))
+    Ok(Value::new(ValueKind::Ctor(id, args, instance)))
 }
 
 /// How many parameters the type of a constructor has, and how many fields
@@ -893,16 +900,16 @@ pub(crate) fn make_ctor<S: Terms>(
 pub fn ctor_shape<S: Terms>(kernel: &Kernel<'_, S>, id: CtorId) -> Option<(usize, usize)> {
     let decl = kernel.signature.ctor(id)?;
     let owner = kernel.signature.type_con(decl.type_con)?;
-    let params = kernel.store.telescope(owner.params)?.len();
-    let fields = kernel.store.telescope(decl.fields)?.len();
+    let params = kernel.store.telescope(owner.own_params)?.len();
+    let fields = kernel.store.telescope(decl.own_fields)?.len();
     Some((params, fields))
 }
 
 /// How many parameters and indices a type former takes.
 fn type_con_arity<S: Terms>(kernel: &Kernel<'_, S>, id: TypeConId) -> Option<usize> {
     let decl = kernel.signature.type_con(id)?;
-    let params = kernel.store.telescope(decl.params)?.len();
-    let indices = kernel.store.telescope(decl.indices)?.len();
+    let params = kernel.store.telescope(decl.own_params)?.len();
+    let indices = kernel.store.telescope(decl.own_indices)?.len();
     Some(params + indices)
 }
 
@@ -1026,7 +1033,7 @@ pub fn apply<S: Terms>(
             step(kernel, at)?;
             open(kernel, closure, &args, at)
         }
-        ValueKind::Ctor(id, taken) => {
+        ValueKind::Ctor(id, taken, instance) => {
             let Some((params, fields)) = ctor_shape(kernel, *id) else {
                 return Err(kernel.refuse(at, Why::Malformed));
             };
@@ -1035,9 +1042,9 @@ pub fn apply<S: Terms>(
             }
             let mut all = taken.clone();
             all.extend(args);
-            make_ctor(kernel, *id, all, at)
+            make_ctor(kernel, *id, all, instance.clone(), at)
         }
-        ValueKind::TypeCon(id, taken) => {
+        ValueKind::TypeCon(id, taken, instance) => {
             let Some(arity) = type_con_arity(kernel, *id) else {
                 return Err(kernel.refuse(at, Why::Malformed));
             };
@@ -1046,7 +1053,7 @@ pub fn apply<S: Terms>(
             }
             let mut all = taken.clone();
             all.extend(args);
-            Ok(Value::new(ValueKind::TypeCon(*id, all)))
+            Ok(Value::new(ValueKind::TypeCon(*id, all, instance.clone())))
         }
         // `Array` of the prelude applied to its two arguments is the array
         // type, which has no other spelling (`lang.md` 2.10).
@@ -1232,7 +1239,7 @@ pub fn project<S: Terms>(
 ) -> Result<Value, Refusal> {
     let picked = match value.kind() {
         ValueKind::Tuple(fields) => fields.get(field as usize).cloned(),
-        ValueKind::Ctor(id, args) => match ctor_shape(kernel, *id) {
+        ValueKind::Ctor(id, args, ..) => match ctor_shape(kernel, *id) {
             Some((params, fields)) if args.len() == params + fields => {
                 args.get(params + field as usize).cloned()
             }
@@ -1288,7 +1295,7 @@ pub fn take_apart<S: Terms>(
     };
     let branches = store.branches(data.branches);
     let taken = match scrutinee.kind() {
-        ValueKind::Ctor(ctor, args) => {
+        ValueKind::Ctor(ctor, args, ..) => {
             let Some((params, _)) = ctor_shape(kernel, *ctor) else {
                 return Err(kernel.refuse(at, Why::Malformed));
             };
@@ -1432,7 +1439,7 @@ pub(crate) fn proof_taken<S: Terms>(
     at: Origin,
 ) -> Result<Option<(CtorId, Few<Value>)>, Refusal> {
     let of = whnf(kernel, of)?;
-    let ValueKind::TypeCon(id, args) = of.kind() else {
+    let ValueKind::TypeCon(id, args, ..) = of.kind() else {
         return Ok(None);
     };
     let Some(decl) = kernel.signature.type_con(*id) else {
@@ -1540,11 +1547,11 @@ fn cast_step<S: Terms>(
                 },
             ))))
         }
-        (ValueKind::TypeCon(id, args), ValueKind::TypeCon(other_id, other_args))
+        (ValueKind::TypeCon(id, args, ..), ValueKind::TypeCon(other_id, other_args, ..))
             if id == other_id =>
         {
             let value = whnf(kernel, value)?;
-            let ValueKind::Ctor(ctor, ctor_args) = value.kind() else {
+            let ValueKind::Ctor(ctor, ctor_args, ..) = value.kind() else {
                 return Ok(None);
             };
             let (Some(decl), Some(owner)) =
@@ -1553,8 +1560,8 @@ fn cast_step<S: Terms>(
                 return Err(kernel.refuse(at, Why::Malformed));
             };
             let (fields_of, params) = (
-                decl.fields,
-                kernel.store.telescope_len(owner.params) as usize,
+                decl.own_fields,
+                kernel.store.telescope_len(owner.own_params) as usize,
             );
             let (Some(mine), Some(theirs), Some(fields)) = (
                 args.get(..params),
@@ -1597,7 +1604,7 @@ fn cast_step<S: Terms>(
             }
             let mut all: Few<Value> = theirs.iter().cloned().collect();
             all.extend(cast_fields);
-            make_ctor(kernel, *ctor, all, at).map(Some)
+            make_ctor(kernel, *ctor, all, None, at).map(Some)
         }
         // A tuple between two tuple types of one length is the tuple of its
         // fields, each cast to its type there.
@@ -1673,9 +1680,9 @@ pub(crate) fn cast_fields<S: Terms>(
     let to = whnf(kernel, to)?;
     let value = whnf(kernel, value)?;
     let (
-        ValueKind::TypeCon(id, args),
-        ValueKind::TypeCon(other_id, other_args),
-        ValueKind::Ctor(ctor, ctor_args),
+        ValueKind::TypeCon(id, args, ..),
+        ValueKind::TypeCon(other_id, other_args, ..),
+        ValueKind::Ctor(ctor, ctor_args, ..),
     ) = (from.kind(), to.kind(), value.kind())
     else {
         return Ok(None);
@@ -1687,7 +1694,7 @@ pub(crate) fn cast_fields<S: Terms>(
     if id != other_id || decl.type_con != *id {
         return Ok(None);
     }
-    let params = kernel.store.telescope_len(owner.params) as usize;
+    let params = kernel.store.telescope_len(owner.own_params) as usize;
     let (Some(mine), Some(theirs), Some(fields)) = (
         args.get(..params),
         other_args.get(..params),
@@ -1695,8 +1702,8 @@ pub(crate) fn cast_fields<S: Terms>(
     ) else {
         return Ok(None);
     };
-    let source = Telescope::of_term(Env::new().extend(mine), decl.fields);
-    let target = Telescope::of_term(Env::new().extend(theirs), decl.fields);
+    let source = Telescope::of_term(Env::new().extend(mine), decl.own_fields);
+    let target = Telescope::of_term(Env::new().extend(theirs), decl.own_fields);
     let list = binders(kernel, &source, Origin::CHECKER)?;
     if list.len() != fields.len() {
         return Ok(None);
@@ -1924,7 +1931,16 @@ pub(crate) fn mention<S: Terms>(
 ) -> Option<Env> {
     let scheme = kernel.levels.scheme_of(declared)?.clone();
     let global = kernel.global;
-    Some(Env::renamed(kernel.levels.mention(&scheme, global, at)))
+    let renaming = kernel.levels.mention(&scheme, global, at);
+    let owner = match declared {
+        Declared::Global(id) => Some(id),
+        Declared::Former(id) => kernel.signature.former_global(id),
+    };
+    let inner = owner.and_then(|owner| marked_at(kernel, owner, &renaming));
+    if let Some((_, node)) = inner {
+        kernel.levels.note_mark_node(node);
+    }
+    Some(Env::renamed_at(renaming, inner))
 }
 
 /// The nodes a mention of `id` whose instance writes the sorts `written`
@@ -1944,6 +1960,26 @@ fn instance_at<S: Terms>(
     written: lus_core::term::Range<TermId>,
     at: Origin,
 ) -> Result<Instance, Refusal> {
+    let instance = written_instance_at(kernel, env, id, written, at)?;
+    // The node at the place of the mark marks this mention (`lang.md` 1.4).
+    if let Some(nodes) = &instance
+        && let Some(mark) = kernel.levels.within(id).and_then(|within| within.mark)
+        && let Some(place) = places(kernel, id).and_then(|own| own.binary_search(&mark).ok())
+        && let Some(&node) = nodes.get(place)
+    {
+        kernel.levels.note_mark_node(node);
+    }
+    Ok(instance)
+}
+
+/// [`instance_at`], before its mark is noted.
+fn written_instance_at<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    env: &Env,
+    id: GlobalId,
+    written: lus_core::term::Range<TermId>,
+    at: Origin,
+) -> Result<Instance, Refusal> {
     let store = kernel.store;
     if written.is_empty() {
         if !env.is_renamed() {
@@ -1957,10 +1993,7 @@ fn instance_at<S: Terms>(
         }
         let nodes: Vec<Level> = own
             .iter()
-            .map(|&level| {
-                env.level(level)
-                    .unwrap_or_else(|| kernel.levels.of_core(level))
-            })
+            .map(|&level| level_in(kernel, env, level))
             .collect();
         return Ok(Some(Rc::new(nodes)));
     }
@@ -1969,22 +2002,198 @@ fn instance_at<S: Terms>(
         let Some(Term::Sort(level, _)) = store.term(sort) else {
             return Err(kernel.refuse(at, Why::Malformed));
         };
-        nodes.push(
-            env.level(level)
-                .unwrap_or_else(|| kernel.levels.of_core(level)),
-        );
+        nodes.push(level_in(kernel, env, level));
     }
     Ok(Some(Rc::new(nodes)))
+}
+
+/// The nodes a mention of the former `id`, or of one of its constructors,
+/// stands at, read under `env` (`lang.md` 1.4): the sorts it writes, one for
+/// each place of the scheme the checker read of the former, or `None` where
+/// it writes none, but where `env` reads the former's own declaration at an
+/// instance.
+///
+/// # Cost
+///
+/// As [`instance_at`].
+pub(crate) fn former_instance_at<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    env: &Env,
+    id: TypeConId,
+    written: lus_core::term::Range<TermId>,
+    at: Origin,
+) -> Result<Instance, Refusal> {
+    let store = kernel.store;
+    let places = former_places(kernel, id);
+    if written.is_empty() {
+        if !env.is_renamed() {
+            return Ok(None);
+        }
+        let Some(own) = places else {
+            return Ok(None);
+        };
+        if own.iter().all(|&level| env.level(level).is_none()) {
+            return Ok(None);
+        }
+        let nodes: Vec<Level> = own
+            .iter()
+            .map(|&level| level_in(kernel, env, level))
+            .collect();
+        return Ok(Some(Rc::new(nodes)));
+    }
+    if places
+        .as_ref()
+        .is_none_or(|own| own.len() != written.len() as usize)
+    {
+        return Err(kernel.refuse(at, Why::Instance));
+    }
+    let mut nodes = Vec::with_capacity(written.len() as usize);
+    for &sort in store.terms(written) {
+        let Some(Term::Sort(level, _)) = store.term(sort) else {
+            return Err(kernel.refuse(at, Why::Malformed));
+        };
+        nodes.push(level_in(kernel, env, level));
+    }
+    // The node at the place of the mark marks this mention (`lang.md` 1.4).
+    if let Some(mark) = former_mark(kernel, id)
+        && let Some(place) = places.and_then(|own| own.binary_search(&mark).ok())
+        && let Some(&node) = nodes.get(place)
+    {
+        kernel.levels.note_mark_node(node);
+    }
+    Ok(Some(Rc::new(nodes)))
+}
+
+/// The mark of the scheme of the former `id`, where it has inner levels:
+/// that of the global of its statement (`lang.md` 1.4).
+fn former_mark<S: Terms>(kernel: &Kernel<'_, S>, id: TypeConId) -> Option<LevelId> {
+    let global = kernel.signature.former_global(id)?;
+    kernel.levels.within(global)?.mark
+}
+
+/// The global of the statement of the former `id` and the node its mark
+/// stands at under `renaming`, where it has inner levels (`lang.md` 1.4).
+fn former_marked_at<S: Terms>(
+    kernel: &Kernel<'_, S>,
+    id: TypeConId,
+    renaming: &BTreeMap<LevelId, Level>,
+) -> Option<(GlobalId, Level)> {
+    let global = kernel.signature.former_global(id)?;
+    marked_at(kernel, global, renaming)
+}
+
+/// The environment the declaration of the former `id` is read in at a
+/// mention at `instance` (`lang.md` 1.4), and the instance the values it
+/// types stand at. At an instance, each place stands at its node, under the
+/// constraints of the former's scheme over every level of its statement,
+/// and each place must be an own level of that scheme. With none, as the
+/// checker writes a former: a new node for each level no field names, under
+/// its scheme, and the others as they are.
+///
+/// # Cost
+///
+/// A lookup of the scheme, one constraint for each of its edges, and a
+/// renaming of as many levels.
+///
+/// # Called by
+///
+/// `crate::typing::type_con_type`, `crate::typing::ctor_type`.
+pub(crate) fn former_at<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    id: TypeConId,
+    instance: &Instance,
+    at: Origin,
+) -> Result<(Env, Instance), Refusal> {
+    let Some(nodes) = instance else {
+        let env = mention(kernel, crate::level::Declared::Former(id), at).unwrap_or_default();
+        return Ok((env, None));
+    };
+    // A former the run does not check is taken as given, and so is the
+    // scheme the checker read of it.
+    if kernel.levels.former_instance_scheme(id).is_none()
+        && let Some(given) = kernel.signature.former_scheme(id).cloned()
+    {
+        let scheme = kernel.levels.given(&given);
+        kernel.levels.take_former_scheme(id, scheme);
+        kernel
+            .levels
+            .take_former_kept(id, given.kept.iter().copied().collect());
+        if let Some(global) = kernel.signature.former_global(id)
+            && kernel.levels.within(global).is_none()
+        {
+            let within = kernel.levels.given_within(&given);
+            kernel.levels.take_within(global, within);
+        }
+    }
+    let (Some(scheme), Some(places)) = (
+        kernel.levels.former_instance_scheme(id).cloned(),
+        former_places(kernel, id),
+    ) else {
+        return Err(kernel.refuse(at, Why::Instance));
+    };
+    if places.len() != nodes.len()
+        || places
+            .iter()
+            .any(|level| scheme.own.binary_search(level).is_err())
+    {
+        return Err(kernel.refuse(at, Why::Instance));
+    }
+    let renaming: BTreeMap<LevelId, Level> =
+        places.into_iter().zip(nodes.iter().copied()).collect();
+    let global = kernel.global;
+    kernel.levels.instance(&scheme, &renaming, global, at);
+    let inner = former_marked_at(kernel, id, &renaming);
+    Ok((Env::renamed_at(renaming, inner), Some(Rc::clone(nodes))))
+}
+
+/// The environment the declaration of the former `id` is read in for a
+/// value of it at `instance`: each place at its node, nothing more
+/// (`lang.md` 1.4). The empty one where the value stands at no instance.
+///
+/// # Cost
+///
+/// A lookup of the places and a renaming of as many levels.
+pub(crate) fn former_env<S: Terms>(
+    kernel: &Kernel<'_, S>,
+    id: TypeConId,
+    instance: &Instance,
+) -> Env {
+    match (instance, former_places(kernel, id)) {
+        (Some(nodes), Some(own)) => {
+            let renaming: BTreeMap<LevelId, Level> =
+                own.into_iter().zip(nodes.iter().copied()).collect();
+            let inner = former_marked_at(kernel, id, &renaming);
+            Env::renamed_at(renaming, inner)
+        }
+        _ => Env::new(),
+    }
+}
+
+/// The levels of the former `id` the places of an instance of it stand
+/// for: the own levels of the scheme the checker read, in its order.
+///
+/// # Cost
+///
+/// A lookup and a copy of the own levels.
+pub(crate) fn former_places<S: Terms>(
+    kernel: &Kernel<'_, S>,
+    id: TypeConId,
+) -> Option<Vec<LevelId>> {
+    kernel
+        .signature
+        .former_scheme(id)
+        .map(|scheme| scheme.own.clone())
 }
 
 /// The levels of the definition `id` the places of an instance of it stand
 /// for: the own levels of the scheme the checker read, in its order, which
 /// [`mention_type`] checks are own levels of the kernel's scheme too.
-fn places<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Option<Vec<LevelId>> {
-    kernel
-        .signature
-        .instance_scheme(id)
-        .map(|scheme| scheme.own.clone())
+///
+/// # Cost
+///
+/// A lookup and a copy of the own levels.
+pub(crate) fn places<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Option<Vec<LevelId>> {
+    kernel.signature.scheme(id).map(|scheme| scheme.own.clone())
 }
 
 /// The nodes of the levels the places of an instance of the definition `id`
@@ -2005,15 +2214,57 @@ pub(crate) fn own_nodes<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> V
 }
 
 /// The environment the body and the type of `id` are read under at
-/// `instance`: each own level at the node of its place (`lang.md` 1.4).
-/// The empty one for its own levels.
+/// `instance`: each own level at the node of its place, and each inner
+/// level at the mark of the instance (`lang.md` 1.4). The empty one for its
+/// own levels.
 fn instance_env<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId, instance: &Instance) -> Env {
     match (instance, places(kernel, id)) {
         (Some(nodes), Some(own)) => {
-            Env::renamed(own.into_iter().zip(nodes.iter().copied()).collect())
+            let renaming: BTreeMap<LevelId, Level> =
+                own.into_iter().zip(nodes.iter().copied()).collect();
+            let inner = marked_at(kernel, id, &renaming);
+            Env::renamed_at(renaming, inner)
         }
         _ => Env::new(),
     }
+}
+
+/// The definition `id` and the node its mark stands at under `renaming`,
+/// where it has inner levels (`lang.md` 1.4).
+fn marked_at<S: Terms>(
+    kernel: &Kernel<'_, S>,
+    id: GlobalId,
+    renaming: &BTreeMap<LevelId, Level>,
+) -> Option<(GlobalId, Level)> {
+    let mark = kernel.levels.within(id)?.mark?;
+    Some((id, *renaming.get(&mark)?))
+}
+
+/// The node a sort at `level` stands at under `env` (`lang.md` 1.4): the
+/// node the mention it reads gives an own level, the node of an inner level
+/// read at the mark of the mention, and otherwise the node of the level.
+///
+/// # Cost
+///
+/// A lookup; for an inner level read the first time, the constraints the
+/// check of its definition put on it.
+pub(crate) fn level_in<S: Terms>(kernel: &mut Kernel<'_, S>, env: &Env, level: LevelId) -> Level {
+    if let Some(node) = env.level(level) {
+        return node;
+    }
+    if let Some(renaming) = env.levels()
+        && let Some((id, mark)) = renaming.inner
+        && kernel
+            .levels
+            .within(id)
+            .is_some_and(|within| within.inner.contains(&level))
+    {
+        let global = kernel.global;
+        return kernel
+            .levels
+            .inner_node(id, level, mark, &renaming.own, global);
+    }
+    kernel.levels.of_core(level)
 }
 
 /// The declared type of `id` at `instance`, the nodes a value of it stands
@@ -2067,10 +2318,14 @@ pub fn mention_type<S: Terms>(
     // scheme the checker read of it.
     if !kernel.levels.noted(id)
         && kernel.levels.instance_scheme(id).is_none()
-        && let Some(given) = kernel.signature.instance_scheme(id).cloned()
+        && let Some(given) = kernel.signature.scheme(id).cloned()
     {
+        let told = given.kept.iter().copied().collect();
+        let within = kernel.levels.given_within(&given);
         let given = kernel.levels.given(&given);
         kernel.levels.take_scheme(id, given);
+        kernel.levels.take_told(id, told);
+        kernel.levels.take_within(id, within);
     }
     let (Some(scheme), Some(own)) = (
         kernel.levels.instance_scheme(id).cloned(),
@@ -2094,7 +2349,8 @@ pub fn mention_type<S: Terms>(
     let Some(decl) = kernel.signature.global(id).copied() else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
-    eval(kernel, &Env::renamed(renaming), decl.ty)
+    let inner = marked_at(kernel, id, &renaming);
+    eval(kernel, &Env::renamed_at(renaming, inner), decl.ty)
 }
 
 /// The name of the global `id` with nothing applied: one value for every
@@ -2554,19 +2810,19 @@ fn subst_kind<S: Terms>(
             }
             ValueKind::Tuple(made)
         }
-        ValueKind::TypeCon(id, args) => {
+        ValueKind::TypeCon(id, args, instance) => {
             let made = subst_values(kernel, work, args)?;
             if same_values(&made, args) {
                 return Ok(value.clone());
             }
-            ValueKind::TypeCon(*id, made)
+            ValueKind::TypeCon(*id, made, instance.clone())
         }
-        ValueKind::Ctor(id, args) => {
+        ValueKind::Ctor(id, args, instance) => {
             let made = subst_values(kernel, work, args)?;
             if same_values(&made, args) {
                 return Ok(value.clone());
             }
-            return make_ctor(kernel, *id, made, Origin::CHECKER);
+            return make_ctor(kernel, *id, made, instance.clone(), Origin::CHECKER);
         }
         ValueKind::Fix(id, env, spine) => {
             let under = subst_env(kernel, work, env)?;
@@ -3575,8 +3831,8 @@ fn of_kept<S: Terms>(
             if !kept.writes.is_empty() {
                 return Ok(None);
             }
-            let cell = Value::new(ValueKind::TypeCon(content, few![of.clone()]));
-            let full = Value::new(ValueKind::Ctor(init, few![of.clone(), kept.item.clone()]));
+            let cell = Value::new(ValueKind::type_con(content, few![of.clone()]));
+            let full = Value::new(ValueKind::ctor(init, few![of.clone(), kept.item.clone()]));
             let count = Value::new(ValueKind::Nat(kept.count.clone()));
             Ok(Some(Value::new(ValueKind::Global(
                 replicate,
@@ -3596,7 +3852,7 @@ fn of_kept<S: Terms>(
             }
             Ok(builtins
                 .ctor(Known::PreludeContentUninitialized)
-                .map(|uninit| Value::new(ValueKind::Ctor(uninit, few![of.clone()]))))
+                .map(|uninit| Value::new(ValueKind::ctor(uninit, few![of.clone()]))))
         }
     }
 }
@@ -3952,7 +4208,7 @@ fn compute<S: Terms>(
                         .signature
                         .builtins()
                         .type_con(known)
-                        .map(|id| Value::new(ValueKind::TypeCon(id, Few::new())))
+                        .map(|id| Value::new(ValueKind::type_con(id, Few::new())))
                 }
                 _ => common_offset(kernel, which, a, b)?,
             }
@@ -4056,10 +4312,10 @@ fn offset_of<S: Terms>(
         let forced = whnf_to(kernel, &current, &[add])?;
         match forced.kind() {
             ValueKind::Nat(number) => return Ok((None, offset + number)),
-            ValueKind::Ctor(id, args) if Some(*id) == zero && args.is_empty() => {
+            ValueKind::Ctor(id, args, ..) if Some(*id) == zero && args.is_empty() => {
                 return Ok((None, offset));
             }
-            ValueKind::Ctor(id, args) if Some(*id) == succ => match args.as_slice() {
+            ValueKind::Ctor(id, args, ..) if Some(*id) == succ => match args.as_slice() {
                 [only] => {
                     offset += 1u32;
                     current = only.clone();
@@ -4157,12 +4413,12 @@ fn read_closed<S: Terms>(
         }
         let next = match at.kind() {
             ValueKind::Nat(number) => return Ok(Some(number + peeled)),
-            ValueKind::Ctor(id, args)
+            ValueKind::Ctor(id, args, ..)
                 if builtins.ctor(Known::PreludeNaturalZero) == Some(*id) && args.is_empty() =>
             {
                 return Ok(Some(peeled));
             }
-            ValueKind::Ctor(id, args)
+            ValueKind::Ctor(id, args, ..)
                 if builtins.ctor(Known::PreludeNaturalSuccessor) == Some(*id) =>
             {
                 match args.as_slice() {
@@ -4743,7 +4999,7 @@ pub(crate) fn refl_of<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     ty: &Value,
 ) -> Result<Option<Value>, Refusal> {
-    let ValueKind::TypeCon(eq, args) = ty.kind() else {
+    let ValueKind::TypeCon(eq, args, ..) = ty.kind() else {
         return Ok(None);
     };
     if kernel.signature.builtins().type_con(Known::PreludeEqual) != Some(*eq) {
@@ -4755,17 +5011,17 @@ pub(crate) fn refl_of<S: Terms>(
     let &[refl] = decl.ctors.as_slice() else {
         return Ok(None);
     };
-    let params = kernel.store.telescope_len(decl.params) as usize;
+    let params = kernel.store.telescope_len(decl.own_params) as usize;
     let Some(ctor) = kernel.signature.ctor(refl).copied() else {
         return Ok(None);
     };
-    if kernel.store.telescope_len(ctor.fields) != 0 {
+    if kernel.store.telescope_len(ctor.own_fields) != 0 {
         return Ok(None);
     }
     let (Some(taken), Some(indices)) = (args.get(..params), args.get(params..)) else {
         return Ok(None);
     };
-    let wanted = kernel.store.terms(ctor.result_indices);
+    let wanted = kernel.store.terms(ctor.own_result_indices);
     if wanted.len() != indices.len() {
         return Ok(None);
     }
@@ -4776,7 +5032,7 @@ pub(crate) fn refl_of<S: Terms>(
             return Ok(None);
         }
     }
-    Ok(Some(Value::new(ValueKind::Ctor(
+    Ok(Some(Value::new(ValueKind::ctor(
         refl,
         taken.to_vec().into(),
     ))))
@@ -4801,14 +5057,14 @@ pub(crate) fn two_answers<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     ty: &Value,
 ) -> Result<Option<(Vec<Value>, Answer, Answer)>, Refusal> {
-    let ValueKind::TypeCon(former, args) = ty.kind() else {
+    let ValueKind::TypeCon(former, args, ..) = ty.kind() else {
         return Ok(None);
     };
     let Some(decl) = kernel.signature.type_con(*former) else {
         return Ok(None);
     };
-    let params = kernel.store.telescope_len(decl.params) as usize;
-    let indices = kernel.store.telescope_len(decl.indices);
+    let params = kernel.store.telescope_len(decl.own_params) as usize;
+    let indices = kernel.store.telescope_len(decl.own_indices);
     let (&[one, other], 0) = (decl.ctors.as_slice(), indices) else {
         return Ok(None);
     };
@@ -4821,7 +5077,7 @@ pub(crate) fn two_answers<S: Terms>(
         let field = kernel
             .signature
             .ctor(ctor)
-            .and_then(|decl| kernel.store.telescope(decl.fields))
+            .and_then(|decl| kernel.store.telescope(decl.own_fields))
             .and_then(|list| match list {
                 [field] => Some(*field),
                 _ => None,
@@ -4845,21 +5101,21 @@ pub(crate) fn two_answers<S: Terms>(
 /// of `.Yes` is written as the parameter itself. So nothing is evaluated or
 /// unfolded to tell them apart.
 fn decision<S: Terms>(kernel: &Kernel<'_, S>, ty: &Value) -> Option<(Vec<Value>, CtorId, CtorId)> {
-    let ValueKind::TypeCon(former, args) = ty.kind() else {
+    let ValueKind::TypeCon(former, args, ..) = ty.kind() else {
         return None;
     };
     let store = kernel.store;
     let decl = kernel.signature.type_con(*former)?;
     let (&[one, other], 1, 0) = (
         decl.ctors.as_slice(),
-        store.telescope_len(decl.params),
-        store.telescope_len(decl.indices),
+        store.telescope_len(decl.own_params),
+        store.telescope_len(decl.own_indices),
     ) else {
         return None;
     };
     let params = args.get(..1)?;
     let states = |ctor: CtorId| -> Option<bool> {
-        let fields = kernel.signature.ctor(ctor)?.fields;
+        let fields = kernel.signature.ctor(ctor)?.own_fields;
         let [field] = store.telescope(fields)? else {
             return None;
         };
@@ -4907,7 +5163,7 @@ fn only_field_type<S: Terms>(
     let field = kernel
         .signature
         .ctor(ctor)
-        .and_then(|decl| kernel.store.telescope(decl.fields))
+        .and_then(|decl| kernel.store.telescope(decl.own_fields))
         .and_then(|list| match list {
             [field] => Some(field.ty),
             _ => None,
@@ -4941,7 +5197,7 @@ pub(crate) fn decide<S: Terms>(
     let ctor = if holds { yes } else { no };
     let mut all = params;
     all.push(proof);
-    Ok(Some(Value::new(ValueKind::Ctor(ctor, all.into()))))
+    Ok(Some(Value::new(ValueKind::ctor(ctor, all.into()))))
 }
 
 /// `.Yes(.Reflexivity)` of the decision `ty` whose proposition is an equality of two
@@ -4970,7 +5226,7 @@ pub(crate) fn decide_same<S: Terms>(
     };
     let mut all = params;
     all.push(refl);
-    Ok(Some(Value::new(ValueKind::Ctor(yes, all.into()))))
+    Ok(Some(Value::new(ValueKind::ctor(yes, all.into()))))
 }
 
 /// The result `ty` of a checked sum: its parameters, then `.Ok`, the

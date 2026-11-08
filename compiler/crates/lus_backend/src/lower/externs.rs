@@ -2555,7 +2555,7 @@ impl<'r> Ask<'_, '_, 'r> {
         let Some(id) = self.cx.signature().builtins().global(known) else {
             return Err(self.internal("the size or the alignment of a type is not declared"));
         };
-        let head = self.cx.store_mut().add(Term::global(id), origin);
+        let head = self.cx.store_mut().add(Term::own_global(id), origin);
         let head = eval(self.cx, &Env::empty(), head).map_err(fail)?;
         let applied = apply(self.cx, head, self.cx.region().run(vec![element])).map_err(fail)?;
         match force(self.cx, applied).map_err(fail)? {
@@ -2661,7 +2661,7 @@ impl<'r> Ask<'_, '_, 'r> {
             };
             let forced = force(self.cx, *value)
                 .map_err(|_| self.internal("a key of an atomic instruction is no value"))?;
-            let Value::Ctor(ctor, fields) = forced else {
+            let Value::Ctor(ctor, fields, ..) = forced else {
                 continue;
             };
             let name = self
@@ -2697,7 +2697,7 @@ impl<'r> Ask<'_, '_, 'r> {
             };
             let forced = force(self.cx, *value)
                 .map_err(|_| self.internal("a key of an atomic instruction is no value"))?;
-            let Value::Ctor(ctor, fields) = forced else {
+            let Value::Ctor(ctor, fields, ..) = forced else {
                 continue;
             };
             let name = self
@@ -3096,7 +3096,7 @@ fn indices_of<'r>(cx: &Cx<'r>, value: &Value<'r>) -> Result<Option<Vec<u32>>, Co
     };
     let index = |item: &Value<'r>| -> Result<Option<u32>, CoreError> {
         let item = match force(cx, *item)? {
-            Value::Ctor(found, held) if found == init => match held.as_ref() {
+            Value::Ctor(found, held, ..) if found == init => match held.as_ref() {
                 [_, inner] | [inner] => force(cx, *inner)?,
                 _ => return Ok(None),
             },
@@ -3121,7 +3121,7 @@ fn indices_of<'r>(cx: &Cx<'r>, value: &Value<'r>) -> Result<Option<Vec<u32>>, Co
     // A key holds at most 64 indices, one for each lane of the result.
     for _ in 0..=64 {
         let (ctor, args) = match at {
-            Value::Ctor(ctor, args) => (ctor, args),
+            Value::Ctor(ctor, args, ..) => (ctor, args),
             _ => return Ok(None),
         };
         if ctor == nil {

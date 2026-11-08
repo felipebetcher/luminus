@@ -199,7 +199,7 @@ fn one_more(store: &mut TermStore, signature: &mut Signature, find: Find) {
         let Some(Term::Array(elem, length)) = store.term(array) else {
             unreachable!("an array");
         };
-        let head = store.add(Term::Ctor(succ), Origin::CHECKER);
+        let head = store.add(Term::own_ctor(succ), Origin::CHECKER);
         let args = store.add_terms(&[length]);
         let more = store.add(Term::App(head, args), Origin::CHECKER);
         assert!(store.overwrite_shared(array, Term::Array(elem, more), Origin::CHECKER));

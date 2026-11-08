@@ -686,7 +686,7 @@ impl<'r> Lowering<'_, 'r> {
             Some(Term::App(head, _)) => store.term(head),
             other => other,
         };
-        matches!(head, Some(Term::Ctor(id)) if Some(id) == uninit)
+        matches!(head, Some(Term::Ctor(id, ..)) if Some(id) == uninit)
     }
 
     /// The term as a [`Repeat`], its element lowered, when it is one a

@@ -145,15 +145,15 @@ pub(crate) fn former_terms<S: Terms>(
         at
     };
     let mut out = Vec::new();
-    let params = telescope(&mut out, Place::Params, decl.params, 0u32);
-    telescope(&mut out, Place::Indices, decl.indices, params);
+    let params = telescope(&mut out, Place::Params, decl.own_params, 0u32);
+    telescope(&mut out, Place::Indices, decl.own_indices, params);
     for ctor in &decl.ctors {
         let Some(ctor) = signature.ctor(*ctor) else {
             out.push(FormerTerm::NoCtor);
             continue;
         };
-        let fields = telescope(&mut out, Place::Fields, ctor.fields, params);
-        for index in store.terms(ctor.result_indices) {
+        let fields = telescope(&mut out, Place::Fields, ctor.own_fields, params);
+        for index in store.terms(ctor.own_result_indices) {
             out.push(FormerTerm::Term {
                 place: Place::Result,
                 term: *index,
@@ -255,8 +255,8 @@ pub(crate) fn parts_into<S: Terms>(
         }
         Term::Var(_)
         | Term::Global(..)
-        | Term::TypeCon(_)
-        | Term::Ctor(_)
+        | Term::TypeCon(_, ..)
+        | Term::Ctor(_, ..)
         | Term::Meta(_)
         | Term::MetaIn(..)
         | Term::Sort(..)
@@ -461,7 +461,7 @@ pub(crate) fn branch_fields<S: Terms>(
     branch: &lus_core::term::BranchData,
 ) -> Option<u32> {
     match branch.ctor {
-        Some(ctor) => Some(store.telescope_len(signature.ctor(ctor)?.fields)),
+        Some(ctor) => Some(store.telescope_len(signature.ctor(ctor)?.own_fields)),
         None => Some(store.names(branch.names).len() as u32),
     }
 }
@@ -561,11 +561,11 @@ fn facts_of<S: Terms>(store: &S, signature: &Signature, body: TermId) -> Option<
         // The parts that are records held as this one is.
         let mut inner: Vec<TermId> = Vec::new();
         match term {
-            Term::App(head, args) if matches!(store.term(head), Some(Term::Ctor(_))) => {
+            Term::App(head, args) if matches!(store.term(head), Some(Term::Ctor(_, ..))) => {
                 let args = store.terms(args);
                 if held {
                     inner.extend(args.iter().copied().filter(|&arg| is_record(store, arg)));
-                } else if let Some(Term::Ctor(ctor)) = store.term(head) {
+                } else if let Some(Term::Ctor(ctor, ..)) = store.term(head) {
                     // A name in a field is read with its field, and a
                     // parameter of the type for its identity, as a type
                     // former reads it.
@@ -622,7 +622,7 @@ fn facts_of<S: Terms>(store: &S, signature: &Signature, body: TermId) -> Option<
 /// a tuple.
 pub(crate) fn is_record<S: Terms>(store: &S, term: TermId) -> bool {
     match store.term(term) {
-        Some(Term::App(head, _)) => matches!(store.term(head), Some(Term::Ctor(_))),
+        Some(Term::App(head, _)) => matches!(store.term(head), Some(Term::Ctor(_, ..))),
         Some(Term::Tuple(..)) => true,
         _ => false,
     }
@@ -633,7 +633,7 @@ pub(crate) fn is_record<S: Terms>(store: &S, term: TermId) -> bool {
 fn ctor_params<S: Terms>(store: &S, signature: &Signature, ctor: Option<CtorId>) -> usize {
     ctor.and_then(|ctor| signature.ctor(ctor))
         .and_then(|decl| signature.type_con(decl.type_con))
-        .map_or(0, |owner| store.telescope_len(owner.params) as usize)
+        .map_or(0, |owner| store.telescope_len(owner.own_params) as usize)
 }
 
 /// Whether the table of the fields only code that runs calls says yes of
@@ -686,13 +686,13 @@ pub(crate) fn held_field<S: Terms>(
         match store.term(at)? {
             Term::Global(id, ..) if followed.insert(id) => at = signature.global(id)?.body()?,
             Term::App(head, args) => {
-                let Some(Term::Ctor(ctor)) = store.term(head) else {
+                let Some(Term::Ctor(ctor, ..)) = store.term(head) else {
                     return None;
                 };
                 let decl = signature.ctor(ctor)?;
                 let owner = signature.type_con(decl.type_con)?;
-                let params = store.telescope_len(owner.params) as usize;
-                let fields = store.telescope_len(decl.fields) as usize;
+                let params = store.telescope_len(owner.own_params) as usize;
+                let fields = store.telescope_len(decl.own_fields) as usize;
                 let args = store.terms(args);
                 if args.len() != params.saturating_add(fields) {
                     return None;
@@ -768,7 +768,7 @@ fn record_endless<S: Terms>(
         }
         let (held, ctor): (&[TermId], _) = match store.term(at) {
             Some(Term::App(head, args)) => match store.term(head) {
-                Some(Term::Ctor(ctor)) => (store.terms(args), Some(ctor)),
+                Some(Term::Ctor(ctor, ..)) => (store.terms(args), Some(ctor)),
                 _ => continue,
             },
             Some(Term::Tuple(_, fields)) => (store.terms(fields), None),
@@ -887,7 +887,7 @@ fn check_holds<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Result<(), Ref
 /// `crate::ending::facts_of`, `crate::typing::app_type`.
 pub(crate) fn forms_a_type<S: Terms>(store: &S, signature: &Signature, head: TermId) -> bool {
     match store.term(head) {
-        Some(Term::TypeCon(_)) => true,
+        Some(Term::TypeCon(_, ..)) => true,
         Some(Term::Global(id, ..)) => {
             let Some(mut at) = signature.global(id).map(|decl| decl.ty) else {
                 return false;
@@ -1245,7 +1245,7 @@ pub fn check_code_only<S: Terms>(
     let Some(decl) = kernel.signature.type_con(type_con) else {
         return Err(malformed(kernel));
     };
-    let (params, ctors) = (decl.params, decl.ctors.clone());
+    let (params, ctors) = (decl.own_params, decl.ctors.clone());
     let says = |kernel: &Kernel<'_, S>, ctor: CtorId| {
         lus_core::read_set::note(|| lus_core::read_set::Read::Ctor(ctor));
         kernel
@@ -1269,7 +1269,7 @@ pub fn check_code_only<S: Terms>(
         if !answers.contains(&true) {
             continue;
         }
-        let Some(fields) = kernel.signature.ctor(ctor).map(|decl| decl.fields) else {
+        let Some(fields) = kernel.signature.ctor(ctor).map(|decl| decl.own_fields) else {
             return Err(malformed(kernel));
         };
         if answers.len() != kernel.store.telescope_len(fields) as usize {
@@ -1425,7 +1425,7 @@ pub fn held_name<S: Terms>(
     if !must_end(cx) {
         return endless(kernel, id);
     }
-    let Some(Term::Ctor(ctor)) = kernel.store.term(head) else {
+    let Some(Term::Ctor(ctor, ..)) = kernel.store.term(head) else {
         return false;
     };
     // A parameter of the type is read for its identity, as a type former

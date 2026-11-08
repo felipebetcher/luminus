@@ -145,7 +145,7 @@ pub fn vector_at<'r>(cx: &Cx<'r>, ty: &Value<'r>, rec: u32) -> Result<Vector, Co
 /// One [`force_at`] of the value, then a look at each of the six constructors.
 pub fn lanes_at<'r>(cx: &Cx<'r>, value: &Value<'r>, rec: u32) -> Result<Option<Lanes>, CoreError> {
     let builtins = *cx.signature().builtins();
-    let Value::Ctor(ctor, args) = force_at(cx, *value, rec)? else {
+    let Value::Ctor(ctor, args, ..) = force_at(cx, *value, rec)? else {
         return Ok(None);
     };
     if !args.is_empty() {
@@ -338,7 +338,7 @@ fn link_of_term(cx: &Cx, term: TermId, bare: bool) -> Option<Link<TermId>> {
         _ => return None,
     };
     let ctor = |at: TermId| match store.term(at) {
-        Some(Term::Ctor(ctor)) => Some(ctor),
+        Some(Term::Ctor(ctor, ..)) => Some(ctor),
         _ => None,
     };
     let sign = match ctor(keys[0])? {

@@ -284,7 +284,7 @@ pub(crate) fn check_cell<S: Terms>(
         // one full (`lang.md` 2.10).
         let value = eval(kernel, &Env::new(), cell.value)?;
         let value = crate::cells::named(kernel, &cx, &value, &held)?;
-        let content = Value::new(ValueKind::Ctor(init, few![held.clone(), value]));
+        let content = Value::new(ValueKind::ctor(init, few![held.clone(), value]));
         let whole = crate::forms::whole(kernel, Origin::CHECKER)?;
         let at = Value::new(ValueKind::Global(id, Few::new(), None));
         let expected = Value::new(ValueKind::Global(

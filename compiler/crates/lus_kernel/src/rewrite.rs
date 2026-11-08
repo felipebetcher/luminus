@@ -154,7 +154,7 @@ fn rules_at<S: Terms>(kernel: &mut Kernel<'_, S>, head: GlobalId) -> Vec<Rule> {
 /// A copy of what a constructor holds; for a number, one subtraction.
 fn written<S: Terms>(kernel: &Kernel<'_, S>, value: &Value) -> Option<(CtorId, Vec<Value>)> {
     match value.kind() {
-        ValueKind::Ctor(ctor, held) => Some((*ctor, held.as_slice().to_vec())),
+        ValueKind::Ctor(ctor, held, ..) => Some((*ctor, held.as_slice().to_vec())),
         ValueKind::Nat(number) => {
             let builtins = kernel.signature.builtins();
             if *number == num_bigint::BigUint::ZERO {
@@ -262,10 +262,10 @@ fn matches<S: Terms>(
             let literal = eval(kernel, &Env::new(), pattern)?;
             Ok(same(kernel, depth, &literal, value)? == Answer::Equal)
         }
-        Term::Ctor(ctor) => Ok(written(kernel, value).is_some_and(|(found, _)| found == ctor)),
+        Term::Ctor(ctor, ..) => Ok(written(kernel, value).is_some_and(|(found, _)| found == ctor)),
         Term::App(callee, args) => {
             let found: Vec<Value> = match (kernel.store.term(callee), written(kernel, value)) {
-                (Some(Term::Ctor(ctor)), Some((found, held))) if found == ctor => held,
+                (Some(Term::Ctor(ctor, ..)), Some((found, held))) if found == ctor => held,
                 (Some(Term::Global(id, ..)), _) => match call(value) {
                     Some((found, held)) if found == id => held.to_vec(),
                     _ => return Ok(false),

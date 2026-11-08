@@ -637,7 +637,7 @@ fn a_cast_computes_on_the_structure_of_its_types() {
     let Ok(normal) = whnf(&mut k, &cast_pair) else {
         panic!("the cast computes");
     };
-    let ValueKind::Ctor(ctor, args) = normal.kind() else {
+    let ValueKind::Ctor(ctor, args, ..) = normal.kind() else {
         panic!("a cast of a constructor is that constructor");
     };
     assert_eq!(*ctor, f.p.pair_of);
@@ -983,13 +983,13 @@ fn a_sort_is_a_value_of_a_sort_above_it() {
         ty.as_ref().map(Value::kind),
         Ok(ValueKind::Sort(..))
     ));
-    let strict: Vec<bool> = k
+    let steps: Vec<u32> = k
         .levels
         .constraints()
         .iter()
-        .map(|constraint| constraint.strict)
+        .map(|constraint| constraint.steps)
         .collect();
-    assert_eq!(strict, vec![true]);
+    assert_eq!(steps, vec![1]);
 }
 
 #[test]
@@ -1009,7 +1009,7 @@ fn a_function_type_is_a_type_over_types() {
         Ok(ValueKind::Sort(..))
     ));
     // The level of the `Pi` is above the level of each part.
-    assert!(k.levels.constraints().iter().all(|c| !c.strict));
+    assert!(k.levels.constraints().iter().all(|c| c.steps == 0));
     assert_eq!(
         why(type_of(&mut k, &Context::new(), bad)),
         Some(Why::Mismatch)
@@ -1408,7 +1408,7 @@ fn a_type_former_is_above_the_level_of_its_fields() {
         f.p.b
             .signature
             .type_con(f.p.pair)
-            .map(|decl| decl.level)
+            .map(|decl| decl.own_level)
             .unwrap_or_else(|| lus_core::ids::LevelId::new(0)),
     );
     // Two fields, each at most the level of `Pair`.
@@ -1416,7 +1416,7 @@ fn a_type_former_is_above_the_level_of_its_fields() {
         .levels
         .constraints()
         .iter()
-        .filter(|c| c.upper == top && !c.strict)
+        .filter(|c| c.upper == top && c.steps == 0)
         .collect();
     assert_eq!(below.len(), 2);
 }
@@ -1452,9 +1452,9 @@ fn a_type_at_one_level_fits_where_a_higher_one_is_asked() {
     let mut k = Kernel::new(&b.store, &b.signature, &info);
     assert_eq!(check_global(&mut k, global), Ok(()));
     // `Type_small < above <= Type_declared`: one strict step, then `<=`.
-    let strict: Vec<bool> = k.levels.constraints().iter().map(|c| c.strict).collect();
-    assert!(strict.contains(&true));
-    assert!(strict.contains(&false));
+    let steps: Vec<u32> = k.levels.constraints().iter().map(|c| c.steps).collect();
+    assert!(steps.contains(&1));
+    assert!(steps.contains(&0));
 }
 
 #[test]
@@ -1474,11 +1474,11 @@ fn type_in_type_leaves_a_cycle_through_a_strict_step() {
     // The type of the body is a level above `l`, and it has to fit in `l`.
     let cycle = found
         .iter()
-        .filter(|c| c.strict && c.lower == node)
+        .filter(|c| c.steps > 0 && c.lower == node)
         .any(|up| {
             found
                 .iter()
-                .any(|c| !c.strict && c.lower == up.upper && c.upper == node)
+                .any(|c| c.steps == 0 && c.lower == up.upper && c.upper == node)
         });
     assert!(cycle);
 }

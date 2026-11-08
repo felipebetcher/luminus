@@ -187,9 +187,110 @@ fn converts_here<S: Terms>(
         for (one, other) in found {
             kernel.levels.at_most(one, other, global, place);
             kernel.levels.at_most(other, one, global, place);
+            kernel.levels.made_one(one, other, global, place);
         }
     }
     answer
+}
+
+/// Whether a term of type `found` stands where one of type `expected` is
+/// asked, in the context `cx` (`lang.md` 1.4): a type at one level is a type
+/// at every level above, so a sort fits a sort at a level at least its own,
+/// and a function type fits one with the same binders whose result it fits.
+/// Anything else fits where the two convert. Two terms compared with each
+/// other are compared by [`conv_in`], where two sorts are one level.
+///
+/// # Cost
+///
+/// One `whnf` of each side for each function type it goes through, then one
+/// [`conv_in`] of what is left; the binders are compared as conversion
+/// compares them.
+///
+/// # Called by
+///
+/// `crate::typing::fits`.
+pub(crate) fn fits_in<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    found: &Value,
+    expected: &Value,
+) -> Result<bool, Refusal> {
+    let depth = cx.depth();
+    let scope = Scope {
+        base: Some(cx.clone()),
+        from: depth.0,
+        types: Vec::new(),
+        built: Vec::new(),
+    };
+    let outer = std::mem::replace(&mut kernel.cache.scope, scope);
+    let outermost = kernel.cache.conv_nesting == 0;
+    let mark = kernel.cache.levels.len();
+    kernel.cache.conv_nesting += 1;
+    begin(kernel);
+    let mut below = Vec::new();
+    let answer = fitting(kernel, depth, found, expected, &mut below);
+    end(kernel);
+    kernel.cache.conv_nesting = kernel.cache.conv_nesting.saturating_sub(1);
+    if outermost {
+        kernel.cache.kept.clear();
+    }
+    let keep = matches!(answer, Ok(true));
+    let (global, place) = (kernel.global, kernel.cache.place);
+    if !keep {
+        kernel.cache.levels.truncate(mark);
+    } else {
+        if outermost {
+            let found: Vec<_> = kernel.cache.levels.drain(mark..).collect();
+            for (one, other) in found {
+                kernel.levels.at_most(one, other, global, place);
+                kernel.levels.at_most(other, one, global, place);
+                kernel.levels.made_one(one, other, global, place);
+            }
+        }
+        for (lower, upper) in below {
+            kernel.levels.at_most(lower, upper, global, place);
+        }
+    }
+    kernel.cache.scope = outer;
+    answer
+}
+
+/// One step of [`fits_in`] at `depth`, the pairs of a sort at most another
+/// gathered in `below`.
+fn fitting<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    depth: Lvl,
+    found: &Value,
+    expected: &Value,
+    below: &mut Vec<(Level, Level)>,
+) -> Result<bool, Refusal> {
+    let found = eval::whnf(kernel, found)?;
+    let expected = eval::whnf(kernel, expected)?;
+    match (found.kind(), expected.kind()) {
+        (ValueKind::Sort(lower, _), ValueKind::Sort(upper, _)) => {
+            if lower != upper {
+                if kernel.cache.levels_fixed > 0 {
+                    return Ok(false);
+                }
+                below.push((*lower, *upper));
+            }
+            Ok(true)
+        }
+        (ValueKind::Pi(one, c, one_class), ValueKind::Pi(other, d, other_class))
+            if one_class == other_class =>
+        {
+            let (answer, vars, types) = telescopes(kernel, depth, one, other, Mode::Unfold)?;
+            if answer != Answer::Equal {
+                return Ok(false);
+            }
+            bind(kernel, depth, types);
+            let inner = deeper(depth, vars.len());
+            let result = eval::open(kernel, c, &vars, Origin::CHECKER)?;
+            let other_result = eval::open(kernel, d, &vars, Origin::CHECKER)?;
+            fitting(kernel, inner, &result, &other_result, below)
+        }
+        _ => same(kernel, depth, &found, &expected),
+    }
 }
 
 /// What a conversion knows of the types of the variables below the depth
@@ -560,16 +661,16 @@ fn branch_by_its_indices<S: Terms>(
     let [ctor] = decl.ctors.as_slice() else {
         return Ok(None);
     };
-    let (ctor, params) = (*ctor, decl.params);
+    let (ctor, params) = (*ctor, decl.own_params);
     let Some(made) = kernel.signature.ctor(ctor).copied() else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
     };
-    if store.telescope_len(made.fields) != 0 {
+    if store.telescope_len(made.own_fields) != 0 {
         return Ok(None);
     }
     let arity = store.telescope_len(params) as usize;
     let written = store.terms(invert);
-    let wanted = store.terms(made.result_indices);
+    let wanted = store.terms(made.own_result_indices);
     if written.len() != arity.saturating_add(wanted.len()) {
         return Ok(None);
     }
@@ -867,7 +968,7 @@ fn writes_fit<S: Terms>(
         return Ok(false);
     };
     for (of, _, _) in &kept.writes {
-        let cell = Value::new(ValueKind::TypeCon(content, few![of.clone()]));
+        let cell = Value::new(ValueKind::type_con(content, few![of.clone()]));
         if compare(kernel, depth, &cell, &kept.of, Mode::Unfold)? != Answer::Equal {
             return Ok(false);
         }
@@ -949,9 +1050,31 @@ fn one_definition<S: Terms>(
         }
     };
     let (left, right) = (own(kernel, mine), own(kernel, theirs));
+    // Only the levels its body names tell two mentions of a definition
+    // apart: elsewhere the two bodies are one (`lang.md` 1.4).
+    let told: Option<BTreeSet<lus_core::ids::LevelId>> =
+        kernel.levels.told_apart(one).cloned().or_else(|| {
+            kernel
+                .signature
+                .scheme(one)
+                .map(|scheme| scheme.kept.iter().copied().collect())
+        });
+    let places = eval::places(kernel, one).unwrap_or_default();
+    // The mark is one where the two are one term: their inner levels are
+    // then one (`lang.md` 1.4).
+    let mark = kernel.levels.within(one).and_then(|within| within.mark);
     let levels: Vec<_> = left
         .into_iter()
         .zip(right)
+        .enumerate()
+        .filter(|(place, _)| {
+            told.as_ref().is_none_or(|told| {
+                places
+                    .get(*place)
+                    .is_none_or(|level| told.contains(level) || Some(*level) == mark)
+            })
+        })
+        .map(|(_, pair)| pair)
         .filter(|(mine, theirs)| mine != theirs)
         .collect();
     if levels.is_empty() {
@@ -961,6 +1084,66 @@ fn one_definition<S: Terms>(
         return false;
     }
     kernel.cache.levels.extend(levels);
+    true
+}
+
+/// Two mentions of the former `id` at the instances `mine` and `theirs`:
+/// the levels a field of it names, each at the node its instance gives it
+/// or at its own where it writes none, are made one, as two sorts are, and
+/// the levels no field names are no matter (`lang.md` 1.4). False where the
+/// two differ and no level may be made one.
+fn same_kept<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    id: TypeConId,
+    (mine, theirs): (&Instance, &Instance),
+) -> bool {
+    if mine.is_none() && theirs.is_none() {
+        return true;
+    }
+    let Some(places) = eval::former_places(kernel, id) else {
+        return true;
+    };
+    let kept = kernel
+        .levels
+        .former_kept(id)
+        .cloned()
+        .or_else(|| {
+            kernel
+                .signature
+                .former_scheme(id)
+                .map(|scheme| scheme.kept.iter().copied().collect())
+        })
+        .unwrap_or_default();
+    // The mark is one where the two are one type: their inner levels are
+    // then one (`lang.md` 1.4).
+    let mark = kernel
+        .signature
+        .former_global(id)
+        .and_then(|global| kernel.levels.within(global))
+        .and_then(|within| within.mark);
+    let mut pairs = Vec::new();
+    for (place, &level) in places.iter().enumerate() {
+        if !kept.contains(&level) && Some(level) != mark {
+            continue;
+        }
+        let mut node = |instance: &Instance| match instance {
+            Some(nodes) => nodes.get(place).copied(),
+            None => Some(kernel.levels.of_core(level)),
+        };
+        let (Some(one), Some(other)) = (node(mine), node(theirs)) else {
+            return false;
+        };
+        if one != other {
+            pairs.push((one, other));
+        }
+    }
+    if pairs.is_empty() {
+        return true;
+    }
+    if kernel.cache.levels_fixed > 0 {
+        return false;
+    }
+    kernel.cache.levels.extend(pairs);
     true
 }
 
@@ -1076,11 +1259,16 @@ fn shapes<S: Terms>(
         (_, V::Tuple(fields)) if !fields.is_empty() && waits_on_head(left) => {
             eta_fields(kernel, depth, fields, left, mode, None)
         }
-        (V::Ctor(id, args), _) if waits_on_head(right) => match record_fields(kernel, *id, args) {
-            Some((fields, declared)) => eta_fields(kernel, depth, fields, right, mode, declared),
-            None => Ok(Answer::Different),
-        },
-        (_, V::Ctor(id, args)) if waits_on_head(left) => match record_fields(kernel, *id, args) {
+        (V::Ctor(id, args, ..), _) if waits_on_head(right) => {
+            match record_fields(kernel, *id, args) {
+                Some((fields, declared)) => {
+                    eta_fields(kernel, depth, fields, right, mode, declared)
+                }
+                None => Ok(Answer::Different),
+            }
+        }
+        (_, V::Ctor(id, args, ..)) if waits_on_head(left) => match record_fields(kernel, *id, args)
+        {
             Some((fields, declared)) => eta_fields(kernel, depth, fields, left, mode, declared),
             None => Ok(Answer::Different),
         },
@@ -1143,7 +1331,12 @@ fn shapes<S: Terms>(
         // Two `Equal`s are compared by their arguments, as two applications of
         // one former are: what both stand for would take two values of data
         // apart as deep as they go.
-        (V::TypeCon(one, a), V::TypeCon(other, b)) if one == other => {
+        (V::TypeCon(one, a, mine), V::TypeCon(other, b, theirs)) if one == other => {
+            // Two mentions of one former are one type where the levels its
+            // fields name are one (`lang.md` 1.4).
+            if !same_kept(kernel, *one, (mine, theirs)) {
+                return Ok(Answer::Different);
+            }
             let declared = former_telescope(kernel, *one);
             let found = values_declared(kernel, depth, a, b, mode, &mut |_| Ok(declared.clone()))?;
             // An equality of two words and one of two numbers meet as the
@@ -1159,16 +1352,18 @@ fn shapes<S: Terms>(
         }
         // An `Equal` against any other form stands for the claim its type
         // computes (`lang.md` 1.5).
-        (V::TypeCon(id, _), _) | (_, V::TypeCon(id, _)) if crate::equality::is_eq(kernel, *id) => {
+        (V::TypeCon(id, _, ..), _) | (_, V::TypeCon(id, _, ..))
+            if crate::equality::is_eq(kernel, *id) =>
+        {
             equalities(kernel, depth, left, right, mode, Answer::Different)
         }
         (V::TypeCon(..), V::TypeCon(..)) => Ok(Answer::Different),
-        (V::Ctor(one, a), V::Ctor(other, b)) if one == other => {
+        (V::Ctor(one, a, ..), V::Ctor(other, b, ..)) if one == other => {
             let declared = crate::typing::ctor_telescope(kernel, *one);
             values_declared(kernel, depth, a, b, mode, &mut |_| Ok(declared.clone()))
         }
         (V::Nat(one), V::Nat(other)) => Ok(Answer::of(one == other)),
-        (V::Nat(number), V::Ctor(id, args)) | (V::Ctor(id, args), V::Nat(number)) => {
+        (V::Nat(number), V::Ctor(id, args, ..)) | (V::Ctor(id, args, ..), V::Nat(number)) => {
             peel(kernel, depth, number, *id, args, mode)
         }
         (V::Ctor(..), V::Ctor(..)) => Ok(Answer::Different),
@@ -1363,7 +1558,7 @@ fn casts<S: Terms>(
         (_, V::Tuple(fields)) if !fields.is_empty() => {
             eta_fields(kernel, depth, fields, left, mode, None)
         }
-        (V::Ctor(id, args), _) | (_, V::Ctor(id, args)) => {
+        (V::Ctor(id, args, ..), _) | (_, V::Ctor(id, args, ..)) => {
             let other = if matches!(left.kind(), V::Ctor(..)) {
                 right
             } else {
@@ -1460,7 +1655,7 @@ fn record_fields<'v, S: Terms>(
     let decl = kernel.signature.ctor(id)?;
     let owner = kernel.signature.type_con(decl.type_con)?;
     if owner.ctors.len() != 1
-        || kernel.store.telescope_len(owner.indices) != 0
+        || kernel.store.telescope_len(owner.own_indices) != 0
         || crate::quotient::is_quotient(kernel, decl.type_con)
     {
         return None;
@@ -1469,7 +1664,7 @@ fn record_fields<'v, S: Terms>(
     if fields == 0 || args.len() != params + fields {
         return None;
     }
-    let declared = Telescope::of_term(Env::new().extend(args.get(..params)?), decl.fields);
+    let declared = Telescope::of_term(Env::new().extend(args.get(..params)?), decl.own_fields);
     Some((args.get(params..)?, Some(declared)))
 }
 
@@ -1576,12 +1771,12 @@ fn callable<S: Terms>(kernel: &Kernel<'_, S>, value: &Value) -> bool {
         | ValueKind::Cast(..)
         | ValueKind::Proof(..) => true,
         ValueKind::Decided(..) => true,
-        ValueKind::Ctor(id, args) => {
+        ValueKind::Ctor(id, args, ..) => {
             eval::ctor_shape(kernel, *id).is_some_and(|(p, f)| args.len() < p + f)
         }
-        ValueKind::TypeCon(id, args) => kernel.signature.type_con(*id).is_some_and(|decl| {
-            let arity = kernel.store.telescope_len(decl.params) as usize
-                + kernel.store.telescope_len(decl.indices) as usize;
+        ValueKind::TypeCon(id, args, ..) => kernel.signature.type_con(*id).is_some_and(|decl| {
+            let arity = kernel.store.telescope_len(decl.own_params) as usize
+                + kernel.store.telescope_len(decl.own_indices) as usize;
             args.len() < arity
         }),
         _ => false,
@@ -1618,7 +1813,7 @@ fn peel<S: Terms>(
         eval::step(kernel, Origin::CHECKER)?;
         let next = eval::whnf(kernel, &pred)?;
         let inner = match next.kind() {
-            ValueKind::Ctor(id, args)
+            ValueKind::Ctor(id, args, ..)
                 if builtins.ctor(Known::PreludeNaturalSuccessor) == Some(*id) =>
             {
                 match args.as_slice() {
@@ -1641,8 +1836,8 @@ fn former_telescope<S: Terms>(kernel: &Kernel<'_, S>, id: TypeConId) -> Option<T
     let decl = kernel.signature.type_con(id)?;
     Some(Telescope {
         env: Env::new(),
-        id: decl.params,
-        rest: Some(decl.indices),
+        id: decl.own_params,
+        rest: Some(decl.own_indices),
         implicit_first: false,
         made: None,
     })
@@ -2296,7 +2491,7 @@ mod tests {
         assert_eq!(conv(&mut kernel, Lvl(0), &left, &right), Ok(true));
         let found = kernel.levels.constraints();
         assert_eq!(found.len(), 2);
-        assert!(found.iter().all(|constraint| !constraint.strict));
+        assert!(found.iter().all(|constraint| constraint.steps == 0));
     }
 
     #[test]

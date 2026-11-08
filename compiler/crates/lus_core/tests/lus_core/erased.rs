@@ -40,7 +40,7 @@ use lus_core::value::{Env, Head, Value};
 // ---- making terms with origins ----------------------------------------------
 
 fn global_at(b: &mut Builder, id: GlobalId, origin: u32) -> TermId {
-    b.add_at(Term::global(id), Origin(origin))
+    b.add_at(Term::own_global(id), Origin(origin))
 }
 
 fn var(b: &mut Builder, ix: u32) -> TermId {

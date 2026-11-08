@@ -375,7 +375,7 @@ fn finds<'r>(
         .signature()
         .builtins()
         .type_con(lus_core::library::Known::PreludeUnit);
-    if let Value::TypeCon(found, _) = ctx.force(ty)?
+    if let Value::TypeCon(found, _, ..) = ctx.force(ty)?
         && Some(found) == unit
     {
         return Ok(true);
@@ -452,8 +452,10 @@ pub fn states_a_fact<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>, rec: u32) -> Elab<'r
             .is_some_and(|binders| binders.iter().any(|binder| !ends_in_sort(ctx, binder.ty)))
     };
     Ok(match ctx.force(ty)? {
-        Value::TypeCon(id, _) => ctx.cx().signature().type_con(id).is_some_and(|decl| {
-            decl.ctors.is_empty() || takes_a_value(decl.params) || takes_a_value(decl.indices)
+        Value::TypeCon(id, _, ..) => ctx.cx().signature().type_con(id).is_some_and(|decl| {
+            decl.ctors.is_empty()
+                || takes_a_value(decl.own_params)
+                || takes_a_value(decl.own_indices)
         }),
         Value::Rigid(lus_core::value::Head::Global(id, ..), _) => {
             let Some(decl) = ctx.cx().signature().global(id) else {
@@ -545,8 +547,8 @@ pub(crate) fn is_former<'r>(ctx: &Ctx<'_, 'r>, global: lus_core::ids::GlobalId, 
         body = inner;
     }
     match store.term(body) {
-        Some(Term::TypeCon(_)) => true,
-        Some(Term::App(head, _)) => matches!(store.term(head), Some(Term::TypeCon(_))),
+        Some(Term::TypeCon(_, ..)) => true,
+        Some(Term::App(head, _)) => matches!(store.term(head), Some(Term::TypeCon(_, ..))),
         Some(Term::Global(other, ..)) => is_former(ctx, other, rec.saturating_add(1)),
         _ => false,
     }
@@ -586,7 +588,7 @@ pub fn structural_class<'r>(ctx: &Ctx<'_, 'r>, type_con: TypeConId) -> Elab<'r, 
     let Some(decl) = ctx.cx().signature().type_con(type_con) else {
         return Err(ElabError::Core(lus_core::error::CoreError::BadId));
     };
-    let params = decl.params;
+    let params = decl.own_params;
     let formula = lus_core::class::structural(ctx.cx(), type_con)?;
     let (_, types) = open(ctx, &Env::empty(), params, &[])?;
     let args: Vec<Value> = (0..types.len())
@@ -693,7 +695,7 @@ pub fn constructor_roles<'r>(
     let Some(decl) = ctx.cx().signature().type_con(type_con) else {
         return Err(ElabError::Core(lus_core::error::CoreError::BadId));
     };
-    let params = decl.params;
+    let params = decl.own_params;
     let ctors = decl.ctors.clone();
     let (env, types) = open(ctx, &Env::empty(), params, &[])?;
     for (number, ctor) in ctors.into_iter().enumerate() {
@@ -704,7 +706,7 @@ pub fn constructor_roles<'r>(
         let mut fields = ctx
             .cx()
             .store()
-            .telescope(ctor_decl.fields)
+            .telescope(ctor_decl.own_fields)
             .ok_or(lus_core::error::CoreError::BadId)?
             .to_vec();
         let mut entries = Vec::with_capacity(fields.len());
@@ -732,7 +734,7 @@ pub fn constructor_roles<'r>(
         ctx.cx_mut().signature_mut().set_ctor_telescopes(
             ctor,
             telescope,
-            ctor_decl.result_indices,
+            ctor_decl.own_result_indices,
         )?;
     }
     Ok(())
@@ -877,7 +879,7 @@ pub fn ctor_roles<'r>(
                     continue;
                 };
                 let name = format!("{owner}.{}", ctx.text_of(ctor_decl.name));
-                line(ctx, &mut out, &name, ctor_decl.fields);
+                line(ctx, &mut out, &name, ctor_decl.own_fields);
             }
         }
     }

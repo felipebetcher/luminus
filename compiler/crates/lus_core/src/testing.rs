@@ -177,17 +177,17 @@ impl Builder {
 
     /// A definition, an `external` or an `axiom`.
     pub fn global(&mut self, id: GlobalId) -> TermId {
-        self.add(Term::global(id))
+        self.add(Term::own_global(id))
     }
 
     /// An inductive type former.
     pub fn type_con(&mut self, id: TypeConId) -> TermId {
-        self.add(Term::TypeCon(id))
+        self.add(Term::own_type_con(id))
     }
 
     /// A constructor.
     pub fn ctor(&mut self, id: CtorId) -> TermId {
-        self.add(Term::Ctor(id))
+        self.add(Term::own_ctor(id))
     }
 
     /// An unknown, by its number.
@@ -823,9 +823,9 @@ impl Builder {
         let level = self.level();
         self.signature.add_type_con(TypeConDecl {
             name,
-            params,
-            indices,
-            level,
+            own_params: params,
+            own_indices: indices,
+            own_level: level,
             class,
             ctors: Vec::new(),
             claim: false,
@@ -849,8 +849,8 @@ impl Builder {
             .add_ctor(CtorDecl {
                 name,
                 type_con,
-                fields,
-                result_indices,
+                own_fields: fields,
+                own_result_indices: result_indices,
                 number: 0,
                 visible: crate::signature::Visible::Everywhere,
             })

@@ -346,16 +346,22 @@ fn map_term<F: FnMut(Slot, u32, u32, Option<Outside>) -> Result<u32, CoreError>>
                 levels.start = f(Slot::List, levels.start, levels.len, None)?;
             }
         }
-        Term::TypeCon(id) => {
+        Term::TypeCon(id, levels) => {
             *id = TypeConId::new(f(
                 Slot::Outside,
                 id.index(),
                 0,
                 Some(Outside::TypeCon(*id)),
-            )?)
+            )?);
+            if !levels.is_empty() {
+                levels.start = f(Slot::List, levels.start, levels.len, None)?;
+            }
         }
-        Term::Ctor(id) => {
-            *id = CtorId::new(f(Slot::Outside, id.index(), 0, Some(Outside::Ctor(*id)))?)
+        Term::Ctor(id, levels) => {
+            *id = CtorId::new(f(Slot::Outside, id.index(), 0, Some(Outside::Ctor(*id)))?);
+            if !levels.is_empty() {
+                levels.start = f(Slot::List, levels.start, levels.len, None)?;
+            }
         }
         Term::Meta(_) | Term::MetaIn(..) => return Err(CoreError::Malformed),
         Term::Sort(level, _) => {
@@ -1232,7 +1238,7 @@ mod tests {
         let x = store.add(Term::Var(Ix(0)), Origin::CHECKER);
         let one = store.add(Term::Integer(IntegerType::U64, 1), Origin(3));
         let args = store.add_terms(&[x, one, x]);
-        let head = store.add(Term::global(GlobalId::new(4)), Origin::CHECKER);
+        let head = store.add(Term::own_global(GlobalId::new(4)), Origin::CHECKER);
         let root = store.add(Term::App(head, args), Origin(5));
         (store, root)
     }
@@ -1286,7 +1292,7 @@ mod tests {
             panic!("the root is not an application");
         };
         assert_eq!(Some(Term::App(head, args)), Some(again));
-        assert_eq!(read.term(head), Some(Term::global(GlobalId::new(4))));
+        assert_eq!(read.term(head), Some(Term::own_global(GlobalId::new(4))));
         let terms = read.terms(args);
         assert_eq!(terms.len(), 3);
         assert_eq!(terms[0], terms[2]);
@@ -1357,11 +1363,11 @@ mod tests {
     fn a_thing_outside_of_another_kind_is_malformed() {
         let cases = [
             (
-                Op::Term(Term::global(GlobalId::new(0))),
+                Op::Term(Term::own_global(GlobalId::new(0))),
                 Outside::Ctor(CtorId::new(3)),
             ),
             (
-                Op::Term(Term::Ctor(CtorId::new(0))),
+                Op::Term(Term::own_ctor(CtorId::new(0))),
                 Outside::Global(GlobalId::new(3)),
             ),
             (Op::Outside(0), Outside::Global(GlobalId::new(3))),
@@ -1403,7 +1409,7 @@ mod tests {
         // The same term in another store, with its nodes made in another
         // order, has the same hash.
         let mut other = TermStore::new();
-        let head = other.add(Term::global(GlobalId::new(9)), Origin::CHECKER);
+        let head = other.add(Term::own_global(GlobalId::new(9)), Origin::CHECKER);
         let one = other.add(Term::Integer(IntegerType::U64, 1), Origin::CHECKER);
         let x = other.add(Term::Var(Ix(0)), Origin::CHECKER);
         let args = other.add_terms(&[x, one, x]);

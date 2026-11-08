@@ -329,7 +329,7 @@ fn step<'r>(
             continue;
         }
         match ctx.force(&now)? {
-            Value::Ctor(id, args) if id == cons => {
+            Value::Ctor(id, args, ..) if id == cons => {
                 let [_, head, tail] = &*args else {
                     return Ok(None);
                 };
@@ -405,16 +405,22 @@ fn layers_out<'r>(
 ) -> Elab<'r, ()> {
     for layer in layers.into_iter().rev() {
         let whole = match &layer {
-            Layer::Cons { head, tail } => {
-                Value::Ctor(cons, ctx.cx().region().run(vec![*item, *head, *tail]))
-            }
+            Layer::Cons { head, tail } => lus_core::make::ctor_value(
+                ctx.cx(),
+                cons,
+                ctx.cx().region().run(vec![*item, *head, *tail]),
+            ),
             Layer::Append { whole, .. } => *whole,
         };
         let at = &*here;
         match layer {
             Layer::Cons { head, tail } => {
                 let behind = applied(ctx, at, append, &[*item, (*did), *done])?;
-                let front = Value::Ctor(cons, ctx.cx().region().run(vec![*item, head, (*did)]));
+                let front = lus_core::make::ctor_value(
+                    ctx.cx(),
+                    cons,
+                    ctx.cx().region().run(vec![*item, head, (*did)]),
+                );
                 if let Some(inner) = *proof {
                     // prepend_same(head, tail, append(did, done), inner), then
                     // .Prepend(head, append(did, done)) = append(.Prepend(head, did), done)
@@ -423,9 +429,16 @@ fn layers_out<'r>(
                     let args = [*item, head, (*did), *done];
                     let unfolds = lemma(ctx, at, Known::PreludeAppendPrependFront, &args, &[])?;
                     let list = list_of(ctx, item)?;
-                    let whole = Value::Ctor(cons, ctx.cx().region().run(vec![*item, head, tail]));
-                    let inside =
-                        Value::Ctor(cons, ctx.cx().region().run(vec![*item, head, behind]));
+                    let whole = lus_core::make::ctor_value(
+                        ctx.cx(),
+                        cons,
+                        ctx.cx().region().run(vec![*item, head, tail]),
+                    );
+                    let inside = lus_core::make::ctor_value(
+                        ctx.cx(),
+                        cons,
+                        ctx.cx().region().run(vec![*item, head, behind]),
+                    );
                     let after = applied(ctx, at, append, &[*item, front, *done])?;
                     *proof = Some(lemma(
                         ctx,
@@ -534,7 +547,11 @@ fn bind_layer<'r>(
     };
     let list = list_of(ctx, item)?;
     let behind = applied(ctx, here, append, &[*item, *did, *done])?;
-    let said = Value::TypeCon(eq, ctx.cx().region().run(vec![list, *whole, behind]));
+    let said = lus_core::make::type_con_value(
+        ctx.cx(),
+        eq,
+        ctx.cx().region().run(vec![list, *whole, behind]),
+    );
     let said = named_term(ctx, here.depth, &said, QuoteMode::Folded)?;
     chain.push((ctx.made_name("proof"), said, made));
     here.depth = Lvl(here.depth.0 + 1);
@@ -590,7 +607,7 @@ fn cases<'r>(
             .cx()
             .signature()
             .ctor(ctor)
-            .map(|decl| ctx.cx().store().telescope_len(decl.fields))
+            .map(|decl| ctx.cx().store().telescope_len(decl.own_fields))
             .ok_or(CoreError::BadId)?;
         let hypotheses = ctx
             .cx()
@@ -686,7 +703,11 @@ fn cases<'r>(
         .global(Known::PreludeAppend)
         .ok_or(CoreError::BadId)?;
     let behind = applied(ctx, at, append, &[*item, did, *done])?;
-    let goal = Value::TypeCon(eq, ctx.cx().region().run(vec![list_ty, *held, behind]));
+    let goal = lus_core::make::type_con_value(
+        ctx.cx(),
+        eq,
+        ctx.cx().region().run(vec![list_ty, *held, behind]),
+    );
     let proof_motive = named_term(ctx, Lvl(at.depth.0 + 1), &goal, QuoteMode::Folded)?;
     let mut made = Vec::with_capacity(proofs.len());
     for (branch, hypotheses, proof, deeper, did) in proofs {
@@ -732,7 +753,8 @@ fn refl_of<'r>(
         .ctor(Known::PreludeEqualReflexivity)
         .ok_or(CoreError::BadId)?;
     let list = list_of(ctx, item)?;
-    let made = Value::Ctor(refl, ctx.cx().region().run(vec![list, *value]));
+    let made =
+        lus_core::make::ctor_value(ctx.cx(), refl, ctx.cx().region().run(vec![list, *value]));
     Ok(named_term(ctx, at.depth, &made, QuoteMode::Folded)?)
 }
 
@@ -759,7 +781,11 @@ fn refl<'r>(
         return Err(ElabError::Core(CoreError::BadId));
     };
     let behind = applied(ctx, at, append, &[*item, *did, *done])?;
-    let value = Value::Ctor(refl, ctx.cx().region().run(vec![*list_ty, behind]));
+    let value = lus_core::make::ctor_value(
+        ctx.cx(),
+        refl,
+        ctx.cx().region().run(vec![*list_ty, behind]),
+    );
     Ok(named_term(ctx, at.depth, &value, QuoteMode::Folded)?)
 }
 
@@ -990,13 +1016,17 @@ fn nil<'r>(ctx: &Ctx<'_, 'r>, item: &Value<'r>) -> Elab<'r, Value<'r>> {
         .builtins()
         .ctor(Known::PreludeListNil)
         .ok_or(CoreError::BadId)?;
-    Ok(Value::Ctor(nil, ctx.cx().region().run(vec![*item])))
+    Ok(lus_core::make::ctor_value(
+        ctx.cx(),
+        nil,
+        ctx.cx().region().run(vec![*item]),
+    ))
 }
 
 /// Whether a list is `.Nil`.
 fn is_nil<'r>(ctx: &Ctx<'_, 'r>, list: &Value<'r>) -> Elab<'r, bool> {
     let nil = ctx.cx().signature().builtins().ctor(Known::PreludeListNil);
-    Ok(matches!(ctx.force(list)?, Value::Ctor(id, _) if Some(id) == nil))
+    Ok(matches!(ctx.force(list)?, Value::Ctor(id, _, ..) if Some(id) == nil))
 }
 
 /// `List(item)`.
@@ -1007,7 +1037,11 @@ fn list_of<'r>(ctx: &Ctx<'_, 'r>, item: &Value<'r>) -> Elab<'r, Value<'r>> {
         .builtins()
         .type_con(Known::PreludeList)
         .ok_or(CoreError::BadId)?;
-    Ok(Value::TypeCon(list, ctx.cx().region().run(vec![*item])))
+    Ok(lus_core::make::type_con_value(
+        ctx.cx(),
+        list,
+        ctx.cx().region().run(vec![*item]),
+    ))
 }
 
 /// A global applied to values, as a value at that depth. The values are
@@ -1027,7 +1061,7 @@ fn applied<'r>(
     global: lus_core::ids::GlobalId,
     args: &[Value<'r>],
 ) -> Elab<'r, Value<'r>> {
-    let head = ctx.add(Term::global(global), at.origin);
+    let head = ctx.add_mention(lus_core::make::Head::Global(global), at.origin);
     let fun = ctx.eval_in(&at.env, head)?;
     Ok(lus_core::eval::apply(
         ctx.cx(),
@@ -1067,7 +1101,7 @@ fn call<'r>(
         terms.push(named_term(ctx, at.depth, value, QuoteMode::Folded)?);
     }
     terms.extend_from_slice(proofs);
-    let head = ctx.add(Term::global(global), at.origin);
+    let head = ctx.add_mention(lus_core::make::Head::Global(global), at.origin);
     let range = ctx.cx_mut().store_mut().add_terms(&terms);
     Ok(ctx.add(Term::App(head, range), at.origin))
 }
