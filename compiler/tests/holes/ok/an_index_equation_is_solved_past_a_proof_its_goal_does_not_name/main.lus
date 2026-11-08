@@ -1,0 +1,21 @@
+// `f(n = k)` does not compute, and its proof of `k < 10` is decided from
+// `a` and `b`, which name `first`. A decided proof mentions what its goal
+// mentions (lang.md 2.6, 3.1): `k < 10` does not name `first`, so the
+// equation `first == f(n = k)` of the branch is solved, and `g` has the
+// type `Is(first)` there.
+
+Is = type (v: u64) { Is(w: u64): Self(w) };
+
+same = function (
+    f: function (n: u64, p: n < 10 = _) -> u64,
+    k: u64,
+    first: u64,
+    a: k < first,
+    b: first < 5,
+    e: first == f(n = k),
+    g: Is(f(n = k)),
+) -> Is(first) {
+    match e {
+        .Reflexivity { g }
+    }
+};

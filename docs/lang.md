@@ -2775,8 +2775,9 @@ are solved left to right, so a field whose type depends on the fields before
 it is unified once they are. Two different constructors do not unify. A variable against
 a term that has it under a constructor does not unify. An equation between
 two terms that are already equal is dropped, which is the K rule. A closed
-`Natural` counts as `.Zero` or `.Successor`. A proof that 3.1 decided mentions what
-its goal mentions, and nothing else. The same procedure answers rule 5 of 1.3
+`Natural` counts as `.Zero` or `.Successor`. Unification reads a term up to
+conversion: a proof that 3.1 decided is read by its goal, so a local that
+only its hypotheses read is not in it. The same procedure answers rule 5 of 1.3
 and the question of 3.3.
 
 An equation that no rule fits, such as `natural_sum(a, b)` against `.Successor(n)`,
