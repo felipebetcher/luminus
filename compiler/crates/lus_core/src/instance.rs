@@ -126,6 +126,85 @@ pub fn levels_of<S: Terms + ?Sized>(
     Ok((named, held))
 }
 
+/// As [`levels_of`], but reading of a mention of a former, or of one of its
+/// constructors, only the levels of its instance that a field of the former
+/// names: the others are no part of what the mention converts by (two
+/// mentions of a former are one type where the levels its fields name are
+/// one, `lang.md` 1.4), so a type that names them in that place does not
+/// depend on them. It is the irrelevant variance of a universe of a
+/// cumulative inductive type in Rocq (Timany and Sozeau, FSCD 2018).
+///
+/// # Cost
+///
+/// As [`levels_of`], with a search of the kept levels of the former at each
+/// level of an instance.
+pub fn relevant_levels_of<S: Terms + ?Sized>(
+    store: &S,
+    signature: &Signature,
+    roots: &[TermId],
+    skip: Skip,
+) -> Result<(BTreeSet<LevelId>, BTreeSet<LevelId>), CoreError> {
+    let (mut named, mut held) = (BTreeSet::new(), BTreeSet::new());
+    let mut seen: BTreeSet<(TermId, bool)> = BTreeSet::new();
+    let mut todo: Vec<(TermId, bool)> = roots.iter().map(|&root| (root, false)).collect();
+    while let Some((id, in_hole)) = todo.pop() {
+        if !seen.insert((id, in_hole)) {
+            continue;
+        }
+        let node = store.term(id).ok_or(CoreError::BadId)?;
+        let former = match node {
+            Term::TypeCon(former, _) => Some(former),
+            Term::Ctor(ctor, _) => Some(signature.ctor(ctor).ok_or(CoreError::BadId)?.type_con),
+            _ => None,
+        };
+        match (node, former) {
+            (Term::TypeCon(_, levels) | Term::Ctor(_, levels), Some(former)) => {
+                let scheme = signature.former_scheme(former);
+                for (place, &level) in store.terms(levels).iter().enumerate() {
+                    let relevant = scheme.is_none_or(|scheme| {
+                        scheme
+                            .own
+                            .get(place)
+                            .is_none_or(|own| scheme.kept.binary_search(own).is_ok())
+                    });
+                    if relevant {
+                        todo.push((level, in_hole));
+                    }
+                }
+            }
+            (Term::Sort(level, _), _) if in_hole => {
+                held.insert(level);
+            }
+            (Term::Sort(level, _), _) => {
+                named.insert(level);
+            }
+            (Term::Decided(_) | Term::Ap(_), _) if skip == Skip::Proofs => {}
+            (Term::Decided(decided), _) => {
+                let data = store.decided(decided).ok_or(CoreError::BadId)?;
+                todo.push((data.goal, true));
+                todo.extend(
+                    store
+                        .terms(data.hypotheses)
+                        .iter()
+                        .map(|&term| (term, true)),
+                );
+            }
+            (Term::Cast(range), _) if skip == Skip::Proofs => todo.extend(
+                store
+                    .terms(range)
+                    .iter()
+                    .enumerate()
+                    .filter(|(at, _)| *at != 2)
+                    .map(|(_, &part)| (part, in_hole)),
+            ),
+            _ => each_child(store, signature, node, &mut |child| {
+                todo.push((child.term, in_hole));
+            })?,
+        }
+    }
+    Ok((named, held))
+}
+
 /// The scheme of a global whose check made the levels from `first_level`
 /// and the edges from `first_edge` of `graph`: `own` are its own levels, and
 /// `kept` the levels made since that some other term names, which stay as

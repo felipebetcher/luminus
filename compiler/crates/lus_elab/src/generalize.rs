@@ -109,7 +109,7 @@ pub fn close<'r>(ctx: &mut Ctx<'_, 'r>, item: ItemRef, window: Window) -> Elab<'
             roots.extend(outer);
             roots.extend(fields.iter().copied());
             // A level a field names only in a proof is read by no value.
-            kept = lus_core::instance::levels_of(store, signature, &fields, Skip::Proofs)?.0;
+            kept = lus_core::instance::relevant_levels_of(store, signature, &fields, Skip::Proofs)?.0;
         }
         let scheme = read_scheme(ctx, window, &roots, BTreeSet::new(), Mention::Instance)?;
         let scheme = scheme.map(|mut scheme| {
@@ -254,7 +254,7 @@ fn minimize_former<'r>(
     let typed = lus_core::instance::levels_of(store, signature, &[decl.ty], Skip::Nothing)?.0;
     let mut kept: Vec<TermId> = outer;
     kept.extend(fields);
-    let binders = lus_core::instance::levels_of(store, signature, &kept, Skip::Nothing)?.0;
+    let binders = lus_core::instance::relevant_levels_of(store, signature, &kept, Skip::Nothing)?.0;
     let origin = store.origin(decl.ty).unwrap_or(Origin::CHECKER);
     let renamed = least_levels(ctx, window, (&named, &typed, &binders), origin)?;
     if renamed.is_empty() {
@@ -348,7 +348,9 @@ fn binder_levels<'r>(ctx: &Ctx<'_, 'r>, ty: TermId) -> Elab<'r, BTreeSet<LevelId
             .iter()
             .map(|binder| binder.ty)
             .collect();
-        binders.extend(lus_core::instance::levels_of(store, signature, &types, Skip::Nothing)?.0);
+        binders.extend(
+            lus_core::instance::relevant_levels_of(store, signature, &types, Skip::Nothing)?.0,
+        );
         at = result;
     }
     Ok(binders)
@@ -486,10 +488,11 @@ fn least_levels<'r>(
         }
         lower.insert(level, found);
     }
+    let binder_heads: BTreeSet<LevelId> = binders.iter().map(|&binder| of(binder)).collect();
     let candidates: BTreeSet<LevelId> = named_heads
         .iter()
         .copied()
-        .filter(|&level| made(level) && !binders.iter().any(|binder| of(*binder) == level))
+        .filter(|&level| made(level) && !binder_heads.contains(&level))
         .collect();
     let mut least: BTreeMap<LevelId, LevelId> = BTreeMap::new();
     let find = |least: &BTreeMap<LevelId, LevelId>, mut level: LevelId| {
@@ -498,39 +501,27 @@ fn least_levels<'r>(
         }
         level
     };
-    loop {
-        let mut changed = false;
-        for &level in &candidates {
-            if least.contains_key(&level) {
-                continue;
-            }
-            let bounded = above
-                .get(&level)
-                .is_some_and(|ups| ups.iter().any(|up| !raised.contains(up)));
-            let inputs = match lower.get(&level) {
-                Some(Some(inputs)) => inputs.clone(),
-                Some(None) => continue,
-                None => BTreeSet::new(),
-            };
-            if bounded {
-                continue;
-            }
-            // A level bound from below by one still to be named waits for it.
-            if inputs
-                .iter()
-                .any(|input| candidates.contains(input) && !least.contains_key(input))
-            {
-                continue;
-            }
-            let inputs: Vec<LevelId> = inputs.iter().map(|&input| find(&least, input)).collect();
-            let to = ctx.levels_mut().max(&inputs, origin)?;
-            if to != level {
-                least.insert(level, to);
-                changed = true;
-            }
+    // One pass, the smaller first: every bound from below of a level is
+    // named before it, so what it is named is already known.
+    for &level in order.iter().rev() {
+        if !candidates.contains(&level) {
+            continue;
         }
-        if !changed {
-            break;
+        let bounded = above
+            .get(&level)
+            .is_some_and(|ups| ups.iter().any(|up| !raised.contains(up)));
+        if bounded {
+            continue;
+        }
+        let inputs = match lower.get(&level) {
+            Some(Some(inputs)) => inputs.clone(),
+            Some(None) => continue,
+            None => BTreeSet::new(),
+        };
+        let inputs: Vec<LevelId> = inputs.iter().map(|&input| find(&least, input)).collect();
+        let to = ctx.levels_mut().max(&inputs, origin)?;
+        if to != level {
+            least.insert(level, to);
         }
     }
     let mut renamed: BTreeMap<LevelId, LevelId> = BTreeMap::new();
