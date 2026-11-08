@@ -846,6 +846,38 @@ fn a_record_written_in_a_runtime_argument_passes() {
     record_written(false, false).0.accepted();
 }
 
+/// `spin: u64`, a loop that never ends, and `t = (spin)` of a `ghost`
+/// tuple type, an erased definition. The record a definition of the top
+/// level is holds the names in its fields, whatever its kind: what takes
+/// `t` where code has to end is the mention (`lang.md` 2.8).
+#[test]
+fn an_erased_definition_that_is_a_record_holds_what_may_not_end() {
+    let mut fx = Fx::new();
+    let nat = fx.u64_ty();
+    let i = fx.many("i", nat);
+    let itself = fx.var(0);
+    let i_use = fx.var(1);
+    let body = fx.b.app(itself, &[i_use]);
+    let fix = fx.loop_fix("l", &[i], nat, body, Unfold::Opaque);
+    let zero = fx.u64_lit(0);
+    let value = fx.b.app(fix, &[zero]);
+    let nat = fx.u64_ty();
+    let spin = fx.define("spin", nat, value, false);
+    let nat = fx.u64_ty();
+    let field = fx.many("a", nat);
+    let ty = fx.b.tuple_ty_of(&[field], Some(Class::Zero));
+    let spin_use = fx.b.global(spin);
+    let spin_use = fx.here(spin_use);
+    let record = fx.b.tuple(ty, &[spin_use]);
+    let t = fx.define("t", ty, record, true);
+    let mut info = fx.info();
+    set(&mut info.may_not_end, spin, true);
+    let at = t.index() as usize;
+    info.holds_endless.resize(at + 1, 0);
+    info.holds_endless[at] = lus_core::check::HOLDS_ALL | lus_core::check::HOLDS_ENDING;
+    fx.case(info, t).accepted();
+}
+
 // ---- a loop in a default or in a declared type ---------------------------------
 
 /// A term of type `Natural` that holds a loop, the call of it at `HERE` when it

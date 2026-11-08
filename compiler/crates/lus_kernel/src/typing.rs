@@ -316,6 +316,11 @@ pub struct Context {
     /// The function type that the function about to be typed is checked
     /// against, when it is written where one is expected.
     asked: Option<Value>,
+    /// True for the record a definition of the top level is, and for a
+    /// record written in a field of a record that is held: the names in its
+    /// fields are held there and run nothing, and the definition's name
+    /// stands for it (`lang.md` 2.8). Typing clears it for any other term.
+    held: bool,
 }
 
 impl Context {
@@ -359,6 +364,7 @@ impl Context {
             tracked_function: self.tracked_function,
             opens: None,
             asked: None,
+            held: false,
         }
     }
 
@@ -734,6 +740,37 @@ impl Context {
             tracked_function: self.tracked_function,
             opens: None,
             asked: None,
+            held: false,
+        }
+    }
+
+    /// The same locals, for a record that is held: the value of a definition
+    /// of the top level, or a record written in a field of one that is.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: shares the entries and the environment.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::typing::check_global_parts`], [`crate::typing::app_type`],
+    /// [`crate::typing::tuple_type`].
+    pub(crate) fn holding_record(&self) -> Self {
+        Context {
+            held: true,
+            ..self.clone()
+        }
+    }
+
+    /// The same locals, for a term that is no held record.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: shares the entries and the environment.
+    fn unheld(&self) -> Self {
+        Context {
+            held: false,
+            ..self.clone()
         }
     }
 
@@ -1007,6 +1044,16 @@ fn type_of_term<S: Terms>(
     let store = kernel.store;
     let Some(node) = store.term(term) else {
         return Err(kernel.refuse(at, Why::Malformed));
+    };
+    // Only a record is held: what any other term holds is typed as it
+    // stands.
+    let unheld;
+    let cx = match cx.held && !ending::is_record(store, term) {
+        true => {
+            unheld = cx.unheld();
+            &unheld
+        }
+        false => cx,
     };
     match node {
         Term::Form(_) => forms::type_of_form(kernel, cx, term, at),
@@ -2731,6 +2778,11 @@ fn app_type<S: Terms>(
     at: Origin,
 ) -> Result<Value, Refusal> {
     let store = kernel.store;
+    // A constructor applied where a record is held holds the names it is
+    // given, and the records written in its fields are held too (`lang.md`
+    // 2.8). Nothing else of the call is.
+    let held = cx.held && matches!(store.term(fun), Some(Term::Ctor(_)));
+    let cx = &cx.unheld();
     // A decided hole applied to the locals of its site has its evidence
     // checked there, with the arguments in its goal and hypotheses, so the
     // refinements of the site count.
@@ -2842,15 +2894,19 @@ fn app_type<S: Terms>(
                 class::counting(kernel, cx, binder.written, &expected)?
             }
         };
-        let arg_cx = holder.under(class);
+        let arg_cx = match held && ending::is_record(store, arg) {
+            true => holder.under(class).holding_record(),
+            false => holder.under(class),
+        };
         // A record that holds what may not end is held by a constructor
         // where code need not end, read for its identity by a type former,
         // and the instance a key of a call that runs is built for: none of
         // these is a mention (`lang.md` 2.8).
         let held = match store.term(arg) {
             Some(Term::Global(id, written))
-                if (matches!(store.term(fun), Some(Term::Ctor(_)))
-                    && ending::held_name(kernel, cx, fun, number, id))
+                if (held && ending::endless(kernel, id))
+                    || (matches!(store.term(fun), Some(Term::Ctor(_)))
+                        && ending::held_name(kernel, cx, fun, number, id))
                     || ((ending::forms_a_type(store, kernel.signature, fun)
                         || (binder.key && cx.position() == Position::Runtime))
                         && ending::held_argument(kernel, id)) =>
@@ -3806,6 +3862,10 @@ fn tuple_type<S: Terms>(
     at: Origin,
 ) -> Result<Value, Refusal> {
     let store = kernel.store;
+    // A tuple where a record is held holds the names it is given, and the
+    // records written in its fields are held too (`lang.md` 2.8).
+    let held = cx.held;
+    let cx = &cx.unheld();
     is_type(kernel, &cx.erased(), ty)?;
     let tuple_ty = whnf_term(kernel, cx.env(), ty)?;
     let ValueKind::TupleTy(telescope, _) = tuple_ty.kind() else {
@@ -3830,7 +3890,18 @@ fn tuple_type<S: Terms>(
         // built (`lang.md` 2.4).
         let class = class::field_held(kernel, cx, cx.holding(), binder.written, &expected)?;
         let field_cx = cx.under(class);
-        check(kernel, &field_cx, field, &expected)?;
+        match store.term(field) {
+            Some(Term::Global(id, written)) if held && ending::endless(kernel, id) => {
+                let found = global_type(kernel, id, written, place(kernel, field))?;
+                if !crate::conv::conv(kernel, field_cx.depth(), &found, &expected)? {
+                    return Err(kernel.refuse_at(field, Why::Mismatch));
+                }
+            }
+            _ if held && ending::is_record(store, field) => {
+                check(kernel, &field_cx.holding_record(), field, &expected)?;
+            }
+            _ => check(kernel, &field_cx, field, &expected)?,
+        }
         let value = value_at(kernel, &field_cx, field, &expected)?;
         env = env.push(value);
     }
@@ -4333,6 +4404,12 @@ fn check_global_parts<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Res
         Some(Kind::Erased) => cx.erased(),
         Some(Kind::Tracked) => cx.tracked_function(),
         Some(Kind::Runs) | None => cx,
+    };
+    // The record a definition is holds the names in its fields, whatever its
+    // kind (`lang.md` 2.8): a use of the definition is the mention.
+    let body_cx = match ending::is_record(kernel.store, body) {
+        true => body_cx.holding_record(),
+        false => body_cx,
     };
     check(kernel, &body_cx, body, &ty)
 }

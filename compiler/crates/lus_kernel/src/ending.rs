@@ -620,7 +620,7 @@ fn facts_of<S: Terms>(store: &S, signature: &Signature, body: TermId) -> Option<
 
 /// Whether the term is a record written in place: a constructor applied, or
 /// a tuple.
-fn is_record<S: Terms>(store: &S, term: TermId) -> bool {
+pub(crate) fn is_record<S: Terms>(store: &S, term: TermId) -> bool {
     match store.term(term) {
         Some(Term::App(head, _)) => matches!(store.term(head), Some(Term::Ctor(_))),
         Some(Term::Tuple(..)) => true,
@@ -915,7 +915,7 @@ pub(crate) fn forms_a_type<S: Terms>(store: &S, signature: &Signature, head: Ter
 /// # Called by
 ///
 /// [`mention_in`], [`projection_in`], [`held_name`].
-fn endless<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> bool {
+pub(crate) fn endless<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> bool {
     entry(&kernel.info.may_not_end, id)
         || holds_endless(kernel.info, Some(&kernel.info.code_only), id)
 }
