@@ -181,9 +181,16 @@ pub(crate) fn entity_of(outside: Outside) -> Option<Entity> {
     }
 }
 
-/// Counts a scheme of levels (`lang.md` 1.4) into `hasher`, and what it
-/// names into `named` in its order: its levels, and the global each mention
-/// it notes is of.
+/// Hashes a scheme of levels (`lang.md` 1.4) into `hasher` whole, by
+/// position: a level of the scheme, own or inner, by its place among them,
+/// and a level outside it into `named`, in its order, as an entity. Naming
+/// every level of the scheme made each statement's entities as many as its
+/// levels.
+///
+/// # Cost
+///
+/// Linear in the size of the scheme, with a binary search of the own and the
+/// inner levels at each level an edge, an alias or the mark names.
 fn hash_scheme(
     hasher: &mut Hasher,
     named: &mut Vec<Entity>,
@@ -193,24 +200,50 @@ fn hash_scheme(
         hasher.u8(0);
         return;
     };
+    // A level as its place in the scheme, or as an entity named outside it.
+    let mut level = |hasher: &mut Hasher, id: LevelId| {
+        if let Ok(place) = scheme.own.binary_search(&id) {
+            hasher.u8(0).u64(place as u64);
+        } else if let Ok(place) = scheme.inner.binary_search(&id) {
+            hasher.u8(1).u64(place as u64);
+        } else {
+            hasher.u8(2);
+            named.push(Entity::Level(id));
+        }
+    };
     hasher
         .u8(1)
         .u64(scheme.own.len() as u64)
-        .u64(scheme.edges.len() as u64);
-    named.extend(scheme.own.iter().map(|level| Entity::Level(*level)));
-    hasher.u64(scheme.kept.len() as u64);
-    named.extend(scheme.kept.iter().map(|level| Entity::Level(*level)));
-    for &(from, to, steps) in &scheme.edges {
-        hasher.u64(u64::from(steps));
-        named.push(Entity::Level(from));
-        named.push(Entity::Level(to));
-    }
-    // What an unfolding at a mention reads of the inner levels.
-    hasher
         .u64(scheme.inner.len() as u64)
-        .u8(u8::from(scheme.mark.is_some()))
-        .u64(scheme.within.len() as u64)
-        .u64(scheme.aliases.len() as u64);
+        .u64(scheme.kept.len() as u64);
+    for &kept in &scheme.kept {
+        level(hasher, kept);
+    }
+    match scheme.mark {
+        Some(mark) => {
+            hasher.u8(1);
+            level(hasher, mark);
+        }
+        None => {
+            hasher.u8(0);
+        }
+    }
+    for edges in [&scheme.edges, &scheme.within] {
+        hasher.u64(edges.len() as u64);
+        for &(from, to, steps) in edges {
+            hasher.u64(u64::from(steps));
+            level(hasher, from);
+            level(hasher, to);
+        }
+    }
+    hasher.u64(scheme.aliases.len() as u64);
+    for (path, stands) in &scheme.aliases {
+        hasher.u64(path.len() as u64);
+        for &on in path {
+            level(hasher, on);
+        }
+        level(hasher, *stands);
+    }
 }
 
 /// The text of a name of the run.
@@ -921,5 +954,46 @@ impl Run<'_, '_, '_> {
         }
         read_set::resume(was);
         (hasher.finish_hash(), std::rc::Rc::from(named))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lus_core::instance::Scheme;
+
+    /// The hash of `scheme` and the entities it names.
+    fn hashed(scheme: &Scheme) -> (Hash, Vec<Entity>) {
+        let mut hasher = Hasher::new("test scheme");
+        let mut named = Vec::new();
+        hash_scheme(&mut hasher, &mut named, Some(scheme));
+        (hasher.finish_hash(), named)
+    }
+
+    #[test]
+    fn two_schemes_that_differ_in_an_inner_edge_hash_apart() {
+        // Own levels 1 and 2 with the mark 2, inner levels 3 and 4, and a
+        // level 9 outside the scheme. The two differ in which inner level
+        // is above the own one, so the same counts.
+        let (own, mark, inner) = (
+            LevelId::new(1),
+            LevelId::new(2),
+            (LevelId::new(3), LevelId::new(4)),
+        );
+        let outside = LevelId::new(9);
+        let scheme = |above: LevelId| Scheme {
+            own: vec![own, mark],
+            edges: vec![(outside, own, 0)],
+            kept: vec![own],
+            inner: vec![inner.0, inner.1],
+            mark: Some(mark),
+            within: vec![(own, above, 1)],
+            aliases: Vec::new(),
+        };
+        let (one, named) = hashed(&scheme(inner.0));
+        let (other, _) = hashed(&scheme(inner.1));
+        assert_ne!(one, other);
+        // Only the level outside the scheme is named.
+        assert_eq!(named, vec![Entity::Level(outside)]);
     }
 }
