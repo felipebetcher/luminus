@@ -38,17 +38,14 @@ the archive.
   today. `std/` and `examples/` are evidence, never the whole argument.
   Reason from every use the language will have, in every scenario, before
   reading a count off the library.
-- `lus_kernel` checks again what `lus_core` checked, and is worth that only
-  while the two are written apart. Fix the kernel from `lang.md`, not from
-  the pass of `lus_core` it mirrors.
+- `lus_kernel` infers nothing. It checks the core terms and the certificates
+  the checker writes into them, and it searches and chooses nothing. Any code
+  may call the kernel; the kernel calls nothing above it: not the elaborator,
+  not the checker's passes, not `lus_decide`. `compiler.md` states what it
+  checks.
 - Write in English, in plain short sentences. Write only what the code cannot
   show.
 - Commits follow Conventional Commits: `docs(lang): ...`, `feat(std): ...`.
-- The code, its comments, its tests and fixtures, and every commit message
-  never mention the plan: no `docs/scratchpad`, `compiler.md`, milestone,
-  package, wave, round, review, orchestrator or agent. A comment says why in
-  terms of the language and the code, and cites `lang.md` by section when a
-  rule of the language is the reason.
 
 ## Working here
 
@@ -57,7 +54,5 @@ the archive.
 - Test the least that proves a change. While iterating, run the one test the
   change concerns, or `lus check` on one program. Run the suites the change
   can affect once, when the work is done; after a later fix, rerun only the
-  tests it touches. One run at a time, with `LUS_CACHE_DIR` set to a folder of
-  your own.
-- To tell an old failure from a new one, compare with the list of failures of
-  the base branch's last full run, not with a new run of the base.
+  tests it touches. Run one test suite at a time on the machine: a suite uses
+  every core, and a second one only doubles the memory.

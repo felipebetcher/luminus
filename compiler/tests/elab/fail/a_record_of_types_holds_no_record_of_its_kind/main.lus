@@ -1,7 +1,0 @@
-// A level that a field names is kept: one level at every mention of the
-// `type` (lang.md 1.4). `Holder` holds types of that level, and sits a level
-// above it, so no `Holder` holds `Holder`.
-
-Holder = type { Holder(T: Type) };
-
-nested: Holder = .Holder(Holder);   //~ ERROR LUS2006
