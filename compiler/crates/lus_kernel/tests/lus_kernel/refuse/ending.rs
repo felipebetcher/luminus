@@ -815,6 +815,12 @@ fn record_written(broken: bool, nested: bool) -> (Case, GlobalId) {
     let mut info = fx.info();
     set(&mut info.may_not_end, spin, true);
     set(&mut info.may_not_end, k, true);
+    // A named record that holds `spin` says so in the checker's table.
+    if nested {
+        let at = named.index() as usize;
+        info.holds_endless.resize(at + 1, 0);
+        info.holds_endless[at] = lus_core::check::HOLDS_ALL | lus_core::check::HOLDS_ENDING;
+    }
     (fx.case(info, k), named)
 }
 

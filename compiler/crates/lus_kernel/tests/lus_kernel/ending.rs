@@ -10,11 +10,12 @@ use lus_kernel::ending::{Cycles, check_declared, check_ending, check_former_endi
 use lus_kernel::{Kernel, Refusal, Why};
 
 /// The table entries a test gives: which globals may not end, which are
-/// erased.
+/// erased, which are records that hold what may not end.
 #[derive(Default)]
 struct Table {
     may_not_end: Vec<GlobalId>,
     erased: Vec<GlobalId>,
+    holds: Vec<GlobalId>,
 }
 
 /// The check of `id` among `globals`, in a program with the table given.
@@ -30,6 +31,13 @@ fn check(p: &Prelude, table: &Table, globals: &[GlobalId], id: GlobalId) -> Resu
     }
     for id in &table.erased {
         info.erased[id.index() as usize] = lus_core::check::Kind::Erased;
+    }
+    if !table.holds.is_empty() {
+        info.holds_endless = vec![0; count];
+    }
+    for id in &table.holds {
+        info.holds_endless[id.index() as usize] =
+            lus_core::check::HOLDS_ALL | lus_core::check::HOLDS_ENDING;
     }
     let mut kernel = Kernel::new(&p.b.store, &p.b.signature, &info);
     kernel.global = id;
@@ -1063,6 +1071,64 @@ fn a_mention_of_a_true_entry_makes_the_entry_true() {
     assert_eq!(check(&p, &both, &globals, id), Ok(()));
 }
 
+/// `r0 = (spin,)`, then `r1 = (r0,)` and so on, `depth` records each holding
+/// the one before; the globals, `spin` first.
+fn nested(p: &mut Prelude, depth: usize) -> Vec<GlobalId> {
+    let mut globals = vec![spin(p, Origin(21))];
+    let mut field_ty = p.nat_ty;
+    for level in 0..depth {
+        let binder = p.b.binder(Mark::Many, "inner", field_ty);
+        let ty = p.b.tuple_ty(&[binder]);
+        let held = p.b.add(Term::global(globals[level]));
+        let record = p.b.tuple(ty, &[held]);
+        globals.push(p.b.define(&format!("r{level}"), ty, record));
+        field_ty = ty;
+    }
+    globals
+}
+
+#[test]
+fn a_record_that_holds_what_may_not_end_says_so_however_deep() {
+    // A record a hundred deep holds `spin` as much as one record does: no
+    // depth bounds how far a mention of it reaches (`lang.md` 2.8).
+    let mut p = Prelude::new(false);
+    let globals = nested(&mut p, 100);
+    let records = globals[1..].to_vec();
+    let right = Table {
+        may_not_end: vec![globals[0]],
+        holds: records.clone(),
+        ..Table::default()
+    };
+    for &id in &records {
+        assert_eq!(check(&p, &right, &globals, id), Ok(()));
+    }
+    // An entry that says the deepest record holds nothing is refused, and
+    // so is one that says a record holds what it does not.
+    let last = *records.last().unwrap();
+    let forged = Table {
+        may_not_end: vec![globals[0]],
+        holds: records[..records.len() - 1].to_vec(),
+        ..Table::default()
+    };
+    assert_eq!(
+        why(check(&p, &forged, &globals, last)),
+        Some(Why::Ending(last))
+    );
+    let zero = p.b.ctor(p.zero);
+    let plain = p.b.define("plain", p.nat_ty, zero);
+    let mut all = globals.clone();
+    all.push(plain);
+    let claimed = Table {
+        may_not_end: vec![globals[0]],
+        holds: vec![plain],
+        ..Table::default()
+    };
+    assert_eq!(
+        why(check(&p, &claimed, &all, plain)),
+        Some(Why::Ending(plain))
+    );
+}
+
 #[test]
 fn an_entry_true_with_no_reason_is_refused() {
     let mut p = Prelude::new(false);
@@ -1157,6 +1223,7 @@ fn an_erased_definition_is_never_true() {
     let table = Table {
         may_not_end: vec![id],
         erased: vec![id],
+        ..Table::default()
     };
     assert_eq!(why(check(&p, &table, &[id], id)), Some(Why::Ending(id)));
 }

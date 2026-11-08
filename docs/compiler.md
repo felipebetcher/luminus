@@ -588,11 +588,14 @@ and `NoMask` read the formation of a type through one walk
 `valid` and `valid_proof` decide `Valid` and `Kept` and write their proofs,
 and `filled` writes the proofs of `Filled` (`lang.md` 3.1, 3.5).
 
-`CheckInfo` holds six tables: the class of each `Let` and of each loop
-state, the kind of each definition, what may not end, the positive
-parameters of each type former, and what each function refuses of the
-orders it gives, at each value of its keys. The kernel checks the kinds,
-what may not end and the positive parameters against its own reading, and
+`CheckInfo` holds seven tables: the class of each `Let` and of each loop
+state, the kind of each definition, what may not end, which definitions are
+records that hold what may not end, the positive parameters of each type
+former, and what each function refuses of the orders it gives, at each
+value of its keys. The two tables of what may not end are filled together,
+in one least fixpoint over each cycle, so no depth bounds how far a record
+is read. The kernel checks the kinds, both tables of what may not end and
+the positive parameters against its own reading, and
 the backend reads the kinds and what may not end. The classes are printed
 in the core that `lus dump` shows; the orders are read again by `order`
 alone, so that a function is walked once per values. The table of actions

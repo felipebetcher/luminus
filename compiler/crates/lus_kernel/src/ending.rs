@@ -658,8 +658,9 @@ fn code_only_at(table: &[Vec<bool>], ctor: CtorId, field: usize) -> bool {
 ///
 /// # Cost
 ///
-/// Follows the bodies of the globals `base` names, at most `MAX_HELD` of
-/// them, then reads one argument: constant per step.
+/// Follows the bodies of the globals `base` is an alias of, each once, then
+/// reads one argument: constant per step. A chain of aliases that comes back
+/// to a global it followed names no record.
 ///
 /// # Invariants
 ///
@@ -680,9 +681,10 @@ pub(crate) fn held_field<S: Terms>(
     field: u32,
 ) -> Option<TermId> {
     let mut at = base;
-    for _ in 0..MAX_HELD {
+    let mut followed: FxSet<GlobalId> = FxSet::default();
+    loop {
         match store.term(at)? {
-            Term::Global(id, ..) => at = signature.global(id)?.body()?,
+            Term::Global(id, ..) if followed.insert(id) => at = signature.global(id)?.body()?,
             Term::App(head, args) => {
                 let Some(Term::Ctor(ctor)) = store.term(head) else {
                     return None;
@@ -701,71 +703,67 @@ pub(crate) fn held_field<S: Terms>(
             _ => return None,
         }
     }
-    None
 }
 
 /// Whether the global is, through the bodies of globals, a constructor or a
 /// tuple that holds in a field the name of a definition that may not end, or
-/// another such record, named or written in the field (`lang.md` 2.8). With
-/// `code_only`, the table of the
-/// fields of each constructor that only code that runs calls, those fields
-/// are left out: where code has to end, nothing runs what they hold. Without
-/// it every field counts, as for the table of what may not end, since what
-/// mentions the record may run any field where code runs.
+/// another such record, named or written in the field (`lang.md` 2.8), as
+/// the checker's table has it. With `code_only`, the table of the fields of
+/// each constructor that only code that runs calls, those fields are left
+/// out: where code has to end, nothing runs what they hold. Without it every
+/// field counts, as for the table of what may not end, since what mentions
+/// the record may run any field where code runs.
+///
+/// The table is the checker's, and [`check_holds`] checks each entry against
+/// the body of its global.
 ///
 /// # Cost
 ///
-/// Linear in the records it reaches and their fields: each global and each
-/// record written in place is read once, through a set of those read. It
-/// reaches no record more than `MAX_HELD` fields deep. Nothing is kept from
-/// one call to the next: every caller pays it for every global it asks about.
-///
-/// # Invariants
-///
-/// Reads `table` as it stands, and writes nothing.
-///
-/// # Mirrors
-///
-/// [`lus_core::check::ends::holds_may_not_end`], a record that holds what may
-/// not end (`lang.md` 2.8).
+/// Constant: one read of the table.
 ///
 /// # Called by
 ///
 /// `crate::ending::endless`, `crate::ending::check_entry`, [`held_argument`].
-pub(crate) fn holds_endless<S: Terms>(
-    store: &S,
-    signature: &Signature,
-    table: &[bool],
+pub(crate) fn holds_endless(
+    info: &lus_core::check::CheckInfo,
     code_only: Option<&[Vec<bool>]>,
     id: GlobalId,
 ) -> bool {
-    // Most globals are no record, so the set is made only for one that is.
-    record_of(store, signature, id).is_some_and(|record| {
-        let mut seen_globals: FxSet<GlobalId> = FxSet::default();
-        seen_globals.insert(id);
-        record_endless(store, signature, table, code_only, record, seen_globals)
-    })
+    let bit = match code_only {
+        Some(_) => lus_core::check::HOLDS_ENDING,
+        None => lus_core::check::HOLDS_ALL,
+    };
+    holds_entry(info, id) & bit != 0
+}
+
+/// The bits of `id` in the checker's table of the records that hold what may
+/// not end, none past its end, with the read noted as one of the checker's
+/// answers.
+fn holds_entry(info: &lus_core::check::CheckInfo, id: GlobalId) -> u8 {
+    crate::note_info(id);
+    info.holds_endless
+        .get(id.index() as usize)
+        .copied()
+        .unwrap_or(0)
 }
 
 /// Whether the record `record`, a constructor applied or a tuple, holds in a
-/// field the name of a definition that may not end, or another such record,
-/// named or written there, as [`holds_endless`] reads it. `seen_globals` are
-/// the globals already read.
+/// field the name of a definition that may not end, or of a record that
+/// holds one as the checker's table has it, or such a record written there.
 fn record_endless<S: Terms>(
     store: &S,
     signature: &Signature,
-    table: &[bool],
+    info: &lus_core::check::CheckInfo,
     code_only: Option<&[Vec<bool>]>,
     record: TermId,
-    mut seen_globals: FxSet<GlobalId>,
 ) -> bool {
-    // Each global and each record written in place is read once, so a record
-    // shared by many fields, or reached again through a cycle of globals,
-    // costs one read. The depth of a record is how many fields lead to it.
+    // Each record written in place is read once, so a record shared by many
+    // fields costs one read. A record written in place is finite, so the
+    // walk ends; a named record is read off the table.
     let mut seen_records: FxSet<TermId> = FxSet::default();
-    let mut stack: Vec<(TermId, u32)> = vec![(record, 0)];
-    while let Some((at, depth)) = stack.pop() {
-        if depth >= MAX_HELD || !seen_records.insert(at) {
+    let mut stack: Vec<TermId> = vec![record];
+    while let Some(at) = stack.pop() {
+        if !seen_records.insert(at) {
             continue;
         }
         let (held, ctor): (&[TermId], _) = match store.term(at) {
@@ -777,7 +775,6 @@ fn record_endless<S: Terms>(
             _ => continue,
         };
         let params = ctor_params(store, signature, ctor);
-        let deeper = depth.saturating_add(1);
         for (place, &term) in held.iter().enumerate() {
             // A field only code that runs calls runs nothing where code has
             // to end.
@@ -792,18 +789,13 @@ fn record_endless<S: Terms>(
             }
             match store.term(term) {
                 Some(Term::Global(other, ..)) => {
-                    if entry(table, other) {
+                    if entry(&info.may_not_end, other) || holds_endless(info, code_only, other) {
                         return true;
-                    }
-                    if seen_globals.insert(other)
-                        && let Some(record) = record_of(store, signature, other)
-                    {
-                        stack.push((record, deeper));
                     }
                 }
                 // A record written in a field is held there as a named one
                 // is (`lang.md` 2.8).
-                _ if is_record(store, term) => stack.push((term, deeper)),
+                _ if is_record(store, term) => stack.push(term),
                 _ => {}
             }
         }
@@ -811,24 +803,71 @@ fn record_endless<S: Terms>(
     false
 }
 
-/// The record a global is, through the bodies of the globals it is an alias
-/// of: a constructor applied or a tuple.
-fn record_of<S: Terms>(store: &S, signature: &Signature, id: GlobalId) -> Option<TermId> {
-    let mut id = id;
-    for _ in 0..MAX_HELD {
-        // A function is no record, and that is all a function's body is
-        // read for here.
-        if signature.body_is_function(store, id)? {
-            return None;
-        }
-        let at = signature.global(id)?.body()?;
-        match store.term(at)? {
-            Term::Global(other, ..) => id = other,
-            _ if is_record(store, at) => return Some(at),
-            _ => return None,
+/// The entry of `id` in the table of the records that hold what may not end
+/// (`lang.md` 2.8), checked against its body: a body that is an alias of a
+/// global holds what that global holds, a record written there holds what
+/// [`record_endless`] finds in it, and any other body, a function's included,
+/// holds nothing. Each way of counting the fields is checked on its own.
+///
+/// An entry that says no where the body holds what may not end would let a
+/// mention of it pass where code has to end, so it is refused. An entry that
+/// says yes needs the body to hold something by the table: each entry is
+/// checked in its own turn, so the whole table is closed under the rule. A
+/// cycle of records that say yes of one another and hold nothing else only
+/// makes the kernel refuse more, as a mention of them is refused.
+///
+/// # Cost
+///
+/// For a body that is a record, two [`record_endless`]: linear in its fields
+/// and the records written in them. Constant otherwise.
+///
+/// # Mirrors
+///
+/// [`lus_core::check::ends::fill_may_not_end`], which fills the table
+/// (`lang.md` 2.8).
+///
+/// # Called by
+///
+/// [`check_ending`].
+fn check_holds<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Result<(), Refusal> {
+    let (store, signature, info) = (kernel.store, kernel.signature, kernel.info);
+    let given = holds_entry(info, id);
+    let mut found = 0;
+    let body = signature.global(id).and_then(|decl| decl.body());
+    if let Some(body) = body
+        && signature.body_is_function(store, id) == Some(false)
+    {
+        let ways = [
+            (None, lus_core::check::HOLDS_ALL),
+            (
+                Some(info.code_only.as_slice()),
+                lus_core::check::HOLDS_ENDING,
+            ),
+        ];
+        for (code_only, bit) in ways {
+            let holds = match store.term(body) {
+                Some(Term::Global(other, ..)) => holds_endless(info, code_only, other),
+                _ if is_record(store, body) => {
+                    record_endless(store, signature, info, code_only, body)
+                }
+                _ => false,
+            };
+            if holds {
+                found |= bit;
+            }
         }
     }
-    None
+    if found != given {
+        let origin = body
+            .and_then(|body| store.origin(body))
+            .unwrap_or(Origin::CHECKER);
+        return Err(Refusal {
+            origin,
+            global: id,
+            why: Why::Ending(id),
+        });
+    }
+    Ok(())
 }
 
 /// Whether the head of a call is a type former: a `type`, or a global whose
@@ -836,8 +875,7 @@ fn record_of<S: Terms>(store: &S, signature: &Signature, id: GlobalId) -> Option
 ///
 /// # Cost
 ///
-/// Walks the `Pi`s of the declared type of a global head, at most
-/// `MAX_HELD` of them.
+/// Walks the `Pi`s of the declared type of a global head, once each.
 ///
 /// # Mirrors
 ///
@@ -854,22 +892,17 @@ pub(crate) fn forms_a_type<S: Terms>(store: &S, signature: &Signature, head: Ter
             let Some(mut at) = signature.global(id).map(|decl| decl.ty) else {
                 return false;
             };
-            for _ in 0..MAX_HELD {
+            loop {
                 match store.term(at) {
                     Some(Term::Sort(..)) => return true,
                     Some(Term::Pi(_, body, _)) => at = body,
                     _ => return false,
                 }
             }
-            false
         }
         _ => false,
     }
 }
-
-/// How far a record is read through the globals that name it, and through
-/// the records it holds.
-const MAX_HELD: u32 = 64;
 
 /// True where a mention of the global `id` would let what may not end run
 /// where it must end: a definition that may not end, or a record that holds
@@ -884,13 +917,7 @@ const MAX_HELD: u32 = 64;
 /// [`mention_in`], [`projection_in`], [`held_name`].
 fn endless<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> bool {
     entry(&kernel.info.may_not_end, id)
-        || holds_endless(
-            kernel.store,
-            kernel.signature,
-            &kernel.info.may_not_end,
-            Some(&kernel.info.code_only),
-            id,
-        )
+        || holds_endless(kernel.info, Some(&kernel.info.code_only), id)
 }
 
 /// The number of parameters of a global, for its recursive calls: the binders
@@ -1117,7 +1144,8 @@ pub fn check_ending<S: Terms>(
     if let Some(body) = facts.body {
         check_recursion(kernel, cycles, id, body)?;
     }
-    check_entry(kernel, cycles, id, facts)
+    check_entry(kernel, cycles, id, facts)?;
+    check_holds(kernel, id)
 }
 
 /// The rules of recursion on what a global declares besides its body: the
@@ -1292,9 +1320,8 @@ fn declaration_rules<'a, S: Terms>(kernel: &'a Kernel<'a, S>, top: TermId) -> Ru
 ///
 /// # Cost
 ///
-/// The position and the table of what may not end are read; where the
-/// position must end, [`holds_endless`] follows the record `id` may be, at
-/// most `MAX_HELD` deep.
+/// The position and the tables of what may not end and of the records that
+/// hold it are read: constant.
 ///
 /// # Mirrors
 ///
@@ -1357,10 +1384,9 @@ pub fn projection_in<S: Terms>(
             && record_endless(
                 kernel.store,
                 kernel.signature,
-                &kernel.info.may_not_end,
+                kernel.info,
                 Some(&kernel.info.code_only),
                 held,
-                FxSet::default(),
             )
         {
             return Err(kernel.refuse(at, Why::Ending(kernel.global)));
@@ -1421,14 +1447,7 @@ pub fn held_name<S: Terms>(
 ///
 /// `crate::typing::app_type`.
 pub fn held_argument<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> bool {
-    !entry(&kernel.info.may_not_end, id)
-        && holds_endless(
-            kernel.store,
-            kernel.signature,
-            &kernel.info.may_not_end,
-            None,
-            id,
-        )
+    !entry(&kernel.info.may_not_end, id) && holds_endless(kernel.info, None, id)
 }
 
 /// A local function or loop where typing stands, at `at`: an `unbounded`
@@ -1519,17 +1538,10 @@ fn check_entry<S: Terms>(
         (!runs).then_some(info.code_only.as_slice())
     };
     let endless_in = |code_only: Option<&[Vec<bool>]>, id: GlobalId| {
-        entry(table, id) || holds_endless(kernel.store, kernel.signature, table, code_only, id)
+        entry(table, id) || holds_endless(info, code_only, id)
     };
     let record_in = |code_only: Option<&[Vec<bool>]>, record: TermId| {
-        record_endless(
-            kernel.store,
-            kernel.signature,
-            table,
-            code_only,
-            record,
-            FxSet::default(),
-        )
+        record_endless(kernel.store, kernel.signature, info, code_only, record)
     };
     let mine = code_only_in(id);
     let mut reason = own_reason(

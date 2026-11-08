@@ -1600,7 +1600,7 @@ impl<'a, 'r> Walk<'a, 'r> {
             // holds what it is given, a parameter of its type included
             // (`lang.md` 2.8).
             if let Some(Term::Global(id, ..)) = self.cx.store().term(*arg) {
-                let holds = holds_may_not_end(self.cx.store(), self.cx.signature(), self.info, id);
+                let holds = holds_may_not_end(self.info, id);
                 let endless = holds || global_may_not_end(self.info, id);
                 if (builds && endless) || (binder.key && scale != Class::Zero && holds) {
                     continue;
