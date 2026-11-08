@@ -1,0 +1,31 @@
+// A rule computes only in a definition declared after its lemma, and a
+// lemma whose proof reaches a definition declared after it, or one whose
+// body is not written yet, is no rule: through it the proof could rest on
+// the rule it proves (lang.md 1.5). Each lemma below would prove an
+// equation of an external that nothing states.
+
+external e: function (n: Natural) -> Natural;
+
+// `d` has no body yet where `l` is checked, and its body is proved by the
+// rule `l` would state.
+d: function (n: Natural) -> e(n) == 0;
+l = function (n: Natural) -> Computes(e(n), 0) { d(n) };   //~ ERROR LUS2051
+d = function (n: Natural) -> e(n) == 0 { .Reflexivity };   //~ ERROR LUS2001
+
+external f: function (n: Natural) -> Natural;
+
+// `m` is declared after `k`, so the rule would compute in it, and the proof
+// of `k` reaches `m` through `c`.
+c: function (n: Natural) -> f(n) == 0;
+k = function (n: Natural) -> Computes(f(n), 0) { c(n) };   //~ ERROR LUS2051
+m = function (n: Natural) -> f(n) == 0 { .Reflexivity };   //~ ERROR LUS2001
+c = function (n: Natural) -> f(n) == 0 { m(n) };
+
+external g: function (n: Natural) -> Natural;
+
+// The lemma is declared first and proved by `h`, whose body comes after
+// it and would be proved by the rule.
+j: function (n: Natural) -> Computes(g(n), 0);
+h: function (n: Natural) -> g(n) == 0;
+j = function (n: Natural) -> Computes(g(n), 0) { h(n) };   //~ ERROR LUS2051
+h = function (n: Natural) -> g(n) == 0 { .Reflexivity };   //~ ERROR LUS2001

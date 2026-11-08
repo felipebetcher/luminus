@@ -1004,8 +1004,12 @@ so each reading is a true equation. A rule does not fire in evaluation,
 which would loop on a rule such as commutativity; the readers that meet a
 call where it is stuck, conversion and the procedures of 3.1 and 3.2, read
 it by the rules. A rule
-holds after its lemma, once the lemma is checked, and is refused (LUS2051)
-unless it keeps conversion a decision:
+computes in a definition declared after its lemma, and in no other. A proof
+never rests on the rule it proves, through a forward declaration either: a
+lemma whose type or proof reaches, through the types and bodies of the
+definitions it names and the types it uses, a definition declared after it,
+or one whose body is not written yet, is refused (LUS2051). A rule is
+refused too unless it keeps conversion a decision:
 
 - it ends: `rhs` is below `lhs` in the recursive path order with multiset
   status whose precedence puts a definition above every one defined before

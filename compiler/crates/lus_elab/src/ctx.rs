@@ -7385,6 +7385,9 @@ impl<'s, 'r> Ctx<'s, 'r> {
         // counts them from its first: an edit somewhere else in the run then
         // leaves the numbers this one shows where they were.
         self.meta_base = self.cx.metas().count();
+        // A rule computes only in a definition declared after its lemma
+        // (`lang.md` 1.5).
+        self.cx.set_defining(definition.global);
         self.definitions.push(definition);
         // A cast that the definition before this one left waiting belongs to
         // that definition and is reported with it.
@@ -7420,6 +7423,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
     /// `crate::top::item_statement`.
     pub fn end_definition(&mut self) {
         self.definition = None;
+        self.cx.set_defining(None);
         self.free_work();
         // Outside a definition there is nothing to count from, so an unknown
         // is written with the number it really has.
@@ -7439,6 +7443,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             && let Some(definition) = self.definitions.get_mut(at as usize)
         {
             definition.global = Some(global);
+            self.cx.set_defining(Some(global));
         }
     }
 

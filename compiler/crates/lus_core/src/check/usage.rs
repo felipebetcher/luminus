@@ -324,6 +324,7 @@ pub fn check_global<'r>(
     // The body sees the constructors of its own module and the exported
     // ones (`lang.md` 2.9).
     let before = cx.set_here(cx.signature().module(id));
+    let defining = cx.set_defining(Some(id));
     // What the checker runs is compiled nowhere, so nothing in it is
     // chosen at compile time (`lang.md` 2.15).
     let checker = cx.signature().runs_in_checker(id);
@@ -331,6 +332,7 @@ pub fn check_global<'r>(
         Some(body) => check_typed(cx, levels, info, body, (Some(decl.ty), checker)),
         None => check_declared(cx, levels, info, (decl.ty, checker)),
     };
+    cx.set_defining(defining);
     cx.set_here(before);
     checked
 }

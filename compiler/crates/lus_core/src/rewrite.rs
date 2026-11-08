@@ -85,6 +85,79 @@ pub fn stated(signature: &Signature, store: &TermStore, id: GlobalId) -> Option<
     })
 }
 
+/// A global the lemma of a rule reaches, through its type, its body `body`
+/// and the types and bodies of what they name, that a proof of the rule may
+/// not rest on: one declared after the lemma, or a definition whose body is
+/// not written yet, which could name one (`lang.md` 1.5). A body set once
+/// stays, so what the lemma reaches now is all it ever reaches.
+///
+/// # Cost
+///
+/// One walk of each distinct term the lemma reaches, and of the parameters
+/// and constructors of each type it reaches; a set of what is seen.
+///
+/// # Mirrors
+///
+/// `lus_kernel::rewrite::reaches_after` checks the same, from `lang.md` 1.5.
+pub fn reached_after(
+    signature: &Signature,
+    store: &TermStore,
+    lemma: GlobalId,
+    body: TermId,
+) -> Result<Option<GlobalId>, crate::error::CoreError> {
+    use crate::ids::IdSet;
+    let decl = signature
+        .global(lemma)
+        .ok_or(crate::error::CoreError::BadId)?;
+    let mut todo = vec![decl.ty, body];
+    let mut seen: IdSet<TermId> = IdSet::default();
+    let mut globals: IdSet<GlobalId> = IdSet::default();
+    globals.insert(lemma);
+    let mut formers: IdSet<crate::ids::TypeConId> = IdSet::default();
+    let mut telescopes = Vec::new();
+    while let Some(term) = todo.pop() {
+        if !seen.insert(term) {
+            continue;
+        }
+        let node = store.term(term).ok_or(crate::error::CoreError::BadId)?;
+        let former = match node {
+            Term::Global(id, ..) if globals.insert(id) => {
+                let reached = signature.global(id).ok_or(crate::error::CoreError::BadId)?;
+                let body = reached.body();
+                if id.index() > lemma.index() || (reached.kind == GlobalKind::Def && body.is_none())
+                {
+                    return Ok(Some(id));
+                }
+                todo.push(reached.ty);
+                todo.extend(body);
+                None
+            }
+            Term::TypeCon(former) => Some(former),
+            Term::Ctor(ctor) => signature.ctor(ctor).map(|ctor| ctor.type_con),
+            _ => None,
+        };
+        if let Some(former) = former.filter(|former| formers.insert(*former))
+            && let Some(decl) = signature.type_con(former)
+        {
+            telescopes.extend([decl.params, decl.indices]);
+            for ctor in &decl.ctors {
+                if let Some(ctor) = signature.ctor(*ctor) {
+                    telescopes.push(ctor.fields);
+                    todo.extend(store.terms(ctor.result_indices));
+                }
+            }
+        }
+        for telescope in telescopes.drain(..) {
+            for binder in store.telescope(telescope).unwrap_or_default() {
+                todo.push(binder.ty);
+                todo.extend(binder.default);
+            }
+        }
+        crate::children::each_child(store, signature, node, &mut |child| todo.push(child.term))?;
+    }
+    Ok(None)
+}
+
 /// The global a term calls, where it is a call of one.
 fn head_of(store: &TermStore, term: TermId) -> Option<GlobalId> {
     match store.term(term)? {
