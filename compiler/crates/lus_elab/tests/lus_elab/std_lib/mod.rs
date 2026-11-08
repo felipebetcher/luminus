@@ -38,8 +38,12 @@ pub struct Out {
     /// What the kernel refuses of a run with no error, each as it prints.
     pub kernel: Vec<String>,
     /// For each definition of `main.lus` with a scheme of levels, its name
-    /// and how many levels a mention of it writes (`lang.md` 1.4).
+    /// and how many levels a mention of it writes besides its mark
+    /// (`lang.md` 1.4).
     pub own_levels: Vec<(String, usize)>,
+    /// For each definition of `main.lus` with a scheme of levels, its name
+    /// and how many inner levels it has, which a mention reads at its mark.
+    pub inner_levels: Vec<(String, usize)>,
     /// For each definition of `main.lus`, its name and how many mentions
     /// its type and its body write of another definition at that one's own
     /// levels: outside its statement a mention writes an instance
@@ -48,10 +52,19 @@ pub struct Out {
 }
 
 impl Out {
-    /// How many levels a mention of the definition `name` writes: none for
-    /// one with no scheme.
+    /// How many levels a mention of the definition `name` writes besides
+    /// its mark: none for one with no scheme.
     pub fn own_levels_of(&self, name: &str) -> usize {
         self.own_levels
+            .iter()
+            .find(|(found, _)| found == name)
+            .map_or(0, |(_, count)| *count)
+    }
+
+    /// How many inner levels the definition `name` has: none for one with
+    /// no scheme.
+    pub fn inner_levels_of(&self, name: &str) -> usize {
+        self.inner_levels
             .iter()
             .find(|(found, _)| found == name)
             .map_or(0, |(_, count)| *count)
@@ -149,7 +162,7 @@ fn run_over(beside: &[(&str, &str)], main: &str) -> Out {
             None => String::new(),
         };
         let main_module = session.module_by_name("main");
-        let own_levels = run
+        let schemes: Vec<(String, usize, usize)> = run
             .declared()
             .iter()
             .filter(|declared| Some(declared.module) == main_module)
@@ -158,9 +171,12 @@ fn run_over(beside: &[(&str, &str)], main: &str) -> Out {
                 let signature = run.ctx().cx().signature();
                 let scheme = signature.scheme(global)?;
                 let name = signature.global(global)?.name;
-                Some((run.ctx().text_of(name), scheme.own.len()))
+                let written = scheme.own.len() - usize::from(scheme.mark.is_some());
+                Some((run.ctx().text_of(name), written, scheme.inner.len()))
             })
             .collect();
+        let own_levels = schemes.iter().map(|(name, own, _)| (name.clone(), *own)).collect();
+        let inner_levels = schemes.into_iter().map(|(name, _, inner)| (name, inner)).collect();
         let at_own_levels = run
             .declared()
             .iter()
@@ -254,6 +270,7 @@ fn run_over(beside: &[(&str, &str)], main: &str) -> Out {
             dump,
             kernel,
             own_levels,
+            inner_levels,
             at_own_levels,
         }
     })

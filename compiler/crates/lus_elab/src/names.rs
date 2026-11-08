@@ -168,10 +168,12 @@ fn open_type<'r>(
         binders.extend_from_slice(found);
     }
     // The mention stands at levels of its own (`lang.md` 1.4).
-    let renamed = match ctx.cx().signature().former_scheme(type_con).cloned() {
+    let scheme = ctx.cx().signature().former_scheme(type_con).cloned();
+    let global = ctx.cx().signature().former_global(type_con);
+    let renamed = match &scheme {
         Some(scheme) => {
             let (_, levels) = ctx.core_mut();
-            lus_core::instance::mention(levels, &scheme, origin)?
+            lus_core::instance::mention(levels, scheme, global, origin)?
         }
         None => std::collections::BTreeMap::new(),
     };
@@ -180,9 +182,11 @@ fn open_type<'r>(
         let mut env = Env::empty();
         let mut args = Vec::with_capacity(binders.len());
         for binder in &binders {
-            let declared = match renamed.is_empty() {
-                true => binder.ty,
-                false => lus_core::instance::rename(ctx.cx_mut(), binder.ty, &renamed)?,
+            let declared = match &scheme {
+                Some(scheme) if !renamed.is_empty() => {
+                    lus_core::instance::rename_mention(ctx.cx_mut(), binder.ty, &renamed, scheme)?
+                }
+                _ => binder.ty,
             };
             let ty = ctx.eval_in(&env, declared)?;
             let (_, value) = ctx.fresh_meta(&ty, origin)?;

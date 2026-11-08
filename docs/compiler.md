@@ -492,7 +492,9 @@ makes, where an address is a symbol and not a number, and where `read` and
 (`lus_core::level`). The levels of the types the checker wrote in a body
 join the graph at the end of the statement that set it
 (`lus_core::check::written`), so they are part of what the statement made
-and an entry of it keeps them, each at its place.
+and an entry of it keeps them, each at its place. The graph also notes each
+mark and each inner level made at a mark (`lang.md` 1.4), and an entry keeps
+those its statement noted.
 
 ### 3.4 The core and its passes
 
@@ -639,7 +641,9 @@ What it checks, for each definition, in this order:
    whose key an order rests on (`order`, 2.15, 4.10).
 
 Then the universe levels, once, on a graph the kernel builds itself
-(`level`, 1.4). A type former that no definition is bound to is checked with
+(`level`, 1.4). It reads which levels an instance writes off the checker's
+scheme, as it reads the places of an instance, and every constraint off its
+own check. A type former that no definition is bound to is checked with
 the first definition that mentions it.
 
 Typing runs over every definition before the rest, and records what the

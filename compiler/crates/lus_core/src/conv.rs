@@ -605,9 +605,9 @@ struct Conversion<'a, 'r> {
     /// sub-values stand.
     under: Vec<Name>,
     /// The `a = b` that `Sort` against `Sort` met, in order, and the use that
-    /// made each, or `a <= b` where the last is true. They reach the graph
-    /// only through `flush`.
-    pending: Vec<(LevelId, LevelId, Origin, bool)>,
+    /// made each, or `a <= b`, or two marks of mentions found to be one term.
+    /// They reach the graph only through `flush`.
+    pending: Vec<(LevelId, LevelId, Origin, Gathered)>,
     /// True where the left side stands where the right side is expected, so
     /// that a sort on the left may be at a lower level (`lang.md` 1.4): at the
     /// top of a comparison [`convert_against`] makes, and in the result of a
@@ -643,6 +643,18 @@ struct Conversion<'a, 'r> {
 
 /// Two glued calls by their identity, and the depth they stand at.
 type SameKey = (Identity, Identity, Lvl);
+
+/// What a pair of levels a comparison gathered asks of the level graph.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Gathered {
+    /// The two levels are one.
+    Equal,
+    /// The first is at most the second.
+    Below,
+    /// The two levels mark two mentions found to be one term, whose inner
+    /// levels are then one (`lang.md` 1.4).
+    Marks,
+}
 
 /// How far `pending` and `found` reached at a point of the run, so that what
 /// came after it can be taken back.
@@ -1899,8 +1911,18 @@ impl<'r> Conversion<'_, 'r> {
         self.pending.extend(
             apart
                 .into_iter()
-                .map(|(one, other)| (one, other, origin, false)),
+                .map(|(one, other)| (one, other, origin, Gathered::Equal)),
         );
+        // The inner levels each reads are one where the two are one term.
+        let scheme = self.cx.signature().scheme(left);
+        if let Some(place) = scheme
+            .and_then(|scheme| scheme.mark.and_then(|mark| scheme.own.binary_search(&mark).ok()))
+            && let (Some(&one), Some(&other)) =
+                (left_levels.as_slice().get(place), right_levels.as_slice().get(place))
+            && one != other
+        {
+            self.pending.push((one, other, origin, Gathered::Marks));
+        }
         true
     }
 
@@ -1935,17 +1957,31 @@ impl<'r> Conversion<'_, 'r> {
         self.pending.extend(
             pairs
                 .into_iter()
-                .map(|(one, other)| (one, other, origin, false)),
+                .map(|(one, other)| (one, other, origin, Gathered::Equal)),
         );
+        // The inner levels each reads are one where the two are one type.
+        if let Some(place) = scheme.mark.and_then(|mark| scheme.own.binary_search(&mark).ok())
+            && let (Some(&one), Some(&other)) = (left.as_slice().get(place), right.as_slice().get(place))
+            && one != other
+        {
+            self.pending.push((one, other, origin, Gathered::Marks));
+        }
     }
 
     /// Writes every level equality the comparison gathered, in the order they
     /// were met. Only an answer of `Equal` does this.
     fn flush(&mut self) -> Result<(), CoreError> {
-        for (left, right, origin, below) in std::mem::take(&mut self.pending) {
-            match below {
-                true => self.levels.add_le(left, right, origin)?,
-                false => self.levels.add_eq(left, right, origin)?,
+        for (left, right, origin, gathered) in std::mem::take(&mut self.pending) {
+            if gathered == Gathered::Marks {
+                self.levels.link_marks(self.cx, left, right, origin)?;
+                continue;
+            }
+            // An inner level is a level of the graph once it is asked for.
+            let left = self.levels.resolve(self.cx, left)?;
+            let right = self.levels.resolve(self.cx, right)?;
+            match gathered {
+                Gathered::Below => self.levels.add_le(left, right, origin)?,
+                _ => self.levels.add_eq(left, right, origin)?,
             }
         }
         Ok(())
@@ -2509,7 +2545,11 @@ impl<'r> Conversion<'_, 'r> {
             // by `class::fits`, never by conversion (`lang.md` 1.4).
             (Value::Sort(left_level, _), Value::Sort(right_level, _)) => {
                 if left_level != right_level {
-                    let pair = (*left_level, *right_level, at.origin, self.cumulative);
+                    let gathered = match self.cumulative {
+                        true => Gathered::Below,
+                        false => Gathered::Equal,
+                    };
+                    let pair = (*left_level, *right_level, at.origin, gathered);
                     self.pending.push(pair);
                 }
                 Ok(Conv::Equal)
@@ -3690,9 +3730,9 @@ mod tests {
         let edges: Vec<_> = levels
             .edges()
             .iter()
-            .map(|edge| (edge.from, edge.to, edge.strict))
+            .map(|edge| (edge.from, edge.to, edge.steps))
             .collect();
-        assert_eq!(edges, vec![(found, expected, false)]);
+        assert_eq!(edges, vec![(found, expected, 0)]);
     }
 
     #[test]

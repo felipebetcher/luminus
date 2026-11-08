@@ -20,7 +20,8 @@ use crate::error::{CoreError, MAX_DEPTH};
 use crate::float::{FloatOp, Precision};
 use crate::ids::TypeConId;
 use crate::ids::{CtorId, DecidedId, FixId, GlobalId, Lvl, Mark, MatchId, MetaId, Name};
-use crate::ids::{IdMap, Ix, TelescopeId, TermId};
+use crate::ids::{IdMap, Ix, LevelId, TelescopeId, TermId};
+use std::collections::BTreeMap;
 use crate::integer::{IntegerType, Named, Operation, Width, literal_of};
 use crate::library::{Found, Known};
 use crate::meta::MetaStore;
@@ -556,9 +557,47 @@ pub struct Cx<'r> {
     apart: RefCell<crate::conv::Apart>,
     /// The work of the decisions of holes, counted.
     decisions: Decisions,
+    /// The inner levels named so far (`lang.md` 1.4).
+    inners: RefCell<Inners>,
+}
+
+/// The inner levels named so far: a level a definition's body names, read at
+/// the mention a level marks, one name for each pair (`lang.md` 1.4). The
+/// names are made while a body is read, which only reads the store, so they
+/// are kept here; the level graph gives each its level of the graph.
+#[derive(Clone, Default)]
+pub struct Inners {
+    /// The pair of each name: the level the body names, and the mark.
+    pairs: Vec<(LevelId, LevelId)>,
+    /// The name of each pair.
+    names: BTreeMap<(LevelId, LevelId), LevelId>,
 }
 
 impl<'r> Cx<'r> {
+    /// The level the body of a definition names as `level`, read at the
+    /// mention that `mark` marks: the same for the same pair (`lang.md` 1.4).
+    ///
+    /// # Cost
+    ///
+    /// One lookup; the first time, one push and one insert.
+    pub fn inner_level(&self, level: LevelId, mark: LevelId) -> LevelId {
+        let mut inners = self.inners.borrow_mut();
+        if let Some(&name) = inners.names.get(&(level, mark)) {
+            return name;
+        }
+        let name = LevelId::inner(crate::count(inners.pairs.len()));
+        inners.pairs.push((level, mark));
+        inners.names.insert((level, mark), name);
+        name
+    }
+
+    /// The level of the body and the mark an inner level names, for a level
+    /// that is one.
+    pub fn inner_parts(&self, level: LevelId) -> Option<(LevelId, LevelId)> {
+        let at = level.inner_index()?;
+        self.inners.borrow().pairs.get(at as usize).copied()
+    }
+
     /// A context over what a run has built so far, making its values in
     /// `region`.
     ///
@@ -602,6 +641,7 @@ impl<'r> Cx<'r> {
             quoted: crate::quote::Quoted::default(),
             apart: RefCell::new(crate::conv::Apart::default()),
             decisions: Decisions::default(),
+            inners: RefCell::new(Inners::default()),
         }
     }
 
@@ -740,6 +780,7 @@ impl<'r> Cx<'r> {
             quoted: crate::quote::Quoted::default(),
             apart: RefCell::new(crate::conv::Apart::default()),
             decisions: self.decisions,
+            inners: self.inners,
         }
     }
 
@@ -1884,7 +1925,7 @@ pub fn eval_at<'r>(
             let values = eval_list(cx, env, cx.store.terms(args), next)?;
             Ok(Value::Flex(id, Spine::one(Elim::Scope(values))))
         }
-        Term::Sort(level, class) => Ok(Value::Sort(env.stands_at(level), class)),
+        Term::Sort(level, class) => Ok(Value::Sort(env.stands_at(cx, level), class)),
         Term::Pi(telescope, body, class) => Ok(Value::Pi(
             Closure {
                 env: *env,
@@ -2567,14 +2608,14 @@ pub(crate) fn former_levels<'r>(
 ///
 /// # Called by
 ///
-/// `crate::check::typing::project_type`, `crate::check::typing::ctor_branch`,
-/// `lus_elab` where it reads a field of a value.
+/// [`crate::check::typing::field_type_at`], `crate::check::typing::ctor_branch`,
+/// `lus_elab::inductive::apply_constructor`.
 pub fn former_env<'r>(cx: &Cx<'r>, id: crate::ids::TypeConId, levels: Levels<'r>) -> Env<'r> {
     if levels.is_empty() {
         return Env::empty();
     }
     match cx.signature.former_scheme(id) {
-        Some(scheme) => Env::at_levels(cx.region, &scheme.own, levels),
+        Some(scheme) => Env::at_levels(cx.region, &scheme.own, levels, &scheme.inner, scheme.mark),
         None => Env::empty(),
     }
 }
@@ -2594,15 +2635,15 @@ fn instance_levels<'r>(
         let Some(own) = own else {
             return Ok(Levels::empty());
         };
-        if own.iter().all(|&level| env.stands_at(level) == level) {
+        if own.iter().all(|&level| env.stands_at(cx, level) == level) {
             return Ok(Levels::empty());
         }
-        return Ok(cx.region.run(own.iter().map(|&level| env.stands_at(level))));
+        return Ok(cx.region.run(own.iter().map(|&level| env.stands_at(cx, level))));
     }
     let mut levels = Vec::with_capacity(written.len() as usize);
     for &sort in cx.store.terms(written) {
         match cx.store.term(sort) {
-            Some(Term::Sort(level, _)) => levels.push(env.stands_at(level)),
+            Some(Term::Sort(level, _)) => levels.push(env.stands_at(cx, level)),
             _ => return Err(CoreError::Malformed),
         }
     }
@@ -2618,7 +2659,9 @@ fn instance_levels<'r>(
 /// Nothing for its own levels; otherwise [`Env::at_levels`].
 pub(crate) fn levels_env<'r>(cx: &Cx<'r>, id: GlobalId, levels: Levels<'r>) -> Env<'r> {
     match cx.signature.scheme(id) {
-        Some(scheme) if !levels.is_empty() => Env::at_levels(cx.region, &scheme.own, levels),
+        Some(scheme) if !levels.is_empty() => {
+            Env::at_levels(cx.region, &scheme.own, levels, &scheme.inner, scheme.mark)
+        }
         _ => Env::empty(),
     }
 }

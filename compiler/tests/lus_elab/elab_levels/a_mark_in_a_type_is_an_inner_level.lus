@@ -1,0 +1,15 @@
+// `Twice` names levels in its body that its type does not: it has inner
+// levels, so each mention of it writes a mark.
+Twice = function (A: Type) -> Type {
+    same: Type == Type = .Reflexivity;
+    (first: A, second: A)
+};
+
+// The type of `keep` mentions `Twice` twice. The two marks name mentions,
+// not sizes: they are inner levels of `keep`, and a mention of `keep`
+// writes none of them.
+keep = function (pair: Twice(u64)) -> Twice(u64) {
+    pair
+};
+
+kept = constant keep(pair = (first = 1, second = 2));

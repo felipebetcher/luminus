@@ -382,7 +382,7 @@ pub fn type_of_at<'r>(
                 return eval_at(cx, &env, ty, next);
             }
             let scheme = cx.signature().mention_scheme(id).cloned();
-            let ty = at_mention(cx, levels, scheme.as_ref(), ty, term)?;
+            let ty = at_mention(cx, levels, (id, scheme.as_ref()), ty, term)?;
             eval_at(cx, &Env::empty(), ty, next)
         }
         Term::TypeCon(id, ..) => type_con_type(cx, levels, id, term, next),
@@ -908,7 +908,7 @@ fn lam_result<'r>(
 fn at_mention<'r>(
     cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    scheme: Option<&crate::instance::Scheme>,
+    (global, scheme): (GlobalId, Option<&crate::instance::Scheme>),
     ty: TermId,
     at: TermId,
 ) -> Result<TermId, CoreError> {
@@ -916,8 +916,8 @@ fn at_mention<'r>(
         return Ok(ty);
     };
     let origin = cx.store().origin(at).unwrap_or(Origin::CHECKER);
-    let renamed = crate::instance::mention(levels, scheme, origin)?;
-    crate::instance::rename(cx, ty, &renamed)
+    let renamed = crate::instance::mention(levels, scheme, Some(global), origin)?;
+    crate::instance::rename_mention(cx, ty, &renamed, scheme)
 }
 
 /// The type of an inductive type former: a `Pi` over its parameters and then
@@ -978,8 +978,9 @@ fn at_former<'r>(
     };
     let written = crate::eval::former_levels(cx, &Env::empty(), id, written)?;
     let origin = cx.store().origin(at).unwrap_or(Origin::CHECKER);
-    let renamed = crate::instance::former_mention(levels, &scheme, written.as_slice(), origin)?;
-    crate::instance::rename(cx, ty, &renamed)
+    let global = cx.signature().former_global(id);
+    let renamed = crate::instance::former_mention(levels, &scheme, global, written.as_slice(), origin)?;
+    crate::instance::rename_mention(cx, ty, &renamed, &scheme)
 }
 
 /// The type of a constructor: a `Pi` over the parameters of its type, erased

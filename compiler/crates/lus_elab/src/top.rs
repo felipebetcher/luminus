@@ -914,6 +914,7 @@ fn attempts_short<'r>(
         let short = run.ctx.errors_short();
         run.ctx.set_fuelled(fuelled);
         let first_term = run.ctx.cx().store().term_count();
+        run.ctx.levels_mut().begin_statement();
         let window = crate::generalize::Window::open(&run.ctx);
         let outcome = once(run, attempt);
         // The fuels an entry gave were not those of a body that holds: the
@@ -2305,7 +2306,7 @@ fn universe_cycle<'r>(run: &mut Elaboration<'_, 'r>) {
             None => String::new(),
         };
         let loc = run.ctx.loc(edge.origin);
-        let step = if edge.strict {
+        let step = if edge.steps > 0 {
             format!("`{name}` needs a level above this one")
         } else {
             format!("`{name}` needs a level at least this high")

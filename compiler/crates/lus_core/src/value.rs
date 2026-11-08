@@ -952,6 +952,12 @@ struct Node<'r> {
 struct Renaming<'r> {
     own: Thin<'r, LevelId>,
     to: Levels<'r>,
+    /// The inner levels of the definition, sorted, each read as the inner
+    /// level the mark of the mention names.
+    inner: Thin<'r, LevelId>,
+    /// The level that marks the mention, where the definition has inner
+    /// levels.
+    mark: Option<LevelId>,
 }
 
 /// What one block holds.
@@ -1172,21 +1178,35 @@ impl<'r> Env<'r> {
     /// The environment of no value in which a sort at an own level of a
     /// global, one of `own`, sorted, stands at the level of `to` at its
     /// place, as in the body and the type of the global at that instance
-    /// (`lang.md` 1.4). An empty instance is the global at its own levels,
+    /// (`lang.md` 1.4); a sort at one of its inner levels `inner`, sorted,
+    /// stands at the inner level that the level `mark`, an own level, stands
+    /// at there names. An empty instance is the global at its own levels,
     /// and gives the empty environment.
     ///
     /// # Cost
     ///
-    /// A copy of `own` into the region and one node, which holds no value:
-    /// a tree of no value at the end of the list, which no walk to a value
-    /// goes into.
-    pub fn at_levels(region: &'r Region, own: &[LevelId], to: Levels<'r>) -> Env<'r> {
+    /// A copy of `own` and `inner` into the region and one node, which holds
+    /// no value: a tree of no value at the end of the list, which no walk to
+    /// a value goes into.
+    pub fn at_levels(
+        region: &'r Region,
+        own: &[LevelId],
+        to: Levels<'r>,
+        inner: &[LevelId],
+        mark: Option<LevelId>,
+    ) -> Env<'r> {
         if to.is_empty() {
             return Env::empty();
         }
+        let mark = mark.and_then(|mark| {
+            let at = own.binary_search(&mark).ok()?;
+            to.as_slice().get(at).copied()
+        });
         let renaming = Renaming {
             own: region.run_of(own),
             to,
+            inner: region.run_of(inner),
+            mark,
         };
         Env(Some(region.alloc(Node {
             held: Held::Many(Thin::empty()),
@@ -1207,14 +1227,19 @@ impl<'r> Env<'r> {
     ///
     /// A binary search of the own levels of the instance it reads, when it
     /// reads one.
-    pub fn stands_at(&self, level: LevelId) -> LevelId {
+    pub fn stands_at(&self, cx: &crate::eval::Cx<'r>, level: LevelId) -> LevelId {
         let Some(renaming) = self.first().and_then(|first| first.levels) else {
             return level;
         };
         let renaming = renaming.get();
-        match renaming.own.as_slice().binary_search(&level) {
-            Ok(at) => renaming.to.as_slice().get(at).copied().unwrap_or(level),
-            Err(_) => level,
+        if let Ok(at) = renaming.own.as_slice().binary_search(&level) {
+            return renaming.to.as_slice().get(at).copied().unwrap_or(level);
+        }
+        match renaming.mark {
+            Some(mark) if renaming.inner.as_slice().binary_search(&level).is_ok() => {
+                cx.inner_level(level, mark)
+            }
+            _ => level,
         }
     }
 

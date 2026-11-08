@@ -2167,14 +2167,14 @@ impl<'s, 'r> Ctx<'s, 'r> {
 
     /// The level of a function type or a tuple type whose parts were each put
     /// at most at `level`, by the constraints from `first_edge` on: the
-    /// greatest of the levels of its parts (`lang.md` 1.4), made equal to
-    /// `level`. Where a constraint puts anything else above or below `level`,
+    /// greatest of the levels of its parts (`lang.md` 1.4), with `level` at
+    /// most it. Where a constraint puts anything else above or below `level`,
     /// `level` itself.
     ///
     /// # Cost
     ///
     /// A read of the constraints from `first_edge` on, and one
-    /// [`LevelGraph::max`].
+    /// [`LevelGraph::above`].
     pub fn greatest_below(
         &mut self,
         level: LevelId,
@@ -2189,12 +2189,12 @@ impl<'s, 'r> Ctx<'s, 'r> {
             .unwrap_or(&[])
         {
             match (edge.from == level, edge.to == level) {
-                (false, true) if !edge.strict => parts.push(edge.from),
+                (false, true) if edge.steps == 0 => parts.push((edge.from, 0)),
                 (false, false) => {}
                 _ => return Ok(level),
             }
         }
-        let greatest = self.levels.max(&parts, origin)?;
+        let greatest = self.levels.above(&parts, origin)?;
         if greatest != level {
             self.levels.add_le(level, greatest, origin)?;
         }
@@ -2209,6 +2209,8 @@ impl<'s, 'r> Ctx<'s, 'r> {
     /// One edge added to the level graph; the cycle is looked for at the end of
     /// the run ([`lus_core::level::LevelGraph::add_le`]).
     pub fn level_le(&mut self, a: LevelId, b: LevelId, origin: Origin) -> Elab<'r, ()> {
+        let a = self.levels.resolve(&self.cx, a)?;
+        let b = self.levels.resolve(&self.cx, b)?;
         self.levels.add_le(a, b, origin)?;
         Ok(())
     }
@@ -2221,6 +2223,8 @@ impl<'s, 'r> Ctx<'s, 'r> {
     /// One edge added to the level graph; the cycle is looked for at the end of
     /// the run ([`lus_core::level::LevelGraph::add_lt`]).
     pub fn level_lt(&mut self, a: LevelId, b: LevelId, origin: Origin) -> Elab<'r, ()> {
+        let a = self.levels.resolve(&self.cx, a)?;
+        let b = self.levels.resolve(&self.cx, b)?;
         self.levels.add_lt(a, b, origin)?;
         Ok(())
     }
@@ -7027,7 +7031,12 @@ impl<'s, 'r> Ctx<'s, 'r> {
         let declared = self.cx.signature().global_count() < globals_before
             || self.cx.signature().type_con_count() < type_cons_before;
         self.cx.metas_mut().rewind(metas);
-        self.levels.rewind(levels);
+        // A term kept past the rewind may name a level made since, as the
+        // instance of a mention: the levels stay with the terms, and so do
+        // their constraints, which only ever refuse more.
+        if !keep_terms {
+            self.levels.rewind(levels);
+        }
         // A term or an unknown that what is kept names is handed out again,
         // but for what was read before the checkpoint.
         self.hole_reads.go_back(binder_types);

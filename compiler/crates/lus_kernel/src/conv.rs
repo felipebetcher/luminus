@@ -187,6 +187,7 @@ fn converts_here<S: Terms>(
         for (one, other) in found {
             kernel.levels.at_most(one, other, global, place);
             kernel.levels.at_most(other, one, global, place);
+            kernel.levels.made_one(one, other, global, place);
         }
     }
     answer
@@ -243,6 +244,7 @@ pub(crate) fn fits_in<S: Terms>(
             for (one, other) in found {
                 kernel.levels.at_most(one, other, global, place);
                 kernel.levels.at_most(other, one, global, place);
+                kernel.levels.made_one(one, other, global, place);
             }
         }
         for (lower, upper) in below {
@@ -1048,9 +1050,31 @@ fn one_definition<S: Terms>(
         }
     };
     let (left, right) = (own(kernel, mine), own(kernel, theirs));
+    // Only the levels its body names tell two mentions of a definition
+    // apart: elsewhere the two bodies are one (`lang.md` 1.4).
+    let told: Option<BTreeSet<lus_core::ids::LevelId>> =
+        kernel.levels.told_apart(one).cloned().or_else(|| {
+            kernel
+                .signature
+                .instance_scheme(one)
+                .map(|scheme| scheme.kept.iter().copied().collect())
+        });
+    let places = eval::places(kernel, one).unwrap_or_default();
+    // The mark is one where the two are one term: their inner levels are
+    // then one (`lang.md` 1.4).
+    let mark = kernel.levels.within(one).and_then(|within| within.mark);
     let levels: Vec<_> = left
         .into_iter()
         .zip(right)
+        .enumerate()
+        .filter(|(place, _)| {
+            told.as_ref().is_none_or(|told| {
+                places
+                    .get(*place)
+                    .is_none_or(|level| told.contains(level) || Some(*level) == mark)
+            })
+        })
+        .map(|(_, pair)| pair)
         .filter(|(mine, theirs)| mine != theirs)
         .collect();
     if levels.is_empty() {
@@ -1090,9 +1114,16 @@ fn same_kept<S: Terms>(
                 .map(|scheme| scheme.kept.iter().copied().collect())
         })
         .unwrap_or_default();
+    // The mark is one where the two are one type: their inner levels are
+    // then one (`lang.md` 1.4).
+    let mark = kernel
+        .signature
+        .former_global(id)
+        .and_then(|global| kernel.levels.within(global))
+        .and_then(|within| within.mark);
     let mut pairs = Vec::new();
     for (place, &level) in places.iter().enumerate() {
-        if !kept.contains(&level) {
+        if !kept.contains(&level) && Some(level) != mark {
             continue;
         }
         let mut node = |instance: &Instance| match instance {
@@ -2460,7 +2491,7 @@ mod tests {
         assert_eq!(conv(&mut kernel, Lvl(0), &left, &right), Ok(true));
         let found = kernel.levels.constraints();
         assert_eq!(found.len(), 2);
-        assert!(found.iter().all(|constraint| !constraint.strict));
+        assert!(found.iter().all(|constraint| constraint.steps == 0));
     }
 
     #[test]

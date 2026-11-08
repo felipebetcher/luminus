@@ -37,13 +37,16 @@ fn a_lemma_writes_no_level_its_body_alone_names() {
         "a_lemma_writes_no_level_its_body_alone_names"
     ));
     clean(&out);
-    // A definition that unfolds is read at the levels of its body too.
-    assert!(out.own_levels_of("kept") > 0, "{:?}", out.own_levels);
+    // A definition that unfolds reads the levels only its body names at the
+    // mark of each mention.
+    assert!(out.inner_levels_of("kept") > 0, "{:?}", out.inner_levels);
+    assert_eq!(out.own_levels_of("kept"), 0, "{:?}", out.own_levels);
     assert_eq!(
-        out.own_levels_of("proved"),
-        out.own_levels_of("plain"),
-        "{:?}",
-        out.own_levels
+        (out.own_levels_of("proved"), out.inner_levels_of("proved")),
+        (out.own_levels_of("plain"), out.inner_levels_of("plain")),
+        "{:?} {:?}",
+        out.own_levels,
+        out.inner_levels
     );
 }
 
@@ -107,6 +110,24 @@ fn a_solution_names_a_definition_at_the_levels_it_stands_at() {
         "{:?}",
         out.at_own_levels
     );
+}
+
+#[test]
+fn a_mark_in_a_type_is_an_inner_level() {
+    let out = std_lib::run(&lus_testkit::program!(
+        "a_mark_in_a_type_is_an_inner_level"
+    ));
+    clean(&out);
+    assert!(out.inner_levels_of("Twice") > 0, "{:?}", out.inner_levels);
+    assert!(out.inner_levels_of("keep") >= 2, "{:?}", out.inner_levels);
+}
+
+#[test]
+fn a_record_of_types_holds_a_record_of_its_kind_below_it() {
+    let out = std_lib::run(&lus_testkit::program!(
+        "a_record_of_types_holds_a_record_of_its_kind_below_it"
+    ));
+    clean(&out);
 }
 
 #[test]

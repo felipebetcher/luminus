@@ -996,13 +996,18 @@ fn match_walk<'r>(
     // A content the branches leave may be a `match` that a `match` inside
     // a branch left (`lang.md` 2.6), and the type a local leaves with may
     // be read off its term: what the walk found of them outlives the walk.
-    ctx.rewind(checkpoint);
     // A walk that failed says nothing: the `match` is elaborated where it
     // stands, and gives its error there.
     let found = match made.is_ok() {
         true => found,
         false => None,
     };
+    // What the walk found may name the instance of a mention it wrote: what
+    // it stands on stays.
+    if found.is_some() {
+        ctx.note_kept_terms();
+    }
+    ctx.rewind(checkpoint);
     Ok(Walked {
         carried: carried?,
         found,
@@ -1045,6 +1050,9 @@ fn left_types<'r>(
             Some(ty) => one.ty = ty,
             None => return Err(type_names_the_branch(ctx, block, one)),
         }
+        // The type outlives the walk, and may name the instance of a mention
+        // the walk wrote: what it stands on stays.
+        ctx.note_kept_terms();
     }
     Ok(carried)
 }

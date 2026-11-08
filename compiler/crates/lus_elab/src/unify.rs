@@ -1555,6 +1555,8 @@ fn owe_levels<'r>(
         };
         let found = lus_core::check::written::level_of_type(cx, levels, term, origin, &outer)?;
         if let Some(found) = found {
+            let found = levels.resolve(cx, found)?;
+            let declared = levels.resolve(cx, declared)?;
             levels.add_le(found, declared, origin)?;
         }
     }

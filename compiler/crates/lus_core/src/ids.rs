@@ -71,6 +71,26 @@ define_id! {
     FormId,
 }
 
+/// Where the ids of inner levels begin. A level at or past it is no level of
+/// the graph: it is a level a definition's body names, read at the mention a
+/// level marks (`lang.md` 1.4), named by [`crate::eval::Cx::inner_level`].
+/// A graph never makes this many levels, and no term the checker keeps names
+/// one.
+pub const INNER_BASE: u32 = 1 << 30;
+
+impl LevelId {
+    /// The inner level at `index` among those named.
+    pub fn inner(index: u32) -> LevelId {
+        LevelId::new(INNER_BASE.saturating_add(index))
+    }
+
+    /// The place of an inner level among those named, for a level that is
+    /// one.
+    pub fn inner_index(self) -> Option<u32> {
+        self.index().checked_sub(INNER_BASE)
+    }
+}
+
 /// A map of ids from one numbering to another: from the ids of a run to
 /// those a kept record is written in, or back into another run. A record
 /// that names an id the map does not reach cannot be moved, and `None`

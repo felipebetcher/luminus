@@ -1,0 +1,7 @@
+// A level that a field names is kept, and each mention of the `type` stands
+// at levels of its own (lang.md 1.4): the `Holder` held is at a level below
+// the one that holds it.
+
+Holder = type { Holder(T: Type) };
+
+nested: Holder = .Holder(Holder);

@@ -1376,8 +1376,8 @@ pub fn mention_type<'r>(
         .ok_or(CoreError::BadId)?
         .ty;
     let (cx, levels) = ctx.core_mut();
-    let renamed = lus_core::instance::mention(levels, &scheme, origin)?;
-    let ty = lus_core::instance::rename(cx, ty, &renamed)?;
+    let renamed = lus_core::instance::mention(levels, &scheme, Some(global), origin)?;
+    let ty = lus_core::instance::rename_mention(cx, ty, &renamed, &scheme)?;
     ctx.eval_in(&Env::empty(), ty)
 }
 

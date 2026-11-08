@@ -678,14 +678,15 @@ position that runs or is tracked is reported at the mention (LUS4002).
 
 `Type` has levels, inferred by the checker and never written. Each `Type`
 in the source stands for a level the checker does not know yet, and
-checking collects constraints between levels. `a < b` comes from a `Type`
-at level `a` used as a value of a `Type` at level `b`: a `Type` that
-mentions `Type` lives one level up. `a <= b` comes from
-a type at level `a` used where one at level `b` is expected: a type at one
-level is also a type at every level above. The level of a `type` is at
-least the level of every field of its constructors; its parameters do not
-count. The constraints of a whole program form one graph, and the program
-is accepted when no cycle of the graph goes through a `<` (LUS2006). A type
+checking collects constraints between levels, each `a + k <= b`: `b` is at
+least `k` levels above `a`. `a < b`, one level, comes from a `Type` at level
+`a` used as a value of a `Type` at level `b`: a `Type` that mentions `Type`
+lives one level up. `a <= b`, no level, comes from a type at level `a` used
+where one at level `b` is expected: a type at one level is also a type at
+every level above. The level of a `type` is at least the level of every
+field of its constructors; its parameters do not count. The constraints of
+a whole program form one graph, and the program is accepted when no cycle
+of the graph goes up a level (LUS2006). A type
 the checker writes is a type of the program, and its constraints are in the
 graph: the type of a binding that the source left to inference, a type
 the checker found for a parameter the source left out, and the type of the
@@ -694,9 +695,9 @@ cell of a local with an address.
 There is a **lowest level**, below every level. No `Type` stands for it: a
 level is put there only where this section says. The content `P` of
 `Invariant` of `invariant.lus` is at most the lowest level, at every mention
-of `Invariant` (section 4.8), so its level is the lowest one. A `<` into a
-level that is at most the lowest one is a cycle through a `<` (LUS2006): its
-smaller side would be below the lowest level.
+of `Invariant` (section 4.8), so its level is the lowest one. A constraint
+that goes up a level into a level that is at most the lowest one closes a
+cycle (LUS2006): its smaller side would be below the lowest level.
 
 A top-level definition is polymorphic in its levels, and no level is
 written. At the end of its statement each level the statement made is
@@ -705,65 +706,90 @@ named at the least it can be:
 - levels the statement made equal, around a cycle of `<=`, are one level:
   the terms name them all by one of them, a level made before the
   statement where one is among them;
-- a level that the statement bounds from below only by `<=`, and from above
-  by no level a term names or an earlier statement made, is the lowest
-  level where nothing bounds it from below, the one level that does where
-  one does, and the greatest of those levels where several do. A bound
-  from below is read through the levels no term names. A level that the
-  type of a binder of its type names stays a level of its own.
+- a level that the statement bounds from above by no level a term names or
+  an earlier statement made is the least it can be: the greatest of the
+  levels that bound it from below, each raised by the levels it is above
+  them, and the lowest level where nothing does. A bound from below is
+  read through the levels no term names. A level that the type of a
+  binder of its type names stays a level of its own;
+- a level the terms name only where it tells no two mentions apart
+  (below), or only in a proof, is the least it can be even where a level
+  bounds it from above: each level it can be gives terms that are one;
+- a mark, and a level the check gave an inner level of a mention the
+  statement wrote (below), stays as it is: it names a mention, not a size.
 
-Its own levels are then the levels made in its statement that its type and
-its body name outside a decided hole; those of a lemma, which never
-unfolds (section 1.5), are the ones its type names. It has a
-scheme when it has a body and own levels, was not declared ahead, is no
-cell of static memory and no access to one, is no name of the library the
-checker knows, and its statement made no other global and no `type`. The
-scheme is what its check said of its own levels: each constraint between
-two of them, or between one of them and another level, along a path
-through levels that the check made and that no term names, strict when
-one step of it is.
+Its **inner levels** are the levels made in its statement that its terms
+name outside a decided hole and that a mention of it writes none of: a
+level only its body names, the mark of each mention its statement wrote,
+and each level its check gave an inner level of such a mention. A lemma
+never unfolds (section 1.5): a level only its body names is no level of
+it, and its inner levels are the others that its type names. Its own
+levels are then the other levels made in its statement that its type names
+outside a decided hole, and one more where it has inner levels: its
+**mark**. It has a scheme when it has a body and own levels, was not
+declared ahead, is no cell of static memory and no access to one, is no
+name of the library the checker knows, and its statement made no other
+global and no `type`. The scheme is what its check said of its own levels:
+each constraint between two of them, or between one of them and another
+level, along a path through levels that the check made and that no term
+names, with the most levels any such path goes up. It holds the same of
+its own and its inner levels together.
 
 Each mention of a definition with a scheme, outside its statement, writes
 an **instance**: one level for each own level, a new level at each mention,
-under the constraints of the scheme. A mention inside the
-statement stands at the own levels. The type of a mention, and its body
-where it unfolds, are read with each own level at the level its instance
-gives it. Nothing is copied: levels are erased with the types, so every
-instance runs as the one definition. So `Z = X; W: Z = Z;` passes: the
-two mentions of `Z` stand at levels of their own.
+under the constraints of the scheme. The level the instance gives the mark
+**marks** the mention. A mention inside the statement stands at the own
+levels. The type of a mention, and its body where it unfolds, are read with
+each own level at the level its instance gives it, and each inner level at
+a level of the mention: one for each mark and each inner level, under what
+the check said of it with the own and the other inner levels, and read
+through each inner level no rule has read at that mark. Where a statement
+named an inner level of a mention it wrote, a mention of that statement
+reads it at its own inner level for it. Nothing is copied: levels are
+erased with the types, so every instance runs as the one definition. So
+`Z = X; W: Z = Z;` passes: the two mentions of `Z` stand at levels of
+their own.
 
-Conversion reads two mentions of one definition as one head at two
-instances. Two calls of it are one where their arguments are one and each
-own level stands at equal levels in the two instances, and those
-equalities join the graph when the comparison holds. Only where that
-fails do the two calls unfold, so a recursion at a variable is never
-unfolded to tell two instances apart.
+An own level of a definition **tells two mentions apart** where its body
+names it outside a proof, and not only in the instance of a mention at a
+level that tells no two mentions of that global apart; each own level of a
+lemma but its mark does. Conversion reads two mentions of one definition
+as one head at two instances. Two calls of it are one where their
+arguments are one and each own level that tells mentions apart stands at
+equal levels in the two instances, and those equalities join the graph
+when the comparison holds: elsewhere the two bodies differ in no place a
+rule reads. The two marks then mark one term, and each inner level read at
+one is the one read at the other. Only where that fails do the two calls
+unfold, so a recursion at a variable is never unfolded to tell two
+instances apart.
 
 A top-level `type`, its constructors and an `external` are polymorphic in
-their levels too, but a mention of them writes no level: each typing of it
-stands at levels of its own. The own levels of an
-`external` are the levels made in its statement that its type names. Those
-of a `type` are the levels made in its statement that its parameters, its
-indices and its sort name, and those that the fields and the results of its
-constructors name. A level that a field or a result names outside a proof
-is **kept**: it is one level at every mention, since the values of the type
-are read at it. A proof is a decided hole, an `ap`, or the proof a `cast` is
-along: no rule reads one (section 1.5), so a level only a proof names keeps
-no level. Every other own level is **free**. The scheme of a `type` or of an
-`external` is what the check of its statement said of its free levels, read
-as the scheme of a definition is, a kept level among the other levels. Each
-mention of the `external`, of the name of the `type`, of its former or of
-one of its constructors stands at a new level for each free level, under
-the scheme, and at each kept level as it is. A mention inside the statement
-stands at its own levels: `Self`, and a `type` in a block, as a local. So
-two mentions of a `type` at the same arguments are one type at any levels:
-their constructors and their fields are the same. `List(u64)` and
-`List(Type)` share no level, and `Holder = type { Holder(T: Type) }` holds
-types of one level at every mention, so no `Holder` holds `Holder`. A
-`type` declared ahead, and a statement that made another former or another
-global, keep one level for each own level. An `external`
-is one value at every level its mentions stand at, and what its type says
-holds at each. A name of the library that the checker knows writes no
+their levels too, and a mention of them writes an instance, as a mention
+of a definition does. The marks of the mentions their statement wrote, and
+the levels its check gave the inner levels of those, are inner levels of
+them, read at a mark of their own, as those of a definition are. The own
+levels of an `external` are the other levels made in its statement that
+its type names, and each but its mark tells two mentions apart. Those of a
+`type` are the other levels made in its statement that its parameters, its
+indices and its sort name, and those that the fields and the results of
+its constructors name, with its mark. A level that a field or a result
+names outside a proof, and not only at a level that tells no two mentions
+apart, is **kept**: two mentions of a `type`, of its former or of one of
+its constructors are one where their kept levels are one, since the values
+of the type are read at them, and its other own levels tell no two
+mentions apart; their marks then mark one type. A proof is a decided hole, an `ap`, or the proof a `cast`
+is along: no rule reads one (section 1.5). A value of a type keeps the
+instance it was formed at, and its fields are read there. A mention the
+checker writes with no instance stands at a new level for each own level
+that is not kept, under the scheme, and at each kept level as it is. A
+mention inside the statement stands at its own levels: `Self`, and a
+`type` in a block, as a local. So two mentions of `List` at the same
+arguments are one type at any levels, `List(u64)` and `List(Type)` share
+no level, and `Holder = type { Holder(T: Type) }` holds a `Holder` at a
+level below its own. A `type` declared ahead, and a statement that made
+another former or another global, keep one level for each own level. An
+`external` is one value at every level its mentions stand at, and what
+its type says holds at each. A name of the library that the checker knows writes no
 instance, since the checker writes mentions of it by its name. Where its
 body names its own levels, outside a proof, only in the types of the
 binders of the function it is, each mention of it stands at
@@ -773,10 +799,13 @@ Any other such name keeps one level for each own level.
 
 A function type and a tuple type stand at the greatest of the levels of
 their parameter or field types and of their result, `max` of them, as
-Lean's `max u v`: one level at or above each of them, which no other
-constraint holds down from below, the same for the same levels, and the
-lowest level for none. A type at one level is a type at every level above,
-so any constraint may name it, on either side.
+Lean's `max u v`. The greatest of some levels, each raised by some number
+of levels, is one level at least that far above each of them, which no
+other constraint holds down from below, the same for the same levels, and
+the lowest level for none: the level a function type stands at, the level
+of the type of a sort, and the least a level of a statement can be. A
+type at one level is a type at every level above, so any constraint may
+name it, on either side.
 
 A term checked against the type asked of it fits where its type is that
 type at levels as low or lower: a sort fits a sort at a level at least its

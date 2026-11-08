@@ -667,10 +667,7 @@ fn eval_term<S: Terms>(
         // A sort of a mention at levels of its own stands at the level the
         // mention gives it (`lang.md` 1.4).
         Term::Sort(level, class) => {
-            let at = match env.level(level) {
-                Some(at) => at,
-                None => kernel.levels.of_core(level),
-            };
+            let at = level_in(kernel, env, level);
             Value::new(ValueKind::Sort(at, class))
         }
         Term::Pi(telescope, body, class) => Value::new(ValueKind::Pi(
@@ -1934,7 +1931,16 @@ pub(crate) fn mention<S: Terms>(
 ) -> Option<Env> {
     let scheme = kernel.levels.scheme_of(declared)?.clone();
     let global = kernel.global;
-    Some(Env::renamed(kernel.levels.mention(&scheme, global, at)))
+    let renaming = kernel.levels.mention(&scheme, global, at);
+    let owner = match declared {
+        Declared::Global(id) => Some(id),
+        Declared::Former(id) => kernel.signature.former_global(id),
+    };
+    let inner = owner.and_then(|owner| marked_at(kernel, owner, &renaming));
+    if let Some((_, node)) = inner {
+        kernel.levels.note_mark_node(node);
+    }
+    Some(Env::renamed_at(renaming, inner))
 }
 
 /// The nodes a mention of `id` whose instance writes the sorts `written`
@@ -1954,6 +1960,26 @@ fn instance_at<S: Terms>(
     written: lus_core::term::Range<TermId>,
     at: Origin,
 ) -> Result<Instance, Refusal> {
+    let instance = written_instance_at(kernel, env, id, written, at)?;
+    // The node at the place of the mark marks this mention (`lang.md` 1.4).
+    if let Some(nodes) = &instance
+        && let Some(mark) = kernel.levels.within(id).and_then(|within| within.mark)
+        && let Some(place) = places(kernel, id).and_then(|own| own.binary_search(&mark).ok())
+        && let Some(&node) = nodes.get(place)
+    {
+        kernel.levels.note_mark_node(node);
+    }
+    Ok(instance)
+}
+
+/// [`instance_at`], before its mark is noted.
+fn written_instance_at<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    env: &Env,
+    id: GlobalId,
+    written: lus_core::term::Range<TermId>,
+    at: Origin,
+) -> Result<Instance, Refusal> {
     let store = kernel.store;
     if written.is_empty() {
         if !env.is_renamed() {
@@ -1965,13 +1991,7 @@ fn instance_at<S: Terms>(
         if own.iter().all(|&level| env.level(level).is_none()) {
             return Ok(None);
         }
-        let nodes: Vec<Level> = own
-            .iter()
-            .map(|&level| {
-                env.level(level)
-                    .unwrap_or_else(|| kernel.levels.of_core(level))
-            })
-            .collect();
+        let nodes: Vec<Level> = own.iter().map(|&level| level_in(kernel, env, level)).collect();
         return Ok(Some(Rc::new(nodes)));
     }
     let mut nodes = Vec::with_capacity(written.len() as usize);
@@ -1979,10 +1999,7 @@ fn instance_at<S: Terms>(
         let Some(Term::Sort(level, _)) = store.term(sort) else {
             return Err(kernel.refuse(at, Why::Malformed));
         };
-        nodes.push(
-            env.level(level)
-                .unwrap_or_else(|| kernel.levels.of_core(level)),
-        );
+        nodes.push(level_in(kernel, env, level));
     }
     Ok(Some(Rc::new(nodes)))
 }
@@ -2015,16 +2032,10 @@ pub(crate) fn former_instance_at<S: Terms>(
         if own.iter().all(|&level| env.level(level).is_none()) {
             return Ok(None);
         }
-        let nodes: Vec<Level> = own
-            .iter()
-            .map(|&level| {
-                env.level(level)
-                    .unwrap_or_else(|| kernel.levels.of_core(level))
-            })
-            .collect();
+        let nodes: Vec<Level> = own.iter().map(|&level| level_in(kernel, env, level)).collect();
         return Ok(Some(Rc::new(nodes)));
     }
-    if places.is_none_or(|own| own.len() != written.len() as usize) {
+    if places.as_ref().is_none_or(|own| own.len() != written.len() as usize) {
         return Err(kernel.refuse(at, Why::Instance));
     }
     let mut nodes = Vec::with_capacity(written.len() as usize);
@@ -2032,12 +2043,34 @@ pub(crate) fn former_instance_at<S: Terms>(
         let Some(Term::Sort(level, _)) = store.term(sort) else {
             return Err(kernel.refuse(at, Why::Malformed));
         };
-        nodes.push(
-            env.level(level)
-                .unwrap_or_else(|| kernel.levels.of_core(level)),
-        );
+        nodes.push(level_in(kernel, env, level));
+    }
+    // The node at the place of the mark marks this mention (`lang.md` 1.4).
+    if let Some(mark) = former_mark(kernel, id)
+        && let Some(place) = places.and_then(|own| own.binary_search(&mark).ok())
+        && let Some(&node) = nodes.get(place)
+    {
+        kernel.levels.note_mark_node(node);
     }
     Ok(Some(Rc::new(nodes)))
+}
+
+/// The mark of the scheme of the former `id`, where it has inner levels:
+/// that of the global of its statement (`lang.md` 1.4).
+fn former_mark<S: Terms>(kernel: &Kernel<'_, S>, id: TypeConId) -> Option<LevelId> {
+    let global = kernel.signature.former_global(id)?;
+    kernel.levels.within(global)?.mark
+}
+
+/// The global of the statement of the former `id` and the node its mark
+/// stands at under `renaming`, where it has inner levels (`lang.md` 1.4).
+fn former_marked_at<S: Terms>(
+    kernel: &Kernel<'_, S>,
+    id: TypeConId,
+    renaming: &BTreeMap<LevelId, Level>,
+) -> Option<(GlobalId, Level)> {
+    let global = kernel.signature.former_global(id)?;
+    marked_at(kernel, global, renaming)
 }
 
 /// The environment the declaration of the former `id` is read in at a
@@ -2076,6 +2109,12 @@ pub(crate) fn former_at<S: Terms>(
         kernel
             .levels
             .take_former_kept(id, given.kept.iter().copied().collect());
+        if let Some(global) = kernel.signature.former_global(id)
+            && kernel.levels.within(global).is_none()
+        {
+            let within = kernel.levels.given_within(&given);
+            kernel.levels.take_within(global, within);
+        }
     }
     let (Some(scheme), Some(places)) = (
         kernel.levels.former_instance_scheme(id).cloned(),
@@ -2094,7 +2133,8 @@ pub(crate) fn former_at<S: Terms>(
         places.into_iter().zip(nodes.iter().copied()).collect();
     let global = kernel.global;
     kernel.levels.instance(&scheme, &renaming, global, at);
-    Ok((Env::renamed(renaming), Some(Rc::clone(nodes))))
+    let inner = former_marked_at(kernel, id, &renaming);
+    Ok((Env::renamed_at(renaming, inner), Some(Rc::clone(nodes))))
 }
 
 /// The environment the declaration of the former `id` is read in for a
@@ -2111,7 +2151,9 @@ pub(crate) fn former_env<S: Terms>(
 ) -> Env {
     match (instance, former_places(kernel, id)) {
         (Some(nodes), Some(own)) => {
-            Env::renamed(own.into_iter().zip(nodes.iter().copied()).collect())
+            let renaming: BTreeMap<LevelId, Level> = own.into_iter().zip(nodes.iter().copied()).collect();
+            let inner = former_marked_at(kernel, id, &renaming);
+            Env::renamed_at(renaming, inner)
         }
         _ => Env::new(),
     }
@@ -2119,6 +2161,10 @@ pub(crate) fn former_env<S: Terms>(
 
 /// The levels of the former `id` the places of an instance of it stand
 /// for: the own levels of the scheme the checker read, in its order.
+///
+/// # Cost
+///
+/// A lookup and a copy of the own levels.
 pub(crate) fn former_places<S: Terms>(
     kernel: &Kernel<'_, S>,
     id: TypeConId,
@@ -2132,7 +2178,11 @@ pub(crate) fn former_places<S: Terms>(
 /// The levels of the definition `id` the places of an instance of it stand
 /// for: the own levels of the scheme the checker read, in its order, which
 /// [`mention_type`] checks are own levels of the kernel's scheme too.
-fn places<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Option<Vec<LevelId>> {
+///
+/// # Cost
+///
+/// A lookup and a copy of the own levels.
+pub(crate) fn places<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Option<Vec<LevelId>> {
     kernel
         .signature
         .instance_scheme(id)
@@ -2157,15 +2207,51 @@ pub(crate) fn own_nodes<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> V
 }
 
 /// The environment the body and the type of `id` are read under at
-/// `instance`: each own level at the node of its place (`lang.md` 1.4).
-/// The empty one for its own levels.
+/// `instance`: each own level at the node of its place, and each inner
+/// level at the mark of the instance (`lang.md` 1.4). The empty one for its
+/// own levels.
 fn instance_env<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId, instance: &Instance) -> Env {
     match (instance, places(kernel, id)) {
         (Some(nodes), Some(own)) => {
-            Env::renamed(own.into_iter().zip(nodes.iter().copied()).collect())
+            let renaming: BTreeMap<LevelId, Level> = own.into_iter().zip(nodes.iter().copied()).collect();
+            let inner = marked_at(kernel, id, &renaming);
+            Env::renamed_at(renaming, inner)
         }
         _ => Env::new(),
     }
+}
+
+/// The definition `id` and the node its mark stands at under `renaming`,
+/// where it has inner levels (`lang.md` 1.4).
+fn marked_at<S: Terms>(
+    kernel: &Kernel<'_, S>,
+    id: GlobalId,
+    renaming: &BTreeMap<LevelId, Level>,
+) -> Option<(GlobalId, Level)> {
+    let mark = kernel.levels.within(id)?.mark?;
+    Some((id, *renaming.get(&mark)?))
+}
+
+/// The node a sort at `level` stands at under `env` (`lang.md` 1.4): the
+/// node the mention it reads gives an own level, the node of an inner level
+/// read at the mark of the mention, and otherwise the node of the level.
+///
+/// # Cost
+///
+/// A lookup; for an inner level read the first time, the constraints the
+/// check of its definition put on it.
+pub(crate) fn level_in<S: Terms>(kernel: &mut Kernel<'_, S>, env: &Env, level: LevelId) -> Level {
+    if let Some(node) = env.level(level) {
+        return node;
+    }
+    if let Some(renaming) = env.levels()
+        && let Some((id, mark)) = renaming.inner
+        && kernel.levels.within(id).is_some_and(|within| within.inner.contains(&level))
+    {
+        let global = kernel.global;
+        return kernel.levels.inner_node(id, level, mark, &renaming.own, global);
+    }
+    kernel.levels.of_core(level)
 }
 
 /// The declared type of `id` at `instance`, the nodes a value of it stands
@@ -2221,8 +2307,12 @@ pub fn mention_type<S: Terms>(
         && kernel.levels.instance_scheme(id).is_none()
         && let Some(given) = kernel.signature.instance_scheme(id).cloned()
     {
+        let told = given.kept.iter().copied().collect();
+        let within = kernel.levels.given_within(&given);
         let given = kernel.levels.given(&given);
         kernel.levels.take_scheme(id, given);
+        kernel.levels.take_told(id, told);
+        kernel.levels.take_within(id, within);
     }
     let (Some(scheme), Some(own)) = (
         kernel.levels.instance_scheme(id).cloned(),
@@ -2246,7 +2336,8 @@ pub fn mention_type<S: Terms>(
     let Some(decl) = kernel.signature.global(id).copied() else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
-    eval(kernel, &Env::renamed(renaming), decl.ty)
+    let inner = marked_at(kernel, id, &renaming);
+    eval(kernel, &Env::renamed_at(renaming, inner), decl.ty)
 }
 
 /// The name of the global `id` with nothing applied: one value for every

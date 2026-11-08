@@ -182,7 +182,8 @@ pub(crate) fn entity_of(outside: Outside) -> Option<Entity> {
 }
 
 /// Counts a scheme of levels (`lang.md` 1.4) into `hasher`, and what it
-/// names into `named` in its order: its levels.
+/// names into `named` in its order: its levels, and the global each mention
+/// it notes is of.
 fn hash_scheme(
     hasher: &mut Hasher,
     named: &mut Vec<Entity>,
@@ -202,11 +203,17 @@ fn hash_scheme(
     named.extend(scheme.own.iter().map(|level| Entity::Level(*level)));
     hasher.u64(scheme.kept.len() as u64);
     named.extend(scheme.kept.iter().map(|level| Entity::Level(*level)));
-    for &(from, to, strict) in &scheme.edges {
-        hasher.u8(u8::from(strict));
+    for &(from, to, steps) in &scheme.edges {
+        hasher.u64(u64::from(steps));
         named.push(Entity::Level(from));
         named.push(Entity::Level(to));
     }
+    // What an unfolding at a mention reads of the inner levels.
+    hasher
+        .u64(scheme.inner.len() as u64)
+        .u8(u8::from(scheme.mark.is_some()))
+        .u64(scheme.within.len() as u64)
+        .u64(scheme.aliases.len() as u64);
 }
 
 /// The text of a name of the run.

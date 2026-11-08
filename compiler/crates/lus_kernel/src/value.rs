@@ -1193,9 +1193,16 @@ pub struct Env(Option<Rc<EnvCell>>);
 
 /// The levels a mention of a declaration stands at: each free level of the
 /// declaration, with the node of the kernel's graph the mention gives it
-/// (`lang.md` 1.4). A level not in it is read as it is.
+/// (`lang.md` 1.4), and, for a definition with inner levels, the definition
+/// and the node of the mark of the mention, which an inner level is read
+/// at. A level not in it is read as it is.
 #[derive(Debug, PartialEq, Eq)]
-pub struct Renaming(pub BTreeMap<LevelId, Level>);
+pub struct Renaming {
+    /// The node of each own level.
+    pub own: BTreeMap<LevelId, Level>,
+    /// The definition and the node of the mark, where it has inner levels.
+    pub inner: Option<(lus_core::ids::GlobalId, Level)>,
+}
 
 /// The variables bound last at once, and the ones bound before them.
 #[derive(Debug)]
@@ -1296,8 +1303,37 @@ impl Env {
 
     /// The environment with no variable, under which a sort at a level of
     /// `renaming` stands at the node it gives (`lang.md` 1.4).
+    ///
+    /// # Cost
+    ///
+    /// Constant: one shared node for the renaming.
     pub fn renamed(renaming: BTreeMap<LevelId, Level>) -> Self {
-        Env::bare(Some(Rc::new(Renaming(renaming))))
+        Env::bare(Some(Rc::new(Renaming {
+            own: renaming,
+            inner: None,
+        })))
+    }
+
+    /// As [`Env::renamed`], for a mention of the definition `global` whose
+    /// mark stands at `mark`: an inner level of it is read at that mark
+    /// (`lang.md` 1.4).
+    ///
+    /// # Cost
+    ///
+    /// Constant: one shared node for the renaming.
+    pub fn renamed_at(
+        renaming: BTreeMap<LevelId, Level>,
+        inner: Option<(lus_core::ids::GlobalId, Level)>,
+    ) -> Self {
+        Env::bare(Some(Rc::new(Renaming {
+            own: renaming,
+            inner,
+        })))
+    }
+
+    /// The levels this environment reads a mention at, if it does.
+    pub fn levels(&self) -> Option<&Renaming> {
+        self.renaming().map(|renaming| renaming.as_ref())
     }
 
     /// True when this environment reads a mention at levels of its own.
@@ -1309,7 +1345,7 @@ impl Env {
     /// reads a mention at levels of its own; `None` where the level is read
     /// as it is.
     pub fn level(&self, level: LevelId) -> Option<Level> {
-        self.renaming()?.0.get(&level).copied()
+        self.renaming()?.own.get(&level).copied()
     }
 
     /// This environment with one more variable, bound last.

@@ -860,8 +860,9 @@ pub struct Signature {
     /// of the signature, so it is kept until a body is replaced or put
     /// back.
     heights: Vec<Memo<u32>>,
-    /// The same of each type former, which its constructors share.
-    formers: BTreeMap<TypeConId, crate::instance::Scheme>,
+    /// The same of each type former, which its constructors share, with
+    /// the global of its statement, whose scheme it is.
+    formers: BTreeMap<TypeConId, (GlobalId, crate::instance::Scheme)>,
 }
 
 impl Signature {
@@ -2241,16 +2242,25 @@ impl Signature {
             .filter(|scheme| scheme.mention == crate::instance::Mention::Fresh)
     }
 
-    /// Keeps the scheme of a type former, which its constructors share.
-    pub fn set_former_scheme(&mut self, id: TypeConId, scheme: crate::instance::Scheme) {
-        self.formers.insert(id, scheme);
+    /// Keeps the scheme of a type former, which its constructors share: the
+    /// scheme of `global`, the global of its statement.
+    pub fn set_former_scheme(&mut self, id: TypeConId, global: GlobalId, scheme: crate::instance::Scheme) {
+        self.formers.insert(id, (global, scheme));
     }
 
     /// The scheme a mention of the former `id`, or of one of its
     /// constructors, is read under, if it has one (`lang.md` 1.4).
     pub fn former_scheme(&self, id: TypeConId) -> Option<&crate::instance::Scheme> {
         crate::read_set::note(|| crate::read_set::Read::TypeCon(id));
-        self.formers.get(&id)
+        self.formers.get(&id).map(|(_, scheme)| scheme)
+    }
+
+    /// The global of the statement of the former `id`, whose scheme a
+    /// mention of the former is read under, if it has one: what a mark of
+    /// such a mention marks a mention of (`lang.md` 1.4).
+    pub fn former_global(&self, id: TypeConId) -> Option<GlobalId> {
+        crate::read_set::note(|| crate::read_set::Read::TypeCon(id));
+        self.formers.get(&id).map(|&(global, _)| global)
     }
 
     // ---- prefixes ----------------------------------------------------------

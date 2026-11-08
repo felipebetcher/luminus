@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::Cx;
-use crate::ids::{GlobalId, IdSet, Ix, LevelId, Origin, TermId, TypeConId};
+use crate::ids::{GlobalId, Ix, LevelId, Origin, TermId, TypeConId};
 use crate::instance::Mention;
 use crate::level::LevelGraph;
 use crate::term::{Binder, Form, Term};
@@ -45,8 +45,8 @@ pub fn check_group<'r>(
         let mut walk = Walk {
             cx,
             levels,
-            seen: IdSet::default(),
             bound: Vec::new(),
+            scope: None,
             outer: &|_| None,
         };
         walk.body(body)?;
@@ -77,8 +77,8 @@ pub fn level_of_type<'r>(
     let mut walk = Walk {
         cx,
         levels,
-        seen: IdSet::default(),
         bound: Vec::new(),
+        scope: None,
         outer,
     };
     walk.level(ty, origin, 0)
@@ -87,13 +87,31 @@ pub fn level_of_type<'r>(
 struct Walk<'a, 'r> {
     cx: &'a Cx<'r>,
     levels: &'a mut LevelGraph,
-    seen: IdSet<TermId>,
     /// The type of each binder of the tuple and function types the walk
     /// stands in, the innermost last.
     bound: Vec<TermId>,
+    /// The type of each binder of the body around the node the walk reads,
+    /// the innermost first, where the node that binds it writes it.
+    scope: Option<std::rc::Rc<Scope>>,
     /// The type of a binder outside the term walked, by its index from the
     /// innermost, where it is known.
     outer: &'a dyn Fn(u32) -> Option<Value<'r>>,
+}
+
+/// One binder of a body around a node: its type, where the node that binds
+/// it writes it, and the binders around it.
+struct Scope {
+    ty: Option<TermId>,
+    up: Option<std::rc::Rc<Scope>>,
+}
+
+/// `scope` under `types`, the outermost first.
+fn under(scope: &Option<std::rc::Rc<Scope>>, types: &[Option<TermId>]) -> Option<std::rc::Rc<Scope>> {
+    let mut at = scope.clone();
+    for &ty in types {
+        at = Some(std::rc::Rc::new(Scope { ty, up: at }));
+    }
+    at
 }
 
 /// What a walk reads of the type of a variable.
@@ -109,9 +127,13 @@ impl<'r> Walk<'_, 'r> {
     /// checker wrote has no place of its own, and stands at its definition.
     fn body(&mut self, root: TermId) -> Result<(), CoreError> {
         let whole = self.cx.store().origin(root).unwrap_or(Origin::CHECKER);
-        let mut todo = vec![root];
-        while let Some(at) = todo.pop() {
-            if !self.seen.insert(at) {
+        // A node is read once under each scope it stands in: a variable of it
+        // names the binders of that scope.
+        let mut done: std::collections::HashSet<(TermId, usize)> = std::collections::HashSet::new();
+        let mut todo: Vec<(TermId, Option<std::rc::Rc<Scope>>)> = vec![(root, None)];
+        while let Some((at, scope)) = todo.pop() {
+            let key = (at, scope.as_ref().map_or(0, |scope| std::rc::Rc::as_ptr(scope) as usize));
+            if !done.insert(key) {
                 continue;
             }
             let store = self.cx.store();
@@ -120,6 +142,7 @@ impl<'r> Walk<'_, 'r> {
                 Some(origin) if !origin.is_checker() => origin,
                 _ => whole,
             };
+            self.scope = scope.clone();
             match node {
                 Term::Let(id) => {
                     let ty = store.let_data(id).ok_or(CoreError::BadId)?.ty;
@@ -130,11 +153,34 @@ impl<'r> Walk<'_, 'r> {
                         self.level(ty, origin, 0)?;
                     }
                 }
+                // Every application and every tuple or function type the
+                // body holds owes what its parts owe, as the kernel reads it:
+                // an argument that is a type at most the level of its binder.
+                Term::App(..) | Term::TupleTy(..) | Term::Pi(..) => {
+                    self.level(at, origin, 0)?;
+                }
                 _ => {}
             }
+            // The types of the binders the node writes, in the order its
+            // children stand under them.
+            let binders: Vec<Option<TermId>> = match node {
+                Term::Lam(telescope, _) | Term::Pi(telescope, _, _) | Term::TupleTy(telescope, _) => store
+                    .telescope(telescope)
+                    .ok_or(CoreError::BadId)?
+                    .iter()
+                    .map(|binder| Some(binder.ty))
+                    .collect(),
+                Term::Let(id) => vec![Some(store.let_data(id).ok_or(CoreError::BadId)?.ty)],
+                _ => Vec::new(),
+            };
             let parts = crate::children::children(store, self.cx.signature(), node)?;
-            todo.extend(parts.into_iter().map(|child| child.term));
+            for child in parts {
+                let count = child.binders as usize;
+                let types: Vec<Option<TermId>> = (0..count).map(|at| binders.get(at).copied().flatten()).collect();
+                todo.push((child.term, under(&scope, &types)));
+            }
         }
+        self.scope = None;
         Ok(())
     }
 
@@ -193,9 +239,8 @@ impl<'r> Walk<'_, 'r> {
             },
             // A `Type` that mentions `Type` lives one level up.
             Term::Sort(level, _) => {
-                let above = self.levels.fresh();
-                self.levels.add_lt(level, above, origin)?;
-                Some(above)
+                let level = self.levels.resolve(self.cx, level)?;
+                Some(self.levels.above(&[(level, 1)], origin)?)
             }
             Term::TypeCon(id, ..) => {
                 let renamed = self.mention(ty, origin)?;
@@ -261,8 +306,12 @@ impl<'r> Walk<'_, 'r> {
             }
         }
         self.bound.truncate(depth);
+        for level in &mut levels {
+            *level = self.levels.resolve(self.cx, *level)?;
+        }
         if all {
-            return self.levels.max(&levels, origin);
+            let parts: Vec<(LevelId, u32)> = levels.iter().map(|&level| (level, 0)).collect();
+            return self.levels.above(&parts, origin);
         }
         let upper = self.levels.fresh();
         for level in levels {
@@ -309,6 +358,8 @@ impl<'r> Walk<'_, 'r> {
             };
             let found = self.level(arg, origin, rec)?;
             if let (Some(declared), Some(found)) = (declared, found) {
+                let found = self.levels.resolve(self.cx, found)?;
+                let declared = self.levels.resolve(self.cx, declared)?;
                 self.levels.add_le(found, declared, origin)?;
             }
         }
@@ -327,6 +378,10 @@ impl<'r> Walk<'_, 'r> {
     ) -> Result<BTreeMap<LevelId, LevelId>, CoreError> {
         let signature = self.cx.signature();
         let store = self.cx.store();
+        let global = match store.term(head) {
+            Some(Term::Global(id, _)) => Some(id),
+            _ => None,
+        };
         let scheme = match store.term(head) {
             Some(Term::TypeCon(id, instance)) => {
                 let Some(scheme) = signature.former_scheme(id) else {
@@ -340,7 +395,8 @@ impl<'r> Walk<'_, 'r> {
                         _ => None,
                     })
                     .collect();
-                return crate::instance::former_mention(self.levels, scheme, &written, origin);
+                let global = signature.former_global(id);
+                return crate::instance::former_mention(self.levels, scheme, global, &written, origin);
             }
             Some(Term::Global(id, instance)) => match signature.scheme(id) {
                 Some(scheme) if scheme.mention == Mention::Instance => {
@@ -357,7 +413,7 @@ impl<'r> Walk<'_, 'r> {
             _ => None,
         };
         match scheme {
-            Some(scheme) => crate::instance::mention(self.levels, scheme, origin),
+            Some(scheme) => crate::instance::mention(self.levels, scheme, global, origin),
             None => Ok(BTreeMap::new()),
         }
     }
@@ -369,6 +425,14 @@ impl<'r> Walk<'_, 'r> {
         let at = ix.0 as usize;
         if at < inner {
             return Ok(self.of_term(self.bound[inner - 1 - at]));
+        }
+        // A binder of the body around the type, where the walk knows it.
+        if let Some(scope) = &self.scope {
+            let mut here = Some(scope);
+            for _ in 0..(at - inner) {
+                here = here.and_then(|scope| scope.up.as_ref());
+            }
+            return Ok(here.and_then(|scope| scope.ty).and_then(|ty| self.of_term(ty)));
         }
         let Some(ty) = u32::try_from(at - inner).ok().and_then(self.outer) else {
             return Ok(None);

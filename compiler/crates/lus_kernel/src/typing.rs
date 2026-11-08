@@ -2016,10 +2016,7 @@ fn type_con_type<S: Terms>(
     let (params, indices, level) = (decl.params, decl.indices, decl.level);
     let count = kernel.store.telescope_len(params) + kernel.store.telescope_len(indices);
     let (env, _) = eval::former_at(kernel, id, instance, at)?;
-    let node = match env.level(level) {
-        Some(node) => node,
-        None => kernel.levels.of_core(level),
-    };
+    let node = eval::level_in(kernel, &env, level);
     let sort = Value::new(ValueKind::Sort(node, SortClass::Any));
     if count == 0 {
         return Ok(sort);
