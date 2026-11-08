@@ -1,0 +1,16 @@
+// `g` takes an erased array of length `n`, and `l1 == l2` makes the two
+// calls equal. Each list given for the array carries the proof of its
+// length, as the call writes it, and the proof of the goal passes the two
+// arrays with their proofs, never a bare list (lang.md 2.10).
+
+external g: function (n: Natural, a: ghost Array(u64, n)) -> Natural;
+
+one_length = function (n: Natural, l1: List(Content(u64)), l2: List(Content(u64)),
+    w1: length(l1) == n, h: l1 == l2) -> g(n, l1) == g(n, l2) { _ };
+
+both_lengths = function (n: Natural, l1: List(Content(u64)), l2: List(Content(u64)),
+    w1: length(l1) == n, w2: length(l2) == n, h: l1 == l2) -> g(n, l1) == g(n, l2) { _ };
+
+lengths_through_another = function (n: Natural, m: Natural, l1: List(Content(u64)),
+    l2: List(Content(u64)), w1: length(l1) == n, w2: length(l2) == m, w3: m == n,
+    h: l1 == l2) -> g(n, l1) == g(n, l2) { _ };

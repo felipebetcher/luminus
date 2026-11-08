@@ -1793,7 +1793,9 @@ fn congruence<'r>(
     let Some(other_shape) = head_value(run, closure, other_head) else {
         return Ok(None);
     };
-    let (Some(arguments), Some(replaced)) = (values_of(run, &left), values_of(run, &right)) else {
+    let (Some(arguments), Some(replaced)) =
+        (written_of(run, from, &left), written_of(run, to, &right))
+    else {
         return Ok(None);
     };
 
@@ -1834,9 +1836,20 @@ fn congruence<'r>(
                 (side, other)
             }
         };
-        let (Some(a), Some(b), Some(node_ty)) =
-            (run.term(from_node)?, run.term(to_node)?, run.ty(from_node)?)
-        else {
+        let ends = match job {
+            Where::Function => (run.term(from_node)?, run.term(to_node)?),
+            // The argument as each call writes it, which is the one the
+            // family binds there.
+            Where::Argument(at) => {
+                let (Some(mine), Some(theirs)) = (arguments.get(at), replaced.get(at)) else {
+                    return Ok(None);
+                };
+                let mine = quote_at(run.cx, run.depth, mine, QuoteMode::Folded, 0)?;
+                let theirs = quote_at(run.cx, run.depth, theirs, QuoteMode::Folded, 0)?;
+                (Some(mine), Some(theirs))
+            }
+        };
+        let ((Some(a), Some(b)), Some(node_ty)) = (ends, run.ty(from_node)?) else {
             return Ok(None);
         };
         let Some(made) = read.between(run, from_node, to_node)? else {
@@ -1924,9 +1937,10 @@ fn carried<'r>(
         if !congruent {
             return Ok(None);
         }
-        let (Some(a), Some(b), Some(node_ty), Some(made)) = (
-            run.term(one)?,
-            run.term(other)?,
+        // The arguments as the two calls write them (`written_of`).
+        let (Some(&a), Some(&b), Some(node_ty), Some(made)) = (
+            call.mine.get(at),
+            call.theirs.get(at),
             run.ty(one)?,
             read.between(run, one, other)?,
         ) else {
@@ -2311,14 +2325,17 @@ fn equal_along<'r>(
         let part = match (step, made) {
             (None, _) => Part::Proof,
             (Some((_, _, false)), _) => Part::Shared,
-            (Some((from, to, true)), Some(made)) => {
+            (Some((from, _, true)), Some(made)) => {
                 // An argument whose type is the same at both calls is
                 // compared at the type the head declares there.
                 if *from != mine.get(place).map_or(Node::NONE, |arg| arg.0) {
                     Part::Equal(*made)
                 } else {
-                    let (Some(a), Some(b), Some(node_ty)) =
-                        (run.term(*from)?, run.term(*to)?, run.ty(*from)?)
+                    // The arguments as the two calls write them
+                    // (`written_of`): the position is the same node at
+                    // both ends of the plan.
+                    let (Some(&a), Some(&b), Some(node_ty)) =
+                        (call.mine.get(place), call.theirs.get(place), run.ty(*from)?)
                     else {
                         return Ok(None);
                     };
@@ -2576,7 +2593,10 @@ fn argument_type<'r>(
 /// 2.10). Its own type is `List(Content(T))`, which is no spelling of the
 /// array, so `congruence` is taken at the array and the chain between the two lists
 /// is brought there by `equal_contents_give_equal_arrays` of the prelude. Each list owes its length
-/// there, and both stood at that position in a call the checker took. At
+/// there, and both stood at that position in a call the checker took.
+/// `a` and `b` are the arguments as those calls write them, each list with
+/// the proof of its length or of a length that converts (`written_of`):
+/// the lemma takes them as values of the array, and a bare list is none. At
 /// every other position the argument's own type is the declared one by
 /// conversion, and it is kept as the term reads it, with one exception the
 /// other way: an erased array given for a list of cells stands there as that
@@ -2675,6 +2695,28 @@ fn head_value<'r>(run: &Proofs<'_, 'r>, closure: &Closure, head: Node) -> Option
         return None;
     };
     run.terms.head_value(number).cloned()
+}
+
+/// The arguments of the call `node` stands for, as that call writes them.
+///
+/// The closure reads a list given for an erased array, `Sized(list,
+/// proof)`, as the list alone, so the node of that argument stands for a
+/// list, which is no value of the array (`lang.md` 2.10). The call keeps
+/// the proof, and a term the proof writes at that position takes the
+/// argument from there. The values of the argument nodes stand in where the
+/// call does not split into as many arguments.
+fn written_of<'r>(
+    run: &Proofs<'_, 'r>,
+    node: Node,
+    args: &[(Node, bool)],
+) -> Option<Vec<Value<'r>>> {
+    if let Some(value) = run.terms.value(node) {
+        let (_, _, written) = split(run.cx.region(), value);
+        if written.len() == args.len() {
+            return Some(written);
+        }
+    }
+    values_of(run, args)
 }
 
 /// The values a list of argument nodes stands for, or nothing when one of them
