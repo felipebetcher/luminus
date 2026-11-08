@@ -24,9 +24,10 @@ use crate::conv::{ConvAt, ConvMode, NoSolving, convert_at, decided_goal};
 use crate::count;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{
-    Cx, Unfolding, close_body, force_at, force_at_with, force_keeping_lengths_with, open_telescope,
+    Cx, Unfolding, close_body, eval_at, force_at, force_at_with, force_keeping_lengths_with,
+    open_telescope,
 };
-use crate::ids::{CtorId, Ix, Lvl, Origin};
+use crate::ids::{CtorId, Ix, Lvl, Origin, TypeConId};
 use crate::level::LevelGraph;
 use crate::library::Known;
 use crate::nat::{self, BigUint};
@@ -57,6 +58,90 @@ pub enum Indices<'r> {
     },
 }
 
+/// One equation of indices: its two sides, and their type when the caller
+/// knows it.
+#[derive(Clone, Copy, Debug)]
+pub struct Equation<'r> {
+    /// The left side.
+    pub left: Value<'r>,
+    /// The right side.
+    pub right: Value<'r>,
+    /// The type of the two sides, read on the scrutinee's side. With it an
+    /// equation of a type that has one value is dropped before any other
+    /// rule reads it (`lang.md` 2.6), and so are the equations of the fields
+    /// it splits into. `None` reads the two sides alone.
+    pub ty: Option<Value<'r>>,
+}
+
+impl<'r> Equation<'r> {
+    /// An equation whose type the caller does not know.
+    ///
+    /// # Cost
+    ///
+    /// Constant.
+    pub fn untyped(left: Value<'r>, right: Value<'r>) -> Equation<'r> {
+        Equation {
+            left,
+            right,
+            ty: None,
+        }
+    }
+}
+
+/// Whether a type has one value, so that an equation between two of its
+/// values says nothing (`lang.md` 1.5, 2.6): a claim, a token, a `type` of
+/// one constructor with no field, or a tuple of those. `depth` is where the
+/// type stands; a local is read at the type the context gives it.
+///
+/// # Cost
+///
+/// One [`crate::class::all_there_is`] of the type.
+///
+/// # Mirrors
+///
+/// `lus_kernel::claims::all_one` checks this again: the step of index
+/// unification that drops such an equation.
+///
+/// # Called by
+///
+/// [`unify_indices_at`], `crate::check::typing::left_open`.
+pub fn says_nothing<'r>(cx: &Cx<'r>, depth: Lvl, ty: &Value<'r>) -> Result<bool, CoreError> {
+    let lookup = |level: Lvl| cx.local_type(level);
+    crate::class::all_there_is(cx, crate::class::Locals::Lookup(depth, &lookup), ty)
+}
+
+/// The type of each index of `type_con` at these parameters and indices,
+/// each read at the indices before it, as its telescope puts it.
+///
+/// # Cost
+///
+/// One evaluation of the type of each index.
+///
+/// # Called by
+///
+/// `crate::check::nosize::results_unify`, `lus_backend::lower::erase::fits`.
+pub fn index_types<'r>(
+    cx: &Cx<'r>,
+    type_con: TypeConId,
+    params: &[Value<'r>],
+    indices: &[Value<'r>],
+    rec: u32,
+) -> Result<Vec<Value<'r>>, CoreError> {
+    let decl = cx.signature().type_con(type_con).ok_or(CoreError::BadId)?;
+    let binders = cx
+        .store()
+        .telescope(decl.indices)
+        .ok_or(CoreError::BadId)?
+        .to_vec();
+    let mut env = Env::empty().extend(cx.region(), params.iter().copied());
+    let mut types = Vec::with_capacity(binders.len());
+    for (binder, index) in binders.iter().zip(indices) {
+        types.push(eval_at(cx, &env, binder.ty, rec)?);
+        env = env.push(cx.region(), *index);
+    }
+    Ok(types)
+}
+
 /// Whether the equations hold, where `depth` says the values stand.
 ///
 /// `origin` is the use that asked; it goes on the level edges that comparing
@@ -75,7 +160,7 @@ pub fn unify_indices<'r>(
     levels: &mut LevelGraph,
     depth: Lvl,
     origin: Origin,
-    equations: &[(Value<'r>, Value<'r>)],
+    equations: &[Equation<'r>],
 ) -> Result<Indices<'r>, CoreError> {
     unify_indices_at(cx, levels, depth, origin, equations, 0)
 }
@@ -103,7 +188,7 @@ pub fn unify_indices<'r>(
 /// # Mirrors
 ///
 /// `lus_kernel::matching::unify` checks this again: index unification by the
-/// five rules (`lang.md` 2.6).
+/// six rules (`lang.md` 2.6).
 ///
 /// # Called by
 ///
@@ -114,17 +199,18 @@ pub fn unify_indices_at<'r>(
     levels: &mut LevelGraph,
     depth: Lvl,
     origin: Origin,
-    equations: &[(Value<'r>, Value<'r>)],
+    equations: &[Equation<'r>],
     rec: u32,
 ) -> Result<Indices<'r>, CoreError> {
     let before = cx.def_count();
     let mut made: Vec<(Lvl, Value)> = Vec::new();
-    let mut queue: VecDeque<(Value, Value)> = equations.iter().cloned().collect();
+    let mut queue: VecDeque<Equation> = equations.iter().copied().collect();
     // The queue only ever grows by the fields of one constructor pair, and a
     // pair of values is finite, so this ends. The count is the same bound the
     // rest of the crate uses.
     let mut steps = rec;
-    while let Some((left, right)) = queue.pop_front() {
+    while let Some(equation) = queue.pop_front() {
+        let Equation { left, right, .. } = equation;
         if steps >= MAX_DEPTH {
             cx.truncate_defs(before);
             return Err(CoreError::TooDeep);
@@ -133,7 +219,7 @@ pub fn unify_indices_at<'r>(
         // An error leaves the stack as it found it, as `No` and `Open` do:
         // the caller goes on to report something else and nothing of this
         // attempt may still be in force.
-        let step = match one(cx, levels, depth, origin, &left, &right, rec) {
+        let step = match one(cx, levels, depth, origin, &equation, rec) {
             Ok(step) => step,
             Err(error) => {
                 cx.truncate_defs(before);
@@ -178,8 +264,8 @@ enum Step<'r> {
     /// it.
     Define(Lvl, Value<'r>),
     /// Two applications of one constructor: one equation for each field, the
-    /// parameters left out.
-    Fields(Vec<(Value<'r>, Value<'r>)>),
+    /// parameters left out, each typed when the two applications were.
+    Fields(Vec<Equation<'r>>),
     /// The equation cannot hold.
     No,
     /// No rule fits.
@@ -192,10 +278,35 @@ fn one<'r>(
     levels: &mut LevelGraph,
     depth: Lvl,
     origin: Origin,
-    left: &Value<'r>,
-    right: &Value<'r>,
+    equation: &Equation<'r>,
     rec: u32,
 ) -> Result<Step<'r>, CoreError> {
+    // Two values of a type that has one value are that value, whatever is
+    // written: such an equation never fails, and one no variable is solved
+    // by is dropped. Read by its sides alone it could clash two proofs of
+    // one claim (`lang.md` 1.5, 2.6).
+    let one_value = match &equation.ty {
+        Some(ty) => says_nothing(cx, depth, ty)?,
+        None => false,
+    };
+    let step = by_sides(cx, levels, depth, origin, equation, rec)?;
+    Ok(match step {
+        Step::No | Step::Open if one_value => Step::Drop,
+        step => step,
+    })
+}
+
+/// [`one`] by the sides of the equation alone: the rules but the one of a
+/// type that has one value.
+fn by_sides<'r>(
+    cx: &mut Cx<'r>,
+    levels: &mut LevelGraph,
+    depth: Lvl,
+    origin: Origin,
+    equation: &Equation<'r>,
+    rec: u32,
+) -> Result<Step<'r>, CoreError> {
+    let (left, right) = (&equation.left, &equation.right);
     // Each side as it was written: a call that does not compute is the
     // value a variable is defined as, and not the `match` it unfolds to.
     let left_written = force_keeping_lengths_with(cx, *left, rec, Unfolding::No)?;
@@ -219,7 +330,7 @@ fn one<'r>(
     if let Some(level) = variable(&right) {
         return against_variable(cx, level, (&left, &left_written), depth, rec);
     }
-    constructors(cx, &left, &right)
+    constructors(cx, &left, &right, equation.ty.is_some(), rec)
 }
 
 /// The level of a variable, or `None` when the value is something else. A
@@ -334,6 +445,8 @@ fn constructors<'r>(
     cx: &Cx<'r>,
     left: &Value<'r>,
     right: &Value<'r>,
+    typed: bool,
+    rec: u32,
 ) -> Result<Step<'r>, CoreError> {
     // Two closed numbers are compared as numbers, in one step. Peeling them
     // one `successor` at a time would count `20000` against `10001` down until the
@@ -361,9 +474,61 @@ fn constructors<'r>(
     if one.fields.len() != other.fields.len() {
         return Ok(Step::Open);
     }
+    let types = match typed {
+        true => field_types(cx, left, &one, rec)?,
+        false => None,
+    };
+    let mut types = types.map(Vec::into_iter);
     Ok(Step::Fields(
-        one.fields.into_iter().zip(other.fields).collect(),
+        one.fields
+            .into_iter()
+            .zip(other.fields)
+            .map(|(left, right)| Equation {
+                left,
+                right,
+                ty: types.as_mut().and_then(Iterator::next),
+            })
+            .collect(),
     ))
+}
+
+/// The type of each field of the constructor application `value`, read at
+/// its parameters and the fields before it; `None` where the parameters
+/// cannot be read off it. The two sides of an equation of one type have one
+/// constructor and the same parameters, so the left side types both.
+fn field_types<'r>(
+    cx: &Cx<'r>,
+    value: &Value<'r>,
+    applied: &Applied<'r>,
+    rec: u32,
+) -> Result<Option<Vec<Value<'r>>>, CoreError> {
+    let decl = cx.signature().ctor(applied.ctor).ok_or(CoreError::BadId)?;
+    let owner = cx
+        .signature()
+        .type_con(decl.type_con)
+        .ok_or(CoreError::BadId)?;
+    let params = cx.store().telescope_len(owner.params) as usize;
+    let given: Vec<Value<'r>> = match value {
+        Value::Ctor(_, args) => args.iter().take(params).copied().collect(),
+        // A closed number is `zero` or `successor`, whose type has no
+        // parameter.
+        _ => Vec::new(),
+    };
+    if given.len() != params {
+        return Ok(None);
+    }
+    let binders = cx
+        .store()
+        .telescope(decl.fields)
+        .ok_or(CoreError::BadId)?
+        .to_vec();
+    let mut env = Env::empty().extend(cx.region(), given);
+    let mut types = Vec::with_capacity(binders.len());
+    for (binder, field) in binders.iter().zip(&applied.fields) {
+        types.push(eval_at(cx, &env, binder.ty, rec)?);
+        env = env.push(cx.region(), *field);
+    }
+    Ok(Some(types))
 }
 
 /// A constructor application: which constructor, and its fields with the

@@ -14,6 +14,7 @@ pub mod closed;
 pub mod count;
 pub mod ends;
 pub mod erased;
+pub mod expansion;
 mod function_type;
 pub mod nosize;
 pub mod order;
@@ -48,6 +49,14 @@ pub struct CheckInfo {
     pub erased: Vec<Kind>,
     /// Whether each global may not end, by `GlobalId`.
     pub may_not_end: Vec<bool>,
+    /// Whether each global is a record that holds what may not end, by
+    /// `GlobalId`: a constructor applied or a tuple, through the globals it
+    /// is an alias of, with a field that names a definition that may not
+    /// end or holds another such record (`lang.md` 2.8). Bit
+    /// [`HOLDS_ALL`] counts every field; bit [`HOLDS_ENDING`] leaves out
+    /// the fields only code that runs calls. A global the table does not
+    /// reach holds nothing.
+    pub holds_endless: Vec<u8>,
     /// For each constructor, by `CtorId`, whether each of its fields is
     /// declared of a function type that runs and takes or gives a value used
     /// once: only code that runs calls through it (rule 6 of `lang.md` 1.3),
@@ -64,15 +73,24 @@ pub struct CheckInfo {
     pub orders: order::Orders,
 }
 
+/// The bit of [`CheckInfo::holds_endless`] that counts every field of a
+/// record: what mentions the record may run any of them where code runs.
+pub const HOLDS_ALL: u8 = 1;
+
+/// The bit of [`CheckInfo::holds_endless`] that leaves out the fields only
+/// code that runs calls: what an erased position or a `constant` reads.
+pub const HOLDS_ENDING: u8 = 2;
+
 impl CheckInfo {
-    /// The hash of what the tables say of the global `id`: its kind and
-    /// whether it may not end, each with whether the table reaches it. Two
+    /// The hash of what the tables say of the global `id`: its kind,
+    /// whether it may not end and what record of it holds what may not
+    /// end, each with whether the table reaches it. Two
     /// runs whose tables say the same of a global give it the same hash,
     /// whatever its id.
     ///
     /// # Cost
     ///
-    /// Two lookups and one hash of a few bytes.
+    /// Three lookups and one hash of a few bytes.
     pub fn global_hash(&self, id: GlobalId) -> lus_image::hash::Hash {
         let at = id.index() as usize;
         let mut hasher = lus_image::hash::Hasher::new("luminus cache 1 info");
@@ -86,6 +104,10 @@ impl CheckInfo {
             None => hasher.u8(0),
             Some(false) => hasher.u8(1),
             Some(true) => hasher.u8(2),
+        };
+        match self.holds_endless.get(at) {
+            None => hasher.u8(0),
+            Some(bits) => hasher.u8(bits.saturating_add(1)),
         };
         hasher.finish_hash()
     }
@@ -216,6 +238,9 @@ pub enum CheckCode {
     NotStrictlyPositive,
     /// LUS6001: a `ghost function` written to run handles a value with a size.
     HandlesAValueWithASize,
+    /// LUS6004: a definition of a cycle gives an instance binder an argument
+    /// that grows from a binder it reaches again (`lang.md` 2.15).
+    GrowsAlongACycle,
 }
 
 impl CheckCode {
@@ -247,6 +272,7 @@ impl CheckCode {
             CheckCode::MayNotEndInErasedPosition => 5003,
             CheckCode::NotStrictlyPositive => 5004,
             CheckCode::HandlesAValueWithASize => 6001,
+            CheckCode::GrowsAlongACycle => 6004,
         }
     }
 }

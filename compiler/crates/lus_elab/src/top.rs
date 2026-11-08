@@ -1579,7 +1579,7 @@ fn define<'r>(
     // A lemma that states `Computes` is a rule of computation where the rule
     // ends and is confluent, and holds once its body is set (`lang.md` 1.5).
     let origin = ctx.origin_of_expr(value);
-    crate::rewrite::check(ctx, global, origin)?;
+    crate::rewrite::check(ctx, global, term, origin)?;
     if !has_body {
         ctx.cx_mut().signature_mut().set_global_body(global, term)?;
     }

@@ -2281,16 +2281,8 @@ pub fn call_of_self<'r>(
     let shown = state.len().saturating_sub(hidden.len() + tokens.len());
     let mut written_state = state.get(..shown).unwrap_or(&state).to_vec();
     // A function calls itself with each key it has: its argument is no key
-    // to compute, but the key itself (`lang.md` 2.15).
+    // to compute, but a value the rule of the cycle reads (`lang.md` 2.15).
     let function = loop_data.kind == FixKind::Function;
-    // In a function the checker runs a binder written `constant T` is no
-    // key: nothing is compiled once per value, so a call of itself gives it
-    // any value of the run (`lang.md` 2.15).
-    let checker = ctx.checker_body();
-    let keys: Vec<bool> = written_state
-        .iter()
-        .map(|binder| binder.key && !checker)
-        .collect();
     if function {
         for binder in &mut written_state {
             binder.key = false;
@@ -2306,16 +2298,6 @@ pub fn call_of_self<'r>(
     )?;
     let mut terms = matched.terms;
     let mut values = matched.values;
-    if function {
-        unchanged(
-            ctx,
-            &closure.env,
-            (&written_state, &keys),
-            &values,
-            &loop_data.entry,
-            origin,
-        )?;
-    }
     for one in &hidden {
         let term = carried_now(ctx, one, origin)?;
         values.push(ctx.eval(term)?);
@@ -2365,57 +2347,6 @@ pub fn call_of_self<'r>(
         None => term,
     };
     Ok((term, result))
-}
-
-/// LUS6004 at a call of a function to itself that gives a key or a `Type`
-/// binder another value than it has: a self call passes every key unchanged,
-/// as it passes `T` (`lang.md` 2.15).
-fn unchanged<'r>(
-    ctx: &mut Ctx<'_, 'r>,
-    env: &Env<'r>,
-    (state, keys): (&[Binder], &[bool]),
-    values: &[Value<'r>],
-    entry: &[Value<'r>],
-    origin: Origin,
-) -> Elab<'r, ()> {
-    for (at, binder) in state.iter().enumerate() {
-        let (Some(given), Some(found)) = (values.get(at), entry.get(at)) else {
-            continue;
-        };
-        let under = env.extend(
-            ctx.cx().region(),
-            values.get(..at).unwrap_or_default().iter().cloned(),
-        );
-        let ty = ctx.eval_in(&under, binder.ty)?;
-        let a_type = matches!(ctx.force(&ty)?, Value::Sort(..));
-        if !keys.get(at).copied().unwrap_or(false) && !a_type {
-            continue;
-        }
-        match ctx.unify(origin, given, found) {
-            Ok(()) => {}
-            Err(ElabError::Mismatch(_)) => {
-                let names = ctx.names();
-                let name = ctx.text_of(binder.name);
-                let given = ctx.show(given, &names);
-                let found = ctx.show(found, &names);
-                let loc = ctx.loc(origin);
-                return Err(ElabError::of(
-                    Diagnostic::new(
-                        codes::DEFINITION_CALLS_ITSELF_AT_A_LARGER_TYPE,
-                        loc,
-                        format!(
-                            "this call gives `{name}` the value `{given}` where the function has `{found}`: a call of a function to itself passes every key and every type unchanged"
-                        ),
-                    )
-                    .with_data("binder", Data::str(name))
-                    .with_data("given", Data::str(given))
-                    .with_data("has", Data::str(found)),
-                ));
-            }
-            Err(other) => return Err(other),
-        }
-    }
-    Ok(())
 }
 
 /// The state of the next turn: the arguments matched to the state binders.

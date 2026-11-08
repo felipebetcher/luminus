@@ -16,8 +16,10 @@
 
 use std::sync::Mutex;
 
-use crate::ids::{GlobalId, IdMap, Ix, TermId};
+use crate::ids::{CtorId, GlobalId, IdMap, Ix, TermId};
+use crate::integer::IntegerType;
 use crate::library::Known;
+use crate::nat::BigUint;
 use crate::signature::{GlobalKind, Signature};
 use crate::store::TermStore;
 use crate::term::Term;
@@ -83,6 +85,79 @@ pub fn stated(signature: &Signature, store: &TermStore, id: GlobalId) -> Option<
         lhs: *lhs,
         rhs: *rhs,
     })
+}
+
+/// A global the lemma of a rule reaches, through its type, its body `body`
+/// and the types and bodies of what they name, that a proof of the rule may
+/// not rest on: one declared after the lemma, or a definition whose body is
+/// not written yet, which could name one (`lang.md` 1.5). A body set once
+/// stays, so what the lemma reaches now is all it ever reaches.
+///
+/// # Cost
+///
+/// One walk of each distinct term the lemma reaches, and of the parameters
+/// and constructors of each type it reaches; a set of what is seen.
+///
+/// # Mirrors
+///
+/// `lus_kernel::rewrite::reaches_after` checks the same, from `lang.md` 1.5.
+pub fn reached_after(
+    signature: &Signature,
+    store: &TermStore,
+    lemma: GlobalId,
+    body: TermId,
+) -> Result<Option<GlobalId>, crate::error::CoreError> {
+    use crate::ids::IdSet;
+    let decl = signature
+        .global(lemma)
+        .ok_or(crate::error::CoreError::BadId)?;
+    let mut todo = vec![decl.ty, body];
+    let mut seen: IdSet<TermId> = IdSet::default();
+    let mut globals: IdSet<GlobalId> = IdSet::default();
+    globals.insert(lemma);
+    let mut formers: IdSet<crate::ids::TypeConId> = IdSet::default();
+    let mut telescopes = Vec::new();
+    while let Some(term) = todo.pop() {
+        if !seen.insert(term) {
+            continue;
+        }
+        let node = store.term(term).ok_or(crate::error::CoreError::BadId)?;
+        let former = match node {
+            Term::Global(id, ..) if globals.insert(id) => {
+                let reached = signature.global(id).ok_or(crate::error::CoreError::BadId)?;
+                let body = reached.body();
+                if id.index() > lemma.index() || (reached.kind == GlobalKind::Def && body.is_none())
+                {
+                    return Ok(Some(id));
+                }
+                todo.push(reached.ty);
+                todo.extend(body);
+                None
+            }
+            Term::TypeCon(former) => Some(former),
+            Term::Ctor(ctor) => signature.ctor(ctor).map(|ctor| ctor.type_con),
+            _ => None,
+        };
+        if let Some(former) = former.filter(|former| formers.insert(*former))
+            && let Some(decl) = signature.type_con(former)
+        {
+            telescopes.extend([decl.params, decl.indices]);
+            for ctor in &decl.ctors {
+                if let Some(ctor) = signature.ctor(*ctor) {
+                    telescopes.push(ctor.fields);
+                    todo.extend(store.terms(ctor.result_indices));
+                }
+            }
+        }
+        for telescope in telescopes.drain(..) {
+            for binder in store.telescope(telescope).unwrap_or_default() {
+                todo.push(binder.ty);
+                todo.extend(binder.default);
+            }
+        }
+        crate::children::each_child(store, signature, node, &mut |child| todo.push(child.term))?;
+    }
+    Ok(None)
 }
 
 /// The global a term calls, where it is a call of one.
@@ -217,24 +292,50 @@ pub fn is_pattern(store: &TermStore, rule: &Rule) -> bool {
         && seen.iter().all(|named| *named)
 }
 
-/// A first-order term of a rule, as the order reads it.
+/// A first-order term of a rule, as the order and the overlap read it.
 #[derive(Clone, PartialEq, Eq, Debug)]
 enum Shape {
     Var(u32),
-    /// A global, by its index, or a constructor or a literal below every
-    /// global, as `None`, with its arguments.
-    Node(Option<u32>, Vec<Shape>),
+    /// A head with its arguments.
+    Node(Head, Vec<Shape>),
+}
+
+/// The head of a node of a [`Shape`].
+#[derive(Clone, PartialEq, Eq, Debug)]
+enum Head {
+    /// A global, by its index.
+    Global(u32),
+    /// A constructor.
+    Ctor(CtorId),
+    /// A closed `Natural`, which is `.Zero` or `.Successor` of the number
+    /// before it to a pattern (`lang.md` 2.11).
+    Nat(BigUint),
+    /// A machine integer, with its type and its bits.
+    Integer(IntegerType, u64),
+}
+
+impl Head {
+    /// The place of the head in the precedence of the order: a global by its
+    /// index, and a constructor or a literal below every global, as `None`.
+    fn rank(&self) -> Option<u32> {
+        match self {
+            Head::Global(index) => Some(*index),
+            Head::Ctor(_) | Head::Nat(_) | Head::Integer(..) => None,
+        }
+    }
 }
 
 fn shape(store: &TermStore, term: TermId) -> Option<Shape> {
     Some(match store.term(term)? {
         Term::Var(Ix(ix)) => Shape::Var(ix),
-        Term::Nat(_) | Term::Ctor(_) | Term::Integer(..) => Shape::Node(None, Vec::new()),
-        Term::Global(id, ..) => Shape::Node(Some(id.index()), Vec::new()),
+        Term::Nat(id) => Shape::Node(Head::Nat(store.nat(id)?.clone()), Vec::new()),
+        Term::Ctor(ctor) => Shape::Node(Head::Ctor(ctor), Vec::new()),
+        Term::Integer(ty, bits) => Shape::Node(Head::Integer(ty, bits), Vec::new()),
+        Term::Global(id, ..) => Shape::Node(Head::Global(id.index()), Vec::new()),
         Term::App(callee, args) => {
             let head = match store.term(callee)? {
-                Term::Global(id, ..) => Some(id.index()),
-                Term::Ctor(_) => None,
+                Term::Global(id, ..) => Head::Global(id.index()),
+                Term::Ctor(ctor) => Head::Ctor(ctor),
                 _ => return None,
             };
             let args = store
@@ -268,7 +369,7 @@ fn greater(left: &Shape, right: &Shape) -> bool {
     match right {
         Shape::Var(var) => occurs(*var, left),
         Shape::Node(other, theirs) => {
-            let above = match (head, other) {
+            let above = match (head.rank(), other.rank()) {
                 (Some(one), Some(two)) => one > two,
                 (Some(_), None) => true,
                 (None, _) => false,
@@ -276,7 +377,7 @@ fn greater(left: &Shape, right: &Shape) -> bool {
             if above {
                 return theirs.iter().all(|arg| greater(left, arg));
             }
-            head == other && multiset_greater(args, theirs)
+            head.rank() == other.rank() && multiset_greater(args, theirs)
         }
     }
 }
@@ -315,12 +416,30 @@ pub fn ends(store: &TermStore, rule: &Rule) -> bool {
     }
 }
 
-/// Whether two patterns, their variables apart, match one term.
-fn unify(one: &Shape, other: &Shape) -> bool {
+/// Whether two patterns, their variables apart, match one term. Two
+/// different constructors match none, and a closed `Natural` matches `.Zero`
+/// or `.Successor` of a pattern as the constructors it is written with
+/// (`lang.md` 2.11): `naturals` are the constructors `.Zero` and
+/// `.Successor` of the prelude, where it has them.
+fn unify(one: &Shape, other: &Shape, naturals: Option<(CtorId, CtorId)>) -> bool {
     match (one, other) {
         (Shape::Var(_), _) | (_, Shape::Var(_)) => true,
+        (Shape::Node(Head::Nat(number), xs), Shape::Node(Head::Ctor(ctor), ys))
+        | (Shape::Node(Head::Ctor(ctor), ys), Shape::Node(Head::Nat(number), xs)) => {
+            let Some((zero, successor)) = naturals else {
+                return false;
+            };
+            match (xs.as_slice(), ys.as_slice()) {
+                ([], []) => *ctor == zero && *number == BigUint::ZERO,
+                ([], [inner]) if *ctor == successor && *number > BigUint::ZERO => {
+                    let before = Shape::Node(Head::Nat(number - 1u32), Vec::new());
+                    unify(&before, inner, naturals)
+                }
+                _ => false,
+            }
+        }
         (Shape::Node(a, xs), Shape::Node(b, ys)) => {
-            a == b && xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| unify(x, y))
+            a == b && xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| unify(x, y, naturals))
         }
     }
 }
@@ -329,7 +448,7 @@ fn unify(one: &Shape, other: &Shape) -> bool {
 fn inner_heads(term: &Shape, out: &mut Vec<u32>) {
     if let Shape::Node(_, args) = term {
         for arg in args {
-            if let Shape::Node(Some(head), _) = arg {
+            if let Shape::Node(Head::Global(head), _) = arg {
                 out.push(*head);
             }
             inner_heads(arg, out);
@@ -346,6 +465,10 @@ fn inner_heads(term: &Shape, out: &mut Vec<u32>) {
 /// One comparison with each rule of the program.
 pub fn overlap(signature: &Signature, store: &TermStore, rule: &Rule) -> Option<GlobalId> {
     let mine = shape(store, rule.lhs)?;
+    let builtins = signature.builtins();
+    let naturals = builtins
+        .ctor(Known::PreludeNaturalZero)
+        .zip(builtins.ctor(Known::PreludeNaturalSuccessor));
     let mut inside = Vec::new();
     inner_heads(&mine, &mut inside);
     for index in 0..signature.global_count() {
@@ -361,7 +484,7 @@ pub fn overlap(signature: &Signature, store: &TermStore, rule: &Rule) -> Option<
         };
         let mut their_inside = Vec::new();
         inner_heads(&theirs, &mut their_inside);
-        if unify(&mine, &theirs)
+        if unify(&mine, &theirs, naturals)
             || inside.contains(&(other.head.index()))
             || their_inside.contains(&(rule.head.index()))
         {

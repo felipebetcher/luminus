@@ -200,9 +200,7 @@ pub struct SelfLoopData<'r> {
     /// telescope holds it. It is an `Accessible`, whose third parameter is the
     /// measure the next turn has to go below.
     pub fuel: Option<TermId>,
-    /// The state as the turn found it, a variable for each state binder. A
-    /// key and a type keep it at every call of a function the checker
-    /// gives a fuel (`lang.md` 2.15).
+    /// The state as the turn found it, a variable for each state binder.
     pub entry: Vec<Value<'r>>,
     /// The name a forward declaration gave a labelled function, which
     /// stands for it inside its own cycle as the label does (`lang.md` 2.2).
@@ -7385,6 +7383,9 @@ impl<'s, 'r> Ctx<'s, 'r> {
         // counts them from its first: an edit somewhere else in the run then
         // leaves the numbers this one shows where they were.
         self.meta_base = self.cx.metas().count();
+        // A rule computes only in a definition declared after its lemma
+        // (`lang.md` 1.5).
+        self.cx.set_defining(definition.global);
         self.definitions.push(definition);
         // A cast that the definition before this one left waiting belongs to
         // that definition and is reported with it.
@@ -7420,6 +7421,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
     /// `crate::top::item_statement`.
     pub fn end_definition(&mut self) {
         self.definition = None;
+        self.cx.set_defining(None);
         self.free_work();
         // Outside a definition there is nothing to count from, so an unknown
         // is written with the number it really has.
@@ -7439,6 +7441,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             && let Some(definition) = self.definitions.get_mut(at as usize)
         {
             definition.global = Some(global);
+            self.cx.set_defining(Some(global));
         }
     }
 

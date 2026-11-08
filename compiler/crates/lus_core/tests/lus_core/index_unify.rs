@@ -8,7 +8,7 @@
 use lus_core::error::CoreError;
 use lus_core::eval::{Cx, eval, force};
 use lus_core::ids::{CtorId, Ix, Lvl, Mark, Name, Origin, TermId, TypeConId};
-use lus_core::index_unify::{Indices, unify_indices};
+use lus_core::index_unify::{Equation, Indices, unify_indices};
 use lus_core::level::LevelGraph;
 use lus_core::nat::BigUint;
 use lus_core::region::Region;
@@ -114,12 +114,16 @@ impl<'r> Fixture<'r> {
 
     /// The equations, taken at `depth` binders.
     fn run(&mut self, depth: u32, equations: &[(Value<'r>, Value<'r>)]) -> Indices<'r> {
+        let equations: Vec<Equation<'r>> = equations
+            .iter()
+            .map(|&(left, right)| Equation::untyped(left, right))
+            .collect();
         ok(unify_indices(
             &mut self.cx,
             &mut self.levels,
             Lvl(depth),
             Origin::CHECKER,
-            equations,
+            &equations,
         ))
     }
 
@@ -586,7 +590,7 @@ fn an_error_leaves_the_definitions_as_it_found_them() {
         &mut f.levels,
         Lvl(3),
         Origin::CHECKER,
-        &[(succ, m), (looping, zero)],
+        &[Equation::untyped(succ, m), Equation::untyped(looping, zero)],
     );
     assert_eq!(answer.err(), Some(CoreError::TooDeep));
     assert_eq!(f.cx.def_count(), before);

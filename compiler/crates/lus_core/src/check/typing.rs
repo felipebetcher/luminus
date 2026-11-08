@@ -38,7 +38,7 @@ use crate::eval::{Cx, Unfolding, close_body, eval_at, force_at, open_telescope};
 use crate::eval::{apply, global_value, project_at, see_through_local};
 use crate::ids::{Class, CtorId, GlobalId, Ix, Lvl, Origin, TelescopeId};
 use crate::ids::{TermId, TypeConId};
-use crate::index_unify::{Indices, unify_indices_at};
+use crate::index_unify::{Indices, says_nothing, unify_indices_at};
 use crate::integer::integer_type_value;
 use crate::level::LevelGraph;
 use crate::library::Known;
@@ -2883,8 +2883,9 @@ fn owes<'r>(
 
 /// What the written equations leave open, read as index unification reads
 /// the equations of a branch (`lang.md` 2.6): one at a time, an equation
-/// whose two sides convert is dropped, one of two applications of one
-/// constructor, or of two tuples, is split into its fields, and the first
+/// whose type has one value or whose two sides convert is dropped, one of
+/// two applications of one constructor, or of two tuples, is split into its
+/// fields, and the first
 /// that neither holds nor splits stops the reading, kept with every one
 /// after it as written. Nothing is solved here: the unification of the
 /// branch already solved what it could, and its definitions are in force.
@@ -2911,7 +2912,9 @@ fn left_open<'r>(
         if steps >= MAX_DEPTH {
             return Err(CoreError::TooDeep);
         }
-        if same(cx, levels, depth, &equation.scrutinee, &equation.ctor, rec)? {
+        if says_nothing(cx, depth, &equation.scrutinee_ty)?
+            || same(cx, levels, depth, &equation.scrutinee, &equation.ctor, rec)?
+        {
             continue;
         }
         if let Some(pairs) = split(cx, &equation, rec)? {
@@ -3164,7 +3167,11 @@ fn ctor_branch<'r>(
             }
             continue;
         }
-        let one = [(equation.ctor, equation.scrutinee)];
+        let one = [crate::index_unify::Equation {
+            left: equation.ctor,
+            right: equation.scrutinee,
+            ty: Some(equation.scrutinee_ty),
+        }];
         match unify_indices_at(cx, levels, depth, subject.origin, &one, rec)? {
             Indices::Yes(_) => {}
             // An equation no rule decides stops the unification: it and the

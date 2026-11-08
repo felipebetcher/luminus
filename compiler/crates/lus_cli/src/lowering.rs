@@ -232,30 +232,6 @@ pub(crate) fn diagnostic(
                 _ => made,
             }
         }
-        LowerError::PolymorphicRecursion {
-            call,
-            building_text,
-            asked_text,
-            ..
-        } => Diagnostic::new(
-            code,
-            at(*call),
-            format!("`{building_text}` calls `{asked_text}`"),
-        )
-        .with_data("building", Data::str(building_text.clone()))
-        .with_data("asked", Data::str(asked_text.clone())),
-        LowerError::GrowingChain {
-            call,
-            first_text,
-            asked_text,
-            ..
-        } => Diagnostic::new(
-            code,
-            at(*call),
-            "the chain of instances grows past the depth monomorphization allows",
-        )
-        .with_data("first", Data::str(first_text.clone()))
-        .with_data("asked", Data::str(asked_text.clone())),
         LowerError::SymbolHasTwoTypes {
             origin,
             declared,
@@ -433,9 +409,6 @@ fn binder_name(run: &Elaboration, global: GlobalId, index: usize) -> String {
 pub(crate) fn code_of(error: &LowerError) -> Code {
     match error {
         LowerError::NoLayout { .. } => codes::RUNTIME_BINDER_HAS_NO_LAYOUT,
-        LowerError::PolymorphicRecursion { .. } | LowerError::GrowingChain { .. } => {
-            codes::DEFINITION_CALLS_ITSELF_AT_A_LARGER_TYPE
-        }
         LowerError::WrongMain { .. } => codes::MAIN_HAS_THE_WRONG_TYPE,
         LowerError::SymbolHasTwoTypes { .. } => codes::EXTERN_SYMBOL_HAS_TWO_C_TYPES,
         LowerError::ErasedAtInstance { .. } => codes::ERASED_AT_AN_INSTANCE,
@@ -860,13 +833,8 @@ public flip = function (b: Bit) -> Bit {
     #[test]
     fn each_error_of_the_lowering_has_its_code() {
         use lus_backend::lower::instance::MAIN_TYPE;
-        use lus_backend::lower::{Instance, InstanceArg};
 
         let term = TermId::new(0);
-        let instance = Instance {
-            global: GlobalId::new(0),
-            args: vec![InstanceArg::Plain],
-        };
         let at = Origin(1);
         let cases = [
             (
@@ -878,26 +846,6 @@ public flip = function (b: Bit) -> Bit {
                     why_text: None,
                 },
                 codes::RUNTIME_BINDER_HAS_NO_LAYOUT,
-            ),
-            (
-                LowerError::PolymorphicRecursion {
-                    call: at,
-                    building: instance.clone(),
-                    asked: instance.clone(),
-                    building_text: String::new(),
-                    asked_text: String::new(),
-                },
-                codes::DEFINITION_CALLS_ITSELF_AT_A_LARGER_TYPE,
-            ),
-            (
-                LowerError::GrowingChain {
-                    call: at,
-                    first: instance.clone(),
-                    asked: instance,
-                    first_text: String::new(),
-                    asked_text: String::new(),
-                },
-                codes::DEFINITION_CALLS_ITSELF_AT_A_LARGER_TYPE,
             ),
             (
                 LowerError::WrongMain {

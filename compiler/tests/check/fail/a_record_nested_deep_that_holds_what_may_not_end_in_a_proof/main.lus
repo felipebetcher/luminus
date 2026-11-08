@@ -1,0 +1,176 @@
+// `r70` holds `spin`, which may not end and would give an `Empty`, seventy
+// records down. However deep a record holds it, a record that holds what
+// may not end stands for a proof nowhere: given whole where a proof stands,
+// projected down to it, or read by a definition that is mentioned there
+// (lang.md 2.8).
+
+L0 = free type { L0(forge: function (x: u64) -> Empty) };
+L1 = free type { L1(inner: L0) };
+L2 = free type { L2(inner: L1) };
+L3 = free type { L3(inner: L2) };
+L4 = free type { L4(inner: L3) };
+L5 = free type { L5(inner: L4) };
+L6 = free type { L6(inner: L5) };
+L7 = free type { L7(inner: L6) };
+L8 = free type { L8(inner: L7) };
+L9 = free type { L9(inner: L8) };
+L10 = free type { L10(inner: L9) };
+L11 = free type { L11(inner: L10) };
+L12 = free type { L12(inner: L11) };
+L13 = free type { L13(inner: L12) };
+L14 = free type { L14(inner: L13) };
+L15 = free type { L15(inner: L14) };
+L16 = free type { L16(inner: L15) };
+L17 = free type { L17(inner: L16) };
+L18 = free type { L18(inner: L17) };
+L19 = free type { L19(inner: L18) };
+L20 = free type { L20(inner: L19) };
+L21 = free type { L21(inner: L20) };
+L22 = free type { L22(inner: L21) };
+L23 = free type { L23(inner: L22) };
+L24 = free type { L24(inner: L23) };
+L25 = free type { L25(inner: L24) };
+L26 = free type { L26(inner: L25) };
+L27 = free type { L27(inner: L26) };
+L28 = free type { L28(inner: L27) };
+L29 = free type { L29(inner: L28) };
+L30 = free type { L30(inner: L29) };
+L31 = free type { L31(inner: L30) };
+L32 = free type { L32(inner: L31) };
+L33 = free type { L33(inner: L32) };
+L34 = free type { L34(inner: L33) };
+L35 = free type { L35(inner: L34) };
+L36 = free type { L36(inner: L35) };
+L37 = free type { L37(inner: L36) };
+L38 = free type { L38(inner: L37) };
+L39 = free type { L39(inner: L38) };
+L40 = free type { L40(inner: L39) };
+L41 = free type { L41(inner: L40) };
+L42 = free type { L42(inner: L41) };
+L43 = free type { L43(inner: L42) };
+L44 = free type { L44(inner: L43) };
+L45 = free type { L45(inner: L44) };
+L46 = free type { L46(inner: L45) };
+L47 = free type { L47(inner: L46) };
+L48 = free type { L48(inner: L47) };
+L49 = free type { L49(inner: L48) };
+L50 = free type { L50(inner: L49) };
+L51 = free type { L51(inner: L50) };
+L52 = free type { L52(inner: L51) };
+L53 = free type { L53(inner: L52) };
+L54 = free type { L54(inner: L53) };
+L55 = free type { L55(inner: L54) };
+L56 = free type { L56(inner: L55) };
+L57 = free type { L57(inner: L56) };
+L58 = free type { L58(inner: L57) };
+L59 = free type { L59(inner: L58) };
+L60 = free type { L60(inner: L59) };
+L61 = free type { L61(inner: L60) };
+L62 = free type { L62(inner: L61) };
+L63 = free type { L63(inner: L62) };
+L64 = free type { L64(inner: L63) };
+L65 = free type { L65(inner: L64) };
+L66 = free type { L66(inner: L65) };
+L67 = free type { L67(inner: L66) };
+L68 = free type { L68(inner: L67) };
+L69 = free type { L69(inner: L68) };
+L70 = free type { L70(inner: L69) };
+
+spin = function (x: u64) -> Empty {
+    loop (x) unbounded {
+        self(x)
+    }
+};
+
+r0: L0 = .L0(forge = spin);
+r1: L1 = .L1(inner = r0);
+r2: L2 = .L2(inner = r1);
+r3: L3 = .L3(inner = r2);
+r4: L4 = .L4(inner = r3);
+r5: L5 = .L5(inner = r4);
+r6: L6 = .L6(inner = r5);
+r7: L7 = .L7(inner = r6);
+r8: L8 = .L8(inner = r7);
+r9: L9 = .L9(inner = r8);
+r10: L10 = .L10(inner = r9);
+r11: L11 = .L11(inner = r10);
+r12: L12 = .L12(inner = r11);
+r13: L13 = .L13(inner = r12);
+r14: L14 = .L14(inner = r13);
+r15: L15 = .L15(inner = r14);
+r16: L16 = .L16(inner = r15);
+r17: L17 = .L17(inner = r16);
+r18: L18 = .L18(inner = r17);
+r19: L19 = .L19(inner = r18);
+r20: L20 = .L20(inner = r19);
+r21: L21 = .L21(inner = r20);
+r22: L22 = .L22(inner = r21);
+r23: L23 = .L23(inner = r22);
+r24: L24 = .L24(inner = r23);
+r25: L25 = .L25(inner = r24);
+r26: L26 = .L26(inner = r25);
+r27: L27 = .L27(inner = r26);
+r28: L28 = .L28(inner = r27);
+r29: L29 = .L29(inner = r28);
+r30: L30 = .L30(inner = r29);
+r31: L31 = .L31(inner = r30);
+r32: L32 = .L32(inner = r31);
+r33: L33 = .L33(inner = r32);
+r34: L34 = .L34(inner = r33);
+r35: L35 = .L35(inner = r34);
+r36: L36 = .L36(inner = r35);
+r37: L37 = .L37(inner = r36);
+r38: L38 = .L38(inner = r37);
+r39: L39 = .L39(inner = r38);
+r40: L40 = .L40(inner = r39);
+r41: L41 = .L41(inner = r40);
+r42: L42 = .L42(inner = r41);
+r43: L43 = .L43(inner = r42);
+r44: L44 = .L44(inner = r43);
+r45: L45 = .L45(inner = r44);
+r46: L46 = .L46(inner = r45);
+r47: L47 = .L47(inner = r46);
+r48: L48 = .L48(inner = r47);
+r49: L49 = .L49(inner = r48);
+r50: L50 = .L50(inner = r49);
+r51: L51 = .L51(inner = r50);
+r52: L52 = .L52(inner = r51);
+r53: L53 = .L53(inner = r52);
+r54: L54 = .L54(inner = r53);
+r55: L55 = .L55(inner = r54);
+r56: L56 = .L56(inner = r55);
+r57: L57 = .L57(inner = r56);
+r58: L58 = .L58(inner = r57);
+r59: L59 = .L59(inner = r58);
+r60: L60 = .L60(inner = r59);
+r61: L61 = .L61(inner = r60);
+r62: L62 = .L62(inner = r61);
+r63: L63 = .L63(inner = r62);
+r64: L64 = .L64(inner = r63);
+r65: L65 = .L65(inner = r64);
+r66: L66 = .L66(inner = r65);
+r67: L67 = .L67(inner = r66);
+r68: L68 = .L68(inner = r67);
+r69: L69 = .L69(inner = r68);
+r70: L70 = .L70(inner = r69);
+
+holds = function (o: ghost L70, x: u64) -> u64 { x };
+
+given = function (x: u64) -> u64 {
+    holds(o = r70, x)   //~ ERROR LUS5003
+};
+
+projected = function (x: u64) -> u64 {
+    no: Empty = r70.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.forge(x);   //~ ERROR LUS5003
+    x
+};
+
+user = function (x: u64) -> Empty {
+    r70.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.forge(x)
+};
+
+ignore = function (e: Empty, x: u64) -> u64 { x };
+
+read = function (x: u64) -> u64 {
+    ignore(e = user(x), x)   //~ ERROR LUS5003
+};

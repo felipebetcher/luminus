@@ -1004,8 +1004,12 @@ so each reading is a true equation. A rule does not fire in evaluation,
 which would loop on a rule such as commutativity; the readers that meet a
 call where it is stuck, conversion and the procedures of 3.1 and 3.2, read
 it by the rules. A rule
-holds after its lemma, once the lemma is checked, and is refused (LUS2051)
-unless it keeps conversion a decision:
+computes in a definition declared after its lemma, and in no other. A proof
+never rests on the rule it proves, through a forward declaration either: a
+lemma whose type or proof reaches, through the types and bodies of the
+definitions it names and the types it uses, a definition declared after it,
+or one whose body is not written yet, is refused (LUS2051). A rule is
+refused too unless it keeps conversion a decision:
 
 - it ends: `rhs` is below `lhs` in the recursive path order with multiset
   status whose precedence puts a definition above every one defined before
@@ -2763,16 +2767,21 @@ cannot unify is omitted, and a `match` with no branches is allowed when no
 constructor fits (`match e { }` with `e: Empty`). A `match` on an `Exited`
 is an error (LUS2042): one is only given back (section 4.2).
 
-Unifying the indices goes equation by equation, left to right, with five
-rules. A variable against a term that does not mention it is solved, on
+Unifying the indices goes equation by equation, left to right, with six
+rules. An equation whose type has one value, a claim, a token, a constructor
+of a type with no other and no field, or a tuple of those, never fails: two
+values of such a type are one value (1.5). Where the rules below solve no
+variable by it, it is dropped, so `.Left(.Unit)` against `.Right(.Unit)` of
+the claim `Or(Unit, Unit)` is no clash and leaves no hypothesis. A variable against a term that does not mention it is solved, on
 either side. Two applications of one constructor give an equation for each
 pair of fields, and so do two tuples of one tuple type. The field equations
 are solved left to right, so a field whose type depends on the fields before
 it is unified once they are. Two different constructors do not unify. A variable against
 a term that has it under a constructor does not unify. An equation between
 two terms that are already equal is dropped, which is the K rule. A closed
-`Natural` counts as `.Zero` or `.Successor`. A proof that 3.1 decided mentions what
-its goal mentions, and nothing else. The same procedure answers rule 5 of 1.3
+`Natural` counts as `.Zero` or `.Successor`. Unification reads a term up to
+conversion: a proof that 3.1 decided is read by its goal, so a local that
+only its hypotheses read is not in it. The same procedure answers rule 5 of 1.3
 and the question of 3.3.
 
 An equation that no rule fits, such as `natural_sum(a, b)` against `.Successor(n)`,
@@ -6968,7 +6977,8 @@ at `ghost`, is never compiled and chooses nothing: there it is no error.
 The function the checker makes of a body whose measure it infers (sections
 2.8 and 2.14) is that definition again: the body is its call, given every
 binder of the definition unchanged, and each of its own calls passes them on
-unchanged (LUS6004), so it chooses what the definition chose.
+unchanged (LUS6004). It is compiled once per instance of the definition, so
+it chooses what the definition chose.
 A result `constant U` is written only on the type of such a definition, since a
 function value is never run by the checker: on any other function type it is
 LUS2018 where it is written. A function type with a key or a `Type` or family
@@ -6985,8 +6995,17 @@ binder of that function and no key.
 
 A definition has one body per distinct value of its keys reached from `main`,
 as per `Type` argument, and that is code size: a key that takes many values is
-an input, not a key. A self call, or a call inside the cycle of forward
-declarations, passes every key unchanged, as it passes `T` (LUS6004). A
+an input, not a key. Inside a cycle of forward declarations the instances of
+its definitions are finite. A key, a `Type` binder and a binder of a family of
+types are the instance binders of a definition. At a call of the cycle, an
+argument of an instance binder is the very instance binder of the caller, or
+it mentions none, or it grows from each it mentions; a binder that grows from
+another may not reach it again through the calls of the cycle (LUS6004).
+`f(n = n + 1)`, `f(T = Pair(T))` and `f(n = constant { n / 2 })` are refused,
+and `f(A = B, B = A)`, `f(n = 3)` and `f(a = a, b = a + 1)` are not. A
+variable the body binds counts by what it is bound to: a `let` by its value,
+what a `match` binds by its scrutinee. The calls of the function the checker
+makes of a body whose measure it infers are calls of the cycle. A
 computation over a key's value is a `constant`, not a recursion. The body of
 a function the checker runs is compiled nowhere, so a call in it chooses
 nothing: such a function has no key, and a call of itself gives a binder
@@ -14492,12 +14511,10 @@ definition and every tracked function. After that:
   n))` has one. A binder whose type is `tracked` at the instance is a token
   there. A mention of a token is nothing, so no instance is refused for
   one;
-- polymorphic recursion is rejected (LUS6004): a definition may not call
-  itself, directly or through its cycle, at an instance that is larger at
-  every position and strictly larger at one, and a chain of instances that
-  grows past a fixed depth is refused the same way, which is what makes
-  monomorphization terminate. Keys count in an instance as its `Type`
-  arguments do;
+- every instance is reached from `main` in finitely many: outside a cycle of
+  forward declarations a call goes to an earlier definition, and inside one
+  no instance binder grows back into itself (section 2.15, LUS6004). The
+  backend compiles each instance once and has no bound on a chain;
 - the type of every binder of class `linear` or `free` has a layout once the `Type`
   arguments and the keys are known, and it is an error when it does not
   (LUS6002). Five shapes have none: a type that is stuck on an erased value,
@@ -15613,7 +15630,7 @@ A dump of the core, `lus dump core`, writes every call by its name.
 | LUS6001 | a `ghost function` written to run handles a value with a size | The parameter or result, and why its type has a size. |
 | LUS6002 | a runtime binder has no layout | The binder in the program, or the step that lays the type out, and the erased value its type is stuck on, the length that runs, or that the type takes `2^64` bytes or more: "`Array(u64, natural(count))` has no layout here: `count` runs; allocate it". |
 | LUS6003 | retired | Was "a recursive call needs a new lambda type at every turn". A lambda captures no runtime variable (section 2.5). |
-| LUS6004 | a definition calls itself at a larger type | The call, and the two instances, with their `Type` arguments and keys: the one being built and the larger one it asks for. A chain of instances of one cycle that grows past 256 is the same error: that depth is a limit of the compiler. |
+| LUS6004 | a definition of a cycle gives an instance binder an argument that grows from a binder it reaches again | The call, the binder it gives and the binder the argument grows from, each with its definition, and the calls of the cycle that bring it back. At a call of the function the checker makes of a body whose measure it infers, the binder it gives another value than its own. |
 | LUS6005 | `main` has the wrong type | Its type, and the ones it may have: `function (host: Host(.Nil)) -> (host: Host(_))`, `-> Exited` or `-> Result((host: Host(_)), Exited)`. A file built with no `main`: "the file has no `main`", at the start of the file. |
 | LUS6006 | an `external` symbol has two C types | The two declarations, or the two instances of one generic `external`, and the C types each gives the symbol. An erased function, a tracked function and an instruction of the backend's table are no symbols. |
 | LUS6007 | retired | Was "a function value with captures is stored or returned". A function value is a code address (section 5). |

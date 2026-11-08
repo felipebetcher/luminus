@@ -146,18 +146,28 @@ fn a_loop_call_in_tail_position_passes() {
     tail(false).accepted();
 }
 
-// ---- a recursive call passes every key unchanged -----------------------------
+// ---- no key grows back into itself -------------------------------------------
 
-/// `f = function (free n: Natural, k: constant u64) -> Natural { match n { zero => zero,
-/// succ(p) => f(p, key) } }`, with `key` the key `k` itself or the literal
-/// `3`. The self call is of the local function when `local` says so, and of
-/// the global by its name otherwise.
-fn keyed(local: bool, broken: bool) -> Case {
+/// What a self call gives the key `k`.
+#[derive(Clone, Copy)]
+enum Given {
+    /// `k` itself.
+    Kept,
+    /// `.Zero`, which mentions no key.
+    Closed,
+    /// `.Successor(k)`, which grows from `k`.
+    Grown,
+}
+
+/// `f = function (free n: Natural, k: constant Natural) -> Natural { match n {
+/// zero => zero, succ(p) => f(p, key) } }`, with `key` what `given` says.
+/// The self call is of the local function when `local` says so, and of the
+/// global by its name otherwise.
+fn keyed(local: bool, given: Given) -> Case {
     let mut fx = Fx::new();
     let nat = fx.nat_ty();
     let n = fx.many("n", nat);
-    let word = fx.u64_ty();
-    let mut k = fx.many("k", word);
+    let mut k = fx.many("k", nat);
     k.key = true;
     let ty = fx.b.pi(&[n, k], nat);
     let this = GlobalId::new(fx.b.signature.global_count());
@@ -168,10 +178,13 @@ fn keyed(local: bool, broken: bool) -> Case {
     // In the branch, `p` is index 0.
     let itself = if local { fx.var(1) } else { fx.b.global(this) };
     let p = fx.var(0);
-    let key = if broken {
-        fx.u64_lit(3)
-    } else {
-        fx.var(before - 1)
+    let key = match given {
+        Given::Kept => fx.var(before - 1),
+        Given::Closed => fx.ctor(fx.zero),
+        Given::Grown => {
+            let k = fx.var(before - 1);
+            fx.succ_of(k)
+        }
     };
     let key = fx.here(key);
     let succ_body = fx.b.app(itself, &[p, key]);
@@ -203,23 +216,84 @@ fn keyed(local: bool, broken: bool) -> Case {
 }
 
 #[test]
-fn a_self_call_that_changes_a_key_is_refused() {
-    keyed(true, true).refused(Why::Recursion);
+fn a_self_call_that_grows_a_key_is_refused() {
+    keyed(true, Given::Grown).refused(Why::Recursion);
 }
 
 #[test]
 fn a_self_call_that_passes_its_key_passes() {
-    keyed(true, false).accepted();
+    keyed(true, Given::Kept).accepted();
 }
 
 #[test]
-fn a_call_in_the_cycle_that_changes_a_key_is_refused() {
-    keyed(false, true).refused(Why::Recursion);
+fn a_self_call_that_gives_a_closed_key_passes() {
+    keyed(true, Given::Closed).accepted();
+}
+
+#[test]
+fn a_call_in_the_cycle_that_grows_a_key_is_refused() {
+    keyed(false, Given::Grown).refused(Why::Recursion);
 }
 
 #[test]
 fn a_call_in_the_cycle_that_passes_its_key_passes() {
-    keyed(false, false).accepted();
+    keyed(false, Given::Kept).accepted();
+}
+
+#[test]
+fn a_call_in_the_cycle_that_gives_a_closed_key_passes() {
+    keyed(false, Given::Closed).accepted();
+}
+
+/// `f = function (free n: Natural, T: Type) -> Natural { match n { zero =>
+/// zero, succ(p) => f(p, ty) } }`, with `ty` the binder `T` itself, or
+/// `function (x: T) -> T`, which grows from it, when `grown` says so.
+fn typed(grown: bool) -> Case {
+    let mut fx = Fx::new();
+    let nat = fx.nat_ty();
+    let n = fx.many("n", nat);
+    let sort = fx.sort();
+    let t = fx.many("T", sort);
+    let ty = fx.b.pi(&[n, t], nat);
+    let this = GlobalId::new(fx.b.signature.global_count());
+    let zero_body = fx.ctor(fx.zero);
+    // In the branch the scope is [n, T, p].
+    let itself = fx.b.global(this);
+    let p = fx.var(0);
+    let given = if grown {
+        let of = fx.var(1);
+        let x = fx.many("x", of);
+        let back = fx.var(2);
+        fx.b.pi(&[x], back)
+    } else {
+        fx.var(1)
+    };
+    let given = fx.here(given);
+    let succ_body = fx.b.app(itself, &[p, given]);
+    let scrutinee = fx.var(1);
+    let motive = fx.nat_ty();
+    let body = fx.b.match_on(
+        scrutinee,
+        fx.nat,
+        motive,
+        &[(fx.zero, zero_body), (fx.succ, succ_body)],
+    );
+    let body = fx.with_eq(body, nat);
+    let value = fx.b.lam(&[n, t], body);
+    let f = fx.define("f", ty, value, false);
+    assert_eq!(f, this);
+    let info = fx.info();
+    fx.case(info, f)
+}
+
+#[test]
+fn a_call_in_the_cycle_that_grows_a_type_is_refused() {
+    typed(true).refused(Why::Recursion);
+}
+
+#[test]
+fn a_call_in_the_cycle_that_passes_its_type_passes() {
+    typed(false).accepted();
 }
 
 // ---- a loop with a fuel recurses on its fuel ---------------------------------
@@ -815,6 +889,12 @@ fn record_written(broken: bool, nested: bool) -> (Case, GlobalId) {
     let mut info = fx.info();
     set(&mut info.may_not_end, spin, true);
     set(&mut info.may_not_end, k, true);
+    // A named record that holds `spin` says so in the checker's table.
+    if nested {
+        let at = named.index() as usize;
+        info.holds_endless.resize(at + 1, 0);
+        info.holds_endless[at] = lus_core::check::HOLDS_ALL | lus_core::check::HOLDS_ENDING;
+    }
     (fx.case(info, k), named)
 }
 
@@ -838,6 +918,38 @@ fn a_record_written_in_an_erased_argument_is_refused() {
 #[test]
 fn a_record_written_in_a_runtime_argument_passes() {
     record_written(false, false).0.accepted();
+}
+
+/// `spin: u64`, a loop that never ends, and `t = (spin)` of a `ghost`
+/// tuple type, an erased definition. The record a definition of the top
+/// level is holds the names in its fields, whatever its kind: what takes
+/// `t` where code has to end is the mention (`lang.md` 2.8).
+#[test]
+fn an_erased_definition_that_is_a_record_holds_what_may_not_end() {
+    let mut fx = Fx::new();
+    let nat = fx.u64_ty();
+    let i = fx.many("i", nat);
+    let itself = fx.var(0);
+    let i_use = fx.var(1);
+    let body = fx.b.app(itself, &[i_use]);
+    let fix = fx.loop_fix("l", &[i], nat, body, Unfold::Opaque);
+    let zero = fx.u64_lit(0);
+    let value = fx.b.app(fix, &[zero]);
+    let nat = fx.u64_ty();
+    let spin = fx.define("spin", nat, value, false);
+    let nat = fx.u64_ty();
+    let field = fx.many("a", nat);
+    let ty = fx.b.tuple_ty_of(&[field], Some(Class::Zero));
+    let spin_use = fx.b.global(spin);
+    let spin_use = fx.here(spin_use);
+    let record = fx.b.tuple(ty, &[spin_use]);
+    let t = fx.define("t", ty, record, true);
+    let mut info = fx.info();
+    set(&mut info.may_not_end, spin, true);
+    let at = t.index() as usize;
+    info.holds_endless.resize(at + 1, 0);
+    info.holds_endless[at] = lus_core::check::HOLDS_ALL | lus_core::check::HOLDS_ENDING;
+    fx.case(info, t).accepted();
 }
 
 // ---- a loop in a default or in a declared type ---------------------------------

@@ -1,0 +1,41 @@
+// Two left sides overlap where one term matches both. A literal `Natural`
+// is `.Zero` or `.Successor` of the number before it to a pattern, so
+// `k(3, x)` and `k(.Successor(n), x)` overlap at `n = 2`; two different
+// constructors match no term together, so `pick(.Yes, x)` and
+// `pick(.No, x)` do not (lang.md 1.5, 2.11).
+
+a = function (x: Natural) -> Natural {
+    match x { .Zero { 3 } .Successor(m) { 3 } }
+};
+
+b = function (n: Natural, x: Natural) -> Natural {
+    match x { .Zero { .Successor(n) } .Successor(m) { .Successor(n) } }
+};
+
+k = function (n: Natural, x: Natural) -> Natural {
+    match x { .Zero { n } .Successor(m) { n } }
+};
+
+at_three = function (x: Natural) -> Computes(k(3, x), a(x)) {
+    match x { .Zero { .Reflexivity } .Successor(m) { .Reflexivity } }
+};
+
+at_successor = function (n: Natural, x: Natural) -> Computes(k(.Successor(n), x), b(n, x)) {   //~ ERROR LUS2051
+    match x { .Zero { .Reflexivity } .Successor(m) { .Reflexivity } }
+};
+
+z = function (x: Natural) -> Natural {
+    match x { .Zero { 0 } .Successor(m) { 1 } }
+};
+
+pick = function (c: Bool, x: Natural) -> Natural {
+    match x { .Zero { 0 } .Successor(m) { 1 } }
+};
+
+on_yes = function (x: Natural) -> Computes(pick(.Yes, x), z(x)) {
+    match x { .Zero { .Reflexivity } .Successor(m) { .Reflexivity } }
+};
+
+on_no = function (x: Natural) -> Computes(pick(.No, x), z(x)) {
+    match x { .Zero { .Reflexivity } .Successor(m) { .Reflexivity } }
+};

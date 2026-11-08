@@ -1,0 +1,11 @@
+// `Or(Unit, Unit)` is a claim: its two values are one. So `.Left(.Unit)` and
+// `.Right(.Unit)` do not clash as indices, and `.Mk` fits `I(.Right(.Unit))`
+// (lang.md 1.5, 2.6). It needs a branch, or a closed `Empty` would follow.
+
+I = type (p: Or(Unit, Unit)) {
+    Mk: Self(.Left(.Unit)),
+};
+
+bad = function (x: I(.Right(.Unit))) -> Empty {
+    match x { }   //~ ERROR LUS2014
+};

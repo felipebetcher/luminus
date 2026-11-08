@@ -1,0 +1,7 @@
+error[LUS2051]: a lemma that states a rule is no rule of computation: this lemma states `Computes` and is no rule: its left side overlaps that of the rule `at_three`
+  --> compiler/tests/holes/fail/rules_whose_left_sides_meet_at_a_number/main.lus:23:16
+   |
+23 | at_successor = function (n: Natural, x: Natural) -> Computes(k(.Successor(n), x), b(n, x)) {   //~ ERROR LUS2051
+   |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = rule: lang.md 1.5
+1 error

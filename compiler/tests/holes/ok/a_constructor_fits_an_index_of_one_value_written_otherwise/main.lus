@@ -1,0 +1,34 @@
+// An index whose type has one value says nothing: `.Left(.Unit)` and
+// `.Right(.Unit)` of the claim `Or(Unit, Unit)` are one value, so `.Mk` fits
+// `I(.Right(.Unit))` and is made at it (lang.md 1.5, 2.6). Inside a tuple
+// index the claim says nothing either, and the number still decides. The
+// branch taken is code that 3.1 reads as any other.
+
+I = type (p: Or(Unit, Unit)) {
+    Mk: Self(.Left(.Unit)),
+};
+
+taken = function (x: I(.Right(.Unit)), n: Natural) -> Unit {
+    match x {
+        .Mk {
+            fact: n <= n + 1 = _;
+            .Unit
+        }
+    }
+};
+
+made: I(.Right(.Unit)) = .Mk;
+
+K = type (t: (a: Natural, p: Or(Unit, Unit))) {
+    Mk: Self((1, .Left(.Unit))),
+};
+
+needs = function (x: K((1, .Right(.Unit)))) -> Unit {
+    match x {
+        .Mk { .Unit }
+    }
+};
+
+none = function (x: K((2, .Right(.Unit)))) -> Empty {
+    match x { }
+};

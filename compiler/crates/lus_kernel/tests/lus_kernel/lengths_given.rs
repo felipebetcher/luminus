@@ -22,10 +22,10 @@ use lus_kernel::Why;
 use lus_testkit::memory_files::{self, MemoryFiles};
 
 /// The global of the program with that name.
-type Find<'a> = &'a dyn Fn(&str) -> GlobalId;
+pub(super) type Find<'a> = &'a dyn Fn(&str) -> GlobalId;
 
 /// One change to the terms of the program.
-type Change<'a> = &'a (dyn Fn(&mut TermStore, &mut Signature, Find) + Sync);
+pub(super) type Change<'a> = &'a (dyn Fn(&mut TermStore, &mut Signature, Find) + Sync);
 
 /// The files of a test, in memory.
 struct Memory {
@@ -137,7 +137,7 @@ fn kernel_says_over(files: &[(String, String)], change: Change) -> Vec<(String, 
 }
 
 /// [`kernel_says_over`] the prelude.
-fn kernel_says(text: &str, change: Change) -> Vec<(String, Why)> {
+pub(super) fn kernel_says(text: &str, change: Change) -> Vec<(String, Why)> {
     kernel_says_over(
         &lus_testkit::programs::over(&lus_testkit::suite_dir!(), text),
         change,

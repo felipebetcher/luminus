@@ -10,9 +10,9 @@
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
 use lus_core::error::CoreError;
 use lus_core::eval::{Unfolding, eval_at, force_at_with};
-use lus_core::ids::{GlobalId, Lvl, Origin};
+use lus_core::ids::{GlobalId, Lvl, Origin, TermId};
 use lus_core::level::LevelGraph;
-use lus_core::rewrite::{Refused, Rule, refused, stated};
+use lus_core::rewrite::{Refused, Rule, reached_after, refused, stated};
 use lus_core::value::{Elim, Env, Head, Spine, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
@@ -20,11 +20,12 @@ use lus_diag::diagnostic::{Data, Diagnostic};
 use crate::ctx::Ctx;
 use crate::error::{Elab, ElabError};
 
-/// Checks the rule `global` states, where it states one.
+/// Checks the rule `global` states, where it states one, `body` its proof.
 ///
 /// # Cost
 ///
-/// Nothing where the global states no rule. Otherwise the checks of
+/// Nothing where the global states no rule. Otherwise the walk of
+/// `lus_core::rewrite::reached_after`, the checks of
 /// `lus_core::rewrite::refused`, one computation of the left side, and for
 /// each constructor of the parameter it waits on, two evaluations and one
 /// conversion.
@@ -32,7 +33,12 @@ use crate::error::{Elab, ElabError};
 /// # Called by
 ///
 /// `crate::top::define`.
-pub(crate) fn check<'r>(ctx: &mut Ctx<'_, 'r>, global: GlobalId, at: Origin) -> Elab<'r, ()> {
+pub(crate) fn check<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    global: GlobalId,
+    body: TermId,
+    at: Origin,
+) -> Elab<'r, ()> {
     let rule = {
         let cx = ctx.cx();
         match stated(cx.signature(), cx.store(), global) {
@@ -40,38 +46,44 @@ pub(crate) fn check<'r>(ctx: &mut Ctx<'_, 'r>, global: GlobalId, at: Origin) -> 
             None => return Ok(()),
         }
     };
-    let why = {
+    let (reached, why) = {
         let cx = ctx.cx();
-        refused(cx.signature(), cx.store(), &rule)
+        (
+            reached_after(cx.signature(), cx.store(), global, body)?,
+            refused(cx.signature(), cx.store(), &rule),
+        )
     };
-    let text = match why {
-        Some(Refused::NoPattern) => Some(
-            "its left side is no call of a definition whose arguments are patterns over \
+    let text = match (reached, why) {
+        // A proof never rests on the rule it proves (`lang.md` 1.5).
+        (Some(other), _) => {
+            let name = global_name(ctx, other);
+            Some(format!(
+                "its proof reaches `{name}`, which is declared after it or has no body yet, \
+                 so it could rest on the rule it proves"
+            ))
+        }
+        (None, why) => match why {
+            Some(Refused::NoPattern) => Some(
+                "its left side is no call of a definition whose arguments are patterns over \
              every parameter of the lemma"
-                .to_string(),
-        ),
-        Some(Refused::MayNotEnd) => Some(
-            "its right side is not below its left side in the order of the rules, so \
+                    .to_string(),
+            ),
+            Some(Refused::MayNotEnd) => Some(
+                "its right side is not below its left side in the order of the rules, so \
              reading it might not end"
-                .to_string(),
-        ),
-        Some(Refused::Overlaps(other)) => {
-            let names = ctx.names();
-            let name = ctx.show(
-                &Value::Rigid(
-                    Head::Global(other, lus_core::region::Thin::empty()),
-                    Spine::new(),
-                ),
-                &names,
-            );
-            Some(format!("its left side overlaps that of the rule `{name}`"))
-        }
-        None => {
-            let before = ctx.cx_mut().check_rule(Some(rule));
-            let found = pairs(ctx, &rule);
-            ctx.cx_mut().check_rule(before);
-            found?
-        }
+                    .to_string(),
+            ),
+            Some(Refused::Overlaps(other)) => {
+                let name = global_name(ctx, other);
+                Some(format!("its left side overlaps that of the rule `{name}`"))
+            }
+            None => {
+                let before = ctx.cx_mut().check_rule(Some(rule));
+                let found = pairs(ctx, &rule);
+                ctx.cx_mut().check_rule(before);
+                found?
+            }
+        },
     };
     match text {
         None => Ok(()),
@@ -84,6 +96,18 @@ pub(crate) fn check<'r>(ctx: &mut Ctx<'_, 'r>, global: GlobalId, at: Origin) -> 
             .with_data("rule", Data::str("lang.md 1.5".to_string())),
         )),
     }
+}
+
+/// The name of a global, as an error writes it.
+fn global_name(ctx: &mut Ctx<'_, '_>, global: GlobalId) -> String {
+    let names = ctx.names();
+    ctx.show(
+        &Value::Rigid(
+            Head::Global(global, lus_core::region::Thin::empty()),
+            Spine::new(),
+        ),
+        &names,
+    )
 }
 
 /// The first pair of the rule with the definitions whose two sides do not

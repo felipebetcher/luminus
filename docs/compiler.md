@@ -467,6 +467,19 @@ started at `every_natural_is_accessible(m)`. `measure_search` tries a fixed list
 and takes the first that goes down at every self call. No candidate is
 LUS5005.
 
+**Instances of a cycle.** After the structural check of a cycle,
+`lus_core::check::expansion` builds the graph of its instance binders (keys,
+`Type` and family binders, read with `check::chosen`): an edge at each
+argument that is the caller's binder, a growing edge from each binder any
+other argument mentions, and a variable of the body read through the `let`
+or the scrutinee that bound it. A growing edge inside a strongly connected
+component is LUS6004 at its call (`lang.md` 2.15). The function the checker
+makes of a body whose measure it infers is the definition: its binders are
+the definition's, and each of its own calls passes them on at their place.
+A cycle refused there is skipped by the walk of the orders of atomic
+instructions (`check::order`), whose instances it would never finish.
+`lus_kernel::expansion` checks the rule again for each global.
+
 **`constant` and functions the checker runs.** `constant e` keeps the term written
 and its value form (`Term::Const`). `lus_core::strict` runs the term: an
 argument is a value before the call, a tail call is an iteration, what is
@@ -588,11 +601,14 @@ and `NoMask` read the formation of a type through one walk
 `valid` and `valid_proof` decide `Valid` and `Kept` and write their proofs,
 and `filled` writes the proofs of `Filled` (`lang.md` 3.1, 3.5).
 
-`CheckInfo` holds six tables: the class of each `Let` and of each loop
-state, the kind of each definition, what may not end, the positive
-parameters of each type former, and what each function refuses of the
-orders it gives, at each value of its keys. The kernel checks the kinds,
-what may not end and the positive parameters against its own reading, and
+`CheckInfo` holds seven tables: the class of each `Let` and of each loop
+state, the kind of each definition, what may not end, which definitions are
+records that hold what may not end, the positive parameters of each type
+former, and what each function refuses of the orders it gives, at each
+value of its keys. The two tables of what may not end are filled together,
+in one least fixpoint over each cycle, so no depth bounds how far a record
+is read. The kernel checks the kinds, both tables of what may not end and
+the positive parameters against its own reading, and
 the backend reads the kinds and what may not end. The classes are printed
 in the core that `lus dump` shows; the orders are read again by `order`
 alone, so that a function is walked once per values. The table of actions
@@ -784,7 +800,6 @@ What the lowering refuses is one code each:
 | Code | When |
 |---|---|
 | LUS6002 | A binder in the program whose type has no layout (`lang.md` 5) |
-| LUS6004 | A definition that calls itself at a larger type, or a chain of instances of one cycle longer than 256 |
 | LUS6005 | `main` is not `function (host: Host) -> (host)`, `-> Exited` or `-> Result((host: Host), Exited)` (`lower/instance`), or the file has none (`lus_cli`) |
 | LUS6006 | One `external` symbol at two C types |
 | LUS6008 | A generic body that reads or matches on a binder its instance erases, where an argument of the instance is of class `ghost`. Where none is, the checker should have refused it, and it is LUS9003 |
@@ -1539,7 +1554,6 @@ a rule of the language.
 | Fields of a value the search for a token reads into | every field, down to 10,000 deep, and not into a field whose type is the type of a value above it on the path | `lus_elab::tokens` | a request that then finds no token is LUS9002, with a note that says the search did not read every field |
 | Moves written for one statement | 64 | `lus_elab::moves` | LUS9002, with the message of the error the request would be with no move and a note that says the checker met the limit. An error that is LUS9006 already, as a fact of two tokens the checker could not state, stays LUS9006 |
 | Moves nested in one mend of an array | 64 | `lus_elab::moves` | the same, with a note that names this limit |
-| Instances of one recursion cycle in a chain | 256 | `lus_backend::lower::instance` | LUS6004 |
 | Types nested by value: an array in an array, a variant in a variant, a record in a record | 256 | `lus_backend::rir::MOST_NESTING`, which the lowering, the builder and verifier of the runtime IR and the emitter share | LUS9002, where the lowering meets it |
 | Leaves of one struct, and of a value outside a cell | 4,096 | `lus_backend::rir` | an array past it, or a type of several constructors that holds one, or a record whose fields have more, or a type of several constructors whose constructors hold more scalars together, the tag counted, is held in a slot of the frame, or in static data for a constant |
 | Depth of the lowering's walk over a term | 10,000 | `lus_backend::lower`, by `lus_core::error::MAX_DEPTH` | LUS9002 |

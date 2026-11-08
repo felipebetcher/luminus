@@ -857,12 +857,36 @@ fn a_call_that_gives_an_array_in_an_erased_function_is_that_array() {
     );
 }
 
+/// The instance binders of a cycle of forward declarations take finitely
+/// many values (`lang.md` 2.15): a key passed on, swapped with another or
+/// given a closed value is accepted by the checker and the kernel, and so is
+/// a key computed from one that never flows back into it. A key that grows,
+/// through another definition or by `k / 2` at each turn, and a type that
+/// grows through another definition, are LUS6004 at the call, with a
+/// written fuel as with an inferred one.
+fn instance_binders_of_a_cycle_take_finitely_many_values() {
+    let codes = |name: &str| {
+        let main = lus_testkit::program!(&format!(
+            "instance_binders_of_a_cycle_take_finitely_many_values_{name}"
+        ));
+        let name = format!("instances_{name}");
+        lus_testkit::with_big_stack(move || codes_over_the_library(&name, &main))
+    };
+    for kept in ["copy", "swap", "closed", "apart"] {
+        assert_eq!(codes(kept), Vec::<String>::new(), "{kept}");
+    }
+    for grown in ["key_grown", "key_shrunk", "type_grown"] {
+        assert_eq!(codes(grown), vec!["LUS6004"], "{grown}");
+    }
+}
+
 /// A function whose measure the checker infers calls itself through the
-/// loop of its fuel, and passes every key and every type unchanged
-/// (`lang.md` 2.15): `k = .Successor(k)` and a larger `T` are LUS6004 at the
-/// call, `k = k` is accepted by the checker and the kernel, and a key left
-/// out is not inferred: it is LUS2054 at its declaration and LUS2002 at the
-/// call.
+/// loop of its fuel, and passes every key and every type unchanged, since
+/// the function the checker makes is compiled once per instance of the
+/// definition (`lang.md` 2.15): `k = .Successor(k)` and a larger `T` are
+/// LUS6004 at the call, `k = k` is accepted by the checker and the kernel,
+/// and a key left out is not inferred: it is LUS2054 at its declaration and
+/// LUS2002 at the call.
 fn a_function_with_an_inferred_measure_passes_its_keys_unchanged() {
     // `f` calls itself with the arguments of each case.
     let codes = |name: &str| {
@@ -1229,6 +1253,10 @@ fn main() {
         support::plain(
             "a_function_with_an_inferred_measure_passes_its_keys_unchanged",
             a_function_with_an_inferred_measure_passes_its_keys_unchanged,
+        ),
+        support::plain(
+            "instance_binders_of_a_cycle_take_finitely_many_values",
+            instance_binders_of_a_cycle_take_finitely_many_values,
         ),
         support::plain(
             "a_read_inside_a_cell_of_an_array_in_hand_opens_its_content",

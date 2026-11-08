@@ -1,0 +1,30 @@
+// `f` gives `g` the key `.Successor(k)`, and `g` gives it back to `f`: each
+// turn asks for an instance with a larger key, so the instances of the cycle
+// have no last one (lang.md 2.15). The recursion itself ends: it goes down a
+// written fuel.
+
+(Host, exit, Exited) = std.effects;
+
+g: function (k: constant Natural, n: u64, fuel: Accessible(Less, n, T = Natural)) -> u64;
+f: function (k: constant Natural, n: u64, fuel: Accessible(Less, n, T = Natural)) -> u64;
+
+f = function (k: constant Natural, n: u64, fuel: Accessible(Less, n, T = Natural)) -> u64 {
+    match n == 0 {
+        .Yes { n }
+        .No { g(k = .Successor(k), n = n - 1, fuel = fuel.below(_)) }   //~ ERROR LUS6004
+    }
+};
+
+g = function (k: constant Natural, n: u64, fuel: Accessible(Less, n, T = Natural)) -> u64 {
+    match n == 0 {
+        .Yes { n }
+        .No { f(k, n = n - 1, fuel = fuel.below(_)) }
+    }
+};
+
+external byte_in: function () -> u8;
+
+public main = function (host: Host(.Nil)) -> Exited {
+    n: u64 = convert(x = byte_in()).to;
+    exit(status = f(k = 0, n, fuel = every_natural_is_accessible()))
+};

@@ -39,7 +39,7 @@ use crate::value::{Env, Value};
 
 use super::erased::runs_by_type;
 use super::function_type::{Reading, Step};
-use super::{CheckInfo, close_over_group};
+use super::{CheckInfo, HOLDS_ALL, HOLDS_ENDING, close_over_group};
 
 /// Which fields of a record a walk counts, where a field holds a definition
 /// that may not end.
@@ -53,10 +53,13 @@ enum Fields {
     Ending,
 }
 
-/// Fills `may_not_end` for one group of globals: a strongly connected
-/// component of "the body of `a` mentions `b`", in definition order. The
-/// groups are run callees first, so a mention outside the group is read from
-/// the table as it stands.
+/// Fills `may_not_end` and `holds_endless` for one group of globals: a
+/// strongly connected component of "the body of `a` mentions `b`", in
+/// definition order. The groups are run callees first, so a mention outside
+/// the group is read from the tables as they stand. The two tables are
+/// filled together: whether a body mentions what may not end reads whether
+/// the records it names hold some, and a record holds what may not end when
+/// a field names a definition that may not end.
 ///
 /// A member that runs, by its type, counts every field of a record it
 /// mentions: it may run any. One that is erased or tracked by its type runs
@@ -67,22 +70,28 @@ enum Fields {
 ///
 /// Reads the type of each member with a body once, for its kind. Hands the
 /// members with a body to [`close_over_group`], which runs rounds until a
-/// round raises nothing. A round walks the body of each member not yet
-/// marked whole, as [`term_may_not_end`] does.
-/// A member that is marked is skipped. Each round but the last marks at
-/// least one member, so the walks are at most the size of the bodies of the
-/// group times the number of its members; a group of one is walked once, and
-/// once more to see nothing changed.
+/// round raises nothing. A round reads the record of each member not yet
+/// settled, as [`body_holds`] does, and walks its body, as
+/// [`term_may_not_end`] does, while it is not marked. A member marked and
+/// holding all it can is skipped. Each round but the last raises at least
+/// one entry, and a member has three, so the walks are at most the size of
+/// the bodies of the group times three times the number of its members; a
+/// group of one is walked at most three times, and once more to see nothing
+/// changed.
 ///
 /// # Invariants
 ///
-/// The table only grows during the call: a member starts at no and only the
-/// walk raises it to yes, which is what lets [`close_over_group`] end.
+/// The tables only grow during the call: a member starts at no and only the
+/// rounds raise it to yes, which is what lets [`close_over_group`] end. The
+/// entries are the least ones closed under the rule, and no depth bounds
+/// how far a record is read: each entry reads the entries of the globals
+/// its body names.
 ///
 /// # Mirrors
 ///
 /// `lus_kernel::ending::check_ending` checks this again: the table of what may
-/// not end, least closed under mention (`lang.md` 2.8).
+/// not end, least closed under mention, and the table of the records that
+/// hold what may not end (`lang.md` 2.8).
 ///
 /// # Called by
 ///
@@ -108,25 +117,33 @@ pub fn fill_may_not_end<'r>(
             };
             bodies.push((id, body, fields));
         }
-        // The table is the least one, so a member of the group starts at no
-        // and only the walk below can raise it.
+        // The tables are the least ones, so a member of the group starts at
+        // no and only the rounds below can raise it.
         set(info, id, false);
+        set_holds(info, id, 0);
     }
     close_over_group(
         info,
         bodies.len(),
         |info, at| {
-            bodies
-                .get(at)
-                .is_none_or(|&(id, _, _)| global_may_not_end(info, id))
+            bodies.get(at).is_none_or(|&(id, _, _)| {
+                global_may_not_end(info, id) && holds_bits(info, id) == HOLDS_ALL | HOLDS_ENDING
+            })
         },
         |info, at| {
             let Some(&(id, body, fields)) = bodies.get(at) else {
                 return Ok(false);
             };
-            let raised = walk(store, signature, info, body, 0, fields, true)?.is_some();
+            let (was, now) = (holds_bits(info, id), body_holds(store, signature, info, id));
+            let mut raised = now & !was != 0;
             if raised {
+                set_holds(info, id, was | now);
+            }
+            if !global_may_not_end(info, id)
+                && walk(store, signature, info, body, 0, fields, true)?.is_some()
+            {
                 set(info, id, true);
+                raised = true;
             }
             Ok(raised)
         },
@@ -192,9 +209,10 @@ pub fn term_may_not_end(
 /// Walks the term once in written order, reading each node with [`children`]
 /// and stopping at the first hit. Each distinct term is walked once, however
 /// many paths reach it: linear in the distinct terms. Recursion is bounded by
-/// `MAX_DEPTH`. Each global met is also asked [`holds_may_not_end`], each
-/// projection [`held_field`], and each call's head [`forms_a_type`]: each
-/// of those follows bodies of globals, at most `MAX_HELD` deep.
+/// `MAX_DEPTH`. Each global met is also asked [`holds_may_not_end`], one
+/// read of the table; each projection [`held_field`], which follows the
+/// globals its base is an alias of; and each call's head [`forms_a_type`],
+/// which reads the `Pi`s of a declared type.
 ///
 /// # Invariants
 ///
@@ -260,8 +278,7 @@ pub fn erased_may_not_end_at(
 ///
 /// # Cost
 ///
-/// Constant for most nodes. A global reads the table, and the record its body
-/// is when it is one, as [`holds_may_not_end`] does; a projection follows
+/// Constant for most nodes. A global reads the tables; a projection follows
 /// the bodies of the globals its base names, as [`held_field`] does.
 ///
 /// # Called by
@@ -277,7 +294,7 @@ pub(crate) fn erased_walk_stops_at(
         return Ok(true);
     }
     Ok(match node {
-        Term::Global(id, ..) => holds_at(store, signature, info, id, Fields::Ending),
+        Term::Global(id, ..) => holds_at(info, id, Fields::Ending),
         Term::Proj(base, field, _) => held_field(store, signature, base, field).is_some(),
         _ => false,
     })
@@ -336,7 +353,7 @@ fn walk_in(
     if may_not_end_here(store, info, node)? {
         return Ok(Some(origin_of(store, term)?));
     }
-    let holds = |id| holds_at(store, signature, info, id, fields);
+    let holds = |id| holds_at(info, id, fields);
     let record = |part: TermId| is_record(store, part);
     match node {
         Term::App(head, args) if matches!(store.term(head), Some(Term::Ctor(_))) => {
@@ -410,8 +427,7 @@ fn walk_in(
                     // A record written in the field is held there, and what
                     // takes it may project it.
                     _ => {
-                        is_record(store, held)
-                            && record_holds(store, signature, info, held, BTreeSet::new(), fields)
+                        is_record(store, held) && record_holds(store, signature, info, held, fields)
                     }
                 };
                 if endless {
@@ -548,8 +564,9 @@ fn may_not_end_here(store: &TermStore, info: &CheckInfo, node: Term) -> Result<b
 ///
 /// # Cost
 ///
-/// Follows the bodies of the globals `base` names, at most `MAX_HELD` of
-/// them, then reads one argument: constant per step.
+/// Follows the bodies of the globals `base` is an alias of, each once, then
+/// reads one argument: constant per step. A chain of aliases that comes back
+/// to a global it followed names no record.
 ///
 /// # Invariants
 ///
@@ -570,9 +587,10 @@ pub fn held_field(
     field: u32,
 ) -> Option<TermId> {
     let mut at = base;
-    for _ in 0..MAX_HELD {
+    let mut followed = BTreeSet::new();
+    loop {
         match store.term(at)? {
-            Term::Global(id, ..) => at = signature.global(id)?.body()?,
+            Term::Global(id, ..) if followed.insert(id) => at = signature.global(id)?.body()?,
             Term::App(head, args) => {
                 let Some(Term::Ctor(ctor)) = store.term(head) else {
                     return None;
@@ -591,7 +609,6 @@ pub fn held_field(
             _ => return None,
         }
     }
-    None
 }
 
 /// Whether the global is, through the bodies of globals, a constructor or a
@@ -600,16 +617,12 @@ pub fn held_field(
 ///
 /// # Cost
 ///
-/// Linear in the records it reaches and their fields: each global and each
-/// record written in place is read once, through a set of those read, so a
-/// record shared by many fields, or reached again through a cycle of
-/// globals, costs one read. It reaches no record more than `MAX_HELD` fields
-/// deep. Nothing is kept from one call to the next: every caller pays it
-/// for every global it asks about.
+/// Constant: one read of [`CheckInfo::holds_endless`], which
+/// [`fill_may_not_end`] filled for every global before this is asked.
 ///
 /// # Invariants
 ///
-/// Reads the table of what may not end as it stands, and writes nothing.
+/// Reads the table as it stands, and writes nothing.
 ///
 /// # Mirrors
 ///
@@ -619,52 +632,75 @@ pub fn held_field(
 /// # Called by
 ///
 /// `crate::check::usage::Walk::app`.
-pub fn holds_may_not_end(
-    store: &TermStore,
-    signature: &Signature,
-    info: &CheckInfo,
-    id: GlobalId,
-) -> bool {
-    holds_at(store, signature, info, id, Fields::All)
+pub fn holds_may_not_end(info: &CheckInfo, id: GlobalId) -> bool {
+    holds_at(info, id, Fields::All)
 }
 
-fn holds_at(
-    store: &TermStore,
-    signature: &Signature,
-    info: &CheckInfo,
-    id: GlobalId,
-    counted: Fields,
-) -> bool {
-    record_of(store, signature, id).is_some_and(|record| {
-        record_holds(
-            store,
-            signature,
-            info,
-            record,
-            BTreeSet::from([id]),
-            counted,
-        )
-    })
+/// The entry of the global in [`CheckInfo::holds_endless`], for the fields
+/// `counted`.
+fn holds_at(info: &CheckInfo, id: GlobalId, counted: Fields) -> bool {
+    let bit = match counted {
+        Fields::All => HOLDS_ALL,
+        Fields::Ending => HOLDS_ENDING,
+    };
+    holds_bits(info, id) & bit != 0
+}
+
+/// The bits of the global in [`CheckInfo::holds_endless`]; none past its
+/// end.
+fn holds_bits(info: &CheckInfo, id: GlobalId) -> u8 {
+    info.holds_endless
+        .get(id.index() as usize)
+        .copied()
+        .unwrap_or(0)
+}
+
+/// The bits the body of the global gives its entry of
+/// [`CheckInfo::holds_endless`], reading the tables as they stand: an alias
+/// of another global holds what that one holds, and a record written there
+/// holds what [`record_holds`] finds in it, for each way of counting its
+/// fields. A function is no record, and neither is any other body.
+///
+/// # Cost
+///
+/// That of [`record_holds`] twice, on the record the body writes: linear in
+/// its fields and in the records written in them.
+fn body_holds(store: &TermStore, signature: &Signature, info: &CheckInfo, id: GlobalId) -> u8 {
+    let Some(body) = signature.global(id).and_then(|decl| decl.body()) else {
+        return 0;
+    };
+    // A function is no record, and that is all a function's body is read
+    // for here.
+    if signature.body_is_function(store, id) != Some(false) {
+        return 0;
+    }
+    match store.term(body) {
+        Some(Term::Global(other, ..)) => holds_bits(info, other),
+        _ if is_record(store, body) => [(Fields::All, HOLDS_ALL), (Fields::Ending, HOLDS_ENDING)]
+            .into_iter()
+            .filter(|&(counted, _)| record_holds(store, signature, info, body, counted))
+            .fold(0, |bits, (_, bit)| bits | bit),
+        _ => 0,
+    }
 }
 
 /// Whether the record `record`, a constructor applied or a tuple, holds in a
-/// field the name of a definition that may not end, or another such record,
-/// named or written there. `seen_globals` are the globals already read.
+/// field the name of a definition that may not end, or of a record that
+/// holds one as the table has it, or holds such a record written there.
 fn record_holds(
     store: &TermStore,
     signature: &Signature,
     info: &CheckInfo,
     record: TermId,
-    mut seen_globals: BTreeSet<GlobalId>,
     counted: Fields,
 ) -> bool {
-    // Each global and each record written in place is read once, so a record
-    // that two fields share, or one that holds itself through others, costs
-    // one read. The depth of a record is how many fields lead to it.
+    // Each record written in place is read once, so a record that two fields
+    // share costs one read. A record written in place is finite, so the walk
+    // ends; a named record is read off the table.
     let mut seen_records = BTreeSet::new();
-    let mut stack: Vec<(TermId, u32)> = vec![(record, 0)];
-    while let Some((at, depth)) = stack.pop() {
-        if depth >= MAX_HELD || !seen_records.insert(at) {
+    let mut stack: Vec<TermId> = vec![record];
+    while let Some(at) = stack.pop() {
+        if !seen_records.insert(at) {
             continue;
         }
         let (held, ctor): (&[TermId], _) = match store.term(at) {
@@ -676,50 +712,24 @@ fn record_holds(
             _ => continue,
         };
         let params = params_of(store, signature, ctor);
-        let deeper = depth.saturating_add(1);
         for (place, &term) in held.iter().enumerate() {
             if skipped(info, counted, ctor, place, params) {
                 continue;
             }
             match store.term(term) {
                 Some(Term::Global(other, ..)) => {
-                    if global_may_not_end(info, other) {
+                    if global_may_not_end(info, other) || holds_at(info, other, counted) {
                         return true;
-                    }
-                    if seen_globals.insert(other)
-                        && let Some(record) = record_of(store, signature, other)
-                    {
-                        stack.push((record, deeper));
                     }
                 }
                 // A record written in a field is held there as a named one
                 // is (`lang.md` 2.8).
-                _ if is_record(store, term) => stack.push((term, deeper)),
+                _ if is_record(store, term) => stack.push(term),
                 _ => {}
             }
         }
     }
     false
-}
-
-/// The record a global is, through the bodies of the globals it is an alias
-/// of: a constructor applied or a tuple.
-fn record_of(store: &TermStore, signature: &Signature, id: GlobalId) -> Option<TermId> {
-    let mut id = id;
-    for _ in 0..MAX_HELD {
-        // A function is no record, and that is all a function's body is
-        // read for here.
-        if signature.body_is_function(store, id)? {
-            return None;
-        }
-        let at = signature.global(id)?.body()?;
-        match store.term(at)? {
-            Term::Global(other, ..) => id = other,
-            _ if is_record(store, at) => return Some(at),
-            _ => return None,
-        }
-    }
-    None
 }
 
 /// Whether the field at `field` of the constructor is called only where code
@@ -860,8 +870,7 @@ fn open_types<'r>(
 ///
 /// # Cost
 ///
-/// Walks the `Pi`s of the declared type of a global head, at most
-/// `MAX_HELD` of them.
+/// Walks the `Pi`s of the declared type of a global head, once each.
 ///
 /// # Mirrors
 ///
@@ -878,27 +887,34 @@ pub fn forms_a_type(store: &TermStore, signature: &Signature, head: TermId) -> b
             let Some(mut at) = signature.global(id).map(|decl| decl.ty) else {
                 return false;
             };
-            for _ in 0..MAX_HELD {
+            loop {
                 match store.term(at) {
                     Some(Term::Sort(..)) => return true,
                     Some(Term::Pi(_, body, _)) => at = body,
                     _ => return false,
                 }
             }
-            false
         }
         _ => false,
     }
 }
 
-/// How far a record is read through the globals that name it, and through
-/// the records it holds.
-const MAX_HELD: u32 = 64;
-
 /// Where a node stands. A node the store does not hold is a fault of the
 /// compiler.
 fn origin_of(store: &TermStore, term: TermId) -> Result<Origin, CoreError> {
     store.origin(term).ok_or(CoreError::BadId)
+}
+
+/// Writes the bits of [`CheckInfo::holds_endless`] for one global, growing
+/// the table to it.
+fn set_holds(info: &mut CheckInfo, id: GlobalId, bits: u8) {
+    let position = id.index() as usize;
+    if info.holds_endless.len() <= position {
+        info.holds_endless.resize(position.saturating_add(1), 0);
+    }
+    if let Some(slot) = info.holds_endless.get_mut(position) {
+        *slot = bits;
+    }
 }
 
 /// Writes the answer for one global, growing the table to it.

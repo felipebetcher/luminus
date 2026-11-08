@@ -48,7 +48,8 @@ const MAX_CHOICES: u32 = 100_000;
 
 /// Checks one cycle of definitions: every call inside the cycle is structural,
 /// and no name of the cycle is used as a value. Every `Fix` in the bodies is
-/// checked too, each as a pass of its own.
+/// checked too, each as a pass of its own. Then no instance binder of the
+/// cycle grows back into itself ([`super::expansion::check_cycle`]).
 ///
 /// # Cost
 ///
@@ -59,7 +60,8 @@ const MAX_CHOICES: u32 = 100_000;
 /// read `k + 1` times. The choice of the parameter that decreases is a search
 /// of at most `MAX_CHOICES` steps. A `match` replays each of its branches
 /// through the typing of the branch, clones the ranks of the scope per branch
-/// and refines them in time quadratic in the scope.
+/// and refines them in time quadratic in the scope. Then one
+/// [`super::expansion::check_cycle`].
 ///
 /// # Mirrors
 ///
@@ -78,6 +80,9 @@ pub fn check_globals<'r>(
 ) -> Result<Vec<CheckError>, CoreError> {
     let mut found = Found::default();
     run_globals(cx, levels, cycle, &mut found)?;
+    found
+        .errors
+        .extend(super::expansion::check_cycle(cx, cycle)?);
     Ok(found.errors)
 }
 

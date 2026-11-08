@@ -481,6 +481,11 @@ pub struct Cx<'r> {
     /// checked: it holds there, at the smaller instances its pairs compute
     /// to, and nowhere else (`lang.md` 1.5).
     rule_checked: Option<crate::rewrite::Rule>,
+    /// The global whose type or body is checked, where it has one yet: a
+    /// rule computes only in a definition declared after its lemma
+    /// (`lang.md` 1.5). `None` is a definition that gets its global when it
+    /// ends, above every global there is, or no definition.
+    defining: Option<GlobalId>,
     store: TermStore,
     signature: Signature,
     metas: MetaStore<'r>,
@@ -574,6 +579,7 @@ impl<'r> Cx<'r> {
         Cx {
             scope_types: None,
             rule_checked: None,
+            defining: None,
             region,
             store,
             signature,
@@ -665,14 +671,28 @@ impl<'r> Cx<'r> {
         std::mem::replace(&mut self.rule_checked, rule)
     }
 
+    /// Says which global the definition being checked is, where it has one
+    /// yet, and gives the one said before, for the caller to put back.
+    ///
+    /// # Cost
+    ///
+    /// Constant.
+    pub fn set_defining(&mut self, defining: Option<GlobalId>) -> Option<GlobalId> {
+        std::mem::replace(&mut self.defining, defining)
+    }
+
     /// The rules of computation whose left side calls `head`: those of the
-    /// signature, and the one being checked (`lang.md` 1.5).
+    /// signature whose lemmas are declared before the definition being
+    /// checked, and the one being checked (`lang.md` 1.5).
     ///
     /// # Cost
     ///
     /// That of [`Signature::rules_at`].
     pub fn rules_at(&self, head: GlobalId) -> Vec<crate::rewrite::Rule> {
         let mut found = self.signature.rules_at(&self.store, head);
+        if let Some(defining) = self.defining {
+            found.retain(|rule| rule.lemma.index() < defining.index());
+        }
         if let Some(rule) = self.rule_checked
             && rule.head == head
             && !found.contains(&rule)
@@ -712,6 +732,7 @@ impl<'r> Cx<'r> {
         Cx {
             scope_types: None,
             rule_checked: self.rule_checked,
+            defining: self.defining,
             region,
             store: self.store,
             signature: self.signature,

@@ -27,6 +27,7 @@ pub mod depth;
 pub mod ending;
 pub mod equality;
 pub mod eval;
+pub mod expansion;
 pub mod floats;
 pub mod formation;
 pub mod forms;

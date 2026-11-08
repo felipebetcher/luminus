@@ -244,34 +244,6 @@ pub enum LowerError {
         /// Nothing for the other shapes.
         why_text: Option<String>,
     },
-    /// LUS6004: a definition that calls itself at a larger type: larger at
-    /// every position and strictly larger at one.
-    PolymorphicRecursion {
-        /// The call.
-        call: Origin,
-        /// The instance being built.
-        building: Instance,
-        /// The larger instance the call asks for.
-        asked: Instance,
-        /// The instance being built, written `name(type, ..)`.
-        building_text: String,
-        /// The larger instance, written the same way.
-        asked_text: String,
-    },
-    /// LUS6004 too: a chain of instances of one cycle grew past the depth
-    /// `lang.md` 5 fixes, so monomorphization would not end.
-    GrowingChain {
-        /// The call that would make the chain longer.
-        call: Origin,
-        /// The instance the chain started at.
-        first: Instance,
-        /// The instance the call asks for.
-        asked: Instance,
-        /// The instance the chain started at, written `name(type, ..)`.
-        first_text: String,
-        /// The instance the call asks for, written the same way.
-        asked_text: String,
-    },
     /// LUS6006: one C symbol declared with two C types, by two externs of
     /// one name or by one generic extern at two layouts (`lang.md` 5).
     SymbolHasTwoTypes {

@@ -131,7 +131,7 @@ use super::erase::{
 };
 use super::externs::{ExternArg, ExternCall, Externs};
 use super::facts::{FactsOf, LeafFact, Sized, facts_of, power_of_two, total};
-use super::instance::{Instances, Printer, main_of};
+use super::instance::{Instances, main_of};
 use super::leaves::{LeafError, Leaves};
 use super::names::rewrite;
 use super::types::{children, free_levels};
@@ -272,14 +272,13 @@ fn lower_walk<'r>(
         unbounded: false,
     };
     let origin = first.map_or(Origin::CHECKER, |first| lowering.origin_of_global(first));
-    let printer = lowering.printer();
     let mut main_number = None;
     if let Some(main) = main {
         // `main` fixes nothing: its hidden place and `host` are plain.
         let instance = lowering.root_instance(main).map_err(|error| vec![error])?;
         let number = lowering
             .instances
-            .enter(lowering.cx, printer, instance, origin)
+            .enter(instance, origin)
             .map_err(|error| vec![error])?;
         main_number = Some(number);
     }
@@ -289,7 +288,7 @@ fn lower_walk<'r>(
         let at = lowering.origin_of_global(root);
         lowering
             .instances
-            .enter(lowering.cx, printer, instance, at)
+            .enter(instance, at)
             .map_err(|error| vec![error])?;
     }
     let mut errors = Vec::new();
@@ -321,12 +320,7 @@ fn lower_walk<'r>(
             ));
             continue;
         };
-        if let Err(error) = lowering.instances.push_stack(&instance) {
-            errors.push(error);
-            continue;
-        }
         let done = lowering.instance_job(&mut leaves, at, &instance);
-        lowering.instances.pop_stack();
         // An instance whose declaration failed fails again in each caller
         // and in its own job, with the one error: it is reported once.
         if let Err(error) = done
@@ -1322,10 +1316,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
         if !crate::rir::build::is_name(export.name) {
             return Err(internal(origin, "an export has a name that is no C symbol"));
         }
-        let printer = self.printer();
-        let number = self
-            .instances
-            .enter(self.cx, printer, instance.clone(), origin)?;
+        let number = self.instances.enter(instance.clone(), origin)?;
         let declared = self.declare(leaves, number, &instance)?;
         let func = self.address_of(leaves, &declared, origin)?;
         let func = match self.export_entries.get(&func) {
@@ -1708,14 +1699,6 @@ impl<'a, 'r> Lowering<'a, 'r> {
             .rev()
             .find(|found| found.level == level)
             .cloned()
-    }
-
-    /// The texts of the errors are written with the names the caller gave.
-    fn printer(&self) -> Printer<'a> {
-        Printer {
-            names: self.names,
-            global_name: self.global_name,
-        }
     }
 
     // ---- declarations ------------------------------------------------------------
@@ -3128,10 +3111,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
         let instance =
             self.instances
                 .instance_of(self.cx, self.levels, &self.scope, global, &fresh)?;
-        let printer = self.printer();
-        let number = self
-            .instances
-            .enter(self.cx, printer, instance.clone(), origin)?;
+        let number = self.instances.enter(instance.clone(), origin)?;
         let declared = self.declare(w.leaves, number, &instance)?;
         let func = self.address_of(w.leaves, &declared, origin)?;
         let leaves = w.one(Op::ConstCode(func), origin)?;
@@ -3328,10 +3308,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
         let instance =
             self.instances
                 .instance_of(self.cx, self.levels, &self.scope, global, &values)?;
-        let printer = self.printer();
-        let number = self
-            .instances
-            .enter(self.cx, printer, instance.clone(), origin)?;
+        let number = self.instances.enter(instance.clone(), origin)?;
         let Declared {
             func,
             presences,

@@ -1,0 +1,12 @@
+error[LUS6004]: a definition of a cycle gives an instance binder an argument that grows from a binder it reaches again: this call gives `k` of `g` an argument that grows from `k` of `f`, and the calls of the cycle give `k` of `g` back to `k` of `f`: each turn would ask for a new instance
+  --> compiler/tests/check/fail/a_key_that_grows_through_a_cycle_of_definitions/main.lus:14:15
+   |
+14 |         .No { g(k = .Successor(k), n = n - 1, fuel = fuel.below(_)) }   //~ ERROR LUS6004
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = binder: k
+   = callee: g
+   = from: k
+   = caller: f
+note: the calls of the cycle give it back here
+  --> compiler/tests/check/fail/a_key_that_grows_through_a_cycle_of_definitions/main.lus:21:15
+1 error

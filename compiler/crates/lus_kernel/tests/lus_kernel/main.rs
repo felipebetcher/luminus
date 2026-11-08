@@ -46,6 +46,7 @@ mod orders;
 mod parts;
 mod positivity;
 mod refuse;
+mod rules;
 mod same_goal;
 mod size;
 mod source;

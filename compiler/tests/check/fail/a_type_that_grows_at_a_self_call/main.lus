@@ -1,5 +1,5 @@
 // Each turn of `grow` asks for the instance at `Pair(T)`, larger than the one
-// it builds, so monomorphization would never end (lang.md section 5). The
+// it builds, so the instances of `grow` have no last one (lang.md 2.15). The
 // recursion itself ends: it goes down a written fuel.
 
 (Host, exit, Exited) = std.effects;

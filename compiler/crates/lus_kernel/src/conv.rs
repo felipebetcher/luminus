@@ -2222,7 +2222,7 @@ fn decided<S: Terms>(
 /// proof of an equation of a machine extern has the type that equation gives
 /// at its literals (`lang.md` 2.15). `None` when the arguments do not fit
 /// the goal.
-fn decided_goal<'a, S: Terms>(
+pub(crate) fn decided_goal<'a, S: Terms>(
     kernel: &mut Kernel<'_, S>,
     id: DecidedId,
     spine: &'a [Elim],

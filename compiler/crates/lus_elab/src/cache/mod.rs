@@ -43,7 +43,7 @@ use crate::top::Elaboration;
 
 /// The version of the bytes of what the cache keeps. It is part of the
 /// identity of the compiler, which names the store, so no row repeats it.
-const VERSION: u32 = 21;
+const VERSION: u32 = 22;
 
 /// Whether two verdicts of the kernel, each in its bytes with the map that
 /// moves its ids into one run, say the same of that run.
@@ -254,6 +254,7 @@ fn difference(would: &Would, kept: &Kept, held: &[u8], bound: &[Entity]) -> Opti
                     one.per_part == other.per_part
                         && one.erased == other.erased
                         && one.may_not_end == other.may_not_end
+                        && one.holds_endless == other.holds_endless
                         && one.action == other.action
                         && one.lets == other.lets
                         && one.loops == other.loops
@@ -1824,6 +1825,7 @@ pub(crate) struct Passes {
     reads: lus_image::Bytes,
     erased: lus_core::check::Kind,
     may_not_end: bool,
+    holds_endless: u8,
     action: bool,
     lets: Vec<(u32, lus_core::ids::Mark)>,
     loops: Vec<(u32, Vec<lus_core::ids::Mark>)>,
@@ -1834,6 +1836,7 @@ lus_image::image_struct!(Passes {
     reads,
     erased,
     may_not_end,
+    holds_endless,
     action,
     lets,
     loops
@@ -1850,6 +1853,7 @@ pub(crate) struct Taken {
     reads: lus_image::Bytes,
     erased: lus_core::check::Kind,
     may_not_end: bool,
+    holds_endless: u8,
     action: bool,
     lets: Vec<(lus_core::ids::LetId, lus_core::ids::Mark)>,
     loops: Vec<(lus_core::ids::FixId, Vec<lus_core::ids::Mark>)>,
@@ -3265,6 +3269,7 @@ fn apply_whole(
             reads: passes.reads,
             erased: passes.erased,
             may_not_end: passes.may_not_end,
+            holds_endless: passes.holds_endless,
             action: passes.action,
             lets: passes
                 .lets
@@ -3939,6 +3944,7 @@ fn load(
             reads: passes.reads,
             erased: passes.erased,
             may_not_end: passes.may_not_end,
+            holds_endless: passes.holds_endless,
             action: passes.action,
             lets: passes
                 .lets
@@ -4874,6 +4880,11 @@ fn entry_of(
             .get(global.index() as usize)
             .copied()
             .unwrap_or(false),
+        holds_endless: info
+            .holds_endless
+            .get(global.index() as usize)
+            .copied()
+            .unwrap_or(0),
         action: ctx.cx().signature().is_action(global),
         lets: export
             .let_places()
@@ -5501,6 +5512,12 @@ pub(crate) fn apply_passes(
         global.index(),
         taken.may_not_end,
         false,
+    );
+    put(
+        &mut info.holds_endless,
+        global.index(),
+        taken.holds_endless,
+        0,
     );
     for (id, mark) in &taken.lets {
         put(

@@ -5,9 +5,10 @@
 //! binds, and the two are compared again. A parameter of the lemma met once
 //! in `lhs` binds what stands there; met again, it matches where the two
 //! values convert. A constructor, a literal and a call of a global match
-//! what is written with them. Only a rule whose lemma the kernel checked
-//! before the definition it checks now is read. The lemma proves each
-//! rule, so each reading is a true equation.
+//! what is written with them. Only a rule whose lemma is declared before
+//! the definition checked now is read, and only one whose lemma reaches
+//! nothing declared after it: so no proof rests on the rule it proves. The
+//! lemma proves each rule, so each reading is a true equation.
 
 use lus_core::ids::{CtorId, GlobalId, IdMap, Ix, Lvl, TermId};
 use lus_core::library::Known;
@@ -38,7 +39,8 @@ pub(crate) struct Rules {
     at: IdMap<GlobalId, Vec<Rule>>,
 }
 
-/// The rule the global `id` states, if any.
+/// The rule the global `id` states, if any. A lemma that reaches a global
+/// declared after it states none (`lang.md` 1.5).
 fn rule_of<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Option<(GlobalId, Rule)> {
     let computes = kernel.signature.builtins().global(Known::PreludeComputes)?;
     let decl = kernel.signature.global(id)?;
@@ -65,6 +67,9 @@ fn rule_of<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Option<(GlobalId, 
     let Term::Global(head, ..) = store.term(head)? else {
         return None;
     };
+    if reaches_after(kernel, id) {
+        return None;
+    }
     Some((
         head,
         Rule {
@@ -74,6 +79,42 @@ fn rule_of<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Option<(GlobalId, 
             rhs: *rhs,
         },
     ))
+}
+
+/// Whether the lemma `id` reaches a global declared after it: through its
+/// type and its body, the types and bodies of the globals they name, and
+/// the type formers they name, each read once. A rule computes only in a
+/// definition declared after its lemma, so a lemma that reaches none could
+/// rest on its own rule only through one that does (`lang.md` 1.5).
+///
+/// # Cost
+///
+/// One [`crate::mentions`] of each global and one
+/// [`crate::former_mentions`] of each type former it reaches: linear in the
+/// terms they hold. Each lemma is asked once, when the table of rules
+/// reaches it.
+fn reaches_after<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> bool {
+    use std::collections::BTreeSet;
+    let (store, signature) = (kernel.store, kernel.signature);
+    let mut globals = BTreeSet::from([id]);
+    let mut formers = BTreeSet::new();
+    let mut todo = vec![crate::mentions(store, signature, id)];
+    while let Some(found) = todo.pop() {
+        for global in found.globals {
+            if global.index() > id.index() {
+                return true;
+            }
+            if globals.insert(global) {
+                todo.push(crate::mentions(store, signature, global));
+            }
+        }
+        for former in found.formers {
+            if formers.insert(former) {
+                todo.push(crate::former_mentions(store, signature, former));
+            }
+        }
+    }
+    false
 }
 
 /// The rules at `head` whose lemmas come before the definition checked now.

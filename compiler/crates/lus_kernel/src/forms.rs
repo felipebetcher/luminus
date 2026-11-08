@@ -791,7 +791,8 @@ fn mentions<S: Terms>(
 /// occurs in `value`. A function type, a function and a tuple type are
 /// opened under variables from `depth` on, so a variable their environment
 /// holds and their terms never read is not counted. What a stuck `match` or
-/// a local function holds is read by its environment.
+/// a local function holds is read by its environment, and a decided proof
+/// by its goal at the arguments it is applied to.
 ///
 /// # Cost
 ///
@@ -801,7 +802,9 @@ fn mentions<S: Terms>(
 /// under fresh variables, one [`crate::eval::open`] for each, and a variable that
 /// a stuck `match` holds is read by [`free_indices`] on the term of that `match`,
 /// with a memo table that is new at each stuck `match` met, so a value with many
-/// stuck `match`es of one term reads that term once for each.
+/// stuck `match`es of one term reads that term once for each. A decided proof
+/// costs one evaluation of its goal and one opening of it for each list of
+/// arguments, as `crate::conv::decided_goal` reads it.
 ///
 /// # Called by
 ///
@@ -834,7 +837,17 @@ fn occurring_in<S: Terms>(
             }
             spine_of = spine;
         }
-        ValueKind::Global(_, spine, ..) | ValueKind::Decided(_, spine) => spine_of = spine,
+        ValueKind::Global(_, spine, ..) => spine_of = spine,
+        // A decided proof is read by its goal: two proofs of one goal are
+        // one value, so a local only its hypotheses read is not in it
+        // (`lang.md` 2.6, 3.1). A spine its goal does not fit is read whole.
+        ValueKind::Decided(id, spine) => match crate::conv::decided_goal(kernel, *id, spine)? {
+            Some((goal, rest)) => {
+                occurring(kernel, &goal, range, depth, found)?;
+                spine_of = rest;
+            }
+            None => spine_of = spine,
+        },
         ValueKind::Sort(..)
         | ValueKind::Nat(_)
         | ValueKind::Integer(..)
