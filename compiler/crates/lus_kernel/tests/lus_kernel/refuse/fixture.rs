@@ -926,7 +926,7 @@ pub fn with_eq(b: &mut Builder, term: TermId, scrutinee_ty: TermId) -> TermId {
         _ => (scrutinee_ty, Vec::new()),
     };
     let params = match b.store.term(head) {
-        Some(Term::TypeCon(type_con)) => b
+        Some(Term::TypeCon(type_con, ..)) => b
             .signature
             .type_con(type_con)
             .map_or(0, |decl| b.store.telescope_len(decl.params)),
@@ -1039,8 +1039,8 @@ fn shift_from(b: &mut Builder, term: TermId, by: u32, cutoff: u32) -> TermId {
         }
         Term::Var(_)
         | Term::Global(..)
-        | Term::TypeCon(_)
-        | Term::Ctor(_)
+        | Term::TypeCon(_, ..)
+        | Term::Ctor(_, ..)
         | Term::Meta(_)
         | Term::Sort(..)
         | Term::Nat(_)

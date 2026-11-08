@@ -240,7 +240,7 @@ pub fn valid_of<'r>(
     let Some(former) = cx.signature().builtins().type_con(Known::BytesValid) else {
         return Ok(None);
     };
-    let Value::TypeCon(id, args) = force_at(cx, *ty, rec)? else {
+    let Value::TypeCon(id, args, ..) = force_at(cx, *ty, rec)? else {
         return Ok(None);
     };
     if id != former {
@@ -270,7 +270,7 @@ pub fn kept_goal<'r>(
         return Ok(None);
     };
     let args = vec![*ty, *bytes, *part];
-    Ok(Some(Value::TypeCon(former, cx.region().run(args))))
+    Ok(Some(Value::type_con(former, cx.region().run(args))))
 }
 
 /// Whether `bytes` is a value of the type `ty`. Both stand under `locals`.
@@ -857,7 +857,7 @@ impl<'r> Walk<'_, 'r> {
                 let binders = binders.ok_or(CoreError::BadId)?.to_vec();
                 self.fields(cx, &binders, closure.env, next)
             }
-            Value::TypeCon(id, args) => self.former(cx, *id, args, forced, next),
+            Value::TypeCon(id, args, ..) => self.former(cx, *id, args, forced, next),
             Value::Array(parts) => self.array(cx, parts.0, &parts.1, forced, next),
             Value::Rigid(Head::Global(id, ..), spine) => {
                 let args: &[Value] = match spine.as_slice() {
@@ -901,7 +901,7 @@ impl<'r> Walk<'_, 'r> {
     ) -> Result<Laid<'r>, CoreError> {
         let length = match force_at(cx, *length, rec)? {
             Value::Nat(number) => u64::try_from(&*number).ok(),
-            Value::Ctor(id, args)
+            Value::Ctor(id, args, ..)
                 if cx.signature().builtins().ctor(Known::PreludeNaturalZero) == Some(id)
                     && args.is_empty() =>
             {
@@ -1292,7 +1292,7 @@ impl<'r> Judge<'_, 'r> {
                     Head::Global(byte, crate::region::Thin::empty()),
                     Spine::new(),
                 );
-                Some(Value::TypeCon(content, self.cx.region().run(vec![byte])))
+                Some(Value::type_con(content, self.cx.region().run(vec![byte])))
             }
             _ => None,
         };
@@ -1431,12 +1431,14 @@ impl<'r> Judge<'_, 'r> {
                 continue;
             }
             match force_at(self.cx, folded, 0)? {
-                Value::Ctor(id, args)
+                Value::Ctor(id, args, ..)
                     if builtins.ctor(Known::PreludeListNil) == Some(id) && args.len() <= 1 =>
                 {
                     return Ok(());
                 }
-                Value::Ctor(id, args) if builtins.ctor(Known::PreludeListPrepend) == Some(id) => {
+                Value::Ctor(id, args, ..)
+                    if builtins.ctor(Known::PreludeListPrepend) == Some(id) =>
+                {
                     let [_, head, tail] = args.as_ref() else {
                         return Err(CoreError::Malformed);
                     };
@@ -1493,10 +1495,12 @@ impl<'r> Judge<'_, 'r> {
         }
         let builtins = *self.cx.signature().builtins();
         match force_at(self.cx, *entry, 0)? {
-            Value::Ctor(id, _) if builtins.ctor(Known::PreludeContentUninitialized) == Some(id) => {
+            Value::Ctor(id, _, ..)
+                if builtins.ctor(Known::PreludeContentUninitialized) == Some(id) =>
+            {
                 Ok(Kind::Uninit)
             }
-            Value::Ctor(id, args)
+            Value::Ctor(id, args, ..)
                 if builtins.ctor(Known::PreludeContentInitialized) == Some(id) =>
             {
                 match args.last() {
@@ -1524,7 +1528,7 @@ impl<'r> Judge<'_, 'r> {
             Some((id, [points, of, piece])) if builtins.global(Known::BytesPiece) == Some(id) => {
                 let piece = match force_at(self.cx, *piece, 0)? {
                     Value::Nat(number) => u64::try_from(&*number).ok(),
-                    Value::Ctor(id, args)
+                    Value::Ctor(id, args, ..)
                         if builtins.ctor(Known::PreludeNaturalZero) == Some(id)
                             && args.is_empty() =>
                     {
@@ -1671,7 +1675,7 @@ impl<'r> Judge<'_, 'r> {
                     return self.field_runs(&binders, env, values, laid.size, from, into, next);
                 }
             }
-            (Value::TypeCon(id, args), Value::Ctor(ctor, values)) => {
+            (Value::TypeCon(id, args, ..), Value::Ctor(ctor, values, ..)) => {
                 let decl = self.cx.signature().type_con(*id).ok_or(CoreError::BadId)?;
                 let params = self.cx.store().telescope_len(decl.params) as usize;
                 let ctors = decl.ctors.clone();
@@ -1867,7 +1871,7 @@ impl<'r> Judge<'_, 'r> {
                         let count = count.min(*left);
                         let uninit = matches!(
                             force_at(self.cx, *item, 0)?,
-                            Value::Ctor(id, _) if builtins.ctor(Known::PreludeContentUninitialized) == Some(id)
+                            Value::Ctor(id, _, ..) if builtins.ctor(Known::PreludeContentUninitialized) == Some(id)
                         );
                         if uninit {
                             into.push(run(Kind::Uninit, count.saturating_mul(each.size)));
@@ -1895,12 +1899,14 @@ impl<'r> Judge<'_, 'r> {
                 continue;
             }
             match force_at(self.cx, folded, 0)? {
-                Value::Ctor(id, args)
+                Value::Ctor(id, args, ..)
                     if builtins.ctor(Known::PreludeListNil) == Some(id) && args.len() <= 1 =>
                 {
                     return Ok(true);
                 }
-                Value::Ctor(id, args) if builtins.ctor(Known::PreludeListPrepend) == Some(id) => {
+                Value::Ctor(id, args, ..)
+                    if builtins.ctor(Known::PreludeListPrepend) == Some(id) =>
+                {
                     let [_, head, tail] = args.as_ref() else {
                         return Err(CoreError::Malformed);
                     };
@@ -1933,10 +1939,12 @@ impl<'r> Judge<'_, 'r> {
         let builtins = *self.cx.signature().builtins();
         let (elem, each) = cell;
         let kind = match force_at(self.cx, *content, 0)? {
-            Value::Ctor(id, _) if builtins.ctor(Known::PreludeContentUninitialized) == Some(id) => {
+            Value::Ctor(id, _, ..)
+                if builtins.ctor(Known::PreludeContentUninitialized) == Some(id) =>
+            {
                 Kind::Uninit
             }
-            Value::Ctor(id, args)
+            Value::Ctor(id, args, ..)
                 if builtins.ctor(Known::PreludeContentInitialized) == Some(id) =>
             {
                 match args.last() {

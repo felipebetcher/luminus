@@ -73,7 +73,7 @@ fn twice(fx: &mut Fx) -> (TypeConId, CtorId) {
 
 /// A context of `n` variables of type `Natural`.
 fn nats(fx: &Fx, n: u32) -> Context {
-    let nat = Value::new(ValueKind::TypeCon(fx.nat, Vec::new().into()));
+    let nat = Value::new(ValueKind::type_con(fx.nat, Vec::new().into()));
     let mut cx = Context::new();
     for _ in 0..n {
         cx = cx.push(Local {
@@ -98,7 +98,7 @@ fn nat_value(n: u32) -> Value {
 }
 
 fn succ_value(fx: &Fx, of: Value) -> Value {
-    Value::new(ValueKind::Ctor(fx.succ, vec![of].into()))
+    Value::new(ValueKind::ctor(fx.succ, vec![of].into()))
 }
 
 // ---- which constructors fit -------------------------------------------------------
@@ -109,7 +109,7 @@ fn zero_does_not_fit_succ_and_succ_fits_succ_with_its_field_bound() {
     let count = count(&mut fx);
     // Under [n]: the scrutinee has the type `Count(successor(n))`.
     let cx = nats(&fx, 1);
-    let ty = Value::new(ValueKind::TypeCon(
+    let ty = Value::new(ValueKind::type_con(
         count.ty,
         vec![succ_value(&fx, Value::var(Lvl(0)))].into(),
     ));
@@ -136,10 +136,10 @@ fn a_literal_counts_as_zero_or_succ() {
     let mut fx = Fx::new();
     let count = count(&mut fx);
     let cx = Context::new();
-    let three = Value::new(ValueKind::TypeCon(count.ty, vec![nat_value(3)].into()));
+    let three = Value::new(ValueKind::type_con(count.ty, vec![nat_value(3)].into()));
     assert!(matches!(fit(&fx, &cx, &three, count.at_zero), Fit::NoFit));
     assert!(matches!(fit(&fx, &cx, &three, count.at_succ), Fit::Fits(_)));
-    let zero = Value::new(ValueKind::TypeCon(count.ty, vec![nat_value(0)].into()));
+    let zero = Value::new(ValueKind::type_con(count.ty, vec![nat_value(0)].into()));
     assert!(matches!(fit(&fx, &cx, &zero, count.at_zero), Fit::Fits(_)));
     assert!(matches!(fit(&fx, &cx, &zero, count.at_succ), Fit::NoFit));
 }
@@ -149,7 +149,7 @@ fn a_variable_index_fits_every_constructor() {
     let mut fx = Fx::new();
     let count = count(&mut fx);
     let cx = nats(&fx, 1);
-    let ty = Value::new(ValueKind::TypeCon(
+    let ty = Value::new(ValueKind::type_con(
         count.ty,
         vec![Value::var(Lvl(0))].into(),
     ));
@@ -171,10 +171,10 @@ fn a_variable_against_a_term_that_holds_it_under_a_constructor_does_not_fit() {
     // `Twice(x, x)` against `Twice(k, successor(k))`: `k := x`, then `x = successor(x)`.
     let cx = nats(&fx, 1);
     let x = Value::var(Lvl(0));
-    let same = Value::new(ValueKind::TypeCon(ty, vec![x.clone(), x.clone()].into()));
+    let same = Value::new(ValueKind::type_con(ty, vec![x.clone(), x.clone()].into()));
     assert!(matches!(fit(&fx, &cx, &same, ctor), Fit::NoFit));
     // `Twice(x, successor(x))` fits.
-    let next = Value::new(ValueKind::TypeCon(
+    let next = Value::new(ValueKind::type_con(
         ty,
         vec![x.clone(), succ_value(&fx, x)].into(),
     ));
@@ -192,7 +192,7 @@ fn an_equation_no_rule_decides_is_left_open_and_fits() {
         Lvl(0),
         vec![Elim::App(vec![nat_value(1)].into())].into(),
     ));
-    let ty = Value::new(ValueKind::TypeCon(count.ty, vec![applied].into()));
+    let ty = Value::new(ValueKind::type_con(count.ty, vec![applied].into()));
     for ctor in [count.at_zero, count.at_succ] {
         match fit(&fx, &cx, &ty, ctor) {
             Fit::Fits(bindings) => assert!(bindings.is_empty()),
@@ -218,7 +218,7 @@ fn count_of_applied_function(fx: &mut Fx, count: &Count, body: u32) -> Value {
         Lvl(0),
         vec![Elim::App(vec![function].into())].into(),
     ));
-    Value::new(ValueKind::TypeCon(
+    Value::new(ValueKind::type_con(
         count.ty,
         vec![succ_value(fx, applied)].into(),
     ))
@@ -973,7 +973,10 @@ fn a_constructor_whose_first_equation_is_open_fits_whatever_follows() {
         .into(),
         None,
     ));
-    let ty = Value::new(ValueKind::TypeCon(stuck.ty, vec![f_k, nat_value(0)].into()));
+    let ty = Value::new(ValueKind::type_con(
+        stuck.ty,
+        vec![f_k, nat_value(0)].into(),
+    ));
     for ctor in [stuck.d1, stuck.d2] {
         match fit(&fx, &cx, &ty, ctor) {
             Fit::Fits(bindings) => assert!(bindings.is_empty()),
@@ -1245,7 +1248,7 @@ fn a_match_that_computes_gives_its_hypothesis_refl() {
     let value = lus_kernel::eval::eval(&mut kernel, &Env::new(), whole)
         .and_then(|value| lus_kernel::eval::whnf(&mut kernel, &value));
     match value.as_ref().map(Value::kind) {
-        Ok(ValueKind::Ctor(ctor, args)) => {
+        Ok(ValueKind::Ctor(ctor, args, ..)) => {
             assert_eq!(*ctor, refl);
             assert!(
                 matches!(args.as_slice(), [_, n] if matches!(n.kind(), ValueKind::Nat(n) if *n == 3u32.into()))

@@ -423,7 +423,7 @@ fn an_unsolved_meta_inside_a_solution_is_found_through_it() {
     // `?0 = successor(?1)` with `?1` open: the hole is still there, one step in.
     let solved = fresh_next(&mut cx, 0);
     let open = fresh_next(&mut cx, 1);
-    let inside = Value::Ctor(f.succ, region.run(vec![Value::Flex(open, Spine::new())]));
+    let inside = Value::ctor(f.succ, region.run(vec![Value::Flex(open, Spine::new())]));
     assert!(lus_core::meta::solve_with_value(&mut cx, solved, inside).is_ok());
     assert_eq!(has_unsolved_meta(&cx, term), Some(open));
 }
@@ -489,7 +489,7 @@ fn a_zonked_term_means_what_the_term_it_came_from_meant() {
     solve_next(&mut cx, 1, one);
     solve_next(&mut cx, 2, one);
     solve_next(&mut cx, 3, next);
-    solve_next(&mut cx, 4, Value::Ctor(f.zero, region.run(Vec::new())));
+    solve_next(&mut cx, 4, Value::ctor(f.zero, region.run(Vec::new())));
     solve_next(&mut cx, 5, left);
 
     for (depth, term) in [
@@ -969,8 +969,8 @@ fn metas_of_term(cx: &Cx, term: TermId, found: &mut Vec<MetaId>) {
     match node {
         Term::Var(_)
         | Term::Global(..)
-        | Term::TypeCon(_)
-        | Term::Ctor(_)
+        | Term::TypeCon(_, ..)
+        | Term::Ctor(_, ..)
         | Term::Sort(..)
         | Term::Nat(_)
         | Term::Integer(..)

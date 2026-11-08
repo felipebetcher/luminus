@@ -28,7 +28,7 @@ type Held = (lus_core::ids::Class, Option<Value>);
 /// given every field, or a tuple.
 fn record_fields<S: Terms>(kernel: &Kernel<'_, S>, value: &Value) -> Option<(Head, Vec<Value>)> {
     match value.kind() {
-        ValueKind::Ctor(ctor, args) => {
+        ValueKind::Ctor(ctor, args, ..) => {
             let (params, fields) = eval::ctor_shape(kernel, *ctor)?;
             if args.len() != params + fields {
                 return None;
@@ -48,7 +48,7 @@ fn list_items<S: Terms>(kernel: &Kernel<'_, S>, value: &Value) -> Option<Vec<Val
     let mut rest = value.clone();
     loop {
         let next = match rest.kind() {
-            ValueKind::Ctor(ctor, args)
+            ValueKind::Ctor(ctor, args, ..)
                 if Some(*ctor) == builtins.ctor(Known::PreludeListPrepend) =>
             {
                 let [_, item, tail] = args.as_slice() else {
@@ -57,7 +57,7 @@ fn list_items<S: Terms>(kernel: &Kernel<'_, S>, value: &Value) -> Option<Vec<Val
                 items.push(item.clone());
                 tail.clone()
             }
-            ValueKind::Ctor(ctor, _) if Some(*ctor) == builtins.ctor(Known::PreludeListNil) => {
+            ValueKind::Ctor(ctor, _, ..) if Some(*ctor) == builtins.ctor(Known::PreludeListNil) => {
                 return Some(items);
             }
             _ => return None,
@@ -150,7 +150,7 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
     /// [`Machine::resume`], [`Machine::list`].
     pub(super) fn nil(&self, elem: &Value, at: Origin) -> Result<Value, Refusal> {
         match self.kernel.signature.builtins().ctor(Known::PreludeListNil) {
-            Some(nil) => Ok(Value::new(ValueKind::Ctor(nil, few![elem.clone()]))),
+            Some(nil) => Ok(Value::new(ValueKind::ctor(nil, few![elem.clone()]))),
             None => Err(self.malformed(at)),
         }
     }
@@ -177,7 +177,7 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
             .builtins()
             .ctor(Known::PreludeListPrepend)
         {
-            Some(cons) => Ok(Value::new(ValueKind::Ctor(
+            Some(cons) => Ok(Value::new(ValueKind::ctor(
                 cons,
                 few![elem.clone(), item, list],
             ))),
@@ -349,7 +349,7 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
         let mut rest = value.clone();
         loop {
             let next = match rest.kind() {
-                ValueKind::Ctor(ctor, args) if Some(*ctor) == cons => {
+                ValueKind::Ctor(ctor, args, ..) if Some(*ctor) == cons => {
                     let [_, item, tail] = args.as_slice() else {
                         return Ok(None);
                     };
@@ -368,7 +368,7 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
                     }
                     tail.clone()
                 }
-                ValueKind::Ctor(ctor, _) if Some(*ctor) == nil => break,
+                ValueKind::Ctor(ctor, _, ..) if Some(*ctor) == nil => break,
                 _ => return Ok(None),
             };
             rest = next;
@@ -435,7 +435,7 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
             (Head::Tuple | Head::Unknown, ValueKind::TupleTy(telescope, _)) => {
                 (None, telescope.clone(), Vec::new())
             }
-            (Head::Ctor(..) | Head::Unknown, ValueKind::TypeCon(id, args)) => {
+            (Head::Ctor(..) | Head::Unknown, ValueKind::TypeCon(id, args, ..)) => {
                 let signature = self.kernel.signature;
                 let store = self.kernel.store;
                 let Some(decl) = signature.type_con(*id) else {
@@ -481,7 +481,7 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
             }
         }
         Ok(Some(match made {
-            Some(ctor) => Value::new(ValueKind::Ctor(ctor, values.into())),
+            Some(ctor) => Value::new(ValueKind::ctor(ctor, values.into())),
             None => Value::new(ValueKind::Tuple(values.into())),
         }))
     }
@@ -961,7 +961,7 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
             few![Elim::App(few![ty.clone()])],
             None,
         ));
-        let proposition = Value::new(ValueKind::TypeCon(
+        let proposition = Value::new(ValueKind::type_con(
             eq,
             few![reference, place.clone(), place.clone()],
         ));
@@ -997,7 +997,7 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
         let at = self.at;
         let ty = self.record_type(ty)?;
         let ty = apart(self.kernel, |kernel| eval::whnf(kernel, &ty))?;
-        let ValueKind::TypeCon(id, args) = ty.kind() else {
+        let ValueKind::TypeCon(id, args, ..) = ty.kind() else {
             return Ok(None);
         };
         let content = match self.get_place(cell, path) {

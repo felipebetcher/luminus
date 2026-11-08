@@ -1739,6 +1739,31 @@ impl Signature {
         Ok(())
     }
 
+    /// Gives a type former the level of its sort, once the end of its
+    /// statement named the levels it made at the least they can be
+    /// (`lang.md` 1.4).
+    ///
+    /// # Cost
+    ///
+    /// One lookup, and a clone of the declaration when it is older than the
+    /// last mark.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::generalize::close`.
+    pub fn set_type_con_level(&mut self, id: TypeConId, level: LevelId) -> Result<(), CoreError> {
+        self.touch(Touched::TypeCon(id));
+        let decl = self
+            .type_cons
+            .get_mut(id.index() as usize)
+            .ok_or(CoreError::BadId)?;
+        if id.index() < self.watch.type_cons {
+            self.undo.push(Undo::TypeCon(id, decl.clone()));
+        }
+        decl.level = level;
+        Ok(())
+    }
+
     /// Gives a type former the width in bytes of its tag that `#[tagged(W)]`
     /// fixes (`lang.md` 2.2, 5). The elaborator does this once its
     /// constructors are in, before anything reads its layout.

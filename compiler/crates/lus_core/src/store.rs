@@ -1235,8 +1235,6 @@ impl TermStore {
             let mut copied = term;
             match term {
                 Term::Var(_)
-                | Term::TypeCon(_)
-                | Term::Ctor(_)
                 | Term::Meta(_)
                 | Term::Sort(..)
                 | Term::Integer(..)
@@ -1244,6 +1242,14 @@ impl TermStore {
                 Term::Global(id, list) => {
                     let held = self.reach_list(list, false, reached, delta, &mut todo);
                     copied = Term::Global(id, held.unwrap_or(list));
+                }
+                Term::TypeCon(id, list) => {
+                    let held = self.reach_list(list, false, reached, delta, &mut todo);
+                    copied = Term::TypeCon(id, held.unwrap_or(list));
+                }
+                Term::Ctor(id, list) => {
+                    let held = self.reach_list(list, false, reached, delta, &mut todo);
+                    copied = Term::Ctor(id, held.unwrap_or(list));
                 }
                 Term::Nat(at) => {
                     if let Some(value) = self.nat(at) {
@@ -2105,8 +2111,8 @@ fn leaf_slot(term: Term, origin: Origin) -> Option<(usize, usize)> {
         Term::Var(ix) => (0, ix.0),
         // A mention at an instance is no leaf: it holds its sorts.
         Term::Global(id, levels) if levels.is_empty() => (1, id.index()),
-        Term::Ctor(id) => (2, id.index()),
-        Term::TypeCon(id) => (3, id.index()),
+        Term::Ctor(id, levels) if levels.is_empty() => (2, id.index()),
+        Term::TypeCon(id, levels) if levels.is_empty() => (3, id.index()),
         _ => return None,
     };
     Some((kind, number as usize)).filter(|(_, number)| *number < LEAF_NUMBERS)
@@ -2122,8 +2128,8 @@ fn node_hash(term: Term, origin: Origin) -> u64 {
     let (variant, first, second): (u64, u64, u64) = match term {
         Term::Var(ix) => (0, ix.0.into(), 0),
         Term::Global(id, levels) => (1, id.index().into(), range(levels)),
-        Term::TypeCon(id) => (2, id.index().into(), 0),
-        Term::Ctor(id) => (3, id.index().into(), 0),
+        Term::TypeCon(id, levels) => (2, id.index().into(), range(levels)),
+        Term::Ctor(id, levels) => (3, id.index().into(), range(levels)),
         Term::Meta(id) => (4, id.index().into(), 0),
         Term::Sort(level, class) => (5, level.index().into(), class as u64),
         Term::Pi(binders, body, class) => (6, pair(binders.index(), body.index()), class as u64),

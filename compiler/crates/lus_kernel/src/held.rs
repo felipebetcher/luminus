@@ -185,7 +185,7 @@ fn is_host_at_start<S: Terms>(
         return Ok(false);
     };
     let done = whnf(kernel, done)?;
-    Ok(matches!(done.kind(), ValueKind::Ctor(ctor, _) if *ctor == nil))
+    Ok(matches!(done.kind(), ValueKind::Ctor(ctor, _, ..) if *ctor == nil))
 }
 
 /// The bindings at the start of `main` in the global `id` that bind a token
@@ -252,7 +252,7 @@ fn is_first_root<S: Terms>(
         return Ok(false);
     };
     let thread = Value::new(ValueKind::Global(first, Few::new(), None));
-    let top = Value::new(ValueKind::Ctor(top, Few::new()));
+    let top = Value::new(ValueKind::ctor(top, Few::new()));
     let expected = Value::new(ValueKind::Global(
         mask,
         few![Elim::App(few![thread, top])],
@@ -319,7 +319,7 @@ fn is_device<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool, R
         return Ok(false);
     };
     let ty = whnf(kernel, ty)?;
-    let ValueKind::TypeCon(former, args) = ty.kind() else {
+    let ValueKind::TypeCon(former, args, ..) = ty.kind() else {
         return Ok(false);
     };
     Ok(*former == device && args.len() == 3)
@@ -428,7 +428,7 @@ pub fn dies_in_static<S: Terms>(
         return Ok(false);
     };
     let content = whnf(kernel, &content)?;
-    if let ValueKind::Ctor(ctor, _) = content.kind()
+    if let ValueKind::Ctor(ctor, _, ..) = content.kind()
         && Some(*ctor) == builtins.ctor(Known::PreludeContentUninitialized)
     {
         return Ok(false);
@@ -694,14 +694,14 @@ fn check_device<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Result<()
     let whole = crate::forms::whole(kernel, Origin::CHECKER)?;
     let at = Value::new(ValueKind::Global(value, Few::new(), None));
     let params = few![held, at, whole];
-    let expected = Value::new(ValueKind::TypeCon(device, params.clone()));
+    let expected = Value::new(ValueKind::type_con(device, params.clone()));
     let found = eval(kernel, &Env::new(), decl.ty)?;
     if !conv(kernel, Lvl(0), &found, &expected)? {
         return Err(refuse(kernel));
     }
     // Its value is the constructor at the parameters of that type, and no
     // field: the one `Device` made outside `device.lus`.
-    let made = Value::new(ValueKind::Ctor(ctor, params));
+    let made = Value::new(ValueKind::ctor(ctor, params));
     let found = eval(kernel, &Env::new(), body)?;
     if !conv(kernel, Lvl(0), &found, &made)? {
         return Err(refuse(kernel));

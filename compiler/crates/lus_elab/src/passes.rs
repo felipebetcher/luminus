@@ -559,7 +559,7 @@ fn type_cons_in<'r>(ctx: &Ctx<'_, 'r>, term: TermId, globals: (u32, u32)) -> BTr
     while let Some(root) = todo.pop() {
         for node in nodes(ctx.cx(), root) {
             match node {
-                Term::TypeCon(id) => {
+                Term::TypeCon(id, ..) => {
                     out.insert(id);
                 }
                 Term::Global(id, ..) => {

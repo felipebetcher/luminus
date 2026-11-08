@@ -200,6 +200,8 @@ fn hash_scheme(
             scheme.mention == lus_core::instance::Mention::Fresh,
         ));
     named.extend(scheme.own.iter().map(|level| Entity::Level(*level)));
+    hasher.u64(scheme.kept.len() as u64);
+    named.extend(scheme.kept.iter().map(|level| Entity::Level(*level)));
     for &(from, to, strict) in &scheme.edges {
         hasher.u8(u8::from(strict));
         named.push(Entity::Level(from));

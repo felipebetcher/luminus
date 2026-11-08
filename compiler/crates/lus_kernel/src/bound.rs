@@ -71,11 +71,12 @@ fn read_kind<S: Terms>(
             };
             Ok(with_spine(value, made))
         }
-        V::TypeCon(id, args) => {
-            Ok(read_values(kernel, depth, args)?.map(|made| Value::new(V::TypeCon(*id, made))))
-        }
-        V::Ctor(id, args) => match read_values(kernel, depth, args)? {
-            Some(made) => eval::make_ctor(kernel, *id, made, Origin::CHECKER).map(Some),
+        V::TypeCon(id, args, instance) => Ok(read_values(kernel, depth, args)?
+            .map(|made| Value::new(V::TypeCon(*id, made, instance.clone())))),
+        V::Ctor(id, args, instance) => match read_values(kernel, depth, args)? {
+            Some(made) => {
+                eval::make_ctor(kernel, *id, made, instance.clone(), Origin::CHECKER).map(Some)
+            }
             None => Ok(None),
         },
         V::Tuple(fields) => {

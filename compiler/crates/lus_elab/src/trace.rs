@@ -329,7 +329,7 @@ fn step<'r>(
             continue;
         }
         match ctx.force(&now)? {
-            Value::Ctor(id, args) if id == cons => {
+            Value::Ctor(id, args, ..) if id == cons => {
                 let [_, head, tail] = &*args else {
                     return Ok(None);
                 };
@@ -406,7 +406,7 @@ fn layers_out<'r>(
     for layer in layers.into_iter().rev() {
         let whole = match &layer {
             Layer::Cons { head, tail } => {
-                Value::Ctor(cons, ctx.cx().region().run(vec![*item, *head, *tail]))
+                Value::ctor(cons, ctx.cx().region().run(vec![*item, *head, *tail]))
             }
             Layer::Append { whole, .. } => *whole,
         };
@@ -414,7 +414,7 @@ fn layers_out<'r>(
         match layer {
             Layer::Cons { head, tail } => {
                 let behind = applied(ctx, at, append, &[*item, (*did), *done])?;
-                let front = Value::Ctor(cons, ctx.cx().region().run(vec![*item, head, (*did)]));
+                let front = Value::ctor(cons, ctx.cx().region().run(vec![*item, head, (*did)]));
                 if let Some(inner) = *proof {
                     // prepend_same(head, tail, append(did, done), inner), then
                     // .Prepend(head, append(did, done)) = append(.Prepend(head, did), done)
@@ -423,9 +423,9 @@ fn layers_out<'r>(
                     let args = [*item, head, (*did), *done];
                     let unfolds = lemma(ctx, at, Known::PreludeAppendPrependFront, &args, &[])?;
                     let list = list_of(ctx, item)?;
-                    let whole = Value::Ctor(cons, ctx.cx().region().run(vec![*item, head, tail]));
+                    let whole = Value::ctor(cons, ctx.cx().region().run(vec![*item, head, tail]));
                     let inside =
-                        Value::Ctor(cons, ctx.cx().region().run(vec![*item, head, behind]));
+                        Value::ctor(cons, ctx.cx().region().run(vec![*item, head, behind]));
                     let after = applied(ctx, at, append, &[*item, front, *done])?;
                     *proof = Some(lemma(
                         ctx,
@@ -534,7 +534,7 @@ fn bind_layer<'r>(
     };
     let list = list_of(ctx, item)?;
     let behind = applied(ctx, here, append, &[*item, *did, *done])?;
-    let said = Value::TypeCon(eq, ctx.cx().region().run(vec![list, *whole, behind]));
+    let said = Value::type_con(eq, ctx.cx().region().run(vec![list, *whole, behind]));
     let said = named_term(ctx, here.depth, &said, QuoteMode::Folded)?;
     chain.push((ctx.made_name("proof"), said, made));
     here.depth = Lvl(here.depth.0 + 1);
@@ -686,7 +686,7 @@ fn cases<'r>(
         .global(Known::PreludeAppend)
         .ok_or(CoreError::BadId)?;
     let behind = applied(ctx, at, append, &[*item, did, *done])?;
-    let goal = Value::TypeCon(eq, ctx.cx().region().run(vec![list_ty, *held, behind]));
+    let goal = Value::type_con(eq, ctx.cx().region().run(vec![list_ty, *held, behind]));
     let proof_motive = named_term(ctx, Lvl(at.depth.0 + 1), &goal, QuoteMode::Folded)?;
     let mut made = Vec::with_capacity(proofs.len());
     for (branch, hypotheses, proof, deeper, did) in proofs {
@@ -732,7 +732,7 @@ fn refl_of<'r>(
         .ctor(Known::PreludeEqualReflexivity)
         .ok_or(CoreError::BadId)?;
     let list = list_of(ctx, item)?;
-    let made = Value::Ctor(refl, ctx.cx().region().run(vec![list, *value]));
+    let made = Value::ctor(refl, ctx.cx().region().run(vec![list, *value]));
     Ok(named_term(ctx, at.depth, &made, QuoteMode::Folded)?)
 }
 
@@ -759,7 +759,7 @@ fn refl<'r>(
         return Err(ElabError::Core(CoreError::BadId));
     };
     let behind = applied(ctx, at, append, &[*item, *did, *done])?;
-    let value = Value::Ctor(refl, ctx.cx().region().run(vec![*list_ty, behind]));
+    let value = Value::ctor(refl, ctx.cx().region().run(vec![*list_ty, behind]));
     Ok(named_term(ctx, at.depth, &value, QuoteMode::Folded)?)
 }
 
@@ -990,13 +990,13 @@ fn nil<'r>(ctx: &Ctx<'_, 'r>, item: &Value<'r>) -> Elab<'r, Value<'r>> {
         .builtins()
         .ctor(Known::PreludeListNil)
         .ok_or(CoreError::BadId)?;
-    Ok(Value::Ctor(nil, ctx.cx().region().run(vec![*item])))
+    Ok(Value::ctor(nil, ctx.cx().region().run(vec![*item])))
 }
 
 /// Whether a list is `.Nil`.
 fn is_nil<'r>(ctx: &Ctx<'_, 'r>, list: &Value<'r>) -> Elab<'r, bool> {
     let nil = ctx.cx().signature().builtins().ctor(Known::PreludeListNil);
-    Ok(matches!(ctx.force(list)?, Value::Ctor(id, _) if Some(id) == nil))
+    Ok(matches!(ctx.force(list)?, Value::Ctor(id, _, ..) if Some(id) == nil))
 }
 
 /// `List(item)`.
@@ -1007,7 +1007,7 @@ fn list_of<'r>(ctx: &Ctx<'_, 'r>, item: &Value<'r>) -> Elab<'r, Value<'r>> {
         .builtins()
         .type_con(Known::PreludeList)
         .ok_or(CoreError::BadId)?;
-    Ok(Value::TypeCon(list, ctx.cx().region().run(vec![*item])))
+    Ok(Value::type_con(list, ctx.cx().region().run(vec![*item])))
 }
 
 /// A global applied to values, as a value at that depth. The values are

@@ -2720,7 +2720,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
     /// [`lus_core::equality::unfold_eq`].
     pub fn unfold_equality(&mut self, ty: &Value<'r>) -> Elab<'r, Option<Value<'r>>> {
         let forced = self.force(ty)?;
-        let Value::TypeCon(id, args) = forced else {
+        let Value::TypeCon(id, args, ..) = forced else {
             return Ok(None);
         };
         if self.cx.signature().builtins().type_con(Known::PreludeEqual) != Some(id) {
@@ -4889,7 +4889,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
         // A function type to `Empty` is a `Not`, written or under a name:
         // its `P` is read where the goal stands (`lang.md` 3.1).
         let empty = self.cx.signature().builtins().type_con(Known::PreludeEmpty);
-        if matches!(self.force(&result)?, Value::TypeCon(id, _) if Some(id) == empty) {
+        if matches!(self.force(&result)?, Value::TypeCon(id, _, ..) if Some(id) == empty) {
             self.truncate_locals(here);
             return Ok(None);
         }

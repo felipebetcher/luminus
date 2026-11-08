@@ -365,7 +365,7 @@ pub fn try_cast<'r>(
             Some(cells) => vec![cells.list, cells.from, cells.to],
             None => vec![step.ty, step.from, step.to],
         };
-        let goal = Value::TypeCon(eq, ctx.cx().region().run(sides));
+        let goal = Value::type_con(eq, ctx.cx().region().run(sides));
         // An equation that cannot be stated over the locals in scope has no
         // cast, and the mismatch stands (`lang.md` 3.4).
         let (proof, _) = match ctx.hole_asked_by(&goal, origin, Some(AskedBy::Cast(stands_at))) {
@@ -511,7 +511,7 @@ fn cast_call<'r>(
 /// A former applied to arguments.
 fn formed<'r>(ctx: &Ctx<'_, 'r>, former: Former, args: Vec<Value<'r>>) -> Value<'r> {
     match former {
-        Former::Inductive(id) => Value::TypeCon(id, ctx.cx().region().run(args)),
+        Former::Inductive(id) => Value::type_con(id, ctx.cx().region().run(args)),
         Former::Declared(id)
             if Some(id) == ctx.cx().signature().builtins().global(Known::PreludeArray) =>
         {
@@ -861,7 +861,7 @@ fn applied_pair<'r>(
 /// [`applied`] of the type forced.
 fn applied_forced<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<Applied<'r>>> {
     Ok(match ctx.force(ty)? {
-        Value::TypeCon(id, args) => Some(Applied {
+        Value::TypeCon(id, args, ..) => Some(Applied {
             former: Former::Inductive(id),
             args: args.to_vec(),
         }),
@@ -1068,7 +1068,7 @@ fn family<'r>(
             continue;
         }
         let head = match level.former {
-            Former::Inductive(id) => ctx.add(Term::TypeCon(id), origin),
+            Former::Inductive(id) => ctx.add(Term::type_con(id), origin),
             Former::Declared(id) => ctx.add(Term::global(id), origin),
         };
         let range = ctx.cx_mut().store_mut().add_terms(&written);

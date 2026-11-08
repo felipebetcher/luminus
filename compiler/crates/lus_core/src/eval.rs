@@ -1868,8 +1868,15 @@ pub fn eval_at<'r>(
             let levels = mention_levels(cx, env, id, written)?;
             global_value(cx, id, levels)
         }
-        Term::TypeCon(id) => Ok(Value::TypeCon(id, no_values())),
-        Term::Ctor(id) => ctor_value(cx, id, no_values(), next),
+        Term::TypeCon(id, written) => {
+            let levels = former_levels(cx, env, id, written)?;
+            Ok(Value::TypeCon(id, no_values(), levels))
+        }
+        Term::Ctor(id, written) => {
+            let former = cx.signature.ctor(id).ok_or(CoreError::BadId)?.type_con;
+            let levels = former_levels(cx, env, former, written)?;
+            ctor_value(cx, id, no_values(), levels, next)
+        }
         // A solved meta is seen through by `force`, not here: the folded form
         // is what printing and the first attempt of conversion want.
         Term::Meta(id) => meta_value(cx, env, id),
@@ -2036,7 +2043,7 @@ pub fn cast_of<'r>(
                 None => Ok(stuck(cx)),
             }
         }
-        (Value::TypeCon(..), Value::TypeCon(..), Value::Ctor(ctor, args)) => {
+        (Value::TypeCon(..), Value::TypeCon(..), Value::Ctor(ctor, args, ..)) => {
             match cast_constructor(cx, (&one, &other), eq, (ctor, &args), next)? {
                 Some((cast, true)) => Ok(cast),
                 _ => Ok(stuck(cx)),
@@ -2115,7 +2122,7 @@ pub(crate) fn cast_constructor<'r>(
     (ctor, args): (CtorId, &[Value<'r>]),
     depth: u32,
 ) -> Result<Option<(Value<'r>, bool)>, CoreError> {
-    let (Value::TypeCon(id, mine), Value::TypeCon(other, theirs)) = (from, to) else {
+    let (Value::TypeCon(id, mine, ..), Value::TypeCon(other, theirs, ..)) = (from, to) else {
         return Ok(None);
     };
     let decl = cx.signature.ctor(ctor).ok_or(CoreError::BadId)?;
@@ -2179,7 +2186,7 @@ pub(crate) fn cast_constructor<'r>(
     }
     let mut whole = theirs[..params].to_vec();
     whole.extend(cast);
-    Ok(Some((Value::Ctor(ctor, cx.region().run(whole)), fits)))
+    Ok(Some((Value::ctor(ctor, cx.region().run(whole)), fits)))
 }
 
 /// A cast between two function types applied to `arguments`, the parameters of
@@ -2318,8 +2325,8 @@ fn plain_at<'r>(
         (Value::Rigid(Head::Global(a, ..), xs), Value::Rigid(Head::Global(b, ..), ys)) => {
             a == b && spines(xs, ys)?
         }
-        (Value::TypeCon(a, xs), Value::TypeCon(b, ys)) => a == b && all(xs, ys)?,
-        (Value::Ctor(a, xs), Value::Ctor(b, ys)) => a == b && all(xs, ys)?,
+        (Value::TypeCon(a, xs, ..), Value::TypeCon(b, ys, ..)) => a == b && all(xs, ys)?,
+        (Value::Ctor(a, xs, ..), Value::Ctor(b, ys, ..)) => a == b && all(xs, ys)?,
         (Value::Nat(a), Value::Nat(b)) => a == b,
         (Value::Integer(a, x), Value::Integer(b, y)) => a == b && x == y,
         (Value::Str(a), Value::Str(b)) => a == b,
@@ -2407,9 +2414,9 @@ fn list_value<'r>(
     };
     let elem = eval_at(cx, env, elem, depth)?;
     let items = eval_list(cx, env, cx.store.terms(items), depth)?;
-    let mut list = Value::Ctor(nil, cx.region().run([elem]));
+    let mut list = Value::ctor(nil, cx.region().run([elem]));
     for item in items.iter().rev() {
-        list = Value::Ctor(cons, cx.region().run([elem, *item, list]));
+        list = Value::ctor(cons, cx.region().run([elem, *item, list]));
     }
     Ok(list)
 }
@@ -2520,11 +2527,71 @@ pub(crate) fn mention_levels<'r>(
     id: GlobalId,
     written: crate::term::Range<TermId>,
 ) -> Result<Levels<'r>, CoreError> {
+    let own = cx.signature.scheme(id).map(|scheme| scheme.own.as_slice());
+    instance_levels(cx, env, own, written)
+}
+
+/// The levels a mention of the former `id`, or of one of its constructors,
+/// whose instance writes the sorts `written` stands at, read in `env`
+/// (`lang.md` 1.4). An empty instance is the former as the checker writes
+/// it, and stays empty, but where `env` reads the former's own declaration
+/// at an instance.
+///
+/// # Cost
+///
+/// As [`mention_levels`].
+///
+/// # Called by
+///
+/// [`eval_at`].
+pub(crate) fn former_levels<'r>(
+    cx: &Cx<'r>,
+    env: &Env<'r>,
+    id: crate::ids::TypeConId,
+    written: crate::term::Range<TermId>,
+) -> Result<Levels<'r>, CoreError> {
+    let own = cx
+        .signature
+        .former_scheme(id)
+        .map(|scheme| scheme.own.as_slice());
+    instance_levels(cx, env, own, written)
+}
+
+/// The environment the declaration of the former `id` is read in, at the
+/// levels `levels` a value of it stands at (`lang.md` 1.4): its parameters
+/// and its fields are pushed onto it. With no levels it renames nothing.
+///
+/// # Cost
+///
+/// Constant: one node where it renames.
+///
+/// # Called by
+///
+/// `crate::check::typing::project_type`, `crate::check::typing::ctor_branch`,
+/// `lus_elab` where it reads a field of a value.
+pub fn former_env<'r>(cx: &Cx<'r>, id: crate::ids::TypeConId, levels: Levels<'r>) -> Env<'r> {
+    if levels.is_empty() {
+        return Env::empty();
+    }
+    match cx.signature.former_scheme(id) {
+        Some(scheme) => Env::at_levels(cx.region, &scheme.own, levels),
+        None => Env::empty(),
+    }
+}
+
+/// The levels of an instance that writes `written`, of a declaration whose
+/// own levels are `own`, read in `env`.
+fn instance_levels<'r>(
+    cx: &Cx<'r>,
+    env: &Env<'r>,
+    own: Option<&[crate::ids::LevelId]>,
+    written: crate::term::Range<TermId>,
+) -> Result<Levels<'r>, CoreError> {
     if written.is_empty() {
         if !env.renames_levels() {
             return Ok(Levels::empty());
         }
-        let Some(own) = cx.signature.scheme(id).map(|scheme| scheme.own.as_slice()) else {
+        let Some(own) = own else {
             return Ok(Levels::empty());
         };
         if own.iter().all(|&level| env.stands_at(level) == level) {
@@ -2645,6 +2712,7 @@ fn ctor_value<'r>(
     cx: &Cx<'r>,
     id: CtorId,
     args: Args<'r>,
+    levels: Levels<'r>,
     depth: u32,
 ) -> Result<Value<'r>, CoreError> {
     let (params, fields) = ctor_arity(cx, id)?;
@@ -2665,7 +2733,7 @@ fn ctor_value<'r>(
             cx.region().nat(nat::add(&value, &BigUint::from(1u32))),
         ));
     }
-    Ok(Value::Ctor(id, args))
+    Ok(Value::Ctor(id, args, levels))
 }
 
 /// A value of type `Natural` as the closed number it is now, in binary
@@ -2713,12 +2781,14 @@ fn closed_number<'r>(
         let builtins = cx.signature.builtins();
         match force_at_with(cx, current, step, Unfolding::No)? {
             Value::Nat(number) => return Ok(Some(nat::add(&number, &layers))),
-            Value::Ctor(id, args)
+            Value::Ctor(id, args, ..)
                 if builtins.ctor(Known::PreludeNaturalZero) == Some(id) && args.is_empty() =>
             {
                 return Ok(Some(layers));
             }
-            Value::Ctor(id, args) if builtins.ctor(Known::PreludeNaturalSuccessor) == Some(id) => {
+            Value::Ctor(id, args, ..)
+                if builtins.ctor(Known::PreludeNaturalSuccessor) == Some(id) =>
+            {
                 match args.as_ref() {
                     [only] => {
                         layers = nat::add(&layers, &BigUint::from(1u32));
@@ -2804,7 +2874,7 @@ fn is_closed<'r>(cx: &Cx<'r>, value: &Value<'r>, depth: u32) -> Result<bool, Cor
     let step = depth.saturating_add(1);
     Ok(match force_at_with(cx, *value, step, Unfolding::No)? {
         Value::Nat(_) | Value::Integer(..) => true,
-        Value::Ctor(_, args) => args_closed(cx, &args, step)?,
+        Value::Ctor(_, args, ..) => args_closed(cx, &args, step)?,
         Value::Unfold(UnfoldHead::Global(..) | UnfoldHead::Fix(..), spine, _) => {
             match spine.as_slice() {
                 [] => true,
@@ -3118,8 +3188,12 @@ pub fn apply_at<'r>(
             spine.push(cx.region(), Elim::App(args));
             Ok(Value::Unfold(head, spine, glued))
         }
-        Value::Ctor(id, held) => ctor_value(cx, id, joined(cx.region, &held, &args), next),
-        Value::TypeCon(id, held) => Ok(Value::TypeCon(id, joined(cx.region, &held, &args))),
+        Value::Ctor(id, held, levels) => {
+            ctor_value(cx, id, joined(cx.region, &held, &args), levels, next)
+        }
+        Value::TypeCon(id, held, levels) => {
+            Ok(Value::TypeCon(id, joined(cx.region, &held, &args), levels))
+        }
         other => {
             if args.is_empty() {
                 Ok(other)
@@ -3233,7 +3307,7 @@ pub fn gives_a_new_value<'r>(
             return gives_a_new_value(cx, &env.push(cx.region(), bound), data.body, next);
         }
         Term::Tuple(_, fields) => return any(cx.store.terms(fields), env),
-        Term::App(fun, args) if matches!(cx.store.term(fun), Some(Term::Ctor(_))) => {
+        Term::App(fun, args) if matches!(cx.store.term(fun), Some(Term::Ctor(_, ..))) => {
             return any(cx.store.terms(args), env);
         }
         Term::Match(id) => {
@@ -3280,7 +3354,10 @@ fn call_gives_a_new_value<'r>(
     // A call through a variable, or a field of one, is read by the type of
     // its callee, whatever the signature holds.
     if let Some(Term::App(fun, _)) = cx.store.term(value)
-        && !matches!(cx.store.term(fun), Some(Term::Global(..) | Term::Ctor(_)))
+        && !matches!(
+            cx.store.term(fun),
+            Some(Term::Global(..) | Term::Ctor(_, ..))
+        )
     {
         let callee = eval_at(cx, env, fun, depth)?;
         let callee = force_at(cx, callee, depth)?;
@@ -3301,7 +3378,7 @@ fn call_gives_a_new_value<'r>(
     };
     let called = match cx.store.term(fun).ok_or(CoreError::BadId)? {
         Term::Global(id, ..) => Some(id),
-        Term::Ctor(_) => return Ok(false),
+        Term::Ctor(_, ..) => return Ok(false),
         // A field of an instance is the definition the instance holds
         // there (`lang.md` 4.7).
         _ => {
@@ -3633,7 +3710,7 @@ fn hides_action_in<'r>(
             let binders = cx.store.telescope_len(data.telescope).saturating_add(1);
             runs(made_in, binders, data.body)
         }
-        Value::Ctor(ctor, args) => {
+        Value::Ctor(ctor, args, ..) => {
             let decl = *cx.signature.ctor(*ctor).ok_or(CoreError::BadId)?;
             let params = match cx.signature.type_con(decl.type_con) {
                 Some(former) => cx.store.telescope_len(former.params) as usize,
@@ -3763,7 +3840,7 @@ fn code_in<'r>(cx: &Cx<'r>, value: &Value<'r>, depth: u32) -> Result<Code, CoreE
         }
         Value::Rigid(Head::Var(level), _) if !cx.in_program(level) => Ok(Code::Closed),
         Value::Rigid(..) => Ok(Code::Open),
-        Value::Tuple(_, fields) | Value::Ctor(_, fields) => {
+        Value::Tuple(_, fields) | Value::Ctor(_, fields, ..) => {
             let mut worst = Code::Closed;
             for field in fields.iter() {
                 worst = worst.max(code_in(cx, field, next)?);
@@ -4106,12 +4183,12 @@ fn offset_of<'r>(
     loop {
         match force_at_with(cx, current, step, Unfolding::No)? {
             Value::Nat(number) => return Ok((None, nat::add(number.get(), &offset))),
-            Value::Ctor(made, args)
+            Value::Ctor(made, args, ..)
                 if builtins.ctor(Known::PreludeNaturalZero) == Some(made) && args.is_empty() =>
             {
                 return Ok((None, offset));
             }
-            Value::Ctor(made, args)
+            Value::Ctor(made, args, ..)
                 if builtins.ctor(Known::PreludeNaturalSuccessor) == Some(made) =>
             {
                 let [only] = args.as_ref() else {
@@ -4292,7 +4369,7 @@ fn rule_call<'r>(
             };
             Ok(builtins
                 .type_con(known)
-                .map(|id| Value::TypeCon(id, crate::region::Thin::empty())))
+                .map(|id| Value::type_con(id, crate::region::Thin::empty())))
         }
         // `signed_difference` of two closed numbers is the integer it spells, in binary
         // too (`lang.md` 2.11): its body peels one unit of each at a time.
@@ -4311,7 +4388,7 @@ fn rule_call<'r>(
                         nat::sub(&nat::sub(&right, &left), &BigUint::from(1u32)),
                     ),
                 };
-                Value::Ctor(ctor, cx.region().run([Value::Nat(cx.region().nat(field))]))
+                Value::ctor(ctor, cx.region().run([Value::Nat(cx.region().nat(field))]))
             }))
         }
         Rule::Half => {
@@ -4352,7 +4429,7 @@ fn rule_call<'r>(
             };
             Ok(Some(match cells.at(&index) {
                 Some(content) => content,
-                None => Value::Ctor(uninit, cx.region().run([*elem])),
+                None => Value::ctor(uninit, cx.region().run([*elem])),
             }))
         }
         Rule::Contents => {
@@ -4367,8 +4444,8 @@ fn rule_call<'r>(
             let Some((_, count, item)) = repeat_of(cx, items, depth)? else {
                 return Ok(None);
             };
-            let cell = Value::TypeCon(content, cx.region().run([*elem]));
-            let full = Value::Ctor(init, cx.region().run([*elem, item]));
+            let cell = Value::type_con(content, cx.region().run([*elem]));
+            let full = Value::ctor(init, cx.region().run([*elem, item]));
             let head = global_value(cx, replicate, crate::value::Levels::empty())?;
             apply_at(
                 cx,
@@ -4392,13 +4469,13 @@ fn rule_call<'r>(
             let number = loop {
                 match force_at(cx, current, depth)? {
                     Value::Nat(number) => break nat::add(&number, &layers),
-                    Value::Ctor(id, args)
+                    Value::Ctor(id, args, ..)
                         if builtins.ctor(Known::PreludeNaturalZero) == Some(id)
                             && args.is_empty() =>
                     {
                         break layers;
                     }
-                    Value::Ctor(id, args)
+                    Value::Ctor(id, args, ..)
                         if builtins.ctor(Known::PreludeNaturalSuccessor) == Some(id)
                             && args.len() == 1 =>
                     {
@@ -4448,7 +4525,7 @@ fn rule_call<'r>(
                 false => (non_neg, magnitude),
             };
             let field = Value::Nat(cx.region().nat(BigUint::from(field)));
-            Ok(Some(Value::Ctor(ctor, cx.region().run([field]))))
+            Ok(Some(Value::ctor(ctor, cx.region().run([field]))))
         }
         // `bits_of` of a float literal is its bits as a `Natural` (`lang.md` 2.11).
         Rule::BitsOf => {
@@ -5098,7 +5175,7 @@ fn checked_call<'r>(
     let Some(field) = field else {
         return Ok(None);
     };
-    Ok(Some(Value::Ctor(
+    Ok(Some(Value::ctor(
         ctor,
         cx.region().run([*held, *reason, field]),
     )))
@@ -5292,9 +5369,9 @@ fn conversion_call<'r>(
                     else {
                         return Ok(None);
                     };
-                    Ok(Some(Value::Ctor(some, cx.region().run([*held, pair]))))
+                    Ok(Some(Value::ctor(some, cx.region().run([*held, pair]))))
                 }
-                None => Ok(Some(Value::Ctor(none, cx.region().run([*held])))),
+                None => Ok(Some(Value::ctor(none, cx.region().run([*held])))),
             }
         }
         _ => {
@@ -5384,7 +5461,7 @@ pub(crate) fn refl_of<'r>(
     depth: u32,
 ) -> Result<Option<Value<'r>>, CoreError> {
     let builtins = cx.signature.builtins();
-    let Value::TypeCon(id, applied) = force_at(cx, *ty, depth)? else {
+    let Value::TypeCon(id, applied, ..) = force_at(cx, *ty, depth)? else {
         return Ok(None);
     };
     if builtins.type_con(Known::PreludeEqual) != Some(id) {
@@ -5399,7 +5476,7 @@ pub(crate) fn refl_of<'r>(
     if held.len() != params {
         return Ok(None);
     }
-    Ok(Some(Value::Ctor(refl, cx.region().run(held))))
+    Ok(Some(Value::ctor(refl, cx.region().run(held))))
 }
 
 /// A pair of a value and the `.Reflexivity` its second field asks for, of this tuple
@@ -5446,7 +5523,8 @@ fn tuple_with_refl<'r>(
         let env = values
             .iter()
             .fold(closure.env, |env, value| env.push(cx.region(), *value));
-        if let Value::TypeCon(id, applied) = force_at(cx, eval_at(cx, &env, head, depth)?, depth)?
+        if let Value::TypeCon(id, applied, ..) =
+            force_at(cx, eval_at(cx, &env, head, depth)?, depth)?
             && applied.is_empty()
             && cx.signature.builtins().type_con(Known::PreludeEqual) == Some(id)
         {
@@ -5460,7 +5538,7 @@ fn tuple_with_refl<'r>(
                     .map(|&param| eval_at(cx, &env, param, depth))
                     .collect::<Result<Vec<_>, _>>()?;
                 let mut fields = values;
-                fields.push(Value::Ctor(refl, cx.region().run(held)));
+                fields.push(Value::ctor(refl, cx.region().run(held)));
                 return Ok(Some(Value::Tuple(
                     Lazy::ready(cx.region(), *ty),
                     cx.region().run(fields),
@@ -5489,7 +5567,7 @@ fn tuple_with_refl<'r>(
 /// The two constructors of a type of two, in declaration order, with the
 /// arguments of the type: `Decision` and `Result` of the prelude.
 fn two_ctors<'r>(cx: &Cx<'r>, ty: &Value<'r>) -> Option<(CtorId, CtorId, Args<'r>)> {
-    let Value::TypeCon(id, applied) = ty else {
+    let Value::TypeCon(id, applied, ..) = ty else {
         return None;
     };
     let decl = cx.signature.type_con(*id)?;
@@ -5522,7 +5600,7 @@ fn decision<'r>(
     let Some(field) = field else {
         return Ok(None);
     };
-    Ok(Some(Value::Ctor(
+    Ok(Some(Value::ctor(
         ctor,
         cx.region().run([proposition, field]),
     )))
@@ -5577,7 +5655,7 @@ pub fn project_at<'r>(
     }
     match see_through_local(cx, value, depth.saturating_add(1))? {
         Value::Tuple(_, fields) => at(&fields, field as usize),
-        Value::Ctor(id, args) => {
+        Value::Ctor(id, args, ..) => {
             // The parameters of the type come before the fields.
             let (params, _) = ctor_arity(cx, id)?;
             at(&args, params.saturating_add(field as usize))
@@ -5626,12 +5704,12 @@ fn field_under_cast<'r>(
     field: u32,
     depth: u32,
 ) -> Result<Option<Value<'r>>, CoreError> {
-    let Value::Ctor(ctor, args) = force_at(cx, cast.value, depth)? else {
+    let Value::Ctor(ctor, args, ..) = force_at(cx, cast.value, depth)? else {
         return Ok(None);
     };
     let from = force_at(cx, cast.from, depth)?;
     let to = force_at(cx, cast.to, depth)?;
-    let Some((Value::Ctor(_, whole), _)) =
+    let Some((Value::Ctor(_, whole, ..), _)) =
         cast_constructor(cx, (&from, &to), cast.eq, (ctor, &args), depth)?
     else {
         return Ok(None);
@@ -5711,7 +5789,7 @@ pub fn match_value<'r>(
     let next = depth.saturating_add(1);
     let data = cx.store.match_data(id).ok_or(CoreError::BadId)?;
     match see_through_local(cx, scrutinee, next)? {
-        Value::Ctor(ctor, args) => {
+        Value::Ctor(ctor, args, ..) => {
             let (params, fields) = ctor_arity(cx, ctor)?;
             // A constructor that does not hold every field yet cannot be taken
             // apart: the branch binds the fields its declaration names.
@@ -5863,7 +5941,7 @@ pub(crate) fn proof_indices<'r>(
     };
     let ctor = *ctor;
     let params = cx.store.telescope_len(decl.params) as usize;
-    let Value::TypeCon(found, args) = force_at(cx, eval_at(cx, env, of, depth)?, depth)? else {
+    let Value::TypeCon(found, args, ..) = force_at(cx, eval_at(cx, env, of, depth)?, depth)? else {
         return Ok(None);
     };
     if found != type_con || args.len() < params {
@@ -5911,7 +5989,7 @@ fn under_cast<'r>(
     env: &Env<'r>,
     depth: u32,
 ) -> Result<Option<Value<'r>>, CoreError> {
-    let Value::Ctor(ctor, args) = force_at(cx, cast.value, depth)? else {
+    let Value::Ctor(ctor, args, ..) = force_at(cx, cast.value, depth)? else {
         return Ok(None);
     };
     let decl = cx.signature.ctor(ctor).ok_or(CoreError::BadId)?;
@@ -5920,7 +5998,7 @@ fn under_cast<'r>(
     }
     let from = force_at(cx, cast.from, depth)?;
     let to = force_at(cx, cast.to, depth)?;
-    let Some((Value::Ctor(_, whole), _)) =
+    let Some((Value::Ctor(_, whole, ..), _)) =
         cast_constructor(cx, (&from, &to), cast.eq, (ctor, &args), depth)?
     else {
         return Ok(None);

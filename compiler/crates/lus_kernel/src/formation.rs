@@ -161,7 +161,7 @@ pub(crate) struct Walk<'f> {
 ///
 /// `Walk::again`.
 fn apart<S: Terms>(kernel: &mut Kernel<'_, S>, held: &Value, key: &Value) -> Result<bool, Refusal> {
-    let (ValueKind::TypeCon(one, held), ValueKind::TypeCon(other, given)) =
+    let (ValueKind::TypeCon(one, held, ..), ValueKind::TypeCon(other, given, ..)) =
         (held.kind(), key.kind())
     else {
         return Ok(false);
@@ -492,7 +492,7 @@ impl<'f> Walk<'f> {
             }
             // A `type` is clear when the type of every field that counts of
             // every constructor is, `Self` counting as one that is.
-            ValueKind::TypeCon(id, args) => {
+            ValueKind::TypeCon(id, args, ..) => {
                 let store = kernel.store;
                 let Some(decl) = kernel.signature.type_con(*id) else {
                     return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
@@ -503,7 +503,7 @@ impl<'f> Walk<'f> {
                 let Some(params) = args.get(..count).filter(|_| args.len() == arity) else {
                     return self.open(kernel, cx, ty, &normal);
                 };
-                let key = Value::new(ValueKind::TypeCon(*id, params.to_vec().into()));
+                let key = Value::new(ValueKind::type_con(*id, params.to_vec().into()));
                 // A `type` read to its end already, at the same parameters,
                 // reaches nothing it did not reach there (`lang.md` 3.6).
                 // Parameters that name a variable the walk opened name
@@ -763,7 +763,7 @@ impl<'f> Walk<'f> {
                 if let [_, bound] = args.as_slice() {
                     let bound = whnf(kernel, bound)?;
                     match bound.kind() {
-                        ValueKind::Ctor(ctor, fields)
+                        ValueKind::Ctor(ctor, fields, ..)
                             if Some(*ctor) == builtins.ctor(Known::InvariantBoundAt) =>
                         {
                             if let [level] = fields.as_slice() {
@@ -1189,7 +1189,7 @@ fn succ_of<S: Terms>(kernel: &mut Kernel<'_, S>, value: &Value) -> Result<Option
     };
     let normal = whnf(kernel, value)?;
     Ok(match normal.kind() {
-        ValueKind::Ctor(ctor, fields) if *ctor == succ => fields.last().cloned(),
+        ValueKind::Ctor(ctor, fields, ..) if *ctor == succ => fields.last().cloned(),
         ValueKind::Nat(number) if *number > BigUint::ZERO => {
             Some(Value::new(ValueKind::Nat(number - BigUint::from(1u32))))
         }
@@ -1348,7 +1348,7 @@ fn fit_heads<S: Terms>(
                 None => return Ok(false),
             }
         }
-        (ValueKind::TypeCon(left, left_args), ValueKind::TypeCon(right, right_args))
+        (ValueKind::TypeCon(left, left_args, ..), ValueKind::TypeCon(right, right_args, ..))
             if left == right && left_args.len() == right_args.len() =>
         {
             left_args
@@ -1362,7 +1362,7 @@ fn fit_heads<S: Terms>(
             (left.clone(), right.clone()),
             (left_len.clone(), right_len.clone()),
         ],
-        (ValueKind::Ctor(left, left_args), ValueKind::Ctor(right, right_args))
+        (ValueKind::Ctor(left, left_args, ..), ValueKind::Ctor(right, right_args, ..))
             if left == right && left_args.len() == right_args.len() =>
         {
             left_args

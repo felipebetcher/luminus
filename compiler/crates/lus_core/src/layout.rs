@@ -460,11 +460,11 @@ fn shape_into<'r>(
         return Ok(false);
     }
     let args: &[Value] = match forced {
-        Value::TypeCon(id, args) => {
+        Value::TypeCon(id, args, ..) => {
             shape.push(Piece::TypeCon(*id, args.len()));
             args
         }
-        Value::Ctor(id, args) => {
+        Value::Ctor(id, args, ..) => {
             shape.push(Piece::Ctor(*id, args.len()));
             args
         }
@@ -618,7 +618,7 @@ pub(crate) fn closed_laid<'r>(cx: &Cx<'r>, forced: &Value<'r>) -> Result<Option<
 /// [`closed_laid`] of a type not kept.
 fn laid_now<'r>(cx: &Cx<'r>, forced: &Value<'r>) -> Result<Option<Laid>, CoreError> {
     let former = match forced {
-        Value::TypeCon(id, _) => Some(*id),
+        Value::TypeCon(id, _, ..) => Some(*id),
         _ => None,
     };
     if let Some(id) = former {
@@ -779,9 +779,9 @@ fn scalar_bytes<'r>(
     };
     let byte = crate::eval::global_value(cx, byte, crate::value::Levels::empty())?;
     let list = |bytes: Vec<Value<'r>>| {
-        let nil = Value::Ctor(nil, cx.region().run([byte]));
+        let nil = Value::ctor(nil, cx.region().run([byte]));
         bytes.into_iter().rev().fold(nil, |tail, head| {
-            Value::Ctor(cons, cx.region().run([byte, head, tail]))
+            Value::ctor(cons, cx.region().run([byte, head, tail]))
         })
     };
     Ok(match (declared(cx, *id), args) {
@@ -851,7 +851,7 @@ fn record_fields<'r>(
             let binders = cx.store().telescope(closure.telescope);
             (binders.ok_or(CoreError::BadId)?.to_vec(), closure.env)
         }
-        Value::TypeCon(id, args) => {
+        Value::TypeCon(id, args, ..) => {
             let decl = cx.signature().type_con(*id).ok_or(CoreError::BadId)?;
             let params = cx.store().telescope_len(decl.params) as usize;
             let [ctor] = decl.ctors.as_slice() else {
@@ -888,10 +888,10 @@ fn ctor_fields_of<'r>(
     value: &Value<'r>,
     depth: u32,
 ) -> Result<Option<(usize, Fields<'r>)>, CoreError> {
-    let Value::TypeCon(id, args) = forced else {
+    let Value::TypeCon(id, args, ..) = forced else {
         return Ok(None);
     };
-    let Value::Ctor(ctor, written) = force_at(cx, *value, depth)? else {
+    let Value::Ctor(ctor, written, ..) = force_at(cx, *value, depth)? else {
         return Ok(None);
     };
     let decl = cx.signature().type_con(*id).ok_or(CoreError::BadId)?;
@@ -954,7 +954,7 @@ impl<'r> Reps<'r> {
     }
 
     fn ctor(&self, region: &'r Region, ctor: CtorId, args: Vec<Value<'r>>) -> Value<'r> {
-        Value::Ctor(ctor, region.run(args))
+        Value::ctor(ctor, region.run(args))
     }
 
     /// The call `rep(of, value)`, which computes where it is forced.
@@ -1074,7 +1074,7 @@ pub(crate) fn decided<'r>(
         for (at, binder) in binders.iter().enumerate() {
             let ty = eval_at(cx, &env, binder.ty, rec)?;
             let ty = force_at(cx, ty, rec)?;
-            if let Value::TypeCon(of, _) = ty
+            if let Value::TypeCon(of, _, ..) = ty
                 && cx
                     .signature()
                     .type_con(of)
@@ -1234,7 +1234,9 @@ fn names_below<'r>(
         Value::Unfold(..) => true,
         // An index counts here: a value of it may make an equation that
         // stopped equal, and the unification go on (`lang.md` 2.10).
-        Value::Ctor(_, list) | Value::Tuple(_, list) | Value::TypeCon(_, list) => any(&list)?,
+        Value::Ctor(_, list, ..) | Value::Tuple(_, list) | Value::TypeCon(_, list, ..) => {
+            any(&list)?
+        }
         Value::Array(parts) => any(&[parts.0, parts.1])?,
         // A function, a function type and a tuple type are read by what
         // they were made under, not opened.
@@ -1310,7 +1312,9 @@ fn highest<'r>(value: &Value<'r>, rec: u32) -> Result<u32, CoreError> {
         Value::Pi(closure, _) | Value::Lam(closure) | Value::TupleTy(closure, _) => {
             env(&closure.env)?
         }
-        Value::Tuple(_, list) | Value::TypeCon(_, list) | Value::Ctor(_, list) => all(list)?,
+        Value::Tuple(_, list) | Value::TypeCon(_, list, ..) | Value::Ctor(_, list, ..) => {
+            all(list)?
+        }
         Value::Array(parts) => highest(&parts.0, next)?.max(highest(&parts.1, next)?),
     })
 }
@@ -1482,8 +1486,10 @@ fn alike<'r>(cx: &Cx<'r>, one: &Value<'r>, other: &Value<'r>, rec: u32) -> Resul
         (Value::Nat(one), Value::Nat(other)) => one == other,
         (Value::Integer(ty, one), Value::Integer(same, other)) => ty == same && one == other,
         (Value::Str(one), Value::Str(other)) => one == other,
-        (Value::TypeCon(id, one), Value::TypeCon(same, other)) => id == same && all(one, other)?,
-        (Value::Ctor(id, one), Value::Ctor(same, other)) => id == same && all(one, other)?,
+        (Value::TypeCon(id, one, ..), Value::TypeCon(same, other, ..)) => {
+            id == same && all(one, other)?
+        }
+        (Value::Ctor(id, one, ..), Value::Ctor(same, other, ..)) => id == same && all(one, other)?,
         (Value::Array(one), Value::Array(other)) => all(&[one.0, one.1], &[other.0, other.1])?,
         (Value::Sort(level, class), Value::Sort(same, other)) => level == same && class == other,
         (Value::Pi(one, class), Value::Pi(other, same)) => {
@@ -1553,7 +1559,7 @@ fn inside<'r>(
     }
     let next = rec.saturating_add(1);
     let parts: Vec<Value> = match force_at(cx, *big, next)? {
-        Value::TypeCon(_, parts) | Value::Ctor(_, parts) => parts.to_vec(),
+        Value::TypeCon(_, parts, ..) | Value::Ctor(_, parts, ..) => parts.to_vec(),
         Value::Array(parts) => vec![parts.0, parts.1],
         Value::Rigid(Head::Var(_) | Head::Global(..), spine) => spine
             .iter()
@@ -1703,7 +1709,7 @@ impl<'r> Walk<'_, 'r> {
                 // computes to it, would lay it out two ways (`lang.md` 5).
                 self.record(cx, &binders, closure.env, next, false)
             }
-            Value::TypeCon(id, args) => self.former(cx, *id, args, &forced, next),
+            Value::TypeCon(id, args, ..) => self.former(cx, *id, args, &forced, next),
             _ => Ok(None),
         }
     }
@@ -1932,7 +1938,7 @@ pub fn built_alone<'r>(
         let mut built = true;
         for (at, binder) in ctor_fields(cx, ctor)?.iter().enumerate() {
             let ty = eval_at(cx, &env, binder.ty, depth)?;
-            if let Value::TypeCon(of, _) = force_at(cx, ty, depth)?
+            if let Value::TypeCon(of, _, ..) = force_at(cx, ty, depth)?
                 && cx
                     .signature()
                     .type_con(of)
@@ -2218,7 +2224,7 @@ impl<'r> Writer<'r> {
     }
 
     fn ctor(&self, region: &'r Region, ctor: CtorId, args: Vec<Value<'r>>) -> Value<'r> {
-        Value::Ctor(ctor, region.run(args))
+        Value::ctor(ctor, region.run(args))
     }
 
     fn number(&self, region: &'r Region, n: &BigUint) -> Value<'r> {

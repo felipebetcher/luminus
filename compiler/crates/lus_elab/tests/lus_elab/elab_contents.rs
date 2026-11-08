@@ -118,8 +118,8 @@ impl<'r> Fx<'_, 'r> {
                 return add(self.cx, Term::Var(Ix(ix)));
             }
             G(id, args) => (Term::global(*id), args),
-            C(id, args) => (Term::Ctor(*id), args),
-            T(id, args) => (Term::TypeCon(*id), args),
+            C(id, args) => (Term::ctor(*id), args),
+            T(id, args) => (Term::type_con(*id), args),
         };
         let head = add(self.cx, head);
         if args.is_empty() {
@@ -166,7 +166,7 @@ impl<'r> Fx<'_, 'r> {
         let from_term = ok(quote(self.cx, depth, from, QuoteMode::Folded));
         let ty = ok(type_of(self.cx, self.levels, &mut self.locals, from_term));
         let eq = set(self.b.type_con(Known::PreludeEqual), "Equal");
-        let head = self.cx.store_mut().add(Term::TypeCon(eq), Origin::CHECKER);
+        let head = self.cx.store_mut().add(Term::type_con(eq), Origin::CHECKER);
         let args = [
             ok(quote(self.cx, depth, &ty, QuoteMode::Folded)),
             from_term,
@@ -333,7 +333,7 @@ fn a_read_of_the_left_piece_of_a_split_goes_through_the_lemmas_of_the_prelude() 
         let init = fx
             .cx
             .store_mut()
-            .add(Term::Ctor(fx.names.init), Origin::CHECKER);
+            .add(Term::ctor(fx.names.init), Origin::CHECKER);
         let range = fx.cx.store_mut().add_terms(&[t, value]);
         let init = fx
             .cx

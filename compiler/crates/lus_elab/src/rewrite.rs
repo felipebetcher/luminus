@@ -135,7 +135,7 @@ fn pairs<'r>(ctx: &mut Ctx<'_, 'r>, rule: &Rule) -> Elab<'r, Option<String>> {
     };
     let before = Env::empty().extend(region, vars.iter().take(place).copied());
     let ty = eval_at(cx, &before, binder.ty, 0)?;
-    let Value::TypeCon(type_con, args) = force_at_with(cx, ty, 0, Unfolding::Yes)? else {
+    let Value::TypeCon(type_con, args, ..) = force_at_with(cx, ty, 0, Unfolding::Yes)? else {
         return Ok(None);
     };
     let Some(owner) = cx.signature().type_con(type_con).cloned() else {
@@ -158,7 +158,7 @@ fn pairs<'r>(ctx: &mut Ctx<'_, 'r>, rule: &Rule) -> Elab<'r, Option<String>> {
             .copied()
             .chain((0..fields).map(|field| Value::var(Lvl(binders + field))))
             .collect();
-        let split = Value::Ctor(ctor, region.run(made));
+        let split = Value::ctor(ctor, region.run(made));
         let values: Vec<Value<'r>> = vars
             .iter()
             .enumerate()

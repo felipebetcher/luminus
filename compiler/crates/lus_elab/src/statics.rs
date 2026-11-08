@@ -101,7 +101,7 @@ pub fn define<'r>(
     // A literal is named in a type as the list of its full cells
     // (`lang.md` 2.10).
     let content = crate::content::as_named(ctx, &held_value, content)?;
-    let content = Value::Ctor(init, ctx.cx().region().run(vec![held_value, content]));
+    let content = Value::ctor(init, ctx.cx().region().run(vec![held_value, content]));
     let at = ctx.add(Term::global(global), origin);
     let at = ctx.eval_in(&Env::empty(), at)?;
     let token = crate::memory::applied(ctx, access, vec![held_value, at, content, part])?;

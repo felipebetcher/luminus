@@ -188,13 +188,15 @@ fn pattern(store: &TermStore, term: TermId, binders: u32, seen: &mut [bool]) -> 
             }
             true
         }
-        Some(Term::Nat(_)) | Some(Term::Ctor(_)) => true,
+        Some(Term::Nat(_)) | Some(Term::Ctor(_, ..)) => true,
         Some(Term::App(callee, args)) => {
-            matches!(store.term(callee), Some(Term::Ctor(_) | Term::Global(..)))
-                && store
-                    .terms(args)
-                    .iter()
-                    .all(|arg| pattern(store, *arg, binders, seen))
+            matches!(
+                store.term(callee),
+                Some(Term::Ctor(_, ..) | Term::Global(..))
+            ) && store
+                .terms(args)
+                .iter()
+                .all(|arg| pattern(store, *arg, binders, seen))
         }
         _ => false,
     }
@@ -229,12 +231,12 @@ enum Shape {
 fn shape(store: &TermStore, term: TermId) -> Option<Shape> {
     Some(match store.term(term)? {
         Term::Var(Ix(ix)) => Shape::Var(ix),
-        Term::Nat(_) | Term::Ctor(_) | Term::Integer(..) => Shape::Node(None, Vec::new()),
+        Term::Nat(_) | Term::Ctor(_, ..) | Term::Integer(..) => Shape::Node(None, Vec::new()),
         Term::Global(id, ..) => Shape::Node(Some(id.index()), Vec::new()),
         Term::App(callee, args) => {
             let head = match store.term(callee)? {
                 Term::Global(id, ..) => Some(id.index()),
-                Term::Ctor(_) => None,
+                Term::Ctor(_, ..) => None,
                 _ => return None,
             };
             let args = store

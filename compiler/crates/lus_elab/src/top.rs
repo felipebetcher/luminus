@@ -1213,7 +1213,7 @@ fn value_kind<'r>(
         .signature()
         .builtins()
         .type_con(Known::PreludeEmpty);
-    if matches!(forced, Value::TypeCon(id, _) if Some(id) == empty) {
+    if matches!(forced, Value::TypeCon(id, _, ..) if Some(id) == empty) {
         return Err(ElabError::of(
             Diagnostic::new(
                 codes::TOP_LEVEL_VALUE_OF_CLASS_ONE,
@@ -1946,7 +1946,7 @@ fn declare_first_root<'r>(ctx: &mut Ctx<'_, 'r>, mask: GlobalId) {
     let origin = Origin::CHECKER;
     let former = ctx.add(Term::global(mask), origin);
     let thread = ctx.add(Term::global(first), origin);
-    let top = ctx.add(Term::Ctor(top), origin);
+    let top = ctx.add(Term::ctor(top), origin);
     let range = ctx.cx_mut().store_mut().add_terms(&[thread, top]);
     let ty = ctx.add(Term::App(former, range), origin);
     let name = ctx.made_name("Mask(invariant.first, .Top)");

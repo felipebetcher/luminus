@@ -183,7 +183,7 @@ fn mention_in_former(
         .global(name)
         .and_then(|decl| decl.body())
         .expect("the former has a body");
-    let Some(Term::TypeCon(former)) = store.term(body) else {
+    let Some(Term::TypeCon(former, ..)) = store.term(body) else {
         panic!("the global is no former");
     };
     let ctor = signature.type_con(former).expect("the former").ctors[0];
@@ -490,7 +490,7 @@ fn a_mask_stored_in_a_field_is_refused() {
             },
             _ => body,
         };
-        let Some(Term::TypeCon(former)) = store.term(former) else {
+        let Some(Term::TypeCon(former, ..)) = store.term(former) else {
             panic!("the global is no former");
         };
         let ctor = signature.type_con(former).expect("the former").ctors[0];

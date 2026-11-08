@@ -121,7 +121,7 @@ fn value_type<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<Value<'r
 /// The `type` a some-type is some value of.
 fn former_of<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<TypeConId>> {
     Ok(match value_type(ctx, ty)? {
-        Some(Value::TypeCon(id, _)) => Some(id),
+        Some(Value::TypeCon(id, _, ..)) => Some(id),
         _ => None,
     })
 }
@@ -140,11 +140,11 @@ fn is_left_out<'r>(ctx: &Ctx<'_, 'r>, binder: &Binder) -> bool {
 fn is_a_type<'r>(ctx: &mut Ctx<'_, 'r>, term: TermId) -> Elab<'r, bool> {
     let head = ctx.eval(term)?;
     Ok(match ctx.force(&head)? {
-        Value::TypeCon(_, args) => args.is_empty(),
+        Value::TypeCon(_, args, ..) => args.is_empty(),
         Value::Lam(closure) => {
             let store = ctx.cx().store();
             match store.term(closure.body) {
-                Some(Term::App(head, _)) => matches!(store.term(head), Some(Term::TypeCon(_))),
+                Some(Term::App(head, _)) => matches!(store.term(head), Some(Term::TypeCon(_, ..))),
                 _ => false,
             }
         }
@@ -370,7 +370,7 @@ pub fn of_type<'r>(
     ty: &Value<'r>,
     origin: Origin,
 ) -> Elab<'r, Option<Value<'r>>> {
-    let Value::TypeCon(id, args) = ctx.force(ty)? else {
+    let Value::TypeCon(id, args, ..) = ctx.force(ty)? else {
         return Ok(None);
     };
     let Some(decl) = ctx.cx().signature().type_con(id).cloned() else {
@@ -407,7 +407,7 @@ pub fn of_type<'r>(
             env = env.push(ctx.cx().region(), value);
             given.push(value);
         }
-        let applied = ctx.quote(&Value::TypeCon(id, ctx.cx().region().run(given)))?;
+        let applied = ctx.quote(&Value::type_con(id, ctx.cx().region().run(given)))?;
         close(ctx, origin, applied, here)
     })(ctx);
     ctx.truncate_locals(here);
@@ -449,7 +449,7 @@ fn left_out_of_cell<'r>(
         .collect();
     let laid = |ctx: &Ctx<'_, 'r>, given: Vec<Value<'r>>| -> Elab<'r, bool> {
         let types = ctx.types_in_scope();
-        let ty = Value::TypeCon(id, ctx.cx().region().run(given));
+        let ty = Value::type_con(id, ctx.cx().region().run(given));
         let locals = lus_core::class::Locals::Types(&types);
         Ok(lus_core::layout::laid(ctx.cx(), locals, &ty)?.is_some())
     };
@@ -546,7 +546,7 @@ fn former_text<'r>(
     }
     let value = ctx.eval_in(&env, last.ty)?;
     Ok(match ctx.force(&value)? {
-        Value::TypeCon(id, _) => ctx
+        Value::TypeCon(id, _, ..) => ctx
             .cx()
             .signature()
             .type_con(id)
@@ -576,7 +576,7 @@ pub fn pack_found<'r>(
         return Ok(None);
     };
     let same = match (ctx.force(found)?, value) {
-        (Value::TypeCon(one, _), Value::TypeCon(other, _)) => one == other,
+        (Value::TypeCon(one, _, ..), Value::TypeCon(other, _, ..)) => one == other,
         (Value::Rigid(Head::Global(one, ..), _), Value::Rigid(Head::Global(other, ..), _)) => {
             one == other
         }

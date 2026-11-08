@@ -382,7 +382,9 @@ fn children_of(value: &Value, envs: &mut BTreeSet<usize>, out: &mut Vec<Value>) 
             closure(body, envs, out);
         }
         ValueKind::TupleTy(telescope, _) => env_values(&telescope.env, envs, out),
-        ValueKind::Tuple(values) | ValueKind::TypeCon(_, values) | ValueKind::Ctor(_, values) => {
+        ValueKind::Tuple(values)
+        | ValueKind::TypeCon(_, values, ..)
+        | ValueKind::Ctor(_, values, ..) => {
             out.extend(values.iter().cloned());
         }
         ValueKind::Sort(..)
@@ -531,7 +533,7 @@ fn same_form<S: Terms>(
             (ValueKind::Integer(s, a), ValueKind::Integer(t, b)) => s == t && a == b,
             (ValueKind::Nat(a), ValueKind::Nat(b)) => a == b,
             (ValueKind::Str(a), ValueKind::Str(b)) => a == b,
-            (ValueKind::Ctor(c, xs), ValueKind::Ctor(d, ys)) => {
+            (ValueKind::Ctor(c, xs, ..), ValueKind::Ctor(d, ys, ..)) => {
                 if c != d || xs.len() != ys.len() {
                     return Ok(false);
                 }
@@ -953,7 +955,7 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
         let [_, count, cell] = args.as_slice() else {
             return None;
         };
-        let ValueKind::Ctor(made, fields) = cell.kind() else {
+        let ValueKind::Ctor(made, fields, ..) = cell.kind() else {
             return None;
         };
         let [elem, item] = fields.as_slice() else {
@@ -1396,7 +1398,7 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
                     _ => None,
                 }
             }
-            ValueKind::Ctor(ctor, taken) => {
+            ValueKind::Ctor(ctor, taken, ..) => {
                 let telescope = ctor_telescope(self.kernel, *ctor)?;
                 let mut earlier = taken.to_vec();
                 earlier.extend(done.iter().cloned());
@@ -1560,7 +1562,7 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
                 }
                 let full = match value.kind() {
                     ValueKind::Tuple(_) => true,
-                    ValueKind::Ctor(ctor, args) => eval::ctor_shape(self.kernel, *ctor)
+                    ValueKind::Ctor(ctor, args, ..) => eval::ctor_shape(self.kernel, *ctor)
                         .is_some_and(|(params, fields)| args.len() == params + fields),
                     _ => false,
                 };
@@ -1731,7 +1733,7 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
                 return Err(self.malformed(at));
             };
             self.tick()?;
-            let unit = Value::new(ValueKind::Ctor(unit, Few::new()));
+            let unit = Value::new(ValueKind::ctor(unit, Few::new()));
             return Ok(Next::Go(Control::Return(unit)));
         }
         // `from_bits` of an integer literal is a float literal: the call is
@@ -1896,7 +1898,7 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
                 scrutinee
             };
         let taken = match scrutinee.kind() {
-            ValueKind::Ctor(ctor, args) => {
+            ValueKind::Ctor(ctor, args, ..) => {
                 let Some((params, _)) = eval::ctor_shape(self.kernel, *ctor) else {
                     return Err(self.malformed(at));
                 };
@@ -2144,7 +2146,7 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
                         && store
                             .fix_data(*id)
                             .is_some_and(|data| data.unfold == Unfold::Transparent) => {}
-                ValueKind::Ctor(ctor, args) => {
+                ValueKind::Ctor(ctor, args, ..) => {
                     let parts = self.ctor_parts(*ctor, args)?;
                     todo.extend(parts);
                 }

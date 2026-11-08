@@ -279,7 +279,7 @@ fn fixed_by_indices<S: Terms>(
                     fixed.insert(number);
                 }
             }
-            Some(Term::App(head, args)) if matches!(store.term(head), Some(Term::Ctor(_))) => {
+            Some(Term::App(head, args)) if matches!(store.term(head), Some(Term::Ctor(_, ..))) => {
                 todo.extend(store.terms(args).iter().copied());
             }
             _ => {}

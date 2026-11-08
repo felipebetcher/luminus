@@ -446,12 +446,12 @@ pub fn shell_taken<'r>(
     let mut chain = *taken;
     for _ in 0..MAX_DEPTH {
         match force_at(cx, chain, rec)? {
-            Value::Ctor(id, _) if id == pieces.nil => return Ok(Some(tokens)),
-            Value::Ctor(id, args) if id == pieces.cons => {
+            Value::Ctor(id, _, ..) if id == pieces.nil => return Ok(Some(tokens)),
+            Value::Ctor(id, args, ..) if id == pieces.cons => {
                 let [_, head, rest] = args.as_ref() else {
                     return Err(CoreError::Malformed);
                 };
-                let Value::Ctor(one, fields) = force_at(cx, *head, rec)? else {
+                let Value::Ctor(one, fields, ..) = force_at(cx, *head, rec)? else {
                     return Ok(None);
                 };
                 let ([_, token], true) = (fields.as_ref(), one == pieces.one) else {
@@ -527,7 +527,7 @@ pub fn whole<'r>(cx: &Cx<'r>) -> Result<Value<'r>, CoreError> {
         .builtins()
         .ctor(Known::MemoryPartWhole)
         .ok_or(CoreError::BadId)?;
-    Ok(Value::Ctor(
+    Ok(Value::ctor(
         whole,
         cx.region()
             .run([Value::Nat(cx.region().nat(BigUint::ZERO))]),
@@ -552,8 +552,8 @@ fn held<'r>(
     rec: u32,
 ) -> Result<Held<'r>, CoreError> {
     Ok(match force_at(cx, *content, rec)? {
-        Value::Ctor(id, _) if id == names.uninit => Held::Empty,
-        Value::Ctor(id, args) if id == names.init => match args.as_ref() {
+        Value::Ctor(id, _, ..) if id == names.uninit => Held::Empty,
+        Value::Ctor(id, args, ..) if id == names.init => match args.as_ref() {
             [_, value] => Held::Full(*value),
             _ => Held::Stuck,
         },
@@ -564,7 +564,7 @@ fn held<'r>(
 /// Whether a value is the constructor `ctor` applied, in weak head normal
 /// form.
 fn is_ctor<'r>(cx: &Cx<'r>, value: &Value<'r>, ctor: CtorId, rec: u32) -> Result<bool, CoreError> {
-    Ok(matches!(force_at(cx, *value, rec)?, Value::Ctor(id, _) if id == ctor))
+    Ok(matches!(force_at(cx, *value, rec)?, Value::Ctor(id, _, ..) if id == ctor))
 }
 
 /// Whether a cell of this type holds a `type` of several constructors, none
@@ -580,7 +580,7 @@ fn is_ctor<'r>(cx: &Cx<'r>, value: &Value<'r>, ctor: CtorId, rec: u32) -> Result
 /// [`arm_of`], [`cut_pieces`], `lus_elab::memory::with_place`,
 /// `lus_elab::matching::in_place`.
 pub fn variant<'r>(cx: &Cx<'r>, ty: &Value<'r>, rec: u32) -> Result<bool, CoreError> {
-    let Value::TypeCon(id, _) = force_at(cx, *ty, rec)? else {
+    let Value::TypeCon(id, _, ..) = force_at(cx, *ty, rec)? else {
         return Ok(false);
     };
     let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
@@ -621,7 +621,7 @@ fn arm_of<'r>(
     let Held::Full(value) = held(cx, names, content, rec)? else {
         return Ok(None);
     };
-    let Value::Ctor(ctor, _) = force_at(cx, value, rec)? else {
+    let Value::Ctor(ctor, _, ..) = force_at(cx, value, rec)? else {
         return Ok(None);
     };
     Ok(Some(Some(ctor)))
@@ -787,7 +787,7 @@ pub fn record_ctor<'r>(cx: &Cx<'r>, ty: &Value<'r>, rec: u32) -> Result<Option<C
                 }
                 current = eval_at(cx, &env, last.ty, rec)?;
             }
-            Value::TypeCon(id, _) => {
+            Value::TypeCon(id, _, ..) => {
                 let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
                 return Ok(match decl.ctors.as_slice() {
                     [only] => Some(*only),
@@ -845,7 +845,7 @@ fn record_of<'r>(
                 }
                 (closure.env, binders)
             }
-            Value::TypeCon(id, args) => {
+            Value::TypeCon(id, args, ..) => {
                 let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
                 let chosen = match (arm, decl.ctors.as_slice()) {
                     (None, [only]) => *only,
@@ -1127,7 +1127,7 @@ impl<'r> At<'_, 'r> {
             Value::Array(parts) => {
                 let items = force_at(self.cx, value, next)?;
                 let of = match &items {
-                    Value::Ctor(id, args)
+                    Value::Ctor(id, args, ..)
                         if Some(*id) == builtins.ctor(Known::PreludeListPrepend)
                             || Some(*id) == builtins.ctor(Known::PreludeListNil) =>
                     {
@@ -1136,7 +1136,7 @@ impl<'r> At<'_, 'r> {
                     _ => None,
                 };
                 let of_contents = match of.map(|of| force_at(self.cx, of, next)).transpose()? {
-                    Some(Value::TypeCon(id, _)) => {
+                    Some(Value::TypeCon(id, _, ..)) => {
                         Some(id) == builtins.type_con(Known::PreludeContent)
                     }
                     Some(_) => false,
@@ -1152,8 +1152,8 @@ impl<'r> At<'_, 'r> {
                     .ok_or(CoreError::BadId)?;
                 applied(self.cx, contents, vec![elem, items], next)
             }
-            Value::TypeCon(id, args) => {
-                let Value::Ctor(ctor, values) = force_at(self.cx, value, next)? else {
+            Value::TypeCon(id, args, ..) => {
+                let Value::Ctor(ctor, values, ..) = force_at(self.cx, value, next)? else {
                     return Ok(value);
                 };
                 let decl = self.cx.signature().type_con(id).ok_or(CoreError::BadId)?;
@@ -1179,7 +1179,7 @@ impl<'r> At<'_, 'r> {
                     made.push(self.named_field(binder.written, &field_ty, field, next)?);
                     env = env.push(self.cx.region(), *field);
                 }
-                Ok(Value::Ctor(ctor, self.cx.region().run(made)))
+                Ok(Value::ctor(ctor, self.cx.region().run(made)))
             }
             Value::TupleTy(closure, _) => {
                 let Value::Tuple(written_ty, fields) = force_at(self.cx, value, next)? else {
@@ -1233,21 +1233,21 @@ impl<'r> At<'_, 'r> {
                 return Ok(items);
             }
             match force_at(self.cx, rest, rec)? {
-                Value::Ctor(id, args) if id == cons => {
+                Value::Ctor(id, args, ..) if id == cons => {
                     let [of, head, tail] = args.as_ref() else {
                         return Ok(items);
                     };
                     read.push((*of, *head));
                     rest = *tail;
                 }
-                end @ Value::Ctor(id, _) if id == nil => break end,
+                end @ Value::Ctor(id, _, ..) if id == nil => break end,
                 _ => return Ok(items),
             }
         };
         let mut list = end;
         for (of, head) in read.into_iter().rev() {
             let head = self.named(elem, head, rec)?;
-            list = Value::Ctor(cons, self.cx.region().run(vec![of, head, list]));
+            list = Value::ctor(cons, self.cx.region().run(vec![of, head, list]));
         }
         Ok(list)
     }
@@ -1255,8 +1255,8 @@ impl<'r> At<'_, 'r> {
     /// `.Uninitialized` or `.Initialized(value)` at the type of a cell.
     fn content(&self, ty: &Value<'r>, value: Option<&Value<'r>>) -> Value<'r> {
         match value {
-            Some(value) => Value::Ctor(self.names.init, self.cx.region().run(vec![*ty, *value])),
-            None => Value::Ctor(self.names.uninit, self.cx.region().run(vec![*ty])),
+            Some(value) => Value::ctor(self.names.init, self.cx.region().run(vec![*ty, *value])),
+            None => Value::ctor(self.names.uninit, self.cx.region().run(vec![*ty])),
         }
     }
 
@@ -1554,7 +1554,7 @@ impl<'r> At<'_, 'r> {
             add(self.cx, Term::Var(Ix(1))),
             add(self.cx, Term::Var(Ix(0))),
         );
-        let empty = call(self.cx, Term::Ctor(self.names.uninit), &[cell]);
+        let empty = call(self.cx, Term::ctor(self.names.uninit), &[cell]);
         let builtins = *self.cx.signature().builtins();
         let one = 1u32.into();
         let one = crate::part::literal(self.cx.store_mut(), &builtins, &one, &one, Origin::CHECKER)
@@ -1626,7 +1626,7 @@ impl<'r> At<'_, 'r> {
             .builtins()
             .type_con(Known::PreludeUnit)
             .ok_or(CoreError::BadId)?;
-        Ok(Ok(Value::TypeCon(unit, self.cx.region().run(Vec::new()))))
+        Ok(Ok(Value::type_con(unit, self.cx.region().run(Vec::new()))))
     }
 
     /// `Field(at, i)`: the address of the cell of a field in the program.
@@ -1867,13 +1867,13 @@ impl<'r> At<'_, 'r> {
         let pieces = self.names.pieces.ok_or(CoreError::BadId)?;
         let k = fields.len();
         let mut held: Vec<Value> = fields.iter().map(|(_, ty, _)| *ty).collect();
-        let piece = Value::TypeCon(pieces.piece, self.cx.region().run(Vec::new()));
+        let piece = Value::type_con(pieces.piece, self.cx.region().run(Vec::new()));
         held.extend([
             whole.ty,
             whole.at,
             whole.content,
             whole.part,
-            Value::Ctor(pieces.nil, self.cx.region().run([piece])),
+            Value::ctor(pieces.nil, self.cx.region().run([piece])),
         ]);
         let n = held.len();
         let add = |cx: &mut Cx<'r>, term| cx.store_mut().add(term, Origin::CHECKER);
@@ -1904,11 +1904,11 @@ impl<'r> At<'_, 'r> {
         for j in named.into_iter().rev() {
             let ty = add(self.cx, Term::Var(value_at(j)));
             let made = add(self.cx, Term::Var(piece_at(j)));
-            let one = add(self.cx, Term::Ctor(pieces.one));
+            let one = add(self.cx, Term::ctor(pieces.one));
             let fields = self.cx.store_mut().add_terms(&[ty, made]);
             let head = add(self.cx, Term::App(one, fields));
-            let elem = add(self.cx, Term::TypeCon(pieces.piece));
-            let cons = add(self.cx, Term::Ctor(pieces.cons));
+            let elem = add(self.cx, Term::type_con(pieces.piece));
+            let cons = add(self.cx, Term::ctor(pieces.cons));
             let args = self.cx.store_mut().add_terms(&[elem, head, taken]);
             taken = add(self.cx, Term::App(cons, args));
         }
@@ -1968,7 +1968,7 @@ impl<'r> At<'_, 'r> {
         }
         // The content is one of the cell the shell is of.
         let found = self.type_of(content)?;
-        let held = Value::TypeCon(self.names.content, self.cx.region().run(vec![shell.ty]));
+        let held = Value::type_con(self.names.content, self.cx.region().run(vec![shell.ty]));
         if !self.same(&found, &held)? {
             return Err(CoreError::Malformed);
         }
@@ -2770,7 +2770,7 @@ pub(crate) fn allocator_token<'r>(
         return Ok(None);
     };
     match force_at(cx, record, rec)? {
-        Value::TypeCon(id, _) if id == allocator => Ok(Some((
+        Value::TypeCon(id, _, ..) if id == allocator => Ok(Some((
             OwnedHead {
                 level,
                 field: *field,

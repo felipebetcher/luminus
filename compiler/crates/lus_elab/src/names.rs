@@ -40,7 +40,7 @@ pub fn constructor_of<'r>(
     sym: Symbol,
 ) -> Elab<'r, Option<CtorId>> {
     let forced = ctx.force(expected)?;
-    let Value::TypeCon(type_con, _) = forced else {
+    let Value::TypeCon(type_con, _, ..) = forced else {
         return Ok(None);
     };
     let Some(ctor) = ctx.ctor_of(type_con, sym) else {
@@ -82,7 +82,7 @@ pub fn type_constructor<'r>(
     let origin = ctx.origin_of_expr(expr);
     let same = match expected {
         Some(expected) => match ctx.force(expected)? {
-            Value::TypeCon(found, _) if found == type_con => Some(*expected),
+            Value::TypeCon(found, _, ..) if found == type_con => Some(*expected),
             _ => None,
         },
         None => None,
@@ -145,7 +145,7 @@ fn global_type_con<'r>(ctx: &mut Ctx<'_, 'r>, global: GlobalId) -> Option<TypeCo
     let term = ctx.add(Term::global(global), Origin::CHECKER);
     let value = ctx.eval(term).ok()?;
     match ctx.force(&value).ok()? {
-        Value::TypeCon(type_con, args) if args.is_empty() => Some(type_con),
+        Value::TypeCon(type_con, args, ..) if args.is_empty() => Some(type_con),
         _ => None,
     }
 }
@@ -192,7 +192,7 @@ fn open_type<'r>(
         Ok(args)
     })(ctx);
     ctx.set_position(was);
-    Ok(Value::TypeCon(type_con, ctx.cx().region().run(made?)))
+    Ok(Value::type_con(type_con, ctx.cx().region().run(made?)))
 }
 
 /// LUS2024 for `Type.name` where the type has no constructor of that name.
@@ -487,7 +487,7 @@ pub fn no_constructor<'r>(
     // export: that is what the error says (`lang.md` 2.9). A type with
     // parameters left out is read through its former.
     let former = match ctx.force(expected) {
-        Ok(Value::TypeCon(type_con, _)) => Some(type_con),
+        Ok(Value::TypeCon(type_con, _, ..)) => Some(type_con),
         Ok(Value::TupleTy(closure, _)) => some_type_former(ctx, &closure),
         _ => None,
     };
@@ -505,7 +505,7 @@ pub fn no_constructor<'r>(
     let names = ctx.names();
     let mut shown = ctx.show(&forced, &names);
     let (message, ctors) = match &forced {
-        Value::TypeCon(type_con, _) => {
+        Value::TypeCon(type_con, _, ..) => {
             shown = named_from_here(ctx, *type_con, shown);
             let ctors = visible_ctors(ctx, *type_con);
             let listed = ctors
@@ -570,7 +570,7 @@ fn some_type_former<'r>(
     }
     let ty = ctx.eval_in(&env, last.ty).ok()?;
     match ctx.force(&ty).ok()? {
-        Value::TypeCon(type_con, _) => Some(type_con),
+        Value::TypeCon(type_con, _, ..) => Some(type_con),
         _ => None,
     }
 }

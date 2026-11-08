@@ -69,7 +69,7 @@ pub(crate) fn equality<'r>(
     ];
     let head = cx
         .store_mut()
-        .add(Term::TypeCon(equivalent), crate::ids::Origin::CHECKER);
+        .add(Term::type_con(equivalent), crate::ids::Origin::CHECKER);
     let args = cx.store_mut().add_terms(&parts);
     Ok(Some(
         cx.store_mut()
@@ -123,7 +123,7 @@ pub fn obligation<'r>(
     let b = Value::var(Lvl(depth.0.saturating_add(1)));
     let inner = Lvl(depth.0.saturating_add(3));
     let class_of = |value: Value<'r>| {
-        Value::Ctor(
+        Value::ctor(
             class,
             region.run(vec![*carrier, *related, *objective, value]),
         )
@@ -164,7 +164,7 @@ pub fn obligation<'r>(
             let step = builtins
                 .ctor(Known::PreludeEquivalentStep)
                 .ok_or(CoreError::Malformed)?;
-            let quotient = Value::TypeCon(
+            let quotient = Value::type_con(
                 builtins
                     .type_con(Known::PreludeQuotient)
                     .ok_or(CoreError::Malformed)?,
@@ -174,7 +174,7 @@ pub fn obligation<'r>(
             let classes = Value::var(inner);
             let body = eval_at(cx, &env.push(region, classes), motive, 0)?;
             let body = crate::quote::quote(cx, Lvl(inner.0.saturating_add(1)), &body, mode)?;
-            let stepped = Value::Ctor(
+            let stepped = Value::ctor(
                 step,
                 region.run(vec![*carrier, *related, *objective, a, b, proof]),
             );
@@ -236,7 +236,7 @@ pub fn obligation<'r>(
         Binder::new(names[1], carrier_inner, Written::None, true),
         Binder::new(names[2], related_ty, Written::None, false),
     ]);
-    let head = store.add(Term::TypeCon(eq), origin);
+    let head = store.add(Term::type_con(eq), origin);
     let args = store.add_terms(&parts);
     let equal = store.add(Term::App(head, args), origin);
     let goal = store.add(Term::Pi(telescope, equal, PiClass::Computed), origin);

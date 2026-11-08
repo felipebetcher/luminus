@@ -35,7 +35,7 @@ use crate::formation::{Judgment, Walk};
 use crate::typing::{self, Closedness, Context, Local, Position, check, type_of};
 use crate::value::Few;
 use crate::value::few;
-use crate::value::{Elim, Env, FIRST_PLACEHOLDER, Made, Telescope, Value, ValueKind};
+use crate::value::{Elim, FIRST_PLACEHOLDER, Made, Telescope, Value, ValueKind};
 use crate::{Kernel, Refusal, Why, ending};
 
 // ---- the names the forms are read against ------------------------------------
@@ -97,16 +97,16 @@ fn sized_type<S: Terms>(
     let listed = type_of(kernel, cx, list)?;
     let listed = whnf(kernel, &listed)?;
     let cell = match listed.kind() {
-        ValueKind::TypeCon(id, args) if *id == list_id => match args.as_slice() {
+        ValueKind::TypeCon(id, args, ..) if *id == list_id => match args.as_slice() {
             [cell] => cell.clone(),
             _ => return Err(kernel.refuse(at, Why::Mismatch)),
         },
-        ValueKind::Array(elem, _) => Value::new(ValueKind::TypeCon(content, few![elem.clone()])),
+        ValueKind::Array(elem, _) => Value::new(ValueKind::type_con(content, few![elem.clone()])),
         _ => return Err(kernel.refuse(at, Why::Mismatch)),
     };
     let held = whnf(kernel, &cell)?;
     let elem = match held.kind() {
-        ValueKind::TypeCon(id, args) if *id == content => match args.as_slice() {
+        ValueKind::TypeCon(id, args, ..) if *id == content => match args.as_slice() {
             [elem] => elem.clone(),
             _ => return Err(kernel.refuse(at, Why::Mismatch)),
         },
@@ -120,7 +120,7 @@ fn sized_type<S: Terms>(
     kernel.in_evidence = kernel.in_evidence.saturating_sub(1);
     let proven = whnf(kernel, &proven?)?;
     let (long, count) = match proven.kind() {
-        ValueKind::TypeCon(id, args) if *id == eq => match args.as_slice() {
+        ValueKind::TypeCon(id, args, ..) if *id == eq => match args.as_slice() {
             [_, long, count] => (long.clone(), count.clone()),
             _ => return Err(kernel.refuse(at, Why::Mismatch)),
         },
@@ -138,7 +138,7 @@ fn sized_type<S: Terms>(
 fn applied_to(former: impl Into<Former>, args: Vec<Value>) -> Value {
     match former.into() {
         Former::Global(id) => Value::new(ValueKind::Global(id, few![Elim::App(args.into())], None)),
-        Former::Type(id) => Value::new(ValueKind::TypeCon(id, args.into())),
+        Former::Type(id) => Value::new(ValueKind::type_con(id, args.into())),
     }
 }
 
@@ -161,7 +161,7 @@ fn arguments<S: Terms>(
                 _ => None,
             }
         }
-        (Former::Type(id), ValueKind::TypeCon(head, args))
+        (Former::Type(id), ValueKind::TypeCon(head, args, ..))
             if *head == id && args.len() == count =>
         {
             Some(args.to_vec())
@@ -211,7 +211,7 @@ fn uninit<S: Terms>(kernel: &Kernel<'_, S>, ty: &Value, at: Origin) -> Result<Va
         .builtins()
         .ctor(Known::PreludeContentUninitialized)
     {
-        Some(ctor) => Ok(Value::new(ValueKind::Ctor(ctor, few![ty.clone()]))),
+        Some(ctor) => Ok(Value::new(ValueKind::ctor(ctor, few![ty.clone()]))),
         None => Err(kernel.refuse(at, Why::Malformed)),
     }
 }
@@ -228,7 +228,7 @@ fn init<S: Terms>(
         .builtins()
         .ctor(Known::PreludeContentInitialized)
     {
-        Some(ctor) => Ok(Value::new(ValueKind::Ctor(ctor, few![ty.clone(), value]))),
+        Some(ctor) => Ok(Value::new(ValueKind::ctor(ctor, few![ty.clone(), value]))),
         None => Err(kernel.refuse(at, Why::Malformed)),
     }
 }
@@ -247,12 +247,12 @@ fn held<S: Terms>(kernel: &mut Kernel<'_, S>, content: &Value) -> Result<Option<
     let builtins = lus_core::signature::Signature::builtins(kernel.signature);
     let normal = whnf(kernel, content)?;
     Ok(match normal.kind() {
-        ValueKind::Ctor(id, _)
+        ValueKind::Ctor(id, _, ..)
             if Some(*id) == builtins.ctor(Known::PreludeContentUninitialized) =>
         {
             Some(Held::Empty)
         }
-        ValueKind::Ctor(id, args)
+        ValueKind::Ctor(id, args, ..)
             if Some(*id) == builtins.ctor(Known::PreludeContentInitialized) =>
         {
             match args.as_slice() {
@@ -306,13 +306,13 @@ pub(crate) fn part_fraction<S: Terms>(
     let one = BigUint::from(1u32);
     let normal = whnf(kernel, value)?;
     let (first, mut rest) = match normal.kind() {
-        ValueKind::Ctor(id, args) if *id == whole => match args.as_slice() {
+        ValueKind::Ctor(id, args, ..) if *id == whole => match args.as_slice() {
             [n] => {
                 return Ok(closed_number(kernel, n)?.map(|n| (n + &one, one.clone())));
             }
             _ => return Ok(None),
         },
-        ValueKind::Ctor(id, args) if *id == frac => match args.as_slice() {
+        ValueKind::Ctor(id, args, ..) if *id == frac => match args.as_slice() {
             [w, rest] => match closed_number(kernel, w)? {
                 Some(w) => (w, rest.clone()),
                 None => return Ok(None),
@@ -326,7 +326,7 @@ pub(crate) fn part_fraction<S: Terms>(
     let last_term = loop {
         let normal = whnf(kernel, &rest)?;
         let (id, args) = match normal.kind() {
-            ValueKind::Ctor(id, args) => (*id, args.clone()),
+            ValueKind::Ctor(id, args, ..) => (*id, args.clone()),
             _ => return Ok(None),
         };
         match args.as_slice() {
@@ -365,7 +365,7 @@ pub(crate) fn part_fraction<S: Terms>(
 /// [`crate::statics::check_cell`], `crate::held::check_device`.
 pub(crate) fn whole<S: Terms>(kernel: &Kernel<'_, S>, at: Origin) -> Result<Value, Refusal> {
     match kernel.signature.builtins().ctor(Known::MemoryPartWhole) {
-        Some(whole) => Ok(Value::new(ValueKind::Ctor(
+        Some(whole) => Ok(Value::new(ValueKind::ctor(
             whole,
             few![Value::new(ValueKind::Nat(BigUint::ZERO))],
         ))),
@@ -474,10 +474,11 @@ fn level_of(var: &Value) -> Option<Lvl> {
 fn telescope_of<S: Terms>(kernel: &Kernel<'_, S>, ty: &Value) -> Option<Telescope> {
     match ty.kind() {
         ValueKind::TupleTy(telescope, _) => Some(telescope.clone()),
-        ValueKind::TypeCon(id, args) => {
+        // The fields are read at the instance of the type (`lang.md` 1.4).
+        ValueKind::TypeCon(id, args, instance) => {
             let (fields, params) = one_constructor(kernel, *id, args.len())?;
             Some(Telescope::of_term(
-                Env::new().extend(args.get(..params)?),
+                crate::eval::former_env(kernel, *id, instance).extend(args.get(..params)?),
                 fields,
             ))
         }
@@ -489,7 +490,7 @@ fn telescope_of<S: Terms>(kernel: &Kernel<'_, S>, ty: &Value) -> Option<Telescop
 /// its constructor: its cell is not cut, mended or reached by a path there
 /// (`lang.md` 2.9, 2.10, 4.1). A tuple type is always opened.
 fn visible_here<S: Terms>(kernel: &Kernel<'_, S>, ty: &Value, at: Origin) -> Result<(), Refusal> {
-    let ValueKind::TypeCon(id, _) = ty.kind() else {
+    let ValueKind::TypeCon(id, _, ..) = ty.kind() else {
         return Ok(());
     };
     let seen = kernel
@@ -545,7 +546,7 @@ fn is_variant<S: Terms>(kernel: &Kernel<'_, S>, id: TypeConId, given: usize) -> 
 /// states `ctor` (`lang.md` 2.10). `None` when `ty` is no variant, or
 /// `ctor` is not one of its constructors.
 fn arm_telescope<S: Terms>(kernel: &Kernel<'_, S>, ty: &Value, ctor: CtorId) -> Option<Telescope> {
-    let ValueKind::TypeCon(id, args) = ty.kind() else {
+    let ValueKind::TypeCon(id, args, instance) = ty.kind() else {
         return None;
     };
     let decl = kernel.signature.type_con(*id)?;
@@ -553,7 +554,8 @@ fn arm_telescope<S: Terms>(kernel: &Kernel<'_, S>, ty: &Value, ctor: CtorId) -> 
         return None;
     }
     let fields = kernel.signature.ctor(ctor)?.fields;
-    Some(Telescope::of_term(Env::new().extend(args), fields))
+    let base = crate::eval::former_env(kernel, *id, instance);
+    Some(Telescope::of_term(base.extend(args), fields))
 }
 
 /// Which record a cell of type `ty` holding `content` is cut into
@@ -567,7 +569,7 @@ fn arm_of<S: Terms>(
     content: Option<&Value>,
 ) -> Result<Option<Option<CtorId>>, Refusal> {
     let normal = whnf(kernel, ty)?;
-    let ValueKind::TypeCon(id, args) = normal.kind() else {
+    let ValueKind::TypeCon(id, args, ..) = normal.kind() else {
         return Ok(Some(None));
     };
     if !is_variant(kernel, *id, args.len()) {
@@ -581,7 +583,7 @@ fn arm_of<S: Terms>(
     };
     let value = whnf(kernel, &value)?;
     Ok(match value.kind() {
-        ValueKind::Ctor(ctor, _) => Some(Some(*ctor)),
+        ValueKind::Ctor(ctor, _, ..) => Some(Some(*ctor)),
         _ => None,
     })
 }
@@ -593,7 +595,7 @@ fn is_ctor<S: Terms>(
     ctor: CtorId,
 ) -> Result<bool, Refusal> {
     let normal = whnf(kernel, value)?;
-    Ok(matches!(normal.kind(), ValueKind::Ctor(id, _) if *id == ctor))
+    Ok(matches!(normal.kind(), ValueKind::Ctor(id, _, ..) if *id == ctor))
 }
 
 /// The fields of the one constructor of a `type` given `given` arguments,
@@ -852,7 +854,9 @@ fn occurring_in<S: Terms>(
         ValueKind::TupleTy(telescope, _) => {
             occurring_telescope(kernel, telescope, range, depth, found)?;
         }
-        ValueKind::Tuple(parts) | ValueKind::TypeCon(_, parts) | ValueKind::Ctor(_, parts) => {
+        ValueKind::Tuple(parts)
+        | ValueKind::TypeCon(_, parts, ..)
+        | ValueKind::Ctor(_, parts, ..) => {
             for part in parts {
                 occurring(kernel, part, range, depth, found)?;
             }
@@ -1445,7 +1449,7 @@ pub(crate) fn allocator_token<S: Terms>(
     };
     let record = whnf(kernel, &record)?;
     Ok(match record.kind() {
-        ValueKind::TypeCon(id, _) if *id == allocator => {
+        ValueKind::TypeCon(id, _, ..) if *id == allocator => {
             Some((*level, *field, args.iter().cloned().collect()))
         }
         _ => None,
@@ -1995,7 +1999,7 @@ fn end_type<S: Terms>(
         return Err(kernel.refuse_at(access, Why::Dies));
     }
     match builtins.type_con(Known::PreludeUnit) {
-        Some(unit) => Ok(Value::new(ValueKind::TypeCon(unit, Few::new()))),
+        Some(unit) => Ok(Value::new(ValueKind::type_con(unit, Few::new()))),
         None => Err(kernel.refuse(at, Why::Malformed)),
     }
 }
@@ -2276,10 +2280,10 @@ fn bind_erased<S: Terms>(
             spine_pairs(left, right)
         }
         (ValueKind::Var(a, left), ValueKind::Var(b, right)) if a == b => spine_pairs(left, right),
-        (ValueKind::TypeCon(a, left), ValueKind::TypeCon(b, right)) if a == b => {
+        (ValueKind::TypeCon(a, left, ..), ValueKind::TypeCon(b, right, ..)) if a == b => {
             Some(left.iter().cloned().zip(right.iter().cloned()).collect())
         }
-        (ValueKind::Ctor(a, left), ValueKind::Ctor(b, right)) if a == b => {
+        (ValueKind::Ctor(a, left, ..), ValueKind::Ctor(b, right, ..)) if a == b => {
             Some(left.iter().cloned().zip(right.iter().cloned()).collect())
         }
         // A tuple is read entry by entry: the arguments of a task are one
@@ -2323,8 +2327,8 @@ fn same_head(one: &Value, other: &Value) -> bool {
     match (one.kind(), other.kind()) {
         (ValueKind::Global(a, ..), ValueKind::Global(b, ..)) => a == b,
         (ValueKind::Var(a, _), ValueKind::Var(b, _)) => a == b,
-        (ValueKind::TypeCon(a, _), ValueKind::TypeCon(b, _)) => a == b,
-        (ValueKind::Ctor(a, _), ValueKind::Ctor(b, _)) => a == b,
+        (ValueKind::TypeCon(a, _, ..), ValueKind::TypeCon(b, _, ..)) => a == b,
+        (ValueKind::Ctor(a, _, ..), ValueKind::Ctor(b, _, ..)) => a == b,
         _ => false,
     }
 }
@@ -2471,7 +2475,7 @@ fn view_type<S: Terms>(
         .ctor(Known::PreludeContentInitialized);
     let content = whnf(kernel, &content)?;
     let value = match content.kind() {
-        ValueKind::Ctor(id, fields) if Some(*id) == init => match fields.as_slice() {
+        ValueKind::Ctor(id, fields, ..) if Some(*id) == init => match fields.as_slice() {
             [_, value] => value.clone(),
             _ => return Err(kernel.refuse_at(access, Why::Mismatch)),
         },
@@ -2564,8 +2568,8 @@ fn shell_type<S: Terms>(
     ) else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
-    let elem = Value::new(ValueKind::TypeCon(named, Few::new()));
-    let mut taken = Value::new(ValueKind::Ctor(nil, few![elem.clone()]));
+    let elem = Value::new(ValueKind::type_con(named, Few::new()));
+    let mut taken = Value::new(ValueKind::ctor(nil, few![elem.clone()]));
     for (piece, var) in cut.pieces.iter().zip(vars).rev() {
         let Piece::Token(_, token) = piece else {
             continue;
@@ -2573,8 +2577,8 @@ fn shell_type<S: Terms>(
         if fixed_by_type(kernel, token)? {
             continue;
         }
-        let head = Value::new(ValueKind::Ctor(one, few![token.clone(), var.clone()]));
-        taken = Value::new(ValueKind::Ctor(cons, few![elem.clone(), head, taken]));
+        let head = Value::new(ValueKind::ctor(one, few![token.clone(), var.clone()]));
+        taken = Value::new(ValueKind::ctor(cons, few![elem.clone(), head, taken]));
     }
     Ok(applied_to(shell, vec![ty, record_at, content, part, taken]))
 }
@@ -2616,7 +2620,7 @@ fn mend_type<S: Terms>(
     let Some(content_former) = builtins.type_con(Known::PreludeContent) else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
-    let content_ty = Value::new(ValueKind::TypeCon(content_former, few![ty.clone()]));
+    let content_ty = Value::new(ValueKind::type_con(content_former, few![ty.clone()]));
     check(kernel, &cx.erased(), content, &content_ty)?;
     let content = eval(kernel, cx.env(), content)?;
     let depth = cx.depth();
@@ -2860,14 +2864,14 @@ fn shell_names<S: Terms>(
     let mut rest = taken.clone();
     while names.len() < count {
         let normal = whnf(kernel, &rest)?;
-        let ValueKind::Ctor(id, args) = normal.kind() else {
+        let ValueKind::Ctor(id, args, ..) = normal.kind() else {
             break;
         };
         let (true, [_, head, tail]) = (*id == cons, args.as_slice()) else {
             break;
         };
         let head = whnf(kernel, head)?;
-        let ValueKind::Ctor(piece, fields) = head.kind() else {
+        let ValueKind::Ctor(piece, fields, ..) = head.kind() else {
             break;
         };
         let (true, [_, token]) = (*piece == one, fields.as_slice()) else {
@@ -2893,7 +2897,7 @@ fn fixed_by_type<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<boo
     let normal = whnf(kernel, ty)?;
     let (id, spine) = match normal.kind() {
         ValueKind::Global(id, spine, ..) => (*id, spine),
-        ValueKind::TypeCon(id, _) => {
+        ValueKind::TypeCon(id, _, ..) => {
             let signature = kernel.signature;
             let fieldless = |ctor| {
                 signature
@@ -2996,7 +3000,7 @@ pub(crate) fn check_place<S: Terms>(
 ) -> Result<(), Refusal> {
     let normal = whnf(kernel, scrutinee_ty)?;
     let taken_apart = match normal.kind() {
-        ValueKind::TypeCon(id, args) => refines_no_index(kernel, *id, args.len()),
+        ValueKind::TypeCon(id, args, ..) => refines_no_index(kernel, *id, args.len()),
         _ => false,
     };
     if !taken_apart {
@@ -3179,7 +3183,7 @@ mod shells {
     fn keeps(b: &Builder, ty: TermId) -> bool {
         let info = CheckInfo::default();
         let mut kernel = Kernel::new(&b.store, &b.signature, &info);
-        let answer = eval(&mut kernel, &Env::new(), ty)
+        let answer = eval(&mut kernel, &crate::value::Env::new(), ty)
             .and_then(|ty| shell_keeps_tag(&mut kernel, &Context::new(), &ty));
         answer.unwrap_or_else(|refusal| panic!("refused with {refusal:?}"))
     }

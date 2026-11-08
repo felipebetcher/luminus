@@ -2538,7 +2538,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
                 self.finish_value(w, tail, leaves, origin)
             }
             Term::Global(global, ..) => self.mention_global(w, term, global, tail, rec),
-            Term::Ctor(ctor) => self.ctor(w, term, ctor, Range::empty(), tail, rec),
+            Term::Ctor(ctor, ..) => self.ctor(w, term, ctor, Range::empty(), tail, rec),
             Term::App(head, args) => match self.vector_constant(w.leaves, term, origin)? {
                 Some((ty, lanes)) => self.vector_value(w, ty, lanes, tail, origin),
                 None => self.app(w, term, head, args, tail, rec),
@@ -2692,8 +2692,8 @@ impl<'a, 'r> Lowering<'a, 'r> {
         let depth = self.scope.depth();
         match force(self.cx, *ty).map_err(fail)? {
             Value::Array(pair) => self.array_literal(&pair.0, value, origin, next),
-            Value::TypeCon(id, args) => {
-                let Value::Ctor(ctor, values) = force(self.cx, *value).map_err(fail)? else {
+            Value::TypeCon(id, args, ..) => {
+                let Value::Ctor(ctor, values, ..) = force(self.cx, *value).map_err(fail)? else {
                     return Ok(None);
                 };
                 let decl =
@@ -2727,7 +2727,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
                     terms.push(term);
                 }
                 let store = self.cx.store_mut();
-                let head = store.add(Term::Ctor(ctor), origin);
+                let head = store.add(Term::ctor(ctor), origin);
                 if terms.is_empty() {
                     return Ok(Some(head));
                 }
@@ -2808,7 +2808,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
         let mut at = *value;
         for _ in 0..MAX_DEPTH {
             let (ctor, args) = match force(self.cx, at).map_err(fail)? {
-                Value::Ctor(ctor, args) => (ctor, args),
+                Value::Ctor(ctor, args, ..) => (ctor, args),
                 _ => return Ok(None),
             };
             if ctor == nil {
@@ -2829,7 +2829,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
                 _ => return Ok(None),
             };
             let item = match force(self.cx, *item).map_err(fail)? {
-                Value::Ctor(found, held) if found == init => match held.as_ref() {
+                Value::Ctor(found, held, ..) if found == init => match held.as_ref() {
                     [_, element] => *element,
                     _ => return Ok(None),
                 },
@@ -3166,7 +3166,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
                 self.static_element(w, args, origin, tail, rec)
             }
             Term::Global(global, ..) => self.call_global(w, term, global, args, tail, rec),
-            Term::Ctor(ctor) => self.ctor(w, term, ctor, args, tail, rec),
+            Term::Ctor(ctor, ..) => self.ctor(w, term, ctor, args, tail, rec),
             Term::Fix(id) => self.fix(w, head, id, Some(args), tail, rec),
             Term::Var(ix) => {
                 let level = Lvl::of_index(self.scope.depth(), ix)
@@ -4070,7 +4070,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
         // that never runs (`lang.md` 5).
         let ty = self.type_here(term, origin)?;
         let alone = match (several, force(self.cx, ty)) {
-            (true, Ok(Value::TypeCon(id, type_args))) => {
+            (true, Ok(Value::TypeCon(id, type_args, ..))) => {
                 lus_core::layout::built_alone(self.cx, id, &type_args, self.scope.depth().0)
                     .map_err(|error| core_error(origin, error))?
             }
@@ -4505,7 +4505,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
                 closure.env,
             )
             .map_err(fail),
-            Value::TypeCon(id, args) => {
+            Value::TypeCon(id, args, ..) => {
                 let decl = self
                     .cx
                     .signature()
@@ -4750,7 +4750,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
                 "a value with leaves taken apart with no tag that is not held whole",
             ));
         };
-        let Value::TypeCon(type_con, _) = ty else {
+        let Value::TypeCon(type_con, _, ..) = ty else {
             return Err(internal(origin, "a match on a type that is no inductive"));
         };
         let number = self
@@ -4780,7 +4780,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
         let value = force(self.cx, value).map_err(fail)?;
         let branches = self.cx.store().branches(data.branches).to_vec();
         let (branch, fields, types) = match &value {
-            Value::Ctor(ctor, args) => {
+            Value::Ctor(ctor, args, ..) => {
                 let Some(branch) = branches.iter().find(|branch| branch.ctor == Some(*ctor)) else {
                     return match data.default {
                         Some(default) => self.lower(w, default, tail, rec),
@@ -5151,7 +5151,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
         tail: Tail,
         rec: u32,
     ) -> Result<Vec<ValueId>, LowerError> {
-        let Value::TypeCon(type_con, _) = ty else {
+        let Value::TypeCon(type_con, _, ..) = ty else {
             return Err(internal(origin, "a switch on a type that is no inductive"));
         };
         let ctors = self
@@ -5320,7 +5320,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
         rec: u32,
     ) -> Result<Vec<ValueId>, LowerError> {
         let ty = self.type_here(data.scrutinee, origin)?;
-        let Value::TypeCon(type_con, _) = &ty else {
+        let Value::TypeCon(type_con, _, ..) = &ty else {
             return Err(internal(origin, "a switch on a type that is no inductive"));
         };
         let type_con = *type_con;
@@ -5596,7 +5596,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
         let [Ty::Variant(variant)] = tys.as_slice() else {
             return Err(internal(origin, "a switch on a type that is no variant"));
         };
-        let Value::TypeCon(type_con, _) = ty else {
+        let Value::TypeCon(type_con, _, ..) = ty else {
             return Err(internal(origin, "a switch on a type that is no inductive"));
         };
         let ctors = self

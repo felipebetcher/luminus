@@ -277,12 +277,12 @@ fn written<'r>(
         };
     }
     match value {
-        Value::Ctor(id, args) => {
+        Value::Ctor(id, args, ..) => {
             let mut terms = Vec::with_capacity(args.len());
             for arg in args.iter() {
                 terms.push(written(cx, depth, arg, next)?);
             }
-            let base = cx.store_mut().add(Term::Ctor(*id), Origin::CHECKER);
+            let base = cx.store_mut().add(Term::ctor(*id), Origin::CHECKER);
             let range = cx.store_mut().add_terms(&terms);
             Ok(cx.store_mut().add(Term::App(base, range), Origin::CHECKER))
         }
@@ -310,7 +310,9 @@ fn holds_function(value: &Value<'_>) -> bool {
         match value {
             Value::Lam(_) => return true,
             Value::Unfold(UnfoldHead::Fix(..), spine, _) if spine.is_empty() => return true,
-            Value::Ctor(_, parts) | Value::Tuple(_, parts) => todo.extend(parts.iter().copied()),
+            Value::Ctor(_, parts, ..) | Value::Tuple(_, parts) => {
+                todo.extend(parts.iter().copied())
+            }
             _ => {}
         }
     }
@@ -467,7 +469,7 @@ pub fn holds_acting_lambda<'r>(
                     .is_some(),
             )
         }
-        Value::Ctor(_, parts) | Value::Tuple(_, parts) => {
+        Value::Ctor(_, parts, ..) | Value::Tuple(_, parts) => {
             for part in parts.iter() {
                 if holds_acting_lambda(cx, part, next)? {
                     return Ok(true);
@@ -1097,9 +1099,9 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
         };
         match node {
             Term::Sort(..) => Ok(Some(Class::Zero)),
-            Term::TypeCon(id) => former(id),
+            Term::TypeCon(id, ..) => former(id),
             Term::App(head, args) => match store.term(head) {
-                Some(Term::TypeCon(id)) => former(id),
+                Some(Term::TypeCon(id, ..)) => former(id),
                 // A function that gives a type, `NaturalLess`, has the class of the
                 // type its body gives when that body's head says it, whatever
                 // the arguments. One that does not reduce, as `FixedInteger`, has
@@ -1380,8 +1382,8 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
                 }
                 // What is left is a type, a literal, a function, a constructor
                 // alone or a proof: the lazy evaluator's value is the value.
-                Term::Ctor(_)
-                | Term::TypeCon(_)
+                Term::Ctor(_, ..)
+                | Term::TypeCon(_, ..)
                 | Term::Meta(_)
                 | Term::MetaIn(..)
                 | Term::Sort(..)
@@ -1595,7 +1597,7 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
                     _ => Ok((Env::empty(), Vec::new(), 0, true)),
                 }
             }
-            Value::Ctor(id, held) if held.is_empty() => {
+            Value::Ctor(id, held, ..) if held.is_empty() => {
                 let decl = self.cx.signature().ctor(*id).ok_or(CoreError::BadId)?;
                 let owner = self
                     .cx
@@ -1891,7 +1893,7 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
         };
         let full = match &value {
             Value::Tuple(..) => true,
-            Value::Ctor(id, args) => {
+            Value::Ctor(id, args, ..) => {
                 let (params, fields) = self.ctor_arity(*id)?;
                 args.len() == params.saturating_add(fields)
             }
@@ -1944,7 +1946,7 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
             other => self.opened(other)?,
         };
         let (ctor, fields): (Option<CtorId>, Vec<Value>) = match scrutinee {
-            Value::Ctor(ctor, args) => {
+            Value::Ctor(ctor, args, ..) => {
                 let (params, _) = self.ctor_arity(ctor)?;
                 (Some(ctor), args.iter().skip(params).cloned().collect())
             }
@@ -2280,7 +2282,7 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
             }
             Value::Unfold(UnfoldHead::Global(..), spine, _) if spine.is_empty() => Ok(()),
             Value::Rigid(Head::Global(..) | Head::Decided(_), spine) if spine.is_empty() => Ok(()),
-            Value::Ctor(id, args) => {
+            Value::Ctor(id, args, ..) => {
                 for field in self.running_fields(id, &args)? {
                     todo.push(Look::Form(field));
                 }
@@ -2348,7 +2350,7 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
             Value::Unfold(UnfoldHead::Fix(id, made_in), spine, _) if spine.is_empty() => {
                 self.captures_of_fix(id, &made_in, todo)
             }
-            Value::Ctor(id, args) => {
+            Value::Ctor(id, args, ..) => {
                 for field in self.running_fields(id, &args)? {
                     todo.push(Look::Captured(field));
                 }
@@ -2373,7 +2375,7 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
             Value::Rigid(Head::Var(level), _) if memory::is_symbol(level) => {
                 Err(Stop::Stuck(Stuck::Memory))
             }
-            Value::Ctor(_, parts) | Value::Tuple(_, parts) => {
+            Value::Ctor(_, parts, ..) | Value::Tuple(_, parts) => {
                 todo.extend(parts.iter().cloned().map(Look::Erased));
                 Ok(())
             }
@@ -2649,8 +2651,8 @@ fn free_reads<'r>(cx: &Cx<'r>, roots: Vec<(TermId, u32)>, depth: Lvl) -> Result<
                 Some(Term::Meta(meta)) => scope(meta, &mut found),
                 Some(
                     Term::Global(..)
-                    | Term::TypeCon(_)
-                    | Term::Ctor(_)
+                    | Term::TypeCon(_, ..)
+                    | Term::Ctor(_, ..)
                     | Term::Sort(..)
                     | Term::Nat(_)
                     | Term::Integer(..)
@@ -3136,8 +3138,8 @@ fn free_variables_by<'r>(
                 Some(Term::Meta(meta)) => scope(meta, &mut found),
                 Some(
                     Term::Global(..)
-                    | Term::TypeCon(_)
-                    | Term::Ctor(_)
+                    | Term::TypeCon(_, ..)
+                    | Term::Ctor(_, ..)
                     | Term::Sort(..)
                     | Term::Nat(_)
                     | Term::Integer(..)

@@ -852,7 +852,7 @@ impl<'r> Conversion<'_, 'r> {
         let fieldless = |value: &Value<'r>| -> Result<bool, CoreError> {
             Ok(match value {
                 Value::Tuple(_, fields) => fields.is_empty(),
-                Value::Ctor(id, _) => {
+                Value::Ctor(id, _, ..) => {
                     let ctor = self.cx.signature().ctor(*id).ok_or(CoreError::BadId)?;
                     self.cx.store().telescope_len(ctor.fields) == 0
                 }
@@ -872,7 +872,7 @@ impl<'r> Conversion<'_, 'r> {
             }
         };
         let same_one = |one: &Value<'r>, other: &Value<'r>| match (one, other) {
-            (Value::Ctor(a, _), Value::Ctor(b, _)) => a == b,
+            (Value::Ctor(a, _, ..), Value::Ctor(b, _, ..)) => a == b,
             (Value::Tuple(_, a), Value::Tuple(_, b)) => a.is_empty() && b.is_empty(),
             _ => false,
         };
@@ -928,7 +928,7 @@ impl<'r> Conversion<'_, 'r> {
                 )
                 .map(Some)
             }
-            (Value::Ctor(id, args), Value::Rigid(..)) => match self.record(*id)? {
+            (Value::Ctor(id, args, ..), Value::Rigid(..)) => match self.record(*id)? {
                 Some((params, names)) => {
                     let mut projected = args.get(..params).unwrap_or_default().to_vec();
                     projected.extend(self.projections(&right, &names)?);
@@ -943,7 +943,7 @@ impl<'r> Conversion<'_, 'r> {
                 }
                 None => Ok(None),
             },
-            (Value::Rigid(..), Value::Ctor(id, args)) => match self.record(*id)? {
+            (Value::Rigid(..), Value::Ctor(id, args, ..)) => match self.record(*id)? {
                 Some((params, names)) => {
                     let mut projected = args.get(..params).unwrap_or_default().to_vec();
                     projected.extend(self.projections(&left, &names)?);
@@ -1255,7 +1255,7 @@ impl<'r> Conversion<'_, 'r> {
 
     /// The parts of an application of `Equal`: its type and its two sides.
     fn equality_parts(&self, value: &Value<'r>) -> Option<[Value<'r>; 3]> {
-        let Value::TypeCon(id, args) = value else {
+        let Value::TypeCon(id, args, ..) = value else {
             return None;
         };
         if self.cx.signature().builtins().type_con(Known::PreludeEqual) != Some(*id) {
@@ -1297,7 +1297,7 @@ impl<'r> Conversion<'_, 'r> {
             let numbers = |run: &mut Self, ty: &Value<'r>| -> Result<bool, CoreError> {
                 let builtins = *run.cx.signature().builtins();
                 Ok(match crate::eval::force_at(run.cx, *ty, at.rec)? {
-                    Value::TypeCon(id, _) => {
+                    Value::TypeCon(id, _, ..) => {
                         builtins.type_con(Known::PreludeNatural) == Some(id)
                             || builtins.type_con(Known::PreludeInteger) == Some(id)
                     }
@@ -1453,7 +1453,7 @@ impl<'r> Conversion<'_, 'r> {
         at: At,
         cast: &crate::value::CastValue<'r>,
     ) -> Result<Option<Value<'r>>, CoreError> {
-        let Value::Ctor(ctor, args) = force_at(self.cx, cast.value, at.rec)? else {
+        let Value::Ctor(ctor, args, ..) = force_at(self.cx, cast.value, at.rec)? else {
             return Ok(None);
         };
         let from = force_at(self.cx, cast.from, at.rec)?;
@@ -1466,7 +1466,7 @@ impl<'r> Conversion<'_, 'r> {
         if fits {
             return Ok(Some(pushed));
         }
-        let (Value::Ctor(_, whole), Value::TypeCon(id, theirs)) = (&pushed, &to) else {
+        let (Value::Ctor(_, whole, ..), Value::TypeCon(id, theirs, ..)) = (&pushed, &to) else {
             return Ok(None);
         };
         let decl = self.cx.signature().ctor(ctor).ok_or(CoreError::BadId)?;
@@ -1902,6 +1902,41 @@ impl<'r> Conversion<'_, 'r> {
                 .map(|(one, other)| (one, other, origin, false)),
         );
         true
+    }
+
+    /// Two mentions of the former `id` are one type where the levels its
+    /// fields name are one (`lang.md` 1.4): those equalities are gathered as
+    /// those of two sorts are. A mention that writes no instance stands at
+    /// the own levels of the former there.
+    fn kept_levels(
+        &mut self,
+        at: At,
+        id: crate::ids::TypeConId,
+        (left, right): (Levels<'r>, Levels<'r>),
+    ) {
+        if left.is_empty() && right.is_empty() {
+            return;
+        }
+        let Some(scheme) = self.cx.signature().former_scheme(id) else {
+            return;
+        };
+        let pairs: Vec<(LevelId, LevelId)> = scheme
+            .own
+            .iter()
+            .enumerate()
+            .filter(|(_, own)| scheme.kept.binary_search(own).is_ok())
+            .map(|(place, &own)| {
+                let side = |levels: Levels<'r>| *levels.as_slice().get(place).unwrap_or(&own);
+                (side(left), side(right))
+            })
+            .filter(|(one, other)| one != other)
+            .collect();
+        let origin = at.origin;
+        self.pending.extend(
+            pairs
+                .into_iter()
+                .map(|(one, other)| (one, other, origin, false)),
+        );
     }
 
     /// Writes every level equality the comparison gathered, in the order they
@@ -2522,9 +2557,11 @@ impl<'r> Conversion<'_, 'r> {
                 Step::Field,
                 Declared::Tuple(*ty),
             ),
-            (Value::TypeCon(left_id, left_args), Value::TypeCon(right_id, right_args))
-                if left_id == right_id =>
-            {
+            (
+                Value::TypeCon(left_id, left_args, left_levels),
+                Value::TypeCon(right_id, right_args, right_levels),
+            ) if left_id == right_id => {
+                self.kept_levels(at, *left_id, (*left_levels, *right_levels));
                 self.args(
                     at,
                     (left, right),
@@ -2533,7 +2570,7 @@ impl<'r> Conversion<'_, 'r> {
                     Declared::Former(*left_id),
                 )
             }
-            (Value::Ctor(left_id, left_args), Value::Ctor(right_id, right_args))
+            (Value::Ctor(left_id, left_args, ..), Value::Ctor(right_id, right_args, ..))
                 if left_id == right_id =>
             {
                 self.args(
@@ -2549,10 +2586,10 @@ impl<'r> Conversion<'_, 'r> {
             }
             // A closed number against the constructors it stands for
             // (`lang.md` 2.11), in both directions.
-            (Value::Nat(number), Value::Ctor(id, args)) => {
+            (Value::Nat(number), Value::Ctor(id, args, ..)) => {
                 self.number(at, (left, right), number, (*id, args), false)
             }
-            (Value::Ctor(id, args), Value::Nat(number)) => {
+            (Value::Ctor(id, args, ..), Value::Nat(number)) => {
                 self.number(at, (left, right), number, (*id, args), true)
             }
             // Two literals of one integer type are the same when their
@@ -3459,12 +3496,12 @@ pub fn full_cells<'r>(
             break *items;
         }
         match force_at(cx, rest, rec)? {
-            Value::Ctor(id, args) if id == nil => {
+            Value::Ctor(id, args, ..) if id == nil => {
                 let [content] = args.as_ref() else {
                     return Ok(None);
                 };
                 // The cells are of `Content(T)`, and the values of `T`.
-                let Value::TypeCon(former, of) = force_at(cx, *content, rec)? else {
+                let Value::TypeCon(former, of, ..) = force_at(cx, *content, rec)? else {
                     return Ok(None);
                 };
                 let [elem] = of.as_ref() else {
@@ -3473,13 +3510,13 @@ pub fn full_cells<'r>(
                 if Some(former) != builtins.type_con(Known::PreludeContent) {
                     return Ok(None);
                 }
-                break Value::Ctor(nil, cx.region().run([*elem]));
+                break Value::ctor(nil, cx.region().run([*elem]));
             }
-            Value::Ctor(id, args) if id == cons => {
+            Value::Ctor(id, args, ..) if id == cons => {
                 let [_, head, tail] = args.as_ref() else {
                     return Ok(None);
                 };
-                let Value::Ctor(full, cell) = force_at(cx, *head, rec)? else {
+                let Value::Ctor(full, cell, ..) = force_at(cx, *head, rec)? else {
                     return Ok(None);
                 };
                 let [elem, value] = cell.as_ref() else {
@@ -3495,7 +3532,7 @@ pub fn full_cells<'r>(
         }
     };
     for (elem, value) in heads.into_iter().rev() {
-        end = Value::Ctor(cons, cx.region().run([elem, value, end]));
+        end = Value::ctor(cons, cx.region().run([elem, value, end]));
     }
     Ok(Some(end))
 }
@@ -3522,7 +3559,7 @@ fn holds_unknown<'r>(cx: &Cx<'r>, value: &Value<'r>, rec: u32) -> Result<bool, C
     Ok(match force_at_with(cx, *value, rec, Unfolding::No)? {
         Value::Flex(..) => true,
         Value::Rigid(_, spine) | Value::Unfold(_, spine, _) => spine_holds(&spine)?,
-        Value::Ctor(_, args) | Value::TypeCon(_, args) | Value::Tuple(_, args) => {
+        Value::Ctor(_, args, ..) | Value::TypeCon(_, args, ..) | Value::Tuple(_, args) => {
             let mut found = false;
             for arg in args.iter() {
                 found = found || holds_unknown(cx, arg, next)?;

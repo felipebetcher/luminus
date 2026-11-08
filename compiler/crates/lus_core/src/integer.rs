@@ -456,8 +456,8 @@ pub fn integer_type_value<'r>(
         .and_then(|(_, ctor)| ctor)
         .ok_or(CoreError::BadId)?;
     let keys = vec![
-        Value::Ctor(sign, cx.region().run(Vec::new())),
-        Value::Ctor(width, cx.region().run(Vec::new())),
+        Value::ctor(sign, cx.region().run(Vec::new())),
+        Value::ctor(width, cx.region().run(Vec::new())),
     ];
     apply_at(
         cx,
@@ -625,7 +625,7 @@ pub fn nat_at<'r>(
     };
     let mut args: Vec<Value> = keys
         .into_iter()
-        .map(|ctor| Value::Ctor(ctor, cx.region().run(Vec::new())))
+        .map(|ctor| Value::ctor(ctor, cx.region().run(Vec::new())))
         .collect();
     args.push(*value);
     Ok(Some(apply_at(
@@ -714,7 +714,7 @@ pub fn width_at<'r>(cx: &Cx<'r>, value: &Value<'r>, rec: u32) -> Result<Option<W
 
 /// A forced value of `Sign` that is one of its two constructors.
 fn sign_of<'r>(builtins: &Builtins, value: &Value<'r>) -> Option<Sign> {
-    let Value::Ctor(ctor, args) = value else {
+    let Value::Ctor(ctor, args, ..) = value else {
         return None;
     };
     if !args.is_empty() {
@@ -731,7 +731,7 @@ fn sign_of<'r>(builtins: &Builtins, value: &Value<'r>) -> Option<Sign> {
 
 /// A forced value of `Width` that is one of its four constructors.
 fn width_of<'r>(builtins: &Builtins, value: &Value<'r>) -> Option<Width> {
-    let Value::Ctor(ctor, args) = value else {
+    let Value::Ctor(ctor, args, ..) = value else {
         return None;
     };
     if !args.is_empty() {

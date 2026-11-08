@@ -88,7 +88,7 @@ impl Names {
     fn number(&self, value: &Value) -> Option<Number> {
         match value.kind() {
             ValueKind::Nat(_) => return Some(Number::Natural),
-            ValueKind::Ctor(id, _) => {
+            ValueKind::Ctor(id, _, ..) => {
                 let id = Some(*id);
                 if id == self.zero || id == self.successor {
                     return Some(Number::Natural);
@@ -146,7 +146,7 @@ impl Names {
                 reading.constant += scale * BigInt::from(n.clone());
                 return;
             }
-            ValueKind::Ctor(id, args) => {
+            ValueKind::Ctor(id, args, ..) => {
                 let id = Some(*id);
                 let Some(inner) = args.as_slice().last() else {
                     return;

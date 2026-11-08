@@ -189,7 +189,7 @@ fn generic_order<'r>(
     ) {
         return Ok(None);
     }
-    let Value::TypeCon(number, held) = force_at_with(cx, *ty, 0, Unfolding::Yes)? else {
+    let Value::TypeCon(number, held, ..) = force_at_with(cx, *ty, 0, Unfolding::Yes)? else {
         return Ok(None);
     };
     if !held.is_empty() {
@@ -216,7 +216,7 @@ fn generic_order<'r>(
 ///
 /// Constant time.
 pub fn is_empty<'r>(builtins: &Builtins, forced: &Value<'r>) -> bool {
-    matches!(forced, Value::TypeCon(id, args)
+    matches!(forced, Value::TypeCon(id, args, ..)
         if args.is_empty() && builtins.type_con(Known::PreludeEmpty) == Some(*id))
 }
 
@@ -227,7 +227,7 @@ pub fn is_empty<'r>(builtins: &Builtins, forced: &Value<'r>) -> bool {
 ///
 /// Constant time.
 pub fn is_unit<'r>(builtins: &Builtins, forced: &Value<'r>) -> bool {
-    matches!(forced, Value::TypeCon(id, args)
+    matches!(forced, Value::TypeCon(id, args, ..)
         if args.is_empty() && builtins.type_con(Known::PreludeUnit) == Some(*id))
 }
 
@@ -252,7 +252,7 @@ pub fn natural_at_most<'r>(
             else {
                 return Ok(None);
             };
-            let after = Value::Ctor(successor, cx.region().run(vec![left]));
+            let after = Value::ctor(successor, cx.region().run(vec![left]));
             Some((after, right))
         }
         _ => None,
@@ -378,7 +378,7 @@ fn entry<'r>(cx: &Cx<'r>, at: &Head<'r>, negated: bool) -> Result<Option<Entry<'
     let number = |known: Option<Known>| {
         known
             .and_then(|known| builtins.type_con(known))
-            .map(|id| Value::TypeCon(id, cx.region().run(Vec::new())))
+            .map(|id| Value::type_con(id, cx.region().run(Vec::new())))
     };
     let (id, args) = match at {
         Head::Order(order, left, right) => {
@@ -392,7 +392,7 @@ fn entry<'r>(cx: &Cx<'r>, at: &Head<'r>, negated: bool) -> Result<Option<Entry<'
             )
         }
         Head::Call(id, args) => (Some(*id), args.clone()),
-        Head::Computed(Value::TypeCon(id, args))
+        Head::Computed(Value::TypeCon(id, args, ..))
             if builtins.type_con(Known::PreludeEqual) == Some(*id) =>
         {
             let [ty, left, right] = args.as_ref() else {
@@ -467,7 +467,7 @@ fn equality_entry<'r>(
     }
     // The equality of two numbers of the prelude or two parts is a ghost
     // function by recursion, and `Not` of it is `decide_not` around it.
-    let Value::TypeCon(id, held) = forced else {
+    let Value::TypeCon(id, held, ..) = forced else {
         return Ok(None);
     };
     if negated || !held.is_empty() {

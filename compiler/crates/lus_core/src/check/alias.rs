@@ -580,8 +580,8 @@ impl Walk<'_> {
             // A type holds nothing that runs, and a closed value nothing of
             // a parameter.
             Term::Global(..)
-            | Term::TypeCon(_)
-            | Term::Ctor(_)
+            | Term::TypeCon(_, ..)
+            | Term::Ctor(_, ..)
             | Term::Meta(_)
             | Term::MetaIn(..)
             | Term::Sort(..)
@@ -850,11 +850,11 @@ impl Walk<'_> {
             return self.fail();
         };
         match node {
-            Term::TypeCon(_) | Term::Pi(..) | Term::Sort(..) => Abs::Clean,
+            Term::TypeCon(_, ..) | Term::Pi(..) | Term::Sort(..) => Abs::Clean,
             // A decided hole is a proof, applied to the locals it stood
             // under (`lang.md` 3): it is erased, and no token is decided.
             Term::Decided(_) => Abs::Clean,
-            Term::Ctor(_) => {
+            Term::Ctor(_, ..) => {
                 let args = self.all(args, rec);
                 held(&args)
             }
@@ -1059,7 +1059,7 @@ impl Walk<'_> {
         };
         match head {
             Some(Term::Sort(..)) => true,
-            Some(Term::TypeCon(id)) => self
+            Some(Term::TypeCon(id, ..)) => self
                 .signature
                 .type_con(id)
                 .is_some_and(|decl| decl.class == Some(Class::Zero)),

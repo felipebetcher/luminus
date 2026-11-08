@@ -185,7 +185,7 @@ fn mention_in_former(
         .global(name)
         .and_then(|decl| decl.body())
         .expect("the former has a body");
-    let Some(Term::TypeCon(former)) = store.term(body) else {
+    let Some(Term::TypeCon(former, ..)) = store.term(body) else {
         panic!("the global is no former");
     };
     let ctor = signature.type_con(former).expect("the former").ctors[0];

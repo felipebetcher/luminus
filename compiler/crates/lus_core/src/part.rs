@@ -83,7 +83,7 @@ pub fn literal(
         store.add(Term::Nat(id), origin)
     };
     let apply = |store: &mut TermStore, ctor, fields: &[TermId]| {
-        let head = store.add(Term::Ctor(ctor), origin);
+        let head = store.add(Term::ctor(ctor), origin);
         let range = store.add_terms(fields);
         store.add(Term::App(head, range), origin)
     };
@@ -128,7 +128,7 @@ pub fn value_of<'r>(
     let terms = spelling(top, bottom)?;
     let one = BigUint::from(1u32);
     let two = BigUint::from(2u32);
-    let apply = |ctor, fields: Vec<Value<'r>>| Value::Ctor(ctor, region.run(fields));
+    let apply = |ctor, fields: Vec<Value<'r>>| Value::ctor(ctor, region.run(fields));
     let (first, rest) = terms.split_first()?;
     let Some((final_term, middle)) = rest.split_last() else {
         return Some(apply(whole, vec![Value::Nat(region.nat(first - &one))]));
@@ -209,7 +209,7 @@ pub fn of_term(store: &TermStore, builtins: &Builtins, term: TermId) -> Option<(
         let Term::App(head, args) = store.term(term)? else {
             return None;
         };
-        let Term::Ctor(ctor) = store.term(head)? else {
+        let Term::Ctor(ctor, ..) = store.term(head)? else {
             return None;
         };
         Some((ctor, store.terms(args).to_vec()))
@@ -295,7 +295,7 @@ pub fn value<'r>(
     let number = |n: &Value<'r>| -> Result<Option<Rational>, CoreError> {
         Ok(number_of(cx, *n, depth)?.map(|n| Rational::from(BigInt::from(n))))
     };
-    let Value::Ctor(head, fields) = force_at(cx, *value, depth)? else {
+    let Value::Ctor(head, fields, ..) = force_at(cx, *value, depth)? else {
         return Ok(None);
     };
     let (first, mut rest) = match (head, fields.as_ref()) {
@@ -309,7 +309,7 @@ pub fn value<'r>(
     // The terms of the rest, outermost first, each with what it adds.
     let mut terms = Vec::new();
     let tail = loop {
-        let Value::Ctor(head, fields) = force_at(cx, rest, depth)? else {
+        let Value::Ctor(head, fields, ..) = force_at(cx, rest, depth)? else {
             return Ok(None);
         };
         match (head, fields.as_ref()) {

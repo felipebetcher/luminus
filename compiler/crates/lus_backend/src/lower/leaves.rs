@@ -1108,7 +1108,7 @@ impl<'r> Leaves<'r> {
                     telescope: closure.telescope,
                 })
             }
-            Value::TypeCon(id, args) => self.inductive(ask, depth, *id, args),
+            Value::TypeCon(id, args, ..) => self.inductive(ask, depth, *id, args),
             _ => Err(LeafError::Internal(
                 "a value that is no type stands as a type",
             )),
@@ -2067,7 +2067,7 @@ pub fn integer_key<'r>(
     names: &dyn Fn(Name) -> String,
     value: &Value<'r>,
 ) -> Result<Option<IntegerKey>, CoreError> {
-    let Value::Ctor(ctor, fields) = force(cx, *value)? else {
+    let Value::Ctor(ctor, fields, ..) = force(cx, *value)? else {
         return Ok(None);
     };
     if !fields.is_empty() {
@@ -2318,12 +2318,12 @@ fn count_of<'r>(ask: &mut Ask<'_, 'r>, depth: Lvl, length: &Value<'r>) -> Result
                     .and_then(|base| base.checked_add(layers))
                     .ok_or(LeafError::TooDeep);
             }
-            Value::Ctor(id, args)
+            Value::Ctor(id, args, ..)
                 if builtins.ctor(Known::PreludeNaturalZero) == Some(id) && args.is_empty() =>
             {
                 return Ok(layers);
             }
-            Value::Ctor(id, args)
+            Value::Ctor(id, args, ..)
                 if builtins.ctor(Known::PreludeNaturalSuccessor) == Some(id) && args.len() == 1 =>
             {
                 let pred = args.first().cloned().ok_or(CoreError::Malformed)?;

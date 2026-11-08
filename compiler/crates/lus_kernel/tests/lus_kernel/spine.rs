@@ -637,7 +637,7 @@ fn a_cast_computes_on_the_structure_of_its_types() {
     let Ok(normal) = whnf(&mut k, &cast_pair) else {
         panic!("the cast computes");
     };
-    let ValueKind::Ctor(ctor, args) = normal.kind() else {
+    let ValueKind::Ctor(ctor, args, ..) = normal.kind() else {
         panic!("a cast of a constructor is that constructor");
     };
     assert_eq!(*ctor, f.p.pair_of);

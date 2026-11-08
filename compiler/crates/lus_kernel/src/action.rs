@@ -209,7 +209,7 @@ pub(crate) fn hides_action<S: Terms>(
                     todo.push(body);
                 }
             }
-            Term::App(head, args) if matches!(store.term(head), Some(Term::Ctor(_))) => {
+            Term::App(head, args) if matches!(store.term(head), Some(Term::Ctor(_, ..))) => {
                 todo.extend(store.terms(args).iter().copied());
             }
             Term::Tuple(_, fields) => todo.extend(store.terms(fields).iter().copied()),
@@ -518,7 +518,7 @@ fn field_of_constructor<S: Terms>(
                 in_global = true;
             }
             Term::App(head, args) => {
-                let Some(Term::Ctor(ctor)) = store.term(head) else {
+                let Some(Term::Ctor(ctor, ..)) = store.term(head) else {
                     return None;
                 };
                 // The arguments are the parameters of the type, then the
@@ -563,7 +563,7 @@ pub(crate) fn computes_to_action<S: Terms>(
         let normal = whnf(kernel, &at)?;
         match normal.kind() {
             ValueKind::Global(id, ..) if kernel.is_action(*id) => return Ok(true),
-            ValueKind::Ctor(_, fields) | ValueKind::Tuple(fields) => {
+            ValueKind::Ctor(_, fields, ..) | ValueKind::Tuple(fields) => {
                 todo.extend(fields.iter().cloned());
             }
             _ => {}
@@ -857,7 +857,7 @@ pub(crate) fn is_term<S: Terms>(
 ) -> Result<bool, Refusal> {
     let store = kernel.store;
     match store.term(fun) {
-        Some(Term::Ctor(_) | Term::TypeCon(_) | Term::Decided(_)) => return Ok(true),
+        Some(Term::Ctor(_, ..) | Term::TypeCon(_, ..) | Term::Decided(_)) => return Ok(true),
         Some(Term::Global(id, ..)) => {
             if kernel.is_action(id) {
                 return Ok(false);

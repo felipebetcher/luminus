@@ -1304,7 +1304,7 @@ impl<S: Terms> Walk<'_, '_, S> {
                 }
                 Ok(class)
             }
-            ValueKind::TypeCon(id, args) => {
+            ValueKind::TypeCon(id, args, ..) => {
                 let declared = self.kernel.signature.type_con(*id).map(|decl| decl.class);
                 match declared {
                     None => Err(self.refuse(Why::Malformed)),
@@ -1813,7 +1813,7 @@ impl<S: Terms> Walk<'_, '_, S> {
         let read = scrutinee.as_ref().map(|scrutinee| scrutinee.kind());
         // The parameters of the `type`, and the context they stand in.
         let params = match (data.type_con, read) {
-            (Some(type_con), Some(ValueKind::TypeCon(found, args))) if *found == type_con => {
+            (Some(type_con), Some(ValueKind::TypeCon(found, args, ..))) if *found == type_con => {
                 let Some(former) = self.kernel.signature.type_con(type_con) else {
                     return Err(self.refuse(Why::Malformed));
                 };
@@ -1883,7 +1883,7 @@ impl<S: Terms> Walk<'_, '_, S> {
             ValueKind::TupleTy(telescope, _) => {
                 (telescope.clone(), binders(self.kernel, telescope, at)?)
             }
-            ValueKind::TypeCon(id, args) => {
+            ValueKind::TypeCon(id, args, ..) => {
                 let Some((telescope, list)) = self.record(*id, args)? else {
                     return Ok(None);
                 };
@@ -2104,7 +2104,7 @@ impl<S: Terms> Walk<'_, '_, S> {
                 }
                 Ok(Formula::Param(lvl.0 as usize))
             }
-            ValueKind::TypeCon(id, args) => {
+            ValueKind::TypeCon(id, args, ..) => {
                 let inner = self.formula(*id)?;
                 self.substitute(cx, &inner, args, params)
             }
@@ -2878,7 +2878,7 @@ mod rules {
             let info = CheckInfo::default();
             let mut kernel = Kernel::new(&fx.b.store, &fx.b.signature, &info);
             for former in order {
-                let ty = Value::new(ValueKind::TypeCon(former, Few::new()));
+                let ty = Value::new(ValueKind::type_con(former, Few::new()));
                 let class = class_of(&mut kernel, &Context::new(), &ty);
                 assert_eq!(class.ok(), Some(Class4::One), "{former:?}");
             }
@@ -3154,7 +3154,7 @@ mod rules {
                 Err(refusal) => panic!("u64 does not evaluate: {refusal:?}"),
             };
             for _ in 0..crate::eval::MAX_DEPTH {
-                ty = Value::new(ValueKind::TypeCon(fx.option, few![ty]));
+                ty = Value::new(ValueKind::type_con(fx.option, few![ty]));
             }
             class_of(&mut kernel, &Context::new(), &ty).map_err(|refusal| refusal.why)
         });

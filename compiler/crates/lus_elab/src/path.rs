@@ -328,7 +328,7 @@ pub(crate) fn fields_of<'r>(
 ) -> Elab<'r, Option<Vec<Field<'r>>>> {
     match forced {
         Value::TupleTy(closure, _) => tuple_fields(ctx, closure, base).map(Some),
-        Value::TypeCon(type_con, args) => record_fields(ctx, *type_con, args, base),
+        Value::TypeCon(type_con, args, ..) => record_fields(ctx, *type_con, args, base),
         _ => Ok(None),
     }
 }
@@ -405,7 +405,7 @@ pub(crate) fn record_closure<'r>(
     // The fields of a constructor stand under the parameters of its type, and
     // the expected type carries those first, before its indices.
     let env = Env::empty().extend(ctx.cx().region(), args.iter().take(params).cloned());
-    let body = ctx.add(Term::Ctor(only), Origin::CHECKER);
+    let body = ctx.add(Term::ctor(only), Origin::CHECKER);
     Ok(Some(Closure {
         env,
         telescope: fields,
@@ -516,7 +516,7 @@ fn is_path<'r>(ctx: &Ctx<'_, 'r>, term: TermId, depth: u32) -> bool {
 fn field_names<'r>(ctx: &mut Ctx<'_, 'r>, forced: &Value<'r>) -> Vec<String> {
     let telescope = match forced {
         Value::TupleTy(closure, _) => Some(closure.telescope),
-        Value::TypeCon(type_con, _) => the_one_constructor(ctx, *type_con)
+        Value::TypeCon(type_con, _, ..) => the_one_constructor(ctx, *type_con)
             .and_then(|ctor| ctx.cx().signature().ctor(ctor))
             .map(|decl| decl.fields),
         _ => None,

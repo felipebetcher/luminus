@@ -44,7 +44,7 @@ pub struct Built {
 /// candidates of `lang.md` 2.14 is taken.
 pub fn one<'r>(ctx: &mut Ctx<'_, 'r>, value: TermId, loc: Loc, origin: Origin) -> Elab<'r, Built> {
     let nat = nat_type(ctx, loc)?;
-    let ty = ctx.add(Term::TypeCon(nat), origin);
+    let ty = ctx.add(Term::type_con(nat), origin);
     let less = ctx.add(Term::global(lt(ctx, loc)?), origin);
     let all = ctx.add(Term::global(wf_nat(ctx, loc)?), origin);
     let fuel = accessible(ctx, ty, less, value, loc, origin)?;
@@ -60,7 +60,7 @@ pub fn one<'r>(ctx: &mut Ctx<'_, 'r>, value: TermId, loc: Loc, origin: Origin) -
 /// `Natural` of the prelude as a value, the type every measure the checker tries
 /// has (`lang.md` 2.14).
 pub fn nat_value<'r>(ctx: &Ctx<'_, 'r>, loc: Loc) -> Elab<'r, Value<'r>> {
-    Ok(Value::TypeCon(
+    Ok(Value::type_con(
         nat_type(ctx, loc)?,
         ctx.cx().region().run([]),
     ))
@@ -106,7 +106,7 @@ fn accessible<'r>(
     origin: Origin,
 ) -> Elab<'r, TermId> {
     let acc = acc_type(ctx, loc)?;
-    let head = ctx.add(Term::TypeCon(acc), origin);
+    let head = ctx.add(Term::type_con(acc), origin);
     Ok(applied(ctx, head, &[ty, less, value], origin))
 }
 

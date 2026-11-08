@@ -36,7 +36,7 @@ use crate::value::Value;
 /// `crate::eval::float_call`.
 pub fn decide<'r>(cx: &Cx<'r>, ty: Value<'r>, depth: u32) -> Result<Option<bool>, CoreError> {
     match force_at(cx, ty, depth)? {
-        Value::TypeCon(id, args) => {
+        Value::TypeCon(id, args, ..) => {
             let builtins = cx.signature().builtins();
             if builtins.type_con(Known::PreludeEmpty) == Some(id) && args.is_empty() {
                 return Ok(Some(false));
@@ -48,8 +48,8 @@ pub fn decide<'r>(cx: &Cx<'r>, ty: Value<'r>, depth: u32) -> Result<Option<bool>
                 let right = force_at(cx, *right, depth)?;
                 return Ok(match (&left, &right) {
                     (Value::Nat(a), Value::Nat(b)) => Some(**a == **b),
-                    (Value::Ctor(a, _), Value::Ctor(b, _)) if a != b => Some(false),
-                    (Value::Ctor(_, first), Value::Ctor(_, second))
+                    (Value::Ctor(a, _, ..), Value::Ctor(b, _, ..)) if a != b => Some(false),
+                    (Value::Ctor(_, first, ..), Value::Ctor(_, second, ..))
                         if first.is_empty() && second.is_empty() =>
                     {
                         Some(true)

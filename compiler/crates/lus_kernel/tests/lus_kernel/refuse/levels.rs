@@ -88,6 +88,7 @@ fn polymorphic(fx: &mut Fx) -> (GlobalId, LevelId, LevelId) {
             own: vec![k, l],
             edges: vec![(l, k, true)],
             mention: Mention::Instance,
+            kept: Vec::new(),
         },
     );
     (t, k, l)
@@ -167,6 +168,7 @@ fn an_instance(places: Places) -> Case {
                     own: vec![earlier, k],
                     edges: vec![(earlier, k, true)],
                     mention: Mention::Instance,
+                    kept: Vec::new(),
                 },
             );
             let levels = [fx.b.level(), fx.b.level()];

@@ -203,8 +203,8 @@ impl TermStore {
             match term {
                 Term::Var(ix) => out = Summary::var(ix.0),
                 Term::Global(..)
-                | Term::TypeCon(_)
-                | Term::Ctor(_)
+                | Term::TypeCon(_, ..)
+                | Term::Ctor(_, ..)
                 | Term::Sort(..)
                 | Term::Nat(_)
                 | Term::Integer(..)

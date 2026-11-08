@@ -546,7 +546,7 @@ pub fn is_claim<'r>(
 /// its head read through its spine.
 pub fn is_claim_by_head<'r>(cx: &Cx<'r>, ty: &Value<'r>) -> Result<bool, CoreError> {
     let glued = force_at_with(cx, *ty, 0, Unfolding::No)?;
-    if let Value::TypeCon(id, _) = glued {
+    if let Value::TypeCon(id, _, ..) = glued {
         return Ok(cx.signature().type_con(id).ok_or(CoreError::BadId)?.claim);
     }
     let Some((id, spine)) = a_call(&glued) else {
@@ -690,7 +690,7 @@ fn names_former<'r>(cx: &Cx<'r>, term: TermId, id: TypeConId, rec: u32) -> Resul
         return Err(CoreError::TooDeep);
     }
     let node = cx.store().term(term).ok_or(CoreError::BadId)?;
-    if node == crate::term::Term::TypeCon(id) {
+    if matches!(node, crate::term::Term::TypeCon(found, _) if found == id) {
         return Ok(true);
     }
     for child in crate::children::children(cx.store(), cx.signature(), node)? {
@@ -759,7 +759,7 @@ fn fieldless(cx: &Cx<'_>, ctor: CtorId) -> Result<bool, CoreError> {
 /// One force of the type, and for a `type` a look at its declaration.
 pub fn one_value<'r>(cx: &Cx<'r>, ty: &Value<'r>) -> Result<Option<Value<'r>>, CoreError> {
     Ok(match force_at(cx, *ty, 0)? {
-        Value::TypeCon(id, args) => {
+        Value::TypeCon(id, args, ..) => {
             let Some((ctor, _)) = only_constructor(cx, id)? else {
                 return Ok(None);
             };
@@ -768,7 +768,7 @@ pub fn one_value<'r>(cx: &Cx<'r>, ty: &Value<'r>) -> Result<Option<Value<'r>>, C
             }
             let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
             let params = cx.store().telescope_len(decl.params) as usize;
-            Some(Value::Ctor(
+            Some(Value::ctor(
                 ctor,
                 cx.region()
                     .run(args.iter().take(params).cloned().collect::<Vec<_>>()),
@@ -1596,7 +1596,7 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
             Value::TupleTy(closure, Some(Class::Zero)) if self.held => self.tuple(&closure, next),
             Value::TupleTy(_, Some(class)) => Ok(Sym::constant(class.into())),
             Value::TupleTy(closure, None) => self.tuple(&closure, next),
-            Value::TypeCon(id, args) => self.type_con(id, &args, next),
+            Value::TypeCon(id, args, ..) => self.type_con(id, &args, next),
             Value::Rigid(head, spine) => self.stuck(head, &spine, next),
             // A type the elaborator has not found yet.
             Value::Flex(..) => {
@@ -1667,7 +1667,7 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
                 self.close(pushed);
                 found
             }
-            Value::TypeCon(id, args) => {
+            Value::TypeCon(id, args, ..) => {
                 if seen.contains(&id) {
                     return Ok(false);
                 }
@@ -2194,12 +2194,12 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
                 Some(defined) => self.put_in(defined, made, next),
                 None => Ok(Value::var(level)),
             },
-            Value::Ctor(id, args) => {
+            Value::Ctor(id, args, ..) => {
                 let mut held = Vec::with_capacity(args.len());
                 for arg in args.iter() {
                     held.push(self.put_in(arg, made, next)?);
                 }
-                Ok(Value::Ctor(id, self.cx.region().run(held)))
+                Ok(Value::ctor(id, self.cx.region().run(held)))
             }
             other => Ok(other),
         }
@@ -2627,7 +2627,7 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
             return Ok(false);
         }
         Ok(match forced {
-            Value::TypeCon(id, _) => {
+            Value::TypeCon(id, _, ..) => {
                 let decl = self.cx.signature().type_con(id).ok_or(CoreError::BadId)?;
                 decl.claim
             }
@@ -2787,7 +2787,7 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
             return Ok(true);
         }
         Ok(match force_at(self.cx, ty, rec)? {
-            Value::TypeCon(id, _) => match only_constructor(self.cx, id)? {
+            Value::TypeCon(id, _, ..) => match only_constructor(self.cx, id)? {
                 Some((only, _)) => fieldless(self.cx, only)?,
                 None => false,
             },

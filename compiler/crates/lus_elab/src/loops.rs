@@ -1879,7 +1879,7 @@ fn holds_a_host<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>, rec: u32) -> Elab<'r,
         Value::Rigid(lus_core::value::Head::Global(global, ..), _) if Some(global) == host => {
             Ok(true)
         }
-        Value::TypeCon(_, args) => {
+        Value::TypeCon(_, args, ..) => {
             for arg in args.iter() {
                 if holds_a_host(ctx, arg, rec + 1)? {
                     return Ok(true);
@@ -2661,7 +2661,7 @@ fn open_fuel<'r>(
     result: &Value<'r>,
 ) -> Elab<'r, TermId> {
     let acc = measure::acc_type(ctx, plan.loc)?;
-    let Value::TypeCon(found, params) = ctx.force(fuel_ty)? else {
+    let Value::TypeCon(found, params, ..) = ctx.force(fuel_ty)? else {
         return Err(ElabError::Core(CoreError::Malformed));
     };
     if found != acc {
@@ -2703,9 +2703,9 @@ fn open_fuel<'r>(
         .type_con(Known::PreludeEqual)
     {
         Some(eq) => {
-            let taken = Value::Ctor(ctor, ctx.cx().region().run(whole));
+            let taken = Value::ctor(ctor, ctx.cx().region().run(whole));
             let args = vec![*fuel_ty, Value::var(fuel), taken];
-            let ty = Value::TypeCon(eq, ctx.cx().region().run(args));
+            let ty = Value::type_con(eq, ctx.cx().region().run(args));
             let term = ctx.quote(&ty)?;
             let name = ctx.no_name();
             ctx.push_bound(None, name, ty, Some(Mark::Erased));
@@ -2966,7 +2966,7 @@ fn next_fuel<'r>(
             &base.extend(ctx.cx().region(), values.iter().cloned()),
             fuel,
         )?;
-        let Value::TypeCon(_, params) = ctx.force(&at_arguments)? else {
+        let Value::TypeCon(_, params, ..) = ctx.force(&at_arguments)? else {
             return Err(ElabError::Core(CoreError::Malformed));
         };
         let Some(measure) = params.get(2).cloned() else {

@@ -866,7 +866,7 @@ pub fn by_computation<'r>(cx: &Cx<'r>, ty: &Value<'r>) -> Result<Option<Value<'r
     };
     let head = crate::eval::global_value(cx, no_size, crate::value::Levels::empty())?;
     let goal = crate::eval::apply(cx, head, cx.region().run([*ty]))?;
-    let Value::TypeCon(_, args) = force_at(cx, goal, 0)? else {
+    let Value::TypeCon(_, args, ..) = force_at(cx, goal, 0)? else {
         return Ok(None);
     };
     let [_, size, _] = args.as_ref() else {
@@ -983,7 +983,7 @@ impl<'r> Matcher<'r> {
                 }
                 self.spines(cx, levels, first, second, rec)
             }
-            (Value::TypeCon(one, first), Value::TypeCon(other, second)) => {
+            (Value::TypeCon(one, first, ..), Value::TypeCon(other, second, ..)) => {
                 if one != other {
                     return Ok(false);
                 }

@@ -357,12 +357,12 @@ impl<'r> Rename<'r> {
                 let range = cx.store_mut().add_terms(&fields);
                 Ok(add(cx, Term::Tuple(ty, range)))
             }
-            Value::TypeCon(id, args) => {
-                let base = add(cx, Term::TypeCon(*id));
+            Value::TypeCon(id, args, ..) => {
+                let base = add(cx, Term::type_con(*id));
                 self.call(cx, depth, base, args, next)
             }
-            Value::Ctor(id, args) => {
-                let base = add(cx, Term::Ctor(*id));
+            Value::Ctor(id, args, ..) => {
+                let base = add(cx, Term::ctor(*id));
                 self.call(cx, depth, base, args, next)
             }
             Value::Nat(number) => {

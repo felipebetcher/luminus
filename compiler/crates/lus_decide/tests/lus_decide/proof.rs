@@ -283,7 +283,7 @@ impl<'r> Fixture<'r> {
 
     /// `Equal(T, a, b)` as a term.
     fn eq_type(&mut self, ty: TermId, a: TermId, b: TermId) -> TermId {
-        self.app(Term::TypeCon(self.eq), &[ty, a, b])
+        self.app(Term::type_con(self.eq), &[ty, a, b])
     }
 
     /// `f(x)`.
@@ -304,9 +304,9 @@ impl<'r> Fixture<'r> {
 
     /// `f(n)` for a closed number, written out as `successor` over `zero`.
     fn f_of_number(&mut self, value: u32) -> TermId {
-        let mut number = self.add(Term::Ctor(self.zero));
+        let mut number = self.add(Term::ctor(self.zero));
         for _ in 0..value {
-            number = self.app(Term::Ctor(self.succ), &[number]);
+            number = self.app(Term::ctor(self.succ), &[number]);
         }
         self.f_of(number)
     }
@@ -677,7 +677,7 @@ fn a_constant_read_as_written_is_the_constructor_it_is_defined_as() {
     let nat_con = b.declare_type("Natural", &[], &[]);
     let zero = b.declare_ctor(nat_con, "zero", &[], &[]);
     let nat = b.type_con(nat_con);
-    let body = b.add(Term::Ctor(zero));
+    let body = b.add(Term::ctor(zero));
     let nothing = b.define("nothing", nat, body);
     let region = Region::new();
     let mut cx = b.take_cx(&region);
@@ -699,7 +699,7 @@ fn a_constant_read_as_written_is_the_constructor_it_is_defined_as() {
         )
         .expect("the value goes into the table")
     };
-    let written = node(Term::Ctor(zero));
+    let written = node(Term::ctor(zero));
     let constant = node(Term::global(nothing));
     assert_eq!(written, constant);
 }
@@ -712,8 +712,8 @@ fn a_successor_of_zero_and_the_number_one_are_one_node() {
     let mut terms = Terms::new();
     // A value is brought to normal form before it is numbered (`lang.md` 3.2),
     // and `successor(zero)` is the number one there (`lang.md` 2.11).
-    let zero = fixture.add(Term::Ctor(fixture.zero));
-    let one = fixture.app(Term::Ctor(fixture.succ), &[zero]);
+    let zero = fixture.add(Term::ctor(fixture.zero));
+    let one = fixture.app(Term::ctor(fixture.succ), &[zero]);
     let written = fixture.node(&mut closure, &mut terms, one);
     let literal = fixture.curry(
         &mut closure,
@@ -753,7 +753,7 @@ fn congruence_is_taken_only_where_nothing_depends_on_the_argument() {
         fixture.var(local::P),
     );
     let first = fixture.var(local::A);
-    let call = fixture.app(Term::Ctor(fixture.vec_of), &[nat, first, b, a, p]);
+    let call = fixture.app(Term::ctor(fixture.vec_of), &[nat, first, b, a, p]);
     let node = fixture.node(&mut closure, &mut terms, call);
     assert_eq!(flags(&closure, node), vec![false, false, true, false, true]);
 
@@ -1223,7 +1223,7 @@ fn many_problems_agree_with_the_slow_closure_and_every_proof_is_well_typed() {
                 fixture.var(local::A),
                 fixture.var(local::P),
             );
-            let call = fixture.app(Term::Ctor(fixture.vec_of), &[nat, n, atom, len, fits]);
+            let call = fixture.app(Term::ctor(fixture.vec_of), &[nat, n, atom, len, fits]);
             fixture.node(&mut closure, &mut terms, call);
         }
         for (n, below) in [(local::A, local::P), (local::B, local::Q)] {

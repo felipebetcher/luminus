@@ -1905,7 +1905,7 @@ impl<'r> Decide<'_, 'r> {
                 let Some(unit) = cx.signature().builtins().ctor(Known::PreludeUnitUnit) else {
                     return Ok((None, hole));
                 };
-                let term = cx.store_mut().add(Term::Ctor(unit), Origin::CHECKER);
+                let term = cx.store_mut().add(Term::ctor(unit), Origin::CHECKER);
                 Ok(under_the_binders(cx, scope, parts, term)?)
             }
             // The type is no goal form after all: nothing here decides it, and
@@ -2858,7 +2858,7 @@ impl<'r> Decide<'_, 'r> {
         let side = quote(cx, scope.depth, left, QuoteMode::Folded)?;
         let mut args = vec![ty];
         args.resize(params as usize, side);
-        let head = cx.store_mut().add(Term::Ctor(refl), Origin::CHECKER);
+        let head = cx.store_mut().add(Term::ctor(refl), Origin::CHECKER);
         let args = cx.store_mut().add_terms(&args);
         Ok(Some(
             cx.store_mut().add(Term::App(head, args), Origin::CHECKER),
@@ -2915,7 +2915,7 @@ impl<'r> Decide<'_, 'r> {
         } else {
             return Ok(None);
         };
-        let of = Value::TypeCon(list, cx.region().run(vec![elem]));
+        let of = Value::type_con(list, cx.region().run(vec![elem]));
         let Ok(inner) = self.equality_proof(cx, levels, scope, (&of, &from, &to), parts)? else {
             return Ok(None);
         };
@@ -3536,7 +3536,7 @@ impl<'r> Decide<'_, 'r> {
         if integer_at(cx, &t_ty, 0)? != Integer::Closed(byte_type) {
             return Ok(None);
         }
-        let Value::TypeCon(former, _) = force_at_with(cx, *ty, 0, Unfolding::Yes)? else {
+        let Value::TypeCon(former, _, ..) = force_at_with(cx, *ty, 0, Unfolding::Yes)? else {
             return Ok(None);
         };
         let count = cx
@@ -3651,7 +3651,7 @@ impl<'r> Decide<'_, 'r> {
         let Some((element, count, values)) = array_over_numbers(cx, ty, bytes)? else {
             return Ok(None);
         };
-        let unit = Value::Ctor(unit, cx.region().run([]));
+        let unit = Value::ctor(unit, cx.region().run([]));
         let args = [element, count, unit, unit];
         let (params, result) = signature_at(cx, plain_array, &args)?;
         let [_, _, sized_goal, plain] = params.as_slice() else {
@@ -5005,7 +5005,7 @@ impl<'r> Decide<'_, 'r> {
             let goal = numbers_equal(cx, names, &keys, depth, (&left, &right))?;
             // cong(T, Natural, function (x: T) { natural(x) }, a, b, proof)
             let whole = quote(cx, depth, &of, QuoteMode::Folded)?;
-            let number = cx.store_mut().add(Term::TypeCon(names.1), Origin::CHECKER);
+            let number = cx.store_mut().add(Term::type_con(names.1), Origin::CHECKER);
             let mut given = key_terms(cx, &keys);
             given.push(cx.store_mut().add(Term::Var(Ix(0)), Origin::CHECKER));
             let args = cx.store_mut().add_terms(&given);
@@ -5113,10 +5113,10 @@ impl<'r> Decide<'_, 'r> {
         let Some(nat) = builtins.type_con(Known::PreludeNatural) else {
             return Ok((Vec::new(), false));
         };
-        let nat = Value::TypeCon(nat, cx.region().run(Vec::new()));
+        let nat = Value::type_con(nat, cx.region().run(Vec::new()));
         let int = builtins
             .type_con(Known::PreludeInteger)
-            .map(|int| Value::TypeCon(int, cx.region().run(Vec::new())));
+            .map(|int| Value::type_con(int, cx.region().run(Vec::new())));
         // The atoms are sorted into the classes of the closure, one look-up
         // each, and only two atoms of one class make a pair. Each class
         // lists its atoms in their order, so the pairs come in the order of
@@ -5316,7 +5316,7 @@ impl<'r> Decide<'_, 'r> {
             };
             let number = is_nat(cx, &builtins, &ty)?
                 || matches!(force_at_with(cx, ty, 0, Unfolding::Yes)?,
-                    Value::TypeCon(id, args) if Some(id) == int && args.is_empty());
+                    Value::TypeCon(id, args, ..) if Some(id) == int && args.is_empty());
             let open = match (is_closed_value(cx, &left)?, is_closed_value(cx, &right)?) {
                 (true, false) => &right,
                 (false, true) => &left,
@@ -6612,9 +6612,9 @@ fn length_goal<'r>(cx: &mut Cx<'r>, length: &Length<'r>) -> Result<Option<Value<
     for count in length.counts.iter().rev() {
         sum = applied(cx, &add, &[*count, sum])?;
     }
-    let nat = Value::TypeCon(nat, cx.region().run(Vec::new()));
+    let nat = Value::type_con(nat, cx.region().run(Vec::new()));
     let size = Value::Nat(cx.region().nat(BigUint::from(length.size)));
-    Ok(Some(Value::TypeCon(
+    Ok(Some(Value::type_con(
         eq,
         cx.region().run(vec![nat, sum, size]),
     )))
@@ -6851,7 +6851,7 @@ fn locals_of<'r>(region: &'r Region, scope: &Scope<'r>, depth: Lvl) -> Locals<'r
 /// `Equal(T, a, b)` as a value.
 fn equation<'r>(cx: &Cx<'r>, ty: &Value<'r>, left: &Value<'r>, right: &Value<'r>) -> Value<'r> {
     match cx.signature().builtins().type_con(Known::PreludeEqual) {
-        Some(eq) => Value::TypeCon(eq, cx.region().run(vec![*ty, *left, *right])),
+        Some(eq) => Value::type_con(eq, cx.region().run(vec![*ty, *left, *right])),
         None => Value::Sort(lus_core::ids::LevelId::new(0), SortClass::Any),
     }
 }
@@ -6871,7 +6871,7 @@ fn indexed_type<'r>(
     builtins: &Builtins,
     ty: &Value<'r>,
 ) -> Result<Option<TypeConId>, CoreError> {
-    let Value::TypeCon(id, _) = force_at_with(cx, *ty, 0, Unfolding::Yes)? else {
+    let Value::TypeCon(id, _, ..) = force_at_with(cx, *ty, 0, Unfolding::Yes)? else {
         return Ok(None);
     };
     if builtins.type_con(Known::PreludeNatural) == Some(id)
@@ -6923,7 +6923,7 @@ fn same_former<'r>(cx: &Cx<'r>, one: &Value<'r>, other: &Value<'r>) -> Result<bo
     let one = force_at_with(cx, *one, 0, Unfolding::Yes)?;
     let other = force_at_with(cx, *other, 0, Unfolding::Yes)?;
     Ok(match (one, other) {
-        (Value::TypeCon(a, _), Value::TypeCon(b, _)) => a == b,
+        (Value::TypeCon(a, _, ..), Value::TypeCon(b, _, ..)) => a == b,
         (Value::TypeCon(..), _) | (_, Value::TypeCon(..)) => false,
         _ => true,
     })
@@ -6935,7 +6935,7 @@ fn sides_of_equation<'r>(
     ty: &Value<'r>,
 ) -> Result<Option<(Value<'r>, Value<'r>, Value<'r>)>, CoreError> {
     let builtins = *cx.signature().builtins();
-    let Value::TypeCon(id, args) = force_at_with(cx, *ty, 0, Unfolding::Yes)? else {
+    let Value::TypeCon(id, args, ..) = force_at_with(cx, *ty, 0, Unfolding::Yes)? else {
         return Ok(None);
     };
     if builtins.type_con(Known::PreludeEqual) != Some(id) {
@@ -6952,7 +6952,7 @@ fn sides_of_equation<'r>(
 fn names_of_fields<'r>(cx: &mut Cx<'r>, ty: &Value<'r>) -> Result<Option<Vec<Name>>, CoreError> {
     let telescope = match force_at_with(cx, *ty, 0, Unfolding::Yes)? {
         Value::TupleTy(closure, _) => closure.telescope,
-        Value::TypeCon(id, _) => {
+        Value::TypeCon(id, _, ..) => {
             let Some(decl) = cx.signature().type_con(id) else {
                 return Ok(None);
             };
@@ -7017,9 +7017,9 @@ fn numbers_equal<'r>(
     };
     let a = number(cx, left)?;
     let b = number(cx, right)?;
-    let of = cx.store_mut().add(Term::TypeCon(nat), Origin::CHECKER);
+    let of = cx.store_mut().add(Term::type_con(nat), Origin::CHECKER);
     let args = cx.store_mut().add_terms(&[of, a, b]);
-    let head = cx.store_mut().add(Term::TypeCon(eq), Origin::CHECKER);
+    let head = cx.store_mut().add(Term::type_con(eq), Origin::CHECKER);
     Ok(cx.store_mut().add(Term::App(head, args), Origin::CHECKER))
 }
 
@@ -7041,7 +7041,7 @@ fn numbers_differ<'r>(
 /// The keys `natural` takes, as terms.
 fn key_terms<'r>(cx: &mut Cx<'r>, keys: &[CtorId]) -> Vec<TermId> {
     keys.iter()
-        .map(|ctor| cx.store_mut().add(Term::Ctor(*ctor), Origin::CHECKER))
+        .map(|ctor| cx.store_mut().add(Term::ctor(*ctor), Origin::CHECKER))
         .collect()
 }
 
@@ -7364,7 +7364,7 @@ fn may_be_a_number<'r>(cx: &Cx<'r>, value: &Value<'r>) -> bool {
         | Value::Lam(..)
         | Value::Tuple(..)
         | Value::Integer(..) => false,
-        Value::Ctor(id, _) => {
+        Value::Ctor(id, _, ..) => {
             let builtins = cx.signature().builtins();
             cx.signature().ctor(*id).is_none_or(|decl| {
                 [
@@ -7412,7 +7412,7 @@ fn typed_sort<'r>(
 /// has none.
 fn arguments_of<'r>(value: &Value<'r>) -> Vec<Value<'r>> {
     let spine = match value {
-        Value::TypeCon(_, args) | Value::Ctor(_, args) | Value::Tuple(_, args) => {
+        Value::TypeCon(_, args, ..) | Value::Ctor(_, args, ..) | Value::Tuple(_, args) => {
             return args.to_vec();
         }
         Value::Rigid(_, spine) | Value::Unfold(_, spine, _) => spine,
@@ -7489,7 +7489,7 @@ pub(crate) fn is_nat<'r>(
     ty: &Value<'r>,
 ) -> Result<bool, CoreError> {
     Ok(match force_at_with(cx, *ty, 0, Unfolding::Yes)? {
-        Value::TypeCon(id, args) => {
+        Value::TypeCon(id, args, ..) => {
             builtins.type_con(Known::PreludeNatural) == Some(id) && args.is_empty()
         }
         _ => false,
@@ -8882,7 +8882,7 @@ fn lex_term<'r>(
         terms.push(quote(cx, scope.arity, arg, QuoteMode::Folded)?);
     }
     terms.extend_from_slice(fields);
-    let head = cx.store_mut().add(Term::Ctor(ctor), Origin::CHECKER);
+    let head = cx.store_mut().add(Term::ctor(ctor), Origin::CHECKER);
     let range = cx.store_mut().add_terms(&terms);
     Ok(cx.store_mut().add(Term::App(head, range), Origin::CHECKER))
 }
@@ -9369,7 +9369,7 @@ fn shape_of<'r>(cx: &Cx<'r>, ty: &Value<'r>, rec: u32) -> Result<Option<Shape<'r
         return Ok(Some(Shape::Holds));
     }
     match forced {
-        Value::TypeCon(id, args) => {
+        Value::TypeCon(id, args, ..) => {
             if builtins.type_con(Known::BytesValid) == Some(id)
                 && let [ty, bytes] = &args[..]
             {
@@ -10053,7 +10053,8 @@ impl<'r> Decide<'_, 'r> {
         ) else {
             return Ok(());
         };
-        let (Value::Ctor(one, left), Value::Ctor(two, right)) = (&built.left, &built.right) else {
+        let (Value::Ctor(one, left, ..), Value::Ctor(two, right, ..)) = (&built.left, &built.right)
+        else {
             return Ok(());
         };
         // Two equal classes have related values, not equal ones (`lang.md`
@@ -10069,7 +10070,7 @@ impl<'r> Decide<'_, 'r> {
         let indexed = indexed_type(cx, &builtins, &built.ty)?.is_some();
         if one != two && indexed {
             found.push((
-                Value::TypeCon(empty, cx.region().run(Vec::new())),
+                Value::type_con(empty, cx.region().run(Vec::new())),
                 proof,
                 "an equation between two constructors".to_string(),
             ));
@@ -10077,7 +10078,7 @@ impl<'r> Decide<'_, 'r> {
         }
         if one != two {
             // match proof { }: no constructor of `Equal` fits two constructors.
-            let motive = cx.store_mut().add(Term::TypeCon(empty), Origin::CHECKER);
+            let motive = cx.store_mut().add(Term::type_con(empty), Origin::CHECKER);
             let branches = cx.store_mut().add_branches(&[]);
             // A proof of `Equal` is taken apart by the type it is of
             // (`lang.md` 1.5).
@@ -10098,7 +10099,7 @@ impl<'r> Decide<'_, 'r> {
             });
             let term = cx.store_mut().add(Term::Match(id), Origin::CHECKER);
             found.push((
-                Value::TypeCon(empty, cx.region().run(Vec::new())),
+                Value::type_con(empty, cx.region().run(Vec::new())),
                 term,
                 "an equation between two constructors".to_string(),
             ));
@@ -10192,7 +10193,7 @@ impl<'r> Decide<'_, 'r> {
                 cx,
                 &built.ty,
                 &Value::var(depth),
-                &Value::Ctor(*one, cx.region().run(taken_apart)),
+                &Value::ctor(*one, cx.region().run(taken_apart)),
             );
             let says = quote(cx, inside, &says, QuoteMode::Folded)?;
             let hypotheses =
@@ -10486,7 +10487,7 @@ fn no_branch<'r>(
     // A claim is taken apart by the type it is of (`lang.md` 1.5).
     let of = match empty {
         Some(id) if cx.signature().type_con(id).is_some_and(|decl| decl.claim) => {
-            Some(cx.store_mut().add(Term::TypeCon(id), Origin::CHECKER))
+            Some(cx.store_mut().add(Term::type_con(id), Origin::CHECKER))
         }
         _ => None,
     };
@@ -10534,7 +10535,7 @@ fn constructed_type<'r>(
     builtins: &Builtins,
     ty: &Value<'r>,
 ) -> Result<Option<TypeConId>, CoreError> {
-    let Value::TypeCon(id, _) = force_at_with(cx, *ty, 0, Unfolding::Yes)? else {
+    let Value::TypeCon(id, _, ..) = force_at_with(cx, *ty, 0, Unfolding::Yes)? else {
         return Ok(None);
     };
     if builtins.type_con(Known::PreludeNatural) == Some(id)
@@ -10746,7 +10747,7 @@ fn differing<'r>(
             }
         }
     };
-    let Value::TypeCon(eq, sides) = force_at_with(cx, inner, 0, Unfolding::Yes)? else {
+    let Value::TypeCon(eq, sides, ..) = force_at_with(cx, inner, 0, Unfolding::Yes)? else {
         return Ok(None);
     };
     if builtins.type_con(Known::PreludeEqual) != Some(eq) {
@@ -10829,11 +10830,11 @@ impl<'r> OpenTag<'r> {
         let identity: Vec<Value<'r>> = (0..depth.0).map(|at| Value::var(Lvl(at))).collect();
         let env = Env::empty().extend(cx.region(), identity);
         let decided_value = eval_at(cx, &env, decision, 0)?;
-        let decision_ty = Value::TypeCon(decision_type, cx.region().run(vec![said]));
+        let decision_ty = Value::type_con(decision_type, cx.region().run(vec![said]));
         let taken_as = |cx: &mut Cx<'r>,
                         ctor: CtorId|
          -> Result<lus_core::ids::TelescopeId, CoreError> {
-            let built = Value::Ctor(ctor, cx.region().run(vec![said, Value::var(field)]));
+            let built = Value::ctor(ctor, cx.region().run(vec![said, Value::var(field)]));
             let says = equation(cx, &decision_ty, &decided_value, &built);
             let says = quote(cx, Lvl(field.0.saturating_add(1)), &says, QuoteMode::Folded)?;
             Ok(cx
@@ -10845,7 +10846,7 @@ impl<'r> OpenTag<'r> {
         let refl_depth = Lvl(body_depth.0.saturating_add(1));
         let proved = Self::weakened(cx, self.proofs[i], base, by(refl_depth))?;
         let none = cx.store_mut().add_names(&[]);
-        let reflexive = Value::Ctor(
+        let reflexive = Value::ctor(
             refl,
             cx.region().run(vec![self.t_ty, Value::var(self.level)]),
         );
@@ -10994,7 +10995,7 @@ fn tag_variable<'r>(cx: &Cx<'r>, bytes: &Value<'r>, byte: u64) -> Result<Option<
     let mut at = *bytes;
     let mut left = byte;
     let content = loop {
-        let Value::Ctor(id, args) = force_at_with(cx, at, 0, Unfolding::Yes)? else {
+        let Value::Ctor(id, args, ..) = force_at_with(cx, at, 0, Unfolding::Yes)? else {
             return Ok(None);
         };
         let ([_, head, tail], true) = (args.as_ref(), id == prepend) else {
@@ -11006,7 +11007,7 @@ fn tag_variable<'r>(cx: &Cx<'r>, bytes: &Value<'r>, byte: u64) -> Result<Option<
         left = left.saturating_sub(1);
         at = *tail;
     };
-    let Value::Ctor(id, args) = force_at_with(cx, content, 0, Unfolding::Yes)? else {
+    let Value::Ctor(id, args, ..) = force_at_with(cx, content, 0, Unfolding::Yes)? else {
         return Ok(None);
     };
     let ([_, inner], true) = (args.as_ref(), id == initialized) else {

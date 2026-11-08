@@ -965,7 +965,7 @@ fn a_definition_of_a_branch_holds_inside_it_and_not_outside() {
     // In the branch for `successor(k)`, the variable `n` is `successor(k)`
     // (`lang.md` 2.6). `n` is level 0 and `k` is level 1.
     let n = Value::var(Lvl(0));
-    let successor = Value::Ctor(run.p.succ, args(&region, vec![Value::var(Lvl(1))]));
+    let successor = Value::ctor(run.p.succ, args(&region, vec![Value::var(Lvl(1))]));
     assert_eq!(run.both_ways(2, &n, &successor), "different");
 
     run.cx.push_def(Lvl(0), successor);
@@ -987,13 +987,13 @@ fn a_closed_number_is_the_constructors_it_stands_for() {
     // A number past 2^64, which no chain of `successor` could be written out.
     let huge = big(u64::MAX) + 5u32;
     let before = Value::Nat(region.nat(&huge - 1u32));
-    let chain = Value::Ctor(succ, args(&region, vec![before]));
+    let chain = Value::ctor(succ, args(&region, vec![before]));
     assert_eq!(
         run.both_ways(0, &Value::Nat(region.nat(huge.clone())), &chain),
         "equal"
     );
 
-    let smaller = Value::Ctor(
+    let smaller = Value::ctor(
         succ,
         args(&region, vec![Value::Nat(region.nat(&huge - 2u32))]),
     );
@@ -1003,7 +1003,7 @@ fn a_closed_number_is_the_constructors_it_stands_for() {
     );
 
     // Zero on both sides, and zero against a `successor`.
-    let nothing = Value::Ctor(zero, args(&region, Vec::new()));
+    let nothing = Value::ctor(zero, args(&region, Vec::new()));
     assert_eq!(
         run.both_ways(0, &Value::Nat(region.nat(big(0))), &nothing),
         "equal"
@@ -1012,14 +1012,14 @@ fn a_closed_number_is_the_constructors_it_stands_for() {
         run.both_ways(0, &Value::Nat(region.nat(big(1))), &nothing),
         "different"
     );
-    let one = Value::Ctor(succ, args(&region, vec![nothing]));
+    let one = Value::ctor(succ, args(&region, vec![nothing]));
     assert_eq!(
         run.both_ways(0, &Value::Nat(region.nat(big(0))), &one),
         "different"
     );
 
     // `successor` of a variable is a number only once the variable is one.
-    let stuck = Value::Ctor(succ, args(&region, vec![Value::var(Lvl(0))]));
+    let stuck = Value::ctor(succ, args(&region, vec![Value::var(Lvl(0))]));
     assert_eq!(
         run.both_ways(1, &Value::Nat(region.nat(big(3))), &stuck),
         "different"
@@ -1134,7 +1134,7 @@ fn two_calls_on_one_variable() {
     let head = p.b.global(p.add);
     let mut run = Run::of(p, &region);
     let head = run.value(head, 0);
-    let ty = Value::TypeCon(run.p.nat, args(&region, Vec::new()));
+    let ty = Value::type_con(run.p.nat, args(&region, Vec::new()));
     let meta = run
         .cx
         .metas_mut()
@@ -1219,7 +1219,7 @@ fn a_meta_the_handler_does_not_solve_is_stuck_and_one_it_solves_is_equal() {
     let p = Prelude::new(true);
     let nat_ty = p.nat_ty;
     let mut run = Run::of(p, &region);
-    let ty = Value::TypeCon(run.p.nat, args(&region, Vec::new()));
+    let ty = Value::type_con(run.p.nat, args(&region, Vec::new()));
     let meta = run
         .cx
         .metas_mut()
@@ -1270,7 +1270,7 @@ fn the_same_meta_with_the_same_spine_needs_no_handler() {
     let region = Region::new();
     let p = Prelude::new(true);
     let mut run = Run::of(p, &region);
-    let ty = Value::TypeCon(run.p.nat, args(&region, Vec::new()));
+    let ty = Value::type_con(run.p.nat, args(&region, Vec::new()));
     let meta = run
         .cx
         .metas_mut()
@@ -1315,7 +1315,7 @@ fn two_calls_that_unfold_to_the_same_meta_compare_the_meta_with_itself() {
     let (one, other) = (p.b.global(one), p.b.global(other));
     let mut run = Run::of(p, &region);
     let (one, other) = (run.value(one, 0), run.value(other, 0));
-    let ty = Value::TypeCon(run.p.nat, args(&region, Vec::new()));
+    let ty = Value::type_con(run.p.nat, args(&region, Vec::new()));
     let meta = run
         .cx
         .metas_mut()
@@ -1358,7 +1358,7 @@ fn a_difference_in_a_later_argument_wins_over_a_meta_in_an_earlier_one() {
     let region = Region::new();
     let p = Prelude::new(true);
     let mut run = Run::of(p, &region);
-    let ty = Value::TypeCon(run.p.nat, args(&region, Vec::new()));
+    let ty = Value::type_con(run.p.nat, args(&region, Vec::new()));
     let meta = run
         .cx
         .metas_mut()
@@ -1396,7 +1396,7 @@ fn a_later_argument_is_solved_although_an_earlier_one_was_stuck() {
     let p = Prelude::new(true);
     let nat_ty = p.nat_ty;
     let mut run = Run::of(p, &region);
-    let ty = Value::TypeCon(run.p.nat, args(&region, Vec::new()));
+    let ty = Value::type_con(run.p.nat, args(&region, Vec::new()));
     let first = run
         .cx
         .metas_mut()
@@ -1449,7 +1449,7 @@ fn the_probe_of_one_meta_against_itself_commits_nothing() {
     let region = Region::new();
     let p = Prelude::new(true);
     let mut run = Run::of(p, &region);
-    let ty = Value::TypeCon(run.p.nat, args(&region, Vec::new()));
+    let ty = Value::type_con(run.p.nat, args(&region, Vec::new()));
     let outer = run
         .cx
         .metas_mut()
@@ -1601,7 +1601,7 @@ fn an_answer_that_is_not_equal_records_no_level_equality() {
     let level_a = p.b.level();
     let level_b = p.b.level();
     let mut run = Run::of(p, &region);
-    let ty = Value::TypeCon(run.p.nat, args(&region, Vec::new()));
+    let ty = Value::type_con(run.p.nat, args(&region, Vec::new()));
     let meta = run
         .cx
         .metas_mut()
@@ -1611,7 +1611,7 @@ fn an_answer_that_is_not_equal_records_no_level_equality() {
     // `pair(Type_a, Type_a, Type_b, y)`: the third argument gathers `a = b`
     // and the fourth settles the answer.
     let of = |third, fourth| {
-        Value::Ctor(
+        Value::ctor(
             pair,
             args(
                 &region,
@@ -1874,9 +1874,9 @@ fn a_comparison_that_goes_too_deep_stops() {
         let mut run = Run::of(p, &region);
         let (zero, succ) = (run.p.zero, run.p.succ);
         let deep = |count: u32| {
-            let mut value = Value::Ctor(zero, args(&region, Vec::new()));
+            let mut value = Value::ctor(zero, args(&region, Vec::new()));
             for _ in 0..count {
-                value = Value::Ctor(succ, args(&region, vec![value]));
+                value = Value::ctor(succ, args(&region, vec![value]));
             }
             value
         };

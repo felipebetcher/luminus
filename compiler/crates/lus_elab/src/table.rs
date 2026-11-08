@@ -191,7 +191,7 @@ pub(crate) fn settle<'r>(ctx: &mut Ctx<'_, 'r>) -> Elab<'r, ()> {
 /// The trait of the table a type is, with the argument it is applied to.
 fn trait_of<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<(Trait, Value<'r>)>> {
     let builtins = *ctx.cx().signature().builtins();
-    let Value::TypeCon(id, args) = ctx.force(ty)? else {
+    let Value::TypeCon(id, args, ..) = ctx.force(ty)? else {
         return Ok(None);
     };
     let Some(wanted) = TRAITS

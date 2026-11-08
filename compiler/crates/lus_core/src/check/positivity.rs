@@ -512,9 +512,9 @@ impl<'r> Run<'_, 'r> {
         };
         match &value {
             // Rule 2.
-            Value::TypeCon(id, args) if self.look.has_type(*id) => self.in_self(*id, args, at),
+            Value::TypeCon(id, args, ..) if self.look.has_type(*id) => self.in_self(*id, args, at),
             // Rule 5.
-            Value::TypeCon(id, args) => self.in_former(*id, args, at),
+            Value::TypeCon(id, args, ..) => self.in_former(*id, args, at),
             // Rule 3.
             Value::Pi(closure, _) => self.in_function(closure, at),
             // Rule 4.
@@ -1072,13 +1072,13 @@ impl<'r> Run<'_, 'r> {
         let at = at.deeper()?;
         let value = force_at_with(self.cx, value, at.depth, Unfolding::No)?;
         match value {
-            Value::TypeCon(id, args) => {
+            Value::TypeCon(id, args, ..) => {
                 if self.look.has_type(id) {
                     return Ok(Some(Hit::Type(id)));
                 }
                 self.occurs_in_all(&args, at)
             }
-            Value::Ctor(id, args) => {
+            Value::Ctor(id, args, ..) => {
                 // Where nothing being defined may stand, a value of a type of
                 // the group may not either (rule 8).
                 if self.strict.is_some() {
@@ -1380,7 +1380,7 @@ impl<'r> Run<'_, 'r> {
             }
             let node = store.term(at).ok_or(CoreError::BadId)?;
             match node {
-                Term::TypeCon(former) if self.look.has_type(former) => names_one = true,
+                Term::TypeCon(former, ..) if self.look.has_type(former) => names_one = true,
                 Term::Meta(_) => names_one = true,
                 Term::Global(other, ..) => named.push(other),
                 _ => {}

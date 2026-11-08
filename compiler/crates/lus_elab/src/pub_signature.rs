@@ -185,7 +185,7 @@ impl Mentioned {
                         self.globals.push(global);
                     }
                 }
-                Term::TypeCon(type_con) => {
+                Term::TypeCon(type_con, ..) => {
                     if self.seen_types.insert(type_con) {
                         self.types.push(type_con);
                     }

@@ -437,7 +437,7 @@ fn field_facts<S: Terms>(
     let ty = whnf(kernel, ty)?;
     let telescope = match ty.kind() {
         ValueKind::TupleTy(telescope, _) => telescope.clone(),
-        ValueKind::TypeCon(type_con, args) => {
+        ValueKind::TypeCon(type_con, args, ..) => {
             let store = kernel.store;
             // The value of a class is read by a `match` alone (`lang.md` 2.6).
             let quotient =
@@ -604,7 +604,7 @@ fn negation<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<Option<V
 /// constructor is not that goal.
 fn is_empty<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool, Refusal> {
     let normal = whnf(kernel, ty)?;
-    let ValueKind::TypeCon(id, args) = normal.kind() else {
+    let ValueKind::TypeCon(id, args, ..) = normal.kind() else {
         return Ok(false);
     };
     if !args.is_empty() {
@@ -716,7 +716,7 @@ pub(crate) fn natural_at_most<S: Terms>(
         && let Some(succ) = succ
     {
         // `NaturalLess(a, b)` is `NaturalLessOrEqual(.Successor(a), b)`.
-        let above = Value::new(ValueKind::Ctor(succ, few![a.clone()]));
+        let above = Value::new(ValueKind::ctor(succ, few![a.clone()]));
         Some((above, b.clone()))
     } else {
         None
@@ -1737,7 +1737,7 @@ fn read_proposition<S: Terms>(
                         Some(Prop::Le(a.clone(), b.clone()))
                     }
                     [a, b] => succ.map(|succ| {
-                        let above = Value::new(ValueKind::Ctor(succ, few![a.clone()]));
+                        let above = Value::new(ValueKind::ctor(succ, few![a.clone()]));
                         Prop::Le(above, b.clone())
                     }),
                     _ => None,
@@ -1745,22 +1745,22 @@ fn read_proposition<S: Terms>(
                 _ => None,
             }
         }
-        ValueKind::TypeCon(id, args) if Some(*id) == builtins.type_con(Known::PreludeEqual) => {
+        ValueKind::TypeCon(id, args, ..) if Some(*id) == builtins.type_con(Known::PreludeEqual) => {
             match args.as_slice() {
                 [of, a, b] => {
                     let of = whnf(kernel, of)?;
                     match of.kind() {
-                        ValueKind::TypeCon(nat, _)
+                        ValueKind::TypeCon(nat, _, ..)
                             if Some(*nat) == builtins.type_con(Known::PreludeNatural) =>
                         {
                             Some(Prop::Eq(a.clone(), b.clone()))
                         }
-                        ValueKind::TypeCon(int, _)
+                        ValueKind::TypeCon(int, _, ..)
                             if Some(*int) == builtins.type_con(Known::PreludeInteger) =>
                         {
                             Some(Prop::IntEq(a.clone(), b.clone()))
                         }
-                        ValueKind::TypeCon(part, args)
+                        ValueKind::TypeCon(part, args, ..)
                             if Some(*part) == builtins.type_con(Known::MemoryPart)
                                 && args.is_empty() =>
                         {
@@ -2141,7 +2141,7 @@ impl Translation {
             ValueKind::Nat(number) => return Ok(Lin::constant(BigInt::from(number.clone()))),
             // A chain of `.Successor` is one number added, read in a loop: the
             // closed length of a long list is a chain as long as the list.
-            ValueKind::Ctor(id, args)
+            ValueKind::Ctor(id, args, ..)
                 if Some(*id) == builtins.ctor(Known::PreludeNaturalSuccessor) =>
             {
                 if let [pred] = args.as_slice() {
@@ -2162,7 +2162,7 @@ impl Translation {
                         crate::eval::step(kernel, Origin::CHECKER)?;
                         let next = whnf_to(kernel, &pred, &heads)?;
                         match next.kind() {
-                            ValueKind::Ctor(id, args)
+                            ValueKind::Ctor(id, args, ..)
                                 if Some(*id) == builtins.ctor(Known::PreludeNaturalSuccessor) =>
                             {
                                 match args.as_slice() {
@@ -2179,7 +2179,7 @@ impl Translation {
                     return Ok(self.term(kernel, &pred)?.shifted(count));
                 }
             }
-            ValueKind::Ctor(id, args)
+            ValueKind::Ctor(id, args, ..)
                 if Some(*id) == builtins.ctor(Known::PreludeNaturalZero) && args.is_empty() =>
             {
                 return Ok(Lin::default());
@@ -2302,7 +2302,7 @@ impl Translation {
         let builtins = lus_core::signature::Signature::builtins(kernel.signature);
         match normal.kind() {
             ValueKind::Nat(_) => self.term(kernel, normal),
-            ValueKind::Ctor(id, args)
+            ValueKind::Ctor(id, args, ..)
                 if (Some(*id) == builtins.ctor(Known::PreludeNaturalSuccessor)
                     && args.len() == 1)
                     || (Some(*id) == builtins.ctor(Known::PreludeNaturalZero)
@@ -2678,7 +2678,7 @@ impl Translation {
         value: &Value,
     ) -> Result<Option<Lin>, Refusal> {
         let builtins = lus_core::signature::Signature::builtins(kernel.signature);
-        let ValueKind::Ctor(id, args) = value.kind() else {
+        let ValueKind::Ctor(id, args, ..) = value.kind() else {
             return Ok(None);
         };
         let [field] = args.as_slice() else {
@@ -3306,7 +3306,9 @@ fn read_number<S: Terms>(
         whnf_to(kernel, value, &heads)?
     };
     match normal.kind() {
-        ValueKind::Ctor(id, args) if Some(*id) == builtins.ctor(Known::PreludeNaturalSuccessor) => {
+        ValueKind::Ctor(id, args, ..)
+            if Some(*id) == builtins.ctor(Known::PreludeNaturalSuccessor) =>
+        {
             match args.as_slice() {
                 [pred] => Ok(number(kernel, cx, pred)?.map(|pred| pred + 1u32)),
                 _ => Ok(None),
@@ -3365,7 +3367,7 @@ fn closed_int<S: Terms>(
 ) -> Result<Option<BigInt>, Refusal> {
     let builtins = lus_core::signature::Signature::builtins(kernel.signature);
     let normal = whnf(kernel, value)?;
-    let ValueKind::Ctor(id, args) = normal.kind() else {
+    let ValueKind::Ctor(id, args, ..) = normal.kind() else {
         return Ok(None);
     };
     let [field] = args.as_slice() else {

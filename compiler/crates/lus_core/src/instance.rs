@@ -38,6 +38,10 @@ pub struct Scheme {
     pub edges: Vec<(LevelId, LevelId, bool)>,
     /// How a mention stands at levels of its own.
     pub mention: Mention,
+    /// The own levels a field or a result of a constructor names, of a
+    /// `type`: two mentions of it are one type where these are one
+    /// (`lang.md` 1.4). Sorted; empty for any other declaration.
+    pub kept: Vec<LevelId>,
 }
 
 /// How a mention of a global with a scheme stands at levels of its own
@@ -184,6 +188,7 @@ pub fn scheme(
     Scheme {
         own,
         mention,
+        kept: Vec::new(),
         edges: found
             .into_iter()
             .map(|((from, to), strict)| (from, to, strict))
@@ -245,6 +250,44 @@ pub fn mention(
         }
     }
     Ok(levels)
+}
+
+/// The renaming a mention of a former of scheme `scheme` stands at
+/// (`lang.md` 1.4): each own level at the level its instance `written`
+/// gives it, or, where it writes none, as the checker writes a former, a new
+/// level under the scheme for each own level no field names and the others
+/// as they are.
+///
+/// # Cost
+///
+/// One pass over the own levels, and with no instance written one new level
+/// for each that no field names and one constraint for each edge.
+pub fn former_mention(
+    graph: &mut LevelGraph,
+    scheme: &Scheme,
+    written: &[LevelId],
+    origin: crate::ids::Origin,
+) -> Result<BTreeMap<LevelId, LevelId>, CoreError> {
+    if !written.is_empty() {
+        return Ok(scheme
+            .own
+            .iter()
+            .copied()
+            .zip(written.iter().copied())
+            .collect());
+    }
+    let free = Scheme {
+        own: scheme
+            .own
+            .iter()
+            .copied()
+            .filter(|level| scheme.kept.binary_search(level).is_err())
+            .collect(),
+        edges: scheme.edges.clone(),
+        mention: scheme.mention,
+        kept: Vec::new(),
+    };
+    mention(graph, &free, origin)
 }
 
 /// The terms of the statement of the former `id` that name its levels: its

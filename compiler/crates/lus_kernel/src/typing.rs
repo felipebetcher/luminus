@@ -27,7 +27,7 @@ use lus_core::term::{Binder, FixKind, Form, PiClass, Range, SortClass, Term, Unf
 
 use crate::eval::{self, binder_type, binders, enter, eval, leave, open, whnf, whnf_term};
 use crate::fx::{FxMap, FxSet};
-use crate::level::{Declared, Level};
+use crate::level::Level;
 use crate::matching;
 use crate::strict;
 use crate::value::Few;
@@ -899,7 +899,7 @@ pub(crate) fn checked_type<S: Terms>(
             let fun_ty = match store.term(fun) {
                 // A bare constructor or type former is typed without a
                 // check of anything.
-                Some(Term::Ctor(_) | Term::TypeCon(_)) => type_of(kernel, cx, fun)?,
+                Some(Term::Ctor(_, ..) | Term::TypeCon(_, ..)) => type_of(kernel, cx, fun)?,
                 _ => checked_type(kernel, cx, fun)?,
             };
             // A proof of an equality of functions is called as the
@@ -913,7 +913,7 @@ pub(crate) fn checked_type<S: Terms>(
                 values.push(eval(kernel, &env, arg)?);
             }
             let made = open(kernel, closure, &values, at)?;
-            if let Some(Term::Ctor(ctor)) = store.term(fun) {
+            if let Some(Term::Ctor(ctor, ..)) = store.term(fun) {
                 made_where_seen(kernel, cx, ctor, &made, at)?;
             }
             Ok(made)
@@ -1027,9 +1027,16 @@ fn type_of_term<S: Terms>(
             ending::mention_in(kernel, cx, id, at)?;
             global_type(kernel, id, written, at)
         }
-        Term::TypeCon(id) => type_con_type(kernel, id, at),
-        Term::Ctor(id) => {
-            let ty = ctor_type(kernel, id, at)?;
+        Term::TypeCon(id, written) => {
+            let instance = eval::former_instance_at(kernel, &Env::new(), id, written, at)?;
+            type_con_type(kernel, id, &instance, at)
+        }
+        Term::Ctor(id, written) => {
+            let Some(former) = kernel.signature.ctor(id).map(|decl| decl.type_con) else {
+                return Err(kernel.refuse(at, Why::Malformed));
+            };
+            let instance = eval::former_instance_at(kernel, &Env::new(), former, written, at)?;
+            let ty = ctor_type(kernel, id, &instance, at)?;
             // A constructor of no parameter and no field is a value as it
             // stands.
             if !matches!(ty.kind(), ValueKind::Pi(..)) {
@@ -1077,7 +1084,7 @@ fn type_of_term<S: Terms>(
         Term::Lam(telescope, body) => lam_type(kernel, cx, telescope, body, at),
         Term::App(fun, args) => {
             let made = app_type(kernel, cx, fun, args, at)?;
-            if let Some(Term::Ctor(ctor)) = kernel.store.term(fun) {
+            if let Some(Term::Ctor(ctor, ..)) = kernel.store.term(fun) {
                 made_where_seen(kernel, cx, ctor, &made, at)?;
             }
             Ok(made)
@@ -1100,7 +1107,7 @@ fn type_of_term<S: Terms>(
         Term::Match(id) => match_type(kernel, cx, id, at),
         Term::Fix(id) => fix_type(kernel, cx, id, at),
         Term::Nat(_) => match kernel.signature.builtins().type_con(Known::PreludeNatural) {
-            Some(nat) => Ok(Value::new(ValueKind::TypeCon(nat, Few::new()))),
+            Some(nat) => Ok(Value::new(ValueKind::type_con(nat, Few::new()))),
             None => Err(kernel.refuse(at, Why::Malformed)),
         },
         Term::Integer(ty, bits) => integer_type(kernel, ty, bits, at),
@@ -1601,7 +1608,7 @@ fn ap_type<S: Terms>(
         eval(kernel, cx.env(), left)?,
         eval(kernel, cx.env(), right)?,
     );
-    let owed = Value::new(ValueKind::TypeCon(
+    let owed = Value::new(ValueKind::type_con(
         eq_former,
         [of, left.clone(), right.clone()].into_iter().collect(),
     ));
@@ -1609,7 +1616,7 @@ fn ap_type<S: Terms>(
     let family = eval(kernel, cx.env(), family)?;
     let at_left = eval::apply(kernel, &family, vec![left], at)?;
     let at_right = eval::apply(kernel, &family, vec![right], at)?;
-    Ok(Value::new(ValueKind::TypeCon(
+    Ok(Value::new(ValueKind::type_con(
         eq_former,
         [sort, at_left, at_right].into_iter().collect(),
     )))
@@ -1636,7 +1643,7 @@ fn cast_type<S: Terms>(
     let from = eval(kernel, cx.env(), parts.from)?;
     let to = eval(kernel, cx.env(), parts.to)?;
     let sort = Value::new(ValueKind::Sort(level, SortClass::Any));
-    let owed = Value::new(ValueKind::TypeCon(
+    let owed = Value::new(ValueKind::type_con(
         eq,
         [sort, from.clone(), to.clone()].into_iter().collect(),
     ));
@@ -2000,6 +2007,7 @@ pub(crate) fn global_type<S: Terms>(
 fn type_con_type<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     id: TypeConId,
+    instance: &crate::value::Instance,
     at: Origin,
 ) -> Result<Value, Refusal> {
     let Some(decl) = kernel.signature.type_con(id) else {
@@ -2007,7 +2015,7 @@ fn type_con_type<S: Terms>(
     };
     let (params, indices, level) = (decl.params, decl.indices, decl.level);
     let count = kernel.store.telescope_len(params) + kernel.store.telescope_len(indices);
-    let env = eval::mention(kernel, Declared::Former(id), at).unwrap_or_default();
+    let (env, _) = eval::former_at(kernel, id, instance, at)?;
     let node = match env.level(level) {
         Some(node) => node,
         None => kernel.levels.of_core(level),
@@ -2069,6 +2077,7 @@ fn made_where_seen<S: Terms>(
 fn ctor_type<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     id: CtorId,
+    instance: &crate::value::Instance,
     at: Origin,
 ) -> Result<Value, Refusal> {
     let store = kernel.store;
@@ -2085,13 +2094,13 @@ fn ctor_type<S: Terms>(
     let vars: Vec<Value> = (0..count)
         .map(|at| Value::var(Lvl(first.0.saturating_add(at))))
         .collect();
-    let root = eval::mention(kernel, Declared::Former(decl.type_con), at).unwrap_or_default();
+    let (root, instance) = eval::former_at(kernel, decl.type_con, instance, at)?;
     let env = root.extend(&vars);
     let mut args: Vec<Value> = vars.iter().take(params as usize).cloned().collect();
     for &index in store.terms(decl.result_indices) {
         args.push(eval(kernel, &env, index)?);
     }
-    let result = Value::new(ValueKind::TypeCon(decl.type_con, args.into()));
+    let result = Value::new(ValueKind::TypeCon(decl.type_con, args.into(), instance));
     if count == 0 {
         return Ok(result);
     }
@@ -2362,8 +2371,9 @@ fn path_type<S: Terms>(
         let normal = whnf(kernel, &ty)?;
         let telescope = match normal.kind() {
             ValueKind::TupleTy(telescope, _) => telescope.clone(),
-            ValueKind::TypeCon(id, args) => {
+            ValueKind::TypeCon(id, args, instance) => {
                 let store = kernel.store;
+                let base = eval::former_env(kernel, *id, instance);
                 let Some(decl) = kernel.signature.type_con(*id) else {
                     return Ok(None);
                 };
@@ -2377,7 +2387,7 @@ fn path_type<S: Terms>(
                 ) else {
                     return Ok(None);
                 };
-                Telescope::of_term(Env::new().extend(params), fields)
+                Telescope::of_term(base.extend(params), fields)
             }
             _ => return Ok(None),
         };
@@ -2512,8 +2522,9 @@ fn fields_of_local<S: Terms>(
     let normal = whnf(kernel, ty)?;
     let telescope = match normal.kind() {
         ValueKind::TupleTy(telescope, _) => telescope.clone(),
-        ValueKind::TypeCon(id, args) => {
+        ValueKind::TypeCon(id, args, instance) => {
             let store = kernel.store;
+            let base = eval::former_env(kernel, *id, instance);
             let Some(decl) = kernel.signature.type_con(*id) else {
                 return Ok(());
             };
@@ -2527,7 +2538,7 @@ fn fields_of_local<S: Terms>(
             let Some(fields) = kernel.signature.ctor(only).map(|data| data.fields) else {
                 return Ok(());
             };
-            Telescope::of_term(Env::new().extend(params), fields)
+            Telescope::of_term(base.extend(params), fields)
         }
         _ => return Ok(()),
     };
@@ -2784,8 +2795,8 @@ fn app_type<S: Terms>(
         return Err(kernel.refuse(at, Why::Arity));
     }
     let callee = match store.term(fun) {
-        Some(Term::Ctor(_)) => Callee::Builds,
-        Some(Term::TypeCon(_) | Term::Decided(_)) => Callee::Other,
+        Some(Term::Ctor(_, ..)) => Callee::Builds,
+        Some(Term::TypeCon(_, ..) | Term::Decided(_)) => Callee::Other,
         _ => Callee::Function,
     };
     // The kind of the function called. A tracked one is written so. Whether
@@ -2840,7 +2851,7 @@ fn app_type<S: Terms>(
         // these is a mention (`lang.md` 2.8).
         let held = match store.term(arg) {
             Some(Term::Global(id, written))
-                if (matches!(store.term(fun), Some(Term::Ctor(_)))
+                if (matches!(store.term(fun), Some(Term::Ctor(_, ..)))
                     && ending::held_name(kernel, cx, fun, number, id))
                     || ((ending::forms_a_type(store, kernel.signature, fun)
                         || (binder.key && cx.position() == Position::Runtime))
@@ -3638,8 +3649,8 @@ pub fn is_value_form<S: Terms>(
             | Term::Str(_)
             | Term::Lam(..)
             | Term::Global(..)
-            | Term::Ctor(_)
-            | Term::TypeCon(_)
+            | Term::Ctor(_, ..)
+            | Term::TypeCon(_, ..)
             | Term::Sort(..)
             | Term::Pi(..)
             | Term::TupleTy(..) => {}
@@ -3685,7 +3696,7 @@ pub fn is_value_form<S: Terms>(
                 let args = store.terms(args);
                 match store.term(head) {
                     // A type former applied is a type.
-                    Some(Term::TypeCon(_)) => {}
+                    Some(Term::TypeCon(_, ..)) => {}
                     // A call of a function the checker runs, at value forms,
                     // stands for the value it computes: a value that holds a
                     // lambda is written so, since the lambda is code
@@ -3693,7 +3704,7 @@ pub fn is_value_form<S: Terms>(
                     Some(Term::Global(global, ..)) if kernel.signature.runs_in_checker(global) => {
                         todo.extend(args.iter().map(|&arg| (arg, depth)));
                     }
-                    Some(Term::Ctor(ctor)) => {
+                    Some(Term::Ctor(ctor, ..)) => {
                         let Some((params, fields)) = eval::ctor_shape(kernel, ctor) else {
                             return Err(kernel.refuse_at(at, Why::Malformed));
                         };
@@ -3894,7 +3905,7 @@ fn proj_field_type<S: Terms>(
             let earlier = earlier(kernel)?;
             binder_type(kernel, telescope, binder, &earlier)
         }
-        ValueKind::TypeCon(id, args) => {
+        ValueKind::TypeCon(id, args, ..) => {
             let (fields, env) = record_fields(kernel, *id, args, at)?;
             let Some(binder) = fields.get(field as usize) else {
                 return Err(kernel.refuse(at, Why::Malformed));
@@ -4006,7 +4017,7 @@ fn integer_type<S: Terms>(
     ) else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
-    let key = |ctor| Value::new(ValueKind::Ctor(ctor, Few::new()));
+    let key = |ctor| Value::new(ValueKind::ctor(ctor, Few::new()));
     let keys = vec![key(sign), key(width)];
     Ok(Value::new(ValueKind::Global(
         integer,

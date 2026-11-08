@@ -384,7 +384,7 @@ fn states<'r>(ctx: &mut Ctx<'_, 'r>, head: &Head) -> Elab<'r, Vec<(Kind, TermId)
         };
         // `length` takes the type of the items first, which the core writes
         // as it writes every implicit argument (`lang.md` 2.3).
-        if let Value::TypeCon(id, args) = ctx.force(&local.ty)?
+        if let Value::TypeCon(id, args, ..) = ctx.force(&local.ty)?
             && id == list
             && let [item] = &args[..]
         {
@@ -423,7 +423,7 @@ fn width<'r>(ctx: &mut Ctx<'_, 'r>, lower: ExprId, upper: ExprId) -> Option<Term
 fn number<'r>(ctx: &mut Ctx<'_, 'r>, nat: GlobalId, keys: &[CtorId], x: TermId) -> TermId {
     let mut args: Vec<TermId> = keys
         .iter()
-        .map(|ctor| ctx.add(Term::Ctor(*ctor), Origin::CHECKER))
+        .map(|ctor| ctx.add(Term::ctor(*ctor), Origin::CHECKER))
         .collect();
     args.push(x);
     call(ctx, nat, &args)

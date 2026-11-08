@@ -340,7 +340,7 @@ pub fn with_nat(ctx: &mut Ctx, zero: Symbol, succ: Symbol) {
             .ok()
     });
     let sort = ctx.add(Term::Sort(level, SortClass::Any), Origin::CHECKER);
-    let body = ctx.add(Term::TypeCon(type_con), Origin::CHECKER);
+    let body = ctx.add(Term::type_con(type_con), Origin::CHECKER);
     ctx.declare_global(
         Some(item),
         GlobalDecl::new(name, sort, Some(body), Unfold::Transparent, GlobalKind::Def),
@@ -414,7 +414,7 @@ pub fn with_unit(ctx: &mut Ctx, unit: Symbol) {
         })
         .ok();
     let sort = ctx.add(Term::Sort(level, SortClass::Any), Origin::CHECKER);
-    let body = ctx.add(Term::TypeCon(type_con), Origin::CHECKER);
+    let body = ctx.add(Term::type_con(type_con), Origin::CHECKER);
     ctx.declare_global(
         Some(item),
         GlobalDecl::new(name, sort, Some(body), Unfold::Transparent, GlobalKind::Def),
@@ -446,7 +446,7 @@ fn nat_fields(ctx: &mut Ctx, text: &str, type_con: TypeConId) -> TelescopeId {
         return ctx.cx_mut().store_mut().add_telescope(&[]);
     }
     let name = ctx.made_name("predecessor");
-    let ty = ctx.add(Term::TypeCon(type_con), Origin::CHECKER);
+    let ty = ctx.add(Term::type_con(type_con), Origin::CHECKER);
     ctx.cx_mut().store_mut().add_telescope(&[Binder::new(
         name,
         ty,

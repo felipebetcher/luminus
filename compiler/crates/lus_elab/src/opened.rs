@@ -441,7 +441,7 @@ pub(crate) fn whole<'r>(
         originals,
     };
     match &forced {
-        Value::TypeCon(type_con, args) => {
+        Value::TypeCon(type_con, args, ..) => {
             let (type_con, args) = (*type_con, *args);
             record_whole(ctx, origin, &record, type_con, &args)
         }
@@ -510,7 +510,7 @@ fn record_whole<'r>(
         terms.push(term);
     }
 
-    let head = ctx.add(Term::Ctor(only), origin);
+    let head = ctx.add(Term::ctor(only), origin);
     // A constructor that refines an index builds a value at the index it
     // fixes at its fields as they are now (`lang.md` 2.10).
     let mut values: Vec<Value> = params.iter().map(|(_, value)| *value).collect();
@@ -518,7 +518,7 @@ fn record_whole<'r>(
         values.push(ctx.eval_in(&env, index)?);
     }
     let values: Args = ctx.cx().region().run(values);
-    let ty = Value::TypeCon(type_con, values);
+    let ty = Value::type_con(type_con, values);
     if terms.is_empty() {
         return Ok((head, ty));
     }

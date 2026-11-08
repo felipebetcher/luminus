@@ -182,12 +182,12 @@ impl Builder {
 
     /// An inductive type former.
     pub fn type_con(&mut self, id: TypeConId) -> TermId {
-        self.add(Term::TypeCon(id))
+        self.add(Term::type_con(id))
     }
 
     /// A constructor.
     pub fn ctor(&mut self, id: CtorId) -> TermId {
-        self.add(Term::Ctor(id))
+        self.add(Term::ctor(id))
     }
 
     /// An unknown, by its number.

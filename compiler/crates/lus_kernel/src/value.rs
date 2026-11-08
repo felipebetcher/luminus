@@ -322,7 +322,7 @@ fn kind_parts<'v>(kind: &'v ValueKind, visit: &mut dyn FnMut(Part<'v>)) -> Optio
             closure_parts(closure, visit);
         }
         ValueKind::TupleTy(telescope, _) => telescope_parts(telescope, visit),
-        ValueKind::Tuple(args) | ValueKind::TypeCon(_, args) | ValueKind::Ctor(_, args) => {
+        ValueKind::Tuple(args) | ValueKind::TypeCon(_, args, ..) | ValueKind::Ctor(_, args, ..) => {
             args.iter().for_each(|arg| visit(Part::Value(arg)));
         }
         ValueKind::Fix(_, env, spine) => {
@@ -665,11 +665,13 @@ pub enum ValueKind {
     /// A tuple, every field, the erased ones too. Its type is not kept: the
     /// kernel typed it already.
     Tuple(Few<Value>),
-    /// A type former applied to its parameters and then its indices.
-    TypeCon(TypeConId, Few<Value>),
+    /// A type former applied to its parameters and then its indices, at the
+    /// nodes of its mention (`lang.md` 1.4): `None` where the mention wrote
+    /// no instance.
+    TypeCon(TypeConId, Few<Value>, Instance),
     /// A constructor applied to the parameters of its type and then its
-    /// fields.
-    Ctor(CtorId, Few<Value>),
+    /// fields, at the nodes of its mention.
+    Ctor(CtorId, Few<Value>, Instance),
     /// A closed natural number, in binary (`lang.md` 2.12).
     Nat(BigUint),
     /// A literal of an integer type: the type, then its bits, zero above
@@ -723,6 +725,18 @@ pub enum ValueKind {
     /// rule reads a proof (`lang.md` 1.5). It is boxed, being rare, so that
     /// it does not widen every value.
     Proof(Box<ProofValue>),
+}
+
+impl ValueKind {
+    /// The former `id` applied to `args`, at no instance (`lang.md` 1.4).
+    pub fn type_con(id: TypeConId, args: Few<Value>) -> ValueKind {
+        ValueKind::TypeCon(id, args, None)
+    }
+
+    /// The constructor `id` applied to `args`, at no instance.
+    pub fn ctor(id: CtorId, args: Few<Value>) -> ValueKind {
+        ValueKind::Ctor(id, args, None)
+    }
 }
 
 /// A list of values or eliminations, most often of one or two. Up to two
@@ -1668,7 +1682,9 @@ impl Dismantle {
                 self.closure(closure);
             }
             ValueKind::TupleTy(telescope, _) => self.telescope(telescope),
-            ValueKind::Tuple(args) | ValueKind::TypeCon(_, args) | ValueKind::Ctor(_, args) => {
+            ValueKind::Tuple(args)
+            | ValueKind::TypeCon(_, args, ..)
+            | ValueKind::Ctor(_, args, ..) => {
                 args.into_iter().for_each(|arg| self.value(arg));
             }
             ValueKind::Fix(_, env, spine) => {
@@ -1748,7 +1764,7 @@ fn holds_parts(kind: &ValueKind) -> bool {
         ValueKind::Var(_, spine)
         | ValueKind::Global(_, spine, ..)
         | ValueKind::Decided(_, spine) => !spine.is_empty(),
-        ValueKind::Tuple(args) | ValueKind::TypeCon(_, args) | ValueKind::Ctor(_, args) => {
+        ValueKind::Tuple(args) | ValueKind::TypeCon(_, args, ..) | ValueKind::Ctor(_, args, ..) => {
             !args.is_empty()
         }
         ValueKind::Sort(..)
@@ -2085,7 +2101,7 @@ mod tests {
                 for n in 0..1_000_000u32 {
                     let below = value;
                     value = Value::new(match n % 8 {
-                        0 => ValueKind::Ctor(CtorId::new(0), few![number(1), below]),
+                        0 => ValueKind::ctor(CtorId::new(0), few![number(1), below]),
                         1 => ValueKind::Var(Lvl(0), few![Elim::Proj(0), Elim::App(few![below])]),
                         2 => ValueKind::Lam(
                             Telescope::of_term(Env::new(), TelescopeId::new(0)),
@@ -2139,7 +2155,7 @@ mod tests {
     fn dropping_a_value_keeps_the_parts_still_shared() {
         let shared = Value::new(ValueKind::Tuple(few![number(7), number(8)]));
         let env = Env::new().push(shared.clone());
-        let outer = Value::new(ValueKind::Ctor(
+        let outer = Value::new(ValueKind::ctor(
             CtorId::new(0),
             few![
                 shared.clone(),

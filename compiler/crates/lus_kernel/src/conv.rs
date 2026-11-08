@@ -966,7 +966,7 @@ fn writes_fit<S: Terms>(
         return Ok(false);
     };
     for (of, _, _) in &kept.writes {
-        let cell = Value::new(ValueKind::TypeCon(content, few![of.clone()]));
+        let cell = Value::new(ValueKind::type_con(content, few![of.clone()]));
         if compare(kernel, depth, &cell, &kept.of, Mode::Unfold)? != Answer::Equal {
             return Ok(false);
         }
@@ -1060,6 +1060,59 @@ fn one_definition<S: Terms>(
         return false;
     }
     kernel.cache.levels.extend(levels);
+    true
+}
+
+/// Two mentions of the former `id` at the instances `mine` and `theirs`:
+/// the levels a field of it names, each at the node its instance gives it
+/// or at its own where it writes none, are made one, as two sorts are, and
+/// the levels no field names are no matter (`lang.md` 1.4). False where the
+/// two differ and no level may be made one.
+fn same_kept<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    id: TypeConId,
+    (mine, theirs): (&Instance, &Instance),
+) -> bool {
+    if mine.is_none() && theirs.is_none() {
+        return true;
+    }
+    let Some(places) = eval::former_places(kernel, id) else {
+        return true;
+    };
+    let kept = kernel
+        .levels
+        .former_kept(id)
+        .cloned()
+        .or_else(|| {
+            kernel
+                .signature
+                .former_scheme(id)
+                .map(|scheme| scheme.kept.iter().copied().collect())
+        })
+        .unwrap_or_default();
+    let mut pairs = Vec::new();
+    for (place, &level) in places.iter().enumerate() {
+        if !kept.contains(&level) {
+            continue;
+        }
+        let mut node = |instance: &Instance| match instance {
+            Some(nodes) => nodes.get(place).copied(),
+            None => Some(kernel.levels.of_core(level)),
+        };
+        let (Some(one), Some(other)) = (node(mine), node(theirs)) else {
+            return false;
+        };
+        if one != other {
+            pairs.push((one, other));
+        }
+    }
+    if pairs.is_empty() {
+        return true;
+    }
+    if kernel.cache.levels_fixed > 0 {
+        return false;
+    }
+    kernel.cache.levels.extend(pairs);
     true
 }
 
@@ -1175,11 +1228,16 @@ fn shapes<S: Terms>(
         (_, V::Tuple(fields)) if !fields.is_empty() && waits_on_head(left) => {
             eta_fields(kernel, depth, fields, left, mode, None)
         }
-        (V::Ctor(id, args), _) if waits_on_head(right) => match record_fields(kernel, *id, args) {
-            Some((fields, declared)) => eta_fields(kernel, depth, fields, right, mode, declared),
-            None => Ok(Answer::Different),
-        },
-        (_, V::Ctor(id, args)) if waits_on_head(left) => match record_fields(kernel, *id, args) {
+        (V::Ctor(id, args, ..), _) if waits_on_head(right) => {
+            match record_fields(kernel, *id, args) {
+                Some((fields, declared)) => {
+                    eta_fields(kernel, depth, fields, right, mode, declared)
+                }
+                None => Ok(Answer::Different),
+            }
+        }
+        (_, V::Ctor(id, args, ..)) if waits_on_head(left) => match record_fields(kernel, *id, args)
+        {
             Some((fields, declared)) => eta_fields(kernel, depth, fields, left, mode, declared),
             None => Ok(Answer::Different),
         },
@@ -1242,7 +1300,12 @@ fn shapes<S: Terms>(
         // Two `Equal`s are compared by their arguments, as two applications of
         // one former are: what both stand for would take two values of data
         // apart as deep as they go.
-        (V::TypeCon(one, a), V::TypeCon(other, b)) if one == other => {
+        (V::TypeCon(one, a, mine), V::TypeCon(other, b, theirs)) if one == other => {
+            // Two mentions of one former are one type where the levels its
+            // fields name are one (`lang.md` 1.4).
+            if !same_kept(kernel, *one, (mine, theirs)) {
+                return Ok(Answer::Different);
+            }
             let declared = former_telescope(kernel, *one);
             let found = values_declared(kernel, depth, a, b, mode, &mut |_| Ok(declared.clone()))?;
             // An equality of two words and one of two numbers meet as the
@@ -1258,16 +1321,18 @@ fn shapes<S: Terms>(
         }
         // An `Equal` against any other form stands for the claim its type
         // computes (`lang.md` 1.5).
-        (V::TypeCon(id, _), _) | (_, V::TypeCon(id, _)) if crate::equality::is_eq(kernel, *id) => {
+        (V::TypeCon(id, _, ..), _) | (_, V::TypeCon(id, _, ..))
+            if crate::equality::is_eq(kernel, *id) =>
+        {
             equalities(kernel, depth, left, right, mode, Answer::Different)
         }
         (V::TypeCon(..), V::TypeCon(..)) => Ok(Answer::Different),
-        (V::Ctor(one, a), V::Ctor(other, b)) if one == other => {
+        (V::Ctor(one, a, ..), V::Ctor(other, b, ..)) if one == other => {
             let declared = crate::typing::ctor_telescope(kernel, *one);
             values_declared(kernel, depth, a, b, mode, &mut |_| Ok(declared.clone()))
         }
         (V::Nat(one), V::Nat(other)) => Ok(Answer::of(one == other)),
-        (V::Nat(number), V::Ctor(id, args)) | (V::Ctor(id, args), V::Nat(number)) => {
+        (V::Nat(number), V::Ctor(id, args, ..)) | (V::Ctor(id, args, ..), V::Nat(number)) => {
             peel(kernel, depth, number, *id, args, mode)
         }
         (V::Ctor(..), V::Ctor(..)) => Ok(Answer::Different),
@@ -1462,7 +1527,7 @@ fn casts<S: Terms>(
         (_, V::Tuple(fields)) if !fields.is_empty() => {
             eta_fields(kernel, depth, fields, left, mode, None)
         }
-        (V::Ctor(id, args), _) | (_, V::Ctor(id, args)) => {
+        (V::Ctor(id, args, ..), _) | (_, V::Ctor(id, args, ..)) => {
             let other = if matches!(left.kind(), V::Ctor(..)) {
                 right
             } else {
@@ -1675,10 +1740,10 @@ fn callable<S: Terms>(kernel: &Kernel<'_, S>, value: &Value) -> bool {
         | ValueKind::Cast(..)
         | ValueKind::Proof(..) => true,
         ValueKind::Decided(..) => true,
-        ValueKind::Ctor(id, args) => {
+        ValueKind::Ctor(id, args, ..) => {
             eval::ctor_shape(kernel, *id).is_some_and(|(p, f)| args.len() < p + f)
         }
-        ValueKind::TypeCon(id, args) => kernel.signature.type_con(*id).is_some_and(|decl| {
+        ValueKind::TypeCon(id, args, ..) => kernel.signature.type_con(*id).is_some_and(|decl| {
             let arity = kernel.store.telescope_len(decl.params) as usize
                 + kernel.store.telescope_len(decl.indices) as usize;
             args.len() < arity
@@ -1717,7 +1782,7 @@ fn peel<S: Terms>(
         eval::step(kernel, Origin::CHECKER)?;
         let next = eval::whnf(kernel, &pred)?;
         let inner = match next.kind() {
-            ValueKind::Ctor(id, args)
+            ValueKind::Ctor(id, args, ..)
                 if builtins.ctor(Known::PreludeNaturalSuccessor) == Some(*id) =>
             {
                 match args.as_slice() {

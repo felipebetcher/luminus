@@ -149,8 +149,8 @@ fn the_proofs_the_checker_wrote_are_accepted_and_others_are_refused() {
         let laid = store.add(laid, Origin::CHECKER);
         let asked = call(&mut store, Term::global(has_array), &[laid]);
         let asked = store.add(asked, Origin::CHECKER);
-        let bool_ty = store.add(Term::TypeCon(bool_type), Origin::CHECKER);
-        let equal = call(&mut store, Term::Ctor(refl), &[bool_ty, asked]);
+        let bool_ty = store.add(Term::type_con(bool_type), Origin::CHECKER);
+        let equal = call(&mut store, Term::ctor(refl), &[bool_ty, asked]);
         let equal = store.add(equal, Origin::CHECKER);
         let wrong = call(&mut store, Term::global(no_array), &[of, value, equal]);
         store.overwrite_shared(proof, wrong, Origin::CHECKER);
@@ -166,7 +166,7 @@ fn the_proofs_the_checker_wrote_are_accepted_and_others_are_refused() {
         assert!(!program.check(&store), "`held` of a value not in hand");
         // `.Unit`: the cells are a chain of proofs, not nothing.
         let mut store = program.store.clone();
-        store.overwrite_shared(proof, Term::Ctor(unit), Origin::CHECKER);
+        store.overwrite_shared(proof, Term::ctor(unit), Origin::CHECKER);
         assert!(!program.check(&store), "`.Unit` for cells");
     }
 }

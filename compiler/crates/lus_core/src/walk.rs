@@ -545,7 +545,7 @@ impl<'a, 'r, R: Rules<'r>> Walk<'a, 'r, R> {
             Value::Sort(..) => Ok(R::neutral()),
             Value::Array(parts) => self.array(&parts.0, &parts.1, next),
             Value::TupleTy(closure, _) => self.tuple(closure, next),
-            Value::TypeCon(id, args) => self.former(*id, args, forced, next),
+            Value::TypeCon(id, args, ..) => self.former(*id, args, forced, next),
             Value::Pi(closure, _) => match R::function(self, &forced, next)? {
                 Some(answer) => Ok(answer),
                 None => self.function(closure, next),

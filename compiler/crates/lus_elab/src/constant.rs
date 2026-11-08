@@ -240,11 +240,11 @@ fn array_form<'r>(ctx: &mut Ctx<'_, 'r>, form: TermId, ty: &Value<'r>) -> Elab<'
             return Ok(form);
         };
         match (store.term(head), store.terms(args)) {
-            (Some(Term::Ctor(ctor)), [_, item, tail]) if ctor == cons => {
+            (Some(Term::Ctor(ctor, ..)), [_, item, tail]) if ctor == cons => {
                 items.push(*item);
                 rest = *tail;
             }
-            (Some(Term::Ctor(ctor)), [_]) if ctor == nil => break,
+            (Some(Term::Ctor(ctor, ..)), [_]) if ctor == nil => break,
             _ => return Ok(form),
         }
     }
@@ -406,7 +406,7 @@ fn is_value_form<'r>(ctx: &Ctx<'_, 'r>, term: TermId) -> bool {
                 | Term::Nat(_)
                 | Term::Str(_)
                 | Term::Lam(..)
-                | Term::Ctor(_)
+                | Term::Ctor(_, ..)
                 | Term::Global(..)
         )
     )
@@ -822,8 +822,8 @@ fn is_key_form<'r>(ctx: &mut Ctx<'_, 'r>, term: TermId) -> Elab<'r, bool> {
             | Term::Str(_)
             | Term::Lam(..)
             | Term::Global(..)
-            | Term::Ctor(_)
-            | Term::TypeCon(_)
+            | Term::Ctor(_, ..)
+            | Term::TypeCon(_, ..)
             | Term::Sort(..)
             | Term::Pi(..)
             | Term::TupleTy(..)
@@ -842,7 +842,7 @@ fn is_key_form<'r>(ctx: &mut Ctx<'_, 'r>, term: TermId) -> Elab<'r, bool> {
             Term::App(head, args) => {
                 if !matches!(
                     ctx.cx().store().term(head),
-                    Some(Term::Ctor(_) | Term::TypeCon(_))
+                    Some(Term::Ctor(_, ..) | Term::TypeCon(_, ..))
                 ) {
                     return Ok(false);
                 }
@@ -888,7 +888,7 @@ fn repeats_written<'r>(ctx: &mut Ctx<'_, 'r>, term: TermId) -> Elab<'r, TermId> 
                     let item = repeats_written(ctx, *item)?;
                     Ok(ctx.add(Term::Repeat(*elem, item, *count), origin))
                 }
-                Some(Term::Ctor(_) | Term::TypeCon(_)) => {
+                Some(Term::Ctor(_, ..) | Term::TypeCon(_, ..)) => {
                     let mut written = Vec::with_capacity(args.len());
                     for arg in args {
                         written.push(repeats_written(ctx, arg)?);

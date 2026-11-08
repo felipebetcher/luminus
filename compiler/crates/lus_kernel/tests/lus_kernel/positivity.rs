@@ -93,7 +93,7 @@ fn a_type_to_the_left_of_an_arrow_is_refused() {
     // type Bad { bad(f: function (x: Bad) -> Natural) }
     let mut types = Types::new();
     let bad = types.b.declare_type("Bad", &[], &[]);
-    let field_ty = types.arrow_from(Term::TypeCon(bad), Origin(7));
+    let field_ty = types.arrow_from(Term::type_con(bad), Origin(7));
     let f = types.b.binder(Mark::Many, "f", field_ty);
     let ctor = types.b.declare_ctor(bad, "bad", &[f], &[]);
     let refused = types.check(bad, &[]).err();
@@ -250,7 +250,7 @@ fn two_types_of_a_cycle_are_selves_in_each_other() {
     let mut types = Types::new();
     let a = types.b.declare_type("A", &[], &[]);
     let b = types.b.declare_type("B", &[], &[]);
-    let field_ty = types.arrow_from(Term::TypeCon(b), Origin(3));
+    let field_ty = types.arrow_from(Term::type_con(b), Origin(3));
     let f = types.b.binder(Mark::Many, "f", field_ty);
     let ctor = types.b.declare_ctor(a, "a", &[f], &[]);
     let y_ty = types.b.type_con(a);
@@ -272,7 +272,7 @@ fn a_type_to_the_left_of_an_arrow_of_another_type_is_not_a_self() {
     let a = types.b.declare_type("A", &[], &[]);
     types.b.declare_ctor(a, "a", &[], &[]);
     let b = types.b.declare_type("B", &[], &[]);
-    let field_ty = types.arrow_from(Term::TypeCon(a), Origin(3));
+    let field_ty = types.arrow_from(Term::type_con(a), Origin(3));
     let f = types.b.binder(Mark::Many, "f", field_ty);
     types.b.declare_ctor(b, "b", &[f], &[]);
     assert_eq!(types.check(b, &[]), Ok(()));
@@ -448,7 +448,7 @@ fn a_type_to_the_left_of_an_arrow_in_a_branch_is_refused() {
     let (node, ctor) = types.node(&kind, |types, node| {
         let scrutinee = types.b.var(0);
         let nat = types.b.type_con(types.nat);
-        let arrow = types.arrow_from(Term::TypeCon(node), Origin(4));
+        let arrow = types.arrow_from(Term::type_con(node), Origin(4));
         types.choose(&kind, scrutinee, nat, arrow)
     });
     assert_eq!(

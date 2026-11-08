@@ -69,6 +69,12 @@ pub struct Graph {
     /// The scheme of each definition a mention reads at the instance it
     /// writes, read off its check (`lang.md` 1.4).
     instances: BTreeMap<GlobalId, Scheme>,
+    /// The scheme of each type former a mention reads at the instance it
+    /// writes, over every level of its statement (`lang.md` 1.4).
+    former_instances: BTreeMap<TypeConId, Scheme>,
+    /// The levels of each type former that a field or a result of one of its
+    /// constructors names: two mentions are one type where these are one.
+    former_kept: BTreeMap<TypeConId, std::collections::BTreeSet<LevelId>>,
     /// For each level of the core a global of the run names, the first
     /// global that names it.
     named_by: BTreeMap<LevelId, GlobalId>,
@@ -195,6 +201,29 @@ impl Graph {
     /// instance it writes, once its check gave it one.
     pub fn instance_scheme(&self, id: GlobalId) -> Option<&Scheme> {
         self.instances.get(&id)
+    }
+
+    /// The scheme of the former `id` that a mention of it reads at the
+    /// instance it writes, once its check gave it one.
+    pub fn former_instance_scheme(&self, id: TypeConId) -> Option<&Scheme> {
+        self.former_instances.get(&id)
+    }
+
+    /// Keeps `scheme` as the scheme over every level of the former `id`,
+    /// which the run does not check ([`Graph::given`]).
+    pub fn take_former_scheme(&mut self, id: TypeConId, scheme: Scheme) {
+        self.former_instances.insert(id, scheme);
+    }
+
+    /// The levels of the former `id` that a field of it names, once its
+    /// check, or the checker's scheme taken as given, said which.
+    pub fn former_kept(&self, id: TypeConId) -> Option<&std::collections::BTreeSet<LevelId>> {
+        self.former_kept.get(&id)
+    }
+
+    /// Keeps `kept` as the levels of the former `id` that a field names.
+    pub fn take_former_kept(&mut self, id: TypeConId, kept: std::collections::BTreeSet<LevelId>) {
+        self.former_kept.insert(id, kept);
     }
 
     /// Keeps `scheme` as the scheme of the definition `id`, which the run
@@ -903,14 +932,14 @@ fn named_former<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Option<TypeCo
     let store = kernel.store;
     let body = kernel.signature.global(id)?.body()?;
     let (binders, head, args) = match store.term(body)? {
-        Term::TypeCon(former) => return Some(former),
+        Term::TypeCon(former, ..) => return Some(former),
         Term::Lam(telescope, inner) => match store.term(inner)? {
             Term::App(head, args) => (store.telescope_len(telescope), head, args),
             _ => return None,
         },
         _ => return None,
     };
-    let Term::TypeCon(former) = store.term(head)? else {
+    let Term::TypeCon(former, ..) = store.term(head)? else {
         return None;
     };
     let decl = kernel.signature.type_con(former)?;
@@ -1081,54 +1110,88 @@ pub fn note_scheme<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId, first: us
         |level: &LevelId| kernel.levels.named_by.get(level) == Some(&id) && !later.contains(level);
     let former = named_former(kernel, id);
     let known = signature.builtins().known_of(id).is_some();
-    let (own, instance): (Vec<LevelId>, bool) =
-        if decl.kind == GlobalKind::Extern || former.is_some() {
-            let kept = levels_read(kernel, &fields);
-            let mut own = levels_outside_holes(kernel, &named).0;
-            own.extend(sort);
-            let own = own
-                .into_iter()
-                .filter(|level| !kept.contains(level) && alone(level))
-                .collect();
-            (own, false)
-        } else if decl.kind == GlobalKind::Def
-            && let Some(body) = decl.body()
-        {
-            if signature.static_cell(id).is_some() || signature.static_of_access(id).is_some() {
-                return;
+    if decl.kind == GlobalKind::Extern || former.is_some() {
+        // A `type` and an `external` are mentioned at an instance of every
+        // level of their statement, or, where the checker wrote none, at new
+        // levels for those no field names and at the others as they are
+        // (`lang.md` 1.4).
+        let kept = levels_read(kernel, &fields);
+        let mut own = levels_outside_holes(kernel, &named).0;
+        own.extend(levels_outside_holes(kernel, &fields).0);
+        own.extend(sort);
+        let all: Vec<LevelId> = own.into_iter().filter(|level| alone(level)).collect();
+        let free: Vec<LevelId> = all
+            .iter()
+            .copied()
+            .filter(|level| !kept.contains(level))
+            .collect();
+        if !all.is_empty() {
+            let scheme = kernel.levels.scheme(&all, &through, first, made);
+            if let Some(former) = former {
+                kernel
+                    .levels
+                    .former_instances
+                    .insert(former, scheme.clone());
+                let kept = all
+                    .iter()
+                    .copied()
+                    .filter(|level| kept.contains(level))
+                    .collect();
+                kernel.levels.former_kept.insert(former, kept);
             }
-            let (outside, held) = levels_outside_holes(kernel, &named);
-            let own: Vec<LevelId> = outside
-                .into_iter()
-                .filter(|level| !held.contains(level) && alone(level))
-                .collect();
-            // A lemma never unfolds (`lang.md` 1.5): a level only its body
-            // names is no part of its instance, and its scheme reads through
-            // it.
-            let own = match kernel.is_lemma(id) {
-                false => own,
-                true => {
-                    let typed = levels_outside_holes(kernel, &[decl.ty]).0;
-                    let (typed, body): (Vec<LevelId>, Vec<LevelId>) =
-                        own.into_iter().partition(|level| typed.contains(level));
-                    through.extend(body);
-                    typed
-                }
-            };
-            let past = match store.term(body) {
-                Some(Term::Lam(_, inner)) => inner,
-                _ => body,
-            };
-            // A name the library knows is read at new levels at each mention
-            // only where the function it is reads none of them once applied.
-            let fresh = known && {
-                let read = levels_read(kernel, &[past]);
-                own.iter().all(|level| !read.contains(level))
-            };
-            (own, !fresh)
-        } else {
+            kernel.levels.instances.insert(id, scheme);
+        }
+        if free.is_empty() {
             return;
+        }
+        let scheme = kernel.levels.scheme(&free, &through, first, made);
+        if let Some(former) = former {
+            kernel
+                .levels
+                .schemes
+                .insert(Declared::Former(former), scheme.clone());
+        }
+        kernel.levels.schemes.insert(Declared::Global(id), scheme);
+        return;
+    }
+    let (own, instance): (Vec<LevelId>, bool) = if decl.kind == GlobalKind::Def
+        && let Some(body) = decl.body()
+    {
+        if signature.static_cell(id).is_some() || signature.static_of_access(id).is_some() {
+            return;
+        }
+        let (outside, held) = levels_outside_holes(kernel, &named);
+        let own: Vec<LevelId> = outside
+            .into_iter()
+            .filter(|level| !held.contains(level) && alone(level))
+            .collect();
+        // A lemma never unfolds (`lang.md` 1.5): a level only its body
+        // names is no part of its instance, and its scheme reads through
+        // it.
+        let own = match kernel.is_lemma(id) {
+            false => own,
+            true => {
+                let typed = levels_outside_holes(kernel, &[decl.ty]).0;
+                let (typed, body): (Vec<LevelId>, Vec<LevelId>) =
+                    own.into_iter().partition(|level| typed.contains(level));
+                through.extend(body);
+                typed
+            }
         };
+        let past = match store.term(body) {
+            Some(Term::Lam(_, inner)) => inner,
+            _ => body,
+        };
+        // A name the library knows is read at new levels at each mention
+        // only where the function it is reads none of them once applied.
+        let fresh = known && {
+            let read = levels_read(kernel, &[past]);
+            own.iter().all(|level| !read.contains(level))
+        };
+        (own, !fresh)
+    } else {
+        return;
+    };
     if own.is_empty() {
         return;
     }

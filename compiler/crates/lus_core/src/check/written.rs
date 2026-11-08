@@ -172,7 +172,7 @@ impl<'r> Walk<'_, 'r> {
                         let decl = self.cx.signature().global(id).ok_or(CoreError::BadId)?;
                         let ty = crate::eval::eval(self.cx, &crate::value::Env::empty(), decl.ty)?;
                         match crate::eval::force(self.cx, ty)? {
-                            Value::TypeCon(id, _) => Some(Of::Former(id)),
+                            Value::TypeCon(id, _, ..) => Some(Of::Former(id)),
                             _ => None,
                         }
                     }
@@ -197,7 +197,7 @@ impl<'r> Walk<'_, 'r> {
                 self.levels.add_lt(level, above, origin)?;
                 Some(above)
             }
-            Term::TypeCon(id) => {
+            Term::TypeCon(id, ..) => {
                 let renamed = self.mention(ty, origin)?;
                 Some(renamed_level(&renamed, self.former_level(id)?))
             }
@@ -211,7 +211,7 @@ impl<'r> Walk<'_, 'r> {
                 let renamed = self.mention(head, origin)?;
                 self.arguments(head, &args, &renamed, origin, next)?;
                 match store.term(head) {
-                    Some(Term::TypeCon(id)) => {
+                    Some(Term::TypeCon(id, ..)) => {
                         Some(renamed_level(&renamed, self.former_level(id)?))
                     }
                     Some(Term::Global(id, ..)) => self
@@ -285,7 +285,7 @@ impl<'r> Walk<'_, 'r> {
         let store = self.cx.store();
         let signature = self.cx.signature();
         let binders: Vec<Binder> = match store.term(head) {
-            Some(Term::TypeCon(id)) => {
+            Some(Term::TypeCon(id, ..)) => {
                 let decl = signature.type_con(id).ok_or(CoreError::BadId)?;
                 let params = store.telescope(decl.params).ok_or(CoreError::BadId)?;
                 let indices = store.telescope(decl.indices).ok_or(CoreError::BadId)?;
@@ -328,7 +328,20 @@ impl<'r> Walk<'_, 'r> {
         let signature = self.cx.signature();
         let store = self.cx.store();
         let scheme = match store.term(head) {
-            Some(Term::TypeCon(id)) => signature.former_scheme(id),
+            Some(Term::TypeCon(id, instance)) => {
+                let Some(scheme) = signature.former_scheme(id) else {
+                    return Ok(BTreeMap::new());
+                };
+                let written: Vec<LevelId> = store
+                    .terms(instance)
+                    .iter()
+                    .filter_map(|&sort| match store.term(sort) {
+                        Some(Term::Sort(level, _)) => Some(level),
+                        _ => None,
+                    })
+                    .collect();
+                return crate::instance::former_mention(self.levels, scheme, &written, origin);
+            }
             Some(Term::Global(id, instance)) => match signature.scheme(id) {
                 Some(scheme) if scheme.mention == Mention::Instance => {
                     let mut renamed = BTreeMap::new();
@@ -362,7 +375,7 @@ impl<'r> Walk<'_, 'r> {
         };
         Ok(match crate::eval::force(self.cx, ty)? {
             Value::Sort(level, _) => Some(Of::Sort(level)),
-            Value::TypeCon(id, _) => Some(Of::Former(id)),
+            Value::TypeCon(id, _, ..) => Some(Of::Former(id)),
             _ => None,
         })
     }
@@ -376,7 +389,7 @@ impl<'r> Walk<'_, 'r> {
         };
         match (store.term(ty), store.term(head)) {
             (Some(Term::Sort(level, _)), _) => Some(Of::Sort(level)),
-            (_, Some(Term::TypeCon(id))) => Some(Of::Former(id)),
+            (_, Some(Term::TypeCon(id, ..))) => Some(Of::Former(id)),
             _ => None,
         }
     }

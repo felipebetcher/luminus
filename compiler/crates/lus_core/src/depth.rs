@@ -402,7 +402,7 @@ impl<'r> Rules<'r> for Depth<'r> {
         if builtins.global(Known::InvariantMask) == Some(id) {
             if let [_, bound] = args {
                 match force_at(walk.cx, *bound, rec)? {
-                    Value::Ctor(ctor, fields)
+                    Value::Ctor(ctor, fields, ..)
                         if Some(ctor) == builtins.ctor(Known::InvariantBoundAt) =>
                     {
                         if let [level] = &fields[..] {

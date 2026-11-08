@@ -346,16 +346,22 @@ fn map_term<F: FnMut(Slot, u32, u32, Option<Outside>) -> Result<u32, CoreError>>
                 levels.start = f(Slot::List, levels.start, levels.len, None)?;
             }
         }
-        Term::TypeCon(id) => {
+        Term::TypeCon(id, levels) => {
             *id = TypeConId::new(f(
                 Slot::Outside,
                 id.index(),
                 0,
                 Some(Outside::TypeCon(*id)),
-            )?)
+            )?);
+            if !levels.is_empty() {
+                levels.start = f(Slot::List, levels.start, levels.len, None)?;
+            }
         }
-        Term::Ctor(id) => {
-            *id = CtorId::new(f(Slot::Outside, id.index(), 0, Some(Outside::Ctor(*id)))?)
+        Term::Ctor(id, levels) => {
+            *id = CtorId::new(f(Slot::Outside, id.index(), 0, Some(Outside::Ctor(*id)))?);
+            if !levels.is_empty() {
+                levels.start = f(Slot::List, levels.start, levels.len, None)?;
+            }
         }
         Term::Meta(_) | Term::MetaIn(..) => return Err(CoreError::Malformed),
         Term::Sort(level, _) => {
@@ -1361,7 +1367,7 @@ mod tests {
                 Outside::Ctor(CtorId::new(3)),
             ),
             (
-                Op::Term(Term::Ctor(CtorId::new(0))),
+                Op::Term(Term::ctor(CtorId::new(0))),
                 Outside::Global(GlobalId::new(3)),
             ),
             (Op::Outside(0), Outside::Global(GlobalId::new(3))),

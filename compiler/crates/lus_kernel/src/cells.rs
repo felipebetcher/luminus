@@ -22,7 +22,7 @@ use crate::{Kernel, Refusal, Why, arith};
 /// `Natural`, as a value.
 fn nat_type<S: Terms>(kernel: &Kernel<'_, S>, at: Origin) -> Result<Value, Refusal> {
     match kernel.signature.builtins().type_con(Known::PreludeNatural) {
-        Some(nat) => Ok(Value::new(ValueKind::TypeCon(nat, Few::new()))),
+        Some(nat) => Ok(Value::new(ValueKind::type_con(nat, Few::new()))),
         None => Err(kernel.refuse(at, Why::Malformed)),
     }
 }
@@ -245,9 +245,9 @@ fn named_at<S: Terms>(
     }
     match ty.kind() {
         ValueKind::Array(elem, _) => named_cells(kernel, cx, value, elem),
-        ValueKind::TypeCon(id, args) => {
+        ValueKind::TypeCon(id, args, ..) => {
             let written = whnf(kernel, value)?;
-            let ValueKind::Ctor(ctor, values) = written.kind() else {
+            let ValueKind::Ctor(ctor, values, ..) = written.kind() else {
                 return Ok(None);
             };
             let Some((params, _)) = crate::size::constructors(kernel, *id, args)? else {
@@ -268,7 +268,7 @@ fn named_at<S: Terms>(
             };
             let mut all = head.to_vec();
             all.extend(fields);
-            Ok(Some(Value::new(ValueKind::Ctor(*ctor, all.into()))))
+            Ok(Some(Value::new(ValueKind::ctor(*ctor, all.into()))))
         }
         ValueKind::TupleTy(telescope, _) => {
             let written = whnf(kernel, value)?;
@@ -406,15 +406,15 @@ fn named_cells<S: Terms>(
                         return Ok(None);
                     }
                     let item = named_at(kernel, cx, item, elem)?.unwrap_or_else(|| item.clone());
-                    let cell = Value::new(ValueKind::TypeCon(content, few![elem.clone()]));
-                    let full = Value::new(ValueKind::Ctor(init, few![elem.clone(), item]));
+                    let cell = Value::new(ValueKind::type_con(content, few![elem.clone()]));
+                    let full = Value::new(ValueKind::ctor(init, few![elem.clone(), item]));
                     return Ok(Some(call(replicate, vec![cell, count.clone(), full])));
                 }
                 _ => return Ok(None),
             },
             _ => return Ok(None),
         },
-        ValueKind::Ctor(id, args)
+        ValueKind::Ctor(id, args, ..)
             if Some(*id) == builtins.ctor(Known::PreludeListPrepend)
                 || Some(*id) == builtins.ctor(Known::PreludeListNil) =>
         {
@@ -458,7 +458,7 @@ fn named_items<S: Terms>(
     let end = loop {
         let cell = whnf(kernel, &rest)?;
         match cell.kind() {
-            ValueKind::Ctor(id, args) if *id == cons => {
+            ValueKind::Ctor(id, args, ..) if *id == cons => {
                 let [of, head, tail] = args.as_slice() else {
                     return Ok(list.clone());
                 };
@@ -473,7 +473,7 @@ fn named_items<S: Terms>(
         }
     };
     Ok(heads.into_iter().rev().fold(end, |tail, (of, head)| {
-        Value::new(ValueKind::Ctor(cons, few![of, head, tail]))
+        Value::new(ValueKind::ctor(cons, few![of, head, tail]))
     }))
 }
 
@@ -546,7 +546,7 @@ pub(crate) fn array_content<S: Terms>(
         return Ok(Stands::No);
     };
     let found = whnf(kernel, &typed)?;
-    let ValueKind::TypeCon(outer, args) = found.kind() else {
+    let ValueKind::TypeCon(outer, args, ..) = found.kind() else {
         return Ok(Stands::Typed(typed));
     };
     let [cell] = args.as_slice() else {
@@ -557,7 +557,7 @@ pub(crate) fn array_content<S: Terms>(
     }
     let cell = whnf(kernel, cell)?;
     let held = match cell.kind() {
-        ValueKind::TypeCon(inner, args) if *inner == content => args.first().cloned(),
+        ValueKind::TypeCon(inner, args, ..) if *inner == content => args.first().cloned(),
         _ => None,
     };
     let Some(held) = held else {
@@ -583,7 +583,7 @@ pub(crate) fn array_content<S: Terms>(
                     .ok()
                     .zip(builtins.type_con(Known::PreludeEqual))
                     .map(|(nat, eq)| {
-                        Value::new(ValueKind::TypeCon(eq, few![nat, long, len.clone()]))
+                        Value::new(ValueKind::type_con(eq, few![nat, long, len.clone()]))
                     });
                 match same {
                     Some(same) => arith::decides(kernel, cx, &same)?,
@@ -632,7 +632,7 @@ pub(crate) fn content_list<S: Terms>(
         return Ok(Stands::No);
     };
     let expected = whnf(kernel, expected)?;
-    let ValueKind::TypeCon(outer, args) = expected.kind() else {
+    let ValueKind::TypeCon(outer, args, ..) = expected.kind() else {
         return Ok(Stands::No);
     };
     let [cell] = args.as_slice() else {
@@ -643,7 +643,7 @@ pub(crate) fn content_list<S: Terms>(
     }
     let cell = whnf(kernel, cell)?;
     let held = match cell.kind() {
-        ValueKind::TypeCon(inner, args) if *inner == content => args.first().cloned(),
+        ValueKind::TypeCon(inner, args, ..) if *inner == content => args.first().cloned(),
         _ => None,
     };
     let Some(held) = held else {
@@ -672,7 +672,7 @@ enum Shape {
 
 fn list_of<S: Terms>(kernel: &Kernel<'_, S>, elem: Value, at: Origin) -> Result<Value, Refusal> {
     match kernel.signature.builtins().type_con(Known::PreludeList) {
-        Some(list) => Ok(Value::new(ValueKind::TypeCon(list, few![elem]))),
+        Some(list) => Ok(Value::new(ValueKind::type_con(list, few![elem]))),
         None => Err(kernel.refuse(at, Why::Malformed)),
     }
 }
@@ -704,7 +704,7 @@ fn length_decided<S: Terms>(
     let Some(nat) = kernel.signature.builtins().type_con(Known::PreludeNatural) else {
         return Ok(false);
     };
-    let nat = Value::new(ValueKind::TypeCon(nat, Few::new()));
+    let nat = Value::new(ValueKind::type_con(nat, Few::new()));
     decided_equal(kernel, cx, &nat, n, m)
 }
 
@@ -724,7 +724,7 @@ fn decided_equal<S: Terms>(
         return Ok(false);
     };
     for (left, right) in [(n, m), (m, n)] {
-        let same = Value::new(ValueKind::TypeCon(
+        let same = Value::new(ValueKind::type_con(
             eq,
             few![ty.clone(), left.clone(), right.clone()],
         ));
@@ -804,7 +804,7 @@ pub(crate) fn in_hand<S: Terms>(
                 }
                 (list, types)
             }
-            ValueKind::TypeCon(id, args) => {
+            ValueKind::TypeCon(id, args, ..) => {
                 let Some((params, ctors)) = crate::size::constructors(kernel, *id, args)? else {
                     return Ok(false);
                 };
@@ -893,7 +893,7 @@ pub(crate) fn in_hand_typed<S: Terms>(
         (ValueKind::Tuple(parts), ValueKind::TupleTy(telescope, _)) => {
             (telescope.clone(), parts.to_vec())
         }
-        (ValueKind::Ctor(id, args), ValueKind::TypeCon(of, _)) => {
+        (ValueKind::Ctor(id, args, ..), ValueKind::TypeCon(of, _, ..)) => {
             let store = kernel.store;
             // A constructor of another type than the one it is read at, as a
             // list of contents read at an array type, is no value of it.

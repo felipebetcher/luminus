@@ -70,7 +70,7 @@ pub fn declare<'r>(ctx: &mut Ctx<'_, 'r>, value: GlobalId) -> Elab<'r, ()> {
         let param = ctx.quote(arg)?;
         params.push(zonk(ctx.cx_mut(), depth, param)?);
     }
-    let head = ctx.add(Term::Ctor(ctor), Origin::CHECKER);
+    let head = ctx.add(Term::ctor(ctor), Origin::CHECKER);
     let params = ctx.cx_mut().store_mut().add_terms(&params);
     let made = ctx.add(Term::App(head, params), Origin::CHECKER);
     let text = format!("the device of `{}`", ctx.text_of(decl.name));

@@ -383,7 +383,7 @@ fn a_constructor_the_signature_does_not_hold_is_an_error() {
     let term = run
         .cx
         .store_mut()
-        .add(Term::Ctor(CtorId::new(99)), Origin::CHECKER);
+        .add(Term::ctor(CtorId::new(99)), Origin::CHECKER);
     assert_eq!(run.try_ty(term).err(), Some(CoreError::BadId));
 }
 
@@ -2242,12 +2242,12 @@ fn a_constructor_that_reaches_a_branch_gives_each_hypothesis_refl() {
     ));
     // `refl(Natural, 3)`: the constructor applied to the two parameters of the
     // `Equal`, its type and its left side.
-    let Value::Ctor(ctor, args) = taken else {
+    let Value::Ctor(ctor, args, ..) = taken else {
         panic!("the branch did not give its proof");
     };
     assert_eq!(ctor, refl);
     assert_eq!(args.len(), 2);
-    assert!(matches!(args.first(), Some(Value::TypeCon(id, _)) if *id == nat));
+    assert!(matches!(args.first(), Some(Value::TypeCon(id, _, ..)) if *id == nat));
     assert!(matches!(args.get(1), Some(Value::Nat(value)) if **value == BigUint::from(3u32)));
 }
 

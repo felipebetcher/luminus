@@ -378,7 +378,7 @@ impl<'r> Build<'_, 'r> {
                 return Ok(Some(read));
             }
             match self.force(&folded, Unfolding::All)? {
-                Value::Ctor(id, args) if id == self.names.cons => {
+                Value::Ctor(id, args, ..) if id == self.names.cons => {
                     let [_, head, tail] = args.as_ref() else {
                         return Err(CoreError::Malformed);
                     };
@@ -402,7 +402,7 @@ impl<'r> Build<'_, 'r> {
             return Ok(None);
         };
         Ok(match entry {
-            Value::Ctor(id, args) if *id == self.names.init => match args.as_ref() {
+            Value::Ctor(id, args, ..) if *id == self.names.init => match args.as_ref() {
                 [_, byte] => Some(self.force(byte, Unfolding::Yes)?),
                 _ => None,
             },
@@ -467,12 +467,12 @@ impl<'r> Build<'_, 'r> {
                     };
                     cells.push(cell);
                 }
-                let content = Value::TypeCon(self.names.content, self.cx.region().run([elem_ty]));
-                let mut list = Value::Ctor(self.names.nil, self.cx.region().run([content]));
+                let content = Value::type_con(self.names.content, self.cx.region().run([elem_ty]));
+                let mut list = Value::ctor(self.names.nil, self.cx.region().run([content]));
                 for cell in cells.into_iter().rev() {
-                    let full = Value::Ctor(self.names.init, self.cx.region().run([elem_ty, cell]));
+                    let full = Value::ctor(self.names.init, self.cx.region().run([elem_ty, cell]));
                     list =
-                        Value::Ctor(self.names.cons, self.cx.region().run([content, full, list]));
+                        Value::ctor(self.names.cons, self.cx.region().run([content, full, list]));
                 }
                 Ok(Some(list))
             }
@@ -689,7 +689,7 @@ impl<'r> Build<'_, 'r> {
                 closure.env,
                 None,
             ),
-            Value::TypeCon(id, args) => {
+            Value::TypeCon(id, args, ..) => {
                 let decl = self.cx.signature().type_con(*id).ok_or(CoreError::BadId)?;
                 let params = self.cx.store().telescope_len(decl.params) as usize;
                 let ctor = match ctor_at {
@@ -738,7 +738,7 @@ impl<'r> Build<'_, 'r> {
         Ok(Some(match made {
             Some((ctor, mut args)) => {
                 args.extend(values);
-                Value::Ctor(ctor, self.cx.region().run(args))
+                Value::ctor(ctor, self.cx.region().run(args))
             }
             None => Value::Tuple(
                 Lazy::ready(self.cx.region(), *forced),
@@ -781,9 +781,9 @@ impl<'r> Build<'_, 'r> {
     /// A list of `u8` written out.
     fn list_of_u8(&mut self, numbers: Vec<Value<'r>>) -> Result<Value<'r>, CoreError> {
         let u8_ty = self.u8_type()?;
-        let mut list = Value::Ctor(self.names.nil, self.cx.region().run([u8_ty]));
+        let mut list = Value::ctor(self.names.nil, self.cx.region().run([u8_ty]));
         for n in numbers.into_iter().rev() {
-            list = Value::Ctor(self.names.cons, self.cx.region().run([u8_ty, n, list]));
+            list = Value::ctor(self.names.cons, self.cx.region().run([u8_ty, n, list]));
         }
         Ok(list)
     }
@@ -824,10 +824,10 @@ impl<'r> Build<'_, 'r> {
             // No later field reads a proof.
             env = env.push(
                 self.cx.region(),
-                Value::Ctor(self.names.unit, self.cx.region().run([])),
+                Value::ctor(self.names.unit, self.cx.region().run([])),
             );
         }
-        Ok(Some(self.term(Term::Ctor(ctor), args)))
+        Ok(Some(self.term(Term::ctor(ctor), args)))
     }
 
     /// The proof, or why there is none: the first bound not proved, the
@@ -903,10 +903,10 @@ impl<'r> Build<'_, 'r> {
         }
         let forced = self.force(&current, Unfolding::Yes)?;
         match &forced {
-            Value::TypeCon(id, _) if *id == self.names.unit_type => {
-                Ok(Some(self.term(Term::Ctor(self.names.unit), Vec::new())))
+            Value::TypeCon(id, _, ..) if *id == self.names.unit_type => {
+                Ok(Some(self.term(Term::ctor(self.names.unit), Vec::new())))
             }
-            Value::TypeCon(id, args) if *id == self.names.eq => match args.as_ref() {
+            Value::TypeCon(id, args, ..) if *id == self.names.eq => match args.as_ref() {
                 [of, left, right] => self.equation((of, left, right)),
                 _ => Ok(None),
             },
@@ -927,7 +927,7 @@ impl<'r> Build<'_, 'r> {
                     parts.push(proof);
                     env = env.push(
                         self.cx.region(),
-                        Value::Ctor(self.names.unit, self.cx.region().run([])),
+                        Value::ctor(self.names.unit, self.cx.region().run([])),
                     );
                 }
                 let ty = self.quote(&forced)?;
@@ -950,7 +950,7 @@ impl<'r> Build<'_, 'r> {
     ) -> Result<Option<TermId>, CoreError> {
         if self.same(left, right)? {
             return Ok(Some(self.call(
-                Term::Ctor(self.names.refl),
+                Term::ctor(self.names.refl),
                 &[*of, *left],
                 Vec::new(),
             )?));
@@ -958,7 +958,7 @@ impl<'r> Build<'_, 'r> {
         if let Some(proof) = self.exact(left, right)? {
             return Ok(Some(proof));
         }
-        if let Value::TypeCon(id, _) = self.force(of, Unfolding::Yes)?
+        if let Value::TypeCon(id, _, ..) = self.force(of, Unfolding::Yes)?
             && id == self.names.nat
         {
             // A size that computes is asked as its number: 3.1 reads no layout.
@@ -966,7 +966,7 @@ impl<'r> Build<'_, 'r> {
                 number @ Value::Nat(_) => number,
                 _ => *right,
             };
-            let goal = Value::TypeCon(self.names.eq, self.cx.region().run([*of, *left, right]));
+            let goal = Value::type_con(self.names.eq, self.cx.region().run([*of, *left, right]));
             let lemmas = self.length_lemmas(left)?;
             return self
                 .prover
@@ -1068,7 +1068,7 @@ impl<'r> Build<'_, 'r> {
                 break;
             }
             let folded = self.force(&part, Unfolding::No)?;
-            if let Value::Ctor(id, args) = &folded
+            if let Value::Ctor(id, args, ..) = &folded
                 && *id == self.names.cons
                 && let [_, _, tail] = args.as_ref()
             {
@@ -1141,7 +1141,7 @@ impl<'r> Build<'_, 'r> {
     /// The word of a `Byte` made from the numbers of a list,
     /// `[number_at(values, at)]`, read back by `number_at_reads_as_byte`.
     fn number_read(&mut self, word: &Value<'r>) -> Result<Option<TermId>, CoreError> {
-        let Value::Ctor(id, args) = self.force(word, Unfolding::Yes)? else {
+        let Value::Ctor(id, args, ..) = self.force(word, Unfolding::Yes)? else {
             return Ok(None);
         };
         let (true, [_, head, _]) = (id == self.names.cons, args.as_ref()) else {
@@ -1223,7 +1223,7 @@ impl<'r> Build<'_, 'r> {
             if at == index {
                 return eval_at(self.cx, &env, binder.ty, self.depth);
             }
-            let unit = Value::Ctor(self.names.unit, self.cx.region().run([]));
+            let unit = Value::ctor(self.names.unit, self.cx.region().run([]));
             env = env.push(self.cx.region(), args.get(at).cloned().unwrap_or(unit));
         }
         eval_at(self.cx, &env, closure.body, self.depth)
@@ -1232,7 +1232,7 @@ impl<'r> Build<'_, 'r> {
     /// Whether `goal`, an `Equal(b, .Yes)`, has a `b` that computes to a
     /// constructor, which is then `.No`.
     fn computes_to_no(&mut self, goal: &Value<'r>) -> Result<bool, CoreError> {
-        let Value::TypeCon(_, args) = self.force(goal, Unfolding::Yes)? else {
+        let Value::TypeCon(_, args, ..) = self.force(goal, Unfolding::Yes)? else {
             return Ok(false);
         };
         let [_, left, _] = args.as_ref() else {
@@ -1272,7 +1272,7 @@ impl<'r> Build<'_, 'r> {
         let one = self.force(one, Unfolding::No)?;
         let other = self.force(other, Unfolding::No)?;
         Ok(match (&one, &other) {
-            (Value::TypeCon(a, _), Value::TypeCon(b, _)) => a == b,
+            (Value::TypeCon(a, _, ..), Value::TypeCon(b, _, ..)) => a == b,
             _ => matches!((one.call(), other.call()), (Some((a, _)), Some((b, _))) if a == b),
         })
     }

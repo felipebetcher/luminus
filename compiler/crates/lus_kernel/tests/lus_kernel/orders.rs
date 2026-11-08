@@ -161,13 +161,13 @@ fn give_order(
             let list: Vec<TermId> = store.terms(args).to_vec();
             if list
                 .iter()
-                .any(|arg| store.term(*arg) == Some(Term::Ctor(from)))
+                .any(|arg| store.term(*arg) == Some(Term::ctor(from)))
             {
-                let given = store.add(Term::Ctor(to), Origin::CHECKER);
+                let given = store.add(Term::ctor(to), Origin::CHECKER);
                 let made: Vec<TermId> = list
                     .iter()
                     .map(|arg| match store.term(*arg) {
-                        Some(Term::Ctor(ctor)) if ctor == from => given,
+                        Some(Term::Ctor(ctor, ..)) if ctor == from => given,
                         _ => *arg,
                     })
                     .collect();

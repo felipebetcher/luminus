@@ -29,7 +29,7 @@ pub fn full_goal<'r>(
         return Ok(None);
     };
     Ok(match force_at(cx, *goal, 0)? {
-        Value::TypeCon(id, args) if id == full => match args.as_ref() {
+        Value::TypeCon(id, args, ..) if id == full => match args.as_ref() {
             [ty, content] => Some((*ty, *content)),
             _ => None,
         },
@@ -110,17 +110,17 @@ pub fn proof<'r>(
         quote(cx, depth, content)?,
     );
     // `Content(T)`, `.Initialized(v)` and `.Full(v)`, which is a `Full(.Initialized(v))`.
-    let of = app(cx, Term::TypeCon(held), &[cell]);
-    let from = app(cx, Term::Ctor(init), &[cell, read]);
+    let of = app(cx, Term::type_con(held), &[cell]);
+    let from = app(cx, Term::ctor(init), &[cell, read]);
     let proved = match filled {
-        Some(filled) => app(cx, Term::Ctor(full_of), &[cell, read, filled]),
-        None => app(cx, Term::Ctor(full_of), &[cell, read]),
+        Some(filled) => app(cx, Term::ctor(full_of), &[cell, read, filled]),
+        None => app(cx, Term::ctor(full_of), &[cell, read]),
     };
     // function (x: Content(T)) { Full(T, x) }
     let under = Lvl(depth.0.checked_add(1).ok_or(CoreError::TooDeep)?);
     let cell_under = quote(cx, under, ty)?;
     let hole = cx.store_mut().add(Term::Var(Ix(0)), Origin::CHECKER);
-    let family = app(cx, Term::TypeCon(full), &[cell_under, hole]);
+    let family = app(cx, Term::type_con(full), &[cell_under, hole]);
     let binder = Binder::new(Name(0), of, Written::None, false);
     let telescope = cx.store_mut().add_telescope(&[binder]);
     let family = cx

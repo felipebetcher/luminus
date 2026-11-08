@@ -757,8 +757,8 @@ fn twice_of_a_lambda_that_runs_no_action_reduces() {
     let mut checked = w.check(&region);
     let (twice, add_exact, num) = (checked.w.twice, checked.w.add_exact, checked.w.t.u64_ty);
     let [unsigned, w64] = checked.w.keys;
-    let sign = checked.add(Term::Ctor(unsigned));
-    let width = checked.add(Term::Ctor(w64));
+    let sign = checked.add(Term::ctor(unsigned));
+    let width = checked.add(Term::ctor(w64));
     let arg = checked.add(Term::Var(Ix(0)));
     let one = checked.add(Term::Integer(IntegerType::U64, 1));
     let pair = checked.call(add_exact, &[sign, width, arg, one]);

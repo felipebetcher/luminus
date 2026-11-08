@@ -48,7 +48,7 @@ impl<'r> Run<'r> {
     fn of(region: &'r Region, mut p: Prelude) -> Run<'r> {
         let levels = p.b.level_graph();
         let mut cx = p.b.take_cx(region);
-        let nat = cx.store_mut().add(Term::TypeCon(p.nat), Origin::CHECKER);
+        let nat = cx.store_mut().add(Term::type_con(p.nat), Origin::CHECKER);
         let mut unifier = Unifier::new();
         unifier.begin_definition(&cx);
         Run {
@@ -378,7 +378,7 @@ fn a_meta_that_occurs_in_its_own_solution_waits() {
     let meta = run.meta(&["a"], MetaMode::Runtime);
     let left = run.applied(meta, &[0]);
     // ?m x = succ(?m x)
-    let bigger = Value::Ctor(run.p.succ, region.run([left]));
+    let bigger = Value::ctor(run.p.succ, region.run([left]));
     run.assert_unify(&["x"], &left, &bigger);
     assert!(!run.solved(meta));
     assert_eq!(run.unifier.postponed(), 1);
@@ -454,8 +454,8 @@ fn the_same_meta_twice_against_two_values_is_a_mismatch() {
     // the second then compares `a` with `b`.
     let meta = run.meta(&["p", "q"], MetaMode::Runtime);
     let applied = run.applied(meta, &[0, 1]);
-    let left = Value::TypeCon(run.p.pair, region.run([applied, applied]));
-    let right = Value::TypeCon(
+    let left = Value::type_con(run.p.pair, region.run([applied, applied]));
+    let right = Value::type_con(
         run.p.pair,
         region.run([Value::var(Lvl(0)), Value::var(Lvl(1))]),
     );
@@ -474,14 +474,14 @@ fn a_spine_variable_that_a_match_defined_is_still_a_variable() {
     let region = Region::new();
     let mut run = Run::of(&region, Prelude::new(true));
     // In a branch, `n` at level 0 is `successor(k)` with `k` at level 1.
-    let refined = Value::Ctor(run.p.succ, region.run([Value::var(Lvl(1))]));
+    let refined = Value::ctor(run.p.succ, region.run([Value::var(Lvl(1))]));
     run.cx.push_def(Lvl(0), refined);
     let meta = run.meta(&["a"], MetaMode::Runtime);
     let left = run.applied(meta, &[0]);
     // ?m n = succ(n). The argument `n` is read as it stands, so the spine is a
     // pattern, and `n` inside the value becomes that binder and not `successor(k)`,
     // which the meta could not even mention.
-    let successor = Value::Ctor(run.p.succ, region.run([Value::var(Lvl(0))]));
+    let successor = Value::ctor(run.p.succ, region.run([Value::var(Lvl(0))]));
     run.assert_unify(&["n", "k"], &left, &successor);
     assert_eq!(
         run.solution(meta),
@@ -493,7 +493,7 @@ fn a_spine_variable_that_a_match_defined_is_still_a_variable() {
 fn a_value_that_mentions_a_defined_variable_is_read_through_its_definition() {
     let region = Region::new();
     let mut run = Run::of(&region, Prelude::new(true));
-    let refined = Value::Ctor(run.p.succ, region.run([Value::var(Lvl(1))]));
+    let refined = Value::ctor(run.p.succ, region.run([Value::var(Lvl(1))]));
     run.cx.push_def(Lvl(0), refined);
     // ?m k = n, where `n` is no binder of the meta but is `successor(k)` here.
     let meta = run.meta(&["a"], MetaMode::Runtime);
@@ -510,7 +510,7 @@ fn an_equation_that_waited_is_tried_again_under_the_definitions_it_was_made_with
     let region = Region::new();
     let mut run = Run::of(&region, Prelude::new(true));
     // In a branch, `n` at level 0 is `successor(zero)`.
-    let refined = Value::Ctor(
+    let refined = Value::ctor(
         run.p.succ,
         region.run([Value::Nat(region.nat(0u32.into()))]),
     );
@@ -526,7 +526,7 @@ fn an_equation_that_waited_is_tried_again_under_the_definitions_it_was_made_with
     // ?m k = succ(k) solves the meta, and the equation that waited is tried
     // again with `n` defined once more: `successor(zero)` against `successor(zero)`.
     let left = run.applied(meta, &[1]);
-    let successor = Value::Ctor(run.p.succ, region.run([Value::var(Lvl(1))]));
+    let successor = Value::ctor(run.p.succ, region.run([Value::var(Lvl(1))]));
     run.assert_unify(&["n", "k"], &left, &successor);
     assert_eq!(
         run.solution(meta),
@@ -831,7 +831,7 @@ fn a_runtime_meta_made_outside_a_branch_is_not_solved_inside_it() {
         let meta = run.meta(&["p", "q"], MetaMode::Runtime);
         run.cx.push_def(Lvl(1), Value::var(Lvl(0)));
         let left = run.applied(meta, &[0, 1]);
-        let successor = Value::Ctor(run.p.succ, region.run([Value::var(Lvl(level))]));
+        let successor = Value::ctor(run.p.succ, region.run([Value::var(Lvl(level))]));
         run.assert_unify(&["a", "b"], &left, &successor);
         assert!(!run.solved(meta));
         assert_eq!(run.unifier.postponed(), 1);
@@ -849,7 +849,7 @@ fn a_runtime_meta_made_inside_a_branch_is_solved_in_it_and_after_it() {
     run.cx.push_def(Lvl(1), Value::var(Lvl(0)));
     let meta = run.meta(&["p", "q"], MetaMode::Runtime);
     let left = run.applied(meta, &[0, 1]);
-    let successor = Value::Ctor(run.p.succ, region.run([Value::var(Lvl(0))]));
+    let successor = Value::ctor(run.p.succ, region.run([Value::var(Lvl(0))]));
     run.assert_unify(&["a", "b"], &left, &successor);
     assert_eq!(
         run.solution(meta),
@@ -863,7 +863,7 @@ fn a_runtime_meta_made_inside_a_branch_is_solved_in_it_and_after_it() {
     let meta = run.meta(&["p", "q"], MetaMode::Runtime);
     assert!(run.cx.pop_def());
     let left = run.applied(meta, &[0, 1]);
-    let successor = Value::Ctor(run.p.succ, region.run([Value::var(Lvl(0))]));
+    let successor = Value::ctor(run.p.succ, region.run([Value::var(Lvl(0))]));
     run.assert_unify(&["a", "b"], &left, &successor);
     assert_eq!(
         run.solution(meta),
@@ -890,7 +890,7 @@ fn an_erased_meta_is_solved_wherever_the_equation_stands() {
             run.cx.push_def(Lvl(1), Value::var(Lvl(0)));
         }
         let left = run.applied(meta, &[0, 1]);
-        let successor = Value::Ctor(run.p.succ, region.run([Value::var(Lvl(0))]));
+        let successor = Value::ctor(run.p.succ, region.run([Value::var(Lvl(0))]));
         run.assert_unify(&["a", "b"], &left, &successor);
         assert_eq!(
             run.solution(meta),
@@ -906,7 +906,7 @@ fn a_runtime_meta_nobody_announced_is_solved_only_under_no_definition() {
     let quiet = run.unannounced(&["p", "q"], MetaMode::Runtime);
     run.cx.push_def(Lvl(1), Value::var(Lvl(0)));
     let left = run.applied(quiet, &[0, 1]);
-    let successor = Value::Ctor(run.p.succ, region.run([Value::var(Lvl(0))]));
+    let successor = Value::ctor(run.p.succ, region.run([Value::var(Lvl(0))]));
     run.assert_unify(&["a", "b"], &left, &successor);
     assert!(!run.solved(quiet));
     // With no definition in force there is nothing a solution could rest on.
@@ -957,7 +957,7 @@ fn waiting_on_lists_the_equations_of_that_meta_and_no_other() {
     let left = run.applied(first, &[1]);
     run.assert_unify(&["x", "y"], &left, &Value::var(Lvl(0)));
     let left = run.applied(second, &[1]);
-    let successor = Value::Ctor(run.p.succ, region.run([Value::var(Lvl(0))]));
+    let successor = Value::ctor(run.p.succ, region.run([Value::var(Lvl(0))]));
     run.assert_unify(&["x", "y"], &left, &successor);
     assert_eq!(run.unifier.postponed(), 2);
     assert!(matches!(run.end(), Err(EndError::Unsolved(meta)) if meta == first));
@@ -979,7 +979,7 @@ fn an_equation_found_different_when_it_was_tried_again_is_the_mismatch() {
     // ?m zero = succ(zero) waits: the argument of the spine is no variable.
     let zero = Value::Nat(region.nat(0u32.into()));
     let applied_to_zero = Value::Flex(meta, Spine::of(&region, &[Elim::App(region.run([zero]))]));
-    let one = Value::Ctor(run.p.succ, region.run([zero]));
+    let one = Value::ctor(run.p.succ, region.run([zero]));
     run.assert_unify(&["x"], &applied_to_zero, &one);
     assert_eq!(run.unifier.postponed(), 1);
     // ?m x = x solves the meta, and the following pass finds the first

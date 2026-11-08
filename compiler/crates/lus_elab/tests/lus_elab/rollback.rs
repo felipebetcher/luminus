@@ -493,5 +493,5 @@ fn constructor<'r>(ctx: &Ctx<'_, 'r>, name: &str, fields: Vec<Value<'r>>) -> Val
             })
         })
         .expect("the constructor");
-    Value::Ctor(ctor, ctx.cx().region().run(fields))
+    Value::ctor(ctor, ctx.cx().region().run(fields))
 }

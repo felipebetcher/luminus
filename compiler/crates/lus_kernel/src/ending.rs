@@ -255,8 +255,8 @@ pub(crate) fn parts_into<S: Terms>(
         }
         Term::Var(_)
         | Term::Global(..)
-        | Term::TypeCon(_)
-        | Term::Ctor(_)
+        | Term::TypeCon(_, ..)
+        | Term::Ctor(_, ..)
         | Term::Meta(_)
         | Term::MetaIn(..)
         | Term::Sort(..)
@@ -561,11 +561,11 @@ fn facts_of<S: Terms>(store: &S, signature: &Signature, body: TermId) -> Option<
         // The parts that are records held as this one is.
         let mut inner: Vec<TermId> = Vec::new();
         match term {
-            Term::App(head, args) if matches!(store.term(head), Some(Term::Ctor(_))) => {
+            Term::App(head, args) if matches!(store.term(head), Some(Term::Ctor(_, ..))) => {
                 let args = store.terms(args);
                 if held {
                     inner.extend(args.iter().copied().filter(|&arg| is_record(store, arg)));
-                } else if let Some(Term::Ctor(ctor)) = store.term(head) {
+                } else if let Some(Term::Ctor(ctor, ..)) = store.term(head) {
                     // A name in a field is read with its field, and a
                     // parameter of the type for its identity, as a type
                     // former reads it.
@@ -622,7 +622,7 @@ fn facts_of<S: Terms>(store: &S, signature: &Signature, body: TermId) -> Option<
 /// a tuple.
 fn is_record<S: Terms>(store: &S, term: TermId) -> bool {
     match store.term(term) {
-        Some(Term::App(head, _)) => matches!(store.term(head), Some(Term::Ctor(_))),
+        Some(Term::App(head, _)) => matches!(store.term(head), Some(Term::Ctor(_, ..))),
         Some(Term::Tuple(..)) => true,
         _ => false,
     }
@@ -684,7 +684,7 @@ pub(crate) fn held_field<S: Terms>(
         match store.term(at)? {
             Term::Global(id, ..) => at = signature.global(id)?.body()?,
             Term::App(head, args) => {
-                let Some(Term::Ctor(ctor)) = store.term(head) else {
+                let Some(Term::Ctor(ctor, ..)) = store.term(head) else {
                     return None;
                 };
                 let decl = signature.ctor(ctor)?;
@@ -770,7 +770,7 @@ fn record_endless<S: Terms>(
         }
         let (held, ctor): (&[TermId], _) = match store.term(at) {
             Some(Term::App(head, args)) => match store.term(head) {
-                Some(Term::Ctor(ctor)) => (store.terms(args), Some(ctor)),
+                Some(Term::Ctor(ctor, ..)) => (store.terms(args), Some(ctor)),
                 _ => continue,
             },
             Some(Term::Tuple(_, fields)) => (store.terms(fields), None),
@@ -849,7 +849,7 @@ fn record_of<S: Terms>(store: &S, signature: &Signature, id: GlobalId) -> Option
 /// `crate::ending::facts_of`, `crate::typing::app_type`.
 pub(crate) fn forms_a_type<S: Terms>(store: &S, signature: &Signature, head: TermId) -> bool {
     match store.term(head) {
-        Some(Term::TypeCon(_)) => true,
+        Some(Term::TypeCon(_, ..)) => true,
         Some(Term::Global(id, ..)) => {
             let Some(mut at) = signature.global(id).map(|decl| decl.ty) else {
                 return false;
@@ -1396,7 +1396,7 @@ pub fn held_name<S: Terms>(
     if !must_end(cx) {
         return endless(kernel, id);
     }
-    let Some(Term::Ctor(ctor)) = kernel.store.term(head) else {
+    let Some(Term::Ctor(ctor, ..)) = kernel.store.term(head) else {
         return false;
     };
     // A parameter of the type is read for its identity, as a type former

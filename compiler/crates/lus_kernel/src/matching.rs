@@ -126,7 +126,7 @@ fn unify_ctor<S: Terms>(
     ty: &Value,
     ctor: CtorId,
 ) -> Result<Option<Solution>, Refusal> {
-    let ValueKind::TypeCon(type_con, args) = ty.kind() else {
+    let ValueKind::TypeCon(type_con, args, ..) = ty.kind() else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
     };
     let shape = Shape::of(kernel, *type_con, args, ctor, Origin::CHECKER)?;
@@ -321,7 +321,7 @@ fn ctor_match<S: Terms>(
     let Some(type_con) = data.type_con else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
-    let ValueKind::TypeCon(found, args) = ty.kind() else {
+    let ValueKind::TypeCon(found, args, ..) = ty.kind() else {
         return Err(kernel.refuse_at(data.scrutinee, Why::Mismatch));
     };
     if *found != type_con {
@@ -480,9 +480,10 @@ fn anywhere<S: Terms>(
     ) else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
     };
-    let ValueKind::TypeCon(_, args) = ty.kind() else {
+    let ValueKind::TypeCon(_, args, instance) = ty.kind() else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
     };
+    let base = crate::eval::former_env(kernel, type_con, instance);
     let params = kernel.store.telescope_len(owner.params) as usize;
     let Some(params) = args.get(..params) else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
@@ -503,7 +504,7 @@ fn anywhere<S: Terms>(
             .any(|index| kernel.store.term(*index) == Some(Term::Var(Ix(ix))))
     };
     let fixed: Vec<bool> = (0..count).map(fixed).collect();
-    let fields = Telescope::of_term(Env::new().extend(params), decl.fields);
+    let fields = Telescope::of_term(base.extend(params), decl.fields);
     let list = binders(kernel, &fields, Origin::CHECKER)?;
     let mut inner = cx.clone();
     let mut vars = Vec::with_capacity(list.len());
@@ -534,7 +535,7 @@ fn names<S: Terms>(kernel: &Kernel<'_, S>, term: TermId, type_con: TypeConId) ->
         let Some(node) = kernel.store.term(at) else {
             continue;
         };
-        if node == Term::TypeCon(type_con) {
+        if node == Term::type_con(type_con) {
             return true;
         }
         if let Ok(parts) = lus_core::children::children(kernel.store, kernel.signature, node) {
@@ -750,7 +751,7 @@ fn hypotheses<S: Terms>(
         let normal = whnf(kernel, &ty)?;
         let depth = read.depth();
         let holds = match normal.kind() {
-            ValueKind::TypeCon(id, args) if *id == eq => match args.as_slice() {
+            ValueKind::TypeCon(id, args, ..) if *id == eq => match args.as_slice() {
                 [of, left, right] => {
                     let same_type = match &owed.ty {
                         Some(expected) => crate::conv::conv(kernel, depth, of, expected)?,
@@ -792,7 +793,7 @@ fn scrutinee_side<S: Terms>(
         return None;
     };
     match (store.term(head), store.terms(args)) {
-        (Some(Term::TypeCon(id)), &[_, side, _]) if id == eq => Some(side),
+        (Some(Term::TypeCon(id, ..)), &[_, side, _]) if id == eq => Some(side),
         _ => None,
     }
 }
@@ -848,8 +849,8 @@ pub(crate) fn proofs<S: Terms>(
         let ty = eval(kernel, &env, binder.ty)?;
         let ty = whnf(kernel, &ty)?;
         let proof = match ty.kind() {
-            ValueKind::TypeCon(id, args) if *id == eq => match args.as_slice() {
-                [of, left, _] => Value::new(ValueKind::Ctor(refl, few![of.clone(), left.clone()])),
+            ValueKind::TypeCon(id, args, ..) if *id == eq => match args.as_slice() {
+                [of, left, _] => Value::new(ValueKind::ctor(refl, few![of.clone(), left.clone()])),
                 _ => return Err(kernel.refuse(at, Why::Malformed)),
             },
             _ => return Err(kernel.refuse(at, Why::Malformed)),
@@ -1024,7 +1025,7 @@ fn take_apart<S: Terms>(
             let telescope = Telescope::of_term(Env::new().extend(&params_now), field_telescope);
             let mut args = params_now;
             args.extend(fields.iter().cloned());
-            let head = Value::new(ValueKind::Ctor(ctor, Few::new()));
+            let head = Value::new(ValueKind::ctor(ctor, Few::new()));
             let taken = eval::apply(kernel, &head, args, at)?;
             (telescope, fields, taken, solution.open)
         }
@@ -1608,7 +1609,7 @@ pub(crate) fn reached<S: Terms>(
     at: Origin,
 ) -> Result<Reached, Refusal> {
     let store = kernel.store;
-    let ValueKind::TypeCon(type_con, args) = ty.kind() else {
+    let ValueKind::TypeCon(type_con, args, ..) = ty.kind() else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
     let Some(decl) = kernel.signature.type_con(*type_con) else {
@@ -1856,7 +1857,7 @@ fn split<S: Terms>(
         .builtins()
         .ctor(Known::PreludeNaturalSuccessor);
     let found = match (left.kind(), right.kind()) {
-        (V::Ctor(one, a), V::Ctor(other, b)) => {
+        (V::Ctor(one, a, ..), V::Ctor(other, b, ..)) => {
             if one != other {
                 return Ok(Split::Clash);
             }
@@ -1889,7 +1890,7 @@ fn split<S: Terms>(
                 Split::Clash
             }
         }
-        (V::Nat(number), V::Ctor(id, args)) | (V::Ctor(id, args), V::Nat(number)) => {
+        (V::Nat(number), V::Ctor(id, args, ..)) | (V::Ctor(id, args, ..), V::Nat(number)) => {
             if Some(*id) != succ {
                 return Ok(Split::Open);
             }
@@ -1985,7 +1986,7 @@ fn rigid_in<S: Terms>(kernel: &mut Kernel<'_, S>, term: &Value, lvl: Lvl) -> Res
     let term = whnf(kernel, term)?;
     let parts: Vec<Value> = match term.kind() {
         ValueKind::Var(found, spine) => return Ok(*found == lvl && spine.is_empty()),
-        ValueKind::Ctor(ctor, args) => match fields_of(kernel, *ctor, args) {
+        ValueKind::Ctor(ctor, args, ..) => match fields_of(kernel, *ctor, args) {
             Some(fields) => fields.to_vec(),
             None => return Ok(false),
         },
@@ -2104,8 +2105,8 @@ pub(crate) fn mentions(value: &Value, lvl: Lvl) -> bool {
                         stack.push(Item::Env(telescope.env.clone()));
                     }
                     ValueKind::Tuple(args)
-                    | ValueKind::TypeCon(_, args)
-                    | ValueKind::Ctor(_, args) => {
+                    | ValueKind::TypeCon(_, args, ..)
+                    | ValueKind::Ctor(_, args, ..) => {
                         stack.extend(args.iter().cloned().map(Item::Value));
                     }
                     ValueKind::Array(..)

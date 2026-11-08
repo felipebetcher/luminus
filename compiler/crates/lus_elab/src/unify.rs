@@ -1269,7 +1269,7 @@ fn former_parts<'r>(cx: &mut Cx<'r>, left: &Value<'r>, right: &Value<'r>) -> Opt
     let left = force(cx, *left).ok()?;
     let right = force(cx, *right).ok()?;
     match (left, right) {
-        (Value::TypeCon(left, left_args), Value::TypeCon(right, right_args))
+        (Value::TypeCon(left, left_args, ..), Value::TypeCon(right, right_args, ..))
             if left == right && left_args.len() == right_args.len() =>
         {
             Some(
@@ -1844,7 +1844,7 @@ mod tests {
         let region = Region::new();
         let mut p = Prelude::new(true);
         let mut cx = p.b.take_cx(&region);
-        let ty = Value::TypeCon(p.nat, Thin::empty());
+        let ty = Value::type_con(p.nat, Thin::empty());
         let meta = cx.metas_mut().fresh(ty, MetaMode::Erased, Origin::CHECKER);
         let nowhere = BTreeMap::new();
         let none = BTreeSet::new();

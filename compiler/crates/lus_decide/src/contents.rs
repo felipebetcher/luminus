@@ -557,7 +557,7 @@ impl Callee {
     fn term(self) -> Term {
         match self {
             Callee::Global(id) => Term::global(id),
-            Callee::Ctor(id) => Term::Ctor(id),
+            Callee::Ctor(id) => Term::ctor(id),
         }
     }
 }
@@ -574,7 +574,7 @@ fn parts<'r>(
         return Ok(Some((Callee::Global(id), args.to_vec())));
     }
     Ok(match &forced {
-        Value::Ctor(id, args) => Some((Callee::Ctor(*id), args.to_vec())),
+        Value::Ctor(id, args, ..) => Some((Callee::Ctor(*id), args.to_vec())),
         _ => None,
     })
 }
@@ -1527,7 +1527,7 @@ impl<'r> Run<'_, '_, 'r> {
                     _ => Vec::new(),
                 }
             }
-            Value::Ctor(_, args) | Value::TypeCon(_, args) => args.to_vec(),
+            Value::Ctor(_, args, ..) | Value::TypeCon(_, args, ..) => args.to_vec(),
             _ => Vec::new(),
         };
         for arg in args {
@@ -1586,17 +1586,17 @@ impl<'r> Run<'_, '_, 'r> {
 
     fn nat_ty(&mut self) -> Result<Value<'r>, CoreError> {
         let nat = self.builtin(|b| b.type_con(Known::PreludeNatural))?;
-        self.value(Term::TypeCon(nat), &[])
+        self.value(Term::type_con(nat), &[])
     }
 
     fn content_ty(&mut self, t: &Value<'r>) -> Result<Value<'r>, CoreError> {
         let cell = self.scope.names.content;
-        self.value(Term::TypeCon(cell), std::slice::from_ref(t))
+        self.value(Term::type_con(cell), std::slice::from_ref(t))
     }
 
     fn list_ty(&mut self, element: &Value<'r>) -> Result<Value<'r>, CoreError> {
         let list = self.scope.names.list;
-        self.value(Term::TypeCon(list), std::slice::from_ref(element))
+        self.value(Term::type_con(list), std::slice::from_ref(element))
     }
 
     /// `length(cells)` of a content whose element type is `T`.
@@ -1634,7 +1634,7 @@ impl<'r> Run<'_, '_, 'r> {
         b: &Value<'r>,
     ) -> Result<Value<'r>, CoreError> {
         let eq = self.builtin(|b| b.type_con(Known::PreludeEqual))?;
-        self.value(Term::TypeCon(eq), &[*ty, *a, *b])
+        self.value(Term::type_con(eq), &[*ty, *a, *b])
     }
 
     fn sides_of_eq(
@@ -1712,7 +1712,7 @@ fn sides_of_eq<'r>(
         return Ok(None);
     };
     Ok(match force_at(cx, *ty, 0)? {
-        Value::TypeCon(id, args) if id == eq => match args.as_ref() {
+        Value::TypeCon(id, args, ..) if id == eq => match args.as_ref() {
             [a, left, right] => Some((*a, *left, *right)),
             _ => None,
         },
@@ -2174,7 +2174,7 @@ pub fn equations<'r>(
             }
         };
         let ty = type_of_value(cx, scope, &read)?;
-        let equation = Value::TypeCon(eq, cx.region().run(vec![ty, read, term]));
+        let equation = Value::type_con(eq, cx.region().run(vec![ty, read, term]));
         found.push((read, equation, proof));
     }
     Ok(found)
@@ -2226,7 +2226,7 @@ fn reads_in<'r>(
             [Elim::App(args)] => args.to_vec(),
             _ => Vec::new(),
         },
-        Value::Ctor(_, args) | Value::TypeCon(_, args) => args.to_vec(),
+        Value::Ctor(_, args, ..) | Value::TypeCon(_, args, ..) => args.to_vec(),
         _ => Vec::new(),
     };
     for arg in args {
@@ -2247,7 +2247,7 @@ fn of_a_content<'r>(
     let [element, list] = args else {
         return Ok(false);
     };
-    if matches!(force_at(cx, *element, 0)?, Value::TypeCon(id, _) if id == names.content) {
+    if matches!(force_at(cx, *element, 0)?, Value::TypeCon(id, _, ..) if id == names.content) {
         return Ok(true);
     }
     Ok(call_of(cx, list, names.set_nth)?.is_some())
@@ -2551,8 +2551,8 @@ struct DecisionBranch<'r> {
 impl<'r> DecisionBranch<'r> {
     /// `Equal(Decision(P), scrutinee, .C(field))`: the hypothesis of the branch.
     fn equation(&self, region: &'r Region, scrutinee: &Value<'r>, field: Value<'r>) -> Value<'r> {
-        let taken = Value::Ctor(self.ctor, region.run(vec![self.of, field]));
-        Value::TypeCon(self.eq, region.run(vec![self.decision, *scrutinee, taken]))
+        let taken = Value::ctor(self.ctor, region.run(vec![self.of, field]));
+        Value::type_con(self.eq, region.run(vec![self.decision, *scrutinee, taken]))
     }
 }
 
@@ -2565,7 +2565,7 @@ fn decision_branches<'r>(
 ) -> Result<[DecisionBranch<'r>; 2], CoreError> {
     let ty = type_of_value(cx, scope, decision)?;
     let ty = force_at(cx, ty, 0)?;
-    let Value::TypeCon(dec, args) = &ty else {
+    let Value::TypeCon(dec, args, ..) = &ty else {
         return Err(CoreError::Malformed);
     };
     let [of] = args.as_ref() else {
@@ -2624,7 +2624,7 @@ fn decision_match<'r>(
 ) -> Result<TermId, CoreError> {
     let decision = eval_at(cx, scope.locals.env(), scrutinee, 0)?;
     let dec = match &branches[0].decision {
-        Value::TypeCon(dec, _) => *dec,
+        Value::TypeCon(dec, _, ..) => *dec,
         _ => return Err(CoreError::Malformed),
     };
     let depth = scope.depth();
@@ -2765,7 +2765,7 @@ pub fn full<'r>(
 ) -> Result<Option<(Value<'r>, TermId)>, CoreError> {
     let names = *scope.names;
     let list_ty = type_of_value(cx, scope, cells)?;
-    let Value::TypeCon(list, args) = force_at(cx, list_ty, 0)? else {
+    let Value::TypeCon(list, args, ..) = force_at(cx, list_ty, 0)? else {
         return Ok(None);
     };
     let [content_ty] = args.as_ref() else {
@@ -2774,7 +2774,7 @@ pub fn full<'r>(
     if list != names.list {
         return Ok(None);
     }
-    let Value::TypeCon(cell, args) = force_at(cx, *content_ty, 0)? else {
+    let Value::TypeCon(cell, args, ..) = force_at(cx, *content_ty, 0)? else {
         return Ok(None);
     };
     let [t] = args.as_ref() else {

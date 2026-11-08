@@ -102,7 +102,7 @@ fn number_where_nothing_runs<'r>(
     let Some(id) = ctx.cx().signature().builtins().type_con(known) else {
         return Ok(());
     };
-    let number = Value::TypeCon(id, lus_core::region::Thin::empty());
+    let number = Value::type_con(id, lus_core::region::Thin::empty());
     ctx.unify(origin, &number, &literal.expected)
 }
 
@@ -194,14 +194,14 @@ fn typed<'r>(
     match forced {
         // A negative literal is an `Integer` or a value of a signed type, so
         // one where a `Natural` is expected is a value of another type.
-        Value::TypeCon(id, _)
+        Value::TypeCon(id, _, ..)
             if builtins.type_con(Known::PreludeNatural) == Some(id) && !negative =>
         {
             Ok(nat_term(ctx, number, origin))
         }
         // Every integer has one spelling: `.NonNegative(n)`, and `.Negative(n - 1)`
         // for `-n`. Minus zero is zero.
-        Value::TypeCon(id, _) if builtins.type_con(Known::PreludeInteger) == Some(id) => {
+        Value::TypeCon(id, _, ..) if builtins.type_con(Known::PreludeInteger) == Some(id) => {
             let (Some(non_neg), Some(neg)) = (
                 builtins.ctor(Known::PreludeIntegerNonNegative),
                 builtins.ctor(Known::PreludeIntegerNegative),
@@ -373,12 +373,12 @@ fn float_term<'r>(
     ) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
-    let key = Value::Ctor(ctor, lus_core::region::Thin::empty());
+    let key = Value::ctor(ctor, lus_core::region::Thin::empty());
     let Some(field) = lus_core::eval::from_bits_field(ctx.cx(), &key)? else {
         return Err(ElabError::Core(CoreError::BadId));
     };
     let head = ctx.add(Term::global(from_bits), origin);
-    let precision = ctx.add(Term::Ctor(ctor), origin);
+    let precision = ctx.add(Term::ctor(ctor), origin);
     let bits = ctx.add(
         Term::Integer(precision_bits(precision_of(at)), bits),
         origin,
@@ -470,7 +470,7 @@ fn by_case<'r>(
         .local_at(level)
         .map(|local| local.ty)
         .ok_or(ElabError::Core(CoreError::BadId))?;
-    let Value::TypeCon(type_con, _) = ctx.force(&ty)? else {
+    let Value::TypeCon(type_con, _, ..) = ctx.force(&ty)? else {
         return Err(ElabError::Core(CoreError::Malformed));
     };
     let ctors = ctx
@@ -529,7 +529,7 @@ fn nat_term<'r>(ctx: &mut Ctx<'_, 'r>, number: BigUint, origin: Origin) -> TermI
 /// A constructor of `Integer` on a closed `Natural`.
 fn applied<'r>(ctx: &mut Ctx<'_, 'r>, ctor: CtorId, number: BigUint, origin: Origin) -> TermId {
     let field = nat_term(ctx, number, origin);
-    let head = ctx.add(Term::Ctor(ctor), origin);
+    let head = ctx.add(Term::ctor(ctor), origin);
     let args = ctx.cx_mut().store_mut().add_terms(&[field]);
     ctx.add(Term::App(head, args), origin)
 }

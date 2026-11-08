@@ -414,7 +414,7 @@ impl<'r> Run<'_, '_, 'r> {
         let decl = self.cx.signature().type_con(unit).ok_or(CoreError::BadId)?;
         let ctor = *decl.ctors.first().ok_or(CoreError::Malformed)?;
         self.step()?;
-        Ok(Some(Value::Ctor(ctor, self.cx.region().run(Vec::new()))))
+        Ok(Some(Value::ctor(ctor, self.cx.region().run(Vec::new()))))
     }
 
     /// The function with an equation in the checker's memory a global is, if
@@ -613,7 +613,7 @@ impl<'r> Run<'_, '_, 'r> {
     fn shape(&self, ty: &Value<'r>) -> Result<(Record<'r>, usize), Stop> {
         let forced = force(self.cx, *ty)?;
         match &forced {
-            Value::TypeCon(id, args) => {
+            Value::TypeCon(id, args, ..) => {
                 let decl = self.cx.signature().type_con(*id).ok_or(CoreError::BadId)?;
                 let [only] = decl.ctors.as_slice() else {
                     return Err(Stop::Core(CoreError::Malformed));
@@ -719,7 +719,7 @@ impl<'r> Run<'_, '_, 'r> {
     /// A record value taken apart: how it is built again, and its fields.
     fn record_parts(&mut self, value: Value<'r>) -> Result<(Record<'r>, Vec<Content<'r>>), Stop> {
         match self.whnf(value)? {
-            Value::Ctor(id, args) => {
+            Value::Ctor(id, args, ..) => {
                 let (params, fields) = self.ctor_arity(id)?;
                 if args.len() != params.saturating_add(fields) {
                     return Err(Stop::Core(CoreError::Malformed));
@@ -748,7 +748,7 @@ impl<'r> Run<'_, '_, 'r> {
         let mut items = Vec::new();
         loop {
             match self.whnf(rest)? {
-                Value::Ctor(id, args)
+                Value::Ctor(id, args, ..)
                     if Some(id) == builtins.ctor(Known::PreludeListPrepend) && args.len() == 3 =>
                 {
                     items.push(Content::Whole(
@@ -756,7 +756,7 @@ impl<'r> Run<'_, '_, 'r> {
                     ));
                     rest = args.get(2).cloned().ok_or(CoreError::Malformed)?;
                 }
-                Value::Ctor(id, args)
+                Value::Ctor(id, args, ..)
                     if Some(id) == builtins.ctor(Known::PreludeListNil) && args.len() == 1 =>
                 {
                     let elem = args.first().cloned().ok_or(CoreError::Malformed)?;
@@ -937,7 +937,7 @@ impl<'r> Run<'_, '_, 'r> {
                 Ok(match record {
                     Record::Ctor(id, mut params) => {
                         params.extend(values);
-                        Value::Ctor(id, self.cx.region().run(params))
+                        Value::ctor(id, self.cx.region().run(params))
                     }
                     Record::Tuple(ty) => Value::Tuple(ty, self.cx.region().run(values)),
                 })
@@ -1044,7 +1044,7 @@ impl<'r> Run<'_, '_, 'r> {
             let mut rest = value;
             loop {
                 match force(self.cx, rest)? {
-                    Value::Ctor(id, args)
+                    Value::Ctor(id, args, ..)
                         if Some(id) == builtins.ctor(Known::PreludeListPrepend)
                             && args.len() == 3 =>
                     {
@@ -1309,7 +1309,7 @@ impl<'r> Run<'_, '_, 'r> {
         cell: Vec<Value<'r>>,
     ) -> Result<Value<'r>, Stop> {
         let ctor = ctor.ok_or(CoreError::Malformed)?;
-        let Value::TypeCon(_, params) = ty else {
+        let Value::TypeCon(_, params, ..) = ty else {
             return Err(Stop::Core(CoreError::Malformed));
         };
         let inner = params.first().cloned().ok_or(CoreError::Malformed)?;
@@ -1319,7 +1319,7 @@ impl<'r> Run<'_, '_, 'r> {
         );
         let mut args = params.to_vec();
         args.push(tuple);
-        Ok(Value::Ctor(ctor, self.cx.region().run(args)))
+        Ok(Value::ctor(ctor, self.cx.region().run(args)))
     }
 
     /// `Array(elem, count)`.
@@ -1597,9 +1597,9 @@ impl<'r> Run<'_, '_, 'r> {
         ) else {
             return Err(Stop::Core(CoreError::Malformed));
         };
-        let mut list = Value::Ctor(nil, self.cx.region().run([elem]));
+        let mut list = Value::ctor(nil, self.cx.region().run([elem]));
         for item in items.into_iter().rev() {
-            list = Value::Ctor(cons, self.cx.region().run([elem, item, list]));
+            list = Value::ctor(cons, self.cx.region().run([elem, item, list]));
         }
         Ok(list)
     }

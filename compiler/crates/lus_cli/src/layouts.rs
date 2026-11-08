@@ -654,7 +654,7 @@ mod tests {
             };
             let store = cx.store();
             if store.telescope_len(decl.params) == 0 && store.telescope_len(decl.indices) == 0 {
-                types.push(cx.store_mut().add(Term::TypeCon(id), Origin::CHECKER));
+                types.push(cx.store_mut().add(Term::type_con(id), Origin::CHECKER));
             }
         }
         for index in 0..cx.signature().global_count() {

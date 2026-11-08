@@ -85,21 +85,43 @@ pub fn close<'r>(ctx: &mut Ctx<'_, 'r>, item: ItemRef, window: Window) -> Elab<'
     if !made_alone(ctx, window, global, former) {
         return Ok(());
     }
+    if decl.kind == GlobalKind::Extern || former.is_some() {
+        match former {
+            Some(id) => minimize_former(ctx, window, global, id)?,
+            None => minimize_external(ctx, window, global)?,
+        }
+    }
     let store = ctx.cx().store();
+    let signature = ctx.cx().signature();
+    let Some(decl) = signature.global(global).copied() else {
+        return Ok(());
+    };
     let roots: Vec<TermId> = [Some(decl.ty), decl.body()].into_iter().flatten().collect();
     let (scheme, mention) = if decl.kind == GlobalKind::Extern || former.is_some() {
+        // A `type`, its constructors and an `external` are mentioned at an
+        // instance of every level of their statement, as a definition is;
+        // the levels a field names are marked, since two mentions of a type
+        // are one where those are one (`lang.md` 1.4).
         let mut roots = roots;
         let mut kept = BTreeSet::new();
         if let Some(id) = former {
             let (outer, fields) = lus_core::instance::former_parts(store, signature, id)?;
             roots.extend(outer);
+            roots.extend(fields.iter().copied());
             // A level a field names only in a proof is read by no value.
             kept = lus_core::instance::levels_of(store, signature, &fields, Skip::Proofs)?.0;
         }
-        (
-            read_scheme(ctx, window, &roots, kept, Mention::Fresh)?,
-            true,
-        )
+        let scheme = read_scheme(ctx, window, &roots, BTreeSet::new(), Mention::Instance)?;
+        let scheme = scheme.map(|mut scheme| {
+            scheme.kept = scheme
+                .own
+                .iter()
+                .copied()
+                .filter(|level| kept.contains(level))
+                .collect();
+            scheme
+        });
+        (scheme, true)
     } else {
         let Some(body) = decl.body() else {
             return Ok(());
@@ -185,18 +207,140 @@ fn minimize<'r>(
     global: GlobalId,
     decl: lus_core::signature::GlobalDecl,
 ) -> Elab<'r, Option<lus_core::signature::GlobalDecl>> {
-    use std::collections::BTreeMap;
-    /// How many levels a bound from below may name before the level stays a
-    /// level of its own.
-    const MOST_INPUTS: usize = 16;
     let Some(body) = decl.body() else {
         return Ok(None);
     };
     let (store, signature) = (ctx.cx().store(), ctx.cx().signature());
     let named = lus_core::instance::levels_of(store, signature, &[decl.ty, body], Skip::Nothing)?.0;
     let typed = lus_core::instance::levels_of(store, signature, &[decl.ty], Skip::Nothing)?.0;
+    let binders = binder_levels(ctx, decl.ty)?;
+    let origin = ctx.cx().store().origin(body).unwrap_or(Origin::CHECKER);
+    let renamed = least_levels(ctx, window, (&named, &typed, &binders), origin)?;
+    if renamed.is_empty() {
+        return Ok(None);
+    }
+    let ty = lus_core::instance::rename(ctx.cx_mut(), decl.ty, &renamed)?;
+    let body = lus_core::instance::rename(ctx.cx_mut(), body, &renamed)?;
+    let signature = ctx.cx_mut().signature_mut();
+    signature.set_global_terms(global, ty, Some(body))?;
+    Ok(signature.global(global).copied())
+}
+
+/// The levels the statement of the former `id`, named by `global`, made,
+/// each named at the least it can be (`lang.md` 1.4). The levels the types
+/// of its parameters, its indices and the fields of its constructors name
+/// stay levels of their own, as the levels of the types of the binders of a
+/// definition do: a field is a binder of its constructor.
+///
+/// # Cost
+///
+/// One walk of the statement's terms, [`least_levels`], and where a level
+/// is named anew one walk of each term to rename it.
+fn minimize_former<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    window: Window,
+    global: GlobalId,
+    id: TypeConId,
+) -> Elab<'r, ()> {
+    let (store, signature) = (ctx.cx().store(), ctx.cx().signature());
+    let decl = *signature.global(global).ok_or(CoreError::BadId)?;
+    let former = signature.type_con(id).ok_or(CoreError::BadId)?.clone();
+    let (outer, fields) = lus_core::instance::former_parts(store, signature, id)?;
+    let mut roots: Vec<TermId> = [Some(decl.ty), decl.body()].into_iter().flatten().collect();
+    roots.extend(outer.iter().copied());
+    roots.extend(fields.iter().copied());
+    let mut named = lus_core::instance::levels_of(store, signature, &roots, Skip::Nothing)?.0;
+    named.insert(former.level);
+    let typed = lus_core::instance::levels_of(store, signature, &[decl.ty], Skip::Nothing)?.0;
+    let mut kept: Vec<TermId> = outer;
+    kept.extend(fields);
+    let binders = lus_core::instance::levels_of(store, signature, &kept, Skip::Nothing)?.0;
+    let origin = store.origin(decl.ty).unwrap_or(Origin::CHECKER);
+    let renamed = least_levels(ctx, window, (&named, &typed, &binders), origin)?;
+    if renamed.is_empty() {
+        return Ok(());
+    }
+    let rename = |ctx: &mut Ctx<'_, 'r>, term: TermId| {
+        lus_core::instance::rename(ctx.cx_mut(), term, &renamed)
+    };
+    let ty = rename(ctx, decl.ty)?;
+    let body = decl.body().map(|body| rename(ctx, body)).transpose()?;
+    ctx.cx_mut()
+        .signature_mut()
+        .set_global_terms(global, ty, body)?;
+    let params = rename_telescope(ctx, former.params, &renamed)?;
+    let indices = rename_telescope(ctx, former.indices, &renamed)?;
+    let signature = ctx.cx_mut().signature_mut();
+    signature.set_type_con_telescopes(id, params, indices)?;
+    if let Some(&level) = renamed.get(&former.level) {
+        signature.set_type_con_level(id, level)?;
+    }
+    for &ctor in &former.ctors {
+        let data = *ctx.cx().signature().ctor(ctor).ok_or(CoreError::BadId)?;
+        let fields = rename_telescope(ctx, data.fields, &renamed)?;
+        let written = ctx.cx().store().terms(data.result_indices).to_vec();
+        let mut indices = Vec::with_capacity(written.len());
+        for term in written {
+            indices.push(rename(ctx, term)?);
+        }
+        let indices = ctx.cx_mut().store_mut().add_terms(&indices);
+        ctx.cx_mut()
+            .signature_mut()
+            .set_ctor_telescopes(ctor, fields, indices)?;
+    }
+    Ok(())
+}
+
+/// The levels the statement of the `external` `global` made, each named at
+/// the least it can be, the levels the types of its binders name staying
+/// levels of their own (`lang.md` 1.4).
+///
+/// # Cost
+///
+/// As [`minimize_former`], over its type alone.
+fn minimize_external<'r>(ctx: &mut Ctx<'_, 'r>, window: Window, global: GlobalId) -> Elab<'r, ()> {
+    let (store, signature) = (ctx.cx().store(), ctx.cx().signature());
+    let decl = *signature.global(global).ok_or(CoreError::BadId)?;
+    let named = lus_core::instance::levels_of(store, signature, &[decl.ty], Skip::Nothing)?.0;
+    let binders = binder_levels(ctx, decl.ty)?;
+    let origin = ctx.cx().store().origin(decl.ty).unwrap_or(Origin::CHECKER);
+    let renamed = least_levels(ctx, window, (&named, &named, &binders), origin)?;
+    if renamed.is_empty() {
+        return Ok(());
+    }
+    let ty = lus_core::instance::rename(ctx.cx_mut(), decl.ty, &renamed)?;
+    ctx.cx_mut().signature_mut().set_global_ty(global, ty)?;
+    Ok(())
+}
+
+/// `telescope` with each level of `renamed` renamed in the type of each of
+/// its binders.
+fn rename_telescope<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    telescope: lus_core::ids::TelescopeId,
+    renamed: &std::collections::BTreeMap<LevelId, LevelId>,
+) -> Elab<'r, lus_core::ids::TelescopeId> {
+    let binders = ctx
+        .cx()
+        .store()
+        .telescope(telescope)
+        .ok_or(CoreError::BadId)?
+        .to_vec();
+    let mut out = Vec::with_capacity(binders.len());
+    for binder in binders {
+        let ty = lus_core::instance::rename(ctx.cx_mut(), binder.ty, renamed)?;
+        out.push(lus_core::term::Binder { ty, ..binder });
+    }
+    Ok(ctx.cx_mut().store_mut().add_telescope(&out))
+}
+
+/// The levels the types of the binders of the function type `ty` name: a
+/// level of its own at every minimization, since lower the function would
+/// take fewer arguments.
+fn binder_levels<'r>(ctx: &Ctx<'_, 'r>, ty: TermId) -> Elab<'r, BTreeSet<LevelId>> {
+    let (store, signature) = (ctx.cx().store(), ctx.cx().signature());
     let mut binders = BTreeSet::new();
-    let mut at = decl.ty;
+    let mut at = ty;
     while let Some(Term::Pi(telescope, result, _)) = store.term(at) {
         let types: Vec<TermId> = store
             .telescope(telescope)
@@ -207,6 +351,28 @@ fn minimize<'r>(
         binders.extend(lus_core::instance::levels_of(store, signature, &types, Skip::Nothing)?.0);
         at = result;
     }
+    Ok(binders)
+}
+
+/// The least level for each level a statement made that its terms name
+/// (`lang.md` 1.4), as a renaming, with each renamed level made equal to its
+/// new name in the graph. `named` are the levels the terms name, `typed` those
+/// its type names, and `binders` those the types of its binders name, which
+/// stay levels of their own.
+///
+/// # Cost
+///
+/// As [`minimize`] without the walk of the terms.
+fn least_levels<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    window: Window,
+    (named, typed, binders): (&BTreeSet<LevelId>, &BTreeSet<LevelId>, &BTreeSet<LevelId>),
+    origin: Origin,
+) -> Elab<'r, std::collections::BTreeMap<LevelId, LevelId>> {
+    use std::collections::BTreeMap;
+    /// How many levels a bound from below may name before the level stays a
+    /// level of its own.
+    const MOST_INPUTS: usize = 16;
     let lowest = ctx.levels().lowest();
     let made = |level: LevelId| level.index() >= window.levels && Some(level) != lowest;
     let edges: Vec<lus_core::level::LevelEdge> = ctx
@@ -325,7 +491,6 @@ fn minimize<'r>(
         .copied()
         .filter(|&level| made(level) && !binders.iter().any(|binder| of(*binder) == level))
         .collect();
-    let origin = ctx.cx().store().origin(body).unwrap_or(Origin::CHECKER);
     let mut least: BTreeMap<LevelId, LevelId> = BTreeMap::new();
     let find = |least: &BTreeMap<LevelId, LevelId>, mut level: LevelId| {
         while let Some(&to) = least.get(&level) {
@@ -369,23 +534,16 @@ fn minimize<'r>(
         }
     }
     let mut renamed: BTreeMap<LevelId, LevelId> = BTreeMap::new();
-    for &level in &named {
+    for &level in named {
         let to = find(&least, of(level));
         if to != level {
             renamed.insert(level, to);
         }
     }
-    if renamed.is_empty() {
-        return Ok(None);
-    }
     for (&level, &to) in &renamed {
         ctx.level_le(level, to, origin)?;
     }
-    let ty = lus_core::instance::rename(ctx.cx_mut(), decl.ty, &renamed)?;
-    let body = lus_core::instance::rename(ctx.cx_mut(), body, &renamed)?;
-    let signature = ctx.cx_mut().signature_mut();
-    signature.set_global_terms(global, ty, Some(body))?;
-    Ok(signature.global(global).copied())
+    Ok(renamed)
 }
 
 /// True when the statement begun at `window` made `global` and no other

@@ -1407,7 +1407,7 @@ fn tuple_of_value_and_equation<'r>(
                 ctx.cx().region().run(fields),
             );
             let args = vec![*result, Value::var(bound), tuple];
-            let ty = Value::TypeCon(eq, ctx.cx().region().run(args));
+            let ty = Value::type_con(eq, ctx.cx().region().run(args));
             let term = ctx.quote(&ty)?;
             let name = ctx.no_name();
             ctx.push_bound(None, name, ty, Some(Mark::Erased));
@@ -1638,7 +1638,7 @@ fn float_entries<'r>(
     let none = lus_core::region::Thin::empty();
     entries.push((
         "precision",
-        Entry::Term(term, Value::TypeCon(precision_type, none)),
+        Entry::Term(term, Value::type_con(precision_type, none)),
     ));
     Ok(Some(precision))
 }
@@ -1668,10 +1668,13 @@ pub(crate) fn key_entries<'r>(
     let (sign, width) = (ctx.force(&sign)?, ctx.force(&width)?);
     let sign = ctx.quote(&sign)?;
     let width = ctx.quote(&width)?;
-    entries.push(("sign", Entry::Term(sign, Value::TypeCon(sign_type, none()))));
+    entries.push((
+        "sign",
+        Entry::Term(sign, Value::type_con(sign_type, none())),
+    ));
     entries.push((
         "width",
-        Entry::Term(width, Value::TypeCon(width_type, none())),
+        Entry::Term(width, Value::type_con(width_type, none())),
     ));
     Ok(())
 }

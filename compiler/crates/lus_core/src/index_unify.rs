@@ -322,7 +322,7 @@ fn written_without<'r>(
         Value::Rigid(Head::Global(..), spine) | Value::Unfold(UnfoldHead::Global(..), spine, _) => {
             spine_without(&spine)
         }
-        Value::Ctor(_, held) | Value::TypeCon(_, held) => all(&held),
+        Value::Ctor(_, held, ..) | Value::TypeCon(_, held, ..) => all(&held),
         Value::Nat(_) | Value::Integer(..) | Value::Str(_) => Ok(true),
         _ => Ok(false),
     }
@@ -404,7 +404,7 @@ pub(crate) struct Applied<'r> {
 /// `crate::check::nosize::Matcher::pattern`.
 pub(crate) fn as_constructor<'r>(cx: &Cx<'r>, value: &Value<'r>) -> Option<Applied<'r>> {
     match value {
-        Value::Ctor(ctor, args) => {
+        Value::Ctor(ctor, args, ..) => {
             let decl = cx.signature().ctor(*ctor)?;
             let owner = cx.signature().type_con(decl.type_con)?;
             let params = cx.store().telescope_len(owner.params);
@@ -556,11 +556,11 @@ pub(crate) fn occurs<'r>(
         // An unsolved metavariable may be solved with anything, so nothing
         // below it can be read.
         Value::Flex(_, _) => Ok(Occurs::Elsewhere),
-        Value::Ctor(_, args) => in_values(cx, level, depth, &args, rigid, next),
+        Value::Ctor(_, args, ..) => in_values(cx, level, depth, &args, rigid, next),
         // A tuple is injective in its fields, as a constructor is; its type
         // is not part of the value that conversion compares.
         Value::Tuple(_, fields) => in_values(cx, level, depth, &fields, rigid, next),
-        Value::TypeCon(_, args) => in_values(cx, level, depth, &args, false, next),
+        Value::TypeCon(_, args, ..) => in_values(cx, level, depth, &args, false, next),
         Value::Pi(closure, _) | Value::Lam(closure) => {
             let fresh = fresh_variables(cx, &closure, depth)?;
             let under = Lvl(depth.0.saturating_add(count(fresh.len())));

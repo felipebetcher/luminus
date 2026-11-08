@@ -79,7 +79,7 @@ pub(crate) fn respected<S: Terms>(
     ) else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
-    let ValueKind::TypeCon(_, args) = ty.kind() else {
+    let ValueKind::TypeCon(_, args, ..) = ty.kind() else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
     // The parameters of `Quotient`: the carrier, the relation and the fact
@@ -100,7 +100,7 @@ pub(crate) fn respected<S: Terms>(
     let b = Value::var(Lvl(depth.0.saturating_add(1)));
     let r = Value::var(Lvl(depth.0.saturating_add(2)));
     let class_of = |value: &Value| {
-        Value::new(ValueKind::Ctor(
+        Value::new(ValueKind::ctor(
             class,
             few![
                 carrier.clone(),
@@ -152,7 +152,7 @@ pub(crate) fn respected<S: Terms>(
         false => one,
         true => Value::new(ValueKind::cast(at_a, at_b.clone(), one, Few::new())),
     };
-    let owed = Value::new(ValueKind::TypeCon(eq, few![at_b, one, other]));
+    let owed = Value::new(ValueKind::type_con(eq, few![at_b, one, other]));
     let held = type_of(kernel, cx, proof)?;
     let held = whnf(kernel, &held)?;
     let ValueKind::Pi(telescope, result, _) = held.kind() else {

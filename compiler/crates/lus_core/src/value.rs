@@ -67,11 +67,14 @@ pub enum Value<'r> {
     /// evaluated only if someone quotes the tuple; conversion ignores it.
     Tuple(Lazy<'r>, Args<'r>),
     /// An inductive type former applied to its parameters and then its
-    /// indices. It may hold fewer than it takes.
-    TypeCon(TypeConId, Args<'r>),
+    /// indices, at the levels of its mention (`lang.md` 1.4): none where the
+    /// checker wrote it, which stands at levels of its own at each typing.
+    /// It may hold fewer than it takes.
+    TypeCon(TypeConId, Args<'r>, Levels<'r>),
     /// A constructor applied to the parameters of its type and then its
-    /// fields. It may hold fewer than it takes, and never more.
-    Ctor(CtorId, Args<'r>),
+    /// fields, at the levels of its mention. It may hold fewer than it takes,
+    /// and never more.
+    Ctor(CtorId, Args<'r>, Levels<'r>),
     /// A closed natural number, in binary (`lang.md` 2.11).
     Nat(Ref<'r, BigUint>),
     /// A literal of an integer type: the type and the bits (`lang.md` 2.11).
@@ -120,6 +123,17 @@ impl fmt::Debug for Bits {
 }
 
 impl<'r> Value<'r> {
+    /// The former `id` applied to `args`, as the checker writes it: with no
+    /// instance (`lang.md` 1.4).
+    pub fn type_con(id: TypeConId, args: Args<'r>) -> Value<'r> {
+        Value::TypeCon(id, args, Levels::empty())
+    }
+
+    /// The constructor `id` applied to `args`, with no instance.
+    pub fn ctor(id: CtorId, args: Args<'r>) -> Value<'r> {
+        Value::Ctor(id, args, Levels::empty())
+    }
+
     /// The value of a variable that nothing has defined.
     pub fn var(level: Lvl) -> Value<'r> {
         Value::Rigid(Head::Var(level), Spine::new())
@@ -292,9 +306,13 @@ impl Value<'_> {
                 )
             }
             Value::Tuple(lazy, fields) => (17, lazy.address(), fields.as_ptr().addr(), 0, None),
-            Value::TypeCon(_, args) | Value::Ctor(_, args) if args.is_empty() => return None,
-            Value::TypeCon(id, args) => (18, id.index() as usize, args.as_ptr().addr(), 0, None),
-            Value::Ctor(id, args) => (19, id.index() as usize, args.as_ptr().addr(), 0, None),
+            Value::TypeCon(_, args, ..) | Value::Ctor(_, args, ..) if args.is_empty() => {
+                return None;
+            }
+            Value::TypeCon(id, args, ..) => {
+                (18, id.index() as usize, args.as_ptr().addr(), 0, None)
+            }
+            Value::Ctor(id, args, ..) => (19, id.index() as usize, args.as_ptr().addr(), 0, None),
             Value::Array(parts) => (20, parts.offset(), 0, 0, None),
             Value::Sort(..) | Value::Nat(_) | Value::Integer(..) | Value::Str(_) => return None,
         };
@@ -499,7 +517,7 @@ impl Former {
                 [Elim::App(args)] => Some((Former::Global(*id), *args)),
                 _ => None,
             },
-            Value::TypeCon(id, args) => Some((Former::Type(*id), *args)),
+            Value::TypeCon(id, args, ..) => Some((Former::Type(*id), *args)),
             _ => None,
         }
     }
@@ -528,7 +546,7 @@ impl Former {
                 Head::Global(id, crate::region::Thin::empty()),
                 Spine::one(Elim::App(args)),
             ),
-            Former::Type(id) => Value::TypeCon(id, args),
+            Former::Type(id) => Value::type_con(id, args),
         }
     }
 }

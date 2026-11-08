@@ -555,8 +555,8 @@ impl Bare {
             Value::Rigid(Head::Form(form), _) if !matches!(**form, FormValue::Sized(..)) => {
                 Some(Bare::Form)
             }
-            Value::Ctor(id, _) => Some(Bare::Ctor(*id)),
-            Value::TypeCon(id, _) => Some(Bare::TypeCon(*id)),
+            Value::Ctor(id, _, ..) => Some(Bare::Ctor(*id)),
+            Value::TypeCon(id, _, ..) => Some(Bare::TypeCon(*id)),
             Value::Nat(_) => Some(Bare::Nat),
             Value::Integer(..) => Some(Bare::Integer),
             Value::Str(_) => Some(Bare::Str),
@@ -993,13 +993,13 @@ fn split<'r>(region: &'r Region, forced: &Value<'r>) -> (Value<'r>, HeadKind, Ve
             };
             (Value::Rigid(*head, Spine::of(region, &before)), kind, args)
         }
-        Value::Ctor(id, held) => (
-            Value::Ctor(*id, region.run(Vec::new())),
+        Value::Ctor(id, held, ..) => (
+            Value::ctor(*id, region.run(Vec::new())),
             HeadKind::Ctor(*id),
             held.to_vec(),
         ),
-        Value::TypeCon(id, held) => (
-            Value::TypeCon(*id, region.run(Vec::new())),
+        Value::TypeCon(id, held, ..) => (
+            Value::type_con(*id, region.run(Vec::new())),
             HeadKind::TypeCon(*id),
             held.to_vec(),
         ),
@@ -1475,7 +1475,7 @@ pub(crate) fn refl_at<'r>(
     for _ in 1..arity {
         args.push(term);
     }
-    app(cx, Term::Ctor(ctor), &args)
+    app(cx, Term::ctor(ctor), &args)
 }
 
 // ---- the union-find that carries a proof -------------------------------------
@@ -2464,7 +2464,7 @@ fn cong_of_parts<'r>(
     for part in parts {
         match part {
             Part::Shared => {}
-            Part::Proof => proofs.push(run.add(Term::Ctor(unit))),
+            Part::Proof => proofs.push(run.add(Term::ctor(unit))),
             Part::Equal(made) => proofs.push(*made),
         }
     }
@@ -2616,7 +2616,7 @@ fn at_declared<'r>(
     let builtins = *run.cx.signature().builtins();
     match force_at(run.cx, have, 0)? {
         Value::Array(_) => Ok(Some((node_ty, made))),
-        Value::TypeCon(id, _) if Some(id) == builtins.type_con(library::Known::PreludeList) => {
+        Value::TypeCon(id, _, ..) if Some(id) == builtins.type_con(library::Known::PreludeList) => {
             let Some(array_eq) =
                 builtins.global(library::Known::PreludeEqualContentsGiveEqualArrays)
             else {
@@ -2655,7 +2655,7 @@ fn proves_at<'r>(
         return Ok(false);
     };
     let found = type_of_at(run.cx, run.levels, run.locals, made, 0)?;
-    let Value::TypeCon(id, args) = force_at(run.cx, found, 0)? else {
+    let Value::TypeCon(id, args, ..) = force_at(run.cx, found, 0)? else {
         return Ok(false);
     };
     let Some(first) = args.first().filter(|_| id == eq) else {

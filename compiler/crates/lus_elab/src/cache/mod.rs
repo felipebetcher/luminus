@@ -43,7 +43,7 @@ use crate::top::Elaboration;
 
 /// The version of the bytes of what the cache keeps. It is part of the
 /// identity of the compiler, which names the store, so no row repeats it.
-const VERSION: u32 = 21;
+const VERSION: u32 = 22;
 
 /// Whether two verdicts of the kernel, each in its bytes with the map that
 /// moves its ids into one run, say the same of that run.
@@ -1651,14 +1651,22 @@ pub(crate) struct SchemeOut {
     own: Vec<Ref>,
     edges: Vec<(Ref, Ref, bool)>,
     fresh: bool,
+    /// The own levels a field of a `type` names.
+    kept: Vec<Ref>,
 }
 
-lus_image::image_struct!(SchemeOut { own, edges, fresh });
+lus_image::image_struct!(SchemeOut {
+    own,
+    edges,
+    fresh,
+    kept
+});
 
 impl SchemeOut {
     /// Every reference it holds, to change.
     fn refs<'a>(&'a mut self, refs: &mut Vec<&'a mut Ref>) {
         refs.extend(self.own.iter_mut());
+        refs.extend(self.kept.iter_mut());
         for (from, to, _) in &mut self.edges {
             refs.push(from);
             refs.push(to);
@@ -1688,6 +1696,11 @@ impl SchemeOut {
                 true => lus_core::instance::Mention::Fresh,
                 false => lus_core::instance::Mention::Instance,
             },
+            kept: self
+                .kept
+                .iter()
+                .map(|level| id(level).map(LevelId::new))
+                .collect::<Option<_>>()?,
         })
     }
 
@@ -1712,6 +1725,11 @@ impl SchemeOut {
                 .collect::<Option<_>>()?,
             edges,
             fresh: scheme.mention == lus_core::instance::Mention::Fresh,
+            kept: scheme
+                .kept
+                .iter()
+                .map(|level| reference(Outside::Level(*level)))
+                .collect::<Option<_>>()?,
         })
     }
 }

@@ -353,7 +353,7 @@ impl Fx {
 
     /// The value of `u64`.
     fn word_value(&self) -> Value {
-        let key = |ctor| Value::new(ValueKind::Ctor(ctor, Vec::new().into()));
+        let key = |ctor| Value::new(ValueKind::ctor(ctor, Vec::new().into()));
         let keys = vec![key(self.unsigned), key(self.w64)];
         Value::new(ValueKind::Global(
             self.integer,
@@ -438,7 +438,7 @@ fn word(number: u64) -> Value {
 
 fn ctor_of(value: &Value) -> Option<CtorId> {
     match value.kind() {
-        ValueKind::Ctor(id, _) => Some(*id),
+        ValueKind::Ctor(id, _, ..) => Some(*id),
         _ => None,
     }
 }
@@ -588,8 +588,8 @@ fn length(value: &Value, list: &Rounds) -> Option<u64> {
     let mut count = 0;
     loop {
         let next = match at.kind() {
-            ValueKind::Ctor(ctor, args) if *ctor == list.more => args.first().cloned()?,
-            ValueKind::Ctor(ctor, _) if *ctor == list.done => return Some(count),
+            ValueKind::Ctor(ctor, args, ..) if *ctor == list.more => args.first().cloned()?,
+            ValueKind::Ctor(ctor, _, ..) if *ctor == list.done => return Some(count),
             _ => return None,
         };
         count += 1;
@@ -685,7 +685,7 @@ fn a_recursion_runs_to_the_nesting_limit_and_is_refused_past_it() {
     let deep = counting(&mut fx, &list, 3_000);
     let info = CheckInfo::default();
     let mut kernel = kernel(&fx.b, &info);
-    let ty = Value::new(ValueKind::TypeCon(list.ty, Vec::new().into()));
+    let ty = Value::new(ValueKind::type_con(list.ty, Vec::new().into()));
     let outcome = strict::normalize(&mut kernel, &Context::new(), shallow, &ty);
     let Ok(Outcome::Value(value)) = outcome else {
         panic!("the recursion did not run: {outcome:?}");
@@ -1417,7 +1417,7 @@ fn agrees_compares_a_deep_value_form_with_no_depth_limit_of_its_own() {
         let short = written(&mut fx, &list, deep - 1);
         let info = CheckInfo::default();
         let mut kernel = kernel(&fx.b, &info);
-        let ty = Value::new(ValueKind::TypeCon(list.ty, Vec::new().into()));
+        let ty = Value::new(ValueKind::type_con(list.ty, Vec::new().into()));
         let cx = Context::new();
         (
             strict::agrees(&mut kernel, &cx, term, right, &ty),
@@ -1439,7 +1439,7 @@ fn a_deep_result_drops_without_a_deep_stack() {
             let term = building(&mut fx, &list, 100_000);
             let info = CheckInfo::default();
             let mut kernel = kernel(&fx.b, &info);
-            let ty = Value::new(ValueKind::TypeCon(list.ty, Vec::new().into()));
+            let ty = Value::new(ValueKind::type_con(list.ty, Vec::new().into()));
             match strict::normalize(&mut kernel, &Context::new(), term, &ty) {
                 Ok(Outcome::Value(value)) => {
                     strict::discard([value]);
@@ -2199,7 +2199,7 @@ fn a_run_of_integer_operations_takes_the_steps_it_always_took() {
     let info = CheckInfo::default();
     let mut kernel = kernel(&fx.b, &info);
     let word = fx.word_value();
-    let rounds = Value::new(ValueKind::TypeCon(list.ty, Vec::new().into()));
+    let rounds = Value::new(ValueKind::type_con(list.ty, Vec::new().into()));
     // The steps are those of the run, which `lang.md` 2.15 bounds: how the
     // kernel computes an operation on two literals is none of them.
     assert_eq!(steps_of(&mut kernel, sum, &word), 73);

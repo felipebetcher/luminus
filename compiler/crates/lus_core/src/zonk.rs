@@ -111,8 +111,8 @@ pub fn zonk_at<'r>(
         // Nothing of these holds a term or a meta.
         Term::Var(_)
         | Term::Global(..)
-        | Term::TypeCon(_)
-        | Term::Ctor(_)
+        | Term::TypeCon(_, ..)
+        | Term::Ctor(_, ..)
         | Term::Sort(..)
         | Term::Nat(_)
         | Term::Integer(..)
@@ -717,7 +717,9 @@ fn unsolved_in_value<'r>(cx: &Cx<'r>, value: &Value<'r>, rec: u32) -> Option<Met
             unsolved_in_closure(cx, closure, next)
         }
         Value::Tuple(_, fields) => unsolved_in_values(cx, fields, next),
-        Value::TypeCon(_, args) | Value::Ctor(_, args) => unsolved_in_values(cx, args, next),
+        Value::TypeCon(_, args, ..) | Value::Ctor(_, args, ..) => {
+            unsolved_in_values(cx, args, next)
+        }
         Value::Array(parts) => unsolved_in_values(cx, &[parts.0, parts.1], next),
     }
 }

@@ -190,7 +190,7 @@ fn in_place<'r>(
     };
     // A variant, or a record: a `type` whose constructors refine no index.
     let fits = match ctx.force(&cell)? {
-        Value::TypeCon(type_con, _) => {
+        Value::TypeCon(type_con, _, ..) => {
             let ctors = ctx
                 .cx()
                 .signature()
@@ -560,7 +560,7 @@ fn walk<'r>(
         of,
     };
     let term = match ctx.force(&subject.ty)? {
-        Value::TypeCon(type_con, _)
+        Value::TypeCon(type_con, _, ..)
             if ctx
                 .cx()
                 .signature()
@@ -570,7 +570,9 @@ fn walk<'r>(
         {
             return Err(match_on_exited(ctx, subject.origin));
         }
-        Value::TypeCon(type_con, args) => inductive(ctx, &shape, type_con, &args, cases, at, rest)?,
+        Value::TypeCon(type_con, args, ..) => {
+            inductive(ctx, &shape, type_con, &args, cases, at, rest)?
+        }
         Value::TupleTy(closure, _) => tuple(ctx, &shape, &closure, cases, at, rest)?,
         other => return Err(no_constructors(ctx, &other, subject.origin)),
     };
@@ -693,8 +695,8 @@ fn key_of<'r>(ctx: &Ctx<'_, 'r>, term: TermId, under: u32) -> Option<Key> {
     match ctx.cx().store().term(term)? {
         Term::App(head, _) => key_of(ctx, head, under),
         Term::Global(global, ..) => Some(Key::Global(global)),
-        Term::Ctor(ctor) => Some(Key::Ctor(ctor)),
-        Term::TypeCon(type_con) => Some(Key::TypeCon(type_con)),
+        Term::Ctor(ctor, ..) => Some(Key::Ctor(ctor)),
+        Term::TypeCon(type_con, ..) => Some(Key::TypeCon(type_con)),
         Term::Var(ix) => ix.0.checked_sub(under).map(|outer| Key::Var(Ix(outer))),
         Term::Proj(_, field, _) => Some(Key::Proj(field)),
         _ => None,
@@ -1568,7 +1570,7 @@ fn as_cast<'r>(
     // The branch stands under its hypotheses, the one about the scrutinee
     // among them; a body that names none of them stands outside it too.
     let kept = ctx.cx().store().telescope_len(branch.hypotheses);
-    let Value::TypeCon(_, sides) = ctx.force(&shape.subject.ty)? else {
+    let Value::TypeCon(_, sides, ..) = ctx.force(&shape.subject.ty)? else {
         return Ok(None);
     };
     let [ty, left, right] = sides.as_slice() else {
@@ -2028,7 +2030,7 @@ fn same_constructor<'r>(
     let other = ctx.force(&equation.ctor)?;
     let builtins = *ctx.cx().signature().builtins();
     match (&scrutinee, &other) {
-        (Value::Ctor(one, mine), Value::Ctor(two, theirs)) if one == two => {
+        (Value::Ctor(one, mine, ..), Value::Ctor(two, theirs, ..)) if one == two => {
             let Some(decl) = ctx.cx().signature().ctor(*one) else {
                 return Ok(None);
             };
@@ -2111,8 +2113,8 @@ fn same_constructor<'r>(
             }
             Ok(Some(pairs))
         }
-        (Value::Nat(number), Value::Ctor(id, args))
-        | (Value::Ctor(id, args), Value::Nat(number))
+        (Value::Nat(number), Value::Ctor(id, args, ..))
+        | (Value::Ctor(id, args, ..), Value::Nat(number))
             if builtins.ctor(Known::PreludeNaturalSuccessor) == Some(*id) =>
         {
             let (Some(before), Some(nat), [inner]) = (
@@ -2128,7 +2130,7 @@ fn same_constructor<'r>(
             } else {
                 (*inner, before)
             };
-            let ty = Value::TypeCon(nat, ctx.cx().region().run(Vec::new()));
+            let ty = Value::type_con(nat, ctx.cx().region().run(Vec::new()));
             Ok(Some(vec![OpenEquation {
                 scrutinee: left,
                 scrutinee_ty: ty,
@@ -2240,7 +2242,7 @@ fn branch<'r>(
         let mut whole = Vec::with_capacity(params.len().saturating_add(opened.values.len()));
         whole.extend(params.iter().cloned());
         whole.extend(opened.values.iter().cloned());
-        let applied = Value::Ctor(ctor, ctx.cx().region().run(whole));
+        let applied = Value::ctor(ctor, ctx.cx().region().run(whole));
         let (known, owed, refined) = match answer {
             Answer::Yes => {
                 let computed = fields_of_the_value(ctx, shape, Some(ctor), &opened.values)?;
@@ -2319,7 +2321,7 @@ pub(crate) fn open_token<'r>(
     let (scrutinee, ty, text) = subject;
     // A proof is taken apart by its type (`lang.md` 1.5).
     let of = ctx.of_proof(ty)?;
-    let Value::TypeCon(type_con, applied) = ctx.force(ty)? else {
+    let Value::TypeCon(type_con, applied, ..) = ctx.force(ty)? else {
         return Err(ElabError::Core(CoreError::Malformed));
     };
     let Some(decl) = ctx.cx().signature().type_con(type_con).cloned() else {
@@ -2403,7 +2405,7 @@ pub(crate) fn open_token<'r>(
         let mut whole = Vec::with_capacity(params.len().saturating_add(values.len()));
         whole.extend(params.iter().cloned());
         whole.extend(values.iter().cloned());
-        let applied = Value::Ctor(ctor, ctx.cx().region().run(whole));
+        let applied = Value::ctor(ctor, ctx.cx().region().run(whole));
         let mut refined = false;
         let owed = match answer {
             Answer::Yes => {
@@ -2507,7 +2509,7 @@ pub(crate) fn checker_branch_of<'r, T>(
         return Err(ElabError::Core(CoreError::BadId));
     };
     let ty = local.ty;
-    let Value::TypeCon(type_con, applied) = ctx.force(&ty)? else {
+    let Value::TypeCon(type_con, applied, ..) = ctx.force(&ty)? else {
         return Err(ElabError::Core(CoreError::Malformed));
     };
     let Some(decl) = ctx.cx().signature().type_con(type_con).cloned() else {
@@ -2554,7 +2556,7 @@ pub(crate) fn checker_branch_of<'r, T>(
         let mut whole = Vec::with_capacity(params.len().saturating_add(values.len()));
         whole.extend(params.iter().cloned());
         whole.extend(values.iter().cloned());
-        let applied = Value::Ctor(ctor, ctx.cx().region().run(whole));
+        let applied = Value::ctor(ctor, ctx.cx().region().run(whole));
         let mut refined = false;
         let owed = match answer {
             Answer::Yes => {
@@ -2828,7 +2830,7 @@ fn fields_of_the_value<'r>(
         .ctor(Known::PreludeNaturalSuccessor);
     let given: Vec<Value> = match (ctx.force(&shape.value)?, ctor) {
         (Value::Tuple(_, elements), None) => elements.to_vec(),
-        (Value::Ctor(found, args), Some(ctor)) if found == ctor => {
+        (Value::Ctor(found, args, ..), Some(ctor)) if found == ctor => {
             let params = args.len().saturating_sub(fields.len());
             args.iter().skip(params).cloned().collect()
         }
@@ -2941,9 +2943,9 @@ fn stated_in_branch<'r>(
     if let Some(Some(_)) = lus_core::check::tokens::stated_arm(ctx.cx(), cell, content, 0)? {
         return body(ctx);
     }
-    let to = Value::Ctor(init, ctx.cx().region().run(vec![*cell, *applied]));
-    let held = Value::TypeCon(content_ty, ctx.cx().region().run(vec![*cell]));
-    let goal = Value::TypeCon(eq, ctx.cx().region().run(vec![held, *content, to]));
+    let to = Value::ctor(init, ctx.cx().region().run(vec![*cell, *applied]));
+    let held = Value::type_con(content_ty, ctx.cx().region().run(vec![*cell]));
+    let goal = Value::type_con(eq, ctx.cx().region().run(vec![held, *content, to]));
     let crate::holes::Asked::Proved(proof) = ctx.ask_quietly(&goal, origin)? else {
         return body(ctx);
     };
@@ -3052,17 +3054,17 @@ fn hypotheses_at<'r>(
     let mut binders = Vec::with_capacity(owed.len());
     for one in owed {
         let args = vec![one.ty, one.left, one.right];
-        let ty = Value::TypeCon(eq, ctx.cx().region().run(args));
+        let ty = Value::type_con(eq, ctx.cx().region().run(args));
         let (term, ty) = match one.written {
             Some((path, depth)) if !has_a_term_of_its_own(ctx, &one.left)? => {
                 let by = ctx.depth().0.checked_sub(depth.0).ok_or(CoreError::BadId)?;
                 let left = lus_core::weaken::weaken(ctx.cx_mut(), path, depth, by)?;
                 let parts = [ctx.quote(&one.ty)?, left, ctx.quote(&one.right)?];
-                let head = ctx.add(Term::TypeCon(eq), Origin::CHECKER);
+                let head = ctx.add(Term::type_con(eq), Origin::CHECKER);
                 let parts = ctx.cx_mut().store_mut().add_terms(&parts);
                 let term = ctx.add(Term::App(head, parts), Origin::CHECKER);
                 let args = vec![one.ty, one.right, one.right];
-                (term, Value::TypeCon(eq, ctx.cx().region().run(args)))
+                (term, Value::type_con(eq, ctx.cx().region().run(args)))
             }
             _ => (ctx.quote(&ty)?, ty),
         };
@@ -3378,8 +3380,8 @@ impl<'r> Inline<'_, 'r> {
                 Term::MetaIn(meta, args)
             }
             Term::Global(..)
-            | Term::TypeCon(_)
-            | Term::Ctor(_)
+            | Term::TypeCon(_, ..)
+            | Term::Ctor(_, ..)
             | Term::Sort(..)
             | Term::Nat(_)
             | Term::Integer(..)
@@ -4634,7 +4636,9 @@ fn what_it_is<'r>(ty: &Value<'r>) -> &'static str {
         Value::Sort(..) => "`Type`",
         Value::Lam(_) => "a function",
         Value::Flex(_, _) => "a type the checker has not worked out yet",
-        Value::Ctor(_, _) | Value::Nat(_) | Value::Integer(..) | Value::Str(_) => "no type at all",
+        Value::Ctor(_, _, ..) | Value::Nat(_) | Value::Integer(..) | Value::Str(_) => {
+            "no type at all"
+        }
         _ => "not a type with constructors",
     }
 }

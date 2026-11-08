@@ -1289,7 +1289,7 @@ fn a_long_chain_of_succ_is_one_number_added() {
     let links = MAX_DEPTH + 16;
     let mut long = Value::var(Lvl(0));
     for _ in 0..links {
-        long = Value::Ctor(succ, region.run([long]));
+        long = Value::ctor(succ, region.run([long]));
     }
     let args = region.run([long, Value::Nat(region.nat(BigUint::ZERO))]);
     let goal = Value::Rigid(

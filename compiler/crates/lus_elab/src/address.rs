@@ -182,7 +182,7 @@ pub(crate) fn equated<'r>(
         .map(|local| local.ty)
         .collect();
     for ty in types {
-        let Value::TypeCon(id, args) = ctx.force(&ty)? else {
+        let Value::TypeCon(id, args, ..) = ctx.force(&ty)? else {
             continue;
         };
         let [_, left, right] = args.as_ref() else {

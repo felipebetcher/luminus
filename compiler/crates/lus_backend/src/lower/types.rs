@@ -460,8 +460,8 @@ fn free_in<'r>(
             Ok(())
         }
         Term::Global(..)
-        | Term::TypeCon(_)
-        | Term::Ctor(_)
+        | Term::TypeCon(_, ..)
+        | Term::Ctor(_, ..)
         | Term::Meta(_)
         | Term::MetaIn(..)
         | Term::Sort(..)
@@ -589,8 +589,8 @@ pub(crate) fn children(
         Term::Cast(parts) | Term::Ap(parts) => terms(parts, todo),
         Term::Var(_)
         | Term::Global(..)
-        | Term::TypeCon(_)
-        | Term::Ctor(_)
+        | Term::TypeCon(_, ..)
+        | Term::Ctor(_, ..)
         | Term::Meta(_)
         | Term::MetaIn(..)
         | Term::Sort(..)
@@ -655,8 +655,8 @@ fn same_term(store: &TermStore, one: TermId, other: TermId, rec: u32) -> Result<
     Ok(match (left, right) {
         (Term::Var(a), Term::Var(b)) => a == b,
         (Term::Global(a, ..), Term::Global(b, ..)) => a == b,
-        (Term::TypeCon(a), Term::TypeCon(b)) => a == b,
-        (Term::Ctor(a), Term::Ctor(b)) => a == b,
+        (Term::TypeCon(a, ..), Term::TypeCon(b, ..)) => a == b,
+        (Term::Ctor(a, ..), Term::Ctor(b, ..)) => a == b,
         (Term::Sort(a, _), Term::Sort(b, _)) => a == b,
         (Term::Integer(t, a), Term::Integer(u, b)) => t == u && a == b,
         (Term::Nat(a), Term::Nat(b)) => store.nat(a) == store.nat(b),
@@ -916,7 +916,7 @@ mod tests {
         let u64_value = value_of(&cx, f.u64_ty);
         // `ArrayList(u64, items)` and `ArrayList(u64, other)`, two variables of a scope of
         // three, and `ArrayList(u64, items)` again in a scope of five.
-        let at = |level: u32| Value::TypeCon(vec, region.run([u64_value, Value::var(Lvl(level))]));
+        let at = |level: u32| Value::type_con(vec, region.run([u64_value, Value::var(Lvl(level))]));
         let items = ok(keys.key(&mut cx, &mut levels, Lvl(3), &at(1)));
         let other = ok(keys.key(&mut cx, &mut levels, Lvl(3), &at(2)));
         let deeper = ok(keys.key(&mut cx, &mut levels, Lvl(5), &at(4)));

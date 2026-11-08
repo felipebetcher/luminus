@@ -54,7 +54,7 @@ pub(crate) fn unfolded<S: Terms>(
     cx: &Context,
     value: &Value,
 ) -> Result<Option<Value>, Refusal> {
-    let ValueKind::TypeCon(id, args) = value.kind() else {
+    let ValueKind::TypeCon(id, args, ..) = value.kind() else {
         return Ok(None);
     };
     if !is_eq(kernel, *id) {
@@ -132,7 +132,7 @@ pub(crate) fn words_against_numbers<S: Terms>(
     );
     let word =
         |value: &Value| matches!(value.kind(), ValueKind::Global(id, ..) if Some(*id) == integer);
-    let number = |value: &Value| matches!(value.kind(), ValueKind::TypeCon(id, _) if Some(*id) == nat || Some(*id) == int);
+    let number = |value: &Value| matches!(value.kind(), ValueKind::TypeCon(id, _, ..) if Some(*id) == nat || Some(*id) == int);
     let of = whnf(kernel, of)?;
     let other_of = whnf(kernel, other_of)?;
     Ok((word(&of) && number(&other_of)) || (number(&of) && word(&other_of)))
@@ -173,7 +173,7 @@ fn words<S: Terms>(
     };
     let sign_now = whnf(kernel, sign)?;
     let unsigned =
-        matches!(sign_now.kind(), ValueKind::Ctor(ctor, _) if Some(*ctor) == unsigned_ctor);
+        matches!(sign_now.kind(), ValueKind::Ctor(ctor, _, ..) if Some(*ctor) == unsigned_ctor);
     let read = |side: &Value| -> Value {
         let args: Few<Value> = match unsigned {
             true => [width.clone(), side.clone()].into_iter().collect(),
@@ -184,7 +184,7 @@ fn words<S: Terms>(
         let reader = if unsigned { nat_of } else { int_of };
         Value::new(ValueKind::Global(reader, few![Elim::App(args)], None))
     };
-    let number = Value::new(ValueKind::TypeCon(
+    let number = Value::new(ValueKind::type_con(
         if unsigned { nat } else { int },
         Few::new(),
     ));
@@ -407,7 +407,7 @@ fn made_tuple<S: Terms>(
 /// The former `known` of the prelude, applied to nothing.
 fn former<S: Terms>(kernel: &Kernel<'_, S>, known: Known) -> Option<Value> {
     let id = kernel.signature.builtins().type_con(known)?;
-    Some(Value::new(ValueKind::TypeCon(id, Few::new())))
+    Some(Value::new(ValueKind::type_con(id, Few::new())))
 }
 
 /// `Empty`, the claim with no proof.
@@ -417,7 +417,7 @@ fn empty<S: Terms>(kernel: &Kernel<'_, S>) -> Option<Value> {
 
 /// `Equal(of, left, right)`.
 fn eq(id: TypeConId, of: Value, left: Value, right: Value) -> Value {
-    Value::new(ValueKind::TypeCon(
+    Value::new(ValueKind::type_con(
         id,
         [of, left, right].into_iter().collect(),
     ))
@@ -627,7 +627,7 @@ fn written<S: Terms>(
     let normal = whnf(kernel, value)?;
     let builtins = kernel.signature.builtins();
     Ok(match normal.kind() {
-        ValueKind::Ctor(ctor, args) => {
+        ValueKind::Ctor(ctor, args, ..) => {
             let Some((params, fields)) = ctor_shape(kernel, *ctor) else {
                 return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
             };
@@ -657,7 +657,7 @@ fn constructors<S: Terms>(
     left: &Value,
     right: &Value,
 ) -> Result<Option<Value>, Refusal> {
-    let ValueKind::TypeCon(type_con, args) = of.kind() else {
+    let ValueKind::TypeCon(type_con, args, ..) = of.kind() else {
         return Ok(None);
     };
     let (mut mine, mut theirs) = (written(kernel, left)?, written(kernel, right)?);
@@ -673,7 +673,7 @@ fn constructors<S: Terms>(
         return Ok(match (mine, theirs, args.as_slice(), equivalent) {
             (Some((_, a)), Some((_, b)), [carrier, related, objective, ..], Some(equivalent)) => {
                 match (a.last(), b.last()) {
-                    (Some(u), Some(v)) => Some(Value::new(ValueKind::TypeCon(
+                    (Some(u), Some(v)) => Some(Value::new(ValueKind::type_con(
                         equivalent,
                         few![
                             carrier.clone(),
@@ -748,7 +748,7 @@ enum Former {
 /// that waits.
 fn former_of<S: Terms>(kernel: &Kernel<'_, S>, ty: &Value) -> Option<Former> {
     Some(match ty.kind() {
-        ValueKind::TypeCon(id, _) => Former::Declared(*id),
+        ValueKind::TypeCon(id, _, ..) => Former::Declared(*id),
         ValueKind::Pi(..) => Former::Function,
         ValueKind::Sort(..) => Former::Sort,
         ValueKind::TupleTy(..) => Former::Tuple,
@@ -818,7 +818,7 @@ pub(crate) fn former_field<S: Terms>(
     ty: &Value,
     field: u32,
 ) -> Result<Option<Value>, Refusal> {
-    let ValueKind::TypeCon(id, args) = ty.kind() else {
+    let ValueKind::TypeCon(id, args, ..) = ty.kind() else {
         return Ok(None);
     };
     let [of, left, right] = args.as_slice() else {
@@ -828,7 +828,7 @@ pub(crate) fn former_field<S: Terms>(
         return Ok(None);
     }
     let (left, right) = (whnf(kernel, left)?, whnf(kernel, right)?);
-    let (ValueKind::TypeCon(one, mine), ValueKind::TypeCon(other, theirs)) =
+    let (ValueKind::TypeCon(one, mine, ..), ValueKind::TypeCon(other, theirs, ..)) =
         (left.kind(), right.kind())
     else {
         return Ok(None);

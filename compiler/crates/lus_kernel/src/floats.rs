@@ -47,7 +47,7 @@ pub fn precision_of<S: Terms>(
 ) -> Result<Option<Precision>, Refusal> {
     let builtins = lus_core::signature::Signature::builtins(kernel.signature);
     let value = whnf(kernel, value)?;
-    let ValueKind::Ctor(id, args) = value.kind() else {
+    let ValueKind::Ctor(id, args, ..) = value.kind() else {
         return Ok(None);
     };
     if !args.is_empty() {
@@ -206,7 +206,7 @@ pub fn is_literal_term<S: Terms>(kernel: &Kernel<'_, S>, at: TermId) -> bool {
         [precision, bits] => {
             let precision = matches!(
                 store.term(*precision),
-                Some(Term::Ctor(ctor)) if precisions.contains(&Some(ctor))
+                Some(Term::Ctor(ctor, ..)) if precisions.contains(&Some(ctor))
             );
             precision && matches!(store.term(*bits), Some(Term::Integer(..)))
         }

@@ -142,7 +142,7 @@ pub fn int_value<S: Terms>(kernel: &Kernel<'_, S>, number: &BigInt) -> Option<Va
         ),
     };
     let field = Value::new(ValueKind::Nat(field));
-    Some(Value::new(ValueKind::Ctor(ctor, few![field])))
+    Some(Value::new(ValueKind::ctor(ctor, few![field])))
 }
 
 /// One operation of `Bitwise`.
@@ -188,7 +188,7 @@ fn plain_ctor<S: Terms>(
     count: usize,
 ) -> Result<Option<u32>, Refusal> {
     let value = whnf(kernel, value)?;
-    let ValueKind::Ctor(id, args) = value.kind() else {
+    let ValueKind::Ctor(id, args, ..) = value.kind() else {
         return Ok(None);
     };
     let Some(decl) = kernel.signature.ctor(*id) else {
@@ -221,7 +221,7 @@ pub fn width_of<S: Terms>(
 ) -> Result<Option<Width>, Refusal> {
     let widths = kernel.signature.builtins().ctors(Known::WIDTHS);
     let value = whnf(kernel, value)?;
-    let ValueKind::Ctor(id, args) = value.kind() else {
+    let ValueKind::Ctor(id, args, ..) = value.kind() else {
         return Ok(None);
     };
     if !args.is_empty() {
@@ -286,7 +286,7 @@ fn keys_of<S: Terms>(
     let sign = whnf(kernel, sign)?;
     let signed = matches!(
         sign.kind(),
-        ValueKind::Ctor(id, args) if Some(*id) == wanted_sign && args.is_empty()
+        ValueKind::Ctor(id, args, ..) if Some(*id) == wanted_sign && args.is_empty()
     );
     Ok(signed && width_of(kernel, width)? == Some(ty.width))
 }
@@ -563,7 +563,7 @@ pub fn checked<S: Terms>(
     };
     let mut all = params;
     all.push(field);
-    Ok(Some(Value::new(ValueKind::Ctor(ctor, all.into()))))
+    Ok(Some(Value::new(ValueKind::ctor(ctor, all.into()))))
 }
 
 /// The conversion `id` on `arguments`: the keys of the source, the keys of the
@@ -614,14 +614,14 @@ pub fn conversion<S: Terms>(
                 return Ok(None);
             };
             let Some(bits) = bits_in(to, value) else {
-                return Ok(Some(Value::new(ValueKind::Ctor(none, params.into()))));
+                return Ok(Some(Value::new(ValueKind::ctor(none, params.into()))));
             };
             let Some(pair) = eval::refl_pair(kernel, &some.1, literal_value(to, bits))? else {
                 return Ok(None);
             };
             let mut all = params;
             all.push(pair);
-            Ok(Some(Value::new(ValueKind::Ctor(some.0, all.into()))))
+            Ok(Some(Value::new(ValueKind::ctor(some.0, all.into()))))
         }
     }
 }
@@ -873,7 +873,7 @@ pub fn sign_of<S: Terms>(
 ) -> Result<Option<Sign>, Refusal> {
     let builtins = lus_core::signature::Signature::builtins(kernel.signature);
     let value = whnf(kernel, value)?;
-    let ValueKind::Ctor(id, args) = value.kind() else {
+    let ValueKind::Ctor(id, args, ..) = value.kind() else {
         return Ok(None);
     };
     Ok(match Some(*id) {
@@ -892,7 +892,7 @@ fn some_or_none<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     ty: &Value,
 ) -> Result<Option<(Vec<Value>, eval::Answer, CtorId)>, Refusal> {
-    let ValueKind::TypeCon(former, args) = ty.kind() else {
+    let ValueKind::TypeCon(former, args, ..) = ty.kind() else {
         return Ok(None);
     };
     let Some(decl) = kernel.signature.type_con(*former) else {

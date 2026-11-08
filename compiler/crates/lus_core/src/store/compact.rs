@@ -180,13 +180,11 @@ impl Tail {
         let origin = past(&self.origins, from, term.index())?;
         let made = match node {
             Term::Global(id, levels) => Term::Global(id, self.list(store, levels, next)?),
-            Term::Var(_)
-            | Term::TypeCon(_)
-            | Term::Ctor(_)
-            | Term::Meta(_)
-            | Term::Sort(..)
-            | Term::Integer(..)
-            | Term::Str(_) => node,
+            Term::TypeCon(id, levels) => Term::TypeCon(id, self.list(store, levels, next)?),
+            Term::Ctor(id, levels) => Term::Ctor(id, self.list(store, levels, next)?),
+            Term::Var(_) | Term::Meta(_) | Term::Sort(..) | Term::Integer(..) | Term::Str(_) => {
+                node
+            }
             Term::MetaIn(meta, args) => Term::MetaIn(meta, self.list(store, args, next)?),
             Term::Pi(telescope, body, class) => Term::Pi(
                 self.telescope_at(store, telescope, next)?,

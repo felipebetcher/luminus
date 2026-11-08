@@ -258,7 +258,7 @@ fn takes_host_at_start<'r>(ctx: &Ctx<'_, 'r>, locals: &[SignatureLocal<'r>]) -> 
     if global != host {
         return Ok(false);
     }
-    Ok(matches!(ctx.force(done)?, Value::Ctor(ctor, _) if ctor == nil))
+    Ok(matches!(ctx.force(done)?, Value::Ctor(ctor, _, ..) if ctor == nil))
 }
 
 /// The body of `main`, with a token of the first thread in scope from its
@@ -1555,7 +1555,7 @@ fn takes_its_type<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId) -> bool {
 pub fn unit_type<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Elab<'r, TermId> {
     let (unit, _) = crate::block::unit_of(ctx, ctx.expr_loc(expr))?;
     let origin = ctx.origin_of_expr(expr);
-    Ok(ctx.add(Term::TypeCon(unit), origin))
+    Ok(ctx.add(Term::type_con(unit), origin))
 }
 
 /// Whether a function calls itself: it has a label, or its body writes

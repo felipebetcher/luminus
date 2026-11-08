@@ -46,7 +46,7 @@ pub(crate) fn goal_on_depth<S: Terms>(
     };
     let above = whnf(kernel, &above)?;
     let of = match above.kind() {
-        ValueKind::Ctor(id, args) if *id == succ => match args.as_slice() {
+        ValueKind::Ctor(id, args, ..) if *id == succ => match args.as_slice() {
             [of] => whnf(kernel, of)?,
             _ => return Ok(None),
         },
@@ -79,7 +79,7 @@ pub(crate) fn below<S: Terms>(kernel: &Kernel<'_, S>, bound: Value, level: Value
         .signature
         .builtins()
         .ctor(Known::PreludeNaturalSuccessor)?;
-    let above = Value::new(ValueKind::Ctor(succ, few![bound]));
+    let above = Value::new(ValueKind::ctor(succ, few![bound]));
     crate::arith::natural_at_most_call(kernel, above, level)
 }
 
