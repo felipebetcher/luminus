@@ -48,7 +48,7 @@ use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::{Cx, close_body, eval, force};
 use lus_core::ids::{Class, CtorId, GlobalId, LetId, Lvl, Mark, Origin};
 use lus_core::ids::{TelescopeId, TermId};
-use lus_core::index_unify::{Indices, unify_indices_at};
+use lus_core::index_unify::{Equation, Indices, index_types, unify_indices_at};
 use lus_core::level::LevelGraph;
 use lus_core::signature::GlobalKind;
 use lus_core::term::{Binder, BranchData, MatchData, PiClass, SortClass, Term, Written};
@@ -1259,9 +1259,18 @@ fn fits<'r>(
     if written.len() != indices.len() {
         return Err(CoreError::Malformed);
     }
+    // Each equation carries the type of the scrutinee's side, so that two
+    // values of a type that has one value are not read as a clash (`lang.md`
+    // 2.6).
+    let types = index_types(cx, decl.type_con, params, indices, 0)?;
+    let mut types = types.into_iter();
     let mut equations = Vec::with_capacity(written.len());
     for (term, index) in written.iter().zip(indices.iter()) {
-        equations.push((eval(cx, &env, *term)?, *index));
+        equations.push(Equation {
+            left: eval(cx, &env, *term)?,
+            right: *index,
+            ty: types.next(),
+        });
     }
     let above = Lvl(depth.0.saturating_add(count(binders.len())));
     let before = cx.def_count();

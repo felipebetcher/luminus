@@ -50,7 +50,9 @@ use crate::count;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, Unfolding, close_body, eval_at, force_at, force_at_with};
 use crate::ids::{CtorId, GlobalId, Lvl, Name, Origin, TelescopeId, TermId, TypeConId};
-use crate::index_unify::{Indices, Occurs, as_constructor, occurs, unify_indices_at};
+use crate::index_unify::{
+    Equation, Indices, Occurs, as_constructor, index_types, occurs, unify_indices_at,
+};
 use crate::integer::closed_width_at;
 use crate::level::LevelGraph;
 use crate::library::Known;
@@ -1191,7 +1193,7 @@ fn results_unify<'r>(
     let (first, second) = pair;
     let under_params = Env::empty().extend(cx.region(), given.iter().cloned());
     let left = cx.signature().ctor(first).ok_or(CoreError::BadId)?;
-    let (left_fields, left_results) = (left.fields, left.result_indices);
+    let (owner, left_fields, left_results) = (left.type_con, left.fields, left.result_indices);
     let right = cx.signature().ctor(second).ok_or(CoreError::BadId)?;
     let (right_fields, right_results) = (right.fields, right.result_indices);
     // The fields of the two constructors are different variables, so the
@@ -1203,15 +1205,28 @@ fn results_unify<'r>(
     let (_, right_env) = open_binders(cx, right_fields, &under_params, right_base, rec)?;
     let left_terms = cx.store().terms(left_results).to_vec();
     let right_terms = cx.store().terms(right_results).to_vec();
-    let mut equations = Vec::with_capacity(left_terms.len());
+    let mut lefts = Vec::with_capacity(left_terms.len());
+    let mut rights = Vec::with_capacity(left_terms.len());
     // Two constructors of one type give the same indices. Were one to give
     // fewer, the equations left out would only make the answer likelier to be
     // "they unify", which is the side that keeps a tag.
     for (one, other) in left_terms.iter().zip(right_terms.iter()) {
-        let one = eval_at(cx, &left_env, *one, rec)?;
-        let other = eval_at(cx, &right_env, *other, rec)?;
-        equations.push((one, other));
+        lefts.push(eval_at(cx, &left_env, *one, rec)?);
+        rights.push(eval_at(cx, &right_env, *other, rec)?);
     }
+    // Each equation carries its type, so that two values of a type that has
+    // one value are not read as a clash (`lang.md` 2.6).
+    let types = index_types(cx, owner, given, &lefts, rec)?;
+    let mut types = types.into_iter();
+    let equations: Vec<Equation> = lefts
+        .into_iter()
+        .zip(rights)
+        .map(|(left, right)| Equation {
+            left,
+            right,
+            ty: types.next(),
+        })
+        .collect();
     let above = Lvl(depth
         .0
         .saturating_add(left_arity)

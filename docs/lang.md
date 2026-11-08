@@ -2763,8 +2763,12 @@ cannot unify is omitted, and a `match` with no branches is allowed when no
 constructor fits (`match e { }` with `e: Empty`). A `match` on an `Exited`
 is an error (LUS2042): one is only given back (section 4.2).
 
-Unifying the indices goes equation by equation, left to right, with five
-rules. A variable against a term that does not mention it is solved, on
+Unifying the indices goes equation by equation, left to right, with six
+rules. An equation whose type has one value, a claim, a token, a constructor
+of a type with no other and no field, or a tuple of those, never fails: two
+values of such a type are one value (1.5). Where the rules below solve no
+variable by it, it is dropped, so `.Left(.Unit)` against `.Right(.Unit)` of
+the claim `Or(Unit, Unit)` is no clash and leaves no hypothesis. A variable against a term that does not mention it is solved, on
 either side. Two applications of one constructor give an equation for each
 pair of fields, and so do two tuples of one tuple type. The field equations
 are solved left to right, so a field whose type depends on the fields before

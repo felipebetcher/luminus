@@ -29,7 +29,7 @@ use lus_core::eval::{Unfolding, eval, force, force_at_with, see_through_local};
 use lus_core::ids::{
     CtorId, GlobalId, Ix, Lvl, Mark, MatchId, MetaId, Name, Origin, TelescopeId, TermId, TypeConId,
 };
-use lus_core::index_unify::{Indices, unify_indices};
+use lus_core::index_unify::{Equation, Indices, unify_indices};
 use lus_core::level::LevelGraph;
 use lus_core::library::Known;
 use lus_core::quote::{QuoteMode, quote};
@@ -1992,7 +1992,11 @@ fn index_answer<'r>(
             }
             continue;
         }
-        let pair = (equation.ctor, equation.scrutinee);
+        let pair = Equation {
+            left: equation.ctor,
+            right: equation.scrutinee,
+            ty: Some(equation.scrutinee_ty),
+        };
         match unify_in(ctx, origin, &[pair])? {
             Indices::Yes(_) => {}
             Indices::No { left, right } => return Ok(Answer::No(left, right)),
@@ -2173,7 +2177,7 @@ fn same_type<'r>(
 fn unify_in<'r>(
     ctx: &mut Ctx<'_, 'r>,
     origin: Origin,
-    equations: &[(Value<'r>, Value<'r>)],
+    equations: &[Equation<'r>],
 ) -> Elab<'r, Indices<'r>> {
     let depth = ctx.depth();
     let mut levels = std::mem::replace(ctx.levels_mut(), LevelGraph::new());
