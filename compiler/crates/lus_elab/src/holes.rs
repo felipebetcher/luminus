@@ -1840,12 +1840,12 @@ impl<'r> Decide<'_, 'r> {
             // (`lang.md` 3.1).
             Some(Shape::Equality { ty, left, right }) => {
                 match self.by_double_negation(cx, levels, scope, parts)? {
-                    Some(term) => Ok(under_the_binders(cx, scope, parts, term)?),
+                    Some(term) => Ok(under_the_binders(cx, levels, scope, parts, term)?),
                     None => self.equality_hole(cx, levels, scope, (&ty, &left, &right), parts)?,
                 }
             }
             Some(Shape::Float { .. }) => match self.float_hole(cx, levels, scope, parts)? {
-                Some(term) => Ok(under_the_binders(cx, scope, parts, term)?),
+                Some(term) => Ok(under_the_binders(cx, levels, scope, parts, term)?),
                 None => Err(Box::new(HoleError {
                     code: hole.kind.code(),
                     message: "this hole asks a comparison of floats, and no hypothesis \
@@ -1906,7 +1906,7 @@ impl<'r> Decide<'_, 'r> {
                     return Ok((None, hole));
                 };
                 let term = cx.store_mut().add(Term::ctor(unit), Origin::CHECKER);
-                Ok(under_the_binders(cx, scope, parts, term)?)
+                Ok(under_the_binders(cx, levels, scope, parts, term)?)
             }
             // The type is no goal form after all: nothing here decides it, and
             // the unknown is reported as the unknown it is (`lang.md` 2.2).
@@ -1923,7 +1923,7 @@ impl<'r> Decide<'_, 'r> {
             Err(error) => {
                 let goal = scope.goal;
                 match self.by_a_contradiction(cx, scope, &goal, parts)? {
-                    Some(term) => Ok(under_the_binders(cx, scope, parts, term)?),
+                    Some(term) => Ok(under_the_binders(cx, levels, scope, parts, term)?),
                     None => Err(error),
                 }
             }
@@ -2553,13 +2553,16 @@ impl<'r> Decide<'_, 'r> {
             // A condition of a step is decided as a `Natural` leaf of 3.2 is:
             // closed over the binders it reads.
             let here: &Scope = scope;
-            let mut close =
-                |cx: &mut Cx<'r>, goal: &Value<'r>, terms: &[TermId], evidence: Evidence| {
-                    match closing(cx, here, here.depth, goal, (terms, &[]), &[])? {
-                        Some(closing) => decided_kept(cx, &closing, evidence, here.depth),
+            let mut close = |cx: &mut Cx<'r>,
+                             levels: &mut LevelGraph,
+                             goal: &Value<'r>,
+                             terms: &[TermId],
+                             evidence: Evidence| {
+                    match closing(cx, levels, here, here.depth, goal, (terms, &[]), &[])? {
+                        Some(closing) => decided_kept(cx, levels, &closing, evidence, here.depth),
                         None => {
                             let closed = closed_goal(cx, here, goal)?;
-                            decided_term(cx, closed, terms, evidence, here.depth)
+                            decided_term(cx, levels, closed, terms, evidence, here.depth)
                         }
                     }
                 };
@@ -2696,6 +2699,7 @@ impl<'r> Decide<'_, 'r> {
         })? {
             Ok((evidence, facts)) => Ok(Ok(decided_meta(
                 cx,
+                levels,
                 scope,
                 closed,
                 (&terms_of(&facts), &types_of(&facts)),
@@ -2781,7 +2785,7 @@ impl<'r> Decide<'_, 'r> {
                 }
             },
         };
-        Ok(Ok(under_the_binders(cx, scope, parts, term)?))
+        Ok(Ok(under_the_binders(cx, levels, scope, parts, term)?))
     }
 
     /// The proof of an equality goal, as a term under the binders of the
@@ -3098,12 +3102,12 @@ impl<'r> Decide<'_, 'r> {
             }
             let hypothesis = (&fact.ty, &fact.value);
             if let Some(proof) = covered_by(cx, levels, scope.depth, hypothesis, ty)? {
-                return Ok(Ok(decided_given(cx, scope, closed, &[], &proof)?));
+                return Ok(Ok(decided_given(cx, levels, scope, closed, &[], &proof)?));
             }
         }
         // Otherwise the size computes to `0`, and `.Reflexivity` proves it.
         if let Some(proof) = lus_core::check::nosize::by_computation(cx, ty)? {
-            return Ok(Ok(decided_given(cx, scope, closed, &[], &proof)?));
+            return Ok(Ok(decided_given(cx, levels, scope, closed, &[], &proof)?));
         }
         // The judgment of 3.3 says why it has a size, or that its layout is
         // not known here.
@@ -3225,7 +3229,7 @@ impl<'r> Decide<'_, 'r> {
                         held.push(term);
                     }
                 }
-                Ok(Ok(decided_meta(cx, scope, closed, (&held, &[]), evidence)?))
+                Ok(Ok(decided_meta(cx, levels, scope, closed, (&held, &[]), evidence)?))
             }
             Err(error) => {
                 let reach = failed.borrow().and_then(|at| found.get(at));
@@ -3326,7 +3330,7 @@ impl<'r> Decide<'_, 'r> {
         let held = Self::held_in_program(scope);
         let stops = match filled(cx, levels, locals, &held, ty, value, &known)? {
             Filled::Yes(proof) => {
-                return Ok(Ok(decided_given(cx, scope, closed, &[], &proof)?));
+                return Ok(Ok(decided_given(cx, levels, scope, closed, &[], &proof)?));
             }
             Filled::No(stops) => stops,
         };
@@ -3404,7 +3408,7 @@ impl<'r> Decide<'_, 'r> {
             if convert(cx, levels, at, &of, ty, &mut NoSolving)?.is_equal()
                 && convert(cx, levels, at, &held, bytes, &mut NoSolving)?.is_equal()
             {
-                return Ok(Ok(decided_given(cx, scope, closed, &[], &fact.value)?));
+                return Ok(Ok(decided_given(cx, levels, scope, closed, &[], &fact.value)?));
             }
         }
         Ok(match self.valid_body(cx, levels, scope, (ty, bytes))? {
@@ -3659,7 +3663,7 @@ impl<'r> Decide<'_, 'r> {
         };
         let sized = match self.prove(cx, levels, scope, sized_goal)? {
             Ok((evidence, facts)) => {
-                decided_body(cx, scope, sized_goal, &terms_of(&facts), evidence)?
+                decided_body(cx, levels, scope, sized_goal, &terms_of(&facts), evidence)?
             }
             Err(_) => return Ok(None),
         };
@@ -3673,7 +3677,7 @@ impl<'r> Decide<'_, 'r> {
         };
         let long = match self.prove(cx, levels, scope, &long_goal)? {
             Ok((evidence, facts)) => {
-                decided_body(cx, scope, &long_goal, &terms_of(&facts), evidence)?
+                decided_body(cx, levels, scope, &long_goal, &terms_of(&facts), evidence)?
             }
             Err(why) => {
                 return Ok(Some(Err(self.length_error(
@@ -3820,7 +3824,7 @@ impl<'r> Decide<'_, 'r> {
             if let Some(goal) = &goal
                 && convert(cx, levels, at, &fact.ty, goal, &mut NoSolving)?.is_equal()
             {
-                return Ok(Ok(decided_given(cx, scope, closed, &[], &fact.value)?));
+                return Ok(Ok(decided_given(cx, levels, scope, closed, &[], &fact.value)?));
             }
         }
         let mut known = Vec::new();
@@ -4264,6 +4268,7 @@ impl<'r> Decide<'_, 'r> {
             Objective::Yes => {
                 return Ok(Ok(decided_meta(
                     cx,
+                    levels,
                     scope,
                     closed,
                     (&facts, &[]),
@@ -4331,6 +4336,7 @@ impl<'r> Decide<'_, 'r> {
             NoMask::Yes => {
                 return Ok(Ok(decided_meta(
                     cx,
+                    levels,
                     scope,
                     closed,
                     (&facts, &[]),
@@ -4417,6 +4423,7 @@ impl<'r> Decide<'_, 'r> {
         match lus_core::check::nosize::splits(cx, levels, locals, ty, &known)? {
             lus_core::check::nosize::Splits::Yes => Ok(Ok(decided_meta(
                 cx,
+                levels,
                 scope,
                 closed,
                 (&facts, &[]),
@@ -4503,6 +4510,7 @@ impl<'r> Decide<'_, 'r> {
         let same = match self.refute(cx, levels, scope, &same)? {
             Refuted::Proved(found, facts) => decided_body(
                 cx,
+                levels,
                 scope,
                 &same,
                 &terms_of(&facts),
@@ -4541,6 +4549,7 @@ impl<'r> Decide<'_, 'r> {
         Ok(match self.refute(cx, levels, scope, goal)? {
             Refuted::Proved(found, facts) => Ok(decided_body(
                 cx,
+                levels,
                 scope,
                 goal,
                 &terms_of(&facts),
@@ -5712,11 +5721,11 @@ impl<'r> Decide<'_, 'r> {
                     };
                     let terms = terms_of(&facts);
                     let evidence = Evidence::Refuted(found);
-                    let term = match closing(cx, scope, scope.depth, &goal, (&terms, &[]), &[])? {
-                        Some(closing) => decided_kept(cx, &closing, evidence, scope.depth)?,
+                    let term = match closing(cx, levels, scope, scope.depth, &goal, (&terms, &[]), &[])? {
+                        Some(closing) => decided_kept(cx, levels, &closing, evidence, scope.depth)?,
                         None => {
                             let closed = closed_goal(cx, scope, &goal)?;
-                            decided_term(cx, closed, &terms, evidence, scope.depth)?
+                            decided_term(cx, levels, closed, &terms, evidence, scope.depth)?
                         }
                     };
                     let at = u32::try_from(run.reasons.arithmetic.len()).unwrap_or(u32::MAX);
@@ -8439,6 +8448,7 @@ fn is_a_path<'r>(cx: &Cx<'r>, term: TermId) -> bool {
 
 fn closing<'r>(
     cx: &mut Cx<'r>,
+    levels: &mut LevelGraph,
     scope: &Scope<'r>,
     depth: Lvl,
     goal: &Value<'r>,
@@ -8606,7 +8616,7 @@ fn closing<'r>(
         proofs: &proofs,
     };
     let held = cx.swap_defs(SavedDefs::default());
-    let moved = moved_onto(cx, scope, &kept, &moving);
+    let moved = moved_onto(cx, levels, scope, &kept, &moving);
     cx.swap_defs(held);
     let (goal, mut written) = moved?;
     let given = written.split_off(hypotheses.len());
@@ -8641,6 +8651,7 @@ struct Moving<'a> {
 /// ([`read_onto`]).
 fn moved_onto<'r>(
     cx: &mut Cx<'r>,
+    levels: &mut LevelGraph,
     scope: &Scope<'r>,
     kept: &[Lvl],
     moving: &Moving,
@@ -8669,7 +8680,7 @@ fn moved_onto<'r>(
     };
     // A term at `from` written at `to`: a variable goes to the place of
     // its local, and one with no place under `to` cannot be written.
-    let moved = |cx: &mut Cx<'r>, term: TermId, from: Lvl, to: Lvl| {
+    let mut moved = |cx: &mut Cx<'r>, term: TermId, from: Lvl, to: Lvl| {
         let mut map = |Ix(ix): Ix| {
             from.0
                 .checked_sub(ix.saturating_add(1))
@@ -8680,7 +8691,7 @@ fn moved_onto<'r>(
         };
         let renamed = lus_core::weaken::rename(cx, term, from, &mut map)?;
         debug_assert!(
-            read_onto(cx, (term, renamed), (from, to), &place_of),
+            read_onto(cx, levels, (term, renamed), (from, to), &place_of),
             "a term moved onto the kept locals reads otherwise than its renaming"
         );
         Ok::<TermId, CoreError>(renamed)
@@ -8728,6 +8739,7 @@ fn moved_onto<'r>(
 /// [`moved_onto`].
 fn read_onto<'r>(
     cx: &mut Cx<'r>,
+    levels: &mut LevelGraph,
     (term, renamed): (TermId, TermId),
     (from, to): (Lvl, Lvl),
     place_of: &dyn Fn(u32) -> Option<u32>,
@@ -8739,7 +8751,7 @@ fn read_onto<'r>(
     let places = env_of(cx.region(), &places);
     let here: Vec<Value<'r>> = (0..to.0).map(|level| Value::var(Lvl(level))).collect();
     let here = env_of(cx.region(), &here);
-    let read = |cx: &mut Cx<'r>| -> Result<bool, CoreError> {
+    let read = |cx: &mut Cx<'r>, levels: &mut LevelGraph| -> Result<bool, CoreError> {
         // Written and read again under the new binders alone: a stuck
         // `match` keeps the environment it was read in, and the old one
         // held every local, kept or not.
@@ -8752,10 +8764,13 @@ fn read_onto<'r>(
             mode: ConvMode::Full,
             origin: Origin::CHECKER,
         };
-        let answer = convert(cx, &mut LevelGraph::new(), at, &again, &now, &mut NoSolving)?;
+        let answer = convert(cx, levels, at, &again, &now, &mut NoSolving)?;
         Ok(answer.is_equal())
     };
-    let same = read(cx).unwrap_or(true);
+    // Only asked: what the comparison records of levels is taken back.
+    let mark = levels.mark();
+    let same = read(cx, levels).unwrap_or(true);
+    levels.rewind(mark);
     cx.set_work(left);
     same
 }
@@ -8764,11 +8779,12 @@ fn read_onto<'r>(
 /// was made over.
 fn decided_kept<'r>(
     cx: &mut Cx<'r>,
+    levels: &mut LevelGraph,
     closing: &Closing,
     evidence: Evidence,
     depth: Lvl,
 ) -> Result<TermId, CoreError> {
-    let id = add_decided(cx, closing.goal, &closing.hypotheses, evidence);
+    let id = add_decided(cx, levels, closing.goal, &closing.hypotheses, evidence);
     let head = cx.store_mut().add(Term::Decided(id), Origin::CHECKER);
     if closing.kept.is_empty() {
         return Ok(head);
@@ -8789,22 +8805,24 @@ fn decided_kept<'r>(
 /// the decided hole to the locals it reads alone (`lang.md` section 3).
 fn decided_meta<'r>(
     cx: &mut Cx<'r>,
+    levels: &mut LevelGraph,
     scope: &Scope<'r>,
     closed: TermId,
     (terms, read_as): (&[TermId], &[Value<'r>]),
     evidence: Evidence,
 ) -> Result<Value<'r>, CoreError> {
     let hypotheses = (terms, read_as);
-    let Some(closing) = closing(cx, scope, scope.arity, &scope.written, hypotheses, &[])? else {
-        return decided_value(cx, closed, terms, evidence);
+    let Some(closing) = closing(cx, levels, scope, scope.arity, &scope.written, hypotheses, &[])? else {
+        return decided_value(cx, levels, closed, terms, evidence);
     };
-    decided_closed(cx, scope, &closing, evidence)
+    decided_closed(cx, levels, scope, &closing, evidence)
 }
 
 /// As [`decided_meta`], with a proof the checker wrote, a value under the
 /// binders of the goal, closed as the hypotheses are: the evidence itself.
 fn decided_given<'r>(
     cx: &mut Cx<'r>,
+    levels: &mut LevelGraph,
     scope: &Scope<'r>,
     closed: TermId,
     terms: &[TermId],
@@ -8812,6 +8830,7 @@ fn decided_given<'r>(
 ) -> Result<Value<'r>, CoreError> {
     let closing = closing(
         cx,
+        levels,
         scope,
         scope.arity,
         &scope.written,
@@ -8820,21 +8839,22 @@ fn decided_given<'r>(
     )?;
     let Some(mut closing) = closing else {
         let term = quote(cx, scope.depth, proof, QuoteMode::Folded)?;
-        return decided_value(cx, closed, terms, Evidence::Term(term));
+        return decided_value(cx, levels, closed, terms, Evidence::Term(term));
     };
     let written = closing.given.pop().ok_or(CoreError::Malformed)?;
-    decided_closed(cx, scope, &closing, Evidence::Term(written))
+    decided_closed(cx, levels, scope, &closing, Evidence::Term(written))
 }
 
 /// The value a metavariable of a decided hole takes, once its goal and its
 /// proofs are closed over the locals they read.
 fn decided_closed<'r>(
     cx: &mut Cx<'r>,
+    levels: &mut LevelGraph,
     scope: &Scope<'r>,
     closing: &Closing,
     evidence: Evidence,
 ) -> Result<Value<'r>, CoreError> {
-    let body = decided_kept(cx, closing, evidence, scope.arity)?;
+    let body = decided_kept(cx, levels, closing, evidence, scope.arity)?;
     // Under no binder the metavariable is the term itself.
     if scope.arity.0 == 0 {
         return eval_at(cx, &Env::empty(), body, 0);
@@ -8854,16 +8874,17 @@ fn decided_closed<'r>(
 /// it reads.
 fn decided_body<'r>(
     cx: &mut Cx<'r>,
+    levels: &mut LevelGraph,
     scope: &Scope<'r>,
     goal: &Value<'r>,
     terms: &[TermId],
     evidence: Evidence,
 ) -> Result<TermId, CoreError> {
-    match closing(cx, scope, scope.arity, goal, (terms, &[]), &[])? {
-        Some(closing) => decided_kept(cx, &closing, evidence, scope.arity),
+    match closing(cx, levels, scope, scope.arity, goal, (terms, &[]), &[])? {
+        Some(closing) => decided_kept(cx, levels, &closing, evidence, scope.arity),
         None => {
             let closed = closed_goal(cx, scope, goal)?;
-            decided_term(cx, closed, terms, evidence, scope.arity)
+            decided_term(cx, levels, closed, terms, evidence, scope.arity)
         }
     }
 }
@@ -8909,11 +8930,12 @@ fn meta_of_body<'r>(
 /// its goal, the hypotheses it read and its evidence.
 fn decided_value<'r>(
     cx: &mut Cx<'r>,
+    levels: &mut LevelGraph,
     goal: TermId,
     hypotheses: &[TermId],
     evidence: Evidence,
 ) -> Result<Value<'r>, CoreError> {
-    let id = add_decided(cx, goal, hypotheses, evidence);
+    let id = add_decided(cx, levels, goal, hypotheses, evidence);
     let term = cx.store_mut().add(Term::Decided(id), Origin::CHECKER);
     eval_at(cx, &Env::empty(), term, 0)
 }
@@ -8922,12 +8944,13 @@ fn decided_value<'r>(
 /// its goal stands under.
 fn decided_term<'r>(
     cx: &mut Cx<'r>,
+    levels: &mut LevelGraph,
     goal: TermId,
     hypotheses: &[TermId],
     evidence: Evidence,
     depth: Lvl,
 ) -> Result<TermId, CoreError> {
-    let id = add_decided(cx, goal, hypotheses, evidence);
+    let id = add_decided(cx, levels, goal, hypotheses, evidence);
     let head = cx.store_mut().add(Term::Decided(id), Origin::CHECKER);
     if depth.0 == 0 {
         return Ok(head);
@@ -8946,12 +8969,13 @@ fn decided_term<'r>(
 /// Writes one decided hole into the store.
 fn add_decided<'r>(
     cx: &mut Cx<'r>,
+    levels: &mut LevelGraph,
     goal: TermId,
     hypotheses: &[TermId],
     evidence: Evidence,
 ) -> DecidedId {
     let evidence = match evidence {
-        Evidence::Term(proof) => Evidence::Term(closed_evidence(cx, goal, proof)),
+        Evidence::Term(proof) => Evidence::Term(closed_evidence(cx, levels, goal, proof)),
         other => other,
     };
     let certificate = cx.store_mut().add_evidence(evidence);
@@ -8966,9 +8990,14 @@ fn add_decided<'r>(
 /// A proof of a goal, with each `congruence` and `cast` of its chain closed over
 /// what its function would capture of the binders of the goal
 /// (`lang.md` 2.5 and 3.4). A proof that cannot be read so stays as it was.
-fn closed_evidence<'r>(cx: &mut Cx<'r>, goal: TermId, proof: TermId) -> TermId {
+fn closed_evidence<'r>(
+    cx: &mut Cx<'r>,
+    levels: &mut LevelGraph,
+    goal: TermId,
+    proof: TermId,
+) -> TermId {
     match cx.store().term(goal) {
-        Some(Term::Pi(telescope, _, _)) => closed_under(cx, telescope, proof),
+        Some(Term::Pi(telescope, _, _)) => closed_under(cx, levels, telescope, proof),
         _ => proof,
     }
 }
@@ -8977,25 +9006,29 @@ fn closed_evidence<'r>(cx: &mut Cx<'r>, goal: TermId, proof: TermId) -> TermId {
 /// says.
 fn closed_under<'r>(
     cx: &mut Cx<'r>,
+    levels: &mut LevelGraph,
     telescope: lus_core::ids::TelescopeId,
     proof: TermId,
 ) -> TermId {
     let Ok(scope) = lus_decide::closed::Scope::of_telescope(cx, telescope, NO_NAME) else {
         return proof;
     };
-    let mut levels = LevelGraph::new();
-    lus_decide::closed::closed_proof(cx, &mut levels, &scope, proof).unwrap_or(proof)
+    lus_decide::closed::closed_proof(cx, levels, &scope, proof).unwrap_or(proof)
 }
 
 /// The same under the binders of the metavariable of a scope, whose types
 /// the scope holds at their own levels already.
-fn closed_under_scope<'r>(cx: &mut Cx<'r>, scope: &Scope<'r>, proof: TermId) -> TermId {
+fn closed_under_scope<'r>(
+    cx: &mut Cx<'r>,
+    levels: &mut LevelGraph,
+    scope: &Scope<'r>,
+    proof: TermId,
+) -> TermId {
     let arity = scope.arity.0 as usize;
     let types: Vec<Value> = scope.types.iter().take(arity).cloned().collect();
     let names: Vec<Name> = scope.names.iter().take(arity).copied().collect();
     let closed = lus_decide::closed::Scope::of_binders(cx.region(), types, names, NO_NAME);
-    let mut levels = LevelGraph::new();
-    lus_decide::closed::closed_proof(cx, &mut levels, &closed, proof).unwrap_or(proof)
+    lus_decide::closed::closed_proof(cx, levels, &closed, proof).unwrap_or(proof)
 }
 
 /// True when a site and a metavariable stand in one scope, so that what the
@@ -9643,7 +9676,7 @@ impl<'r> Decide<'_, 'r> {
                     false => None,
                 };
                 match found {
-                    Some(term) => Ok(under_the_binders(cx, scope, parts, term)?),
+                    Some(term) => Ok(under_the_binders(cx, levels, scope, parts, term)?),
                     None => Err(why),
                 }
             }
@@ -10512,13 +10545,14 @@ fn no_branch<'r>(
 /// lambda over them. The scope holds the types of those binders.
 fn under_the_binders<'r>(
     cx: &mut Cx<'r>,
+    levels: &mut LevelGraph,
     scope: &Scope<'r>,
     parts: &Parts,
     term: TermId,
 ) -> Result<Value<'r>, CoreError> {
     let term = match parts.telescope {
         Some(telescope) if !parts.names.is_empty() => {
-            let term = closed_under_scope(cx, scope, term);
+            let term = closed_under_scope(cx, levels, scope, term);
             cx.store_mut()
                 .add(Term::Lam(telescope, term), Origin::CHECKER)
         }
@@ -10621,7 +10655,7 @@ impl<'r> Decide<'_, 'r> {
                 .store_mut()
                 .add(Term::Lam(telescope, term), Origin::CHECKER);
         }
-        Ok(Some(under_the_binders(cx, &scope, parts, term)?))
+        Ok(Some(under_the_binders(cx, levels, &scope, parts, term)?))
     }
 
     /// A proof of `Empty` under the binders of the scope, from a
@@ -11074,6 +11108,7 @@ impl<'r> lus_core::valid_proof::Prover<'r> for Proves<'_, '_, 'r> {
             {
                 Refuted::Proved(found, facts) => Some(decided_body(
                     cx,
+                    levels,
                     self.scope,
                     goal,
                     &terms_of(&facts),

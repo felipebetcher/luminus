@@ -105,6 +105,7 @@ pub(crate) fn equality<'r>(
 /// The typing of a match on a quotient, and `lus_elab::quotient::respects`.
 pub fn obligation<'r>(
     cx: &mut Cx<'r>,
+    levels: &mut crate::level::LevelGraph,
     depth: Lvl,
     env: &Env<'r>,
     (carrier, related, objective): (&Value<'r>, &Value<'r>, &Value<'r>),
@@ -141,7 +142,7 @@ pub fn obligation<'r>(
     }
     let depends = !crate::conv::converts_unsolved(
         cx,
-        &mut crate::level::LevelGraph::new(),
+        levels,
         inner,
         &at_a,
         &at_b,

@@ -714,6 +714,7 @@ fn respects_type<'r>(
     let hypotheses = cx.store().telescope_len(branch.hypotheses);
     let owed = crate::quotient::obligation(
         cx,
+        levels,
         locals.depth(),
         &env,
         (carrier, related, objective),

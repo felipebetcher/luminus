@@ -313,8 +313,13 @@ struct Held<'r> {
 /// (`lang.md` 3.1). Where a `match` branch defined some of them, the types
 /// of the others may hold only under those definitions (`lang.md` 2.6), and
 /// who knows the definitions closes the goal over the binders it needs.
-pub type Close<'a, 'r> =
-    &'a mut dyn FnMut(&mut Cx<'r>, &Value<'r>, &[TermId], Evidence) -> Result<TermId, CoreError>;
+pub type Close<'a, 'r> = &'a mut dyn FnMut(
+    &mut Cx<'r>,
+    &mut LevelGraph,
+    &Value<'r>,
+    &[TermId],
+    Evidence,
+) -> Result<TermId, CoreError>;
 
 /// The hypotheses 3.1 makes of the ones a goal is read under (`lang.md`
 /// 3.1): of the values that differ, of the values that are literals, and of
@@ -1365,7 +1370,7 @@ impl<'r> Run<'_, '_, 'r> {
                 problem: translated.problem.clone(),
                 certificate,
             }));
-            return Ok(Some(close(self.cx, goal, &terms, evidence)?));
+            return Ok(Some(close(self.cx, self.scope.levels, goal, &terms, evidence)?));
         }
         Ok(Some(decided(
             self.cx,
