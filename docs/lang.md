@@ -727,17 +727,17 @@ it, and its inner levels are the others that its type names. Its own
 levels are then the other levels made in its statement that its type names
 outside a decided hole, and one more where it has inner levels: its
 **mark**. It has a scheme when it has a body and own levels, was not
-declared ahead, is no cell of static memory and no access to one, is no
-name of the library the checker knows, and its statement made no other
-global and no `type`. The scheme is what its check said of its own levels:
+declared ahead, is no cell of static memory and no access to one, and its
+statement made no other global and no `type`. The scheme is what its check said of its own levels:
 each constraint between two of them, or between one of them and another
 level, along a path through levels that the check made and that no term
 names, with the most levels any such path goes up. It holds the same of
 its own and its inner levels together.
 
-Each mention of a definition with a scheme, outside its statement, writes
-an **instance**: one level for each own level, a new level at each mention,
-under the constraints of the scheme. The level the instance gives the mark
+Every mention of a definition with a scheme outside its statement writes
+an **instance**, whoever writes the mention, the program or the checker:
+one level for each own level, a new level at each mention, under the
+constraints of the scheme. The level the instance gives the mark
 **marks** the mention. A mention inside the statement stands at the own
 levels. The type of a mention, and its body where it unfolds, are read with
 each own level at the level its instance gives it, and each inner level at
@@ -753,7 +753,7 @@ their own.
 An own level of a definition **tells two mentions apart** where its body
 names it outside a proof, and not only in the instance of a mention at a
 level that tells no two mentions of that global apart; each own level of a
-lemma but its mark does. Conversion reads two mentions of one definition
+lemma or of a name of the library the checker knows but its mark does. Conversion reads two mentions of one definition
 as one head at two instances. Two calls of it are one where their
 arguments are one and each own level that tells mentions apart stands at
 equal levels in the two instances, and those equalities join the graph
@@ -779,23 +779,15 @@ its constructors are one where their kept levels are one, since the values
 of the type are read at them, and its other own levels tell no two
 mentions apart; their marks then mark one type. A proof is a decided hole, an `ap`, or the proof a `cast`
 is along: no rule reads one (section 1.5). A value of a type keeps the
-instance it was formed at, and its fields are read there. A mention the
-checker writes with no instance stands at a new level for each own level
-that is not kept, under the scheme, and at each kept level as it is. A
-mention inside the statement stands at its own levels: `Self`, and a
+instance it was formed at, and its parameters, its indices and its fields
+are read there. A mention inside the statement stands at its own levels: `Self`, and a
 `type` in a block, as a local. So two mentions of `List` at the same
 arguments are one type at any levels, `List(u64)` and `List(Type)` share
 no level, and `Holder = type { Holder(T: Type) }` holds a `Holder` at a
 level below its own. A `type` declared ahead, and a statement that made
 another former or another global, keep one level for each own level. An
 `external` is one value at every level its mentions stand at, and what
-its type says holds at each. A name of the library that the checker knows writes no
-instance, since the checker writes mentions of it by its name. Where its
-body names its own levels, outside a proof, only in the types of the
-binders of the function it is, each mention of it stands at
-levels of its own under its scheme, as a mention of an `external` does:
-once the function is applied, no rule reads the type of one of its binders.
-Any other such name keeps one level for each own level.
+its type says holds at each.
 
 A function type and a tuple type stand at the greatest of the levels of
 their parameter or field types and of their result, `max` of them, as
