@@ -648,7 +648,7 @@ fn an_unapplied_local_function_is_a_value() {
     let forced = ok(force(&cx, value));
     assert!(matches!(forced, Value::Unfold(..)), "{forced:?}");
 
-    let zero = Value::ctor(p.zero, region.run(Vec::new()));
+    let zero = Value::own_ctor(p.zero, region.run(Vec::new()));
     let called = ok(apply(&cx, forced, region.run([zero])));
     assert_eq!(p.number(&cx, called), Some(big(1)));
 }

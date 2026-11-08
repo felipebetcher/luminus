@@ -372,7 +372,10 @@ fn calls_typed<'r>(
 
 /// A call of a global.
 fn call<'r>(run: &mut Run<'_, 'r>, global: GlobalId, args: &[TermId], origin: Origin) -> TermId {
-    let head = run.add(Term::global(global), origin);
+    let head = {
+        let made = lus_core::make::global(run.cx, global);
+        run.add(made, origin)
+    };
     let range = run.cx.store_mut().add_terms(args);
     run.add(Term::App(head, range), origin)
 }

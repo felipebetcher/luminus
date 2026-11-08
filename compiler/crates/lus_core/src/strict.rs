@@ -282,7 +282,7 @@ fn written<'r>(
             for arg in args.iter() {
                 terms.push(written(cx, depth, arg, next)?);
             }
-            let base = cx.store_mut().add(Term::ctor(*id), Origin::CHECKER);
+            let base = crate::make::add_ctor(cx, *id, Origin::CHECKER);
             let range = cx.store_mut().add_terms(&terms);
             Ok(cx.store_mut().add(Term::App(base, range), Origin::CHECKER))
         }
@@ -1510,7 +1510,13 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
             return Ok(value);
         }
         let decl = *self.cx.signature().global(id).ok_or(CoreError::BadId)?;
-        let name = Value::Rigid(Head::Global(id, crate::region::Thin::empty()), Spine::new());
+        let name = Value::Rigid(
+            Head::Global(
+                id,
+                crate::make::levels(self.cx, crate::make::Owner::Global(id)),
+            ),
+            Spine::new(),
+        );
         let ty = self.global_type(id)?;
         if matches!(ty, Value::Pi(..)) {
             return Ok(name);
@@ -1597,18 +1603,23 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
                     _ => Ok((Env::empty(), Vec::new(), 0, true)),
                 }
             }
-            Value::Ctor(id, held, ..) if held.is_empty() => {
+            Value::Ctor(id, held, levels) if held.is_empty() => {
                 let decl = self.cx.signature().ctor(*id).ok_or(CoreError::BadId)?;
                 let owner = self
                     .cx
                     .signature()
                     .type_con(decl.type_con)
                     .ok_or(CoreError::BadId)?;
-                let params = store.telescope_len(owner.params) as usize;
+                let params = store.telescope_len(owner.own_params) as usize;
                 // The fields stand under the parameters, which are types and
                 // are read lazily; the binder environment is filled as the
                 // arguments come, so it starts from the parameters' values.
-                Ok((Env::empty(), telescope(decl.fields)?, params, false))
+                Ok((
+                    crate::eval::former_env(self.cx, decl.type_con, *levels),
+                    telescope(decl.own_fields)?,
+                    params,
+                    false,
+                ))
             }
             // A type former's arguments are types.
             Value::TypeCon(..) => Ok((Env::empty(), Vec::new(), usize::MAX, false)),
@@ -1770,7 +1781,13 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
             // stands as its own value form (`lang.md` 2.11).
             let call = eval::apply(
                 self.cx,
-                Value::Rigid(Head::Global(id, crate::region::Thin::empty()), Spine::new()),
+                Value::Rigid(
+                    Head::Global(
+                        id,
+                        crate::make::levels(self.cx, crate::make::Owner::Global(id)),
+                    ),
+                    Spine::new(),
+                ),
                 values,
             )?;
             if crate::float::literal_call(self.cx, &call, 0)? {
@@ -1787,7 +1804,13 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
             let values = self.values(&args)?;
             let call = eval::apply(
                 self.cx,
-                Value::Rigid(Head::Global(id, crate::region::Thin::empty()), Spine::new()),
+                Value::Rigid(
+                    Head::Global(
+                        id,
+                        crate::make::levels(self.cx, crate::make::Owner::Global(id)),
+                    ),
+                    Spine::new(),
+                ),
                 values,
             )?;
             if crate::simd::literal_call(self.cx, &call, 0)? {
@@ -1811,7 +1834,13 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
             let values = self.values(&args)?;
             return Ok(Next::Done(eval::apply(
                 self.cx,
-                Value::Rigid(Head::Global(id, crate::region::Thin::empty()), Spine::new()),
+                Value::Rigid(
+                    Head::Global(
+                        id,
+                        crate::make::levels(self.cx, crate::make::Owner::Global(id)),
+                    ),
+                    Spine::new(),
+                ),
                 values,
             )?));
         }
@@ -2048,7 +2077,7 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
                 let fields = self
                     .cx
                     .store()
-                    .telescope(decl.fields)
+                    .telescope(decl.own_fields)
                     .ok_or(CoreError::BadId)?
                     .to_vec();
                 let mut body_vars = vars.clone();
@@ -2101,7 +2130,10 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
             return Ok(None);
         };
         let ctor = self.cx.signature().ctor(*only).ok_or(CoreError::BadId)?;
-        Ok(Some((*only, self.cx.store().telescope_len(ctor.fields))))
+        Ok(Some((
+            *only,
+            self.cx.store().telescope_len(ctor.own_fields),
+        )))
     }
 
     /// How many parameters the type of a constructor takes, and how many
@@ -2114,8 +2146,8 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
             .type_con(decl.type_con)
             .ok_or(CoreError::BadId)?;
         Ok((
-            self.cx.store().telescope_len(owner.params) as usize,
-            self.cx.store().telescope_len(decl.fields) as usize,
+            self.cx.store().telescope_len(owner.own_params) as usize,
+            self.cx.store().telescope_len(decl.own_fields) as usize,
         ))
     }
 
@@ -2170,11 +2202,10 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
                 {
                     return Ok(current);
                 }
-                Value::Rigid(Head::Global(id, ..), spine) if !spine.is_empty() => {
+                Value::Rigid(Head::Global(id, levels), spine) if !spine.is_empty() => {
                     // A call the lazy evaluator left stuck: the rule of a
                     // machine extern fires once its arguments are literals.
-                    let mut value =
-                        Value::Rigid(Head::Global(id, crate::region::Thin::empty()), Spine::new());
+                    let mut value = Value::Rigid(Head::Global(id, levels), Spine::new());
                     for elim in spine.iter().copied() {
                         value = self.eliminate(value, elim)?;
                     }
@@ -2438,7 +2469,7 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
         let binders = self
             .cx
             .store()
-            .telescope(decl.fields)
+            .telescope(decl.own_fields)
             .ok_or(CoreError::BadId)?
             .to_vec();
         let mut vars =

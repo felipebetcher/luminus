@@ -172,7 +172,7 @@ fn index_types<S: Terms>(
     let Some(list) = kernel
         .signature
         .type_con(type_con)
-        .and_then(|decl| store.telescope(decl.indices))
+        .and_then(|decl| store.telescope(decl.own_indices))
     else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
     };
@@ -200,7 +200,7 @@ fn field_types<S: Terms>(
     let list = kernel
         .signature
         .ctor(ctor)
-        .and_then(|decl| store.telescope(decl.fields));
+        .and_then(|decl| store.telescope(decl.own_fields));
     let (Some(list), Some(before), Some(after)) = (list, args.get(..params), args.get(params..))
     else {
         return Ok(None);
@@ -398,7 +398,7 @@ fn ctor_match<S: Terms>(
     }
     let params: Vec<Value> = match kernel.signature.type_con(type_con) {
         Some(decl) => {
-            let count = kernel.store.telescope_len(decl.params) as usize;
+            let count = kernel.store.telescope_len(decl.own_params) as usize;
             args.iter().take(count).cloned().collect()
         }
         None => return Err(kernel.refuse(at, Why::Malformed)),
@@ -484,11 +484,11 @@ fn anywhere<S: Terms>(
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
     };
     let base = crate::eval::former_env(kernel, type_con, instance);
-    let params = kernel.store.telescope_len(owner.params) as usize;
+    let params = kernel.store.telescope_len(owner.own_params) as usize;
     let Some(params) = args.get(..params) else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
     };
-    let Some(list) = kernel.store.telescope(decl.fields) else {
+    let Some(list) = kernel.store.telescope(decl.own_fields) else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
     };
     if list.iter().any(|binder| names(kernel, binder.ty, type_con)) {
@@ -496,7 +496,7 @@ fn anywhere<S: Terms>(
     }
     // A field an index of the result is, as written, is that index.
     let count = list.len();
-    let indices = kernel.store.terms(decl.result_indices).to_vec();
+    let indices = kernel.store.terms(decl.own_result_indices).to_vec();
     let fixed = |place: usize| {
         let ix = u32::try_from(count.saturating_sub(place.saturating_add(1))).unwrap_or(u32::MAX);
         indices
@@ -504,7 +504,7 @@ fn anywhere<S: Terms>(
             .any(|index| kernel.store.term(*index) == Some(Term::Var(Ix(ix))))
     };
     let fixed: Vec<bool> = (0..count).map(fixed).collect();
-    let fields = Telescope::of_term(base.extend(params), decl.fields);
+    let fields = Telescope::of_term(base.extend(params), decl.own_fields);
     let list = binders(kernel, &fields, Origin::CHECKER)?;
     let mut inner = cx.clone();
     let mut vars = Vec::with_capacity(list.len());
@@ -535,7 +535,7 @@ fn names<S: Terms>(kernel: &Kernel<'_, S>, term: TermId, type_con: TypeConId) ->
         let Some(node) = kernel.store.term(at) else {
             continue;
         };
-        if node == Term::type_con(type_con) {
+        if matches!(node, Term::TypeCon(id, _) if id == type_con) {
             return true;
         }
         if let Ok(parts) = lus_core::children::children(kernel.store, kernel.signature, node) {
@@ -1108,7 +1108,7 @@ fn ctor_piece<'t, S: Terms>(
     solution: Solution,
     at: Origin,
 ) -> Result<(Piece<'t>, Vec<Binder>), Refusal> {
-    let Some(fields) = kernel.signature.ctor(ctor).map(|decl| decl.fields) else {
+    let Some(fields) = kernel.signature.ctor(ctor).map(|decl| decl.own_fields) else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
     let list = binders(kernel, &Telescope::of_term(Env::new(), fields), at)?;
@@ -1615,7 +1615,7 @@ pub(crate) fn reached<S: Terms>(
     let Some(decl) = kernel.signature.type_con(*type_con) else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
-    let count = store.telescope_len(decl.params) as usize;
+    let count = store.telescope_len(decl.own_params) as usize;
     let params: Vec<Value> = args.iter().take(count).cloned().collect();
     let branches = store.branches(data.branches);
     let mut out = Vec::new();
@@ -2158,9 +2158,9 @@ impl Shape {
         let store = kernel.store;
         let found = kernel.signature.ctor(ctor).and_then(|decl| {
             let owner = kernel.signature.type_con(decl.type_con)?;
-            let params = store.telescope(owner.params)?.len();
-            let indices = store.telescope(owner.indices)?.len();
-            let fields = store.telescope(decl.fields)?.len();
+            let params = store.telescope(owner.own_params)?.len();
+            let indices = store.telescope(owner.own_indices)?.len();
+            let fields = store.telescope(decl.own_fields)?.len();
             let fits = decl.type_con == type_con && args.len() == params + indices;
             fits.then_some((params, fields))
         });
@@ -2191,7 +2191,11 @@ pub(crate) fn result_indices<S: Terms>(
     params: &[Value],
     fields: &[Value],
 ) -> Result<Vec<Value>, Refusal> {
-    let Some(range) = kernel.signature.ctor(ctor).map(|decl| decl.result_indices) else {
+    let Some(range) = kernel
+        .signature
+        .ctor(ctor)
+        .map(|decl| decl.own_result_indices)
+    else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
     };
     let env = Env::new().extend(params).extend(fields);

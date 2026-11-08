@@ -133,7 +133,11 @@ pub struct Within {
 impl Within {
     /// The inner levels `inner`, the mark `mark`, and the edges `edges` by
     /// level.
-    fn of(inner: BTreeSet<LevelId>, mark: Option<LevelId>, edges: &[(Point, Point, u32)]) -> Within {
+    fn of(
+        inner: BTreeSet<LevelId>,
+        mark: Option<LevelId>,
+        edges: &[(Point, Point, u32)],
+    ) -> Within {
         let mut around: BTreeMap<LevelId, Vec<(Point, u32, bool)>> = BTreeMap::new();
         for &(from, to, steps) in edges {
             if let Point::Own(level) = from {
@@ -143,7 +147,11 @@ impl Within {
                 around.entry(level).or_default().push((from, steps, false));
             }
         }
-        Within { inner, mark, around }
+        Within {
+            inner,
+            mark,
+            around,
+        }
     }
 }
 
@@ -335,7 +343,9 @@ impl Graph {
             let mut passed: BTreeMap<LevelId, u32> = BTreeMap::new();
             let mut todo: Vec<(LevelId, u32)> = vec![(level, 0)];
             while let Some((at, so_far)) = todo.pop() {
-                for &(other, steps, smaller) in within.around.get(&at).map(Vec::as_slice).unwrap_or(&[]) {
+                for &(other, steps, smaller) in
+                    within.around.get(&at).map(Vec::as_slice).unwrap_or(&[])
+                {
                     let total = so_far.saturating_add(steps);
                     match other {
                         _ if smaller != up => {}
@@ -435,7 +445,9 @@ impl Graph {
     /// One lookup of each level of each edge the checker read.
     pub fn given_within(&mut self, scheme: &lus_core::instance::Scheme) -> Within {
         let inner: BTreeSet<LevelId> = scheme.inner.iter().copied().collect();
-        let mut point = |level: LevelId| match scheme.own.binary_search(&level).is_ok() || inner.contains(&level) {
+        let mut point = |level: LevelId| match scheme.own.binary_search(&level).is_ok()
+            || inner.contains(&level)
+        {
             true => Point::Own(level),
             false => Point::Node(self.of_core(level)),
         };
@@ -554,7 +566,10 @@ impl Graph {
         // so the higher numbers hold the lower nodes.
         let mut members: BTreeMap<std::cmp::Reverse<u32>, Vec<usize>> = BTreeMap::new();
         for (at, &number) in component.iter().enumerate() {
-            members.entry(std::cmp::Reverse(number)).or_default().push(at);
+            members
+                .entry(std::cmp::Reverse(number))
+                .or_default()
+                .push(at);
         }
         let point = |node: Level| match mine.get(&node) {
             Some(&id) => Point::Own(id),
@@ -571,12 +586,13 @@ impl Graph {
         let mut heads: BTreeMap<u32, Level> = BTreeMap::new();
         let mut carried: BTreeMap<u32, BTreeMap<Level, u32>> = BTreeMap::new();
         let mut found: BTreeMap<(Point, Point), u32> = BTreeMap::new();
-        let tie = |found: &mut BTreeMap<(Point, Point), u32>, lower: Level, upper: Level, steps: u32| {
-            if mine.contains_key(&lower) || mine.contains_key(&upper) {
-                let slot = found.entry((point(lower), point(upper))).or_insert(steps);
-                *slot = (*slot).max(steps);
-            }
-        };
+        let tie =
+            |found: &mut BTreeMap<(Point, Point), u32>, lower: Level, upper: Level, steps: u32| {
+                if mine.contains_key(&lower) || mine.contains_key(&upper) {
+                    let slot = found.entry((point(lower), point(upper))).or_insert(steps);
+                    *slot = (*slot).max(steps);
+                }
+            };
         for (&std::cmp::Reverse(number), inside) in &members {
             let mut below: BTreeMap<Level, u32> = BTreeMap::new();
             for &at in inside {
@@ -1210,7 +1226,7 @@ fn named_former<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Option<TypeCo
         return None;
     };
     let decl = kernel.signature.type_con(former)?;
-    let takes = store.telescope_len(decl.params) + store.telescope_len(decl.indices);
+    let takes = store.telescope_len(decl.own_params) + store.telescope_len(decl.own_indices);
     let args = store.terms(args);
     let in_order = args.iter().enumerate().all(|(at, &arg)| {
         let back = u32::try_from(args.len().saturating_sub(at + 1)).unwrap_or(u32::MAX);
@@ -1306,8 +1322,8 @@ fn statement_parts<S: Terms>(
     let mut sort = None;
     let former = named_former(kernel, id).and_then(|former| signature.type_con(former));
     if let Some(former) = former {
-        sort = Some(former.level);
-        for telescope in [former.params, former.indices] {
+        sort = Some(former.own_level);
+        for telescope in [former.own_params, former.own_indices] {
             named.extend(
                 store
                     .telescope(telescope)
@@ -1319,12 +1335,12 @@ fn statement_parts<S: Terms>(
         for ctor in former.ctors.iter().filter_map(|&ctor| signature.ctor(ctor)) {
             fields.extend(
                 store
-                    .telescope(ctor.fields)
+                    .telescope(ctor.own_fields)
                     .unwrap_or(&[])
                     .iter()
                     .map(|binder| binder.ty),
             );
-            fields.extend(store.terms(ctor.result_indices).iter().copied());
+            fields.extend(store.terms(ctor.own_result_indices).iter().copied());
         }
     }
     (named, fields, sort)
@@ -1344,9 +1360,7 @@ fn statement_parts<S: Terms>(
 ///   stands at new levels, and so does a mention of the former and of its
 ///   constructors;
 /// - a definition of the library that the checker knows names those of its
-///   type and its body; each mention of it stands at new levels where its
-///   body names none of them outside a proof past the binders of the
-///   function it is, and at its own levels otherwise;
+///   type and its body, and a mention reads it at the instance it writes;
 /// - any other definition with a body, which is no cell of static memory
 ///   and no access to one, names those of its type and its body outside a
 ///   decided hole, and a mention reads it at the instance it writes. A
@@ -1367,8 +1381,6 @@ fn statement_parts<S: Terms>(
 /// `crate::Checking::module`.
 pub fn note_scheme<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId, first: usize, made: u32) {
     use lus_core::signature::GlobalKind;
-    use lus_core::term::Term;
-    let store = kernel.store;
     let signature = kernel.signature;
     kernel.levels.noted.insert(id);
     // A scheme starts a path read through at the lowest level, so it is made
@@ -1406,7 +1418,11 @@ pub fn note_scheme<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId, first: us
             // at, so no level tells two mentions of it apart. A `type` is
             // told apart by those its fields name.
             let told: BTreeSet<LevelId> = match former {
-                Some(_) => all.iter().copied().filter(|level| kept.contains(level)).collect(),
+                Some(_) => all
+                    .iter()
+                    .copied()
+                    .filter(|level| kept.contains(level))
+                    .collect(),
                 None => BTreeSet::new(),
             };
             if let Some(former) = former {
@@ -1451,36 +1467,32 @@ pub fn note_scheme<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId, first: us
         let (typed, body_only): (Vec<LevelId>, Vec<LevelId>) =
             own.iter().copied().partition(|level| typed.contains(level));
         let own = match (kernel.is_lemma(id), known) {
-            (false, true) => own,
             (true, _) => {
                 through.extend(body_only);
                 with_inner(kernel, id, typed, &mut through, (first, made))
             }
-            (false, false) => with_inner(kernel, id, own, &mut through, (first, made)),
+            (false, _) => with_inner(kernel, id, own, &mut through, (first, made)),
         };
         let mark = kernel.levels.within(id).and_then(|within| within.mark);
-        let past = match store.term(body) {
-            Some(Term::Lam(_, inner)) => inner,
-            _ => body,
-        };
-        // A name the library knows is read at new levels at each mention
-        // only where the function it is reads none of them once applied.
-        let fresh = known && {
-            let read = levels_read(kernel, &[past]);
-            own.iter().all(|level| !read.contains(level))
-        };
         // Two mentions of a definition are one where the levels its body
         // names outside a proof are one; a lemma never unfolds, so each of
         // its levels tells them apart (`lang.md` 1.4, 1.5).
         let told: BTreeSet<LevelId> = match kernel.is_lemma(id) || known {
-            true => own.iter().copied().filter(|&level| Some(level) != mark).collect(),
+            true => own
+                .iter()
+                .copied()
+                .filter(|&level| Some(level) != mark)
+                .collect(),
             false => {
                 let read = levels_read(kernel, &[body]);
-                own.iter().copied().filter(|level| read.contains(level)).collect()
+                own.iter()
+                    .copied()
+                    .filter(|level| read.contains(level))
+                    .collect()
             }
         };
         kernel.levels.told.insert(id, told);
-        (own, !fresh)
+        (own, true)
     } else {
         return;
     };
@@ -1519,7 +1531,7 @@ fn with_inner<S: Terms>(
     through: &mut BTreeSet<LevelId>,
     (first, made): (usize, u32),
 ) -> Vec<LevelId> {
-    let Some(checked) = kernel.signature.instance_scheme(id) else {
+    let Some(checked) = kernel.signature.scheme(id) else {
         return levels;
     };
     let mark = checked.mark;
@@ -1607,7 +1619,7 @@ fn levels_outside_holes<S: Terms>(
         std::collections::BTreeSet::new(),
         std::collections::BTreeSet::new(),
     );
-    let mut seen = std::collections::BTreeSet::new();
+    let mut seen = lus_core::ids::IdSet::default();
     let mut todo: Vec<(TermId, bool)> = roots.iter().map(|&root| (root, false)).collect();
     while let Some((at, in_hole)) = todo.pop() {
         if !seen.insert((at, in_hole)) {
@@ -1661,7 +1673,7 @@ fn levels_read<S: Terms>(
 ) -> std::collections::BTreeSet<LevelId> {
     use lus_core::term::Term;
     let mut found = std::collections::BTreeSet::new();
-    let mut seen = std::collections::BTreeSet::new();
+    let mut seen = lus_core::ids::IdSet::default();
     let mut todo: Vec<TermId> = roots.to_vec();
     while let Some(at) = todo.pop() {
         if !seen.insert(at) {
@@ -1683,7 +1695,10 @@ fn levels_read<S: Terms>(
                         .terms(instance)
                         .iter()
                         .enumerate()
-                        .filter(|(place, _)| told.as_ref().is_none_or(|told| told.get(*place) != Some(&false)))
+                        .filter(|(place, _)| {
+                            told.as_ref()
+                                .is_none_or(|told| told.get(*place) != Some(&false))
+                        })
                         .map(|(_, &sort)| sort),
                 );
             }
@@ -1726,12 +1741,18 @@ pub(crate) fn told_places<S: Terms>(
     use lus_core::term::Term;
     let signature = kernel.signature;
     let (scheme, told) = match term {
-        Term::TypeCon(former, _) => (signature.former_scheme(former)?, kernel.levels.former_kept(former)),
+        Term::TypeCon(former, _) => (
+            signature.former_scheme(former)?,
+            kernel.levels.former_kept(former),
+        ),
         Term::Ctor(ctor, _) => {
             let former = signature.ctor(ctor)?.type_con;
-            (signature.former_scheme(former)?, kernel.levels.former_kept(former))
+            (
+                signature.former_scheme(former)?,
+                kernel.levels.former_kept(former),
+            )
         }
-        Term::Global(id, _) => (signature.instance_scheme(id)?, kernel.levels.told_apart(id)),
+        Term::Global(id, _) => (signature.scheme(id)?, kernel.levels.told_apart(id)),
         _ => return None,
     };
     Some(
@@ -1753,7 +1774,7 @@ fn levels_named<S: Terms>(
 ) -> std::collections::BTreeSet<LevelId> {
     use lus_core::term::Term;
     let mut found = std::collections::BTreeSet::new();
-    let mut seen = std::collections::BTreeSet::new();
+    let mut seen = lus_core::ids::IdSet::default();
     let mut todo: Vec<TermId> = roots.to_vec();
     while let Some(at) = todo.pop() {
         if !seen.insert(at) {

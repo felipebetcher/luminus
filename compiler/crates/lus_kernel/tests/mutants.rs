@@ -726,7 +726,7 @@ fn fields(store: &TermStore, branch: &lus_core::term::BranchData) -> usize {
                 .borrow()
                 .as_ref()
                 .and_then(|signature| signature.ctor(ctor))
-                .map_or(0, |decl| store.telescope_len(decl.fields) as usize)
+                .map_or(0, |decl| store.telescope_len(decl.own_fields) as usize)
         }),
         None => store.names(branch.names).len(),
     }
@@ -1477,7 +1477,7 @@ fn other_value_form(program: &Program, value: TermId) -> Option<Option<CtorId>> 
         Term::Ctor(ctor, ..) => {
             let signature = &program.signature;
             let former = signature.type_con(signature.ctor(ctor)?.type_con)?;
-            if store.telescope_len(former.params) != 0 {
+            if store.telescope_len(former.own_params) != 0 {
                 return None;
             }
             former
@@ -1488,7 +1488,7 @@ fn other_value_form(program: &Program, value: TermId) -> Option<Option<CtorId>> 
                     *other != ctor
                         && signature
                             .ctor(*other)
-                            .is_some_and(|decl| store.telescope_len(decl.fields) == 0)
+                            .is_some_and(|decl| store.telescope_len(decl.own_fields) == 0)
                 })
                 .map(Some)
         }
@@ -1549,13 +1549,13 @@ fn erased_arg(program: &Program, head: TermId, at: usize) -> bool {
                 return true;
             }
             let params = signature.type_con(decl.type_con).map_or(0, |former| {
-                program.store.telescope_len(former.params) as usize
+                program.store.telescope_len(former.own_params) as usize
             });
             match at.checked_sub(params) {
                 None => true,
                 Some(field) => program
                     .store
-                    .telescope(decl.fields)
+                    .telescope(decl.own_fields)
                     .and_then(|fields| fields.get(field))
                     .is_none_or(|field| {
                         field.written == Written::Ghost || zero_type(program, field.ty)
@@ -2160,7 +2160,7 @@ fn relied_on(program: &Program, type_con: TypeConId) -> Vec<usize> {
         for ctor in &decl.ctors {
             let Some(fields) = signature
                 .ctor(*ctor)
-                .and_then(|c| store.telescope(c.fields))
+                .and_then(|c| store.telescope(c.own_fields))
             else {
                 continue;
             };
@@ -2190,7 +2190,7 @@ fn applications(
         return;
     };
     if let Term::App(head, args) = node
-        && store.term(head) == Some(Term::type_con(type_con))
+        && store.term(head) == Some(Term::own_type_con(type_con))
     {
         each(store.terms(args));
     }
@@ -2218,7 +2218,7 @@ fn mentions(store: &TermStore, term: TermId, type_con: TypeConId) -> bool {
     let Some(node) = store.term(term) else {
         return false;
     };
-    node == Term::type_con(type_con)
+    node == Term::own_type_con(type_con)
         || parts(store, node)
             .into_iter()
             .any(|(_, part, _)| mentions(store, part, type_con))
@@ -2280,10 +2280,10 @@ fn index_parts(store: &TermStore, branch: &lus_core::term::BranchData) -> Option
         let signature = signature.borrow();
         let signature = signature.as_ref()?;
         let decl = signature.type_con(type_con)?;
-        let params = store.telescope_len(decl.params) as usize;
-        let index_binders = store.telescope(decl.indices)?;
+        let params = store.telescope_len(decl.own_params) as usize;
+        let index_binders = store.telescope(decl.own_indices)?;
         let ctor_decl = signature.ctor(ctor)?;
-        let results = store.terms(ctor_decl.result_indices).to_vec();
+        let results = store.terms(ctor_decl.own_result_indices).to_vec();
         let fits = !index_binders.is_empty()
             && args.len() == params + index_binders.len()
             && ctor_decl.type_con == type_con
@@ -2295,7 +2295,7 @@ fn index_parts(store: &TermStore, branch: &lus_core::term::BranchData) -> Option
             indices: args[params..].to_vec(),
             types: index_binders.iter().map(|binder| binder.ty).collect(),
             results,
-            fields: store.telescope_len(ctor_decl.fields),
+            fields: store.telescope_len(ctor_decl.own_fields),
         })
     })?;
     let every = [&parts.params, &parts.indices, &parts.types, &parts.results];
@@ -2689,7 +2689,7 @@ fn made(store: &mut TermStore, info: &mut CheckInfo, at: TermId, make: Make) -> 
         }
         (Term::App(head, args), Make::ArgOrder(at, order)) => {
             let mut list = store.terms(args).to_vec();
-            list[at] = store.add(Term::ctor(order), origin);
+            list[at] = store.add(Term::own_ctor(order), origin);
             Term::App(head, store.add_terms(&list))
         }
         (Term::App(head, args), Make::ArgVar(at, ix)) => {
@@ -2699,7 +2699,7 @@ fn made(store: &mut TermStore, info: &mut CheckInfo, at: TermId, make: Make) -> 
         }
         (Term::Const(written, value), Make::ConstValue(other)) => {
             let other = match (other, store.term(value)) {
-                (Some(ctor), _) => Term::ctor(ctor),
+                (Some(ctor), _) => Term::own_ctor(ctor),
                 (None, Some(Term::Nat(id))) => {
                     let next = store.nat(id).cloned().unwrap_or_default() + 1u32;
                     Term::Nat(store.add_nat(next))

@@ -441,7 +441,7 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
                 let Some(decl) = signature.type_con(*id) else {
                     return Err(self.malformed(at));
                 };
-                let count = store.telescope_len(decl.params) as usize;
+                let count = store.telescope_len(decl.own_params) as usize;
                 let (ctor, params) = match head {
                     Head::Ctor(ctor, params) => (*ctor, params.clone()),
                     _ => match (decl.ctors.as_slice(), args.get(..count)) {
@@ -449,7 +449,7 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
                         _ => return Ok(None),
                     },
                 };
-                let Some(fields) = signature.ctor(ctor).map(|data| data.fields) else {
+                let Some(fields) = signature.ctor(ctor).map(|data| data.own_fields) else {
                     return Err(self.malformed(at));
                 };
                 let telescope = Telescope::of_term(Env::new().extend(&params), fields);
@@ -1009,7 +1009,7 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
         let Some(decl) = signature.type_con(*id) else {
             return Err(self.malformed(at));
         };
-        let count = store.telescope_len(decl.params) as usize;
+        let count = store.telescope_len(decl.own_params) as usize;
         let kernel: &Kernel<'_, S> = self.kernel;
         let (ctor, params, held): (_, Vec<Value>, Vec<Option<Value>>) = match &content {
             Content::Value(value) => match record_fields(kernel, value) {
@@ -1042,7 +1042,7 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
             },
             Content::Array(_) => return Ok(None),
         };
-        let Some(fields) = signature.ctor(ctor).map(|data| data.fields) else {
+        let Some(fields) = signature.ctor(ctor).map(|data| data.own_fields) else {
             return Err(self.malformed(at));
         };
         let telescope = Telescope::of_term(Env::new().extend(&params), fields);

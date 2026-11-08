@@ -2013,7 +2013,7 @@ fn type_con_type<S: Terms>(
     let Some(decl) = kernel.signature.type_con(id) else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
-    let (params, indices, level) = (decl.params, decl.indices, decl.level);
+    let (params, indices, level) = (decl.own_params, decl.own_indices, decl.own_level);
     let count = kernel.store.telescope_len(params) + kernel.store.telescope_len(indices);
     let (env, _) = eval::former_at(kernel, id, instance, at)?;
     let node = eval::level_in(kernel, &env, level);
@@ -2084,9 +2084,9 @@ fn ctor_type<S: Terms>(
     let Some(owner) = kernel.signature.type_con(decl.type_con) else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
-    let params = store.telescope_len(owner.params);
-    let owner_params = owner.params;
-    let count = params + store.telescope_len(decl.fields);
+    let params = store.telescope_len(owner.own_params);
+    let owner_params = owner.own_params;
+    let count = params + store.telescope_len(decl.own_fields);
     let first = eval::placeholders(kernel, count, at)?;
     let vars: Vec<Value> = (0..count)
         .map(|at| Value::var(Lvl(first.0.saturating_add(at))))
@@ -2094,7 +2094,7 @@ fn ctor_type<S: Terms>(
     let (root, instance) = eval::former_at(kernel, decl.type_con, instance, at)?;
     let env = root.extend(&vars);
     let mut args: Vec<Value> = vars.iter().take(params as usize).cloned().collect();
-    for &index in store.terms(decl.result_indices) {
+    for &index in store.terms(decl.own_result_indices) {
         args.push(eval(kernel, &env, index)?);
     }
     let result = Value::new(ValueKind::TypeCon(decl.type_con, args.into(), instance));
@@ -2105,7 +2105,7 @@ fn ctor_type<S: Terms>(
         Telescope {
             env: root,
             id: owner_params,
-            rest: Some(decl.fields),
+            rest: Some(decl.own_fields),
             implicit_first: true,
             made: None,
         },
@@ -2377,10 +2377,10 @@ fn path_type<S: Terms>(
                 let &[only] = decl.ctors.as_slice() else {
                     return Ok(None);
                 };
-                let count = store.telescope_len(decl.params) as usize;
+                let count = store.telescope_len(decl.own_params) as usize;
                 let (Some(params), Some(fields)) = (
                     args.get(..count),
-                    kernel.signature.ctor(only).map(|data| data.fields),
+                    kernel.signature.ctor(only).map(|data| data.own_fields),
                 ) else {
                     return Ok(None);
                 };
@@ -2528,11 +2528,11 @@ fn fields_of_local<S: Terms>(
             let &[only] = decl.ctors.as_slice() else {
                 return Ok(());
             };
-            let count = store.telescope_len(decl.params) as usize;
+            let count = store.telescope_len(decl.own_params) as usize;
             let Some(params) = args.get(..count) else {
                 return Ok(());
             };
-            let Some(fields) = kernel.signature.ctor(only).map(|data| data.fields) else {
+            let Some(fields) = kernel.signature.ctor(only).map(|data| data.own_fields) else {
                 return Ok(());
             };
             Telescope::of_term(base.extend(params), fields)
@@ -3752,8 +3752,8 @@ pub(crate) fn ctor_telescope<S: Terms>(kernel: &Kernel<'_, S>, ctor: CtorId) -> 
     let owner = kernel.signature.type_con(decl.type_con)?;
     Some(Telescope {
         env: Env::new(),
-        id: owner.params,
-        rest: Some(decl.fields),
+        id: owner.own_params,
+        rest: Some(decl.own_fields),
         implicit_first: true,
         made: None,
     })
@@ -3933,9 +3933,9 @@ fn record_fields<S: Terms>(
             return None;
         };
         let ctor = signature.ctor(*only)?;
-        let params = store.telescope_len(decl.params) as usize;
-        let indices = store.telescope_len(decl.indices) as usize;
-        let fields = store.telescope(ctor.fields)?;
+        let params = store.telescope_len(decl.own_params) as usize;
+        let indices = store.telescope_len(decl.own_indices) as usize;
+        let fields = store.telescope(ctor.own_fields)?;
         // The value of a class is read by a `match` alone (`lang.md` 2.6).
         let quotient = signature.builtins().type_con(Known::PreludeQuotient) == Some(id);
         let whole = args.len() == params.saturating_add(indices);
@@ -4368,7 +4368,7 @@ fn check_type_con_parts<S: Terms>(
     let Some(decl) = kernel.signature.type_con(id) else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
     };
-    let (params, indices, level) = (decl.params, decl.indices, decl.level);
+    let (params, indices, level) = (decl.own_params, decl.own_indices, decl.own_level);
     let ctors = decl.ctors.clone();
     // A width `#[tagged(W)]` fixes holds the number of the last constructor
     // (`lang.md` 2.2, section 5).
@@ -4396,7 +4396,7 @@ fn check_type_con_parts<S: Terms>(
     )?;
     let top = kernel.levels.of_core(level);
     for ctor in ctors {
-        let Some(fields) = kernel.signature.ctor(ctor).map(|decl| decl.fields) else {
+        let Some(fields) = kernel.signature.ctor(ctor).map(|decl| decl.own_fields) else {
             return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
         };
         let (_, levels) = open_telescope(
@@ -4444,7 +4444,7 @@ fn check_ctor_parts<S: Terms>(kernel: &mut Kernel<'_, S>, id: CtorId) -> Result<
     let Some(owner) = kernel.signature.type_con(decl.type_con) else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
     };
-    let (params, indices) = (owner.params, owner.indices);
+    let (params, indices) = (owner.own_params, owner.own_indices);
     let cx = Context::new().erased();
     let (after_params, _) = open_telescope(
         kernel,
@@ -4457,7 +4457,7 @@ fn check_ctor_parts<S: Terms>(kernel: &mut Kernel<'_, S>, id: CtorId) -> Result<
     let (after_fields, _) = open_telescope(
         kernel,
         &after_params,
-        decl.fields,
+        decl.own_fields,
         Kind::Runs,
         Binds::Fields,
         Origin::CHECKER,
@@ -4465,7 +4465,7 @@ fn check_ctor_parts<S: Terms>(kernel: &mut Kernel<'_, S>, id: CtorId) -> Result<
     let Some(index_binders) = store.telescope(indices) else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
     };
-    let results = store.terms(decl.result_indices);
+    let results = store.terms(decl.own_result_indices);
     if index_binders.len() != results.len() {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
     }

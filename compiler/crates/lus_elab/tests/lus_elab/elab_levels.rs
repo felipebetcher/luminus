@@ -114,9 +114,7 @@ fn a_solution_names_a_definition_at_the_levels_it_stands_at() {
 
 #[test]
 fn a_mark_in_a_type_is_an_inner_level() {
-    let out = std_lib::run(&lus_testkit::program!(
-        "a_mark_in_a_type_is_an_inner_level"
-    ));
+    let out = std_lib::run(&lus_testkit::program!("a_mark_in_a_type_is_an_inner_level"));
     clean(&out);
     assert!(out.inner_levels_of("Twice") > 0, "{:?}", out.inner_levels);
     assert!(out.inner_levels_of("keep") >= 2, "{:?}", out.inner_levels);

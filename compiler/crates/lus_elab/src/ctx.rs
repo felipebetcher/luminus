@@ -2098,6 +2098,16 @@ impl<'s, 'r> Ctx<'s, 'r> {
         self.cx.store_mut().add(term, origin)
     }
 
+    /// Adds a new mention of `head` at `origin`, at an instance of its own
+    /// (`lang.md` 1.4).
+    ///
+    /// # Cost
+    ///
+    /// [`lus_core::make::add`].
+    pub fn add_mention(&mut self, head: lus_core::make::Head, origin: Origin) -> TermId {
+        lus_core::make::add(&mut self.cx, head, origin)
+    }
+
     /// The value of a term in the environment of the locals in scope.
     ///
     /// # Cost
@@ -4270,12 +4280,14 @@ impl<'s, 'r> Ctx<'s, 'r> {
             SelfFunction::Definition(global) | SelfFunction::Type(global, _, 0),
         ) = local.kind
         {
-            let term = self.add(Term::global(global), origin);
+            // The definition itself, in its own statement: at its own
+            // levels (`lang.md` 1.4).
+            let term = self.add(Term::own_global(global), origin);
             let value = self.eval(term)?;
             return Ok((term, value));
         }
         if let LocalKind::SelfFunction(SelfFunction::Type(global, first, count)) = local.kind {
-            let head = self.add(Term::global(global), origin);
+            let head = self.add(Term::own_global(global), origin);
             let mut args = Vec::with_capacity(count as usize);
             for at in 0..count {
                 let level = Lvl(first.0.saturating_add(at));

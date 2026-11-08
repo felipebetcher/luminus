@@ -316,9 +316,9 @@ pub fn with_nat(ctx: &mut Ctx, zero: Symbol, succ: Symbol) {
     let empty = ctx.cx_mut().store_mut().add_telescope(&[]);
     let type_con = ctx.cx_mut().signature_mut().add_type_con(TypeConDecl {
         name,
-        params: empty,
-        indices: empty,
-        level,
+        own_params: empty,
+        own_indices: empty,
+        own_level: level,
         class: None,
         claim: false,
         ctors: Vec::new(),
@@ -332,15 +332,15 @@ pub fn with_nat(ctx: &mut Ctx, zero: Symbol, succ: Symbol) {
             .add_ctor(CtorDecl {
                 name,
                 type_con,
-                fields,
-                result_indices: CoreRange::empty(),
+                own_fields: fields,
+                own_result_indices: CoreRange::empty(),
                 number: 0,
                 visible: lus_core::signature::Visible::Everywhere,
             })
             .ok()
     });
     let sort = ctx.add(Term::Sort(level, SortClass::Any), Origin::CHECKER);
-    let body = ctx.add(Term::type_con(type_con), Origin::CHECKER);
+    let body = ctx.add(Term::own_type_con(type_con), Origin::CHECKER);
     ctx.declare_global(
         Some(item),
         GlobalDecl::new(name, sort, Some(body), Unfold::Transparent, GlobalKind::Def),
@@ -392,9 +392,9 @@ pub fn with_unit(ctx: &mut Ctx, unit: Symbol) {
     let empty = ctx.cx_mut().store_mut().add_telescope(&[]);
     let type_con = ctx.cx_mut().signature_mut().add_type_con(TypeConDecl {
         name,
-        params: empty,
-        indices: empty,
-        level,
+        own_params: empty,
+        own_indices: empty,
+        own_level: level,
         class: None,
         claim: false,
         ctors: Vec::new(),
@@ -407,14 +407,14 @@ pub fn with_unit(ctx: &mut Ctx, unit: Symbol) {
         .add_ctor(CtorDecl {
             name: ctor_name,
             type_con,
-            fields: empty,
-            result_indices: CoreRange::empty(),
+            own_fields: empty,
+            own_result_indices: CoreRange::empty(),
             number: 0,
             visible: lus_core::signature::Visible::Everywhere,
         })
         .ok();
     let sort = ctx.add(Term::Sort(level, SortClass::Any), Origin::CHECKER);
-    let body = ctx.add(Term::type_con(type_con), Origin::CHECKER);
+    let body = ctx.add(Term::own_type_con(type_con), Origin::CHECKER);
     ctx.declare_global(
         Some(item),
         GlobalDecl::new(name, sort, Some(body), Unfold::Transparent, GlobalKind::Def),
@@ -446,7 +446,7 @@ fn nat_fields(ctx: &mut Ctx, text: &str, type_con: TypeConId) -> TelescopeId {
         return ctx.cx_mut().store_mut().add_telescope(&[]);
     }
     let name = ctx.made_name("predecessor");
-    let ty = ctx.add(Term::type_con(type_con), Origin::CHECKER);
+    let ty = ctx.add(Term::own_type_con(type_con), Origin::CHECKER);
     ctx.cx_mut().store_mut().add_telescope(&[Binder::new(
         name,
         ty,

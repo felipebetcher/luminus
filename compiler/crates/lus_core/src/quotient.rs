@@ -67,9 +67,7 @@ pub(crate) fn equality<'r>(
         crate::quote::quote(cx, depth, one, mode)?,
         crate::quote::quote(cx, depth, other, mode)?,
     ];
-    let head = cx
-        .store_mut()
-        .add(Term::type_con(equivalent), crate::ids::Origin::CHECKER);
+    let head = crate::make::add_type_con(cx, equivalent, crate::ids::Origin::CHECKER);
     let args = cx.store_mut().add_terms(&parts);
     Ok(Some(
         cx.store_mut()
@@ -123,14 +121,16 @@ pub fn obligation<'r>(
     let a = Value::var(depth);
     let b = Value::var(Lvl(depth.0.saturating_add(1)));
     let inner = Lvl(depth.0.saturating_add(3));
-    let class_of = |value: Value<'r>| {
-        Value::ctor(
+    // The class of each, at one mention of `.Class` each.
+    let [class_a, class_b] = [a, b].map(|value| {
+        crate::make::ctor_value(
+            cx,
             class,
             region.run(vec![*carrier, *related, *objective, value]),
         )
-    };
-    let at_a = eval_at(cx, &env.push(region, class_of(a)), motive, 0)?;
-    let at_b = eval_at(cx, &env.push(region, class_of(b)), motive, 0)?;
+    });
+    let at_a = eval_at(cx, &env.push(region, class_a), motive, 0)?;
+    let at_b = eval_at(cx, &env.push(region, class_b), motive, 0)?;
     let shared: &Cx<'r> = cx;
     let lookup = |level: Lvl| match level.0.checked_sub(depth.0) {
         None => shared.local_type(level),
@@ -140,13 +140,7 @@ pub fn obligation<'r>(
     if crate::class::is_claim(shared, crate::class::Locals::Lookup(inner, &lookup), &at_b)? {
         return Ok(Obligation::None);
     }
-    let depends = !crate::conv::converts_unsolved(
-        cx,
-        levels,
-        inner,
-        &at_a,
-        &at_b,
-    )?;
+    let depends = !crate::conv::converts_unsolved(cx, levels, inner, &at_a, &at_b)?;
     let proof = Value::var(Lvl(depth.0.saturating_add(2)));
     let under = |value: Value<'r>| {
         let held = env.push(region, value);
@@ -165,7 +159,8 @@ pub fn obligation<'r>(
             let step = builtins
                 .ctor(Known::PreludeEquivalentStep)
                 .ok_or(CoreError::Malformed)?;
-            let quotient = Value::type_con(
+            let quotient = crate::make::type_con_value(
+                cx,
                 builtins
                     .type_con(Known::PreludeQuotient)
                     .ok_or(CoreError::Malformed)?,
@@ -175,7 +170,8 @@ pub fn obligation<'r>(
             let classes = Value::var(inner);
             let body = eval_at(cx, &env.push(region, classes), motive, 0)?;
             let body = crate::quote::quote(cx, Lvl(inner.0.saturating_add(1)), &body, mode)?;
-            let stepped = Value::ctor(
+            let stepped = crate::make::ctor_value(
+                cx,
                 step,
                 region.run(vec![*carrier, *related, *objective, a, b, proof]),
             );
@@ -183,8 +179,8 @@ pub fn obligation<'r>(
                 crate::quote::quote(cx, inner, &at_a, mode)?,
                 crate::quote::quote(cx, inner, &at_b, mode)?,
                 crate::quote::quote(cx, inner, &one, mode)?,
-                crate::quote::quote(cx, inner, &class_of(a), mode)?,
-                crate::quote::quote(cx, inner, &class_of(b), mode)?,
+                crate::quote::quote(cx, inner, &class_a, mode)?,
+                crate::quote::quote(cx, inner, &class_b, mode)?,
                 crate::quote::quote(cx, inner, &stepped, mode)?,
             ];
             let [from, to, value, left, right, along] = parts;
@@ -223,6 +219,7 @@ pub fn obligation<'r>(
         crate::quote::quote(cx, inner, &other, mode)?,
     ];
     let origin = crate::ids::Origin::CHECKER;
+    let head = crate::make::add_type_con(cx, eq, origin);
     let store = cx.store_mut();
     let var = |store: &mut crate::store::TermStore, ix: u32| {
         store.add(Term::Var(crate::ids::Ix(ix)), origin)
@@ -237,7 +234,6 @@ pub fn obligation<'r>(
         Binder::new(names[1], carrier_inner, Written::None, true),
         Binder::new(names[2], related_ty, Written::None, false),
     ]);
-    let head = store.add(Term::type_con(eq), origin);
     let args = store.add_terms(&parts);
     let equal = store.add(Term::App(head, args), origin);
     let goal = store.add(Term::Pi(telescope, equal, PiClass::Computed), origin);

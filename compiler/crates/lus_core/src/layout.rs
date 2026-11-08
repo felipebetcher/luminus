@@ -384,9 +384,7 @@ pub fn value<'r>(cx: &Cx<'r>, of: &Value<'r>, depth: u32) -> Result<Option<Value
     // What an array and an `Unaligned` hold is laid out where it is asked.
     match &forced {
         Value::Array(parts) => {
-            return Ok(Some(
-                writer.array(writer.call(cx.region(), &parts.0), parts.1),
-            ));
+            return Ok(Some(writer.array(writer.call(cx, &parts.0), parts.1)));
         }
         Value::Rigid(Head::Global(id, ..), spine) => {
             let args: &[Value] = match spine.as_slice() {
@@ -395,10 +393,10 @@ pub fn value<'r>(cx: &Cx<'r>, of: &Value<'r>, depth: u32) -> Result<Option<Value
             };
             match (declared(cx, *id), args) {
                 (Some(Declared::Array), [elem, length]) => {
-                    return Ok(Some(writer.array(writer.call(cx.region(), elem), *length)));
+                    return Ok(Some(writer.array(writer.call(cx, elem), *length)));
                 }
                 (Some(Declared::Unaligned), [inner]) => {
-                    return Ok(Some(writer.unaligned(writer.call(cx.region(), inner))));
+                    return Ok(Some(writer.unaligned(writer.call(cx, inner))));
                 }
                 _ => {}
             }
@@ -694,7 +692,7 @@ pub fn rep<'r>(
                         Value::Rigid(Head::Global(id, ..), spine) if Some(id) == pack => {
                             match spine.as_slice() {
                                 [Elim::App(args)] => match args.as_ref() {
-                                    [_, item] => Some(reps.call(inner, item)),
+                                    [_, item] => Some(reps.call(cx, inner, item)),
                                     _ => None,
                                 },
                                 _ => None,
@@ -740,13 +738,13 @@ pub fn rep<'r>(
                 let Some((one, rest)) = side(at)? else {
                     return Ok(None);
                 };
-                chosen = reps.ctor(cx.region(), reps.results[0], vec![one, rest, chosen]);
+                chosen = reps.ctor(cx, reps.results[0], vec![one, rest, chosen]);
             }
             for before in (0..at).rev() {
                 let Some((one, rest)) = side(before)? else {
                     return Ok(None);
                 };
-                chosen = reps.ctor(cx.region(), reps.results[1], vec![one, rest, chosen]);
+                chosen = reps.ctor(cx, reps.results[1], vec![one, rest, chosen]);
             }
             Ok(Some(chosen))
         }
@@ -777,11 +775,11 @@ fn scalar_bytes<'r>(
     ) else {
         return Ok(None);
     };
-    let byte = crate::eval::global_value(cx, byte, crate::value::Levels::empty())?;
+    let byte = crate::make::global_value(cx, byte)?;
     let list = |bytes: Vec<Value<'r>>| {
-        let nil = Value::ctor(nil, cx.region().run([byte]));
+        let nil = crate::make::ctor_value(cx, nil, cx.region().run([byte]));
         bytes.into_iter().rev().fold(nil, |tail, head| {
-            Value::ctor(cons, cx.region().run([byte, head, tail]))
+            crate::make::ctor_value(cx, cons, cx.region().run([byte, head, tail]))
         })
     };
     Ok(match (declared(cx, *id), args) {
@@ -853,7 +851,7 @@ fn record_fields<'r>(
         }
         Value::TypeCon(id, args, ..) => {
             let decl = cx.signature().type_con(*id).ok_or(CoreError::BadId)?;
-            let params = cx.store().telescope_len(decl.params) as usize;
+            let params = cx.store().telescope_len(decl.own_params) as usize;
             let [ctor] = decl.ctors.as_slice() else {
                 return Ok(None);
             };
@@ -895,7 +893,7 @@ fn ctor_fields_of<'r>(
         return Ok(None);
     };
     let decl = cx.signature().type_con(*id).ok_or(CoreError::BadId)?;
-    let params = cx.store().telescope_len(decl.params) as usize;
+    let params = cx.store().telescope_len(decl.own_params) as usize;
     let Some(at) = decl.ctors.iter().position(|known| *known == ctor) else {
         return Ok(None);
     };
@@ -918,53 +916,68 @@ fn ctor_fields_of<'r>(
 /// What writes a value seen through a layout: the names of the prelude it
 /// is written with.
 struct Reps<'r> {
-    region: &'r Region,
     rep: GlobalId,
     rep_type: GlobalId,
     rep_cells: GlobalId,
     unit: CtorId,
     results: [CtorId; 2],
+    /// The levels of the mentions of `rep`, `Rep` and `RepCells` one
+    /// writing makes: one mention of each (`lang.md` 1.4).
+    at: [crate::value::Levels<'r>; 3],
 }
 
 impl<'r> Reps<'r> {
     fn new(cx: &Cx<'r>) -> Option<Reps<'r>> {
         let builtins = cx.signature().builtins();
         let [ok, error] = builtins.ctors(Known::RESULTS);
+        let (rep, rep_type, rep_cells) = (
+            builtins.global(Known::PreludeRepOf)?,
+            builtins.global(Known::PreludeRep)?,
+            builtins.global(Known::PreludeRepCells)?,
+        );
+        let at = [rep, rep_type, rep_cells]
+            .map(|id| crate::make::levels(cx, crate::make::Owner::Global(id)));
         Some(Reps {
-            region: cx.region(),
-            rep: builtins.global(Known::PreludeRepOf)?,
-            rep_type: builtins.global(Known::PreludeRep)?,
-            rep_cells: builtins.global(Known::PreludeRepCells)?,
+            rep,
+            rep_type,
+            rep_cells,
             unit: builtins.ctor(Known::PreludeUnitUnit)?,
             results: [ok?, error?],
+            at,
         })
     }
 
-    fn global(region: &'r Region, id: GlobalId, args: Vec<Value<'r>>) -> Value<'r> {
+    /// The mention `id` at `levels` applied to `args`.
+    fn global(
+        cx: &Cx<'r>,
+        (id, levels): (GlobalId, crate::value::Levels<'r>),
+        args: Vec<Value<'r>>,
+    ) -> Value<'r> {
         Value::Rigid(
-            Head::Global(id, crate::region::Thin::empty()),
-            Spine::one(Elim::App(region.run(args))),
+            Head::Global(id, levels),
+            Spine::one(Elim::App(cx.region().run(args))),
         )
     }
 
     /// A call of a definition, which unfolds where it is forced.
     fn defined(cx: &Cx<'r>, id: GlobalId, args: Vec<Value<'r>>) -> Result<Value<'r>, CoreError> {
-        let head = crate::eval::global_value(cx, id, crate::value::Levels::empty())?;
+        let head = crate::make::global_value(cx, id)?;
         crate::eval::apply(cx, head, cx.region().run(args))
     }
 
-    fn ctor(&self, region: &'r Region, ctor: CtorId, args: Vec<Value<'r>>) -> Value<'r> {
-        Value::ctor(ctor, region.run(args))
+    fn ctor(&self, cx: &Cx<'r>, ctor: CtorId, args: Vec<Value<'r>>) -> Value<'r> {
+        crate::make::ctor_value(cx, ctor, cx.region().run(args))
     }
 
     /// The call `rep(of, value)`, which computes where it is forced.
-    fn call(&self, of: &Value<'r>, value: &Value<'r>) -> Value<'r> {
-        Reps::global(self.region, self.rep, vec![*of, *value])
+    fn call(&self, cx: &Cx<'r>, of: &Value<'r>, value: &Value<'r>) -> Value<'r> {
+        Reps::global(cx, (self.rep, self.at[0]), vec![*of, *value])
     }
 
     /// `Rep(layout)`, the type of a value seen through `layout`.
     fn of(&self, cx: &Cx<'r>, layout: &Value<'r>) -> Result<Value<'r>, CoreError> {
-        Reps::defined(cx, self.rep_type, vec![*layout])
+        let head = crate::eval::global_value(cx, self.rep_type, self.at[1])?;
+        crate::eval::apply(cx, head, cx.region().run(vec![*layout]))
     }
 
     fn cells(
@@ -973,7 +986,8 @@ impl<'r> Reps<'r> {
         elem: &Value<'r>,
         cells: &Value<'r>,
     ) -> Result<Value<'r>, CoreError> {
-        Reps::defined(cx, self.rep_cells, vec![*elem, *cells])
+        let head = crate::eval::global_value(cx, self.rep_cells, self.at[2])?;
+        crate::eval::apply(cx, head, cx.region().run(vec![*elem, *cells]))
     }
 
     /// The chain of the fields in the program of a record, each `rep` of its
@@ -987,13 +1001,13 @@ impl<'r> Reps<'r> {
         types: &[Value<'r>],
         values: &[Value<'r>],
     ) -> Result<Value<'r>, CoreError> {
-        let mut chain = self.ctor(cx.region(), self.unit, Vec::new());
+        let mut chain = self.ctor(cx, self.unit, Vec::new());
         for (at, ((field, ty), value)) in fields.iter().zip(types).zip(values).enumerate().rev() {
             if field.is_some() {
                 let of = self.of(cx, &writer.fields(fields.get(at..).unwrap_or(&[])))?;
                 chain = Value::Tuple(
                     crate::value::Lazy::ready(cx.region(), of),
-                    cx.region().run(vec![self.call(ty, value), chain]),
+                    cx.region().run(vec![self.call(cx, ty, value), chain]),
                 );
             }
         }
@@ -1056,7 +1070,7 @@ pub(crate) fn decided<'r>(
     rec: u32,
 ) -> Result<bool, CoreError> {
     let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
-    let params = cx.store().telescope_len(decl.params) as usize;
+    let params = cx.store().telescope_len(decl.own_params) as usize;
     let ctors = decl.ctors.clone();
     let Some(given) = args.get(..params) else {
         return Ok(false);
@@ -1105,12 +1119,12 @@ pub(crate) fn decided<'r>(
     for &ctor in &ctors {
         let decl = *cx.signature().ctor(ctor).ok_or(CoreError::BadId)?;
         let mut env = Env::empty().extend(cx.region(), given.iter().cloned());
-        for _ in 0..cx.store().telescope_len(decl.fields) {
+        for _ in 0..cx.store().telescope_len(decl.own_fields) {
             env = env.push(cx.region(), Value::var(Lvl(next)));
             next = next.saturating_add(1);
         }
         let mut found = Vec::new();
-        for index in cx.store().terms(decl.result_indices).to_vec() {
+        for index in cx.store().terms(decl.own_result_indices).to_vec() {
             found.push(eval_at(cx, &env, index, rec)?);
         }
         results.push(found);
@@ -1743,8 +1757,8 @@ impl<'r> Walk<'_, 'r> {
         rec: u32,
     ) -> Result<Option<Laid>, CoreError> {
         let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
-        let params = cx.store().telescope_len(decl.params) as usize;
-        let indices = cx.store().telescope_len(decl.indices) as usize;
+        let params = cx.store().telescope_len(decl.own_params) as usize;
+        let indices = cx.store().telescope_len(decl.own_indices) as usize;
         let ctors = decl.ctors.clone();
         if args.len() != params.saturating_add(indices) {
             return Ok(None);
@@ -1930,7 +1944,7 @@ pub fn built_alone<'r>(
     if decl.ctors.len() < 2 {
         return Ok(None);
     }
-    let params = cx.store().telescope_len(decl.params) as usize;
+    let params = cx.store().telescope_len(decl.own_params) as usize;
     let given = args.get(..params).ok_or(CoreError::Malformed)?;
     let mut alone = None;
     for &ctor in &decl.ctors {
@@ -2072,7 +2086,7 @@ pub(crate) fn ctor_fields<'r>(cx: &Cx<'r>, ctor: CtorId) -> Result<Vec<Binder>, 
     let fields = cx
         .signature()
         .ctor(ctor)
-        .and_then(|decl| cx.store().telescope(decl.fields))
+        .and_then(|decl| cx.store().telescope(decl.own_fields))
         .ok_or(CoreError::BadId)?;
     Ok(fields.to_vec())
 }
@@ -2201,6 +2215,8 @@ fn bound<'r>(
 struct Writer<'r> {
     region: &'r Region,
     layout: GlobalId,
+    /// The levels of the one mention of `layout` the writing makes.
+    at: crate::value::Levels<'r>,
     layouts: [CtorId; 12],
     scalars: [CtorId; 4],
     yes: CtorId,
@@ -2213,9 +2229,12 @@ impl<'r> Writer<'r> {
     fn new(cx: &Cx<'r>) -> Option<Writer<'r>> {
         let builtins = cx.signature().builtins();
         let all = |list: &[Option<CtorId>]| list.iter().copied().collect::<Option<Vec<_>>>();
+        let layout = builtins.global(Known::PreludeLayoutOf)?;
         Some(Writer {
             region: cx.region(),
-            layout: builtins.global(Known::PreludeLayoutOf)?,
+            layout,
+            // One mention of `layout` for the writing (`lang.md` 1.4).
+            at: crate::make::levels(cx, crate::make::Owner::Global(layout)),
             layouts: all(&builtins.ctors(Known::LAYOUTS))?.try_into().ok()?,
             scalars: all(&builtins.ctors(Known::SCALARS))?.try_into().ok()?,
             yes: builtins.ctor(Known::PreludeBoolYes)?,
@@ -2223,19 +2242,22 @@ impl<'r> Writer<'r> {
         })
     }
 
+    /// A constructor of `Layout`, `Scalar` or `Bool`, which take no type and
+    /// so have no level: its instance is empty (`lang.md` 1.4).
     fn ctor(&self, region: &'r Region, ctor: CtorId, args: Vec<Value<'r>>) -> Value<'r> {
-        Value::ctor(ctor, region.run(args))
+        Value::own_ctor(ctor, region.run(args))
     }
 
     fn number(&self, region: &'r Region, n: &BigUint) -> Value<'r> {
         Value::Nat(region.nat(n.clone()))
     }
 
-    /// The call `layout(of)`, which computes where it is forced.
-    fn call(&self, region: &'r Region, of: &Value<'r>) -> Value<'r> {
+    /// The call `layout(of)`, which computes where it is forced, at a new
+    /// mention of `layout` (`lang.md` 1.4).
+    fn call(&self, cx: &Cx<'r>, of: &Value<'r>) -> Value<'r> {
         Value::Rigid(
-            Head::Global(self.layout, crate::region::Thin::empty()),
-            Spine::one(Elim::App(region.run([*of]))),
+            Head::Global(self.layout, self.at),
+            Spine::one(Elim::App(cx.region().run([*of]))),
         )
     }
 

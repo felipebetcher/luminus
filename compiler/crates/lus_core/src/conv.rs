@@ -82,10 +82,12 @@ use crate::value::{Levels, UnfoldHead};
 enum Declared<'r> {
     /// No declared type is read.
     Nothing,
-    /// The parameters and then the indices of a type former.
-    Former(crate::ids::TypeConId),
-    /// The parameters of the type of a constructor, and then its fields.
-    Ctor(CtorId),
+    /// The parameters and then the indices of a type former, at the levels
+    /// of the mention (`lang.md` 1.4).
+    Former(crate::ids::TypeConId, Levels<'r>),
+    /// The parameters of the type of a constructor, and then its fields, at
+    /// the levels of the mention.
+    Ctor(CtorId, Levels<'r>),
     /// The binders of the type of the callee, a function type.
     Callee(Value<'r>),
     /// The fields of the type a tuple was written with.
@@ -866,7 +868,7 @@ impl<'r> Conversion<'_, 'r> {
                 Value::Tuple(_, fields) => fields.is_empty(),
                 Value::Ctor(id, _, ..) => {
                     let ctor = self.cx.signature().ctor(*id).ok_or(CoreError::BadId)?;
-                    self.cx.store().telescope_len(ctor.fields) == 0
+                    self.cx.store().telescope_len(ctor.own_fields) == 0
                 }
                 _ => false,
             })
@@ -940,7 +942,7 @@ impl<'r> Conversion<'_, 'r> {
                 )
                 .map(Some)
             }
-            (Value::Ctor(id, args, ..), Value::Rigid(..)) => match self.record(*id)? {
+            (Value::Ctor(id, args, levels), Value::Rigid(..)) => match self.record(*id)? {
                 Some((params, names)) => {
                     let mut projected = args.get(..params).unwrap_or_default().to_vec();
                     projected.extend(self.projections(&right, &names)?);
@@ -949,13 +951,13 @@ impl<'r> Conversion<'_, 'r> {
                         here,
                         (args, &projected),
                         Step::Argument,
-                        Declared::Ctor(*id),
+                        Declared::Ctor(*id, *levels),
                     )
                     .map(Some)
                 }
                 None => Ok(None),
             },
-            (Value::Rigid(..), Value::Ctor(id, args, ..)) => match self.record(*id)? {
+            (Value::Rigid(..), Value::Ctor(id, args, levels)) => match self.record(*id)? {
                 Some((params, names)) => {
                     let mut projected = args.get(..params).unwrap_or_default().to_vec();
                     projected.extend(self.projections(&left, &names)?);
@@ -964,7 +966,7 @@ impl<'r> Conversion<'_, 'r> {
                         here,
                         (&projected, args),
                         Step::Argument,
-                        Declared::Ctor(*id),
+                        Declared::Ctor(*id, *levels),
                     )
                     .map(Some)
                 }
@@ -1041,15 +1043,15 @@ impl<'r> Conversion<'_, 'r> {
             return Ok(None);
         };
         let ctor = *ctor;
-        let params = decl.params;
+        let params = decl.own_params;
         let made = *signature.ctor(ctor).ok_or(CoreError::BadId)?;
         let store = self.cx.store();
-        if store.telescope_len(made.fields) != 0 {
+        if store.telescope_len(made.own_fields) != 0 {
             return Ok(None);
         }
         let arity = store.telescope_len(params) as usize;
         let written: Vec<TermId> = store.terms(invert).to_vec();
-        let wanted: Vec<TermId> = store.terms(made.result_indices).to_vec();
+        let wanted: Vec<TermId> = store.terms(made.own_result_indices).to_vec();
         if written.len() != arity.saturating_add(wanted.len()) {
             return Ok(None);
         }
@@ -1478,14 +1480,15 @@ impl<'r> Conversion<'_, 'r> {
         if fits {
             return Ok(Some(pushed));
         }
-        let (Value::Ctor(_, whole, ..), Value::TypeCon(id, theirs, ..)) = (&pushed, &to) else {
+        let (Value::Ctor(_, whole, ..), Value::TypeCon(id, theirs, levels)) = (&pushed, &to) else {
             return Ok(None);
         };
         let decl = self.cx.signature().ctor(ctor).ok_or(CoreError::BadId)?;
         let owner = self.cx.signature().type_con(*id).ok_or(CoreError::BadId)?;
-        let params = self.cx.store().telescope_len(owner.params) as usize;
-        let under = Env::empty().extend(self.cx.region(), whole.iter().cloned());
-        let written = self.cx.store().terms(decl.result_indices).to_vec();
+        let params = self.cx.store().telescope_len(owner.own_params) as usize;
+        let under = crate::eval::former_env(self.cx, *id, *levels)
+            .extend(self.cx.region(), whole.iter().cloned());
+        let written = self.cx.store().terms(decl.own_result_indices).to_vec();
         for (term, index) in written.into_iter().zip(theirs.iter().skip(params)) {
             let fixed = eval_at(self.cx, &under, term, at.rec)?;
             if !self.converts(at, &fixed, index)? {
@@ -1573,29 +1576,31 @@ impl<'r> Conversion<'_, 'r> {
         let signature = self.cx.signature();
         match declared {
             Declared::Nothing => Ok(None),
-            Declared::Former(id) => {
-                let decl = signature.type_con(id).ok_or(CoreError::BadId)?;
-                let params = self.cx.store().telescope_len(decl.params) as usize;
-                let (params_id, indices_id) = (decl.params, decl.indices);
+            Declared::Former(id, levels) => {
+                let read = crate::eval::read_former(self.cx, id, levels)?;
+                let params = self.cx.store().telescope_len(read.params) as usize;
+                let (params_id, indices_id) = (read.params, read.indices);
                 match place < params {
-                    true => self.telescope_type(at, Env::empty(), params_id, args, place),
+                    true => self.telescope_type(at, read.env, params_id, args, place),
                     false => {
-                        let env = Env::empty()
+                        let env = read
+                            .env
                             .extend(self.cx.region(), args.iter().take(params).cloned());
                         let rest = args.get(params..).unwrap_or_default();
                         self.telescope_type(at, env, indices_id, rest, place - params)
                     }
                 }
             }
-            Declared::Ctor(id) => {
-                let ctor = signature.ctor(id).ok_or(CoreError::BadId)?;
-                let owner = signature.type_con(ctor.type_con).ok_or(CoreError::BadId)?;
-                let params = self.cx.store().telescope_len(owner.params) as usize;
-                let (params_id, fields_id) = (owner.params, ctor.fields);
+            Declared::Ctor(id, levels) => {
+                let read = crate::eval::read_ctor(self.cx, id, levels)?;
+                let owner = signature.type_con(read.type_con).ok_or(CoreError::BadId)?;
+                let params = self.cx.store().telescope_len(owner.own_params) as usize;
+                let (params_id, fields_id) = (owner.own_params, read.fields);
                 match place < params {
-                    true => self.telescope_type(at, Env::empty(), params_id, args, place),
+                    true => self.telescope_type(at, read.env, params_id, args, place),
                     false => {
-                        let env = Env::empty()
+                        let env = read
+                            .env
                             .extend(self.cx.region(), args.iter().take(params).cloned());
                         let rest = args.get(params..).unwrap_or_default();
                         self.telescope_type(at, env, fields_id, rest, place - params)
@@ -1915,11 +1920,14 @@ impl<'r> Conversion<'_, 'r> {
         );
         // The inner levels each reads are one where the two are one term.
         let scheme = self.cx.signature().scheme(left);
-        if let Some(place) = scheme
-            .and_then(|scheme| scheme.mark.and_then(|mark| scheme.own.binary_search(&mark).ok()))
-            && let (Some(&one), Some(&other)) =
-                (left_levels.as_slice().get(place), right_levels.as_slice().get(place))
-            && one != other
+        if let Some(place) = scheme.and_then(|scheme| {
+            scheme
+                .mark
+                .and_then(|mark| scheme.own.binary_search(&mark).ok())
+        }) && let (Some(&one), Some(&other)) = (
+            left_levels.as_slice().get(place),
+            right_levels.as_slice().get(place),
+        ) && one != other
         {
             self.pending.push((one, other, origin, Gathered::Marks));
         }
@@ -1960,8 +1968,11 @@ impl<'r> Conversion<'_, 'r> {
                 .map(|(one, other)| (one, other, origin, Gathered::Equal)),
         );
         // The inner levels each reads are one where the two are one type.
-        if let Some(place) = scheme.mark.and_then(|mark| scheme.own.binary_search(&mark).ok())
-            && let (Some(&one), Some(&other)) = (left.as_slice().get(place), right.as_slice().get(place))
+        if let Some(place) = scheme
+            .mark
+            .and_then(|mark| scheme.own.binary_search(&mark).ok())
+            && let (Some(&one), Some(&other)) =
+                (left.as_slice().get(place), right.as_slice().get(place))
             && one != other
         {
             self.pending.push((one, other, origin, Gathered::Marks));
@@ -2607,20 +2618,19 @@ impl<'r> Conversion<'_, 'r> {
                     (left, right),
                     (left_args, right_args),
                     Step::Argument,
-                    Declared::Former(*left_id),
+                    Declared::Former(*left_id, *left_levels),
                 )
             }
-            (Value::Ctor(left_id, left_args, ..), Value::Ctor(right_id, right_args, ..))
-                if left_id == right_id =>
-            {
-                self.args(
-                    at,
-                    (left, right),
-                    (left_args, right_args),
-                    Step::Argument,
-                    Declared::Ctor(*left_id),
-                )
-            }
+            (
+                Value::Ctor(left_id, left_args, left_levels),
+                Value::Ctor(right_id, right_args, ..),
+            ) if left_id == right_id => self.args(
+                at,
+                (left, right),
+                (left_args, right_args),
+                Step::Argument,
+                Declared::Ctor(*left_id, *left_levels),
+            ),
             (Value::Nat(left_number), Value::Nat(right_number)) => {
                 Ok(self.answer(left_number == right_number, left, right))
             }
@@ -2676,8 +2686,8 @@ impl<'r> Conversion<'_, 'r> {
             .signature()
             .type_con(ctor.type_con)
             .ok_or(CoreError::BadId)?;
-        let params = self.cx.store().telescope_len(owner.params) as usize;
-        Ok(Some((params, self.telescope_names(ctor.fields))))
+        let params = self.cx.store().telescope_len(owner.own_params) as usize;
+        Ok(Some((params, self.telescope_names(ctor.own_fields))))
     }
 
     /// The unknown a call of `lane` waits on, when its vector is one.
@@ -3233,7 +3243,7 @@ impl<'r> Conversion<'_, 'r> {
         if names.len() < fields as usize {
             let declared = match branch.ctor {
                 Some(ctor) => match self.cx.signature().ctor(ctor) {
-                    Some(decl) => self.telescope_names(decl.fields),
+                    Some(decl) => self.telescope_names(decl.own_fields),
                     None => Vec::new(),
                 },
                 None => Vec::new(),
@@ -3550,7 +3560,7 @@ pub fn full_cells<'r>(
                 if Some(former) != builtins.type_con(Known::PreludeContent) {
                     return Ok(None);
                 }
-                break Value::ctor(nil, cx.region().run([*elem]));
+                break crate::make::ctor_value(cx, nil, cx.region().run([*elem]));
             }
             Value::Ctor(id, args, ..) if id == cons => {
                 let [_, head, tail] = args.as_ref() else {
@@ -3572,7 +3582,7 @@ pub fn full_cells<'r>(
         }
     };
     for (elem, value) in heads.into_iter().rev() {
-        end = Value::ctor(cons, cx.region().run([elem, value, end]));
+        end = crate::make::ctor_value(cx, cons, cx.region().run([elem, value, end]));
     }
     Ok(Some(end))
 }

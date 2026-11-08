@@ -21,6 +21,7 @@ pub mod integer;
 pub mod layout;
 pub mod level;
 pub mod library;
+pub mod make;
 pub mod meta;
 mod named;
 pub mod nat;

@@ -1254,13 +1254,13 @@ fn quote_fields<'r, V: Vars<'r>, S: Sink<'r>>(
 ) -> Result<TermId, CoreError> {
     let next = rec.saturating_add(1);
     match (ty, force_at_with(cx, *value, next, Unfolding::No)?) {
-        (Value::TypeCon(id, given, ..), Value::Ctor(ctor, args, ..)) => {
+        (Value::TypeCon(id, given, ..), Value::Ctor(ctor, args, levels)) => {
             let decl = cx.signature().type_con(*id).ok_or(CoreError::BadId)?;
-            let params = cx.store().telescope_len(decl.params) as usize;
+            let params = cx.store().telescope_len(decl.own_params) as usize;
             let fields = cx
                 .signature()
                 .ctor(ctor)
-                .and_then(|decl| cx.store().telescope(decl.fields))
+                .and_then(|decl| cx.store().telescope(decl.own_fields))
                 .ok_or(CoreError::BadId)?
                 .to_vec();
             let (Some(at_params), Some(written)) = (given.get(..params), args.get(params..)) else {
@@ -1278,7 +1278,8 @@ fn quote_fields<'r, V: Vars<'r>, S: Sink<'r>>(
                 mode,
                 next,
             )?;
-            let mut env = Env::empty().extend(cx.region(), at_params.iter().cloned());
+            let mut env = crate::eval::former_env(cx, *id, levels)
+                .extend(cx.region(), at_params.iter().cloned());
             for (binder, field) in fields.iter().zip(written) {
                 let field_ty = eval_at(cx, &env, binder.ty, next)?;
                 terms.push(constant_in(
@@ -1286,7 +1287,8 @@ fn quote_fields<'r, V: Vars<'r>, S: Sink<'r>>(
                 )?);
                 env = env.push(cx.region(), *field);
             }
-            let base = sink.term(cx, Term::ctor(ctor));
+            let instance = quote_levels(cx, sink, levels);
+            let base = sink.term(cx, Term::Ctor(ctor, instance));
             if terms.is_empty() {
                 return Ok(base);
             }
@@ -2036,7 +2038,7 @@ mod tests {
             crate::meta::solve_with_value(&mut cx, solved, Value::integer(IntegerType::U64, 2));
         assert!(given.is_ok());
         let args: Args = region.run([Value::Flex(solved, Spine::new())]);
-        let value = Value::ctor(crate::ids::CtorId::new(0), args);
+        let value = Value::own_ctor(crate::ids::CtorId::new(0), args);
         let first = quote(&mut cx, Lvl(0), &value, QuoteMode::Folded);
         let other = cx.metas_mut().fresh(ty, MetaMode::Erased, Origin::CHECKER);
         let given =
@@ -2089,7 +2091,7 @@ mod tests {
             return;
         };
         let args: Args = region.run([value]);
-        let value = Value::ctor(crate::ids::CtorId::new(0), args);
+        let value = Value::own_ctor(crate::ids::CtorId::new(0), args);
         let before = cx.store().mark();
         let found = unsolved_metas(&mut cx, Lvl(0), &value);
         assert_eq!(found, Ok(vec![meta]));

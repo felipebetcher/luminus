@@ -132,6 +132,7 @@ pub struct LevelMark {
     marks: usize,
     inners: usize,
     links: usize,
+    written: usize,
 }
 
 /// How far the graph has noted marks, inner levels and links: a point that
@@ -215,6 +216,13 @@ pub struct LevelGraph {
     /// Where the inner levels given a level in the statement being checked
     /// begin in `inners_log`.
     statement_inners: usize,
+    /// The level of the graph each level of an instance the checker wrote
+    /// stands at, by its place among those [`crate::eval::Cx`] named
+    /// (`crate::make`), once the graph read it.
+    written: Vec<Option<LevelId>>,
+    /// The instances in the order they were given levels, by their first
+    /// named level and their length, to take back.
+    written_log: Vec<(u32, u32)>,
     /// For each definition read at a mark, the constraints of its scheme
     /// between its own and inner levels, by the level: the other end, the
     /// steps, and whether the level is the smaller side. A scheme does not
@@ -337,6 +345,7 @@ impl LevelGraph {
             marks: self.marks_log.len(),
             inners: self.inners_log.len(),
             links: self.links_log.len(),
+            written: self.written_log.len(),
         }
     }
 
@@ -354,7 +363,20 @@ impl LevelGraph {
     ///
     /// `lus_elab::ctx::Ctx::go_back`, `crate::check::nosize::matched`.
     pub fn rewind(&mut self, mark: LevelMark) {
-        for key in self.inners_log.drain(mark.inners.min(self.inners_log.len())..) {
+        for (first, len) in self
+            .written_log
+            .drain(mark.written.min(self.written_log.len())..)
+        {
+            for at in first..first.saturating_add(len) {
+                if let Some(slot) = self.written.get_mut(at as usize) {
+                    *slot = None;
+                }
+            }
+        }
+        for key in self
+            .inners_log
+            .drain(mark.inners.min(self.inners_log.len())..)
+        {
             self.inners.remove(&key);
         }
         for key in self.marks_log.drain(mark.marks.min(self.marks_log.len())..) {
@@ -403,7 +425,11 @@ impl LevelGraph {
     ///
     /// `lus_elab::generalize::least_levels`, `lus_elab::ctx::Ctx::greatest_below`,
     /// [`crate::check::written`].
-    pub fn above(&mut self, parts: &[(LevelId, u32)], origin: Origin) -> Result<LevelId, CoreError> {
+    pub fn above(
+        &mut self,
+        parts: &[(LevelId, u32)],
+        origin: Origin,
+    ) -> Result<LevelId, CoreError> {
         let mut sorted = parts.to_vec();
         sorted.sort_unstable();
         let mut kept: Vec<(LevelId, u32)> = Vec::with_capacity(sorted.len());
@@ -429,6 +455,40 @@ impl LevelGraph {
         }
         self.aboves.insert(kept, level);
         Ok(level)
+    }
+
+    /// Gives the instance the checker wrote from the named level `first` on
+    /// its levels of the graph, asked for the first time: a new level for
+    /// each own level of the scheme of `owner`, with the constraints of the
+    /// scheme put on them and the mark noted ([`crate::instance::mention`]).
+    ///
+    /// # Cost
+    ///
+    /// [`crate::instance::mention`].
+    fn written_instance(
+        &mut self,
+        cx: &crate::eval::Cx<'_>,
+        owner: crate::make::Owner,
+        first: u32,
+    ) -> Result<Vec<LevelId>, CoreError> {
+        let Some((scheme, global)) = crate::make::scheme_of(cx.signature(), owner) else {
+            return Err(CoreError::BadId);
+        };
+        let renamed = crate::instance::mention(self, scheme, global, Origin::CHECKER)?;
+        let nodes: Vec<LevelId> = scheme
+            .own
+            .iter()
+            .map(|own| renamed.get(own).copied().unwrap_or(*own))
+            .collect();
+        let end = (first as usize).saturating_add(nodes.len());
+        if self.written.len() < end {
+            self.written.resize(end, None);
+        }
+        for (at, &node) in nodes.iter().enumerate() {
+            self.written[first as usize + at] = Some(node);
+        }
+        self.written_log.push((first, crate::count(nodes.len())));
+        Ok(nodes)
     }
 
     /// Notes that `mark` marks a mention of `global` at the instance
@@ -522,7 +582,11 @@ impl LevelGraph {
     /// # Called by
     ///
     /// `lus_elab::generalize::close`.
-    pub fn marks_written(&mut self, first: u32, global: crate::ids::GlobalId) -> Vec<(LevelId, Marked)> {
+    pub fn marks_written(
+        &mut self,
+        first: u32,
+        global: crate::ids::GlobalId,
+    ) -> Vec<(LevelId, Marked)> {
         let mut found = Vec::new();
         for (&mark, marked) in self.marks.range(LevelId::new(first)..) {
             if marked.inner_of.is_none() {
@@ -539,7 +603,10 @@ impl LevelGraph {
 
     /// The marks the run wrote from the level `first` on.
     pub fn marks_from(&self, first: u32) -> Vec<LevelId> {
-        self.marks.range(LevelId::new(first)..).map(|(&mark, _)| mark).collect()
+        self.marks
+            .range(LevelId::new(first)..)
+            .map(|(&mark, _)| mark)
+            .collect()
     }
 
     /// The inner levels of the graph made from the level `first` on, each by
@@ -614,13 +681,30 @@ impl LevelGraph {
     /// scheme of the definition through the inner levels not made yet at
     /// `mark`, and the same for each level of the instance that is an inner
     /// level asked for the first time.
-    pub fn resolve(&mut self, cx: &crate::eval::Cx<'_>, level: LevelId) -> Result<LevelId, CoreError> {
+    pub fn resolve(
+        &mut self,
+        cx: &crate::eval::Cx<'_>,
+        level: LevelId,
+    ) -> Result<LevelId, CoreError> {
         self.resolve_at(cx, level, 0)
     }
 
-    fn resolve_at(&mut self, cx: &crate::eval::Cx<'_>, level: LevelId, rec: u32) -> Result<LevelId, CoreError> {
+    fn resolve_at(
+        &mut self,
+        cx: &crate::eval::Cx<'_>,
+        level: LevelId,
+        rec: u32,
+    ) -> Result<LevelId, CoreError> {
         if rec >= crate::error::MAX_DEPTH {
             return Err(CoreError::TooDeep);
+        }
+        if let Some((owner, first, place)) = cx.instance_parts(level) {
+            let at = first.saturating_add(place) as usize;
+            if let Some(&Some(node)) = self.written.get(at) {
+                return Ok(node);
+            }
+            let nodes = self.written_instance(cx, owner, first)?;
+            return nodes.get(place as usize).copied().ok_or(CoreError::BadId);
         }
         let Some((body, mark)) = cx.inner_parts(level) else {
             return Ok(level);
@@ -639,7 +723,10 @@ impl LevelGraph {
             return Ok(node);
         }
         let marked = self.marks.get(&mark).cloned().ok_or(CoreError::BadId)?;
-        let scheme = cx.signature().scheme(marked.global).ok_or(CoreError::BadId)?;
+        let scheme = cx
+            .signature()
+            .scheme(marked.global)
+            .ok_or(CoreError::BadId)?;
         let index = self.within_of(marked.global, scheme);
         let node = self.fresh();
         self.inners.insert((mark, body), node);
@@ -765,7 +852,10 @@ impl LevelGraph {
                 Some((inner_mark, outer)) => {
                     path.push(inner_mark);
                     let around = self.marks.get(&outer).cloned().ok_or(CoreError::BadId)?;
-                    let scheme = cx.signature().scheme(around.global).ok_or(CoreError::BadId)?;
+                    let scheme = cx
+                        .signature()
+                        .scheme(around.global)
+                        .ok_or(CoreError::BadId)?;
                     if let Some(stands) = alias_in(scheme, &path) {
                         return Ok(Some(cx.inner_level(stands, outer)));
                     }
@@ -775,7 +865,10 @@ impl LevelGraph {
                     path.push(at);
                     // A statement with no scheme is read at its own levels
                     // only, where its inner levels are made already.
-                    let Some(scheme) = marked.written_by.and_then(|writer| cx.signature().scheme(writer)) else {
+                    let Some(scheme) = marked
+                        .written_by
+                        .and_then(|writer| cx.signature().scheme(writer))
+                    else {
                         return Ok(None);
                     };
                     return Ok(alias_in(scheme, &path));
@@ -787,7 +880,11 @@ impl LevelGraph {
 
     /// The constraints between the own and the inner levels of the
     /// definition `global`, of scheme `scheme`, by level.
-    fn within_of(&mut self, global: crate::ids::GlobalId, scheme: &crate::instance::Scheme) -> std::rc::Rc<WithinIndex> {
+    fn within_of(
+        &mut self,
+        global: crate::ids::GlobalId,
+        scheme: &crate::instance::Scheme,
+    ) -> std::rc::Rc<WithinIndex> {
         if let Some(index) = self.within_index.get(&global) {
             return std::rc::Rc::clone(index);
         }
@@ -1643,7 +1740,13 @@ mod tests {
         // `c` and `d` are one class.
         let mut graph = LevelGraph::new();
         let ids = levels(&mut graph, 5);
-        let (a, b, h, c, d) = (at(&ids, 0), at(&ids, 1), at(&ids, 2), at(&ids, 3), at(&ids, 4));
+        let (a, b, h, c, d) = (
+            at(&ids, 0),
+            at(&ids, 1),
+            at(&ids, 2),
+            at(&ids, 3),
+            at(&ids, 4),
+        );
         assert_eq!(graph.add_lt(a, h, Origin(1)), Ok(()));
         assert_eq!(graph.add_steps(b, h, 2, Origin(2)), Ok(()));
         assert_eq!(graph.add_le(a, b, Origin(3)), Ok(()));
@@ -1652,7 +1755,11 @@ mod tests {
         assert_eq!(graph.add_le(d, c, Origin(6)), Ok(()));
         let reading = graph.read_through(0, &[], &|level| level == h);
         let class = |level: LevelId| {
-            reading.classes.iter().position(|class| class.contains(&level)).unwrap_or(usize::MAX)
+            reading
+                .classes
+                .iter()
+                .position(|class| class.contains(&level))
+                .unwrap_or(usize::MAX)
         };
         let head = |level: LevelId| reading.heads.get(class(level)).copied().flatten();
         let below = |level: LevelId| reading.below.get(class(level)).cloned().unwrap_or_default();
@@ -1661,11 +1768,22 @@ mod tests {
         assert_eq!(below(c), BTreeMap::from([(a, 1), (b, 2)]));
         assert_eq!(below(b), BTreeMap::from([(a, 0)]));
         assert_eq!(head(h), None, "a level read through stands for nothing");
-        let class_of_c: Vec<&Vec<LevelId>> =
-            reading.classes.iter().filter(|class| class.contains(&c)).collect();
+        let class_of_c: Vec<&Vec<LevelId>> = reading
+            .classes
+            .iter()
+            .filter(|class| class.contains(&c))
+            .collect();
         assert_eq!(class_of_c, vec![&vec![c, d]]);
-        let place = |level: LevelId| reading.classes.iter().position(|class| class.contains(&level));
-        assert!(place(a) < place(h) && place(h) < place(c), "smaller classes come first");
+        let place = |level: LevelId| {
+            reading
+                .classes
+                .iter()
+                .position(|class| class.contains(&level))
+        };
+        assert!(
+            place(a) < place(h) && place(h) < place(c),
+            "smaller classes come first"
+        );
     }
 
     #[test]
@@ -1682,7 +1800,11 @@ mod tests {
         assert_eq!(graph.add_lt(c, d, Origin(4)), Ok(()));
         let reading = graph.read_through(0, &[], &|_| false);
         let class = |level: LevelId| {
-            reading.classes.iter().position(|class| class.contains(&level)).unwrap_or(usize::MAX)
+            reading
+                .classes
+                .iter()
+                .position(|class| class.contains(&level))
+                .unwrap_or(usize::MAX)
         };
         assert_eq!(class(b), class(c));
         assert_eq!(reading.heads.get(class(c)).copied().flatten(), Some(b));
@@ -1700,7 +1822,10 @@ mod tests {
         let more = [LevelId::new(2)];
         let reading = graph.read_through(1, &more, &|_| false);
         let below = |level: LevelId| {
-            let class = reading.classes.iter().position(|class| class.contains(&level))?;
+            let class = reading
+                .classes
+                .iter()
+                .position(|class| class.contains(&level))?;
             reading.below.get(class).cloned()
         };
         // Only the edges from the second on are read.

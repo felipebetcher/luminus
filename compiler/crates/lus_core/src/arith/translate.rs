@@ -62,8 +62,7 @@ use crate::arith::rational::Rational;
 use crate::conv::converts_unsolved;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{
-    Cx, Decisions, Unfolding, apply_at, close_body, force_at, force_at_with, global_value,
-    open_telescope,
+    Cx, Decisions, Unfolding, apply_at, close_body, force_at, force_at_with, open_telescope,
 };
 use crate::ids::{GlobalId, IdMap, Lvl, TermId};
 use crate::integer::{IntegerType, Sign, Width, nat_at, sign_at, width_at};
@@ -1022,7 +1021,7 @@ impl<'a, 'r> Translation<'a, 'r> {
                     let Some(successor) = self.builtins.ctor(Known::PreludeNaturalSuccessor) else {
                         return Ok(None);
                     };
-                    let after = Value::ctor(successor, cx.region().run(vec![left]));
+                    let after = crate::make::ctor_value(cx, successor, cx.region().run(vec![left]));
                     Prop::Le(after, right)
                 }
                 Order::IntegerLessOrEqual => Prop::IntLe(left, right),
@@ -1270,7 +1269,7 @@ impl<'a, 'r> Translation<'a, 'r> {
                             .ok_or(CoreError::Malformed)?;
                         let of_one = apply_at(
                             cx,
-                            global_value(cx, size, crate::value::Levels::empty())?,
+                            crate::make::global_value(cx, size)?,
                             cx.region().run([elem]),
                             0,
                         )?;
@@ -2026,7 +2025,7 @@ impl<'a, 'r> Translation<'a, 'r> {
         let region = cx.region();
         let mut count = apply_at(
             cx,
-            global_value(cx, bits, crate::value::Levels::empty())?,
+            crate::make::global_value(cx, bits)?,
             region.run([width]),
             0,
         )?;
@@ -2034,14 +2033,14 @@ impl<'a, 'r> Translation<'a, 'r> {
             let one = Value::Nat(region.nat(BigUint::from(1u32)));
             count = apply_at(
                 cx,
-                global_value(cx, difference, crate::value::Levels::empty())?,
+                crate::make::global_value(cx, difference)?,
                 region.run([count, one]),
                 0,
             )?;
         }
         Ok(Some(apply_at(
             cx,
-            global_value(cx, power, crate::value::Levels::empty())?,
+            crate::make::global_value(cx, power)?,
             region.run([count]),
             0,
         )?))
@@ -2858,7 +2857,7 @@ fn nat_of_unsigned<'r>(
     let args = cx.region().run([*width, *of]);
     Ok(Some(apply_at(
         cx,
-        global_value(cx, nat, crate::value::Levels::empty())?,
+        crate::make::global_value(cx, nat)?,
         args,
         0,
     )?))
@@ -3381,7 +3380,7 @@ mod tests {
         let (mut cx, prelude) = prelude_cx(&region);
         let one = Value::Nat(region.nat(BigUint::from(1u32)));
         let zero = Value::Nat(region.nat(BigUint::ZERO));
-        let written = Value::ctor(prelude.succ, region.run(vec![zero]));
+        let written = Value::own_ctor(prelude.succ, region.run(vec![zero]));
         let mut levels = LevelGraph::new();
         assert_eq!(
             converts_unsolved(&mut cx, &mut levels, Lvl(0), &one, &written),

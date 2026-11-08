@@ -568,7 +568,7 @@ pub(crate) fn bare_constructor<'r>(
     let Some(decl) = ctx.cx().signature().ctor(ctor) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
-    let fields = ctx.cx().store().telescope(decl.fields).unwrap_or(&[]);
+    let fields = ctx.cx().store().telescope(decl.own_fields).unwrap_or(&[]);
     let written = fields.iter().any(|field| {
         matches!(
             field.role,
@@ -1794,7 +1794,8 @@ fn build_units<'r>(
             continue;
         }
         if is_unit {
-            let value = Value::ctor(ctor, ctx.cx().region().run(Vec::new()));
+            let value =
+                lus_core::make::ctor_value(ctx.cx(), ctor, ctx.cx().region().run(Vec::new()));
             ctx.unify(origin, &value, meta)?;
         } else {
             // The type waits for an unknown, as the sign of an operation
@@ -1925,7 +1926,8 @@ pub fn settle_units<'r>(ctx: &mut Ctx<'_, 'r>) -> Elab<'r, ()> {
             continue;
         }
         if matches!(ctx.force(&meta)?, Value::Flex(..)) {
-            let value = Value::ctor(ctor, ctx.cx().region().run(Vec::new()));
+            let value =
+                lus_core::make::ctor_value(ctx.cx(), ctor, ctx.cx().region().run(Vec::new()));
             ctx.unify(origin, &value, &meta)?;
         }
     }

@@ -74,7 +74,7 @@ pub fn check_positivity<S: Terms>(
     let malformed = kernel.refuse(Origin::CHECKER, Why::Malformed);
     let decl = signature.type_con(id).ok_or(malformed)?;
     let selves = cycle_of(store, signature, id).ok_or(malformed)?;
-    let params = store.telescope_len(decl.params);
+    let params = store.telescope_len(decl.own_params);
     let marked: Vec<u32> = (0..params)
         .filter(|param| positive_param(kernel.info, id, *param))
         .collect();
@@ -84,7 +84,7 @@ pub fn check_positivity<S: Terms>(
     let mut reach = BTreeMap::new();
     let mut reach_typed = BTreeMap::new();
     for ctor in &decl.ctors {
-        let fields = signature.ctor(*ctor).ok_or(malformed)?.fields;
+        let fields = signature.ctor(*ctor).ok_or(malformed)?.own_fields;
         let binders = store.telescope(fields).ok_or(malformed)?;
         for (field, binder) in binders.iter().enumerate() {
             let field = u32::try_from(field).unwrap_or(u32::MAX);
@@ -96,7 +96,7 @@ pub fn check_positivity<S: Terms>(
             targets.extend(marked.iter().map(|param| Target::Param(Lvl(*param))));
             // The type of each variable in scope: the parameters, then the
             // fields before this one, each under the variables before it.
-            let param_binders = store.telescope(decl.params).ok_or(malformed)?;
+            let param_binders = store.telescope(decl.own_params).ok_or(malformed)?;
             let before = param_binders
                 .iter()
                 .chain(binders.iter().take(field as usize));
@@ -673,7 +673,7 @@ impl<S: Terms> Walker<'_, '_, S> {
             .ctor(id)
             .and_then(|decl| signature.type_con(decl.type_con))
             .ok_or_else(|| self.kernel.refuse(Origin::CHECKER, Why::Malformed))?;
-        Ok(self.store().telescope_len(owner.params) as usize)
+        Ok(self.store().telescope_len(owner.own_params) as usize)
     }
 
     fn is_self(&self, id: TypeConId) -> bool {
@@ -1248,8 +1248,13 @@ impl<S: Terms> Walker<'_, '_, S> {
         }
         let store = self.kernel.store;
         let malformed = self.kernel.refuse(Origin::CHECKER, Why::Malformed);
-        let params =
-            store.telescope_len(self.kernel.signature.type_con(id).ok_or(malformed)?.params);
+        let params = store.telescope_len(
+            self.kernel
+                .signature
+                .type_con(id)
+                .ok_or(malformed)?
+                .own_params,
+        );
         for (at, arg) in args.into_iter().enumerate() {
             let at = u32::try_from(at).unwrap_or(u32::MAX);
             let fine = if at < params && positive_param(self.kernel.info, id, at) {

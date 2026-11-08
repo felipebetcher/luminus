@@ -542,7 +542,7 @@ fn field_types<'r>(ctx: &Ctx<'_, 'r>, id: TypeConId) -> Vec<TermId> {
         let Some(ctor) = signature.ctor(ctor) else {
             continue;
         };
-        let Some(fields) = ctx.cx().store().telescope(ctor.fields) else {
+        let Some(fields) = ctx.cx().store().telescope(ctor.own_fields) else {
             continue;
         };
         out.extend(fields.iter().map(|binder| binder.ty));
@@ -1264,7 +1264,7 @@ fn field_names<'r>(ctx: &Ctx<'_, 'r>, branch: &BranchData) -> Vec<Name> {
     let Some(decl) = ctx.cx().signature().ctor(ctor) else {
         return written;
     };
-    let declared = binder_names(ctx, decl.fields);
+    let declared = binder_names(ctx, decl.own_fields);
     declared
         .iter()
         .enumerate()

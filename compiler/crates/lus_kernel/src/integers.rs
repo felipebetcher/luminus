@@ -898,8 +898,8 @@ fn some_or_none<S: Terms>(
     let Some(decl) = kernel.signature.type_con(*former) else {
         return Ok(None);
     };
-    let params = kernel.store.telescope_len(decl.params) as usize;
-    let indices = kernel.store.telescope_len(decl.indices);
+    let params = kernel.store.telescope_len(decl.own_params) as usize;
+    let indices = kernel.store.telescope_len(decl.own_indices);
     let (&[one, other], 0) = (decl.ctors.as_slice(), indices) else {
         return Ok(None);
     };
@@ -910,7 +910,7 @@ fn some_or_none<S: Terms>(
         kernel
             .signature
             .ctor(ctor)
-            .and_then(|decl| kernel.store.telescope(decl.fields))
+            .and_then(|decl| kernel.store.telescope(decl.own_fields))
     };
     let (some, field, none) = match (fields(one), fields(other)) {
         (Some([field]), Some([])) => (one, *field, other),

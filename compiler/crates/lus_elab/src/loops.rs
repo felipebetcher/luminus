@@ -2661,7 +2661,7 @@ fn open_fuel<'r>(
     result: &Value<'r>,
 ) -> Elab<'r, TermId> {
     let acc = measure::acc_type(ctx, plan.loc)?;
-    let Value::TypeCon(found, params, ..) = ctx.force(fuel_ty)? else {
+    let Value::TypeCon(found, params, levels) = ctx.force(fuel_ty)? else {
         return Err(ElabError::Core(CoreError::Malformed));
     };
     if found != acc {
@@ -2684,7 +2684,9 @@ fn open_fuel<'r>(
 
     let ctor = measure::acc_ctor(ctx, plan.loc)?;
     let fields = field_binders(ctx, ctor)?;
-    let mut env = Env::empty().extend(ctx.cx().region(), params.iter().cloned());
+    // The fields at the levels of the fuel's type (`lang.md` 1.4).
+    let mut env = lus_core::eval::former_env(ctx.cx(), found, levels)
+        .extend(ctx.cx().region(), params.iter().cloned());
     let mut names = Vec::with_capacity(fields.len());
     let mut whole: Vec<Value> = params.iter().cloned().collect();
     for field in &fields {
@@ -2703,9 +2705,9 @@ fn open_fuel<'r>(
         .type_con(Known::PreludeEqual)
     {
         Some(eq) => {
-            let taken = Value::ctor(ctor, ctx.cx().region().run(whole));
+            let taken = Value::Ctor(ctor, ctx.cx().region().run(whole), levels);
             let args = vec![*fuel_ty, Value::var(fuel), taken];
-            let ty = Value::type_con(eq, ctx.cx().region().run(args));
+            let ty = lus_core::make::type_con_value(ctx.cx(), eq, ctx.cx().region().run(args));
             let term = ctx.quote(&ty)?;
             let name = ctx.no_name();
             ctx.push_bound(None, name, ty, Some(Mark::Erased));
@@ -2746,7 +2748,7 @@ fn field_binders<'r>(ctx: &Ctx<'_, 'r>, ctor: CtorId) -> Elab<'r, Vec<Binder>> {
     let Some(decl) = ctx.cx().signature().ctor(ctor) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
-    let Some(binders) = ctx.cx().store().telescope(decl.fields) else {
+    let Some(binders) = ctx.cx().store().telescope(decl.own_fields) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
     Ok(binders.to_vec())

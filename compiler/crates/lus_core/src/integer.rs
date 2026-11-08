@@ -6,7 +6,7 @@
 //! two arguments are constructors of `Sign` and of `Width`.
 
 use crate::error::CoreError;
-use crate::eval::{Cx, apply_at, force_at, global_value};
+use crate::eval::{Cx, apply_at, force_at};
 use crate::ids::CtorId;
 use crate::library::Known;
 use crate::nat::BigUint;
@@ -456,12 +456,12 @@ pub fn integer_type_value<'r>(
         .and_then(|(_, ctor)| ctor)
         .ok_or(CoreError::BadId)?;
     let keys = vec![
-        Value::ctor(sign, cx.region().run(Vec::new())),
-        Value::ctor(width, cx.region().run(Vec::new())),
+        crate::make::ctor_value(cx, sign, cx.region().run(Vec::new())),
+        crate::make::ctor_value(cx, width, cx.region().run(Vec::new())),
     ];
     apply_at(
         cx,
-        global_value(cx, former, crate::value::Levels::empty())?,
+        crate::make::global_value(cx, former)?,
         cx.region().run(keys),
         rec,
     )
@@ -625,12 +625,12 @@ pub fn nat_at<'r>(
     };
     let mut args: Vec<Value> = keys
         .into_iter()
-        .map(|ctor| Value::ctor(ctor, cx.region().run(Vec::new())))
+        .map(|ctor| crate::make::ctor_value(cx, ctor, cx.region().run(Vec::new())))
         .collect();
     args.push(*value);
     Ok(Some(apply_at(
         cx,
-        global_value(cx, nat, crate::value::Levels::empty())?,
+        crate::make::global_value(cx, nat)?,
         cx.region().run(args),
         rec,
     )?))

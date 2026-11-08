@@ -2555,7 +2555,7 @@ impl<'r> Ask<'_, '_, 'r> {
         let Some(id) = self.cx.signature().builtins().global(known) else {
             return Err(self.internal("the size or the alignment of a type is not declared"));
         };
-        let head = self.cx.store_mut().add(Term::global(id), origin);
+        let head = self.cx.store_mut().add(Term::own_global(id), origin);
         let head = eval(self.cx, &Env::empty(), head).map_err(fail)?;
         let applied = apply(self.cx, head, self.cx.region().run(vec![element])).map_err(fail)?;
         match force(self.cx, applied).map_err(fail)? {

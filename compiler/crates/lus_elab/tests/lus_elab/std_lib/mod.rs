@@ -45,9 +45,10 @@ pub struct Out {
     /// and how many inner levels it has, which a mention reads at its mark.
     pub inner_levels: Vec<(String, usize)>,
     /// For each definition of `main.lus`, its name and how many mentions
-    /// its type and its body write of another definition at that one's own
-    /// levels: outside its statement a mention writes an instance
-    /// (`lang.md` 1.4).
+    /// its type and its body write of another global, former or constructor
+    /// with a scheme at that one's own levels: outside its statement a
+    /// mention writes an instance (`lang.md` 1.4), so each count is zero.
+    /// [`run`] asserts it of a program it accepts.
     pub at_own_levels: Vec<(String, usize)>,
 }
 
@@ -175,9 +176,15 @@ fn run_over(beside: &[(&str, &str)], main: &str) -> Out {
                 Some((run.ctx().text_of(name), written, scheme.inner.len()))
             })
             .collect();
-        let own_levels = schemes.iter().map(|(name, own, _)| (name.clone(), *own)).collect();
-        let inner_levels = schemes.into_iter().map(|(name, _, inner)| (name, inner)).collect();
-        let at_own_levels = run
+        let own_levels = schemes
+            .iter()
+            .map(|(name, own, _)| (name.clone(), *own))
+            .collect();
+        let inner_levels = schemes
+            .into_iter()
+            .map(|(name, _, inner)| (name, inner))
+            .collect();
+        let at_own_levels: Vec<(String, usize)> = run
             .declared()
             .iter()
             .filter(|declared| Some(declared.module) == main_module)
@@ -194,10 +201,28 @@ fn run_over(beside: &[(&str, &str)], main: &str) -> Out {
                         continue;
                     }
                     let node = store.term(at)?;
-                    if let Term::Global(id, instance) = node
-                        && id != global
+                    // The scheme a mention stands under, and the global of
+                    // the statement that made it.
+                    let (scheme, owner, instance) = match node {
+                        Term::Global(id, instance) => (signature.scheme(id), Some(id), instance),
+                        Term::TypeCon(id, instance) => (
+                            signature.former_scheme(id),
+                            signature.former_global(id),
+                            instance,
+                        ),
+                        Term::Ctor(id, instance) => {
+                            let former = signature.ctor(id)?.type_con;
+                            (
+                                signature.former_scheme(former),
+                                signature.former_global(former),
+                                instance,
+                            )
+                        }
+                        _ => (None, None, lus_core::term::Range::empty()),
+                    };
+                    if owner != Some(global)
                         && instance.is_empty()
-                        && signature.instance_scheme(id).is_some()
+                        && scheme.is_some_and(|scheme| !scheme.own.is_empty())
                     {
                         count += 1;
                     }
@@ -257,6 +282,14 @@ fn run_over(beside: &[(&str, &str)], main: &str) -> Out {
             }
             false => Vec::new(),
         };
+        // A mention the checker wrote of another statement with no instance
+        // is a fault of the compiler (`lang.md` 1.4).
+        if diagnostics.is_empty() {
+            assert!(
+                at_own_levels.iter().all(|(_, count)| *count == 0),
+                "mentions at the own levels of another statement: {at_own_levels:?}"
+            );
+        }
         Out {
             codes: diagnostics
                 .iter()

@@ -262,7 +262,7 @@ impl<'r> Checked<'r> {
 
     /// A call of a global with every argument.
     fn call(&mut self, id: GlobalId, args: &[TermId]) -> TermId {
-        let head = self.add(Term::global(id));
+        let head = self.add(Term::own_global(id));
         let range = self.cx.store_mut().add_terms(args);
         self.add(Term::App(head, range))
     }
@@ -731,7 +731,7 @@ fn twice_of_a_known_function_reduces_in_a_type() {
     let succ = checked.w.succ;
     let twice = checked.w.twice;
     let wrap = checked.w.wrap;
-    let handed = checked.add(Term::global(succ));
+    let handed = checked.add(Term::own_global(succ));
     let one = checked.add(Term::Integer(IntegerType::U64, 1));
     let call = checked.call(twice, &[handed, one]);
     let written = checked.call(wrap, &[call]);
@@ -757,8 +757,8 @@ fn twice_of_a_lambda_that_runs_no_action_reduces() {
     let mut checked = w.check(&region);
     let (twice, add_exact, num) = (checked.w.twice, checked.w.add_exact, checked.w.t.u64_ty);
     let [unsigned, w64] = checked.w.keys;
-    let sign = checked.add(Term::ctor(unsigned));
-    let width = checked.add(Term::ctor(w64));
+    let sign = checked.add(Term::own_ctor(unsigned));
+    let width = checked.add(Term::own_ctor(w64));
     let arg = checked.add(Term::Var(Ix(0)));
     let one = checked.add(Term::Integer(IntegerType::U64, 1));
     let pair = checked.call(add_exact, &[sign, width, arg, one]);
@@ -833,7 +833,7 @@ fn a_call_that_is_given_an_action_never_reduces() {
     let burn = w.t.b.define("burn", ty, body);
     let mut checked = w.check(&region);
     let twice = checked.w.twice;
-    let handed = checked.add(Term::global(burn));
+    let handed = checked.add(Term::own_global(burn));
     let one = checked.add(Term::Integer(IntegerType::U64, 1));
     let call = checked.call(twice, &[handed, one]);
     let value = ok(eval(&checked.cx, &Env::empty(), call));
@@ -1256,7 +1256,7 @@ fn a_call_of_an_action_that_runs_in_a_tracked_function_is_refused() {
     let other = w.t.b.written(Written::None, "other", w.t.heap_ty);
     let ty = w.t.b.tracked_pi(&[heap, other], w.t.heap_ty);
     let taken = w.t.b.var(1);
-    let head = w.t.b.add_at(Term::global(w.t.spend), Origin(7));
+    let head = w.t.b.add_at(Term::own_global(w.t.spend), Origin(7));
     let value = w.t.b.app(head, &[taken]);
     let rest = w.t.b.var(1);
     let num = w.t.u64_ty;

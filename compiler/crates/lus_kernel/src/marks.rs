@@ -1525,8 +1525,8 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
         let signature = self.kernel.signature;
         let found = signature.ctor(ctor).and_then(|decl| {
             let owner = signature.type_con(decl.type_con)?;
-            let params = store.telescope(owner.params)?.len();
-            let fields = store.telescope(decl.fields)?.to_vec();
+            let params = store.telescope(owner.own_params)?.len();
+            let fields = store.telescope(decl.own_fields)?.to_vec();
             Some((params, fields))
         });
         let Some((params, fields)) = found else {
@@ -1889,7 +1889,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
                         let taking = Some((ctor, params.as_slice()));
                         self.open_branch(scope, &data, &ty, taking, whole, at)?
                     } else {
-                        let Some(fields) = signature.ctor(ctor).map(|decl| decl.fields) else {
+                        let Some(fields) = signature.ctor(ctor).map(|decl| decl.own_fields) else {
                             return Err(self.refuse(at, Why::Malformed));
                         };
                         let telescope = Telescope::of_term(Env::new().extend(&params), fields);
@@ -2434,10 +2434,10 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
                         return None;
                     };
                     let ctor = signature.ctor(*only)?;
-                    let params = store.telescope_len(decl.params) as usize;
-                    let indices = store.telescope_len(decl.indices) as usize;
+                    let params = store.telescope_len(decl.own_params) as usize;
+                    let indices = store.telescope_len(decl.own_indices) as usize;
                     let whole = args.len() == params.saturating_add(indices);
-                    let fields = store.telescope(ctor.fields)?;
+                    let fields = store.telescope(ctor.own_fields)?;
                     let given = args.get(..params)?;
                     whole.then(|| (fields.to_vec(), Env::new().extend(given)))
                 });

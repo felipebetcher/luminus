@@ -1408,7 +1408,7 @@ fn a_type_former_is_above_the_level_of_its_fields() {
         f.p.b
             .signature
             .type_con(f.p.pair)
-            .map(|decl| decl.level)
+            .map(|decl| decl.own_level)
             .unwrap_or_else(|| lus_core::ids::LevelId::new(0)),
     );
     // Two fields, each at most the level of `Pair`.

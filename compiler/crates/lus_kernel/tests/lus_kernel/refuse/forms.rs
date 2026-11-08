@@ -1023,7 +1023,7 @@ impl Fm {
             .map(|index| {
                 let params = signature
                     .type_con(TypeConId::new(index))
-                    .map_or(0, |decl| store.telescope_len(decl.params));
+                    .map_or(0, |decl| store.telescope_len(decl.own_params));
                 vec![false; params as usize]
             })
             .collect();

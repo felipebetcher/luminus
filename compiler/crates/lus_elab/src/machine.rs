@@ -813,8 +813,8 @@ pub fn await_here<'r>(
     let loc = ctx.expr_loc(expr);
     let (unit, ctor) = crate::block::unit_of(ctx, loc)?;
     let origin = ctx.origin_of_expr(expr);
-    let term = ctx.add(Term::ctor(ctor), origin);
-    let ty = ctx.add(Term::type_con(unit), origin);
+    let term = ctx.add_mention(lus_core::make::Head::Ctor(ctor), origin);
+    let ty = ctx.add_mention(lus_core::make::Head::Former(unit), origin);
     let ty = ctx.eval(ty)?;
     Ok((term, ty))
 }
@@ -8790,7 +8790,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
                     .signature()
                     .ctor(ctor)
                     .and_then(|ctor| cx.signature().type_con(ctor.type_con))
-                    .and_then(|decl| store.telescope(decl.params))
+                    .and_then(|decl| store.telescope(decl.own_params))
                     .map_or(0, <[_]>::len);
                 let at = params.saturating_add(index as usize);
                 let Some(field) = store.terms(given).get(at).copied() else {
@@ -8811,7 +8811,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
                     .map(|decl| decl.ctors.clone())
                     .unwrap_or_default()
                     .into_iter()
-                    .filter_map(|ctor| cx.signature().ctor(ctor).map(|ctor| ctor.fields))
+                    .filter_map(|ctor| cx.signature().ctor(ctor).map(|ctor| ctor.own_fields))
                     .flat_map(binders)
                     .collect();
                 fields
@@ -9020,7 +9020,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             let decl = signature.ctor(*ctor).ok_or_else(missing)?;
             let mut binders = cx
                 .store()
-                .telescope(decl.fields)
+                .telescope(decl.own_fields)
                 .unwrap_or_default()
                 .to_vec();
             binders.sort_by_key(|binder| {

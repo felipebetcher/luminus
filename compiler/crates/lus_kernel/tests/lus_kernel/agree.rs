@@ -364,7 +364,7 @@ fn typing(findings: &mut Findings) {
         let lost = run
             .cx
             .store_mut()
-            .add(Term::ctor(CtorId::new(99)), Origin::CHECKER);
+            .add(Term::own_ctor(CtorId::new(99)), Origin::CHECKER);
         findings.note("a_constructor_the_signature_lacks", run.typed(lost));
     }
     // An index that repeats a parameter.

@@ -287,7 +287,7 @@ fn one_value<S: Terms>(kernel: &Kernel<'_, S>, id: TypeConId) -> bool {
     };
     signature
         .ctor(*only)
-        .is_some_and(|ctor| store.telescope_len(ctor.fields) == 0)
+        .is_some_and(|ctor| store.telescope_len(ctor.own_fields) == 0)
 }
 
 /// True when `id` is a former of tokens that states all there is of them: a

@@ -383,7 +383,7 @@ fn a_constructor_the_signature_does_not_hold_is_an_error() {
     let term = run
         .cx
         .store_mut()
-        .add(Term::ctor(CtorId::new(99)), Origin::CHECKER);
+        .add(Term::own_ctor(CtorId::new(99)), Origin::CHECKER);
     assert_eq!(run.try_ty(term).err(), Some(CoreError::BadId));
 }
 

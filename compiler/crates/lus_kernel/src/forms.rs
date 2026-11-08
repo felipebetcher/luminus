@@ -522,12 +522,12 @@ fn refines_no_index<S: Terms>(kernel: &Kernel<'_, S>, id: TypeConId, given: usiz
     let Some(decl) = signature.type_con(id) else {
         return false;
     };
-    let params = kernel.store.telescope_len(decl.params) as usize;
+    let params = kernel.store.telescope_len(decl.own_params) as usize;
     given == params
         && decl.ctors.iter().all(|ctor| {
             signature
                 .ctor(*ctor)
-                .is_some_and(|data| data.result_indices.is_empty())
+                .is_some_and(|data| data.own_result_indices.is_empty())
         })
 }
 
@@ -553,7 +553,7 @@ fn arm_telescope<S: Terms>(kernel: &Kernel<'_, S>, ty: &Value, ctor: CtorId) -> 
     if !is_variant(kernel, *id, args.len()) || !decl.ctors.contains(&ctor) {
         return None;
     }
-    let fields = kernel.signature.ctor(ctor)?.fields;
+    let fields = kernel.signature.ctor(ctor)?.own_fields;
     let base = crate::eval::former_env(kernel, *id, instance);
     Some(Telescope::of_term(base.extend(args), fields))
 }
@@ -612,9 +612,9 @@ fn one_constructor<S: Terms>(
         return None;
     };
     let ctor = kernel.signature.ctor(*only)?;
-    let params = kernel.store.telescope_len(decl.params) as usize;
-    let indices = kernel.store.telescope_len(decl.indices) as usize;
-    (given == params.saturating_add(indices)).then_some((ctor.fields, params))
+    let params = kernel.store.telescope_len(decl.own_params) as usize;
+    let indices = kernel.store.telescope_len(decl.own_indices) as usize;
+    (given == params.saturating_add(indices)).then_some((ctor.own_fields, params))
 }
 
 /// The value and the parameters left out of a some-type, given its fields: a
@@ -2902,7 +2902,7 @@ fn fixed_by_type<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<boo
             let fieldless = |ctor| {
                 signature
                     .ctor(ctor)
-                    .is_some_and(|ctor| kernel.store.telescope_len(ctor.fields) == 0)
+                    .is_some_and(|ctor| kernel.store.telescope_len(ctor.own_fields) == 0)
             };
             return Ok(match signature.type_con(*id) {
                 Some(decl) => matches!(decl.ctors.as_slice(), [only] if fieldless(*only)),
@@ -3164,9 +3164,9 @@ mod shells {
         let level = b.level();
         let slot = b.signature.add_type_con(TypeConDecl {
             name,
-            params: empty,
-            indices: empty,
-            level,
+            own_params: empty,
+            own_indices: empty,
+            own_level: level,
             class: Some(Class::Many),
             claim: false,
             ctors: Vec::new(),

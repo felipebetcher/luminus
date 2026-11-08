@@ -219,7 +219,7 @@ pub(crate) fn ctor_fields<S: Terms>(
     let found = kernel
         .signature
         .ctor(ctor)
-        .and_then(|decl| store.telescope(decl.fields));
+        .and_then(|decl| store.telescope(decl.own_fields));
     match found {
         Some(list) => Ok(list.to_vec()),
         None => Err(kernel.refuse(Origin::CHECKER, Why::Malformed)),
@@ -1318,8 +1318,8 @@ pub(crate) fn constructors<S: Terms>(
     let Some(decl) = kernel.signature.type_con(id) else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
     };
-    let params = store.telescope_len(decl.params) as usize;
-    let arity = params + store.telescope_len(decl.indices) as usize;
+    let params = store.telescope_len(decl.own_params) as usize;
+    let arity = params + store.telescope_len(decl.own_indices) as usize;
     if args.len() != arity {
         return Ok(None);
     }

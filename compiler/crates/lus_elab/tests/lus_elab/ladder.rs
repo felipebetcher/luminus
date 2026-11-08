@@ -184,13 +184,13 @@ fn types_are_clean(run: &mut Elaboration) -> bool {
         let Some(decl) = run.ctx().cx().signature().type_con(id) else {
             return false;
         };
-        telescopes.push(decl.params);
-        telescopes.push(decl.indices);
+        telescopes.push(decl.own_params);
+        telescopes.push(decl.own_indices);
         for ctor in decl.ctors.clone() {
             let Some(ctor) = run.ctx().cx().signature().ctor(ctor) else {
                 return false;
             };
-            telescopes.push(ctor.fields);
+            telescopes.push(ctor.own_fields);
         }
     }
     let mut types: Vec<TermId> = Vec::new();

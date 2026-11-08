@@ -289,9 +289,9 @@ impl TermStore {
     // ---- terms -------------------------------------------------------------
 
     /// Adds a node and says where it came from. A live node equal to it,
-    /// with the same origin, is given back in its place. A call or a list
-    /// the checker made is equal to one with the same head and the same
-    /// terms, wherever its list of terms is kept.
+    /// with the same origin, is given back in its place. A call, a list or a
+    /// mention at an instance the checker made is equal to one with the
+    /// same head and the same terms, wherever its list of terms is kept.
     ///
     /// # Cost
     ///
@@ -365,13 +365,18 @@ impl TermStore {
         if !origin.is_checker() {
             return None;
         }
+        // A mention at an instance is one with the same head and the same
+        // sorts, as a call is.
         let (variant, head, items) = match term {
-            Term::App(head, args) => (8, head, args),
-            Term::List(elem, items) => (20, elem, items),
+            Term::App(head, args) => (8, head.index(), args),
+            Term::List(elem, items) => (20, elem.index(), items),
+            Term::Global(id, levels) if !levels.is_empty() => (1, id.index(), levels),
+            Term::TypeCon(id, levels) if !levels.is_empty() => (2, id.index(), levels),
+            Term::Ctor(id, levels) if !levels.is_empty() => (3, id.index(), levels),
             _ => return None,
         };
         let mut hash = fold(
-            u64::from(head.index()) ^ 0x243f_6a88_85a3_08d3,
+            u64::from(head) ^ 0x243f_6a88_85a3_08d3,
             variant ^ 0x1319_8a2e_0370_7344,
         );
         for item in slice(&self.term_lists, items) {
@@ -380,8 +385,8 @@ impl TermStore {
         Some(hash)
     }
 
-    /// Adds a call or a list the checker made, or gives back the live one
-    /// with the same head and the same terms. The list of terms the caller
+    /// Adds a call, a list or a mention at an instance the checker made, or
+    /// gives back the live one with the same head and the same terms. The list of terms the caller
     /// added stays where it is, held by no node, until the store goes back
     /// below it.
     ///
@@ -404,6 +409,15 @@ impl TermStore {
                 let same = match (terms.get(at), term) {
                     (Some(Term::App(head, args)), Term::App(other, others))
                     | (Some(Term::List(head, args)), Term::List(other, others)) => {
+                        *head == other && slice(term_lists, *args) == slice(term_lists, others)
+                    }
+                    (Some(Term::Global(head, args)), Term::Global(other, others)) => {
+                        *head == other && slice(term_lists, *args) == slice(term_lists, others)
+                    }
+                    (Some(Term::TypeCon(head, args)), Term::TypeCon(other, others)) => {
+                        *head == other && slice(term_lists, *args) == slice(term_lists, others)
+                    }
+                    (Some(Term::Ctor(head, args)), Term::Ctor(other, others)) => {
                         *head == other && slice(term_lists, *args) == slice(term_lists, others)
                     }
                     _ => false,
@@ -2334,7 +2348,7 @@ mod tests {
     #[test]
     fn a_call_or_a_list_the_checker_made_is_shared_by_its_terms() {
         let mut store = TermStore::new();
-        let head = store.add(Term::global(GlobalId::new(0)), Origin::CHECKER);
+        let head = store.add(Term::own_global(GlobalId::new(0)), Origin::CHECKER);
         let arg = store.add(Term::Var(Ix(0)), Origin::CHECKER);
         let first = store.add_terms(&[arg]);
         let call = store.add(Term::App(head, first), Origin::CHECKER);
@@ -2358,7 +2372,7 @@ mod tests {
     #[test]
     fn a_call_taken_back_or_cut_is_not_given_out_again() {
         let mut store = TermStore::new();
-        let head = store.add(Term::global(GlobalId::new(0)), Origin::CHECKER);
+        let head = store.add(Term::own_global(GlobalId::new(0)), Origin::CHECKER);
         let arg = store.add(Term::Var(Ix(0)), Origin::CHECKER);
         let mark = store.mark();
         let args = store.add_terms(&[arg]);

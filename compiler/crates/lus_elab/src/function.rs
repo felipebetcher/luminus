@@ -276,7 +276,7 @@ fn under_first_root<'r>(
         return Err(ElabError::Core(CoreError::BadId));
     };
     let ty_value = ctx.eval_in(&Env::empty(), ty)?;
-    let value = ctx.add(Term::global(root), origin);
+    let value = ctx.add_mention(lus_core::make::Head::Global(root), origin);
     let name = ctx.made_name(named);
     let outer = ctx.locals_len();
     ctx.push_bound(None, name, ty_value, None);
@@ -1555,7 +1555,7 @@ fn takes_its_type<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId) -> bool {
 pub fn unit_type<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Elab<'r, TermId> {
     let (unit, _) = crate::block::unit_of(ctx, ctx.expr_loc(expr))?;
     let origin = ctx.origin_of_expr(expr);
-    Ok(ctx.add(Term::type_con(unit), origin))
+    Ok(ctx.add_mention(lus_core::make::Head::Former(unit), origin))
 }
 
 /// Whether a function calls itself: it has a label, or its body writes

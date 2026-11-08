@@ -615,9 +615,9 @@ pub fn taken_apart_anywhere<'r>(cx: &Cx<'r>, id: TypeConId) -> Result<bool, Core
         [only] => *only,
         _ => return Ok(false),
     };
-    let params = decl.params;
+    let params = decl.own_params;
     let ctor_decl = cx.signature().ctor(ctor).ok_or(CoreError::BadId)?;
-    let fields = ctor_decl.fields;
+    let fields = ctor_decl.own_fields;
     let binders = cx
         .store()
         .telescope(fields)
@@ -625,7 +625,7 @@ pub fn taken_apart_anywhere<'r>(cx: &Cx<'r>, id: TypeConId) -> Result<bool, Core
         .to_vec();
     // A field that an index of the result is, as written: its value is the
     // index, which the type of the proof says.
-    let indices = cx.store().terms(ctor_decl.result_indices).to_vec();
+    let indices = cx.store().terms(ctor_decl.own_result_indices).to_vec();
     let fixed: Vec<bool> = (0..binders.len())
         .map(|place| {
             let ix = crate::count(binders.len().saturating_sub(place.saturating_add(1)));
@@ -740,12 +740,19 @@ pub fn only_constructor(cx: &Cx<'_>, id: TypeConId) -> Result<Option<(CtorId, bo
     if crate::quotient::is_quotient(cx.signature(), id) {
         return Ok(None);
     }
-    Ok(Some((*only, cx.store().telescope_len(decl.indices) != 0)))
+    Ok(Some((
+        *only,
+        cx.store().telescope_len(decl.own_indices) != 0,
+    )))
 }
 
 /// Whether the constructor `ctor` has no field.
 fn fieldless(cx: &Cx<'_>, ctor: CtorId) -> Result<bool, CoreError> {
-    let fields = cx.signature().ctor(ctor).ok_or(CoreError::BadId)?.fields;
+    let fields = cx
+        .signature()
+        .ctor(ctor)
+        .ok_or(CoreError::BadId)?
+        .own_fields;
     Ok(cx.store().telescope_len(fields) == 0)
 }
 
@@ -767,8 +774,9 @@ pub fn one_value<'r>(cx: &Cx<'r>, ty: &Value<'r>) -> Result<Option<Value<'r>>, C
                 return Ok(None);
             }
             let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
-            let params = cx.store().telescope_len(decl.params) as usize;
-            Some(Value::ctor(
+            let params = cx.store().telescope_len(decl.own_params) as usize;
+            Some(crate::make::ctor_value(
+                cx,
                 ctor,
                 cx.region()
                     .run(args.iter().take(params).cloned().collect::<Vec<_>>()),
@@ -1068,7 +1076,7 @@ fn fields_class<'r>(cx: &Cx<'r>, id: TypeConId, fixpoint: &mut Fixpoint) -> Resu
     let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
     let params = cx
         .store()
-        .telescope(decl.params)
+        .telescope(decl.own_params)
         .ok_or(CoreError::BadId)?
         .to_vec();
     let ctors = decl.ctors.clone();
@@ -1089,7 +1097,7 @@ fn fields_class<'r>(cx: &Cx<'r>, id: TypeConId, fixpoint: &mut Fixpoint) -> Resu
         let fields = cx
             .signature()
             .ctor(ctor)
-            .and_then(|decl| cx.store().telescope(decl.fields))
+            .and_then(|decl| cx.store().telescope(decl.own_fields))
             .ok_or(CoreError::BadId)?
             .to_vec();
         let mut pushed = 0;
@@ -1672,7 +1680,7 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
                     return Ok(false);
                 }
                 let decl = self.cx.signature().type_con(id).ok_or(CoreError::BadId)?;
-                let params = self.cx.store().telescope_len(decl.params) as usize;
+                let params = self.cx.store().telescope_len(decl.own_params) as usize;
                 let ctors = decl.ctors.clone();
                 let Some(given) = args.get(..params) else {
                     return Ok(false);
@@ -1684,7 +1692,7 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
                         .cx
                         .signature()
                         .ctor(ctor)
-                        .and_then(|decl| self.cx.store().telescope(decl.fields))
+                        .and_then(|decl| self.cx.store().telescope(decl.own_fields))
                         .ok_or(CoreError::BadId)?
                         .to_vec();
                     let env = Env::empty().extend(self.cx.region(), given.iter().cloned());
@@ -1906,7 +1914,7 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
             .signature()
             .type_con(decl.type_con)
             .ok_or(CoreError::BadId)?;
-        let params = self.cx.store().telescope_len(former.params) as usize;
+        let params = self.cx.store().telescope_len(former.own_params) as usize;
         // A former short of a parameter is no type yet.
         let Some(given) = args.get(..params) else {
             return Ok(Sym::constant(Class4::One));
@@ -1914,7 +1922,7 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
         let fields = self
             .cx
             .store()
-            .telescope(decl.fields)
+            .telescope(decl.own_fields)
             .ok_or(CoreError::BadId)?
             .to_vec();
         let Some((last, before)) = fields.get(..=place as usize).and_then(<[_]>::split_last) else {
@@ -2030,7 +2038,7 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
         let decl = self.cx.signature().type_con(id).ok_or(CoreError::BadId)?;
         for ctor in &decl.ctors {
             let ctor = self.cx.signature().ctor(*ctor).ok_or(CoreError::BadId)?;
-            if !ctor.result_indices.is_empty() {
+            if !ctor.own_result_indices.is_empty() {
                 return Ok(true);
             }
         }
@@ -2052,7 +2060,7 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
         if ctors.len() < 2 {
             return Ok(false);
         }
-        let params = self.cx.store().telescope_len(decl.params) as usize;
+        let params = self.cx.store().telescope_len(decl.own_params) as usize;
         // A former short of a parameter is no type yet.
         let Some(given) = args.get(..params) else {
             return Ok(true);
@@ -2084,12 +2092,12 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
     ) -> Result<Vec<Value<'r>>, CoreError> {
         let decl = *self.cx.signature().ctor(ctor).ok_or(CoreError::BadId)?;
         let mut env = Env::empty().extend(self.cx.region(), given.iter().cloned());
-        for _ in 0..self.cx.store().telescope_len(decl.fields) {
+        for _ in 0..self.cx.store().telescope_len(decl.own_fields) {
             env = env.push(self.cx.region(), Value::var(Lvl(*level)));
             *level = level.saturating_add(1);
         }
         let mut found = Vec::new();
-        for index in self.cx.store().terms(decl.result_indices).to_vec() {
+        for index in self.cx.store().terms(decl.own_result_indices).to_vec() {
             found.push(eval_at(self.cx, &env, index, rec)?);
         }
         Ok(found)
@@ -2199,7 +2207,11 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
                 for arg in args.iter() {
                     held.push(self.put_in(arg, made, next)?);
                 }
-                Ok(Value::ctor(id, self.cx.region().run(held)))
+                Ok(crate::make::ctor_value(
+                    self.cx,
+                    id,
+                    self.cx.region().run(held),
+                ))
             }
             other => Ok(other),
         }
@@ -2989,7 +3001,7 @@ pub(crate) fn branch_bodies<'r>(
         let mut under: Vec<Name> = match branch.ctor {
             Some(ctor) => {
                 let decl = cx.signature().ctor(ctor).ok_or(CoreError::BadId)?;
-                let fields = cx.store().telescope(decl.fields);
+                let fields = cx.store().telescope(decl.own_fields);
                 let fields = fields.ok_or(CoreError::BadId)?;
                 fields.iter().map(|binder| binder.name).collect()
             }

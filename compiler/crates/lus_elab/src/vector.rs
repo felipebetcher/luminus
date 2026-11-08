@@ -116,7 +116,7 @@ pub(crate) fn check_literal<'r>(
     let key_type = |known: Known| -> Elab<'r, Value<'r>> {
         builtins
             .type_con(known)
-            .map(|id| Value::type_con(id, lus_core::region::Thin::empty()))
+            .map(|id| lus_core::make::type_con_value(ctx.cx(), id, lus_core::region::Thin::empty()))
             .ok_or_else(|| ElabError::never_reached(loc, "a key of `Vector` has no type"))
     };
     let keys = [

@@ -141,24 +141,24 @@ fn pairs<'r>(ctx: &mut Ctx<'_, 'r>, rule: &Rule) -> Elab<'r, Option<String>> {
     let Some(owner) = cx.signature().type_con(type_con).cloned() else {
         return Ok(None);
     };
-    let params = cx.store().telescope_len(owner.params) as usize;
+    let params = cx.store().telescope_len(owner.own_params) as usize;
     for ctor in owner.ctors.iter().copied() {
         let Some(decl) = cx.signature().ctor(ctor).copied() else {
             continue;
         };
-        if !decl.result_indices.is_empty() {
+        if !decl.own_result_indices.is_empty() {
             return Ok(Some(
                 "a parameter it waits on is of a type with indices".to_string(),
             ));
         }
-        let fields = cx.store().telescope_len(decl.fields);
+        let fields = cx.store().telescope_len(decl.own_fields);
         let made: Vec<Value<'r>> = args
             .iter()
             .take(params)
             .copied()
             .chain((0..fields).map(|field| Value::var(Lvl(binders + field))))
             .collect();
-        let split = Value::ctor(ctor, region.run(made));
+        let split = lus_core::make::ctor_value(cx, ctor, region.run(made));
         let values: Vec<Value<'r>> = vars
             .iter()
             .enumerate()

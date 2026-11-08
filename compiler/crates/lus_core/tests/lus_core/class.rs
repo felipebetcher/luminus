@@ -568,7 +568,7 @@ fn nat_has_no_runtime_field_and_is_zero() {
         ok(structural(&cx, nat)),
         ClassFormula::Constant(Class::Zero)
     );
-    let ty = Value::type_con(nat, region.run(Vec::new()));
+    let ty = Value::own_type_con(nat, region.run(Vec::new()));
     assert_eq!(ok(class_of(&cx, Locals::closed(), &ty)), Class4::Zero);
 }
 

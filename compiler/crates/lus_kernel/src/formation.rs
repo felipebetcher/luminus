@@ -498,8 +498,8 @@ impl<'f> Walk<'f> {
                     return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
                 };
                 let (whole, ctors) = (decl.class, decl.ctors.clone());
-                let count = store.telescope_len(decl.params) as usize;
-                let arity = count + store.telescope_len(decl.indices) as usize;
+                let count = store.telescope_len(decl.own_params) as usize;
+                let arity = count + store.telescope_len(decl.own_indices) as usize;
                 let Some(params) = args.get(..count).filter(|_| args.len() == arity) else {
                     return self.open(kernel, cx, ty, &normal);
                 };
@@ -537,7 +537,7 @@ impl<'f> Walk<'f> {
                 let kept = remembered;
                 let answer = self.again(kernel, cx, Head::Former(*id), key, |walk, kernel| {
                     for ctor in ctors {
-                        let Some(fields) = kernel.signature.ctor(ctor).map(|decl| decl.fields)
+                        let Some(fields) = kernel.signature.ctor(ctor).map(|decl| decl.own_fields)
                         else {
                             return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
                         };
@@ -1502,12 +1502,12 @@ pub(crate) fn check_former_stored<S: Terms>(
     let Some(decl) = kernel.signature.type_con(id) else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
     };
-    let (params, ctors) = (decl.params, decl.ctors.clone());
+    let (params, ctors) = (decl.own_params, decl.ctors.clone());
     let telescope = Telescope::of_term(Env::new(), params);
     let (cx, vars) = class::open_binders(kernel, &Context::new(), &telescope)?;
     let env = Env::new().extend(&vars);
     for ctor in ctors {
-        let Some(fields) = kernel.signature.ctor(ctor).map(|data| data.fields) else {
+        let Some(fields) = kernel.signature.ctor(ctor).map(|data| data.own_fields) else {
             return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
         };
         let telescope = Telescope::of_term(env.clone(), fields);

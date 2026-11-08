@@ -1299,9 +1299,9 @@ pub fn state_pair<'r>(
             };
             entries.push(("T", Entry::Term(ctx.quote(cell)?, cell_ty)));
         }
-        let part_ty = builtins
-            .type_con(Known::MemoryPart)
-            .map(|part| Value::type_con(part, ctx.cx().region().run(Vec::new())));
+        let part_ty = builtins.type_con(Known::MemoryPart).map(|part| {
+            lus_core::make::type_con_value(ctx.cx(), part, ctx.cx().region().run(Vec::new()))
+        });
         for (name, goal) in goals {
             // The two parts are written before the proof of their sum,
             // which no unknown stands in.

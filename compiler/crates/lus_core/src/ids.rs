@@ -78,7 +78,34 @@ define_id! {
 /// one.
 pub const INNER_BASE: u32 = 1 << 30;
 
+/// Where the ids of the levels of the instances the checker writes begin
+/// (`lang.md` 1.4), named by [`crate::make`] where no level graph is at
+/// hand. Each is a level of the graph once the graph first reads it, with
+/// the constraints of its scheme. A graph never makes this many levels, and
+/// no term the checker keeps names one.
+pub const WRITTEN_BASE: u32 = 1 << 29;
+
 impl LevelId {
+    /// The level of an instance the checker wrote at `index` among those
+    /// named.
+    pub fn written(index: u32) -> LevelId {
+        LevelId::new(WRITTEN_BASE.saturating_add(index))
+    }
+
+    /// The place of a level of an instance the checker wrote among those
+    /// named, for a level that is one.
+    pub fn written_index(self) -> Option<u32> {
+        (self.index() < INNER_BASE)
+            .then(|| self.index().checked_sub(WRITTEN_BASE))
+            .flatten()
+    }
+
+    /// True for a level the graph gives a level of its own once it reads
+    /// it: an inner level, or a level of an instance the checker wrote.
+    pub fn is_named(self) -> bool {
+        self.index() >= WRITTEN_BASE
+    }
+
     /// The inner level at `index` among those named.
     pub fn inner(index: u32) -> LevelId {
         LevelId::new(INNER_BASE.saturating_add(index))

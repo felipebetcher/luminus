@@ -414,7 +414,11 @@ impl<'r> Run<'_, '_, 'r> {
         let decl = self.cx.signature().type_con(unit).ok_or(CoreError::BadId)?;
         let ctor = *decl.ctors.first().ok_or(CoreError::Malformed)?;
         self.step()?;
-        Ok(Some(Value::ctor(ctor, self.cx.region().run(Vec::new()))))
+        Ok(Some(crate::make::ctor_value(
+            self.cx,
+            ctor,
+            self.cx.region().run(Vec::new()),
+        )))
     }
 
     /// The function with an equation in the checker's memory a global is, if
@@ -619,7 +623,7 @@ impl<'r> Run<'_, '_, 'r> {
                     return Err(Stop::Core(CoreError::Malformed));
                 };
                 let ctor = self.cx.signature().ctor(*only).ok_or(CoreError::BadId)?;
-                let fields = self.cx.store().telescope_len(ctor.fields) as usize;
+                let fields = self.cx.store().telescope_len(ctor.own_fields) as usize;
                 Ok((Record::Ctor(*only, args.to_vec()), fields))
             }
             Value::TupleTy(closure, _) => {
@@ -658,7 +662,7 @@ impl<'r> Run<'_, '_, 'r> {
                 let decl = self.cx.signature().ctor(*id).ok_or(CoreError::BadId)?;
                 (
                     Env::empty().extend(self.cx.region(), params.iter().cloned()),
-                    decl.fields,
+                    decl.own_fields,
                 )
             }
             Record::Tuple(ty) => match force(self.cx, ty.get(self.cx, 0)?)? {
@@ -694,7 +698,7 @@ impl<'r> Run<'_, '_, 'r> {
                     .signature()
                     .ctor(*id)
                     .ok_or(CoreError::BadId)?
-                    .fields
+                    .own_fields
             }
             Record::Tuple(ty) => match force(self.cx, ty.get(self.cx, 0)?)? {
                 Value::TupleTy(closure, _) => closure.telescope,
@@ -937,7 +941,7 @@ impl<'r> Run<'_, '_, 'r> {
                 Ok(match record {
                     Record::Ctor(id, mut params) => {
                         params.extend(values);
-                        Value::ctor(id, self.cx.region().run(params))
+                        crate::make::ctor_value(self.cx, id, self.cx.region().run(params))
                     }
                     Record::Tuple(ty) => Value::Tuple(ty, self.cx.region().run(values)),
                 })
@@ -1120,7 +1124,11 @@ impl<'r> Run<'_, '_, 'r> {
         let telescope = match self.node(cell, path)? {
             Content::Fields(Record::Ctor(id, _), _) => {
                 let id = *id;
-                self.cx.signature().ctor(id).ok_or(CoreError::BadId)?.fields
+                self.cx
+                    .signature()
+                    .ctor(id)
+                    .ok_or(CoreError::BadId)?
+                    .own_fields
             }
             Content::Fields(Record::Tuple(ty), _) => {
                 let ty = *ty;
@@ -1319,7 +1327,11 @@ impl<'r> Run<'_, '_, 'r> {
         );
         let mut args = params.to_vec();
         args.push(tuple);
-        Ok(Value::ctor(ctor, self.cx.region().run(args)))
+        Ok(crate::make::ctor_value(
+            self.cx,
+            ctor,
+            self.cx.region().run(args),
+        ))
     }
 
     /// `Array(elem, count)`.
@@ -1388,7 +1400,7 @@ impl<'r> Run<'_, '_, 'r> {
         {
             return Err(Stop::Stuck(Stuck::Owes(id)));
         }
-        let head = eval::global_value(self.cx, at_cell, crate::value::Levels::empty())?;
+        let head = crate::make::global_value(self.cx, at_cell)?;
         let element = Value::Nat(self.cx.region().nat(BigUint::from(element)));
         let cell = eval::apply(
             self.cx,
@@ -1413,7 +1425,7 @@ impl<'r> Run<'_, '_, 'r> {
             .global(Known::MemoryAtOffset)
             .ok_or(CoreError::Malformed)?;
         let (elem, length) = (self.argument(args, 0)?, self.argument(args, 1)?);
-        let head = eval::global_value(self.cx, at_offset, crate::value::Levels::empty())?;
+        let head = crate::make::global_value(self.cx, at_offset)?;
         let parts = vec![
             elem,
             length,
@@ -1597,9 +1609,9 @@ impl<'r> Run<'_, '_, 'r> {
         ) else {
             return Err(Stop::Core(CoreError::Malformed));
         };
-        let mut list = Value::ctor(nil, self.cx.region().run([elem]));
+        let mut list = crate::make::ctor_value(self.cx, nil, self.cx.region().run([elem]));
         for item in items.into_iter().rev() {
-            list = Value::ctor(cons, self.cx.region().run([elem, item, list]));
+            list = crate::make::ctor_value(self.cx, cons, self.cx.region().run([elem, item, list]));
         }
         Ok(list)
     }

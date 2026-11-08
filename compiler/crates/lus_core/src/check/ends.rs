@@ -471,7 +471,7 @@ fn is_record(store: &TermStore, term: TermId) -> bool {
 fn params_of(store: &TermStore, signature: &Signature, ctor: Option<CtorId>) -> usize {
     ctor.and_then(|ctor| signature.ctor(ctor))
         .and_then(|decl| signature.type_con(decl.type_con))
-        .map_or(0, |owner| store.telescope_len(owner.params) as usize)
+        .map_or(0, |owner| store.telescope_len(owner.own_params) as usize)
 }
 
 /// Whether the argument at `place` of a constructor applied to `params`
@@ -579,8 +579,8 @@ pub fn held_field(
                 };
                 let decl = signature.ctor(ctor)?;
                 let owner = signature.type_con(decl.type_con)?;
-                let params = store.telescope_len(owner.params) as usize;
-                let fields = store.telescope_len(decl.fields) as usize;
+                let params = store.telescope_len(owner.own_params) as usize;
+                let fields = store.telescope_len(decl.own_fields) as usize;
                 let args = store.terms(args);
                 if args.len() != params.saturating_add(fields) {
                     return None;
@@ -763,11 +763,15 @@ pub fn fill_code_only<'r>(
 ) -> Result<(), CoreError> {
     for &id in group {
         let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
-        let (params, ctors) = (decl.params, decl.ctors.clone());
+        let (params, ctors) = (decl.own_params, decl.ctors.clone());
         let mut types = Vec::new();
         let env = open_types(cx, params, Env::empty(), &mut types)?;
         for ctor in ctors {
-            let fields = cx.signature().ctor(ctor).ok_or(CoreError::BadId)?.fields;
+            let fields = cx
+                .signature()
+                .ctor(ctor)
+                .ok_or(CoreError::BadId)?
+                .own_fields;
             let mut inner = types.clone();
             open_types(cx, fields, env, &mut inner)?;
             let lookup = |level: Lvl| inner.get(level.0 as usize).cloned();

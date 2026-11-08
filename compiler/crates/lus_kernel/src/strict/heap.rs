@@ -280,7 +280,7 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
             decl.ctors.iter().copied().find(|ctor| {
                 signature
                     .ctor(*ctor)
-                    .is_some_and(|data| self.kernel.store.telescope_len(data.fields) == 1)
+                    .is_some_and(|data| self.kernel.store.telescope_len(data.own_fields) == 1)
             })
         });
         let Some(some) = some else {

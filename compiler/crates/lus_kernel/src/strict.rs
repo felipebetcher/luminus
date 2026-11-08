@@ -684,8 +684,8 @@ fn ctor_telescope<S: Terms>(
     };
     Ok(Telescope {
         env: Env::new(),
-        id: owner.params,
-        rest: Some(decl.fields),
+        id: owner.own_params,
+        rest: Some(decl.own_fields),
         implicit_first: true,
         made: None,
     })
@@ -1980,7 +1980,7 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
         let &[only] = decl.ctors.as_slice() else {
             return None;
         };
-        let fields = self.kernel.signature.ctor(only)?.fields;
+        let fields = self.kernel.signature.ctor(only)?.own_fields;
         (self.kernel.store.telescope_len(fields) == 0).then_some(only)
     }
 
@@ -2195,7 +2195,7 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
             .kernel
             .signature
             .ctor(ctor)
-            .and_then(|decl| store.telescope(decl.fields))
+            .and_then(|decl| store.telescope(decl.own_fields))
         else {
             return Err(self.malformed(self.at));
         };

@@ -799,7 +799,7 @@ fn an_id_the_signature_does_not_hold_is_an_error_and_not_a_panic() {
     let region = Region::new();
     let mut cx = Cx::empty(&region);
     let mut levels = LevelGraph::new();
-    let former = Value::type_con(TypeConId::new(0), region.run(Vec::new()));
+    let former = Value::own_type_con(TypeConId::new(0), region.run(Vec::new()));
     assert_eq!(
         no_size(&mut cx, &mut levels, Lvl(0), &former, &[], &[]).err(),
         Some(CoreError::BadId)
@@ -1273,7 +1273,7 @@ fn a_meta_in_the_type_is_refused_where_the_subject_has_a_shape() {
     let nat = f.p.nat;
     let (mut cx, mut levels, values) = settle(&region, f.p.b, &[hypothesis, head], 0);
     let (hypothesis, head) = (at(&values, 0), at(&values, 1));
-    let ty = Value::type_con(nat, region.run(Vec::new()));
+    let ty = Value::own_type_con(nat, region.run(Vec::new()));
     let meta = cx.metas_mut().fresh(ty, MetaMode::Erased, Origin::CHECKER);
     let unknown = Value::Flex(meta, Spine::new());
     let ty = ok(apply(&cx, head, region.run([unknown])));

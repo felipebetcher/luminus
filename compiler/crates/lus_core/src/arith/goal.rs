@@ -252,7 +252,7 @@ pub fn natural_at_most<'r>(
             else {
                 return Ok(None);
             };
-            let after = Value::ctor(successor, cx.region().run(vec![left]));
+            let after = crate::make::ctor_value(cx, successor, cx.region().run(vec![left]));
             Some((after, right))
         }
         _ => None,
@@ -378,7 +378,7 @@ fn entry<'r>(cx: &Cx<'r>, at: &Head<'r>, negated: bool) -> Result<Option<Entry<'
     let number = |known: Option<Known>| {
         known
             .and_then(|known| builtins.type_con(known))
-            .map(|id| Value::type_con(id, cx.region().run(Vec::new())))
+            .map(|id| crate::make::type_con_value(cx, id, cx.region().run(Vec::new())))
     };
     let (id, args) = match at {
         Head::Order(order, left, right) => {

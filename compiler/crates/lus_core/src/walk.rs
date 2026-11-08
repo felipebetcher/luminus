@@ -186,10 +186,11 @@ pub(crate) trait Rules<'r>: Sized {
         Ok(None)
     }
 
-    /// A `type` every field of which went on, at its parameters.
+    /// A `type` every field of which went on, at its parameters, at the
+    /// levels of the mention (`lang.md` 1.4).
     fn formed(
         _walk: &mut Walk<'_, 'r, Self>,
-        _id: TypeConId,
+        _id: (TypeConId, crate::value::Levels<'r>),
         _given: &[Value<'r>],
         _rec: u32,
     ) -> Result<Self::Answer, CoreError> {
@@ -545,7 +546,7 @@ impl<'a, 'r, R: Rules<'r>> Walk<'a, 'r, R> {
             Value::Sort(..) => Ok(R::neutral()),
             Value::Array(parts) => self.array(&parts.0, &parts.1, next),
             Value::TupleTy(closure, _) => self.tuple(closure, next),
-            Value::TypeCon(id, args, ..) => self.former(*id, args, forced, next),
+            Value::TypeCon(id, args, levels) => self.former((*id, *levels), args, forced, next),
             Value::Pi(closure, _) => match R::function(self, &forced, next)? {
                 Some(answer) => Ok(answer),
                 None => self.function(closure, next),
@@ -780,7 +781,7 @@ impl<'a, 'r, R: Rules<'r>> Walk<'a, 'r, R> {
     /// then what the judgment says of the whole.
     fn former(
         &mut self,
-        id: TypeConId,
+        (id, levels): (TypeConId, crate::value::Levels<'r>),
         args: &[Value<'r>],
         whole: Value<'r>,
         rec: u32,
@@ -789,7 +790,7 @@ impl<'a, 'r, R: Rules<'r>> Walk<'a, 'r, R> {
             return Ok(answer);
         }
         let decl = self.cx.signature().type_con(id).ok_or(CoreError::BadId)?;
-        let params = self.cx.store().telescope_len(decl.params) as usize;
+        let params = self.cx.store().telescope_len(decl.own_params) as usize;
         let ctors = decl.ctors.clone();
         let Some(given) = args.get(..params) else {
             return R::leaf(self, whole, rec);
@@ -823,21 +824,17 @@ impl<'a, 'r, R: Rules<'r>> Walk<'a, 'r, R> {
             forced,
         });
         for ctor in ctors {
-            let fields = self
-                .cx
-                .signature()
-                .ctor(ctor)
-                .ok_or(CoreError::BadId)?
-                .fields;
-            let fields = self.cx.store().telescope(fields);
+            // The fields at the levels of the mention (`lang.md` 1.4).
+            let read = crate::eval::read_ctor(self.cx, ctor, levels)?;
+            let fields = self.cx.store().telescope(read.fields);
             let fields = fields.ok_or(CoreError::BadId)?.to_vec();
-            let env = Env::empty().extend(self.cx.region(), given.iter().cloned());
+            let env = read.env.extend(self.cx.region(), given.iter().cloned());
             if let Some(answer) = self.fields(&fields, env, Some(ctor), rec)? {
                 self.formers.pop();
                 return Ok(answer);
             }
         }
-        let answer = R::formed(self, id, &given, rec)?;
+        let answer = R::formed(self, (id, levels), &given, rec)?;
         self.formers.pop();
         if let Some(key) = key
             && R::goes_on(self, &answer)
@@ -974,7 +971,7 @@ impl<'a, 'r, R: Rules<'r>> Walk<'a, 'r, R> {
             SelfAt::All => vec![true; given.len()],
             SelfAt::Types => {
                 let decl = self.cx.signature().type_con(id).ok_or(CoreError::BadId)?;
-                let binders = self.cx.store().telescope(decl.params);
+                let binders = self.cx.store().telescope(decl.own_params);
                 let binders = binders.ok_or(CoreError::BadId)?;
                 binders
                     .iter()

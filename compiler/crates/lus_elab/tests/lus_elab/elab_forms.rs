@@ -1209,7 +1209,7 @@ fn field_roles(text: &str) -> Vec<Vec<Role>> {
                     .cx()
                     .signature()
                     .ctor(*ctor)
-                    .and_then(|one| ctx.cx().store().telescope(one.fields))
+                    .and_then(|one| ctx.cx().store().telescope(one.own_fields))
                 else {
                     continue;
                 };

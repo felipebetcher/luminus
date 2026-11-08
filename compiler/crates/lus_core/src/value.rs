@@ -123,14 +123,16 @@ impl fmt::Debug for Bits {
 }
 
 impl<'r> Value<'r> {
-    /// The former `id` applied to `args`, as the checker writes it: with no
-    /// instance (`lang.md` 1.4).
-    pub fn type_con(id: TypeConId, args: Args<'r>) -> Value<'r> {
+    /// The former `id` applied to `args` with no instance: at the levels of
+    /// its own statement (`lang.md` 1.4). A mention from another statement
+    /// is made by `crate::make::type_con_value`.
+    pub fn own_type_con(id: TypeConId, args: Args<'r>) -> Value<'r> {
         Value::TypeCon(id, args, Levels::empty())
     }
 
-    /// The constructor `id` applied to `args`, with no instance.
-    pub fn ctor(id: CtorId, args: Args<'r>) -> Value<'r> {
+    /// The constructor `id` applied to `args` with no instance, as
+    /// [`Value::own_type_con`].
+    pub fn own_ctor(id: CtorId, args: Args<'r>) -> Value<'r> {
         Value::Ctor(id, args, Levels::empty())
     }
 
@@ -207,6 +209,19 @@ impl<'r> Value<'r> {
         match self {
             Value::Rigid(Head::Global(id, ..), spine) => Some((*id, spine)),
             Value::Unfold(UnfoldHead::Global(id, ..), spine, _) => Some((*id, spine)),
+            _ => None,
+        }
+    }
+
+    /// The levels of the instance a global stands at, glued or not.
+    ///
+    /// # Cost
+    ///
+    /// Constant.
+    pub fn global_levels(&self) -> Option<Levels<'r>> {
+        match self {
+            Value::Rigid(Head::Global(_, levels), _) => Some(*levels),
+            Value::Unfold(UnfoldHead::Global(_, levels), _, _) => Some(*levels),
             _ => None,
         }
     }
@@ -540,13 +555,13 @@ impl Former {
     /// # Cost
     ///
     /// Constant: it builds the value of one call from the shared arguments.
-    pub fn applied<'r>(self, args: Args<'r>) -> Value<'r> {
+    pub fn applied<'r>(self, cx: &crate::eval::Cx<'r>, args: Args<'r>) -> Value<'r> {
         match self {
             Former::Global(id) => Value::Rigid(
-                Head::Global(id, crate::region::Thin::empty()),
+                Head::Global(id, crate::make::levels(cx, crate::make::Owner::Global(id))),
                 Spine::one(Elim::App(args)),
             ),
-            Former::Type(id) => Value::type_con(id, args),
+            Former::Type(id) => crate::make::type_con_value(cx, id, args),
         }
     }
 }

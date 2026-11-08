@@ -215,11 +215,18 @@ pub struct TypeConDecl {
     /// The name, for printing only.
     pub name: Name,
     /// The parameters: the same variable in every constructor's result.
-    pub params: TelescopeId,
+    ///
+    /// This and the other terms of a declaration stand at the levels of its
+    /// own statement (`lang.md` 1.4). A reading at a mention takes them
+    /// through [`crate::eval::read_former`] and [`crate::eval::read_ctor`],
+    /// which rename those levels to the mention's. As written they serve the
+    /// check of the declaration itself, and what reads them without
+    /// evaluating them at a mention: a count, a name, a walk of the store.
+    pub own_params: TelescopeId,
     /// The indices, under the parameters.
-    pub indices: TelescopeId,
+    pub own_indices: TelescopeId,
     /// The universe level of the type.
-    pub level: LevelId,
+    pub own_level: LevelId,
     /// The class written in front of `type`, when one was. With none, the
     /// class comes from the fields of the constructors (`lang.md` 2.4). A
     /// `proposition type` writes `ghost` here and sets `claim`.
@@ -250,10 +257,12 @@ pub struct CtorDecl {
     pub name: Name,
     /// The type it belongs to.
     pub type_con: TypeConId,
-    /// Its fields, under the parameters of the type.
-    pub fields: TelescopeId,
-    /// The indices of its result, under the parameters and the fields.
-    pub result_indices: Range<TermId>,
+    /// Its fields, under the parameters of the type, as written (see
+    /// [`TypeConDecl::own_params`]).
+    pub own_fields: TelescopeId,
+    /// The indices of its result, under the parameters and the fields, as
+    /// written.
+    pub own_result_indices: Range<TermId>,
     /// Its position in the type. `add_ctor` sets this from the position, so a
     /// caller need not count.
     pub number: u32,
@@ -1734,8 +1743,8 @@ impl Signature {
         if id.index() < self.watch.type_cons {
             self.undo.push(Undo::TypeCon(id, decl.clone()));
         }
-        decl.params = params;
-        decl.indices = indices;
+        decl.own_params = params;
+        decl.own_indices = indices;
         self.forget_class_formulas();
         Ok(())
     }
@@ -1761,7 +1770,7 @@ impl Signature {
         if id.index() < self.watch.type_cons {
             self.undo.push(Undo::TypeCon(id, decl.clone()));
         }
-        decl.level = level;
+        decl.own_level = level;
         Ok(())
     }
 
@@ -1861,8 +1870,8 @@ impl Signature {
         if id.index() < self.watch.ctors {
             self.undo.push(Undo::Ctor(id, *decl));
         }
-        decl.fields = fields;
-        decl.result_indices = result_indices;
+        decl.own_fields = fields;
+        decl.own_result_indices = result_indices;
         self.forget_class_formulas();
         Ok(())
     }
@@ -2010,12 +2019,12 @@ impl Signature {
             cell.value = tail.term(store, cell.value)?;
         }
         for decl in &mut self.type_cons {
-            decl.params = tail.telescope(store, decl.params)?;
-            decl.indices = tail.telescope(store, decl.indices)?;
+            decl.own_params = tail.telescope(store, decl.own_params)?;
+            decl.own_indices = tail.telescope(store, decl.own_indices)?;
         }
         for decl in &mut self.ctors {
-            decl.fields = tail.telescope(store, decl.fields)?;
-            decl.result_indices = tail.list(store, decl.result_indices, 0)?;
+            decl.own_fields = tail.telescope(store, decl.own_fields)?;
+            decl.own_result_indices = tail.list(store, decl.own_result_indices, 0)?;
         }
         let mut equations = self.builtins.equations;
         for decided in equations.slots_mut() {
@@ -2227,24 +2236,14 @@ impl Signature {
         self.marks_of(id).and_then(|marks| marks.scheme.as_ref())
     }
 
-    /// The scheme of `id` when a mention of it writes an instance: a
-    /// definition polymorphic in its levels (`lang.md` 1.4).
-    pub fn instance_scheme(&self, id: GlobalId) -> Option<&crate::instance::Scheme> {
-        self.scheme(id)
-            .filter(|scheme| scheme.mention == crate::instance::Mention::Instance)
-    }
-
-    /// The scheme of `id` when each typing of a mention of it gives its own
-    /// levels new ones: an `external`, the name of a `type`, or a name of
-    /// the library the checker knows (`lang.md` 1.4).
-    pub fn mention_scheme(&self, id: GlobalId) -> Option<&crate::instance::Scheme> {
-        self.scheme(id)
-            .filter(|scheme| scheme.mention == crate::instance::Mention::Fresh)
-    }
-
     /// Keeps the scheme of a type former, which its constructors share: the
     /// scheme of `global`, the global of its statement.
-    pub fn set_former_scheme(&mut self, id: TypeConId, global: GlobalId, scheme: crate::instance::Scheme) {
+    pub fn set_former_scheme(
+        &mut self,
+        id: TypeConId,
+        global: GlobalId,
+        scheme: crate::instance::Scheme,
+    ) {
         self.formers.insert(id, (global, scheme));
     }
 
@@ -2347,8 +2346,8 @@ lus_image::image_struct!(Compile { inline, cold });
 lus_image::image_struct!(CtorDecl {
     name,
     type_con,
-    fields,
-    result_indices,
+    own_fields,
+    own_result_indices,
     number,
     visible
 });
@@ -2363,9 +2362,9 @@ lus_image::image_struct!(GlobalDecl {
 lus_image::image_struct!(StaticCell { ty, value, access });
 lus_image::image_struct!(TypeConDecl {
     name,
-    params,
-    indices,
-    level,
+    own_params,
+    own_indices,
+    own_level,
     class,
     ctors,
     tagged,
@@ -2390,9 +2389,9 @@ mod tests {
         let empty = store.add_telescope(&[]);
         signature.add_type_con(TypeConDecl {
             name: Name(name),
-            params: empty,
-            indices: empty,
-            level: LevelId::new(0),
+            own_params: empty,
+            own_indices: empty,
+            own_level: LevelId::new(0),
             class: None,
             claim: false,
             ctors: Vec::new(),
@@ -2404,8 +2403,8 @@ mod tests {
         CtorDecl {
             name: Name(name),
             type_con,
-            fields: store.add_telescope(&[]),
-            result_indices: Range::empty(),
+            own_fields: store.add_telescope(&[]),
+            own_result_indices: Range::empty(),
             // A wrong number on purpose: `add_ctor` sets the right one.
             number: 99,
             visible: Visible::Everywhere,
@@ -2810,11 +2809,11 @@ mod tests {
             Ok(())
         );
         let decl = signature.type_con(nat);
-        assert_eq!(decl.map(|d| d.params), Some(params));
-        assert_eq!(decl.map(|d| d.indices), Some(indices));
+        assert_eq!(decl.map(|d| d.own_params), Some(params));
+        assert_eq!(decl.map(|d| d.own_indices), Some(indices));
         // The name, the level and the constructors are what they were.
         assert_eq!(decl.map(|d| d.name), Some(Name(1)));
-        assert_eq!(decl.map(|d| d.level), Some(LevelId::new(0)));
+        assert_eq!(decl.map(|d| d.own_level), Some(LevelId::new(0)));
         assert_eq!(
             decl.map(|d| d.ctors.clone()),
             Some(ctor.into_iter().collect())

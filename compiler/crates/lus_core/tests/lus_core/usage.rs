@@ -40,7 +40,7 @@ fn var(b: &mut Builder, ix: u32, origin: u32) -> TermId {
 }
 
 fn global_at(b: &mut Builder, id: GlobalId, origin: u32) -> TermId {
-    b.add_at(Term::global(id), Origin(origin))
+    b.add_at(Term::own_global(id), Origin(origin))
 }
 
 fn app_at(b: &mut Builder, origin: u32, fun: TermId, args: &[TermId]) -> TermId {
@@ -712,7 +712,7 @@ fn an_owned_field_that_no_path_reaches_is_refused_at_the_binder() {
             Some(Term::TypeCon(id, ..)) => id,
             _ => panic!("the fixture holds `Pair` as a type former"),
         };
-        s.b.add_at(Term::type_con(id), Origin(10))
+        s.b.add_at(Term::own_type_con(id), Origin(10))
     };
     let pair = s.b.written(Written::None, "t", ty);
     let base = var(&mut s.b, 0, 2);
@@ -992,7 +992,7 @@ fn branches_that_disagree_on_an_owned_name_are_refused_where_it_is_not_used() {
     let taken = var(&mut s.b, 1, 2);
     let head = s.b.ctor(s.some);
     let used = app_at(&mut s.b, 20, head, &[taken]);
-    let dropped = s.b.add_at(Term::ctor(s.none), Origin(21));
+    let dropped = s.b.add_at(Term::own_ctor(s.none), Origin(21));
     let scrutinee = var(&mut s.b, 0, 3);
     let body = match_at(
         &mut s.b,
@@ -1050,11 +1050,11 @@ fn an_underscore_catch_all_on_an_owned_scrutinee_never_uses_it() {
             Some(Term::TypeCon(id, ..)) => id,
             _ => panic!("the fixture holds `Opt` as a type former"),
         };
-        s.b.add_at(Term::type_con(id), Origin(10))
+        s.b.add_at(Term::own_type_con(id), Origin(10))
     };
     let opt = s.b.written(Written::None, "o", ty);
     let scrutinee = var(&mut s.b, 0, 2);
-    let default = s.b.add_at(Term::ctor(s.none), Origin(21));
+    let default = s.b.add_at(Term::own_ctor(s.none), Origin(21));
     let body = match_at(
         &mut s.b,
         30,
@@ -1080,7 +1080,7 @@ fn an_underscore_catch_all_on_a_copyable_scrutinee_is_no_error() {
     let ty = s.maybe_of(num);
     let opt = s.b.written(Written::None, "o", ty);
     let scrutinee = var(&mut s.b, 0, 2);
-    let default = s.b.add_at(Term::ctor(s.nothing), Origin(21));
+    let default = s.b.add_at(Term::own_ctor(s.nothing), Origin(21));
     let body = match_at(
         &mut s.b,
         30,
@@ -4032,7 +4032,7 @@ fn record_with_an_erased_field(s: &mut Setup) -> Binder {
     let spec = s.b.written(Written::Ghost, "spec", num);
     let id = s.b.declare_type("Rec", &[], &[]);
     s.b.declare_ctor(id, "mk", &[tag, spec], &[]);
-    let ty = s.b.add_at(Term::type_con(id), Origin(10));
+    let ty = s.b.add_at(Term::own_type_con(id), Origin(10));
     s.b.written(Written::None, "r", ty)
 }
 
@@ -4445,7 +4445,7 @@ fn a_path_into_a_value_held_tracked_follows_the_table() {
             let Some(Term::TypeCon(id, ..)) = t.b.store.term(t.entry_ty) else {
                 panic!("the fixture holds `Entry` as a former");
             };
-            t.b.add_at(Term::type_con(id), Origin(1))
+            t.b.add_at(Term::own_type_con(id), Origin(1))
         },
         ..entry
     };

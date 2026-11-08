@@ -263,24 +263,28 @@ fn by_computation<'r>(
     else {
         return Ok(None);
     };
-    let head = crate::eval::global_value(cx, filled, crate::value::Levels::empty())?;
+    let head = crate::make::global_value(cx, filled)?;
     let goal = crate::eval::apply(cx, head, cx.region().run([*ty, *value]))?;
     let Value::TypeCon(id, args, ..) = force_at(cx, goal, 0)? else {
         return Ok(None);
     };
     let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
-    let params = cx.store().telescope_len(decl.params) as usize;
+    let params = cx.store().telescope_len(decl.own_params) as usize;
     let [ctor] = decl.ctors.as_slice() else {
         return Ok(None);
     };
-    let fields = cx.signature().ctor(*ctor).map(|decl| decl.fields);
+    let fields = cx.signature().ctor(*ctor).map(|decl| decl.own_fields);
     let empty = fields.is_some_and(|fields| cx.store().telescope_len(fields) == 0);
-    let indices = cx.store().telescope_len(decl.indices);
+    let indices = cx.store().telescope_len(decl.own_indices);
     if !empty || indices != 0 {
         return Ok(None);
     }
     let given = args.get(..params).unwrap_or(&[]).to_vec();
-    Ok(Some(Value::ctor(*ctor, cx.region().run(given))))
+    Ok(Some(crate::make::ctor_value(
+        cx,
+        *ctor,
+        cx.region().run(given),
+    )))
 }
 
 /// Whether a type that stands under `locals` holds an array at any depth,
@@ -385,7 +389,7 @@ impl<'r> Types<'_, 'r> {
                 let binders = binders.ok_or(CoreError::BadId)?.to_vec();
                 self.fields(cx, &binders, closure.env, next)
             }
-            Value::TypeCon(id, args, ..) => {
+            Value::TypeCon(id, args, levels) => {
                 // The former met again at the same arguments adds nothing
                 // to what its fields hold. At other arguments it is another
                 // type, read no further here: nothing is decided of it.
@@ -402,19 +406,20 @@ impl<'r> Types<'_, 'r> {
                     return Ok(if same { Some(false) } else { None });
                 }
                 let decl = cx.signature().type_con(*id).ok_or(CoreError::BadId)?;
-                let params = cx.store().telescope_len(decl.params) as usize;
+                let params = cx.store().telescope_len(decl.own_params) as usize;
                 let ctors = decl.ctors.clone();
                 let Some(given) = args.get(..params) else {
                     return Ok(None);
                 };
-                let env = Env::empty().extend(cx.region(), given.iter().cloned());
+                let env = crate::eval::former_env(cx, *id, *levels)
+                    .extend(cx.region(), given.iter().cloned());
                 self.formers.push((*id, args.to_vec()));
                 let mut found = Some(false);
                 for ctor in &ctors {
                     let fields = cx
                         .signature()
                         .ctor(*ctor)
-                        .and_then(|decl| cx.store().telescope(decl.fields))
+                        .and_then(|decl| cx.store().telescope(decl.own_fields))
                         .ok_or(CoreError::BadId)?
                         .to_vec();
                     match self.fields(cx, &fields, env, next)? {
@@ -595,16 +600,16 @@ pub fn in_hand<'r>(
                 let binders = cx.store().telescope(closure.telescope);
                 (binders.ok_or(CoreError::BadId)?.to_vec(), closure.env)
             }
-            Value::TypeCon(id, args, ..) => {
+            Value::TypeCon(id, args, levels) => {
                 let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
-                let params = cx.store().telescope_len(decl.params) as usize;
+                let params = cx.store().telescope_len(decl.own_params) as usize;
                 let [ctor] = decl.ctors.as_slice() else {
                     return Ok(false);
                 };
                 let fields = cx
                     .signature()
                     .ctor(*ctor)
-                    .and_then(|decl| cx.store().telescope(decl.fields))
+                    .and_then(|decl| cx.store().telescope(decl.own_fields))
                     .ok_or(CoreError::BadId)?
                     .to_vec();
                 let Some(given) = args.get(..params) else {
@@ -612,7 +617,8 @@ pub fn in_hand<'r>(
                 };
                 (
                     fields,
-                    Env::empty().extend(cx.region(), given.iter().cloned()),
+                    crate::eval::former_env(cx, id, levels)
+                        .extend(cx.region(), given.iter().cloned()),
                 )
             }
             _ => return Ok(false),
@@ -686,19 +692,20 @@ pub fn in_hand_typed<'r>(
             let binders = binders.ok_or(CoreError::BadId)?.to_vec();
             (binders, closure.env, fields.to_vec())
         }
-        (Value::Ctor(id, args, ..), Value::TypeCon(former, given, ..)) => {
+        (Value::Ctor(id, args, ..), Value::TypeCon(former, given, levels)) => {
             let decl = cx.signature().ctor(id).ok_or(CoreError::BadId)?;
             if decl.type_con != former {
                 return Ok(false);
             }
             let declared = cx.signature().type_con(former).ok_or(CoreError::BadId)?;
-            let params = cx.store().telescope_len(declared.params) as usize;
-            let binders = cx.store().telescope(decl.fields);
+            let params = cx.store().telescope_len(declared.own_params) as usize;
+            let binders = cx.store().telescope(decl.own_fields);
             let binders = binders.ok_or(CoreError::BadId)?.to_vec();
             let (Some(given), Some(fields)) = (given.get(..params), args.get(params..)) else {
                 return Ok(false);
             };
-            let env = Env::empty().extend(cx.region(), given.iter().cloned());
+            let env = crate::eval::former_env(cx, former, levels)
+                .extend(cx.region(), given.iter().cloned());
             (binders, env, fields.to_vec())
         }
         _ => return Ok(false),
@@ -876,23 +883,33 @@ impl Steps {
         })
     }
 
-    fn call<'r>(region: &'r Region, id: GlobalId, args: Vec<Value<'r>>) -> Value<'r> {
+    /// A new mention of `id` applied to `args` (`lang.md` 1.4).
+    fn call<'r>(cx: &Cx<'r>, id: GlobalId, args: Vec<Value<'r>>) -> Value<'r> {
+        let levels = crate::make::levels(cx, crate::make::Owner::Global(id));
+        Steps::call_at(cx.region(), (id, levels), args)
+    }
+
+    /// The mention `id` at `levels` applied to `args`.
+    fn call_at<'r>(
+        region: &'r Region,
+        (id, levels): (GlobalId, crate::value::Levels<'r>),
+        args: Vec<Value<'r>>,
+    ) -> Value<'r> {
         Value::Rigid(
-            Head::Global(id, crate::region::Thin::empty()),
+            Head::Global(id, levels),
             Spine::one(Elim::App(region.run(args))),
         )
     }
 
     /// `.Unit`, the proof where nothing is asked.
-    fn unit<'r>(&self, region: &'r Region) -> Value<'r> {
-        Value::ctor(self.unit, region.run(Vec::new()))
+    fn unit<'r>(&self, cx: &Cx<'r>) -> Value<'r> {
+        crate::make::ctor_value(cx, self.unit, cx.region().run(Vec::new()))
     }
 
     /// `has_array(layout(ty))`, which computes where it is forced.
     fn has_array<'r>(&self, cx: &Cx<'r>, ty: &Value<'r>) -> Result<Value<'r>, CoreError> {
-        let layout = Steps::call(cx.region(), self.layout, vec![*ty]);
-        let has_array =
-            crate::eval::global_value(cx, self.has_array, crate::value::Levels::empty())?;
+        let layout = Steps::call(cx, self.layout, vec![*ty]);
+        let has_array = crate::make::global_value(cx, self.has_array)?;
         crate::eval::apply(cx, has_array, cx.region().run([layout]))
     }
 }
@@ -1015,10 +1032,11 @@ impl<'r> Read<'_, 'r> {
         else {
             return Ok(None);
         };
-        let goal = Value::type_con(
+        let goal = crate::make::type_con_value(
+            self.cx,
             eq,
             self.cx.region().run(vec![
-                Value::type_con(bool_type, self.cx.region().run(Vec::new())),
+                crate::make::type_con_value(self.cx, bool_type, self.cx.region().run(Vec::new())),
                 has_array,
                 answer,
             ]),
@@ -1028,13 +1046,9 @@ impl<'r> Read<'_, 'r> {
 
     /// The proof of `Filled(ty, value)` where the type holds no array.
     fn every(&mut self, ty: &Value<'r>, value: &Value<'r>) -> Result<Option<Value<'r>>, CoreError> {
-        Ok(self.no_array(ty)?.map(|none| {
-            Steps::call(
-                self.cx.region(),
-                self.steps.no_array,
-                vec![*ty, *value, none],
-            )
-        }))
+        Ok(self
+            .no_array(ty)?
+            .map(|none| Steps::call(self.cx, self.steps.no_array, vec![*ty, *value, none])))
     }
 
     fn class(&self, ty: &Value<'r>) -> Result<Class4, CoreError> {
@@ -1072,7 +1086,7 @@ impl<'r> Read<'_, 'r> {
             rec,
         )?;
         if in_hand {
-            let held = Steps::call(self.cx.region(), self.steps.held, vec![*ty, *value]);
+            let held = Steps::call(self.cx, self.steps.held, vec![*ty, *value]);
             return Ok(Ok(held));
         }
         if holds.is_none() {
@@ -1091,7 +1105,7 @@ impl<'r> Read<'_, 'r> {
             let (items, index, in_bounds) = (*items, *index, *in_bounds);
             return Ok(match self.items(ty, items, next)? {
                 Ok(all) => Ok(Steps::call(
-                    self.cx.region(),
+                    self.cx,
                     filled_nth,
                     vec![*ty, items, index, in_bounds, all],
                 )),
@@ -1150,17 +1164,17 @@ impl<'r> Read<'_, 'r> {
                 }
                 self.fields(&binders, closure.env, &values, next)
             }
-            Value::TypeCon(id, args, ..) => {
+            Value::TypeCon(id, args, levels) => {
                 let Value::Ctor(ctor, values, ..) = force_at(self.cx, *value, rec)? else {
                     return unwritten(self);
                 };
                 let decl = self.cx.signature().type_con(*id).ok_or(CoreError::BadId)?;
-                let params = self.cx.store().telescope_len(decl.params) as usize;
+                let params = self.cx.store().telescope_len(decl.own_params) as usize;
                 let fields = self
                     .cx
                     .signature()
                     .ctor(ctor)
-                    .and_then(|decl| self.cx.store().telescope(decl.fields))
+                    .and_then(|decl| self.cx.store().telescope(decl.own_fields))
                     .ok_or(CoreError::BadId)?
                     .to_vec();
                 let (Some(given), Some(values)) = (args.get(..params), values.get(params..)) else {
@@ -1169,7 +1183,8 @@ impl<'r> Read<'_, 'r> {
                 if values.len() != fields.len() {
                     return unwritten(self);
                 }
-                let env = Env::empty().extend(self.cx.region(), given.iter().cloned());
+                let env = crate::eval::former_env(self.cx, *id, *levels)
+                    .extend(self.cx.region(), given.iter().cloned());
                 self.fields(&fields, env, values, next)
             }
             _ => unwritten(self),
@@ -1228,10 +1243,11 @@ impl<'r> Read<'_, 'r> {
         else {
             return Err(CoreError::BadId);
         };
-        let mut proof = self.steps.unit(self.cx.region());
-        let mut tail_type = Value::type_con(unit_type, self.cx.region().run(Vec::new()));
+        let mut proof = self.steps.unit(self.cx);
+        let mut tail_type =
+            crate::make::type_con_value(self.cx, unit_type, self.cx.region().run(Vec::new()));
         for (name, ty, value, here) in proved.into_iter().rev() {
-            let said = Steps::call(self.cx.region(), self.steps.filled, vec![ty, value]);
+            let said = Steps::call(self.cx, self.steps.filled, vec![ty, value]);
             let head = quote(self.cx, Lvl(depth), &said, QuoteMode::Folded)?;
             let tail = quote(self.cx, Lvl(depth + 1), &tail_type, QuoteMode::Folded)?;
             let binders = [
@@ -1318,8 +1334,12 @@ impl<'r> Read<'_, 'r> {
                         let (lemma, elem, left, right) = (self.steps.append, *elem, *left, *right);
                         list = right;
                         array = None;
+                        let mention = (
+                            lemma,
+                            crate::make::levels(self.cx, crate::make::Owner::Global(lemma)),
+                        );
                         wraps.push(Box::new(move |second| {
-                            Steps::call(region, lemma, vec![elem, left, right, first, second])
+                            Steps::call_at(region, mention, vec![elem, left, right, first, second])
                         }));
                         continue;
                     }
@@ -1329,14 +1349,14 @@ impl<'r> Read<'_, 'r> {
                             Value::Nat(number) if *number == BigUint::from(0u8)
                         );
                         if none {
-                            return Ok(Ok(finish(wraps, self.steps.unit(self.cx.region()))));
+                            return Ok(Ok(finish(wraps, self.steps.unit(self.cx))));
                         }
                         let (value, here) = match self.content(elem, &item.clone(), *at, next)? {
                             Ok(read) => read,
                             Err(stops) => return Ok(Err(stops)),
                         };
                         let proof = Steps::call(
-                            self.cx.region(),
+                            self.cx,
                             self.steps.replicate,
                             vec![*elem, *times, value, here],
                         );
@@ -1353,8 +1373,12 @@ impl<'r> Read<'_, 'r> {
                         let (elem, count, inner) = (*elem, *count, *cells);
                         list = *cells;
                         array = None;
+                        let mention = (
+                            lemma,
+                            crate::make::levels(self.cx, crate::make::Owner::Global(lemma)),
+                        );
                         wraps.push(Box::new(move |all| {
-                            Steps::call(region, lemma, vec![elem, count, inner, all])
+                            Steps::call_at(region, mention, vec![elem, count, inner, all])
                         }));
                         continue;
                     }
@@ -1368,8 +1392,16 @@ impl<'r> Read<'_, 'r> {
                         let (lemma, elem, inner, index) =
                             (self.steps.update, *elem, *cells, *index);
                         list = *cells;
+                        let mention = (
+                            lemma,
+                            crate::make::levels(self.cx, crate::make::Owner::Global(lemma)),
+                        );
                         wraps.push(Box::new(move |all| {
-                            Steps::call(region, lemma, vec![elem, inner, index, value, all, here])
+                            Steps::call_at(
+                                region,
+                                mention,
+                                vec![elem, inner, index, value, all, here],
+                            )
                         }));
                         continue;
                     }
@@ -1393,7 +1425,7 @@ impl<'r> Read<'_, 'r> {
                     rec,
                 )?
             {
-                let held = Steps::call(self.cx.region(), self.steps.held, vec![*array, folded]);
+                let held = Steps::call(self.cx, self.steps.held, vec![*array, folded]);
                 return Ok(Ok(finish(wraps, held)));
             }
             if let Value::Unfold(_, _, work) = &folded {
@@ -1405,7 +1437,7 @@ impl<'r> Read<'_, 'r> {
                     if builtins.ctor(library::Known::PreludeListNil) == Some(id)
                         && args.len() <= 1 =>
                 {
-                    return Ok(Ok(finish(wraps, self.steps.unit(self.cx.region()))));
+                    return Ok(Ok(finish(wraps, self.steps.unit(self.cx))));
                 }
                 Value::Ctor(id, args, ..)
                     if builtins.ctor(library::Known::PreludeListPrepend) == Some(id) =>
@@ -1421,8 +1453,12 @@ impl<'r> Read<'_, 'r> {
                     let (lemma, elem, rest) = (self.steps.cons, *elem, *tail);
                     list = *tail;
                     array = None;
+                    let mention = (
+                        lemma,
+                        crate::make::levels(self.cx, crate::make::Owner::Global(lemma)),
+                    );
                     wraps.push(Box::new(move |others| {
-                        Steps::call(region, lemma, vec![elem, value, rest, here, others])
+                        Steps::call_at(region, mention, vec![elem, value, rest, here, others])
                     }));
                 }
                 _ => return Ok(self.stops(Why::Cells(folded))),
@@ -1482,13 +1518,9 @@ impl<'r> Read<'_, 'r> {
         if holds_array(self.cx, self.levels, self.outer, elem)? == Some(false)
             && let Some(none) = self.no_array(elem)?
         {
-            let every = Steps::call(
-                self.cx.region(),
-                self.steps.solid_no_array,
-                vec![*elem, none],
-            );
+            let every = Steps::call(self.cx, self.steps.solid_no_array, vec![*elem, none]);
             return Ok(Ok(Steps::call(
-                self.cx.region(),
+                self.cx,
                 contents,
                 vec![*elem, items, every],
             )));
@@ -1500,7 +1532,7 @@ impl<'r> Read<'_, 'r> {
             {
                 let every = *proof;
                 return Ok(Ok(Steps::call(
-                    self.cx.region(),
+                    self.cx,
                     contents,
                     vec![*elem, items, every],
                 )));
@@ -1539,11 +1571,11 @@ impl<'r> Read<'_, 'r> {
             }
         }
         // `contents` of a list written out is the cells written out.
-        let mut proof = self.steps.unit(self.cx.region());
+        let mut proof = self.steps.unit(self.cx);
         for (head, tail, here) in read.into_iter().rev() {
-            let rest = Steps::call(self.cx.region(), contents_of(self.cx)?, vec![*elem, tail]);
+            let rest = Steps::call(self.cx, contents_of(self.cx)?, vec![*elem, tail]);
             proof = Steps::call(
-                self.cx.region(),
+                self.cx,
                 self.steps.cons,
                 vec![*elem, head, rest, here, proof],
             );

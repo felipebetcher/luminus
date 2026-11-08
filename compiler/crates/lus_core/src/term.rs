@@ -304,32 +304,36 @@ pub enum Form {
     Sized(TermId, TermId),
 }
 
+/// A mention with an empty instance stands at the levels of its own
+/// statement (`lang.md` 1.4). The checker writes one only inside that
+/// statement, before its scheme exists; every other mention it writes is
+/// made by `crate::make`. Past the check, where levels are erased, any
+/// mention may write none.
 impl Term {
-    /// The global `id` at its own levels: a mention with an empty instance
-    /// (`lang.md` 1.4).
+    /// The global `id` with an empty instance.
     ///
     /// # Cost
     ///
     /// Constant time.
-    pub fn global(id: GlobalId) -> Term {
+    pub fn own_global(id: GlobalId) -> Term {
         Term::Global(id, Range::empty())
     }
 
-    /// The former `id` with an empty instance (`lang.md` 1.4).
+    /// The former `id` with an empty instance.
     ///
     /// # Cost
     ///
     /// Constant time.
-    pub fn type_con(id: TypeConId) -> Term {
+    pub fn own_type_con(id: TypeConId) -> Term {
         Term::TypeCon(id, Range::empty())
     }
 
-    /// The constructor `id` with an empty instance (`lang.md` 1.4).
+    /// The constructor `id` with an empty instance.
     ///
     /// # Cost
     ///
     /// Constant time.
-    pub fn ctor(id: CtorId) -> Term {
+    pub fn own_ctor(id: CtorId) -> Term {
         Term::Ctor(id, Range::empty())
     }
 }

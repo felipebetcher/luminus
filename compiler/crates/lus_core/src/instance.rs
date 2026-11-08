@@ -8,9 +8,11 @@
 //! check made and left in no term. A mention of a definition carries an
 //! instance, one level for each own level, under the scheme; its body and
 //! its type are read with each own level at the level of the instance, and
-//! nothing is copied. A mention of an `external`, of the name of a `type`,
-//! of a former or of a constructor writes no level: each typing of it gives
-//! its own levels new ones.
+//! nothing is copied. So does a mention of an `external`, of the name of a
+//! `type`, of a former and of a constructor, which stand under the scheme of
+//! the statement that made them. A mention in its own statement, made before
+//! the scheme was, writes no level: it stands at the levels of the
+//! statement.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -36,8 +38,6 @@ pub struct Scheme {
     pub own: Vec<LevelId>,
     /// `(from, to, steps)`: `from + steps <= to`.
     pub edges: Vec<(LevelId, LevelId, u32)>,
-    /// How a mention stands at levels of its own.
-    pub mention: Mention,
     /// The own levels that tell two mentions apart (`lang.md` 1.4): of a
     /// `type`, those a field or a result of a constructor names; of a
     /// definition, those its body names. Two mentions with these one are
@@ -62,21 +62,6 @@ pub struct Scheme {
     pub aliases: Vec<(Vec<LevelId>, LevelId)>,
 }
 
-/// How a mention of a global with a scheme stands at levels of its own
-/// (`lang.md` 1.4).
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum Mention {
-    /// The mention writes an instance, one sort for each own level, which
-    /// its body and its type are read at: a definition.
-    #[default]
-    Instance,
-    /// The mention writes none, and each typing of it gives each own level
-    /// a new level: an `external`, the name of a `type`, a former and its
-    /// constructors, and a name of the library the checker knows whose body
-    /// names its own levels only in the types of its binders.
-    Fresh,
-}
-
 /// Which parts of a term a walk for levels skips (`lang.md` 1.4).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Skip {
@@ -85,6 +70,34 @@ pub enum Skip {
     /// The proofs, which no rule reads: a decided hole, an `ap`, and the
     /// proof a cast is along (`lang.md` 1.5).
     Proofs,
+}
+
+/// The nodes a walk of [`levels_of`] read, kept from one walk to the next
+/// with what it holds cleared, so a walk does not grow its table again.
+struct Seen(crate::ids::IdSet<(TermId, bool)>);
+
+thread_local! {
+    static SEEN: std::cell::Cell<Option<crate::ids::IdSet<(TermId, bool)>>> = const { std::cell::Cell::new(None) };
+}
+
+impl Seen {
+    /// The table of the thread, empty, or a new one where a walk holds it.
+    fn take() -> Seen {
+        let mut set = SEEN.with(std::cell::Cell::take).unwrap_or_default();
+        set.clear();
+        Seen(set)
+    }
+
+    fn insert(&mut self, key: (TermId, bool)) -> bool {
+        self.0.insert(key)
+    }
+}
+
+impl Drop for Seen {
+    fn drop(&mut self) {
+        let set = std::mem::take(&mut self.0);
+        SEEN.with(|cell| cell.set(Some(set)));
+    }
 }
 
 /// The levels the sorts of `roots` name outside the decided holes they hold,
@@ -103,7 +116,7 @@ pub fn levels_of<S: Terms + ?Sized>(
     skip: Skip,
 ) -> Result<(BTreeSet<LevelId>, BTreeSet<LevelId>), CoreError> {
     let (mut named, mut held) = (BTreeSet::new(), BTreeSet::new());
-    let mut seen: BTreeSet<(TermId, bool)> = BTreeSet::new();
+    let mut seen = Seen::take();
     let mut todo: Vec<(TermId, bool)> = roots.iter().map(|&root| (root, false)).collect();
     while let Some((id, in_hole)) = todo.pop() {
         if !seen.insert((id, in_hole)) {
@@ -165,7 +178,7 @@ pub fn relevant_levels_of<S: Terms + ?Sized>(
     skip: Skip,
 ) -> Result<(BTreeSet<LevelId>, BTreeSet<LevelId>), CoreError> {
     let (mut named, mut held) = (BTreeSet::new(), BTreeSet::new());
-    let mut seen: BTreeSet<(TermId, bool)> = BTreeSet::new();
+    let mut seen = Seen::take();
     let mut todo: Vec<(TermId, bool)> = roots.iter().map(|&root| (root, false)).collect();
     while let Some((id, in_hole)) = todo.pop() {
         if !seen.insert((id, in_hole)) {
@@ -178,7 +191,7 @@ pub fn relevant_levels_of<S: Terms + ?Sized>(
                 let former = signature.ctor(ctor).ok_or(CoreError::BadId)?.type_con;
                 Some(signature.former_scheme(former))
             }
-            Term::Global(global, _) => Some(signature.instance_scheme(global)),
+            Term::Global(global, _) => Some(signature.scheme(global)),
             _ => None,
         };
         match (node, scheme) {
@@ -255,7 +268,6 @@ pub fn scheme(
     first_level: u32,
     first_edge: usize,
     kept: &BTreeSet<LevelId>,
-    mention: Mention,
 ) -> Scheme {
     let mine: BTreeSet<LevelId> = own.iter().copied().collect();
     // The lowest level is one at every use, even where the check made it.
@@ -268,7 +280,12 @@ pub fn scheme(
     };
     let reading = graph.read_through(crate::count(first_edge), &own, &through);
     let mut edges = Vec::new();
-    for ((members, head), below) in reading.classes.iter().zip(&reading.heads).zip(&reading.below) {
+    for ((members, head), below) in reading
+        .classes
+        .iter()
+        .zip(&reading.heads)
+        .zip(&reading.below)
+    {
         let Some(head) = *head else {
             continue;
         };
@@ -294,7 +311,6 @@ pub fn scheme(
     }
     Scheme {
         own,
-        mention,
         edges,
         ..Scheme::default()
     }
@@ -325,53 +341,30 @@ pub fn mention(
         graph.add_steps(at(from), at(to), steps, origin)?;
     }
     if let (Some(mark), Some(global)) = (scheme.mark, global) {
-        graph.note_mark(at(mark), global, scheme.own.iter().map(|&level| at(level)).collect());
+        graph.note_mark(
+            at(mark),
+            global,
+            scheme.own.iter().map(|&level| at(level)).collect(),
+        );
     }
     Ok(levels)
 }
 
-/// The renaming a mention of a former of scheme `scheme` stands at
-/// (`lang.md` 1.4): each own level at the level its instance `written`
-/// gives it, or, where it writes none, as the checker writes a former, a new
-/// level under the scheme for each own level no field names and the others
-/// as they are.
+/// The renaming a mention stands at whose instance writes `written` under
+/// `scheme` (`lang.md` 1.4): each own level at the level of its place. An
+/// empty instance renames nothing: the mention stands at the levels of its
+/// own statement.
 ///
 /// # Cost
 ///
-/// One pass over the own levels, and with no instance written one new level
-/// for each that no field names and one constraint for each edge.
-pub fn former_mention(
-    graph: &mut LevelGraph,
-    scheme: &Scheme,
-    global: Option<crate::ids::GlobalId>,
-    written: &[LevelId],
-    origin: crate::ids::Origin,
-) -> Result<BTreeMap<LevelId, LevelId>, CoreError> {
-    if !written.is_empty() {
-        return Ok(scheme
-            .own
-            .iter()
-            .copied()
-            .zip(written.iter().copied())
-            .collect());
-    }
-    let free = Scheme {
-        own: scheme
-            .own
-            .iter()
-            .copied()
-            .filter(|level| scheme.kept.binary_search(level).is_err())
-            .collect(),
-        edges: scheme.edges.clone(),
-        mention: scheme.mention,
-        ..Scheme::default()
-    };
-    let levels = mention(graph, &free, None, origin)?;
-    if let (Some(mark), Some(global)) = (scheme.mark, global) {
-        let at = |level: LevelId| *levels.get(&level).unwrap_or(&level);
-        graph.note_mark(at(mark), global, scheme.own.iter().map(|&level| at(level)).collect());
-    }
-    Ok(levels)
+/// One pass over the own levels.
+pub fn written_mention(scheme: &Scheme, written: &[LevelId]) -> BTreeMap<LevelId, LevelId> {
+    scheme
+        .own
+        .iter()
+        .copied()
+        .zip(written.iter().copied())
+        .collect()
 }
 
 /// The terms of the statement of the former `id` that name its levels: its
@@ -396,13 +389,13 @@ pub fn former_parts<S: Terms + ?Sized>(
             .map(|binders| binders.iter().map(|binder| binder.ty).collect::<Vec<_>>())
             .ok_or(CoreError::BadId)
     };
-    let mut outer = binder_types(decl.params)?;
-    outer.extend(binder_types(decl.indices)?);
+    let mut outer = binder_types(decl.own_params)?;
+    outer.extend(binder_types(decl.own_indices)?);
     let mut inner = Vec::new();
     for &ctor in &decl.ctors {
         let data = signature.ctor(ctor).ok_or(CoreError::BadId)?;
-        inner.extend(binder_types(data.fields)?);
-        inner.extend(store.terms(data.result_indices).iter().copied());
+        inner.extend(binder_types(data.own_fields)?);
+        inner.extend(store.terms(data.own_result_indices).iter().copied());
     }
     Ok((outer, inner))
 }
@@ -420,8 +413,17 @@ pub fn rename<'r>(
     term: TermId,
     levels: &BTreeMap<LevelId, LevelId>,
 ) -> Result<TermId, CoreError> {
-    let mut memo = BTreeMap::new();
-    rename_at(cx, term, &Renaming { levels, inner: None }, &mut memo, 0)
+    let mut memo = crate::ids::IdMap::default();
+    rename_at(
+        cx,
+        term,
+        &Renaming {
+            levels,
+            inner: None,
+        },
+        &mut memo,
+        0,
+    )
 }
 
 /// `term` of the declaration of scheme `scheme`, read at a mention that
@@ -442,7 +444,7 @@ pub fn rename_mention<'r>(
         .mark
         .and_then(|mark| levels.get(&mark).copied())
         .map(|mark| (scheme.inner.as_slice(), mark));
-    let mut memo = BTreeMap::new();
+    let mut memo = crate::ids::IdMap::default();
     rename_at(cx, term, &Renaming { levels, inner }, &mut memo, 0)
 }
 
@@ -470,7 +472,7 @@ fn rename_at<'r>(
     cx: &mut Cx<'r>,
     term: TermId,
     levels: &Renaming<'_>,
-    memo: &mut BTreeMap<TermId, TermId>,
+    memo: &mut crate::ids::IdMap<TermId, TermId>,
     rec: u32,
 ) -> Result<TermId, CoreError> {
     if rec >= MAX_DEPTH {
@@ -513,7 +515,7 @@ pub fn apart(
     left: &[LevelId],
     right: &[LevelId],
 ) -> Vec<(LevelId, LevelId)> {
-    let Some(scheme) = scheme.filter(|scheme| scheme.mention == Mention::Instance) else {
+    let Some(scheme) = scheme else {
         return Vec::new();
     };
     let at = |levels: &[LevelId], place: usize, own: LevelId| match levels {
@@ -546,7 +548,7 @@ mod tests {
         for (from, to) in [(o1, x), (x, o2), (o2, o1), (w, t), (t, o1)] {
             assert_eq!(graph.add_le(from, to, Origin(1)), Ok(()));
         }
-        let scheme = scheme(&graph, vec![o1, o2], o1.index(), 0, &BTreeSet::new(), Mention::Instance);
+        let scheme = scheme(&graph, vec![o1, o2], o1.index(), 0, &BTreeSet::new());
         let mut edges = scheme.edges.clone();
         edges.sort_unstable();
         let mut expected = vec![(o1, x, 0), (x, o1, 0), (o2, x, 0), (x, o2, 0)];

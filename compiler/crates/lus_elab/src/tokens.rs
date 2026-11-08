@@ -1901,7 +1901,7 @@ fn record_binders<'r>(ctx: &Ctx<'_, 'r>, forced: &Value<'r>) -> Option<Vec<Binde
         Value::TupleTy(closure, _) => closure.telescope,
         Value::TypeCon(type_con, _, ..) => {
             let ctor = crate::path::the_one_constructor(ctx, *type_con)?;
-            ctx.cx().signature().ctor(ctor)?.fields
+            ctx.cx().signature().ctor(ctor)?.own_fields
         }
         _ => return None,
     };
@@ -3045,7 +3045,7 @@ fn recount<'r>(
     ) else {
         return Ok(None);
     };
-    let nat = Value::type_con(nat, ctx.cx().region().run(Vec::new()));
+    let nat = lus_core::make::type_con_value(ctx.cx(), nat, ctx.cx().region().run(Vec::new()));
     let crate::memory::Rest4::Cast(crate::memory::Along::Argument(proof)) =
         crate::memory::same_by_proof(ctx, &count, &held_count, &nat, request.origin)?
     else {
@@ -3464,7 +3464,7 @@ fn stopped_trace<'r>(
     let Some(list) = ctx.cx().signature().builtins().type_con(Known::PreludeList) else {
         return Ok(());
     };
-    let ty = Value::type_con(list, ctx.cx().region().run(vec![item]));
+    let ty = lus_core::make::type_con_value(ctx.cx(), list, ctx.cx().region().run(vec![item]));
     let ix = stopped.0.to_index(ctx.depth()).ok_or(CoreError::BadId)?;
     let scrutinee = ctx.add(Term::Var(ix), request.origin);
     let under = Lvl(ctx.depth().0.saturating_add(1));
@@ -3647,8 +3647,8 @@ fn build<'r>(
             }
             Plan::Tuple(*closure, *class)
         }
-        Value::TypeCon(type_con, args, ..) => {
-            let fits = match fitting(ctx, *type_con, args, request.origin) {
+        Value::TypeCon(type_con, args, levels) => {
+            let fits = match fitting(ctx, (*type_con, *levels), args, request.origin) {
                 Ok(fits) => fits,
                 // An index that is still an unknown says nothing yet.
                 Err(_) if pass != Pass::Last => return Ok(Built::Waits),
@@ -3661,7 +3661,7 @@ fn build<'r>(
                 .cx()
                 .signature()
                 .ctor(*only)
-                .and_then(|decl| ctx.cx().store().telescope(decl.fields))
+                .and_then(|decl| ctx.cx().store().telescope(decl.own_fields))
                 .ok_or(CoreError::BadId)?
                 .to_vec();
             if !found_only(&binders) {
@@ -3744,14 +3744,14 @@ enum Plan<'r> {
 /// `lang.md` 1.3 counts them.
 fn fitting<'r>(
     ctx: &mut Ctx<'_, 'r>,
-    type_con: TypeConId,
+    (type_con, levels): (TypeConId, lus_core::value::Levels<'r>),
     args: &[Value<'r>],
     origin: Origin,
 ) -> Elab<'r, Vec<CtorId>> {
     let Some(decl) = ctx.cx().signature().type_con(type_con).cloned() else {
         return Err(ElabError::Core(CoreError::BadId));
     };
-    let arity = ctx.cx().store().telescope_len(decl.params) as usize;
+    let arity = ctx.cx().store().telescope_len(decl.own_params) as usize;
     if args.len() < arity {
         return Err(ElabError::Core(CoreError::Malformed));
     }
@@ -3759,7 +3759,8 @@ fn fitting<'r>(
     let indices: Vec<Value> = args.iter().skip(arity).cloned().collect();
     let mut fits = Vec::new();
     for ctor in &decl.ctors {
-        if crate::matching::fits(ctx, *ctor, &params, &indices, origin)? {
+        let given = crate::matching::Params::of(ctx, (type_con, levels), &params);
+        if crate::matching::fits(ctx, *ctor, given, &indices, origin)? {
             fits.push(*ctor);
         }
     }
@@ -4180,11 +4181,11 @@ fn inside_a_token<'r>(
     none: ElabError<'r>,
 ) -> Elab<'r, ElabError<'r>> {
     for whole in scan.wholes.iter().filter(|one| one.at.used.is_none()) {
-        let Value::TypeCon(_, args, ..) = ctx.force(&whole.at.ty)? else {
+        let Value::TypeCon(_, args, levels) = ctx.force(&whole.at.ty)? else {
             continue;
         };
         // An index that is still an unknown leaves no one constructor.
-        let Ok(fits) = fitting(ctx, whole.type_con, &args, request.origin) else {
+        let Ok(fits) = fitting(ctx, (whole.type_con, levels), &args, request.origin) else {
             continue;
         };
         let [only] = fits.as_slice() else {
@@ -4242,7 +4243,7 @@ fn holds_the_former<'r>(ctx: &Ctx<'_, 'r>, ctor: CtorId, asked: &Value<'r>, rec:
     let Some(decl) = ctx.cx().signature().ctor(ctor) else {
         return false;
     };
-    let Some(fields) = ctx.cx().store().telescope(decl.fields) else {
+    let Some(fields) = ctx.cx().store().telescope(decl.own_fields) else {
         return false;
     };
     let store = ctx.cx().store();

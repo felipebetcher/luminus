@@ -252,7 +252,11 @@ fn part_type<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId) -> Elab<'r, Value<'r>> {
     let Some(id) = ctx.cx().signature().builtins().type_con(Known::MemoryPart) else {
         return Err(missing(ctx.expr_loc(expr), Known::MemoryPart));
     };
-    Ok(Value::type_con(id, lus_core::region::Thin::empty()))
+    Ok(lus_core::make::type_con_value(
+        ctx.cx(),
+        id,
+        lus_core::region::Thin::empty(),
+    ))
 }
 
 /// Whether an operator whose binding a hoist point made stands where a
@@ -284,7 +288,7 @@ pub fn written_no_machine<'r>(ctx: &mut Ctx<'_, 'r>, declared: ExprId) -> Elab<'
                 let Some(global) = crate::names::global_named(ctx, own) else {
                     return Ok(false);
                 };
-                let term = ctx.add(Term::global(global), Origin::CHECKER);
+                let term = ctx.add_mention(lus_core::make::Head::Global(global), Origin::CHECKER);
                 let value = ctx.eval(term)?;
                 return Ok(number_of(ctx, &value)?.is_some());
             }
@@ -474,7 +478,8 @@ fn decided_comparison<'r>(
     let Some(decision) = builtins.type_con(Known::PreludeDecision) else {
         return Err(missing(ctx.expr_loc(expr), Known::PreludeDecision));
     };
-    let wanted = Value::type_con(decision, ctx.cx().region().run(vec![value]));
+    let wanted =
+        lus_core::make::type_con_value(ctx.cx(), decision, ctx.cx().region().run(vec![value]));
     let term = crate::expr::check_against(ctx, made.term, &made.result, &wanted, origin)?;
     Ok(Some((term, wanted)))
 }
@@ -780,7 +785,11 @@ fn number_type<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId, number: Number) -> Elab<'r, 
     let Some(id) = ctx.cx().signature().builtins().type_con(known) else {
         return Err(missing(ctx.expr_loc(expr), known));
     };
-    Ok(Value::type_con(id, lus_core::region::Thin::empty()))
+    Ok(lus_core::make::type_con_value(
+        ctx.cx(),
+        id,
+        lus_core::region::Thin::empty(),
+    ))
 }
 
 /// Which number a type is, when it is `Natural` or `Integer`.
@@ -829,7 +838,7 @@ fn applied<'r>(
     let Some(global) = global else {
         return Err(missing(ctx.loc(origin), known));
     };
-    let fun_ty = crate::expr::mention_type(ctx, global, origin)?;
+    let fun_ty = crate::expr::global_type(ctx, global)?;
     let Value::Pi(closure, _) = ctx.force(&fun_ty)? else {
         return Err(ElabError::Core(CoreError::Malformed));
     };
@@ -1008,7 +1017,7 @@ fn as_number<'r>(
                     Known::PreludeIntegerNonNegative,
                 ));
             };
-            let head = ctx.add(lus_core::term::Term::ctor(ctor), origin);
+            let head = ctx.add_mention(lus_core::make::Head::Ctor(ctor), origin);
             let args = ctx.cx_mut().store_mut().add_terms(&[term]);
             ctx.add(lus_core::term::Term::App(head, args), origin)
         }
@@ -1890,14 +1899,14 @@ struct TableBinder {
 /// at the type they are at here.
 fn table_binders<'r>(
     ctx: &mut Ctx<'_, 'r>,
-    (fun, origin): (TermId, Origin),
+    (fun, _origin): (TermId, Origin),
     written: &[Arg],
     matched: &Matched<'r>,
 ) -> Elab<'r, Vec<TableBinder>> {
     let Some(Term::Global(global, ..)) = ctx.cx().store().term(fun) else {
         return Ok(Vec::new());
     };
-    let fun_ty = crate::expr::mention_type(ctx, global, origin)?;
+    let fun_ty = crate::expr::global_type(ctx, global)?;
     let Value::Pi(closure, _) = ctx.force(&fun_ty)? else {
         return Ok(Vec::new());
     };
@@ -2249,7 +2258,8 @@ pub(crate) fn spelled_lambda<'r>(
         return Ok(());
     };
     let ty = ctx.eval_in(&closure.env, binder.ty)?;
-    let instance_ty = Value::type_con(trait_id, ctx.cx().region().run(vec![ty]));
+    let instance_ty =
+        lus_core::make::type_con_value(ctx.cx(), trait_id, ctx.cx().region().run(vec![ty]));
     if crate::table::instance(ctx, &instance_ty)?.is_none() {
         return Ok(());
     }
@@ -2354,7 +2364,11 @@ pub(crate) fn meeting_number<'r>(
     let Some(id) = ctx.cx().signature().builtins().type_con(known) else {
         return Ok(None);
     };
-    Ok(Some(Value::type_con(id, lus_core::region::Thin::empty())))
+    Ok(Some(lus_core::make::type_con_value(
+        ctx.cx(),
+        id,
+        lus_core::region::Thin::empty(),
+    )))
 }
 
 /// Whether an argument of a function or a claim of numbers is a number by

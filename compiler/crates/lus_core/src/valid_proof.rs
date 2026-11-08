@@ -19,7 +19,7 @@
 
 use crate::conv::{ConvAt, ConvMode, NoSolving, convert};
 use crate::error::{CoreError, MAX_DEPTH};
-use crate::eval::{Cx, Unfolding, apply, eval_at, force_at_with, global_value};
+use crate::eval::{Cx, Unfolding, apply, eval_at, force_at_with};
 use crate::ids::{CtorId, GlobalId, Lvl, Origin, TermId};
 use crate::layout::{Laid, Scalar, closed_laid, ctor_fields};
 use crate::level::LevelGraph;
@@ -293,7 +293,7 @@ impl<'r> Build<'_, 'r> {
     }
 
     fn global(&self, id: GlobalId, args: Vec<Value<'r>>) -> Result<Value<'r>, CoreError> {
-        let head = global_value(self.cx, id, crate::value::Levels::empty())?;
+        let head = crate::make::global_value(self.cx, id)?;
         apply(self.cx, head, self.cx.region().run(args))
     }
 
@@ -312,10 +312,24 @@ impl<'r> Build<'_, 'r> {
             .add(Term::App(head, range), Origin::CHECKER)
     }
 
-    /// `head(arguments)` with the arguments quoted, then `more`.
+    /// A new mention of `head`, at an instance of its own (`lang.md` 1.4),
+    /// applied to `args`.
+    fn mention(&mut self, head: crate::make::Head, args: Vec<TermId>) -> Result<TermId, CoreError> {
+        let head = crate::make::add(self.cx, head, Origin::CHECKER);
+        if args.is_empty() {
+            return Ok(head);
+        }
+        let range = self.cx.store_mut().add_terms(&args);
+        Ok(self
+            .cx
+            .store_mut()
+            .add(Term::App(head, range), Origin::CHECKER))
+    }
+
+    /// A new mention of `head` applied to `arguments` quoted, then `more`.
     fn call(
         &mut self,
-        head: Term,
+        head: crate::make::Head,
         args: &[Value<'r>],
         more: Vec<TermId>,
     ) -> Result<TermId, CoreError> {
@@ -324,7 +338,7 @@ impl<'r> Build<'_, 'r> {
             terms.push(self.quote(arg)?);
         }
         terms.extend(more);
-        Ok(self.term(head, terms))
+        self.mention(head, terms)
     }
 
     // ---- the value -----------------------------------------------------------------
@@ -467,12 +481,27 @@ impl<'r> Build<'_, 'r> {
                     };
                     cells.push(cell);
                 }
-                let content = Value::type_con(self.names.content, self.cx.region().run([elem_ty]));
-                let mut list = Value::ctor(self.names.nil, self.cx.region().run([content]));
+                let content = crate::make::type_con_value(
+                    self.cx,
+                    self.names.content,
+                    self.cx.region().run([elem_ty]),
+                );
+                let mut list = crate::make::ctor_value(
+                    self.cx,
+                    self.names.nil,
+                    self.cx.region().run([content]),
+                );
                 for cell in cells.into_iter().rev() {
-                    let full = Value::ctor(self.names.init, self.cx.region().run([elem_ty, cell]));
-                    list =
-                        Value::ctor(self.names.cons, self.cx.region().run([content, full, list]));
+                    let full = crate::make::ctor_value(
+                        self.cx,
+                        self.names.init,
+                        self.cx.region().run([elem_ty, cell]),
+                    );
+                    list = crate::make::ctor_value(
+                        self.cx,
+                        self.names.cons,
+                        self.cx.region().run([content, full, list]),
+                    );
                 }
                 Ok(Some(list))
             }
@@ -689,9 +718,9 @@ impl<'r> Build<'_, 'r> {
                 closure.env,
                 None,
             ),
-            Value::TypeCon(id, args, ..) => {
+            Value::TypeCon(id, args, levels) => {
                 let decl = self.cx.signature().type_con(*id).ok_or(CoreError::BadId)?;
-                let params = self.cx.store().telescope_len(decl.params) as usize;
+                let params = self.cx.store().telescope_len(decl.own_params) as usize;
                 let ctor = match ctor_at {
                     Some(at) => decl.ctors.get(at).copied(),
                     None => match decl.ctors.as_slice() {
@@ -704,7 +733,8 @@ impl<'r> Build<'_, 'r> {
                 };
                 (
                     ctor_fields(self.cx, ctor)?,
-                    Env::empty().extend(self.cx.region(), given.iter().cloned()),
+                    crate::eval::former_env(self.cx, *id, *levels)
+                        .extend(self.cx.region(), given.iter().cloned()),
                     Some((ctor, given.to_vec())),
                 )
             }
@@ -738,7 +768,7 @@ impl<'r> Build<'_, 'r> {
         Ok(Some(match made {
             Some((ctor, mut args)) => {
                 args.extend(values);
-                Value::ctor(ctor, self.cx.region().run(args))
+                crate::make::ctor_value(self.cx, ctor, self.cx.region().run(args))
             }
             None => Value::Tuple(
                 Lazy::ready(self.cx.region(), *forced),
@@ -781,9 +811,14 @@ impl<'r> Build<'_, 'r> {
     /// A list of `u8` written out.
     fn list_of_u8(&mut self, numbers: Vec<Value<'r>>) -> Result<Value<'r>, CoreError> {
         let u8_ty = self.u8_type()?;
-        let mut list = Value::ctor(self.names.nil, self.cx.region().run([u8_ty]));
+        let mut list =
+            crate::make::ctor_value(self.cx, self.names.nil, self.cx.region().run([u8_ty]));
         for n in numbers.into_iter().rev() {
-            list = Value::ctor(self.names.cons, self.cx.region().run([u8_ty, n, list]));
+            list = crate::make::ctor_value(
+                self.cx,
+                self.names.cons,
+                self.cx.region().run([u8_ty, n, list]),
+            );
         }
         Ok(list)
     }
@@ -801,7 +836,18 @@ impl<'r> Build<'_, 'r> {
         whole_at: usize,
     ) -> Result<Option<TermId>, CoreError> {
         let binders = ctor_fields(self.cx, ctor)?;
-        let mut env = Env::empty().extend(self.cx.region(), params.iter().cloned());
+        // A new mention of the constructor, whose fields are read at its
+        // levels (`lang.md` 1.4).
+        let owner = self
+            .cx
+            .signature()
+            .ctor(ctor)
+            .ok_or(CoreError::BadId)?
+            .type_con;
+        let owned = crate::make::Owner::Former(owner);
+        let levels = crate::make::levels(self.cx, owned);
+        let mut env = crate::eval::former_env(self.cx, owner, levels)
+            .extend(self.cx.region(), params.iter().cloned());
         let mut args = Vec::with_capacity(params.len() + binders.len());
         for param in params {
             args.push(self.quote(param)?);
@@ -824,10 +870,11 @@ impl<'r> Build<'_, 'r> {
             // No later field reads a proof.
             env = env.push(
                 self.cx.region(),
-                Value::ctor(self.names.unit, self.cx.region().run([])),
+                crate::make::ctor_value(self.cx, self.names.unit, self.cx.region().run([])),
             );
         }
-        Ok(Some(self.term(Term::ctor(ctor), args)))
+        let instance = crate::make::instance_at(self.cx, levels);
+        Ok(Some(self.term(Term::Ctor(ctor, instance), args)))
     }
 
     /// The proof, or why there is none: the first bound not proved, the
@@ -869,7 +916,7 @@ impl<'r> Build<'_, 'r> {
                     let (ty, value) = (*ty, *value);
                     if self.prover.in_hand(self.cx, &value)? {
                         return Ok(Some(self.call(
-                            Term::global(self.names.held_bounded),
+                            crate::make::Head::Global(self.names.held_bounded),
                             &[ty, value],
                             Vec::new(),
                         )?));
@@ -903,9 +950,9 @@ impl<'r> Build<'_, 'r> {
         }
         let forced = self.force(&current, Unfolding::Yes)?;
         match &forced {
-            Value::TypeCon(id, _, ..) if *id == self.names.unit_type => {
-                Ok(Some(self.term(Term::ctor(self.names.unit), Vec::new())))
-            }
+            Value::TypeCon(id, _, ..) if *id == self.names.unit_type => Ok(Some(
+                self.mention(crate::make::Head::Ctor(self.names.unit), Vec::new())?,
+            )),
             Value::TypeCon(id, args, ..) if *id == self.names.eq => match args.as_ref() {
                 [of, left, right] => self.equation((of, left, right)),
                 _ => Ok(None),
@@ -927,7 +974,7 @@ impl<'r> Build<'_, 'r> {
                     parts.push(proof);
                     env = env.push(
                         self.cx.region(),
-                        Value::ctor(self.names.unit, self.cx.region().run([])),
+                        crate::make::ctor_value(self.cx, self.names.unit, self.cx.region().run([])),
                     );
                 }
                 let ty = self.quote(&forced)?;
@@ -950,7 +997,7 @@ impl<'r> Build<'_, 'r> {
     ) -> Result<Option<TermId>, CoreError> {
         if self.same(left, right)? {
             return Ok(Some(self.call(
-                Term::ctor(self.names.refl),
+                crate::make::Head::Ctor(self.names.refl),
                 &[*of, *left],
                 Vec::new(),
             )?));
@@ -966,7 +1013,11 @@ impl<'r> Build<'_, 'r> {
                 number @ Value::Nat(_) => number,
                 _ => *right,
             };
-            let goal = Value::type_con(self.names.eq, self.cx.region().run([*of, *left, right]));
+            let goal = crate::make::type_con_value(
+                self.cx,
+                self.names.eq,
+                self.cx.region().run([*of, *left, right]),
+            );
             let lemmas = self.length_lemmas(left)?;
             return self
                 .prover
@@ -1007,7 +1058,7 @@ impl<'r> Build<'_, 'r> {
                         return Ok(None);
                     };
                     return Ok(Some(self.call(
-                        Term::global(read_numbers_at),
+                        crate::make::Head::Global(read_numbers_at),
                         &args,
                         vec![inside],
                     )?));
@@ -1018,13 +1069,13 @@ impl<'r> Build<'_, 'r> {
                     return Ok(None);
                 };
                 Ok(Some(self.call(
-                    Term::global(read_numbers),
+                    crate::make::Head::Global(read_numbers),
                     &args,
                     vec![long],
                 )?))
             }
             Some((id, [from, to, address])) if id == address_as => Ok(Some(self.call(
-                Term::global(read_address),
+                crate::make::Head::Global(read_address),
                 &[*from, *to, *address],
                 Vec::new(),
             )?)),
@@ -1092,7 +1143,7 @@ impl<'r> Build<'_, 'r> {
             } else {
                 continue;
             };
-            let term = self.call(Term::global(lemma), &args, Vec::new())?;
+            let term = self.call(crate::make::Head::Global(lemma), &args, Vec::new())?;
             let ty = self.param_type(lemma, &args, usize::MAX)?;
             lemmas.push((term, ty));
         }
@@ -1132,7 +1183,7 @@ impl<'r> Build<'_, 'r> {
             proofs.push(proof);
         }
         Ok(Some(self.call(
-            Term::global(exact_to_bytes),
+            crate::make::Head::Global(exact_to_bytes),
             &args,
             proofs,
         )?))
@@ -1161,7 +1212,7 @@ impl<'r> Build<'_, 'r> {
             return Ok(None);
         };
         Ok(Some(self.call(
-            Term::global(read_number_at),
+            crate::make::Head::Global(read_number_at),
             &args,
             vec![inside],
         )?))
@@ -1223,7 +1274,7 @@ impl<'r> Build<'_, 'r> {
             if at == index {
                 return eval_at(self.cx, &env, binder.ty, self.depth);
             }
-            let unit = Value::ctor(self.names.unit, self.cx.region().run([]));
+            let unit = crate::make::ctor_value(self.cx, self.names.unit, self.cx.region().run([]));
             env = env.push(self.cx.region(), args.get(at).cloned().unwrap_or(unit));
         }
         eval_at(self.cx, &env, closure.body, self.depth)
@@ -1255,13 +1306,21 @@ impl<'r> Build<'_, 'r> {
                 continue;
             }
             if lemma == bytes_len {
-                return Ok(Some(self.call(Term::global(lemma), &args, Vec::new())?));
+                return Ok(Some(self.call(
+                    crate::make::Head::Global(lemma),
+                    &args,
+                    Vec::new(),
+                )?));
             }
             let whole = self.param_type(lemma, &args, 2)?;
             let Some(whole) = self.prove(&whole, 1)? else {
                 return Ok(None);
             };
-            return Ok(Some(self.call(Term::global(lemma), &args, vec![whole])?));
+            return Ok(Some(self.call(
+                crate::make::Head::Global(lemma),
+                &args,
+                vec![whole],
+            )?));
         }
         Ok(None)
     }
@@ -1295,7 +1354,7 @@ impl<'r> Build<'_, 'r> {
             if self.prover.in_hand(self.cx, &made)? {
                 let ref_ty = self.ref_of(&to)?;
                 return Ok(Some(self.call(
-                    Term::global(self.names.held_bounded),
+                    crate::make::Head::Global(self.names.held_bounded),
                     &[ref_ty, made],
                     Vec::new(),
                 )?));
@@ -1313,14 +1372,14 @@ impl<'r> Build<'_, 'r> {
         if self.prover.in_hand(self.cx, &of)? {
             let ref_ty = self.ref_of(&from)?;
             let bound = self.call(
-                Term::global(self.names.held_bounded),
+                crate::make::Head::Global(self.names.held_bounded),
                 &[ref_ty, of],
                 Vec::new(),
             )?;
             let fits = self.param_type(bounded_smaller, &args, 4)?;
             if let Some(fits) = self.prover.arithmetic(self.cx, self.levels, &fits)? {
                 return Ok(Some(self.call(
-                    Term::global(bounded_smaller),
+                    crate::make::Head::Global(bounded_smaller),
                     &args,
                     vec![bound, fits],
                 )?));
@@ -1340,7 +1399,7 @@ impl<'r> Build<'_, 'r> {
                 let name = telescope.first().ok_or(CoreError::Malformed)?.name;
                 let low = self.term(Term::Proj(bound, 0, name), Vec::new());
                 return Ok(Some(self.call(
-                    Term::global(bounded_as),
+                    crate::make::Head::Global(bounded_as),
                     &args,
                     vec![low, high],
                 )?));
@@ -1355,7 +1414,7 @@ impl<'r> Build<'_, 'r> {
             return Ok(None);
         };
         Ok(Some(self.call(
-            Term::global(bounded_as),
+            crate::make::Head::Global(bounded_as),
             &args,
             vec![low, high],
         )?))

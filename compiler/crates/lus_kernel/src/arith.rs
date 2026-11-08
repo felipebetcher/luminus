@@ -446,9 +446,9 @@ fn field_facts<S: Terms>(
                 let [ctor] = decl.ctors.as_slice() else {
                     return None;
                 };
-                let params = store.telescope(decl.params)?.len();
-                let indices = store.telescope(decl.indices)?.len();
-                let fields = kernel.signature.ctor(*ctor)?.fields;
+                let params = store.telescope(decl.own_params)?.len();
+                let indices = store.telescope(decl.own_indices)?.len();
+                let fields = kernel.signature.ctor(*ctor)?.own_fields;
                 let whole = args.len() == params.saturating_add(indices);
                 (whole && !quotient).then_some((fields, args.get(..params)?))
             });

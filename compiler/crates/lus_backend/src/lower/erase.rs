@@ -798,13 +798,13 @@ pub fn ctor_fields<'r>(
             Origin::CHECKER,
             "a type the signature does not hold",
         ))?
-        .params;
+        .own_params;
     let env = Env::empty().extend(cx.region(), params.iter().cloned());
     let outer = |level: Lvl| locals.ty(level).cloned();
     let opened = open_with(
         cx,
         levels,
-        decl.fields,
+        decl.own_fields,
         env,
         locals.depth(),
         &outer,
@@ -1087,7 +1087,7 @@ pub fn match_kind<'r>(
         .signature()
         .type_con(id)
         .ok_or(internal(origin, "a type the signature does not hold"))?;
-    let (params_id, ctors) = (decl.params, decl.ctors.clone());
+    let (params_id, ctors) = (decl.own_params, decl.ctors.clone());
     match ctors.len() {
         0 => return Ok(MatchKind::Refuted),
         1 => return Ok(MatchKind::OneBranch),
@@ -1245,7 +1245,7 @@ fn fits<'r>(
     let decl = *cx.signature().ctor(ctor).ok_or(CoreError::BadId)?;
     let binders = cx
         .store()
-        .telescope(decl.fields)
+        .telescope(decl.own_fields)
         .ok_or(CoreError::BadId)?
         .to_vec();
     let mut env = Env::empty().extend(cx.region(), params.iter().cloned());
@@ -1255,7 +1255,7 @@ fn fits<'r>(
             Value::var(Lvl(depth.0.saturating_add(count(place)))),
         );
     }
-    let written = cx.store().terms(decl.result_indices).to_vec();
+    let written = cx.store().terms(decl.own_result_indices).to_vec();
     if written.len() != indices.len() {
         return Err(CoreError::Malformed);
     }
@@ -1350,6 +1350,7 @@ pub fn core_error(origin: Origin, error: CoreError) -> LowerError {
         CoreError::AlreadySolved => "this metavariable was solved already",
         CoreError::Malformed => "a core term that cannot be",
         CoreError::Unreachable => "a branch that the indices rule out",
+        CoreError::NoInstance => "a mention of another statement that writes no instance",
     };
     internal(origin, what)
 }

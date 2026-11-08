@@ -488,18 +488,18 @@ fn field_types<'r>(
         return Ok(unknown);
     };
     let (mut env, telescope) = match (ctx.force(ty)?, branch.ctor) {
-        (Value::TypeCon(type_con, args, ..), Some(ctor)) => {
+        (Value::TypeCon(type_con, args, at), Some(ctor)) => {
             let signature = ctx.cx().signature();
             let (Some(decl), Some(made)) = (signature.type_con(type_con), signature.ctor(ctor))
             else {
                 return Ok(unknown);
             };
-            let params = ctx.cx().store().telescope_len(decl.params) as usize;
-            let mut env = Env::empty();
+            let params = ctx.cx().store().telescope_len(decl.own_params) as usize;
+            let mut env = lus_core::eval::former_env(ctx.cx(), type_con, at);
             for arg in args.iter().take(params) {
                 env = env.push(ctx.cx().region(), *arg);
             }
-            (env, made.fields)
+            (env, made.own_fields)
         }
         (Value::TupleTy(closure, _), None) => (closure.env, closure.telescope),
         _ => return Ok(unknown),
@@ -1521,7 +1521,7 @@ fn join<'r>(
                         next,
                     )?);
                 }
-                return Ok(shape.with(ctx.cx().region(), args));
+                return Ok(shape.with(ctx.cx(), args));
             }
         }
     }
@@ -1551,13 +1551,18 @@ enum ShapeHead {
 }
 
 impl Shape {
-    /// The value of this head over `arguments`.
-    fn with<'r>(&self, region: &'r Region, args: Vec<Value<'r>>) -> Value<'r> {
+    /// The value of a new mention of this head over `arguments` (`lang.md`
+    /// 1.4).
+    fn with<'r>(&self, cx: &lus_core::eval::Cx<'r>, args: Vec<Value<'r>>) -> Value<'r> {
+        let region = cx.region();
         match self.head {
-            ShapeHead::TypeCon(id) => Value::type_con(id, region.run(args)),
-            ShapeHead::Ctor(id) => Value::ctor(id, region.run(args)),
+            ShapeHead::TypeCon(id) => lus_core::make::type_con_value(cx, id, region.run(args)),
+            ShapeHead::Ctor(id) => lus_core::make::ctor_value(cx, id, region.run(args)),
             ShapeHead::Global(id) => Value::Rigid(
-                Head::Global(id, lus_core::region::Thin::empty()),
+                Head::Global(
+                    id,
+                    lus_core::make::levels(cx, lus_core::make::Owner::Global(id)),
+                ),
                 Spine::one(Elim::App(region.run(args))),
             ),
         }

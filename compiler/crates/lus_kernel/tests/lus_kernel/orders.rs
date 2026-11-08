@@ -164,7 +164,7 @@ fn give_order(
                 .iter()
                 .any(|arg| matches!(store.term(*arg), Some(Term::Ctor(ctor, _)) if ctor == from))
             {
-                let given = store.add(Term::ctor(to), Origin::CHECKER);
+                let given = store.add(Term::own_ctor(to), Origin::CHECKER);
                 let made: Vec<TermId> = list
                     .iter()
                     .map(|arg| match store.term(*arg) {

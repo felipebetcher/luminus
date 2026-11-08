@@ -610,7 +610,11 @@ fn in_front<'r>(
     if defaulted {
         let (unit, _) = unit_of(ctx, ctx.expr_loc(block))?;
         let none = ctx.cx().region().run(Vec::new());
-        ctx.unify(origin, &expected, &Value::type_con(unit, none))?;
+        ctx.unify(
+            origin,
+            &expected,
+            &lus_core::make::type_con_value(ctx.cx(), unit, none),
+        )?;
     }
     let Some(Tupled { ty, fields }) = frame.and_then(|frame| frame.made) else {
         // A loop that changes no local from outside, where the statement
@@ -1247,9 +1251,9 @@ pub(crate) fn settled<'r>(
     let forced = ctx.force(ty)?;
     Ok(match &forced {
         Value::TypeCon(id, list, ..) => settled_all(ctx, list, depth, rec)?
-            .map(|made| Value::type_con(*id, ctx.cx().region().run(made))),
+            .map(|made| lus_core::make::type_con_value(ctx.cx(), *id, ctx.cx().region().run(made))),
         Value::Ctor(id, list, ..) => settled_all(ctx, list, depth, rec)?
-            .map(|made| Value::ctor(*id, ctx.cx().region().run(made))),
+            .map(|made| lus_core::make::ctor_value(ctx.cx(), *id, ctx.cx().region().run(made))),
         Value::Nat(_) | Value::Integer(..) | Value::Str(_) => Some(forced),
         // A part is a number, and the bytes of a literal are a constant: a
         // built-in form that holds no value names nothing (`lang.md` 2.10).
@@ -1339,7 +1343,7 @@ fn settled_call<'r>(
     depth: Lvl,
     rec: u32,
 ) -> Elab<'r, Option<Value<'r>>> {
-    let head = ctx.add(Term::global(id), Origin::CHECKER);
+    let head = ctx.add_mention(lus_core::make::Head::Global(id), Origin::CHECKER);
     let mut made = ctx.eval(head)?;
     for elim in spine {
         let lus_core::value::Elim::App(list) = elim else {
@@ -1954,8 +1958,8 @@ fn no_value<'r>(ctx: &mut Ctx<'_, 'r>, block: ExprId, expected: &Value<'r>) -> E
     if asks_for_a_value(ctx, expected, unit)? {
         return Err(block_has_no_value(ctx, block, expected));
     }
-    let term = ctx.add(Term::ctor(ctor), origin);
-    let ty = ctx.add(Term::type_con(unit), origin);
+    let term = ctx.add_mention(lus_core::make::Head::Ctor(ctor), origin);
+    let ty = ctx.add_mention(lus_core::make::Head::Former(unit), origin);
     let found = ctx.eval(ty)?;
     check_against(ctx, term, &found, expected, origin)
 }
@@ -2200,7 +2204,11 @@ pub(crate) fn exited_end<'r>(
         // A call is bound first, as a scrutinee that runs is (`lang.md`
         // 2.6).
         _ if bare => {
-            let ty = ctx.quote(&Value::type_con(exited, ctx.cx().region().run(Vec::new())))?;
+            let ty = ctx.quote(&lus_core::make::type_con_value(
+                ctx.cx(),
+                exited,
+                ctx.cx().region().run(Vec::new()),
+            ))?;
             let var = ctx.add(Term::Var(lus_core::ids::Ix(0)), origin);
             let body = no_branch_on(
                 ctx,

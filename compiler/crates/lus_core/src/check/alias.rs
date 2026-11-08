@@ -814,7 +814,7 @@ impl Walk<'_> {
                     let Some(decl) = self.signature.ctor(ctor) else {
                         return self.fail();
                     };
-                    self.store.telescope_len(decl.fields)
+                    self.store.telescope_len(decl.own_fields)
                 }
                 None => count(self.store.names(branch.names).len()),
             };

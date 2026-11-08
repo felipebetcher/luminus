@@ -110,17 +110,32 @@ pub fn proof<'r>(
         quote(cx, depth, content)?,
     );
     // `Content(T)`, `.Initialized(v)` and `.Full(v)`, which is a `Full(.Initialized(v))`.
-    let of = app(cx, Term::type_con(held), &[cell]);
-    let from = app(cx, Term::ctor(init), &[cell, read]);
+    let of = {
+        let made = lus_core::make::type_con(cx, held);
+        app(cx, made, &[cell])
+    };
+    let from = {
+        let made = lus_core::make::ctor(cx, init);
+        app(cx, made, &[cell, read])
+    };
     let proved = match filled {
-        Some(filled) => app(cx, Term::ctor(full_of), &[cell, read, filled]),
-        None => app(cx, Term::ctor(full_of), &[cell, read]),
+        Some(filled) => {
+            let made = lus_core::make::ctor(cx, full_of);
+            app(cx, made, &[cell, read, filled])
+        }
+        None => {
+            let made = lus_core::make::ctor(cx, full_of);
+            app(cx, made, &[cell, read])
+        }
     };
     // function (x: Content(T)) { Full(T, x) }
     let under = Lvl(depth.0.checked_add(1).ok_or(CoreError::TooDeep)?);
     let cell_under = quote(cx, under, ty)?;
     let hole = cx.store_mut().add(Term::Var(Ix(0)), Origin::CHECKER);
-    let family = app(cx, Term::type_con(full), &[cell_under, hole]);
+    let family = {
+        let made = lus_core::make::type_con(cx, full);
+        app(cx, made, &[cell_under, hole])
+    };
     let binder = Binder::new(Name(0), of, Written::None, false);
     let telescope = cx.store_mut().add_telescope(&[binder]);
     let family = cx
@@ -128,9 +143,15 @@ pub fn proof<'r>(
         .add(Term::Lam(telescope, family), Origin::CHECKER);
     // The steps proved `Equal(content, .Initialized(v))`, and the cast goes from
     // `.Initialized(v)` to the content.
-    let back = app(cx, Term::global(sym), &[of, written, from, same]);
+    let back = {
+        let made = lus_core::make::global(cx, sym);
+        app(cx, made, &[of, written, from, same])
+    };
     let args = [of, from, written, family, proved, back];
-    Ok(Some(app(cx, Term::global(cast), &args)))
+    Ok(Some({
+        let made = lus_core::make::global(cx, cast);
+        app(cx, made, &args)
+    }))
 }
 
 /// The value each side of a split of the goal `Full(T, content)` holds, in

@@ -78,7 +78,8 @@ pub(crate) fn form<'r>(
     let Some(decision) = builtins.type_con(Known::PreludeDecision) else {
         return Ok(Some((made.term, made.result)));
     };
-    let wanted = Value::type_con(decision, ctx.cx().region().run(vec![value]));
+    let wanted =
+        lus_core::make::type_con_value(ctx.cx(), decision, ctx.cx().region().run(vec![value]));
     let term = crate::expr::check_against(ctx, made.term, &made.result, &wanted, origin)?;
     Ok(Some((term, wanted)))
 }

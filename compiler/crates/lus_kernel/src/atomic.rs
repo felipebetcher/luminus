@@ -860,8 +860,8 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
         };
         let found = signature.ctor(ctor).and_then(|decl| {
             let owner = signature.type_con(decl.type_con)?;
-            let params = store.telescope(owner.params)?.len();
-            let fields = store.telescope(decl.fields)?.to_vec();
+            let params = store.telescope(owner.own_params)?.len();
+            let fields = store.telescope(decl.own_fields)?.to_vec();
             Some((params, fields))
         });
         let Some((params, fields)) = found else {

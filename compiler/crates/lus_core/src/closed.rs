@@ -110,8 +110,8 @@ fn one_value(cx: &Cx<'_>, id: TypeConId) -> bool {
     let [only] = decl.ctors.as_slice() else {
         return false;
     };
-    store.telescope_len(decl.indices) == 0
+    store.telescope_len(decl.own_indices) == 0
         && signature
             .ctor(*only)
-            .is_some_and(|ctor| store.telescope_len(ctor.fields) == 0)
+            .is_some_and(|ctor| store.telescope_len(ctor.own_fields) == 0)
 }

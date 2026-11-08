@@ -580,7 +580,10 @@ pub fn running_parts<S: Terms + ?Sized>(
                 Term::Ctor(id, ..) => {
                     let ctor = signature.ctor(id).ok_or(CoreError::BadId)?;
                     let decl = signature.type_con(ctor.type_con).ok_or(CoreError::BadId)?;
-                    let params = store.telescope(decl.params).ok_or(CoreError::BadId)?.len();
+                    let params = store
+                        .telescope(decl.own_params)
+                        .ok_or(CoreError::BadId)?
+                        .len();
                     parts.extend(terms(args, true).skip(params));
                 }
                 _ => parts.extend(terms(args, false)),
@@ -650,7 +653,7 @@ pub fn branch_fields<S: Terms + ?Sized>(
     match branch.ctor {
         Some(ctor) => signature
             .ctor(ctor)
-            .map(|decl| store.telescope_len(decl.fields))
+            .map(|decl| store.telescope_len(decl.own_fields))
             .ok_or(CoreError::BadId),
         None => Ok(count(store.names(branch.names).len())),
     }

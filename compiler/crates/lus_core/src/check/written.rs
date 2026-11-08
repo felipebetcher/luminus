@@ -12,7 +12,6 @@ use std::collections::BTreeMap;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::Cx;
 use crate::ids::{GlobalId, Ix, LevelId, Origin, TermId, TypeConId};
-use crate::instance::Mention;
 use crate::level::LevelGraph;
 use crate::term::{Binder, Form, Term};
 use crate::value::Value;
@@ -106,7 +105,10 @@ struct Scope {
 }
 
 /// `scope` under `types`, the outermost first.
-fn under(scope: &Option<std::rc::Rc<Scope>>, types: &[Option<TermId>]) -> Option<std::rc::Rc<Scope>> {
+fn under(
+    scope: &Option<std::rc::Rc<Scope>>,
+    types: &[Option<TermId>],
+) -> Option<std::rc::Rc<Scope>> {
     let mut at = scope.clone();
     for &ty in types {
         at = Some(std::rc::Rc::new(Scope { ty, up: at }));
@@ -129,10 +131,15 @@ impl<'r> Walk<'_, 'r> {
         let whole = self.cx.store().origin(root).unwrap_or(Origin::CHECKER);
         // A node is read once under each scope it stands in: a variable of it
         // names the binders of that scope.
-        let mut done: std::collections::HashSet<(TermId, usize)> = std::collections::HashSet::new();
+        let mut done: crate::ids::IdSet<(TermId, usize)> = crate::ids::IdSet::default();
         let mut todo: Vec<(TermId, Option<std::rc::Rc<Scope>>)> = vec![(root, None)];
         while let Some((at, scope)) = todo.pop() {
-            let key = (at, scope.as_ref().map_or(0, |scope| std::rc::Rc::as_ptr(scope) as usize));
+            let key = (
+                at,
+                scope
+                    .as_ref()
+                    .map_or(0, |scope| std::rc::Rc::as_ptr(scope) as usize),
+            );
             if !done.insert(key) {
                 continue;
             }
@@ -144,6 +151,20 @@ impl<'r> Walk<'_, 'r> {
             };
             self.scope = scope.clone();
             match node {
+                // A decided hole is a leaf of the body, but the kernel types
+                // its goal and its hypotheses: their types are read too. The
+                // goal is closed, and a hypothesis stands under the binders of
+                // the goal, which the walk does not know.
+                Term::Decided(id) => {
+                    let data = store.decided(id).ok_or(CoreError::BadId)?;
+                    todo.push((data.goal, None));
+                    todo.extend(
+                        store
+                            .terms(data.hypotheses)
+                            .iter()
+                            .map(|&term| (term, None)),
+                    );
+                }
                 Term::Let(id) => {
                     let ty = store.let_data(id).ok_or(CoreError::BadId)?.ty;
                     self.level(ty, origin, 0)?;
@@ -164,7 +185,9 @@ impl<'r> Walk<'_, 'r> {
             // The types of the binders the node writes, in the order its
             // children stand under them.
             let binders: Vec<Option<TermId>> = match node {
-                Term::Lam(telescope, _) | Term::Pi(telescope, _, _) | Term::TupleTy(telescope, _) => store
+                Term::Lam(telescope, _)
+                | Term::Pi(telescope, _, _)
+                | Term::TupleTy(telescope, _) => store
                     .telescope(telescope)
                     .ok_or(CoreError::BadId)?
                     .iter()
@@ -176,7 +199,9 @@ impl<'r> Walk<'_, 'r> {
             let parts = crate::children::children(store, self.cx.signature(), node)?;
             for child in parts {
                 let count = child.binders as usize;
-                let types: Vec<Option<TermId>> = (0..count).map(|at| binders.get(at).copied().flatten()).collect();
+                let types: Vec<Option<TermId>> = (0..count)
+                    .map(|at| binders.get(at).copied().flatten())
+                    .collect();
                 todo.push((child.term, under(&scope, &types)));
             }
         }
@@ -243,17 +268,17 @@ impl<'r> Walk<'_, 'r> {
                 Some(self.levels.above(&[(level, 1)], origin)?)
             }
             Term::TypeCon(id, ..) => {
-                let renamed = self.mention(ty, origin)?;
+                let renamed = self.mention(ty)?;
                 Some(renamed_level(&renamed, self.former_level(id)?))
             }
             Term::Global(id, ..) => {
-                let renamed = self.mention(ty, origin)?;
+                let renamed = self.mention(ty)?;
                 self.result_level(id, 0)?
                     .map(|level| renamed_level(&renamed, level))
             }
             Term::App(head, args) => {
                 let args = store.terms(args).to_vec();
-                let renamed = self.mention(head, origin)?;
+                let renamed = self.mention(head)?;
                 self.arguments(head, &args, &renamed, origin, next)?;
                 match store.term(head) {
                     Some(Term::TypeCon(id, ..)) => {
@@ -336,9 +361,17 @@ impl<'r> Walk<'_, 'r> {
         let binders: Vec<Binder> = match store.term(head) {
             Some(Term::TypeCon(id, ..)) => {
                 let decl = signature.type_con(id).ok_or(CoreError::BadId)?;
-                let params = store.telescope(decl.params).ok_or(CoreError::BadId)?;
-                let indices = store.telescope(decl.indices).ok_or(CoreError::BadId)?;
+                let params = store.telescope(decl.own_params).ok_or(CoreError::BadId)?;
+                let indices = store.telescope(decl.own_indices).ok_or(CoreError::BadId)?;
                 params.iter().chain(indices.iter()).copied().collect()
+            }
+            // A constructor takes the parameters of its type, then its fields.
+            Some(Term::Ctor(id, ..)) => {
+                let ctor = signature.ctor(id).ok_or(CoreError::BadId)?;
+                let decl = signature.type_con(ctor.type_con).ok_or(CoreError::BadId)?;
+                let params = store.telescope(decl.own_params).ok_or(CoreError::BadId)?;
+                let fields = store.telescope(ctor.own_fields).ok_or(CoreError::BadId)?;
+                params.iter().chain(fields.iter()).copied().collect()
             }
             Some(Term::Global(id, ..)) => {
                 let decl = signature.global(id).ok_or(CoreError::BadId)?;
@@ -367,55 +400,36 @@ impl<'r> Walk<'_, 'r> {
     }
 
     /// The levels the mention `head` stands at, as a renaming of the levels
-    /// of its declaration (`lang.md` 1.4): the instance it writes, where it
-    /// writes one; new ones under its scheme, where it is a former or a
-    /// global each typing of whose mention gives its levels new ones; and
-    /// its declared ones otherwise.
-    fn mention(
-        &mut self,
-        head: TermId,
-        origin: Origin,
-    ) -> Result<BTreeMap<LevelId, LevelId>, CoreError> {
+    /// of its declaration: the instance it writes (`lang.md` 1.4). The walk
+    /// reads the terms of a statement before its scheme is read, so a mention
+    /// of a declaration with a scheme is of another statement, and writes an
+    /// instance: one that writes none is [`CoreError::NoInstance`].
+    fn mention(&mut self, head: TermId) -> Result<BTreeMap<LevelId, LevelId>, CoreError> {
         let signature = self.cx.signature();
         let store = self.cx.store();
-        let global = match store.term(head) {
-            Some(Term::Global(id, _)) => Some(id),
-            _ => None,
-        };
-        let scheme = match store.term(head) {
-            Some(Term::TypeCon(id, instance)) => {
-                let Some(scheme) = signature.former_scheme(id) else {
-                    return Ok(BTreeMap::new());
-                };
-                let written: Vec<LevelId> = store
-                    .terms(instance)
-                    .iter()
-                    .filter_map(|&sort| match store.term(sort) {
-                        Some(Term::Sort(level, _)) => Some(level),
-                        _ => None,
-                    })
-                    .collect();
-                let global = signature.former_global(id);
-                return crate::instance::former_mention(self.levels, scheme, global, &written, origin);
+        let (scheme, instance) = match store.term(head) {
+            Some(Term::TypeCon(id, instance)) => (signature.former_scheme(id), instance),
+            Some(Term::Ctor(id, instance)) => {
+                let former = signature.ctor(id).ok_or(CoreError::BadId)?.type_con;
+                (signature.former_scheme(former), instance)
             }
-            Some(Term::Global(id, instance)) => match signature.scheme(id) {
-                Some(scheme) if scheme.mention == Mention::Instance => {
-                    let mut renamed = BTreeMap::new();
-                    for (&own, &sort) in scheme.own.iter().zip(store.terms(instance)) {
-                        if let Some(Term::Sort(level, _)) = store.term(sort) {
-                            renamed.insert(own, level);
-                        }
-                    }
-                    return Ok(renamed);
-                }
-                scheme => scheme,
-            },
-            _ => None,
+            Some(Term::Global(id, instance)) => (signature.scheme(id), instance),
+            _ => return Ok(BTreeMap::new()),
         };
-        match scheme {
-            Some(scheme) => crate::instance::mention(self.levels, scheme, global, origin),
-            None => Ok(BTreeMap::new()),
+        let Some(scheme) = scheme.filter(|scheme| !scheme.own.is_empty()) else {
+            return Ok(BTreeMap::new());
+        };
+        if instance.is_empty() {
+            return Err(CoreError::NoInstance);
         }
+        let mut written = Vec::with_capacity(instance.len() as usize);
+        for &sort in store.terms(instance) {
+            match store.term(sort) {
+                Some(Term::Sort(level, _)) => written.push(level),
+                _ => return Err(CoreError::Malformed),
+            }
+        }
+        Ok(crate::instance::written_mention(scheme, &written))
     }
 
     /// What the walk knows of the type of the variable `ix`: from its
@@ -432,7 +446,9 @@ impl<'r> Walk<'_, 'r> {
             for _ in 0..(at - inner) {
                 here = here.and_then(|scope| scope.up.as_ref());
             }
-            return Ok(here.and_then(|scope| scope.ty).and_then(|ty| self.of_term(ty)));
+            return Ok(here
+                .and_then(|scope| scope.ty)
+                .and_then(|ty| self.of_term(ty)));
         }
         let Some(ty) = u32::try_from(at - inner).ok().and_then(self.outer) else {
             return Ok(None);
@@ -467,7 +483,7 @@ impl<'r> Walk<'_, 'r> {
         let [ctor] = decl.ctors[..] else {
             return Ok(None);
         };
-        let fields = signature.ctor(ctor).ok_or(CoreError::BadId)?.fields;
+        let fields = signature.ctor(ctor).ok_or(CoreError::BadId)?.own_fields;
         let fields = store.telescope(fields).ok_or(CoreError::BadId)?;
         Ok(
             match fields
@@ -483,7 +499,7 @@ impl<'r> Walk<'_, 'r> {
     /// The level a `type` is declared at.
     fn former_level(&self, id: crate::ids::TypeConId) -> Result<LevelId, CoreError> {
         let decl = self.cx.signature().type_con(id).ok_or(CoreError::BadId)?;
-        Ok(decl.level)
+        Ok(decl.own_level)
     }
 
     /// The level of a call of the global `id` with `count` arguments that is

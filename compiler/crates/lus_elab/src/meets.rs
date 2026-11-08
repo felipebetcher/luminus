@@ -140,9 +140,11 @@ impl<'r> Leaving<'r> {
         for (open, content) in self.open.iter().zip(contents) {
             if let Some(slot) = args.get_mut(open.arg) {
                 *slot = match (&open.init, &open.trace) {
-                    (Some((init, elem)), _) => {
-                        Value::ctor(*init, ctx.cx().region().run([*elem, *content]))
-                    }
+                    (Some((init, elem)), _) => lus_core::make::ctor_value(
+                        ctx.cx(),
+                        *init,
+                        ctx.cx().region().run([*elem, *content]),
+                    ),
                     (None, Some((append, item, before))) => lus_core::eval::apply(
                         ctx.cx(),
                         *append,
@@ -893,7 +895,8 @@ pub fn contents_by_branch<'r>(
                         value,
                         found.branches,
                     ) {
-                        Ok(Some(inner)) => Ok(Some(Value::ctor(
+                        Ok(Some(inner)) => Ok(Some(lus_core::make::ctor_value(
+                            ctx.cx(),
                             *init,
                             ctx.cx().region().run([*elem, inner]),
                         ))),
@@ -1186,7 +1189,7 @@ fn trace_field<'r>(
     let ([item], true) = (&*args, id == list) else {
         return Ok(None);
     };
-    let global = ctx.add(lus_core::term::Term::global(append), Origin::CHECKER);
+    let global = ctx.add_mention(lus_core::make::Head::Global(append), Origin::CHECKER);
     let append = ctx.eval(global)?;
     Ok(Some((append, *item, *before)))
 }
@@ -1640,7 +1643,8 @@ fn mend_variants<'r>(ctx: &mut Ctx<'_, 'r>, depth: Lvl, origin: Origin) -> Elab<
         {
             continue;
         }
-        let content_ty = Value::type_con(
+        let content_ty = lus_core::make::type_con_value(
+            ctx.cx(),
             builtins
                 .type_con(Known::PreludeContent)
                 .ok_or(ElabError::Core(lus_core::error::CoreError::BadId))?,
@@ -1648,7 +1652,8 @@ fn mend_variants<'r>(ctx: &mut Ctx<'_, 'r>, depth: Lvl, origin: Origin) -> Elab<
         );
         let checkpoint = ctx.checkpoint();
         let (_, content) = ctx.fresh_meta(&content_ty, origin)?;
-        let part = Value::type_con(part_ty, ctx.cx().region().run(Vec::new()));
+        let part =
+            lus_core::make::type_con_value(ctx.cx(), part_ty, ctx.cx().region().run(Vec::new()));
         let (_, part) = ctx.fresh_meta(&part, origin)?;
         let asked = crate::memory::applied(ctx, access, vec![*cell, *at, content, part])?;
         let request = tokens::request_here(ctx, "the end of the branch", &asked, &[], origin)?;

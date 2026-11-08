@@ -506,7 +506,7 @@ fn free_in<'r>(
                 let fields = match branch.ctor {
                     Some(ctor) => {
                         let decl = cx.signature().ctor(ctor).ok_or(CoreError::BadId)?;
-                        store.telescope_len(decl.fields)
+                        store.telescope_len(decl.own_fields)
                     }
                     None => count(store.names(branch.names).len()),
                 };
@@ -916,7 +916,8 @@ mod tests {
         let u64_value = value_of(&cx, f.u64_ty);
         // `ArrayList(u64, items)` and `ArrayList(u64, other)`, two variables of a scope of
         // three, and `ArrayList(u64, items)` again in a scope of five.
-        let at = |level: u32| Value::type_con(vec, region.run([u64_value, Value::var(Lvl(level))]));
+        let at =
+            |level: u32| Value::own_type_con(vec, region.run([u64_value, Value::var(Lvl(level))]));
         let items = ok(keys.key(&mut cx, &mut levels, Lvl(3), &at(1)));
         let other = ok(keys.key(&mut cx, &mut levels, Lvl(3), &at(2)));
         let deeper = ok(keys.key(&mut cx, &mut levels, Lvl(5), &at(4)));

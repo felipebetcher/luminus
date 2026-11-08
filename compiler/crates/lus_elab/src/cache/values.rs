@@ -196,10 +196,7 @@ fn hash_scheme(
     hasher
         .u8(1)
         .u64(scheme.own.len() as u64)
-        .u64(scheme.edges.len() as u64)
-        .u8(u8::from(
-            scheme.mention == lus_core::instance::Mention::Fresh,
-        ));
+        .u64(scheme.edges.len() as u64);
     named.extend(scheme.own.iter().map(|level| Entity::Level(*level)));
     hasher.u64(scheme.kept.len() as u64);
     named.extend(scheme.kept.iter().map(|level| Entity::Level(*level)));
@@ -317,11 +314,11 @@ impl Run<'_, '_, '_> {
             (Of::TypeCon, Entity::TypeCon(id)) => {
                 let decl = signature.type_con(id)?.clone();
                 let ((params, indices), mut named) = self.shapes(|export| {
-                    let params = export.telescope(decl.params).ok()?;
-                    let indices = export.telescope(decl.indices).ok()?;
+                    let params = export.telescope(decl.own_params).ok()?;
+                    let indices = export.telescope(decl.own_indices).ok()?;
                     Some((export.hash_of(params)?, export.hash_of(indices)?))
                 })?;
-                named.push(Entity::Level(decl.level));
+                named.push(Entity::Level(decl.own_level));
                 named.extend(decl.ctors.iter().map(|ctor| Entity::Ctor(*ctor)));
                 let mut hasher = Hasher::new("luminus cache 1 type former");
                 hasher
@@ -339,9 +336,9 @@ impl Run<'_, '_, '_> {
             (Of::Ctor, Entity::Ctor(id)) => {
                 let decl = *signature.ctor(id)?;
                 let store = self.ctx.cx().store();
-                let indices: Vec<_> = store.terms(decl.result_indices).to_vec();
+                let indices: Vec<_> = store.terms(decl.own_result_indices).to_vec();
                 let ((fields, results), mut named) = self.shapes(|export| {
-                    let fields = export.telescope(decl.fields).ok()?;
+                    let fields = export.telescope(decl.own_fields).ok()?;
                     let fields = export.hash_of(fields)?;
                     let mut results = Vec::with_capacity(indices.len());
                     for term in &indices {

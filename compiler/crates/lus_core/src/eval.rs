@@ -21,7 +21,6 @@ use crate::float::{FloatOp, Precision};
 use crate::ids::TypeConId;
 use crate::ids::{CtorId, DecidedId, FixId, GlobalId, Lvl, Mark, MatchId, MetaId, Name};
 use crate::ids::{IdMap, Ix, LevelId, TelescopeId, TermId};
-use std::collections::BTreeMap;
 use crate::integer::{IntegerType, Named, Operation, Width, literal_of};
 use crate::library::{Found, Known};
 use crate::meta::MetaStore;
@@ -412,6 +411,10 @@ struct Stands {
 struct Globals<'r> {
     stands: Stands,
     values: Vec<Option<(TermId, Lazy<'r>)>>,
+    /// The cell of each global read at an instance, by the global and the
+    /// levels of the instance: a mention evaluated again at the same levels
+    /// reads the body it read (`lang.md` 1.4).
+    instanced: IdMap<(GlobalId, Vec<LevelId>), (TermId, Lazy<'r>)>,
 }
 
 /// The layouts of types computed so far, by the shape of the type, each
@@ -559,6 +562,22 @@ pub struct Cx<'r> {
     decisions: Decisions,
     /// The inner levels named so far (`lang.md` 1.4).
     inners: RefCell<Inners>,
+    /// The instances the checker wrote so far where no graph was at hand
+    /// (`lang.md` 1.4).
+    written: RefCell<WrittenInstances>,
+}
+
+/// The instances the checker wrote where no level graph was at hand, each
+/// a run of named levels, one for each own level of the scheme it stands
+/// under ([`crate::make`]). The level graph gives each run its levels, with
+/// the constraints of the scheme, the first time it reads one of them.
+#[derive(Clone, Default)]
+pub struct WrittenInstances {
+    /// Each instance: what it mentions, and the place of its first level
+    /// among those named. Sorted by that place.
+    runs: Vec<(crate::make::Owner, u32)>,
+    /// How many levels were named.
+    count: u32,
 }
 
 /// The inner levels named so far: a level a definition's body names, read at
@@ -570,7 +589,7 @@ pub struct Inners {
     /// The pair of each name: the level the body names, and the mark.
     pairs: Vec<(LevelId, LevelId)>,
     /// The name of each pair.
-    names: BTreeMap<(LevelId, LevelId), LevelId>,
+    names: IdMap<(LevelId, LevelId), LevelId>,
 }
 
 impl<'r> Cx<'r> {
@@ -596,6 +615,40 @@ impl<'r> Cx<'r> {
     pub fn inner_parts(&self, level: LevelId) -> Option<(LevelId, LevelId)> {
         let at = level.inner_index()?;
         self.inners.borrow().pairs.get(at as usize).copied()
+    }
+
+    /// The levels of a new instance of `owner`, `count` of them, named here
+    /// until a level graph reads them (`lang.md` 1.4).
+    ///
+    /// # Cost
+    ///
+    /// One push.
+    pub(crate) fn name_instance(&self, owner: crate::make::Owner, count: u32) -> Vec<LevelId> {
+        let mut written = self.written.borrow_mut();
+        let first = written.count;
+        written.runs.push((owner, first));
+        written.count = first.saturating_add(count);
+        (first..first.saturating_add(count))
+            .map(LevelId::written)
+            .collect()
+    }
+
+    /// For a level of an instance the checker wrote: what the instance
+    /// mentions, the place of its first level among those named, and the
+    /// place of `level` in the instance.
+    ///
+    /// # Cost
+    ///
+    /// A binary search of the instances named.
+    pub fn instance_parts(&self, level: LevelId) -> Option<(crate::make::Owner, u32, u32)> {
+        let at = level.written_index()?;
+        let written = self.written.borrow();
+        let run = written
+            .runs
+            .partition_point(|&(_, first)| first <= at)
+            .checked_sub(1)?;
+        let (owner, first) = *written.runs.get(run)?;
+        Some((owner, first, at - first))
     }
 
     /// A context over what a run has built so far, making its values in
@@ -642,6 +695,7 @@ impl<'r> Cx<'r> {
             apart: RefCell::new(crate::conv::Apart::default()),
             decisions: Decisions::default(),
             inners: RefCell::new(Inners::default()),
+            written: RefCell::new(WrittenInstances::default()),
         }
     }
 
@@ -781,6 +835,7 @@ impl<'r> Cx<'r> {
             apart: RefCell::new(crate::conv::Apart::default()),
             decisions: self.decisions,
             inners: self.inners,
+            written: self.written,
         }
     }
 
@@ -1817,16 +1872,26 @@ impl<'r> Cx<'r> {
     /// itself still knows when its value rests on a local definition, and
     /// computes it again where that one is gone.
     fn global_work(&self, id: GlobalId, body: TermId, levels: Levels<'r>) -> Lazy<'r> {
-        // A mention at an instance reads the body at other levels than the
-        // one cell of the global holds (`lang.md` 1.4).
-        if !levels.is_empty() {
-            return Lazy::new(self.region, Work::Global(id, body, levels));
-        }
         let stands = self.stands();
         let mut globals = self.globals.borrow_mut();
         if globals.stands != stands {
             globals.values.clear();
+            globals.instanced.clear();
             globals.stands = stands;
+        }
+        // A mention at an instance reads the body at other levels than the
+        // one cell of the global holds (`lang.md` 1.4): it has a cell of its
+        // own, for those levels.
+        if !levels.is_empty() {
+            let key = (id, levels.as_slice().to_vec());
+            if let Some(&(kept, work)) = globals.instanced.get(&key)
+                && kept == body
+            {
+                return work;
+            }
+            let work = Lazy::new(self.region, Work::Global(id, body, levels));
+            globals.instanced.insert(key, (body, work));
+            return work;
         }
         let at = id.index() as usize;
         if let Some(Some((kept, work))) = globals.values.get(at)
@@ -2004,7 +2069,7 @@ pub fn eval_at<'r>(
                 .builtins()
                 .global(Known::PreludeReplicate)
                 .ok_or(CoreError::Malformed)?;
-            let head = global_value(cx, replicate, crate::value::Levels::empty())?;
+            let head = crate::make::global_value(cx, replicate)?;
             let args = eval_list(cx, env, &[elem, count, item], next)?;
             apply_at(cx, head, args, next)
         }
@@ -2163,7 +2228,9 @@ pub(crate) fn cast_constructor<'r>(
     (ctor, args): (CtorId, &[Value<'r>]),
     depth: u32,
 ) -> Result<Option<(Value<'r>, bool)>, CoreError> {
-    let (Value::TypeCon(id, mine, ..), Value::TypeCon(other, theirs, ..)) = (from, to) else {
+    let (Value::TypeCon(id, mine, mine_levels), Value::TypeCon(other, theirs, their_levels)) =
+        (from, to)
+    else {
         return Ok(None);
     };
     let decl = cx.signature.ctor(ctor).ok_or(CoreError::BadId)?;
@@ -2171,10 +2238,10 @@ pub(crate) fn cast_constructor<'r>(
         return Ok(None);
     }
     let owner = cx.signature.type_con(*id).ok_or(CoreError::BadId)?;
-    let params = cx.store.telescope_len(owner.params) as usize;
+    let params = cx.store.telescope_len(owner.own_params) as usize;
     let binders = cx
         .store
-        .telescope(decl.fields)
+        .telescope(decl.own_fields)
         .ok_or(CoreError::BadId)?
         .to_vec();
     if args.len() != params.saturating_add(binders.len())
@@ -2186,8 +2253,10 @@ pub(crate) fn cast_constructor<'r>(
     let fields = &args[params..];
     // The equality of the fields of this constructor at the two parameters.
     let of_ctor = project_at(cx, eq, decl.number, decl.name, depth)?;
-    let source = Env::empty().extend(cx.region(), mine[..params].iter().cloned());
-    let target = Env::empty().extend(cx.region(), theirs[..params].iter().cloned());
+    let source =
+        former_env(cx, *id, *mine_levels).extend(cx.region(), mine[..params].iter().cloned());
+    let target =
+        former_env(cx, *other, *their_levels).extend(cx.region(), theirs[..params].iter().cloned());
     let mut cast = Vec::with_capacity(binders.len());
     for (place, field) in fields.iter().enumerate() {
         let from = eval_at(
@@ -2215,7 +2284,7 @@ pub(crate) fn cast_constructor<'r>(
     let mut fits = true;
     for (term, index) in cx
         .store
-        .terms(decl.result_indices)
+        .terms(decl.own_result_indices)
         .to_vec()
         .into_iter()
         .zip(theirs.iter().skip(params))
@@ -2227,7 +2296,11 @@ pub(crate) fn cast_constructor<'r>(
     }
     let mut whole = theirs[..params].to_vec();
     whole.extend(cast);
-    Ok(Some((Value::ctor(ctor, cx.region().run(whole)), fits)))
+    // The constructor at the levels of the type it is cast to (`lang.md` 1.4).
+    Ok(Some((
+        Value::Ctor(ctor, cx.region().run(whole), *their_levels),
+        fits,
+    )))
 }
 
 /// A cast between two function types applied to `arguments`, the parameters of
@@ -2455,9 +2528,12 @@ fn list_value<'r>(
     };
     let elem = eval_at(cx, env, elem, depth)?;
     let items = eval_list(cx, env, cx.store.terms(items), depth)?;
-    let mut list = Value::ctor(nil, cx.region().run([elem]));
+    // One mention of the list, whose every cell is of one type (`lang.md`
+    // 1.4).
+    let levels = crate::make::ctor_levels(cx, nil);
+    let mut list = Value::Ctor(nil, cx.region().run([elem]), levels);
     for item in items.iter().rev() {
-        list = Value::ctor(cons, cx.region().run([elem, *item, list]));
+        list = Value::Ctor(cons, cx.region().run([elem, *item, list]), levels);
     }
     Ok(list)
 }
@@ -2598,6 +2674,80 @@ pub(crate) fn former_levels<'r>(
     instance_levels(cx, env, own, written)
 }
 
+/// The declaration of a former read at a mention: its terms, and the
+/// environment that reads them at the levels of the mention (`lang.md` 1.4).
+/// The parameters and the indices are read under it with the parameters
+/// pushed, and the level of the type is the mention's.
+#[derive(Clone, Copy, Debug)]
+pub struct FormerRead<'r> {
+    /// The parameters.
+    pub params: crate::ids::TelescopeId,
+    /// The indices, under the parameters.
+    pub indices: crate::ids::TelescopeId,
+    /// The level of the type at the mention.
+    pub level: crate::ids::LevelId,
+    /// What the terms are read in, before any parameter is pushed.
+    pub env: Env<'r>,
+}
+
+/// The declaration of a constructor read at a mention, as [`FormerRead`]:
+/// the fields stand under the parameters pushed onto `env`, and the indices
+/// of the result under the parameters and the fields.
+#[derive(Clone, Copy, Debug)]
+pub struct CtorRead<'r> {
+    /// The former it belongs to.
+    pub type_con: crate::ids::TypeConId,
+    /// The fields.
+    pub fields: crate::ids::TelescopeId,
+    /// The indices of the result.
+    pub result_indices: crate::term::Range<TermId>,
+    /// What the terms are read in, before any parameter is pushed.
+    pub env: Env<'r>,
+}
+
+/// The declaration of the former `id` read at the mention whose instance is
+/// `levels` (`lang.md` 1.4). The empty instance reads it at the levels of its
+/// own statement: inside that statement, and in the check of the declaration
+/// itself.
+///
+/// # Cost
+///
+/// A lookup, and [`former_env`].
+pub fn read_former<'r>(
+    cx: &Cx<'r>,
+    id: crate::ids::TypeConId,
+    levels: Levels<'r>,
+) -> Result<FormerRead<'r>, CoreError> {
+    let decl = cx.signature.type_con(id).ok_or(CoreError::BadId)?;
+    let env = former_env(cx, id, levels);
+    Ok(FormerRead {
+        params: decl.own_params,
+        indices: decl.own_indices,
+        level: env.stands_at(cx, decl.own_level),
+        env,
+    })
+}
+
+/// The declaration of the constructor `id` read at the mention whose
+/// instance is `levels`, as [`read_former`].
+///
+/// # Cost
+///
+/// As [`read_former`].
+pub fn read_ctor<'r>(
+    cx: &Cx<'r>,
+    id: crate::ids::CtorId,
+    levels: Levels<'r>,
+) -> Result<CtorRead<'r>, CoreError> {
+    let decl = cx.signature.ctor(id).ok_or(CoreError::BadId)?;
+    Ok(CtorRead {
+        type_con: decl.type_con,
+        fields: decl.own_fields,
+        result_indices: decl.own_result_indices,
+        env: former_env(cx, decl.type_con, levels),
+    })
+}
+
 /// The environment the declaration of the former `id` is read in, at the
 /// levels `levels` a value of it stands at (`lang.md` 1.4): its parameters
 /// and its fields are pushed onto it. With no levels it renames nothing.
@@ -2638,7 +2788,9 @@ fn instance_levels<'r>(
         if own.iter().all(|&level| env.stands_at(cx, level) == level) {
             return Ok(Levels::empty());
         }
-        return Ok(cx.region.run(own.iter().map(|&level| env.stands_at(cx, level))));
+        return Ok(cx
+            .region
+            .run(own.iter().map(|&level| env.stands_at(cx, level))));
     }
     let mut levels = Vec::with_capacity(written.len() as usize);
     for &sort in cx.store.terms(written) {
@@ -2657,7 +2809,7 @@ fn instance_levels<'r>(
 /// # Cost
 ///
 /// Nothing for its own levels; otherwise [`Env::at_levels`].
-pub(crate) fn levels_env<'r>(cx: &Cx<'r>, id: GlobalId, levels: Levels<'r>) -> Env<'r> {
+pub fn levels_env<'r>(cx: &Cx<'r>, id: GlobalId, levels: Levels<'r>) -> Env<'r> {
     match cx.signature.scheme(id) {
         Some(scheme) if !levels.is_empty() => {
             Env::at_levels(cx.region, &scheme.own, levels, &scheme.inner, scheme.mark)
@@ -2849,7 +3001,7 @@ fn closed_number<'r>(
                 let [Elim::App(args)] = spine.as_slice() else {
                     return Ok(None);
                 };
-                match builtin_call(cx, id, args, step)? {
+                match builtin_call(cx, (id, levels), args, step)? {
                     Some(Value::Nat(number)) => return Ok(Some(nat::add(&number, &layers))),
                     Some(_) => return Ok(None),
                     // A function the checker knows by name is not run: the
@@ -3166,8 +3318,8 @@ pub fn apply_at<'r>(
                 return Ok(value);
             }
             if spine.is_empty()
-                && let Head::Global(id, ..) = &head
-                && let Some(value) = builtin_call(cx, *id, &args, next)?
+                && let Head::Global(id, levels) = &head
+                && let Some(value) = builtin_call(cx, (*id, *levels), &args, next)?
             {
                 return Ok(value);
             }
@@ -3191,7 +3343,7 @@ pub fn apply_at<'r>(
             // it when the call's value is asked, and then the body.
             let mut waits = None;
             if spine.is_empty()
-                && let UnfoldHead::Global(id, ..) = &head
+                && let UnfoldHead::Global(id, levels) = &head
                 && let Some(rule) = cx.rule_of(*id)
             {
                 // An order of two numbers keeps its head until it is forced,
@@ -3199,7 +3351,7 @@ pub fn apply_at<'r>(
                 // that computes it in binary runs when the call is unfolded.
                 if cx.rules_when_forced(*id) || !arguments_stand(cx, &args, next)? {
                     waits = Some(*id);
-                } else if let Some(value) = rule_call(cx, *id, rule, &args, next)? {
+                } else if let Some(value) = rule_call(cx, (*id, *levels), rule, &args, next)? {
                     return Ok(value);
                 }
             }
@@ -3753,20 +3905,21 @@ fn hides_action_in<'r>(
             let binders = cx.store.telescope_len(data.telescope).saturating_add(1);
             runs(made_in, binders, data.body)
         }
-        Value::Ctor(ctor, args, ..) => {
+        Value::Ctor(ctor, args, levels) => {
             let decl = *cx.signature.ctor(*ctor).ok_or(CoreError::BadId)?;
             let params = match cx.signature.type_con(decl.type_con) {
-                Some(former) => cx.store.telescope_len(former.params) as usize,
+                Some(former) => cx.store.telescope_len(former.own_params) as usize,
                 None => return Err(CoreError::BadId),
             };
             let binders = cx
                 .store
-                .telescope(decl.fields)
+                .telescope(decl.own_fields)
                 .ok_or(CoreError::BadId)?
                 .to_vec();
             // The fields stand under the parameters of the type, which the
             // value holds first, and the fields before them.
-            let mut env = Env::empty().extend(cx.region(), args.iter().take(params).copied());
+            let mut env = former_env(cx, decl.type_con, *levels)
+                .extend(cx.region(), args.iter().take(params).copied());
             for (binder, field) in binders.iter().zip(args.iter().skip(params)) {
                 let field_ty = eval_at(cx, &env, binder.ty, next)?;
                 if hides_action_in(cx, field, Some(&field_ty), next)? {
@@ -3976,7 +4129,7 @@ pub fn waiting_rule_value<'r>(
     value: &Value<'r>,
     depth: u32,
 ) -> Result<Option<Value<'r>>, CoreError> {
-    let Value::Unfold(UnfoldHead::Global(id, ..), spine, work) = value else {
+    let Value::Unfold(UnfoldHead::Global(id, levels), spine, work) = value else {
         return Ok(None);
     };
     let Some((Elim::App(args), rest)) = spine.split_first() else {
@@ -3988,7 +4141,7 @@ pub fn waiting_rule_value<'r>(
     {
         return Ok(None);
     }
-    let Some(fired) = builtin_call(cx, *id, args, depth)? else {
+    let Some(fired) = builtin_call(cx, (*id, *levels), args, depth)? else {
         return Ok(None);
     };
     apply_spine(cx, fired, Spine::of(cx.region(), rest), depth).map(Some)
@@ -4009,7 +4162,7 @@ fn numbers_now<'r>(
     let Some((Elim::App(args), rest)) = spine.split_first() else {
         return Ok(None);
     };
-    let Some(value) = builtin_call(cx, id, args, depth)? else {
+    let Some(value) = builtin_call(cx, (id, Levels::empty()), args, depth)? else {
         return Ok(None);
     };
     Ok(Some((value, Spine::of(cx.region(), rest))))
@@ -4041,7 +4194,7 @@ pub fn reduce_builtin<'r>(
     args: &[Value<'r>],
     depth: u32,
 ) -> Result<Option<Value<'r>>, CoreError> {
-    builtin_call(cx, id, args, depth)
+    builtin_call(cx, (id, Levels::empty()), args, depth)
 }
 
 /// A rule of [`builtin_call`]: the globals it reads by name, and the externs
@@ -4151,7 +4304,7 @@ pub(crate) fn forced_call<'r>(
     args: Args<'r>,
     depth: u32,
 ) -> Result<Value<'r>, CoreError> {
-    if let Some(value) = builtin_call(cx, id, &args, depth)? {
+    if let Some(value) = builtin_call(cx, (id, Levels::empty()), &args, depth)? {
         return Ok(value);
     }
     let value = work.get(cx, depth)?;
@@ -4184,7 +4337,7 @@ pub(crate) fn forced_call<'r>(
 /// [`builtin_call`].
 fn common_offset<'r>(
     cx: &Cx<'r>,
-    id: GlobalId,
+    (id, levels): (GlobalId, Levels<'r>),
     args: &[Value<'r>],
     depth: u32,
 ) -> Result<Option<Value<'r>>, CoreError> {
@@ -4199,7 +4352,12 @@ fn common_offset<'r>(
     }
     let left = with_offset(cx, left_base, &(left_offset - &common), depth)?;
     let right = with_offset(cx, right_base, &(right_offset - &common), depth)?;
-    let order = global_value(cx, id, crate::value::Levels::empty())?;
+    // The order at the instance of the call, where it has one (`lang.md`
+    // 1.4).
+    let order = match levels.is_empty() {
+        true => crate::make::global_value(cx, id)?,
+        false => global_value(cx, id, levels)?,
+    };
     let args = cx.region().run(vec![left, right]);
     apply_at(cx, order, args, depth.saturating_add(1)).map(Some)
 }
@@ -4277,7 +4435,7 @@ fn with_offset<'r>(
     let Some(add) = cx.signature.builtins().global(Known::PreludeNaturalSum) else {
         return Err(CoreError::BadId);
     };
-    let sum = global_value(cx, add, crate::value::Levels::empty())?;
+    let sum = crate::make::global_value(cx, add)?;
     apply_at(
         cx,
         sum,
@@ -4334,14 +4492,14 @@ fn machine_literal<'r>(
 /// one spelling, .NonNeg(n) or .Neg(n - 1) (`lang.md` 2.11).
 fn builtin_call<'r>(
     cx: &Cx<'r>,
-    id: GlobalId,
+    (id, levels): (GlobalId, Levels<'r>),
     args: &[Value<'r>],
     depth: u32,
 ) -> Result<Option<Value<'r>>, CoreError> {
     // A global no rule is about is left as it is called, and that is most
     // of the calls of a global the checker knows by name.
     match cx.rule_of(id) {
-        Some(rule) => rule_call(cx, id, rule, args, depth),
+        Some(rule) => rule_call(cx, (id, levels), rule, args, depth),
         None => Ok(None),
     }
 }
@@ -4349,7 +4507,7 @@ fn builtin_call<'r>(
 /// [`builtin_call`] with the rule about the global already found.
 fn rule_call<'r>(
     cx: &Cx<'r>,
-    id: GlobalId,
+    (id, levels): (GlobalId, Levels<'r>),
     rule: Rule,
     args: &[Value<'r>],
     depth: u32,
@@ -4400,7 +4558,7 @@ fn rule_call<'r>(
         // such as `n < 4096` costs no step for each unit of it.
         Rule::AtMost | Rule::Below => {
             let Some((left, right)) = two(cx)? else {
-                return common_offset(cx, id, args, depth);
+                return common_offset(cx, (id, levels), args, depth);
             };
             let holds = match rule {
                 Rule::AtMost => left <= right,
@@ -4412,7 +4570,7 @@ fn rule_call<'r>(
             };
             Ok(builtins
                 .type_con(known)
-                .map(|id| Value::type_con(id, crate::region::Thin::empty())))
+                .map(|id| crate::make::type_con_value(cx, id, crate::region::Thin::empty())))
         }
         // `signed_difference` of two closed numbers is the integer it spells, in binary
         // too (`lang.md` 2.11): its body peels one unit of each at a time.
@@ -4431,7 +4589,11 @@ fn rule_call<'r>(
                         nat::sub(&nat::sub(&right, &left), &BigUint::from(1u32)),
                     ),
                 };
-                Value::ctor(ctor, cx.region().run([Value::Nat(cx.region().nat(field))]))
+                crate::make::ctor_value(
+                    cx,
+                    ctor,
+                    cx.region().run([Value::Nat(cx.region().nat(field))]),
+                )
             }))
         }
         Rule::Half => {
@@ -4472,7 +4634,7 @@ fn rule_call<'r>(
             };
             Ok(Some(match cells.at(&index) {
                 Some(content) => content,
-                None => Value::ctor(uninit, cx.region().run([*elem])),
+                None => crate::make::ctor_value(cx, uninit, cx.region().run([*elem])),
             }))
         }
         Rule::Contents => {
@@ -4487,9 +4649,9 @@ fn rule_call<'r>(
             let Some((_, count, item)) = repeat_of(cx, items, depth)? else {
                 return Ok(None);
             };
-            let cell = Value::type_con(content, cx.region().run([*elem]));
-            let full = Value::ctor(init, cx.region().run([*elem, item]));
-            let head = global_value(cx, replicate, crate::value::Levels::empty())?;
+            let cell = crate::make::type_con_value(cx, content, cx.region().run([*elem]));
+            let full = crate::make::ctor_value(cx, init, cx.region().run([*elem, item]));
+            let head = crate::make::global_value(cx, replicate)?;
             apply_at(
                 cx,
                 head,
@@ -4568,7 +4730,11 @@ fn rule_call<'r>(
                 false => (non_neg, magnitude),
             };
             let field = Value::Nat(cx.region().nat(BigUint::from(field)));
-            Ok(Some(Value::ctor(ctor, cx.region().run([field]))))
+            Ok(Some(crate::make::ctor_value(
+                cx,
+                ctor,
+                cx.region().run([field]),
+            )))
         }
         // `bits_of` of a float literal is its bits as a `Natural` (`lang.md` 2.11).
         Rule::BitsOf => {
@@ -4617,7 +4783,7 @@ fn lane_call<'r>(
         let Some([sign, width, lanes, before]) = passed else {
             return Ok(None);
         };
-        let head = global_value(cx, lane, crate::value::Levels::empty())?;
+        let head = crate::make::global_value(cx, lane)?;
         let args = cx.region().run([sign, width, lanes, before, *i]);
         apply_at(cx, head, args, depth).map(Some)
     };
@@ -4653,7 +4819,7 @@ fn lane_call<'r>(
                 continue;
             }
         }
-        let head = global_value(cx, pattern, crate::value::Levels::empty())?;
+        let head = crate::make::global_value(cx, pattern)?;
         let args = cx.region().run([*sign, *width, *x]);
         return apply_at(cx, head, args, depth).map(Some);
     }
@@ -4927,12 +5093,7 @@ fn float_literal<'r>(
     else {
         return Ok(None);
     };
-    let call = apply_at(
-        cx,
-        global_value(cx, from_bits, crate::value::Levels::empty())?,
-        args,
-        depth,
-    )?;
+    let call = apply_at(cx, crate::make::global_value(cx, from_bits)?, args, depth)?;
     project_at(cx, call, 0, name, depth).map(Some)
 }
 
@@ -5218,7 +5379,8 @@ fn checked_call<'r>(
     let Some(field) = field else {
         return Ok(None);
     };
-    Ok(Some(Value::ctor(
+    Ok(Some(crate::make::ctor_value(
+        cx,
         ctor,
         cx.region().run([*held, *reason, field]),
     )))
@@ -5412,9 +5574,17 @@ fn conversion_call<'r>(
                     else {
                         return Ok(None);
                     };
-                    Ok(Some(Value::ctor(some, cx.region().run([*held, pair]))))
+                    Ok(Some(crate::make::ctor_value(
+                        cx,
+                        some,
+                        cx.region().run([*held, pair]),
+                    )))
                 }
-                None => Ok(Some(Value::ctor(none, cx.region().run([*held])))),
+                None => Ok(Some(crate::make::ctor_value(
+                    cx,
+                    none,
+                    cx.region().run([*held]),
+                ))),
             }
         }
         _ => {
@@ -5504,7 +5674,7 @@ pub(crate) fn refl_of<'r>(
     depth: u32,
 ) -> Result<Option<Value<'r>>, CoreError> {
     let builtins = cx.signature.builtins();
-    let Value::TypeCon(id, applied, ..) = force_at(cx, *ty, depth)? else {
+    let Value::TypeCon(id, applied, levels) = force_at(cx, *ty, depth)? else {
         return Ok(None);
     };
     if builtins.type_con(Known::PreludeEqual) != Some(id) {
@@ -5514,12 +5684,13 @@ pub(crate) fn refl_of<'r>(
     let Some(&refl) = decl.ctors.first() else {
         return Ok(None);
     };
-    let params = cx.store.telescope_len(decl.params) as usize;
+    let params = cx.store.telescope_len(decl.own_params) as usize;
     let held: Vec<Value> = applied.iter().take(params).cloned().collect();
     if held.len() != params {
         return Ok(None);
     }
-    Ok(Some(Value::ctor(refl, cx.region().run(held))))
+    // The proof of the equality at its levels (`lang.md` 1.4).
+    Ok(Some(Value::Ctor(refl, cx.region().run(held), levels)))
 }
 
 /// A pair of a value and the `.Reflexivity` its second field asks for, of this tuple
@@ -5566,13 +5737,13 @@ fn tuple_with_refl<'r>(
         let env = values
             .iter()
             .fold(closure.env, |env, value| env.push(cx.region(), *value));
-        if let Value::TypeCon(id, applied, ..) =
+        if let Value::TypeCon(id, applied, levels) =
             force_at(cx, eval_at(cx, &env, head, depth)?, depth)?
             && applied.is_empty()
             && cx.signature.builtins().type_con(Known::PreludeEqual) == Some(id)
         {
             let decl = cx.signature.type_con(id).ok_or(CoreError::BadId)?;
-            let params = cx.store.telescope_len(decl.params) as usize;
+            let params = cx.store.telescope_len(decl.own_params) as usize;
             if let (Some(&refl), Some(written)) =
                 (decl.ctors.first(), cx.store.terms(args).get(..params))
             {
@@ -5581,7 +5752,7 @@ fn tuple_with_refl<'r>(
                     .map(|&param| eval_at(cx, &env, param, depth))
                     .collect::<Result<Vec<_>, _>>()?;
                 let mut fields = values;
-                fields.push(Value::ctor(refl, cx.region().run(held)));
+                fields.push(Value::Ctor(refl, cx.region().run(held), levels));
                 return Ok(Some(Value::Tuple(
                     Lazy::ready(cx.region(), *ty),
                     cx.region().run(fields),
@@ -5643,7 +5814,8 @@ fn decision<'r>(
     let Some(field) = field else {
         return Ok(None);
     };
-    Ok(Some(Value::ctor(
+    Ok(Some(crate::make::ctor_value(
+        cx,
         ctor,
         cx.region().run([proposition, field]),
     )))
@@ -5775,8 +5947,8 @@ fn ctor_arity<'r>(cx: &Cx<'r>, id: CtorId) -> Result<(usize, usize), CoreError> 
         .signature
         .type_con(decl.type_con)
         .ok_or(CoreError::BadId)?;
-    let params = cx.store.telescope_len(owner.params) as usize;
-    let fields = cx.store.telescope_len(decl.fields) as usize;
+    let params = cx.store.telescope_len(owner.own_params) as usize;
+    let fields = cx.store.telescope_len(decl.own_fields) as usize;
     Ok((params, fields))
 }
 
@@ -5983,8 +6155,9 @@ pub(crate) fn proof_indices<'r>(
         return Ok(None);
     };
     let ctor = *ctor;
-    let params = cx.store.telescope_len(decl.params) as usize;
-    let Value::TypeCon(found, args, ..) = force_at(cx, eval_at(cx, env, of, depth)?, depth)? else {
+    let params = cx.store.telescope_len(decl.own_params) as usize;
+    let Value::TypeCon(found, args, levels) = force_at(cx, eval_at(cx, env, of, depth)?, depth)?
+    else {
         return Ok(None);
     };
     if found != type_con || args.len() < params {
@@ -5993,7 +6166,7 @@ pub(crate) fn proof_indices<'r>(
     let ctor_decl = cx.signature.ctor(ctor).ok_or(CoreError::BadId)?;
     let names: Vec<Name> = cx
         .store
-        .telescope(ctor_decl.fields)
+        .telescope(ctor_decl.own_fields)
         .ok_or(CoreError::BadId)?
         .iter()
         .map(|binder| binder.name)
@@ -6002,10 +6175,10 @@ pub(crate) fn proof_indices<'r>(
     for (place, name) in names.into_iter().enumerate() {
         fields.push(project_at(cx, scrutinee, count(place), name, depth)?);
     }
-    let under = Env::empty()
+    let under = former_env(cx, found, levels)
         .extend(cx.region(), args.iter().take(params).cloned())
         .extend(cx.region(), fields.iter().cloned());
-    let written = cx.store.terms(ctor_decl.result_indices).to_vec();
+    let written = cx.store.terms(ctor_decl.own_result_indices).to_vec();
     if written.len() != args.len().saturating_sub(params) {
         return Err(CoreError::Malformed);
     }
@@ -7022,9 +7195,9 @@ mod tests {
         let decl =
             |body| GlobalDecl::new(Name(0), seven, body, Unfold::Transparent, GlobalKind::Def);
         let inner = signature.add_global(decl(Some(seven)));
-        let named = store.add(Term::global(inner), crate::ids::Origin::CHECKER);
+        let named = store.add(Term::own_global(inner), crate::ids::Origin::CHECKER);
         let outer = signature.add_global(decl(Some(named)));
-        let term = store.add(Term::global(outer), crate::ids::Origin::CHECKER);
+        let term = store.add(Term::own_global(outer), crate::ids::Origin::CHECKER);
         let region = crate::region::Region::new();
         let cx = Cx::new(&region, store, signature, MetaStore::new());
         let value = eval(&cx, &Env::empty(), term).unwrap_or(Value::integer(IntegerType::U64, 0));
@@ -7057,7 +7230,7 @@ mod tests {
             Unfold::Transparent,
             GlobalKind::Def,
         ));
-        let term = store.add(Term::global(id), crate::ids::Origin::CHECKER);
+        let term = store.add(Term::own_global(id), crate::ids::Origin::CHECKER);
         let region = crate::region::Region::new();
         let cx = Cx::new(&region, store, signature, MetaStore::new());
 
@@ -7094,8 +7267,8 @@ mod tests {
             |body| GlobalDecl::new(Name(0), seven, body, Unfold::Transparent, GlobalKind::Def);
         let id = signature.add_global(decl(Some(seven)));
         let later = signature.add_global(decl(None));
-        let term = store.add(Term::global(id), crate::ids::Origin::CHECKER);
-        let forward = store.add(Term::global(later), crate::ids::Origin::CHECKER);
+        let term = store.add(Term::own_global(id), crate::ids::Origin::CHECKER);
+        let forward = store.add(Term::own_global(later), crate::ids::Origin::CHECKER);
         let region = crate::region::Region::new();
         let mut cx = Cx::new(&region, store, signature, MetaStore::new());
         fn seven_of<'r>(cx: &Cx<'r>, term: TermId) -> Result<Value<'r>, CoreError> {

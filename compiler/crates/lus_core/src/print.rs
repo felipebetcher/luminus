@@ -985,7 +985,7 @@ impl<'a> Printer<'a> {
                 let name = self
                     .signature
                     .ctor(ctor)
-                    .and_then(|decl| self.store.telescope(decl.fields))
+                    .and_then(|decl| self.store.telescope(decl.own_fields))
                     .and_then(|fields| fields.get(field as usize))
                     .map(|binder| binder.name);
                 let field = match name {
@@ -1711,8 +1711,8 @@ impl<'a> Printer<'a> {
                 let Some(decl) = self.signature.type_con(id) else {
                     return Vec::new();
                 };
-                let mut slots = of_telescope(decl.params);
-                slots.extend(of_telescope(decl.indices));
+                let mut slots = of_telescope(decl.own_params);
+                slots.extend(of_telescope(decl.own_indices));
                 slots
             }
             // A constructor takes the parameters of its type first, and those
@@ -1724,12 +1724,12 @@ impl<'a> Printer<'a> {
                 let mut slots: Vec<Slot> = self
                     .signature
                     .type_con(decl.type_con)
-                    .and_then(|owner| self.store.telescope(owner.params))
+                    .and_then(|owner| self.store.telescope(owner.own_params))
                     .unwrap_or(&[])
                     .iter()
                     .map(Slot::hidden)
                     .collect();
-                slots.extend(of_telescope(decl.fields));
+                slots.extend(of_telescope(decl.own_fields));
                 slots
             }
             // A local function: a `Fix` calling itself, or a binder whose type
@@ -2060,7 +2060,7 @@ impl<'a> Printer<'a> {
         let fields = branch
             .ctor
             .and_then(|ctor| self.signature.ctor(ctor))
-            .map(|decl| decl.fields)
+            .map(|decl| decl.own_fields)
             .and_then(|id| self.store.telescope(id))
             .unwrap_or(&[])
             .to_vec();
@@ -2114,7 +2114,7 @@ impl<'a> Printer<'a> {
         let fields = branch
             .ctor
             .and_then(|ctor| self.signature.ctor(ctor))
-            .map(|decl| decl.fields)
+            .map(|decl| decl.own_fields)
             .and_then(|id| self.store.telescope(id))
             .unwrap_or(&[])
             .to_vec();

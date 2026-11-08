@@ -900,16 +900,16 @@ pub(crate) fn make_ctor<S: Terms>(
 pub fn ctor_shape<S: Terms>(kernel: &Kernel<'_, S>, id: CtorId) -> Option<(usize, usize)> {
     let decl = kernel.signature.ctor(id)?;
     let owner = kernel.signature.type_con(decl.type_con)?;
-    let params = kernel.store.telescope(owner.params)?.len();
-    let fields = kernel.store.telescope(decl.fields)?.len();
+    let params = kernel.store.telescope(owner.own_params)?.len();
+    let fields = kernel.store.telescope(decl.own_fields)?.len();
     Some((params, fields))
 }
 
 /// How many parameters and indices a type former takes.
 fn type_con_arity<S: Terms>(kernel: &Kernel<'_, S>, id: TypeConId) -> Option<usize> {
     let decl = kernel.signature.type_con(id)?;
-    let params = kernel.store.telescope(decl.params)?.len();
-    let indices = kernel.store.telescope(decl.indices)?.len();
+    let params = kernel.store.telescope(decl.own_params)?.len();
+    let indices = kernel.store.telescope(decl.own_indices)?.len();
     Some(params + indices)
 }
 
@@ -1560,8 +1560,8 @@ fn cast_step<S: Terms>(
                 return Err(kernel.refuse(at, Why::Malformed));
             };
             let (fields_of, params) = (
-                decl.fields,
-                kernel.store.telescope_len(owner.params) as usize,
+                decl.own_fields,
+                kernel.store.telescope_len(owner.own_params) as usize,
             );
             let (Some(mine), Some(theirs), Some(fields)) = (
                 args.get(..params),
@@ -1694,7 +1694,7 @@ pub(crate) fn cast_fields<S: Terms>(
     if id != other_id || decl.type_con != *id {
         return Ok(None);
     }
-    let params = kernel.store.telescope_len(owner.params) as usize;
+    let params = kernel.store.telescope_len(owner.own_params) as usize;
     let (Some(mine), Some(theirs), Some(fields)) = (
         args.get(..params),
         other_args.get(..params),
@@ -1702,8 +1702,8 @@ pub(crate) fn cast_fields<S: Terms>(
     ) else {
         return Ok(None);
     };
-    let source = Telescope::of_term(Env::new().extend(mine), decl.fields);
-    let target = Telescope::of_term(Env::new().extend(theirs), decl.fields);
+    let source = Telescope::of_term(Env::new().extend(mine), decl.own_fields);
+    let target = Telescope::of_term(Env::new().extend(theirs), decl.own_fields);
     let list = binders(kernel, &source, Origin::CHECKER)?;
     if list.len() != fields.len() {
         return Ok(None);
@@ -1991,7 +1991,10 @@ fn written_instance_at<S: Terms>(
         if own.iter().all(|&level| env.level(level).is_none()) {
             return Ok(None);
         }
-        let nodes: Vec<Level> = own.iter().map(|&level| level_in(kernel, env, level)).collect();
+        let nodes: Vec<Level> = own
+            .iter()
+            .map(|&level| level_in(kernel, env, level))
+            .collect();
         return Ok(Some(Rc::new(nodes)));
     }
     let mut nodes = Vec::with_capacity(written.len() as usize);
@@ -2032,10 +2035,16 @@ pub(crate) fn former_instance_at<S: Terms>(
         if own.iter().all(|&level| env.level(level).is_none()) {
             return Ok(None);
         }
-        let nodes: Vec<Level> = own.iter().map(|&level| level_in(kernel, env, level)).collect();
+        let nodes: Vec<Level> = own
+            .iter()
+            .map(|&level| level_in(kernel, env, level))
+            .collect();
         return Ok(Some(Rc::new(nodes)));
     }
-    if places.as_ref().is_none_or(|own| own.len() != written.len() as usize) {
+    if places
+        .as_ref()
+        .is_none_or(|own| own.len() != written.len() as usize)
+    {
         return Err(kernel.refuse(at, Why::Instance));
     }
     let mut nodes = Vec::with_capacity(written.len() as usize);
@@ -2151,7 +2160,8 @@ pub(crate) fn former_env<S: Terms>(
 ) -> Env {
     match (instance, former_places(kernel, id)) {
         (Some(nodes), Some(own)) => {
-            let renaming: BTreeMap<LevelId, Level> = own.into_iter().zip(nodes.iter().copied()).collect();
+            let renaming: BTreeMap<LevelId, Level> =
+                own.into_iter().zip(nodes.iter().copied()).collect();
             let inner = former_marked_at(kernel, id, &renaming);
             Env::renamed_at(renaming, inner)
         }
@@ -2183,10 +2193,7 @@ pub(crate) fn former_places<S: Terms>(
 ///
 /// A lookup and a copy of the own levels.
 pub(crate) fn places<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Option<Vec<LevelId>> {
-    kernel
-        .signature
-        .instance_scheme(id)
-        .map(|scheme| scheme.own.clone())
+    kernel.signature.scheme(id).map(|scheme| scheme.own.clone())
 }
 
 /// The nodes of the levels the places of an instance of the definition `id`
@@ -2213,7 +2220,8 @@ pub(crate) fn own_nodes<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> V
 fn instance_env<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId, instance: &Instance) -> Env {
     match (instance, places(kernel, id)) {
         (Some(nodes), Some(own)) => {
-            let renaming: BTreeMap<LevelId, Level> = own.into_iter().zip(nodes.iter().copied()).collect();
+            let renaming: BTreeMap<LevelId, Level> =
+                own.into_iter().zip(nodes.iter().copied()).collect();
             let inner = marked_at(kernel, id, &renaming);
             Env::renamed_at(renaming, inner)
         }
@@ -2246,10 +2254,15 @@ pub(crate) fn level_in<S: Terms>(kernel: &mut Kernel<'_, S>, env: &Env, level: L
     }
     if let Some(renaming) = env.levels()
         && let Some((id, mark)) = renaming.inner
-        && kernel.levels.within(id).is_some_and(|within| within.inner.contains(&level))
+        && kernel
+            .levels
+            .within(id)
+            .is_some_and(|within| within.inner.contains(&level))
     {
         let global = kernel.global;
-        return kernel.levels.inner_node(id, level, mark, &renaming.own, global);
+        return kernel
+            .levels
+            .inner_node(id, level, mark, &renaming.own, global);
     }
     kernel.levels.of_core(level)
 }
@@ -2305,7 +2318,7 @@ pub fn mention_type<S: Terms>(
     // scheme the checker read of it.
     if !kernel.levels.noted(id)
         && kernel.levels.instance_scheme(id).is_none()
-        && let Some(given) = kernel.signature.instance_scheme(id).cloned()
+        && let Some(given) = kernel.signature.scheme(id).cloned()
     {
         let told = given.kept.iter().copied().collect();
         let within = kernel.levels.given_within(&given);
@@ -4998,17 +5011,17 @@ pub(crate) fn refl_of<S: Terms>(
     let &[refl] = decl.ctors.as_slice() else {
         return Ok(None);
     };
-    let params = kernel.store.telescope_len(decl.params) as usize;
+    let params = kernel.store.telescope_len(decl.own_params) as usize;
     let Some(ctor) = kernel.signature.ctor(refl).copied() else {
         return Ok(None);
     };
-    if kernel.store.telescope_len(ctor.fields) != 0 {
+    if kernel.store.telescope_len(ctor.own_fields) != 0 {
         return Ok(None);
     }
     let (Some(taken), Some(indices)) = (args.get(..params), args.get(params..)) else {
         return Ok(None);
     };
-    let wanted = kernel.store.terms(ctor.result_indices);
+    let wanted = kernel.store.terms(ctor.own_result_indices);
     if wanted.len() != indices.len() {
         return Ok(None);
     }
@@ -5050,8 +5063,8 @@ pub(crate) fn two_answers<S: Terms>(
     let Some(decl) = kernel.signature.type_con(*former) else {
         return Ok(None);
     };
-    let params = kernel.store.telescope_len(decl.params) as usize;
-    let indices = kernel.store.telescope_len(decl.indices);
+    let params = kernel.store.telescope_len(decl.own_params) as usize;
+    let indices = kernel.store.telescope_len(decl.own_indices);
     let (&[one, other], 0) = (decl.ctors.as_slice(), indices) else {
         return Ok(None);
     };
@@ -5064,7 +5077,7 @@ pub(crate) fn two_answers<S: Terms>(
         let field = kernel
             .signature
             .ctor(ctor)
-            .and_then(|decl| kernel.store.telescope(decl.fields))
+            .and_then(|decl| kernel.store.telescope(decl.own_fields))
             .and_then(|list| match list {
                 [field] => Some(*field),
                 _ => None,
@@ -5095,14 +5108,14 @@ fn decision<S: Terms>(kernel: &Kernel<'_, S>, ty: &Value) -> Option<(Vec<Value>,
     let decl = kernel.signature.type_con(*former)?;
     let (&[one, other], 1, 0) = (
         decl.ctors.as_slice(),
-        store.telescope_len(decl.params),
-        store.telescope_len(decl.indices),
+        store.telescope_len(decl.own_params),
+        store.telescope_len(decl.own_indices),
     ) else {
         return None;
     };
     let params = args.get(..1)?;
     let states = |ctor: CtorId| -> Option<bool> {
-        let fields = kernel.signature.ctor(ctor)?.fields;
+        let fields = kernel.signature.ctor(ctor)?.own_fields;
         let [field] = store.telescope(fields)? else {
             return None;
         };
@@ -5150,7 +5163,7 @@ fn only_field_type<S: Terms>(
     let field = kernel
         .signature
         .ctor(ctor)
-        .and_then(|decl| kernel.store.telescope(decl.fields))
+        .and_then(|decl| kernel.store.telescope(decl.own_fields))
         .and_then(|list| match list {
             [field] => Some(field.ty),
             _ => None,

@@ -1846,7 +1846,7 @@ mod tests {
         let region = Region::new();
         let mut p = Prelude::new(true);
         let mut cx = p.b.take_cx(&region);
-        let ty = Value::type_con(p.nat, Thin::empty());
+        let ty = Value::own_type_con(p.nat, Thin::empty());
         let meta = cx.metas_mut().fresh(ty, MetaMode::Erased, Origin::CHECKER);
         let nowhere = BTreeMap::new();
         let none = BTreeSet::new();

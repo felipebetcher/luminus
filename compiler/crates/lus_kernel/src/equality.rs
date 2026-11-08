@@ -501,7 +501,7 @@ fn sides<S: Terms>(kernel: &Kernel<'_, S>, id: TypeConId) -> (Name, Name) {
     let params = kernel
         .signature
         .type_con(id)
-        .and_then(|decl| kernel.store.telescope(decl.params));
+        .and_then(|decl| kernel.store.telescope(decl.own_params));
     match params {
         Some([_, left, right, ..]) => (left.name, right.name),
         _ => (Name(0), Name(0)),
@@ -724,11 +724,11 @@ fn constructors<S: Terms>(
     ) else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
     };
-    let params = kernel.store.telescope_len(owner.params) as usize;
+    let params = kernel.store.telescope_len(owner.own_params) as usize;
     let Some(params) = args.get(..params) else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
     };
-    let fields = Telescope::of_term(crate::value::Env::new().extend(params), decl.fields);
+    let fields = Telescope::of_term(crate::value::Env::new().extend(params), decl.own_fields);
     fieldwise(kernel, id, &fields, &a, &b)
 }
 
@@ -842,11 +842,11 @@ pub(crate) fn former_field<S: Terms>(
     if one != other {
         return Ok(None);
     }
-    let params = kernel.store.telescope_len(decl.params) as usize;
+    let params = kernel.store.telescope_len(decl.own_params) as usize;
     let (Some(mine), Some(theirs), Some(fields)) = (
         mine.get(..params),
         theirs.get(..params),
-        kernel.signature.ctor(ctor).map(|ctor| ctor.fields),
+        kernel.signature.ctor(ctor).map(|ctor| ctor.own_fields),
     ) else {
         return Ok(None);
     };

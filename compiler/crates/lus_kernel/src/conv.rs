@@ -661,16 +661,16 @@ fn branch_by_its_indices<S: Terms>(
     let [ctor] = decl.ctors.as_slice() else {
         return Ok(None);
     };
-    let (ctor, params) = (*ctor, decl.params);
+    let (ctor, params) = (*ctor, decl.own_params);
     let Some(made) = kernel.signature.ctor(ctor).copied() else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
     };
-    if store.telescope_len(made.fields) != 0 {
+    if store.telescope_len(made.own_fields) != 0 {
         return Ok(None);
     }
     let arity = store.telescope_len(params) as usize;
     let written = store.terms(invert);
-    let wanted = store.terms(made.result_indices);
+    let wanted = store.terms(made.own_result_indices);
     if written.len() != arity.saturating_add(wanted.len()) {
         return Ok(None);
     }
@@ -1056,7 +1056,7 @@ fn one_definition<S: Terms>(
         kernel.levels.told_apart(one).cloned().or_else(|| {
             kernel
                 .signature
-                .instance_scheme(one)
+                .scheme(one)
                 .map(|scheme| scheme.kept.iter().copied().collect())
         });
     let places = eval::places(kernel, one).unwrap_or_default();
@@ -1655,7 +1655,7 @@ fn record_fields<'v, S: Terms>(
     let decl = kernel.signature.ctor(id)?;
     let owner = kernel.signature.type_con(decl.type_con)?;
     if owner.ctors.len() != 1
-        || kernel.store.telescope_len(owner.indices) != 0
+        || kernel.store.telescope_len(owner.own_indices) != 0
         || crate::quotient::is_quotient(kernel, decl.type_con)
     {
         return None;
@@ -1664,7 +1664,7 @@ fn record_fields<'v, S: Terms>(
     if fields == 0 || args.len() != params + fields {
         return None;
     }
-    let declared = Telescope::of_term(Env::new().extend(args.get(..params)?), decl.fields);
+    let declared = Telescope::of_term(Env::new().extend(args.get(..params)?), decl.own_fields);
     Some((args.get(params..)?, Some(declared)))
 }
 
@@ -1775,8 +1775,8 @@ fn callable<S: Terms>(kernel: &Kernel<'_, S>, value: &Value) -> bool {
             eval::ctor_shape(kernel, *id).is_some_and(|(p, f)| args.len() < p + f)
         }
         ValueKind::TypeCon(id, args, ..) => kernel.signature.type_con(*id).is_some_and(|decl| {
-            let arity = kernel.store.telescope_len(decl.params) as usize
-                + kernel.store.telescope_len(decl.indices) as usize;
+            let arity = kernel.store.telescope_len(decl.own_params) as usize
+                + kernel.store.telescope_len(decl.own_indices) as usize;
             args.len() < arity
         }),
         _ => false,
@@ -1836,8 +1836,8 @@ fn former_telescope<S: Terms>(kernel: &Kernel<'_, S>, id: TypeConId) -> Option<T
     let decl = kernel.signature.type_con(id)?;
     Some(Telescope {
         env: Env::new(),
-        id: decl.params,
-        rest: Some(decl.indices),
+        id: decl.own_params,
+        rest: Some(decl.own_indices),
         implicit_first: false,
         made: None,
     })

@@ -358,11 +358,17 @@ impl<'r> Rename<'r> {
                 Ok(add(cx, Term::Tuple(ty, range)))
             }
             Value::TypeCon(id, args, ..) => {
-                let base = add(cx, Term::type_con(*id));
+                let base = {
+                    let made = lus_core::make::type_con(cx, *id);
+                    add(cx, made)
+                };
                 self.call(cx, depth, base, args, next)
             }
             Value::Ctor(id, args, ..) => {
-                let base = add(cx, Term::ctor(*id));
+                let base = {
+                    let made = lus_core::make::ctor(cx, *id);
+                    add(cx, made)
+                };
                 self.call(cx, depth, base, args, next)
             }
             Value::Nat(number) => {

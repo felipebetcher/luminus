@@ -1348,39 +1348,6 @@ pub fn global_type<'r>(ctx: &mut Ctx<'_, 'r>, global: GlobalId) -> Elab<'r, Valu
     ctx.eval_in(&Env::empty(), ty)
 }
 
-/// The type of the mention of `global` at `origin`: its declared type, at new
-/// levels for its free ones where every mention of it stands at levels of
-/// its own, an `external` or the name of a `type` (`lang.md` 1.4).
-///
-/// # Cost
-///
-/// [`global_type`], and with a scheme a new level for each of its own
-/// levels, a constraint for each of its edges, and one walk of the type.
-///
-/// # Called by
-///
-/// [`value_of`], `crate::call::apply_named`, `crate::lambda::unapplied`,
-/// `crate::memory::top_global`, `crate::numbers::applied`.
-pub fn mention_type<'r>(
-    ctx: &mut Ctx<'_, 'r>,
-    global: GlobalId,
-    origin: Origin,
-) -> Elab<'r, Value<'r>> {
-    let Some(scheme) = ctx.cx().signature().mention_scheme(global).cloned() else {
-        return global_type(ctx, global);
-    };
-    let ty = ctx
-        .cx()
-        .signature()
-        .global(global)
-        .ok_or(CoreError::BadId)?
-        .ty;
-    let (cx, levels) = ctx.core_mut();
-    let renamed = lus_core::instance::mention(levels, &scheme, Some(global), origin)?;
-    let ty = lus_core::instance::rename_mention(cx, ty, &renamed, &scheme)?;
-    ctx.eval_in(&Env::empty(), ty)
-}
-
 /// Why `constant T` anywhere but at a head is LUS2018 (`lang.md` 2.15).
 const CONST_AT_THE_HEAD: &str = "`constant T` stands at the head of the type of a binder or of a result, never inside a larger type";
 

@@ -713,7 +713,7 @@ impl Fx {
             .map(|index| {
                 let params = signature
                     .type_con(TypeConId::new(index))
-                    .map_or(0, |decl| store.telescope_len(decl.params));
+                    .map_or(0, |decl| store.telescope_len(decl.own_params));
                 vec![false; params as usize]
             })
             .collect();
@@ -857,9 +857,9 @@ fn proposition(b: &mut Builder, name: &str) -> TypeConId {
     let level = b.level();
     b.signature.add_type_con(TypeConDecl {
         name,
-        params,
-        indices,
-        level,
+        own_params: params,
+        own_indices: indices,
+        own_level: level,
         class: Some(Class::Zero),
         claim: true,
         ctors: Vec::new(),
@@ -929,7 +929,7 @@ pub fn with_eq(b: &mut Builder, term: TermId, scrutinee_ty: TermId) -> TermId {
         Some(Term::TypeCon(type_con, ..)) => b
             .signature
             .type_con(type_con)
-            .map_or(0, |decl| b.store.telescope_len(decl.params)),
+            .map_or(0, |decl| b.store.telescope_len(decl.own_params)),
         _ => 0,
     };
     let params: Vec<TermId> = args.into_iter().take(params as usize).collect();
@@ -939,7 +939,7 @@ pub fn with_eq(b: &mut Builder, term: TermId, scrutinee_ty: TermId) -> TermId {
             Some(ctor) => b
                 .signature
                 .ctor(ctor)
-                .map_or(0, |decl| b.store.telescope_len(decl.fields)),
+                .map_or(0, |decl| b.store.telescope_len(decl.own_fields)),
             None => b.store.names(branch.names).len() as u32,
         };
         let ty = shift(b, scrutinee_ty, fields);
@@ -1090,7 +1090,7 @@ fn shift_from(b: &mut Builder, term: TermId, by: u32, cutoff: u32) -> TermId {
                     Some(ctor) => b
                         .signature
                         .ctor(ctor)
-                        .map_or(0, |decl| b.store.telescope_len(decl.fields)),
+                        .map_or(0, |decl| b.store.telescope_len(decl.own_fields)),
                     None => b.store.names(branch.names).len() as u32,
                 };
                 let (hypotheses, len) =

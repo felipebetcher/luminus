@@ -172,10 +172,10 @@ fn written<'r>(cx: &crate::eval::Cx<'r>, value: Value<'r>) -> Value<'r> {
     let found = match crate::nat::pred(number.get()) {
         None => builtins
             .ctor(Known::PreludeNaturalZero)
-            .map(|zero| Value::ctor(zero, cx.region().run(Vec::new()))),
+            .map(|zero| crate::make::ctor_value(cx, zero, cx.region().run(Vec::new()))),
         Some(before) => builtins.ctor(Known::PreludeNaturalSuccessor).map(|succ| {
             let before = Value::Nat(cx.region().nat(before));
-            Value::ctor(succ, cx.region().run(vec![before]))
+            crate::make::ctor_value(cx, succ, cx.region().run(vec![before]))
         }),
     };
     found.unwrap_or(value)

@@ -909,13 +909,13 @@ pub(crate) fn in_hand_typed<S: Terms>(
             ) else {
                 return Ok(false);
             };
-            let count = store.telescope_len(former.params) as usize;
+            let count = store.telescope_len(former.own_params) as usize;
             let (Some(params), Some(fields)) = (args.get(..count), args.get(count..)) else {
                 return Ok(false);
             };
             let env = crate::value::Env::new().extend(params);
             (
-                crate::value::Telescope::of_term(env, decl.fields),
+                crate::value::Telescope::of_term(env, decl.own_fields),
                 fields.to_vec(),
             )
         }

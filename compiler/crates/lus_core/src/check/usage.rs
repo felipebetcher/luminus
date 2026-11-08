@@ -1378,7 +1378,7 @@ impl<'a, 'r> Walk<'a, 'r> {
             Base::Global(id) => {
                 let declared = self.cx.signature().global(id).ok_or(CoreError::BadId)?.ty;
                 let ty = eval_at(self.cx, &Env::empty(), declared, rec)?;
-                let head = self.cx.store_mut().add(Term::global(id), Origin::CHECKER);
+                let head = crate::make::add_global(self.cx, id, Origin::CHECKER);
                 let value = eval_at(self.cx, &Env::empty(), head, rec)?;
                 (Class::Many, value, ty)
             }
@@ -2317,7 +2317,7 @@ impl<'a, 'r> Walk<'a, 'r> {
                     return Ok(None);
                 };
                 let ctor = *self.cx.signature().ctor(*only).ok_or(CoreError::BadId)?;
-                Ok(Some(ctor.fields))
+                Ok(Some(ctor.own_fields))
             }
             _ => Ok(None),
         }
@@ -3112,7 +3112,7 @@ impl<'a, 'r> Walk<'a, 'r> {
             .signature()
             .type_con(former)
             .ok_or(CoreError::BadId)?;
-        let (params, indices, ctors) = (decl.params, decl.indices, decl.ctors.clone());
+        let (params, indices, ctors) = (decl.own_params, decl.own_indices, decl.ctors.clone());
         let here = self.locals.len();
         let origin = Origin::CHECKER;
         let walked = (|| {
@@ -3126,7 +3126,7 @@ impl<'a, 'r> Walk<'a, 'r> {
                     .signature()
                     .ctor(ctor)
                     .ok_or(CoreError::BadId)?
-                    .fields;
+                    .own_fields;
                 self.open_types(fields, origin, 0)?;
                 self.shrink(opened);
             }
@@ -3377,12 +3377,12 @@ impl<'a, 'r> Walk<'a, 'r> {
         }
         let (mut env, telescope) = match force_at(self.cx, *ty, rec)? {
             Value::TupleTy(closure, _) => (closure.env, closure.telescope),
-            Value::TypeCon(id, args, ..) => {
+            Value::TypeCon(id, args, levels) => {
                 let decl = self.cx.signature().type_con(id).ok_or(CoreError::BadId)?;
                 let [only] = decl.ctors.as_slice() else {
                     return Ok(());
                 };
-                let params = self.cx.store().telescope_len(decl.params) as usize;
+                let params = self.cx.store().telescope_len(decl.own_params) as usize;
                 let ctor = *self.cx.signature().ctor(*only).ok_or(CoreError::BadId)?;
                 let Some(given) = args.get(..params) else {
                     return Ok(());
@@ -3393,8 +3393,9 @@ impl<'a, 'r> Walk<'a, 'r> {
                     return Ok(());
                 }
                 (
-                    Env::empty().extend(self.cx.region(), given.iter().cloned()),
-                    ctor.fields,
+                    crate::eval::former_env(self.cx, id, levels)
+                        .extend(self.cx.region(), given.iter().cloned()),
+                    ctor.own_fields,
                 )
             }
             _ => return Ok(()),
@@ -4268,7 +4269,7 @@ impl<'a, 'r> Walk<'a, 'r> {
             .signature()
             .ctor(ctor)
             .ok_or(CoreError::BadId)?
-            .fields;
+            .own_fields;
         let declared = self
             .cx
             .store()

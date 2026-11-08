@@ -154,9 +154,6 @@ pub struct Elaboration<'s, 'r> {
     /// The forward declarations that turned out actions at their definition
     /// while a definition elaborated in between mentions them.
     late_actions: BTreeSet<ItemRef>,
-    /// The globals whose bodies have the levels of the types the checker
-    /// wrote in them in the graph (`lang.md` 1.4).
-    written: IdSet<GlobalId>,
 }
 
 impl<'s> Elaboration<'s, 'static> {
@@ -176,7 +173,6 @@ impl<'s> Elaboration<'s, 'static> {
             rewinds: 0,
             given_actions: BTreeSet::new(),
             late_actions: BTreeSet::new(),
-            written: IdSet::default(),
         }
     }
 }
@@ -203,7 +199,6 @@ impl<'s, 'r> Elaboration<'s, 'r> {
             rewinds: self.rewinds,
             given_actions: self.given_actions,
             late_actions: self.late_actions,
-            written: self.written,
         }
     }
 
@@ -459,7 +454,6 @@ fn elaborate_once<'s>(
         rewinds: 0,
         given_actions,
         late_actions: BTreeSet::new(),
-        written: IdSet::default(),
     };
     prepare(&mut run.ctx);
     // A run that reports its holes says what each hole is, which only
@@ -532,7 +526,6 @@ fn module_items<'s>(
             let diagnostics = run.diagnostics.len();
             crate::cache::begin_statement(&mut run.ctx, item, stmt);
             let defined = run.definitions.len();
-            let made_from = run.ctx.cx().signature().global_count();
             // A statement an earlier run kept whole, whose reads read the
             // same, is made again from what it left.
             let definition = statement_definition(&mut run.ctx, item, stmt);
@@ -540,7 +533,6 @@ fn module_items<'s>(
             if !taken {
                 item_statement(run, item, stmt);
             }
-            written_levels(run, item, made_from, taken);
             let clean = run.diagnostics.len() == diagnostics && !run.failed.contains(&item);
             let fuels = run.fuels.0.get(&item).cloned().unwrap_or_default();
             let defined = run.definitions.len() > defined;
@@ -1619,7 +1611,7 @@ fn finish_definition<'r>(
 /// called. Every definition named `main` is the `main` of its program, as
 /// the body of one holds those tokens by its name (`lang.md` 4.2).
 fn no_mention_of_main<'r>(ctx: &mut Ctx<'_, 'r>, term: TermId) -> Elab<'r, ()> {
-    let mut seen = BTreeSet::new();
+    let mut seen: IdSet<TermId> = IdSet::default();
     let mut todo = vec![term];
     while let Some(id) = todo.pop() {
         if !seen.insert(id) {
@@ -1945,9 +1937,9 @@ fn declare_first_root<'r>(ctx: &mut Ctx<'_, 'r>, mask: GlobalId) {
         return;
     };
     let origin = Origin::CHECKER;
-    let former = ctx.add(Term::global(mask), origin);
-    let thread = ctx.add(Term::global(first), origin);
-    let top = ctx.add(Term::ctor(top), origin);
+    let former = lus_core::make::add_global(ctx.cx_mut(), mask, origin);
+    let thread = lus_core::make::add_global(ctx.cx_mut(), first, origin);
+    let top = lus_core::make::add_ctor(ctx.cx_mut(), top, origin);
     let range = ctx.cx_mut().store_mut().add_terms(&[thread, top]);
     let ty = ctx.add(Term::App(former, range), origin);
     let name = ctx.made_name("Mask(invariant.first, .Top)");
@@ -1978,7 +1970,7 @@ fn declare_first_root<'r>(ctx: &mut Ctx<'_, 'r>, mask: GlobalId) {
 ///
 /// [`note_known`].
 fn declare_first_blocking<'r>(ctx: &mut Ctx<'_, 'r>, blocking: GlobalId) {
-    let ty = ctx.add(Term::global(blocking), Origin::CHECKER);
+    let ty = lus_core::make::add_global(ctx.cx_mut(), blocking, Origin::CHECKER);
     let name = ctx.made_name("Blocking");
     let Ok(global) = ctx.declare_global(
         None,
@@ -2111,8 +2103,8 @@ fn note_equations<'r>(ctx: &mut Ctx<'_, 'r>, known: Known, id: GlobalId) -> Elab
     let origin = lus_core::ids::Origin::CHECKER;
     let negated = |ctx: &mut Ctx<'_, 'r>, body: TermId| -> Option<TermId> {
         let not = not?;
+        let head = lus_core::make::add_global(ctx.cx_mut(), not, origin);
         let store = ctx.cx_mut().store_mut();
-        let head = store.add(Term::global(not), origin);
         let args = store.add_terms(&[body]);
         Some(store.add(Term::App(head, args), origin))
     };
@@ -2217,43 +2209,6 @@ fn note_equations<'r>(ctx: &mut Ctx<'_, 'r>, known: Known, id: GlobalId) -> Elab
     Ok(())
 }
 
-/// Records the levels of the types the checker wrote in the bodies the
-/// statement of `item` set (`lang.md` 1.4): those of the globals it made,
-/// from `made_from` on, and that of its own global, which a forward
-/// declaration made before. They join the graph within the statement, so
-/// what keeps the statement keeps them, and a statement `taken` from what
-/// an earlier run kept brought them back with it.
-///
-/// # Cost
-///
-/// One [`lus_core::check::written::check_group`] over those bodies, none
-/// when the statement was taken.
-fn written_levels(run: &mut Elaboration<'_, '_>, item: ItemRef, made_from: u32, taken: bool) {
-    let count = run.ctx.cx().signature().global_count();
-    let declared = run
-        .ctx
-        .global_of_item(item)
-        .filter(|global| global.index() < made_from);
-    let signature = run.ctx.cx().signature();
-    let set: Vec<GlobalId> = (made_from..count)
-        .map(GlobalId::new)
-        .chain(declared)
-        .filter(|id| !run.written.contains(id))
-        .filter(|&id| {
-            signature
-                .global(id)
-                .is_some_and(|decl| decl.body_unnoted().is_some())
-        })
-        .collect();
-    run.written.extend(set.iter().copied());
-    if !taken {
-        let (cx, levels) = run.ctx.core_mut();
-        // A body the checker cannot read here is one a pass over the core
-        // reports.
-        let _ = lus_core::check::written::check_group(cx, levels, &set);
-    }
-}
-
 /// The item a top-level statement declares, when phase 1 kept it.
 fn item_of(session: &Session, module: ModuleId, stmt: StmtId) -> Option<ItemRef> {
     let index = session
@@ -2268,20 +2223,10 @@ fn item_of(session: &Session, module: ModuleId, stmt: StmtId) -> Option<ItemRef>
 
 /// LUS2006: the universe levels of the run go around a cycle (`lang.md` 1.4).
 /// The types the checker wrote in the bodies are types of the program as
-/// much as the ones the source wrote: each body's join the graph at the end
-/// of the statement that set it, and those of a body no statement set join
-/// it here.
+/// much as the ones the source wrote: each statement put theirs in the graph
+/// before its levels were named at their least
+/// (`crate::generalize::close`).
 fn universe_cycle<'r>(run: &mut Elaboration<'_, 'r>) {
-    // A body no statement set, as one of the prelude, is read here.
-    let count = run.ctx.cx().signature().global_count();
-    let globals: Vec<GlobalId> = (0..count)
-        .map(GlobalId::new)
-        .filter(|id| !run.written.contains(id))
-        .collect();
-    let (cx, levels) = run.ctx.core_mut();
-    // A body the checker cannot read here is one a pass over the core
-    // reports.
-    let _ = lus_core::check::written::check_group(cx, levels, &globals);
     let Err(cycle) = run.ctx.levels().check() else {
         return;
     };

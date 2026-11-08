@@ -407,8 +407,8 @@ pub(crate) fn as_constructor<'r>(cx: &Cx<'r>, value: &Value<'r>) -> Option<Appli
         Value::Ctor(ctor, args, ..) => {
             let decl = cx.signature().ctor(*ctor)?;
             let owner = cx.signature().type_con(decl.type_con)?;
-            let params = cx.store().telescope_len(owner.params);
-            let fields = cx.store().telescope_len(decl.fields);
+            let params = cx.store().telescope_len(owner.own_params);
+            let fields = cx.store().telescope_len(decl.own_fields);
             if count(args.len()) != params.saturating_add(fields) {
                 return None;
             }

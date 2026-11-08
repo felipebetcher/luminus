@@ -82,8 +82,10 @@ pub fn literal(
         let id = store.add_nat(n);
         store.add(Term::Nat(id), origin)
     };
+    // `Part` and `Above` take no type, so they have no level, and a
+    // mention of one writes no instance (`lang.md` 1.4).
     let apply = |store: &mut TermStore, ctor, fields: &[TermId]| {
-        let head = store.add(Term::ctor(ctor), origin);
+        let head = store.add(Term::own_ctor(ctor), origin);
         let range = store.add_terms(fields);
         store.add(Term::App(head, range), origin)
     };
@@ -128,7 +130,8 @@ pub fn value_of<'r>(
     let terms = spelling(top, bottom)?;
     let one = BigUint::from(1u32);
     let two = BigUint::from(2u32);
-    let apply = |ctor, fields: Vec<Value<'r>>| Value::ctor(ctor, region.run(fields));
+    // As in [`literal`], no instance.
+    let apply = |ctor, fields: Vec<Value<'r>>| Value::own_ctor(ctor, region.run(fields));
     let (first, rest) = terms.split_first()?;
     let Some((final_term, middle)) = rest.split_last() else {
         return Some(apply(whole, vec![Value::Nat(region.nat(first - &one))]));

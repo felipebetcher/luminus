@@ -106,8 +106,12 @@ fn run<P: AsRef<str>, T: AsRef<str>>(files: &[(P, T)]) -> Out {
             continue;
         };
         let name = elaborated.ctx().text_of(decl.name);
-        let params = elaborated.ctx().cx().store().telescope_len(decl.params);
-        let indices = elaborated.ctx().cx().store().telescope_len(decl.indices);
+        let params = elaborated.ctx().cx().store().telescope_len(decl.own_params);
+        let indices = elaborated
+            .ctx()
+            .cx()
+            .store()
+            .telescope_len(decl.own_indices);
         types.push((name, params, indices));
     }
     let not_checked = elaborated

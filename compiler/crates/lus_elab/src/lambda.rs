@@ -199,7 +199,7 @@ pub(crate) fn unapplied_global<'r>(
     let Value::Pi(closure, _) = forced else {
         return Ok(None);
     };
-    let own_ty = crate::expr::mention_type(ctx, global, origin)?;
+    let own_ty = crate::expr::global_type(ctx, global)?;
     let Value::Pi(own, _) = ctx.force(&own_ty)? else {
         return Ok(None);
     };

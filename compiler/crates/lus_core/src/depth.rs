@@ -341,7 +341,10 @@ fn atom<'r>(walk: &mut Walk<'_, 'r, Depth<'r>>, ty: Value<'r>) -> Result<(), Cor
     let depth = depth.ok_or(CoreError::Malformed)?;
     let args: Args = walk.cx.region().run(vec![ty]);
     let bound = Value::Rigid(
-        Head::Global(depth, crate::region::Thin::empty()),
+        Head::Global(
+            depth,
+            crate::make::levels(walk.cx, crate::make::Owner::Global(depth)),
+        ),
         Spine::one(Elim::App(args)),
     );
     reach(walk, bound, ty, false);

@@ -417,7 +417,7 @@ fn a_rewind_puts_back_the_equations_that_waited_and_the_unknowns_they_solved() {
     let at_inner = trace(ctx);
     // `?f = step` solves the unknown, which is older than the inner
     // checkpoint, and the end of the definition takes the equation off.
-    let term = ctx.add(Term::global(global), origin);
+    let term = ctx.add(Term::own_global(global), origin);
     let step_value = done(ctx.eval(term), "the value of step");
     assert!(ctx.unify(origin, &f, &step_value).is_ok());
     assert!(ctx.end_of_definition().is_ok());
@@ -493,5 +493,5 @@ fn constructor<'r>(ctx: &Ctx<'_, 'r>, name: &str, fields: Vec<Value<'r>>) -> Val
             })
         })
         .expect("the constructor");
-    Value::ctor(ctor, ctx.cx().region().run(fields))
+    Value::own_ctor(ctor, ctx.cx().region().run(fields))
 }

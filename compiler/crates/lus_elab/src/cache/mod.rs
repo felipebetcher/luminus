@@ -43,7 +43,7 @@ use crate::top::Elaboration;
 
 /// The version of the bytes of what the cache keeps. It is part of the
 /// identity of the compiler, which names the store, so no row repeats it.
-const VERSION: u32 = 22;
+const VERSION: u32 = 23;
 
 /// Whether two verdicts of the kernel, each in its bytes with the map that
 /// moves its ids into one run, say the same of that run.
@@ -1651,13 +1651,11 @@ lus_image::image_struct!(MarksOut {
 });
 
 /// A scheme of levels (`lus_core::instance::Scheme`) with its levels by
-/// reference, and whether a mention of its global stands at new levels at
-/// each typing rather than at the instance it writes.
+/// reference.
 #[derive(Clone, Debug)]
 pub(crate) struct SchemeOut {
     own: Vec<Ref>,
     edges: Vec<(Ref, Ref, u32)>,
-    fresh: bool,
     /// The own levels a field of a `type` names.
     kept: Vec<Ref>,
     inner: Vec<Ref>,
@@ -1669,7 +1667,6 @@ pub(crate) struct SchemeOut {
 lus_image::image_struct!(SchemeOut {
     own,
     edges,
-    fresh,
     kept,
     inner,
     mark,
@@ -1701,7 +1698,8 @@ impl SchemeOut {
         starts: [u32; 4],
         limits: [u32; 4],
     ) -> Option<lus_core::instance::Scheme> {
-        let level = |reference: &Ref| resolved(binding, starts, limits, reference).map(LevelId::new);
+        let level =
+            |reference: &Ref| resolved(binding, starts, limits, reference).map(LevelId::new);
         let levels = |list: &[Ref]| list.iter().map(level).collect::<Option<Vec<LevelId>>>();
         let edges = |list: &[(Ref, Ref, u32)]| -> Option<Vec<(LevelId, LevelId, u32)>> {
             let mut out = Vec::with_capacity(list.len());
@@ -1717,10 +1715,6 @@ impl SchemeOut {
         Some(lus_core::instance::Scheme {
             own: levels(&self.own)?,
             edges: edges(&self.edges)?,
-            mention: match self.fresh {
-                true => lus_core::instance::Mention::Fresh,
-                false => lus_core::instance::Mention::Instance,
-            },
             kept: levels(&self.kept)?,
             inner: levels(&self.inner)?,
             mark: match &self.mark {
@@ -1748,12 +1742,14 @@ impl SchemeOut {
         };
         let mut aliases = Vec::with_capacity(scheme.aliases.len());
         for (path, stands) in &scheme.aliases {
-            aliases.push((level_refs(path, reference)?, reference(Outside::Level(*stands))?));
+            aliases.push((
+                level_refs(path, reference)?,
+                reference(Outside::Level(*stands))?,
+            ));
         }
         Some(SchemeOut {
             own,
             edges: edges_out,
-            fresh: scheme.mention == lus_core::instance::Mention::Fresh,
             kept,
             inner,
             mark,
@@ -1869,7 +1865,10 @@ impl NotesOut {
             ));
         }
         for &(one, other) in &notes.links {
-            out.links.push((reference(Outside::Level(one))?, reference(Outside::Level(other))?));
+            out.links.push((
+                reference(Outside::Level(one))?,
+                reference(Outside::Level(other))?,
+            ));
         }
         Some(out)
     }
@@ -1920,8 +1919,13 @@ impl NotesOut {
 }
 
 /// The levels `list` by reference.
-fn level_refs(list: &[LevelId], reference: &mut dyn FnMut(Outside) -> Option<Ref>) -> Option<Vec<Ref>> {
-    list.iter().map(|&level| reference(Outside::Level(level))).collect()
+fn level_refs(
+    list: &[LevelId],
+    reference: &mut dyn FnMut(Outside) -> Option<Ref>,
+) -> Option<Vec<Ref>> {
+    list.iter()
+        .map(|&level| reference(Outside::Level(level)))
+        .collect()
 }
 
 /// The constraints `list`, `(from, to, steps)`, by reference.
@@ -1931,7 +1935,11 @@ fn edge_refs(
 ) -> Option<Vec<(Ref, Ref, u32)>> {
     let mut out = Vec::with_capacity(list.len());
     for &(from, to, steps) in list {
-        out.push((reference(Outside::Level(from))?, reference(Outside::Level(to))?, steps));
+        out.push((
+            reference(Outside::Level(from))?,
+            reference(Outside::Level(to))?,
+            steps,
+        ));
     }
     Some(out)
 }
@@ -4219,9 +4227,9 @@ fn make_types(
             .signature_mut()
             .add_type_con(lus_core::signature::TypeConDecl {
                 name,
-                params: imported.telescope(made.params),
-                indices: imported.telescope(made.indices),
-                level: LevelId::new(*level),
+                own_params: imported.telescope(made.params),
+                own_indices: imported.telescope(made.indices),
+                own_level: LevelId::new(*level),
                 class: made.class,
                 ctors: Vec::new(),
                 tagged: None,
@@ -4255,8 +4263,8 @@ fn make_types(
             .add_ctor(lus_core::signature::CtorDecl {
                 name,
                 type_con: TypeConId::new(first_type + made.type_con),
-                fields: imported.telescope(made.fields),
-                result_indices: imported.list(made.result, made.result_len),
+                own_fields: imported.telescope(made.fields),
+                own_result_indices: imported.list(made.result, made.result_len),
                 number: 0,
                 visible,
             })
@@ -5050,13 +5058,17 @@ fn entry_of(
             }
             return None;
         };
-        type_levels.push(decl.level);
+        type_levels.push(decl.own_level);
         let signature = ctx.cx().signature();
-        type_formers.push(signature.former_global(id).zip(signature.former_scheme(id).cloned()));
+        type_formers.push(
+            signature
+                .former_global(id)
+                .zip(signature.former_scheme(id).cloned()),
+        );
         types.push(TypeOut {
             name: ctx.text_of(decl.name),
-            params: export.telescope(decl.params).ok()?,
-            indices: export.telescope(decl.indices).ok()?,
+            params: export.telescope(decl.own_params).ok()?,
+            indices: export.telescope(decl.own_indices).ok()?,
             level: Ref::Name(String::new()),
             class: decl.class,
             tagged: decl.tagged,
@@ -5084,9 +5096,9 @@ fn entry_of(
             name: ctx.text_of(decl.name),
             sym: ctx.session().interner.get(found.sym).to_string(),
             type_con,
-            fields: export.telescope(decl.fields).ok()?,
-            result: export.list(decl.result_indices).ok()?,
-            result_len: decl.result_indices.len,
+            fields: export.telescope(decl.own_fields).ok()?,
+            result: export.list(decl.own_result_indices).ok()?,
+            result_len: decl.own_result_indices.len,
             everywhere: decl.visible == lus_core::signature::Visible::Everywhere,
             is_pub: found.is_pub,
         });
