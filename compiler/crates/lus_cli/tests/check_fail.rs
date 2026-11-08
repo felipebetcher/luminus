@@ -13,10 +13,11 @@ mod support;
 use lus_testkit::repo_root;
 
 /// Every code of usage and of recursion (`lang.md` section 8, phases 4
-/// and 5). Each one has a case here.
+/// and 5), and the instances of a cycle that grow (LUS6004). Each one has a
+/// case here.
 const CODES: &[&str] = &[
     "LUS4001", "LUS4002", "LUS4003", "LUS4004", "LUS5001", "LUS5002", "LUS5003", "LUS5004",
-    "LUS5005",
+    "LUS5005", "LUS6004",
 ];
 
 fn main() {

@@ -11,7 +11,7 @@
 //! judged.
 
 use crate::region::Region;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use num_bigint::BigUint;
 
@@ -192,10 +192,29 @@ type Instance = (GlobalId, Vec<KeyForm>);
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Orders {
     instances: BTreeMap<Instance, Vec<Refused>>,
-    /// The instances being walked, outermost first. One met again is a cycle
-    /// of forward declarations, which passes its keys unchanged (LUS6004):
+    /// The instances being walked, outermost first. One met again is of a
+    /// cycle of forward declarations, whose instances are finite (LUS6004):
     /// its outermost walk finds all that the cycle refuses.
     open: Vec<Instance>,
+    /// The definitions of a cycle refused with LUS6004: their instances
+    /// have no last one, so no walk enters them.
+    grown: BTreeSet<GlobalId>,
+}
+
+impl Orders {
+    /// Says that the cycle `cycle` was refused with LUS6004, so that no walk
+    /// enters an instance of it: one that grows at each call never ends.
+    ///
+    /// # Cost
+    ///
+    /// One insert into a set per member: logarithmic in its size.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::passes::passes_of`.
+    pub fn grown(&mut self, cycle: &[GlobalId]) {
+        self.grown.extend(cycle.iter().copied());
+    }
 }
 
 /// LUS4026 at each call in the body of a global that gives an instruction an
@@ -373,6 +392,9 @@ impl<'r> Walk<'_, 'r> {
         let Some(id) = callee else {
             return Ok(());
         };
+        if self.orders.grown.contains(&id) {
+            return Ok(());
+        }
         let keys = keys_of(self.cx, id)?;
         if keys.is_empty() {
             return Ok(());

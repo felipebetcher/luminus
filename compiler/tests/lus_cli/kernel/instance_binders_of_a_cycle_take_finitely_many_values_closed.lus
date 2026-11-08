@@ -1,0 +1,4 @@
+f: function (k: constant Natural, n: u64, fuel: Accessible(Less, n, T = Natural)) -> u64;
+f = function (k: constant Natural, n: u64, fuel: Accessible(Less, n, T = Natural)) -> u64 {
+    match n == 0 { .Yes { n } .No { f(k = 3, n = n - 1, fuel = fuel.below(_)) } }
+};

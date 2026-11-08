@@ -1144,6 +1144,9 @@ pub fn check_ending<S: Terms>(
     if let Some(body) = facts.body {
         check_recursion(kernel, cycles, id, body)?;
     }
+    // The function the checker makes of a body calls itself by its own
+    // name, so a definition alone is read too.
+    crate::expansion::check_expansion(kernel, cycles.cycle(id), id)?;
     check_entry(kernel, cycles, id, facts)?;
     check_holds(kernel, id)
 }
@@ -1689,14 +1692,6 @@ enum Bound {
     Plain,
     /// The self name of the local function or loop of that number.
     Fix(usize),
-    /// A key: the binder at `at` of the local function or loop `owner`, or of
-    /// the function the body of the global is when `owner` is `None`. `top`
-    /// when it is a parameter of the global itself.
-    Key {
-        owner: Option<usize>,
-        at: u32,
-        top: bool,
-    },
 }
 
 /// A local function or loop whose body the walk is in.
@@ -1711,8 +1706,6 @@ struct FixFrame {
     /// For a loop, the loop in whose tail position it stands, if any: a tail
     /// position of its body is one of that loop's body too (`lang.md` 2.14).
     outer: Option<usize>,
-    /// Its binders, which say which are keys.
-    telescope: lus_core::ids::TelescopeId,
 }
 
 /// The walk that checks every occurrence of a self name and the tail
@@ -1817,8 +1810,7 @@ impl<S: Terms> Rules<'_, S> {
     }
 
     /// The function the body of the global is: its binders are the global's
-    /// parameters, and a key among them is what a call in its cycle passes
-    /// unchanged.
+    /// parameters.
     fn walk_top(
         &mut self,
         telescope: lus_core::ids::TelescopeId,
@@ -1832,93 +1824,9 @@ impl<S: Terms> Rules<'_, S> {
             self.walk_default(binder)?;
             self.scope.push(Bound::Plain);
         }
-        self.scope.truncate(base);
-        for (at, binder) in binders.iter().enumerate() {
-            self.scope.push(if binder.key {
-                Bound::Key {
-                    owner: None,
-                    at: at as u32,
-                    top: true,
-                }
-            } else {
-                Bound::Plain
-            });
-        }
         let walked = self.walk(body, None);
         self.scope.truncate(base);
         walked
-    }
-
-    /// A self call of the local function or loop `fix` passes every key
-    /// unchanged: the argument of a key is that very key of `fix` (`lang.md`
-    /// 2.15, LUS6004). Otherwise each turn would ask for a new copy of the
-    /// body.
-    fn keys_of_self_call(&self, fix: usize, args: &[TermId]) -> Result<(), Refusal> {
-        // The body of a function the checker runs is compiled nowhere: a
-        // binder written `constant T` there is no key (`lang.md` 2.15).
-        if self.signature.runs_in_checker(self.global) {
-            return Ok(());
-        }
-        let Some(frame) = self.fixes.get(fix) else {
-            return Ok(());
-        };
-        let binders = self.store.telescope(frame.telescope).unwrap_or(&[]);
-        for (at, (binder, arg)) in binders.iter().zip(args).enumerate() {
-            if !binder.key {
-                continue;
-            }
-            let passed = match self.store.term(*arg) {
-                Some(Term::Var(ix)) => matches!(
-                    self.bound(ix),
-                    Some(Bound::Key { owner: Some(owner), at: from, .. })
-                        if owner == fix && from as usize == at
-                ),
-                _ => false,
-            };
-            if !passed {
-                return Err(self.refuse(*arg, Why::Recursion));
-            }
-        }
-        Ok(())
-    }
-
-    /// A call of the global `id` of the cycle passes every key unchanged: the
-    /// argument of a key is a key of the global being checked, the same one
-    /// when `id` is that global (`lang.md` 2.15, LUS6004). So the values of
-    /// the keys in a cycle are only the ones a call from outside gave it.
-    fn keys_of_cycle_call(&self, id: GlobalId, args: &[TermId]) -> Result<(), Refusal> {
-        // A function the checker runs is compiled nowhere, and neither is
-        // what its body calls: a binder written `constant T` of either is no
-        // key there (`lang.md` 2.15).
-        if self.signature.runs_in_checker(self.global) || self.signature.runs_in_checker(id) {
-            return Ok(());
-        }
-        let binders = self
-            .signature
-            .global(id)
-            .and_then(|decl| match self.store.term(decl.ty) {
-                Some(Term::Pi(telescope, _, _)) => self.store.telescope(telescope),
-                _ => None,
-            })
-            .unwrap_or(&[]);
-        let itself = id == self.global;
-        for (at, (binder, arg)) in binders.iter().zip(args).enumerate() {
-            if !binder.key {
-                continue;
-            }
-            let passed = match self.store.term(*arg) {
-                Some(Term::Var(ix)) => matches!(
-                    self.bound(ix),
-                    Some(Bound::Key { top: true, at: from, .. })
-                        if !itself || from as usize == at
-                ),
-                _ => false,
-            };
-            if !passed {
-                return Err(self.refuse(*arg, Why::Recursion));
-            }
-        }
-        Ok(())
     }
 
     /// The default of a binder, walked where the binder's type is: under the
@@ -1955,7 +1863,7 @@ impl<S: Terms> Rules<'_, S> {
         match node {
             Term::Var(ix) => match self.bound(ix).ok_or(malformed)? {
                 Bound::Fix(fix) => self.call(fix, 0, term, tail),
-                Bound::Plain | Bound::Key { .. } => Ok(()),
+                Bound::Plain => Ok(()),
             },
             Term::Lam(telescope, body) if term == self.top => self.walk_top(telescope, body),
             Term::Global(id, ..) => match self.in_cycle(id) {
@@ -1969,15 +1877,13 @@ impl<S: Terms> Rules<'_, S> {
                     Term::Var(ix) => {
                         if let Bound::Fix(fix) = self.bound(ix).ok_or(malformed)? {
                             self.call(fix, count, term, tail)?;
-                            self.keys_of_self_call(fix, args)?;
                         }
                     }
                     Term::Global(id, ..) => {
-                        if let Some(params) = self.in_cycle(id) {
-                            if params != count {
-                                return Err(self.refuse(term, Why::Recursion));
-                            }
-                            self.keys_of_cycle_call(id, args)?;
+                        if let Some(params) = self.in_cycle(id)
+                            && params != count
+                        {
+                            return Err(self.refuse(term, Why::Recursion));
                         }
                     }
                     // A loop applied to its first values runs where it is
@@ -2066,20 +1972,7 @@ impl<S: Terms> Rules<'_, S> {
             kind: data.kind,
             calls: 0,
             outer: if runs_here { tail } else { None },
-            telescope: data.telescope,
         });
-        // Its binders are known only now to be its own: a key among them is
-        // what its self calls pass unchanged.
-        let top = term == self.top;
-        for (at, binder) in binders.iter().enumerate() {
-            if let (true, Some(slot)) = (binder.key, self.scope.get_mut(base + at)) {
-                *slot = Bound::Key {
-                    owner: Some(fix),
-                    at: at as u32,
-                    top,
-                };
-            }
-        }
         self.scope.push(Bound::Fix(fix));
         let walked = self.walk(data.body, Some(fix));
         self.scope.truncate(base);

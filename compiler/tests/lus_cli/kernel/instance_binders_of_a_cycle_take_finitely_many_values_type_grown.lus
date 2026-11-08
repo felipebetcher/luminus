@@ -1,0 +1,9 @@
+Pair = type (T: free Type) { Pair(a: T, b: T) };
+g: function (T: free Type = _, v: T, n: u64, fuel: Accessible(Less, n, T = Natural)) -> T;
+f: function (T: free Type = _, v: T, n: u64, fuel: Accessible(Less, n, T = Natural)) -> T;
+f = function (T: free Type = _, v: T, n: u64, fuel: Accessible(Less, n, T = Natural)) -> T {
+    match n == 0 { .Yes { v } .No { g(v = Pair.Pair(a = v, b = v), n = n - 1, fuel = fuel.below(_)).a } }
+};
+g = function (T: free Type = _, v: T, n: u64, fuel: Accessible(Less, n, T = Natural)) -> T {
+    match n == 0 { .Yes { v } .No { f(v, n = n - 1, fuel = fuel.below(_)) } }
+};

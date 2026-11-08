@@ -353,6 +353,16 @@ fn passes_of<'r>(run: &mut Elaboration<'_, 'r>, group: &[GlobalId], found: &mut 
         let (cx, levels) = ctx.core_mut();
         recursion::check_globals(cx, levels, group)
     };
+    // A cycle whose instances grow has no last one: the walk of the orders
+    // of a later definition does not enter it (`lang.md` 2.15).
+    if let Ok(errors) = &recursive
+        && errors
+            .iter()
+            .any(|error| error.code == CheckCode::GrowsAlongACycle)
+    {
+        let (_, info) = run.checking();
+        info.orders.grown(group);
+    }
     match recursive {
         Ok(errors) => push(run, errors, member, at, found),
         Err(error) => found.push(Found {
@@ -857,6 +867,7 @@ fn code_of(code: CheckCode) -> Code {
         CheckCode::MayNotEndInErasedPosition => codes::MAY_NOT_END_IN_ERASED_POSITION,
         CheckCode::NotStrictlyPositive => codes::TYPE_NOT_STRICTLY_POSITIVE,
         CheckCode::HandlesAValueWithASize => codes::ZERO_FUNCTION_HANDLES_A_VALUE_WITH_A_SIZE,
+        CheckCode::GrowsAlongACycle => codes::INSTANCE_GROWS_ALONG_A_CYCLE,
     }
 }
 
@@ -879,6 +890,28 @@ fn message<'r>(ctx: &Ctx<'_, 'r>, error: &CheckError) -> String {
         return match value("parameter") {
             Some(name) => format!("the parameter `{name}` has a size: {why}"),
             None => format!("the result has a size: {why}"),
+        };
+    }
+    // The binder given and the one it grows from, each with its definition
+    // (`lang.md` 2.15); the related places are the calls that bring it back.
+    if error.code == CheckCode::GrowsAlongACycle {
+        let (binder, callee) = (value("binder"), value("callee"));
+        let (from, caller) = (value("from"), value("caller"));
+        let (binder, callee) = (binder.unwrap_or_default(), callee.unwrap_or_default());
+        if value("kept").is_some() {
+            return format!(
+                "this call gives `{binder}` another value than its own: the function the checker makes of the body of `{callee}`, to infer its measure, passes each key and each type on unchanged"
+            );
+        }
+        let (from, caller) = (from.unwrap_or_default(), caller.unwrap_or_default());
+        return if (&binder, &callee) == (&from, &caller) {
+            format!(
+                "this call gives `{binder}` of `{callee}` an argument that grows from `{binder}` itself: each turn would ask for a new instance"
+            )
+        } else {
+            format!(
+                "this call gives `{binder}` of `{callee}` an argument that grows from `{from}` of `{caller}`, and the calls of the cycle give `{binder}` of `{callee}` back to `{from}` of `{caller}`: each turn would ask for a new instance"
+            )
         };
     }
     // The call is named by what it calls, and the note says where it stands

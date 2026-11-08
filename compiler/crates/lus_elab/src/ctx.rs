@@ -200,9 +200,7 @@ pub struct SelfLoopData<'r> {
     /// telescope holds it. It is an `Accessible`, whose third parameter is the
     /// measure the next turn has to go below.
     pub fuel: Option<TermId>,
-    /// The state as the turn found it, a variable for each state binder. A
-    /// key and a type keep it at every call of a function the checker
-    /// gives a fuel (`lang.md` 2.15).
+    /// The state as the turn found it, a variable for each state binder.
     pub entry: Vec<Value<'r>>,
     /// The name a forward declaration gave a labelled function, which
     /// stands for it inside its own cycle as the label does (`lang.md` 2.2).

@@ -14,6 +14,7 @@ pub mod closed;
 pub mod count;
 pub mod ends;
 pub mod erased;
+pub mod expansion;
 mod function_type;
 pub mod nosize;
 pub mod order;
@@ -237,6 +238,9 @@ pub enum CheckCode {
     NotStrictlyPositive,
     /// LUS6001: a `ghost function` written to run handles a value with a size.
     HandlesAValueWithASize,
+    /// LUS6004: a definition of a cycle gives an instance binder an argument
+    /// that grows from a binder it reaches again (`lang.md` 2.15).
+    GrowsAlongACycle,
 }
 
 impl CheckCode {
@@ -268,6 +272,7 @@ impl CheckCode {
             CheckCode::MayNotEndInErasedPosition => 5003,
             CheckCode::NotStrictlyPositive => 5004,
             CheckCode::HandlesAValueWithASize => 6001,
+            CheckCode::GrowsAlongACycle => 6004,
         }
     }
 }

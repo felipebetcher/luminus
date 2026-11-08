@@ -291,7 +291,7 @@ codes! {
     RUNTIME_BINDER_HAS_NO_LAYOUT = 6002, "a runtime binder has no layout";
     /// A definition whose call to itself asks for an instance that holds the
     /// one being built, so monomorphization would not end.
-    DEFINITION_CALLS_ITSELF_AT_A_LARGER_TYPE = 6004, "a definition calls itself at a larger type";
+    INSTANCE_GROWS_ALONG_A_CYCLE = 6004, "a definition of a cycle gives an instance binder an argument that grows from a binder it reaches again";
     /// A `main` whose type is not `function (host: Host) -> (host)`.
     MAIN_HAS_THE_WRONG_TYPE = 6005, "`main` has the wrong type";
     /// An `external` symbol that two declarations, or two instances of one

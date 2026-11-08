@@ -30,9 +30,12 @@ use crate::eval::{binders, declared_type, substitute, whnf};
 use crate::value::{Value, ValueKind};
 use crate::{Kernel, Refusal, Why, matching};
 
-/// How many instances one walk reads before it stops with `Why::Limit`. A
-/// key that grows at each call, `f(n = n + 1)`, has no last instance; a
-/// program the kernel cannot finish is not one it said yes to.
+/// How many instances one walk reads before it stops with `Why::Limit`. The
+/// instances a call reaches are finite, since no key grows back into itself
+/// along a cycle (`lang.md` 2.15, `crate::expansion`), but they may be
+/// exponential in the calls: `f_i(n)` calling `f_{i+1}(2n)` and
+/// `f_{i+1}(2n + 1)` reaches `2^d` of them. A program the kernel cannot
+/// finish is not one it said yes to.
 const INSTANCES: usize = 65_536;
 
 /// A call of a global with keys, where it runs, as typing met it.

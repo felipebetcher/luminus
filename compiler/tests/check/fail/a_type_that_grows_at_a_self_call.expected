@@ -1,0 +1,10 @@
+error[LUS6004]: a definition of a cycle gives an instance binder an argument that grows from a binder it reaches again: this call gives `T` of `grow` an argument that grows from `T` itself: each turn would ask for a new instance
+  --> compiler/tests/check/fail/a_type_that_grows_at_a_self_call/main.lus:17:5
+   |
+17 |     self(T = Pair(T), n = n - 1, x = .Pair(left = x, right = x), fuel = fuel.below(_))   //~ ERROR LUS6004
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = binder: T
+   = callee: grow
+   = from: T
+   = caller: grow
+1 error

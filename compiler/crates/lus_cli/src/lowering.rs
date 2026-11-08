@@ -434,7 +434,7 @@ pub(crate) fn code_of(error: &LowerError) -> Code {
     match error {
         LowerError::NoLayout { .. } => codes::RUNTIME_BINDER_HAS_NO_LAYOUT,
         LowerError::PolymorphicRecursion { .. } | LowerError::GrowingChain { .. } => {
-            codes::DEFINITION_CALLS_ITSELF_AT_A_LARGER_TYPE
+            codes::INSTANCE_GROWS_ALONG_A_CYCLE
         }
         LowerError::WrongMain { .. } => codes::MAIN_HAS_THE_WRONG_TYPE,
         LowerError::SymbolHasTwoTypes { .. } => codes::EXTERN_SYMBOL_HAS_TWO_C_TYPES,
@@ -887,7 +887,7 @@ public flip = function (b: Bit) -> Bit {
                     building_text: String::new(),
                     asked_text: String::new(),
                 },
-                codes::DEFINITION_CALLS_ITSELF_AT_A_LARGER_TYPE,
+                codes::INSTANCE_GROWS_ALONG_A_CYCLE,
             ),
             (
                 LowerError::GrowingChain {
@@ -897,7 +897,7 @@ public flip = function (b: Bit) -> Bit {
                     first_text: String::new(),
                     asked_text: String::new(),
                 },
-                codes::DEFINITION_CALLS_ITSELF_AT_A_LARGER_TYPE,
+                codes::INSTANCE_GROWS_ALONG_A_CYCLE,
             ),
             (
                 LowerError::WrongMain {

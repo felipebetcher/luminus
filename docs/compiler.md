@@ -467,6 +467,19 @@ started at `every_natural_is_accessible(m)`. `measure_search` tries a fixed list
 and takes the first that goes down at every self call. No candidate is
 LUS5005.
 
+**Instances of a cycle.** After the structural check of a cycle,
+`lus_core::check::expansion` builds the graph of its instance binders (keys,
+`Type` and family binders, read with `check::chosen`): an edge at each
+argument that is the caller's binder, a growing edge from each binder any
+other argument mentions, and a variable of the body read through the `let`
+or the scrutinee that bound it. A growing edge inside a strongly connected
+component is LUS6004 at its call (`lang.md` 2.15). The function the checker
+makes of a body whose measure it infers is the definition: its binders are
+the definition's, and each of its own calls passes them on at their place.
+A cycle refused there is skipped by the walk of the orders of atomic
+instructions (`check::order`), whose instances it would never finish.
+`lus_kernel::expansion` checks the rule again for each global.
+
 **`constant` and functions the checker runs.** `constant e` keeps the term written
 and its value form (`Term::Const`). `lus_core::strict` runs the term: an
 argument is a value before the call, a tail call is an iteration, what is
