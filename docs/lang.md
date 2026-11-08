@@ -14513,7 +14513,8 @@ definition and every tracked function. After that:
   one;
 - every instance is reached from `main` in finitely many: outside a cycle of
   forward declarations a call goes to an earlier definition, and inside one
-  no instance binder grows back into itself (section 2.15, LUS6004);
+  no instance binder grows back into itself (section 2.15, LUS6004). The
+  backend compiles each instance once and has no bound on a chain;
 - the type of every binder of class `linear` or `free` has a layout once the `Type`
   arguments and the keys are known, and it is an error when it does not
   (LUS6002). Five shapes have none: a type that is stuck on an erased value,

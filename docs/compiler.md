@@ -800,7 +800,6 @@ What the lowering refuses is one code each:
 | Code | When |
 |---|---|
 | LUS6002 | A binder in the program whose type has no layout (`lang.md` 5) |
-| LUS6004 | A definition that calls itself at a larger type, or a chain of instances of one cycle longer than 256 |
 | LUS6005 | `main` is not `function (host: Host) -> (host)`, `-> Exited` or `-> Result((host: Host), Exited)` (`lower/instance`), or the file has none (`lus_cli`) |
 | LUS6006 | One `external` symbol at two C types |
 | LUS6008 | A generic body that reads or matches on a binder its instance erases, where an argument of the instance is of class `ghost`. Where none is, the checker should have refused it, and it is LUS9003 |
@@ -1555,7 +1554,6 @@ a rule of the language.
 | Fields of a value the search for a token reads into | every field, down to 10,000 deep, and not into a field whose type is the type of a value above it on the path | `lus_elab::tokens` | a request that then finds no token is LUS9002, with a note that says the search did not read every field |
 | Moves written for one statement | 64 | `lus_elab::moves` | LUS9002, with the message of the error the request would be with no move and a note that says the checker met the limit. An error that is LUS9006 already, as a fact of two tokens the checker could not state, stays LUS9006 |
 | Moves nested in one mend of an array | 64 | `lus_elab::moves` | the same, with a note that names this limit |
-| Instances of one recursion cycle in a chain | 256 | `lus_backend::lower::instance` | LUS6004 |
 | Types nested by value: an array in an array, a variant in a variant, a record in a record | 256 | `lus_backend::rir::MOST_NESTING`, which the lowering, the builder and verifier of the runtime IR and the emitter share | LUS9002, where the lowering meets it |
 | Leaves of one struct, and of a value outside a cell | 4,096 | `lus_backend::rir` | an array past it, or a type of several constructors that holds one, or a record whose fields have more, or a type of several constructors whose constructors hold more scalars together, the tag counted, is held in a slot of the frame, or in static data for a constant |
 | Depth of the lowering's walk over a term | 10,000 | `lus_backend::lower`, by `lus_core::error::MAX_DEPTH` | LUS9002 |

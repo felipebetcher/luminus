@@ -1,7 +1,8 @@
 //! The instances of the program: the table of every instance of a definition
-//! that a runtime position reaches from `main`, each lowered once, and the
-//! stack of instances being lowered, which is where a definition that calls
-//! itself at a larger type is found (`lang.md` 5, LUS6004).
+//! that a runtime position reaches from `main`, each lowered once. They are
+//! finite: no instance binder grows back into itself along a cycle of
+//! forward declarations, which the checker refuses at the definition
+//! (`lang.md` 2.15 and 5, LUS6004), so the table has no bound of its own.
 //!
 //! **The worklist** is the table in the order instances were first seen: an
 //! instance is lowered once, after every instance seen before it.
@@ -14,19 +15,6 @@
 //! parameter of function type fixes nothing: a function value is a code
 //! address whatever function it is, since a lambda captures erased variables
 //! only (`lang.md` 5).
-//!
-//! **Polymorphic recursion.** The lowering of one instance only asks for the
-//! instances it calls; it lowers none of them in place. So a recursion that
-//! runs through several instances is found by remembering, for each instance,
-//! the one that first asked for it when both are of one cycle of forward
-//! declarations (`lang.md` 2.8), and reading that chain back from the
-//! instance being lowered. Two tests read it (`lang.md` 5). A call to an
-//! instance of a definition on the chain whose `Type` arguments are larger
-//! at every place and strictly larger at one is refused: going on would
-//! make a larger instance at every turn. A swap, `f(A, B)` calling
-//! `f(B, A)`, is not larger and ends. A growth that no place shows alone is
-//! caught by the length of the chain: more than [`MAX_CHAIN`] instances of
-//! one cycle is refused the same way.
 //!
 //! **Names.** An instance is named `NAME` when it fixes nothing and `NAME.N`
 //! otherwise, `N` its number in the order instances were first seen, and
@@ -81,35 +69,12 @@ fn key_value<'r>(cx: &Cx<'r>, arg: &Value<'r>) -> Result<Value<'r>, CoreError> {
     Err(CoreError::TooDeep)
 }
 
-/// How many instances of one cycle of forward declarations a chain may hold
-/// before monomorphization is taken not to end (`lang.md` 5, LUS6004).
-pub const MAX_CHAIN: usize = 256;
-
-/// What the texts of an error are written with: the core holds no text for
-/// a name, so the caller of the lowering hands both over.
-#[derive(Clone, Copy)]
-pub struct Printer<'a> {
-    /// The text of a name.
-    pub names: &'a dyn Fn(Name) -> String,
-    /// The qualified name of a global, `module.name`.
-    pub global_name: &'a dyn Fn(GlobalId) -> String,
-}
-
-/// One instance of the table.
-struct Entry {
-    instance: Instance,
-    /// The instance that first asked for this one, when both are of one cycle
-    /// of forward declarations.
-    parent: Option<u32>,
-}
-
-/// The table of instances, the worklist, the stack of instances being
-/// lowered, and the table of keys their arguments are made of.
+/// The table of instances, the worklist, and the table of keys their
+/// arguments are made of.
 pub struct Instances<'r> {
     table: BTreeMap<Instance, u32>,
-    entries: Vec<Entry>,
+    entries: Vec<Instance>,
     cursor: usize,
-    stack: Vec<u32>,
     keys: TypeKeys<'r>,
     groups: Vec<u32>,
 }
@@ -123,7 +88,6 @@ impl<'r> Instances<'r> {
             table: BTreeMap::new(),
             entries: Vec::new(),
             cursor: 0,
-            stack: Vec::new(),
             keys: TypeKeys::new(),
             groups,
         })
@@ -162,9 +126,7 @@ impl<'r> Instances<'r> {
 
     /// The instance of a number.
     pub fn instance(&self, number: u32) -> Option<&Instance> {
-        self.entries
-            .get(number as usize)
-            .map(|entry| &entry.instance)
+        self.entries.get(number as usize)
     }
 
     /// The instance of `global` that a call with these arguments asks for.
@@ -274,41 +236,14 @@ impl<'r> Instances<'r> {
 
     /// Takes an instance a call asks for: its number, new or known, and onto
     /// the worklist when it is new.
-    ///
-    /// Before that it is held against the instances being lowered and the
-    /// chain of instances of their cycle that asked for them (`lang.md` 5):
-    /// an instance of a definition on the chain that the new one is larger
-    /// than, or a chain that would grow past [`MAX_CHAIN`], is LUS6004.
-    /// The instances an error names are written with `printer`.
-    pub fn enter(
-        &mut self,
-        cx: &Cx<'r>,
-        printer: Printer<'_>,
-        instance: Instance,
-        call: Origin,
-    ) -> Result<u32, LowerError> {
-        self.check_recursion(cx, printer, &instance, call)?;
+    pub fn enter(&mut self, instance: Instance, call: Origin) -> Result<u32, LowerError> {
         if let Some(number) = self.table.get(&instance) {
             return Ok(*number);
-        }
-        let parent = self.caller_in_cycle(&instance);
-        if let Some(parent) = parent {
-            let (length, first) = self.chain(parent);
-            if length >= MAX_CHAIN {
-                let first = first.unwrap_or_else(|| instance.clone());
-                return Err(LowerError::GrowingChain {
-                    call,
-                    first_text: self.text(cx, printer, &first),
-                    asked_text: self.text(cx, printer, &instance),
-                    first,
-                    asked: instance,
-                });
-            }
         }
         let number = u32::try_from(self.entries.len())
             .map_err(|_| internal(call, "more instances than a table holds"))?;
         self.table.insert(instance.clone(), number);
-        self.entries.push(Entry { instance, parent });
+        self.entries.push(instance);
         Ok(number)
     }
 
@@ -319,23 +254,7 @@ impl<'r> Instances<'r> {
     pub fn next(&mut self) -> Option<Instance> {
         let entry = self.entries.get(self.cursor)?;
         self.cursor = self.cursor.saturating_add(1);
-        Some(entry.instance.clone())
-    }
-
-    /// Marks an instance of the table as being lowered.
-    pub fn push_stack(&mut self, instance: &Instance) -> Result<(), LowerError> {
-        let number = self.number(instance).ok_or(internal(
-            Origin::CHECKER,
-            "an instance the table does not hold",
-        ))?;
-        self.stack.push(number);
-        Ok(())
-    }
-
-    /// Ends the lowering of the instance last pushed, and gives it.
-    pub fn pop_stack(&mut self) -> Option<Instance> {
-        let number = self.stack.pop()?;
-        self.instance(number).cloned()
+        Some(entry.clone())
     }
 
     /// The name of an instance's function in the runtime IR: the qualified
@@ -349,10 +268,10 @@ impl<'r> Instances<'r> {
         // Two globals of one qualified name cannot come out of a checked
         // program, but a name is never given twice whatever the core holds.
         let shared = number.is_some_and(|number| {
-            self.entries.iter().take(number as usize).any(|entry| {
-                entry.instance.global != instance.global
-                    && global_name(entry.instance.global) == base
-            })
+            self.entries
+                .iter()
+                .take(number as usize)
+                .any(|entry| entry.global != instance.global && global_name(entry.global) == base)
         });
         let text = match number {
             Some(_) if plain && !shared => base,
@@ -360,28 +279,6 @@ impl<'r> Instances<'r> {
             None => format!("{base}.?"),
         };
         rewrite(&text)
-    }
-
-    /// An instance as a reader writes it: `name(arg, ..)` with the qualified
-    /// name of its global, each type in the surface syntax, `_` for a binder
-    /// the instance does not depend on. An
-    /// instance that fixes nothing is its name.
-    pub fn text(&self, cx: &Cx<'r>, printer: Printer<'_>, instance: &Instance) -> String {
-        let name = (printer.global_name)(instance.global);
-        if instance.args.iter().all(|arg| *arg == InstanceArg::Plain) {
-            return name;
-        }
-        let args: Vec<String> = instance
-            .args
-            .iter()
-            .map(|arg| match arg {
-                InstanceArg::Plain => "_".to_string(),
-                InstanceArg::Type(key) | InstanceArg::Key(key) => {
-                    self.keys.text(cx, printer.names, *key)
-                }
-            })
-            .collect();
-        format!("{name}({})", args.join(", "))
     }
 
     /// The key of a type argument, standing under
@@ -403,100 +300,6 @@ impl<'r> Instances<'r> {
             Err(error) => Err(core_error(origin, error)),
         }
     }
-
-    /// The instance being lowered, when it is of the same cycle of forward
-    /// declarations as `asked`: the call is then a recursive one.
-    fn caller_in_cycle(&self, asked: &Instance) -> Option<u32> {
-        let group = self.group_of(asked.global);
-        self.stack.last().copied().filter(|top| {
-            self.entries
-                .get(*top as usize)
-                .is_some_and(|entry| self.group_of(entry.instance.global) == group)
-        })
-    }
-
-    /// The length of the chain that ends at `last`, and the instance it
-    /// started at.
-    fn chain(&self, last: u32) -> (usize, Option<Instance>) {
-        let mut length = 0usize;
-        let mut at = Some(last);
-        let mut first = last;
-        while let Some(number) = at {
-            let Some(entry) = self.entries.get(number as usize) else {
-                break;
-            };
-            length = length.saturating_add(1);
-            first = number;
-            // A chain is at most as long as the table, since each link
-            // points at an instance seen before.
-            if length > self.entries.len() {
-                break;
-            }
-            at = entry.parent;
-        }
-        (length, self.instance(first).cloned())
-    }
-
-    /// LUS6004: the new instance against every instance of its definition on
-    /// the chains of the instances being lowered.
-    fn check_recursion(
-        &self,
-        cx: &Cx<'r>,
-        printer: Printer<'_>,
-        asked: &Instance,
-        call: Origin,
-    ) -> Result<(), LowerError> {
-        let group = self.group_of(asked.global);
-        let new = type_args(asked);
-        for &top in self.stack.iter().rev() {
-            let mut at = Some(top);
-            let mut steps = 0usize;
-            while let Some(number) = at {
-                let Some(entry) = self.entries.get(number as usize) else {
-                    break;
-                };
-                if self.group_of(entry.instance.global) != group {
-                    break;
-                }
-                if entry.instance.global == asked.global {
-                    let old = type_args(&entry.instance);
-                    let larger = self
-                        .keys
-                        .larger(cx, &new, &old)
-                        .map_err(|error| core_error(call, error))?;
-                    if larger {
-                        return Err(LowerError::PolymorphicRecursion {
-                            call,
-                            building: entry.instance.clone(),
-                            asked: asked.clone(),
-                            building_text: self.text(cx, printer, &entry.instance),
-                            asked_text: self.text(cx, printer, asked),
-                        });
-                    }
-                }
-                steps = steps.saturating_add(1);
-                if steps > self.entries.len() {
-                    break;
-                }
-                at = entry.parent;
-            }
-        }
-        Ok(())
-    }
-}
-
-/// The key of each place of an instance that a `Type`, a family or a key
-/// fixes, and `None` at every other place: keys count in an instance as its
-/// `Type` arguments do (`lang.md` 5).
-fn type_args(instance: &Instance) -> Vec<Option<TypeKey>> {
-    instance
-        .args
-        .iter()
-        .map(|arg| match arg {
-            InstanceArg::Type(key) | InstanceArg::Key(key) => Some(*key),
-            InstanceArg::Plain => None,
-        })
-        .collect()
 }
 
 /// The types `main` may have: it takes the `Host` with nothing done, and

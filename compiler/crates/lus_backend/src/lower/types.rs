@@ -30,10 +30,9 @@
 //! replaced by a function that gives that type.
 //!
 //! **Larger** is read on the quoted terms, as `lang.md` 5 reads it for a
-//! definition that calls itself at a larger type and for a type that holds
-//! itself at a larger type: one list of keys is larger than another when at
-//! every place it is the same key or strictly contains the other's term, and
-//! at one place strictly contains it.
+//! type that holds itself at a larger type: one list of keys is larger than
+//! another when at every place it is the same key or strictly contains the
+//! other's term, and at one place strictly contains it.
 
 use lus_core::check::typing::Locals;
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};

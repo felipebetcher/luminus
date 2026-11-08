@@ -1,0 +1,33 @@
+// `wrap` calls itself at `Pair(i32)` whatever its own `T`: the argument
+// mentions no instance binder, so the instances reached from `main` are
+// `wrap` at `i32` and at `Pair(i32)`, and no more (lang.md 2.15). The
+// second is larger than the first, and the program builds all the same.
+
+(Host, puts) = std.effects;
+
+Pair = free type (T: free Type) {
+    Pair(left: T, right: T),
+};
+
+wrap: function (T: free Type = _, x: T, n: u64, fuel: Accessible(Less, n, T = Natural)) -> u64;
+
+wrap = function (T: free Type = _, x: T, n: u64, fuel: Accessible(Less, n, T = Natural)) -> u64 {
+    match n == 0 {
+        .Yes { n }
+        .No {
+            one: i32 = 1;
+            wrap(x = Pair.Pair(left = one, right = one), n = n - 1, fuel = fuel.below(_))
+        }
+    }
+};
+
+external process_id: function () -> i32 = "getpid";
+
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
+    seed: i32 = process_id();
+    done: u64 = wrap(x = seed, n = 3, fuel = every_natural_is_accessible());
+    match done == 0 {
+        .Yes { puts(text = "a call at a closed larger type has two instances"); }
+        .No { puts(text = "the call at a closed larger type is wrong"); }
+    };
+};
