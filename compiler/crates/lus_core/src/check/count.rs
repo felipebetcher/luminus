@@ -22,8 +22,8 @@
 //! the second use or at the branch that does not use the value (`lang.md`
 //! 1.1).
 
-use crate::error::{CoreError, MAX_DEPTH};
-use crate::ids::{Class, Origin};
+use lus_term::error::{CoreError, MAX_DEPTH};
+use lus_term::ids::{Class, Origin};
 
 // ---- counts ------------------------------------------------------------------
 

@@ -50,13 +50,13 @@ use std::panic;
 use std::sync::{Once, mpsc};
 use std::thread;
 
-use lus_core::check::CheckInfo;
-use lus_core::ids::{GlobalId, Name, TypeConId};
-use lus_core::signature::Signature;
-use lus_core::store::{Reached, Roots, StoreCopy, StoreDelta, StoreMark};
 use lus_elab::Session;
 use lus_elab::top::{Declared, Elaboration};
 use lus_kernel::{Accepted, Checking, Offered, Refusal};
+use lus_term::check::CheckInfo;
+use lus_term::ids::{GlobalId, Name, TypeConId};
+use lus_term::signature::Signature;
+use lus_term::store::{Reached, Roots, StoreCopy, StoreDelta, StoreMark};
 
 use crate::BIG_STACK;
 
@@ -500,11 +500,11 @@ impl Copy {
 
 #[cfg(test)]
 mod tests {
-    use lus_core::ids::GlobalId;
     use lus_diag::diagnostic::Diagnostic;
     use lus_elab::top::{Declared, Elaboration, elaborate_each};
     use lus_elab::{Session, passes};
     use lus_kernel::Why;
+    use lus_term::ids::GlobalId;
 
     use super::{Answer, Pipeline};
 
@@ -639,7 +639,7 @@ later = function (b: Bit) -> Bit { b };
         let globals = crate::kernel_globals(&run);
         let whole = {
             let ctx = run.ctx();
-            let some_value = |name| ctx.text_of(name) == lus_core::term::SOME_VALUE;
+            let some_value = |name| ctx.text_of(name) == lus_term::term::SOME_VALUE;
             lus_kernel::check_program(
                 ctx.cx().store(),
                 ctx.cx().signature(),

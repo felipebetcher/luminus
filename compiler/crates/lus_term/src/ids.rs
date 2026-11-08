@@ -73,13 +73,13 @@ define_id! {
 
 /// Where the ids of inner levels begin. A level at or past it is no level of
 /// the graph: it is a level a definition's body names, read at the mention a
-/// level marks (`lang.md` 1.4), named by [`crate::eval::Cx::inner_level`].
+/// level marks (`lang.md` 1.4), named by `lus_core::eval::Cx::inner_level`.
 /// A graph never makes this many levels, and no term the checker keeps names
 /// one.
 pub const INNER_BASE: u32 = 1 << 30;
 
 /// Where the ids of the levels of the instances the checker writes begin
-/// (`lang.md` 1.4), named by [`crate::make`] where no level graph is at
+/// (`lang.md` 1.4), named by `lus_core::make` where no level graph is at
 /// hand. Each is a level of the graph once the graph first reads it, with
 /// the constraints of its scheme. A graph never makes this many levels, and
 /// no term the checker keeps names one.

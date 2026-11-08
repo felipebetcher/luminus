@@ -54,25 +54,26 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::arith::certificate::{Certificate, EndAt, FactRef};
 use crate::arith::goal::{Head as GoalHead, Order, goal_head};
-use crate::arith::linear::{BigInt, Linear, Unknown, gcd};
-use crate::arith::problem::{Guarded, Problem};
-use crate::arith::rational::Rational;
 use crate::conv::converts_unsolved;
-use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{
     Cx, Decisions, Unfolding, apply_at, close_body, force_at, force_at_with, open_telescope,
 };
-use crate::ids::{GlobalId, IdMap, Lvl, TermId};
-use crate::integer::{IntegerType, Sign, Width, nat_at, sign_at, width_at};
+use crate::integer::{nat_at, sign_at, width_at};
 use crate::level::LevelGraph;
-use crate::library::Known;
 use crate::nat::BigUint;
 use crate::quote::{QuoteMode, quote};
-use crate::signature::Builtins;
 use crate::strict::variables_named;
 use crate::value::{Elim, Head, Identity, UnfoldHead, Value};
+use lus_term::arith::certificate::{Certificate, EndAt, FactRef};
+use lus_term::arith::linear::{BigInt, Linear, Unknown, gcd};
+use lus_term::arith::problem::{Guarded, Problem};
+use lus_term::arith::rational::Rational;
+use lus_term::error::{CoreError, MAX_DEPTH};
+use lus_term::ids::{GlobalId, IdMap, Lvl, TermId};
+use lus_term::integer::{IntegerType, Sign, Width};
+use lus_term::library::Known;
+use lus_term::signature::Builtins;
 
 /// A goal and its hypotheses read as a problem, with what the reading stands
 /// for.
@@ -3192,7 +3193,7 @@ fn swapped(prints: &Prints) -> Prints {
 /// One [`force_at`] of each form read, at most [`PRINT_FORMS`] of them.
 fn print_of<'r>(cx: &Cx<'r>, value: &Value<'r>) -> Option<u64> {
     let mut left = PRINT_FORMS;
-    let mut hasher = crate::ids::IdHasher::default();
+    let mut hasher = lus_term::ids::IdHasher::default();
     print_into(cx, value, &mut left, &mut hasher)?;
     Some(std::hash::Hasher::finish(&hasher))
 }
@@ -3207,7 +3208,7 @@ fn print_into<'r>(
     cx: &Cx<'r>,
     value: &Value<'r>,
     left: &mut u32,
-    hasher: &mut crate::ids::IdHasher,
+    hasher: &mut lus_term::ids::IdHasher,
 ) -> Option<()> {
     use std::hash::Hasher;
     *left = left.checked_sub(1)?;

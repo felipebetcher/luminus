@@ -11,10 +11,10 @@
 
 use std::collections::BTreeMap;
 
-use lus_core::term::Binder;
 use lus_diag::diagnostic::Edit;
 use lus_diag::span::{FileId, Loc, Span};
 use lus_syntax::ast::{Arg, Expr};
+use lus_term::term::Binder;
 
 use crate::ctx::Ctx;
 

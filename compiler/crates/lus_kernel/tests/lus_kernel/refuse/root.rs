@@ -2,11 +2,11 @@
 //! bound around the body of `main`, `main` may leave it, and nothing else
 //! mentions it.
 
-use lus_core::check::Kind;
-use lus_core::ids::{Class, CtorId, GlobalId, TermId};
-use lus_core::library::{Found, Known};
-use lus_core::term::{SortClass, Written};
 use lus_kernel::Why;
+use lus_term::check::Kind;
+use lus_term::ids::{Class, CtorId, GlobalId, TermId};
+use lus_term::library::{Found, Known};
+use lus_term::term::{SortClass, Written};
 
 use crate::tokens::Tk;
 
@@ -356,11 +356,11 @@ fn a_root_left_at_the_exit_of_a_loop_in_main_is_refused() {
     let three = m.tk.lit(3);
     let fix = m.tk.t.b.fix_of_kind(
         "again",
-        lus_core::term::FixKind::Loop,
+        lus_term::term::FixKind::Loop,
         &[state],
         word,
         three,
-        lus_core::term::Unfold::Transparent,
+        lus_term::term::Unfold::Transparent,
     );
     let fix = m.tk.here(fix);
     let root = m.tk.var(0);

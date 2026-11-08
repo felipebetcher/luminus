@@ -25,6 +25,7 @@ lus_diag = { path = "crates/lus_diag" }
 lus_syntax = { path = "crates/lus_syntax" }
 lus_cli = { path = "crates/lus_cli" }
 lus_core = { path = "crates/lus_core" }
+lus_term = { path = "crates/lus_term" }
 lus_elab = { path = "crates/lus_elab" }
 lus_backend = { path = "crates/lus_backend" }
 lus_decide = { path = "crates/lus_decide" }

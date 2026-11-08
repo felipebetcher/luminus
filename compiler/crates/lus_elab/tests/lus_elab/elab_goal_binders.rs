@@ -7,8 +7,8 @@
 //! its local: what a branch said of a local is said of no other local and of
 //! no field of a tuple type, whatever numbers the two have.
 
-use lus_core::ids::GlobalId;
 use lus_elab::{DiskFiles, Files, ReadError, collect, load, passes, top};
+use lus_term::ids::GlobalId;
 use lus_testkit::{repo_root, with_big_stack};
 
 /// The path the program of a test is read at.
@@ -85,7 +85,7 @@ fn run(text: &str) -> Out {
         assert!(!own.is_empty(), "the program declares nothing");
         let ctx = run.ctx();
         let cx = ctx.cx();
-        let is_some_value = |name| ctx.text_of(name) == lus_core::term::SOME_VALUE;
+        let is_some_value = |name| ctx.text_of(name) == lus_term::term::SOME_VALUE;
         // Each definition named `main` is the `main` of its program
         // (`lang.md` 4.2).
         let mains: Vec<GlobalId> = run

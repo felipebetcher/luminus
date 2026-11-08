@@ -7,19 +7,19 @@
 use std::path::PathBuf;
 
 use lus_core::conv::{Conv, ConvAt, ConvMode, FlexHandler, NoSolving, Step, convert};
-use lus_core::error::CoreError;
 use lus_core::eval::{Cx, apply, eval, force};
-use lus_core::ids::{CtorId, FixId, GlobalId, Lvl, Mark, MetaId, Name, Origin, TermId};
-use lus_core::integer::IntegerType;
 use lus_core::level::LevelGraph;
 use lus_core::meta::MetaMode;
 use lus_core::nat::BigUint;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::region::Region;
-use lus_core::signature::GlobalKind;
-use lus_core::term::{Binder, FixKind, SortClass, Term, Unfold, Written};
 use lus_core::testing::{Arm, Memory, Prelude};
 use lus_core::value::{Args, Elim, Env, Head, Spine, UnfoldHead, Value};
+use lus_term::error::CoreError;
+use lus_term::ids::{CtorId, FixId, GlobalId, Lvl, Mark, MetaId, Name, Origin, TermId};
+use lus_term::integer::IntegerType;
+use lus_term::signature::GlobalKind;
+use lus_term::term::{Binder, FixKind, SortClass, Term, Unfold, Written};
 
 /// The value, or a test that fails saying why.
 fn ok<T>(result: Result<T, CoreError>) -> T {
@@ -2158,11 +2158,11 @@ fn an_equation_past_its_edge_is_no_value() {
 /// and the decided holes of the proofs their equations give (`lang.md` 2.11,
 /// 2.12 and 2.15).
 mod machine {
-    use lus_core::ids::{Class, CtorId, DecidedId, GlobalId, Mark, TermId, TypeConId};
-    use lus_core::integer::Operation;
-    use lus_core::library::{Found, Known};
-    use lus_core::term::{Binder, SortClass, Term};
     use lus_core::testing::Prelude;
+    use lus_term::ids::{Class, CtorId, DecidedId, GlobalId, Mark, TermId, TypeConId};
+    use lus_term::integer::Operation;
+    use lus_term::library::{Found, Known};
+    use lus_term::term::{Binder, SortClass, Term};
 
     /// `Natural` in binary with `natural_sum` and `truncated_difference`, and the pieces of `fixed_integers.lus`
     /// the equations read: `u64`, `natural`, `NaturalLess`, `Equal`, `Decision`, `Result`, `Sign`,
@@ -2604,7 +2604,7 @@ fn a_match_on_a_type_of_one_constructor_and_no_field_is_its_branch_once_the_indi
         let Some(data) = p.b.store.match_data(id) else {
             panic!("its data");
         };
-        let id = p.b.store.add_match(lus_core::term::MatchData {
+        let id = p.b.store.add_match(lus_term::term::MatchData {
             invert: None,
             ..data
         });

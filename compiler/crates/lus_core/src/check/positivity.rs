@@ -34,20 +34,21 @@
 use std::cell::RefCell;
 use std::hash::{Hash, Hasher};
 
-use crate::check::{CheckCode, CheckError, CheckInfo, Datum};
-use crate::children::children;
+use crate::check::{CheckCode, CheckError, Datum};
 use crate::count;
-use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{
     Cx, OpenBinder, Unfolding, apply_at, close_body, eval_at, force_at, force_at_with,
     open_telescope,
 };
-use crate::ids::{
+use crate::value::{Closure, Elim, Env, Head, Spine, UnfoldHead, Value};
+use lus_term::check::CheckInfo;
+use lus_term::children::children;
+use lus_term::error::{CoreError, MAX_DEPTH};
+use lus_term::ids::{
     CtorId, FixId, GlobalId, IdMap, IdSet, Lvl, MatchId, Name, TelescopeId, TermId, TypeConId,
 };
-use crate::library::Known;
-use crate::term::{Binder, MatchData, Term};
-use crate::value::{Closure, Elim, Env, Head, Spine, UnfoldHead, Value};
+use lus_term::library::Known;
+use lus_term::term::{Binder, MatchData, Term};
 
 /// Checks every constructor of every type former of one group and fills
 /// `positive_params` for each of them. The errors come back in the order the

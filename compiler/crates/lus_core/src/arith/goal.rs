@@ -7,12 +7,12 @@
 //! hypothesis and of a claim of `decide` asks this one walk, so each reads
 //! the same head of the same proposition.
 
-use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, Unfolding, force_at_with};
-use crate::ids::GlobalId;
-use crate::library::Known;
-use crate::signature::Builtins;
 use crate::value::Value;
+use lus_term::error::{CoreError, MAX_DEPTH};
+use lus_term::ids::GlobalId;
+use lus_term::library::Known;
+use lus_term::signature::Builtins;
 
 /// An order that 3.1 reads where its call stands (`lang.md` 3.1).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

@@ -8,12 +8,12 @@
 
 use lus_core::check::recursion::{Unproved, check_globals, check_term, fix_unproved, unproved};
 use lus_core::check::{CheckCode, CheckError, Datum};
-use lus_core::error::CoreError;
-use lus_core::ids::{CtorId, GlobalId, Mark, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
-use lus_core::signature::GlobalKind;
-use lus_core::term::{Binder, FixKind, LetData, Term, Unfold, Written};
 use lus_core::testing::{Arm, Prelude};
+use lus_term::error::CoreError;
+use lus_term::ids::{CtorId, GlobalId, Mark, Origin, TermId, TypeConId};
+use lus_term::signature::GlobalKind;
+use lus_term::term::{Binder, FixKind, LetData, Term, Unfold, Written};
 
 /// The value, or a test that fails saying why.
 fn ok<T>(result: Result<T, CoreError>) -> T {

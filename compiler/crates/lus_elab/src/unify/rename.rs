@@ -19,17 +19,17 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
-use lus_core::children::branch_fields;
-use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::{Cx, apply_spine, close_body, eval_at, force_at, open_telescope};
+use lus_term::children::branch_fields;
+use lus_term::error::{CoreError, MAX_DEPTH};
 
 use crate::unify::Scope;
-use lus_core::ids::{
+use lus_core::quote::{QuoteMode, quote_at};
+use lus_core::value::{Closure, Elim, Env, FormValue, Head, Levels, Spine, UnfoldHead, Value};
+use lus_term::ids::{
     FixId, GlobalId, Ix, LetId, Lvl, MatchId, MetaId, Origin, TelescopeId, TermId,
 };
-use lus_core::quote::{QuoteMode, quote_at};
-use lus_core::term::{Binder, BranchData, FixData, Form, LetData, MatchData, SortClass, Term};
-use lus_core::value::{Closure, Elim, Env, FormValue, Head, Levels, Spine, UnfoldHead, Value};
+use lus_term::term::{Binder, BranchData, FixData, Form, LetData, MatchData, SortClass, Term};
 
 /// Why a renaming could not go on. Neither is an error yet.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -727,7 +727,7 @@ impl<'r> Rename<'r> {
             Some(place) => {
                 let at = eval_at(cx, made_in, place.at, rec)?;
                 let access = eval_at(cx, made_in, place.access, rec)?;
-                Some(lus_core::term::InPlace {
+                Some(lus_term::term::InPlace {
                     at: self.value(cx, depth, &at, next)?,
                     access: self.value(cx, depth, &access, next)?,
                 })

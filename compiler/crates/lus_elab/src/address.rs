@@ -9,11 +9,11 @@
 //! (`lang.md` 2.10): a local, or a path of one, is read through that
 //! equation too. Any other address that is not written as a step is a root.
 
-use lus_core::error::CoreError;
-use lus_core::ids::{CtorId, GlobalId};
-use lus_core::library::Known;
 use lus_core::nat::BigUint;
 use lus_core::value::{FormValue, Head, Value};
+use lus_term::error::CoreError;
+use lus_term::ids::{CtorId, GlobalId};
+use lus_term::library::Known;
 
 use crate::ctx::Ctx;
 use crate::error::{Elab, ElabError};

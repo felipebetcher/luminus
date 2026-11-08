@@ -11,20 +11,20 @@
 //! a fact that is one too many or one the wrong way round is the whole
 //! failure mode.
 
-use lus_core::arith::linear::{BigInt, Linear, Unknown};
-use lus_core::arith::problem::Guarded;
-use lus_core::arith::rational::Rational;
 use lus_core::arith::translate::{Kind, NotInFragment, Translated, translate, translate_terms};
-use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::{Cx, eval};
-use lus_core::ids::{GlobalId, Lvl, Mark, TermId, TypeConId};
 use lus_core::level::LevelGraph;
-use lus_core::library::{Found, Known};
 use lus_core::nat::BigUint;
 use lus_core::region::Region;
-use lus_core::term::Unfold;
 use lus_core::testing::Prelude;
 use lus_core::value::{Elim, Env, Head, Spine, Value};
+use lus_term::arith::linear::{BigInt, Linear, Unknown};
+use lus_term::arith::problem::Guarded;
+use lus_term::arith::rational::Rational;
+use lus_term::error::{CoreError, MAX_DEPTH};
+use lus_term::ids::{GlobalId, Lvl, Mark, TermId, TypeConId};
+use lus_term::library::{Found, Known};
+use lus_term::term::Unfold;
 
 // ---- the fixture ------------------------------------------------------------
 

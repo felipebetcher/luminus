@@ -13,12 +13,12 @@
 
 use std::path::PathBuf;
 
-use lus_core::ids::{Lvl, TelescopeId, TermId, TypeConId};
 use lus_core::zonk::{has_unsolved_meta, zonk};
 use lus_diag::diagnostic::Diagnostic;
 use lus_elab::files::{Files, ReadError};
 use lus_elab::top::Elaboration;
 use lus_elab::{collect, dump, load, top};
+use lus_term::ids::{Lvl, TelescopeId, TermId, TypeConId};
 use lus_testkit::memory_files::{self, MemoryFiles};
 use lus_testkit::{repo_root, snapshot, with_big_stack};
 

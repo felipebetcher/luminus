@@ -16,14 +16,8 @@ use std::rc::Rc;
 
 use lus_core::check::typing;
 use lus_core::class::Class4;
-use lus_core::error::CoreError;
-use lus_core::ids::{GlobalId, Lvl, Mark, MetaId, Name, Origin, TermId, TypeConId};
-use lus_core::integer::{IntegerType, integer_type_value};
-use lus_core::library::Known;
+use lus_core::integer::integer_type_value;
 use lus_core::nat::BigUint;
-use lus_core::term::{
-    Binder, BranchData, CELL_ACCESS, CELL_AT, CELL_FRAME, Form, LetData, MatchData, Term, Written,
-};
 use lus_core::value::{Elim, FormValue, Former, Head, Lazy, Value};
 use lus_decide::contents::{Blocked, Normal};
 use lus_diag::codes;
@@ -31,6 +25,13 @@ use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::Loc;
 use lus_syntax::ast::{BinOp, Expr, ExprId, NodeId, Stmt};
 use lus_syntax::intern::Symbol;
+use lus_term::error::CoreError;
+use lus_term::ids::{GlobalId, Lvl, Mark, MetaId, Name, Origin, TermId, TypeConId};
+use lus_term::integer::IntegerType;
+use lus_term::library::Known;
+use lus_term::term::{
+    Binder, BranchData, CELL_ACCESS, CELL_AT, CELL_FRAME, Form, LetData, MatchData, Term, Written,
+};
 
 use crate::call::{Applied, Entry, apply_named};
 use crate::ctx::{Ctx, ErasedAs, InFront, LocalKind, Position};
@@ -334,7 +335,7 @@ pub fn open_lengths<'r>(ctx: &mut Ctx<'_, 'r>, value: &Value<'r>) -> Elab<'r, Ve
         {
             found.push(meta);
         }
-        for child in lus_core::children::children(cx.store(), cx.signature(), node)? {
+        for child in lus_term::children::children(cx.store(), cx.signature(), node)? {
             todo.push(child.term);
         }
     }
@@ -2023,7 +2024,7 @@ fn arm_field<'r>(
 fn branch_constructor<'r>(
     ctx: &mut Ctx<'_, 'r>,
     variant: &Value<'r>,
-) -> Elab<'r, Option<lus_core::ids::CtorId>> {
+) -> Elab<'r, Option<lus_term::ids::CtorId>> {
     let (Some(eq), Value::TypeCon(of, _, ..)) = (
         ctx.cx()
             .signature()
@@ -2078,7 +2079,7 @@ fn branch_constructor<'r>(
 fn stated_field<'r>(
     ctx: &mut Ctx<'_, 'r>,
     field: (TermId, Value<'r>, Value<'r>, bool),
-    of: (&Value<'r>, u32, Option<lus_core::ids::CtorId>),
+    of: (&Value<'r>, u32, Option<lus_term::ids::CtorId>),
     origin: Origin,
 ) -> Elab<'r, (TermId, Value<'r>, Value<'r>, bool)> {
     let (at, at_ty, cell, of_field) = field;
@@ -2304,7 +2305,7 @@ pub(crate) fn stated_constructor<'r>(
     ctx: &mut Ctx<'_, 'r>,
     at: &Value<'r>,
     variant: &Value<'r>,
-) -> Elab<'r, Option<lus_core::ids::CtorId>> {
+) -> Elab<'r, Option<lus_term::ids::CtorId>> {
     let builtins = *ctx.cx().signature().builtins();
     // An access has four arguments, and a shell five.
     for (known, arity) in [(Known::MemoryAccess, 4), (Known::MemoryShell, 5)] {
@@ -3514,7 +3515,7 @@ fn side_not_full_by_case<'r>(
             return Ok(None);
         };
         let fields =
-            lus_core::children::branch_fields(ctx.cx().store(), ctx.cx().signature(), &branch)?;
+            lus_term::children::branch_fields(ctx.cx().store(), ctx.cx().signature(), &branch)?;
         let hypotheses = ctx.cx().store().telescope_len(branch.hypotheses);
         let mut under = *env;
         for at in 0..fields.saturating_add(hypotheses) {
@@ -4091,7 +4092,7 @@ impl<'r> Write<'r> {
     fn forget_at_then_write_at(
         &self,
         ctx: &mut Ctx<'_, 'r>,
-        builtins: &lus_core::signature::Builtins,
+        builtins: &lus_term::signature::Builtins,
         nat_i: Value<'r>,
         rest: Rest<'_, 'r>,
     ) -> Elab<'r, TermId> {
@@ -4274,7 +4275,7 @@ fn access_field<'r>(ctx: &mut Ctx<'_, 'r>, level: Lvl) -> Elab<'r, Name> {
 fn index_nat<'r>(
     ctx: &mut Ctx<'_, 'r>,
     index: &Value<'r>,
-    builtins: &lus_core::signature::Builtins,
+    builtins: &lus_term::signature::Builtins,
 ) -> Elab<'r, Value<'r>> {
     let index_ty = index_type(ctx)?;
     let (Some(nat), Some(keys)) = (
@@ -4924,7 +4925,7 @@ fn top_address<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Option<(Value<'r>, Va
         return None;
     };
     let declared = ctx.cx().signature().global(id).is_some_and(|decl| {
-        decl.lacks_body() && decl.kind == lus_core::signature::GlobalKind::Extern
+        decl.lacks_body() && decl.kind == lus_term::signature::GlobalKind::Extern
     });
     if !declared || !matches!(pointee(ctx, &ty), Ok(Some(_))) {
         return None;
@@ -5085,7 +5086,7 @@ fn constant_named<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId, named: bool) -> Optio
     };
     // A forward declaration has no body either, and is no value yet.
     let defined = ctx.cx().signature().global(global).is_some_and(|decl| {
-        decl.has_body() || (named && decl.kind == lus_core::signature::GlobalKind::Extern)
+        decl.has_body() || (named && decl.kind == lus_term::signature::GlobalKind::Extern)
     });
     if !defined || matches!(ctx.force(&ty), Ok(Value::Pi(..)) | Err(_)) {
         return None;
@@ -7229,8 +7230,8 @@ fn is_some_type<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, bool> {
     let Some((last, left)) = binders.split_last() else {
         return Ok(false);
     };
-    Ok(ctx.text_of(last.name) == lus_core::term::SOME_VALUE
+    Ok(ctx.text_of(last.name) == lus_term::term::SOME_VALUE
         && left
             .iter()
-            .all(|binder| binder.written == lus_core::term::Written::Ghost))
+            .all(|binder| binder.written == lus_term::term::Written::Ghost))
 }

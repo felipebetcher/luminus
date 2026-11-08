@@ -30,21 +30,22 @@ use std::rc::Rc;
 
 use lus_core::check::nosize::is_fact_of;
 use lus_core::check::typing::{Locals, field_type, type_of};
-use lus_core::children::{Child, children, map_children};
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
-use lus_core::error::CoreError;
 use lus_core::eval::{Cx, eval, force, project};
-use lus_core::ids::{GlobalId, Ix, Lvl, Name, Origin, TelescopeId, TermId};
 use lus_core::level::LevelGraph;
+use lus_core::rebuild::map_children;
 use lus_core::region::Region;
+use lus_term::children::{Child, children};
+use lus_term::error::CoreError;
+use lus_term::ids::{GlobalId, Ix, Lvl, Name, Origin, TelescopeId, TermId};
 
-use lus_core::library::Known;
 use lus_core::objective::{Objective, objective};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::strict::decided_reads;
-use lus_core::term::{Binder, Form, Term, Written};
 use lus_core::value::{Env, Value};
 use lus_core::zonk::zonk;
+use lus_term::library::Known;
+use lus_term::term::{Binder, Form, Term, Written};
 
 type Core<T> = Result<T, CoreError>;
 
@@ -1311,7 +1312,7 @@ fn names<'r>(cx: &Cx<'r>, term: TermId, under: u32, depth: Lvl) -> Named {
     named
 }
 /// The head of a call, the node itself for anything else.
-fn node_head(store: &lus_core::store::TermStore, node: Term) -> Option<Term> {
+fn node_head(store: &lus_term::store::TermStore, node: Term) -> Option<Term> {
     match node {
         Term::App(fun, _) => store.term(fun),
         other => Some(other),

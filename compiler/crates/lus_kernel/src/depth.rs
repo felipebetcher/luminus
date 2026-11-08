@@ -13,8 +13,8 @@ use crate::typing::Context;
 use crate::value::few;
 use crate::value::{Elim, Value, ValueKind};
 use crate::{Kernel, Refusal};
-use lus_core::library::Known;
-use lus_core::store::Terms;
+use lus_term::library::Known;
+use lus_term::store::Terms;
 
 /// `(P, level)` when `goal` is `NaturalLess(depth(P), level)`, which computes to
 /// `NaturalLessOrEqual(.Successor(depth(P)), level)`.
@@ -32,7 +32,7 @@ pub(crate) fn goal_on_depth<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     goal: &Value,
 ) -> Result<Option<(Value, Value)>, Refusal> {
-    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
+    let builtins = lus_term::signature::Signature::builtins(kernel.signature);
     let (Some(succ), Some(depth)) = (
         builtins.ctor(Known::PreludeNaturalSuccessor),
         builtins.global(Known::PreludeDepth),
@@ -98,7 +98,7 @@ pub(crate) fn below<S: Terms>(kernel: &Kernel<'_, S>, bound: Value, level: Value
 ///
 /// # Mirrors
 ///
-/// [`lus_core::depth::reaches`], the depth bound of `lang.md` 3.6.
+/// `lus_core::depth::reaches`, the depth bound of `lang.md` 3.6.
 ///
 /// # Called by
 ///

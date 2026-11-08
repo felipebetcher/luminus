@@ -7,16 +7,16 @@
 //! term is in hand where a global that runs is given values. Each judgment
 //! on a local is asked under that one local.
 
-use lus_core::check::CheckInfo;
-use lus_core::ids::{GlobalId, Mark, TermId, TypeConId};
-use lus_core::library::{Found, Known};
-use lus_core::signature::GlobalKind;
-use lus_core::term::{PiClass, SortClass, Unfold};
 use lus_core::testing::Memory;
 use lus_kernel::eval::eval;
 use lus_kernel::typing::{Closedness, Context, Local};
 use lus_kernel::value::Env;
 use lus_kernel::{Kernel, Why};
+use lus_term::check::CheckInfo;
+use lus_term::ids::{GlobalId, Mark, TermId, TypeConId};
+use lus_term::library::{Found, Known};
+use lus_term::signature::GlobalKind;
+use lus_term::term::{PiClass, SortClass, Unfold};
 
 /// `Byte`, `Filled` and `held`, with `Array(Byte, 8)`.
 struct Fx {

@@ -56,15 +56,15 @@
 
 use std::collections::BTreeMap;
 
-use lus_core::error::CoreError;
-use lus_core::ids::{CtorId, GlobalId, Lvl, MatchId, Name, Origin, TermId, TypeConId};
-use lus_core::library::Known;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::region::Region;
-use lus_core::term::{Binder, BranchData, LetData, MatchData, Term, Written};
 use lus_core::value::{Elim, Env, Head, Spine, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
+use lus_term::error::CoreError;
+use lus_term::ids::{CtorId, GlobalId, Lvl, MatchId, Name, Origin, TermId, TypeConId};
+use lus_term::library::Known;
+use lus_term::term::{Binder, BranchData, LetData, MatchData, Term, Written};
 
 use crate::ctx::Ctx;
 use crate::error::{Elab, ElabError};
@@ -390,7 +390,7 @@ fn scrutinee_types<'r>(
                 telescope: data.telescope,
                 body: data.result,
             },
-            lus_core::term::PiClass::Computed,
+            lus_term::term::PiClass::Computed,
         );
         return scrutinee_types(
             ctx,
@@ -416,7 +416,7 @@ fn scrutinee_types<'r>(
             next,
         );
     }
-    let held = lus_core::children::children(ctx.cx().store(), ctx.cx().signature(), node)?;
+    let held = lus_term::children::children(ctx.cx().store(), ctx.cx().signature(), node)?;
     for child in held {
         let mut here = inside.clone();
         for _ in 0..child.binders {
@@ -482,7 +482,7 @@ fn field_types<'r>(
     branch: &BranchData,
     inside: &Inside<'r>,
 ) -> Elab<'r, Vec<Option<Value<'r>>>> {
-    let count = lus_core::children::branch_fields(ctx.cx().store(), ctx.cx().signature(), branch)?;
+    let count = lus_term::children::branch_fields(ctx.cx().store(), ctx.cx().signature(), branch)?;
     let unknown = vec![None; count as usize];
     let Some(ty) = ty else {
         return Ok(unknown);
@@ -557,7 +557,7 @@ fn scrutinee_type<'r>(
     let branches = ctx.cx().store().branches(data.branches).to_vec();
     for branch in branches {
         let fields =
-            lus_core::children::branch_fields(ctx.cx().store(), ctx.cx().signature(), &branch)?;
+            lus_term::children::branch_fields(ctx.cx().store(), ctx.cx().signature(), &branch)?;
         let Some(first) = ctx
             .cx()
             .store()
@@ -600,7 +600,7 @@ fn rebind<'r>(
     }
     let node = cx.store().term(term).ok_or(CoreError::BadId)?;
     let origin = cx.store().origin(term).ok_or(CoreError::BadId)?;
-    let mapped = lus_core::children::map_children(cx, node, &mut |cx, child| {
+    let mapped = lus_core::rebuild::map_children(cx, node, &mut |cx, child| {
         let under = Lvl(depth.0.saturating_add(child.binders));
         rebind(cx, child.term, (types, name), under, rec.saturating_add(1))
     })?;
@@ -627,7 +627,7 @@ fn rebind<'r>(
         return Err(CoreError::Malformed);
     };
     let data = cx.store().match_data(moved).ok_or(CoreError::BadId)?;
-    let binding = cx.store_mut().add(Term::Var(lus_core::ids::Ix(0)), origin);
+    let binding = cx.store_mut().add(Term::Var(lus_term::ids::Ix(0)), origin);
     // The binding is the checker's, of a scrutinee that is no name.
     let on_binding = cx.store_mut().add_match(MatchData {
         scrutinee: binding,

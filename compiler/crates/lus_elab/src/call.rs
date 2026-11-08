@@ -8,12 +8,8 @@ use std::cell::Cell;
 
 use lus_core::check::order::Order;
 use lus_core::check::typing::{Locals, type_of};
-use lus_core::error::CoreError;
 use lus_core::eval::{Unfolding, force_at_with};
-use lus_core::ids::{Lvl, Mark, Origin, TelescopeId, TermId};
-use lus_core::library::Known;
 use lus_core::meta::MetaMode;
-use lus_core::term::{Binder, PiClass, Role, Term};
 use lus_core::value::{Closure, Env, Head, Value};
 use lus_core::zonk::zonk;
 use lus_diag::codes;
@@ -21,6 +17,10 @@ use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::{Loc, Span};
 use lus_syntax::ast::{Arg, Expr, ExprId, Range};
 use lus_syntax::intern::Symbol;
+use lus_term::error::CoreError;
+use lus_term::ids::{Lvl, Mark, Origin, TelescopeId, TermId};
+use lus_term::library::Known;
+use lus_term::term::{Binder, PiClass, Role, Term};
 
 use crate::ctx::{ClassCheck, Ctx, ErasedAs, LeftOut, LocalKind, Position};
 use crate::equal_types::{self, Settle, Settled};
@@ -558,7 +558,7 @@ pub(crate) fn action_at_top_level<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> El
 /// `crate::some::constructor`, [`call`].
 pub(crate) fn bare_constructor<'r>(
     ctx: &mut Ctx<'_, 'r>,
-    ctor: lus_core::ids::CtorId,
+    ctor: lus_term::ids::CtorId,
     name: lus_syntax::ast::Ident,
     args: Range<Arg>,
 ) -> Elab<'r, ()> {
@@ -708,7 +708,7 @@ pub struct Call {
     pub name: Option<String>,
     /// What is called, when it is a declared name: whether a token given
     /// to it comes back at its address is read off it.
-    pub global: Option<lus_core::ids::GlobalId>,
+    pub global: Option<lus_term::ids::GlobalId>,
     /// True for a call from inside the definition's own body: through `self`,
     /// a label or a name of its cycle of forward declarations. A binder with
     /// a default it leaves out is asked of the checker (`lang.md` 2.3).
@@ -757,7 +757,7 @@ pub enum OneEntry {
 /// `crate::inductive::apply_constructor`.
 pub fn match_constructor<'r>(
     ctx: &mut Ctx<'_, 'r>,
-    type_con: lus_core::ids::TypeConId,
+    type_con: lus_term::ids::TypeConId,
     binders: &Binders<'r>,
     args: &[Arg],
     origin: Origin,
@@ -796,7 +796,7 @@ pub fn match_constructor<'r>(
 /// `crate::tokens::build`.
 pub fn match_tuple<'r>(
     ctx: &mut Ctx<'_, 'r>,
-    class: Option<lus_core::ids::Class>,
+    class: Option<lus_term::ids::Class>,
     binders: &Binders<'r>,
     args: &[Arg],
     origin: Origin,
@@ -1084,7 +1084,7 @@ fn match_with<'r>(
     // of mixed operands whichever comes first (`lang.md` 2.12): the type is
     // the number they meet in before either is read against it.
     if ctx.stands_erased() {
-        let mut groups: Vec<(lus_core::ids::MetaId, Value<'r>, Vec<ExprId>)> = Vec::new();
+        let mut groups: Vec<(lus_term::ids::MetaId, Value<'r>, Vec<ExprId>)> = Vec::new();
         for (at, written) in &sequence {
             let Some(binder) = list.get(*at).copied() else {
                 continue;
@@ -1967,7 +1967,7 @@ fn requests<'r>(
             own.push(meta);
         }
     }
-    let own: std::rc::Rc<[lus_core::ids::MetaId]> = own.into();
+    let own: std::rc::Rc<[lus_term::ids::MetaId]> = own.into();
     for (at, binder) in list.iter().enumerate() {
         if !left_out(at) {
             continue;
@@ -2229,7 +2229,7 @@ fn hold_keys<'r>(
 /// `crate::moves::split`.
 pub fn apply_named<'r>(
     ctx: &mut Ctx<'_, 'r>,
-    global: lus_core::ids::GlobalId,
+    global: lus_term::ids::GlobalId,
     entries: &[(&str, Entry<'r>)],
     origin: Origin,
     name: &str,
@@ -2291,7 +2291,7 @@ pub fn apply_binders<'r>(
     binders: &Binders<'r>,
     entries: &[(&str, Entry<'r>)],
     origin: Origin,
-    (name, global): (&str, Option<lus_core::ids::GlobalId>),
+    (name, global): (&str, Option<lus_term::ids::GlobalId>),
 ) -> Elab<'r, Given<'r>> {
     let list = ctx
         .cx()
@@ -2505,7 +2505,7 @@ fn left_out_lengths<'r>(
         let sized = matches!(
             ctx.cx().store().term(made),
             Some(Term::Form(form))
-                if matches!(ctx.cx().store().form(form), Some(lus_core::term::Form::Sized(..)))
+                if matches!(ctx.cx().store().form(form), Some(lus_term::term::Form::Sized(..)))
         );
         if !sized {
             continue;
@@ -2642,7 +2642,7 @@ struct Plan {
 fn note_param(ctx: &Ctx<'_, '_>, call: &Call, sym: Symbol) {
     if let Some(global) = call.global {
         let name = ctx.session().interner.shared(sym);
-        lus_core::read_set::note(|| lus_core::read_set::Read::Param { global, name });
+        lus_term::read_set::note(|| lus_term::read_set::Read::Param { global, name });
     }
 }
 
@@ -3452,7 +3452,7 @@ fn note_class_checks<'r>(
         // `linear` on a type whose class is not known is read at each instance:
         // there the type has to be in the program, as a type given to a
         // binder of `linear Type` has (`lang.md` 1.2).
-        if binder.written == lus_core::term::Written::Once
+        if binder.written == lus_term::term::Written::Once
             && !matches!(
                 crate::roles::class_here(ctx, &ty)?,
                 lus_core::class::Class4::One | lus_core::class::Class4::Many
@@ -3491,7 +3491,7 @@ fn note_class_checks<'r>(
             ctx.note_class_check(ClassCheck {
                 loc,
                 arg,
-                sort: lus_core::term::SortClass::One,
+                sort: lus_term::term::SortClass::One,
                 types,
                 names,
                 marked,
@@ -3501,7 +3501,7 @@ fn note_class_checks<'r>(
         let Value::Sort(_, sort) = ctx.force(&ty)? else {
             continue;
         };
-        if sort == lus_core::term::SortClass::Any {
+        if sort == lus_term::term::SortClass::Any {
             continue;
         }
         let Some(arg) = terms.get(at).copied().flatten() else {
@@ -3803,7 +3803,7 @@ fn position_of<'r>(
     // The mark is read at each instance: where the type is of class `ghost`
     // here the binder holds a fact, as one with nothing written does
     // (`lang.md` 1.2).
-    let tracked = binder.written == lus_core::term::Written::Tracked;
+    let tracked = binder.written == lus_term::term::Written::Tracked;
     let fact = match tracked {
         true => !crate::roles::held_once(ctx, ty)?,
         false => crate::roles::class_here(ctx, ty)? == lus_core::class::Class4::Zero,
@@ -3811,11 +3811,11 @@ fn position_of<'r>(
     let held_in_turn = fact
         && call.constructor
         && call.callee == Some(Callee::Erased)
-        && binder.written == lus_core::term::Written::None
+        && binder.written == lus_term::term::Written::None
         && ctx.position() == Position::Runtime
         && crate::roles::held_once(ctx, ty)?;
     let erased =
-        binder.written == lus_core::term::Written::Ghost || binder.key || (fact && !held_in_turn);
+        binder.written == lus_term::term::Written::Ghost || binder.key || (fact && !held_in_turn);
     Ok(if binder.key && ctx.position() == Position::Runtime {
         ctx.set_erased(ErasedAs::Key)
     } else if erased {

@@ -30,14 +30,14 @@
 //! refused. So the walk keeps two sets of counts, the ones of the paths that
 //! return and the ones of the paths that never do.
 
-use lus_core::store::Terms;
+use lus_term::store::Terms;
 use std::collections::BTreeMap;
 
-use lus_core::check::Kind;
-use lus_core::ids::{
+use lus_term::check::Kind;
+use lus_term::ids::{
     Class, CtorId, FixId, GlobalId, Ix, LetId, Lvl, MatchId, Origin, TelescopeId, TermId,
 };
-use lus_core::term::{Binder, FixKind, Form, MatchData, PiClass, Range, Term};
+use lus_term::term::{Binder, FixKind, Form, MatchData, PiClass, Range, Term};
 
 use crate::class;
 use crate::eval::{self, binder_type, binders, enter, eval, leave, whnf, whnf_term};
@@ -79,7 +79,7 @@ use crate::{Kernel, Refusal, Why, action, statics};
 ///
 /// # Mirrors
 ///
-/// [`lus_core::check::usage::check_global`], the uses of every binder against
+/// `lus_core::check::usage::check_global`, the uses of every binder against
 /// the class it is held at, `lang.md` 1.1 to 1.3, 2.5 and 2.10.
 ///
 /// # Called by
@@ -138,7 +138,7 @@ impl Count {
     ///
     /// # Mirrors
     ///
-    /// [`lus_core::check::count::Count::times`], the product of `lang.md` 1.1.
+    /// `lus_core::check::count::Count::times`, the product of `lang.md` 1.1.
     /// The core has a count for a path that never returns; the kernel keeps
     /// those paths in a second set of counts instead.
     ///
@@ -162,7 +162,7 @@ impl Count {
     ///
     /// # Mirrors
     ///
-    /// [`lus_core::check::count::Count::fits`], whether a binder takes the
+    /// `lus_core::check::count::Count::fits`, whether a binder takes the
     /// count, `lang.md` 1.1. The core also has the limit of at most one and the
     /// count of a path that never returns.
     ///
@@ -205,7 +205,7 @@ impl Limit {
     ///
     /// # Mirrors
     ///
-    /// [`lus_core::check::count::Limit::from`], the limit of a binder of a
+    /// `lus_core::check::count::Limit::from`, the limit of a binder of a
     /// class, `lang.md` 1.1. The core has a fourth limit, at most one, which
     /// the kernel does not have.
     ///
@@ -244,7 +244,7 @@ impl Limit {
 ///
 /// # Mirrors
 ///
-/// [`lus_core::check::count::class_times`], the product of two positions,
+/// `lus_core::check::count::class_times`, the product of two positions,
 /// `lang.md` 1.1 and 2.4. The two disagree on a position held at the class of
 /// many uses inside one that is tracked: this gives the erased class, the core
 /// the class of many uses.
@@ -1054,7 +1054,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
                 whnf(self.kernel, &ty)?.kind(),
                 ValueKind::Pi(_, _, PiClass::Zero)
             );
-            if written_zero || crate::listed_kind(info, id) == Some(lus_core::check::Kind::Erased) {
+            if written_zero || crate::listed_kind(info, id) == Some(lus_term::check::Kind::Erased) {
                 return Err(self.refuse(at, Why::ErasedUse));
             }
             return Ok(());

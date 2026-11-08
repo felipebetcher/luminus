@@ -6,10 +6,10 @@
 //! argument held at `ghost` or in an erased function. A tracked function calls
 //! no action that runs.
 
-use lus_core::check::Kind;
-use lus_core::ids::{Class, CtorId, GlobalId, Ix, Origin, TermId, TypeConId};
-use lus_core::term::{FixKind, PiClass, Term, Unfold, Written};
 use lus_kernel::Why;
+use lus_term::check::Kind;
+use lus_term::ids::{Class, CtorId, GlobalId, Ix, Origin, TermId, TypeConId};
+use lus_term::term::{FixKind, PiClass, Term, Unfold, Written};
 
 use crate::tokens::Tk;
 
@@ -1727,7 +1727,7 @@ fn call_through_a_field(erased: bool) -> (Tk, GlobalId) {
     let field_ty = tk.t.b.pi(&[e], range);
     let boxed =
         tk.t.b
-            .declare_type_of("Box", &[], &[], Some(lus_core::ids::Class::Many));
+            .declare_type_of("Box", &[], &[], Some(lus_term::ids::Class::Many));
     let field = tk.plain("more", field_ty);
     let mk = tk.t.b.declare_ctor(boxed, "mk", &[field], &[]);
     let box_ty = tk.t.b.type_con(boxed);

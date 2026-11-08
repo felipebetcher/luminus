@@ -18,10 +18,10 @@ use std::path::{Path, PathBuf};
 
 use std::collections::BTreeSet;
 
-use lus_core::ids::{GlobalId, TermId};
-use lus_core::term::Term;
 use lus_diag::text::render_text;
 use lus_elab::{dump, passes, top};
+use lus_term::ids::{GlobalId, TermId};
+use lus_term::term::Term;
 use lus_testkit::{repo_root, snapshot};
 
 use crate::elab_lib;
@@ -218,7 +218,7 @@ fn run_over(beside: &[(&str, &str)], main: &str) -> Out {
                                 instance,
                             )
                         }
-                        _ => (None, None, lus_core::term::Range::empty()),
+                        _ => (None, None, lus_term::term::Range::empty()),
                     };
                     if owner != Some(global)
                         && instance.is_empty()
@@ -226,7 +226,7 @@ fn run_over(beside: &[(&str, &str)], main: &str) -> Out {
                     {
                         count += 1;
                     }
-                    let parts = lus_core::children::children(store, signature, node).ok()?;
+                    let parts = lus_term::children::children(store, signature, node).ok()?;
                     todo.extend(parts.into_iter().map(|child| child.term));
                 }
                 Some((run.ctx().text_of(decl.name), count))
@@ -249,7 +249,7 @@ fn run_over(beside: &[(&str, &str)], main: &str) -> Out {
                     .collect();
                 let ctx = run.ctx();
                 let cx = ctx.cx();
-                let is_some_value = |name| ctx.text_of(name) == lus_core::term::SOME_VALUE;
+                let is_some_value = |name| ctx.text_of(name) == lus_term::term::SOME_VALUE;
                 // Each definition named `main` is the `main` of its program
                 // (`lang.md` 4.2).
                 let mains: Vec<GlobalId> = run

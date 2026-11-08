@@ -5,18 +5,18 @@
 //! evaluation.
 
 use lus_core::conv::{Conv, ConvAt, ConvMode, NoSolving, convert};
-use lus_core::error::CoreError;
 use lus_core::eval::{Cx, eval};
-use lus_core::ids::{Class, Lvl, Mark, Origin, TermId};
 use lus_core::level::LevelGraph;
-use lus_core::library::{Found, Known};
 use lus_core::meta::MetaMode;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::region::Region;
-use lus_core::term::{Binder, PiClass, Role, SortClass, Term, Written};
 use lus_core::testing::{Builder, Prelude};
 use lus_core::value::{Env, Value};
 use lus_core::zonk::zonk;
+use lus_term::error::CoreError;
+use lus_term::ids::{Class, Lvl, Mark, Origin, TermId};
+use lus_term::library::{Found, Known};
+use lus_term::term::{Binder, PiClass, Role, SortClass, Term, Written};
 
 /// The value, or a test that fails saying why.
 fn ok<T>(result: Result<T, CoreError>) -> T {
@@ -434,7 +434,7 @@ fn zonking_reaches_a_meta_in_a_hypothesis_and_in_a_default() {
     let region = Region::new();
     let mut cx = p.b.take_cx(&region);
     let meta = cx.metas_mut().fresh(
-        Value::Sort(lus_core::ids::LevelId::new(0), SortClass::Any),
+        Value::Sort(lus_term::ids::LevelId::new(0), SortClass::Any),
         MetaMode::Erased,
         Origin::CHECKER,
     );

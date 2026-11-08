@@ -5,11 +5,6 @@
 //! unification found, so a call is written the same way wherever it stands.
 
 use lus_core::class::Class4;
-use lus_core::error::CoreError;
-use lus_core::ids::{GlobalId, LevelId, Mark, Name, Origin, TelescopeId, TermId};
-use lus_core::library::Known;
-use lus_core::signature::{GlobalDecl, GlobalKind};
-use lus_core::term::{Binder, LetData, PiClass, Role, SortClass, Term, Unfold, Written};
 use lus_core::value::{Env, Value};
 use lus_core::zonk::{has_unsolved_meta, zonk};
 use lus_diag::codes;
@@ -18,6 +13,11 @@ use lus_syntax::ast::{Ast, Binder as AstBinder, Expr, ExprId};
 use lus_syntax::ast::{FunctionData, FunctionId};
 use lus_syntax::ast::{Mark as AstMark, NodeId};
 use lus_syntax::intern::Symbol;
+use lus_term::error::CoreError;
+use lus_term::ids::{GlobalId, LevelId, Mark, Name, Origin, TelescopeId, TermId};
+use lus_term::library::Known;
+use lus_term::signature::{GlobalDecl, GlobalKind};
+use lus_term::term::{Binder, LetData, PiClass, Role, SortClass, Term, Unfold, Written};
 
 use crate::ctx::{Ctx, InFront, Position, SelfFunction};
 use crate::error::{Elab, ElabError};
@@ -852,7 +852,7 @@ pub fn lift_checker_function<'r>(
         ctx.forget_own_function(id);
     }
     let (term, ty) = made?;
-    let holes: Vec<lus_core::ids::MetaId> = ctx
+    let holes: Vec<lus_term::ids::MetaId> = ctx
         .hole_sites()
         .since(first_site)
         .filter_map(|(_, site)| site.meta)

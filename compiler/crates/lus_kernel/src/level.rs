@@ -6,10 +6,10 @@
 //! written for it, so a step into a node that is at most the lowest one is
 //! such a cycle.
 
-use lus_core::store::Terms;
+use lus_term::store::Terms;
 use std::collections::{BTreeMap, BTreeSet};
 
-use lus_core::ids::{GlobalId, LevelId, Origin, TermId, TypeConId};
+use lus_term::ids::{GlobalId, LevelId, Origin, TermId, TypeConId};
 
 use crate::{Kernel, Refusal, Why};
 
@@ -22,7 +22,7 @@ pub struct Level(pub u32);
 ///
 /// # Mirrors
 ///
-/// [`lus_core::level::LevelEdge`], the edge of `lang.md` 1.4.
+/// `lus_core::level::LevelEdge`, the edge of `lang.md` 1.4.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Constraint {
     /// The level that is below.
@@ -53,7 +53,7 @@ pub struct Constraint {
 ///
 /// # Mirrors
 ///
-/// [`lus_core::level::LevelGraph`], the level graph of `lang.md` 1.4.
+/// `lus_core::level::LevelGraph`, the level graph of `lang.md` 1.4.
 #[derive(Clone, Debug, Default)]
 pub struct Graph {
     /// How many nodes there are. A node is its number.
@@ -443,7 +443,7 @@ impl Graph {
     /// # Cost
     ///
     /// One lookup of each level of each edge the checker read.
-    pub fn given_within(&mut self, scheme: &lus_core::instance::Scheme) -> Within {
+    pub fn given_within(&mut self, scheme: &lus_term::instance::Scheme) -> Within {
         let inner: BTreeSet<LevelId> = scheme.inner.iter().copied().collect();
         let mut point = |level: LevelId| match scheme.own.binary_search(&level).is_ok()
             || inner.contains(&level)
@@ -478,7 +478,7 @@ impl Graph {
     /// # Cost
     ///
     /// One lookup of each level of each edge.
-    pub fn given(&mut self, scheme: &lus_core::instance::Scheme) -> Scheme {
+    pub fn given(&mut self, scheme: &lus_term::instance::Scheme) -> Scheme {
         let mut point = |level: LevelId| match scheme.own.binary_search(&level) {
             Ok(_) => Point::Own(level),
             Err(_) => Point::Node(self.of_core(level)),
@@ -812,7 +812,7 @@ impl Graph {
     ///
     /// # Mirrors
     ///
-    /// [`lus_core::level::LevelGraph::check`], the cycle through a strict step of
+    /// `lus_core::level::LevelGraph::check`, the cycle through a strict step of
     /// `lang.md` 1.4.
     ///
     /// # Called by
@@ -955,7 +955,7 @@ impl Graph {
 ///
 /// # Mirrors
 ///
-/// [`lus_core::level::LevelCycle`], the cycle of `lang.md` 1.4.
+/// `lus_core::level::LevelCycle`, the cycle of `lang.md` 1.4.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Cycle {
     /// The constraint that closes the cycle: the last of the shortest run of
@@ -1120,7 +1120,7 @@ fn set<T>(slots: &mut [T], at: usize, value: T) {
 ///
 /// # Mirrors
 ///
-/// [`lus_core::level::LevelGraph::check`], the cycle through a strict step of
+/// `lus_core::level::LevelGraph::check`, the cycle through a strict step of
 /// `lang.md` 1.4.
 ///
 /// # Called by
@@ -1152,9 +1152,9 @@ pub fn check_levels<S: Terms>(kernel: &Kernel<'_, S>) -> Result<(), Refusal> {
 ///
 /// `crate::Checking::module`.
 pub fn pin_content<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) {
-    use lus_core::term::Term;
+    use lus_term::term::Term;
     let builtins = kernel.signature.builtins();
-    if builtins.global(lus_core::library::Known::InvariantInvariant) != Some(id) {
+    if builtins.global(lus_term::library::Known::InvariantInvariant) != Some(id) {
         return;
     }
     let Some(decl) = kernel.signature.global(id).copied() else {
@@ -1211,7 +1211,7 @@ pub fn note_names<S: Terms>(kernel: &mut Kernel<'_, S>, globals: &[GlobalId]) {
 /// value is the former, or a function of the parameters and the indices of
 /// the former that gives it at them, in order.
 fn named_former<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Option<TypeConId> {
-    use lus_core::term::Term;
+    use lus_term::term::Term;
     let store = kernel.store;
     let body = kernel.signature.global(id)?.body()?;
     let (binders, head, args) = match store.term(body)? {
@@ -1230,7 +1230,7 @@ fn named_former<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Option<TypeCo
     let args = store.terms(args);
     let in_order = args.iter().enumerate().all(|(at, &arg)| {
         let back = u32::try_from(args.len().saturating_sub(at + 1)).unwrap_or(u32::MAX);
-        store.term(arg) == Some(Term::Var(lus_core::ids::Ix(back)))
+        store.term(arg) == Some(Term::Var(lus_term::ids::Ix(back)))
     });
     (binders == takes && args.len() as u32 == takes && in_order).then_some(former)
 }
@@ -1248,7 +1248,7 @@ fn named_former<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Option<TypeCo
 /// of its former and of its constructors, then a sort of the globals by
 /// those mentions: linear in what is walked and in the mentions.
 pub fn typing_order<S: Terms>(kernel: &Kernel<'_, S>, globals: &[GlobalId]) -> Vec<GlobalId> {
-    use lus_core::term::Term;
+    use lus_term::term::Term;
     let place: BTreeMap<GlobalId, usize> = globals
         .iter()
         .enumerate()
@@ -1277,7 +1277,7 @@ pub fn typing_order<S: Terms>(kernel: &Kernel<'_, S>, globals: &[GlobalId]) -> V
                 after[first].push(at);
                 waits[at] += 1;
             }
-            let _ = lus_core::children::each_child(
+            let _ = lus_term::children::each_child(
                 kernel.store,
                 kernel.signature,
                 term,
@@ -1380,7 +1380,7 @@ fn statement_parts<S: Terms>(
 ///
 /// `crate::Checking::module`.
 pub fn note_scheme<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId, first: usize, made: u32) {
-    use lus_core::signature::GlobalKind;
+    use lus_term::signature::GlobalKind;
     let signature = kernel.signature;
     kernel.levels.noted.insert(id);
     // A scheme starts a path read through at the lowest level, so it is made
@@ -1570,7 +1570,7 @@ fn later_names<S: Terms>(
     id: GlobalId,
     roots: &[TermId],
 ) -> std::collections::BTreeSet<LevelId> {
-    use lus_core::term::Term;
+    use lus_term::term::Term;
     let mut found = std::collections::BTreeSet::new();
     let mut seen_globals = std::collections::BTreeSet::new();
     let mut seen = std::collections::BTreeSet::new();
@@ -1598,7 +1598,7 @@ fn later_names<S: Terms>(
             todo.extend(kernel.store.terms(data.hypotheses).iter().copied());
         }
         let _ =
-            lus_core::children::each_child(kernel.store, kernel.signature, term, &mut |child| {
+            lus_term::children::each_child(kernel.store, kernel.signature, term, &mut |child| {
                 todo.push(child.term);
             });
     }
@@ -1614,12 +1614,12 @@ fn levels_outside_holes<S: Terms>(
     std::collections::BTreeSet<LevelId>,
     std::collections::BTreeSet<LevelId>,
 ) {
-    use lus_core::term::Term;
+    use lus_term::term::Term;
     let (mut outside, mut held) = (
         std::collections::BTreeSet::new(),
         std::collections::BTreeSet::new(),
     );
-    let mut seen = lus_core::ids::IdSet::default();
+    let mut seen = lus_term::ids::IdSet::default();
     let mut todo: Vec<(TermId, bool)> = roots.iter().map(|&root| (root, false)).collect();
     while let Some((at, in_hole)) = todo.pop() {
         if !seen.insert((at, in_hole)) {
@@ -1648,7 +1648,7 @@ fn levels_outside_holes<S: Terms>(
                 }
             }
             _ => {
-                let _ = lus_core::children::each_child(
+                let _ = lus_term::children::each_child(
                     kernel.store,
                     kernel.signature,
                     term,
@@ -1671,9 +1671,9 @@ fn levels_read<S: Terms>(
     kernel: &Kernel<'_, S>,
     roots: &[TermId],
 ) -> std::collections::BTreeSet<LevelId> {
-    use lus_core::term::Term;
+    use lus_term::term::Term;
     let mut found = std::collections::BTreeSet::new();
-    let mut seen = lus_core::ids::IdSet::default();
+    let mut seen = lus_term::ids::IdSet::default();
     let mut todo: Vec<TermId> = roots.to_vec();
     while let Some(at) = todo.pop() {
         if !seen.insert(at) {
@@ -1713,7 +1713,7 @@ fn levels_read<S: Terms>(
                 );
             }
             _ => {
-                let _ = lus_core::children::each_child(
+                let _ = lus_term::children::each_child(
                     kernel.store,
                     kernel.signature,
                     term,
@@ -1736,9 +1736,9 @@ fn levels_read<S: Terms>(
 /// of each place.
 pub(crate) fn told_places<S: Terms>(
     kernel: &Kernel<'_, S>,
-    term: lus_core::term::Term,
+    term: lus_term::term::Term,
 ) -> Option<Vec<bool>> {
-    use lus_core::term::Term;
+    use lus_term::term::Term;
     let signature = kernel.signature;
     let (scheme, told) = match term {
         Term::TypeCon(former, _) => (
@@ -1772,9 +1772,9 @@ fn levels_named<S: Terms>(
     kernel: &Kernel<'_, S>,
     roots: &[TermId],
 ) -> std::collections::BTreeSet<LevelId> {
-    use lus_core::term::Term;
+    use lus_term::term::Term;
     let mut found = std::collections::BTreeSet::new();
-    let mut seen = lus_core::ids::IdSet::default();
+    let mut seen = lus_term::ids::IdSet::default();
     let mut todo: Vec<TermId> = roots.to_vec();
     while let Some(at) = todo.pop() {
         if !seen.insert(at) {
@@ -1795,7 +1795,7 @@ fn levels_named<S: Terms>(
             todo.extend(kernel.store.terms(data.hypotheses).iter().copied());
         }
         let _ =
-            lus_core::children::each_child(kernel.store, kernel.signature, term, &mut |child| {
+            lus_term::children::each_child(kernel.store, kernel.signature, term, &mut |child| {
                 todo.push(child.term);
             });
     }

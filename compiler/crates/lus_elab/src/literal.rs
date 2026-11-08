@@ -4,19 +4,21 @@
 //! point or an exponent is a float literal: a float type, whose precision is
 //! closed or a key.
 
-use lus_core::error::CoreError;
-use lus_core::float::{Float, Precision, float_at};
-use lus_core::ids::{CtorId, Lvl, Origin, TermId};
-use lus_core::integer::{Integer, IntegerType, integer_at, keys_at};
-use lus_core::library::Known;
+use lus_core::float::{Float, float_at};
+use lus_core::integer::{Integer, integer_at, keys_at};
 use lus_core::nat::{self, BigUint};
 use lus_core::quote::{QuoteMode, quote};
-use lus_core::term::{BranchData, MatchData, Term};
 use lus_core::value::{Head, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_syntax::ast::ExprId;
 use lus_syntax::intern::Symbol;
+use lus_term::error::CoreError;
+use lus_term::float::Precision;
+use lus_term::ids::{CtorId, Lvl, Origin, TermId};
+use lus_term::integer::IntegerType;
+use lus_term::library::Known;
+use lus_term::term::{BranchData, MatchData, Term};
 
 use crate::ctx::{Ctx, DeferredLiteral};
 use crate::error::{Elab, ElabError};

@@ -8,13 +8,13 @@
 //! `rep(T, value)` of the prelude compute to in conversion: the layout of a
 //! type as data, and a value seen through it (2.10, 3.5).
 
-use lus_core::store::Terms;
+use lus_term::store::Terms;
 use num_bigint::BigUint;
 
-use lus_core::ids::{Class, CtorId, GlobalId, Ix, Lvl, Origin, TermId, TypeConId};
-use lus_core::library::Known;
-use lus_core::signature::{GlobalKind, Signature};
-use lus_core::term::{Binder, SortClass, Term};
+use lus_term::ids::{Class, CtorId, GlobalId, Ix, Lvl, Origin, TermId, TypeConId};
+use lus_term::library::Known;
+use lus_term::signature::{GlobalKind, Signature};
+use lus_term::term::{Binder, SortClass, Term};
 
 use crate::eval::{self, binders, eval, fresh, open, whnf};
 use crate::matching::{self, Unified};
@@ -35,7 +35,7 @@ use crate::{Kernel, Refusal, Why, class};
 ///
 /// # Mirrors
 ///
-/// [`lus_core::layout::no_byte`], whether a type has no byte (`lang.md` 3.3).
+/// `lus_core::layout::no_byte`, whether a type has no byte (`lang.md` 3.3).
 ///
 /// # Called by
 ///
@@ -91,7 +91,7 @@ pub fn is_erased<S: Terms>(
 ///
 /// # Mirrors
 ///
-/// [`lus_core::class::needs_tag`], whether a type of several constructors needs
+/// `lus_core::class::needs_tag`, whether a type of several constructors needs
 /// a tag: this is true when the core says it does not (`lang.md` 3.3).
 ///
 /// # Called by
@@ -443,7 +443,7 @@ impl Laid {
     ///
     /// # Mirrors
     ///
-    /// [`lus_core::layout::Laid::size`] and [`lus_core::layout::Laid::align`],
+    /// `lus_core::layout::Laid::size` and `lus_core::layout::Laid::align`,
     /// the size and the alignment of a layout (`lang.md` section 5).
     ///
     /// # Called by
@@ -539,7 +539,7 @@ fn declared(signature: &Signature, id: GlobalId) -> Option<Declared> {
 ///
 /// # Mirrors
 ///
-/// [`lus_core::layout::declared`], whether section 5 states the layout of a
+/// `lus_core::layout::declared`, whether section 5 states the layout of a
 /// declared type (`lang.md` 2.2).
 pub fn laid_out(signature: &Signature, id: GlobalId) -> bool {
     declared(signature, id).is_some()
@@ -617,7 +617,7 @@ pub fn check_table<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Result
 ///
 /// # Mirrors
 ///
-/// [`lus_core::layout::value`], the layout of a type as conversion computes it
+/// `lus_core::layout::value`, the layout of a type as conversion computes it
 /// (`lang.md` 2.10).
 ///
 /// # Called by
@@ -674,7 +674,7 @@ pub(crate) fn layout_value<S: Terms>(
 ///
 /// # Mirrors
 ///
-/// [`lus_core::layout::rep`], a value seen through the layout of its type, as
+/// `lus_core::layout::rep`, a value seen through the layout of its type, as
 /// conversion computes it (`lang.md` 2.10).
 ///
 /// # Called by
@@ -1083,7 +1083,7 @@ pub fn closed_laid<S: Terms>(
 ///
 /// # Mirrors
 ///
-/// [`lus_core::layout::laid`], the layout of a type with every number known
+/// `lus_core::layout::laid`, the layout of a type with every number known
 /// (`lang.md` section 5).
 ///
 /// # Called by
@@ -1113,7 +1113,7 @@ fn lay<S: Terms>(
     }
     *left -= 1;
     let depth = depth - 1;
-    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
+    let builtins = lus_term::signature::Signature::builtins(kernel.signature);
     let ty = whnf(kernel, ty)?;
     match ty.kind() {
         ValueKind::Array(elem, len) => array_layout(kernel, cx, elem, len, depth, left),
@@ -1380,7 +1380,7 @@ fn types_at<S: Terms>(
 ///
 /// # Mirrors
 ///
-/// [`lus_core::layout::built_alone`], the one constructor a type is laid out as
+/// `lus_core::layout::built_alone`, the one constructor a type is laid out as
 /// when the others have a field of a type of no constructor (`lang.md` section
 /// 5).
 ///

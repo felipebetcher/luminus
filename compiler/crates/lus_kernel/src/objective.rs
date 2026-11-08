@@ -10,10 +10,10 @@
 
 use std::collections::BTreeSet;
 
-use lus_core::ids::{Ix, Lvl, Origin, TermId, TypeConId};
-use lus_core::library::Known;
-use lus_core::store::Terms;
-use lus_core::term::Term;
+use lus_term::ids::{Ix, Lvl, Origin, TermId, TypeConId};
+use lus_term::library::Known;
+use lus_term::store::Terms;
+use lus_term::term::Term;
 
 use crate::eval::{binder_type, binders, whnf};
 use crate::formation::{Held, Judgment, Walk};
@@ -29,7 +29,7 @@ use crate::{Kernel, Refusal, Why};
 ///
 /// # Mirrors
 ///
-/// [`lus_core::objective::objective_of`], reading the objective fact of
+/// `lus_core::objective::objective_of`, reading the objective fact of
 /// `lang.md` 3.8.
 ///
 /// # Called by
@@ -64,7 +64,7 @@ pub(crate) fn objective_of<S: Terms>(
 ///
 /// # Mirrors
 ///
-/// [`lus_core::objective::capturable_of`], reading the facts a capture at
+/// `lus_core::objective::capturable_of`, reading the facts a capture at
 /// 0 reads (`lang.md` 2.5, 3.8).
 ///
 /// # Called by
@@ -97,7 +97,7 @@ pub(crate) fn captured_of<S: Terms>(
 ///
 /// # Mirrors
 ///
-/// [`lus_core::library::Known::objective`], the list of declared types of
+/// [`lus_term::library::Known::objective`], the list of declared types of
 /// `lang.md` 3.8 that the objective judgment answers by name.
 ///
 /// # Called by
@@ -147,7 +147,7 @@ pub(crate) fn by_name(known: Known) -> Option<bool> {
 ///
 /// # Mirrors
 ///
-/// [`lus_core::objective::objective`], the judgment of `lang.md` 3.8.
+/// `lus_core::objective::objective`, the judgment of `lang.md` 3.8.
 ///
 /// # Called by
 ///
@@ -173,7 +173,7 @@ pub fn objective<S: Terms>(
 ///
 /// # Mirrors
 ///
-/// [`lus_core::objective::objective_captured`], what a lambda captures in
+/// `lus_core::objective::objective_captured`, what a lambda captures in
 /// `lang.md` 2.5.
 ///
 /// # Called by

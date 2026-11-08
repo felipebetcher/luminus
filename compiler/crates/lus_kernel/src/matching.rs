@@ -13,12 +13,12 @@
 //! every one after it, up to the first whose two sides have types that do
 //! not convert. The kernel checks that they are exactly those.
 
-use lus_core::store::Terms;
+use lus_term::store::Terms;
 use std::collections::{BTreeMap, BTreeSet};
 
-use lus_core::ids::{Class, CtorId, Ix, Lvl, MatchId, Origin, TelescopeId, TermId, TypeConId};
-use lus_core::library::Known;
-use lus_core::term::{Binder, BranchData, MatchData, SortClass, Term, Written};
+use lus_term::ids::{Class, CtorId, Ix, Lvl, MatchId, Origin, TelescopeId, TermId, TypeConId};
+use lus_term::library::Known;
+use lus_term::term::{Binder, BranchData, MatchData, SortClass, Term, Written};
 use num_bigint::BigUint;
 
 use crate::bound::Bound;
@@ -538,7 +538,7 @@ fn names<S: Terms>(kernel: &Kernel<'_, S>, term: TermId, type_con: TypeConId) ->
         if matches!(node, Term::TypeCon(id, _) if id == type_con) {
             return true;
         }
-        if let Ok(parts) = lus_core::children::children(kernel.store, kernel.signature, node) {
+        if let Ok(parts) = lus_term::children::children(kernel.store, kernel.signature, node) {
             stack.extend(parts.iter().map(|part| part.term));
         }
     }
@@ -1474,7 +1474,7 @@ pub(crate) struct BranchField {
 ///
 /// # Mirrors
 ///
-/// [`lus_core::check::typing::enter_branch_at`], the scope of a branch that
+/// `lus_core::check::typing::enter_branch_at`, the scope of a branch that
 /// takes the scrutinee apart: its fields, what the unification of the indices
 /// defines, and the definition of the scrutinee, `lang.md` 2.6. The core pushes
 /// the definitions on a stack and pops them when the branch ends; this builds a
@@ -1529,7 +1529,7 @@ pub(crate) type FieldReader<'f, T, S> =
 ///
 /// # Mirrors
 ///
-/// [`lus_core::check::typing::enter_branch_at`], the scope a walk over a
+/// `lus_core::check::typing::enter_branch_at`, the scope a walk over a
 /// checked body reads a branch in, `lang.md` 2.6.
 ///
 /// # Called by
@@ -1674,7 +1674,7 @@ pub(crate) enum Unified {
 ///
 /// # Mirrors
 ///
-/// [`lus_core::index_unify::unify_indices_at`], the unification of the five
+/// `lus_core::index_unify::unify_indices_at`, the unification of the five
 /// rules of `lang.md` 2.6: solve a variable, split two applications of one
 /// constructor, clash two different ones, and stop at an equation no rule fits.
 ///
@@ -2215,7 +2215,7 @@ fn count(length: usize) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lus_core::integer::IntegerType;
+    use lus_term::integer::IntegerType;
 
     #[test]
     fn a_variable_is_found_in_a_spine_and_in_an_environment() {

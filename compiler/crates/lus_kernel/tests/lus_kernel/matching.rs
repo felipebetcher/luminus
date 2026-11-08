@@ -4,14 +4,14 @@
 
 use crate::fixture;
 use fixture::{Fx, HERE, shift};
-use lus_core::ids::{CtorId, GlobalId, Lvl, Origin, TermId, TypeConId};
-use lus_core::library::Known;
-use lus_core::term::{MatchData, Term};
 use lus_core::testing::Arm;
 use lus_kernel::matching::{Fit, fits};
 use lus_kernel::typing::{Context, Local, check_global};
 use lus_kernel::value::{Closure, Elim, Env, Telescope, Value, ValueKind};
 use lus_kernel::{Kernel, Refusal, Why};
+use lus_term::ids::{CtorId, GlobalId, Lvl, Origin, TermId, TypeConId};
+use lus_term::library::Known;
+use lus_term::term::{MatchData, Term};
 
 /// What the kernel says of one global of the fixture.
 fn verdict(fx: &Fx, global: GlobalId) -> Result<(), Refusal> {

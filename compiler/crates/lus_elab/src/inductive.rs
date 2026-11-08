@@ -21,13 +21,7 @@ use std::cell::Cell;
 use std::collections::BTreeSet;
 
 use lus_core::class::Class4;
-use lus_core::error::CoreError;
-use lus_core::ids::{Class, CtorId, GlobalId, LevelId, Lvl, Mark, MetaId, Name, Origin};
-use lus_core::ids::{TelescopeId, TermId, TypeConId};
-use lus_core::library::{Found, Known};
 use lus_core::quote::{QuoteMode, quote};
-use lus_core::signature::{CtorDecl, GlobalDecl, GlobalKind, TypeConDecl, Visible};
-use lus_core::term::{Binder, PiClass, Role, SortClass, Term, Unfold, Written};
 use lus_core::value::{Env, Value};
 use lus_core::zonk::{has_unsolved_meta, zonk};
 use lus_diag::codes;
@@ -36,6 +30,12 @@ use lus_diag::span::Loc;
 use lus_syntax::ast::{Arg, Ast, Binder as AstBinder, CtorDecl as AstCtor, Expr, ExprId, Ident};
 use lus_syntax::ast::{NodeId, Range, Stmt, TypeDefData, TypeDefId};
 use lus_syntax::intern::Symbol;
+use lus_term::error::CoreError;
+use lus_term::ids::{Class, CtorId, GlobalId, LevelId, Lvl, Mark, MetaId, Name, Origin};
+use lus_term::ids::{TelescopeId, TermId, TypeConId};
+use lus_term::library::{Found, Known};
+use lus_term::signature::{CtorDecl, GlobalDecl, GlobalKind, TypeConDecl, Visible};
+use lus_term::term::{Binder, PiClass, Role, SortClass, Term, Unfold, Written};
 
 use crate::call::{Binders, match_constructor};
 use crate::ctx::{CtorInfo, Ctx, Position, SelfFunction, TypeInfo};
@@ -762,7 +762,7 @@ fn is_self<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>, global: Option<GlobalId>) -> E
 /// `ix`: it is that field, or a constructor applied to arguments one of
 /// which fixes it.
 fn fixed_by_indices<'r>(ctx: &Ctx<'_, 'r>, arg: TermId, ix: u32, rec: u32) -> bool {
-    if rec >= lus_core::error::MAX_DEPTH {
+    if rec >= lus_term::error::MAX_DEPTH {
         return false;
     }
     let store = ctx.cx().store();
@@ -1306,7 +1306,7 @@ fn free_levels<'r>(ctx: &Ctx<'_, 'r>, term: TermId, depth: Lvl) -> BTreeSet<Lvl>
             }
             continue;
         }
-        let Ok(children) = lus_core::children::children(store, ctx.cx().signature(), node) else {
+        let Ok(children) = lus_term::children::children(store, ctx.cx().signature(), node) else {
             continue;
         };
         todo.extend(
@@ -1641,7 +1641,7 @@ pub fn apply_constructor<'r>(
     let sorts: Vec<TermId> = at
         .as_slice()
         .iter()
-        .map(|&level| ctx.add(Term::Sort(level, lus_core::term::SortClass::Any), origin))
+        .map(|&level| ctx.add(Term::Sort(level, lus_term::term::SortClass::Any), origin))
         .collect();
     let instance = ctx.cx_mut().store_mut().add_terms(&sorts);
     let head = ctx.add(Term::Ctor(ctor, instance), origin);

@@ -30,14 +30,14 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use lus_core::error::CoreError;
 use lus_core::eval::{Cx, SavedDefs, Unfolding, force_at_with};
-use lus_core::ids::{GlobalId, TypeConId};
-use lus_core::ids::{Lvl, Name, TermId};
 use lus_core::quote::{QuoteMode, quote, quote_onto};
-use lus_core::term::Term;
 use lus_core::value::{Elim, Env, Head, UnfoldHead, Value};
 use lus_diag::span::Loc;
+use lus_term::error::CoreError;
+use lus_term::ids::{GlobalId, TypeConId};
+use lus_term::ids::{Lvl, Name, TermId};
+use lus_term::term::Term;
 
 use crate::ctx::{Ctx, HoleSite, Local, LocalKind, OpenedField, SelfFunction};
 use crate::holes::decides_a_hole;

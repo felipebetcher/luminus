@@ -10,25 +10,26 @@
 //! is `ghost`, a `u64` declared `free Type` is `free`, a `Heap` declared `linear Type` is
 //! `linear`, and a variable of bare `Type` is not known and counts as `linear`.
 
+use lus_core::check::CheckCode;
 use lus_core::check::typing::{Entered, Locals, callee_binders, enter_branch, enter_branch_at};
 use lus_core::check::typing::{class_above, class_at, field_type, leave_branch, type_of};
 use lus_core::check::usage::check_body;
-use lus_core::check::{CheckCode, CheckInfo};
-use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::{Cx, eval};
-use lus_core::ids::{Class, CtorId, GlobalId, Lvl, Mark, Name, Origin, TermId, TypeConId};
-use lus_core::integer::IntegerType;
 use lus_core::level::LevelGraph;
-use lus_core::library::{Found, Known};
 use lus_core::nat::BigUint;
 use lus_core::print::{PrintOptions, print_open_term};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::region::Region;
-use lus_core::signature::GlobalKind;
-use lus_core::term::Written;
-use lus_core::term::{Binder, BranchData, FixKind, MatchData, Range, SortClass, Term, Unfold};
 use lus_core::testing::{Arm, Memory, Prelude};
 use lus_core::value::Value;
+use lus_term::check::CheckInfo;
+use lus_term::error::{CoreError, MAX_DEPTH};
+use lus_term::ids::{Class, CtorId, GlobalId, Lvl, Mark, Name, Origin, TermId, TypeConId};
+use lus_term::integer::IntegerType;
+use lus_term::library::{Found, Known};
+use lus_term::signature::GlobalKind;
+use lus_term::term::Written;
+use lus_term::term::{Binder, BranchData, FixKind, MatchData, Range, SortClass, Term, Unfold};
 
 /// The value, or a test that fails saying why.
 fn ok<T>(result: Result<T, CoreError>) -> T {
@@ -308,7 +309,7 @@ fn a_variable_that_no_binder_holds_is_an_error() {
     let term = run
         .cx
         .store_mut()
-        .add(Term::Var(lus_core::ids::Ix(0)), Origin::CHECKER);
+        .add(Term::Var(lus_term::ids::Ix(0)), Origin::CHECKER);
     assert_eq!(run.try_ty(term).err(), Some(CoreError::BadId));
 }
 
@@ -847,7 +848,7 @@ fn match_on_nat(run: &mut Run, level: Lvl) -> TermId {
     let body = run
         .cx
         .store_mut()
-        .add(Term::Var(lus_core::ids::Ix(0)), Origin::CHECKER);
+        .add(Term::Var(lus_term::ids::Ix(0)), Origin::CHECKER);
     let hypotheses = run.cx.store_mut().add_telescope(&[]);
     let branches = [
         BranchData {

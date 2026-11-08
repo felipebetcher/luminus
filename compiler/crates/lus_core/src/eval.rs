@@ -16,22 +16,23 @@ use std::num::NonZeroU32;
 use std::rc::Rc;
 
 use crate::count;
-use crate::error::{CoreError, MAX_DEPTH};
-use crate::float::{FloatOp, Precision};
-use crate::ids::TypeConId;
-use crate::ids::{CtorId, DecidedId, FixId, GlobalId, Lvl, Mark, MatchId, MetaId, Name};
-use crate::ids::{IdMap, Ix, LevelId, TelescopeId, TermId};
-use crate::integer::{IntegerType, Named, Operation, Width, literal_of};
-use crate::library::{Found, Known};
+use crate::integer::literal_of;
 use crate::meta::MetaStore;
 use crate::nat::{self, BigUint};
 use crate::region::{Region, Thin};
-use crate::signature::{Builtins, Computed, Signature};
-use crate::store::TermStore;
-use crate::term::{FixKind, Form, MatchData, Range, Role, Term};
-use crate::term::{Unfold, Written};
 use crate::value::{ApValue, Args, CastValue, Closure, Elim, Env, FormValue, Head, Lazy, Spine};
 use crate::value::{Levels, UnfoldHead, Value, Work};
+use lus_term::error::{CoreError, MAX_DEPTH};
+use lus_term::float::{FloatOp, Precision};
+use lus_term::ids::TypeConId;
+use lus_term::ids::{CtorId, DecidedId, FixId, GlobalId, Lvl, Mark, MatchId, MetaId, Name};
+use lus_term::ids::{IdMap, Ix, LevelId, TelescopeId, TermId};
+use lus_term::integer::{IntegerType, Named, Operation, Width};
+use lus_term::library::{Found, Known};
+use lus_term::signature::{Builtins, Computed, Signature};
+use lus_term::store::TermStore;
+use lus_term::term::{FixKind, Form, MatchData, Range, Role, Term};
+use lus_term::term::{Unfold, Written};
 
 /// A variable that a `match` gave a definition.
 #[derive(Clone)]
@@ -444,7 +445,7 @@ struct Kept<'r> {
     /// The formers its layout read.
     read: Rc<[TypeConId]>,
     /// What finding the layout read, which a later finding notes again.
-    reads: crate::read_set::Kept,
+    reads: lus_term::read_set::Kept,
 }
 
 /// The name of the table each global is, by the global.
@@ -484,7 +485,7 @@ pub struct Cx<'r> {
     /// The rule of computation whose pairs with the definitions are being
     /// checked: it holds there, at the smaller instances its pairs compute
     /// to, and nowhere else (`lang.md` 1.5).
-    rule_checked: Option<crate::rewrite::Rule>,
+    rule_checked: Option<lus_term::rewrite::Rule>,
     /// The global whose type or body is checked, where it has one yet: a
     /// rule computes only in a definition declared after its lemma
     /// (`lang.md` 1.5). `None` is a definition that gets its global when it
@@ -554,7 +555,7 @@ pub struct Cx<'r> {
     knowns: RefCell<Knowns>,
     /// What the work of each cell of a `Lazy` filled while reads were noted
     /// read, by the place the cell keeps.
-    lazy_reads: RefCell<Vec<crate::read_set::Deps>>,
+    lazy_reads: RefCell<Vec<lus_term::read_set::Deps>>,
     /// The module of the definition being checked, by its number in the run:
     /// the constructors it sees are those of that module and the exported
     /// ones (`lang.md` 2.9). `None` sees every constructor.
@@ -760,8 +761,8 @@ impl<'r> Cx<'r> {
     /// `lus_elab::rewrite::check`.
     pub fn check_rule(
         &mut self,
-        rule: Option<crate::rewrite::Rule>,
-    ) -> Option<crate::rewrite::Rule> {
+        rule: Option<lus_term::rewrite::Rule>,
+    ) -> Option<lus_term::rewrite::Rule> {
         std::mem::replace(&mut self.rule_checked, rule)
     }
 
@@ -782,7 +783,7 @@ impl<'r> Cx<'r> {
     /// # Cost
     ///
     /// That of [`Signature::rules_at`].
-    pub fn rules_at(&self, head: GlobalId) -> Vec<crate::rewrite::Rule> {
+    pub fn rules_at(&self, head: GlobalId) -> Vec<lus_term::rewrite::Rule> {
         let mut found = self.signature.rules_at(&self.store, head);
         if let Some(defining) = self.defining {
             found.retain(|rule| rule.lemma.index() < defining.index());
@@ -981,7 +982,7 @@ impl<'r> Cx<'r> {
     }
 
     /// Whether the definition being checked sees the constructor.
-    pub fn sees(&self, ctor: crate::ids::CtorId) -> bool {
+    pub fn sees(&self, ctor: lus_term::ids::CtorId) -> bool {
         self.signature
             .ctor(ctor)
             .is_none_or(|decl| decl.visible.from(self.here))
@@ -1102,7 +1103,7 @@ impl<'r> Cx<'r> {
     /// # Called by
     ///
     /// `lus_elab::ctx::Ctx::checkpoint`.
-    pub fn mark_signature(&mut self) -> crate::signature::SignatureMark {
+    pub fn mark_signature(&mut self) -> lus_term::signature::SignatureMark {
         self.signature.mark()
     }
 
@@ -1117,7 +1118,7 @@ impl<'r> Cx<'r> {
     /// # Called by
     ///
     /// `lus_elab::ctx::Ctx::go_back`.
-    pub fn rewind_signature(&mut self, mark: crate::signature::SignatureMark) {
+    pub fn rewind_signature(&mut self, mark: lus_term::signature::SignatureMark) {
         if self.signature.changed_since(&mark) {
             self.signature_mut().rewind(mark);
         }
@@ -1776,7 +1777,7 @@ impl<'r> Cx<'r> {
         if read
             .iter()
             .any(|former| self.sizing.borrow().contains(former))
-            || !crate::read_set::replay(reads)
+            || !lus_term::read_set::replay(reads)
         {
             return None;
         }
@@ -1795,7 +1796,7 @@ impl<'r> Cx<'r> {
         &self,
         shape: Vec<crate::layout::Piece>,
         (found, ty): (Option<crate::layout::Laid>, Value<'r>),
-        (read, reads): (Rc<[TypeConId]>, crate::read_set::Kept),
+        (read, reads): (Rc<[TypeConId]>, lus_term::read_set::Kept),
     ) {
         let stands = self.stands();
         let mut layouts = self.layouts.borrow_mut();
@@ -1851,7 +1852,7 @@ impl<'r> Cx<'r> {
     /// # Cost
     ///
     /// One push.
-    pub(crate) fn keep_lazy_reads(&self, reads: crate::read_set::Deps) -> u32 {
+    pub(crate) fn keep_lazy_reads(&self, reads: lus_term::read_set::Deps) -> u32 {
         let mut kept = self.lazy_reads.borrow_mut();
         // The two highest places say "not known" and "nothing"; past them a
         // cell keeps no reads, and is filled again where reads are noted.
@@ -1871,10 +1872,10 @@ impl<'r> Cx<'r> {
     ///
     /// # Cost
     ///
-    /// One [`crate::read_set::rest_on`].
+    /// One [`lus_term::read_set::rest_on`].
     pub(crate) fn replay_lazy_reads(&self, at: u32) -> bool {
         match self.lazy_reads.borrow().get(at as usize) {
-            Some(reads) => crate::read_set::rest_on(reads),
+            Some(reads) => lus_term::read_set::rest_on(reads),
             None => false,
         }
     }
@@ -2663,7 +2664,7 @@ pub(crate) fn mention_levels<'r>(
     cx: &Cx<'r>,
     env: &Env<'r>,
     id: GlobalId,
-    written: crate::term::Range<TermId>,
+    written: lus_term::term::Range<TermId>,
 ) -> Result<Levels<'r>, CoreError> {
     let own = cx.signature.scheme(id).map(|scheme| scheme.own.as_slice());
     instance_levels(cx, env, own, written)
@@ -2685,8 +2686,8 @@ pub(crate) fn mention_levels<'r>(
 pub(crate) fn former_levels<'r>(
     cx: &Cx<'r>,
     env: &Env<'r>,
-    id: crate::ids::TypeConId,
-    written: crate::term::Range<TermId>,
+    id: lus_term::ids::TypeConId,
+    written: lus_term::term::Range<TermId>,
 ) -> Result<Levels<'r>, CoreError> {
     let own = cx
         .signature
@@ -2702,11 +2703,11 @@ pub(crate) fn former_levels<'r>(
 #[derive(Clone, Copy, Debug)]
 pub struct FormerRead<'r> {
     /// The parameters.
-    pub params: crate::ids::TelescopeId,
+    pub params: lus_term::ids::TelescopeId,
     /// The indices, under the parameters.
-    pub indices: crate::ids::TelescopeId,
+    pub indices: lus_term::ids::TelescopeId,
     /// The level of the type at the mention.
-    pub level: crate::ids::LevelId,
+    pub level: lus_term::ids::LevelId,
     /// What the terms are read in, before any parameter is pushed.
     pub env: Env<'r>,
 }
@@ -2717,11 +2718,11 @@ pub struct FormerRead<'r> {
 #[derive(Clone, Copy, Debug)]
 pub struct CtorRead<'r> {
     /// The former it belongs to.
-    pub type_con: crate::ids::TypeConId,
+    pub type_con: lus_term::ids::TypeConId,
     /// The fields.
-    pub fields: crate::ids::TelescopeId,
+    pub fields: lus_term::ids::TelescopeId,
     /// The indices of the result.
-    pub result_indices: crate::term::Range<TermId>,
+    pub result_indices: lus_term::term::Range<TermId>,
     /// What the terms are read in, before any parameter is pushed.
     pub env: Env<'r>,
 }
@@ -2736,7 +2737,7 @@ pub struct CtorRead<'r> {
 /// A lookup, and [`former_env`].
 pub fn read_former<'r>(
     cx: &Cx<'r>,
-    id: crate::ids::TypeConId,
+    id: lus_term::ids::TypeConId,
     levels: Levels<'r>,
 ) -> Result<FormerRead<'r>, CoreError> {
     let decl = cx.signature.type_con(id).ok_or(CoreError::BadId)?;
@@ -2757,7 +2758,7 @@ pub fn read_former<'r>(
 /// As [`read_former`].
 pub fn read_ctor<'r>(
     cx: &Cx<'r>,
-    id: crate::ids::CtorId,
+    id: lus_term::ids::CtorId,
     levels: Levels<'r>,
 ) -> Result<CtorRead<'r>, CoreError> {
     let decl = cx.signature.ctor(id).ok_or(CoreError::BadId)?;
@@ -2781,7 +2782,7 @@ pub fn read_ctor<'r>(
 ///
 /// [`crate::check::typing::field_type_at`], `crate::check::typing::ctor_branch`,
 /// `lus_elab::inductive::apply_constructor`.
-pub fn former_env<'r>(cx: &Cx<'r>, id: crate::ids::TypeConId, levels: Levels<'r>) -> Env<'r> {
+pub fn former_env<'r>(cx: &Cx<'r>, id: lus_term::ids::TypeConId, levels: Levels<'r>) -> Env<'r> {
     if levels.is_empty() {
         return Env::empty();
     }
@@ -2796,8 +2797,8 @@ pub fn former_env<'r>(cx: &Cx<'r>, id: crate::ids::TypeConId, levels: Levels<'r>
 fn instance_levels<'r>(
     cx: &Cx<'r>,
     env: &Env<'r>,
-    own: Option<&[crate::ids::LevelId]>,
-    written: crate::term::Range<TermId>,
+    own: Option<&[lus_term::ids::LevelId]>,
+    written: lus_term::term::Range<TermId>,
 ) -> Result<Levels<'r>, CoreError> {
     if written.is_empty() {
         if !env.renames_levels() {
@@ -3532,7 +3533,7 @@ pub fn gives_a_new_value<'r>(
                 return Ok(true);
             }
             for branch in cx.store.branches(data.branches) {
-                let fields = crate::children::branch_fields(&cx.store, &cx.signature, branch)?;
+                let fields = lus_term::children::branch_fields(&cx.store, &cx.signature, branch)?;
                 let under = fields.saturating_add(cx.store.telescope_len(branch.hypotheses));
                 let mut inner = *env;
                 for _ in 0..under {
@@ -3756,7 +3757,7 @@ fn code_flags<'s>(
         return Ok(None);
     }
     if cx.signature.code_binders(id).is_none() {
-        let (found, reads) = crate::read_set::capture(|| code_binders(cx, id, depth));
+        let (found, reads) = lus_term::read_set::capture(|| code_binders(cx, id, depth));
         cx.signature.keep_code_binders(id, found?, reads);
     }
     Ok(cx.signature.code_binders(id))
@@ -4715,9 +4716,9 @@ fn rule_call<'r>(
                 .iter_u64_digits()
                 .next()
                 .unwrap_or(0);
-            let ty = crate::integer::IntegerType {
-                sign: crate::integer::Sign::Unsigned,
-                width: crate::integer::Width::W8,
+            let ty = lus_term::integer::IntegerType {
+                sign: lus_term::integer::Sign::Unsigned,
+                width: lus_term::integer::Width::W8,
             };
             Ok(Some(Value::integer(ty, low)))
         }
@@ -4728,10 +4729,10 @@ fn rule_call<'r>(
                 return Ok(None);
             };
             Ok(match ty.sign {
-                crate::integer::Sign::Unsigned => {
+                lus_term::integer::Sign::Unsigned => {
                     Some(Value::Nat(cx.region().nat(BigUint::from(magnitude))))
                 }
-                crate::integer::Sign::Signed => None,
+                lus_term::integer::Sign::Signed => None,
             })
         }
         Rule::MachineInt => {
@@ -4830,7 +4831,7 @@ fn lane_call<'r>(
             let Some((ty, bits)) = literal_of(&force_at(cx, *at, depth)?) else {
                 return stuck(passed);
             };
-            if ty.sign != crate::integer::Sign::Unsigned {
+            if ty.sign != lus_term::integer::Sign::Unsigned {
                 return stuck(passed);
             }
             if BigUint::from(bits) != index {
@@ -4855,7 +4856,7 @@ fn lane_call<'r>(
 /// refutation when not.
 ///
 /// A proof the equation gives and no term holds is the decided hole of
-/// [`Equations`](crate::signature::Equations) applied to the literals. When an
+/// [`Equations`](lus_term::signature::Equations) applied to the literals. When an
 /// argument is no literal, or a type the rule needs is not the one
 /// `fixed_integers.lus` declares, no rule fires and the call stays stuck.
 ///
@@ -6939,7 +6940,7 @@ pub struct OpenBinder<'r> {
     /// True for a binder declared `= _` (`lang.md` 2.3).
     pub default_found: bool,
     /// Where it is declared in the source.
-    pub declared: crate::ids::Origin,
+    pub declared: lus_term::ids::Origin,
     /// Its type, under the values before it.
     pub ty: Value<'r>,
 }
@@ -7066,7 +7067,7 @@ pub fn apply_spine<'r>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ids::Ix;
+    use lus_term::ids::Ix;
 
     #[test]
     fn a_stamp_and_its_option_are_twelve_bytes_and_keep_their_parts() {
@@ -7160,7 +7161,7 @@ mod tests {
     #[test]
     fn a_variable_that_the_environment_does_not_hold_is_an_error() {
         let mut store = TermStore::new();
-        let term = store.add(Term::Var(Ix(0)), crate::ids::Origin::CHECKER);
+        let term = store.add(Term::Var(Ix(0)), lus_term::ids::Origin::CHECKER);
         let region = crate::region::Region::new();
         let cx = Cx::new(&region, store, Signature::new(), MetaStore::new());
         assert_eq!(eval(&cx, &Env::empty(), term).err(), Some(CoreError::BadId));
@@ -7204,21 +7205,21 @@ mod tests {
 
     #[test]
     fn a_glued_value_read_in_another_run_notes_what_its_work_read() {
-        use crate::read_set::{self, Read};
-        use crate::signature::{GlobalDecl, GlobalKind};
+        use lus_term::read_set::{self, Read};
+        use lus_term::signature::{GlobalDecl, GlobalKind};
 
         let mut store = TermStore::new();
         let seven = store.add(
             Term::Integer(IntegerType::U64, 7),
-            crate::ids::Origin::CHECKER,
+            lus_term::ids::Origin::CHECKER,
         );
         let mut signature = Signature::new();
         let decl =
             |body| GlobalDecl::new(Name(0), seven, body, Unfold::Transparent, GlobalKind::Def);
         let inner = signature.add_global(decl(Some(seven)));
-        let named = store.add(Term::own_global(inner), crate::ids::Origin::CHECKER);
+        let named = store.add(Term::own_global(inner), lus_term::ids::Origin::CHECKER);
         let outer = signature.add_global(decl(Some(named)));
-        let term = store.add(Term::own_global(outer), crate::ids::Origin::CHECKER);
+        let term = store.add(Term::own_global(outer), lus_term::ids::Origin::CHECKER);
         let region = crate::region::Region::new();
         let cx = Cx::new(&region, store, signature, MetaStore::new());
         let value = eval(&cx, &Env::empty(), term).unwrap_or(Value::integer(IntegerType::U64, 0));
@@ -7236,12 +7237,12 @@ mod tests {
 
     #[test]
     fn the_force_counter_counts_each_glued_value_once() {
-        use crate::signature::{GlobalDecl, GlobalKind};
+        use lus_term::signature::{GlobalDecl, GlobalKind};
 
         let mut store = TermStore::new();
         let body = store.add(
             Term::Integer(IntegerType::U64, 7),
-            crate::ids::Origin::CHECKER,
+            lus_term::ids::Origin::CHECKER,
         );
         let mut signature = Signature::new();
         let id = signature.add_global(GlobalDecl::new(
@@ -7251,7 +7252,7 @@ mod tests {
             Unfold::Transparent,
             GlobalKind::Def,
         ));
-        let term = store.add(Term::own_global(id), crate::ids::Origin::CHECKER);
+        let term = store.add(Term::own_global(id), lus_term::ids::Origin::CHECKER);
         let region = crate::region::Region::new();
         let cx = Cx::new(&region, store, signature, MetaStore::new());
 
@@ -7276,20 +7277,20 @@ mod tests {
     /// mention, and again once the signature changes.
     #[test]
     fn every_mention_of_a_global_shares_its_value() {
-        use crate::signature::{GlobalDecl, GlobalKind};
+        use lus_term::signature::{GlobalDecl, GlobalKind};
 
         let mut store = TermStore::new();
         let seven = store.add(
             Term::Integer(IntegerType::U64, 7),
-            crate::ids::Origin::CHECKER,
+            lus_term::ids::Origin::CHECKER,
         );
         let mut signature = Signature::new();
         let decl =
             |body| GlobalDecl::new(Name(0), seven, body, Unfold::Transparent, GlobalKind::Def);
         let id = signature.add_global(decl(Some(seven)));
         let later = signature.add_global(decl(None));
-        let term = store.add(Term::own_global(id), crate::ids::Origin::CHECKER);
-        let forward = store.add(Term::own_global(later), crate::ids::Origin::CHECKER);
+        let term = store.add(Term::own_global(id), lus_term::ids::Origin::CHECKER);
+        let forward = store.add(Term::own_global(later), lus_term::ids::Origin::CHECKER);
         let region = crate::region::Region::new();
         let mut cx = Cx::new(&region, store, signature, MetaStore::new());
         fn seven_of<'r>(cx: &Cx<'r>, term: TermId) -> Result<Value<'r>, CoreError> {

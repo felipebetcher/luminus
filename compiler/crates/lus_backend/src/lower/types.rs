@@ -36,16 +36,16 @@
 
 use lus_core::check::typing::Locals;
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
-use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::{Cx, close_body, eval, force};
-use lus_core::ids::{Ix, Lvl, Name, Origin, TermId};
 use lus_core::level::LevelGraph;
 use lus_core::print::print_term;
 use lus_core::quote::{QuoteMode, quote};
-use lus_core::store::TermStore;
-use lus_core::term::{Binder, PiClass, Range, SortClass, Term, Written};
 use lus_core::value::{Env, UnfoldHead, Value};
 use lus_core::zonk::has_unsolved_meta;
+use lus_term::error::{CoreError, MAX_DEPTH};
+use lus_term::ids::{Ix, Lvl, Name, Origin, TermId};
+use lus_term::store::TermStore;
+use lus_term::term::{Binder, PiClass, Range, SortClass, Term, Written};
 
 use super::TypeKey;
 
@@ -467,7 +467,7 @@ fn free_in<'r>(
         | Term::Nat(_)
         | Term::Integer(..)
         | Term::Str(_)
-        // A decided hole's goal is closed (`lus_core::term::DecidedData`).
+        // A decided hole's goal is closed (`lus_term::term::DecidedData`).
         | Term::Decided(_) => Ok(()),
         Term::Pi(id, body, _) | Term::Lam(id, body) => {
             let inner = telescope(id, bound, found)?;
@@ -683,8 +683,8 @@ fn same_term(store: &TermStore, one: TermId, other: TermId, rec: u32) -> Result<
 /// them.
 fn same_binders(
     store: &TermStore,
-    one: lus_core::ids::TelescopeId,
-    other: lus_core::ids::TelescopeId,
+    one: lus_term::ids::TelescopeId,
+    other: lus_term::ids::TelescopeId,
     rec: u32,
 ) -> Result<bool, CoreError> {
     let left = store.telescope(one).ok_or(CoreError::BadId)?;
@@ -728,13 +728,13 @@ fn same_terms(
 mod tests {
     use super::*;
     use lus_core::eval::eval;
-    use lus_core::ids::{Mark, MetaId};
     use lus_core::meta::MetaMode;
     use lus_core::region::Region;
-    use lus_core::signature::GlobalKind;
-    use lus_core::term::Unfold;
     use lus_core::testing::Prelude;
     use lus_core::value::{Env, Spine};
+    use lus_term::ids::{Mark, MetaId};
+    use lus_term::signature::GlobalKind;
+    use lus_term::term::Unfold;
 
     /// The value, or a test that fails saying what the core said.
     fn ok<T>(result: Result<T, CoreError>) -> T {
@@ -749,8 +749,8 @@ mod tests {
     /// `ArrayList(u64, nil)`.
     struct Fixture {
         p: Prelude,
-        list: lus_core::ids::TypeConId,
-        vec: lus_core::ids::TypeConId,
+        list: lus_term::ids::TypeConId,
+        vec: lus_term::ids::TypeConId,
         u64_ty: TermId,
         vec_nil: TermId,
         alias: TermId,
@@ -803,8 +803,8 @@ mod tests {
     /// `ArrayList(u64, nil)`, with the parameter of `nil` written out.
     fn vec_of_nil(
         p: &mut Prelude,
-        vec: lus_core::ids::TypeConId,
-        nil: lus_core::ids::CtorId,
+        vec: lus_term::ids::TypeConId,
+        nil: lus_term::ids::CtorId,
         u64_ty: TermId,
     ) -> TermId {
         let nil_head = p.b.ctor(nil);
@@ -1039,7 +1039,7 @@ mod tests {
     #[test]
     fn a_literal_of_an_integer_type_is_the_same_at_one_type_and_one_number() {
         let region = Region::new();
-        use lus_core::integer::{IntegerType, Sign, Width};
+        use lus_term::integer::{IntegerType, Sign, Width};
         let mut f = fixture();
         let byte = IntegerType {
             sign: Sign::Unsigned,

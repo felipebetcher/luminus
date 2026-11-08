@@ -19,11 +19,11 @@
 //! instance read once. What is refused is the root, at its call. An erased
 //! position runs nothing and chooses nothing, so a call there is not read.
 
-use lus_core::store::Terms;
+use lus_term::store::Terms;
 use std::collections::BTreeMap;
 
-use lus_core::ids::{CtorId, GlobalId, Lvl, Origin};
-use lus_core::library::Known;
+use lus_term::ids::{CtorId, GlobalId, Lvl, Origin};
+use lus_term::library::Known;
 
 use crate::conv::conv;
 use crate::eval::{binders, declared_type, substitute, whnf};

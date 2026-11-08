@@ -8,14 +8,15 @@
 //! left side, computed, converts with the right side, the rules read.
 
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
-use lus_core::error::CoreError;
 use lus_core::eval::{Unfolding, eval_at, force_at_with};
-use lus_core::ids::{GlobalId, Lvl, Origin, TermId};
 use lus_core::level::LevelGraph;
-use lus_core::rewrite::{Refused, Rule, reached_after, refused, stated};
+use lus_core::rewrite::{Refused, reached_after, refused};
 use lus_core::value::{Elim, Env, Head, Spine, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
+use lus_term::error::CoreError;
+use lus_term::ids::{GlobalId, Lvl, Origin, TermId};
+use lus_term::rewrite::{Rule, stated};
 
 use crate::ctx::Ctx;
 use crate::error::{Elab, ElabError};
@@ -118,7 +119,7 @@ fn pairs<'r>(ctx: &mut Ctx<'_, 'r>, rule: &Rule) -> Elab<'r, Option<String>> {
         let cx = ctx.cx();
         let decl = cx.signature().global(rule.lemma).ok_or(CoreError::BadId)?;
         match cx.store().term(decl.ty) {
-            Some(lus_core::term::Term::Pi(telescope, _, _)) => {
+            Some(lus_term::term::Term::Pi(telescope, _, _)) => {
                 cx.store().telescope(telescope).unwrap_or_default().to_vec()
             }
             _ => Vec::new(),

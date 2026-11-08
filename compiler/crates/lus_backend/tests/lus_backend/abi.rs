@@ -31,9 +31,9 @@ use lus_backend::rir::{
     CArg, CType, Lay, LayoutId, MOST_LEAVES, Program, StructDef, Symbol, SymbolId, Ty, ValueId,
     VariantId,
 };
-use lus_core::ids::{GlobalId, Name};
 use lus_elab::files::{DiskFiles, Files, ReadError};
 use lus_elab::{collect, load, passes, top};
+use lus_term::ids::{GlobalId, Name};
 use lus_testkit::with_big_stack;
 
 /// The C declarations every prototype below is written over.

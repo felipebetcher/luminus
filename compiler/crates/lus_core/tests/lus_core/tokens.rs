@@ -18,22 +18,24 @@
 use lus_core::check::action::fill_actions;
 use lus_core::check::erased::check_group;
 use lus_core::check::nosize::{NoPart, NoSize, SizeReason, Splits, no_size, splits};
+use lus_core::check::order::Orders;
 use lus_core::check::tokens::{Refused, form_type};
 use lus_core::check::typing::{Locals, type_of};
-use lus_core::check::{CheckCode, CheckError, CheckInfo};
+use lus_core::check::{CheckCode, CheckError};
 use lus_core::class::{self, Class4, class_of};
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
-use lus_core::error::CoreError;
 use lus_core::eval::{Cx, eval};
-use lus_core::ids::{Class, CtorId, GlobalId, Lvl, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::region::Region;
-use lus_core::signature::Visible;
-use lus_core::term::{Binder, CELL_ACCESS, CELL_AT, CELL_FRAME, PiClass, SortClass, Term, Written};
 use lus_core::testing::{Cells, Scope};
 use lus_core::value::{Env, Head, Value};
 use lus_core::zonk::zonk;
+use lus_term::check::CheckInfo;
+use lus_term::error::CoreError;
+use lus_term::ids::{Class, CtorId, GlobalId, Lvl, Origin, TermId, TypeConId};
+use lus_term::signature::Visible;
+use lus_term::term::{Binder, CELL_ACCESS, CELL_AT, CELL_FRAME, PiClass, SortClass, Term, Written};
 
 /// The value, or a test that fails saying why.
 fn ok<T>(result: Result<T, CoreError>) -> T {
@@ -410,6 +412,7 @@ impl World {
                 &mut cx,
                 &mut levels,
                 &mut info,
+                &mut Orders::default(),
                 &[id],
                 &no_size,
             )));
@@ -951,12 +954,20 @@ fn the_cell_of_a_local_stands_as_the_value_of_a_binding_only() {
             &mut cx,
             &mut levels,
             &mut info,
+            &mut Orders::default(),
             &[id],
             &no_size,
         ));
     }
     ok(fill_actions(&mut cx, &[bare]));
-    let counted = check_group(&mut cx, &mut levels, &mut info, &[bare], &no_size);
+    let counted = check_group(
+        &mut cx,
+        &mut levels,
+        &mut info,
+        &mut Orders::default(),
+        &[bare],
+        &no_size,
+    );
     assert_eq!(counted.err(), Some(CoreError::Malformed));
 }
 

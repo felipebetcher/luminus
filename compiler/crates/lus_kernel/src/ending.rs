@@ -12,13 +12,13 @@
 //! of `a` mentions `b`". They are found once for the program, by `Cycles::of`,
 //! and each global is then checked against them.
 
-use lus_core::store::Terms;
+use lus_term::store::Terms;
 use std::collections::BTreeMap;
 
-use lus_core::ids::{CtorId, GlobalId, Ix, Lvl, Origin, TelescopeId, TermId, TypeConId};
-use lus_core::signature::Signature;
-use lus_core::store::Evidence;
-use lus_core::term::{FixKind, Term, Unfold};
+use lus_term::ids::{CtorId, GlobalId, Ix, Lvl, Origin, TelescopeId, TermId, TypeConId};
+use lus_term::signature::Signature;
+use lus_term::store::Evidence;
+use lus_term::term::{FixKind, Term, Unfold};
 
 use crate::class::{kind_of_function, open_binders, takes_or_gives_once_in};
 use crate::eval::{Depth, whnf};
@@ -205,7 +205,7 @@ pub(crate) fn parts<S: Terms>(store: &S, signature: &Signature, term: Term) -> O
 ///
 /// # Mirrors
 ///
-/// [`lus_core::children::each_child`], the terms a node holds and the binders
+/// [`lus_term::children::each_child`], the terms a node holds and the binders
 /// each stands under, `lang.md` 2.6. The core gives a decided hole no part;
 /// this gives its goal, its hypotheses and its proof, as parts closed on their
 /// own.
@@ -447,7 +447,7 @@ pub(crate) fn in_scope_of_hole<S: Terms>(store: &S, head: TermId, arg: TermId) -
 ///
 /// # Mirrors
 ///
-/// [`lus_core::children::branch_fields`], how many variables a branch binds,
+/// [`lus_term::children::branch_fields`], how many variables a branch binds,
 /// `lang.md` 2.6.
 ///
 /// # Called by
@@ -458,7 +458,7 @@ pub(crate) fn in_scope_of_hole<S: Terms>(store: &S, head: TermId, arg: TermId) -
 pub(crate) fn branch_fields<S: Terms>(
     store: &S,
     signature: &Signature,
-    branch: &lus_core::term::BranchData,
+    branch: &lus_term::term::BranchData,
 ) -> Option<u32> {
     match branch.ctor {
         Some(ctor) => Some(store.telescope_len(signature.ctor(ctor)?.own_fields)),
@@ -643,7 +643,7 @@ fn ctor_params<S: Terms>(store: &S, signature: &Signature, ctor: Option<CtorId>)
 /// The table is the checker's, so the read is noted as one of the checker's
 /// answers about the constructor.
 fn code_only_at(table: &[Vec<bool>], ctor: CtorId, field: usize) -> bool {
-    lus_core::read_set::note(|| lus_core::read_set::Read::Ctor(ctor));
+    lus_term::read_set::note(|| lus_term::read_set::Read::Ctor(ctor));
     table
         .get(ctor.index() as usize)
         .and_then(|fields| fields.get(field))
@@ -668,7 +668,7 @@ fn code_only_at(table: &[Vec<bool>], ctor: CtorId, field: usize) -> bool {
 ///
 /// # Mirrors
 ///
-/// [`lus_core::check::ends::held_field`], the field a projection of a record
+/// `lus_core::check::ends::held_field`, the field a projection of a record
 /// reads (`lang.md` 2.8).
 ///
 /// # Called by
@@ -725,13 +725,13 @@ pub(crate) fn held_field<S: Terms>(
 ///
 /// `crate::ending::endless`, `crate::ending::check_entry`, [`held_argument`].
 pub(crate) fn holds_endless(
-    info: &lus_core::check::CheckInfo,
+    info: &lus_term::check::CheckInfo,
     code_only: Option<&[Vec<bool>]>,
     id: GlobalId,
 ) -> bool {
     let bit = match code_only {
-        Some(_) => lus_core::check::HOLDS_ENDING,
-        None => lus_core::check::HOLDS_ALL,
+        Some(_) => lus_term::check::HOLDS_ENDING,
+        None => lus_term::check::HOLDS_ALL,
     };
     holds_entry(info, id) & bit != 0
 }
@@ -739,7 +739,7 @@ pub(crate) fn holds_endless(
 /// The bits of `id` in the checker's table of the records that hold what may
 /// not end, none past its end, with the read noted as one of the checker's
 /// answers.
-fn holds_entry(info: &lus_core::check::CheckInfo, id: GlobalId) -> u8 {
+fn holds_entry(info: &lus_term::check::CheckInfo, id: GlobalId) -> u8 {
     crate::note_info(id);
     info.holds_endless
         .get(id.index() as usize)
@@ -753,7 +753,7 @@ fn holds_entry(info: &lus_core::check::CheckInfo, id: GlobalId) -> u8 {
 fn record_endless<S: Terms>(
     store: &S,
     signature: &Signature,
-    info: &lus_core::check::CheckInfo,
+    info: &lus_term::check::CheckInfo,
     code_only: Option<&[Vec<bool>]>,
     record: TermId,
 ) -> bool {
@@ -823,7 +823,7 @@ fn record_endless<S: Terms>(
 ///
 /// # Mirrors
 ///
-/// [`lus_core::check::ends::fill_may_not_end`], which fills the table
+/// `lus_core::check::ends::fill_may_not_end`, which fills the table
 /// (`lang.md` 2.8).
 ///
 /// # Called by
@@ -838,10 +838,10 @@ fn check_holds<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Result<(), Ref
         && signature.body_is_function(store, id) == Some(false)
     {
         let ways = [
-            (None, lus_core::check::HOLDS_ALL),
+            (None, lus_term::check::HOLDS_ALL),
             (
                 Some(info.code_only.as_slice()),
-                lus_core::check::HOLDS_ENDING,
+                lus_term::check::HOLDS_ENDING,
             ),
         ];
         for (code_only, bit) in ways {
@@ -879,7 +879,7 @@ fn check_holds<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Result<(), Ref
 ///
 /// # Mirrors
 ///
-/// [`lus_core::check::ends::forms_a_type`], the heads whose arguments are
+/// `lus_core::check::ends::forms_a_type`, the heads whose arguments are
 /// read for their identity (`lang.md` 2.8).
 ///
 /// # Called by
@@ -1119,10 +1119,10 @@ impl Cycles {
 ///
 /// # Mirrors
 ///
-/// [`lus_core::check::recursion::check_globals`], every call in a cycle passes
+/// `lus_core::check::recursion::check_globals`, every call in a cycle passes
 /// a piece of a parameter and a self name is never a value, `lang.md` 2.8 and
-/// 2.14, [`lus_core::check::ends::fill_may_not_end`], the table of what may
-/// not end, `lang.md` 2.8, and [`lus_core::check::ends::term_may_not_end_at`],
+/// 2.14, `lus_core::check::ends::fill_may_not_end`, the table of what may
+/// not end, `lang.md` 2.8, and `lus_core::check::ends::term_may_not_end_at`,
 /// the reasons a body gives its entry of that table, `lang.md` 2.8.
 ///
 /// # Called by
@@ -1165,7 +1165,7 @@ pub fn check_ending<S: Terms>(
 ///
 /// # Mirrors
 ///
-/// [`lus_core::check::recursion::check_globals`], where the declared type of
+/// `lus_core::check::recursion::check_globals`, where the declared type of
 /// each global of a cycle is walked for its loops too, `lang.md` 2.8 and 2.14.
 ///
 /// # Called by
@@ -1231,7 +1231,7 @@ pub fn check_former_ending<S: Terms>(
 ///
 /// # Mirrors
 ///
-/// [`lus_core::check::ends::fill_code_only`], which fills the table
+/// `lus_core::check::ends::fill_code_only`, which fills the table
 /// (`lang.md` 2.8, rule 6 of 1.3).
 ///
 /// # Called by
@@ -1247,7 +1247,7 @@ pub fn check_code_only<S: Terms>(
     };
     let (params, ctors) = (decl.own_params, decl.ctors.clone());
     let says = |kernel: &Kernel<'_, S>, ctor: CtorId| {
-        lus_core::read_set::note(|| lus_core::read_set::Read::Ctor(ctor));
+        lus_term::read_set::note(|| lus_term::read_set::Read::Ctor(ctor));
         kernel
             .info
             .code_only
@@ -1288,7 +1288,7 @@ pub fn check_code_only<S: Terms>(
             // called where code runs alone (`lang.md` 1.2).
             let normal = whnf(kernel, &ty)?;
             let runs =
-                kind_of_function(kernel, &inner, &normal)? == Some(lus_core::check::Kind::Runs);
+                kind_of_function(kernel, &inner, &normal)? == Some(lus_term::check::Kind::Runs);
             if !runs || !takes_or_gives_once_in(kernel, &inner, &normal)? {
                 return Err(kernel.refuse(Origin::CHECKER, Why::Ending(kernel.global)));
             }
@@ -1328,7 +1328,7 @@ fn declaration_rules<'a, S: Terms>(kernel: &'a Kernel<'a, S>, top: TermId) -> Ru
 ///
 /// # Mirrors
 ///
-/// [`lus_core::check::ends::erased_may_not_end_at`], a mention of a definition
+/// `lus_core::check::ends::erased_may_not_end_at`, a mention of a definition
 /// that may not end in a position that has to end, `lang.md` 2.8.
 ///
 /// # Called by
@@ -1359,7 +1359,7 @@ pub fn mention_in<S: Terms>(
 ///
 /// # Mirrors
 ///
-/// [`lus_core::check::ends::erased_may_not_end_at`], a projection of a field
+/// `lus_core::check::ends::erased_may_not_end_at`, a projection of a field
 /// that may not end in a position that has to end (`lang.md` 2.8).
 ///
 /// # Called by
@@ -1464,7 +1464,7 @@ pub fn held_argument<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> bool {
 ///
 /// # Mirrors
 ///
-/// [`lus_core::check::ends::erased_may_not_end_at`], an unbounded loop in a
+/// `lus_core::check::ends::erased_may_not_end_at`, an unbounded loop in a
 /// position that has to end, `lang.md` 2.8.
 ///
 /// # Called by
@@ -1518,7 +1518,7 @@ fn check_entry<S: Terms>(
     let kind = crate::listed_kind(info, id);
     let ends = matches!(
         kind,
-        Some(lus_core::check::Kind::Erased | lus_core::check::Kind::Tracked)
+        Some(lus_term::check::Kind::Erased | lus_term::check::Kind::Tracked)
     );
     if given && ends {
         // An erased definition never runs, so nothing of it may be a loop
@@ -1536,7 +1536,7 @@ fn check_entry<S: Terms>(
     let code_only_in = |member: GlobalId| {
         let runs = !matches!(
             crate::listed_kind(info, member),
-            Some(lus_core::check::Kind::Erased | lus_core::check::Kind::Tracked)
+            Some(lus_term::check::Kind::Erased | lus_term::check::Kind::Tracked)
         );
         (!runs).then_some(info.code_only.as_slice())
     };
@@ -1590,7 +1590,7 @@ fn check_entry<S: Terms>(
 /// Why a body makes its entry true on its own: an opaque loop in it, or a
 /// mention of a true entry outside its cycle. The place of the first one.
 fn own_reason(
-    info: &lus_core::check::CheckInfo,
+    info: &lus_term::check::CheckInfo,
     cycle: &[GlobalId],
     facts: &Facts,
     code_only: Option<&[Vec<bool>]>,
@@ -1813,7 +1813,7 @@ impl<S: Terms> Rules<'_, S> {
     /// parameters.
     fn walk_top(
         &mut self,
-        telescope: lus_core::ids::TelescopeId,
+        telescope: lus_term::ids::TelescopeId,
         body: TermId,
     ) -> Result<(), Refusal> {
         let malformed = self.refuse(body, Why::Malformed);
@@ -1831,7 +1831,7 @@ impl<S: Terms> Rules<'_, S> {
 
     /// The default of a binder, walked where the binder's type is: under the
     /// binders before it, which the scope holds.
-    fn walk_default(&mut self, binder: &lus_core::term::Binder) -> Result<(), Refusal> {
+    fn walk_default(&mut self, binder: &lus_term::term::Binder) -> Result<(), Refusal> {
         match binder.default {
             Some(default) => self.walk(default, None),
             None => Ok(()),
@@ -1950,7 +1950,7 @@ impl<S: Terms> Rules<'_, S> {
     fn walk_fix(
         &mut self,
         term: TermId,
-        id: lus_core::ids::FixId,
+        id: lus_term::ids::FixId,
         tail: Option<usize>,
         args: u32,
     ) -> Result<(), Refusal> {

@@ -22,9 +22,9 @@
 use std::collections::BTreeMap;
 
 use lus_core::eval::force;
-use lus_core::ids::{GlobalId, Lvl, Origin, TermId};
-use lus_core::signature::{GlobalKind, StaticCell};
 use lus_core::value::Value;
+use lus_term::ids::{GlobalId, Lvl, Origin, TermId};
+use lus_term::signature::{GlobalKind, StaticCell};
 
 use super::super::erase::core_error;
 use super::super::leaves::Leaves;
@@ -32,7 +32,7 @@ use super::super::{LowerError, NoLayout};
 use super::{Lowering, Tail, Walk, alias_target, alias_target_once, internal, memory};
 use crate::rir::build::Body;
 use crate::rir::{Block, DataId, Datum, End, Lay, Op, Ty};
-use lus_core::library::Known;
+use lus_term::library::Known;
 
 impl<'r> Lowering<'_, 'r> {
     /// Puts the value of a top-level definition that is a value in the

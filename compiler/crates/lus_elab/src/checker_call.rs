@@ -3,11 +3,11 @@
 //! is: its term is run once the holes of the definition are decided, and
 //! what stands for it is its value form.
 
-use lus_core::ids::TermId;
 use lus_core::value::Value;
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_syntax::ast::ExprId;
+use lus_term::ids::TermId;
 
 use crate::ctx::Ctx;
 use crate::error::{Elab, ElabError};

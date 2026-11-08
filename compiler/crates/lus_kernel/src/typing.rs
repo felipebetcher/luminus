@@ -12,18 +12,18 @@
 //! tracked (`lang.md` 1.1, 1.3). It says which calls are terms, and refuses a
 //! call that is none where no code is (rule 6 of 1.3).
 
-use lus_core::store::Terms;
+use lus_term::store::Terms;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use lus_core::check::Kind;
-use lus_core::ids::{Class, CtorId, DecidedId, FixId, GlobalId, Ix, LetId, Lvl, MatchId};
-use lus_core::ids::{Origin, TelescopeId, TermId, TypeConId};
-use lus_core::integer::{IntegerType, Sign, Width};
-use lus_core::library::Known;
-use lus_core::signature::GlobalKind;
-use lus_core::term::Written;
-use lus_core::term::{Binder, FixKind, Form, PiClass, Range, SortClass, Term, Unfold};
+use lus_term::check::Kind;
+use lus_term::ids::{Class, CtorId, DecidedId, FixId, GlobalId, Ix, LetId, Lvl, MatchId};
+use lus_term::ids::{Origin, TelescopeId, TermId, TypeConId};
+use lus_term::integer::{IntegerType, Sign, Width};
+use lus_term::library::Known;
+use lus_term::signature::GlobalKind;
+use lus_term::term::Written;
+use lus_term::term::{Binder, FixKind, Form, PiClass, Range, SortClass, Term, Unfold};
 
 use crate::eval::{self, binder_type, binders, enter, eval, leave, open, whnf, whnf_term};
 use crate::fx::{FxMap, FxSet};
@@ -299,7 +299,7 @@ impl Entries {
 ///
 /// # Mirrors
 ///
-/// [`lus_core::check::typing::Locals`], the locals a term stands under.
+/// `lus_core::check::typing::Locals`, the locals a term stands under.
 #[derive(Clone, Debug, Default)]
 pub struct Context {
     entries: Entries,
@@ -1014,7 +1014,7 @@ pub(crate) fn checked_type<S: Terms>(
 ///
 /// # Mirrors
 ///
-/// [`lus_core::check::typing::type_of`], the type of a term under the binders it
+/// `lus_core::check::typing::type_of`, the type of a term under the binders it
 /// stands in (`lang.md` 1.3). The core reads the type a term declares and does not
 /// check its arguments; this checks every part.
 ///
@@ -1201,7 +1201,7 @@ fn type_of_term<S: Terms>(
 ///
 /// # Mirrors
 ///
-/// [`lus_core::check::typing::typed_against`], that a term is a value of the type
+/// `lus_core::check::typing::typed_against`, that a term is a value of the type
 /// its place states (`lang.md` 2.10).
 ///
 /// # Called by
@@ -1623,7 +1623,7 @@ fn fits<S: Terms>(
 fn ap_type<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
-    range: lus_core::term::Range<TermId>,
+    range: lus_term::term::Range<TermId>,
     at: Origin,
 ) -> Result<Value, Refusal> {
     let &[family, left, right, eq] = kernel.store.terms(range) else {
@@ -1675,7 +1675,7 @@ fn ap_type<S: Terms>(
 fn cast_type<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
-    range: lus_core::term::Range<TermId>,
+    range: lus_term::term::Range<TermId>,
     at: Origin,
 ) -> Result<Value, Refusal> {
     let Some(parts) = eval::cast_parts(kernel.store, range) else {
@@ -1960,7 +1960,7 @@ fn passed_on_unchanged<S: Terms>(
                 return false;
             }
         }
-        let Ok(children) = lus_core::children::children(store, kernel.signature, term) else {
+        let Ok(children) = lus_term::children::children(store, kernel.signature, term) else {
             return false;
         };
         todo.extend(
@@ -2037,7 +2037,7 @@ fn gives_const<S: Terms>(kernel: &Kernel<'_, S>, telescope: TelescopeId) -> bool
 pub(crate) fn global_type<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     id: GlobalId,
-    written: lus_core::term::Range<lus_core::ids::TermId>,
+    written: lus_term::term::Range<lus_term::ids::TermId>,
     at: Origin,
 ) -> Result<Value, Refusal> {
     let Some(decl) = kernel.signature.global(id).copied() else {
@@ -2272,7 +2272,7 @@ fn captured_paths<S: Terms>(
         }
         return Ok(());
     }
-    let Ok(children) = lus_core::children::children(store, kernel.signature, node) else {
+    let Ok(children) = lus_term::children::children(store, kernel.signature, node) else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
     };
     for child in children {
@@ -2331,11 +2331,11 @@ fn held_paths<S: Terms>(
     // A goal is closed, so what it names of its locals is read once: a hole
     // inside another hole's goal is met again at every lambda around both.
     if let Some((known, reads)) = kernel.cache.held.get(&(id, count))
-        && lus_core::read_set::replay(reads)
+        && lus_term::read_set::replay(reads)
     {
         return Ok(known.clone());
     }
-    let (found, reads) = lus_core::read_set::capture(|| read_held_paths(kernel, id, count));
+    let (found, reads) = lus_term::read_set::capture(|| read_held_paths(kernel, id, count));
     let found = found?;
     kernel
         .cache
@@ -3254,7 +3254,7 @@ fn let_body<S: Terms>(
 pub fn binding_scale<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
-    written: lus_core::term::Written,
+    written: lus_term::term::Written,
     ty: &Value,
     value: TermId,
 ) -> Result<Class, Refusal> {
@@ -3289,7 +3289,7 @@ pub fn binding_scale_in<S: Terms>(
     cx: &Context,
     tracked: bool,
     in_code: Option<bool>,
-    written: lus_core::term::Written,
+    written: lus_term::term::Written,
     ty: &Value,
     value: TermId,
 ) -> Result<Class, Refusal> {
@@ -3352,7 +3352,7 @@ fn flows_in<S: Terms>(kernel: &Kernel<'_, S>, value: TermId) -> bool {
 ///
 /// # Mirrors
 ///
-/// [`lus_core::check::ends::term_may_not_end`], what may not end (`lang.md` 2.8).
+/// `lus_core::check::ends::term_may_not_end`, what may not end (`lang.md` 2.8).
 ///
 /// # Called by
 ///
@@ -3407,7 +3407,7 @@ pub(crate) fn may_not_end<S: Terms>(kernel: &Kernel<'_, S>, term: TermId) -> boo
 ///
 /// # Mirrors
 ///
-/// [`lus_core::check::closed::closed_computations`], what mentions no runtime
+/// `lus_core::check::closed::closed_computations`, what mentions no runtime
 /// variable (`lang.md` 2.15).
 ///
 /// # Called by
@@ -3658,7 +3658,7 @@ pub enum Forms {
 ///
 /// # Mirrors
 ///
-/// [`lus_core::check::closed::closed_computations`], what is a value form
+/// `lus_core::check::closed::closed_computations`, what is a value form
 /// (`lang.md` 2.15).
 ///
 /// # Called by
@@ -4217,14 +4217,14 @@ fn goal_typed_once<S: Terms>(kernel: &mut Kernel<'_, S>, id: DecidedId) -> bool 
     if kernel
         .goals
         .get(&id)
-        .is_some_and(lus_core::read_set::replay)
+        .is_some_and(lus_term::read_set::replay)
     {
         return true;
     }
     let Some(goal) = kernel.store.decided(id).map(|data| data.goal) else {
         return false;
     };
-    let (typed, reads) = lus_core::read_set::capture(|| goal_is_type(kernel, goal).is_ok());
+    let (typed, reads) = lus_term::read_set::capture(|| goal_is_type(kernel, goal).is_ok());
     if typed {
         kernel.goals.insert(id, reads);
     }

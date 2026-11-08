@@ -17,7 +17,7 @@ use num_bigint::Sign;
 pub use num_bigint::BigInt;
 
 use crate::arith::rational::Rational;
-use crate::nat::BigUint;
+use num_bigint::BigUint;
 
 /// One unknown of a problem, numbered from zero.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -157,13 +157,13 @@ impl Linear {
     /// Copies the terms of both into one vector and sorts it again with
     /// [`Linear::new`]: `n log n` in the terms of both, and not a linear merge.
     ///
-    /// [`crate::arith::certificate::check`] calls it once per part of an `Sum`
+    /// `lus_core::arith::certificate::check` calls it once per part of an `Sum`
     /// step, on a sum that grows, so a step of `p` parts copies and sorts the
     /// sum `p` times.
     ///
     /// # Called by
     ///
-    /// [`crate::arith::certificate::check`].
+    /// `lus_core::arith::certificate::check`.
     pub fn add(&self, other: &Linear) -> Linear {
         let mut terms = Vec::with_capacity(self.terms.len() + other.terms.len());
         terms.extend(self.terms.iter().cloned());

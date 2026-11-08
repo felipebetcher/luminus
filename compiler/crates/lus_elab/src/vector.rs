@@ -7,15 +7,15 @@
 //! two calls. A literal of integer literals is a value form, the chain of
 //! those calls read as it is written (`lang.md` 2.15).
 
-use lus_core::ids::TermId;
-use lus_core::integer::{IntegerType, Sign, Width};
-use lus_core::library::Known;
 use lus_core::simd::{Vector, vector_at};
-use lus_core::term::{Term, Written};
 use lus_core::value::{Elim, Head, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_syntax::ast::ExprId;
+use lus_term::ids::TermId;
+use lus_term::integer::{IntegerType, Sign, Width};
+use lus_term::library::Known;
+use lus_term::term::{Term, Written};
 
 use crate::call::{self, Entry};
 use crate::ctx::Ctx;

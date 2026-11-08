@@ -97,16 +97,16 @@
 use std::collections::BTreeMap;
 
 use lus_core::check::nosize::no_size;
-use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::{Cx, eval, force};
-use lus_core::ids::{CtorId, GlobalId, Lvl, Mark, Name, TelescopeId, TermId, TypeConId};
 use lus_core::level::LevelGraph;
-use lus_core::library::Known;
 use lus_core::nat::BigUint;
 use lus_core::quote::{QuoteMode, quote};
-use lus_core::signature::GlobalKind;
-use lus_core::term::Binder;
 use lus_core::value::{Elim, Env, Head, Spine, Value};
+use lus_term::error::{CoreError, MAX_DEPTH};
+use lus_term::ids::{CtorId, GlobalId, Lvl, Mark, Name, TelescopeId, TermId, TypeConId};
+use lus_term::library::Known;
+use lus_term::signature::GlobalKind;
+use lus_term::term::Binder;
 
 use super::erase::{Field, Presence, is_type_or_family, open_ctor_fields, open_fields};
 use super::facts::{LeafFact, power_of_two};
@@ -1188,7 +1188,7 @@ impl<'r> Leaves<'r> {
         &mut self,
         ask: &mut Ask<'_, 'r>,
         depth: Lvl,
-        params: lus_core::ids::TelescopeId,
+        params: lus_term::ids::TelescopeId,
         given: &[Value<'r>],
     ) -> Result<Vec<Option<TypeKey>>, LeafError> {
         let binders: Vec<Binder> = ask
@@ -2130,8 +2130,8 @@ fn float_of_key<'r>(ask: &mut Ask<'_, 'r>, spine: &[Elim<'r>]) -> Result<Ty, Lea
         ));
     };
     match lus_core::float::precision_at(ask.cx, precision, 0)? {
-        Some(lus_core::float::Precision::Single) => Ok(Ty::F32),
-        Some(lus_core::float::Precision::Double) => Ok(Ty::F64),
+        Some(lus_term::float::Precision::Single) => Ok(Ty::F32),
+        Some(lus_term::float::Precision::Double) => Ok(Ty::F64),
         None => Err(LeafError::Internal(
             "a float type whose precision is not closed at its instance",
         )),
@@ -2387,8 +2387,8 @@ mod tests {
     #[test]
     fn the_depth_above_the_fields_is_past_the_last() {
         let field = |level| Field {
-            ty: Value::integer(lus_core::integer::IntegerType::U64, 0),
-            mark: lus_core::ids::Mark::Many,
+            ty: Value::integer(lus_term::integer::IntegerType::U64, 0),
+            mark: lus_term::ids::Mark::Many,
             level: Lvl(level),
             presence: Presence::Leaves,
             binds_type: false,

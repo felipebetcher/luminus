@@ -2,9 +2,9 @@
 //! written (`lang.md` 2.15). Code that runs receives it as one constant
 //! vector, and not as the calls of `splat` and `insert` it is written with.
 
-use lus_core::ids::{Origin, TermId};
 use lus_core::simd::literal_term;
-use lus_core::term::Term;
+use lus_term::ids::{Origin, TermId};
+use lus_term::term::Term;
 
 use super::super::LowerError;
 use super::super::leaves::Leaves;

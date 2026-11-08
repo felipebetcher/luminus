@@ -18,8 +18,8 @@ use std::ops::{Add, Mul, Neg, Sub};
 
 use num_bigint::{BigInt, Sign};
 
-use crate::arith::linear;
 use crate::nat::BigUint;
+use lus_term::arith::linear;
 
 /// A whole number of any size.
 ///

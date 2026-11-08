@@ -12,13 +12,13 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
 
-use lus_core::ids::{GlobalId, TypeConId};
-use lus_core::signature::Signature;
-use lus_core::store::TermStore;
-use lus_core::term::SOME_VALUE;
 use lus_diag::span::Loc;
 use lus_elab::items::ItemRef;
 use lus_elab::{DiskFiles, Elaboration, Session, collect, load};
+use lus_term::ids::{GlobalId, TypeConId};
+use lus_term::signature::Signature;
+use lus_term::store::TermStore;
+use lus_term::term::SOME_VALUE;
 
 mod support;
 

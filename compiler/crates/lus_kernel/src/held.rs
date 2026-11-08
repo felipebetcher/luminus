@@ -15,13 +15,13 @@
 //! global is `main`, and reads the bindings in that global only: another
 //! function of that type that starts with the same bindings is refused.
 
-use lus_core::store::Terms;
+use lus_term::store::Terms;
 use std::collections::BTreeSet;
 
-use lus_core::ids::{GlobalId, LetId, Lvl, Origin, TermId, TypeConId};
-use lus_core::library::Known;
-use lus_core::signature::{GlobalKind, Signature};
-use lus_core::term::Term;
+use lus_term::ids::{GlobalId, LetId, Lvl, Origin, TermId, TypeConId};
+use lus_term::library::Known;
+use lus_term::signature::{GlobalKind, Signature};
+use lus_term::term::Term;
 
 use crate::class::{self, Class4};
 use crate::conv::conv;
@@ -360,7 +360,7 @@ pub fn may_leave<S: Terms>(
 /// static memory: the access to the cell, to a field, to a cell or to a
 /// range of it, or the `Shell` of a record there.
 fn is_inside<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool, Refusal> {
-    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
+    let builtins = lus_term::signature::Signature::builtins(kernel.signature);
     let Some((_, at, _)) = cell_token(kernel, ty)? else {
         return Ok(false);
     };
@@ -423,7 +423,7 @@ pub fn dies_in_static<S: Terms>(
     if !is_inside(kernel, ty)? {
         return Ok(false);
     }
-    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
+    let builtins = lus_term::signature::Signature::builtins(kernel.signature);
     let Some((cell_ty, _, content)) = cell_token(kernel, ty)? else {
         return Ok(false);
     };
@@ -443,7 +443,7 @@ fn cell_token<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     ty: &Value,
 ) -> Result<Option<(Value, Value, Value)>, Refusal> {
-    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
+    let builtins = lus_term::signature::Signature::builtins(kernel.signature);
     let ty = whnf(kernel, ty)?;
     let ValueKind::Global(former, spine, ..) = ty.kind() else {
         return Ok(None);

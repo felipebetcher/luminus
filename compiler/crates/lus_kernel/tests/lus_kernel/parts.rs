@@ -14,17 +14,10 @@
 //! body, and `size` and `Array`. Every goal stands under the same six names:
 //! three parts `p`, `q` and `r`, a type `T`, and two numbers `n` and `m`.
 
-use lus_core::arith::certificate::{Certificate, EndAt, FactRef};
-use lus_core::arith::linear::{BigInt, Linear, Unknown};
-use lus_core::arith::problem::{Guarded, Problem};
 use lus_core::arith::translate::{Translated, translate};
-use lus_core::check::{CheckInfo, Kind};
 use lus_core::eval::{Cx, eval as core_eval};
-use lus_core::ids::{GlobalId, Lvl, Mark, TermId};
 use lus_core::level::LevelGraph;
-use lus_core::library::{Found, Known};
 use lus_core::region::Region;
-use lus_core::term::SortClass;
 use lus_core::testing::Prelude;
 use lus_core::value::{Env as CoreEnv, Value as CoreValue};
 use lus_decide::omega::{Decision, decide};
@@ -32,6 +25,13 @@ use lus_kernel::Kernel;
 use lus_kernel::arith::{Checked, check_certificate, problem_of};
 use lus_kernel::eval::eval;
 use lus_kernel::typing::{Context, Local};
+use lus_term::arith::certificate::{Certificate, EndAt, FactRef};
+use lus_term::arith::linear::{BigInt, Linear, Unknown};
+use lus_term::arith::problem::{Guarded, Problem};
+use lus_term::check::{CheckInfo, Kind};
+use lus_term::ids::{GlobalId, Lvl, Mark, TermId};
+use lus_term::library::{Found, Known};
+use lus_term::term::SortClass;
 use std::collections::BTreeSet;
 
 // ---- the fixture ------------------------------------------------------------

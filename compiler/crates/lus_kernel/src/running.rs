@@ -16,12 +16,12 @@
 //! A binder whose class rests on a variable of the scope is read as one
 //! that runs, as a class not known counts in the program (rule 2 of 1.3).
 
-use lus_core::store::Terms;
+use lus_term::store::Terms;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
-use lus_core::ids::{Class, GlobalId, Lvl, Origin, TermId};
-use lus_core::term::{Form, Term, Written};
+use lus_term::ids::{Class, GlobalId, Lvl, Origin, TermId};
+use lus_term::term::{Form, Term, Written};
 
 use crate::eval::{binder_type, binders, eval, whnf};
 use crate::typing::{self, Context, Local};
@@ -293,7 +293,7 @@ fn closed_path<S: Terms>(kernel: &Kernel<'_, S>, term: TermId) -> bool {
 fn bind_telescope<S: Terms>(
     kernel: &Kernel<'_, S>,
     scope: &Scope,
-    telescope: lus_core::ids::TelescopeId,
+    telescope: lus_term::ids::TelescopeId,
 ) -> Result<Scope, Refusal> {
     let Some(list) = kernel.store.telescope(telescope) else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));

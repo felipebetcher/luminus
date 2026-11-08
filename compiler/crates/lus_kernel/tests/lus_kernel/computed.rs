@@ -4,19 +4,19 @@
 //! checked with the library of the repository, and the kernel is asked
 //! about the core the checker wrote.
 
-use lus_core::check::CheckInfo;
 use lus_core::eval::Cx;
-use lus_core::ids::{GlobalId, TermId};
-use lus_core::signature::Signature;
-use lus_core::store::TermStore;
-use lus_core::term::Term;
 use lus_core::value::Env;
 use lus_kernel::strict::{self, Outcome};
 use lus_kernel::typing::{Context, type_of};
 use lus_kernel::{Kernel, Refusal, Why};
+use lus_term::check::CheckInfo;
+use lus_term::ids::{GlobalId, TermId};
+use lus_term::signature::Signature;
+use lus_term::store::TermStore;
+use lus_term::term::Term;
 
 /// Whether a name is that of the value of a some-type.
-type SomeValue<'a> = dyn Fn(lus_core::ids::Name) -> bool + 'a;
+type SomeValue<'a> = dyn Fn(lus_term::ids::Name) -> bool + 'a;
 
 /// Checks the file `main.lus` holding `text` with the library of the
 /// repository, with no error, and gives `ask` the core of it, the globals
@@ -150,7 +150,7 @@ fn constants(store: &TermStore, signature: &Signature) -> Vec<(TermId, TermId)> 
         if let Term::Const(written, form) = term {
             found.push((written, form));
         }
-        let _ = lus_core::children::each_child(store, signature, term, &mut |child| {
+        let _ = lus_term::children::each_child(store, signature, term, &mut |child| {
             todo.push(child.term);
         });
     }

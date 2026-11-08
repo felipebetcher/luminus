@@ -10,11 +10,11 @@
 //! Type` none of whose binders is of the sort `tracked Type`, a `type` of
 //! one constructor with no field and no index, or a tuple of such types.
 
-use lus_core::store::Terms;
+use lus_term::store::Terms;
 
-use lus_core::ids::{GlobalId, Lvl, Origin, TypeConId};
-use lus_core::signature::GlobalKind;
-use lus_core::term::{PiClass, SortClass};
+use lus_term::ids::{GlobalId, Lvl, Origin, TypeConId};
+use lus_term::signature::GlobalKind;
+use lus_term::term::{PiClass, SortClass};
 
 use crate::class::{open_binders, type_after, waiting_match};
 use crate::eval::{binder_type, binders, enter, leave, whnf};
@@ -44,7 +44,7 @@ enum Ask {
 ///
 /// # Mirrors
 ///
-/// [`lus_core::class::is_claim`], the same question asked by the checker.
+/// `lus_core::class::is_claim`, the same question asked by the checker.
 pub fn is_claim<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,

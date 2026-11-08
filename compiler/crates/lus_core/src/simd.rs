@@ -9,13 +9,14 @@
 //! of closed keys, integer literals and such a vector are a value form, a
 //! vector literal, and stand as they are written (`lang.md` 2.15).
 
-use crate::error::CoreError;
 use crate::eval::{Cx, force_at};
-use crate::ids::TermId;
-use crate::integer::{IntegerType, Sign, Width, sign_at, width_at};
-use crate::library::Known;
-use crate::term::Term;
+use crate::integer::{sign_at, width_at};
 use crate::value::{Elim, Head, Value};
+use lus_term::error::CoreError;
+use lus_term::ids::TermId;
+use lus_term::integer::{IntegerType, Sign, Width};
+use lus_term::library::Known;
+use lus_term::term::Term;
 
 /// A count of lanes, `Lanes` of `simd.lus`.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]

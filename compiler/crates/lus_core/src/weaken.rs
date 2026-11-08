@@ -16,11 +16,12 @@
 //! closed, so it does not move. A subterm that holds no variable of the
 //! outer scope is given back as the id it was.
 
-use crate::children::{Child, map_children};
-use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::Cx;
-use crate::ids::{Ix, Lvl, TermId};
-use crate::term::Term;
+use crate::rebuild::map_children;
+use lus_term::children::Child;
+use lus_term::error::{CoreError, MAX_DEPTH};
+use lus_term::ids::{Ix, Lvl, TermId};
+use lus_term::term::Term;
 
 /// A copy of `term`, which stands under `depth` binders, that stands under
 /// `by` more binders than `term` does.

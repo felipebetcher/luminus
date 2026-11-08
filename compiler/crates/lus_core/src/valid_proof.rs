@@ -18,16 +18,16 @@
 //! `Filled` of the value.
 
 use crate::conv::{ConvAt, ConvMode, NoSolving, convert};
-use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, Unfolding, apply, eval_at, force_at_with};
-use crate::ids::{CtorId, GlobalId, Lvl, Origin, TermId};
 use crate::layout::{Laid, Scalar, closed_laid, ctor_fields};
 use crate::level::LevelGraph;
-use crate::library::Known;
 use crate::nat::BigUint;
 use crate::quote::{QuoteMode, quote};
-use crate::term::Term;
 use crate::value::{Elim, Env, Head, Lazy, UnfoldHead, Value};
+use lus_term::error::{CoreError, MAX_DEPTH};
+use lus_term::ids::{CtorId, GlobalId, Lvl, Origin, TermId};
+use lus_term::library::Known;
+use lus_term::term::Term;
 
 /// What proves the goals that are not the builder's own.
 pub trait Prover<'r> {
@@ -73,10 +73,10 @@ struct Names {
     cons: CtorId,
     init: CtorId,
     nil: CtorId,
-    eq: crate::ids::TypeConId,
-    unit_type: crate::ids::TypeConId,
-    nat: crate::ids::TypeConId,
-    content: crate::ids::TypeConId,
+    eq: lus_term::ids::TypeConId,
+    unit_type: lus_term::ids::TypeConId,
+    nat: lus_term::ids::TypeConId,
+    content: lus_term::ids::TypeConId,
     contents: GlobalId,
     number: GlobalId,
     piece: GlobalId,
@@ -800,9 +800,9 @@ impl<'r> Build<'_, 'r> {
     fn u8_type(&mut self) -> Result<Value<'r>, CoreError> {
         crate::integer::integer_type_value(
             self.cx,
-            crate::integer::IntegerType {
-                sign: crate::integer::Sign::Unsigned,
-                width: crate::integer::Width::W8,
+            lus_term::integer::IntegerType {
+                sign: lus_term::integer::Sign::Unsigned,
+                width: lus_term::integer::Width::W8,
             },
             0,
         )

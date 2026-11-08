@@ -23,8 +23,8 @@ use std::collections::{BTreeMap, VecDeque};
 
 use crate::components::components;
 use crate::count;
-use crate::error::CoreError;
-use crate::ids::{LevelId, Origin};
+use lus_term::error::CoreError;
+use lus_term::ids::{LevelId, Origin};
 
 /// The place of a node that no pass has reached yet.
 const NONE: u32 = u32::MAX;
@@ -227,7 +227,7 @@ pub struct LevelGraph {
     /// between its own and inner levels, by the level: the other end, the
     /// steps, and whether the level is the smaller side. A scheme does not
     /// change once its statement ended, and only then is it read here.
-    within_index: BTreeMap<crate::ids::GlobalId, std::rc::Rc<WithinIndex>>,
+    within_index: BTreeMap<lus_term::ids::GlobalId, std::rc::Rc<WithinIndex>>,
 }
 
 /// The constraints between the own and the inner levels of a definition, by
@@ -239,11 +239,11 @@ type WithinIndex = BTreeMap<LevelId, Vec<(LevelId, u32, bool)>>;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Marked {
     /// The definition mentioned.
-    pub global: crate::ids::GlobalId,
+    pub global: lus_term::ids::GlobalId,
     /// The levels of the instance, one for each own level of the definition.
     pub levels: Vec<LevelId>,
     /// The global whose statement wrote the mention, once it ended.
-    pub written_by: Option<crate::ids::GlobalId>,
+    pub written_by: Option<lus_term::ids::GlobalId>,
     /// Where the mark is an inner level, the level of the body it reads and
     /// the mark of the mention it is read at.
     pub inner_of: Option<(LevelId, LevelId)>,
@@ -501,7 +501,12 @@ impl LevelGraph {
     /// # Called by
     ///
     /// [`crate::instance::mention`], [`crate::instance::former_mention`].
-    pub fn note_mark(&mut self, mark: LevelId, global: crate::ids::GlobalId, levels: Vec<LevelId>) {
+    pub fn note_mark(
+        &mut self,
+        mark: LevelId,
+        global: lus_term::ids::GlobalId,
+        levels: Vec<LevelId>,
+    ) {
         self.marks.insert(
             mark,
             Marked {
@@ -585,7 +590,7 @@ impl LevelGraph {
     pub fn marks_written(
         &mut self,
         first: u32,
-        global: crate::ids::GlobalId,
+        global: lus_term::ids::GlobalId,
     ) -> Vec<(LevelId, Marked)> {
         let mut found = Vec::new();
         for (&mark, marked) in self.marks.range(LevelId::new(first)..) {
@@ -695,7 +700,7 @@ impl LevelGraph {
         level: LevelId,
         rec: u32,
     ) -> Result<LevelId, CoreError> {
-        if rec >= crate::error::MAX_DEPTH {
+        if rec >= lus_term::error::MAX_DEPTH {
             return Err(CoreError::TooDeep);
         }
         if let Some((owner, first, place)) = cx.instance_parts(level) {
@@ -820,7 +825,7 @@ impl LevelGraph {
     pub fn path_of(&self, body: LevelId, mark: LevelId) -> Vec<LevelId> {
         let mut path = vec![body];
         let mut at = mark;
-        for _ in 0..crate::error::MAX_DEPTH {
+        for _ in 0..lus_term::error::MAX_DEPTH {
             match self.marks.get(&at).and_then(|marked| marked.inner_of) {
                 Some((inner_mark, outer)) => {
                     path.push(inner_mark);
@@ -844,7 +849,7 @@ impl LevelGraph {
     ) -> Result<Option<LevelId>, CoreError> {
         let mut path = vec![body];
         let mut at = mark;
-        for _ in 0..crate::error::MAX_DEPTH {
+        for _ in 0..lus_term::error::MAX_DEPTH {
             let Some(marked) = self.marks.get(&at).cloned() else {
                 return Ok(None);
             };
@@ -882,8 +887,8 @@ impl LevelGraph {
     /// definition `global`, of scheme `scheme`, by level.
     fn within_of(
         &mut self,
-        global: crate::ids::GlobalId,
-        scheme: &crate::instance::Scheme,
+        global: lus_term::ids::GlobalId,
+        scheme: &lus_term::instance::Scheme,
     ) -> std::rc::Rc<WithinIndex> {
         if let Some(index) = self.within_index.get(&global) {
             return std::rc::Rc::clone(index);
@@ -1300,7 +1305,7 @@ impl LevelGraph {
 /// The inner level of `scheme`'s definition that stands for the inner level
 /// of a mention its statement wrote at `path`, where one does. The aliases
 /// are sorted by path.
-fn alias_in(scheme: &crate::instance::Scheme, path: &[LevelId]) -> Option<LevelId> {
+fn alias_in(scheme: &lus_term::instance::Scheme, path: &[LevelId]) -> Option<LevelId> {
     let found = scheme
         .aliases
         .binary_search_by(|(written, _)| written.as_slice().cmp(path))
@@ -1315,13 +1320,13 @@ fn alias_in(scheme: &crate::instance::Scheme, path: &[LevelId]) -> Option<LevelI
 /// as it is (`lang.md` 1.4).
 fn read_at(
     cx: &crate::eval::Cx<'_>,
-    scheme: &crate::instance::Scheme,
+    scheme: &lus_term::instance::Scheme,
     own: &[LevelId],
     mark: LevelId,
     level: LevelId,
     rec: u32,
 ) -> Result<LevelId, CoreError> {
-    if rec >= crate::error::MAX_DEPTH {
+    if rec >= lus_term::error::MAX_DEPTH {
         return Err(CoreError::TooDeep);
     }
     if let Ok(place) = scheme.own.binary_search(&level) {

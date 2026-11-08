@@ -4,9 +4,9 @@
 //! lists. The kernel is asked about the program's own definitions, and
 //! shares no code with the checker that accepted it.
 
-use lus_core::ids::GlobalId;
 use lus_elab::{DiskFiles, collect, load};
 use lus_kernel::Why;
+use lus_term::ids::GlobalId;
 
 /// What the checker reports of `text` over the library, and what the
 /// kernel refuses of the program's own definitions, each with the name of
@@ -54,7 +54,7 @@ fn judged(name: &str, text: &str) -> (Vec<String>, Vec<(String, Why)>) {
                 .global(id)
                 .map_or_else(String::new, |decl| ctx.text_of(decl.name))
         };
-        let is_some_value = |name| ctx.text_of(name) == lus_core::term::SOME_VALUE;
+        let is_some_value = |name| ctx.text_of(name) == lus_term::term::SOME_VALUE;
         let refusals = lus_kernel::check_program(
             cx.store(),
             cx.signature(),

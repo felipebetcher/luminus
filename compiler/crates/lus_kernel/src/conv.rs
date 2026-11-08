@@ -21,15 +21,15 @@
 //! Every comparison is a step, counted with the reductions against the one
 //! limit of an outermost `conv` (`eval::MAX_STEPS`).
 
-use lus_core::store::Terms;
+use lus_term::store::Terms;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use lus_core::ids::{
+use lus_term::ids::{
     CtorId, DecidedId, FixId, GlobalId, Ix, Lvl, MatchId, Origin, TermId, TypeConId,
 };
-use lus_core::library::Known;
-use lus_core::term::{Binder, PiClass, Term, Unfold};
+use lus_term::library::Known;
+use lus_term::term::{Binder, PiClass, Term, Unfold};
 use num_bigint::BigUint;
 
 use crate::eval::{
@@ -73,7 +73,7 @@ use crate::{Kernel, Refusal, Why, bound};
 ///
 /// # Mirrors
 ///
-/// [`lus_core::conv::convert`], definitional equality of two values by the rules
+/// `lus_core::conv::convert`, definitional equality of two values by the rules
 /// of `lang.md` 2.10, with the levels of 1.4.
 ///
 /// # Called by
@@ -1052,7 +1052,7 @@ fn one_definition<S: Terms>(
     let (left, right) = (own(kernel, mine), own(kernel, theirs));
     // Only the levels its body names tell two mentions of a definition
     // apart: elsewhere the two bodies are one (`lang.md` 1.4).
-    let told: Option<BTreeSet<lus_core::ids::LevelId>> =
+    let told: Option<BTreeSet<lus_term::ids::LevelId>> =
         kernel.levels.told_apart(one).cloned().or_else(|| {
             kernel
                 .signature
@@ -1996,7 +1996,7 @@ fn match_envs<S: Terms>(
     if one.len() != other.len() {
         return Ok(Answer::Different);
     }
-    let Ok(parts) = lus_core::children::children(kernel.store, kernel.signature, Term::Match(id))
+    let Ok(parts) = lus_term::children::children(kernel.store, kernel.signature, Term::Match(id))
     else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
     };
@@ -2099,7 +2099,7 @@ fn taken<S: Terms>(
             out.insert(ix.0, Taken::Fields(BTreeSet::from([path])));
         }
         _ => {
-            let Ok(children) = lus_core::children::children(kernel.store, kernel.signature, node)
+            let Ok(children) = lus_term::children::children(kernel.store, kernel.signature, node)
             else {
                 return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
             };
@@ -2169,8 +2169,8 @@ fn join(out: &mut BTreeMap<u32, Taken>, read: &Reads, binders: u32) {
 pub(crate) fn one_kind<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
-    left: (&Value, lus_core::term::PiClass),
-    right: (&Value, lus_core::term::PiClass),
+    left: (&Value, lus_term::term::PiClass),
+    right: (&Value, lus_term::term::PiClass),
 ) -> bool {
     matches!(kinds_apart(kernel, cx, left, right), Ok(Some(false)))
 }
@@ -2195,10 +2195,10 @@ pub(crate) fn one_kind<S: Terms>(
 pub(crate) fn kinds_apart<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
-    left: (&Value, lus_core::term::PiClass),
-    right: (&Value, lus_core::term::PiClass),
+    left: (&Value, lus_term::term::PiClass),
+    right: (&Value, lus_term::term::PiClass),
 ) -> Result<Option<bool>, Refusal> {
-    use lus_core::term::PiClass;
+    use lus_term::term::PiClass;
     if left.1 == right.1 {
         return Ok(Some(false));
     }
@@ -2209,7 +2209,7 @@ pub(crate) fn kinds_apart<S: Terms>(
     };
     Ok(
         match crate::class::known_kind_of_function(kernel, cx, computed)? {
-            Some(lus_core::check::Kind::Erased) => Some(false),
+            Some(lus_term::check::Kind::Erased) => Some(false),
             Some(_) => Some(true),
             None => None,
         },
@@ -2460,12 +2460,12 @@ mod tests {
     use super::*;
 
     use crate::testing::Program;
-    use lus_core::integer::IntegerType;
-    use lus_core::term::SortClass;
+    use lus_term::integer::IntegerType;
+    use lus_term::term::SortClass;
 
     #[test]
     fn literals_of_an_integer_type_convert_by_type_and_bits() {
-        use lus_core::integer::{IntegerType, Sign, Width};
+        use lus_term::integer::{IntegerType, Sign, Width};
         let program = Program::new();
         let mut kernel = program.kernel();
         let of =

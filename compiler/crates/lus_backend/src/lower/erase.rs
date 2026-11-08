@@ -42,17 +42,17 @@ use lus_core::check::typing::{
     Entered, Locals, class_above, class_at, enter_lowered_branch, field_type_at, held_at,
     leave_branch, type_of_at,
 };
-use lus_core::check::{CheckInfo, Kind};
 use lus_core::class::{self, Class4, class_of};
-use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::{Cx, close_body, eval, force};
-use lus_core::ids::{Class, CtorId, GlobalId, LetId, Lvl, Mark, Origin};
-use lus_core::ids::{TelescopeId, TermId};
 use lus_core::index_unify::{Equation, Indices, index_types, unify_indices_at};
 use lus_core::level::LevelGraph;
-use lus_core::signature::GlobalKind;
-use lus_core::term::{Binder, BranchData, MatchData, PiClass, SortClass, Term, Written};
 use lus_core::value::{Closure, Elim, Env, Head, Value};
+use lus_term::check::{CheckInfo, Kind};
+use lus_term::error::{CoreError, MAX_DEPTH};
+use lus_term::ids::{Class, CtorId, GlobalId, LetId, Lvl, Mark, Origin};
+use lus_term::ids::{TelescopeId, TermId};
+use lus_term::signature::GlobalKind;
+use lus_term::term::{Binder, BranchData, MatchData, PiClass, SortClass, Term, Written};
 
 use super::types::{PLACEHOLDER, TypeKeys};
 use super::{ErasedUse, Instance, InstanceArg, LowerError};
@@ -1262,7 +1262,13 @@ fn fits<'r>(
     // Each equation carries the type of the scrutinee's side, so that two
     // values of a type that has one value are not read as a clash (`lang.md`
     // 2.6).
-    let types = index_types(cx, (decl.type_con, lus_core::value::Levels::empty()), params, indices, 0)?;
+    let types = index_types(
+        cx,
+        (decl.type_con, lus_core::value::Levels::empty()),
+        params,
+        indices,
+        0,
+    )?;
     let mut types = types.into_iter();
     let mut equations = Vec::with_capacity(written.len());
     for (term, index) in written.iter().zip(indices.iter()) {

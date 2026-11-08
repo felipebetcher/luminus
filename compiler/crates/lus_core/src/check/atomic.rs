@@ -37,13 +37,13 @@
 use super::{CheckCode, CheckError, Datum};
 use crate::conv::{ConvAt, ConvMode, NoSolving, convert_at};
 use crate::count;
-use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, force_at};
-use crate::ids::{FixId, Lvl, MatchId, Origin, TermId};
 use crate::level::LevelGraph;
-use crate::library::Known;
-use crate::term::{FixKind, Term};
 use crate::value::{Elim, Head, Value};
+use lus_term::error::{CoreError, MAX_DEPTH};
+use lus_term::ids::{FixId, Lvl, MatchId, Origin, TermId};
+use lus_term::library::Known;
+use lus_term::term::{FixKind, Term};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// What LUS4024 says of a second instruction.
@@ -376,7 +376,7 @@ impl<'r> Follow<'_, 'r> {
     /// Each term of a list, in order.
     fn each(
         &mut self,
-        terms: crate::term::Range<TermId>,
+        terms: lus_term::term::Range<TermId>,
         open: &mut Held<'r>,
         rec: u32,
     ) -> Result<(), CoreError> {

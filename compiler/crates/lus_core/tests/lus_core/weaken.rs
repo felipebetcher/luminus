@@ -5,12 +5,12 @@
 //! so the names show which binder each variable reaches: before and after
 //! the move, each variable has to reach the same binder.
 
-use lus_core::error::CoreError;
 use lus_core::eval::Cx;
-use lus_core::ids::{CtorId, Lvl, Mark, TermId, TypeConId};
-use lus_core::term::{Binder, Term};
 use lus_core::testing::Builder;
 use lus_core::weaken::weaken;
+use lus_term::error::CoreError;
+use lus_term::ids::{CtorId, Lvl, Mark, TermId, TypeConId};
+use lus_term::term::{Binder, Term};
 
 /// The value, or a test that fails saying why.
 fn ok<T>(result: Result<T, CoreError>) -> T {

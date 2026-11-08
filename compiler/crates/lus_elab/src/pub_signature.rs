@@ -11,13 +11,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use lus_core::children::children;
-use lus_core::error::MAX_DEPTH;
-use lus_core::ids::{GlobalId, TelescopeId, TermId, TypeConId};
-use lus_core::term::Term;
 use lus_diag::codes::PUB_SIGNATURE_MENTIONS_A_PRIVATE_NAME;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::Loc;
+use lus_term::children::children;
+use lus_term::error::MAX_DEPTH;
+use lus_term::ids::{GlobalId, TelescopeId, TermId, TypeConId};
+use lus_term::term::Term;
 
 use crate::ctx::Ctx;
 use crate::items::ItemRef;

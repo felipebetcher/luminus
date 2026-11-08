@@ -50,14 +50,14 @@
 //! term: it is a value whose runtime part is a value form all the way down,
 //! and `agrees` compares it with the value form the elaborator wrote.
 
-use lus_core::store::Terms;
+use lus_term::store::Terms;
 use std::collections::{BTreeMap, BTreeSet};
 
-use lus_core::check::Kind;
-use lus_core::ids::{Class, FixId, GlobalId, Ix, Lvl, MatchId, Origin, TermId};
-use lus_core::library::Known;
-use lus_core::signature::GlobalKind;
-use lus_core::term::{Form, PiClass, Range, Term, Unfold, Written};
+use lus_term::check::Kind;
+use lus_term::ids::{Class, FixId, GlobalId, Ix, Lvl, MatchId, Origin, TermId};
+use lus_term::library::Known;
+use lus_term::signature::GlobalKind;
+use lus_term::term::{Form, PiClass, Range, Term, Unfold, Written};
 use num_bigint::BigUint;
 
 use crate::class::{self, Class4};
@@ -675,7 +675,7 @@ fn converts<S: Terms>(
 /// as erased, then its fields (`lang.md` 2.3).
 fn ctor_telescope<S: Terms>(
     kernel: &Kernel<'_, S>,
-    ctor: lus_core::ids::CtorId,
+    ctor: lus_term::ids::CtorId,
 ) -> Result<Telescope, Refusal> {
     let decl = kernel.signature.ctor(ctor);
     let owner = decl.and_then(|decl| kernel.signature.type_con(decl.type_con));
@@ -1718,7 +1718,7 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
         // `checker_heap` gives the `Heap` of the checker's memory, a token
         // of its own, and `close_checker_heap` takes it back and gives the
         // one value of `Unit` (`lang.md` 2.15).
-        let builtins = lus_core::signature::Signature::builtins(self.kernel.signature);
+        let builtins = lus_term::signature::Signature::builtins(self.kernel.signature);
         if Some(id) == builtins.global(Known::MemoryCheckerHeap) && args.is_empty() {
             self.tick()?;
             let heap = eval::new_value(self.kernel, at)?;
@@ -1974,8 +1974,8 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
     /// that one has no field.
     fn only_ctor(
         &self,
-        type_con: Option<lus_core::ids::TypeConId>,
-    ) -> Option<lus_core::ids::CtorId> {
+        type_con: Option<lus_term::ids::TypeConId>,
+    ) -> Option<lus_term::ids::CtorId> {
         let decl = self.kernel.signature.type_con(type_con?)?;
         let &[only] = decl.ctors.as_slice() else {
             return None;
@@ -1986,7 +1986,7 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
 
     /// Whether a type former is declared `ghost` and has exactly one
     /// constructor, whatever its fields.
-    fn erased_one_ctor(&self, type_con: Option<lus_core::ids::TypeConId>) -> bool {
+    fn erased_one_ctor(&self, type_con: Option<lus_term::ids::TypeConId>) -> bool {
         type_con
             .and_then(|id| self.kernel.signature.type_con(id))
             .is_some_and(|decl| decl.class == Some(Class::Zero) && decl.ctors.len() == 1)
@@ -1999,10 +1999,10 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
     /// is a symbol of its own, and the run goes on in the only branch.
     fn token_fields(
         &mut self,
-        type_con: Option<lus_core::ids::TypeConId>,
+        type_con: Option<lus_term::ids::TypeConId>,
         scrutinee: &Value,
         at: Origin,
-    ) -> Result<Option<(lus_core::ids::CtorId, Vec<Value>)>, Refusal> {
+    ) -> Result<Option<(lus_term::ids::CtorId, Vec<Value>)>, Refusal> {
         let Some(decl) = type_con.and_then(|id| self.kernel.signature.type_con(id)) else {
             return Ok(None);
         };
@@ -2181,7 +2181,7 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
     /// more is a function, and has no part to read.
     fn ctor_parts(
         &mut self,
-        ctor: lus_core::ids::CtorId,
+        ctor: lus_term::ids::CtorId,
         args: &[Value],
     ) -> Result<Vec<(Value, Value)>, Refusal> {
         let store = self.kernel.store;

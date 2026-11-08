@@ -10,6 +10,7 @@ workspace = true
 
 [dependencies]
 lus_core = { workspace = true }
+lus_term = { workspace = true }
 num-bigint = { workspace = true }
 
 [dev-dependencies]

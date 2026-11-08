@@ -4,8 +4,8 @@
 //! thousand frames.
 
 use lus_core::check::count::{Count, Tree, Uses};
-use lus_core::error::{CoreError, MAX_DEPTH};
-use lus_core::ids::Origin;
+use lus_term::error::{CoreError, MAX_DEPTH};
+use lus_term::ids::Origin;
 
 #[test]
 fn a_path_nested_past_the_limit_is_too_deep_and_not_a_crash() {

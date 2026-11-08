@@ -16,17 +16,17 @@ use lus_backend::lower::erase::{Presence, Scope};
 use lus_backend::lower::instance::{Instances, main_of};
 use lus_backend::lower::{Instance, InstanceArg, LowerError};
 
-use lus_core::check::CheckInfo;
 use lus_core::eval::{Cx, eval};
-use lus_core::ids::{GlobalId, Name, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
 use lus_core::region::Region;
-use lus_core::signature::GlobalKind;
-use lus_core::term::{SortClass, Unfold, Written};
 use lus_core::testing::Prelude;
 use lus_core::value::{Env, Value};
 use lus_elab::files::{DiskFiles, Files, ReadError};
 use lus_elab::{collect, load, passes, top};
+use lus_term::check::CheckInfo;
+use lus_term::ids::{GlobalId, Name, Origin, TermId, TypeConId};
+use lus_term::signature::GlobalKind;
+use lus_term::term::{SortClass, Unfold, Written};
 use lus_testkit::{repo_root, with_big_stack};
 
 // ---- the library -------------------------------------------------------------

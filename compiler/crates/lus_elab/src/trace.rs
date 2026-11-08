@@ -16,13 +16,13 @@
 //! of the body's own value, never part of a function's type.
 
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
-use lus_core::error::CoreError;
-use lus_core::ids::{Lvl, Name, Origin, TermId};
-use lus_core::library::Known;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::region::Region;
-use lus_core::term::{BranchData, MatchData, Term, Written};
 use lus_core::value::{Elim, Env, Head, Spine, Value};
+use lus_term::error::CoreError;
+use lus_term::ids::{Lvl, Name, Origin, TermId};
+use lus_term::library::Known;
+use lus_term::term::{BranchData, MatchData, Term, Written};
 
 use lus_syntax::ast::{Expr, ExprId};
 
@@ -153,8 +153,8 @@ fn as_append<'r>(
         return Ok(None);
     }
     let (Some(item), Some(rest)) = (
-        env.lookup(lus_core::ids::Ix(2)),
-        env.lookup(lus_core::ids::Ix(0)),
+        env.lookup(lus_term::ids::Ix(2)),
+        env.lookup(lus_term::ids::Ix(0)),
     ) else {
         return Ok(None);
     };
@@ -165,10 +165,10 @@ fn as_append<'r>(
 /// The `match` a global's body is, under its binders.
 fn body_match<'r>(
     ctx: &Ctx<'_, 'r>,
-    global: lus_core::ids::GlobalId,
-) -> Option<lus_core::ids::MatchId> {
+    global: lus_term::ids::GlobalId,
+) -> Option<lus_term::ids::MatchId> {
     let store = ctx.cx().store();
-    lus_core::read_set::body(global);
+    lus_term::read_set::body(global);
     let body = ctx.cx().signature().global(global)?.body()?;
     let Some(Term::Lam(_, inner)) = store.term(body) else {
         return None;
@@ -398,7 +398,7 @@ fn layers_out<'r>(
     ctx: &mut Ctx<'_, 'r>,
     here: &mut At<'r>,
     chain: &mut Vec<(Name, TermId, TermId)>,
-    (append, cons): (lus_core::ids::GlobalId, lus_core::ids::CtorId),
+    (append, cons): (lus_term::ids::GlobalId, lus_term::ids::CtorId),
     (done, item): (&Value<'r>, &Value<'r>),
     layers: Vec<Layer<'r>>,
     (did, proof, bare): (&mut Value<'r>, &mut Option<TermId>, &mut bool),
@@ -561,7 +561,7 @@ fn bind_layer<'r>(
     ctx.cx_mut().set_name(here.depth, *did);
     here.depth = Lvl(here.depth.0 + 1);
     // The proof is the binding before the list.
-    *proof = Some(ctx.add(Term::Var(lus_core::ids::Ix(1)), here.origin));
+    *proof = Some(ctx.add(Term::Var(lus_term::ids::Ix(1)), here.origin));
     Ok(())
 }
 
@@ -631,7 +631,7 @@ fn cases<'r>(
             {
                 let ty = ctx.eval_in(&inside, hypothesis.ty)?;
                 let ty = named_term(ctx, level, &ty, QuoteMode::Folded)?;
-                written.push(lus_core::term::Binder { ty, ..*hypothesis });
+                written.push(lus_term::term::Binder { ty, ..*hypothesis });
             }
             let var = Value::var(level);
             inside = inside.push(ctx.cx().region(), var);
@@ -995,10 +995,10 @@ fn given_back<'r>(
         let tuple_ty = ctx.quote(want_result)?;
         let range = ctx.cx_mut().store_mut().add_terms(&terms);
         let tuple = ctx.add(Term::Tuple(tuple_ty, range), origin);
-        let bound = ctx.cx_mut().store_mut().add_let(lus_core::term::LetData {
+        let bound = ctx.cx_mut().store_mut().add_let(lus_term::term::LetData {
             name,
             ty: result_ty,
-            written: lus_core::term::Written::None,
+            written: lus_term::term::Written::None,
             value: call,
             body: tuple,
         });
@@ -1058,7 +1058,7 @@ fn list_of<'r>(ctx: &Ctx<'_, 'r>, item: &Value<'r>) -> Elab<'r, Value<'r>> {
 fn applied<'r>(
     ctx: &mut Ctx<'_, 'r>,
     at: &At<'r>,
-    global: lus_core::ids::GlobalId,
+    global: lus_term::ids::GlobalId,
     args: &[Value<'r>],
 ) -> Elab<'r, Value<'r>> {
     let head = ctx.add_mention(lus_core::make::Head::Global(global), at.origin);
@@ -1092,7 +1092,7 @@ fn lemma<'r>(
 fn call<'r>(
     ctx: &mut Ctx<'_, 'r>,
     at: &At<'r>,
-    global: lus_core::ids::GlobalId,
+    global: lus_term::ids::GlobalId,
     args: &[Value<'r>],
     proofs: &[TermId],
 ) -> Elab<'r, TermId> {
@@ -1217,7 +1217,7 @@ pub(crate) fn widen<'r>(
                 return Ok(None);
             }
             let ty = ctx.quote(&want_ty)?;
-            binders.push(lus_core::term::Binder { ty, ..*want_binder });
+            binders.push(lus_term::term::Binder { ty, ..*want_binder });
             let level = ctx.push_bound(None, want_binder.name, want_ty, None);
             vars.push(Value::var(level));
         }

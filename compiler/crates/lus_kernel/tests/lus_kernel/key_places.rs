@@ -13,12 +13,12 @@
 //! was wrong would give them: the binder `m` of one kind of function made a
 //! key.
 
-use lus_core::ids::{GlobalId, Ix, Name, Origin, TelescopeId, TermId};
-use lus_core::signature::Signature;
-use lus_core::store::TermStore;
-use lus_core::term::{Binder, PiClass, Term};
 use lus_elab::{DiskFiles, collect, load};
 use lus_kernel::Why;
+use lus_term::ids::{GlobalId, Ix, Name, Origin, TelescopeId, TermId};
+use lus_term::signature::Signature;
+use lus_term::store::TermStore;
+use lus_term::term::{Binder, PiClass, Term};
 
 /// The text of a name of the program.
 type Text<'a> = &'a dyn Fn(Name) -> String;
@@ -282,7 +282,7 @@ fn key_changed_in_self_calls(store: &mut TermStore, signature: &Signature, place
             {
                 calls.push((at, head, store.terms(args).to_vec()));
             }
-            let children = lus_core::children::children(store, signature, term)
+            let children = lus_term::children::children(store, signature, term)
                 .unwrap_or_else(|error| panic!("a term of the program: {error:?}"));
             todo.extend(
                 children

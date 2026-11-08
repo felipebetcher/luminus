@@ -32,14 +32,14 @@
 //! tests of its own.
 
 use lus_core::check::typing::type_of;
-use lus_core::error::CoreError;
-use lus_core::ids::{CtorId, GlobalId, MetaId, Origin, TermId};
-use lus_core::library::Known;
-use lus_core::term::Term;
 use lus_core::value::Value;
 use lus_diag::codes;
 use lus_syntax::ast::{BinOp, Branch, Expr, ExprId, NodeId, PatId, Stmt, StmtId};
 use lus_syntax::intern::Symbol;
+use lus_term::error::CoreError;
+use lus_term::ids::{CtorId, GlobalId, MetaId, Origin, TermId};
+use lus_term::library::Known;
+use lus_term::term::Term;
 
 use crate::ctx::{Ctx, Position};
 use crate::error::{Elab, ElabError, RuledOut};

@@ -5,10 +5,10 @@
 //! source, elaborated over the library of the repository, which declares
 //! the types of the table itself.
 
-use lus_core::ids::GlobalId;
 use lus_elab::files::{Files, ReadError};
 use lus_elab::{collect, load};
 use lus_kernel::Why;
+use lus_term::ids::GlobalId;
 use lus_testkit::memory_files::{self, MemoryFiles};
 
 const PRELUDE: &str = include_str!("../../../../../std/prelude.lus");

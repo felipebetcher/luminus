@@ -8,18 +8,18 @@
 //! tests that ask which place is found first make their `Fix` through the
 //! store, with an origin of their own.
 
-use lus_core::check::CheckInfo;
 use lus_core::check::ends::{fill_may_not_end, global_may_not_end};
 use lus_core::check::ends::{term_may_not_end, term_may_not_end_at};
-use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::Cx;
-use lus_core::ids::{GlobalId, Mark, Origin, TermId};
 use lus_core::meta::MetaStore;
 use lus_core::region::Region;
-use lus_core::signature::{GlobalKind, Signature};
-use lus_core::store::TermStore;
-use lus_core::term::{FixData, FixKind, Term, Unfold};
 use lus_core::testing::{Arm, Builder, Prelude};
+use lus_term::check::CheckInfo;
+use lus_term::error::{CoreError, MAX_DEPTH};
+use lus_term::ids::{GlobalId, Mark, Origin, TermId};
+use lus_term::signature::{GlobalKind, Signature};
+use lus_term::store::TermStore;
+use lus_term::term::{FixData, FixKind, Term, Unfold};
 
 /// The value, or a test that fails saying why.
 fn ok<T>(result: Result<T, CoreError>) -> T {

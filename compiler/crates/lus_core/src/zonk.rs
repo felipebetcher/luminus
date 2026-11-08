@@ -26,14 +26,15 @@
 //! later in the same definition, and the checks that follow read the stored
 //! terms.
 
-use crate::children::{Child, each_child, map_children};
 use crate::count;
-use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, eval_at};
-use crate::ids::{CtorId, DecidedId, FixId, Lvl, MetaId, TelescopeId, TermId, TypeConId};
 use crate::quote::{QuoteMode, quote_at};
-use crate::term::{Binder, DecidedData, Form, Range, Term};
+use crate::rebuild::map_children;
 use crate::value::{Closure, Elim, Env, FormValue, Head, Spine, UnfoldHead, Value};
+use lus_term::children::{Child, each_child};
+use lus_term::error::{CoreError, MAX_DEPTH};
+use lus_term::ids::{CtorId, DecidedId, FixId, Lvl, MetaId, TelescopeId, TermId, TypeConId};
+use lus_term::term::{Binder, DecidedData, Form, Range, Term};
 
 /// A copy of `term`, which stands under `depth` variables, with every solved
 /// metavariable replaced by its solution and nothing else changed.
@@ -171,11 +172,11 @@ fn zonk_decided<'r>(cx: &mut Cx<'r>, id: DecidedId, rec: u32) -> Result<DecidedI
     // goal, the locals and then the parameters.
     let mut certificate = data.certificate;
     if let Some(at) = data.certificate
-        && let Some(crate::store::Evidence::Term(proof)) = cx.store().evidence(at).cloned()
+        && let Some(lus_term::store::Evidence::Term(proof)) = cx.store().evidence(at).cloned()
     {
         let zonked = zonk_at(cx, proof_binders(cx, data.goal), proof, rec)?;
         if zonked != proof {
-            let evidence = crate::store::Evidence::Term(zonked);
+            let evidence = lus_term::store::Evidence::Term(zonked);
             certificate = Some(cx.store_mut().add_evidence(evidence));
         }
     }
@@ -571,7 +572,7 @@ fn unsolved_in_node<'r>(cx: &Cx<'r>, term: TermId, rec: u32) -> Option<MetaId> {
         Term::Decided(id) => {
             let data = cx.store().decided(id)?;
             let proof = match data.certificate.and_then(|id| cx.store().evidence(id)) {
-                Some(crate::store::Evidence::Term(proof)) => Some(*proof),
+                Some(lus_term::store::Evidence::Term(proof)) => Some(*proof),
                 _ => None,
             };
             unsolved_in_term(cx, data.goal, next)
@@ -601,7 +602,7 @@ fn unsolved_in_node<'r>(cx: &Cx<'r>, term: TermId, rec: u32) -> Option<MetaId> {
 /// build with debug assertions checks the summaries of the store with it.
 fn meta_walked(cx: &Cx, term: TermId) -> Option<bool> {
     let mut todo = vec![term];
-    let mut seen = crate::ids::IdSet::default();
+    let mut seen = lus_term::ids::IdSet::default();
     while let Some(at) = todo.pop() {
         if !seen.insert(at) {
             continue;
@@ -612,7 +613,7 @@ fn meta_walked(cx: &Cx, term: TermId) -> Option<bool> {
                 let data = cx.store().decided(id)?;
                 todo.push(data.goal);
                 todo.extend_from_slice(cx.store().terms(data.hypotheses));
-                if let Some(crate::store::Evidence::Term(proof)) =
+                if let Some(lus_term::store::Evidence::Term(proof)) =
                     data.certificate.and_then(|id| cx.store().evidence(id))
                 {
                     todo.push(*proof);
@@ -748,7 +749,7 @@ fn unsolved_in_closed_fix<'r>(cx: &Cx<'r>, id: FixId, env: &Env<'r>, rec: u32) -
 /// The first unsolved meta in what an environment holds, innermost first.
 fn unsolved_in_env<'r>(cx: &Cx<'r>, env: &Env<'r>, rec: u32) -> Option<MetaId> {
     (0..env.len())
-        .filter_map(|index| env.lookup(crate::ids::Ix(index)))
+        .filter_map(|index| env.lookup(lus_term::ids::Ix(index)))
         .find_map(|value| unsolved_in_value(cx, value, rec))
 }
 
@@ -793,8 +794,8 @@ fn unsolved_in_spine<'r>(cx: &Cx<'r>, spine: &Spine<'r>, rec: u32) -> Option<Met
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ids::Origin;
-    use crate::integer::IntegerType;
+    use lus_term::ids::Origin;
+    use lus_term::integer::IntegerType;
 
     #[test]
     fn a_term_the_store_does_not_hold_is_an_error_and_not_a_panic() {

@@ -3,16 +3,16 @@
 //! in tail position only, and the table of what may not end is closed under
 //! the rule of 2.8.
 
-use lus_core::ids::{Class, CtorId, GlobalId, Mark, TypeConId};
-use lus_core::signature::GlobalKind;
-use lus_core::term::{FixKind, Unfold, Written};
 use lus_kernel::Why;
+use lus_term::ids::{Class, CtorId, GlobalId, Mark, TypeConId};
+use lus_term::signature::GlobalKind;
+use lus_term::term::{FixKind, Unfold, Written};
 
 use crate::fixture::{Case, Fx, shift};
 
 /// `function f(free n: Natural) -> Natural { match n { zero => zero, successor(p) => tail } }`
 /// with the `successor` branch a test writes, under [n, f, p].
-fn recursive(fx: &mut Fx, succ_body: impl FnOnce(&mut Fx) -> lus_core::ids::TermId) -> GlobalId {
+fn recursive(fx: &mut Fx, succ_body: impl FnOnce(&mut Fx) -> lus_term::ids::TermId) -> GlobalId {
     let nat = fx.nat_ty();
     let n = fx.many("n", nat);
     let ty = fx.b.pi(&[n], nat);
@@ -103,7 +103,7 @@ fn another_function_passed_as_a_value_passes() {
 fn unbounded(
     fx: &mut Fx,
     mark_loop: bool,
-    body: impl FnOnce(&mut Fx) -> lus_core::ids::TermId,
+    body: impl FnOnce(&mut Fx) -> lus_term::ids::TermId,
 ) -> GlobalId {
     let nat = fx.nat_ty();
     let i = fx.many("i", nat);
@@ -893,7 +893,7 @@ fn record_written(broken: bool, nested: bool) -> (Case, GlobalId) {
     if nested {
         let at = named.index() as usize;
         info.holds_endless.resize(at + 1, 0);
-        info.holds_endless[at] = lus_core::check::HOLDS_ALL | lus_core::check::HOLDS_ENDING;
+        info.holds_endless[at] = lus_term::check::HOLDS_ALL | lus_term::check::HOLDS_ENDING;
     }
     (fx.case(info, k), named)
 }
@@ -948,7 +948,7 @@ fn an_erased_definition_that_is_a_record_holds_what_may_not_end() {
     set(&mut info.may_not_end, spin, true);
     let at = t.index() as usize;
     info.holds_endless.resize(at + 1, 0);
-    info.holds_endless[at] = lus_core::check::HOLDS_ALL | lus_core::check::HOLDS_ENDING;
+    info.holds_endless[at] = lus_term::check::HOLDS_ALL | lus_term::check::HOLDS_ENDING;
     fx.case(info, t).accepted();
 }
 
@@ -958,7 +958,7 @@ fn an_erased_definition_that_is_a_record_holds_what_may_not_end() {
 /// never ends: `loop l(free i: Natural = zero) -> Natural { l(i) }` against `function
 /// l(free n: Natural) -> Natural { match n { zero => zero, succ(p) => l(p) } }`, both
 /// started at `zero`.
-fn nat_loop(fx: &mut Fx, broken: bool) -> lus_core::ids::TermId {
+fn nat_loop(fx: &mut Fx, broken: bool) -> lus_term::ids::TermId {
     let nat = fx.nat_ty();
     let state = fx.many("i", nat);
     let zero = fx.ctor(fx.zero);
@@ -996,7 +996,7 @@ fn nat_loop(fx: &mut Fx, broken: bool) -> lus_core::ids::TermId {
 }
 
 /// `Equal(Natural, zero, loop)`, a type that holds the loop.
-fn equal_to_loop(fx: &mut Fx, broken: bool) -> lus_core::ids::TermId {
+fn equal_to_loop(fx: &mut Fx, broken: bool) -> lus_term::ids::TermId {
     let nat = fx.nat_ty();
     let zero = fx.ctor(fx.zero);
     let looped = nat_loop(fx, broken);

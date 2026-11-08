@@ -3,10 +3,10 @@
 //! form or such a `constant`. What the key's argument holds counts at the class
 //! of the key's type, since the callee uses its value where it uses the key.
 
-use lus_core::ids::{Class, CtorId, GlobalId, TermId, TypeConId};
-use lus_core::signature::GlobalKind;
-use lus_core::term::{Binder, Written};
 use lus_kernel::Why;
+use lus_term::ids::{Class, CtorId, GlobalId, TermId, TypeConId};
+use lus_term::signature::GlobalKind;
+use lus_term::term::{Binder, Written};
 
 use crate::fixture::{Case, Fx};
 

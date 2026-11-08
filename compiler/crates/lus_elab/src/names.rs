@@ -6,14 +6,14 @@
 //! constructor is written `.name` and is looked up in the expected or matched
 //! type only, with no look-through.
 
-use lus_core::ids::{CtorId, GlobalId, Lvl, Origin, TermId, TypeConId};
-use lus_core::term::Binder;
 use lus_core::value::Value;
 use lus_diag::codes::{self};
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::{Loc, Span};
 use lus_syntax::ast::{Arg, Expr, ExprId, FieldPat, Ident, Pat, PatId, Range};
 use lus_syntax::intern::Symbol;
+use lus_term::ids::{CtorId, GlobalId, Lvl, Origin, TermId, TypeConId};
+use lus_term::term::Binder;
 
 use crate::closest::closest;
 use crate::ctx::{Ctx, FromModule, LocalKind, Position};
@@ -158,12 +158,12 @@ fn open_type<'r>(
     origin: Origin,
 ) -> Elab<'r, Value<'r>> {
     let Some(decl) = ctx.cx().signature().type_con(type_con).cloned() else {
-        return Err(ElabError::Core(lus_core::error::CoreError::BadId));
+        return Err(ElabError::Core(lus_term::error::CoreError::BadId));
     };
     let mut binders: Vec<Binder> = Vec::new();
     for telescope in [decl.own_params, decl.own_indices] {
         let Some(found) = ctx.cx().store().telescope(telescope) else {
-            return Err(ElabError::Core(lus_core::error::CoreError::BadId));
+            return Err(ElabError::Core(lus_term::error::CoreError::BadId));
         };
         binders.extend_from_slice(found);
     }
@@ -420,7 +420,7 @@ pub fn global_named<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId) -> Option<GlobalId> {
 
 /// The inductive type that a name, or a path from a module, names, read as
 /// [`global_named`] reads a global.
-pub fn type_named<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId) -> Option<lus_core::ids::TypeConId> {
+pub fn type_named<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId) -> Option<lus_term::ids::TypeConId> {
     let item = match ctx.expr(expr) {
         Expr::Name(name) => {
             if ctx.lookup_local(name.sym).is_some() {

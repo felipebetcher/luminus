@@ -2,12 +2,12 @@
 //! 2.15): a function whose result is `constant U` runs in the checker with the
 //! checker's memory, and its call stands for the value form it gives.
 
-use lus_core::ids::TermId;
 use lus_core::print::print_term;
-use lus_core::term::Term;
 use lus_diag::diagnostic::Diagnostic;
 use lus_elab::files::{DiskFiles, Files, ReadError};
 use lus_elab::{collect, load, passes, top};
+use lus_term::ids::TermId;
+use lus_term::term::Term;
 
 /// The disk with one file that is not on it, so that the silent
 /// `import prelude` finds `std/prelude.lus` and nothing of `std/` is

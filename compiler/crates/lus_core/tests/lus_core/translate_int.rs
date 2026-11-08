@@ -12,19 +12,19 @@
 //! is written with such unknowns.
 
 use lus_core::arith::goal::{Head, Order, goal_head};
-use lus_core::arith::linear::{BigInt, Linear, Unknown};
-use lus_core::arith::problem::Guarded;
-use lus_core::arith::rational::Rational;
 use lus_core::arith::translate::{Kind, Translated, translate};
-use lus_core::error::CoreError;
 use lus_core::eval::{Cx, eval};
-use lus_core::ids::{CtorId, GlobalId, Lvl, Mark, TermId, TypeConId};
-use lus_core::integer::Width;
 use lus_core::level::LevelGraph;
-use lus_core::library::{Found, Known};
 use lus_core::region::Region;
 use lus_core::testing::Prelude;
 use lus_core::value::{Env, Value};
+use lus_term::arith::linear::{BigInt, Linear, Unknown};
+use lus_term::arith::problem::Guarded;
+use lus_term::arith::rational::Rational;
+use lus_term::error::CoreError;
+use lus_term::ids::{CtorId, GlobalId, Lvl, Mark, TermId, TypeConId};
+use lus_term::integer::Width;
+use lus_term::library::{Found, Known};
 
 // ---- the fixture ------------------------------------------------------------
 

@@ -22,27 +22,28 @@ use forms::{
     E, Fm, HERE, Local, Param, Point, Proof, Resource, TwoCells, block, call, cell, cut, end,
     field, frame, ghost, half, here, lit, mend, of, plain, tuple, tuple_ty, v, whole,
 };
-use lus_core::arith::certificate::{Certificate, EndAt, FactRef, check as checker_check};
-use lus_core::arith::problem::Problem;
+use lus_core::arith::certificate::check as checker_check;
 use lus_core::arith::translate::translate;
-use lus_core::check::CheckInfo;
 use lus_core::check::action::fill_actions;
 use lus_core::check::erased::{NoSize, check_group};
 use lus_core::check::nosize::SizeReason;
 use lus_core::check::typing::{Locals, type_of};
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
-use lus_core::error::CoreError;
 use lus_core::eval::{Cx, eval};
-use lus_core::ids::{GlobalId, Lvl, Origin, TermId};
 use lus_core::level::LevelGraph;
-use lus_core::library::Known;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::region::Region;
-use lus_core::term::{Binder, PiClass, SortClass, Term, Written};
 use lus_core::testing::Scope;
 use lus_core::value::{Env, Value};
 use lus_decide::omega::{Decision, decide};
 use lus_kernel::{Refusal, Why};
+use lus_term::arith::certificate::{Certificate, EndAt, FactRef};
+use lus_term::arith::problem::Problem;
+use lus_term::check::CheckInfo;
+use lus_term::error::CoreError;
+use lus_term::ids::{GlobalId, Lvl, Origin, TermId};
+use lus_term::library::Known;
+use lus_term::term::{Binder, PiClass, SortClass, Term, Written};
 
 // ---- the two checkers side by side ----------------------------------------------
 
@@ -84,8 +85,15 @@ fn checker_says_with(fm: &mut Fm, id: GlobalId, marks: Marks) -> Result<(), Stri
         let no_size: &NoSize<'_, '_> = &|_, _, _, _, _| Ok(None::<SizeReason>);
         for global in (0..cx.signature().global_count()).map(GlobalId::new) {
             fill_actions(cx, &[global]).map_err(|error| format!("{error:?}"))?;
-            let counted = check_group(cx, levels, &mut info, &[global], no_size)
-                .map_err(|error| format!("{error:?}"))?;
+            let counted = check_group(
+                cx,
+                levels,
+                &mut info,
+                &mut lus_core::check::order::Orders::default(),
+                &[global],
+                no_size,
+            )
+            .map_err(|error| format!("{error:?}"))?;
             for (counted, errors) in counted {
                 if counted == id && !errors.is_empty() {
                     let codes: Vec<u16> = errors.iter().map(|error| error.code.number()).collect();
@@ -1465,7 +1473,7 @@ fn a_refusal_of_the_fixture_carries_its_reason() {
     // of `u64`, with that reason.
     let mut fm = Fm::new();
     let word = fm.c.u64;
-    fm.set_kind(word, lus_core::check::Kind::Runs);
+    fm.set_kind(word, lus_term::check::Kind::Runs);
     let refusals = fm.run().expect_err("the kernel refuses the table");
     let said: Vec<(GlobalId, Why)> = refusals.iter().map(|r| (r.global, r.why)).collect();
     assert_eq!(said, vec![(word, Why::Erased)]);
@@ -1478,6 +1486,6 @@ fn a_refusal_of_the_fixture_is_not_read_as_a_refusal_with_no_reason() {
     // reasons: a refusal of a declaration it stands on is said as that.
     let (mut fm, id) = forms::local(Local::Kept);
     let word = fm.c.u64;
-    fm.set_kind(word, lus_core::check::Kind::Runs);
+    fm.set_kind(word, lus_term::check::Kind::Runs);
     let _ = kernel_says(&fm, id);
 }

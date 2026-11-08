@@ -13,17 +13,17 @@
 //! mention no unknown: the elaboration that found it is undone before the
 //! move is written.
 
-use lus_core::arith::rational::Rational;
 use lus_core::check::tokens::{CutPiece, Refused};
 use lus_core::class::Class4;
-use lus_core::error::CoreError;
-use lus_core::ids::{CtorId, GlobalId, Lvl, Name, Origin, TermId};
-use lus_core::library::Known;
 use lus_core::nat::BigUint;
-use lus_core::term::{Form, Term, Written};
 use lus_core::value::{Closure, Former, Head, Lazy, UnfoldHead, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
+use lus_term::arith::rational::Rational;
+use lus_term::error::CoreError;
+use lus_term::ids::{CtorId, GlobalId, Lvl, Name, Origin, TermId};
+use lus_term::library::Known;
+use lus_term::term::{Form, Term, Written};
 
 use crate::address::{Step, Through, call_of, written, written_step};
 use crate::call::{Binders, Entry, apply_binders};
@@ -2792,9 +2792,9 @@ pub fn rest_of<'r>(
 pub struct Parted {
     /// `split_part`, `split_allocation`, `split_stake`, `split_device` or
     /// `split_seen`, when it is declared.
-    split: Option<lus_core::ids::GlobalId>,
+    split: Option<lus_term::ids::GlobalId>,
     /// The join that goes with it.
-    join: Option<lus_core::ids::GlobalId>,
+    join: Option<lus_term::ids::GlobalId>,
     /// The two, as a message names what took a token.
     names: (&'static str, &'static str),
     /// The binder of the split that takes the token.
@@ -3309,7 +3309,7 @@ fn one_token<'r>(
     ctx: &mut Ctx<'_, 'r>,
     made: &Move<'r>,
     token: &Token,
-    (global, name): (Option<lus_core::ids::GlobalId>, &str),
+    (global, name): (Option<lus_term::ids::GlobalId>, &str),
     entries: &[(&str, TermId, Value<'r>)],
     expected: &Value<'r>,
     body: Rest<'_, 'r>,
@@ -3941,7 +3941,7 @@ fn with_fact<'r>(
     let here = ctx.locals_len();
     let name = ctx.no_name();
     let ty_term = ctx.quote(&ty)?;
-    ctx.push_bound(None, name, ty, Some(lus_core::ids::Mark::Erased));
+    ctx.push_bound(None, name, ty, Some(lus_term::ids::Mark::Erased));
     // A fact with no name is listed by where it was stated.
     let at = ctx.loc(origin);
     ctx.set_anonymous(crate::hypotheses::Anonymous::Statement(at));
@@ -3962,7 +3962,7 @@ fn with_fact<'r>(
 /// order, and its type: a law of addresses, or the length of a content.
 fn stated<'r>(
     ctx: &mut Ctx<'_, 'r>,
-    global: Option<lus_core::ids::GlobalId>,
+    global: Option<lus_term::ids::GlobalId>,
     args: &[Value<'r>],
     origin: Origin,
 ) -> Elab<'r, (TermId, Value<'r>)> {
@@ -3976,7 +3976,7 @@ fn stated<'r>(
 /// The same, on arguments that are terms already.
 fn stated_terms<'r>(
     ctx: &mut Ctx<'_, 'r>,
-    global: Option<lus_core::ids::GlobalId>,
+    global: Option<lus_term::ids::GlobalId>,
     terms: &[TermId],
     origin: Origin,
 ) -> Elab<'r, (TermId, Value<'r>)> {
@@ -4664,8 +4664,8 @@ fn recount_token<'r>(
         lus_core::quote::QuoteMode::Folded,
     )?;
     let telescope = ctx.cx_mut().store_mut().add_telescope(&[
-        lus_core::term::Binder::new(names[0], nat_term, Written::None, false),
-        lus_core::term::Binder::new(names[1], long_term, Written::None, false),
+        lus_term::term::Binder::new(names[0], nat_term, Written::None, false),
+        lus_term::term::Binder::new(names[1], long_term, Written::None, false),
     ]);
     let tuple = ctx.add(Term::TupleTy(telescope, None), origin);
     let tuple_ty = ctx.eval(tuple)?;
@@ -4692,8 +4692,8 @@ fn recount_token<'r>(
         lus_core::quote::QuoteMode::Folded,
     )?;
     let both = ctx.cx_mut().store_mut().add_telescope(&[
-        lus_core::term::Binder::new(names[0], counts, Written::None, false),
-        lus_core::term::Binder::new(names[1], unit, Written::None, false),
+        lus_term::term::Binder::new(names[0], counts, Written::None, false),
+        lus_term::term::Binder::new(names[1], unit, Written::None, false),
     ]);
     let both = ctx.add(Term::TupleTy(both, None), origin);
     let one = ctx.add_mention(lus_core::make::Head::Ctor(one), origin);
@@ -5722,7 +5722,7 @@ fn cell_as_array<'r>(
 fn folded_call<'r>(
     ctx: &Ctx<'_, 'r>,
     value: &Value<'r>,
-) -> Elab<'r, Option<(lus_core::ids::GlobalId, Vec<Value<'r>>)>> {
+) -> Elab<'r, Option<(lus_term::ids::GlobalId, Vec<Value<'r>>)>> {
     let folded = lus_core::eval::force_at_with(ctx.cx(), *value, 0, lus_core::eval::Unfolding::No)?;
     let (id, spine) = match &folded {
         Value::Rigid(Head::Global(id, ..), spine) => (*id, spine),
@@ -6262,7 +6262,7 @@ fn same_cell<'r>(
     let nat_term = ctx.quote(&nat_ty)?;
     let before = ctx.locals_len();
     let name = ctx.no_name();
-    let level = ctx.push_bound(None, name, nat_ty, Some(lus_core::ids::Mark::Erased));
+    let level = ctx.push_bound(None, name, nat_ty, Some(lus_term::ids::Mark::Erased));
     let body = applied(ctx, at_cell, vec![*elem, *cells, *base, Value::var(level)])
         .and_then(|value| ctx.quote(&value));
     ctx.truncate_locals(before);
@@ -6270,7 +6270,7 @@ fn same_cell<'r>(
     let telescope = ctx
         .cx_mut()
         .store_mut()
-        .add_telescope(&[lus_core::term::Binder::new(
+        .add_telescope(&[lus_term::term::Binder::new(
             name,
             nat_term,
             Written::None,
@@ -6295,7 +6295,7 @@ fn same_cell<'r>(
 /// `raw` of `value_at(raw)`.
 fn address_under<'r>(
     ctx: &Ctx<'_, 'r>,
-    global: Option<lus_core::ids::GlobalId>,
+    global: Option<lus_term::ids::GlobalId>,
     at: &Value<'r>,
 ) -> Elab<'r, Option<(Value<'r>, Value<'r>)>> {
     Ok(match call_of(ctx, at)? {
@@ -7113,7 +7113,7 @@ fn value_of_its_bytes<'r>(
     // function (item: T) { .Initialized(item) }
     let before = ctx.locals_len();
     let name = ctx.no_name();
-    let level = ctx.push_bound(None, name, *cell, Some(lus_core::ids::Mark::Erased));
+    let level = ctx.push_bound(None, name, *cell, Some(lus_term::ids::Mark::Erased));
     let full = lus_core::make::ctor_value(
         ctx.cx(),
         init,
@@ -7125,7 +7125,7 @@ fn value_of_its_bytes<'r>(
     let telescope = ctx
         .cx_mut()
         .store_mut()
-        .add_telescope(&[lus_core::term::Binder::new(
+        .add_telescope(&[lus_term::term::Binder::new(
             name,
             cell_term,
             Written::None,

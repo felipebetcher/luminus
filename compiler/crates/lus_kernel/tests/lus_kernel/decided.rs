@@ -7,10 +7,10 @@
 //! same every time. A problem the procedure solves has no certificate and is
 //! only counted.
 
-use lus_core::arith::linear::{BigInt, Linear, Unknown};
-use lus_core::arith::problem::Problem;
 use lus_decide::omega::{Decision, decide};
 use lus_kernel::arith::{Checked, check_certificate};
+use lus_term::arith::linear::{BigInt, Linear, Unknown};
+use lus_term::arith::problem::Problem;
 
 /// How many certificates the test reads.
 const CERTIFICATES: usize = 400;

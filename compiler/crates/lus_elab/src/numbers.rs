@@ -16,15 +16,16 @@
 //! operator reads so anyway. The definition is still checked as the name
 //! says, which is what the operator makes, so one run reports every one.
 
-use lus_core::error::CoreError;
-use lus_core::ids::{Origin, TermId};
-use lus_core::integer::Sign;
-use lus_core::library::{Known, OPERATORS, OperandsOf, TRAIT_OPERATORS, operator_known};
-use lus_core::term::Term;
+use lus_core::operators::{OPERATORS, OperandsOf, TRAIT_OPERATORS, operator_known};
 use lus_core::value::Value;
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_syntax::ast::{Arg, BinOp, Expr, ExprId, Under};
+use lus_term::error::CoreError;
+use lus_term::ids::{Origin, TermId};
+use lus_term::integer::Sign;
+use lus_term::library::Known;
+use lus_term::term::Term;
 
 use crate::call::{Entry, Matched};
 use crate::ctx::Ctx;
@@ -280,7 +281,7 @@ pub fn expects_no_machine<'r>(ctx: &mut Ctx<'_, 'r>, expected: &Value<'r>) -> El
 /// `crate::hoist::once`.
 pub fn written_no_machine<'r>(ctx: &mut Ctx<'_, 'r>, declared: ExprId) -> Elab<'r, bool> {
     let mut own = declared;
-    for _ in 0..lus_core::error::MAX_DEPTH {
+    for _ in 0..lus_term::error::MAX_DEPTH {
         match ctx.expr(own) {
             Expr::Marked { inner, .. } => own = inner,
             Expr::Type => return Ok(true),
@@ -349,7 +350,7 @@ pub fn number_arguments<'r>(
                 let at = binders
                     .iter()
                     .skip(next)
-                    .position(|binder| binder.role == lus_core::term::Role::Positional)
+                    .position(|binder| binder.role == lus_term::term::Role::Positional)
                     .map(|found| found.saturating_add(next));
                 if let Some(at) = at {
                     next = at.saturating_add(1);
@@ -591,7 +592,7 @@ fn constructor_name<'r>(
     expr: ExprId,
     rec: u32,
 ) -> Option<lus_syntax::intern::Symbol> {
-    if rec >= lus_core::error::MAX_DEPTH {
+    if rec >= lus_term::error::MAX_DEPTH {
         return None;
     }
     match ctx.expr(expr) {
@@ -754,7 +755,7 @@ fn meet<'r>(ctx: &mut Ctx<'_, 'r>, operands: &[Operand<'r>; 2]) -> Elab<'r, Opti
     }
     if let [(_, one), (_, other)] = words.as_slice() {
         let same = |ctx: &mut Ctx<'_, 'r>| -> Elab<'r, bool> {
-            let keys = |ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>| -> Elab<'r, Option<(Option<Sign>, Option<lus_core::integer::Width>)>> {
+            let keys = |ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>| -> Elab<'r, Option<(Option<Sign>, Option<lus_term::integer::Width>)>> {
                 let Some((sign, width)) = lus_core::integer::keys_at(ctx.cx(), ty, 0)? else {
                     return Ok(None);
                 };
@@ -1019,7 +1020,7 @@ fn as_number<'r>(
             };
             let head = ctx.add_mention(lus_core::make::Head::Ctor(ctor), origin);
             let args = ctx.cx_mut().store_mut().add_terms(&[term]);
-            ctx.add(lus_core::term::Term::App(head, args), origin)
+            ctx.add(lus_term::term::Term::App(head, args), origin)
         }
         Some((term, found)) => {
             let origin = ctx.origin_of_expr(operand.expr);
@@ -1214,7 +1215,7 @@ fn generic_claim<'r>(
 /// arithmetic and blocks that only group, and whether one is negative.
 /// `None` where a leaf is no literal.
 fn literal_leaves<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId, rec: u32) -> Option<bool> {
-    if rec >= lus_core::error::MAX_DEPTH {
+    if rec >= lus_term::error::MAX_DEPTH {
         return None;
     }
     match ctx.expr(expr) {
@@ -1238,7 +1239,7 @@ fn literal_leaves<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId, rec: u32) -> Option<bool>
 /// Whether an operand is a literal of a number, through blocks that only
 /// group: digits, `-` and digits, or `m/n` of two digits.
 fn is_literal<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId, rec: u32) -> bool {
-    if rec >= lus_core::error::MAX_DEPTH {
+    if rec >= lus_term::error::MAX_DEPTH {
         return false;
     }
     match ctx.expr(expr) {
@@ -1459,7 +1460,7 @@ fn pointee_of<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<Valu
 
 /// What an operand is, read off its text, through blocks that only group.
 fn shape<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId, rec: u32) -> Shape {
-    if rec >= lus_core::error::MAX_DEPTH {
+    if rec >= lus_term::error::MAX_DEPTH {
         return Shape::Typed;
     }
     let next = rec.saturating_add(1);
@@ -1526,7 +1527,7 @@ fn operand_text<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId, op: BinOp, right: bool) -> 
 /// `constant`: written as an operand it would take the operator into its result
 /// type, so it is grouped.
 fn is_function<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId, rec: u32) -> bool {
-    if rec >= lus_core::error::MAX_DEPTH {
+    if rec >= lus_term::error::MAX_DEPTH {
         return false;
     }
     match ctx.expr(expr) {
@@ -1739,8 +1740,8 @@ fn operator_of<'r>(ctx: &mut Ctx<'_, 'r>, fun: TermId) -> Option<(Known, BinOp)>
 /// former applied to the parameters, under a lambda where it has some.
 fn former_of<'r>(
     ctx: &Ctx<'_, 'r>,
-    global: lus_core::ids::GlobalId,
-) -> Option<lus_core::ids::TypeConId> {
+    global: lus_term::ids::GlobalId,
+) -> Option<lus_term::ids::TypeConId> {
     let store = ctx.cx().store();
     let mut body = ctx.cx().signature().global(global)?.body()?;
     if let Some(Term::Lam(_, inner)) = store.term(body) {
@@ -2068,7 +2069,7 @@ fn spelled_instance<'r>(
 /// `crate::decide::form`, once the proposition is checked.
 pub(crate) fn spelled_decide<'r>(ctx: &mut Ctx<'_, 'r>, call: ExprId, arg: ExprId) {
     let mut own = arg;
-    for _ in 0..lus_core::error::MAX_DEPTH {
+    for _ in 0..lus_term::error::MAX_DEPTH {
         match ctx.expr(own) {
             Expr::Block {
                 stmts,
@@ -2137,9 +2138,9 @@ pub(crate) fn is_operation<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId) -> bool {
 /// `crate::lambda::unapplied`.
 pub(crate) fn own_definition<'r>(
     ctx: &mut Ctx<'_, 'r>,
-    global: lus_core::ids::GlobalId,
+    global: lus_term::ids::GlobalId,
     expected: &Value<'r>,
-) -> Elab<'r, Option<lus_core::ids::GlobalId>> {
+) -> Elab<'r, Option<lus_term::ids::GlobalId>> {
     let builtins = *ctx.cx().signature().builtins();
     let Some(op) = TRAIT_OPERATORS
         .into_iter()
@@ -2214,7 +2215,7 @@ pub(crate) fn spelled_lambda<'r>(
         return Ok(());
     };
     let mut own = body;
-    for _ in 0..lus_core::error::MAX_DEPTH {
+    for _ in 0..lus_term::error::MAX_DEPTH {
         match ctx.expr(own) {
             Expr::Block {
                 stmts,
@@ -2278,7 +2279,7 @@ pub(crate) fn spelled_lambda<'r>(
     Ok(())
 }
 /// The sign and the width of a fixed integer, each `None` where it is not known.
-type Keys = (Option<Sign>, Option<lus_core::integer::Width>);
+type Keys = (Option<Sign>, Option<lus_term::integer::Width>);
 
 /// The number two or more arguments meet in where they go to binders of one
 /// type that is still an unknown, by the rule of mixed operands (`lang.md`

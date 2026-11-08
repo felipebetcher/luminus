@@ -32,14 +32,14 @@
 use std::rc::Rc;
 
 use lus_core::class::Class4;
-use lus_core::error::CoreError;
-use lus_core::ids::{CtorId, GlobalId, Lvl, MetaId, Name, Origin, TermId, TypeConId};
-use lus_core::library::Known;
-use lus_core::term::{Binder, Role, Term, Written};
 use lus_core::value::{Elim, Head, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::Loc;
+use lus_term::error::CoreError;
+use lus_term::ids::{CtorId, GlobalId, Lvl, MetaId, Name, Origin, TermId, TypeConId};
+use lus_term::library::Known;
+use lus_term::term::{Binder, Role, Term, Written};
 
 use crate::call::{Binders, match_tuple};
 use crate::ctx::{By, Ctx, LocalKind, Position, TokenUse};
@@ -2005,7 +2005,7 @@ fn walk<'r>(
     out: &mut Scan<'r>,
     above: &mut Vec<Value<'r>>,
 ) -> Elab<'r, ()> {
-    if above.len() >= lus_core::error::MAX_DEPTH as usize {
+    if above.len() >= lus_term::error::MAX_DEPTH as usize {
         out.cut = true;
         return Ok(());
     }
@@ -3479,7 +3479,7 @@ fn stopped_trace<'r>(
     };
     let store = ctx.cx_mut().store_mut();
     let branches = store.add_branches(&[]);
-    let id = store.add_match(lus_core::term::MatchData {
+    let id = store.add_match(lus_term::term::MatchData {
         scrutinee,
         type_con: Some(stopped.1),
         motive_name,
@@ -3518,7 +3518,7 @@ fn stopped_answers<'r>(
         let motive_name = ctx.no_name();
         let store = ctx.cx_mut().store_mut();
         let branches = store.add_branches(&[]);
-        let id = store.add_match(lus_core::term::MatchData {
+        let id = store.add_match(lus_term::term::MatchData {
             scrutinee,
             type_con: Some(exited),
             motive_name,
@@ -3735,7 +3735,7 @@ fn build<'r>(
 /// What a request is built as.
 enum Plan<'r> {
     /// A tuple of this type.
-    Tuple(lus_core::value::Closure<'r>, Option<lus_core::ids::Class>),
+    Tuple(lus_core::value::Closure<'r>, Option<lus_term::ids::Class>),
     /// The one constructor that fits.
     Ctor(CtorId),
 }
@@ -4006,7 +4006,7 @@ fn compared_too_deep<'r>(error: ElabError<'r>) -> ElabError<'r> {
              checker, an address of more than {} steps or a term deeper than {}, and \
              stopped: a limit of the compiler",
             crate::path::MAX_PATH,
-            lus_core::error::MAX_DEPTH,
+            lus_term::error::MAX_DEPTH,
         ),
     )
 }

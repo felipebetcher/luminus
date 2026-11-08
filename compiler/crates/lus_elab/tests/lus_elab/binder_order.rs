@@ -4,8 +4,8 @@
 
 use std::collections::BTreeMap;
 
-use lus_core::ids::Lvl;
 use lus_elab::holes::binder_order;
+use lus_term::ids::Lvl;
 
 fn order(mentions: &[(u32, &[u32])]) -> Option<Vec<u32>> {
     let map: BTreeMap<Lvl, Vec<Lvl>> = mentions

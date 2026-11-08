@@ -5,10 +5,10 @@
 //! two classes apart. A `match` on a quotient whose type is no claim holds a
 //! proof that its one branch gives one value for two related values.
 
-use lus_core::ids::{CtorId, Lvl, Origin, TypeConId};
-use lus_core::library::Known;
-use lus_core::store::Terms;
-use lus_core::term::MatchData;
+use lus_term::ids::{CtorId, Lvl, Origin, TypeConId};
+use lus_term::library::Known;
+use lus_term::store::Terms;
+use lus_term::term::MatchData;
 
 use crate::eval::{apply, binder_type, binders, eval, open, whnf};
 use crate::typing::{Context, Local, type_of};
@@ -52,7 +52,7 @@ pub(crate) fn is_class<S: Terms>(kernel: &Kernel<'_, S>, id: CtorId) -> bool {
 ///
 /// # Mirrors
 ///
-/// [`lus_core::quotient::obligation`], what the checker says a match on a
+/// `lus_core::quotient::obligation`, what the checker says a match on a
 /// quotient owes.
 ///
 /// # Called by

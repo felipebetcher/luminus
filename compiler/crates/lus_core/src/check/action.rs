@@ -46,18 +46,18 @@ use super::count::held_in;
 use super::erased::erased_by_type;
 use super::function_type::{Reading, Step};
 use super::typing::{Locals, field_type_at};
-use crate::children::{branch_fields, children, running_parts};
 use crate::class::{self, Class4, class_of};
-use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::may_be_given_code;
 use crate::eval::project_at;
 use crate::eval::{Code, Cx, code_given_written, eval_at, force_at, gives_a_new_value};
-use crate::ids::{Class, FixId, GlobalId, Lvl, Name, Origin, TermId};
 use crate::region::Region;
-use crate::signature::{GlobalKind, Signature};
-use crate::store::TermStore;
-use crate::term::{FixKind, PiClass, Range, Term, Written};
 use crate::value::{Closure, Env, Value};
+use lus_term::children::{branch_fields, children, running_parts};
+use lus_term::error::{CoreError, MAX_DEPTH};
+use lus_term::ids::{Class, FixId, GlobalId, Lvl, Name, Origin, TermId};
+use lus_term::signature::{GlobalKind, Signature};
+use lus_term::store::TermStore;
+use lus_term::term::{FixKind, PiClass, Range, Term, Written};
 
 // ---- the table ---------------------------------------------------------------
 
@@ -153,7 +153,7 @@ pub fn fill_actions<'r>(cx: &mut Cx<'r>, group: &[GlobalId]) -> Result<(), CoreE
 /// `lus_elab::function::open_signature_of`.
 pub fn called_through<'r>(
     cx: &Cx<'r>,
-    telescope: crate::ids::TelescopeId,
+    telescope: lus_term::ids::TelescopeId,
     result: TermId,
 ) -> Result<Vec<bool>, CoreError> {
     let binders = cx
@@ -512,7 +512,8 @@ pub(crate) fn erased_part<'r>(cx: &Cx<'r>, node: Term, at: usize) -> Result<bool
                 // for the next call of the same global.
                 Term::Global(id, ..) => {
                     if cx.signature().erased_binders(id).is_none() {
-                        let (found, reads) = crate::read_set::capture(|| erased_arguments(cx, id));
+                        let (found, reads) =
+                            lus_term::read_set::capture(|| erased_arguments(cx, id));
                         cx.signature().keep_erased_binders(id, found?, reads);
                     }
                     let flags = cx.signature().erased_binders(id).unwrap_or_default();
@@ -770,7 +771,7 @@ fn typed_telescope<'r>(
     cx: &Cx<'r>,
     env: &Env<'r>,
     types: &Env<'r>,
-    telescope: crate::ids::TelescopeId,
+    telescope: lus_term::ids::TelescopeId,
     rec: u32,
 ) -> Result<(Env<'r>, Env<'r>), CoreError> {
     let binders = cx
@@ -795,7 +796,7 @@ fn branch_typed<'r>(
     cx: &Cx<'r>,
     env: &Env<'r>,
     scrutinee: TermId,
-    ctor: Option<crate::ids::CtorId>,
+    ctor: Option<lus_term::ids::CtorId>,
     rec: u32,
 ) -> Result<Env<'r>, CoreError> {
     let value = force_at(cx, eval_at(cx, env, scrutinee, rec)?, rec)?;
@@ -1122,7 +1123,7 @@ impl<'r> Scan<'_, 'r> {
     /// variable of the type it is declared.
     fn under_typed(
         &mut self,
-        binders: &[crate::term::Binder],
+        binders: &[lus_term::term::Binder],
         body: TermId,
         rec: u32,
     ) -> Result<Option<NoTerm>, CoreError> {

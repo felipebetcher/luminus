@@ -6,12 +6,12 @@
 //! a `List(Content(T))` is asked is `contents` of it: [`coercion`] says
 //! which, and the two terms are built here.
 
-use lus_core::error::CoreError;
 use lus_core::eval::Unfolding;
-use lus_core::ids::{GlobalId, Name, Origin, TermId};
-use lus_core::library::Known;
-use lus_core::term::{Binder, Term};
 use lus_core::value::{Elim, Env, Head, UnfoldHead, Value};
+use lus_term::error::CoreError;
+use lus_term::ids::{GlobalId, Name, Origin, TermId};
+use lus_term::library::Known;
+use lus_term::term::{Binder, Term};
 
 use crate::ctx::Ctx;
 use crate::error::{Elab, ElabError};
@@ -217,7 +217,7 @@ fn named<'r>(
     value: &Value<'r>,
     depth: u32,
 ) -> Elab<'r, Option<Value<'r>>> {
-    if depth >= lus_core::error::MAX_DEPTH {
+    if depth >= lus_term::error::MAX_DEPTH {
         return Err(ElabError::Core(CoreError::TooDeep));
     }
     let deeper = depth.saturating_add(1);
@@ -434,7 +434,7 @@ const MAX_ITEMS: usize = 1 << 16;
 fn named_record<'r>(
     ctx: &mut Ctx<'_, 'r>,
     way: Way,
-    former: lus_core::ids::TypeConId,
+    former: lus_term::ids::TypeConId,
     args: &[Value<'r>],
     value: &Value<'r>,
     depth: u32,

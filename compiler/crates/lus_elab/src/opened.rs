@@ -18,14 +18,14 @@
 //! the type at other parameters: `ArrayList(T, n)` comes back as `ArrayList(T, m)` when
 //! the length was replaced.
 
-use lus_core::error::CoreError;
 use lus_core::eval::project;
-use lus_core::ids::{Lvl, Name, Origin, TelescopeId, TermId, TypeConId};
-use lus_core::term::{Binder, LetData, Term, Written};
 use lus_core::value::{Args, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_syntax::ast::{Ident, StmtId};
+use lus_term::error::CoreError;
+use lus_term::ids::{Lvl, Name, Origin, TelescopeId, TermId, TypeConId};
+use lus_term::term::{Binder, LetData, Term, Written};
 
 use crate::closest::closest;
 use crate::ctx::{Ctx, Opened, OpenedField, Position};

@@ -14,12 +14,12 @@
 //! The list functions and their equations are declared with no body, so the
 //! length of a call of one computes to nothing.
 
-use lus_core::ids::{CtorId, GlobalId, TermId, TypeConId};
-use lus_core::library::Found;
-use lus_core::library::Known;
-use lus_core::signature::GlobalKind;
-use lus_core::term::{Form, PiClass, Written};
 use lus_kernel::Why;
+use lus_term::ids::{CtorId, GlobalId, TermId, TypeConId};
+use lus_term::library::Found;
+use lus_term::library::Known;
+use lus_term::signature::GlobalKind;
+use lus_term::term::{Form, PiClass, Written};
 
 use super::cells::Mem;
 use crate::fixture::Case;
@@ -300,7 +300,7 @@ impl Lists {
             .declare(name, ty, None, GlobalKind::Extern, erased)
     }
 
-    fn binders(&mut self, types: &[X]) -> (Vec<lus_core::term::Binder>, u32) {
+    fn binders(&mut self, types: &[X]) -> (Vec<lus_term::term::Binder>, u32) {
         let mut binders = Vec::with_capacity(types.len());
         let mut depth = 0u32;
         for ty in types {

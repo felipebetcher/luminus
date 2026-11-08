@@ -17,9 +17,9 @@
 
 use std::collections::BTreeMap;
 
-use lus_core::ids::{CtorId, DecidedId, GlobalId, LevelId, TypeConId};
-use lus_core::read_set::Table;
 use lus_image::hash::Hash;
+use lus_term::ids::{CtorId, DecidedId, GlobalId, LevelId, TypeConId};
+use lus_term::read_set::Table;
 
 use crate::items::ItemRef;
 use crate::session::ModuleId;
@@ -707,7 +707,7 @@ pub(crate) fn first_broken(
             },
             Rec::Table { table, .. } => format!("{rec:?}, now {:?}", answers.table(table)),
             Rec::Builtin { at, .. } => {
-                let known = lus_core::library::Known::ALL.get(at as usize);
+                let known = lus_term::library::Known::ALL.get(at as usize);
                 format!("{rec:?} ({known:?}), now {:?}", answers.builtin(at))
             }
             _ => format!("{rec:?}"),

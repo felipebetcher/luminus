@@ -5,9 +5,7 @@
 //! quotes into the term store.
 
 use lus_core::conv::Step;
-use lus_core::error::CoreError;
 use lus_core::eval::{Unfolding, force_at_with};
-use lus_core::ids::{Lvl, MetaId, Name, Origin, TermId};
 use lus_core::print::{Hooks, InferredMarks, PrintOptions, WrittenAs, print_open_pair};
 use lus_core::print::{print_open_term_hooked, print_open_term_in};
 use lus_core::quote::{QuoteMode, printed_calls, quote};
@@ -15,6 +13,8 @@ use lus_core::value::Value;
 use lus_diag::codes::{self, Code};
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::Loc;
+use lus_term::error::CoreError;
+use lus_term::ids::{Lvl, MetaId, Name, Origin, TermId};
 
 use crate::ctx::Ctx;
 use crate::items::ItemRef;
@@ -581,7 +581,7 @@ impl<'r> Ctx<'_, 'r> {
         };
         // A variable alone writes only the entries inside it, which is
         // cheaper than finding a context that is kept.
-        if let Some(lus_core::term::Term::Var(_)) = self.cx().store().term(term) {
+        if let Some(lus_term::term::Term::Var(_)) = self.cx().store().term(term) {
             return print_open_term_hooked(
                 self.cx().store(),
                 self.cx().signature(),

@@ -7,22 +7,23 @@
 //! are one proof whatever their ids (`lang.md` 3.1).
 
 use lus_core::check::ends::term_may_not_end;
+use lus_core::check::positivity;
 use lus_core::check::recursion::check_term;
 use lus_core::check::typing::{Locals, type_of};
-use lus_core::check::{CheckInfo, positivity};
 use lus_core::conv::{Conv, ConvAt, ConvMode, NoSolving, convert};
-use lus_core::error::CoreError;
 use lus_core::eval::{Cx, eval, force};
-use lus_core::ids::{DecidedId, Lvl, Mark, MetaId, Origin, TermId, TypeConId};
-use lus_core::integer::IntegerType;
 use lus_core::level::LevelGraph;
 use lus_core::meta::{MetaMode, MetaStore};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::region::Region;
-use lus_core::term::{SortClass, Term};
 use lus_core::testing::{Builder, Prelude};
 use lus_core::value::{Env, Head, Value};
 use lus_core::zonk::{has_unsolved_meta, zonk};
+use lus_term::check::CheckInfo;
+use lus_term::error::CoreError;
+use lus_term::ids::{DecidedId, Lvl, Mark, MetaId, Origin, TermId, TypeConId};
+use lus_term::integer::IntegerType;
+use lus_term::term::{SortClass, Term};
 
 /// The value, or a test that fails saying why.
 fn ok<T>(result: Result<T, CoreError>) -> T {

@@ -12,10 +12,10 @@ use crate::elab_lib;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use lus_core::ids::GlobalId;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_elab::session::ModuleId;
 use lus_elab::{DiskFiles, collect, load, passes, top};
+use lus_term::ids::GlobalId;
 use lus_testkit::{repo_root, snapshot, with_big_stack};
 
 /// What one run left: what each phase reported, and what the passes inferred.
@@ -306,7 +306,7 @@ fn lines_of(
         .iter()
         .map(|(start, name, global)| {
             let at = global.index() as usize;
-            let erased = run.check_info().erased.get(at) == Some(&lus_core::check::Kind::Erased);
+            let erased = run.check_info().erased.get(at) == Some(&lus_term::check::Kind::Erased);
             let word = match erased {
                 true => "erased",
                 false => "not erased",

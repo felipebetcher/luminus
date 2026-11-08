@@ -9,14 +9,14 @@
 //! the lambda keep the names and the roles of the type's, so that a call
 //! through it is written as a call through the type.
 
-use lus_core::error::CoreError;
-use lus_core::ids::{Origin, TelescopeId, TermId};
-use lus_core::term::{Binder, PiClass, Role, Term};
 use lus_core::value::{Closure, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::Loc;
 use lus_syntax::ast::{ExprId, FieldPat, Ident, Pat, PatId, Range};
+use lus_term::error::CoreError;
+use lus_term::ids::{Origin, TelescopeId, TermId};
+use lus_term::term::{Binder, PiClass, Role, Term};
 
 use crate::ctx::Ctx;
 use crate::error::{Elab, ElabError};
@@ -190,7 +190,7 @@ pub fn unapplied<'r>(
 /// [`unapplied`], `crate::numbers::spelled_lambda`.
 pub(crate) fn unapplied_global<'r>(
     ctx: &mut Ctx<'_, 'r>,
-    (global, name): (lus_core::ids::GlobalId, &str),
+    (global, name): (lus_term::ids::GlobalId, &str),
     expected: &Value<'r>,
     origin: Origin,
 ) -> Elab<'r, Option<TermId>> {
@@ -293,7 +293,7 @@ fn in_lambda_body<'s, 'r, T>(
 /// them as the body.
 fn eta<'r>(
     ctx: &mut Ctx<'_, 'r>,
-    (global, name): (lus_core::ids::GlobalId, &str),
+    (global, name): (lus_term::ids::GlobalId, &str),
     closure: &Closure<'r>,
     list: &[Binder],
     (written, own_list): (&[Binder], &[Binder]),

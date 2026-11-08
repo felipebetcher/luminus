@@ -4,12 +4,12 @@
 //!
 //! Each case is built twice, once with the rule broken and once kept.
 
-use lus_core::ids::{Class, GlobalId, TermId, TypeConId};
-use lus_core::library::Found;
-use lus_core::library::Known;
-use lus_core::signature::GlobalKind;
-use lus_core::term::{Binder, SortClass, Written};
 use lus_kernel::Why;
+use lus_term::ids::{Class, GlobalId, TermId, TypeConId};
+use lus_term::library::Found;
+use lus_term::library::Known;
+use lus_term::signature::GlobalKind;
+use lus_term::term::{Binder, SortClass, Written};
 
 use crate::fixture::{Case, Fx};
 
@@ -17,7 +17,7 @@ use crate::fixture::{Case, Fx};
 /// memory terms are read against.
 pub(crate) struct Mem {
     pub(crate) fx: Fx,
-    pub(crate) uninit: lus_core::ids::CtorId,
+    pub(crate) uninit: lus_term::ids::CtorId,
     pub(crate) content: TypeConId,
     pub(crate) list: TypeConId,
     pub(crate) unit_ty: TypeConId,
@@ -43,7 +43,7 @@ impl Mem {
 
         // replicate: function (T: Type, count: Natural, item: T) -> List(T)
         let sort = fx.sort();
-        let t = fx.b.implicit(lus_core::ids::Mark::Erased, "T", sort);
+        let t = fx.b.implicit(lus_term::ids::Mark::Erased, "T", sort);
         let nat = fx.nat_ty();
         let count = fx.many("count", nat);
         let item_ty = fx.var(1);

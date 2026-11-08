@@ -43,15 +43,15 @@
 use crate::class::{Class4, Locals, class_of};
 use crate::conv::{ConvAt, ConvMode, NoSolving, convert_at};
 use crate::count;
-use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, Unfolding, apply, eval_at, force_at, force_at_with};
-use crate::ids::{Lvl, Name, Origin, TypeConId};
 use crate::integer::{Integer, integer_at};
 use crate::level::LevelGraph;
-use crate::library::Known;
 use crate::nat::BigUint;
-use crate::term::{Binder, Written};
 use crate::value::{Elim, Env, Head, Spine, Value};
+use lus_term::error::{CoreError, MAX_DEPTH};
+use lus_term::ids::{Lvl, Name, Origin, TypeConId};
+use lus_term::library::Known;
+use lus_term::term::{Binder, Written};
 
 /// The most runs a layout or a list of bytes is read as. A type or a list
 /// past it is not decided.

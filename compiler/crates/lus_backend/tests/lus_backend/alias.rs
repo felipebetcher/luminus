@@ -5,9 +5,9 @@
 use std::collections::BTreeMap;
 
 use lus_core::check::alias::{Table, Told};
-use lus_core::ids::GlobalId;
 use lus_elab::files::{DiskFiles, Files, ReadError};
 use lus_elab::{collect, load, passes, top};
+use lus_term::ids::GlobalId;
 use lus_testkit::{repo_root, with_big_stack};
 
 /// The disk, and one more file in memory at a path of its own.

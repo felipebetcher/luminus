@@ -3,17 +3,17 @@
 
 use crate::fixture;
 use fixture::Fx;
-use lus_core::ids::{Class, CtorId, GlobalId, Lvl, Mark, TermId, TypeConId};
-use lus_core::library::Found;
-use lus_core::library::Known;
-use lus_core::signature::GlobalKind;
-use lus_core::term::{SortClass, Unfold};
 use lus_kernel::conv::conv;
 use lus_kernel::eval::eval;
 use lus_kernel::size::no_byte;
 use lus_kernel::typing::Context;
 use lus_kernel::value::Env;
 use lus_kernel::{Kernel, Refusal};
+use lus_term::ids::{Class, CtorId, GlobalId, Lvl, Mark, TermId, TypeConId};
+use lus_term::library::Found;
+use lus_term::library::Known;
+use lus_term::signature::GlobalKind;
+use lus_term::term::{SortClass, Unfold};
 
 /// The fixture and the declarations of `memory.lus` and the prelude that the
 /// memory terms are read against.

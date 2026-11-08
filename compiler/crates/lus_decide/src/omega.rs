@@ -48,13 +48,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Deref;
 use std::rc::Rc;
 
-use lus_core::arith::certificate::{Certificate, EndAt, FactRef, check};
+use lus_core::arith::certificate::check;
 use lus_core::arith::int::Int;
-use lus_core::arith::linear::{BigInt, Linear, Unknown};
-use lus_core::arith::problem::{Problem, Sort};
-use lus_core::arith::rational::Rational;
-use lus_core::error::MAX_DEPTH;
 use lus_core::nat::BigUint;
+use lus_term::arith::certificate::{Certificate, EndAt, FactRef};
+use lus_term::arith::linear::{BigInt, Linear, Unknown};
+use lus_term::arith::problem::{Problem, Sort};
+use lus_term::arith::rational::Rational;
+use lus_term::error::MAX_DEPTH;
 
 use crate::fourier;
 use crate::model::{Elimination, reconstruct};

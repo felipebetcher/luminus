@@ -41,16 +41,17 @@ use super::nosize::{SizeReason, is_hypothesis};
 use super::order;
 use super::typing::Locals;
 use super::usage::{UsageError, captures_in_erased, check_global};
-use super::{CheckCode, CheckError, CheckInfo, Datum, Kind};
+use super::{CheckCode, CheckError, Datum};
 use crate::class::{self, Class4, class_of, known_class_of};
-use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, eval_at, force_at};
-use crate::ids::{Class, GlobalId, Lvl, Mark, Name, Origin, TermId};
 use crate::level::LevelGraph;
-use crate::library::Known;
-use crate::signature::GlobalKind;
-use crate::term::{PiClass, Written};
 use crate::value::{Env, Value};
+use lus_term::check::{CheckInfo, Kind};
+use lus_term::error::{CoreError, MAX_DEPTH};
+use lus_term::ids::{Class, GlobalId, Lvl, Mark, Name, Origin, TermId};
+use lus_term::library::Known;
+use lus_term::signature::GlobalKind;
+use lus_term::term::{PiClass, Written};
 
 /// Whether a type has no size (`lang.md` 3.3), asked of a value that stands
 /// under that many variables, with the type of each hypothesis in scope. The
@@ -158,7 +159,7 @@ enum ByType {
 ///
 /// Writes the kind of every member before it counts any body, so a member
 /// of a cycle reads the kind of another by its type alone. Only grows
-/// `info.orders`.
+/// `orders`, the memo of the orders pass across groups.
 ///
 /// # Called by
 ///
@@ -167,6 +168,7 @@ pub fn check_group<'r>(
     cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     info: &mut CheckInfo,
+    orders: &mut order::Orders,
     group: &[GlobalId],
     no_size: &NoSize<'_, 'r>,
 ) -> Result<Vec<(GlobalId, Vec<CheckError>)>, CoreError> {
@@ -311,7 +313,7 @@ pub fn check_group<'r>(
         }
         // The orders its body gives atomic instructions (`lang.md` 4.10).
         if member.body.is_some() {
-            errors.extend(order::check_global(cx, &mut info.orders, member.id)?);
+            errors.extend(order::check_global(cx, orders, member.id)?);
         }
         reported.push((member.id, errors));
     }

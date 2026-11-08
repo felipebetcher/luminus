@@ -16,18 +16,12 @@
 //! checker refusing that form. Every answer where the two differ is a
 //! finding, and any finding fails the test.
 
-use lus_core::check::CheckInfo;
 use lus_core::check::typing::{Locals, type_of as core_type_of};
 use lus_core::conv::{Conv, ConvAt, ConvMode, NoSolving, convert};
-use lus_core::error::CoreError;
 use lus_core::eval::{Cx, eval as core_eval};
-use lus_core::ids::{Class, CtorId, GlobalId, Lvl, Mark, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
-use lus_core::library::{Found, Known};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::region::Region;
-use lus_core::signature::GlobalKind;
-use lus_core::term::{FixKind, PiClass, SOME_VALUE, SortClass, Term, Unfold, Written};
 use lus_core::testing::{Arm, Builder, Prelude};
 use lus_core::value::{Env as CoreEnv, Value as CoreValue};
 use lus_kernel::conv::conv;
@@ -35,6 +29,12 @@ use lus_kernel::eval::{eval, whnf};
 use lus_kernel::typing::{Context, Local, type_of};
 use lus_kernel::value::{Env, Value};
 use lus_kernel::{Kernel, Refusal, Why};
+use lus_term::check::CheckInfo;
+use lus_term::error::CoreError;
+use lus_term::ids::{Class, CtorId, GlobalId, Lvl, Mark, Origin, TermId, TypeConId};
+use lus_term::library::{Found, Known};
+use lus_term::signature::GlobalKind;
+use lus_term::term::{FixKind, PiClass, SOME_VALUE, SortClass, Term, Unfold, Written};
 
 // ---- the two checkers side by side -------------------------------------------
 
@@ -57,12 +57,12 @@ struct Run<'r> {
 fn answers(cx: &Cx, add: GlobalId) -> CheckInfo {
     let count = cx.signature().global_count() as usize;
     let mut info = CheckInfo {
-        erased: vec![lus_core::check::Kind::Runs; count],
+        erased: vec![lus_term::check::Kind::Runs; count],
         may_not_end: vec![false; count],
         ..CheckInfo::default()
     };
     if let Some(entry) = info.erased.get_mut(add.index() as usize) {
-        *entry = lus_core::check::Kind::Erased;
+        *entry = lus_term::check::Kind::Erased;
     }
     info
 }
@@ -118,7 +118,7 @@ impl<'r> Run<'r> {
         let ix = self.scope.len() as u32 - 1 - level;
         self.cx
             .store_mut()
-            .add(Term::Var(lus_core::ids::Ix(ix)), Origin::CHECKER)
+            .add(Term::Var(lus_term::ids::Ix(ix)), Origin::CHECKER)
     }
 
     /// Where the two disagree on the type of `term`, if they do.
@@ -359,7 +359,7 @@ fn typing(findings: &mut Findings) {
         let bad = run
             .cx
             .store_mut()
-            .add(Term::Var(lus_core::ids::Ix(5)), Origin::CHECKER);
+            .add(Term::Var(lus_term::ids::Ix(5)), Origin::CHECKER);
         findings.note("a_variable_out_of_scope", run.typed(bad));
         let lost = run
             .cx
@@ -1188,7 +1188,7 @@ fn usage_refuses(
     use lus_core::check::usage::check_global;
     let mut refuses = false;
     for id in globals {
-        if info.erased.get(id.index() as usize) == Some(&lus_core::check::Kind::Erased) {
+        if info.erased.get(id.index() as usize) == Some(&lus_term::check::Kind::Erased) {
             continue;
         }
         let errors = check_global(cx, levels, info, *id).unwrap_or_else(|error| panic!("{error}"));
@@ -1291,8 +1291,8 @@ fn passes(findings: &mut Findings) {
         let mut cx = p.b.take_cx(&region);
         let mut info = answers(&cx, add);
         info.erased[e.index() as usize] = match erased {
-            true => lus_core::check::Kind::Erased,
-            false => lus_core::check::Kind::Runs,
+            true => lus_term::check::Kind::Erased,
+            false => lus_term::check::Kind::Runs,
         };
         let core_refuses = usage_refuses(&mut cx, &mut levels, &mut info, &[f]);
         refused_by_both(findings, case, &cx, &info, &[add, e, f], core_refuses, &p.b);
@@ -1372,7 +1372,7 @@ fn passes(findings: &mut Findings) {
         let mut info = acting(&mut cx, add, &globals);
         for id in [holds, same] {
             if let Some(entry) = info.erased.get_mut(id.index() as usize) {
-                *entry = lus_core::check::Kind::Erased;
+                *entry = lus_term::check::Kind::Erased;
             }
         }
         let core_refuses =
@@ -1418,7 +1418,7 @@ fn passes(findings: &mut Findings) {
         let errors = lus_core::check::recursion::check_globals(&mut cx, &mut levels, &[f])
             .unwrap_or_else(|error| panic!("{error}"));
         let mut info = answers(&cx, p.add);
-        info.erased[f.index() as usize] = lus_core::check::Kind::Erased;
+        info.erased[f.index() as usize] = lus_term::check::Kind::Erased;
         refused_by_both(
             findings,
             case,
@@ -1490,7 +1490,7 @@ fn passes(findings: &mut Findings) {
         let region = Region::new();
         let cx = p.b.take_cx(&region);
         let mut info = answers(&cx, p.add);
-        info.erased[g.index() as usize] = lus_core::check::Kind::Erased;
+        info.erased[g.index() as usize] = lus_term::check::Kind::Erased;
         let mut errors = lus_core::check::positivity::check(&cx, &[p.nat], &mut info)
             .unwrap_or_else(|error| panic!("{error}"));
         errors.extend(

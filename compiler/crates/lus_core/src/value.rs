@@ -29,15 +29,15 @@ use std::cell::{Cell, OnceCell};
 use std::fmt;
 
 use crate::count;
-use crate::error::CoreError;
 use crate::eval::{self, Cx, DefStamp};
-use crate::ids::{Class, CtorId, DecidedId, FixId, GlobalId, Ix, LetId, LevelId, Lvl, MatchId};
-use crate::ids::{MetaId, Name, StrId, TelescopeId, TermId, TypeConId};
-use crate::integer::IntegerType;
 use crate::meta::ScopeId;
 use crate::nat::BigUint;
 use crate::region::{Ref, Region, Thin};
-use crate::term::{PiClass, SortClass};
+use lus_term::error::CoreError;
+use lus_term::ids::{Class, CtorId, DecidedId, FixId, GlobalId, Ix, LetId, LevelId, Lvl, MatchId};
+use lus_term::ids::{MetaId, Name, StrId, TelescopeId, TermId, TypeConId};
+use lus_term::integer::IntegerType;
+use lus_term::term::{PiClass, SortClass};
 
 /// What a term evaluates to. A value is in weak head normal form only after
 /// `force`: `Unfold`, a solved `Flex` and a defined variable are
@@ -1575,8 +1575,8 @@ impl<'r> Lazy<'r> {
         }
         let before = cx.def_reads();
         // A run that reads the value later, in another run of
-        // `crate::read_set`, reads what the work read.
-        let (value, reads) = crate::read_set::capture(|| self.run(cx, depth));
+        // `lus_term::read_set`, reads what the work read.
+        let (value, reads) = lus_term::read_set::capture(|| self.run(cx, depth));
         let value = value?;
         let reads = match reads {
             Some(reads) if reads.is_empty() => READ_NOTHING,
@@ -1642,7 +1642,7 @@ impl<'r> Lazy<'r> {
             // fills the cell and `new` gives the work.
             Work::Ready => Err(CoreError::Malformed),
             Work::Global(id, body, levels) => {
-                crate::read_set::body(*id);
+                lus_term::read_set::body(*id);
                 let env = eval::levels_env(cx, *id, *levels);
                 let value = eval::eval_at(cx, &env, *body, depth)?;
                 crate::named::named_constant(cx, *id, value, depth)
@@ -1688,14 +1688,14 @@ impl<'r> Lazy<'r> {
     /// [`Lazy::get`], [`crate::eval::force_at`].
     pub fn peek(&self, cx: &Cx<'r>) -> Option<Value<'r>> {
         if let Work::Global(id, ..) = &self.glued.work {
-            crate::read_set::body(*id);
+            lus_term::read_set::body(*id);
         }
         let cell = &self.glued.cell;
         let cache = cell.get()?;
         // The reads the work made are noted again in each run that reads the
-        // value, once: `crate::read_set` keeps what it noted lately. A value
+        // value, once: `lus_term::read_set` keeps what it noted lately. A value
         // whose reads are not known is computed again where they are noted.
-        if crate::read_set::on()
+        if lus_term::read_set::on()
             && cache.reads != READ_NOTHING
             && !cx.replay_lazy_reads(cache.reads)
         {

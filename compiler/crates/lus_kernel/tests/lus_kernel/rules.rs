@@ -7,9 +7,9 @@
 //! accepts, with the proof of the lemma changed in its terms as a checker
 //! that was wrong would give it.
 
-use lus_core::signature::Signature;
-use lus_core::store::TermStore;
-use lus_core::term::Term;
+use lus_term::signature::Signature;
+use lus_term::store::TermStore;
+use lus_term::term::Term;
 
 use super::lengths_given::{Find, kernel_says};
 
@@ -43,7 +43,7 @@ fn proved_by_d(store: &mut TermStore, signature: &mut Signature, find: Find) {
             assert!(store.overwrite_shared(term, Term::Global(d, written), origin));
             changed = true;
         }
-        let children = lus_core::children::children(store, signature, node).unwrap_or_default();
+        let children = lus_term::children::children(store, signature, node).unwrap_or_default();
         walk.extend(children.into_iter().map(|child| child.term));
     }
     assert!(changed, "`l` calls `given`");

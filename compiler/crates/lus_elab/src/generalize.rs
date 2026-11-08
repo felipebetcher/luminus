@@ -9,12 +9,12 @@
 
 use std::collections::BTreeSet;
 
-use lus_core::error::CoreError;
-use lus_core::ids::{GlobalId, LevelId, Origin, TermId, TypeConId};
 use lus_core::instance::Skip;
-use lus_core::signature::GlobalKind;
-use lus_core::term::{SortClass, Term};
 use lus_core::value::{Env, Value};
+use lus_term::error::CoreError;
+use lus_term::ids::{GlobalId, LevelId, Origin, TermId, TypeConId};
+use lus_term::signature::GlobalKind;
+use lus_term::term::{SortClass, Term};
 
 use crate::ctx::Ctx;
 use crate::error::Elab;
@@ -246,8 +246,8 @@ fn minimize<'r>(
     ctx: &mut Ctx<'_, 'r>,
     window: Window,
     global: GlobalId,
-    decl: lus_core::signature::GlobalDecl,
-) -> Elab<'r, Option<lus_core::signature::GlobalDecl>> {
+    decl: lus_term::signature::GlobalDecl,
+) -> Elab<'r, Option<lus_term::signature::GlobalDecl>> {
     let Some(body) = decl.body() else {
         return Ok(None);
     };
@@ -362,9 +362,9 @@ fn minimize_external<'r>(ctx: &mut Ctx<'_, 'r>, window: Window, global: GlobalId
 /// its binders.
 fn rename_telescope<'r>(
     ctx: &mut Ctx<'_, 'r>,
-    telescope: lus_core::ids::TelescopeId,
+    telescope: lus_term::ids::TelescopeId,
     renamed: &std::collections::BTreeMap<LevelId, LevelId>,
-) -> Elab<'r, lus_core::ids::TelescopeId> {
+) -> Elab<'r, lus_term::ids::TelescopeId> {
     let binders = ctx
         .cx()
         .store()
@@ -374,7 +374,7 @@ fn rename_telescope<'r>(
     let mut out = Vec::with_capacity(binders.len());
     for binder in binders {
         let ty = lus_core::instance::rename(ctx.cx_mut(), binder.ty, renamed)?;
-        out.push(lus_core::term::Binder { ty, ..binder });
+        out.push(lus_term::term::Binder { ty, ..binder });
     }
     Ok(ctx.cx_mut().store_mut().add_telescope(&out))
 }
@@ -694,7 +694,7 @@ fn read_global<'r>(
     global: GlobalId,
     (typed_roots, body): (&[TermId], &[TermId]),
     held: BTreeSet<LevelId>,
-) -> Elab<'r, Option<lus_core::instance::Scheme>> {
+) -> Elab<'r, Option<lus_term::instance::Scheme>> {
     let typed = typed_roots;
     let lowest = ctx.levels().lowest();
     let made = |level: LevelId| {
@@ -806,7 +806,7 @@ pub fn mention<'r>(
         .cloned()
     else {
         let ty = crate::expr::global_type(ctx, global)?;
-        let term = Term::Global(global, lus_core::term::Range::empty());
+        let term = Term::Global(global, lus_term::term::Range::empty());
         return Ok((ctx.add(term, origin), ty));
     };
     let ty = ctx

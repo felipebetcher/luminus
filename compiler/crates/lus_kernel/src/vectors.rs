@@ -9,12 +9,12 @@
 //! As a value the call is one too, as `from_bits(p, n)` is beside its field
 //! `x`.
 
-use lus_core::ids::{CtorId, GlobalId, TermId};
-use lus_core::integer::{IntegerType, Sign, Width};
-use lus_core::library::Known;
-use lus_core::signature::Builtins;
-use lus_core::store::Terms;
-use lus_core::term::Term;
+use lus_term::ids::{CtorId, GlobalId, TermId};
+use lus_term::integer::{IntegerType, Sign, Width};
+use lus_term::library::Known;
+use lus_term::signature::Builtins;
+use lus_term::store::Terms;
+use lus_term::term::Term;
 
 use crate::eval::whnf;
 use crate::integers::{keys_type, literal};

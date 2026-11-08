@@ -5,11 +5,11 @@
 //! fits the type it stands on. The runtime data of every test is `u64`. The
 //! tests of tokens, at the end, stand on the fixture of the four classes.
 
-use lus_core::check::Kind;
-use lus_core::ids::{Class, GlobalId, Mark, TermId};
-use lus_core::signature::GlobalKind;
-use lus_core::term::{Binder, FixKind, PiClass, SortClass, Term, Unfold, Written};
 use lus_kernel::Why;
+use lus_term::check::Kind;
+use lus_term::ids::{Class, GlobalId, Mark, TermId};
+use lus_term::signature::GlobalKind;
+use lus_term::term::{Binder, FixKind, PiClass, SortClass, Term, Unfold, Written};
 
 use crate::fixture::{Case, Fx};
 use crate::tokens::Tk;

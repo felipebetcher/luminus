@@ -5,12 +5,12 @@
 //! holds, and its access is whole and says that content. The access is a
 //! token `main` holds (`held`).
 
-use lus_core::ids::Origin;
-use lus_core::ids::{GlobalId, Lvl, TermId};
-use lus_core::library::Known;
-use lus_core::signature::GlobalKind;
-use lus_core::store::Terms;
-use lus_core::term::Term;
+use lus_term::ids::Origin;
+use lus_term::ids::{GlobalId, Lvl, TermId};
+use lus_term::library::Known;
+use lus_term::signature::GlobalKind;
+use lus_term::store::Terms;
+use lus_term::term::Term;
 
 use crate::conv::conv;
 use crate::eval::{eval, whnf};
@@ -37,7 +37,7 @@ use crate::{Kernel, Refusal, Why};
 ///
 /// # Mirrors
 ///
-/// [`lus_core::check::closed::is_static_address`], the address inside static
+/// `lus_core::check::closed::is_static_address`, the address inside static
 /// memory of `lang.md` 2.15.
 ///
 /// # Called by
@@ -60,13 +60,13 @@ pub fn is_address_form<S: Terms>(
             Ok(points_to(kernel, id)?.is_some())
         }
         Some(Term::Form(form)) => match store.form(form) {
-            Some(lus_core::term::Form::ConstantRef(_) | lus_core::term::Form::ValueRef(..)) => {
+            Some(lus_term::term::Form::ConstantRef(_) | lus_term::term::Form::ValueRef(..)) => {
                 Ok(true)
             }
             // The field of a constructor in a cell is at a constant offset
             // too, whatever the cell holds (`lang.md` 2.10).
             Some(
-                lus_core::term::Form::Field(record, ..) | lus_core::term::Form::Arm(record, ..),
+                lus_term::term::Form::Field(record, ..) | lus_term::term::Form::Arm(record, ..),
             ) => is_address_form(kernel, record),
             _ => Ok(false),
         },
@@ -115,7 +115,7 @@ pub fn is_address_form<S: Terms>(
 ///
 /// # Mirrors
 ///
-/// [`lus_core::check::closed::is_static_address_value`], the address inside static
+/// `lus_core::check::closed::is_static_address_value`, the address inside static
 /// memory of `lang.md` 2.15.
 ///
 /// # Called by

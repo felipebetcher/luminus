@@ -7,17 +7,17 @@
 
 use crate::forms;
 use forms::{E, Fm, Local, block, call, cell, field, ghost, lit, of, plain, tuple, v, whole};
-use lus_core::ids::{CtorId, GlobalId, TermId};
-use lus_core::integer::IntegerType;
-use lus_core::library::{Found, Known};
-use lus_core::store::Evidence;
-use lus_core::term::{PiClass, SortClass, Written};
 use lus_core::testing::Scope;
 use lus_kernel::Kernel;
 use lus_kernel::eval::{eval, whnf};
 use lus_kernel::strict::{self, Outcome, Stuck};
 use lus_kernel::typing::Context;
 use lus_kernel::value::{Elim, Env, Value, ValueKind};
+use lus_term::ids::{CtorId, GlobalId, TermId};
+use lus_term::integer::IntegerType;
+use lus_term::library::{Found, Known};
+use lus_term::store::Evidence;
+use lus_term::term::{PiClass, SortClass, Written};
 
 #[test]
 fn the_address_of_a_field_in_the_program_is_the_address_of_its_cell() {
@@ -632,7 +632,7 @@ fn a_read_of_a_record_whose_field_moved_out_stops_the_run() {
 fn rows_of(fm: &Fm) -> CtorId {
     let signature = &fm.c.b.signature;
     let found = (0..signature.type_con_count())
-        .map(lus_core::ids::TypeConId::new)
+        .map(lus_term::ids::TypeConId::new)
         .filter_map(|id| signature.type_con(id))
         .find(|decl| fm.c.b.text(decl.name) == "Rows");
     match found.map(|decl| decl.ctors.as_slice()) {
@@ -645,7 +645,7 @@ fn rows_of(fm: &Fm) -> CtorId {
 
 /// What the strict evaluator of `constant` gives for a call of the function
 /// `id` of no binder, which gives a `u64` (`lang.md` 2.15).
-fn computed(fm: &mut Fm, id: lus_core::ids::GlobalId) -> Result<Option<u64>, lus_kernel::Why> {
+fn computed(fm: &mut Fm, id: lus_term::ids::GlobalId) -> Result<Option<u64>, lus_kernel::Why> {
     use lus_kernel::strict::{self, Outcome};
     use lus_kernel::value::{Env, ValueKind};
     let mut scope = lus_core::testing::Scope::new();
@@ -764,7 +764,7 @@ fn a_local_cell_written_and_read_is_computed_by_const() {
 ///     r.got.x
 /// };
 /// ```
-fn fielded() -> (Fm, lus_core::ids::GlobalId) {
+fn fielded() -> (Fm, lus_term::ids::GlobalId) {
     let mut fm = Fm::new();
     let u = fm.u64();
     let ty = E::Con(fm.point);
@@ -863,7 +863,7 @@ fn a_view_of_a_cell_as_another_type_is_stuck_in_const() {
         "retype",
         &[plain("at", fm.ref_of(u.clone()))],
         fm.ref_of(u.clone()),
-        lus_core::term::PiClass::Computed,
+        lus_term::term::PiClass::Computed,
     );
     let bindings = [
         ("x", fm.cell_ty(u.clone()), forms::cell(u.clone())),

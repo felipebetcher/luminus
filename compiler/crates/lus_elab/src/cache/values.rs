@@ -12,12 +12,12 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use lus_core::check::closed::Table;
-use lus_core::ids::{CtorId, GlobalId, LevelId, Name, TypeConId};
-use lus_core::library::{Found, Known};
-use lus_core::read_set;
-use lus_core::signature::Visible;
-use lus_core::store::portable::{Export, Outside};
 use lus_image::hash::{Hash, Hasher};
+use lus_term::ids::{CtorId, GlobalId, LevelId, Name, TypeConId};
+use lus_term::library::{Found, Known};
+use lus_term::read_set;
+use lus_term::signature::Visible;
+use lus_term::store::portable::{Export, Outside};
 
 use super::slots::{Answers, Entity, EntityKind, Of, Value};
 use super::{Kind, State};
@@ -32,7 +32,7 @@ pub(crate) struct Run<'c, 's, 'r> {
     pub(crate) closed: Option<&'c mut Table>,
     pub(crate) state: &'c State,
     /// The tables of the passes, where a read of them may be checked.
-    pub(crate) info: Option<&'c lus_core::check::CheckInfo>,
+    pub(crate) info: Option<&'c lus_term::check::CheckInfo>,
     /// What the tables held when a module went to the kernel, for a read
     /// the kernel made of them there; `None` reads them as they are now.
     pub(crate) sent: Option<&'c Sent>,
@@ -113,19 +113,19 @@ impl Finds {
 /// What a read of a declaration finds beside the shape of its type: its
 /// kind, how it unfolds, and its flags.
 pub(crate) type DeclFlags = (
-    lus_core::signature::GlobalKind,
-    lus_core::term::Unfold,
+    lus_term::signature::GlobalKind,
+    lus_term::term::Unfold,
     bool,
     bool,
     bool,
     Option<u32>,
-    lus_core::signature::Compile,
+    lus_term::signature::Compile,
 );
 
 fn decl_flags(
-    signature: &lus_core::signature::Signature,
+    signature: &lus_term::signature::Signature,
     id: GlobalId,
-    decl: &lus_core::signature::GlobalDecl,
+    decl: &lus_term::signature::GlobalDecl,
 ) -> DeclFlags {
     (
         decl.kind,
@@ -146,7 +146,7 @@ fn decl_flags(
 pub(crate) struct Sent {
     /// The globals of the module, from the first to past the last.
     pub(crate) globals: (u32, u32),
-    builtins: lus_core::signature::Builtins,
+    builtins: lus_term::signature::Builtins,
     statics: Vec<GlobalId>,
     devices: Vec<(GlobalId, GlobalId)>,
     actions: bool,
@@ -194,7 +194,7 @@ pub(crate) fn entity_of(outside: Outside) -> Option<Entity> {
 fn hash_scheme(
     hasher: &mut Hasher,
     named: &mut Vec<Entity>,
-    scheme: Option<&lus_core::instance::Scheme>,
+    scheme: Option<&lus_term::instance::Scheme>,
 ) {
     let Some(scheme) = scheme else {
         hasher.u8(0);
@@ -252,7 +252,7 @@ pub(crate) fn name_text(ctx: &Ctx<'_, '_>, name: Name) -> String {
 }
 
 /// Whether a table of the run holds the decided hole by its id.
-pub(crate) fn identified(ctx: &Ctx<'_, '_>, id: lus_core::ids::DecidedId) -> bool {
+pub(crate) fn identified(ctx: &Ctx<'_, '_>, id: lus_term::ids::DecidedId) -> bool {
     super::equations(ctx)
         .iter()
         .any(|(_, found)| *found == Some(id))
@@ -471,7 +471,7 @@ impl Run<'_, '_, '_> {
         let store = self.ctx.cx().store();
         let found = self.shapes(|export| {
             let at = export.term(ty).ok()?;
-            let Some(lus_core::term::Term::Pi(telescope, result, class)) = store.term(ty) else {
+            let Some(lus_term::term::Term::Pi(telescope, result, class)) = store.term(ty) else {
                 return export.hash_of(at);
             };
             let mut hasher = Hasher::new("luminus cache 1 type by its parameters");
@@ -569,7 +569,7 @@ pub(crate) fn parameter_names(ctx: &Ctx<'_, '_>, id: GlobalId) -> Rc<[String]> {
         .signature()
         .global(id)
         .and_then(|decl| match store.term(decl.ty) {
-            Some(lus_core::term::Term::Pi(telescope, _, _)) => store.telescope(telescope),
+            Some(lus_term::term::Term::Pi(telescope, _, _)) => store.telescope(telescope),
             _ => None,
         })
         .map(|binders| {
@@ -842,7 +842,7 @@ impl Run<'_, '_, '_> {
     fn table_now(
         &mut self,
         table: read_set::Table,
-        builtins: &lus_core::signature::Builtins,
+        builtins: &lus_term::signature::Builtins,
     ) -> Value {
         use read_set::Table as T;
         let signature = self.ctx.cx().signature();
@@ -960,7 +960,7 @@ impl Run<'_, '_, '_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lus_core::instance::Scheme;
+    use lus_term::instance::Scheme;
 
     /// The hash of `scheme` and the entities it names.
     fn hashed(scheme: &Scheme) -> (Hash, Vec<Entity>) {

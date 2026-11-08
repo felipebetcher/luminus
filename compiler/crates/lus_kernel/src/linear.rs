@@ -10,9 +10,9 @@
 //! where their constants are equal and, with atoms that convert taken as
 //! one, every coefficient of the left less the right is zero.
 
-use lus_core::ids::{CtorId, GlobalId, Lvl};
-use lus_core::library::Known;
-use lus_core::store::Terms;
+use lus_term::ids::{CtorId, GlobalId, Lvl};
+use lus_term::library::Known;
+use lus_term::store::Terms;
 use num_bigint::BigInt;
 
 use crate::conv::Answer;

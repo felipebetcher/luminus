@@ -26,13 +26,13 @@
 //! as well (`lang.md` 2.5).
 
 use crate::class::{Class4, Locals};
-use crate::error::CoreError;
 use crate::eval::Cx;
-use crate::ids::{GlobalId, Name};
 use crate::level::LevelGraph;
-use crate::library::Known;
 use crate::value::Value;
 use crate::walk::{Rules, SelfAt, Walk, argument_of};
+use lus_term::error::CoreError;
+use lus_term::ids::{GlobalId, Name};
+use lus_term::library::Known;
 
 /// What `Objective` says of a type.
 #[derive(Clone, Debug)]

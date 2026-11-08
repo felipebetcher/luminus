@@ -29,14 +29,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use lus_core::conv::{Conv, ConvAt, ConvMode, FlexHandler, Step, convert_against, convert_in};
-use lus_core::error::CoreError;
 use lus_core::eval::{Cx, SavedDefs, Unfolding, force, force_at_with};
-use lus_core::ids::{Lvl, MetaId, Name, Origin, TelescopeId, TermId};
 use lus_core::level::LevelGraph;
 use lus_core::meta::MetaMode;
 use lus_core::quote::{QuoteMode, quote};
-use lus_core::term::Term;
 use lus_core::value::{Elim, Head, Spine, Value};
+use lus_term::error::CoreError;
+use lus_term::ids::{Lvl, MetaId, Name, Origin, TelescopeId, TermId};
+use lus_term::term::Term;
 
 use rename::{RenameError, rename};
 
@@ -1789,12 +1789,12 @@ fn spine_variable<'r>(cx: &Cx<'r>, value: &Value<'r>) -> Result<Option<Lvl>, Cor
 mod tests {
     use super::*;
     use lus_core::eval::eval;
-    use lus_core::ids::Mark;
-    use lus_core::integer::IntegerType;
     use lus_core::meta::MetaMode;
     use lus_core::region::{Region, Thin};
     use lus_core::testing::Prelude;
     use lus_core::value::{Args, Env};
+    use lus_term::ids::Mark;
+    use lus_term::integer::IntegerType;
 
     /// `?m() = 5`, with `?m` of an empty context, solves `?m` with the
     /// function of no parameter that gives 5, and not with 5.

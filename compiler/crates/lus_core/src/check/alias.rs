@@ -30,12 +30,12 @@
 //! a cycle of calls, says nothing of the parameters the cycle goes through.
 
 use crate::count;
-use crate::error::MAX_DEPTH;
-use crate::ids::{Class, FixId, GlobalId, IdMap, Ix, LetId, MatchId, TermId};
-use crate::library::Known;
-use crate::signature::{Builtins, GlobalKind, Signature};
-use crate::store::TermStore;
-use crate::term::{Binder, FixKind, Form, PiClass, Range, Term, Written};
+use lus_term::error::MAX_DEPTH;
+use lus_term::ids::{Class, FixId, GlobalId, IdMap, Ix, LetId, MatchId, TermId};
+use lus_term::library::Known;
+use lus_term::signature::{Builtins, GlobalKind, Signature};
+use lus_term::store::TermStore;
+use lus_term::term::{Binder, FixKind, Form, PiClass, Range, Term, Written};
 
 /// What may be said of one binder of a function.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]

@@ -22,10 +22,10 @@
 //! of the definition at its place, is that definition: its binders are the
 //! definition's, and a call of its name is a call of the definition.
 
-use lus_core::error::MAX_DEPTH;
-use lus_core::ids::{FixId, GlobalId, Ix, Origin, TermId};
-use lus_core::store::Terms;
-use lus_core::term::{PiClass, Term};
+use lus_term::error::MAX_DEPTH;
+use lus_term::ids::{FixId, GlobalId, Ix, Origin, TermId};
+use lus_term::store::Terms;
+use lus_term::term::{PiClass, Term};
 
 use crate::ending::{Edge as Link, parts};
 use crate::eval::declared_type;
@@ -50,7 +50,7 @@ use crate::{Kernel, Refusal, Why};
 ///
 /// # Mirrors
 ///
-/// [`lus_core::check::expansion::check_cycle`], no instance binder grows
+/// `lus_core::check::expansion::check_cycle`, no instance binder grows
 /// back into itself along the calls of a cycle (`lang.md` 2.15).
 ///
 /// # Called by

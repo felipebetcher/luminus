@@ -2,12 +2,12 @@
 //! of a form, broken once. The program with the rule kept is accepted beside
 //! the other programs that keep them.
 
-use lus_core::ids::GlobalId;
-use lus_core::library::{Found, Known};
-use lus_core::store::Evidence;
-use lus_core::term::{InPlace, MatchData, PiClass, Term, Written};
 use lus_core::testing::{Arm, Scope};
 use lus_kernel::Why;
+use lus_term::ids::GlobalId;
+use lus_term::library::{Found, Known};
+use lus_term::store::Evidence;
+use lus_term::term::{InPlace, MatchData, PiClass, Term, Written};
 
 use crate::forms::{
     self, E, Fm, Given, Local, Point, Proof, Resource, Tracked, TwoCells, block, call, cell, cut,
@@ -181,7 +181,7 @@ fn a_cast_whose_family_mentions_a_value_that_holds_a_token_is_accepted() {
 // ---- the address of a field ---------------------------------------------------
 
 /// `address = function (at: Pointer(u64), p: Pointer(Held(at))) -> Pointer(u64) { p.<field>.pointer };`
-fn address(number: u32) -> (Fm, lus_core::ids::GlobalId) {
+fn address(number: u32) -> (Fm, lus_term::ids::GlobalId) {
     let mut fm = Fm::new();
     let u = fm.u64();
     let held = call(E::Con(fm.held), &[v("at")]);
@@ -455,7 +455,7 @@ fn a_cut_bound_in_an_erased_binding_is_refused() {
 
 /// `id = function (p: Pointer(u64), held: ghost Content(u64), access: Access(p, held, <taken>))
 ///     -> Access(p, held, <given>) { access };`
-fn parts(taken: E, given: E) -> (Fm, lus_core::ids::GlobalId) {
+fn parts(taken: E, given: E) -> (Fm, lus_term::ids::GlobalId) {
     let mut fm = Fm::new();
     let u = fm.u64();
     let params = [
@@ -479,7 +479,7 @@ fn two_part_literals_are_one_part_only_when_their_fractions_are_equal() {
 // ---- `Splits` ------------------------------------------------------------------
 
 /// `claim: Splits(ty) = _;`, decided by looking at `ty`.
-fn claim(ty: impl Fn(&Fm) -> E) -> (Fm, lus_core::ids::GlobalId) {
+fn claim(ty: impl Fn(&Fm) -> E) -> (Fm, lus_term::ids::GlobalId) {
     let mut fm = Fm::new();
     let ty = ty(&fm);
     let hole = fm.splits(ty.clone(), Some(forms::HERE));
@@ -529,7 +529,7 @@ fn splits_of_an_access_is_splits_of_what_its_cell_holds() {
 #[test]
 fn splits_of_a_type_variable_is_decided_only_by_its_sort_or_a_fact_in_scope() {
     // generic = function (T: <sort>) -> Splits(T) { _ };
-    let generic = |sort: lus_core::term::SortClass| {
+    let generic = |sort: lus_term::term::SortClass| {
         let mut fm = Fm::new();
         let sort = E::Closed(fm.c.b.sort_of(sort));
         let goal = call(E::Global(fm.c.splits), &[v("T")]);
@@ -539,11 +539,11 @@ fn splits_of_a_type_variable_is_decided_only_by_its_sort_or_a_fact_in_scope() {
         let id = fm.lemma("generic", &locals, goal, body);
         (fm, id)
     };
-    generic(lus_core::term::SortClass::Many).0.accepted();
-    generic(lus_core::term::SortClass::Zero).0.accepted();
-    let (fm, id) = generic(lus_core::term::SortClass::Any);
+    generic(lus_term::term::SortClass::Many).0.accepted();
+    generic(lus_term::term::SortClass::Zero).0.accepted();
+    let (fm, id) = generic(lus_term::term::SortClass::Any);
     fm.refused_for(id, Why::Evidence);
-    let (fm, id) = generic(lus_core::term::SortClass::Tracked);
+    let (fm, id) = generic(lus_term::term::SortClass::Tracked);
     fm.refused_for(id, Why::Evidence);
 }
 
@@ -690,7 +690,7 @@ fn splits_reads_a_type_again_where_a_value_parameter_differs() {
     let mut fm = Fm::new();
     let sort = E::Closed(fm.c.b.sort());
     let pack = tuple_ty(&[("#T", sort)]);
-    let own = lus_core::ids::TypeConId::new(fm.c.b.signature.type_con_count());
+    let own = lus_term::ids::TypeConId::new(fm.c.b.signature.type_con_count());
     let of_type = |ty: E| call(E::Con(own), &[forms::tuple(pack.clone(), &[ty])]);
     let (foo, _) = fm.record(
         "Foo",
@@ -872,7 +872,7 @@ fn a_cut_taken_apart_where_it_stands_has_no_hypothesis_to_state() {
 /// so each binder is only mentioned there, `token`, which is declared used
 /// once, as the others (`lang.md` 1.2, 3.1). A call through `f` is a term in
 /// it, and a call of an action is not (rule 6 of `lang.md` 1.3).
-fn hole_over_a_scope(through_an_action: bool) -> (Fm, lus_core::ids::GlobalId) {
+fn hole_over_a_scope(through_an_action: bool) -> (Fm, lus_term::ids::GlobalId) {
     let mut fm = Fm::new();
     let u = fm.u64();
     let heap = E::Global(fm.heap_token);
@@ -938,17 +938,17 @@ fn framed(under: bool) -> (Fm, GlobalId) {
     let mut fm = Fm::new();
     let kind =
         fm.c.b
-            .declare_type_of("Kind", &[], &[], Some(lus_core::ids::Class::Zero));
+            .declare_type_of("Kind", &[], &[], Some(lus_term::ids::Class::Zero));
     let atomic = fm.c.b.declare_ctor(kind, "Atomic", &[], &[]);
     let u = fm.u64();
-    let tracked = E::Closed(fm.c.b.sort_of(lus_core::term::SortClass::Tracked));
+    let tracked = E::Closed(fm.c.b.sort_of(lus_term::term::SortClass::Tracked));
     let opened = fm.declare(
         "Opened",
         &[ghost("name", u.clone()), ghost("kind", E::Con(kind))],
         tracked,
         PiClass::Computed,
     );
-    fm.set_kind(opened, lus_core::check::Kind::Erased);
+    fm.set_kind(opened, lus_term::check::Kind::Erased);
     let key_ty = call(E::Global(opened), &[lit(0), E::Ctor(atomic)]);
     let open = fm.declare(
         "open",
@@ -1003,7 +1003,7 @@ fn a_record_is_cut_and_mended_only_where_its_constructor_is_visible() {
     // `lang.md` 2.9, 2.10, 4.1, LUS4022: `Point` is private to the module
     // that defines it. A function of that module cuts and mends its cell;
     // one of another module does not.
-    use lus_core::signature::Visible;
+    use lus_term::signature::Visible;
     for (module, visible) in [(1, true), (2, false)] {
         let (mut fm, id) = forms::point(whole(), Point::Written);
         let point_of = fm.point_of;
@@ -1024,7 +1024,7 @@ fn a_record_is_cut_and_mended_only_where_its_constructor_is_visible() {
 
 #[test]
 fn the_address_of_a_field_is_taken_only_where_its_constructor_is_visible() {
-    use lus_core::signature::Visible;
+    use lus_term::signature::Visible;
     for (module, visible) in [(1, true), (2, false)] {
         let (mut fm, id) = address(0);
         let held_of = fm.held_of;

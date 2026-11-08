@@ -23,14 +23,14 @@
 
 use crate::fixture;
 use fixture::{Fx, HERE};
-use lus_core::arith::certificate::{Certificate, EndAt, FactRef};
-use lus_core::arith::linear::Unknown;
-use lus_core::ids::{Class, CtorId, GlobalId, Mark, Origin, TermId, TypeConId};
-use lus_core::library::{Found, Known};
-use lus_core::signature::GlobalKind;
-use lus_core::term::SortClass;
 use lus_kernel::typing::check_global;
 use lus_kernel::{Kernel, Why};
+use lus_term::arith::certificate::{Certificate, EndAt, FactRef};
+use lus_term::arith::linear::Unknown;
+use lus_term::ids::{Class, CtorId, GlobalId, Mark, Origin, TermId, TypeConId};
+use lus_term::library::{Found, Known};
+use lus_term::signature::GlobalKind;
+use lus_term::term::SortClass;
 use num_bigint::BigUint;
 
 /// The fixture with the functions of `Natural` and of `Integer` of the prelude, its

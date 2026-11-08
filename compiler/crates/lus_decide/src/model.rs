@@ -23,8 +23,8 @@
 //! were given, the facts that named it leave it a value, and it is a
 //! rational, exact, with no rounding anywhere.
 
-use lus_core::arith::linear::{BigInt, Linear, Unknown};
-use lus_core::arith::rational::Rational;
+use lus_term::arith::linear::{BigInt, Linear, Unknown};
+use lus_term::arith::rational::Rational;
 
 /// How many values of one unknown the walk back tries before it gives up on
 /// it and moves the unknown before it.

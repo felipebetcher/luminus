@@ -7,14 +7,14 @@
 //! one bound by a second function, and one that is the `Device` of another
 //! address than its type says.
 
-use lus_core::ids::{GlobalId, Ix, Origin, TermId};
-use lus_core::library::Known;
-use lus_core::signature::Signature;
-use lus_core::store::TermStore;
-use lus_core::term::{Form, LetData, Term, Written};
 use lus_elab::files::{Files, ReadError};
 use lus_elab::{collect, load};
 use lus_kernel::Why;
+use lus_term::ids::{GlobalId, Ix, Origin, TermId};
+use lus_term::library::Known;
+use lus_term::signature::Signature;
+use lus_term::store::TermStore;
+use lus_term::term::{Form, LetData, Term, Written};
 use lus_testkit::memory_files::{self, MemoryFiles};
 
 const PRELUDE: &str = include_str!("../../../../../std/prelude.lus");

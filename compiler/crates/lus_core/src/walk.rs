@@ -41,15 +41,15 @@
 use crate::class::{Class4, Locals, branch_bodies, class_of};
 use crate::conv::{ConvAt, ConvMode, NoSolving, convert_at};
 use crate::count;
-use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{
     Cx, Unfolding, apply_at, close_body, eval_at, force_at, force_at_with, open_telescope,
 };
-use crate::ids::{CtorId, GlobalId, Lvl, MatchId, Name, Origin, TermId, TypeConId};
 use crate::level::LevelGraph;
-use crate::library::Known;
-use crate::term::{Binder, Term};
 use crate::value::{Closure, Elim, Env, Head, Value};
+use lus_term::error::{CoreError, MAX_DEPTH};
+use lus_term::ids::{CtorId, GlobalId, Lvl, MatchId, Name, Origin, TermId, TypeConId};
+use lus_term::library::Known;
+use lus_term::term::{Binder, Term};
 
 /// How many applications of `type`s one walk stands inside at once. A `type`
 /// that holds itself at parameters that never come back, `Self(.Successor(n))`,
@@ -369,7 +369,7 @@ impl<'a, 'r, R: Rules<'r>> Walk<'a, 'r, R> {
     }
 
     /// Whether a type where the walk stands is of sort
-    /// [`crate::term::SortClass::Prop`]: what its declaration says, before
+    /// [`lus_term::term::SortClass::Prop`]: what its declaration says, before
     /// the branches it unfolds to (rule 2 of
     /// `lang.md` 1.3).
     ///
@@ -870,7 +870,7 @@ impl<'a, 'r, R: Rules<'r>> Walk<'a, 'r, R> {
     /// # Cost
     ///
     /// One [`crate::quote::quote`] of each parameter where the walk stands,
-    /// one walk of each quoted term over [`crate::children::children`], and
+    /// one walk of each quoted term over [`lus_term::children::children`], and
     /// one [`eval_at`] of each in an environment of one value per variable in
     /// scope: linear in the size of the parameters and the depth.
     fn renamed(
@@ -1271,7 +1271,7 @@ fn apart<'r>(one: &Value<'r>, other: &Value<'r>) -> bool {
 /// # Cost
 ///
 /// One visit of each node of the term, through
-/// [`crate::children::children`], and a scan of `order` at each variable
+/// [`lus_term::children::children`], and a scan of `order` at each variable
 /// that names one the walk opened.
 fn opened_in<'r>(
     cx: &Cx<'r>,
@@ -1296,7 +1296,7 @@ fn opened_in<'r>(
         }
         return Ok(());
     }
-    for child in crate::children::children(cx.store(), cx.signature(), node)?.iter() {
+    for child in lus_term::children::children(cx.store(), cx.signature(), node)?.iter() {
         opened_in(
             cx,
             child.term,

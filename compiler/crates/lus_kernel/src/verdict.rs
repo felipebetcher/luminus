@@ -2,7 +2,7 @@
 //!
 //! A global the kernel checked and accepted leaves two things. What its
 //! check read of the signature and of the answers of the checker, noted by
-//! `lus_core::read_set` on the kernel's thread: a later run where all of it
+//! `lus_term::read_set` on the kernel's thread: a later run where all of it
 //! reads the same would accept the global again. And what its check left in
 //! the kernel for the checks after it and for the end of the check, its
 //! [`Left`]: a later run that takes the verdict in place of the check puts
@@ -16,7 +16,7 @@
 //!   evaluation learned of terms and of the bodies of loops, the holes and
 //!   goals checked once, the cache of the global at hand. None of it is in
 //!   a [`Left`]. Each answer is kept with the reads that found it
-//!   (`lus_core::read_set::capture`), and a check that reads the answer
+//!   (`lus_term::read_set::capture`), and a check that reads the answer
 //!   notes those reads again, so a check that keeps its verdict notes what
 //!   another check found for it.
 //! - What later checks read: the constraints between universe levels, which
@@ -48,11 +48,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use lus_core::check::CheckInfo;
-use lus_core::ids::{CtorId, GlobalId, LevelId, Origin, Relocate, TypeConId};
-use lus_core::read_set::{self, Packed, Read};
-use lus_core::store::Terms;
 use lus_image::{Image, Reader, Writer};
+use lus_term::check::CheckInfo;
+use lus_term::ids::{CtorId, GlobalId, LevelId, Origin, Relocate, TypeConId};
+use lus_term::read_set::{self, Packed, Read};
+use lus_term::store::Terms;
 
 use crate::ending::Cycles;
 use crate::level::{Constraint, Graph, Level};
@@ -79,7 +79,7 @@ pub struct Accepted {
     pub reads: Packed,
     /// The bytes of their [`Left`], with every id moved through the map it
     /// is given; `None` when an id does not move.
-    pub payload: lus_core::ids::Relocated,
+    pub payload: lus_term::ids::Relocated,
 }
 
 /// What the check of a global, or of a cycle, left for the checks after it
@@ -720,25 +720,25 @@ mod tests {
         fn level(&mut self, id: LevelId) -> Option<LevelId> {
             Some(LevelId::new(id.index() + 10))
         }
-        fn term(&mut self, id: lus_core::ids::TermId) -> Option<lus_core::ids::TermId> {
+        fn term(&mut self, id: lus_term::ids::TermId) -> Option<lus_term::ids::TermId> {
             Some(id)
         }
         fn telescope(
             &mut self,
-            id: lus_core::ids::TelescopeId,
-        ) -> Option<lus_core::ids::TelescopeId> {
+            id: lus_term::ids::TelescopeId,
+        ) -> Option<lus_term::ids::TelescopeId> {
             Some(id)
         }
-        fn let_id(&mut self, id: lus_core::ids::LetId) -> Option<lus_core::ids::LetId> {
+        fn let_id(&mut self, id: lus_term::ids::LetId) -> Option<lus_term::ids::LetId> {
             Some(id)
         }
-        fn match_id(&mut self, id: lus_core::ids::MatchId) -> Option<lus_core::ids::MatchId> {
+        fn match_id(&mut self, id: lus_term::ids::MatchId) -> Option<lus_term::ids::MatchId> {
             Some(id)
         }
-        fn fix(&mut self, id: lus_core::ids::FixId) -> Option<lus_core::ids::FixId> {
+        fn fix(&mut self, id: lus_term::ids::FixId) -> Option<lus_term::ids::FixId> {
             Some(id)
         }
-        fn decided(&mut self, id: lus_core::ids::DecidedId) -> Option<lus_core::ids::DecidedId> {
+        fn decided(&mut self, id: lus_term::ids::DecidedId) -> Option<lus_term::ids::DecidedId> {
             Some(id)
         }
     }
@@ -854,8 +854,8 @@ mod tests {
     /// A program of three declarations with no body, each a cycle of one,
     /// and the globals.
     fn three() -> (crate::testing::Program, Vec<GlobalId>) {
-        use lus_core::signature::{GlobalDecl, GlobalKind};
-        use lus_core::term::{SortClass, Term, Unfold};
+        use lus_term::signature::{GlobalDecl, GlobalKind};
+        use lus_term::term::{SortClass, Term, Unfold};
         let mut program = crate::testing::Program::new();
         let ty = program
             .store
@@ -863,7 +863,7 @@ mod tests {
         let globals = (0..3)
             .map(|name| {
                 program.signature.add_global(GlobalDecl::new(
-                    lus_core::ids::Name(name),
+                    lus_term::ids::Name(name),
                     ty,
                     None,
                     Unfold::Transparent,

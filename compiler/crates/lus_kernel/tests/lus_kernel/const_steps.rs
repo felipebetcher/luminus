@@ -13,12 +13,12 @@
 //! Each turn of the loop writes a local of a thousand cells whole, so a turn
 //! is a thousand steps and the limit is passed in few turns.
 
-use lus_core::ids::{GlobalId, Origin, TermId};
-use lus_core::signature::Signature;
-use lus_core::store::TermStore;
-use lus_core::term::Term;
 use lus_elab::{DiskFiles, Elaboration, collect, load};
 use lus_kernel::{Why, strict};
+use lus_term::ids::{GlobalId, Origin, TermId};
+use lus_term::signature::Signature;
+use lus_term::store::TermStore;
+use lus_term::term::Term;
 
 /// The global of the program with that name.
 type Find<'a> = &'a dyn Fn(&str) -> GlobalId;
@@ -169,7 +169,7 @@ fn under<T>(
     while let Some(at) = todo.pop() {
         let node = store.term(at).expect("the store holds the term");
         found.extend(pick(at, node));
-        let children = lus_core::children::children(store, signature, node).expect("its parts");
+        let children = lus_term::children::children(store, signature, node).expect("its parts");
         todo.extend(children.into_iter().map(|child| child.term));
     }
     found

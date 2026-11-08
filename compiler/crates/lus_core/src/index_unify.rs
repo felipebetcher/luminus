@@ -22,16 +22,16 @@ use std::collections::VecDeque;
 
 use crate::conv::{ConvAt, ConvMode, NoSolving, convert_at, decided_goal};
 use crate::count;
-use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{
     Cx, Unfolding, close_body, eval_at, force_at, force_at_with, force_keeping_lengths_with,
     open_telescope,
 };
-use crate::ids::{CtorId, Ix, Lvl, Origin, TypeConId};
 use crate::level::LevelGraph;
-use crate::library::Known;
 use crate::nat::{self, BigUint};
 use crate::value::{Closure, Elim, Env, FormValue, Head, Spine, UnfoldHead, Value};
+use lus_term::error::{CoreError, MAX_DEPTH};
+use lus_term::ids::{CtorId, Ix, Lvl, Origin, TypeConId};
+use lus_term::library::Known;
 
 /// What index unification says about one constructor.
 #[derive(Clone, Debug)]

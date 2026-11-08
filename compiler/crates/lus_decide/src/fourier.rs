@@ -30,12 +30,12 @@
 
 use std::collections::BTreeMap;
 
-use lus_core::arith::certificate::{Certificate, EndAt, FactRef};
-use lus_core::arith::linear::{BigInt, Linear, Unknown, gcd};
-use lus_core::arith::problem::Problem;
-use lus_core::arith::rational::Rational;
-use lus_core::error::MAX_DEPTH;
 use lus_core::nat::BigUint;
+use lus_term::arith::certificate::{Certificate, EndAt, FactRef};
+use lus_term::arith::linear::{BigInt, Linear, Unknown, gcd};
+use lus_term::arith::problem::Problem;
+use lus_term::arith::rational::Rational;
+use lus_term::error::MAX_DEPTH;
 
 use crate::model::{RationalBound, RationalElimination, reconstruct_rational};
 

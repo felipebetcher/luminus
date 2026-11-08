@@ -12,24 +12,24 @@ use std::rc::Rc;
 
 use lus_core::check::typing::Locals;
 use lus_core::class::{Class4, Locals as ClassLocals};
-use lus_core::error::CoreError;
 use lus_core::eval::{Cx, SavedDefs, close_body, eval, force};
-use lus_core::ids::{CtorId, GlobalId, Lvl, Mark, Origin, TypeConId};
-use lus_core::ids::{IdMap, LevelId, MetaId, Name, TelescopeId, TermId};
 use lus_core::level::{LevelGraph, LevelMark};
-use lus_core::library::Known;
 use lus_core::meta::{MetaMark, MetaMode, MetaScope, ScopeId};
 use lus_core::print::PrintScope;
 use lus_core::quote::{QuoteMode, quote, quote_onto};
 use lus_core::region::Region;
-use lus_core::signature::{GlobalDecl, GlobalKind, SignatureMark};
-use lus_core::store::StoreMark;
-use lus_core::term::{Binder, FixKind, PiClass, SortClass, Term, Unfold, Written};
 use lus_core::value::{Closure, Elim, Env, Lazy, Spine, UnfoldHead, Value};
 use lus_diag::span::{Loc, Span};
 use lus_syntax::ast::{Arg, Ast, Binder as AstBinder, Expr, ExprId, FunctionData, FunctionId};
 use lus_syntax::ast::{Pat, PatId, Range, Stmt, StmtId, TypeDefId};
 use lus_syntax::intern::Symbol;
+use lus_term::error::CoreError;
+use lus_term::ids::{CtorId, GlobalId, Lvl, Mark, Origin, TypeConId};
+use lus_term::ids::{IdMap, LevelId, MetaId, Name, TelescopeId, TermId};
+use lus_term::library::Known;
+use lus_term::signature::{GlobalDecl, GlobalKind, SignatureMark};
+use lus_term::store::StoreMark;
+use lus_term::term::{Binder, FixKind, PiClass, SortClass, Term, Unfold, Written};
 
 use crate::equal_types::Settle;
 use crate::error::{CastFailure, Elab, ElabError};
@@ -331,7 +331,7 @@ impl<'r> HoleSolver<'r> for AtEnd<'_, '_, 'r> {
         cx: &mut Cx<'r>,
         levels: &mut LevelGraph,
         meta: MetaId,
-    ) -> Result<bool, lus_core::error::CoreError> {
+    ) -> Result<bool, lus_term::error::CoreError> {
         lus_core::eval::Decisions::one(&cx.decisions().holes_at_end);
         self.0.solve(cx, levels, meta)
     }
@@ -772,7 +772,7 @@ struct KeptRead<'r> {
     stamp: ReadStamp,
     /// The store once the read was made: a rewind or an overwrite that
     /// leaves it standing changed no node the read holds or read.
-    store: lus_core::store::StoreStamp,
+    store: lus_term::store::StoreStamp,
     /// How many times a solution had changed when it was read, where what
     /// it read holds an unknown; `None` where it holds none, and no later
     /// solution changes what it read.
@@ -1729,7 +1729,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
         };
         // The core tells a some-type by the name of its value
         // (`lang.md` 2.13).
-        let value = ctx.made_name(lus_core::term::SOME_VALUE);
+        let value = ctx.made_name(lus_term::term::SOME_VALUE);
         ctx.cx.signature_mut().set_some_value(value);
         ctx
     }
@@ -2054,9 +2054,9 @@ impl<'s, 'r> Ctx<'s, 'r> {
     }
 
     /// Writes `term` over the node `node` of the store, as
-    /// [`lus_core::store::TermStore::overwrite`] does. What the decision of
+    /// [`lus_term::store::TermStore::overwrite`] does. What the decision of
     /// holes kept that may read the node no longer stands on the store
-    /// ([`lus_core::store::TermStore::stands`]).
+    /// ([`lus_term::store::TermStore::stands`]).
     ///
     /// # Cost
     ///
@@ -7402,14 +7402,14 @@ impl<'s, 'r> Ctx<'s, 'r> {
     ///
     /// Linear in what the definition added to the store, plus one look at
     /// each global, type and constructor of the signature
-    /// ([`lus_core::signature::Signature::relocate`]).
+    /// ([`lus_term::signature::Signature::relocate`]).
     ///
     /// # Called by
     ///
     /// `crate::top::item_statement`.
     pub fn compact_definition(
         &mut self,
-        mark: lus_core::store::StoreMark,
+        mark: lus_term::store::StoreMark,
         first_meta: u32,
     ) -> Elab<'r, ()> {
         let mut tail = self.cx.store_mut().cut_back(mark);

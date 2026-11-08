@@ -6,12 +6,12 @@
 //! any depth of a record, a tuple or a literal written out.
 
 use crate::class::{self, Class4, class_of};
-use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, Unfolding, apply_at, eval_at, force_at, force_at_with};
-use crate::ids::{CtorId, GlobalId, TypeConId};
-use crate::library::Known;
-use crate::term::Binder;
 use crate::value::{Closure, Elim, Env, Head, UnfoldHead, Value};
+use lus_term::error::{CoreError, MAX_DEPTH};
+use lus_term::ids::{CtorId, GlobalId, TypeConId};
+use lus_term::library::Known;
+use lus_term::term::Binder;
 
 /// The value of the constant `id` as a type reads it: `value`, its value
 /// form, named at its type. A function names nothing, and neither does a

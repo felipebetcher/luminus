@@ -6,17 +6,17 @@
 //! judgments the walk asks on the way (`lang.md` 5). It reads the core through
 //! `Cx` and evaluation, and a type through its value under the instance.
 
-use lus_core::check::CheckInfo;
 use lus_core::eval::Cx;
-use lus_core::ids::{GlobalId, Lvl, Name, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
-use lus_core::library::Known;
 use lus_core::print::{PrintOptions, print_open_term};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::region::Region;
-use lus_core::signature::GlobalKind;
-use lus_core::term::Term;
 use lus_core::value::Value;
+use lus_term::check::CheckInfo;
+use lus_term::ids::{GlobalId, Lvl, Name, Origin, TermId, TypeConId};
+use lus_term::library::Known;
+use lus_term::signature::GlobalKind;
+use lus_term::term::Term;
 
 use crate::layout::{Layouts, Target};
 use crate::rir::verify::verify;

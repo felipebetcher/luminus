@@ -54,24 +54,24 @@ pub(crate) use linear::reads_call;
 use crate::region::Region;
 use std::fmt;
 
-use crate::children::branch_fields;
-use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{
     Cx, DefStamp, Unfolding, apply_at, apply_spine, close_body, eval_at, force_at, force_at_with,
     force_borrowed, repeat_of, take_branch,
 };
 use crate::eval::{OpenBinder, open_telescope};
-use crate::ids::{
-    CtorId, DecidedId, FixId, GlobalId, IdMap, Ix, LevelId, Lvl, MatchId, MetaId, Name, Origin,
-    TelescopeId, TermId,
-};
 use crate::level::LevelGraph;
-use crate::library::Known;
 use crate::nat::{self, BigUint};
-use crate::term::BranchData;
 use crate::value::Value;
 use crate::value::{Args, Closure, Elim, Env, FormValue, Head, Identity, Lazy, Spine};
 use crate::value::{Levels, UnfoldHead};
+use lus_term::children::branch_fields;
+use lus_term::error::{CoreError, MAX_DEPTH};
+use lus_term::ids::{
+    CtorId, DecidedId, FixId, GlobalId, IdMap, Ix, LevelId, Lvl, MatchId, MetaId, Name, Origin,
+    TelescopeId, TermId,
+};
+use lus_term::library::Known;
+use lus_term::term::BranchData;
 
 /// Where the declared types of a list of arguments are read, so that
 /// conversion skips the arguments whose declared type is a claim or a type
@@ -84,7 +84,7 @@ enum Declared<'r> {
     Nothing,
     /// The parameters and then the indices of a type former, at the levels
     /// of the mention (`lang.md` 1.4).
-    Former(crate::ids::TypeConId, Levels<'r>),
+    Former(lus_term::ids::TypeConId, Levels<'r>),
     /// The parameters of the type of a constructor, and then its fields, at
     /// the levels of the mention.
     Ctor(CtorId, Levels<'r>),
@@ -253,7 +253,7 @@ pub struct Apart {
     under: Option<ApartUnder>,
     /// Each pair found apart, with the reads of the comparison that found
     /// it, which a later finding notes again.
-    pairs: IdMap<(TermId, TermId, Lvl), crate::read_set::Kept>,
+    pairs: IdMap<(TermId, TermId, Lvl), lus_term::read_set::Kept>,
 }
 
 /// What a pair kept in [`Apart`] was compared under.
@@ -325,7 +325,7 @@ pub fn converts_unsolved<'r>(
         origin: Origin::CHECKER,
     };
     let (answer, reads) =
-        crate::read_set::capture(|| convert(cx, levels, at, left, right, &mut NoSolving));
+        lus_term::read_set::capture(|| convert(cx, levels, at, left, right, &mut NoSolving));
     match answer {
         Ok(answer) if answer.is_equal() => Ok(true),
         Ok(_) => {
@@ -348,7 +348,7 @@ fn known_apart<'r>(cx: &Cx<'r>, depth: Lvl, left: TermId, right: TermId) -> bool
         && apart
             .pairs
             .get(&(left, right, depth))
-            .is_some_and(crate::read_set::replay)
+            .is_some_and(lus_term::read_set::replay)
 }
 
 /// Keeps that the values written `left` and `right` under `depth` binders
@@ -358,7 +358,7 @@ fn note_apart<'r>(
     depth: Lvl,
     left: TermId,
     right: TermId,
-    reads: crate::read_set::Kept,
+    reads: lus_term::read_set::Kept,
 ) {
     let now = ApartUnder::now(cx);
     let mut apart = cx.apart().borrow_mut();
@@ -1941,7 +1941,7 @@ impl<'r> Conversion<'_, 'r> {
     fn kept_levels(
         &mut self,
         at: At,
-        id: crate::ids::TypeConId,
+        id: lus_term::ids::TypeConId,
         (left, right): (Levels<'r>, Levels<'r>),
     ) {
         if left.is_empty() && right.is_empty() {
@@ -2469,10 +2469,10 @@ impl<'r> Conversion<'_, 'r> {
     fn one_kind(
         &self,
         at: At,
-        left: (&Value<'r>, crate::term::PiClass),
-        right: (&Value<'r>, crate::term::PiClass),
+        left: (&Value<'r>, lus_term::term::PiClass),
+        right: (&Value<'r>, lus_term::term::PiClass),
     ) -> bool {
-        use crate::term::PiClass;
+        use lus_term::term::PiClass;
         let computed = match (left.1, right.1) {
             (PiClass::Zero, PiClass::Computed) => right.0,
             (PiClass::Computed, PiClass::Zero) => left.0,
@@ -3104,8 +3104,8 @@ impl<'r> Conversion<'_, 'r> {
                 return Err(CoreError::Malformed);
             };
             let pairs = match read {
-                crate::strict::Read::Whole => vec![(*left, *right)],
-                crate::strict::Read::Fields(paths) => {
+                lus_term::store::Read::Whole => vec![(*left, *right)],
+                lus_term::store::Read::Fields(paths) => {
                     let mut pairs = Vec::with_capacity(paths.len());
                     for path in paths {
                         let (mut left, mut right) = (*left, *right);
@@ -3644,9 +3644,9 @@ fn with_scope<'r>(cx: &Cx<'r>, meta: MetaId, spine: &Spine<'r>, other: &Spine<'r
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ids::StrId;
-    use crate::integer::IntegerType;
-    use crate::term::SortClass;
+    use lus_term::ids::StrId;
+    use lus_term::integer::IntegerType;
+    use lus_term::term::SortClass;
 
     /// A comparison at the top of an empty context, made by the checker.
     fn top() -> ConvAt {

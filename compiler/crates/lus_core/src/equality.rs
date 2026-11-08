@@ -36,15 +36,15 @@
 //! does not compute, and is compared by its arguments.
 
 use crate::class::{Locals, is_claim};
-use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, cast_of, eval_at, force_at, project};
-use crate::ids::{GlobalId, Ix, Lvl, Name, Origin, TermId, TypeConId};
-use crate::library::Known;
 use crate::nat;
 use crate::quote::{QuoteMode, quote};
-use crate::signature::GlobalKind;
-use crate::term::{Binder, PiClass, SortClass, Term, Written};
 use crate::value::{Env, Head, Value};
+use lus_term::error::{CoreError, MAX_DEPTH};
+use lus_term::ids::{GlobalId, Ix, Lvl, Name, Origin, TermId, TypeConId};
+use lus_term::library::Known;
+use lus_term::signature::GlobalKind;
+use lus_term::term::{Binder, PiClass, SortClass, Term, Written};
 
 /// The names the row of `proposition Type` gives its binders: `to`, `back`, and
 /// the two parameters. Conversion reads no name, so it passes any; the
@@ -509,7 +509,7 @@ impl Rows {
                 let proof = Self::applied(cx, field, &earlier);
                 let value = Self::var(cx, ys[place], at_let)?;
                 let cast = cx.store_mut().add_cast(
-                    crate::term::CastData {
+                    lus_term::term::CastData {
                         from,
                         to,
                         eq: proof,
@@ -517,7 +517,7 @@ impl Rows {
                     },
                     Origin::CHECKER,
                 );
-                let id = cx.store_mut().add_let(crate::term::LetData {
+                let id = cx.store_mut().add_let(lus_term::term::LetData {
                     name: source[place].name,
                     ty: to,
                     written: Written::None,
@@ -624,7 +624,7 @@ impl Rows {
                 let proof = Self::applied(cx, field, &earlier);
                 let value = Self::var(cx, xs[place], at_let)?;
                 let cast = cx.store_mut().add_cast(
-                    crate::term::CastData {
+                    lus_term::term::CastData {
                         from,
                         to,
                         eq: proof,
@@ -632,7 +632,7 @@ impl Rows {
                     },
                     Origin::CHECKER,
                 );
-                let id = cx.store_mut().add_let(crate::term::LetData {
+                let id = cx.store_mut().add_let(lus_term::term::LetData {
                     name: target[place].name,
                     ty: to,
                     written: Written::None,
@@ -741,7 +741,8 @@ fn numbers_of_words<'r>(
         return Ok(None);
     };
     let builtins = *cx.signature().builtins();
-    let unsigned = crate::integer::sign_at(cx, &sign, rec)? == Some(crate::integer::Sign::Unsigned);
+    let unsigned =
+        crate::integer::sign_at(cx, &sign, rec)? == Some(lus_term::integer::Sign::Unsigned);
     let (reader, number) = match unsigned {
         true => (Known::FixedIntegersNatural, Known::PreludeNatural),
         false => (Known::FixedIntegersInteger, Known::PreludeInteger),
@@ -902,7 +903,7 @@ impl<'r> Fields<'_, 'r> {
             let from = quote(cx, at, &here, QuoteMode::Folded)?;
             let proof = self.along(cx, (depth, place), (mine, theirs), &made)?;
             let cast = cx.store_mut().add_cast(
-                crate::term::CastData {
+                lus_term::term::CastData {
                     from,
                     to,
                     eq: proof,
@@ -1001,7 +1002,7 @@ impl<'r> Fields<'_, 'r> {
             .collect::<Result<_, _>>()?;
         let proofs = tuple(cx, row, &proofs);
         Ok(cx.store_mut().add_ap(
-            crate::term::ApData {
+            lus_term::term::ApData {
                 family,
                 left,
                 right,
@@ -1018,7 +1019,7 @@ fn written<'r>(
     cx: &Cx<'r>,
     value: Value<'r>,
     rec: u32,
-) -> Result<Option<(crate::ids::CtorId, Vec<Value<'r>>)>, CoreError> {
+) -> Result<Option<(lus_term::ids::CtorId, Vec<Value<'r>>)>, CoreError> {
     Ok(match force_at(cx, value, rec)? {
         Value::Ctor(id, args, ..) => {
             let decl = cx.signature().ctor(id).ok_or(CoreError::BadId)?;
@@ -1066,8 +1067,8 @@ fn sides<'r>(
     rec: u32,
 ) -> Result<
     (
-        Option<(crate::ids::CtorId, Vec<Value<'r>>)>,
-        Option<(crate::ids::CtorId, Vec<Value<'r>>)>,
+        Option<(lus_term::ids::CtorId, Vec<Value<'r>>)>,
+        Option<(lus_term::ids::CtorId, Vec<Value<'r>>)>,
     ),
     CoreError,
 > {
@@ -1091,9 +1092,9 @@ fn sides<'r>(
 /// projections.
 fn by_eta<'r>(
     cx: &Cx<'r>,
-    only: crate::ids::CtorId,
+    only: lus_term::ids::CtorId,
     side: &Value<'r>,
-) -> Result<(crate::ids::CtorId, Vec<Value<'r>>), CoreError> {
+) -> Result<(lus_term::ids::CtorId, Vec<Value<'r>>), CoreError> {
     let decl = cx.signature().ctor(only).ok_or(CoreError::BadId)?;
     let count = cx.store().telescope_len(decl.own_fields) as usize;
     let fields = (0..count)
@@ -1156,7 +1157,7 @@ fn mentions_below(
         Term::Decided(_) => return Ok(false),
         _ => {}
     }
-    for child in crate::children::children(cx.store(), cx.signature(), node)? {
+    for child in lus_term::children::children(cx.store(), cx.signature(), node)? {
         let deeper = under.saturating_add(child.binders);
         if mentions_below(cx, child.term, below, deeper, rec.saturating_add(1))? {
             return Ok(true);

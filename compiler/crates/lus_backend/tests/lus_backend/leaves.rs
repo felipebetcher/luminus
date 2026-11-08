@@ -10,13 +10,13 @@ use lus_backend::lower::leaves::{LeafError, Leaves};
 use lus_backend::rir::verify::verify;
 use lus_backend::rir::{Lay, Ty};
 use lus_core::eval::{Cx, eval};
-use lus_core::ids::{Class, Lvl, Mark, Name, TermId};
 use lus_core::level::LevelGraph;
-use lus_core::library::{Found, Known};
 use lus_core::region::Region;
-use lus_core::term::{SortClass, Written};
 use lus_core::testing::Prelude;
 use lus_core::value::{Env, Value};
+use lus_term::ids::{Class, Lvl, Mark, Name, TermId};
+use lus_term::library::{Found, Known};
+use lus_term::term::{SortClass, Written};
 
 /// How many variables the scope has.
 const SCOPE: u32 = 1;

@@ -20,22 +20,24 @@
 use lus_core::check::ends::fill_may_not_end;
 use lus_core::check::erased::check_group;
 use lus_core::check::nosize::{SizeReason, covers};
+use lus_core::check::order::Orders;
 use lus_core::check::typing::{Locals, callee_binders_at};
-use lus_core::check::{CheckCode, CheckError, CheckInfo, Datum, Kind};
-use lus_core::error::{CoreError, MAX_DEPTH};
+use lus_core::check::{CheckCode, CheckError, Datum};
 use lus_core::eval::{Cx, eval_at};
-use lus_core::ids::{Class, CtorId, GlobalId, Ix, Lvl, Mark, Name, Origin, TermId, TypeConId};
-use lus_core::integer::IntegerType;
 use lus_core::level::LevelGraph;
-use lus_core::library::{Found, Known};
 use lus_core::region::Region;
-use lus_core::signature::GlobalKind;
-use lus_core::term::{
+use lus_core::testing::{Builder, Tokens};
+use lus_core::value::{Env, Head, Value};
+use lus_term::check::{CheckInfo, Kind};
+use lus_term::error::{CoreError, MAX_DEPTH};
+use lus_term::ids::{Class, CtorId, GlobalId, Ix, Lvl, Mark, Name, Origin, TermId, TypeConId};
+use lus_term::integer::IntegerType;
+use lus_term::library::{Found, Known};
+use lus_term::signature::GlobalKind;
+use lus_term::term::{
     Binder, BranchData, FixData, FixKind, LetData, MatchData, PiClass, SortClass, Term, Unfold,
     Written,
 };
-use lus_core::testing::{Builder, Tokens};
-use lus_core::value::{Env, Head, Value};
 
 // ---- making terms with origins ----------------------------------------------
 
@@ -413,6 +415,7 @@ impl<'r> Run<'r> {
             &mut self.cx,
             &mut self.levels,
             &mut self.info,
+            &mut Orders::default(),
             group,
             &no_size,
         )
@@ -1618,6 +1621,7 @@ fn kinds(t: &mut Tokens, group: &[GlobalId]) -> (Vec<(GlobalId, Vec<CheckError>)
         &mut cx,
         &mut levels,
         &mut info,
+        &mut Orders::default(),
         group,
         &no_size,
     ));
@@ -1717,6 +1721,7 @@ fn a_definition_is_erased_tracked_or_runs_by_its_type() {
             &mut cx,
             &mut levels,
             &mut info,
+            &mut Orders::default(),
             &[*id],
             &no_size,
         ));
@@ -1956,6 +1961,7 @@ fn an_erased_definition_mentioned_in_a_tracked_position_is_refused() {
         &mut cx,
         &mut levels,
         &mut info,
+        &mut Orders::default(),
         &[mint],
         &no_size,
     ));
@@ -1965,6 +1971,7 @@ fn an_erased_definition_mentioned_in_a_tracked_position_is_refused() {
         &mut cx,
         &mut levels,
         &mut info,
+        &mut Orders::default(),
         &[both],
         &no_size,
     ));

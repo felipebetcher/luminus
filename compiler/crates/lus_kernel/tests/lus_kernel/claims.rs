@@ -5,11 +5,11 @@
 //! records. Each rule has a program the kernel accepts by it, and one
 //! beside it that the rule does not reach.
 
-use lus_core::ids::{Class, CtorId, GlobalId, Origin, TermId, TypeConId};
-use lus_core::library::{Found, Known};
-use lus_core::signature::{GlobalKind, TypeConDecl};
-use lus_core::term::{Binder, MatchData, PiClass, SortClass, Term};
 use lus_kernel::{Kernel, Why};
+use lus_term::ids::{Class, CtorId, GlobalId, Origin, TermId, TypeConId};
+use lus_term::library::{Found, Known};
+use lus_term::signature::{GlobalKind, TypeConDecl};
+use lus_term::term::{Binder, MatchData, PiClass, SortClass, Term};
 
 use crate::fixture::Fx;
 
@@ -253,7 +253,7 @@ fn a_function_whose_type_ends_in_a_claim_is_a_lemma() {
 /// `g = function (<binders>) -> <result> { <body> }`, with `Empty` known to
 /// the checker, as the table of `Equal` reads it.
 fn proves(
-    build: impl Fn(&mut Fx) -> (Vec<lus_core::term::Binder>, TermId, TermId),
+    build: impl Fn(&mut Fx) -> (Vec<lus_term::term::Binder>, TermId, TermId),
 ) -> (Fx, GlobalId) {
     let mut fx = Fx::new();
     let empty = fx.empty;
@@ -733,7 +733,7 @@ fn a_field_whose_type_names_an_earlier_field_is_compared_after_a_cast() {
         let (from, to) = (at_most_of(fx, 5), at_most_of(fx, 4));
         let (h_at, p_at) = (fx.var(1), fx.var(3));
         let cast = fx.b.store.add_cast(
-            lus_core::term::CastData {
+            lus_term::term::CastData {
                 from,
                 to,
                 eq: h_at,
@@ -774,7 +774,7 @@ fn a_field_of_a_cast_that_waits_waits_with_it() {
             let (from, to) = (pair(fx, 3 + under), pair(fx, 2 + under));
             let (eq, value) = (fx.var(1 + under), fx.var(under));
             fx.b.store.add_cast(
-                lus_core::term::CastData {
+                lus_term::term::CastData {
                     from,
                     to,
                     eq,
@@ -837,7 +837,7 @@ fn ap_over(right_is_m: bool) -> (Fx, GlobalId) {
         let family = fx.b.lam(&[x], body);
         let (left, right, eq) = (fx.var(2), fx.var(1), fx.var(0));
         let ap = fx.b.store.add_ap(
-            lus_core::term::ApData {
+            lus_term::term::ApData {
                 family,
                 left,
                 right,

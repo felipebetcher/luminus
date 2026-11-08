@@ -6,13 +6,13 @@
 //! term. The access to the cell is a second declared value that no name of
 //! a program reaches, bound around the body of `main` and nowhere else.
 
-use lus_core::error::CoreError;
-use lus_core::ids::{GlobalId, Name, Origin, TermId};
-use lus_core::library::Known;
-use lus_core::signature::{GlobalDecl, GlobalKind, StaticCell};
-use lus_core::term::{LetData, Term, Unfold, Written};
 use lus_core::value::{Env, Former, Value};
 use lus_core::zonk::zonk;
+use lus_term::error::CoreError;
+use lus_term::ids::{GlobalId, Name, Origin, TermId};
+use lus_term::library::Known;
+use lus_term::signature::{GlobalDecl, GlobalKind, StaticCell};
+use lus_term::term::{LetData, Term, Unfold, Written};
 
 use crate::ctx::Ctx;
 use crate::error::{Elab, ElabError};

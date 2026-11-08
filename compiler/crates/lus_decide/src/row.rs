@@ -8,8 +8,8 @@
 use std::cmp::Ordering;
 
 use lus_core::arith::int::Int;
-use lus_core::arith::linear::{BigInt, Linear, Unknown};
 use lus_core::nat::BigUint;
+use lus_term::arith::linear::{BigInt, Linear, Unknown};
 
 /// A constant plus a sum of coefficients times unknowns. As a fact it means
 /// `constant + sum of terms >= 0`.

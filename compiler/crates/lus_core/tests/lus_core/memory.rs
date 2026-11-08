@@ -5,18 +5,18 @@
 //! Each test brings a scope of binders into
 //! `Locals`, as a pass does, and asks the type of one term under them.
 
-use lus_core::check::CheckInfo;
 use lus_core::check::positivity;
 use lus_core::check::typing::{Locals, same_layout, type_of};
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
-use lus_core::error::CoreError;
 use lus_core::eval::{Cx, eval};
-use lus_core::ids::{Class, Mark, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
-use lus_core::library::{Found, Known};
 use lus_core::region::Region;
 use lus_core::testing::Memory;
 use lus_core::value::Value;
+use lus_term::check::CheckInfo;
+use lus_term::error::CoreError;
+use lus_term::ids::{Class, Mark, Origin, TermId, TypeConId};
+use lus_term::library::{Found, Known};
 
 // ---- the fixture ------------------------------------------------------------
 

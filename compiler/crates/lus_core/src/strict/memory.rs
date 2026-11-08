@@ -34,13 +34,13 @@ use std::collections::BTreeMap;
 use num_bigint::BigUint;
 
 use super::{Limit, Next, Run, Slot, Stop, Stuck};
-use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{self, force};
-use crate::ids::{CtorId, GlobalId, Lvl, TermId};
-use crate::integer::IntegerType;
-use crate::library::Known;
-use crate::term::Written;
 use crate::value::{Elim, Env, FormValue, Head, Lazy, Value, Work};
+use lus_term::error::{CoreError, MAX_DEPTH};
+use lus_term::ids::{CtorId, GlobalId, Lvl, TermId};
+use lus_term::integer::IntegerType;
+use lus_term::library::Known;
+use lus_term::term::Written;
 
 /// The level of the first symbol. No scope is that deep.
 pub(super) const SYMBOL_BASE: u32 = 1 << 30;
@@ -1120,7 +1120,7 @@ impl<'r> Run<'_, '_, 'r> {
     }
 
     /// The names of the fields of the record at `path` of a cell.
-    fn field_names(&mut self, cell: u32, path: &[usize]) -> Result<Vec<crate::ids::Name>, Stop> {
+    fn field_names(&mut self, cell: u32, path: &[usize]) -> Result<Vec<lus_term::ids::Name>, Stop> {
         let telescope = match self.node(cell, path)? {
             Content::Fields(Record::Ctor(id, _), _) => {
                 let id = *id;

@@ -4,11 +4,11 @@
 //! tuples and functions of those. The answer is read from the definitions
 //! of `std/`, so a change of the library changes it.
 
-use crate::error::CoreError;
 use crate::eval::{Cx, close_body, force_at, open_telescope};
-use crate::ids::{Lvl, TypeConId};
-use crate::library::Known;
 use crate::value::Value;
+use lus_term::error::CoreError;
+use lus_term::ids::{Lvl, TypeConId};
+use lus_term::library::Known;
 
 /// Whether the closed proposition `ty` holds (`Some(true)`), is refuted
 /// (`Some(false)`), or is neither by computing (`None`). A type of one

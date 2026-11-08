@@ -10,7 +10,6 @@ use std::sync::OnceLock;
 
 use lus_core::check::typing::{Locals, type_of};
 use lus_core::eval::{eval, open_telescope};
-use lus_core::ids::{DecidedId, Lvl, Name, TermId};
 use lus_core::level::LevelGraph;
 use lus_core::print::{PrintOptions, print_open_term};
 use lus_core::quote::{QuoteMode, quote};
@@ -18,6 +17,7 @@ use lus_core::value::{Env, Value};
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_elab::files::{DiskFiles, Files, ReadError};
 use lus_elab::{ReportedHole, collect, dump, holes, load, top};
+use lus_term::ids::{DecidedId, Lvl, Name, TermId};
 
 /// The disk with one file that is not on it, so that the silent
 /// `import prelude` finds `std/prelude.lus` and nothing of `std/`

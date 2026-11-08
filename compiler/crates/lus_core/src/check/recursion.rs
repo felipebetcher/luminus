@@ -31,14 +31,14 @@ use std::collections::BTreeSet;
 
 use super::typing::{Entered, Locals, enter_branch_at, type_of_at};
 use super::{CheckCode, CheckError, Datum};
-use crate::children::{branch_fields, children};
 use crate::count;
-use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, SavedDefs, eval_at};
-use crate::ids::{FixId, GlobalId, Ix, Lvl, Name, Origin, TelescopeId, TermId};
 use crate::level::LevelGraph;
-use crate::term::{BranchData, FixKind, MatchData, Term, Unfold};
 use crate::value::{Elim, Head, Value};
+use lus_term::children::{branch_fields, children};
+use lus_term::error::{CoreError, MAX_DEPTH};
+use lus_term::ids::{FixId, GlobalId, Ix, Lvl, Name, Origin, TelescopeId, TermId};
+use lus_term::term::{BranchData, FixKind, MatchData, Term, Unfold};
 
 /// How many ways of giving one parameter to each function of a cycle the pass
 /// tries before it gives up. One function never comes near it; a long cycle of
@@ -1295,7 +1295,7 @@ impl<'a, 'r> Walk<'a, 'r> {
         id: TermId,
         origin: Origin,
         fun: TermId,
-        args: crate::term::Range<TermId>,
+        args: lus_term::term::Range<TermId>,
         tail: Tail,
         depth: u32,
     ) -> Result<(), CoreError> {
@@ -1355,7 +1355,7 @@ impl<'a, 'r> Walk<'a, 'r> {
     /// A `match`. Its branches are in tail position when it is.
     fn match_on(
         &mut self,
-        id: crate::ids::MatchId,
+        id: lus_term::ids::MatchId,
         after: Tail,
         tail: Tail,
         depth: u32,

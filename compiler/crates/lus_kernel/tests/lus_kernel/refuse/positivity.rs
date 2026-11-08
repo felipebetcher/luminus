@@ -2,8 +2,8 @@
 //! its constructors only at the head or as the result of a function type,
 //! and a parameter the table marks positive is used only there.
 
-use lus_core::ids::{CtorId, GlobalId, TermId, TypeConId};
 use lus_kernel::Why;
+use lus_term::ids::{CtorId, GlobalId, TermId, TypeConId};
 
 use crate::fixture::{Case, Fx};
 
@@ -162,7 +162,7 @@ fn unbound_arrow(broken: bool) -> (Case, CtorId) {
         "use_it",
         use_ty,
         None,
-        lus_core::signature::GlobalKind::Extern,
+        lus_term::signature::GlobalKind::Extern,
         false,
     );
     let info = fx.info();

@@ -7,14 +7,14 @@
 //! access mentioned outside the start of `main`, and a call of
 //! `memory.static` in a body.
 
-use lus_core::ids::{GlobalId, Ix, Origin, TermId};
-use lus_core::library::Known;
-use lus_core::signature::{Signature, StaticCell};
-use lus_core::store::TermStore;
-use lus_core::term::{Term, Written};
 use lus_elab::files::{Files, ReadError};
 use lus_elab::{collect, load};
 use lus_kernel::Why;
+use lus_term::ids::{GlobalId, Ix, Origin, TermId};
+use lus_term::library::Known;
+use lus_term::signature::{Signature, StaticCell};
+use lus_term::store::TermStore;
+use lus_term::term::{Term, Written};
 use lus_testkit::memory_files::{self, MemoryFiles};
 
 const PRELUDE: &str = include_str!("../../../../../std/prelude.lus");

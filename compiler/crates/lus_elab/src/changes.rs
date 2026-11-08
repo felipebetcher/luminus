@@ -2,12 +2,12 @@
 //! value of a local from outside a block that a write inside the block gave
 //! it.
 
-use lus_core::error::CoreError;
-use lus_core::ids::{Lvl, Name, Origin, TermId};
-use lus_core::term::{LetData, Term, Written};
 use lus_core::value::Value;
 use lus_diag::span::Loc;
 use lus_syntax::intern::Symbol;
+use lus_term::error::CoreError;
+use lus_term::ids::{Lvl, Name, Origin, TermId};
+use lus_term::term::{LetData, Term, Written};
 
 use crate::ctx::Ctx;
 use crate::error::{Elab, ElabError};

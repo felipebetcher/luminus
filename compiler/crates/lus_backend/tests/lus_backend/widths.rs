@@ -27,21 +27,22 @@ use lus_backend::rir::verify::verify;
 use lus_backend::rir::{
     Compare, DataId, Datum, End, FuncId, Function, IntOp, Op, Program, Ty, Wrap,
 };
+use lus_core::check::CheckError;
 use lus_core::check::action::fill_actions;
 use lus_core::check::erased::check_group;
 use lus_core::check::nosize::SizeReason;
-use lus_core::check::{CheckError, CheckInfo};
-use lus_core::error::CoreError;
 use lus_core::eval::Cx;
-use lus_core::ids::{Class, CtorId, GlobalId, Lvl, Name, TermId, TypeConId};
-use lus_core::integer::{IntegerType, Sign, Width};
 use lus_core::level::LevelGraph;
-use lus_core::library::{Found, Known};
 use lus_core::region::Region;
-use lus_core::signature::GlobalKind;
-use lus_core::term::{Binder, SortClass, Term, Unfold, Written};
 use lus_core::testing::{Arm, Builder as Core};
 use lus_core::value::Value;
+use lus_term::check::CheckInfo;
+use lus_term::error::CoreError;
+use lus_term::ids::{Class, CtorId, GlobalId, Lvl, Name, TermId, TypeConId};
+use lus_term::integer::{IntegerType, Sign, Width};
+use lus_term::library::{Found, Known};
+use lus_term::signature::GlobalKind;
+use lus_term::term::{Binder, SortClass, Term, Unfold, Written};
 use lus_testkit::with_big_stack;
 
 /// The value, or a test that fails saying why.
@@ -406,6 +407,7 @@ impl Lib {
                 &mut cx,
                 &mut levels,
                 &mut info,
+                &mut lus_core::check::order::Orders::default(),
                 &[id],
                 &no_size,
             )));

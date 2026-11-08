@@ -7,12 +7,12 @@
 
 use lus_backend::layout::{Layouts, VariantLayout};
 use lus_backend::rir::{CtorDef, Lay, Program, Ty, VariantDef, VariantId};
-use lus_core::check::CheckInfo;
-use lus_core::ids::TermId;
 use lus_core::nat::BigUint;
-use lus_core::signature::Signature;
-use lus_core::store::TermStore;
 use lus_kernel::size::Laid;
+use lus_term::check::CheckInfo;
+use lus_term::ids::TermId;
+use lus_term::signature::Signature;
+use lus_term::store::TermStore;
 
 /// How many leaves of one type are compared. An array longer than that is
 /// compared by its numbers and its first leaves.
@@ -621,10 +621,10 @@ mod tests {
     fn lay_out_every_closed_type_alike() {
         use lus_core::class::Locals;
         use lus_core::eval::eval;
-        use lus_core::ids::{GlobalId, Origin, TypeConId};
-        use lus_core::signature::GlobalKind;
-        use lus_core::term::Term;
         use lus_core::value::Env;
+        use lus_term::ids::{GlobalId, Origin, TypeConId};
+        use lus_term::signature::GlobalKind;
+        use lus_term::term::Term;
 
         let root = |name: &str| {
             std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

@@ -5,10 +5,10 @@
 //! read on the terms a program really gives: a some-type (2.3), a call that
 //! is a term or is none (rule 6 of 1.3), a local with an address (2.10).
 
-use lus_core::ids::GlobalId;
 use lus_elab::files::{Files, ReadError};
 use lus_elab::{collect, load};
 use lus_kernel::Why;
+use lus_term::ids::GlobalId;
 use lus_testkit::memory_files::{self, MemoryFiles};
 
 /// The files of a test, in memory.

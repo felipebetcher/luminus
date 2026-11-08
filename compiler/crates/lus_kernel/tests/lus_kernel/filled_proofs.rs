@@ -6,13 +6,13 @@
 
 use std::path::PathBuf;
 
-use lus_core::check::CheckInfo;
-use lus_core::ids::{DecidedId, GlobalId, Name, Origin, TermId};
-use lus_core::library::Known;
-use lus_core::signature::Signature;
-use lus_core::store::{Evidence, TermStore};
-use lus_core::term::{SOME_VALUE, Term};
 use lus_elab::{DiskFiles, collect, load};
+use lus_term::check::CheckInfo;
+use lus_term::ids::{DecidedId, GlobalId, Name, Origin, TermId};
+use lus_term::library::Known;
+use lus_term::signature::Signature;
+use lus_term::store::{Evidence, TermStore};
+use lus_term::term::{SOME_VALUE, Term};
 
 struct Program {
     store: TermStore,

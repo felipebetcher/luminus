@@ -16,51 +16,16 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::children::{each_child, map_children};
-use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::Cx;
-use crate::ids::{LevelId, TermId};
 use crate::level::LevelGraph;
-use crate::signature::Signature;
-use crate::store::Terms;
-use crate::term::Term;
-
-/// What the check of a global said of its own levels, and how a mention of
-/// it reads them.
-///
-/// # Invariants
-///
-/// `own` is sorted and holds no level twice. Each edge has at least one end
-/// in `own`.
-#[derive(Clone, PartialEq, Eq, Debug, Default)]
-pub struct Scheme {
-    /// The levels of the global: the ones a mention renames.
-    pub own: Vec<LevelId>,
-    /// `(from, to, steps)`: `from + steps <= to`.
-    pub edges: Vec<(LevelId, LevelId, u32)>,
-    /// The own levels that tell two mentions apart (`lang.md` 1.4): of a
-    /// `type`, those a field or a result of a constructor names; of a
-    /// definition, those its body names. Two mentions with these one are
-    /// one term. Sorted.
-    pub kept: Vec<LevelId>,
-    /// The inner levels, sorted: the levels of the statement a mention
-    /// writes none of, which a read at the mention reads as levels of the
-    /// mention (`lang.md` 1.4).
-    pub inner: Vec<LevelId>,
-    /// The own level that marks a mention, and so names the inner levels
-    /// read at it: each mention stands at a new level for it. `None` with no
-    /// inner level.
-    pub mark: Option<LevelId>,
-    /// What the check said of the own and the inner levels together: each
-    /// constraint between two of them, or between one of them and another
-    /// level, read through the rest, `(from, to, steps)`.
-    pub within: Vec<(LevelId, LevelId, u32)>,
-    /// The inner levels of the mentions the statement wrote that its terms
-    /// name, by path: the level of the body, then each mark out to one the
-    /// statement wrote; each at the inner level of this global that stands
-    /// for it.
-    pub aliases: Vec<(Vec<LevelId>, LevelId)>,
-}
+use crate::rebuild::map_children;
+use lus_term::children::each_child;
+use lus_term::error::{CoreError, MAX_DEPTH};
+use lus_term::ids::{LevelId, TermId};
+use lus_term::instance::Scheme;
+use lus_term::signature::Signature;
+use lus_term::store::Terms;
+use lus_term::term::Term;
 
 /// Which parts of a term a walk for levels skips (`lang.md` 1.4).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -74,10 +39,10 @@ pub enum Skip {
 
 /// The nodes a walk of [`levels_of`] read, kept from one walk to the next
 /// with what it holds cleared, so a walk does not grow its table again.
-struct Seen(crate::ids::IdSet<(TermId, bool)>);
+struct Seen(lus_term::ids::IdSet<(TermId, bool)>);
 
 thread_local! {
-    static SEEN: std::cell::Cell<Option<crate::ids::IdSet<(TermId, bool)>>> = const { std::cell::Cell::new(None) };
+    static SEEN: std::cell::Cell<Option<lus_term::ids::IdSet<(TermId, bool)>>> = const { std::cell::Cell::new(None) };
 }
 
 impl Seen {
@@ -328,8 +293,8 @@ pub fn scheme(
 pub fn mention(
     graph: &mut LevelGraph,
     scheme: &Scheme,
-    global: Option<crate::ids::GlobalId>,
-    origin: crate::ids::Origin,
+    global: Option<lus_term::ids::GlobalId>,
+    origin: lus_term::ids::Origin,
 ) -> Result<BTreeMap<LevelId, LevelId>, CoreError> {
     let levels: BTreeMap<LevelId, LevelId> = scheme
         .own
@@ -380,7 +345,7 @@ pub fn written_mention(scheme: &Scheme, written: &[LevelId]) -> BTreeMap<LevelId
 pub fn former_parts<S: Terms + ?Sized>(
     store: &S,
     signature: &Signature,
-    id: crate::ids::TypeConId,
+    id: lus_term::ids::TypeConId,
 ) -> Result<(Vec<TermId>, Vec<TermId>), CoreError> {
     let decl = signature.type_con(id).ok_or(CoreError::BadId)?;
     let binder_types = |telescope| {
@@ -413,7 +378,7 @@ pub fn rename<'r>(
     term: TermId,
     levels: &BTreeMap<LevelId, LevelId>,
 ) -> Result<TermId, CoreError> {
-    let mut memo = crate::ids::IdMap::default();
+    let mut memo = lus_term::ids::IdMap::default();
     rename_at(
         cx,
         term,
@@ -444,7 +409,7 @@ pub fn rename_mention<'r>(
         .mark
         .and_then(|mark| levels.get(&mark).copied())
         .map(|mark| (scheme.inner.as_slice(), mark));
-    let mut memo = crate::ids::IdMap::default();
+    let mut memo = lus_term::ids::IdMap::default();
     rename_at(cx, term, &Renaming { levels, inner }, &mut memo, 0)
 }
 
@@ -472,7 +437,7 @@ fn rename_at<'r>(
     cx: &mut Cx<'r>,
     term: TermId,
     levels: &Renaming<'_>,
-    memo: &mut crate::ids::IdMap<TermId, TermId>,
+    memo: &mut lus_term::ids::IdMap<TermId, TermId>,
     rec: u32,
 ) -> Result<TermId, CoreError> {
     if rec >= MAX_DEPTH {
@@ -485,7 +450,7 @@ fn rename_at<'r>(
     let renamed = match node {
         Term::Sort(level, class) => levels.of(cx, level).map(|to| Term::Sort(to, class)),
         _ => {
-            let mut one = |cx: &mut Cx<'r>, child: crate::children::Child| {
+            let mut one = |cx: &mut Cx<'r>, child: lus_term::children::Child| {
                 rename_at(cx, child.term, levels, memo, rec.saturating_add(1))
             };
             map_children(cx, node, &mut one)?
@@ -535,7 +500,7 @@ pub fn apart(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ids::Origin;
+    use lus_term::ids::Origin;
 
     #[test]
     fn a_class_of_own_levels_is_equal_to_its_first_level() {

@@ -3,13 +3,13 @@
 
 use crate::fixture;
 use fixture::Fx;
-use lus_core::ids::{Class, CtorId, GlobalId, Lvl, TermId};
-use lus_core::library::{Found, Known};
-use lus_core::signature::GlobalKind;
 use lus_kernel::conv::conv;
 use lus_kernel::eval::{eval, whnf};
 use lus_kernel::value::{Elim, Env, Value, ValueKind};
 use lus_kernel::{Kernel, Refusal};
+use lus_term::ids::{Class, CtorId, GlobalId, Lvl, TermId};
+use lus_term::library::{Found, Known};
+use lus_term::signature::GlobalKind;
 
 /// The pieces of `simd.lus` and `fixed_integers.lus` that the rule reads, over the
 /// fixture's integer types.

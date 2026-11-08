@@ -3,19 +3,19 @@
 //! structural class over recursive and mutually recursive formers.
 
 use lus_core::class::{
-    Class4, ClassFormula, Locals, class_held_tracked, class_of, fits, formula, known_class_of,
-    misfit, structural,
+    Class4, Locals, class_held_tracked, class_of, fits, formula, known_class_of, misfit, structural,
 };
-use lus_core::error::CoreError;
 use lus_core::eval::{Cx, eval};
-use lus_core::ids::{Class, FixId, GlobalId, LevelId, Lvl, Mark, Origin, TermId, TypeConId};
-use lus_core::library::{Found, Known};
 use lus_core::meta::MetaMode;
 use lus_core::region::Region;
-use lus_core::signature::GlobalKind;
-use lus_core::term::{PiClass, SortClass, Unfold, Written};
 use lus_core::testing::{Builder, Tokens};
 use lus_core::value::{Env, Head, Spine, Value};
+use lus_term::error::CoreError;
+use lus_term::ids::{Class, FixId, GlobalId, LevelId, Lvl, Mark, Origin, TermId, TypeConId};
+use lus_term::library::{Found, Known};
+use lus_term::signature::ClassFormula;
+use lus_term::signature::GlobalKind;
+use lus_term::term::{PiClass, SortClass, Unfold, Written};
 
 /// The value, or a test that fails saying why.
 fn ok<T>(result: Result<T, CoreError>) -> T {
@@ -1091,7 +1091,7 @@ fn a_type_nested_past_the_limit_is_an_error_and_not_a_crash() {
         let many = b.sort_of(SortClass::Many);
         let base = b.declare("u64", many);
         let mut ty = b.global(base);
-        for _ in 0..(lus_core::error::MAX_DEPTH + 10) {
+        for _ in 0..(lus_term::error::MAX_DEPTH + 10) {
             let x = b.binder(Mark::Many, "x", ty);
             ty = b.tuple_ty(&[x]);
         }

@@ -20,10 +20,10 @@ use lus_backend::llvm::{EmitOptions, emit_for};
 use lus_backend::lower::{Entries, Exported, lower_entries_laid};
 use lus_backend::rir::Program;
 use lus_backend::rir::print::print_program;
-use lus_core::ids::{GlobalId, Name};
 use lus_diag::diagnostic::{Diagnostic, sort};
 use lus_diag::span::Loc;
 use lus_elab::{Elaboration, Session};
+use lus_term::ids::{GlobalId, Name};
 
 use crate::args::{Build, Entry, Format, Running};
 use crate::{

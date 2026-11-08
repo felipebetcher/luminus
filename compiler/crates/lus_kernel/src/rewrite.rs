@@ -10,11 +10,11 @@
 //! nothing declared after it: so no proof rests on the rule it proves. The
 //! lemma proves each rule, so each reading is a true equation.
 
-use lus_core::ids::{CtorId, GlobalId, IdMap, Ix, Lvl, TermId};
-use lus_core::library::Known;
-use lus_core::signature::GlobalKind;
-use lus_core::store::Terms;
-use lus_core::term::Term;
+use lus_term::ids::{CtorId, GlobalId, IdMap, Ix, Lvl, TermId};
+use lus_term::library::Known;
+use lus_term::signature::GlobalKind;
+use lus_term::store::Terms;
+use lus_term::term::Term;
 
 use crate::conv::Answer;
 use crate::eval::eval;

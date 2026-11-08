@@ -53,8 +53,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
 use std::rc::Rc;
 
-use lus_core::ids::Lvl;
 use lus_core::value::Value;
+use lus_term::ids::Lvl;
 
 use super::{Candidate, Former, Path, Scan, Whole, held_of_local, may_answer, path_of_value, walk};
 use crate::ctx::{Ctx, Local, LocalKind, TokenUse};

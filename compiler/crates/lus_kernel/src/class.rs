@@ -15,14 +15,14 @@
 //! The kind of a function is read here too (`lang.md` 1.2, 2.5): erased,
 //! tracked, or one that runs, off its function type.
 
-use lus_core::store::Terms;
+use lus_term::store::Terms;
 use std::collections::BTreeMap;
 
-use lus_core::check::Kind;
-use lus_core::ids::TypeConId;
-use lus_core::ids::{Class, CtorId, FixId, GlobalId, Lvl, MatchId, Origin, TelescopeId, TermId};
-use lus_core::library::Known;
-use lus_core::term::{Binder, PiClass, SortClass, Term, Written};
+use lus_term::check::Kind;
+use lus_term::ids::TypeConId;
+use lus_term::ids::{Class, CtorId, FixId, GlobalId, Lvl, MatchId, Origin, TelescopeId, TermId};
+use lus_term::library::Known;
+use lus_term::term::{Binder, PiClass, SortClass, Term, Written};
 
 use crate::eval::{binder_type, binders, enter, leave, open, whnf};
 use crate::formation::{self, Judgment};
@@ -123,7 +123,7 @@ impl Class4 {
     ///
     /// # Mirrors
     ///
-    /// [`lus_core::class::Class4::join`], the class of a whole made of two
+    /// `lus_core::class::Class4::join`, the class of a whole made of two
     /// parts, `lang.md` 2.4. The kernel keeps two more answers than the core
     /// does, so its table has cases the core's has not.
     pub fn join(self, other: Class4) -> Class4 {
@@ -152,7 +152,7 @@ impl Class4 {
     ///
     /// # Mirrors
     ///
-    /// [`lus_core::class::Class4::counts_as`], the class a use is counted at
+    /// `lus_core::class::Class4::counts_as`, the class a use is counted at
     /// when the class is not known, rule 2 of `lang.md` 1.3.
     pub fn counted(self) -> Class {
         match self {
@@ -186,7 +186,7 @@ impl Class4 {
     ///
     /// # Mirrors
     ///
-    /// [`lus_core::class::known_class_of`], the class a type has with no
+    /// `lus_core::class::known_class_of`, the class a type has with no
     /// variable deciding it, which is what "known to be used once" reads,
     /// `lang.md` 1.2 and rule 2 of 1.3.
     pub fn known_once(self) -> bool {
@@ -212,7 +212,7 @@ impl Class4 {
 ///
 /// # Mirrors
 ///
-/// [`lus_core::check::count::held_in`], the table of `lang.md` 2.4.
+/// `lus_core::check::count::held_in`, the table of `lang.md` 2.4.
 ///
 /// # Called by
 ///
@@ -241,7 +241,7 @@ pub fn held(whole: Class, field: Class) -> Class {
 ///
 /// # Mirrors
 ///
-/// [`lus_core::class::fits`], membership of a type in a sort of a class, rule 2
+/// `lus_core::class::fits`, membership of a type in a sort of a class, rule 2
 /// of `lang.md` 1.3. The kernel has two more answers than the core, and places
 /// them in the sorts of the classes they count as; the core has neither.
 ///
@@ -368,7 +368,7 @@ fn of_mark<S: Terms>(
 ///
 /// # Mirrors
 ///
-/// [`lus_core::check::typing::class_at`], the class a binder is declared of
+/// `lus_core::check::typing::class_at`, the class a binder is declared of
 /// from its mark and its type, `lang.md` 1.2.
 ///
 /// # Called by
@@ -396,7 +396,7 @@ pub fn declared<S: Terms>(
 ///
 /// # Mirrors
 ///
-/// [`lus_core::check::typing::class_at`], the class a binder counts at,
+/// `lus_core::check::typing::class_at`, the class a binder counts at,
 /// `lang.md` 1.2; a class not known counts as rule 2 of 1.3 says.
 ///
 /// # Called by
@@ -426,7 +426,7 @@ pub fn counting<S: Terms>(
 ///
 /// # Mirrors
 ///
-/// [`lus_core::check::typing::held_at`], the class a field is held at inside a
+/// `lus_core::check::typing::held_at`, the class a field is held at inside a
 /// value held at the class of its holder, `lang.md` 2.4.
 ///
 /// # Called by
@@ -539,7 +539,7 @@ const CLASSES_KEPT: usize = 16;
 ///
 /// # Mirrors
 ///
-/// [`lus_core::class::class_of`], the class of a type, rule 2 of `lang.md` 1.3
+/// `lus_core::class::class_of`, the class of a type, rule 2 of `lang.md` 1.3
 /// and 2.4. The core gives five answers where the kernel gives seven.
 ///
 /// # Called by
@@ -553,20 +553,20 @@ pub fn class_of<S: Terms>(
     ty: &Value,
 ) -> Result<Class4, Refusal> {
     if let Some((_, class, reads)) = kernel.closed_classes.get(&ty.address())
-        && lus_core::read_set::replay(reads)
+        && lus_term::read_set::replay(reads)
     {
         return Ok(*class);
     }
     let kept = &mut kernel.last_classes;
     if let Some(at) = kept.iter().position(|(was, under, _, reads)| {
-        was.same(ty) && under.same_locals(cx) && lus_core::read_set::replay(reads)
+        was.same(ty) && under.same_locals(cx) && lus_term::read_set::replay(reads)
     }) {
         let found = kept.remove(at);
         let class = found.2;
         kept.insert(0, found);
         return Ok(class);
     }
-    let (class, reads) = lus_core::read_set::capture(|| Walk::new(kernel, false).class_of(cx, ty));
+    let (class, reads) = lus_term::read_set::capture(|| Walk::new(kernel, false).class_of(cx, ty));
     let class = class?;
     // A type that mentions no variable reads no local, so its class holds
     // in every context.
@@ -594,7 +594,7 @@ pub fn class_of<S: Terms>(
 ///
 /// # Mirrors
 ///
-/// [`lus_core::class::class_held_tracked`], the class of a type as a value held
+/// `lus_core::class::class_held_tracked`, the class of a type as a value held
 /// without a position in the program reads it, `lang.md` 2.4.
 ///
 /// # Called by
@@ -823,11 +823,11 @@ pub fn kind_of_global<S: Terms>(
     at: Origin,
 ) -> Result<Option<Kind>, Refusal> {
     if let Some((known, reads)) = kernel.function_kinds.get(&id)
-        && lus_core::read_set::replay(reads)
+        && lus_term::read_set::replay(reads)
     {
         return Ok(*known);
     }
-    let (kind, reads) = lus_core::read_set::capture(|| {
+    let (kind, reads) = lus_term::read_set::capture(|| {
         let Some(decl) = kernel.signature.global(id).copied() else {
             return Err(kernel.refuse(at, Why::Malformed));
         };
@@ -881,7 +881,7 @@ pub fn erased_unwritten<S: Terms>(
 ///
 /// # Mirrors
 ///
-/// [`lus_core::check::action::acts_by_type`], whether a function of the type
+/// `lus_core::check::action::acts_by_type`, whether a function of the type
 /// takes or gives a value used once, rule 6 of `lang.md` 1.3.
 ///
 /// # Called by
@@ -907,7 +907,7 @@ pub fn takes_or_gives_once<S: Terms>(
 ///
 /// # Mirrors
 ///
-/// [`lus_core::check::action::acts_by_type`], the same question for a type
+/// `lus_core::check::action::acts_by_type`, the same question for a type
 /// under variables, rule 6 of `lang.md` 1.3. The core walks every curried
 /// function type; this reads the first one only.
 ///
@@ -949,7 +949,7 @@ pub fn takes_or_gives_once_in<S: Terms>(
 ///
 /// # Mirrors
 ///
-/// [`lus_core::class::holds_code_address`], whether a value of the type may
+/// `lus_core::class::holds_code_address`, whether a value of the type may
 /// hold a code address, `lang.md` 2.5 and rule 6 of 1.3.
 ///
 /// # Called by
@@ -1267,7 +1267,7 @@ impl<S: Terms> Walk<'_, '_, S> {
             return Ok(class);
         }
         let ty = whnf(self.kernel, ty)?;
-        let builtins = lus_core::signature::Signature::builtins(self.kernel.signature);
+        let builtins = lus_term::signature::Signature::builtins(self.kernel.signature);
         match ty.kind() {
             // A type never exists at runtime (`lang.md` 1.3, rule 3).
             ValueKind::Sort(..) => Ok(Class4::Zero),
@@ -1954,9 +1954,9 @@ impl<S: Terms> Walk<'_, '_, S> {
     fn formula(&mut self, id: TypeConId) -> Result<Formula, Refusal> {
         let key = (id, self.through);
         if let Some((formula, reads)) = self.kernel.formulas.get(&key)
-            && lus_core::read_set::replay(reads)
+            && lus_term::read_set::replay(reads)
         {
-            lus_core::read_set::note(|| lus_core::read_set::Read::TypeCon(id));
+            lus_term::read_set::note(|| lus_term::read_set::Read::TypeCon(id));
             return Ok(formula.clone());
         }
         if let Some(at) = self.in_progress.iter().position(|other| *other == id) {
@@ -1976,7 +1976,7 @@ impl<S: Terms> Walk<'_, '_, S> {
         let outer_touched = self.touched.take();
         self.in_progress.push(id);
         let (computed, reads) =
-            lus_core::read_set::capture(|| self.formula_of_ctors(id, params, &ctors));
+            lus_term::read_set::capture(|| self.formula_of_ctors(id, params, &ctors));
         self.in_progress.pop();
         let touched = self.touched.take();
         // A formula that read a former further out than this one read it at
@@ -2471,7 +2471,7 @@ fn simplify(formula: Formula) -> Formula {
 
 /// The formulas of the formers asked about so far, by former and by whether
 /// a `ghost type` is read by its fields, as inside a value held `tracked`.
-pub type Formulas = BTreeMap<(TypeConId, bool), (Formula, lus_core::read_set::Kept)>;
+pub type Formulas = BTreeMap<(TypeConId, bool), (Formula, lus_term::read_set::Kept)>;
 
 #[cfg(test)]
 mod tests {
@@ -2620,11 +2620,11 @@ mod rules {
     use super::*;
     use crate::value::few;
 
-    use lus_core::check::CheckInfo;
-    use lus_core::ids::{GlobalId, TermId};
-    use lus_core::signature::GlobalKind;
-    use lus_core::term::{Term, Unfold};
     use lus_core::testing::Builder;
+    use lus_term::check::CheckInfo;
+    use lus_term::ids::{GlobalId, TermId};
+    use lus_term::signature::GlobalKind;
+    use lus_term::term::{Term, Unfold};
 
     use crate::eval::eval;
     use crate::value::Env;
@@ -2635,8 +2635,8 @@ mod rules {
         u64: GlobalId,
         token: GlobalId,
         nat: TypeConId,
-        zero: lus_core::ids::CtorId,
-        succ: lus_core::ids::CtorId,
+        zero: lus_term::ids::CtorId,
+        succ: lus_term::ids::CtorId,
         option: TypeConId,
     }
 
@@ -3201,9 +3201,9 @@ mod rules {
 mod tokens {
     use super::*;
 
-    use lus_core::check::CheckInfo;
-    use lus_core::ids::TermId;
     use lus_core::testing::Tokens;
+    use lus_term::check::CheckInfo;
+    use lus_term::ids::TermId;
 
     use crate::eval::eval;
 

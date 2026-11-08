@@ -18,6 +18,7 @@ use std::path::Path;
 const SCOPE: &[&str] = &[
     "lus_core/src",
     "lus_kernel/src",
+    "lus_term/src",
     "lus_elab/src/block.rs",
     "lus_elab/src/call.rs",
     "lus_elab/src/ctx.rs",
@@ -785,7 +786,7 @@ fn a_path_left_behind_by_a_rename_names_no_item() {
     assert!(names("lus_core::check::usage"));
     assert!(names("lus_kernel::class::Class4::counted"));
     assert!(names("lus_kernel::class::Class4::Zero"));
-    assert!(names("lus_core::library::Known"));
+    assert!(names("lus_term::library::Known"));
     assert!(!names(
         "lus_kernel::class::Class4::length_field_counts_items"
     ));

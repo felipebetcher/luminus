@@ -26,18 +26,18 @@ use std::collections::{BTreeMap, BTreeSet};
 use lus_core::check::action::fill_actions;
 use lus_core::check::ends::{fill_code_only, fill_may_not_end};
 use lus_core::check::{CheckCode, CheckError, Datum, erased, nosize, positivity, recursion};
-use lus_core::children::children;
 use lus_core::components::components;
-use lus_core::error::CoreError;
 use lus_core::eval::Cx;
-use lus_core::ids::{GlobalId, IdSet, Lvl, Mark, Name, Origin, TelescopeId, TermId, TypeConId};
 use lus_core::level::LevelGraph;
-use lus_core::signature::GlobalKind;
-use lus_core::term::{BranchData, Term};
 use lus_core::value::Value;
 use lus_diag::codes::{self, Code};
 use lus_diag::diagnostic::{Data, Diagnostic, sort};
 use lus_diag::span::Loc;
+use lus_term::children::children;
+use lus_term::error::CoreError;
+use lus_term::ids::{GlobalId, IdSet, Lvl, Mark, Name, Origin, TelescopeId, TermId, TypeConId};
+use lus_term::signature::GlobalKind;
+use lus_term::term::{BranchData, Term};
 
 use crate::ctx::Ctx;
 use crate::error::core_error;
@@ -360,8 +360,8 @@ fn passes_of<'r>(run: &mut Elaboration<'_, 'r>, group: &[GlobalId], found: &mut 
             .iter()
             .any(|error| error.code == CheckCode::GrowsAlongACycle)
     {
-        let (_, info) = run.checking();
-        info.orders.grown(group);
+        let (_, _, orders) = run.ordering();
+        orders.grown(group);
     }
     match recursive {
         Ok(errors) => push(run, errors, member, at, found),
@@ -407,9 +407,9 @@ fn passes_of<'r>(run: &mut Elaboration<'_, 'r>, group: &[GlobalId], found: &mut 
         nosize::no_size(cx, levels, depth, value, &[], known).map(|answer| answer.reason().cloned())
     };
     let counted = {
-        let (ctx, info) = run.checking();
+        let (ctx, info, orders) = run.ordering();
         let (cx, levels) = ctx.core_mut();
-        erased::check_group(cx, levels, info, group, &no_size)
+        erased::check_group(cx, levels, info, orders, group, &no_size)
     };
     match counted {
         Ok(errors) => {
@@ -741,7 +741,7 @@ fn furthest<'r>(ctx: &Ctx<'_, 'r>, term: TermId, at: Loc) -> u32 {
         let Some(node) = store.term(next) else {
             continue;
         };
-        let Ok(children) = lus_core::children::children(store, signature, node) else {
+        let Ok(children) = lus_term::children::children(store, signature, node) else {
             continue;
         };
         stack.extend(children.iter().map(|child| child.term));
@@ -1131,7 +1131,7 @@ fn in_scope<'r>(
     found: &mut Place,
     depth: u32,
 ) -> bool {
-    if depth >= lus_core::error::MAX_DEPTH {
+    if depth >= lus_term::error::MAX_DEPTH {
         return false;
     }
     if wanted.terms.contains(&term) {
@@ -1192,7 +1192,7 @@ fn in_scope<'r>(
         // of the node: the general walk of the core gives them, the elements
         // of an array or a list and the parts of a `constant` or a form among
         // them.
-        other => match lus_core::children::children(store, ctx.cx().signature(), other) {
+        other => match lus_term::children::children(store, ctx.cx().signature(), other) {
             Ok(children) => {
                 let parts: Vec<TermId> = children.iter().map(|child| child.term).collect();
                 under(scope, &parts, &[])
@@ -1236,7 +1236,7 @@ fn telescope_scope<'r>(
 /// the fields it binds and then its hypotheses.
 fn match_scope<'r>(
     ctx: &Ctx<'_, 'r>,
-    id: lus_core::ids::MatchId,
+    id: lus_term::ids::MatchId,
     wanted: &Wanted<'_>,
     scope: &mut Vec<Name>,
     found: &mut Place,

@@ -76,7 +76,7 @@ impl Session {
     /// Notes that `name` was looked up from or in `module` and reached
     /// `found`, when the run notes what each item reads.
     fn note_name(&self, member: bool, module: ModuleId, name: Symbol, found: Option<Head>) {
-        lus_core::read_set::note(|| lus_core::read_set::Read::Name {
+        lus_term::read_set::note(|| lus_term::read_set::Read::Name {
             member,
             module: module.index(),
             name: self.interner.shared(name),

@@ -103,25 +103,25 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
-use lus_core::check::CheckInfo;
 use lus_core::check::action::binds_a_new_value;
 use lus_core::check::alias;
 use lus_core::check::closed;
 use lus_core::check::erased::is_zero_function;
 use lus_core::check::typing::type_of_at;
 use lus_core::class::{Class4, Locals, class_of};
-use lus_core::error::MAX_DEPTH;
 use lus_core::eval::{Cx, Unfolding, close_body, eval, force, force_at_with, open_telescope};
-use lus_core::ids::TermId;
-use lus_core::ids::{Class, FixId, GlobalId, Ix, LetId, Lvl, Mark, MatchId, Name, Origin};
-use lus_core::integer::{IntegerType, Width};
 use lus_core::level::LevelGraph;
-use lus_core::library::Known;
 use lus_core::quote::{QuoteMode, quote};
-use lus_core::signature::GlobalKind;
 use lus_core::strict::{self, Stop};
-use lus_core::term::{FixKind, InPlace, PiClass, Range, Term, Written};
 use lus_core::value::{Closure, Env, Head, UnfoldHead, Value};
+use lus_term::check::CheckInfo;
+use lus_term::error::MAX_DEPTH;
+use lus_term::ids::TermId;
+use lus_term::ids::{Class, FixId, GlobalId, Ix, LetId, Lvl, Mark, MatchId, Name, Origin};
+use lus_term::integer::{IntegerType, Width};
+use lus_term::library::Known;
+use lus_term::signature::GlobalKind;
+use lus_term::term::{FixKind, InPlace, PiClass, Range, Term, Written};
 
 use super::elide::{Role, Roles};
 use super::erase::{
@@ -1681,7 +1681,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// The name of each binder of a telescope, in order.
     fn telescope_names(
         &self,
-        telescope: lus_core::ids::TelescopeId,
+        telescope: lus_term::ids::TelescopeId,
         origin: Origin,
     ) -> Result<Vec<Name>, LowerError> {
         self.cx
@@ -4020,7 +4020,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
         &mut self,
         w: &mut Walk<'_, 'r>,
         term: TermId,
-        ctor: lus_core::ids::CtorId,
+        ctor: lus_term::ids::CtorId,
         args: Range<TermId>,
         tail: Tail,
         rec: u32,
@@ -4710,8 +4710,8 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// block, what the type holds, and the number of the constructor.
     fn one_of_block(
         &mut self,
-        data: &lus_core::term::MatchData,
-        ctor: lus_core::ids::CtorId,
+        data: &lus_term::term::MatchData,
+        ctor: lus_term::ids::CtorId,
         leaves: Vec<ValueId>,
         table: &mut Leaves<'r>,
         origin: Origin,
@@ -4747,7 +4747,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
     fn decided_match(
         &mut self,
         w: &mut Walk<'_, 'r>,
-        data: &lus_core::term::MatchData,
+        data: &lus_term::term::MatchData,
         origin: Origin,
         tail: Tail,
         rec: u32,
@@ -4779,7 +4779,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
                     .cx
                     .store()
                     .telescope(decl.own_fields)
-                    .map(<[lus_core::term::Binder]>::to_vec)
+                    .map(<[lus_term::term::Binder]>::to_vec)
                     .ok_or_else(|| internal(origin, "a telescope the store does not hold"))?;
                 if binders.len() != fields.len() {
                     return Err(internal(origin, "a constructor short of its fields"));
@@ -4828,7 +4828,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
             .cx
             .store()
             .telescope(branch.hypotheses)
-            .map(<[lus_core::term::Binder]>::to_vec)
+            .map(<[lus_term::term::Binder]>::to_vec)
             .unwrap_or_default();
         let mut bound = Ok(());
         for hypothesis in &hypotheses {
@@ -4874,8 +4874,8 @@ impl<'a, 'r> Lowering<'a, 'r> {
     fn branch(
         &mut self,
         w: &mut Walk<'_, 'r>,
-        data: &lus_core::term::MatchData,
-        branch: &lus_core::term::BranchData,
+        data: &lus_term::term::MatchData,
+        branch: &lus_term::term::BranchData,
         given: Fields<'_>,
         origin: Origin,
         tail: Tail,
@@ -4919,7 +4919,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
 
     /// The name of each field of a branch: as its pattern names it, or as
     /// its constructor declares it when the pattern gives none.
-    fn branch_names(&self, branch: &lus_core::term::BranchData, count: usize) -> Vec<Option<Name>> {
+    fn branch_names(&self, branch: &lus_term::term::BranchData, count: usize) -> Vec<Option<Name>> {
         let written = self.cx.store().names(branch.names);
         let declared: Vec<Name> = branch
             .ctor
@@ -5012,7 +5012,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
     fn switch(
         &mut self,
         w: &mut Walk<'_, 'r>,
-        data: &lus_core::term::MatchData,
+        data: &lus_term::term::MatchData,
         origin: Origin,
         tail: Tail,
         rec: u32,
@@ -5121,7 +5121,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
     fn held_switch(
         &mut self,
         w: &mut Walk<'_, 'r>,
-        data: &lus_core::term::MatchData,
+        data: &lus_term::term::MatchData,
         ty: &Value<'r>,
         parts: &HeldParts,
         origin: Origin,
@@ -5244,7 +5244,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
     fn place_match(
         &mut self,
         w: &mut Walk<'_, 'r>,
-        data: &lus_core::term::MatchData,
+        data: &lus_term::term::MatchData,
         place: InPlace,
         origin: Origin,
         tail: Tail,
@@ -5290,7 +5290,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
     fn place_switch(
         &mut self,
         w: &mut Walk<'_, 'r>,
-        data: &lus_core::term::MatchData,
+        data: &lus_term::term::MatchData,
         place: InPlace,
         origin: Origin,
         tail: Tail,
@@ -5556,7 +5556,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
     fn arms(
         &mut self,
         leaves: &mut Leaves<'r>,
-        data: &lus_core::term::MatchData,
+        data: &lus_term::term::MatchData,
         origin: Origin,
         tail: Tail,
     ) -> Result<Arms, LowerError> {
@@ -5820,7 +5820,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// a local function, and the states of a loop (`lang.md` 2.14).
     fn open_binders(
         &mut self,
-        telescope: lus_core::ids::TelescopeId,
+        telescope: lus_term::ids::TelescopeId,
         env: &Env<'r>,
         origin: Origin,
     ) -> Result<Vec<(Value<'r>, Mark, Presence)>, LowerError> {
@@ -6301,7 +6301,7 @@ fn gives_back<'r>(cx: &Cx<'r>, bound: TermId, body: TermId) -> bool {
         return false;
     }
     let cast = cx.signature().builtins().global(Known::PreludeCast);
-    let erased = |binders: &[lus_core::term::Binder]| {
+    let erased = |binders: &[lus_term::term::Binder]| {
         binders
             .iter()
             .all(|binder| binder.written == Written::Ghost)

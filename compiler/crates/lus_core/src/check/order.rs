@@ -17,14 +17,14 @@ use num_bigint::BigUint;
 
 use super::action::{erased_part, running_parts_under};
 use super::{CheckCode, CheckError, Datum};
-use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, callee_global, eval_at, force_at, gives_a_new_value};
-use crate::ids::{CtorId, GlobalId, Name, Origin, StrId, TermId, TypeConId};
-use crate::integer::IntegerType;
-use crate::library::Known;
-use crate::signature::Builtins;
-use crate::term::{FixKind, Term};
 use crate::value::{Env, Head, UnfoldHead, Value};
+use lus_term::error::{CoreError, MAX_DEPTH};
+use lus_term::ids::{CtorId, GlobalId, Name, Origin, StrId, TermId, TypeConId};
+use lus_term::integer::IntegerType;
+use lus_term::library::Known;
+use lus_term::signature::Builtins;
+use lus_term::term::{FixKind, Term};
 
 /// A memory order, a constructor of `MemoryOrder` of `atomic.lus`.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]

@@ -2,15 +2,15 @@
 //! `lus_core::testing`: one test for each rule of the list.
 
 use lus_core::class::Locals;
-use lus_core::error::CoreError;
 use lus_core::eval::{Cx, eval};
-use lus_core::ids::{Class, GlobalId, Lvl, Mark, TermId};
 use lus_core::level::LevelGraph;
-use lus_core::library::{Found, Known};
 use lus_core::objective::{Objective, objective};
-use lus_core::term::SortClass;
 use lus_core::testing::Builder;
 use lus_core::value::{Env, Value};
+use lus_term::error::CoreError;
+use lus_term::ids::{Class, GlobalId, Lvl, Mark, TermId};
+use lus_term::library::{Found, Known};
+use lus_term::term::SortClass;
 
 /// Unwraps what the core answers: no test here expects a core error.
 fn ok<T>(result: Result<T, CoreError>) -> T {

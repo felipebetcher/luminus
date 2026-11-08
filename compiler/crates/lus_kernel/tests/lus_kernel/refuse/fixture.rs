@@ -11,23 +11,23 @@
 //! the one term that breaks a rule at `HERE`, so that a refusal can be read as
 //! the line it stands on.
 
-use lus_core::arith::certificate::Certificate;
-use lus_core::check::CheckInfo;
-use lus_core::ids::{
-    Class, CtorId, GlobalId, Ix, LevelId, Mark, Origin, TelescopeId, TermId, TypeConId,
-};
-use lus_core::library::{Found, Known};
-use lus_core::signature::{GlobalKind, TypeConDecl};
-use lus_core::store::{Evidence, Refutation};
-use lus_core::term::{
-    Binder, DecidedData, FixKind, Form, LetData, MatchData, Range, SortClass, Term, Unfold,
-};
-use lus_core::term::{SOME_VALUE, Written};
 use lus_core::testing::Builder;
 use lus_kernel::class::erased_by_type;
 use lus_kernel::eval::eval;
 use lus_kernel::value::Env;
 use lus_kernel::{Kernel, Refusal, Why, check_program};
+use lus_term::arith::certificate::Certificate;
+use lus_term::check::CheckInfo;
+use lus_term::ids::{
+    Class, CtorId, GlobalId, Ix, LevelId, Mark, Origin, TelescopeId, TermId, TypeConId,
+};
+use lus_term::library::{Found, Known};
+use lus_term::signature::{GlobalKind, TypeConDecl};
+use lus_term::store::{Evidence, Refutation};
+use lus_term::term::{
+    Binder, DecidedData, FixKind, Form, LetData, MatchData, Range, SortClass, Term, Unfold,
+};
+use lus_term::term::{SOME_VALUE, Written};
 
 /// A certificate with no problem beside it yet: [`Fx::read`] writes the
 /// one the kernel reads.
@@ -718,8 +718,8 @@ impl Fx {
             })
             .collect();
         let kind = |erased: &bool| match erased {
-            true => lus_core::check::Kind::Erased,
-            false => lus_core::check::Kind::Runs,
+            true => lus_term::check::Kind::Erased,
+            false => lus_term::check::Kind::Runs,
         };
         CheckInfo {
             erased: self.erased.iter().map(kind).collect(),
@@ -751,7 +751,7 @@ impl Fx {
             let left_alone = info
                 .erased
                 .get(entry)
-                .map(|kind| *kind == lus_core::check::Kind::Erased)
+                .map(|kind| *kind == lus_term::check::Kind::Erased)
                 == Some(*declared);
             let may_not_end = info.may_not_end.get(entry) == Some(&true);
             let pinned = self.pinned.contains(&id);
@@ -763,7 +763,7 @@ impl Fx {
             if by_type == Ok(Some(true))
                 && let Some(entry) = settled.erased.get_mut(entry)
             {
-                *entry = lus_core::check::Kind::Erased;
+                *entry = lus_term::check::Kind::Erased;
             }
         }
         // `self` is the name of the value of a some-type (`lang.md` 2.3).
@@ -871,14 +871,14 @@ fn proposition(b: &mut Builder, name: &str) -> TypeConId {
 
 /// `Count = free type { stop; more(rest: Count) }`, a count that runs.
 pub struct Count {
-    pub ty: lus_core::ids::TypeConId,
-    pub stop: lus_core::ids::CtorId,
-    pub more: lus_core::ids::CtorId,
+    pub ty: lus_term::ids::TypeConId,
+    pub stop: lus_term::ids::CtorId,
+    pub more: lus_term::ids::CtorId,
 }
 
 pub fn count(fx: &mut Fx) -> Count {
     let ty =
-        fx.b.declare_type_of("Count", &[], &[], Some(lus_core::ids::Class::Many));
+        fx.b.declare_type_of("Count", &[], &[], Some(lus_term::ids::Class::Many));
     let stop = fx.b.declare_ctor(ty, "stop", &[], &[]);
     let head = fx.b.type_con(ty);
     let rest = fx.many("rest", head);

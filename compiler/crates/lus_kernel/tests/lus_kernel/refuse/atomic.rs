@@ -9,11 +9,11 @@
 //! the statement that breaks the rule under the open invariant, at `HERE`,
 //! and once with it after the `close`.
 
-use lus_core::ids::{Class, CtorId, GlobalId, TermId, TypeConId};
-use lus_core::library::{Found, Known};
-use lus_core::signature::GlobalKind;
-use lus_core::term::{Binder, SortClass, Unfold, Written};
 use lus_kernel::Why;
+use lus_term::ids::{Class, CtorId, GlobalId, TermId, TypeConId};
+use lus_term::library::{Found, Known};
+use lus_term::signature::GlobalKind;
+use lus_term::term::{Binder, SortClass, Unfold, Written};
 
 use crate::fixture::{Case, Fx};
 

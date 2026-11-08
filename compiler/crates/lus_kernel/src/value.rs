@@ -6,10 +6,10 @@ use std::cell::{Cell, OnceCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use lus_core::ids::{Class, CtorId, DecidedId, FixId, GlobalId, Ix, LevelId, Lvl, MatchId, StrId};
-use lus_core::ids::{TelescopeId, TermId, TypeConId};
-use lus_core::integer::IntegerType;
-use lus_core::term::{Binder, PiClass, SortClass};
+use lus_term::ids::{Class, CtorId, DecidedId, FixId, GlobalId, Ix, LevelId, Lvl, MatchId, StrId};
+use lus_term::ids::{TelescopeId, TermId, TypeConId};
+use lus_term::integer::IntegerType;
+use lus_term::term::{Binder, PiClass, SortClass};
 use num_bigint::BigUint;
 
 use crate::level::Level;
@@ -53,8 +53,8 @@ struct Node {
 /// What the answers kept in a node read to be found.
 #[derive(Debug, Default)]
 struct NodeReads {
-    step: OnceCell<lus_core::read_set::Deps>,
-    normal: OnceCell<lus_core::read_set::Deps>,
+    step: OnceCell<lus_term::read_set::Deps>,
+    normal: OnceCell<lus_term::read_set::Deps>,
 }
 
 /// A [`Reach`] that may not be known yet, in twelve bytes where an
@@ -437,8 +437,8 @@ impl Value {
     /// Keeps `reads` as what finding an answer of the node read.
     fn keep_reads(
         &self,
-        reads: lus_core::read_set::Kept,
-        which: fn(&NodeReads) -> &OnceCell<lus_core::read_set::Deps>,
+        reads: lus_term::read_set::Kept,
+        which: fn(&NodeReads) -> &OnceCell<lus_term::read_set::Deps>,
     ) {
         if let Some(reads) = reads {
             let _ = which(self.0.reads.get_or_init(Box::default)).set(reads);
@@ -447,12 +447,12 @@ impl Value {
 
     /// Notes again what finding an answer of the node read: false when a
     /// run notes reads and the answer was found with none noted.
-    fn replay(&self, which: fn(&NodeReads) -> &OnceCell<lus_core::read_set::Deps>) -> bool {
-        if !lus_core::read_set::on() {
+    fn replay(&self, which: fn(&NodeReads) -> &OnceCell<lus_term::read_set::Deps>) -> bool {
+        if !lus_term::read_set::on() {
             return true;
         }
         match self.0.reads.get().and_then(|reads| which(reads).get()) {
-            Some(reads) => lus_core::read_set::rest_on(reads),
+            Some(reads) => lus_term::read_set::rest_on(reads),
             None => false,
         }
     }
@@ -496,7 +496,7 @@ impl Value {
     /// # Cost
     ///
     /// One read and one write of the node, and a clone of a pointer.
-    pub(crate) fn keep_step(&self, step: Option<&Value>, reads: lus_core::read_set::Kept) {
+    pub(crate) fn keep_step(&self, step: Option<&Value>, reads: lus_term::read_set::Kept) {
         self.keep_reads(reads, |reads| &reads.step);
         if self.0.step.get().is_some() || self.0.no_step.get() {
             return;
@@ -524,7 +524,7 @@ impl Value {
     /// # Called by
     ///
     /// [`crate::eval::whnf`].
-    pub(crate) fn keep_normal(&self, normal: &Value, reads: lus_core::read_set::Kept) {
+    pub(crate) fn keep_normal(&self, normal: &Value, reads: lus_term::read_set::Kept) {
         // That the form found takes no step was read in finding it.
         normal.keep_reads(reads, |reads| &reads.normal);
         if normal.same(self) {
@@ -1201,7 +1201,7 @@ pub struct Renaming {
     /// The node of each own level.
     pub own: BTreeMap<LevelId, Level>,
     /// The definition and the node of the mark, where it has inner levels.
-    pub inner: Option<(lus_core::ids::GlobalId, Level)>,
+    pub inner: Option<(lus_term::ids::GlobalId, Level)>,
 }
 
 /// The variables bound last at once, and the ones bound before them.
@@ -1323,7 +1323,7 @@ impl Env {
     /// Constant: one shared node for the renaming.
     pub fn renamed_at(
         renaming: BTreeMap<LevelId, Level>,
-        inner: Option<(lus_core::ids::GlobalId, Level)>,
+        inner: Option<(lus_term::ids::GlobalId, Level)>,
     ) -> Self {
         Env::bare(Some(Rc::new(Renaming {
             own: renaming,

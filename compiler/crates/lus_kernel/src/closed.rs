@@ -5,8 +5,8 @@
 //! definitions of `std/`, so what it admits follows the library and no copy
 //! of it.
 
-use lus_core::ids::Origin;
-use lus_core::library::Known;
+use lus_term::ids::Origin;
+use lus_term::library::Known;
 
 use crate::eval::{binder_type, binders, fresh, open, whnf};
 use crate::value::{Value, ValueKind};
@@ -108,7 +108,7 @@ pub fn decide<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<Option
 
 /// True when the former `id` has one constructor with no field and no
 /// index: its one value proves it.
-fn one_value<S: Terms>(kernel: &Kernel<'_, S>, id: lus_core::ids::TypeConId) -> bool {
+fn one_value<S: Terms>(kernel: &Kernel<'_, S>, id: lus_term::ids::TypeConId) -> bool {
     let (signature, store) = (kernel.signature, kernel.store);
     let Some(decl) = signature.type_con(id) else {
         return false;

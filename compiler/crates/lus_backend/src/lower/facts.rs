@@ -33,12 +33,12 @@
 //! The proof is erased and the word is not, so LLVM is told at the entry
 //! (`llvm::facts`), where it turns a remainder by the word into a mask.
 
-use lus_core::check::CheckInfo;
 use lus_core::eval::Cx;
-use lus_core::ids::{GlobalId, Lvl};
-use lus_core::library::Known;
-use lus_core::signature::{self, Compile};
 use lus_core::value::{Elim, Head, UnfoldHead, Value};
+use lus_term::check::CheckInfo;
+use lus_term::ids::{GlobalId, Lvl};
+use lus_term::library::Known;
+use lus_term::signature::{self, Compile};
 
 use crate::layout::{Layouts, Target};
 use crate::rir::{

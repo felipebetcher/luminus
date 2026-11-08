@@ -21,20 +21,20 @@
 
 use std::cell::RefCell;
 
-use crate::children::{branch_fields, children};
 use crate::count;
-use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::force_at_with;
 use crate::eval::open_telescope;
 use crate::eval::{Cx, DefStamp, Unfolding, close_body, eval_at, force_at};
-use crate::ids::{DecidedId, FixId, FormId, IdMap, Ix, LetId, Lvl, MatchId, MetaId, NatId};
-use crate::ids::{GlobalId, Origin, TelescopeId, TermId};
-use crate::library::Known;
 use crate::nat::BigUint;
 use crate::print::InBranch;
-use crate::term::{Binder, BranchData, FixData, Form, InPlace, LetData, MatchData, Range, Term};
 use crate::value::{Closure, Elim, Env, FormValue, Head, Identity, Spine};
 use crate::value::{UnfoldHead, Value};
+use lus_term::children::{branch_fields, children};
+use lus_term::error::{CoreError, MAX_DEPTH};
+use lus_term::ids::{DecidedId, FixId, FormId, IdMap, Ix, LetId, Lvl, MatchId, MetaId, NatId};
+use lus_term::ids::{GlobalId, Origin, TelescopeId, TermId};
+use lus_term::library::Known;
+use lus_term::term::{Binder, BranchData, FixData, Form, InPlace, LetData, MatchData, Range, Term};
 
 /// How much of a glued value a quoted term shows.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -650,11 +650,12 @@ fn metas_of_term<'r>(cx: &Cx<'r>, term: TermId, rec: u32, found: &mut Vec<MetaId
             metas_of_term(cx, list, next, found);
         }
         _ => {
-            let _ = crate::children::each_child(cx.store(), cx.signature(), node, &mut |child| {
-                if !child.default {
-                    metas_of_term(cx, child.term, next, found);
-                }
-            });
+            let _ =
+                lus_term::children::each_child(cx.store(), cx.signature(), node, &mut |child| {
+                    if !child.default {
+                        metas_of_term(cx, child.term, next, found);
+                    }
+                });
         }
     }
 }
@@ -1784,11 +1785,11 @@ fn quote_levels<'r, S: Sink<'r>>(
     cx: &mut Cx<'r>,
     sink: S,
     levels: crate::value::Levels<'r>,
-) -> crate::term::Range<TermId> {
+) -> lus_term::term::Range<TermId> {
     let sorts: Vec<TermId> = levels
         .as_slice()
         .iter()
-        .map(|&level| sink.term(cx, Term::Sort(level, crate::term::SortClass::Any)))
+        .map(|&level| sink.term(cx, Term::Sort(level, lus_term::term::SortClass::Any)))
         .collect();
     sink.terms(cx, &sorts)
 }
@@ -1980,11 +1981,11 @@ fn quote_match<'r, V: Vars<'r>, S: Sink<'r>>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ids::Lvl;
-    use crate::integer::IntegerType;
     use crate::meta::MetaMode;
     use crate::region::Region;
     use crate::value::Args;
+    use lus_term::ids::Lvl;
+    use lus_term::integer::IntegerType;
 
     /// An unknown applied to one argument, which is a value with a shared
     /// part, and the context it was made in.
@@ -2038,7 +2039,7 @@ mod tests {
             crate::meta::solve_with_value(&mut cx, solved, Value::integer(IntegerType::U64, 2));
         assert!(given.is_ok());
         let args: Args = region.run([Value::Flex(solved, Spine::new())]);
-        let value = Value::own_ctor(crate::ids::CtorId::new(0), args);
+        let value = Value::own_ctor(lus_term::ids::CtorId::new(0), args);
         let first = quote(&mut cx, Lvl(0), &value, QuoteMode::Folded);
         let other = cx.metas_mut().fresh(ty, MetaMode::Erased, Origin::CHECKER);
         let given =
@@ -2060,7 +2061,12 @@ mod tests {
         let mut cx = Cx::empty(&region);
         let ty = add(&mut cx, Term::Integer(IntegerType::U64, 5));
         let body = add(&mut cx, Term::Var(Ix(0)));
-        let binder = Binder::new(crate::ids::Name(0), ty, crate::term::Written::None, false);
+        let binder = Binder::new(
+            lus_term::ids::Name(0),
+            ty,
+            lus_term::term::Written::None,
+            false,
+        );
         let mut binder_types = Vec::new();
         for _ in 0..2 {
             let telescope = cx.store_mut().add_telescope(&[binder]);
@@ -2069,7 +2075,7 @@ mod tests {
                 telescope,
                 body,
             };
-            let value = Value::Pi(closure, crate::term::PiClass::Computed);
+            let value = Value::Pi(closure, lus_term::term::PiClass::Computed);
             let term = quote(&mut cx, Lvl(0), &value, QuoteMode::Folded);
             let quoted = match term.ok().and_then(|term| cx.store().term(term)) {
                 Some(Term::Pi(quoted, _, _)) => {
@@ -2091,14 +2097,19 @@ mod tests {
             return;
         };
         let args: Args = region.run([value]);
-        let value = Value::own_ctor(crate::ids::CtorId::new(0), args);
+        let value = Value::own_ctor(lus_term::ids::CtorId::new(0), args);
         let before = cx.store().mark();
         let found = unsolved_metas(&mut cx, Lvl(0), &value);
         assert_eq!(found, Ok(vec![meta]));
         assert_eq!(cx.store().mark(), before);
         // The meta takes one argument, so its solution is a function of one.
         let two = add(&mut cx, Term::Integer(IntegerType::U64, 2));
-        let binder = Binder::new(crate::ids::Name(0), two, crate::term::Written::None, false);
+        let binder = Binder::new(
+            lus_term::ids::Name(0),
+            two,
+            lus_term::term::Written::None,
+            false,
+        );
         let solution = Value::Lam(Closure {
             env: Env::empty(),
             telescope: cx.store_mut().add_telescope(&[binder]),

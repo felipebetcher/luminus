@@ -10,10 +10,6 @@
 
 #![allow(dead_code)]
 
-use lus_core::ids::{Lvl, Mark, Origin, TelescopeId, TermId, TypeConId};
-use lus_core::library::{Found, Known};
-use lus_core::signature::{CtorDecl, GlobalDecl, GlobalKind, TypeConDecl};
-use lus_core::term::{Binder, Range as CoreRange, SortClass, Term, Unfold, Written};
 use lus_core::zonk::{has_unsolved_meta, zonk};
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_elab::ctx::{CtorInfo, Ctx, TypeInfo};
@@ -23,6 +19,10 @@ use lus_elab::session::Session;
 use lus_elab::top::Elaboration;
 use lus_elab::{ReportedHole, collect, dump, holes, load, passes, top};
 use lus_syntax::intern::Symbol;
+use lus_term::ids::{Lvl, Mark, Origin, TelescopeId, TermId, TypeConId};
+use lus_term::library::{Found, Known};
+use lus_term::signature::{CtorDecl, GlobalDecl, GlobalKind, TypeConDecl};
+use lus_term::term::{Binder, Range as CoreRange, SortClass, Term, Unfold, Written};
 use lus_testkit::memory_files::{self, MemoryFiles as Map};
 use std::path::{Path, PathBuf};
 
@@ -335,7 +335,7 @@ pub fn with_nat(ctx: &mut Ctx, zero: Symbol, succ: Symbol) {
                 own_fields: fields,
                 own_result_indices: CoreRange::empty(),
                 number: 0,
-                visible: lus_core::signature::Visible::Everywhere,
+                visible: lus_term::signature::Visible::Everywhere,
             })
             .ok()
     });
@@ -410,7 +410,7 @@ pub fn with_unit(ctx: &mut Ctx, unit: Symbol) {
             own_fields: empty,
             own_result_indices: CoreRange::empty(),
             number: 0,
-            visible: lus_core::signature::Visible::Everywhere,
+            visible: lus_term::signature::Visible::Everywhere,
         })
         .ok();
     let sort = ctx.add(Term::Sort(level, SortClass::Any), Origin::CHECKER);

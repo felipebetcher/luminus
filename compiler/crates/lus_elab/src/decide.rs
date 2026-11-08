@@ -14,13 +14,13 @@
 //! with `P` as written.
 
 use lus_core::arith::goal::{Decision, Entry as GoalEntry};
-use lus_core::error::CoreError;
-use lus_core::ids::{GlobalId, Origin, TermId};
-use lus_core::library::Known;
 use lus_core::value::Value;
 use lus_diag::codes;
 use lus_diag::diagnostic::Diagnostic;
 use lus_syntax::ast::{Arg, Expr, ExprId, Range};
+use lus_term::error::CoreError;
+use lus_term::ids::{GlobalId, Origin, TermId};
+use lus_term::library::Known;
 
 use crate::call::{Applied, Entry};
 use crate::ctx::Ctx;
@@ -57,7 +57,7 @@ pub(crate) fn form<'r>(
     // The argument is read where a sort is expected, so a comparison in it
     // is its claim (`lang.md` 2.12).
     let level = ctx.fresh_level();
-    let sort = Value::Sort(level, lus_core::term::SortClass::Any);
+    let sort = Value::Sort(level, lus_term::term::SortClass::Any);
     let claim = crate::expr::check(ctx, arg.value, &sort)?;
     crate::numbers::spelled_decide(ctx, expr, arg.value);
     let value = ctx.eval(claim)?;

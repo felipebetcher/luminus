@@ -9,18 +9,18 @@
 //! and a spine, and `whnf` unfolds it when its head matters. So conversion
 //! can compare two calls of one function by their arguments first.
 
-use lus_core::store::Terms;
+use lus_term::store::Terms;
 use std::collections::BTreeMap;
 
 use std::rc::Rc;
 
-use lus_core::float::FloatOp;
-use lus_core::ids::{CtorId, DecidedId, FixId, GlobalId, Lvl, MatchId, Origin};
-use lus_core::ids::{LevelId, TermId, TypeConId};
-use lus_core::integer::{Named, Operation, Sign};
-use lus_core::library::Known;
-use lus_core::signature::GlobalKind;
-use lus_core::term::{Binder, FixKind, Form, Term, Unfold, Written};
+use lus_term::float::FloatOp;
+use lus_term::ids::{CtorId, DecidedId, FixId, GlobalId, Lvl, MatchId, Origin};
+use lus_term::ids::{LevelId, TermId, TypeConId};
+use lus_term::integer::{Named, Operation, Sign};
+use lus_term::library::Known;
+use lus_term::signature::GlobalKind;
+use lus_term::term::{Binder, FixKind, Form, Term, Unfold, Written};
 use num_bigint::{BigInt, BigUint};
 
 use crate::fx::FxMap;
@@ -139,12 +139,12 @@ pub struct Cache {
     /// does not unfold, and one more than the highest global its body names
     /// for one that does. The top level does not change during a check, so
     /// it is kept across globals.
-    heights: BTreeMap<GlobalId, (u32, lus_core::read_set::Kept)>,
+    heights: BTreeMap<GlobalId, (u32, lus_term::read_set::Kept)>,
     /// What each decided hole applied to so many arguments names of its
     /// locals, as the rule of capture reads it. The goal of a hole is
     /// closed, so it is kept across globals.
     pub(crate) held:
-        BTreeMap<(DecidedId, usize), (Option<crate::typing::Held>, lus_core::read_set::Kept)>,
+        BTreeMap<(DecidedId, usize), (Option<crate::typing::Held>, lus_term::read_set::Kept)>,
     /// True while conversion compares what two calls of one head unfold
     /// to, after their arguments were found to differ.
     pub(crate) arguments_differ: bool,
@@ -419,7 +419,7 @@ fn place<S: Terms>(kernel: &Kernel<'_, S>, term: TermId) -> Origin {
 ///
 /// # Mirrors
 ///
-/// [`lus_core::eval::eval_at`], the evaluation of a term, `lang.md` 2.3.
+/// `lus_core::eval::eval_at`, the evaluation of a term, `lang.md` 2.3.
 ///
 /// # Called by
 ///
@@ -447,11 +447,11 @@ pub fn eval<S: Terms>(
         Some(TermFacts {
             value: Some(value), ..
         }) if !kernel.cache.exhausted
-            && lus_core::read_set::replay(&term_read(kernel, term, VALUE_READ)) =>
+            && lus_term::read_set::replay(&term_read(kernel, term, VALUE_READ)) =>
         {
             return Ok(value.clone());
         }
-        Some(known) if lus_core::read_set::replay(&term_read(kernel, term, FACTS_READ)) => {
+        Some(known) if lus_term::read_set::replay(&term_read(kernel, term, FACTS_READ)) => {
             known.shared()
         }
         _ => facts(kernel, term)?.shared(),
@@ -462,7 +462,7 @@ pub fn eval<S: Terms>(
     begin(kernel);
     // Only a value kept for the run keeps what finding it read.
     let (value, reads) = match shared {
-        true => lus_core::read_set::capture(|| eval_term(kernel, env, term, node, at)),
+        true => lus_term::read_set::capture(|| eval_term(kernel, env, term, node, at)),
         false => (eval_term(kernel, env, term, node, at), None),
     };
     end(kernel);
@@ -477,7 +477,7 @@ pub fn eval<S: Terms>(
         // a later question of it is a read.
         value.reach();
         known.value = Some(value.clone());
-        if lus_core::read_set::on() {
+        if lus_term::read_set::on() {
             kernel.term_reads.entry(term).or_default()[VALUE_READ] = reads;
         }
     }
@@ -495,7 +495,7 @@ fn term_read<S: Terms>(
     kernel: &Kernel<'_, S>,
     term: TermId,
     which: usize,
-) -> lus_core::read_set::Kept {
+) -> lus_term::read_set::Kept {
     kernel
         .term_reads
         .get(&term)
@@ -1011,7 +1011,7 @@ fn push_elim(value: &Value, elim: Elim) -> Option<Value> {
 ///
 /// # Mirrors
 ///
-/// [`lus_core::eval::apply_at`], the call of a value, `lang.md` 2.3.
+/// `lus_core::eval::apply_at`, the call of a value, `lang.md` 2.3.
 ///
 /// # Called by
 ///
@@ -1225,7 +1225,7 @@ pub fn is_stateless_loop<S: Terms>(kernel: &Kernel<'_, S>, id: FixId) -> bool {
 ///
 /// # Mirrors
 ///
-/// [`lus_core::eval::project_at`], the projection of a field, `lang.md` 2.13.
+/// `lus_core::eval::project_at`, the projection of a field, `lang.md` 2.13.
 ///
 /// # Called by
 ///
@@ -1276,7 +1276,7 @@ pub fn project<S: Terms>(
 ///
 /// # Mirrors
 ///
-/// [`lus_core::eval::match_value`], the branch a match takes on its scrutinee,
+/// `lus_core::eval::match_value`, the branch a match takes on its scrutinee,
 /// `lang.md` 2.6.
 ///
 /// # Called by
@@ -1397,8 +1397,8 @@ fn take_ctor<S: Terms>(
 /// was taken.
 fn run_branch<S: Terms>(
     kernel: &mut Kernel<'_, S>,
-    data: &lus_core::term::MatchData,
-    taken: Option<(TermId, lus_core::ids::TelescopeId, Few<Value>)>,
+    data: &lus_term::term::MatchData,
+    taken: Option<(TermId, lus_term::ids::TelescopeId, Few<Value>)>,
     env: &Env,
     at: Origin,
 ) -> Result<Value, Refusal> {
@@ -1773,10 +1773,10 @@ pub(crate) fn cast_computed<S: Terms>(
 /// Constant time: one slice of the store.
 pub(crate) fn cast_parts<S: Terms>(
     store: &S,
-    range: lus_core::term::Range<TermId>,
-) -> Option<lus_core::term::CastData> {
+    range: lus_term::term::Range<TermId>,
+) -> Option<lus_term::term::CastData> {
     match *store.terms(range) {
-        [from, to, eq, value] => Some(lus_core::term::CastData {
+        [from, to, eq, value] => Some(lus_term::term::CastData {
             from,
             to,
             eq,
@@ -1893,11 +1893,11 @@ pub fn declared_type<S: Terms>(
     }
     let index = id.index() as usize;
     if let Some(Some((known, reads))) = kernel.declared_types.get(index)
-        && lus_core::read_set::replay(reads)
+        && lus_term::read_set::replay(reads)
     {
         return Ok(known.clone());
     }
-    let (ty, reads) = lus_core::read_set::capture(|| {
+    let (ty, reads) = lus_term::read_set::capture(|| {
         let Some(decl) = kernel.signature.global(id).copied() else {
             return Err(kernel.refuse(at, Why::Malformed));
         };
@@ -1957,7 +1957,7 @@ fn instance_at<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     env: &Env,
     id: GlobalId,
-    written: lus_core::term::Range<TermId>,
+    written: lus_term::term::Range<TermId>,
     at: Origin,
 ) -> Result<Instance, Refusal> {
     let instance = written_instance_at(kernel, env, id, written, at)?;
@@ -1977,7 +1977,7 @@ fn written_instance_at<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     env: &Env,
     id: GlobalId,
-    written: lus_core::term::Range<TermId>,
+    written: lus_term::term::Range<TermId>,
     at: Origin,
 ) -> Result<Instance, Refusal> {
     let store = kernel.store;
@@ -2020,7 +2020,7 @@ pub(crate) fn former_instance_at<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     env: &Env,
     id: TypeConId,
-    written: lus_core::term::Range<TermId>,
+    written: lus_term::term::Range<TermId>,
     at: Origin,
 ) -> Result<Instance, Refusal> {
     let store = kernel.store;
@@ -2308,7 +2308,7 @@ pub fn type_at<S: Terms>(
 pub fn mention_type<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     id: GlobalId,
-    written: lus_core::term::Range<TermId>,
+    written: lus_term::term::Range<TermId>,
     at: Origin,
 ) -> Result<Value, Refusal> {
     if written.is_empty() {
@@ -2442,13 +2442,13 @@ pub fn binder_type<S: Terms>(
 /// closure, read off the term once for the run.
 fn facts<S: Terms>(kernel: &mut Kernel<'_, S>, term: TermId) -> Result<TermFacts, Refusal> {
     if let Some(known) = kernel.terms.get(&term)
-        && lus_core::read_set::replay(&term_read(kernel, term, FACTS_READ))
+        && lus_term::read_set::replay(&term_read(kernel, term, FACTS_READ))
     {
         return Ok(known.clone());
     }
-    let (known, reads) = lus_core::read_set::capture(|| facts_of(kernel, term));
+    let (known, reads) = lus_term::read_set::capture(|| facts_of(kernel, term));
     let known = known?;
-    if lus_core::read_set::on() {
+    if lus_term::read_set::on() {
         kernel.term_reads.entry(term).or_default()[FACTS_READ] = reads;
     }
     // The value found stays: what the term names does not change.
@@ -2473,7 +2473,7 @@ fn facts_of<S: Terms>(kernel: &mut Kernel<'_, S>, term: TermId) -> Result<TermFa
     match node {
         Term::Var(ix) => known.loose = ix.0.saturating_add(1),
         _ => {
-            let Ok(children) = lus_core::children::children(kernel.store, kernel.signature, node)
+            let Ok(children) = lus_term::children::children(kernel.store, kernel.signature, node)
             else {
                 return Err(kernel.refuse(at, Why::Malformed));
             };
@@ -3028,7 +3028,7 @@ fn subst_env<S: Terms>(
 ///
 /// # Mirrors
 ///
-/// [`lus_core::value::Lazy::get`], the unfolding of a transparent global to its
+/// `lus_core::value::Lazy::get`, the unfolding of a transparent global to its
 /// body, `lang.md` 2.2.
 ///
 /// # Called by
@@ -3042,7 +3042,7 @@ pub fn whnf<S: Terms>(kernel: &mut Kernel<'_, S>, value: &Value) -> Result<Value
     if let Some(known) = value.known_normal() {
         return Ok(known);
     }
-    let (found, reads) = lus_core::read_set::capture(|| whnf_to(kernel, value, &[]));
+    let (found, reads) = lus_term::read_set::capture(|| whnf_to(kernel, value, &[]));
     let found = found?;
     value.keep_normal(&found, reads);
     Ok(found)
@@ -3263,7 +3263,7 @@ pub(crate) fn unfold_once<S: Terms>(
     if let Some(known) = value.known_step() {
         return Ok(known);
     }
-    let (step, reads) = lus_core::read_set::capture(|| step_at_head(kernel, value));
+    let (step, reads) = lus_term::read_set::capture(|| step_at_head(kernel, value));
     let step = step?;
     value.keep_step(step.as_ref(), reads);
     Ok(step)
@@ -3359,7 +3359,7 @@ fn step_at_head<S: Terms>(
 ///
 /// # Mirrors
 ///
-/// [`lus_core::signature::Signature::height`], the height of a global,
+/// [`lus_term::signature::Signature::height`], the height of a global,
 /// `lang.md` 2.2.
 ///
 /// # Called by
@@ -3381,11 +3381,11 @@ pub(crate) fn height<S: Terms>(kernel: &mut Kernel<'_, S>, value: &Value) -> Res
 /// The definitional height of the global `id`.
 fn global_height<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Result<u32, Refusal> {
     if let Some((known, reads)) = kernel.cache.heights.get(&id)
-        && lus_core::read_set::replay(reads)
+        && lus_term::read_set::replay(reads)
     {
         return Ok(*known);
     }
-    let (height, reads) = lus_core::read_set::capture(|| global_height_of(kernel, id));
+    let (height, reads) = lus_term::read_set::capture(|| global_height_of(kernel, id));
     let height = height?;
     kernel.cache.heights.insert(id, (height, reads));
     Ok(height)
@@ -3405,7 +3405,7 @@ fn global_height_of<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Resul
     kernel
         .cache
         .heights
-        .insert(id, (0, lus_core::read_set::nothing()));
+        .insert(id, (0, lus_term::read_set::nothing()));
     Ok(term_height(kernel, body)?.saturating_add(1))
 }
 
@@ -3429,7 +3429,7 @@ fn term_height<S: Terms>(kernel: &mut Kernel<'_, S>, term: TermId) -> Result<u32
             highest = highest.max(found?);
             continue;
         }
-        let Ok(children) = lus_core::children::children(store, kernel.signature, node) else {
+        let Ok(children) = lus_term::children::children(store, kernel.signature, node) else {
             return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
         };
         waiting.extend(children.iter().map(|child| child.term));
@@ -3645,7 +3645,7 @@ fn repeat_rule<S: Terms>(
     id: GlobalId,
     spine: &[Elim],
 ) -> Result<Option<Value>, Refusal> {
-    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
+    let builtins = lus_term::signature::Signature::builtins(kernel.signature);
     let Some(reads) = reads_kept(kernel, id) else {
         return Ok(None);
     };
@@ -3690,7 +3690,7 @@ fn reads_kept<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Option<Reads> {
 }
 
 /// [`reads_kept`], read off the table of the names of the library.
-fn reads_of(builtins: &lus_core::signature::Builtins, id: GlobalId) -> Option<Reads> {
+fn reads_of(builtins: &lus_term::signature::Builtins, id: GlobalId) -> Option<Reads> {
     if builtins.global(Known::PreludeLength) == Some(id) {
         Some(Reads::Length)
     } else if builtins.global(Known::PreludeContentAt) == Some(id) {
@@ -3761,7 +3761,7 @@ pub(crate) fn kept_list<S: Terms>(
     list: &Value,
     read: bool,
 ) -> Result<Option<Kept>, Refusal> {
-    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
+    let builtins = lus_term::signature::Signature::builtins(kernel.signature);
     let Some(replicate) = builtins.global(Known::PreludeReplicate) else {
         return Ok(None);
     };
@@ -3817,7 +3817,7 @@ fn of_kept<S: Terms>(
     kept: &Kept,
     index: Option<&Value>,
 ) -> Result<Option<Value>, Refusal> {
-    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
+    let builtins = lus_term::signature::Signature::builtins(kernel.signature);
     match reads {
         Reads::Length => Ok(Some(Value::new(ValueKind::Nat(kept.count.clone())))),
         Reads::Contents => {
@@ -3877,7 +3877,7 @@ pub(crate) struct Special {
 
 /// The entry of `id` in the table of the globals the rules of evaluation
 /// compute. What the table of builtins says `id` is, is no read of its own:
-/// a run reads the names of the table whole (`lus_core::read_set::start`).
+/// a run reads the names of the table whole (`lus_term::read_set::start`).
 ///
 /// # Cost
 ///
@@ -3900,7 +3900,7 @@ fn special<'k, S: Terms>(kernel: &'k Kernel<'_, S>, id: GlobalId) -> Option<&'k 
 /// # Called by
 ///
 /// `crate::Kernel::resume`.
-pub(crate) fn specials(builtins: &lus_core::signature::Builtins) -> FxMap<GlobalId, Special> {
+pub(crate) fn specials(builtins: &lus_term::signature::Builtins) -> FxMap<GlobalId, Special> {
     let mut named: Vec<GlobalId> = Vec::new();
     named.extend(builtins.globals(Known::OPERATIONS).into_iter().flatten());
     named.extend(builtins.globals(Known::WRAPPING).into_iter().flatten());
@@ -4046,7 +4046,7 @@ fn builtin<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Option<Builtin> {
 
 /// Each global a literal rule computes, by the table of the names of the
 /// library, with its rule.
-fn builtin_names(builtins: &lus_core::signature::Builtins) -> [(Option<GlobalId>, Builtin); 15] {
+fn builtin_names(builtins: &lus_term::signature::Builtins) -> [(Option<GlobalId>, Builtin); 15] {
     [
         (builtins.global(Known::PreludeNaturalSum), Builtin::Add),
         (
@@ -4083,7 +4083,7 @@ fn builtin_names(builtins: &lus_core::signature::Builtins) -> [(Option<GlobalId>
 
 /// Which literal rule computes a call of this global, if one does, read off
 /// the table of the names of the library.
-fn builtin_of(builtins: &lus_core::signature::Builtins, id: GlobalId) -> Option<Builtin> {
+fn builtin_of(builtins: &lus_term::signature::Builtins, id: GlobalId) -> Option<Builtin> {
     builtin_names(builtins)
         .iter()
         .find(|(global, _)| *global == Some(id))
@@ -4145,9 +4145,9 @@ fn compute<S: Terms>(
                 .iter_u64_digits()
                 .next()
                 .unwrap_or(0);
-            let ty = lus_core::integer::IntegerType {
+            let ty = lus_term::integer::IntegerType {
                 sign: Sign::Unsigned,
-                width: lus_core::integer::Width::W8,
+                width: lus_term::integer::Width::W8,
             };
             Value::new(ValueKind::Integer(ty, low))
         }),
@@ -4302,7 +4302,7 @@ fn offset_of<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     value: &Value,
 ) -> Result<(Option<Value>, BigUint), Refusal> {
-    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
+    let builtins = lus_term::signature::Signature::builtins(kernel.signature);
     let add = builtins.global(Known::PreludeNaturalSum);
     let zero = builtins.ctor(Known::PreludeNaturalZero);
     let succ = builtins.ctor(Known::PreludeNaturalSuccessor);
@@ -4400,7 +4400,7 @@ fn read_closed<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     value: &Value,
 ) -> Result<Option<BigUint>, Refusal> {
-    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
+    let builtins = lus_term::signature::Signature::builtins(kernel.signature);
     // The `successor`s peeled so far. They are counted in a loop, so a long chain
     // costs no stack.
     let mut peeled = BigUint::ZERO;
@@ -4437,7 +4437,7 @@ fn read_closed<S: Terms>(
                     && let [Elim::App(args)] = spine.as_slice()
                 {
                     let (computed, reads) =
-                        lus_core::read_set::capture(|| compute(kernel, which, args));
+                        lus_term::read_set::capture(|| compute(kernel, which, args));
                     let computed = computed?;
                     if let Some(computed) = &computed {
                         at.keep_normal(computed, reads);
@@ -4545,7 +4545,7 @@ pub fn machine<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Option<Machine
 }
 
 /// [`machine`], read off the table of the names of the library.
-fn machine_of(builtins: &lus_core::signature::Builtins, id: GlobalId) -> Option<Machine> {
+fn machine_of(builtins: &lus_term::signature::Builtins, id: GlobalId) -> Option<Machine> {
     let named = |global: &Option<GlobalId>| *global == Some(id);
     let named_float = named;
     let arithmetic = [Operation::Add, Operation::Sub, Operation::Mul];
@@ -5119,7 +5119,7 @@ fn decision<S: Terms>(kernel: &Kernel<'_, S>, ty: &Value) -> Option<(Vec<Value>,
         let [field] = store.telescope(fields)? else {
             return None;
         };
-        Some(store.term(field.ty) == Some(Term::Var(lus_core::ids::Ix(0))))
+        Some(store.term(field.ty) == Some(Term::Var(lus_term::ids::Ix(0))))
     };
     match (states(one)?, states(other)?) {
         (true, false) => Some((params.to_vec(), one, other)),
@@ -5293,7 +5293,7 @@ pub(crate) fn apart<'a, T, S: Terms>(
 ///
 /// # Mirrors
 ///
-/// [`lus_core::eval::reduce_builtin`], the literal rules of the builtins,
+/// `lus_core::eval::reduce_builtin`, the literal rules of the builtins,
 /// `lang.md` 2.11.
 ///
 /// # Called by
@@ -5325,14 +5325,14 @@ pub(crate) fn is_literal_builtin<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId)
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lus_core::ids::Ix;
-    use lus_core::integer::IntegerType;
+    use lus_term::ids::Ix;
+    use lus_term::integer::IntegerType;
 
     use crate::testing::Program;
 
     #[test]
     fn the_table_of_rules_agrees_with_the_scans_for_every_name_of_the_library() {
-        use lus_core::library::Found;
+        use lus_term::library::Found;
         let mut program = Program::new();
         let builtins = program.signature.builtins_mut();
         // Every name of the library is a global of its own, and one more
@@ -5356,7 +5356,7 @@ mod tests {
 
     #[test]
     fn the_table_of_rules_names_what_the_library_names_and_nothing_else() {
-        use lus_core::library::Found;
+        use lus_term::library::Found;
         let mut program = Program::new();
         let (add, length, rep, operation, other) = (
             GlobalId::new(5),
@@ -5449,7 +5449,7 @@ mod tests {
         let env = Env::new().push(Value::var(Lvl(0))).push(Value::var(Lvl(1)));
         let waiting = |env: &Env| {
             Value::new(ValueKind::Fix(
-                lus_core::ids::FixId::new(0),
+                lus_term::ids::FixId::new(0),
                 env.clone(),
                 Few::new(),
             ))
@@ -5511,10 +5511,10 @@ mod tests {
 
     #[test]
     fn a_call_that_unfolds_to_itself_under_a_longer_spine_refuses() {
-        use lus_core::check::CheckInfo;
-        use lus_core::signature::GlobalKind;
-        use lus_core::term::{Unfold, Written};
         use lus_core::testing::Builder;
+        use lus_term::check::CheckInfo;
+        use lus_term::signature::GlobalKind;
+        use lus_term::term::{Unfold, Written};
         // `g = function (u: Natural) -> Natural { g(u).0 }`: each unfolding gives the
         // call back with one more projection waiting on it.
         let mut b = Builder::new();

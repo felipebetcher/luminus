@@ -38,13 +38,13 @@
 //! position holds one, and they lower to nothing.
 
 use lus_core::check::tokens::is_some_type;
-use lus_core::error::MAX_DEPTH;
 use lus_core::eval::{Cx, eval, force};
-use lus_core::ids::{CtorId, FormId, Lvl, Origin, TermId};
-use lus_core::integer::Width;
-use lus_core::library::Known;
-use lus_core::term::{Binder, Form, Term};
 use lus_core::value::{Elim, Env, Head, Value};
+use lus_term::error::MAX_DEPTH;
+use lus_term::ids::{CtorId, FormId, Lvl, Origin, TermId};
+use lus_term::integer::Width;
+use lus_term::library::Known;
+use lus_term::term::{Binder, Form, Term};
 
 use super::super::erase::core_error;
 use super::super::leaves::Leaves;
@@ -457,7 +457,7 @@ impl<'r> Lowering<'_, 'r> {
     pub(super) fn static_element(
         &mut self,
         w: &mut Walk<'_, 'r>,
-        args: lus_core::term::Range<TermId>,
+        args: lus_term::term::Range<TermId>,
         origin: Origin,
         tail: Tail,
         rec: u32,

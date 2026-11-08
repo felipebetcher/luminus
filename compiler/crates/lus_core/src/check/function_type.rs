@@ -5,11 +5,11 @@
 
 use crate::class::{self, Class4, class_of};
 use crate::count;
-use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, OpenBinder, close_body, force_at, open_telescope};
-use crate::ids::{Lvl, Mark, TermId};
-use crate::term::{Binder, PiClass, Written};
 use crate::value::Value;
+use lus_term::error::{CoreError, MAX_DEPTH};
+use lus_term::ids::{Lvl, Mark, TermId};
+use lus_term::term::{Binder, PiClass, Written};
 
 use super::erased::used_once_under;
 

@@ -169,15 +169,15 @@
 
 use std::collections::BTreeMap;
 
-use lus_core::error::CoreError;
 use lus_core::eval::{Cx, apply, close_body, eval, force};
-use lus_core::float::FloatOp;
-use lus_core::ids::{GlobalId, Lvl, Name, Origin};
 use lus_core::level::LevelGraph;
-use lus_core::library::Known;
-use lus_core::signature::GlobalKind;
-use lus_core::term::Term;
 use lus_core::value::{Env, Value};
+use lus_term::error::CoreError;
+use lus_term::float::FloatOp;
+use lus_term::ids::{GlobalId, Lvl, Name, Origin};
+use lus_term::library::Known;
+use lus_term::signature::GlobalKind;
+use lus_term::term::Term;
 
 use super::body::memory::{
     Access, HeldParts, LeafPaths, held_at, held_parts, holds_held, is_unaligned, leaf_paths,
@@ -2362,7 +2362,7 @@ fn added_binders<'r>(cx: &Cx<'r>, names: &dyn Fn(Name) -> String, global: Global
         .global(global)
         .and_then(|decl| store.term(decl.ty))
         .and_then(|ty| match ty {
-            lus_core::term::Term::Pi(binders, _, _) => store.telescope(binders),
+            lus_term::term::Term::Pi(binders, _, _) => store.telescope(binders),
             _ => None,
         })
         .map(|binders| {
@@ -4180,7 +4180,7 @@ impl<'a> Emit<'_, 'a> {
         walk: Walked,
         rec: u32,
     ) -> Result<BlockId, LowerError> {
-        if rec >= lus_core::error::MAX_DEPTH {
+        if rec >= lus_term::error::MAX_DEPTH {
             return Err(LowerError::TooDeep {
                 origin: self.origin,
             });

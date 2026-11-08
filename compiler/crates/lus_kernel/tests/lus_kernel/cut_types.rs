@@ -7,10 +7,10 @@
 
 use crate::forms;
 use forms::{E, Fm, block, cut, field, mend, of, plain, tuple, tuple_ty, v, whole};
-use lus_core::ids::{GlobalId, TermId};
-use lus_core::term::Written;
 use lus_core::testing::{Arm, Scope};
 use lus_kernel::Why;
+use lus_term::ids::{GlobalId, TermId};
+use lus_term::term::Written;
 
 /// What the `match` takes apart.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

@@ -14,12 +14,12 @@
 //! that holds a code address is closed and holds no action. Typing asks here
 //! which calls are terms, and refuses the others where no code is.
 
-use lus_core::store::Terms;
+use lus_term::store::Terms;
 use std::collections::BTreeSet;
 
-use lus_core::check::Kind;
-use lus_core::ids::{Class, FixId, GlobalId, Ix, Lvl, Origin, TelescopeId, TermId};
-use lus_core::term::{FixKind, Form, PiClass, Term};
+use lus_term::check::Kind;
+use lus_term::ids::{Class, FixId, GlobalId, Ix, Lvl, Origin, TelescopeId, TermId};
+use lus_term::term::{FixKind, Form, PiClass, Term};
 
 use crate::eval::{binder_type, binders, eval, whnf};
 use crate::fx::FxSet;
@@ -55,7 +55,7 @@ use crate::{Kernel, Refusal, Why, class, ending, forms, running};
 ///
 /// # Mirrors
 ///
-/// [`lus_core::check::action::fill_actions`], the table of actions of rule 6 of
+/// `lus_core::check::action::fill_actions`, the table of actions of rule 6 of
 /// `lang.md` 1.3.
 ///
 /// # Called by
@@ -615,7 +615,7 @@ fn off_a_key<S: Terms>(kernel: &Kernel<'_, S>, cx: &Context, term: TermId) -> bo
 ///
 /// # Mirrors
 ///
-/// [`lus_core::check::action::runs_an_action`], where a loop is read as a
+/// `lus_core::check::action::runs_an_action`, where a loop is read as a
 /// function called where it is written, `lang.md` 2.14 and rule 6 of 1.3. The
 /// core reads the type of the loop there and its body through the parts that
 /// run.
@@ -636,9 +636,9 @@ pub(crate) fn loop_acts_at<S: Terms>(
         return Ok(false);
     }
     let (named, outside) = match kernel.loop_bodies.get(&id) {
-        Some((known, reads)) if lus_core::read_set::replay(reads) => known.clone(),
+        Some((known, reads)) if lus_term::read_set::replay(reads) => known.clone(),
         _ => {
-            let (read, reads) = lus_core::read_set::capture(|| {
+            let (read, reads) = lus_term::read_set::capture(|| {
                 read_loop_body(kernel, data.body, data.telescope, env.len())
             });
             let read = read?;
@@ -770,7 +770,7 @@ fn held_at_zero<S: Terms>(
 ///
 /// # Mirrors
 ///
-/// [`lus_core::check::action::callee_acts`], a call through a parameter or a
+/// `lus_core::check::action::callee_acts`, a call through a parameter or a
 /// field of a key whose type takes or gives a value used once, rule 6 of
 /// `lang.md` 1.3.
 ///
@@ -842,7 +842,7 @@ fn off_a_local_held_at_zero<S: Terms>(kernel: &Kernel<'_, S>, cx: &Context, term
 ///
 /// # Mirrors
 ///
-/// [`lus_core::eval::call_is_term`], a call is a term when its callee is no
+/// `lus_core::eval::call_is_term`, a call is a term when its callee is no
 /// action and every argument that holds a code address is closed and holds no
 /// action, rule 6 of `lang.md` 1.3.
 ///
@@ -961,7 +961,7 @@ pub(crate) fn is_term<S: Terms>(
 ///
 /// # Mirrors
 ///
-/// [`lus_core::check::action::called_through`].
+/// `lus_core::check::action::called_through`.
 ///
 /// # Called by
 ///
@@ -1001,7 +1001,7 @@ pub(crate) fn called_through<S: Terms>(
             {
                 *flag = true;
             }
-            let Ok(parts) = lus_core::children::children(store, kernel.signature, node) else {
+            let Ok(parts) = lus_term::children::children(store, kernel.signature, node) else {
                 continue;
             };
             for part in parts.iter() {
@@ -1024,7 +1024,7 @@ pub(crate) fn called_through<S: Terms>(
 ///
 /// # Mirrors
 ///
-/// [`lus_core::eval::gives_a_new_value`], a call that is no term, or a form of
+/// `lus_core::eval::gives_a_new_value`, a call that is no term, or a form of
 /// memory that makes or takes a token, gives a new value, rule 6 of `lang.md`
 /// 1.3 and 2.7. This reads one term only; [`binds_action`] finds such a call
 /// below it.
@@ -1070,7 +1070,7 @@ pub(crate) fn is_action_call<S: Terms>(
 ///
 /// # Mirrors
 ///
-/// [`lus_core::eval::gives_a_new_value`], a binding whose value runs a call
+/// `lus_core::eval::gives_a_new_value`, a binding whose value runs a call
 /// that is no term at any depth gives a new value, `lang.md` 2.7.
 ///
 /// # Called by

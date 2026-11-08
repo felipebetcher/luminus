@@ -3,9 +3,9 @@
 
 use crate::elab_lib;
 use elab_lib::{Out, as_written};
-use lus_core::ids::{Class, TypeConId};
-use lus_core::term::{Role, Term};
 use lus_elab::{dump, top};
+use lus_term::ids::{Class, TypeConId};
+use lus_term::term::{Role, Term};
 
 /// A run over the library of `forms/`, the one of `written/` with the
 /// declared functions the tests of lambdas and local functions call beside

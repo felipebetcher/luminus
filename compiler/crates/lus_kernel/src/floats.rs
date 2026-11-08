@@ -12,12 +12,12 @@
 //! two sides of the equation convert, so the arithmetic here is held against
 //! the functions the library states each operation with.
 
-use lus_core::float::{FloatOp, Precision};
-use lus_core::ids::{GlobalId, TermId};
-use lus_core::integer::{IntegerType, Sign, Width};
-use lus_core::library::Known;
-use lus_core::store::Terms;
-use lus_core::term::Term;
+use lus_term::float::{FloatOp, Precision};
+use lus_term::ids::{GlobalId, TermId};
+use lus_term::integer::{IntegerType, Sign, Width};
+use lus_term::library::Known;
+use lus_term::store::Terms;
+use lus_term::term::Term;
 
 use crate::eval::{self, whnf};
 use crate::integers::{literal, literal_value, number};
@@ -35,7 +35,7 @@ use crate::{Kernel, Refusal};
 ///
 /// # Mirrors
 ///
-/// [`lus_core::float::precision_at`], the reading of a key of the type of
+/// `lus_core::float::precision_at`, the reading of a key of the type of
 /// floats as a closed precision (`lang.md` 2.15).
 ///
 /// # Called by
@@ -45,7 +45,7 @@ pub fn precision_of<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     value: &Value,
 ) -> Result<Option<Precision>, Refusal> {
-    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
+    let builtins = lus_term::signature::Signature::builtins(kernel.signature);
     let value = whnf(kernel, value)?;
     let ValueKind::Ctor(id, args, ..) = value.kind() else {
         return Ok(None);
@@ -72,7 +72,7 @@ pub fn precision_of<S: Terms>(
 ///
 /// # Mirrors
 ///
-/// [`lus_core::float::literal_call`], the float literal of `lang.md` 2.15. The
+/// `lus_core::float::literal_call`, the float literal of `lang.md` 2.15. The
 /// core forces the value first and takes the field of the call as well.
 ///
 /// # Called by
@@ -115,7 +115,7 @@ pub fn is_literal_call<S: Terms>(
 ///
 /// # Mirrors
 ///
-/// [`lus_core::float::literal_call`], the float literal of `lang.md` 2.15.
+/// `lus_core::float::literal_call`, the float literal of `lang.md` 2.15.
 ///
 /// # Called by
 ///
@@ -133,7 +133,7 @@ pub fn is_literal<S: Terms>(kernel: &mut Kernel<'_, S>, value: &Value) -> Result
 ///
 /// # Mirrors
 ///
-/// [`lus_core::float::literal_at`], a float literal read as its precision and
+/// `lus_core::float::literal_at`, a float literal read as its precision and
 /// its bits (`lang.md` 2.15).
 ///
 /// # Called by
@@ -179,7 +179,7 @@ pub fn float_literal<S: Terms>(
 ///
 /// # Mirrors
 ///
-/// [`lus_core::float::is_literal_term`], a float literal as it is written
+/// `lus_core::float::is_literal_term`, a float literal as it is written
 /// (`lang.md` 2.15).
 ///
 /// # Called by
@@ -389,7 +389,7 @@ fn rounded(precision: Precision, n: i128) -> u128 {
 /// rules of IEEE-754. `None` where the outcome is a NaN, which no literal
 /// stands for, and for any other operation.
 mod arithmetic {
-    use lus_core::float::{FloatOp, Precision};
+    use lus_term::float::{FloatOp, Precision};
     use num_bigint::{BigInt, BigUint, Sign};
 
     /// The constants of a precision: the bits of the fraction, of the

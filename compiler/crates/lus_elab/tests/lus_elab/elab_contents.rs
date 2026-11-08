@@ -9,18 +9,18 @@
 
 use lus_core::check::typing::{Locals, type_of};
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
-use lus_core::error::CoreError;
 use lus_core::eval::{Cx, eval};
-use lus_core::ids::{CtorId, GlobalId, Ix, Lvl, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
-use lus_core::library::Known;
 use lus_core::quote::{QuoteMode, quote};
-use lus_core::signature::Builtins;
-use lus_core::term::Term;
 use lus_core::value::Value;
 use lus_decide::contents::{ContentNames, Scope, full, normalize, proof_of};
 use lus_elab::files::{DiskFiles, Files, ReadError};
 use lus_elab::{collect, load, top};
+use lus_term::error::CoreError;
+use lus_term::ids::{CtorId, GlobalId, Ix, Lvl, Origin, TermId, TypeConId};
+use lus_term::library::Known;
+use lus_term::signature::Builtins;
+use lus_term::term::Term;
 
 /// The parameters of `probe` in order, so that a test names them.
 const BINDERS: [&str; 10] = [

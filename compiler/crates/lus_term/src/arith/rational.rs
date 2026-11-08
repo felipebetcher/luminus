@@ -15,7 +15,7 @@ use std::fmt;
 use num_bigint::Sign;
 
 use crate::arith::linear::{BigInt, gcd};
-use crate::nat::BigUint;
+use num_bigint::BigUint;
 
 /// A whole number over a natural number that is not zero, in lowest terms.
 ///
@@ -110,8 +110,8 @@ impl Rational {
     /// # Called by
     ///
     /// [`crate::arith::linear::Linear::evaluate_at`],
-    /// [`crate::arith::translate::Reading::at`],
-    /// [`crate::arith::certificate::check`].
+    /// `lus_core::arith::translate::Reading::at`,
+    /// `lus_core::arith::certificate::check`.
     pub fn add(&self, other: &Rational) -> Rational {
         let left = &self.numerator * BigInt::from(other.denominator.clone());
         let right = &other.numerator * BigInt::from(self.denominator.clone());
@@ -127,8 +127,8 @@ impl Rational {
     /// # Called by
     ///
     /// [`crate::arith::linear::Linear::evaluate_at`],
-    /// [`crate::arith::translate::Reading::at`],
-    /// [`crate::arith::certificate::check`].
+    /// `lus_core::arith::translate::Reading::at`,
+    /// `lus_core::arith::certificate::check`.
     pub fn times(&self, other: &Rational) -> Rational {
         lowest(
             &self.numerator * &other.numerator,

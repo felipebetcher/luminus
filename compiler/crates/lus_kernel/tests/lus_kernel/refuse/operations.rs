@@ -9,14 +9,14 @@
 //! when `a` computes to `b`, and refuses the mismatch when a call stays
 //! stuck.
 
-use lus_core::ids::{CtorId, DecidedId, GlobalId, TermId, TypeConId};
-use lus_core::integer::{IntegerType, Operation, Sign, Width};
-use lus_core::library::{Found, Known};
-use lus_core::signature::GlobalKind;
-use lus_core::term::{Binder, DecidedData, Range, Term};
 use lus_kernel::eval::{eval, whnf};
 use lus_kernel::value::Env;
 use lus_kernel::{Kernel, Why};
+use lus_term::ids::{CtorId, DecidedId, GlobalId, TermId, TypeConId};
+use lus_term::integer::{IntegerType, Operation, Sign, Width};
+use lus_term::library::{Found, Known};
+use lus_term::signature::GlobalKind;
+use lus_term::term::{Binder, DecidedData, Range, Term};
 use num_bigint::BigUint;
 
 use super::integers::Machine;

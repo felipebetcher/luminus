@@ -11,15 +11,15 @@
 //! A field a rebind moved stands somewhere else, so `opened.rs` is asked
 //! first and this makes the projection only for a field that never moved.
 
-use lus_core::error::CoreError;
 use lus_core::eval::{OpenBinder, open_telescope, project};
-use lus_core::ids::{CtorId, Ix, Name, Origin, TermId, TypeConId};
-use lus_core::term::{LetData, Term, Written};
 use lus_core::value::{Args, Closure, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::Span;
 use lus_syntax::ast::{Expr, ExprId, Ident};
+use lus_term::error::CoreError;
+use lus_term::ids::{CtorId, Ix, Name, Origin, TermId, TypeConId};
+use lus_term::term::{LetData, Term, Written};
 
 use crate::closest::closest;
 use crate::ctx::Ctx;

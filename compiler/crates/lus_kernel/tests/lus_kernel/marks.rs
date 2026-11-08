@@ -3,19 +3,19 @@
 //! that keeps it and one that breaks it, and a refusal is asserted with the
 //! place it names. The runtime data is `u64`, copied, and `Token`, owned.
 
-use lus_core::check::CheckInfo;
-use lus_core::ids::{Class, CtorId, GlobalId, Origin, TermId, TypeConId};
-use lus_core::signature::GlobalKind;
-use lus_core::term::{Binder, LetData, PiClass, SortClass, Term, Unfold, Written};
 use lus_core::testing::Builder;
 use lus_kernel::marks::check_marks;
 use lus_kernel::typing::check_global;
 use lus_kernel::{Kernel, Refusal, Why};
+use lus_term::check::CheckInfo;
+use lus_term::ids::{Class, CtorId, GlobalId, Origin, TermId, TypeConId};
+use lus_term::signature::GlobalKind;
+use lus_term::term::{Binder, LetData, PiClass, SortClass, Term, Unfold, Written};
 
 use crate::fixture;
 use crate::tokens;
-use lus_core::check::Kind;
-use lus_core::library::{Found, Known};
+use lus_term::check::Kind;
+use lus_term::library::{Found, Known};
 use tokens::Tk;
 
 /// The place of the term a refusal has to name.
@@ -281,7 +281,7 @@ impl Fx {
     ) -> TermId {
         let fix = self.b.fix_of_kind(
             "again",
-            lus_core::term::FixKind::Loop,
+            lus_term::term::FixKind::Loop,
             state,
             result,
             body,
@@ -295,12 +295,12 @@ impl Fx {
     fn info(&self) -> CheckInfo {
         let globals = self.b.signature.global_count() as usize;
         let mut info = CheckInfo {
-            erased: vec![lus_core::check::Kind::Runs; globals],
+            erased: vec![lus_term::check::Kind::Runs; globals],
             may_not_end: vec![false; globals],
             ..CheckInfo::default()
         };
         for id in &self.erased {
-            info.erased[id.index() as usize] = lus_core::check::Kind::Erased;
+            info.erased[id.index() as usize] = lus_term::check::Kind::Erased;
         }
         for id in &self.may_not_end {
             info.may_not_end[id.index() as usize] = true;

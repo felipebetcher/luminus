@@ -21,7 +21,6 @@ mod runs;
 use std::io::Write;
 
 use lus_backend::layout::Target;
-use lus_core::ids::GlobalId;
 use lus_diag::codes;
 use lus_diag::diagnostic::{Diagnostic, sort};
 use lus_diag::json::quoted;
@@ -34,6 +33,7 @@ use lus_syntax::intern::Interner;
 use lus_syntax::lexer::lex;
 use lus_syntax::parser::parse;
 use lus_syntax::print::print_ast;
+use lus_term::ids::GlobalId;
 
 use crate::args::{Check, Command, Dump, Fixing, Format, Root};
 use crate::output::NotChecked;
@@ -876,7 +876,7 @@ fn kernel(
         None if !lus_elab::verdicts::kept(run) => {
             let ctx = run.ctx();
             let cx = ctx.cx();
-            let some_value = |name| ctx.text_of(name) == lus_core::term::SOME_VALUE;
+            let some_value = |name| ctx.text_of(name) == lus_term::term::SOME_VALUE;
             lus_kernel::check_program(
                 cx.store(),
                 cx.signature(),
@@ -894,7 +894,7 @@ fn kernel(
             let (answer, accepted) = {
                 let ctx = run.ctx();
                 let cx = ctx.cx();
-                let some_value = |name| ctx.text_of(name) == lus_core::term::SOME_VALUE;
+                let some_value = |name| ctx.text_of(name) == lus_term::term::SOME_VALUE;
                 lus_kernel::check_program_offered(
                     cx.store(),
                     cx.signature(),

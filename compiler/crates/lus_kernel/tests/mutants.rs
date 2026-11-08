@@ -23,23 +23,23 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use libtest_mimic::{Arguments, Trial};
-use lus_core::check::CheckInfo;
-use lus_core::ids::{
-    CertificateId, Class as Held, CtorId, DecidedId, FixId, GlobalId, Ix, LetId, Lvl, Mark, Name,
-    TelescopeId, TermId, TypeConId,
-};
-use lus_core::integer::IntegerType;
-use lus_core::library::Known;
 use lus_core::nat::BigUint;
-use lus_core::signature::{GlobalKind, Signature};
-use lus_core::store::TermStore;
-use lus_core::term::{Binder, FixKind, Form, SOME_VALUE, SortClass, Term, Unfold, Written};
 use lus_core::testing::Builder;
 use lus_elab::{DiskFiles, collect, load};
 use lus_kernel::Kernel;
 use lus_kernel::conv::conv;
 use lus_kernel::eval::eval;
 use lus_kernel::value::Env;
+use lus_term::check::CheckInfo;
+use lus_term::ids::{
+    CertificateId, Class as Held, CtorId, DecidedId, FixId, GlobalId, Ix, LetId, Lvl, Mark, Name,
+    TelescopeId, TermId, TypeConId,
+};
+use lus_term::integer::IntegerType;
+use lus_term::library::Known;
+use lus_term::signature::{GlobalKind, Signature};
+use lus_term::store::TermStore;
+use lus_term::term::{Binder, FixKind, Form, SOME_VALUE, SortClass, Term, Unfold, Written};
 
 #[allow(dead_code)]
 #[path = "lus_kernel/refuse/fixture.rs"]
@@ -719,7 +719,7 @@ fn parts(store: &TermStore, term: Term) -> Vec<(Slot, TermId, Vec<Option<TermId>
 
 /// How many variables a branch binds: the fields of its constructor, or one
 /// for each name of the one branch of a tuple.
-fn fields(store: &TermStore, branch: &lus_core::term::BranchData) -> usize {
+fn fields(store: &TermStore, branch: &lus_term::term::BranchData) -> usize {
     match branch.ctor {
         Some(ctor) => SIGNATURE.with(|signature| {
             signature
@@ -1223,7 +1223,7 @@ impl Finder<'_> {
     fn running(&self) -> bool {
         self.erased == 0
             && self.program.info.erased.get(self.global.index() as usize)
-                == Some(&lus_core::check::Kind::Runs)
+                == Some(&lus_term::check::Kind::Runs)
     }
 
     /// A binder whose value a call gave after it took a token: the use at
@@ -1449,11 +1449,11 @@ fn passed_on(
 /// any. A load reads and admits no `.Release`, a store writes and admits no
 /// `.Acquire`, a fence admits no `.Relaxed`.
 fn refused_orders(
-    builtins: &lus_core::signature::Builtins,
+    builtins: &lus_term::signature::Builtins,
     callee: GlobalId,
 ) -> Option<[Option<CtorId>; 2]> {
     let at = builtins
-        .globals(lus_core::library::Known::INSTRUCTIONS)
+        .globals(lus_term::library::Known::INSTRUCTIONS)
         .iter()
         .position(|one| *one == Some(callee))?;
     // `load`, `store`, `compare_exchange` (`success`, then `failure`),
@@ -1528,7 +1528,7 @@ fn erased_arg(program: &Program, head: TermId, at: usize) -> bool {
         // is applied to are only mentioned (`lang.md` 1.2, 3.1).
         Some(Term::Decided(_)) => true,
         Some(Term::Global(callee, ..)) => {
-            program.info.erased.get(callee.index() as usize) == Some(&lus_core::check::Kind::Erased)
+            program.info.erased.get(callee.index() as usize) == Some(&lus_term::check::Kind::Erased)
                 || callee_binders(program, callee)
                     .and_then(|binders| binders.get(at).copied())
                     .is_some_and(|binder| {
@@ -1617,7 +1617,7 @@ fn runtime_use(program: &Program, term: TermId, var: u32, skip: Option<u32>) -> 
             // nothing of its arguments that runs (`lang.md` 1.2).
             if matches!(store.term(head), Some(Term::Global(callee, ..))
                 if program.info.erased.get(callee.index() as usize)
-                    == Some(&lus_core::check::Kind::Tracked))
+                    == Some(&lus_term::check::Kind::Tracked))
             {
                 return false;
             }
@@ -1644,7 +1644,7 @@ fn runtime_use(program: &Program, term: TermId, var: u32, skip: Option<u32>) -> 
 /// with the number of its fields, where the `match` stands at `depth`.
 fn tuple_taken_apart(
     store: &TermStore,
-    id: lus_core::ids::MatchId,
+    id: lus_term::ids::MatchId,
     at: usize,
     depth: usize,
 ) -> Option<(usize, usize)> {
@@ -1804,7 +1804,7 @@ fn same_lifted(
     // binder of that field in its branch, are one value there (`lang.md`
     // 2.6). `at` is the depth the term stands at.
     let field = |term: Term, at: usize| {
-        let free = |ix: lus_core::ids::Ix| {
+        let free = |ix: lus_term::ids::Ix| {
             (ix.0 >= under)
                 .then(|| at.checked_sub(ix.0 as usize + 1))
                 .flatten()
@@ -2082,7 +2082,7 @@ fn mutants(program: &Program) -> Vec<Mutant> {
     // entry is not asked.
     for &global in &program.targets {
         let index = global.index() as usize;
-        let erased = program.info.erased.get(index) == Some(&lus_core::check::Kind::Erased);
+        let erased = program.info.erased.get(index) == Some(&lus_term::check::Kind::Erased);
         let has_body = program
             .signature
             .global(global)
@@ -2263,7 +2263,7 @@ struct IndexParts {
     fields: u32,
 }
 
-fn index_parts(store: &TermStore, branch: &lus_core::term::BranchData) -> Option<IndexParts> {
+fn index_parts(store: &TermStore, branch: &lus_term::term::BranchData) -> Option<IndexParts> {
     let ctor = branch.ctor?;
     let [binder] = store.telescope(branch.hypotheses)? else {
         return None;
@@ -2363,7 +2363,7 @@ fn moved(store: &mut TermStore, term: TermId, env: &[TermId]) -> Option<TermId> 
 fn shifted(store: &mut TermStore, term: TermId, by: u32, depth: u32) -> Option<TermId> {
     let env: Vec<TermId> = (0..depth)
         .rev()
-        .map(|ix| store.add(Term::Var(Ix(ix + by)), lus_core::ids::Origin::CHECKER))
+        .map(|ix| store.add(Term::Var(Ix(ix + by)), lus_term::ids::Origin::CHECKER))
         .collect();
     moved(store, term, &env)
 }
@@ -2375,7 +2375,7 @@ fn index_equations(
     store: &mut TermStore,
     parts: &IndexParts,
     by: u32,
-    origin: lus_core::ids::Origin,
+    origin: lus_term::ids::Origin,
 ) -> Option<Vec<TermId>> {
     let depth = parts
         .params
@@ -2442,7 +2442,7 @@ fn replaced(
 ) -> TermId {
     let origin = store
         .origin(holder)
-        .unwrap_or(lus_core::ids::Origin::CHECKER);
+        .unwrap_or(lus_term::ids::Origin::CHECKER);
     let node = store.term(holder).unwrap_or(Term::Var(Ix(0)));
     let with_list = |store: &mut TermStore, list: &[TermId], at: usize| {
         let mut list = list.to_vec();
@@ -2525,7 +2525,7 @@ fn add_fix(
     store: &mut TermStore,
     info: &mut CheckInfo,
     old: FixId,
-    data: lus_core::term::FixData,
+    data: lus_term::term::FixData,
 ) -> FixId {
     let copy = store.add_fix(data);
     let marks = info
@@ -2552,7 +2552,7 @@ fn copy_entry(table: &mut Vec<Mark>, from: u32, to: u32, fill: Mark) {
 
 /// The node the edit makes in place of `at`.
 fn made(store: &mut TermStore, info: &mut CheckInfo, at: TermId, make: Make) -> TermId {
-    let origin = store.origin(at).unwrap_or(lus_core::ids::Origin::CHECKER);
+    let origin = store.origin(at).unwrap_or(lus_term::ids::Origin::CHECKER);
     let node = store.term(at).unwrap_or(Term::Var(Ix(0)));
     let term = match (node, make) {
         (Term::Match(id), Make::DropBranch(drop)) => {
@@ -2732,7 +2732,7 @@ fn former_of(program: &Program, ty: TermId) -> Option<TypeConId> {
 
 /// A part that is not `part`, a part written out: the half where `part` is
 /// the whole, and the whole otherwise (`lang.md` 2.10).
-fn other_part(store: &mut TermStore, part: TermId, origin: lus_core::ids::Origin) -> TermId {
+fn other_part(store: &mut TermStore, part: TermId, origin: lus_term::ids::Origin) -> TermId {
     let builtins = SIGNATURE.with(|signature| {
         signature
             .borrow()
@@ -3283,7 +3283,7 @@ fn tracked_mutants(tk: &tokens::Tk, global: GlobalId) -> Vec<(Mutation, Verdict)
 /// while it writes `tracked`. Written `ghost`, or with nothing written, it only
 /// mentions them, and both mutants are refused.
 fn a_tracked_binder_made_zero_or_copyable_is_refused() {
-    use lus_core::check::Kind;
+    use lus_term::check::Kind;
     assert_eq!(Mutation::TrackedToZero.class(), Class::MustRefuse);
     assert_eq!(Mutation::TrackedToMany.class(), Class::MustRefuse);
     let mut tk = tokens::Tk::new();
@@ -3306,7 +3306,7 @@ fn a_tracked_binder_made_zero_or_copyable_is_refused() {
 /// join(next, <other>) }`, where the other token is `fresh()`, or `heap`
 /// again after `renew` took it.
 fn token_after_its_call(again: bool) -> (tokens::Tk, GlobalId) {
-    use lus_core::check::Kind;
+    use lus_term::check::Kind;
     let mut tk = tokens::Tk::new();
     let heap_ty = tk.t.heap_ty;
     let heap = tk.plain("heap", heap_ty);

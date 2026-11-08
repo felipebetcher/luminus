@@ -19,10 +19,10 @@
 //! are far past what a list of cells could hold, so a kernel that made the
 //! cells would not end.
 
-use lus_core::ids::{CtorId, GlobalId, Mark, TermId};
-use lus_core::library::Found;
-use lus_core::library::Known;
-use lus_core::signature::GlobalKind;
+use lus_term::ids::{CtorId, GlobalId, Mark, TermId};
+use lus_term::library::Found;
+use lus_term::library::Known;
+use lus_term::signature::GlobalKind;
 
 use super::cells::{Mem, RefusedIn};
 use crate::fixture::Case;

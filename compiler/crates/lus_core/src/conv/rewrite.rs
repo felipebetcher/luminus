@@ -4,13 +4,13 @@
 //! lemma is, so each step is a true equation.
 
 use super::{At, Conversion};
-use crate::error::CoreError;
 use crate::eval::{Unfolding, eval_at, force_at_with};
-use crate::ids::Ix;
-use crate::library::Known;
-use crate::rewrite::Rule;
-use crate::term::Term;
 use crate::value::{Env, Value};
+use lus_term::error::CoreError;
+use lus_term::ids::Ix;
+use lus_term::library::Known;
+use lus_term::rewrite::Rule;
+use lus_term::term::Term;
 
 /// `value` read once by a rule of computation whose left side it matches,
 /// or `None` where it matches none (`lang.md` 1.5): for a reader that meets
@@ -29,7 +29,7 @@ use crate::value::{Env, Value};
 pub fn read_by_rule<'r>(
     cx: &mut crate::eval::Cx<'r>,
     levels: &mut crate::level::LevelGraph,
-    depth: crate::ids::Lvl,
+    depth: lus_term::ids::Lvl,
     value: &Value<'r>,
 ) -> Result<Option<Value<'r>>, CoreError> {
     let mut none = super::NoSolving;
@@ -42,17 +42,17 @@ pub fn read_by_rule<'r>(
         pending: Vec::new(),
         cumulative: false,
         reading_bound: false,
-        same: crate::ids::IdMap::default(),
+        same: lus_term::ids::IdMap::default(),
         found: Vec::new(),
         asked: 0,
-        apart: crate::ids::IdMap::default(),
+        apart: lus_term::ids::IdMap::default(),
         quiet: true,
-        quiet_apart: crate::ids::IdMap::default(),
+        quiet_apart: lus_term::ids::IdMap::default(),
     };
     let at = super::ConvAt {
         depth,
         mode: super::ConvMode::Full,
-        origin: crate::ids::Origin::CHECKER,
+        origin: lus_term::ids::Origin::CHECKER,
     };
     let found = run.rewritten(At::of(at, 0), value)?;
     if found.is_some() {
@@ -100,7 +100,7 @@ impl<'r> Conversion<'_, 'r> {
         &mut self,
         at: At,
         rule: &Rule,
-        pattern: crate::ids::TermId,
+        pattern: lus_term::ids::TermId,
         value: &Value<'r>,
         bound: &mut Vec<Option<Value<'r>>>,
     ) -> Result<bool, CoreError> {

@@ -73,21 +73,24 @@ use super::erased::is_zero_function;
 use super::tokens::{form_type, is_frame};
 use super::typing::{Locals, class_at, enter_branch_at, field_type_at, held_at, leave_branch};
 use super::typing::{type_of_at, typed_against};
-use super::{CheckCode, CheckError, CheckInfo, Datum, Kind};
-use crate::children::children;
+use super::{CheckCode, CheckError, Datum};
 use crate::class;
 use crate::count;
-use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, OpenBinder, close_body, eval_at, force_at, open_telescope, project_at};
-use crate::ids::{Class, FixId, FormId, GlobalId, IdMap, LetId, Lvl, Mark, MatchId, Name, Origin};
-use crate::ids::{TelescopeId, TermId, TypeConId};
 use crate::level::LevelGraph;
-use crate::library::Known;
 use crate::objective::{Objective, objective, objective_captured};
 use crate::strict::{HolePaths, lambdas_in, mentions_outside};
-use crate::term::{BranchData, FixData, FixKind, Form, MatchData, PiClass};
-use crate::term::{Range, Term, Written};
 use crate::value::{Elim, Env, Head, Value};
+use lus_term::check::{CheckInfo, Kind};
+use lus_term::children::children;
+use lus_term::error::{CoreError, MAX_DEPTH};
+use lus_term::ids::{
+    Class, FixId, FormId, GlobalId, IdMap, LetId, Lvl, Mark, MatchId, Name, Origin,
+};
+use lus_term::ids::{TelescopeId, TermId, TypeConId};
+use lus_term::library::Known;
+use lus_term::term::{BranchData, FixData, FixKind, Form, MatchData, PiClass};
+use lus_term::term::{Range, Term, Written};
 
 /// The three errors of a use that only an erased definition could make
 /// (`lang.md` 1.2).
@@ -4515,7 +4518,7 @@ fn ruled_lambdas_in<'r>(
         {
             families.insert((telescope, body));
         }
-        let children = crate::children::children(cx.store(), cx.signature(), node)?;
+        let children = lus_term::children::children(cx.store(), cx.signature(), node)?;
         todo.extend(children.iter().map(|child| child.term));
     }
     let mut found = lambdas_in(cx, term)?;

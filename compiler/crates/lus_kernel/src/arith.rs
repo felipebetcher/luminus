@@ -11,17 +11,17 @@
 //! rationals it multiplies and adds exact fractions of its own, and never
 //! rounds.
 
-use lus_core::store::Terms;
+use lus_term::store::Terms;
 use std::collections::{BTreeMap, BTreeSet};
 
-use lus_core::arith::certificate::{Certificate, EndAt, FactRef};
-use lus_core::arith::linear::{Linear, Unknown};
-use lus_core::arith::problem;
-use lus_core::arith::rational::Rational;
-use lus_core::ids::{DecidedId, GlobalId, Lvl, Origin, TermId};
-use lus_core::integer::Sign;
-use lus_core::library::Known;
-use lus_core::store::Evidence;
+use lus_term::arith::certificate::{Certificate, EndAt, FactRef};
+use lus_term::arith::linear::{Linear, Unknown};
+use lus_term::arith::problem;
+use lus_term::arith::rational::Rational;
+use lus_term::ids::{DecidedId, GlobalId, Lvl, Origin, TermId};
+use lus_term::integer::Sign;
+use lus_term::library::Known;
+use lus_term::store::Evidence;
 
 use crate::reading::{Differs, From, Statement};
 use crate::value::few;
@@ -84,11 +84,11 @@ pub fn check_once<S: Terms>(
     if kernel
         .decided
         .get(&id)
-        .is_some_and(lus_core::read_set::replay)
+        .is_some_and(lus_term::read_set::replay)
     {
         return Ok(());
     }
-    let (checked, reads) = lus_core::read_set::capture(|| check_evidence(kernel, id, at));
+    let (checked, reads) = lus_term::read_set::capture(|| check_evidence(kernel, id, at));
     checked?;
     kernel.decided.insert(id, reads);
     Ok(())
@@ -309,7 +309,7 @@ fn opened_scope<S: Terms>(
 ///
 /// # Mirrors
 ///
-/// [`lus_core::arith::translate::translate`], the problem a goal is read as
+/// `lus_core::arith::translate::translate`, the problem a goal is read as
 /// under the facts in scope (`lang.md` 3.1). The core can go on from the
 /// reading of the first hypotheses that it kept; this one reads every
 /// hypothesis each time.
@@ -1676,7 +1676,7 @@ fn read_proposition<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     ty: &Value,
 ) -> Result<Option<Prop>, Refusal> {
-    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
+    let builtins = lus_term::signature::Signature::builtins(kernel.signature);
     // A head that is no goal form is computed one call at a time, and read
     // as soon as it is one: `Misses(.Sum, a, b)` on an unsigned type is
     // `Not(Fits(.Sum, a, b))`, and `Not` is read before it computes to a
@@ -2010,7 +2010,7 @@ impl Translation {
         kernel: &mut Kernel<'_, S>,
         value: &Value,
     ) -> Result<Frac, Refusal> {
-        let builtins = lus_core::signature::Signature::builtins(kernel.signature);
+        let builtins = lus_term::signature::Signature::builtins(kernel.signature);
         // A part that computes to a spelling over closed numbers is that
         // fraction (`lang.md` 2.10).
         if let Some((top, bottom)) = crate::forms::part_fraction(kernel, value)?
@@ -2129,7 +2129,7 @@ impl Translation {
         kernel: &mut Kernel<'_, S>,
         value: &Value,
     ) -> Result<Lin, Refusal> {
-        let builtins = lus_core::signature::Signature::builtins(kernel.signature);
+        let builtins = lus_term::signature::Signature::builtins(kernel.signature);
         // A number first: a call all of whose arguments compute to closed
         // numbers is the number it computes to, before any other rule.
         if closed_call(kernel, &self.cx, value)?
@@ -2277,7 +2277,7 @@ impl Translation {
     /// read again by its head. A `bitwise` takes no step: it is an atom
     /// wherever it is not closed (`lang.md` 3.1).
     fn through_definition<S: Terms>(&mut self, kernel: &mut Kernel<'_, S>, value: &Value) -> Read {
-        let builtins = lus_core::signature::Signature::builtins(kernel.signature);
+        let builtins = lus_term::signature::Signature::builtins(kernel.signature);
         if is_call_of(value, &[builtins.global(Known::PreludeBitwise)]) {
             return self.atom(kernel, value);
         }
@@ -2299,7 +2299,7 @@ impl Translation {
         value: &Value,
         normal: &Value,
     ) -> Read {
-        let builtins = lus_core::signature::Signature::builtins(kernel.signature);
+        let builtins = lus_term::signature::Signature::builtins(kernel.signature);
         match normal.kind() {
             ValueKind::Nat(_) => self.term(kernel, normal),
             ValueKind::Ctor(id, args, ..)
@@ -2567,7 +2567,7 @@ impl Translation {
     }
 
     fn read_int<S: Terms>(&mut self, kernel: &mut Kernel<'_, S>, value: &Value) -> Read {
-        let builtins = lus_core::signature::Signature::builtins(kernel.signature);
+        let builtins = lus_term::signature::Signature::builtins(kernel.signature);
         // A number first, as for a `Natural`: `floored_quotient(5, 0)` is the number
         // the function gives.
         if closed_call(kernel, &self.cx, value)?
@@ -2641,7 +2641,7 @@ impl Translation {
         kernel: &mut Kernel<'_, S>,
         value: &Value,
     ) -> Read {
-        let builtins = lus_core::signature::Signature::builtins(kernel.signature);
+        let builtins = lus_term::signature::Signature::builtins(kernel.signature);
         match unfold_once_to(kernel, value, &int_rule_heads(builtins))? {
             Some(normal) => self.int_computed(kernel, value, &normal),
             None => self.int_atom(kernel, value),
@@ -2658,7 +2658,7 @@ impl Translation {
         value: &Value,
         normal: &Value,
     ) -> Read {
-        let builtins = lus_core::signature::Signature::builtins(kernel.signature);
+        let builtins = lus_term::signature::Signature::builtins(kernel.signature);
         if let Some(read) = self.int_ctor(kernel, normal)? {
             return Ok(read);
         }
@@ -2677,7 +2677,7 @@ impl Translation {
         kernel: &mut Kernel<'_, S>,
         value: &Value,
     ) -> Result<Option<Lin>, Refusal> {
-        let builtins = lus_core::signature::Signature::builtins(kernel.signature);
+        let builtins = lus_term::signature::Signature::builtins(kernel.signature);
         let ValueKind::Ctor(id, args, ..) = value.kind() else {
             return Ok(None);
         };
@@ -2797,7 +2797,7 @@ impl Translation {
         value: &Value,
         of: &Value,
     ) -> Result<Lin, Refusal> {
-        let builtins = lus_core::signature::Signature::builtins(kernel.signature);
+        let builtins = lus_term::signature::Signature::builtins(kernel.signature);
         let Some(size) = builtins.global(Known::MemorySize) else {
             return self.atom(kernel, value);
         };
@@ -2893,7 +2893,7 @@ impl Translation {
         kernel: &mut Kernel<'_, S>,
         value: &Value,
     ) -> Result<Option<BigInt>, Refusal> {
-        let builtins = lus_core::signature::Signature::builtins(kernel.signature);
+        let builtins = lus_term::signature::Signature::builtins(kernel.signature);
         let Some(nat_of) = builtins.global(Known::FixedIntegersNatural) else {
             return Ok(None);
         };
@@ -2928,7 +2928,7 @@ impl Translation {
         value: &Value,
         sign: Sign,
     ) -> Result<Option<Lin>, Refusal> {
-        let builtins = lus_core::signature::Signature::builtins(kernel.signature);
+        let builtins = lus_term::signature::Signature::builtins(kernel.signature);
         let (Some(power), Some(bits), Some(difference)) = (
             builtins.global(Known::PreludePowerOfTwo),
             builtins.global(Known::FixedIntegersBits),
@@ -3282,7 +3282,7 @@ fn read_number<S: Terms>(
     if let Some(number) = closed_number(kernel, value)? {
         return Ok(Some(number));
     }
-    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
+    let builtins = lus_term::signature::Signature::builtins(kernel.signature);
     let layouts = [
         builtins.global(Known::MemorySize),
         builtins.global(Known::MemoryAlign),
@@ -3365,7 +3365,7 @@ fn closed_int<S: Terms>(
     cx: &Context,
     value: &Value,
 ) -> Result<Option<BigInt>, Refusal> {
-    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
+    let builtins = lus_term::signature::Signature::builtins(kernel.signature);
     let normal = whnf(kernel, value)?;
     let ValueKind::Ctor(id, args, ..) = normal.kind() else {
         return Ok(None);
@@ -3428,7 +3428,7 @@ pub enum Checked {
 ///
 /// # Mirrors
 ///
-/// [`lus_core::arith::certificate::check`], the checker of certificates
+/// `lus_core::arith::certificate::check`, the checker of certificates
 /// (`lang.md` 3.1). It is written apart from the core's, as this one's cost
 /// shows.
 pub fn check_certificate(stated: &problem::Problem, certificate: &Certificate) -> Checked {
@@ -3654,7 +3654,7 @@ fn floor_div(value: &BigInt, by: &BigInt) -> BigInt {
 /// by its rule whatever body the function has. Where no rule fits it, it is
 /// read through its body where that reduces, and is one atom where it is
 /// stuck.
-fn rule_heads(builtins: &lus_core::signature::Builtins) -> [Option<GlobalId>; 15] {
+fn rule_heads(builtins: &lus_term::signature::Builtins) -> [Option<GlobalId>; 15] {
     [
         builtins.global(Known::PreludeNaturalSum),
         builtins.global(Known::PreludeTruncatedDifference),
@@ -3684,7 +3684,7 @@ fn rule_heads(builtins: &lus_core::signature::Builtins) -> [Option<GlobalId>; 15
 
 /// The heads of `Integer` that a rule of 3.1 reads, as [`rule_heads`] are of
 /// `Natural`.
-fn int_rule_heads(builtins: &lus_core::signature::Builtins) -> [Option<GlobalId>; 9] {
+fn int_rule_heads(builtins: &lus_term::signature::Builtins) -> [Option<GlobalId>; 9] {
     [
         builtins.global(Known::PreludeSignedDifference),
         builtins.global(Known::PreludeIntegerNegation),

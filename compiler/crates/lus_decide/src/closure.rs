@@ -22,7 +22,7 @@
 
 use std::collections::BTreeSet;
 
-use lus_core::ids::IdMap;
+use lus_term::ids::IdMap;
 
 // ---- the table ---------------------------------------------------------------
 

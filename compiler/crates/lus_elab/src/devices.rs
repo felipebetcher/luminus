@@ -7,13 +7,13 @@
 //! no name of a program reaches, defined by the checker and bound around the
 //! body of `main` and nowhere else.
 
-use lus_core::error::CoreError;
-use lus_core::ids::{GlobalId, Origin, TermId};
-use lus_core::library::Known;
-use lus_core::signature::{GlobalDecl, GlobalKind};
-use lus_core::term::{LetData, Term, Unfold, Written};
 use lus_core::value::{Elim, Env, Former, Head, Value};
 use lus_core::zonk::zonk;
+use lus_term::error::CoreError;
+use lus_term::ids::{GlobalId, Origin, TermId};
+use lus_term::library::Known;
+use lus_term::signature::{GlobalDecl, GlobalKind};
+use lus_term::term::{LetData, Term, Unfold, Written};
 
 use crate::ctx::Ctx;
 use crate::error::{Elab, ElabError};

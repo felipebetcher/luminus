@@ -10,12 +10,12 @@
 
 use std::fmt::Write as _;
 
-use lus_core::check::CheckInfo;
-use lus_core::ids::{FixId, GlobalId, LetId, Lvl, Mark, TermId};
 use lus_core::print::{InferredMarks, PrintOptions};
 use lus_core::quote::printed_calls;
-use lus_core::signature::GlobalKind;
 use lus_core::zonk::zonk;
+use lus_term::check::CheckInfo;
+use lus_term::ids::{FixId, GlobalId, LetId, Lvl, Mark, TermId};
+use lus_term::signature::GlobalKind;
 
 use lus_diag::source::SourceMap;
 use lus_diag::span::FileId;
@@ -84,7 +84,7 @@ fn inferred<'r>(run: &Elaboration<'_, 'r>, global: GlobalId) -> String {
     let info = run.check_info();
     let at = global.index() as usize;
     let mut out = String::new();
-    if info.erased.get(at) == Some(&lus_core::check::Kind::Erased) {
+    if info.erased.get(at) == Some(&lus_term::check::Kind::Erased) {
         out.push_str(" erased");
     }
     if info.may_not_end.get(at).copied().unwrap_or(false) {

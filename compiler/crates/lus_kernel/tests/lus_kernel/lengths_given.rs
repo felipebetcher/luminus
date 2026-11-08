@@ -11,14 +11,14 @@
 //! asks another length, the list carries the proof of the length of another
 //! list, or it carries no proof. The kernel alone refuses `f`.
 
-use lus_core::ids::{GlobalId, Ix, Origin, TermId};
-use lus_core::library::Known;
-use lus_core::signature::Signature;
-use lus_core::store::TermStore;
-use lus_core::term::{Form, Term};
 use lus_elab::files::{Files, ReadError};
 use lus_elab::{collect, load};
 use lus_kernel::Why;
+use lus_term::ids::{GlobalId, Ix, Origin, TermId};
+use lus_term::library::Known;
+use lus_term::signature::Signature;
+use lus_term::store::TermStore;
+use lus_term::term::{Form, Term};
 use lus_testkit::memory_files::{self, MemoryFiles};
 
 /// The global of the program with that name.
@@ -163,7 +163,7 @@ fn nodes_of_f(
         if wanted(store, node) {
             found.push((term, depth));
         }
-        let children = lus_core::children::children(store, signature, node).unwrap_or_default();
+        let children = lus_term::children::children(store, signature, node).unwrap_or_default();
         walk.extend(
             children
                 .into_iter()

@@ -16,13 +16,13 @@
 //! it accepts, with one change made to its terms as a checker that was
 //! wrong would give them.
 
-use lus_core::children::children;
-use lus_core::ids::{GlobalId, Origin, TermId};
-use lus_core::signature::Signature;
-use lus_core::store::TermStore;
-use lus_core::term::Term;
 use lus_elab::{DiskFiles, collect, load};
 use lus_kernel::Why;
+use lus_term::children::children;
+use lus_term::ids::{GlobalId, Origin, TermId};
+use lus_term::signature::Signature;
+use lus_term::store::TermStore;
+use lus_term::term::Term;
 use num_bigint::BigUint;
 
 /// The global of the program with that name.

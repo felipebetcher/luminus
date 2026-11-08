@@ -8,9 +8,9 @@
 //! `else` exactly one constructor may fit, which needs no rule of its own: the
 //! others fit, have no branch, and LUS2014 names them.
 
-use lus_core::ids::TermId;
 use lus_core::value::Value;
 use lus_syntax::ast::{Branch, PatId, Range};
+use lus_term::ids::TermId;
 
 use crate::ctx::Ctx;
 use crate::error::Elab;

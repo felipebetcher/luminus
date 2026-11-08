@@ -6,14 +6,14 @@
 //! against small definitions that call one another. The values stand under
 //! two variables, `x` at level 0 and `r` at level 1.
 
-use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::{Cx, eval};
-use lus_core::ids::{GlobalId, Lvl, Mark, TermId};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::region::Region;
 use lus_core::testing::Prelude;
 use lus_core::value::{Env, Head, UnfoldHead, Value};
 use lus_decide::proof::computed;
+use lus_term::error::{CoreError, MAX_DEPTH};
+use lus_term::ids::{GlobalId, Lvl, Mark, TermId};
 
 /// How many variables every value of these tests stands under.
 const DEPTH: u32 = 2;

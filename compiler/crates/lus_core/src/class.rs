@@ -67,14 +67,14 @@ use std::collections::BTreeMap;
 
 use crate::check::typing::field_type_at;
 use crate::count;
-use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, Unfolding, close_body, eval_at, force_at, force_at_with};
-use crate::ids::{Class, CtorId, GlobalId, Lvl, MatchId, Name, TermId, TypeConId};
-use crate::library::Known;
 use crate::nat::BigUint;
-use crate::signature::GlobalKind;
-use crate::term::{Binder, BranchData, PiClass, SortClass, Term, Written};
 use crate::value::{Closure, Elim, Env, FormValue, Head, Spine, UnfoldHead, Value};
+use lus_term::error::{CoreError, MAX_DEPTH};
+use lus_term::ids::{Class, CtorId, GlobalId, Lvl, MatchId, Name, TermId, TypeConId};
+use lus_term::library::Known;
+use lus_term::signature::{ClassFormula, GlobalKind};
+use lus_term::term::{Binder, BranchData, PiClass, SortClass, Term, Written};
 
 /// The class of a type, or `Unknown` when nothing says it: a variable whose
 /// type ends in bare `Type`, or a type that is still an unknown of the
@@ -149,43 +149,6 @@ impl From<Class> for Class4 {
             Class::Tracked => Class4::Tracked,
         }
     }
-}
-
-/// The class of a type former as a function of its arguments.
-#[derive(Clone, PartialEq, Eq, Hash, Debug)]
-pub enum ClassFormula {
-    /// The same class at every instance.
-    Constant(Class),
-    /// The class of the argument at this parameter. `Option(T)` is `Param(0)`.
-    Param(u32),
-    /// The class of a whole that holds a part of each formula: used once
-    /// when one is, in the program when one is.
-    Max(Vec<ClassFormula>),
-    /// `linear` when the inner formula is `tracked`, and its class otherwise: what
-    /// a part that needs a tag adds to the type that holds it (`lang.md`
-    /// 2.4).
-    Tag(Box<ClassFormula>),
-    /// `free` when the inner formula is a class that makes a function run, and
-    /// `ghost` otherwise: the class of a function type with a fact for a result
-    /// and a binder of that class (`lang.md` 1.2).
-    Takes(Box<ClassFormula>),
-    /// `ghost` when the inner formula is `ghost` and `free` otherwise: the class of a
-    /// function type whose result waits on a parameter.
-    Runs(Box<ClassFormula>),
-    /// `free` when the argument at this parameter, a length, is the closed number
-    /// `ghost`, and the class of the inner formula otherwise: the class of `[T; n]`
-    /// (`lang.md` 2.10), which holds nothing when `n` is `ghost`.
-    NonEmpty(u32, Box<ClassFormula>),
-    /// The class of the field at `place`, from zero, of the constructor
-    /// `ctor`, read at the arguments: its type waits on a parameter itself,
-    /// as `D.Running(at)` does, and is a type only once the parameter is
-    /// given (rule 2 of `lang.md` 1.3).
-    Field {
-        /// The constructor.
-        ctor: CtorId,
-        /// The place of the field among its fields.
-        place: u32,
-    },
 }
 
 /// Whether a type of class `class` is a member of a sort of class `sort`
@@ -631,7 +594,7 @@ pub fn taken_apart_anywhere<'r>(cx: &Cx<'r>, id: TypeConId) -> Result<bool, Core
             let ix = crate::count(binders.len().saturating_sub(place.saturating_add(1)));
             indices
                 .iter()
-                .any(|index| cx.store().term(*index) == Some(Term::Var(crate::ids::Ix(ix))))
+                .any(|index| cx.store().term(*index) == Some(Term::Var(lus_term::ids::Ix(ix))))
         })
         .collect();
     for binder in &binders {
@@ -690,10 +653,10 @@ fn names_former<'r>(cx: &Cx<'r>, term: TermId, id: TypeConId, rec: u32) -> Resul
         return Err(CoreError::TooDeep);
     }
     let node = cx.store().term(term).ok_or(CoreError::BadId)?;
-    if matches!(node, crate::term::Term::TypeCon(found, _) if found == id) {
+    if matches!(node, lus_term::term::Term::TypeCon(found, _) if found == id) {
         return Ok(true);
     }
-    for child in crate::children::children(cx.store(), cx.signature(), node)? {
+    for child in lus_term::children::children(cx.store(), cx.signature(), node)? {
         if names_former(cx, child.term, id, rec.saturating_add(1))? {
             return Ok(true);
         }
@@ -993,7 +956,7 @@ fn structural_as<'r>(
     // Every formula of the fixed point rests on what the whole of it read:
     // the formers its fields reach, their constructors and what the types
     // of the fields name.
-    let (found, reads) = crate::read_set::capture(|| fixed_point(cx, &mut fixpoint));
+    let (found, reads) = lus_term::read_set::capture(|| fixed_point(cx, &mut fixpoint));
     found?;
     // A formula that read an unknown of the elaborator, a global with no
     // body yet or an unset name may change with no change to the signature's
@@ -1828,7 +1791,7 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
     /// `pushed` counts the types it left in scope.
     fn fields(
         &mut self,
-        binders: &[crate::term::Binder],
+        binders: &[lus_term::term::Binder],
         mut env: Env<'r>,
         pushed: &mut usize,
         rec: u32,

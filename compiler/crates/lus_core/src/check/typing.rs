@@ -32,22 +32,22 @@ use super::count::held_in;
 use crate::class::{self, Class4, class_held_tracked, class_of};
 use crate::conv::{ConvAt, ConvMode, NoSolving, convert_at};
 use crate::count;
-use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::force_at_with;
 use crate::eval::{Cx, Unfolding, close_body, eval_at, force_at, open_telescope};
 use crate::eval::{apply, project_at, see_through_local};
-use crate::ids::{Class, CtorId, GlobalId, Ix, Lvl, Origin, TelescopeId};
-use crate::ids::{TermId, TypeConId};
 use crate::index_unify::{Indices, says_nothing, unify_indices_at};
 use crate::integer::integer_type_value;
 use crate::level::LevelGraph;
-use crate::library::Known;
 use crate::nat;
 use crate::quote::{QuoteMode, quote_at};
-use crate::term::{
+use crate::value::{Args, Elim, Env, Head, Lazy, Spine, UnfoldHead, Value};
+use lus_term::error::{CoreError, MAX_DEPTH};
+use lus_term::ids::{Class, CtorId, GlobalId, Ix, Lvl, Origin, TelescopeId};
+use lus_term::ids::{TermId, TypeConId};
+use lus_term::library::Known;
+use lus_term::term::{
     Binder, BranchData, FixKind, MatchData, PiClass, Role, SortClass, Term, Written,
 };
-use crate::value::{Args, Elim, Env, Head, Lazy, Spine, UnfoldHead, Value};
 
 // ---- the context ------------------------------------------------------------
 
@@ -607,7 +607,7 @@ pub fn type_of_at<'r>(
         // type: the pass that counts says why (`check::usage`).
         Term::Form(id) => {
             let form = cx.store().form(id).ok_or(CoreError::BadId)?;
-            if let crate::term::Form::Sized(list, proof) = form {
+            if let lus_term::term::Form::Sized(list, proof) = form {
                 return sized_type(cx, levels, locals, list, proof, next);
             }
             super::tokens::form_type(cx, levels, locals, form, next)?
@@ -722,7 +722,7 @@ fn respects_type<'r>(
         &env,
         (carrier, related, objective),
         (data.motive, branch.body, hypotheses),
-        [crate::ids::Name(0); 3],
+        [lus_term::ids::Name(0); 3],
     )?;
     match owed {
         crate::quotient::Obligation::None => Ok(()),
@@ -953,7 +953,7 @@ fn at_former<'r>(
     };
     let written = match cx.store().term(at) {
         Some(Term::TypeCon(_, written) | Term::Ctor(_, written)) => written,
-        _ => crate::term::Range::empty(),
+        _ => lus_term::term::Range::empty(),
     };
     let written = crate::eval::former_levels(cx, &Env::empty(), id, written)?;
     if written.is_empty() {
@@ -994,7 +994,7 @@ fn ctor_type<'r>(
     let under = count(params.len()).saturating_add(count(fields.len()));
     // The result is the former at the levels of the mention: its own
     // levels here, which the reading at the mention renames.
-    let own: Vec<crate::ids::LevelId> = cx
+    let own: Vec<lus_term::ids::LevelId> = cx
         .signature()
         .former_scheme(decl.type_con)
         .map(|scheme| scheme.own.clone())
@@ -2017,7 +2017,7 @@ fn equality_row<'r>(
         return Ok(None);
     };
     let (ty, left, right) = (*ty, *left, *right);
-    let names = [crate::ids::Name(0); 4];
+    let names = [lus_term::ids::Name(0); 4];
     let row = crate::equality::unfold_eq(cx, depth, (&ty, &left, &right), names, rec)?;
     Ok(match row {
         Some(row) if matches!(force_at(cx, row, rec)?, Value::TupleTy(..)) => Some(row),
@@ -3426,7 +3426,7 @@ fn tuple_branch<'r>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::integer::IntegerType;
+    use lus_term::integer::IntegerType;
 
     #[test]
     fn leaving_a_scope_puts_the_environment_back() {

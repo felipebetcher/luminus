@@ -1,10 +1,10 @@
 //! Typing: one rule for each term, and each global's type is a type and its
 //! body has that type.
 
-use lus_core::ids::{GlobalId, MetaId};
-use lus_core::signature::GlobalKind;
-use lus_core::term::{Term, Unfold};
 use lus_kernel::Why;
+use lus_term::ids::{GlobalId, MetaId};
+use lus_term::signature::GlobalKind;
+use lus_term::term::{Term, Unfold};
 
 use crate::fixture::{Case, Fx};
 
@@ -19,7 +19,7 @@ fn identity(fx: &mut Fx) -> GlobalId {
 }
 
 /// `tuple (free a: Natural, free b: Natural)`.
-fn two_nats(fx: &mut Fx) -> lus_core::ids::TermId {
+fn two_nats(fx: &mut Fx) -> lus_term::ids::TermId {
     let nat = fx.nat_ty();
     let a = fx.many("a", nat);
     let b = fx.many("b", nat);

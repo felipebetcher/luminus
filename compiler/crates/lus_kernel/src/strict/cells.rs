@@ -8,10 +8,10 @@
 //! for each element, so a write at an index changes one of them. A record
 //! in a cell is taken apart into its fields where a field is written.
 
-use lus_core::ids::{GlobalId, Lvl, Origin, TermId};
-use lus_core::library::Known;
-use lus_core::store::Terms;
-use lus_core::term::{Form, Range, Term};
+use lus_term::ids::{GlobalId, Lvl, Origin, TermId};
+use lus_term::library::Known;
+use lus_term::store::Terms;
+use lus_term::term::{Form, Range, Term};
 
 use super::{Control, Frame, Kind, Machine, Next, Stuck, address, discard};
 use crate::eval::{self, apart};
@@ -22,7 +22,7 @@ use crate::{Kernel, Refusal, Why, class};
 use num_bigint::BigUint;
 
 /// A field of a record in a cell: how it is held, and what it holds.
-type Held = (lus_core::ids::Class, Option<Value>);
+type Held = (lus_term::ids::Class, Option<Value>);
 
 /// The fields of `value` when it is a record written out: a constructor
 /// given every field, or a tuple.
@@ -763,7 +763,7 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
         args: &[Value],
         at: Origin,
     ) -> Result<Option<Next>, Refusal> {
-        let builtins = lus_core::signature::Signature::builtins(self.kernel.signature);
+        let builtins = lus_term::signature::Signature::builtins(self.kernel.signature);
         let id = Some(id);
         let stuck = |machine: &Self| {
             let Some(id) = id else {
@@ -894,7 +894,7 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
         from: u64,
         at: Origin,
     ) -> Result<Option<Next>, Refusal> {
-        let builtins = lus_core::signature::Signature::builtins(self.kernel.signature);
+        let builtins = lus_term::signature::Signature::builtins(self.kernel.signature);
         let (made, id) = match sliced {
             true => (
                 builtins.global(Known::MemoryAtOffset),
@@ -949,7 +949,7 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
     /// `.Reflexivity` of `Equal(Pointer(ty), place, place)`, the equation `index` gives
     /// for the address `place` of a cell of type `ty`.
     fn cell_equation(&mut self, ty: &Value, place: &Value) -> Result<Option<Value>, Refusal> {
-        let builtins = lus_core::signature::Signature::builtins(self.kernel.signature);
+        let builtins = lus_term::signature::Signature::builtins(self.kernel.signature);
         let (Some(reference), Some(eq)) = (
             builtins.global(Known::MemoryPointer),
             builtins.type_con(Known::PreludeEqual),
@@ -1122,8 +1122,8 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
         let mut pieces = Vec::new();
         for (class, value) in fields {
             match class {
-                lus_core::ids::Class::Zero => {}
-                lus_core::ids::Class::Tracked => match value {
+                lus_term::ids::Class::Zero => {}
+                lus_term::ids::Class::Tracked => match value {
                     Some(value) => pieces.push(value),
                     None => return Ok(None),
                 },
@@ -1174,13 +1174,13 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
         };
         let mut pieces = pieces.iter();
         for (number, (class, _)) in fields.into_iter().enumerate() {
-            if class == lus_core::ids::Class::Zero {
+            if class == lus_term::ids::Class::Zero {
                 continue;
             }
             let Some(piece) = pieces.next() else {
                 return Err(self.malformed(at));
             };
-            if class == lus_core::ids::Class::Tracked {
+            if class == lus_term::ids::Class::Tracked {
                 let mut inside = path.clone();
                 inside.push(Step::Field(number));
                 if let Err(fault) = self.put_place(cell, &inside, Content::Value(piece.clone())) {

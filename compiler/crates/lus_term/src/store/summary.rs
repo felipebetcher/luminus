@@ -203,8 +203,8 @@ impl TermStore {
             match term {
                 Term::Var(ix) => out = Summary::var(ix.0),
                 Term::Global(..)
-                | Term::TypeCon(_, ..)
-                | Term::Ctor(_, ..)
+                | Term::TypeCon(..)
+                | Term::Ctor(..)
                 | Term::Sort(..)
                 | Term::Nat(_)
                 | Term::Integer(..)
@@ -259,7 +259,7 @@ impl TermStore {
                         part.add(of(branch.body), hypotheses);
                         // A branch gives at most as many names as its
                         // constructor has fields: the check of the core refuses
-                        // one that gives more (`crate::check::typing`), so
+                        // one that gives more (`lus_core::check::typing`), so
                         // reading the body under at least the names it gives
                         // never counts too many binders for a term it accepts.
                         match branch.ctor {
@@ -359,7 +359,7 @@ impl TermStore {
     ///
     /// # Called by
     ///
-    /// `crate::zonk::has_unsolved_meta`, `crate::quote::metas_of_term`.
+    /// `lus_core::zonk::has_unsolved_meta`, `lus_core::quote::metas_of_term`.
     pub fn holds_no_meta(&self, id: TermId) -> bool {
         self.summary_of(id).holds_no_meta()
     }
@@ -375,7 +375,7 @@ impl TermStore {
     ///
     /// # Called by
     ///
-    /// `crate::zonk::zonk_at`.
+    /// `lus_core::zonk::zonk_at`.
     pub fn holds_no_meta_within(&self, id: TermId, rec: u32) -> bool {
         let summary = self.summary_of(id);
         summary.holds_no_meta() && summary.within(rec)
@@ -392,7 +392,7 @@ impl TermStore {
     ///
     /// # Called by
     ///
-    /// `crate::strict::free_variables`.
+    /// `lus_core::strict::free_variables`.
     pub fn exact_variables(&self, id: TermId) -> Option<u32> {
         self.summary_of(id).exact_vars()
     }

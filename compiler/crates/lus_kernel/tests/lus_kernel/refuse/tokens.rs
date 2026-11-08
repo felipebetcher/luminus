@@ -9,12 +9,12 @@
 
 use std::collections::BTreeMap;
 
-use lus_core::check::{CheckInfo, Kind};
-use lus_core::ids::{Class, CtorId, GlobalId, Origin, TermId, TypeConId};
-use lus_core::library::{Found, Known};
-use lus_core::term::{Binder, PiClass, SOME_VALUE, Written};
 use lus_core::testing::Tokens;
 use lus_kernel::{Refusal, Why, check_program};
+use lus_term::check::{CheckInfo, Kind};
+use lus_term::ids::{Class, CtorId, GlobalId, Origin, TermId, TypeConId};
+use lus_term::library::{Found, Known};
+use lus_term::term::{Binder, PiClass, SOME_VALUE, Written};
 
 /// The place of the one term a test breaks a rule with.
 pub const HERE: Origin = Origin(7);

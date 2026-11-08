@@ -3,12 +3,12 @@
 //! constructor, the evidence of a hole proves its goal (section 3), and a
 //! `Join` names the fields that occupy a cell (2.10, 3.3).
 
-use lus_core::arith::certificate::{Certificate, EndAt, FactRef};
-use lus_core::ids::{CtorId, GlobalId, TermId};
-use lus_core::library::{Found, Known};
-use lus_core::signature::GlobalKind;
 use lus_core::testing::Arm;
 use lus_kernel::Why;
+use lus_term::arith::certificate::{Certificate, EndAt, FactRef};
+use lus_term::ids::{CtorId, GlobalId, TermId};
+use lus_term::library::{Found, Known};
+use lus_term::signature::GlobalKind;
 use num_bigint::BigUint;
 
 use crate::fixture::{Case, Fx, shift};
@@ -944,11 +944,11 @@ fn the_lex_case_that_holds_passes() {
 /// Held at `ghost`, nothing the pattern binds from it is in the program (rule 5
 /// of `lang.md` 1.3): `data` is held at `ghost`, no value in hand, and a list of
 /// contents nothing is known of (2.10). `held` is refused there.
-fn held_of_a_field(written: lus_core::term::Written) -> (crate::tokens::Tk, GlobalId) {
-    use lus_core::check::Kind;
-    use lus_core::ids::Class;
-    use lus_core::signature::GlobalKind;
-    use lus_core::term::{SortClass, Unfold, Written};
+fn held_of_a_field(written: lus_term::term::Written) -> (crate::tokens::Tk, GlobalId) {
+    use lus_term::check::Kind;
+    use lus_term::ids::Class;
+    use lus_term::signature::GlobalKind;
+    use lus_term::term::{SortClass, Unfold, Written};
     let mut tk = crate::tokens::Tk::new();
     let u64 = tk.t.u64_ty;
     let b = &mut tk.t.b;
@@ -1019,11 +1019,11 @@ fn held_of_a_field(written: lus_core::term::Written) -> (crate::tokens::Tk, Glob
 
 #[test]
 fn held_of_a_field_of_a_value_in_hand_passes() {
-    held_of_a_field(lus_core::term::Written::None).0.accepted();
+    held_of_a_field(lus_term::term::Written::None).0.accepted();
 }
 
 #[test]
 fn held_of_a_field_bound_from_a_value_held_at_zero_is_refused() {
-    let (tk, f) = held_of_a_field(lus_core::term::Written::Ghost);
+    let (tk, f) = held_of_a_field(lus_term::term::Written::Ghost);
     tk.refused(f, Why::Evidence);
 }

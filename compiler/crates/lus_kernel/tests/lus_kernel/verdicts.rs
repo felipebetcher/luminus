@@ -3,13 +3,13 @@
 //! those verdicts offered takes every one of them, gives the same answer at
 //! the end, and checks nothing again.
 
-use lus_core::ids::{
-    CtorId, DecidedId, FixId, GlobalId, LetId, LevelId, MatchId, Relocate, TelescopeId, TermId,
-    TypeConId,
-};
 use lus_core::testing::Same;
 use lus_elab::{DiskFiles, collect, load};
 use lus_kernel::{Offered, check_program_offered};
+use lus_term::ids::{
+    CtorId, DecidedId, FixId, GlobalId, LetId, LevelId, MatchId, Relocate, TelescopeId, TermId,
+    TypeConId,
+};
 
 /// A program of its own over the library of the repository: a type, a
 /// function that takes it apart, and one that calls it.
@@ -129,7 +129,7 @@ fn verdicts_kept_and_offered_back_are_all_taken_with_the_same_answer() {
         for verdict in &accepted {
             for id in &verdict.globals {
                 assert!(
-                    verdict.reads.contains(&lus_core::read_set::Read::Decl(*id)),
+                    verdict.reads.contains(&lus_term::read_set::Read::Decl(*id)),
                     "{id:?}"
                 );
             }

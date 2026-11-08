@@ -7,9 +7,9 @@
 //! change: a block, a `match` or a loop. Beside each, the same program with
 //! the value in the program passes.
 
-use lus_core::ids::Mark;
-use lus_core::term::{Unfold, Written};
 use lus_kernel::Why;
+use lus_term::ids::Mark;
+use lus_term::term::{Unfold, Written};
 
 use crate::fixture::{Case, Fx};
 

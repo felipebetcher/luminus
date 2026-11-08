@@ -16,12 +16,12 @@
 //! differ. Two values of an integer type stand for the equality of their
 //! numbers.
 
-use lus_core::store::Terms;
+use lus_term::store::Terms;
 
-use lus_core::ids::{CtorId, Name, Origin, TypeConId};
-use lus_core::library::Known;
-use lus_core::signature::GlobalKind;
-use lus_core::term::{Binder, PiClass, Written};
+use lus_term::ids::{CtorId, Name, Origin, TypeConId};
+use lus_term::library::Known;
+use lus_term::signature::GlobalKind;
+use lus_term::term::{Binder, PiClass, Written};
 use num_bigint::BigUint;
 
 use crate::eval::{binder_type, binders, ctor_shape, placeholders, whnf};
@@ -48,7 +48,7 @@ pub(crate) fn is_eq<S: Terms>(kernel: &Kernel<'_, S>, id: TypeConId) -> bool {
 ///
 /// # Mirrors
 ///
-/// [`lus_core::equality::unfold_eq`], the rows as the checker writes them.
+/// `lus_core::equality::unfold_eq`, the rows as the checker writes them.
 pub(crate) fn unfolded<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -513,7 +513,7 @@ fn sides<S: Terms>(kernel: &Kernel<'_, S>, id: TypeConId) -> (Name, Name) {
 fn made_binder(name: Name) -> Binder {
     Binder::new(
         name,
-        lus_core::ids::TermId::new(u32::MAX),
+        lus_term::ids::TermId::new(u32::MAX),
         Written::None,
         false,
     )
@@ -740,7 +740,7 @@ enum Former {
     Sort,
     Tuple,
     Array,
-    Extern(lus_core::ids::GlobalId),
+    Extern(lus_term::ids::GlobalId),
 }
 
 /// The former of `ty`, in weak head normal form: a `type`, a function type,

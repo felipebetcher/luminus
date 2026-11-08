@@ -19,8 +19,8 @@ pub mod proof;
 mod row;
 
 use lus_core::eval::Cx;
-use lus_core::ids::{Origin, TermId};
-use lus_core::term::Term;
+use lus_term::ids::{Origin, TermId};
+use lus_term::term::Term;
 
 /// A head applied to every argument (`lang.md` 2.3).
 fn app<'r>(cx: &mut Cx<'r>, head: Term, args: &[TermId]) -> TermId {

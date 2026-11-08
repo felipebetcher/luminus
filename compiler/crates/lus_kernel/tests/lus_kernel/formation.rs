@@ -5,13 +5,13 @@
 //! parameters is read again there, and is `Self` only at all the same
 //! parameters.
 
-use lus_core::ids::{Lvl, Origin};
 use lus_elab::{DiskFiles, collect, load};
 use lus_kernel::class::{holds_code, open_binders};
 use lus_kernel::eval::{apply, eval, whnf};
 use lus_kernel::typing::Context;
 use lus_kernel::value::{Env, Value, ValueKind};
 use lus_kernel::{Kernel, Refusal, Why, depth, formation, forms, objective};
+use lus_term::ids::{Lvl, Origin};
 
 /// Elaborates `text` over the library of the repository, which the
 /// elaborator and the passes over the core accept, and gives `ask` a kernel

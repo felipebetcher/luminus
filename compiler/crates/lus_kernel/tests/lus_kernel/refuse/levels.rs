@@ -2,12 +2,12 @@
 //! a strict step (`lang.md` 1.4). `Type` used as a value of `Type` at level
 //! `k` gives a step from its own level up to `k`.
 
-use lus_core::ids::{GlobalId, LevelId, TermId};
-use lus_core::instance::Scheme;
-use lus_core::library::{Found, Known};
-use lus_core::signature::GlobalKind;
-use lus_core::term::Term;
 use lus_kernel::Why;
+use lus_term::ids::{GlobalId, LevelId, TermId};
+use lus_term::instance::Scheme;
+use lus_term::library::{Found, Known};
+use lus_term::signature::GlobalKind;
+use lus_term::term::Term;
 
 use crate::fixture::{Case, Fx};
 

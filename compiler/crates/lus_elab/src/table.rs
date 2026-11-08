@@ -10,10 +10,10 @@
 //! `order_of_fixed_integer(sign, width)`, and at a float type a function
 //! of the precision, so the table fills where the keys are open too.
 
-use lus_core::ids::{Origin, TermId};
-use lus_core::library::Known;
-use lus_core::term::Term;
 use lus_core::value::{Elim, Head, Value};
+use lus_term::ids::{Origin, TermId};
+use lus_term::library::Known;
+use lus_term::term::Term;
 
 use crate::ctx::{Ctx, Scope};
 use crate::error::Elab;

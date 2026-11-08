@@ -17,7 +17,7 @@
 
 use std::collections::BTreeMap;
 
-use lus_core::ids::{CtorId, Lvl};
+use lus_term::ids::{CtorId, Lvl};
 
 use crate::value::Value;
 
@@ -551,7 +551,7 @@ impl Memory {
 mod tests {
     use super::*;
     use crate::value::ValueKind;
-    use lus_core::integer::IntegerType;
+    use lus_term::integer::IntegerType;
 
     fn word(n: u64) -> Content {
         Content::Value(Value::new(ValueKind::Integer(IntegerType::U64, n)))

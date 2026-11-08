@@ -1,43 +1,38 @@
-//! The core language: terms, values, evaluation, conversion. It knows no
-//! spans and no files, and depends on no other crate of the workspace.
+//! The checker's logic over the core: values, evaluation, conversion,
+//! levels and the passes. The data it works on is `lus_term`. It knows no
+//! spans and no files.
 
 pub mod arith;
 pub mod check;
-pub mod children;
 pub mod class;
 pub mod closed;
 pub mod components;
 pub mod conv;
 pub mod depth;
 pub mod equality;
-pub mod error;
 pub mod eval;
 pub mod filled;
 pub mod float;
-pub mod ids;
 pub mod index_unify;
 pub mod instance;
 pub mod integer;
 pub mod layout;
 pub mod level;
-pub mod library;
 pub mod make;
 pub mod meta;
 mod named;
 pub mod nat;
 pub mod objective;
+pub mod operators;
 pub mod part;
 pub mod print;
 pub mod quote;
 pub mod quotient;
-pub mod read_set;
+pub mod rebuild;
 pub mod region;
 pub mod rewrite;
-pub mod signature;
 pub mod simd;
-pub mod store;
 pub mod strict;
-pub mod term;
 pub mod valid;
 pub mod valid_proof;
 pub mod value;

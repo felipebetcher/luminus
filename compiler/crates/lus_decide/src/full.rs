@@ -8,13 +8,13 @@
 //! `cast` of the prelude. So what comes out is a term the core types like any
 //! other, and nothing here is trusted.
 
-use lus_core::error::CoreError;
 use lus_core::eval::{Cx, force_at};
-use lus_core::ids::{Ix, Lvl, Name, Origin, TermId};
-use lus_core::library::Known;
 use lus_core::quote::{QuoteMode, quote_at};
-use lus_core::term::{Binder, Term, Written};
 use lus_core::value::Value;
+use lus_term::error::CoreError;
+use lus_term::ids::{Ix, Lvl, Name, Origin, TermId};
+use lus_term::library::Known;
+use lus_term::term::{Binder, Term, Written};
 
 use crate::app;
 use crate::contents::{self, Scope};

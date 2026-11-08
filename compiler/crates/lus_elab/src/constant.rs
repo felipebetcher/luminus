@@ -11,16 +11,9 @@ use std::cell::RefCell;
 use std::collections::BTreeSet;
 
 use lus_core::check::closed::{self, Table};
-use lus_core::children::children;
 use lus_core::class::Class4;
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
-use lus_core::ids::{GlobalId, Lvl, Mark, Origin, TermId};
-use lus_core::integer::IntegerType;
-use lus_core::library::Known;
-use lus_core::signature::Computed;
-use lus_core::signature::GlobalKind;
 use lus_core::strict::{self, Limit, STEP_LIMIT, Scope, Stop, Stuck};
-use lus_core::term::Term;
 use lus_core::value::Value;
 use lus_core::zonk::zonk;
 use lus_diag::codes;
@@ -28,6 +21,13 @@ use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::Loc;
 use lus_syntax::ast::{Expr, ExprId, NodeId, Pat, Stmt};
 use lus_syntax::intern::Symbol;
+use lus_term::children::children;
+use lus_term::ids::{GlobalId, Lvl, Mark, Origin, TermId};
+use lus_term::integer::IntegerType;
+use lus_term::library::Known;
+use lus_term::signature::Computed;
+use lus_term::signature::GlobalKind;
+use lus_term::term::Term;
 
 use crate::ctx::{ConstKind, ConstSite, Ctx, KeySite, LocalKind, SelfFunction};
 use crate::error::{Elab, ElabError};
@@ -204,7 +204,7 @@ fn cast_value<'r>(ctx: &Ctx<'_, 'r>, form: TermId) -> TermId {
         return form;
     };
     let mut at = form;
-    for _ in 0..lus_core::error::MAX_DEPTH {
+    for _ in 0..lus_term::error::MAX_DEPTH {
         let Some(Term::App(head, args)) = store.term(at) else {
             break;
         };
@@ -283,7 +283,7 @@ fn put<'r>(ctx: &mut Ctx<'_, 'r>, node: TermId, term: Term, origin: Origin) -> E
     if ctx.overwrite(node, term, origin) {
         Ok(())
     } else {
-        Err(ElabError::Core(lus_core::error::CoreError::BadId))
+        Err(ElabError::Core(lus_term::error::CoreError::BadId))
     }
 }
 
@@ -291,7 +291,7 @@ fn put<'r>(ctx: &mut Ctx<'_, 'r>, node: TermId, term: Term, origin: Origin) -> E
 fn put_as<'r>(ctx: &mut Ctx<'_, 'r>, node: TermId, term: TermId) -> Elab<'r, ()> {
     let store = ctx.cx().store();
     let (Some(found), Some(origin)) = (store.term(term), store.origin(term)) else {
-        return Err(ElabError::Core(lus_core::error::CoreError::BadId));
+        return Err(ElabError::Core(lus_term::error::CoreError::BadId));
     };
     put(ctx, node, found, origin)
 }
@@ -328,7 +328,7 @@ fn run<'r>(ctx: &mut Ctx<'_, 'r>, table: &mut Table, term: TermId) -> Result<Val
 fn stop_error<'r>(stop: Stop) -> ElabError<'r> {
     match stop {
         Stop::Core(error) => ElabError::Core(error),
-        _ => ElabError::Core(lus_core::error::CoreError::TooDeep),
+        _ => ElabError::Core(lus_term::error::CoreError::TooDeep),
     }
 }
 
@@ -544,7 +544,7 @@ fn describe<'r>(ctx: &Ctx<'_, 'r>, loc: Loc, stuck: Stuck) -> (String, String) {
 /// it was given, or a function of the checker's memory of its arguments, in
 /// words (`lang.md` 2.12, 2.15).
 fn owes<'r>(ctx: &Ctx<'_, 'r>, id: GlobalId) -> &'static str {
-    use lus_core::integer::Operation;
+    use lus_term::integer::Operation;
     match ctx.cx().signature().builtins().computed(id) {
         Some(Computed::Operation(Operation::Add | Operation::Sub | Operation::Mul)) => {
             "whose result does not fit the type of its operands"
@@ -570,7 +570,7 @@ fn is_self_definition<'r>(ctx: &Ctx<'_, 'r>, id: GlobalId) -> bool {
 }
 
 /// The line of the source a local loop is written on.
-fn fix_line<'r>(ctx: &Ctx<'_, 'r>, id: lus_core::ids::FixId) -> Option<u32> {
+fn fix_line<'r>(ctx: &Ctx<'_, 'r>, id: lus_term::ids::FixId) -> Option<u32> {
     let store = ctx.cx().store();
     let term = (0..store.term_count())
         .map(TermId::new)
@@ -800,7 +800,7 @@ fn calls_a_checker_function<'r>(ctx: &Ctx<'_, 'r>, term: TermId) -> bool {
 /// The term of an argument a key was given, as the node that holds it says.
 fn held_term<'r>(ctx: &mut Ctx<'_, 'r>, node: TermId) -> Elab<'r, TermId> {
     let Some(Term::Const(term, _)) = ctx.cx().store().term(node) else {
-        return Err(ElabError::Core(lus_core::error::CoreError::Malformed));
+        return Err(ElabError::Core(lus_term::error::CoreError::Malformed));
     };
     let depth = ctx.depth();
     Ok(zonk(ctx.cx_mut(), depth, term)?)
@@ -1237,7 +1237,7 @@ fn expression_block<'r>(ctx: &Ctx<'_, 'r>, root: ExprId, start: u32) -> Option<E
 fn loop_called_at_the_end<'r>(ctx: &Ctx<'_, 'r>, term: TermId) -> Option<Origin> {
     let store = ctx.cx().store();
     let mut at = term;
-    for _ in 0..lus_core::error::MAX_DEPTH {
+    for _ in 0..lus_term::error::MAX_DEPTH {
         match store.term(at)? {
             Term::Let(id) => at = store.let_data(id)?.body,
             Term::App(fun, _) if matches!(store.term(fun), Some(Term::Fix(_))) => {

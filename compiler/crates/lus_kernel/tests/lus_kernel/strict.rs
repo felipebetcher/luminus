@@ -4,13 +4,6 @@
 //! `constant` checked against the value form it carries; and the rule that a
 //! key is given, at a call, a closed term that is a value form or a `constant`.
 
-use lus_core::check::CheckInfo;
-use lus_core::ids::{Class, CtorId, DecidedId, GlobalId, Lvl, Mark, Origin, TermId, TypeConId};
-use lus_core::integer::{IntegerType, Operation};
-use lus_core::library::{Found, Known};
-use lus_core::term::{
-    Binder, FixKind, LetData, PiClass, SOME_VALUE, SortClass, Term, Unfold, Written,
-};
 use lus_core::testing::{Arm, Builder, Prelude};
 use lus_kernel::conv::conv;
 use lus_kernel::eval::{eval, whnf};
@@ -19,6 +12,13 @@ use lus_kernel::strict::{self, MAX_STRICT_STEPS, Outcome, Stuck};
 use lus_kernel::typing::{Context, Local, check, type_of};
 use lus_kernel::value::{Elim, Env, Value, ValueKind};
 use lus_kernel::{Kernel, Refusal, Why};
+use lus_term::check::CheckInfo;
+use lus_term::ids::{Class, CtorId, DecidedId, GlobalId, Lvl, Mark, Origin, TermId, TypeConId};
+use lus_term::integer::{IntegerType, Operation};
+use lus_term::library::{Found, Known};
+use lus_term::term::{
+    Binder, FixKind, LetData, PiClass, SOME_VALUE, SortClass, Term, Unfold, Written,
+};
 
 /// The place of the term a refusal has to name.
 const HERE: Origin = Origin(9);

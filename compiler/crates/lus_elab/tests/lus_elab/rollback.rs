@@ -8,11 +8,7 @@
 //! what is compared is the state of the context and nothing else.
 
 use crate::elab_lib;
-use lus_core::ids::{Lvl, Mark, Origin, TermId};
-use lus_core::integer::IntegerType;
-use lus_core::library::Known;
 use lus_core::print::PrintOptions;
-use lus_core::term::Term;
 use lus_core::value::Value;
 use lus_core::zonk::zonk;
 use lus_diag::diagnostic::Diagnostic;
@@ -24,6 +20,10 @@ use lus_elab::top::{self, Elaboration};
 use lus_elab::{check, infer};
 use lus_syntax::ast::{ExprId, Stmt};
 use lus_syntax::intern::Symbol;
+use lus_term::ids::{Lvl, Mark, Origin, TermId};
+use lus_term::integer::IntegerType;
+use lus_term::library::Known;
+use lus_term::term::Term;
 
 /// The names of the constructors of `Natural` and `Unit`, which nothing of the
 /// source writes, so they are put in the interner before the run.
@@ -183,7 +183,7 @@ fn trace(ctx: &Ctx<'_, '_>) -> Trace {
         terms: ctx.cx().store().term_count(),
         metas: metas.count(),
         solved: (0..metas.count())
-            .map(|at| metas.is_solved(lus_core::ids::MetaId::new(at)))
+            .map(|at| metas.is_solved(lus_term::ids::MetaId::new(at)))
             .collect(),
         levels: (ctx.levels().level_count(), ctx.levels().edge_count()),
         globals: ctx.cx().signature().global_count(),

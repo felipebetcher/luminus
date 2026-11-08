@@ -18,14 +18,14 @@
 //! again is refused. For the types of the variables the walk keeps the type
 //! of each one it brings into scope.
 
-use lus_core::store::Terms;
+use lus_term::store::Terms;
 use std::collections::{BTreeMap, BTreeSet};
 
-use lus_core::check::CheckInfo;
-use lus_core::ids::{CtorId, GlobalId, Ix, Lvl, MatchId, Origin, TermId, TypeConId};
-use lus_core::library::Known;
-use lus_core::signature::Signature;
-use lus_core::term::{Binder, Term};
+use lus_term::check::CheckInfo;
+use lus_term::ids::{CtorId, GlobalId, Ix, Lvl, MatchId, Origin, TermId, TypeConId};
+use lus_term::library::Known;
+use lus_term::signature::Signature;
+use lus_term::term::{Binder, Term};
 
 use crate::ending::{Edge, FormerTerm, Place, branch_fields, former_terms, parts, parts_into};
 use crate::eval::{Depth, binders, eval, open, unfold_once};
@@ -61,7 +61,7 @@ use crate::{Kernel, Refusal, Why};
 ///
 /// # Mirrors
 ///
-/// [`lus_core::check::positivity::check`], strict positivity of `lang.md` 2.4.
+/// `lus_core::check::positivity::check`, strict positivity of `lang.md` 2.4.
 ///
 /// # Called by
 ///
@@ -140,7 +140,7 @@ pub fn check_positivity<S: Terms>(
 /// The table is the checker's, so the read is noted as one of the checker's
 /// answers about the former.
 fn positive_param(info: &CheckInfo, id: TypeConId, param: u32) -> bool {
-    lus_core::read_set::note(|| lus_core::read_set::Read::TypeCon(id));
+    lus_term::read_set::note(|| lus_term::read_set::Read::TypeCon(id));
     info.positive_params
         .get(id.index() as usize)
         .and_then(|row| row.get(param as usize))
@@ -1147,7 +1147,7 @@ impl<S: Terms> Walker<'_, '_, S> {
     /// body is positive.
     fn branches(
         &mut self,
-        data: &lus_core::term::MatchData,
+        data: &lus_term::term::MatchData,
         env: &Env,
         tainted: &BTreeSet<u32>,
     ) -> Result<bool, Refusal> {

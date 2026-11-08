@@ -2,15 +2,15 @@
 //! occurs in its fields only at the head or to the right of an arrow, and a
 //! parameter the table marks positive is used only there too.
 
-use lus_core::check::CheckInfo;
 use lus_core::eval::Cx;
-use lus_core::ids::{CtorId, GlobalId, Mark, Origin, TermId, TypeConId};
 use lus_core::meta::MetaStore;
 use lus_core::region::Region;
-use lus_core::term::{PiClass, Term};
 use lus_core::testing::{Arm, Builder};
 use lus_kernel::positivity::check_positivity;
 use lus_kernel::{Kernel, Refusal, Why};
+use lus_term::check::CheckInfo;
+use lus_term::ids::{CtorId, GlobalId, Mark, Origin, TermId, TypeConId};
+use lus_term::term::{PiClass, Term};
 
 /// A builder that holds `Natural`, which the fields below use.
 struct Types {
@@ -51,7 +51,7 @@ impl Types {
     }
 
     /// `function (x: domain) -> Natural`, standing at `origin`.
-    fn arrow_from(&mut self, domain: Term, origin: Origin) -> lus_core::ids::TermId {
+    fn arrow_from(&mut self, domain: Term, origin: Origin) -> lus_term::ids::TermId {
         let domain = self.b.add(domain);
         let x = self.b.binder(Mark::Many, "x", domain);
         let nat = self.b.type_con(self.nat);
@@ -124,7 +124,7 @@ fn a_parameter_used_in_a_domain_is_not_positive() {
     // type P(T: Type) { mk(f: function (x: T) -> Natural) }
     let mut types = Types::new();
     let p = types.with_param("P");
-    let field_ty = types.arrow_from(Term::Var(lus_core::ids::Ix(0)), Origin(5));
+    let field_ty = types.arrow_from(Term::Var(lus_term::ids::Ix(0)), Origin(5));
     let f = types.b.binder(Mark::Many, "f", field_ty);
     let mk = types.b.declare_ctor(p, "mk", &[f], &[]);
     // Not marked, it passes: nothing uses it as positive.
@@ -296,7 +296,7 @@ fn a_type_under_a_definition_that_unfolds_to_an_arrow_is_refused() {
     let t = types.b.erased("T", sort);
     let result = types.b.sort();
     let not_ty = types.b.pi(&[t], result);
-    let arrow = types.arrow_from(Term::Var(lus_core::ids::Ix(0)), Origin(2));
+    let arrow = types.arrow_from(Term::Var(lus_term::ids::Ix(0)), Origin(2));
     let sort = types.b.sort();
     let t = types.b.erased("T", sort);
     let not_body = types.b.lam(&[t], arrow);

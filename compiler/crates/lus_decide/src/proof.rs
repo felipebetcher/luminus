@@ -45,24 +45,24 @@ use std::cell::OnceCell;
 use std::collections::BTreeMap;
 
 use lus_core::check::typing::{Locals, field_type_at, type_of_at};
-use lus_core::children::children;
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
-use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::{
     Cx, Unfolding, apply_spine, call_is_term, cells_of, eval_at, force_at, force_at_with,
-};
-use lus_core::ids::{
-    CtorId, GlobalId, Ix, Lvl, Mark, Name, Origin, TelescopeId, TermId, TypeConId,
 };
 use lus_core::level::LevelGraph;
 use lus_core::quote::{QuoteMode, quote_at};
 use lus_core::region::Region;
-use lus_core::term::{Binder, Term, Written};
 use lus_core::value::{Elim, Env, FormValue, Head, Spine, UnfoldHead, Value};
+use lus_term::children::children;
+use lus_term::error::{CoreError, MAX_DEPTH};
+use lus_term::ids::{
+    CtorId, GlobalId, Ix, Lvl, Mark, Name, Origin, TelescopeId, TermId, TypeConId,
+};
+use lus_term::term::{Binder, Term, Written};
 
 use crate::closure::{Closure, Node, Reason, Shape, Step};
 use crate::{app, apply};
-use lus_core::library;
+use lus_term::library;
 
 // ---- the table between the closure and the core ------------------------------
 

@@ -9,18 +9,18 @@ use num_bigint::BigUint;
 
 use crate::count;
 use crate::eval::Cx;
-use crate::ids::{Class, CtorId, FixId, GlobalId, IdMap, Ix, LetId, LevelId, Mark};
-use crate::ids::{MatchId, MetaId, Name, Origin, TelescopeId, TermId, TypeConId};
-use crate::integer::IntegerType;
 use crate::level::LevelGraph;
-use crate::library::Found;
-use crate::library::Known;
 use crate::meta::MetaStore;
 use crate::print::{PrintOptions, print_term_with};
 use crate::region::Region;
-use crate::signature::{CtorDecl, GlobalDecl, GlobalKind, Signature, TypeConDecl};
-use crate::store::TermStore;
-use crate::term::{
+use lus_term::ids::{Class, CtorId, FixId, GlobalId, IdMap, Ix, LetId, LevelId, Mark};
+use lus_term::ids::{MatchId, MetaId, Name, Origin, TelescopeId, TermId, TypeConId};
+use lus_term::integer::IntegerType;
+use lus_term::library::Found;
+use lus_term::library::Known;
+use lus_term::signature::{CtorDecl, GlobalDecl, GlobalKind, Signature, TypeConDecl};
+use lus_term::store::TermStore;
+use lus_term::term::{
     Binder, BranchData, DecidedData, FixData, FixKind, Form, LetData, MatchData, PiClass, Range,
     SortClass, Term, Unfold, Written,
 };
@@ -28,7 +28,7 @@ use crate::term::{
 /// The map of ids of one run into itself: each id stands for itself.
 pub struct Same;
 
-impl crate::ids::Relocate for Same {
+impl lus_term::ids::Relocate for Same {
     fn global(&mut self, id: GlobalId) -> Option<GlobalId> {
         Some(id)
     }
@@ -56,7 +56,7 @@ impl crate::ids::Relocate for Same {
     fn fix(&mut self, id: FixId) -> Option<FixId> {
         Some(id)
     }
-    fn decided(&mut self, id: crate::ids::DecidedId) -> Option<crate::ids::DecidedId> {
+    fn decided(&mut self, id: lus_term::ids::DecidedId) -> Option<lus_term::ids::DecidedId> {
         Some(id)
     }
 }
@@ -89,7 +89,7 @@ impl Builder {
     /// some-type, which the core tells one by (`lang.md` 2.13).
     pub fn new() -> Self {
         let mut builder = Builder::default();
-        let value = builder.name(crate::term::SOME_VALUE);
+        let value = builder.name(lus_term::term::SOME_VALUE);
         builder.signature.set_some_value(value);
         builder
     }
@@ -742,11 +742,11 @@ impl Builder {
     pub fn note_known(&mut self, id: GlobalId, qualified: &str) {
         let known = qualified
             .split_once('.')
-            .and_then(|(module, name)| crate::library::Known::of(module, name));
+            .and_then(|(module, name)| lus_term::library::Known::of(module, name));
         if let Some(known) = known {
             self.signature
                 .builtins_mut()
-                .set(known, crate::library::Found::Global(id));
+                .set(known, lus_term::library::Found::Global(id));
         }
     }
 
@@ -852,7 +852,7 @@ impl Builder {
                 own_fields: fields,
                 own_result_indices: result_indices,
                 number: 0,
-                visible: crate::signature::Visible::Everywhere,
+                visible: lus_term::signature::Visible::Everywhere,
             })
             .unwrap_or(CtorId::new(0))
     }

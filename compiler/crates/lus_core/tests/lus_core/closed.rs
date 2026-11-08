@@ -7,11 +7,11 @@
 //! reads where each one is written or how many there are.
 
 use lus_core::check::closed::{Table, closed_computations};
-use lus_core::error::CoreError;
-use lus_core::ids::{GlobalId, Mark, Origin, TermId};
 use lus_core::level::LevelGraph;
-use lus_core::term::{LetData, Term, Written};
 use lus_core::testing::{Builder, Tokens};
+use lus_term::error::CoreError;
+use lus_term::ids::{GlobalId, Mark, Origin, TermId};
+use lus_term::term::{LetData, Term, Written};
 
 /// The value, or a test that fails saying why.
 fn ok<T>(result: Result<T, CoreError>) -> T {

@@ -5,10 +5,10 @@
 //! said. The two share no code, so they agree by accident only when both
 //! are right.
 
-use lus_core::ids::GlobalId;
 use lus_elab::files::{Files, ReadError};
 use lus_elab::{collect, load};
 use lus_kernel::Why;
+use lus_term::ids::GlobalId;
 use lus_testkit::memory_files::{self, MemoryFiles};
 
 /// The files of a test, in memory.

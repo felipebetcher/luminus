@@ -5,17 +5,17 @@
 
 use std::rc::Rc;
 
-use lus_core::error::CoreError;
 use lus_core::eval::{Cx, apply, eval};
-use lus_core::ids::{Ix, Lvl, Mark, MetaId, Name, Origin, TermId};
 use lus_core::level::LevelGraph;
 use lus_core::meta::MetaMode;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::region::Region;
-use lus_core::term::{Binder, PiClass, Term, Written};
 use lus_core::testing::Prelude;
 use lus_core::value::{Elim, Env, Spine, Value};
 use lus_elab::unify::{EndError, NoHoles, Unifier, UnifyAt, UnifyError};
+use lus_term::error::CoreError;
+use lus_term::ids::{Ix, Lvl, Mark, MetaId, Name, Origin, TermId};
+use lus_term::term::{Binder, PiClass, Term, Written};
 
 /// The value, or a test that fails saying why.
 fn ok<T>(result: Result<T, CoreError>) -> T {
@@ -413,7 +413,7 @@ fn an_unapplied_local_function_that_captured_too_much_waits() {
         &[n],
         p.nat_ty,
         captured,
-        lus_core::term::Unfold::Transparent,
+        lus_term::term::Unfold::Transparent,
     );
 
     let region = Region::new();
@@ -806,7 +806,7 @@ fn a_solution_that_is_a_local_function_is_convertible_with_it() {
         &[n],
         p.nat_ty,
         body,
-        lus_core::term::Unfold::Transparent,
+        lus_term::term::Unfold::Transparent,
     );
 
     let region = Region::new();

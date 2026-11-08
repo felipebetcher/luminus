@@ -44,13 +44,13 @@ use lus_backend::rir::{
     StringId, SymbolId, Ty, UnaryOp, ValueId, VariantId, WideOp, Wrap,
 };
 use lus_core::eval::{Cx, eval};
-use lus_core::ids::{Class, GlobalId, Lvl, Name, Origin};
 use lus_core::level::LevelGraph;
-use lus_core::library::{Found, Known};
 use lus_core::region::Region;
-use lus_core::term::{SortClass, Written};
 use lus_core::testing::Builder as Core;
 use lus_core::value::{Env, Value as CoreValue};
+use lus_term::ids::{Class, GlobalId, Lvl, Name, Origin};
+use lus_term::library::{Found, Known};
+use lus_term::term::{SortClass, Written};
 
 /// The name of the extern a row stands for, `file.name`.
 fn qualified_name(row: IntegerRow) -> String {
@@ -1481,7 +1481,7 @@ impl<'r> Rows<'r> {
     fn new(region: &'r Region) -> Rows<'r> {
         let mut b = Core::new();
         let mut qualified = BTreeMap::new();
-        let mut terms: Vec<(String, lus_core::ids::TermId)> = Vec::new();
+        let mut terms: Vec<(String, lus_term::ids::TermId)> = Vec::new();
         // Sign = ghost type { Unsigned, Signed } and Width = ghost type { Bits8, .. }.
         let sign = b.declare_type_of("Sign", &[], &[], Some(Class::Zero));
         let width = b.declare_type_of("Width", &[], &[], Some(Class::Zero));

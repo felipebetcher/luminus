@@ -20,17 +20,18 @@ use std::rc::Rc;
 
 use crate::class::{Class4, Locals, Unified, class_of, needs_tag, unify_fields};
 use crate::count;
-use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, eval_at, force_at, number_of};
 use crate::float::{Float, float_at};
-use crate::ids::{Class, CtorId, GlobalId, Ix, Lvl, TypeConId};
-use crate::integer::{Integer, IntegerType, Sign, integer_at};
-use crate::library::Known;
+use crate::integer::{Integer, integer_at};
 use crate::nat::BigUint;
-use crate::signature::GlobalKind;
 use crate::simd::{Vector, vector_at};
-use crate::term::{Binder, Written};
 use crate::value::{Closure, Elim, Env, FormValue, Head, Spine, UnfoldHead, Value};
+use lus_term::error::{CoreError, MAX_DEPTH};
+use lus_term::ids::{Class, CtorId, GlobalId, Ix, Lvl, TypeConId};
+use lus_term::integer::{IntegerType, Sign};
+use lus_term::library::Known;
+use lus_term::signature::GlobalKind;
+use lus_term::term::{Binder, Written};
 
 /// What the bits of a scalar are, as `Scalar` of the prelude names them.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -599,7 +600,7 @@ pub(crate) fn closed_laid<'r>(cx: &Cx<'r>, forced: &Value<'r>) -> Result<Option<
     }
     let start = cx.laid.borrow().len();
     let cuts = cx.layout_cuts();
-    let (found, reads) = crate::read_set::capture(|| laid_now(cx, forced));
+    let (found, reads) = lus_term::read_set::capture(|| laid_now(cx, forced));
     let mut read: Vec<TypeConId> = cx.laid.borrow().get(start..).unwrap_or_default().to_vec();
     if outermost {
         cx.laid.borrow_mut().truncate(start);
@@ -2143,21 +2144,21 @@ pub fn proven<'r>(
 /// field is named by its index under the fields before `place`.
 fn bound<'r>(
     cx: &Cx<'r>,
-    term: crate::ids::TermId,
+    term: lus_term::ids::TermId,
     place: usize,
 ) -> Option<(usize, Option<BigUint>, Option<BigUint>)> {
     let store = cx.store();
     let builtins = cx.signature().builtins();
-    let crate::term::Term::App(head, args) = store.term(term)? else {
+    let lus_term::term::Term::App(head, args) = store.term(term)? else {
         return None;
     };
     let strict = match store.term(head)? {
-        crate::term::Term::Global(id, ..)
+        lus_term::term::Term::Global(id, ..)
             if Some(id) == builtins.global(Known::PreludeNaturalLess) =>
         {
             true
         }
-        crate::term::Term::Global(id, ..)
+        lus_term::term::Term::Global(id, ..)
             if Some(id) == builtins.global(Known::PreludeNaturalLessOrEqual) =>
         {
             false
@@ -2167,11 +2168,11 @@ fn bound<'r>(
     let [left, right] = store.terms(args) else {
         return None;
     };
-    let field_of = |term: crate::ids::TermId| -> Option<usize> {
-        let crate::term::Term::App(head, args) = store.term(term)? else {
+    let field_of = |term: lus_term::ids::TermId| -> Option<usize> {
+        let lus_term::term::Term::App(head, args) = store.term(term)? else {
             return None;
         };
-        let crate::term::Term::Global(id, ..) = store.term(head)? else {
+        let lus_term::term::Term::Global(id, ..) = store.term(head)? else {
             return None;
         };
         if Some(id) != builtins.global(Known::FixedIntegersNatural) {
@@ -2180,14 +2181,14 @@ fn bound<'r>(
         let [_, of] = store.terms(args) else {
             return None;
         };
-        let crate::term::Term::Var(Ix(ix)) = store.term(*of)? else {
+        let lus_term::term::Term::Var(Ix(ix)) = store.term(*of)? else {
             return None;
         };
         place.checked_sub(1)?.checked_sub(ix as usize)
     };
-    let numeral = |term: crate::ids::TermId| -> Option<BigUint> {
+    let numeral = |term: lus_term::ids::TermId| -> Option<BigUint> {
         match store.term(term)? {
-            crate::term::Term::Nat(id) => store.nat(id).cloned(),
+            lus_term::term::Term::Nat(id) => store.nat(id).cloned(),
             _ => None,
         }
     };

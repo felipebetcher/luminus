@@ -335,6 +335,7 @@ dependencies = [
  "libtest-mimic",
  "lus_core",
  "lus_elab",
+ "lus_term",
  "lus_testkit",
 ]
 
@@ -362,6 +363,7 @@ dependencies = [
  "lus_image",
  "lus_kernel",
  "lus_syntax",
+ "lus_term",
  "lus_testkit",
  "serde_json",
  "tikv-jemallocator",
@@ -376,6 +378,7 @@ dependencies = [
  "lus_core",
  "lus_image",
  "lus_syntax",
+ "lus_term",
  "lus_testkit",
  "num-bigint",
 ]
@@ -385,6 +388,7 @@ name = "lus_decide"
 version = "0.0.0"
 dependencies = [
  "lus_core",
+ "lus_term",
  "lus_testkit",
  "num-bigint",
 ]
@@ -410,6 +414,7 @@ dependencies = [
  "lus_image",
  "lus_kernel",
  "lus_syntax",
+ "lus_term",
  "lus_testkit",
 ]
 
@@ -430,6 +435,7 @@ dependencies = [
  "lus_decide",
  "lus_elab",
  "lus_image",
+ "lus_term",
  "lus_testkit",
  "num-bigint",
 ]
@@ -441,6 +447,15 @@ dependencies = [
  "libtest-mimic",
  "lus_diag",
  "lus_testkit",
+]
+
+[[package]]
+name = "lus_term"
+version = "0.0.0"
+dependencies = [
+ "hashbrown 0.17.1",
+ "lus_image",
+ "num-bigint",
 ]
 
 [[package]]

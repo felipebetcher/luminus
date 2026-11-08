@@ -9,13 +9,13 @@
 
 use crate::fixture;
 use fixture::{Fx, unread};
-use lus_core::arith::certificate::{Certificate, EndAt, FactRef};
-use lus_core::ids::{GlobalId, Lvl, TermId};
-use lus_core::store::Evidence;
 use lus_kernel::conv::conv;
 use lus_kernel::eval::eval;
 use lus_kernel::value::{Env, Value};
 use lus_kernel::{Kernel, Refusal};
+use lus_term::arith::certificate::{Certificate, EndAt, FactRef};
+use lus_term::ids::{GlobalId, Lvl, TermId};
+use lus_term::store::Evidence;
 
 /// The fixture with `natural_sum`, declared with no body.
 struct Holes {

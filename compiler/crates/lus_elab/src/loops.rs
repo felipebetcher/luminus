@@ -20,13 +20,6 @@
 //! environment of the `Fix`'s own binders and written out there, which is
 //! what [`open_binders`] does.
 
-use lus_core::error::CoreError;
-use lus_core::ids::{CtorId, LevelId, Lvl, Mark, MetaId, Name, Origin, TermId};
-use lus_core::signature::GlobalKind;
-use lus_core::term::{
-    Binder, BranchData, FixData, FixKind, LetData, MatchData, PiClass, SortClass, Term, Unfold,
-    Written,
-};
 use lus_core::value::{Env, Value};
 use lus_core::zonk::{has_unsolved_meta, zonk};
 use lus_diag::codes;
@@ -35,6 +28,13 @@ use lus_diag::span::Loc;
 use lus_syntax::ast::{Arg, Expr, ExprId, FunctionId, NodeId, Stmt};
 use lus_syntax::ast::{LoopData, LoopId, LoopState, Range};
 use lus_syntax::intern::Symbol;
+use lus_term::error::CoreError;
+use lus_term::ids::{CtorId, LevelId, Lvl, Mark, MetaId, Name, Origin, TermId};
+use lus_term::signature::GlobalKind;
+use lus_term::term::{
+    Binder, BranchData, FixData, FixKind, LetData, MatchData, PiClass, SortClass, Term, Unfold,
+    Written,
+};
 
 use crate::call::{self, Binders, Call, Matched};
 use crate::ctx::{Ctx, LocalKind, Position, SelfLoopData};
@@ -47,9 +47,9 @@ use crate::measure_search::{self, Head};
 use crate::meets::{self, Leaving};
 use crate::roles::Callee;
 use lus_core::class::Class4;
-use lus_core::library::Known;
-use lus_core::term::Role;
 use lus_syntax::ast::Mark as AstMark;
+use lus_term::library::Known;
+use lus_term::term::Role;
 
 /// One binder of the function a `loop` or a fuelled `function` stands for:
 /// how it is written, and its type under the binders before it.
@@ -1625,7 +1625,7 @@ fn ends<'r>(
 fn never_returns<'r>(ctx: &Ctx<'_, 'r>, value: TermId) -> bool {
     let store = ctx.cx().store();
     let mut at = value;
-    for _ in 0..lus_core::error::MAX_DEPTH {
+    for _ in 0..lus_term::error::MAX_DEPTH {
         match store.term(at) {
             Some(Term::Let(id)) => match store.let_data(id) {
                 Some(data) => at = data.body,
@@ -1720,7 +1720,7 @@ pub(crate) fn value_first<'r>(
     // local.
     let ty = ctx.quote(value_ty)?;
     let mut terms = Vec::with_capacity(rest.len() + 1);
-    terms.push(ctx.add(Term::Var(lus_core::ids::Ix(0)), origin));
+    terms.push(ctx.add(Term::Var(lus_term::ids::Ix(0)), origin));
     let depth = ctx.depth();
     for term in rest {
         terms.push(lus_core::weaken::weaken(ctx.cx_mut(), *term, depth, 1)?);

@@ -8,7 +8,7 @@
 //! made reads the same now, so the kernel may take it in place of checking
 //! the globals again.
 
-use lus_core::ids::{GlobalId, Relocate};
+use lus_term::ids::{GlobalId, Relocate};
 
 use crate::top::Elaboration;
 
@@ -28,11 +28,11 @@ pub struct Found {
     /// The globals: one, or the members of a cycle, in order.
     pub globals: Vec<GlobalId>,
     /// What the kernel read of the signature while it checked them, as
-    /// `lus_core::read_set` noted it on the kernel's thread.
-    pub reads: lus_core::read_set::Packed,
+    /// `lus_term::read_set` noted it on the kernel's thread.
+    pub reads: lus_term::read_set::Packed,
     /// What the kernel keeps, written with the ids the map it is given
     /// moves them to; `None` when an id does not move.
-    pub payload: lus_core::ids::Relocated,
+    pub payload: lus_term::ids::Relocated,
 }
 
 /// Whether this run keeps verdicts: a run with no store checks every global

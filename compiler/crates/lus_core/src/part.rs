@@ -6,20 +6,20 @@
 //! The elaborator writes the literal `m/n` as that spelling, and 3.1 reads a
 //! closed spelling as the rational it is.
 
-use crate::arith::rational::Rational;
-use crate::error::CoreError;
 use crate::eval::{Cx, force_at, number_of};
-use crate::ids::{Origin, TermId};
 use crate::region::Region;
+use lus_term::arith::rational::Rational;
+use lus_term::error::CoreError;
+use lus_term::ids::{Origin, TermId};
 
 use num_bigint::BigInt;
 
-use crate::library::Known;
 use crate::nat::BigUint;
-use crate::signature::Builtins;
-use crate::store::TermStore;
-use crate::term::Term;
 use crate::value::Value;
+use lus_term::library::Known;
+use lus_term::signature::Builtins;
+use lus_term::store::TermStore;
+use lus_term::term::Term;
 
 /// The terms of the continued fraction of `top / bottom`, both above zero:
 /// the whole part, then each term of the rest. The last term is at least 2
@@ -208,7 +208,7 @@ pub fn computed<'r>(cx: &Cx<'r>, part: Value<'r>, depth: u32) -> Result<Value<'r
 ///
 /// `crate::print::Printer::call_leaving_out`, where a part is shown as a fraction.
 pub fn of_term(store: &TermStore, builtins: &Builtins, term: TermId) -> Option<(BigUint, BigUint)> {
-    let ctor_call = |term: TermId| -> Option<(crate::ids::CtorId, Vec<TermId>)> {
+    let ctor_call = |term: TermId| -> Option<(lus_term::ids::CtorId, Vec<TermId>)> {
         let Term::App(head, args) = store.term(term)? else {
             return None;
         };

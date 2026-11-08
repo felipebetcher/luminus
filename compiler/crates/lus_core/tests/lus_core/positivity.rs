@@ -5,13 +5,14 @@
 //! failing one says which rule refused the field.
 
 use lus_core::check::positivity;
-use lus_core::check::{CheckCode, CheckError, CheckInfo, Datum};
-use lus_core::error::CoreError;
+use lus_core::check::{CheckCode, CheckError, Datum};
 use lus_core::eval::Cx;
-use lus_core::ids::{CtorId, GlobalId, Mark, Origin, TermId, TypeConId};
-use lus_core::signature::GlobalKind;
-use lus_core::term::{PiClass, Term, Unfold};
 use lus_core::testing::Builder;
+use lus_term::check::CheckInfo;
+use lus_term::error::CoreError;
+use lus_term::ids::{CtorId, GlobalId, Mark, Origin, TermId, TypeConId};
+use lus_term::signature::GlobalKind;
+use lus_term::term::{PiClass, Term, Unfold};
 
 /// The rules as `lang.md` 2.4 words them.
 const LEFT_OF_ARROW: &str = "to the left of an arrow";

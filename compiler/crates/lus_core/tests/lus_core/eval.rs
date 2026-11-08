@@ -6,20 +6,21 @@
 
 use std::path::PathBuf;
 
-use lus_core::class::{Class4, ClassFormula, Locals, class_of, formula};
-use lus_core::error::CoreError;
+use lus_core::class::{Class4, Locals, class_of, formula};
 use lus_core::eval::{Cx, apply, eval, force};
-use lus_core::ids::{CtorId, GlobalId, Lvl, Mark, Origin, TermId, TypeConId};
-use lus_core::integer::IntegerType;
-use lus_core::library::{Found, Known};
 use lus_core::meta::MetaMode;
 use lus_core::nat::BigUint;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::region::Region;
-use lus_core::signature::GlobalKind;
-use lus_core::term::{FixKind, SortClass, Unfold};
 use lus_core::testing::{Arm, Builder, Memory};
 use lus_core::value::{Elim, Env, Head, Spine, Value};
+use lus_term::error::CoreError;
+use lus_term::ids::{CtorId, GlobalId, Lvl, Mark, Origin, TermId, TypeConId};
+use lus_term::integer::IntegerType;
+use lus_term::library::{Found, Known};
+use lus_term::signature::ClassFormula;
+use lus_term::signature::GlobalKind;
+use lus_term::term::{FixKind, SortClass, Unfold};
 
 /// The value, or a test that fails saying why.
 fn ok<T>(result: Result<T, CoreError>) -> T {
@@ -791,7 +792,7 @@ fn force_sees_through_a_solved_meta() {
     let identity = p.b.lam(&[x], body);
     let mut cx = p.b.take_cx(&region);
     let solution = ok(eval(&cx, &Env::empty(), identity));
-    let ty = Value::Sort(lus_core::ids::LevelId::new(0), SortClass::Any);
+    let ty = Value::Sort(lus_term::ids::LevelId::new(0), SortClass::Any);
     let meta = cx.metas_mut().fresh(ty, MetaMode::Runtime, Origin::CHECKER);
 
     // `?m(3)` is stuck while nothing has solved `?m`.
@@ -1650,7 +1651,7 @@ fn what_quoting_writes_back_out() {
     let term = ok(quote(&mut cx, Lvl(0), &value, QuoteMode::Folded));
     cases.add("a tuple", &p.b.print_in(&cx, term));
     let ty = match cx.store().term(term) {
-        Some(lus_core::term::Term::Tuple(ty, _)) => ty,
+        Some(lus_term::term::Term::Tuple(ty, _)) => ty,
         other => panic!("a tuple quoted as {other:?}"),
     };
     cases.add("the type that tuple carries", &p.b.print_in(&cx, ty));
@@ -2187,11 +2188,11 @@ fn nat_of_the_value_of_an_equation_is_a_closed_number() {
 /// and the decided holes of the proofs their equations give (`lang.md` 2.11,
 /// 2.12 and 2.15).
 mod machine {
-    use lus_core::ids::{Class, CtorId, DecidedId, GlobalId, Mark, TermId, TypeConId};
-    use lus_core::integer::Operation;
-    use lus_core::library::{Found, Known};
-    use lus_core::term::{Binder, SortClass, Term};
     use lus_core::testing::Prelude;
+    use lus_term::ids::{Class, CtorId, DecidedId, GlobalId, Mark, TermId, TypeConId};
+    use lus_term::integer::Operation;
+    use lus_term::library::{Found, Known};
+    use lus_term::term::{Binder, SortClass, Term};
 
     /// `Natural` in binary with `natural_sum` and `truncated_difference`, and the pieces of `fixed_integers.lus`
     /// the equations read: `u64`, `natural`, `NaturalLess`, `Equal`, `Decision`, `Result`, `Sign`,

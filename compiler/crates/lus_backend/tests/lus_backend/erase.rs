@@ -16,20 +16,20 @@ use lus_backend::lower::erase::{
 use lus_backend::lower::instance::Instances;
 use lus_backend::lower::types::TypeKeys;
 use lus_backend::lower::{ErasedUse, Instance, InstanceArg, LowerError};
-use lus_core::check::CheckInfo;
 use lus_core::eval::{Cx, eval, force};
-use lus_core::ids::{Class, CtorId, GlobalId, LetId, Lvl, Mark, Name, Origin, TermId};
-use lus_core::ids::{FixId, TypeConId};
-use lus_core::integer::IntegerType;
 use lus_core::level::LevelGraph;
-use lus_core::library::Known;
 use lus_core::region::Region;
-use lus_core::signature::GlobalKind;
-use lus_core::term::{Binder, FixKind, PiClass, SortClass, Term, Unfold, Written};
 use lus_core::testing::Prelude;
 use lus_core::value::{Closure, Value};
 use lus_elab::files::{DiskFiles, Files, ReadError};
 use lus_elab::{collect, load, passes, top};
+use lus_term::check::CheckInfo;
+use lus_term::ids::{Class, CtorId, GlobalId, LetId, Lvl, Mark, Name, Origin, TermId};
+use lus_term::ids::{FixId, TypeConId};
+use lus_term::integer::IntegerType;
+use lus_term::library::Known;
+use lus_term::signature::GlobalKind;
+use lus_term::term::{Binder, FixKind, PiClass, SortClass, Term, Unfold, Written};
 use lus_testkit::{repo_root, with_big_stack};
 
 // ---- the library -------------------------------------------------------------
@@ -588,8 +588,8 @@ fn a_declaration_exists_when_it_makes_code_or_data() {
             .expect("`Integer`");
     let mut levels = p.b.level_graph();
     let mut cx = p.b.take_cx(&region);
-    let mut erased = vec![lus_core::check::Kind::Runs; two.index() as usize + 1];
-    erased[two.index() as usize] = lus_core::check::Kind::Erased;
+    let mut erased = vec![lus_term::check::Kind::Runs; two.index() as usize + 1];
+    erased[two.index() as usize] = lus_term::check::Kind::Erased;
     let info = CheckInfo {
         erased,
         ..CheckInfo::default()

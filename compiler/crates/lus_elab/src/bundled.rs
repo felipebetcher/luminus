@@ -3,8 +3,8 @@
 //! itself is `lus_decide::closed`; this gives it the scope of the locals in
 //! scope.
 
-use lus_core::ids::{GlobalId, Origin, TermId};
 use lus_decide::closed::{self, Scope};
+use lus_term::ids::{GlobalId, Origin, TermId};
 
 use crate::ctx::Ctx;
 use crate::error::Elab;

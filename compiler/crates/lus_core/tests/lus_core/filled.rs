@@ -3,13 +3,13 @@
 //! source writes them.
 
 use lus_core::class::Locals;
-use lus_core::error::CoreError;
 use lus_core::eval::eval;
 use lus_core::filled::{Filled, filled};
-use lus_core::signature::GlobalKind;
-use lus_core::term::{SortClass, Unfold};
 use lus_core::testing::Memory;
 use lus_core::value::Env;
+use lus_term::error::CoreError;
+use lus_term::signature::GlobalKind;
+use lus_term::term::{SortClass, Unfold};
 
 /// The answer, or a test that fails saying what the core said.
 fn ok<T>(result: Result<T, CoreError>) -> T {

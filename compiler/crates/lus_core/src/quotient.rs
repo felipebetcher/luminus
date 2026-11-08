@@ -12,13 +12,13 @@
 //! take two classes apart. A `match` on a quotient holds a proof that its
 //! branch gives one value for two related values, [`obligation`].
 
-use crate::error::CoreError;
 use crate::eval::{Cx, eval_at};
-use crate::ids::{CtorId, Lvl, Name, TermId, TypeConId};
-use crate::library::Known;
-use crate::signature::Signature;
-use crate::term::{Binder, PiClass, Term, Written};
 use crate::value::{Env, Value};
+use lus_term::error::CoreError;
+use lus_term::ids::{CtorId, Lvl, Name, TermId, TypeConId};
+use lus_term::library::Known;
+use lus_term::signature::Signature;
+use lus_term::term::{Binder, PiClass, Term, Written};
 
 /// Whether `id` is the former `Quotient` of the prelude.
 ///
@@ -67,12 +67,12 @@ pub(crate) fn equality<'r>(
         crate::quote::quote(cx, depth, one, mode)?,
         crate::quote::quote(cx, depth, other, mode)?,
     ];
-    let head = crate::make::add_type_con(cx, equivalent, crate::ids::Origin::CHECKER);
+    let head = crate::make::add_type_con(cx, equivalent, lus_term::ids::Origin::CHECKER);
     let args = cx.store_mut().add_terms(&parts);
-    Ok(Some(
-        cx.store_mut()
-            .add(Term::App(head, args), crate::ids::Origin::CHECKER),
-    ))
+    Ok(Some(cx.store_mut().add(
+        Term::App(head, args),
+        lus_term::ids::Origin::CHECKER,
+    )))
 }
 
 /// What a `match` on `Quotient(T, Related, objective)` owes, at `depth`, the
@@ -184,14 +184,14 @@ pub fn obligation<'r>(
                 crate::quote::quote(cx, inner, &stepped, mode)?,
             ];
             let [from, to, value, left, right, along] = parts;
-            let origin = crate::ids::Origin::CHECKER;
+            let origin = lus_term::ids::Origin::CHECKER;
             let store = cx.store_mut();
             let blank = names[0];
             let parameter =
                 store.add_telescope(&[Binder::new(blank, quotient, Written::None, false)]);
             let family = store.add(Term::Lam(parameter, body), origin);
             let eq = store.add_ap(
-                crate::term::ApData {
+                lus_term::term::ApData {
                     family,
                     left,
                     right,
@@ -200,7 +200,7 @@ pub fn obligation<'r>(
                 origin,
             );
             store.add_cast(
-                crate::term::CastData {
+                lus_term::term::CastData {
                     from,
                     to,
                     eq,
@@ -218,11 +218,11 @@ pub fn obligation<'r>(
         one,
         crate::quote::quote(cx, inner, &other, mode)?,
     ];
-    let origin = crate::ids::Origin::CHECKER;
+    let origin = lus_term::ids::Origin::CHECKER;
     let head = crate::make::add_type_con(cx, eq, origin);
     let store = cx.store_mut();
-    let var = |store: &mut crate::store::TermStore, ix: u32| {
-        store.add(Term::Var(crate::ids::Ix(ix)), origin)
+    let var = |store: &mut lus_term::store::TermStore, ix: u32| {
+        store.add(Term::Var(lus_term::ids::Ix(ix)), origin)
     };
     let (a_in, b_in) = (var(store, 1), var(store, 0));
     let pair = store.add_terms(&[a_in, b_in]);

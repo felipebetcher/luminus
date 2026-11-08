@@ -45,13 +45,13 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use lus_core::arith::problem::Problem;
 use lus_core::arith::translate::Kept;
 use lus_core::eval::Cx;
-use lus_core::ids::{Lvl, TermId};
-use lus_core::store::StoreStamp;
 use lus_core::value::Value;
 use lus_decide::omega::{Decided, Decision, Solved, decide_within};
+use lus_term::arith::problem::Problem;
+use lus_term::ids::{Lvl, TermId};
+use lus_term::store::StoreStamp;
 
 use crate::holes::{Prepared, ScopeKey};
 use crate::tokens::FactKept;

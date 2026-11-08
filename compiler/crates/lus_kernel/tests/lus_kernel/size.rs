@@ -4,11 +4,6 @@
 use crate::fixture;
 use crate::tokens;
 use fixture::Fx;
-use lus_core::arith::problem::Problem;
-use lus_core::ids::{Class, CtorId, GlobalId, Mark, TermId, TypeConId};
-use lus_core::library::{Found, Known};
-use lus_core::signature::{GlobalKind, TypeConDecl};
-use lus_core::term::{SortClass, Unfold};
 use lus_decide::omega::{Decision, decide};
 use lus_kernel::arith::problem_of;
 use lus_kernel::eval::eval;
@@ -16,6 +11,11 @@ use lus_kernel::size::{Laid, Layout, closed_laid, laid, niche, no_byte};
 use lus_kernel::typing::{Context, Local};
 use lus_kernel::value::Env;
 use lus_kernel::{Kernel, Refusal};
+use lus_term::arith::problem::Problem;
+use lus_term::ids::{Class, CtorId, GlobalId, Mark, TermId, TypeConId};
+use lus_term::library::{Found, Known};
+use lus_term::signature::{GlobalKind, TypeConDecl};
+use lus_term::term::{SortClass, Unfold};
 use num_bigint::BigUint;
 
 /// Whether the closed type `ty` has no byte: its layout is of size 0
@@ -180,7 +180,7 @@ fn two_constructors_whose_results_unify_take_a_tag() {
     // runtime field is its tag.
     let token = fx.b.global(fx.token);
     let choice =
-        fx.b.declare_type_of("Choice", &[], &[], Some(lus_core::ids::Class::Many));
+        fx.b.declare_type_of("Choice", &[], &[], Some(lus_term::ids::Class::Many));
     for name in ["yes", "no"] {
         let field = fx.marked(Mark::Erased, "proof", token);
         let _ = fx.b.declare_ctor(choice, name, &[field], &[]);
@@ -306,7 +306,7 @@ fn a_tracked_value_has_no_size() {
     // Either = tracked type { Left(heap: Heap), Right(heap: Heap) };
     let either =
         tk.t.b
-            .declare_type_of("Either", &[], &[], Some(lus_core::ids::Class::Tracked));
+            .declare_type_of("Either", &[], &[], Some(lus_term::ids::Class::Tracked));
     let field = tk.plain("heap", heap);
     let _ = tk.t.b.declare_ctor(either, "Left", &[field], &[]);
     let _ = tk.t.b.declare_ctor(either, "Right", &[field], &[]);
@@ -492,7 +492,7 @@ fn layouts(fx: &mut Fx) -> (GlobalId, GlobalId, GlobalId) {
             &[binder],
             nat,
             body,
-            lus_core::term::Unfold::Transparent,
+            lus_term::term::Unfold::Transparent,
         );
         let binder = fx.many("layout", me);
         let ty = fx.b.pi(&[binder], nat);

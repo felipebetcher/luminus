@@ -1,13 +1,13 @@
 //! Recursion and the table of what may not end (`lang.md` 2.8, 2.14), on
 //! definitions built by hand.
 
-use lus_core::check::CheckInfo;
-use lus_core::ids::{GlobalId, Mark, Origin, TermId, TypeConId};
-use lus_core::signature::GlobalKind;
-use lus_core::term::{Binder, FixKind, Term, Unfold};
 use lus_core::testing::{Arm, Prelude};
 use lus_kernel::ending::{Cycles, check_declared, check_ending, check_former_ending};
 use lus_kernel::{Kernel, Refusal, Why};
+use lus_term::check::CheckInfo;
+use lus_term::ids::{GlobalId, Mark, Origin, TermId, TypeConId};
+use lus_term::signature::GlobalKind;
+use lus_term::term::{Binder, FixKind, Term, Unfold};
 
 /// The table entries a test gives: which globals may not end, which are
 /// erased, which are records that hold what may not end.
@@ -23,21 +23,21 @@ fn check(p: &Prelude, table: &Table, globals: &[GlobalId], id: GlobalId) -> Resu
     let count = p.b.signature.global_count() as usize;
     let mut info = CheckInfo {
         may_not_end: vec![false; count],
-        erased: vec![lus_core::check::Kind::Runs; count],
+        erased: vec![lus_term::check::Kind::Runs; count],
         ..CheckInfo::default()
     };
     for id in &table.may_not_end {
         info.may_not_end[id.index() as usize] = true;
     }
     for id in &table.erased {
-        info.erased[id.index() as usize] = lus_core::check::Kind::Erased;
+        info.erased[id.index() as usize] = lus_term::check::Kind::Erased;
     }
     if !table.holds.is_empty() {
         info.holds_endless = vec![0; count];
     }
     for id in &table.holds {
         info.holds_endless[id.index() as usize] =
-            lus_core::check::HOLDS_ALL | lus_core::check::HOLDS_ENDING;
+            lus_term::check::HOLDS_ALL | lus_term::check::HOLDS_ENDING;
     }
     let mut kernel = Kernel::new(&p.b.store, &p.b.signature, &info);
     kernel.global = id;
@@ -468,7 +468,7 @@ fn a_loop_with_no_state_calls_itself_by_its_bare_name() {
 
 /// The type of the fuel of a loop, as `Accessible` of the prelude without its
 /// indices: `Fuel { fuel(below: function (m: Natural) -> Fuel) }`.
-fn fuel_type(p: &mut Prelude) -> (TypeConId, lus_core::ids::CtorId) {
+fn fuel_type(p: &mut Prelude) -> (TypeConId, lus_term::ids::CtorId) {
     let fuel = p.b.declare_type("Fuel", &[], &[]);
     let m = p.b.binder(Mark::Many, "m", p.nat_ty);
     let result = p.b.type_con(fuel);
@@ -1023,7 +1023,7 @@ fn spin(p: &mut Prelude, at: Origin) -> GlobalId {
     let call = p.b.var(0);
     let name = p.b.name("spin");
     let telescope = p.b.telescope(&[]);
-    let id = p.b.store.add_fix(lus_core::term::FixData {
+    let id = p.b.store.add_fix(lus_term::term::FixData {
         name,
         kind: FixKind::Loop,
         telescope,
@@ -1686,10 +1686,10 @@ fn the_proof_term_of_a_decided_hole_mentions_nothing() {
     let proof = p.b.global(spin);
     let certificate =
         p.b.store
-            .add_evidence(lus_core::store::Evidence::Term(proof));
-    let decided = p.b.store.add_decided(lus_core::term::DecidedData {
+            .add_evidence(lus_term::store::Evidence::Term(proof));
+    let decided = p.b.store.add_decided(lus_term::term::DecidedData {
         goal: p.nat_ty,
-        hypotheses: lus_core::term::Range::empty(),
+        hypotheses: lus_term::term::Range::empty(),
         certificate: Some(certificate),
     });
     let body = p.b.add(Term::Decided(decided));

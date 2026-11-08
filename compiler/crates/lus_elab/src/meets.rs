@@ -30,15 +30,15 @@
 //! the field is the value in it and the content `.Initialized` of the field.
 
 use lus_core::class::Class4;
-use lus_core::error::CoreError;
-use lus_core::ids::{Lvl, MetaId, Name, Origin, TermId};
-use lus_core::library::Known;
-use lus_core::term::Written;
 use lus_core::value::{Elim, Head, Spine, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::Loc;
 use lus_syntax::ast::ExprId;
+use lus_term::error::CoreError;
+use lus_term::ids::{Lvl, MetaId, Name, Origin, TermId};
+use lus_term::library::Known;
+use lus_term::term::Written;
 
 use crate::ctx::{Ctx, TokenUse};
 use crate::error::{Elab, ElabError};
@@ -84,7 +84,7 @@ pub struct Open<'r> {
     /// of the scrutinee: `.Initialized` and the type of the cell. The field of the
     /// tuple is then the value in the cell, and the content stays `.Initialized`
     /// of it (`lang.md` 2.6).
-    pub init: Option<(lus_core::ids::CtorId, Value<'r>)>,
+    pub init: Option<(lus_term::ids::CtorId, Value<'r>)>,
     /// For the trace of a `Host` that stays a field: `append` and the type
     /// of the events, and the trace in scope where the `match` starts. The
     /// field is then what the branch did, and the trace after the `match`
@@ -1201,7 +1201,7 @@ fn init_of_each<'r>(
     ctx: &mut Ctx<'_, 'r>,
     open: &Open<'r>,
     first: &Value<'r>,
-) -> Elab<'r, Option<(lus_core::ids::CtorId, Value<'r>, Open<'r>, Value<'r>)>> {
+) -> Elab<'r, Option<(lus_term::ids::CtorId, Value<'r>, Open<'r>, Value<'r>)>> {
     let Some(init) = ctx
         .cx()
         .signature()
@@ -1268,7 +1268,7 @@ fn match_of_contents<'r>(
         let origin = ctx.origin_of_expr(scrutinee);
         let (term, ty) = crate::expr::infer(ctx, scrutinee)?;
         let variable = match ctx.cx().store().term(term) {
-            Some(lus_core::term::Term::Var(ix)) => Lvl::of_index(ctx.depth(), ix),
+            Some(lus_term::term::Term::Var(ix)) => Lvl::of_index(ctx.depth(), ix),
             _ => None,
         };
         let bound = variable
@@ -1366,11 +1366,11 @@ fn contents_that_differ_from<'r>(
 /// A declared former applied to its arguments, read for the contents in
 /// which another type of it differs.
 struct Former<'r> {
-    global: lus_core::ids::GlobalId,
+    global: lus_term::ids::GlobalId,
     asked: Vec<Value<'r>>,
     closure: lus_core::value::Closure<'r>,
-    binders: Vec<lus_core::term::Binder>,
-    content: lus_core::ids::TypeConId,
+    binders: Vec<lus_term::term::Binder>,
+    content: lus_term::ids::TypeConId,
     /// Whether it is the `Host`, whose trace merges as a content does
     /// (`lang.md` 2.6, 4.2): it says what was done, never which token is
     /// meant.
@@ -1647,7 +1647,7 @@ fn mend_variants<'r>(ctx: &mut Ctx<'_, 'r>, depth: Lvl, origin: Origin) -> Elab<
             ctx.cx(),
             builtins
                 .type_con(Known::PreludeContent)
-                .ok_or(ElabError::Core(lus_core::error::CoreError::BadId))?,
+                .ok_or(ElabError::Core(lus_term::error::CoreError::BadId))?,
             ctx.cx().region().run(vec![*cell]),
         );
         let checkpoint = ctx.checkpoint();

@@ -12,10 +12,10 @@
 //! that writes the order, or whose operands are of any other type, is the
 //! prelude's function.
 
-use lus_core::ids::TermId;
-use lus_core::library::Known;
 use lus_core::value::Value;
 use lus_syntax::ast::{Expr, ExprId};
+use lus_term::ids::TermId;
+use lus_term::library::Known;
 
 use crate::call::{Applied, Entry};
 use crate::ctx::{Ctx, InFront, Position};

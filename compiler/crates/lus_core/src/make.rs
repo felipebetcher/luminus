@@ -17,13 +17,13 @@
 //! term of the statement names is read, so the terms the run keeps name
 //! levels of the graph only.
 
-use crate::error::CoreError;
 use crate::eval::Cx;
-use crate::ids::{CtorId, GlobalId, Origin, TermId, TypeConId};
-use crate::instance::Scheme;
-use crate::signature::Signature;
-use crate::term::{Range, SortClass, Term};
 use crate::value::{Args, Levels, Value};
+use lus_term::error::CoreError;
+use lus_term::ids::{CtorId, GlobalId, Origin, TermId, TypeConId};
+use lus_term::instance::Scheme;
+use lus_term::signature::Signature;
+use lus_term::term::{Range, SortClass, Term};
 
 /// What a mention stands under the scheme of: a global, or a former, whose
 /// constructors share its scheme.

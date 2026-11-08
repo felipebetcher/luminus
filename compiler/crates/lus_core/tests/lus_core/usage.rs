@@ -17,21 +17,22 @@
 //! Every term a test asserts on is given an origin of its own, so that an
 //! error can be read as the line it would stand on.
 
-use lus_core::check::CheckInfo;
 use lus_core::check::usage::{ErasedKind, UsageError, check_body, check_global};
-use lus_core::check::{CheckCode, Datum, Kind};
-use lus_core::error::{CoreError, MAX_DEPTH};
+use lus_core::check::{CheckCode, Datum};
 use lus_core::eval::Cx;
-use lus_core::ids::{Class, CtorId, FixId, GlobalId, Ix, Mark, Name, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
-use lus_core::library::{Found, Known};
 use lus_core::region::Region;
-use lus_core::signature::GlobalKind;
-use lus_core::term::{
+use lus_core::testing::{Builder, Memory, Tokens};
+use lus_term::check::CheckInfo;
+use lus_term::check::Kind;
+use lus_term::error::{CoreError, MAX_DEPTH};
+use lus_term::ids::{Class, CtorId, FixId, GlobalId, Ix, Mark, Name, Origin, TermId, TypeConId};
+use lus_term::library::{Found, Known};
+use lus_term::signature::GlobalKind;
+use lus_term::term::{
     Binder, BranchData, FixData, FixKind, LetData, MatchData, PiClass, SortClass, Term, Unfold,
     Written,
 };
-use lus_core::testing::{Builder, Memory, Tokens};
 
 // ---- making terms with origins ----------------------------------------------
 

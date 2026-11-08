@@ -20,6 +20,7 @@ lus_core = { workspace = true }
 lus_decide = { workspace = true }
 lus_diag = { workspace = true }
 lus_syntax = { workspace = true }
+lus_term = { workspace = true }
 lus_testkit = { workspace = true, optional = true }
 
 [build-dependencies]

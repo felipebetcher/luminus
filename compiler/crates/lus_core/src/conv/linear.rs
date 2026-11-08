@@ -17,10 +17,10 @@
 use num_bigint::BigInt;
 
 use super::Conversion;
-use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, Unfolding, force_at_with};
-use crate::library::Known;
 use crate::value::Value;
+use lus_term::error::{CoreError, MAX_DEPTH};
+use lus_term::library::Known;
 
 /// Which number a form is of.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -41,18 +41,18 @@ struct Form<'r> {
 
 /// The heads the form reads, each `None` where the prelude does not have it.
 struct Heads {
-    zero: Option<crate::ids::CtorId>,
-    successor: Option<crate::ids::CtorId>,
-    non_negative: Option<crate::ids::CtorId>,
-    negative: Option<crate::ids::CtorId>,
-    sum: Option<crate::ids::GlobalId>,
-    product: Option<crate::ids::GlobalId>,
-    difference: Option<crate::ids::GlobalId>,
-    signed_difference: Option<crate::ids::GlobalId>,
-    integer_sum: Option<crate::ids::GlobalId>,
-    integer_difference: Option<crate::ids::GlobalId>,
-    integer_negation: Option<crate::ids::GlobalId>,
-    integer_product: Option<crate::ids::GlobalId>,
+    zero: Option<lus_term::ids::CtorId>,
+    successor: Option<lus_term::ids::CtorId>,
+    non_negative: Option<lus_term::ids::CtorId>,
+    negative: Option<lus_term::ids::CtorId>,
+    sum: Option<lus_term::ids::GlobalId>,
+    product: Option<lus_term::ids::GlobalId>,
+    difference: Option<lus_term::ids::GlobalId>,
+    signed_difference: Option<lus_term::ids::GlobalId>,
+    integer_sum: Option<lus_term::ids::GlobalId>,
+    integer_difference: Option<lus_term::ids::GlobalId>,
+    integer_negation: Option<lus_term::ids::GlobalId>,
+    integer_product: Option<lus_term::ids::GlobalId>,
 }
 
 impl Heads {
@@ -237,7 +237,7 @@ impl Heads {
 /// # Called by
 ///
 /// `crate::arith::translate::print_into`.
-pub(crate) fn reads_call(cx: &Cx<'_>, id: crate::ids::GlobalId) -> bool {
+pub(crate) fn reads_call(cx: &Cx<'_>, id: lus_term::ids::GlobalId) -> bool {
     let heads = Heads::of(cx);
     [
         heads.sum,

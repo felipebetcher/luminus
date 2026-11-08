@@ -81,17 +81,17 @@ use super::{CheckCode, CheckError, Datum};
 use crate::class::{self, Class4, class_of, fits};
 use crate::conv::{ConvAt, ConvMode, NoSolving, convert_at};
 use crate::count;
-use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, apply_at, eval_at, force_at, form_value, project_at};
-use crate::ids::{Class, CtorId, GlobalId, Ix, Lvl, Name, Origin, TermId, TypeConId};
 use crate::level::LevelGraph;
-use crate::library::Known;
 use crate::nat::BigUint;
 use crate::quote::{QuoteMode, quote_at};
-use crate::signature::GlobalKind;
 use crate::strict;
-use crate::term::{Binder, CELL_FRAME, Form, SortClass, Term, Written};
 use crate::value::{Args, Closure, Elim, Env, FormValue, Former, Head, Lazy, Value};
+use lus_term::error::{CoreError, MAX_DEPTH};
+use lus_term::ids::{Class, CtorId, GlobalId, Ix, Lvl, Name, Origin, TermId, TypeConId};
+use lus_term::library::Known;
+use lus_term::signature::GlobalKind;
+use lus_term::term::{Binder, CELL_FRAME, Form, SortClass, Term, Written};
 
 /// The name of a field the checker made, which the source never writes.
 const NO_NAME: Name = Name(0);
@@ -273,7 +273,7 @@ struct Pieces {
 }
 
 impl Pieces {
-    fn of(builtins: &crate::signature::Builtins) -> Option<Pieces> {
+    fn of(builtins: &lus_term::signature::Builtins) -> Option<Pieces> {
         Some(Pieces {
             piece: builtins.type_con(Known::MemoryPiece)?,
             one: builtins.ctor(Known::MemoryPiecePiece)?,
@@ -2446,7 +2446,7 @@ pub fn place_fits<'r>(
     cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     locals: &mut Locals<'r>,
-    place: crate::term::InPlace,
+    place: lus_term::term::InPlace,
     (scrutinee, scrutinee_ty): (TermId, &Value<'r>),
     rec: u32,
 ) -> Result<bool, CoreError> {

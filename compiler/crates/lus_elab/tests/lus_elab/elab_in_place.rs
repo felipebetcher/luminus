@@ -14,16 +14,16 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
-use lus_core::ids::TermId;
-use lus_core::ids::{Ix, Name};
 use lus_core::print::{PrintOptions, print_open_term};
-use lus_core::store::Evidence;
-use lus_core::term::Term;
 use lus_core::zonk::zonk;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_elab::files::{DiskFiles, Files, ReadError};
 use lus_elab::holes::{Asked, HoleError, MentionedBy};
 use lus_elab::{Ctx, collect, load, top};
+use lus_term::ids::TermId;
+use lus_term::ids::{Ix, Name};
+use lus_term::store::Evidence;
+use lus_term::term::Term;
 use lus_testkit::{repo_root, snapshot};
 
 /// The disk with one file that is not on it, so that the silent

@@ -10,8 +10,8 @@
 
 use std::collections::BTreeMap;
 
-use lus_core::ids::{GlobalId, TypeConId};
 use lus_core::print::ModulePaths;
+use lus_term::ids::{GlobalId, TypeConId};
 
 use crate::ctx::{Ctx, TypeInfo};
 use crate::items::ItemRef;

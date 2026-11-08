@@ -13,10 +13,10 @@
 use crate::elab_lib;
 use std::path::PathBuf;
 
-use lus_core::ids::TypeConId;
-use lus_core::library::Known;
 use lus_diag::diagnostic::Diagnostic;
 use lus_elab::{dump, top};
+use lus_term::ids::TypeConId;
+use lus_term::library::Known;
 
 /// What one run left: the errors, the dump of `main.lus`, and what the
 /// signature holds about each type former.

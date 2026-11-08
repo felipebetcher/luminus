@@ -1,236 +1,19 @@
-//! The float types of the machine (`lang.md` 2.11): `f32` and `f64`, the
-//! two instances of the declared former `Float` of `floats.lus` at a closed
-//! precision.
-//!
-//! A float is its bits. A float literal is `from_bits(p, n).x` with `n` an
-//! integer literal: the call has no rule, so it stays as it is, and the
-//! field `x` of it is the literal. `bits_of` of one is `natural(n)`, and an
-//! operation of `floats.lus` that gives a float or an integer computes on
-//! literals (`lang.md` 2.15). What each gives is computed here with the
-//! floats of Rust, which are those of IEEE-754 that LLVM states.
+//! The float types read from values, and the arithmetic of their literals
+//! (`lang.md` 2.11). A float is its bits. A float literal is
+//! `from_bits(p, n).x` with `n` an integer literal: the call has no rule, so
+//! it stays as it is, and the field `x` of it is the literal. `bits_of` of
+//! one is `natural(n)`, and an operation of `floats.lus` that gives a float
+//! or an integer computes on literals (`lang.md` 2.15). What each gives is
+//! computed here with the floats of Rust, which are those of IEEE-754 that
+//! LLVM states. Their names are `lus_term::float`.
 
-use crate::error::CoreError;
 use crate::eval::{Cx, force_at};
-use crate::integer::{IntegerType, Sign, Width};
-use crate::library::Known;
-use crate::signature::Builtins;
 use crate::value::{Elim, Head, Value};
-
-/// The precision of a float type.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-pub enum Precision {
-    /// `.Single`: binary32, `f32`.
-    Single,
-    /// `.Double`: binary64, `f64`.
-    Double,
-}
-
-impl Precision {
-    /// The two precisions, in the order `Builtins` holds their constructors.
-    pub const ALL: [Precision; 2] = [Precision::Single, Precision::Double];
-
-    /// The width of the bits: `width_of(precision)` of `floats.lus`.
-    ///
-    /// # Cost
-    ///
-    /// Constant time.
-    pub fn width(self) -> Width {
-        match self {
-            Precision::Single => Width::W32,
-            Precision::Double => Width::W64,
-        }
-    }
-
-    /// The unsigned integer type of the same bits.
-    ///
-    /// # Cost
-    ///
-    /// Constant time.
-    pub fn bits_type(self) -> IntegerType {
-        IntegerType {
-            sign: Sign::Unsigned,
-            width: self.width(),
-        }
-    }
-
-    /// The name of its constructor in `floats.lus`.
-    ///
-    /// # Cost
-    ///
-    /// Constant time.
-    pub fn name(self) -> &'static str {
-        match self {
-            Precision::Single => "Single",
-            Precision::Double => "Double",
-        }
-    }
-}
-
-/// An operation of `floats.lus` that runs (`lang.md` 2.11). Each is one
-/// instruction or intrinsic of LLVM (section 5).
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-pub enum FloatOp {
-    /// `to_bits(x)`: the unsigned integer of the same bits.
-    ToBits,
-    /// `from_bits(bits)`: the float of the same bits.
-    FromBits,
-    /// `negation(x)`: the sign bit flipped.
-    Negate,
-    /// `absolute(x)`: the sign bit cleared.
-    Abs,
-    /// `copy_sign(x, y)`: `x` with the sign bit of `y`.
-    Copysign,
-    /// `is_negative(x)`: whether the sign bit is set.
-    IsNegative,
-    /// `is_nan(x)`.
-    IsNan,
-    /// `is_infinite(x)`.
-    IsInfinite,
-    /// `is_zero(x)`.
-    IsZero,
-    /// `is_subnormal(x)`.
-    IsSubnormal,
-    /// `less(a, b)`: `a < b`, false where either is a NaN.
-    Less,
-    /// `less_equal(a, b)`: `a <= b`, false where either is a NaN.
-    LessEqual,
-    /// `equal(a, b)`: `a == b`, false where either is a NaN.
-    Equal,
-    /// `not_equal(a, b)`: `a != b`, true where either is a NaN.
-    NotEqual,
-    /// `to_integer(x)`: rounded towards zero, saturated, a NaN zero.
-    ToInteger,
-    /// `from_integer(n)`: the nearest float, a tie to the even one.
-    FromInteger,
-    /// `sum(a, b)`: `fadd`.
-    Sum,
-    /// `difference(a, b)`: `fsub`.
-    Difference,
-    /// `product(a, b)`: `fmul`.
-    Product,
-    /// `quotient(a, b)`: `fdiv`.
-    Quotient,
-    /// `square_root(x)`: `llvm.sqrt`.
-    SquareRoot,
-    /// `fused_multiply_add(a, b, c)`: `llvm.fma`, `a * b + c` rounded once.
-    FusedMultiplyAdd,
-    /// `to_precision(x)`: `fpext` or `fptrunc`, or nothing to the precision
-    /// of `x`.
-    ToPrecision,
-}
-
-impl FloatOp {
-    /// Every operation, in the order of [`Known::FLOATS`].
-    pub const ALL: [FloatOp; 23] = [
-        FloatOp::ToBits,
-        FloatOp::FromBits,
-        FloatOp::Negate,
-        FloatOp::Abs,
-        FloatOp::Copysign,
-        FloatOp::IsNegative,
-        FloatOp::IsNan,
-        FloatOp::IsInfinite,
-        FloatOp::IsZero,
-        FloatOp::IsSubnormal,
-        FloatOp::Less,
-        FloatOp::LessEqual,
-        FloatOp::Equal,
-        FloatOp::NotEqual,
-        FloatOp::ToInteger,
-        FloatOp::FromInteger,
-        FloatOp::Sum,
-        FloatOp::Difference,
-        FloatOp::Product,
-        FloatOp::Quotient,
-        FloatOp::SquareRoot,
-        FloatOp::FusedMultiplyAdd,
-        FloatOp::ToPrecision,
-    ];
-
-    /// The tests and the comparisons: each gives a `Decision`, which on literals
-    /// is `.Yes` or `.No` with its proof (`lang.md` 2.15). The order is that
-    /// of `Equations::float_no`.
-    pub const DECIDED: [FloatOp; 9] = [
-        FloatOp::IsNegative,
-        FloatOp::IsNan,
-        FloatOp::IsInfinite,
-        FloatOp::IsZero,
-        FloatOp::IsSubnormal,
-        FloatOp::Less,
-        FloatOp::LessEqual,
-        FloatOp::Equal,
-        FloatOp::NotEqual,
-    ];
-
-    /// The comparisons, in the order of `Equations::float_yes`. A test
-    /// claims an equation, so its `.Yes` holds `.Reflexivity` and no proof of its
-    /// own.
-    pub const COMPARISONS: [FloatOp; 4] = [
-        FloatOp::Less,
-        FloatOp::LessEqual,
-        FloatOp::Equal,
-        FloatOp::NotEqual,
-    ];
-
-    /// Its place in [`FloatOp::DECIDED`], when it is a test or a comparison.
-    ///
-    /// # Cost
-    ///
-    /// Constant time.
-    pub fn decided(self) -> Option<usize> {
-        FloatOp::DECIDED.iter().position(|op| *op == self)
-    }
-
-    /// Its place in [`FloatOp::COMPARISONS`], when it is a comparison.
-    ///
-    /// # Cost
-    ///
-    /// Constant time.
-    pub fn comparison(self) -> Option<usize> {
-        FloatOp::COMPARISONS.iter().position(|op| *op == self)
-    }
-
-    /// Its extern in `floats.lus`, in the table of the library.
-    pub fn known(self) -> Known {
-        let at = FloatOp::ALL.iter().position(|op| *op == self);
-        Known::FLOATS[at.unwrap_or(0)]
-    }
-
-    /// How many keys it takes before its operands: the precision, and the
-    /// sign and the width of the integer of a conversion.
-    ///
-    /// # Cost
-    ///
-    /// Constant time.
-    pub fn keys(self) -> usize {
-        match self {
-            FloatOp::ToInteger | FloatOp::FromInteger => 3,
-            FloatOp::ToPrecision => 2,
-            _ => 1,
-        }
-    }
-
-    /// How many operands it takes after its keys.
-    ///
-    /// # Cost
-    ///
-    /// Constant time.
-    pub fn operands(self) -> usize {
-        match self {
-            FloatOp::Copysign
-            | FloatOp::Less
-            | FloatOp::LessEqual
-            | FloatOp::Equal
-            | FloatOp::NotEqual
-            | FloatOp::Sum
-            | FloatOp::Difference
-            | FloatOp::Product
-            | FloatOp::Quotient => 2,
-            FloatOp::FusedMultiplyAdd => 3,
-            _ => 1,
-        }
-    }
-}
+use lus_term::error::CoreError;
+use lus_term::float::{FloatOp, Precision};
+use lus_term::integer::{IntegerType, Sign};
+use lus_term::library::Known;
+use lus_term::signature::Builtins;
 
 /// What a type is to the float types.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -247,7 +30,7 @@ pub enum Float {
 ///
 /// # Cost
 ///
-/// Copies the whole [`crate::signature::Builtins`] table, then one [`force_at`]
+/// Copies the whole [`lus_term::signature::Builtins`] table, then one [`force_at`]
 /// of the type and one [`precision_at`], which forces its key.
 ///
 /// # Called by
@@ -278,7 +61,7 @@ pub fn float_at<'r>(cx: &Cx<'r>, ty: &Value<'r>, rec: u32) -> Result<Float, Core
 ///
 /// # Cost
 ///
-/// Copies the whole [`crate::signature::Builtins`] table and makes one
+/// Copies the whole [`lus_term::signature::Builtins`] table and makes one
 /// [`force_at`].
 ///
 /// # Mirrors
@@ -318,7 +101,7 @@ fn precision_of<'r>(builtins: &Builtins, value: &Value<'r>) -> Option<Precision>
 ///
 /// # Cost
 ///
-/// Copies the whole [`crate::signature::Builtins`] table, then one [`force_at`]
+/// Copies the whole [`lus_term::signature::Builtins`] table, then one [`force_at`]
 /// of the value, one [`precision_at`] and one [`force_at`] of the bits: three
 /// forced values.
 ///
@@ -419,8 +202,8 @@ pub fn literal_call<'r>(cx: &Cx<'r>, value: &Value<'r>, rec: u32) -> Result<bool
 /// # Called by
 ///
 /// `crate::check::closed::Walk::app`, `crate::check::usage::Walk::counted`.
-pub fn is_literal_term<'r>(cx: &Cx<'r>, term: crate::ids::TermId) -> bool {
-    use crate::term::Term;
+pub fn is_literal_term<'r>(cx: &Cx<'r>, term: lus_term::ids::TermId) -> bool {
+    use lus_term::term::Term;
     let store = cx.store();
     let builtins = cx.signature().builtins();
     let call = match store.term(term) {
@@ -600,6 +383,7 @@ pub fn arithmetic(op: FloatOp, precision: Precision, operands: &[u64]) -> Option
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lus_term::integer::Width;
 
     const DOUBLE: Precision = Precision::Double;
     const SINGLE: Precision = Precision::Single;

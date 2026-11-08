@@ -1,12 +1,12 @@
 //! A literal of an integer type (`lang.md` 2.11): its type is `FixedInteger` at
 //! its sign and its width, and its bits are zero above the width.
 
-use lus_core::ids::{CtorId, GlobalId, TermId, TypeConId};
-use lus_core::integer::{IntegerType, Sign, Width};
-use lus_core::library::Known;
-use lus_core::signature::GlobalKind;
-use lus_core::term::Term;
 use lus_kernel::Why;
+use lus_term::ids::{CtorId, GlobalId, TermId, TypeConId};
+use lus_term::integer::{IntegerType, Sign, Width};
+use lus_term::library::Known;
+use lus_term::signature::GlobalKind;
+use lus_term::term::Term;
 
 use crate::fixture::{Case, Fx};
 

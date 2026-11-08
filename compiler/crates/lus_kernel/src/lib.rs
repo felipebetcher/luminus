@@ -56,17 +56,17 @@ pub mod verdict;
 
 pub use verdict::{Accepted, Left, Offered};
 
-use lus_core::store::Terms;
+use lus_term::store::Terms;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use lus_core::check::CheckInfo;
-use lus_core::ids::{
+use lus_term::check::CheckInfo;
+use lus_term::ids::{
     CtorId, FixId, GlobalId, LetId, Lvl, MatchId, Name, Origin, TermId, TypeConId,
 };
-use lus_core::signature::Signature;
-use lus_core::store::TermStore;
-use lus_core::term::SortClass;
+use lus_term::signature::Signature;
+use lus_term::store::TermStore;
+use lus_term::term::SortClass;
 
 /// Why the kernel refused a definition: the term it stopped at, the global
 /// that term belongs to, and the reason.
@@ -391,7 +391,7 @@ pub struct Kernel<'a, S: Terms = TermStore> {
     /// is closed and the signature never changes, so it holds for the whole
     /// run.
     pub function_kinds:
-        BTreeMap<GlobalId, (Option<lus_core::check::Kind>, lus_core::read_set::Kept)>,
+        BTreeMap<GlobalId, (Option<lus_term::check::Kind>, lus_term::read_set::Kept)>,
     /// The rules of computation of the globals checked so far, by the head
     /// of their left side (`lang.md` 1.5). It reads the signature only.
     pub(crate) rules: rewrite::Rules,
@@ -429,19 +429,19 @@ pub struct Kernel<'a, S: Terms = TermStore> {
     /// The values that calls that are no term gave, in the global being
     /// checked, each with the type a binding gave it: each is a value the
     /// program has in hand (`lang.md` 2.10).
-    pub given: BTreeMap<lus_core::ids::Lvl, Option<value::Value>>,
+    pub given: BTreeMap<lus_term::ids::Lvl, Option<value::Value>>,
     /// What the body of each loop asked about says of it whatever the loop
     /// closes over: whether it mentions an action where it runs or binds a
     /// local with an address, and the locals of the scope it names there. A
     /// loop that is an
     /// action never unfolds (rule 6 of `lang.md` 1.3, 2.14). It is read off
     /// the term when first asked, so no order of typing changes it.
-    pub(crate) loop_bodies: BTreeMap<FixId, ((bool, Vec<u32>), lus_core::read_set::Kept)>,
+    pub(crate) loop_bodies: BTreeMap<FixId, ((bool, Vec<u32>), lus_term::read_set::Kept)>,
     /// The declared type of each global asked so far, evaluated, by the
     /// index of the global. It is a closed term of a signature that never
     /// changes, so its value is the same at every mention, and is kept for
     /// the whole run.
-    pub(crate) declared_types: Vec<Option<(value::Value, lus_core::read_set::Kept)>>,
+    pub(crate) declared_types: Vec<Option<(value::Value, lus_term::read_set::Kept)>>,
     /// The value of the name of each global met so far, with nothing
     /// applied, by the index of the global. A value never changes, so one
     /// value stands for every mention, and what `whnf` found of it is found
@@ -489,14 +489,14 @@ pub struct Kernel<'a, S: Terms = TermStore> {
     /// When set, the problem read for each certificate, in the order the
     /// evidence is walked, and no certificate is run: what [`arith::read`]
     /// fills a hand-built evidence with.
-    pub(crate) readings: Option<Vec<Option<lus_core::arith::problem::Problem>>>,
+    pub(crate) readings: Option<Vec<Option<lus_term::arith::problem::Problem>>>,
     /// The decided holes whose evidence was checked, each once, over the
     /// binders of its own goal (`lang.md` 3): a hole stands applied to many
     /// arguments, and each instance proves its goal by substitution.
-    pub(crate) decided: BTreeMap<lus_core::ids::DecidedId, lus_core::read_set::Kept>,
+    pub(crate) decided: BTreeMap<lus_term::ids::DecidedId, lus_term::read_set::Kept>,
     /// The decided holes whose goal was found a type once, over its own
     /// binders (`lang.md` 3): a goal that is one there is one at every site.
-    pub(crate) goals: BTreeMap<lus_core::ids::DecidedId, lus_core::read_set::Kept>,
+    pub(crate) goals: BTreeMap<lus_term::ids::DecidedId, lus_term::read_set::Kept>,
     /// The scopes of goals opened in the check of the global at hand.
     pub(crate) scopes: typing::Scopes,
     /// The facts of the locals of the global at hand, as lambdas asked.
@@ -508,14 +508,14 @@ pub struct Kernel<'a, S: Terms = TermStore> {
         value::Value,
         typing::Context,
         class::Class4,
-        lus_core::read_set::Kept,
+        lus_term::read_set::Kept,
     )>,
     /// The class [`class::class_of`] found of each type that mentions no
     /// variable, by the address of the type, which the entry keeps alive.
     /// Such a type reads nothing of its context, so its class is the same in
     /// every context, and it holds for the whole run.
     pub(crate) closed_classes:
-        fx::FxMap<usize, (value::Value, class::Class4, lus_core::read_set::Kept)>,
+        fx::FxMap<usize, (value::Value, class::Class4, lus_term::read_set::Kept)>,
     /// What evaluation learned of each term of the store it met: which
     /// variables it names, whether it makes a closure, and the value of one
     /// whose value is the same under any environment. Terms never change,
@@ -524,7 +524,7 @@ pub struct Kernel<'a, S: Terms = TermStore> {
     /// What finding the facts of each term read, and what finding its value
     /// read, kept only while reads are noted: a check that notes none pays
     /// no room for them.
-    pub(crate) term_reads: fx::FxMap<TermId, [lus_core::read_set::Kept; 2]>,
+    pub(crate) term_reads: fx::FxMap<TermId, [lus_term::read_set::Kept; 2]>,
     /// The globals whose calls with keys a walk of the orders read where
     /// an earlier check had typed them, since [`verdict::traced`] last
     /// emptied it: what that check left is part of this one.
@@ -554,35 +554,35 @@ struct Kept {
     cache: eval::Cache,
     global: GlobalId,
     formulas: class::Formulas,
-    function_kinds: BTreeMap<GlobalId, (Option<lus_core::check::Kind>, lus_core::read_set::Kept)>,
+    function_kinds: BTreeMap<GlobalId, (Option<lus_term::check::Kind>, lus_term::read_set::Kept)>,
     refinements: Refinements,
     tracked_functions: Vec<(GlobalId, TermId, typing::Context)>,
     code_bindings: BTreeSet<(GlobalId, LetId)>,
     calls_through_once: BTreeSet<GlobalId>,
     key_calls: BTreeMap<GlobalId, Vec<order::KeyCall>>,
     typed: BTreeSet<GlobalId>,
-    given: BTreeMap<lus_core::ids::Lvl, Option<value::Value>>,
-    loop_bodies: BTreeMap<FixId, ((bool, Vec<u32>), lus_core::read_set::Kept)>,
-    declared_types: Vec<Option<(value::Value, lus_core::read_set::Kept)>>,
+    given: BTreeMap<lus_term::ids::Lvl, Option<value::Value>>,
+    loop_bodies: BTreeMap<FixId, ((bool, Vec<u32>), lus_term::read_set::Kept)>,
+    declared_types: Vec<Option<(value::Value, lus_term::read_set::Kept)>>,
     global_values: Vec<Option<value::Value>>,
     in_evidence: u32,
     sorts_asked: BTreeMap<MatchId, SortClass>,
     sizing: Vec<TypeConId>,
-    readings: Option<Vec<Option<lus_core::arith::problem::Problem>>>,
-    decided: BTreeMap<lus_core::ids::DecidedId, lus_core::read_set::Kept>,
-    goals: BTreeMap<lus_core::ids::DecidedId, lus_core::read_set::Kept>,
+    readings: Option<Vec<Option<lus_term::arith::problem::Problem>>>,
+    decided: BTreeMap<lus_term::ids::DecidedId, lus_term::read_set::Kept>,
+    goals: BTreeMap<lus_term::ids::DecidedId, lus_term::read_set::Kept>,
     scopes: typing::Scopes,
     local_facts: typing::LocalFacts,
     last_classes: Vec<(
         value::Value,
         typing::Context,
         class::Class4,
-        lus_core::read_set::Kept,
+        lus_term::read_set::Kept,
     )>,
-    closed_classes: fx::FxMap<usize, (value::Value, class::Class4, lus_core::read_set::Kept)>,
+    closed_classes: fx::FxMap<usize, (value::Value, class::Class4, lus_term::read_set::Kept)>,
     terms: fx::FxMap<TermId, eval::TermFacts>,
     lemmas: Vec<bool>,
-    term_reads: fx::FxMap<TermId, [lus_core::read_set::Kept; 2]>,
+    term_reads: fx::FxMap<TermId, [lus_term::read_set::Kept; 2]>,
 }
 
 impl Kept {
@@ -627,7 +627,7 @@ impl<'a, S: Terms> Kernel<'a, S> {
     /// # Cost
     ///
     /// Builds the table of actions with one
-    /// [`lus_core::signature::Signature::is_action`] for each global of the
+    /// [`lus_term::signature::Signature::is_action`] for each global of the
     /// signature, linear in the number of globals, and the table of the
     /// globals a rule of evaluation computes ([`eval::specials`]), about ten
     /// thousand comparisons. Everything else starts empty.
@@ -798,7 +798,7 @@ impl<'a, S: Terms> Kernel<'a, S> {
     pub fn is_action(&self, id: GlobalId) -> bool {
         // The table is the signature's, read ahead: the read is noted as
         // the signature notes it.
-        lus_core::read_set::note(|| lus_core::read_set::Read::Decl(id));
+        lus_term::read_set::note(|| lus_term::read_set::Read::Decl(id));
         self.actions.get(id.index() as usize) == Some(&true)
     }
 
@@ -1522,7 +1522,7 @@ pub fn former_mentions<S: Terms>(store: &S, signature: &Signature, id: TypeConId
 
 /// What the terms `terms` mention, each part of each of them.
 fn mentions_of<S: Terms>(store: &S, signature: &Signature, terms: Vec<TermId>) -> Mentions {
-    use lus_core::term::Term;
+    use lus_term::term::Term;
     let mut found = Mentions::default();
     let mut seen: BTreeSet<TermId> = BTreeSet::new();
     let mut todo = terms;
@@ -1563,8 +1563,8 @@ fn mentions_of<S: Terms>(store: &S, signature: &Signature, terms: Vec<TermId>) -
 ///
 /// One read of a flag of the thread, and a bit set when reads are noted.
 pub(crate) fn note_info(id: GlobalId) {
-    lus_core::read_set::note(|| {
-        lus_core::read_set::Read::Derived(lus_core::read_set::Derived::Info, id)
+    lus_term::read_set::note(|| {
+        lus_term::read_set::Read::Derived(lus_term::read_set::Derived::Info, id)
     });
 }
 
@@ -1585,7 +1585,7 @@ pub(crate) fn listed_endless(info: &CheckInfo, id: GlobalId) -> bool {
 /// # Cost
 ///
 /// One [`note_info`] and one index.
-pub(crate) fn listed_kind(info: &CheckInfo, id: GlobalId) -> Option<lus_core::check::Kind> {
+pub(crate) fn listed_kind(info: &CheckInfo, id: GlobalId) -> Option<lus_term::check::Kind> {
     note_info(id);
     info.erased.get(id.index() as usize).copied()
 }
@@ -1598,7 +1598,7 @@ pub(crate) fn listed_kind(info: &CheckInfo, id: GlobalId) -> Option<lus_core::ch
 ///
 /// Constant: the body is read two nodes deep.
 pub(crate) fn bound_type_con<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Option<TypeConId> {
-    use lus_core::term::Term;
+    use lus_term::term::Term;
     let store = kernel.store;
     let body = kernel.signature.global(id)?.body()?;
     let head = match store.term(body)? {

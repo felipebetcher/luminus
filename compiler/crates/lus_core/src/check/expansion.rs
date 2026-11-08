@@ -31,13 +31,13 @@
 //! an argument stuck on such a binder is laid out at no value of it, or is
 //! LUS2029 for a key.
 
-use crate::children::children;
 use crate::components::components;
-use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, eval_at};
-use crate::ids::{FixId, GlobalId, Lvl, Name, Origin, TermId};
-use crate::term::{PiClass, Term};
 use crate::value::{Env, Value};
+use lus_term::children::children;
+use lus_term::error::{CoreError, MAX_DEPTH};
+use lus_term::ids::{FixId, GlobalId, Lvl, Name, Origin, TermId};
+use lus_term::term::{PiClass, Term};
 
 use super::chosen::chosen;
 use super::{CheckCode, CheckError, Datum};

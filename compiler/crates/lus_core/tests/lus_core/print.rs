@@ -6,12 +6,12 @@
 
 use std::path::PathBuf;
 
-use lus_core::ids::{Class, CtorId, GlobalId, Mark, Name, TermId, TypeConId};
 use lus_core::nat::BigUint;
 use lus_core::print::{Hooks, ModulePaths, PrintOptions, print_open_pair, print_open_term};
 use lus_core::print::{PrintScope, print_open_term_hooked, print_open_term_in};
-use lus_core::term::{Binder, FixKind, Role, Unfold};
 use lus_core::testing::{Arm, Builder, Memory};
+use lus_term::ids::{Class, CtorId, GlobalId, Mark, Name, TermId, TypeConId};
+use lus_term::term::{Binder, FixKind, Role, Unfold};
 
 /// What one snapshot file holds: a label and the text for each case.
 #[derive(Default)]

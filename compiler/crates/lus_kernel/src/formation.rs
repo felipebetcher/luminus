@@ -20,15 +20,15 @@
 //! at `MAX_READS` where it grows wider at each step, a limit of the compiler
 //! (3.6), which is a refusal.
 
-use lus_core::store::Terms;
+use lus_term::store::Terms;
 use num_bigint::BigUint;
 use std::collections::BTreeMap;
 
-use lus_core::check::Kind;
-use lus_core::ids::{Class, GlobalId, Ix, Lvl, MatchId, Origin, TypeConId};
-use lus_core::library::Known;
-use lus_core::signature::GlobalKind;
-use lus_core::term::Written;
+use lus_term::check::Kind;
+use lus_term::ids::{Class, GlobalId, Ix, Lvl, MatchId, Origin, TypeConId};
+use lus_term::library::Known;
+use lus_term::signature::GlobalKind;
+use lus_term::term::Written;
 
 use crate::class::{self, Class4};
 use crate::conv::conv;
@@ -655,7 +655,7 @@ impl<'f> Walk<'f> {
         id: GlobalId,
         spine: &[Elim],
     ) -> Result<Option<bool>, Refusal> {
-        let builtins = lus_core::signature::Signature::builtins(kernel.signature);
+        let builtins = lus_term::signature::Signature::builtins(kernel.signature);
         let args = match spine {
             [Elim::App(args)] => args.as_slice(),
             _ => &[],
@@ -753,7 +753,7 @@ impl<'f> Walk<'f> {
         id: GlobalId,
         spine: &[Elim],
     ) -> Result<(), Refusal> {
-        let builtins = lus_core::signature::Signature::builtins(kernel.signature);
+        let builtins = lus_term::signature::Signature::builtins(kernel.signature);
         match spine {
             _ if Some(id) == builtins.global(Known::InvariantInvariant) => return Ok(()),
             // `.At(b)` reaches `b`. `.Top` is above every level and no `Natural`
@@ -1233,7 +1233,7 @@ fn depth_argument<S: Terms>(
 ///
 /// # Mirrors
 ///
-/// [`lus_core::check::nosize::depth_bound_by`], the bound a fact on a depth
+/// `lus_core::check::nosize::depth_bound_by`, the bound a fact on a depth
 /// gives a part that nothing computes (`lang.md` 3.6).
 ///
 /// # Called by
@@ -1424,7 +1424,7 @@ fn spine_pairs(left: &[Elim], right: &[Elim]) -> Option<Vec<(Value, Value)>> {
 ///
 /// # Mirrors
 ///
-/// [`lus_core::depth::no_mask_of`], reading the fact of `lang.md` 4.8 that a
+/// `lus_core::depth::no_mask_of`, reading the fact of `lang.md` 4.8 that a
 /// type mentions no mask.
 ///
 /// # Called by
@@ -1462,7 +1462,7 @@ pub fn no_mask_of<S: Terms>(
 ///
 /// # Mirrors
 ///
-/// [`lus_core::depth::no_mask`], the judgment of `lang.md` 4.8.
+/// `lus_core::depth::no_mask`, the judgment of `lang.md` 4.8.
 ///
 /// # Called by
 ///
@@ -1489,7 +1489,7 @@ pub fn no_mask<S: Terms>(
 ///
 /// # Mirrors
 ///
-/// [`lus_core::depth::stored`], a type that is kept mentions no mask or open
+/// `lus_core::depth::stored`, a type that is kept mentions no mask or open
 /// invariant (`lang.md` 4.8).
 ///
 /// # Called by

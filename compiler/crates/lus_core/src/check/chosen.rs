@@ -21,13 +21,13 @@
 //! binder written `constant T` is a binder of that function, and no key.
 
 use crate::class::{Class4, Locals};
-use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, close_body, eval_at, force_at};
-use crate::ids::{GlobalId, Lvl, Name, Origin, TermId};
 use crate::level::LevelGraph;
-use crate::term::{Binder, PiClass, Written};
 use crate::value::{Closure, Value};
 use crate::walk::{Rules, SelfAt, Walk};
+use lus_term::error::{CoreError, MAX_DEPTH};
+use lus_term::ids::{GlobalId, Lvl, Name, Origin, TermId};
+use lus_term::term::{Binder, PiClass, Written};
 
 use super::{CheckCode, CheckError, Datum};
 

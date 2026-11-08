@@ -13,17 +13,17 @@
 use std::collections::BTreeMap;
 
 use lus_core::arith::certificate::check;
-use lus_core::arith::rational::Rational;
 use lus_core::arith::translate::{Kind, Translated, translate};
-use lus_core::error::CoreError;
 use lus_core::eval::{Cx, eval};
-use lus_core::ids::{GlobalId, Lvl, Mark, TermId};
 use lus_core::level::LevelGraph;
-use lus_core::library::{Found, Known};
 use lus_core::region::Region;
 use lus_core::testing::Prelude;
 use lus_core::value::{Elim, Env, Head, Value};
 use lus_decide::omega::{Decision, decide};
+use lus_term::arith::rational::Rational;
+use lus_term::error::CoreError;
+use lus_term::ids::{GlobalId, Lvl, Mark, TermId};
+use lus_term::library::{Found, Known};
 use num_bigint::BigInt;
 
 // ---- the fixture ------------------------------------------------------------

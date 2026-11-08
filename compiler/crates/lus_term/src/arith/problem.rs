@@ -151,8 +151,8 @@ impl Problem {
     ///
     /// # Called by
     ///
-    /// [`crate::arith::certificate::check`],
-    /// `crate::arith::translate::Translation::finish`.
+    /// `lus_core::arith::certificate::check`,
+    /// `lus_core::arith::translate::Translation::finish`.
     pub fn check(&self) -> Result<(), Place> {
         if let Some(unknown) = self.rational.iter().find(|at| at.0 >= self.unknowns) {
             return Err(Place::Rational(*unknown));
@@ -293,8 +293,8 @@ impl Problem {
 ///
 /// # Called by
 ///
-/// [`Problem::check`], [`crate::arith::certificate::check`].
-pub(crate) fn fits(term: &Linear, unknowns: u32) -> bool {
+/// [`Problem::check`], `lus_core::arith::certificate::check`.
+pub fn fits(term: &Linear, unknowns: u32) -> bool {
     term.is_normal()
         && match term.last_unknown() {
             Some(Unknown(last)) => last < unknowns,

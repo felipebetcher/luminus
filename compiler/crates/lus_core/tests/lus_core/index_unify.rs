@@ -5,16 +5,16 @@
 //! the order of the definitions a `Yes` makes, and that a `No` or an `Open`
 //! pops whatever it pushed.
 
-use lus_core::error::CoreError;
 use lus_core::eval::{Cx, eval, force};
-use lus_core::ids::{CtorId, Ix, Lvl, Mark, Name, Origin, TermId, TypeConId};
 use lus_core::index_unify::{Equation, Indices, unify_indices};
 use lus_core::level::LevelGraph;
 use lus_core::nat::BigUint;
 use lus_core::region::Region;
-use lus_core::term::{Binder, DecidedData, PiClass, Range, Term, Written};
 use lus_core::testing::Prelude;
 use lus_core::value::{Args, Env, UnfoldHead, Value};
+use lus_term::error::CoreError;
+use lus_term::ids::{CtorId, Ix, Lvl, Mark, Name, Origin, TermId, TypeConId};
+use lus_term::term::{Binder, DecidedData, PiClass, Range, Term, Written};
 
 /// The answer, or a test that fails saying what the core said.
 fn ok<T>(result: Result<T, CoreError>) -> T {
@@ -157,7 +157,7 @@ impl<'r> Fixture<'r> {
 
 /// `function (x: Natural) -> n`, where `n` is the one variable of the context:
 /// under the binder it is index 1.
-fn a_function_type(cx: &mut Cx<'_>, nat: lus_core::ids::TypeConId) -> TermId {
+fn a_function_type(cx: &mut Cx<'_>, nat: lus_term::ids::TypeConId) -> TermId {
     let store = cx.store_mut();
     let ty = store.add(Term::own_type_con(nat), Origin::CHECKER);
     let binder = Binder::new(Name(0), ty, Written::from_mark(Mark::Many), false);

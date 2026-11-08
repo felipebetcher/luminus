@@ -11,7 +11,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use lus_core::components::components;
-use lus_core::signature::{Compile, Inlining};
 use lus_diag::codes::{
     self, ENTRY_NOT_WRITTEN_AS_ASKED, FORWARD_DECLARATION_HAS_NO_DEFINITION, NAME_DEFINED_TWICE,
     NAME_NOT_PUB, PUB_DISAGREES, STATEMENT_NOT_ALLOWED, UNKNOWN_NAME,
@@ -22,6 +21,7 @@ use lus_syntax::ast::{
     Ast, Attr, Expr, ExprId, FieldPat, Ident, Mark, NodeId, Pat, PatId, Stmt, StmtId,
 };
 use lus_syntax::intern::Symbol;
+use lus_term::signature::{Compile, Inlining};
 
 use crate::lookup::{Head, MemberError, Scoped, module_of_path};
 use crate::session::{Bound, Module, ModuleId, ModuleState, Session};

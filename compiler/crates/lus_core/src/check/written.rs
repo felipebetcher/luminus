@@ -9,12 +9,12 @@
 
 use std::collections::BTreeMap;
 
-use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::Cx;
-use crate::ids::{GlobalId, Ix, LevelId, Origin, TermId, TypeConId};
 use crate::level::LevelGraph;
-use crate::term::{Binder, Form, Term};
 use crate::value::Value;
+use lus_term::error::{CoreError, MAX_DEPTH};
+use lus_term::ids::{GlobalId, Ix, LevelId, Origin, TermId, TypeConId};
+use lus_term::term::{Binder, Form, Term};
 
 /// Records the constraints of the type of every binding and of every cell
 /// in the bodies of `group`: an argument for a binder declared at a `Type`
@@ -131,7 +131,7 @@ impl<'r> Walk<'_, 'r> {
         let whole = self.cx.store().origin(root).unwrap_or(Origin::CHECKER);
         // A node is read once under each scope it stands in: a variable of it
         // names the binders of that scope.
-        let mut done: crate::ids::IdSet<(TermId, usize)> = crate::ids::IdSet::default();
+        let mut done: lus_term::ids::IdSet<(TermId, usize)> = lus_term::ids::IdSet::default();
         let mut todo: Vec<(TermId, Option<std::rc::Rc<Scope>>)> = vec![(root, None)];
         while let Some((at, scope)) = todo.pop() {
             let key = (
@@ -196,7 +196,7 @@ impl<'r> Walk<'_, 'r> {
                 Term::Let(id) => vec![Some(store.let_data(id).ok_or(CoreError::BadId)?.ty)],
                 _ => Vec::new(),
             };
-            let parts = crate::children::children(store, self.cx.signature(), node)?;
+            let parts = lus_term::children::children(store, self.cx.signature(), node)?;
             for child in parts {
                 let count = child.binders as usize;
                 let types: Vec<Option<TermId>> = (0..count)
@@ -497,7 +497,7 @@ impl<'r> Walk<'_, 'r> {
     }
 
     /// The level a `type` is declared at.
-    fn former_level(&self, id: crate::ids::TypeConId) -> Result<LevelId, CoreError> {
+    fn former_level(&self, id: lus_term::ids::TypeConId) -> Result<LevelId, CoreError> {
         let decl = self.cx.signature().type_con(id).ok_or(CoreError::BadId)?;
         Ok(decl.own_level)
     }

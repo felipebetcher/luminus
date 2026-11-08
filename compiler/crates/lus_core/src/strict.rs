@@ -47,21 +47,23 @@ use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use crate::children::{Child, children, map_children, push_children};
-use crate::class::{ClassFormula, Locals, class_of};
-use crate::error::{CoreError, MAX_DEPTH};
+use crate::class::{Locals, class_of};
 use crate::eval::{self, Cx, force, open_telescope, reduce_builtin};
-use crate::ids::{
+use crate::nat;
+use crate::quote::{QuoteMode, quote};
+use crate::rebuild::map_children;
+use crate::value::{Args, Closure, Elim, Env, Head, Lazy, Spine, UnfoldHead, Value};
+use lus_term::children::{Child, children, push_children};
+use lus_term::error::{CoreError, MAX_DEPTH};
+use lus_term::ids::{
     Class, CtorId, FixId, GlobalId, IdSet, Lvl, MatchId, MetaId, Name, Origin, TelescopeId, TermId,
     TypeConId,
 };
-use crate::library::Known;
-use crate::nat;
-use crate::quote::{QuoteMode, quote};
-use crate::signature::{Computed, GlobalKind};
-use crate::store::TermStore;
-use crate::term::{Binder, FixKind, PiClass, SortClass, Term, Unfold, Written};
-use crate::value::{Args, Closure, Elim, Env, Head, Lazy, Spine, UnfoldHead, Value};
+use lus_term::library::Known;
+use lus_term::signature::ClassFormula;
+use lus_term::signature::{Computed, GlobalKind};
+use lus_term::store::{Read, Reads, TermStore};
+use lus_term::term::{Binder, FixKind, PiClass, SortClass, Term, Unfold, Written};
 
 mod memory;
 
@@ -423,7 +425,7 @@ impl<'r> Captured<'r> {
         }
         let mut value = *self
             .env
-            .lookup(crate::ids::Ix(outer))
+            .lookup(lus_term::ids::Ix(outer))
             .ok_or(CoreError::BadId)?;
         for &(field, name) in &key.1 {
             value = eval::project(cx, value, field, name)?;
@@ -684,7 +686,7 @@ impl<'r> Vars<'r> {
             left -= 1;
             node = here.rest.as_deref();
         }
-        self.base.lookup(crate::ids::Ix(left)).map(Held::Value)
+        self.base.lookup(lus_term::ids::Ix(left)).map(Held::Value)
     }
 }
 
@@ -1418,7 +1420,7 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
         let Some(Term::Form(form)) = self.cx.store().term(value) else {
             return Ok(None);
         };
-        let Some(crate::term::Form::Cell(cell)) = self.cx.store().form(form) else {
+        let Some(lus_term::term::Form::Cell(cell)) = self.cx.store().form(form) else {
             return Ok(None);
         };
         let cell = self.lazy(vars, cell)?;
@@ -1435,7 +1437,7 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
         let Some(Term::Form(form)) = self.cx.store().term(value) else {
             return Ok(());
         };
-        let Some(crate::term::Form::End(frame, _)) = self.cx.store().form(form) else {
+        let Some(lus_term::term::Form::End(frame, _)) = self.cx.store().form(form) else {
             return Ok(());
         };
         self.step()?;
@@ -1452,7 +1454,7 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
         &mut self,
         vars: &Vars<'r>,
         elem: TermId,
-        items: crate::term::Range<TermId>,
+        items: lus_term::term::Range<TermId>,
     ) -> Result<Value<'r>, Stop> {
         let elem = self.lazy(vars, elem)?;
         let terms = self.cx.store().terms(items).to_vec();
@@ -1905,7 +1907,7 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
         &mut self,
         value: Value<'r>,
         field: u32,
-        name: crate::ids::Name,
+        name: lus_term::ids::Name,
     ) -> Result<Value<'r>, Stop> {
         // The field `x` of a float literal call is the float literal
         // (`lang.md` 2.11), and the vector field of a vector literal call is
@@ -2055,7 +2057,7 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
             _ => None,
         };
         match (class, decl.ctors.as_slice()) {
-            (Some(crate::ids::Class::Zero), [only]) => Ok(Some(*only)),
+            (Some(lus_term::ids::Class::Zero), [only]) => Ok(Some(*only)),
             _ => Ok(None),
         }
     }
@@ -2435,7 +2437,7 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
         for ix in free {
             let value = closure
                 .env
-                .lookup(crate::ids::Ix(ix))
+                .lookup(lus_term::ids::Ix(ix))
                 .ok_or(CoreError::BadId)?;
             todo.push(Look::Captured(*value));
         }
@@ -2452,7 +2454,9 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
     ) -> Result<(), Stop> {
         let free = free_variables(self.cx, roots(self.cx, Term::Fix(id))?, made_in.level())?;
         for ix in free {
-            let value = made_in.lookup(crate::ids::Ix(ix)).ok_or(CoreError::BadId)?;
+            let value = made_in
+                .lookup(lus_term::ids::Ix(ix))
+                .ok_or(CoreError::BadId)?;
             todo.push(Look::Captured(*value));
         }
         Ok(())
@@ -2569,20 +2573,6 @@ pub(crate) fn names<'r>(cx: &Cx<'r>, term: TermId) -> Result<BTreeSet<u32>, Core
         Stop::CutShort(_) | Stop::Stuck(_) => CoreError::TooDeep,
     })
 }
-
-/// How a stuck `match` reads one entry of the environment it waits with.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Read {
-    /// Somewhere as a whole value.
-    Whole,
-    /// Only through fields: each path is the fields taken from the entry
-    /// outward, as `state.book` takes `book` of `state`.
-    Fields(BTreeSet<Vec<(u32, Name)>>),
-}
-
-/// What a stuck `match` reads of the environment it waits with, by the
-/// index of each entry there.
-pub(crate) type Reads = BTreeMap<u32, Read>;
 
 /// The entries a stuck `match` reads in the environment it waits with,
 /// of `depth` values, by their index there, and how: the ones its motive, its branches and its
@@ -2744,7 +2734,7 @@ fn roots<'r>(cx: &Cx<'r>, node: Term) -> Result<Vec<(TermId, u32)>, CoreError> {
 pub(crate) fn lambdas_in<'r>(
     cx: &Cx<'r>,
     term: TermId,
-) -> Result<Vec<(TelescopeId, TermId, u32, crate::ids::Origin)>, CoreError> {
+) -> Result<Vec<(TelescopeId, TermId, u32, lus_term::ids::Origin)>, CoreError> {
     let mut found = Vec::new();
     let mut todo = vec![(term, 0u32)];
     let mut seen = BTreeSet::new();
@@ -2757,7 +2747,7 @@ pub(crate) fn lambdas_in<'r>(
             let origin = cx
                 .store()
                 .origin(term)
-                .unwrap_or(crate::ids::Origin::CHECKER);
+                .unwrap_or(lus_term::ids::Origin::CHECKER);
             found.push((telescope, body, under, origin));
         }
         parts.clear();
@@ -2790,7 +2780,7 @@ type HeldPaths = Option<BTreeSet<Vec<Step>>>;
 /// is made once: it is the same wherever the hole stands, so the table is
 /// never invalidated and may be kept across calls of [`mentions_outside`].
 #[derive(Default)]
-pub(crate) struct HolePaths(BTreeMap<(crate::ids::DecidedId, usize), Option<Rc<[HeldPaths]>>>);
+pub(crate) struct HolePaths(BTreeMap<(lus_term::ids::DecidedId, usize), Option<Rc<[HeldPaths]>>>);
 
 /// The paths bound outside that the term `body` names, where it stands under
 /// `under` binders of its own: each a variable by its index past those
@@ -2816,7 +2806,7 @@ pub(crate) fn mentions_outside<'r>(
     body: TermId,
     under: u32,
     holes: &mut HolePaths,
-) -> Result<BTreeMap<(u32, Vec<Step>), crate::ids::Origin>, CoreError> {
+) -> Result<BTreeMap<(u32, Vec<Step>), lus_term::ids::Origin>, CoreError> {
     paths_named(cx, vec![(body, under)], 0, holes)
 }
 
@@ -2827,18 +2817,19 @@ fn paths_named<'r>(
     roots: Vec<(TermId, u32)>,
     rec: u32,
     holes: &mut HolePaths,
-) -> Result<BTreeMap<(u32, Vec<Step>), crate::ids::Origin>, CoreError> {
+) -> Result<BTreeMap<(u32, Vec<Step>), lus_term::ids::Origin>, CoreError> {
     if rec >= MAX_DEPTH {
         return Err(CoreError::TooDeep);
     }
     let mut found = BTreeMap::new();
-    let note = |found: &mut BTreeMap<_, crate::ids::Origin>, key, origin: crate::ids::Origin| {
-        let at = found.entry(key).or_insert(origin);
-        // A place the source wrote is what a reader is shown.
-        if at.is_checker() {
-            *at = origin;
-        }
-    };
+    let note =
+        |found: &mut BTreeMap<_, lus_term::ids::Origin>, key, origin: lus_term::ids::Origin| {
+            let at = found.entry(key).or_insert(origin);
+            // A place the source wrote is what a reader is shown.
+            if at.is_checker() {
+                *at = origin;
+            }
+        };
     let mut todo = roots;
     let mut seen = BTreeSet::new();
     let mut parts = Parts::default();
@@ -2849,7 +2840,7 @@ fn paths_named<'r>(
         let origin = cx
             .store()
             .origin(term)
-            .unwrap_or(crate::ids::Origin::CHECKER);
+            .unwrap_or(lus_term::ids::Origin::CHECKER);
         if let Some((ix, path)) = path_of(cx, term)? {
             if let Some(free) = ix.checked_sub(under) {
                 note(&mut found, (free, path), origin);
@@ -2951,7 +2942,7 @@ fn decided_paths<'r>(
 /// [`decided_reads`].
 fn paths_of_hole<'r>(
     cx: &Cx<'r>,
-    id: crate::ids::DecidedId,
+    id: lus_term::ids::DecidedId,
     count: usize,
     rec: u32,
     holes: &mut HolePaths,
@@ -2976,7 +2967,7 @@ fn paths_of_hole<'r>(
     roots.extend(store.terms(data.hypotheses).iter().map(|&proof| (proof, 0)));
     // A term under the first `under` binders of the goal names the binder
     // `under - 1 - ix` by the index `ix`.
-    let locals = |found: BTreeMap<(u32, Vec<Step>), crate::ids::Origin>, under: usize| {
+    let locals = |found: BTreeMap<(u32, Vec<Step>), lus_term::ids::Origin>, under: usize| {
         found
             .into_keys()
             .filter_map(move |(ix, path)| {

@@ -32,25 +32,26 @@ use lus_backend::rir::parse::parse_program;
 use lus_backend::rir::print::print_program;
 use lus_backend::rir::verify::verify;
 use lus_backend::rir::{DataId, Datum, End, FuncId, Function, Lay, Op, Program, Ty};
+use lus_core::check::CheckError;
 use lus_core::check::action::fill_actions;
 use lus_core::check::erased::check_group;
 use lus_core::check::nosize::SizeReason;
 use lus_core::check::typing::{Locals, type_of};
-use lus_core::check::{CheckError, CheckInfo, Kind};
-use lus_core::error::CoreError;
 use lus_core::eval::{Cx, eval};
-use lus_core::ids::{Class, CtorId, GlobalId, Lvl, Name, TermId, TypeConId};
 use lus_core::level::LevelGraph;
-use lus_core::library::{Found, Known};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::region::Region;
-use lus_core::signature::GlobalKind;
-use lus_core::term::Written;
-use lus_core::term::{
-    Binder, CELL_ACCESS, CELL_AT, CELL_FRAME, FixKind, PiClass, SortClass, Unfold,
-};
 use lus_core::testing::{Arm, Cells};
 use lus_core::value::Value;
+use lus_term::check::{CheckInfo, Kind};
+use lus_term::error::CoreError;
+use lus_term::ids::{Class, CtorId, GlobalId, Lvl, Name, TermId, TypeConId};
+use lus_term::library::{Found, Known};
+use lus_term::signature::GlobalKind;
+use lus_term::term::Written;
+use lus_term::term::{
+    Binder, CELL_ACCESS, CELL_AT, CELL_FRAME, FixKind, PiClass, SortClass, Unfold,
+};
 use lus_testkit::with_big_stack;
 
 /// The value, or a test that fails saying why.
@@ -1030,6 +1031,7 @@ impl World {
                 &mut cx,
                 &mut levels,
                 &mut info,
+                &mut lus_core::check::order::Orders::default(),
                 &[id],
                 &no_size,
             )));

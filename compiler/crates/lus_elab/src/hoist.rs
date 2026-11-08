@@ -47,15 +47,16 @@
 use std::collections::BTreeMap;
 
 use lus_core::class::Class4;
-use lus_core::error::CoreError;
-use lus_core::ids::{GlobalId, Lvl, Mark, Name, Origin, TermId};
-use lus_core::integer::{Operation, keys_at};
-use lus_core::library::Known;
-use lus_core::term::{Binder, BranchData, LetData, MatchData, Term, Written};
+use lus_core::integer::keys_at;
 use lus_core::value::{Closure, Lazy, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_syntax::ast::{Ast, BinOp, Expr, ExprId, Ident, NodeId, Stmt, StmtId};
+use lus_term::error::CoreError;
+use lus_term::ids::{GlobalId, Lvl, Mark, Name, Origin, TermId};
+use lus_term::integer::Operation;
+use lus_term::library::Known;
+use lus_term::term::{Binder, BranchData, LetData, MatchData, Term, Written};
 
 use crate::call::{Applied, Entry};
 use crate::ctx::{Ctx, InFront, LocalKind, Position, SelfFunction};
@@ -113,7 +114,7 @@ fn tail_point_with<'r>(
     body: &mut dyn FnMut(&mut Ctx<'_, 'r>) -> Elab<'r, TermId>,
 ) -> Elab<'r, TermId> {
     let mut own = tail;
-    for _ in 0..lus_core::error::MAX_DEPTH {
+    for _ in 0..lus_term::error::MAX_DEPTH {
         match ctx.expr(own) {
             Expr::Block {
                 stmts,
@@ -373,7 +374,7 @@ pub fn binds_before<'r>(ctx: &mut Ctx<'_, 'r>, value: ExprId) -> bool {
 /// Whether an expression is an operator, through blocks that only group.
 fn is_an_operator(ast: &Ast, expr: ExprId) -> bool {
     let mut own = expr;
-    for _ in 0..lus_core::error::MAX_DEPTH {
+    for _ in 0..lus_term::error::MAX_DEPTH {
         match *ast.expr(own) {
             Expr::Block {
                 stmts,
@@ -487,7 +488,7 @@ fn key_names<'r>(ctx: &mut Ctx<'_, 'r>, ast: &Ast, call: ExprId) -> Vec<(String,
         .telescope(telescope)
         .unwrap_or_default()
         .iter()
-        .filter(|binder| binder.key || binder.written == lus_core::term::Written::Ghost)
+        .filter(|binder| binder.key || binder.written == lus_term::term::Written::Ghost)
         .map(|binder| (ctx.text_of(binder.name), binder.key))
         .collect()
 }
@@ -759,7 +760,7 @@ fn runs_here<'r>(ctx: &Ctx<'_, 'r>, ast: &Ast, expr: ExprId) -> bool {
         .is_some_and(|local| {
             local.kind.binds()
                 && local.in_program
-                && local.mark != Some(lus_core::ids::Mark::Erased)
+                && local.mark != Some(lus_term::ids::Mark::Erased)
         })
 }
 
@@ -1871,7 +1872,7 @@ pub(crate) fn first_field<'r>(
     let value_ty = ctx.eval_in(&fields.env, first.ty)?;
     // The base of a projection is a path, so the call is bound first.
     let ty = ctx.quote(&applied.result)?;
-    let bound = ctx.add(Term::Var(lus_core::ids::Ix(0)), origin);
+    let bound = ctx.add(Term::Var(lus_term::ids::Ix(0)), origin);
     let body = ctx.add(Term::Proj(bound, 0, first.name), origin);
     let hidden = ctx.no_name();
     let id = ctx.cx_mut().store_mut().add_let(LetData {

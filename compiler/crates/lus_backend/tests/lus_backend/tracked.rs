@@ -18,14 +18,14 @@ use lus_backend::lower::leaves::{LeafError, Leaves};
 use lus_backend::lower::{Entries, LowerError, NoLayout, lower_entries};
 use lus_backend::rir::interp::{Steps, Strict, Value as RunValue, run_function};
 use lus_backend::rir::{End, FuncId, Function, Op, Program, Ty};
-use lus_core::check::{CheckInfo, Kind};
 use lus_core::eval::{eval, force};
-use lus_core::ids::{Class, CtorId, GlobalId, Lvl, Name, TermId, TypeConId};
-use lus_core::library::{Found, Known};
 use lus_core::region::Region;
-use lus_core::term::{Binder, SortClass, Written};
 use lus_core::testing::{Arm, Builder};
 use lus_core::value::Env;
+use lus_term::check::{CheckInfo, Kind};
+use lus_term::ids::{Class, CtorId, GlobalId, Lvl, Name, TermId, TypeConId};
+use lus_term::library::{Found, Known};
+use lus_term::term::{Binder, SortClass, Written};
 use lus_testkit::with_big_stack;
 
 /// A program written from nothing: the builder, the qualified name of each

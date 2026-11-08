@@ -10,11 +10,11 @@
 //! it. Where the table misses such an action, as a checker that was wrong
 //! would write it, the kernel alone refuses the definition.
 
-use lus_core::ids::GlobalId;
-use lus_core::signature::Signature;
-use lus_core::store::TermStore;
 use lus_elab::{DiskFiles, collect, load};
 use lus_kernel::Why;
+use lus_term::ids::GlobalId;
+use lus_term::signature::Signature;
+use lus_term::store::TermStore;
 
 /// The global of the program with that name.
 type Find<'a> = &'a dyn Fn(&str) -> GlobalId;

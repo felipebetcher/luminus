@@ -12,11 +12,11 @@ use std::num::NonZeroU32;
 use std::rc::Rc;
 
 use crate::count;
-use crate::error::CoreError;
 use crate::eval::Cx;
-use crate::ids::{Lvl, Mark, MetaId, Name, Origin, TermId};
-use crate::term::{Binder, PiClass, Term, Written};
 use crate::value::{Env, Lineage, Value};
+use lus_term::error::CoreError;
+use lus_term::ids::{Lvl, Mark, MetaId, Name, Origin, TermId};
+use lus_term::term::{Binder, PiClass, Term, Written};
 
 /// Whether the value a meta stands for exists at runtime (`lang.md` 1.1).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -1021,7 +1021,7 @@ impl<'r> MetaStore<'r> {
 
     /// Takes back the solutions of the metas from `from` on, whose
     /// definition is done and whose terms the store wrote again elsewhere
-    /// ([`crate::store::TermStore::cut_back`]): a solution that stayed would
+    /// ([`lus_term::store::TermStore::cut_back`]): a solution that stayed would
     /// read terms that are no more. They are let go of as
     /// [`MetaStore::release`] says too.
     ///
@@ -1073,7 +1073,7 @@ impl<'r> MetaStore<'r> {
             values.env = Env::empty();
             values.closed = None;
         }
-        let blank = Value::integer(crate::integer::IntegerType::U64, 0);
+        let blank = Value::integer(lus_term::integer::IntegerType::U64, 0);
         let skip = scopes.saturating_sub(self.first_scope) as usize;
         for held in self.scope_values.iter_mut().skip(skip) {
             held.ty = blank;
@@ -1151,7 +1151,7 @@ pub fn closed_type<'r>(cx: &mut Cx<'r>, meta: MetaId) -> Result<Value<'r>, CoreE
         .filter(|(_, binder)| binder.kept || defined)
         .map(|(id, binder)| {
             let ty = cx.metas().scope_values(id).map_or(
-                Value::integer(crate::integer::IntegerType::U64, 0),
+                Value::integer(lus_term::integer::IntegerType::U64, 0),
                 |held| held.ty,
             );
             (binder.level, binder.name, ty, binder.mark)
@@ -1289,7 +1289,7 @@ pub fn solve_with_value<'r>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ids::{LevelId, Lvl};
+    use lus_term::ids::{LevelId, Lvl};
 
     #[test]
     fn a_node_of_the_tree_of_scopes_is_twenty_four_bytes() {
@@ -1299,7 +1299,7 @@ mod tests {
     }
 
     fn a_type<'r>() -> Value<'r> {
-        Value::Sort(LevelId::new(0), crate::term::SortClass::Any)
+        Value::Sort(LevelId::new(0), lus_term::term::SortClass::Any)
     }
 
     fn level_of(value: Option<&Value>) -> Option<Lvl> {

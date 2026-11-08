@@ -30,14 +30,14 @@
 //! nothing computes is not decided: a fact `NoMask` of it in scope answers.
 
 use crate::class::{Class4, Locals};
-use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, close_body, force_at};
-use crate::ids::{GlobalId, Name};
 use crate::level::LevelGraph;
-use crate::library::Known;
 use crate::objective::Part;
 use crate::value::{Args, Elim, Head, Spine, Value};
 use crate::walk::{Rules, SelfAt, Walk, argument_of};
+use lus_term::error::{CoreError, MAX_DEPTH};
+use lus_term::ids::{GlobalId, Name};
+use lus_term::library::Known;
 
 /// One thing a type reaches.
 #[derive(Clone, Debug)]

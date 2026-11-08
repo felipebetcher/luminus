@@ -14,18 +14,18 @@
 
 use crate::fixture;
 use fixture::{Fx, HERE, shift, unread};
-use lus_core::arith::certificate::{Certificate, EndAt, FactRef};
-use lus_core::arith::linear::{BigInt, Linear, Unknown};
-use lus_core::arith::problem::Problem;
-use lus_core::ids::{Class, CtorId, GlobalId, Mark, Origin, TermId};
-use lus_core::library::{Found, Known};
-use lus_core::signature::GlobalKind;
-use lus_core::store::{Evidence, Refutation};
-use lus_core::term::{SOME_VALUE, SortClass};
 use lus_elab::{DiskFiles, collect, load};
 use lus_kernel::reading::{Differs, From, Statement};
 use lus_kernel::typing::check_global;
 use lus_kernel::{Kernel, Refusal, Why};
+use lus_term::arith::certificate::{Certificate, EndAt, FactRef};
+use lus_term::arith::linear::{BigInt, Linear, Unknown};
+use lus_term::arith::problem::Problem;
+use lus_term::ids::{Class, CtorId, GlobalId, Mark, Origin, TermId};
+use lus_term::library::{Found, Known};
+use lus_term::signature::GlobalKind;
+use lus_term::store::{Evidence, Refutation};
+use lus_term::term::{SOME_VALUE, SortClass};
 use num_bigint::BigUint;
 
 /// The fixture with `natural_sum`, `truncated_difference`, `half` of the prelude, `natural` of
@@ -1905,7 +1905,7 @@ fn guarded_problem() -> Problem {
             linear_of(0, &[(0, -1), (1, 1)]),
             linear_of(-1, &[(1, -1), (2, 1)]),
         ],
-        guarded: vec![lus_core::arith::problem::Guarded {
+        guarded: vec![lus_term::arith::problem::Guarded {
             guard: linear_of(0, &[(0, -1), (1, 1)]),
             then: vec![linear_of(0, &[(0, 1), (2, -1)])],
         }],

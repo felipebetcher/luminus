@@ -30,18 +30,18 @@
 use crate::class::{Class4, Locals, class_of};
 use crate::conv::{ConvAt, ConvMode, NoSolving, convert_at};
 use crate::count;
-use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, Unfolding, eval_at, force_at, force_at_with};
-use crate::ids::{CtorId, GlobalId, Lvl, Name, Origin, TypeConId};
 use crate::integer::{Integer, integer_at};
 use crate::level::LevelGraph;
-use crate::library;
 use crate::nat::BigUint;
 use crate::quote::{QuoteMode, quote};
 use crate::region::Region;
-use crate::signature::GlobalKind;
-use crate::term::{Binder, PiClass, Unfold, Written};
 use crate::value::{Closure, Elim, Env, Head, Lazy, Spine, UnfoldHead, Value};
+use lus_term::error::{CoreError, MAX_DEPTH};
+use lus_term::ids::{CtorId, GlobalId, Lvl, Name, Origin, TypeConId};
+use lus_term::library;
+use lus_term::signature::GlobalKind;
+use lus_term::term::{Binder, PiClass, Unfold, Written};
 
 /// The most cells one list is read as.
 const MAX_CELLS: usize = 1 << 16;
@@ -1255,10 +1255,10 @@ impl<'r> Read<'_, 'r> {
                 Binder::new(name, tail, Written::None, false),
             ];
             let telescope = self.cx.store_mut().add_telescope(&binders);
-            let term = self
-                .cx
-                .store_mut()
-                .add(crate::term::Term::TupleTy(telescope, None), Origin::CHECKER);
+            let term = self.cx.store_mut().add(
+                lus_term::term::Term::TupleTy(telescope, None),
+                Origin::CHECKER,
+            );
             let link = Value::TupleTy(
                 Closure {
                     env: identity,

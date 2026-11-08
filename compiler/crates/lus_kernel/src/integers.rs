@@ -19,10 +19,10 @@
 //! is held against the functions of `Natural` and of `Integer` that the library
 //! states each operation with.
 
-use lus_core::ids::{CtorId, GlobalId};
-use lus_core::integer::{IntegerType, Named, Operation, Sign, Width};
-use lus_core::library::Known;
-use lus_core::store::Terms;
+use lus_term::ids::{CtorId, GlobalId};
+use lus_term::integer::{IntegerType, Named, Operation, Sign, Width};
+use lus_term::library::Known;
+use lus_term::store::Terms;
 use num_bigint::{BigInt, BigUint};
 
 use crate::eval::{self, whnf};
@@ -38,7 +38,7 @@ use crate::{Kernel, Refusal};
 ///
 /// # Mirrors
 ///
-/// [`lus_core::integer::literal_of`], an integer literal read as its type and
+/// `lus_core::integer::literal_of`, an integer literal read as its type and
 /// its bits (`lang.md` 2.11). The core reads a value already forced.
 ///
 /// # Called by
@@ -108,7 +108,7 @@ fn bits_in(ty: IntegerType, number: i128) -> Option<u64> {
 ///
 /// # Mirrors
 ///
-/// [`lus_core::integer::IntegerType::number_of`], the number the bits of a
+/// [`lus_term::integer::IntegerType::number_of`], the number the bits of a
 /// literal spell (`lang.md` 2.11).
 pub fn number(ty: IntegerType, bits: u64) -> BigInt {
     BigInt::from(value_of(ty, bits))
@@ -209,7 +209,7 @@ fn plain_ctor<S: Terms>(
 ///
 /// # Mirrors
 ///
-/// [`lus_core::integer::width_at`], a key read as a width (`lang.md` 2.11).
+/// `lus_core::integer::width_at`, a key read as a width (`lang.md` 2.11).
 ///
 /// # Called by
 ///
@@ -260,7 +260,7 @@ pub(crate) fn keys_type<S: Terms>(
 ///
 /// # Mirrors
 ///
-/// [`lus_core::integer::IntegerType::bits_of`], the bits of a number in a type
+/// [`lus_term::integer::IntegerType::bits_of`], the bits of a number in a type
 /// that holds it (`lang.md` 2.11).
 ///
 /// # Called by
@@ -278,7 +278,7 @@ fn keys_of<S: Terms>(
     sign: &Value,
     width: &Value,
 ) -> Result<bool, Refusal> {
-    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
+    let builtins = lus_term::signature::Signature::builtins(kernel.signature);
     let wanted_sign = match ty.sign {
         Sign::Unsigned => builtins.ctor(Known::FixedIntegersSignUnsigned),
         Sign::Signed => builtins.ctor(Known::FixedIntegersSignSigned),
@@ -380,7 +380,7 @@ fn computed(operation: Operation, ty: IntegerType, a: i128, b: i128) -> Option<u
 ///
 /// # Mirrors
 ///
-/// [`lus_core::eval::owes_what_fails`], whether the literals break what an
+/// `lus_core::eval::owes_what_fails`, whether the literals break what an
 /// operation owes (`lang.md` 2.12).
 ///
 /// # Called by
@@ -861,7 +861,7 @@ fn named_results(named: Named, ty: IntegerType, values: &[i128]) -> Option<Vec<u
 ///
 /// # Mirrors
 ///
-/// [`lus_core::integer::sign_at`], a key read as a sign (`lang.md` 2.11).
+/// `lus_core::integer::sign_at`, a key read as a sign (`lang.md` 2.11).
 ///
 /// # Called by
 ///
@@ -871,7 +871,7 @@ pub fn sign_of<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     value: &Value,
 ) -> Result<Option<Sign>, Refusal> {
-    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
+    let builtins = lus_term::signature::Signature::builtins(kernel.signature);
     let value = whnf(kernel, value)?;
     let ValueKind::Ctor(id, args, ..) = value.kind() else {
         return Ok(None);

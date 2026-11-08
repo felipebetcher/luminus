@@ -27,7 +27,7 @@ of our own where one exists, and a module with unsafe is run under Miri
 | No SMT solver | `lang.md` 3.1 promises a proof or a counterexample. A writer cannot tell a wrong proof from a solver that gave up. |
 | A search is not trusted; what it finds is checked | The arithmetic search gives a certificate, the equality search a term, the steps on contents a chain of lemmas of the prelude. The searches are a crate of their own, `lus_decide`; the checker of certificates is `lus_core::arith::certificate`, and the kernel has one of its own. |
 | The arithmetic search is the Omega test with both shadows, and Fourier-Motzkin for rational unknowns | `lang.md` 3.1 promises two outcomes, with atoms that have no upper bound, such as `length(items)`. Omega is complete there. The certificate does not name the search, so the search can be replaced. |
-| The checker knows the library by name | `Natural`, `Equal`, `Pointer`, `Access` and the rest are definitions of `std/`. `lus_core::library` is the one table of the 364 names of `std/` the compiler knows; the elaborator fills `Builtins` from it as the library defines each, and a rule whose name is not set does not fire. |
+| The checker knows the library by name | `Natural`, `Equal`, `Pointer`, `Access` and the rest are definitions of `std/`. `lus_term::library` is the one table of the 364 names of `std/` the compiler knows; the elaborator fills `Builtins` from it as the library defines each, and a rule whose name is not set does not fire. |
 | Same input, same output | Every limit is a count, never a time. The one clock is the time `lus run` gives the program it starts, a year. Diagnostics are ordered by module and position (section 5). |
 | Targets: macOS arm64 and Linux x86-64 | One of each instruction set and of each C ABI. `musttail` works on both. A build for the other target stops at the object file. |
 | Crates from outside: `num-bigint`, `libc` on 64-bit Linux and macOS, `blake3`, `rusqlite` with SQLite bundled, and in tests `serde_json` and `libtest-mimic` | The snapshot helper, the two outputs of a diagnostic and the argument parser are each a page, which is less than the cost of a dependency whose interface moves. No parser generator, no SMT binding, no e-graph library. `blake3` hashes what the cache of checking is keyed by: at 256 bits no collision is found by chance or by search, and it is several times faster than SHA-256 on a CPU without the SHA extensions. `rusqlite` holds the store of that cache (`lus_cache`). Every process of the machine shares one store: in WAL mode a reader never waits, and a writer writes one module at a time in a short transaction, which a crash rolls back whole. A file per entry reads a blob a few microseconds sooner, which over the few thousand rows of a run is nothing, and leaves no transaction: a module's entries would appear one by one, and a crash would leave part of them. SQLite is bundled so that every platform runs the same one. `libc` declares the calls that reserve and map the address space of the regions (`lus_core::region`), whose flags differ by system and architecture. |
@@ -36,58 +36,89 @@ of our own where one exists, and a module with unsafe is run under Miri
 
 Each crate is in `compiler/crates/`. The dependencies say who may know what.
 
+```
+                lus_term            the data of the core; judges nothing
+               /        \
+      lus_kernel        lus_core    checks | the checker's logic over the data
+                       /        \
+              lus_decide        lus_backend
+                   |
+               lus_elab
+                   |
+               lus_cli              the command
+```
+
+A crate depends on the crates above it that a line joins it to, and on
+those the table adds: `lus_term` on `lus_image` and `num-bigint`,
+`lus_core` on `lus_syntax`, `lus_elab` on `lus_cache`. One line is not
+drawn because it goes away: `lus_kernel` depends on `lus_decide` until the
+checker writes the certificate that the kernel asks `lus_decide` for today
+(below).
+
 | Crate | What it is for | Depends on |
 |---|---|---|
 | `lus_diag` | Spans, the source map, the diagnostic, its text and JSON forms, the table of error codes | nothing |
 | `lus_syntax` | The interner, the lexer and its tokens, the AST and its printer, the scopes of the names a node binds, the parser | `lus_diag` |
-| `lus_core` | The core: terms, the store, the signature, values, evaluation, quoting, conversion, metavariables and their replacement (`zonk`), index unification, levels, classes, the layout of a type, the judgments on a type and the builders of their proofs, the strict evaluator, the translation of arithmetic and the checker of certificates, the table of the names of the library (`library`), the children of a term (`children`), the components of a graph (`components`), and the passes over the core (`check/`) | `num-bigint` |
-| `lus_decide` | The searches behind a decided hole: Omega (`omega`), Fourier-Motzkin (`fourier`), counterexamples (`model`), congruence closure (`closure`) and its proof terms (`proof`), the steps on contents (`contents`), `Full` (`full`), and the casts and functions of `congruence` it builds, closed over what they would capture (`closed`) | `lus_core`, `num-bigint` |
-| `lus_elab` | The module graph, the top-level names and the elaborator: source to core. It drives the passes and makes every diagnostic of the checker, and keeps and takes what it made (section 3.10) | `lus_core`, `lus_decide`, `lus_diag`, `lus_syntax`, `lus_cache`, `lus_image`; `lus_testkit` under the feature `testing`, which opens files in memory to the tests of other crates |
-| `lus_kernel` | The second checker over the core | `lus_core`, `lus_decide`, `num-bigint` |
+| `lus_term` | The data of the core: ids, terms, the store and its readers (`Terms`, `StoreCopy`), the signature with `Builtins` and what it holds (the level scheme, the formula of a class, the index of the rules of computation), the table of the names of the library (`library`), the children of a term (`children`), what a read notes (`read_set`), the tables the passes fill (`check::CheckInfo`, `check::Kind`), the formats of a problem and a certificate of 3.1 (`arith`), and the names of the integer and float types and operations. It evaluates nothing and searches nothing | `lus_image`, `num-bigint`, `hashbrown` |
+| `lus_core` | The checker's logic over the core: values, evaluation, quoting, conversion, metavariables and their replacement (`zonk`), index unification, levels, classes, the layout of a type, the judgments on a type and the builders of their proofs, the strict evaluator, the translation of arithmetic and the checker of certificates, a node built again over new children (`rebuild`), the functions an operator stands for (`operators`), the components of a graph (`components`), and the passes over the core (`check/`) | `lus_term`, `lus_syntax`, `num-bigint` |
+| `lus_decide` | The searches behind a decided hole: Omega (`omega`), Fourier-Motzkin (`fourier`), counterexamples (`model`), congruence closure (`closure`) and its proof terms (`proof`), the steps on contents (`contents`), `Full` (`full`), and the casts and functions of `congruence` it builds, closed over what they would capture (`closed`) | `lus_core`, `lus_term`, `num-bigint` |
+| `lus_elab` | The module graph, the top-level names and the elaborator: source to core. It drives the passes and makes every diagnostic of the checker, and keeps and takes what it made (section 3.10) | `lus_core`, `lus_term`, `lus_decide`, `lus_diag`, `lus_syntax`, `lus_cache`, `lus_image`; `lus_testkit` under the feature `testing`, which opens files in memory to the tests of other crates |
+| `lus_kernel` | The second checker over the core | `lus_term`, `lus_image`, `num-bigint`, `lus_decide` |
 | `lus_image` | The bytes of a state of the checker, written and read back by field, and the hash of a content: BLAKE3 at 256 bits, with a context for each kind of thing hashed | `blake3`, `num-bigint` |
 | `lus_cache` | The store of the cache of checking: rows of bytes under a key, pieces by the hash of their bytes, what is known of the files of a worktree, the locks of work in progress and the GC, in one SQLite file per compiler that every process of the machine shares. It knows bytes and hashes, never terms. An error of SQLite is a miss or a dropped write, never a failure of the run | `lus_image`, `rusqlite` |
-| `lus_backend` | The lowering, the runtime IR, the layout, the C ABI, LLVM IR and the `clang` driver | `lus_core` |
+| `lus_backend` | The lowering, the runtime IR, the layout, the C ABI, LLVM IR and the `clang` driver | `lus_core`, `lus_term` |
 | `lus_cli` | The command `lus` | every crate above but `lus_decide` |
 | `lus_testkit` | Snapshot files, the `//~` markers of a failing file, the path of the repository, files in memory, a thread with a large stack, and the programs of the differential test | nothing |
 
-`lus_core` knows no span and no file. Every term has an origin number, and
-`lus_elab` maps an origin to a place. So the core, the kernel and the backend
-answer with data, and `lus_elab` and `lus_cli` make the diagnostics.
+`lus_term` and `lus_core` know no span and no file. Every term has an
+origin number, and `lus_elab` maps an origin to a place. So the core, the
+kernel and the backend answer with data, and `lus_elab` and `lus_cli` make
+the diagnostics.
 
-**The rule that keeps `lus_kernel` apart from `lus_core`.** The kernel checks
-again what the checker accepted. It is written from `lang.md`, not from the
-pass of `lus_core` it mirrors. Two implementations of one rule agree by
-accident only when both are right, and that holds only while the second is
-not a copy of the first.
+**The kernel depends only on the data.** `lus_kernel` depends on
+`lus_term` and on no crate that judges, so it calls nothing above it, and
+any crate may call it. The one exception today is `lus_decide`, below.
+Cargo holds this: a crate cannot name what it does
+not depend on, and `lus_kernel/tests/lus_kernel/dependencies.rs` fails when
+the kernel or `lus_term` gains a dependency outside its list. A function
+of `lus_term` that the checker and the kernel both call is kernel code in
+effect, so `lus_term` holds data and the readers of data only.
 
-The kernel shares data definitions with `lus_core` and nothing that judges:
+The kernel shares all of `lus_term` and nothing else of the checker:
 
 - `ids`, `term` (`Term`, `Form`, `Binder`, `MatchData`, `BranchData`,
   `FixKind`, `Unfold`, `Written`, `PiClass`, `SortClass`), `store::TermStore`
-  with `Evidence`, `signature::Signature` with `Builtins`, and `GlobalKind`;
+  with `Evidence`, `signature::Signature` with `Builtins`, `GlobalKind`,
+  `GlobalDecl`, `TypeConDecl`, and the level scheme `instance::Scheme`;
 - `store::Terms`, what a reader reads of a store, which the kernel is
   generic over: the `TermStore` a run built, or the `StoreCopy` its thread
   holds (section 3.5), each read by its own code;
 - `check::CheckInfo` and `check::Kind`, the tables of the passes, which it
   checks entry by entry;
 - `children::children`, the children of a term with the binders they stand
-  under, and `library::Known`, the names of the library;
+  under, `read_set`, what a read notes for the cache, and
+  `library::Known` with `Found`, the names of the library;
 - the format of a problem and of a certificate: `arith::problem`,
   `arith::linear`, `arith::rational`, `arith::certificate`;
-- the names of the integer types and operations: `integer::IntegerType`,
-  `Sign`, `Width`, `Operation`.
+- the names of the integer and float types and operations:
+  `integer::IntegerType`, `Sign`, `Width`, `Operation`, `Named`,
+  `float::Precision`, `FloatOp`;
+- `error::MAX_DEPTH`, the depth past which a walk stops.
 
 It does not read `lus_core`'s values, evaluation, conversion, quoting,
 metavariables, level graph, class computation, index unification, strict
 evaluator, translation of arithmetic, checker of certificates, layout,
-`depth`, `objective`, or any pass of `check/`. It has its own of each. It
+`depth`, `objective`, or any pass of `check/`. It has its own of each,
+written from `lang.md` and not from the pass of `lus_core` it mirrors. It
 has no rule for `Filled`, `NoSize`, `Valid` or `Kept`: those are
 definitions of the library, and a proof of one is a term it types.
 
 From `lus_decide` it calls one function, `omega::decide`. Where a rule gives
 a goal to the arithmetic of 3.1 and no hole stands for it, the search
 proposes a certificate and the kernel's own checker of certificates runs it.
-The search is not trusted there either.
+The search is not trusted there either. This is the one dependency on a
+crate above the data, and it goes when the checker writes that certificate
+for the kernel to check.
 
 ## 3. The path of a program
 
@@ -616,17 +647,19 @@ and `NoMask` read the formation of a type through one walk
 `valid` and `valid_proof` decide `Valid` and `Kept` and write their proofs,
 and `filled` writes the proofs of `Filled` (`lang.md` 3.1, 3.5).
 
-`CheckInfo` holds seven tables: the class of each `Let` and of each loop
-state, the kind of each definition, what may not end, which definitions are
-records that hold what may not end, the positive parameters of each type
-former, and what each function refuses of the orders it gives, at each
-value of its keys. The two tables of what may not end are filled together,
+`CheckInfo` holds the tables of the passes: the class of each `Let` and of
+each loop state, the kind of each definition, what may not end, which
+definitions are records that hold what may not end, which fields of a
+constructor only code that runs calls, and the positive parameters of each
+type former. The two tables of what may not end are filled together,
 in one least fixpoint over each cycle, so no depth bounds how far a record
 is read. The kernel checks the kinds, both tables of what may not end and
 the positive parameters against its own reading, and
 the backend reads the kinds and what may not end. The classes are printed
-in the core that `lus dump` shows; the orders are read again by `order`
-alone, so that a function is walked once per values. The table of actions
+in the core that `lus dump` shows. What each function refuses of the
+orders it gives, at each value of its keys, is read by `order` alone, so it
+is no table of `CheckInfo`: the elaborator keeps it beside it, so that a
+function is walked once per values. The table of actions
 is kept in the signature, since evaluation reads it: a call of an action is
 no term and never unfolds. The kernel checks it too.
 
@@ -1133,7 +1166,7 @@ and a build of other sources never meets what another kept.
 | The passes over a piece of a module, as a record | the prefix of its module, its ranges of globals and type formers, and whether the passes run over a part; and the groups of the whole module, under the sum of the bytes of the module's record and whether the passes run over parts | as for the record of a module: the groups of the globals are those the record keeps, with no edge read, and a group whose members were taken from the entries the record names takes the passes of those entries with no read checked. A module made from its record has the bodies that record's run had, so a piece of it takes the groups of the module that fall in it, with no edge read, and checks the reads of the passes of each: no group spans two pieces, since a cycle goes through a forward declaration and a piece waits for its definition |
 | The verdicts of a module, as a record | the prefix of the module; for the kernel run over the whole at the end, the prefix of the last module and the count of globals | as for the record of a module: a piece sent to the kernel's thread is offered each verdict whose globals all fall in it, under the binding the record keeps, with no read checked, and a global the record has no verdict for is offered one whose reads hold. The run cuts a module into pieces as the store grows, which taking a statement and elaborating it make differ, so the record is of the whole module and not of a piece |
 
-A read is noted where it is made (`lus_core::read_set`): the declaration,
+A read is noted where it is made (`lus_term::read_set`): the declaration,
 the body or whether there is a body of a global, a type former, a
 constructor, a name looked up and what it reached, a name of the table of
 builtins and each part of that table, a table of the signature, what
@@ -1295,7 +1328,7 @@ tokens are declarations of the library: `Access`, `Allocation` and `Shell` of
 `effects.lus`, and the rest. `Frozen` of `memory.lus` is a fact, held at
 `ghost` and copied as any fact is. The frame mark of a cell is the core form
 `Frame`. The checker reads them by the ids the library table gives
-(`lus_core::library`), held in `lus_core::signature::Builtins`.
+(`lus_term::library`), held in `lus_term::signature::Builtins`.
 
 **The tokens in scope** (`lus_elab::tokens`). A token is found as a path,
 a local and the fields after it; a record is its fields, read 16 deep. The
@@ -1541,7 +1574,7 @@ program. Section 6 lists every limit with what meeting it gives.
 
 | Code | When |
 |---|---|
-| LUS9002 | A limit that decides nothing of the program: a term deeper than 10,000 (`lus_core::error::MAX_DEPTH`), or a definition whose checking evaluates more than 10,000,000 calls; a goal of 3.1 not proved where a limit of what the hole reads cut its reading, which shows no counterexample; a request for a token not answered within the 64 moves of a statement, with the error it would be with no move and a note that says the limit was met; a request whose comparison with a token in scope went past one of these limits, with the error it would be and a note that names the limit; a limit of the kernel (section 3.5), at the definition; in the lowering, types nested more than 256 deep by value |
+| LUS9002 | A limit that decides nothing of the program: a term deeper than 10,000 (`lus_term::error::MAX_DEPTH`), or a definition whose checking evaluates more than 10,000,000 calls; a goal of 3.1 not proved where a limit of what the hole reads cut its reading, which shows no counterexample; a request for a token not answered within the 64 moves of a statement, with the error it would be with no move and a note that says the limit was met; a request whose comparison with a token in scope went past one of these limits, with the error it would be and a note that names the limit; a limit of the kernel (section 3.5), at the definition; in the lowering, types nested more than 256 deep by value |
 | LUS9003 | The compiler found its own data wrong: a malformed term or id; a site of the elaborator that no source reaches; a search whose certificate the checker refused, whose model is no solution, or whose work passed its budget (section 6); a type the checker and the backend lay out apart; an erased binder read where a generic body runs |
 | LUS9005 | A `constant` that ran more than 10,000,000 steps, nested more than 2,000 deep on the machine stack (a call not in tail position, an argument, a scrutinee; a tail call does not count), or held more than 2^24 cells and elements (`lus_core::strict`) |
 | LUS9006 | A read that needs more than eight splits on two indices; a request whose address is stuck on more than eight scrutinees; a request nested in a ninth build; a fact of two tokens the checker could not state in front of a statement |
@@ -1555,7 +1588,7 @@ a rule of the language.
 |---|---|---|---|
 | Nesting in the parser | 256 levels | `lus_syntax::parser::MAX_DEPTH` | LUS0007, and the statement is given up |
 | Size of a source file | 2^32 - 1 bytes, since a span is a `u32` (`lus_diag::span`) | `lus_elab::files::MAX_BYTES` | the file is not read: "too large: a source file is at most 4294967295 bytes" |
-| Depth of evaluation, conversion, typing, a pass and a certificate | 10,000 | `lus_core::error::MAX_DEPTH` | LUS9002 |
+| Depth of evaluation, conversion, typing, a pass and a certificate | 10,000 | `lus_term::error::MAX_DEPTH` | LUS9002 |
 | Calls evaluated while one definition is checked | 10,000,000 | `lus_elab::ctx` | LUS9002 |
 | Values of the checker alive at once, in the regions of the definitions open | 16 GiB of address space on 64-bit Linux and macOS, 1 GiB of memory elsewhere | `lus_core::region::CAGE` | the compiler stops with an internal error |
 | Steps of one `constant` | 10,000,000 | `lus_core::strict` | LUS9005 |
@@ -1573,7 +1606,7 @@ a rule of the language.
 | Moves nested in one mend of an array | 64 | `lus_elab::moves` | the same, with a note that names this limit |
 | Types nested by value: an array in an array, a variant in a variant, a record in a record | 256 | `lus_backend::rir::MOST_NESTING`, which the lowering, the builder and verifier of the runtime IR and the emitter share | LUS9002, where the lowering meets it |
 | Leaves of one struct, and of a value outside a cell | 4,096 | `lus_backend::rir` | an array past it, or a type of several constructors that holds one, or a record whose fields have more, or a type of several constructors whose constructors hold more scalars together, the tag counted, is held in a slot of the frame, or in static data for a constant |
-| Depth of the lowering's walk over a term | 10,000 | `lus_backend::lower`, by `lus_core::error::MAX_DEPTH` | LUS9002 |
+| Depth of the lowering's walk over a term | 10,000 | `lus_backend::lower`, by `lus_term::error::MAX_DEPTH` | LUS9002 |
 | Leaves of one type held against the kernel's layout | 4,096 | `lus_cli::layouts` | a longer array is held by its size, its alignment and its first leaves |
 | Formers open in one walk over the formation of a type, and formers it reads in all | 256 and 10,000 | `lus_core::walk` | LUS9002; where a field is asked whether it stores a mask, a reach that does not end is no mention |
 | Depth of one reading of a layout | 10,000 | `lus_core::layout` | the type has no layout there, and `layout` is stuck |

@@ -21,6 +21,7 @@ lus_elab = { workspace = true }
 lus_image = { workspace = true }
 lus_kernel = { workspace = true }
 lus_syntax = { workspace = true }
+lus_term = { workspace = true }
 
 # The checker makes tens of millions of short-lived allocations per run.
 # jemalloc serves them with fewer instructions than the system allocator

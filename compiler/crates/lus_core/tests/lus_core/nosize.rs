@@ -11,17 +11,17 @@
 use lus_core::check::nosize::{
     NoSize, SizeReason, SizedField, UnifyingCtors, covers, is_hypothesis, no_size, no_size_at,
 };
-use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::{Cx, apply, eval};
-use lus_core::ids::{Class, CtorId, GlobalId, Lvl, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
-use lus_core::library::{Found, Known};
 use lus_core::meta::MetaMode;
 use lus_core::region::Region;
-use lus_core::signature::GlobalKind;
-use lus_core::term::{Binder, SortClass, Term, Unfold, Written};
 use lus_core::testing::{Builder, Memory, Prelude};
 use lus_core::value::{Env, Head, Spine, Value};
+use lus_term::error::{CoreError, MAX_DEPTH};
+use lus_term::ids::{Class, CtorId, GlobalId, Lvl, Origin, TermId, TypeConId};
+use lus_term::library::{Found, Known};
+use lus_term::signature::GlobalKind;
+use lus_term::term::{Binder, SortClass, Term, Unfold, Written};
 
 // ---- helpers ----------------------------------------------------------------
 

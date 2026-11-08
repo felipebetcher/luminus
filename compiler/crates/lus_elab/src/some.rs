@@ -21,12 +21,12 @@
 //! through to the value, and a parameter left out is reached by its name.
 
 use lus_core::class::Class4;
-use lus_core::error::CoreError;
 use lus_core::eval::{Unfolding, force_at_with};
-use lus_core::ids::{Mark, Name, Origin, TelescopeId, TermId, TypeConId};
-use lus_core::term::{Binder, Role, SOME_VALUE, SortClass, Term, Written};
 use lus_core::value::{Closure, Elim, Env, Head, Value};
 use lus_syntax::ast::{Arg, ExprId, Ident, Range};
+use lus_term::error::CoreError;
+use lus_term::ids::{Mark, Name, Origin, TelescopeId, TermId, TypeConId};
+use lus_term::term::{Binder, Role, SOME_VALUE, SortClass, Term, Written};
 
 use crate::call::{Binders, Call, match_leaving_out};
 use crate::ctx::{Ctx, ErasedAs};
@@ -111,7 +111,7 @@ pub fn left_out<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Vec<Name>> {
 /// The type of the value of a some-type, with a stand-in for each
 /// parameter left out: what its former is read off.
 fn value_type<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<Value<'r>>> {
-    let stand_in = Value::var(lus_core::ids::Lvl(u32::MAX));
+    let stand_in = Value::var(lus_term::ids::Lvl(u32::MAX));
     match inner(ctx, ty, &stand_in)? {
         Some(found) => Ok(Some(ctx.force(&found.ty)?)),
         None => Ok(None),
@@ -546,7 +546,7 @@ fn former_text<'r>(
         let at = u32::try_from(at).unwrap_or(u32::MAX);
         env = env.push(
             ctx.cx().region(),
-            Value::var(lus_core::ids::Lvl(depth.saturating_add(at))),
+            Value::var(lus_term::ids::Lvl(depth.saturating_add(at))),
         );
     }
     let value = ctx.eval_in(&env, last.ty)?;

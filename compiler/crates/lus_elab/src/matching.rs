@@ -24,25 +24,25 @@ use std::collections::VecDeque;
 
 use lus_core::check::typing::{Locals, type_of};
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert_at};
-use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::{Unfolding, eval, force, force_at_with, see_through_local};
-use lus_core::ids::{
-    CtorId, GlobalId, Ix, Lvl, Mark, MatchId, MetaId, Name, Origin, TelescopeId, TermId, TypeConId,
-};
 use lus_core::index_unify::{Equation, Indices, unify_indices};
 use lus_core::level::LevelGraph;
-use lus_core::library::Known;
 use lus_core::quote::{QuoteMode, quote};
-use lus_core::signature::GlobalKind;
-use lus_core::term::{
-    Binder, BranchData, FixData, LetData, MatchData, Range as TermRange, Role, Term, Written,
-};
 use lus_core::value::{Closure, Env, Head, Lazy, UnfoldHead, Value};
 use lus_core::zonk::has_unsolved_meta;
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::{Loc, Span};
 use lus_syntax::ast::{Branch, ExprId, FieldPat, Ident, Pat, PatId, Range};
+use lus_term::error::{CoreError, MAX_DEPTH};
+use lus_term::ids::{
+    CtorId, GlobalId, Ix, Lvl, Mark, MatchId, MetaId, Name, Origin, TelescopeId, TermId, TypeConId,
+};
+use lus_term::library::Known;
+use lus_term::signature::GlobalKind;
+use lus_term::term::{
+    Binder, BranchData, FixData, LetData, MatchData, Range as TermRange, Role, Term, Written,
+};
 
 use crate::closest::closest;
 use crate::ctx::{Ctx, Opened as CtxOpened, OpenedField};
@@ -934,7 +934,7 @@ fn abstract_match<'r>(
     let mut branches = Vec::with_capacity(written.len());
     for branch in written {
         let fields =
-            lus_core::children::branch_fields(ctx.cx().store(), ctx.cx().signature(), &branch)?;
+            lus_term::children::branch_fields(ctx.cx().store(), ctx.cx().signature(), &branch)?;
         let (hypotheses, bound, one) = abstract_telescope(
             ctx,
             branch.hypotheses,
@@ -1468,7 +1468,7 @@ fn inductive<'r>(
             let at_term = ctx.quote(&placed.at)?;
             let (access, _, _) =
                 crate::tokens::at_path(ctx, placed.token.root, &placed.token.steps, at)?;
-            Some(lus_core::term::InPlace {
+            Some(lus_term::term::InPlace {
                 at: at_term,
                 access,
             })
@@ -1682,7 +1682,7 @@ fn as_cast<'r>(
     // The proof the cast is along has no level of its own: `congruence` at a
     // sort would put every motive below one level (`lang.md` 1.4).
     let equal = ctx.cx_mut().store_mut().add_ap(
-        lus_core::term::ApData {
+        lus_term::term::ApData {
             family,
             left: from_side,
             right: to_side,
@@ -1706,7 +1706,7 @@ fn as_cast<'r>(
     let from = at_side(ctx, from_side);
     let to = at_side(ctx, to_side);
     let cast = ctx.cx_mut().store_mut().add_cast(
-        lus_core::term::CastData {
+        lus_term::term::CastData {
             from,
             to,
             eq: equal,
@@ -1739,7 +1739,7 @@ fn names_level<'r>(
         Term::Decided(_) => return Ok(false),
         _ => {}
     }
-    let children = lus_core::children::children(ctx.cx().store(), ctx.cx().signature(), node)?;
+    let children = lus_term::children::children(ctx.cx().store(), ctx.cx().signature(), node)?;
     for child in children {
         let under = Lvl(depth.0.saturating_add(child.binders));
         if names_level(ctx, child.term, under, level, rec.saturating_add(1))? {
@@ -3013,7 +3013,7 @@ fn stated_in_branch<'r>(
         ctx,
         name,
         ty_term,
-        lus_core::term::Written::None,
+        lus_term::term::Written::None,
         cast,
         rest?,
         origin,

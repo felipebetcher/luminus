@@ -7,8 +7,8 @@
 //! value in the program. A `Prophecy` is objective (`lang.md` 3.8), and an
 //! access whose content holds one is not split by part (`lang.md` 3.7).
 
-use lus_core::ids::GlobalId;
 use lus_elab::{DiskFiles, Files, ReadError, collect, load, passes, top};
+use lus_term::ids::GlobalId;
 use lus_testkit::{repo_root, with_big_stack};
 
 /// The path the program of a test is read at.
@@ -92,7 +92,7 @@ fn run(text: &str) -> Out {
         assert!(!own.is_empty(), "the program declares nothing");
         let ctx = run.ctx();
         let cx = ctx.cx();
-        let is_some_value = |name| ctx.text_of(name) == lus_core::term::SOME_VALUE;
+        let is_some_value = |name| ctx.text_of(name) == lus_term::term::SOME_VALUE;
         // Each definition named `main` is the `main` of its program
         // (`lang.md` 4.2).
         let mains: Vec<GlobalId> = run

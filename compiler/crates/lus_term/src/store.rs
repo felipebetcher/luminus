@@ -18,7 +18,7 @@ mod summary;
 pub use compact::Tail;
 use summary::Summary;
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -30,7 +30,7 @@ use crate::arith::problem::Problem;
 use crate::count;
 use crate::ids::{CertificateId, DecidedId, FixId, FormId, LetId, MatchId, Name, NatId, Origin};
 use crate::ids::{IdMap, IdSet, StrId, TelescopeId, TermId};
-use crate::strict::Reads;
+
 use crate::term::{
     Binder, BranchData, DecidedData, FixData, Form, LetData, MatchData, Range, Term,
 };
@@ -169,7 +169,7 @@ pub struct StoreStamp {
 ///
 /// # Called by
 ///
-/// [`crate::eval::Cx`], `lus_elab::ctx::Ctx`.
+/// `lus_core::eval::Cx`, `lus_elab::ctx::Ctx`.
 #[derive(Clone, Default)]
 pub struct TermStore {
     /// The nodes. `TermId` indexes this.
@@ -231,7 +231,7 @@ pub struct TermStore {
     /// of many others is zonked once.
     zonked: IdMap<DecidedId, (u64, DecidedId)>,
     /// What each `match` reads of the environment it waits with, as
-    /// [`crate::strict::match_reads`] finds it in its terms. Those
+    /// `lus_core::strict::match_reads` finds it in its terms. Those
     /// terms stay as they are until a node is overwritten or the store goes
     /// back, which empties this, so a `match` that conversion meets many
     /// times is read once.
@@ -254,6 +254,20 @@ pub struct TermStore {
     /// after it.
     cuts: VecDeque<(u64, StoreMark)>,
 }
+
+/// How a stuck `match` reads one entry of the environment it waits with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Read {
+    /// Somewhere as a whole value.
+    Whole,
+    /// Only through fields: each path is the fields taken from the entry
+    /// outward, as `state.book` takes `book` of `state`.
+    Fields(BTreeSet<Vec<(u32, Name)>>),
+}
+
+/// What a stuck `match` reads of the environment it waits with, by the
+/// index of each entry there.
+pub type Reads = BTreeMap<u32, Read>;
 
 /// The table of what each `match` reads. It is read through a shared
 /// store, so it sits behind a lock, and a store shared among threads still
@@ -586,8 +600,8 @@ impl TermStore {
     ///
     /// # Called by
     ///
-    /// [`crate::zonk::zonk_telescope_at`], `crate::quote::Write::telescope`,
-    /// `crate::children::telescope_with`.
+    /// `lus_core::zonk::zonk_telescope_at`, `lus_core::quote::Write::telescope`,
+    /// `lus_core::rebuild::telescope_with`.
     pub fn add_telescope(&mut self, binders: &[Binder]) -> TelescopeId {
         let range = append(&mut self.binders, binders);
         let id = TelescopeId::new(count(self.telescopes.len()));
@@ -896,7 +910,7 @@ impl TermStore {
     }
 
     /// What a decided hole was zonked to under the solutions as they stand
-    /// at `changes` (see [`crate::meta::MetaStore::changes`]).
+    /// at `changes` (see `lus_core::meta::MetaStore::changes`).
     ///
     /// # Cost
     ///
@@ -920,7 +934,7 @@ impl TermStore {
     ///
     /// Takes the lock of the table and clones one `Arc`: constant time, and it
     /// copies none of the names.
-    pub(crate) fn match_reads(&self, id: MatchId) -> Option<Arc<Reads>> {
+    pub fn match_reads(&self, id: MatchId) -> Option<Arc<Reads>> {
         self.named.table().get(&id).cloned()
     }
 
@@ -929,7 +943,7 @@ impl TermStore {
     /// # Cost
     ///
     /// Takes the lock of the table and inserts one entry: constant time, expected.
-    pub(crate) fn keep_match_reads(&self, id: MatchId, reads: Arc<Reads>) {
+    pub fn keep_match_reads(&self, id: MatchId, reads: Arc<Reads>) {
         self.named.table().insert(id, reads);
     }
 

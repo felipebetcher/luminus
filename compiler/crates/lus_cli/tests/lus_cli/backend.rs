@@ -15,8 +15,8 @@ use lus_backend::layout::Target;
 use lus_backend::llvm::{EmitOptions, emit_for};
 use lus_backend::lower::{Entries, Exported, lower_entries};
 use lus_backend::rir::Program;
-use lus_core::ids::{GlobalId, Name};
 use lus_elab::{DiskFiles, collect, elaborate, load};
+use lus_term::ids::{GlobalId, Name};
 use lus_testkit::{repo_root, with_big_stack};
 
 /// The time the program gets before it is killed.

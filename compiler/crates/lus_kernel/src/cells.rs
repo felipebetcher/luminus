@@ -3,11 +3,11 @@
 //! against an array; and, in an erased position, a list of contents that
 //! stands for an array once its length is decided.
 
-use lus_core::check::Kind;
-use lus_core::ids::{GlobalId, Origin, TermId};
-use lus_core::library::Known;
-use lus_core::store::Terms;
-use lus_core::term::{SortClass, Term};
+use lus_term::check::Kind;
+use lus_term::ids::{GlobalId, Origin, TermId};
+use lus_term::library::Known;
+use lus_term::store::Terms;
+use lus_term::term::{SortClass, Term};
 
 use crate::class::{self, Class4};
 use crate::conv::conv;
@@ -297,7 +297,7 @@ fn named_cast<S: Terms>(
     cx: &Context,
     value: &Value,
 ) -> Result<Option<Value>, Refusal> {
-    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
+    let builtins = lus_term::signature::Signature::builtins(kernel.signature);
     let cast = builtins.global(Known::PreludeCast);
     if cast.is_none() {
         return Ok(None);
@@ -350,7 +350,7 @@ enum Types<'t> {
 fn named_fields<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
-    binders: &[lus_core::term::Binder],
+    binders: &[lus_term::term::Binder],
     types: Types<'_>,
     values: &[Value],
 ) -> Result<Option<Vec<Value>>, Refusal> {
@@ -380,7 +380,7 @@ fn named_cells<S: Terms>(
     value: &Value,
     elem: &Value,
 ) -> Result<Option<Value>, Refusal> {
-    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
+    let builtins = lus_term::signature::Signature::builtins(kernel.signature);
     let (Some(contents), Some(replicate), Some(content), Some(init)) = (
         builtins.global(Known::PreludeContents),
         builtins.global(Known::PreludeReplicate),
@@ -449,7 +449,7 @@ fn named_items<S: Terms>(
     list: &Value,
     elem: &Value,
 ) -> Result<Value, Refusal> {
-    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
+    let builtins = lus_term::signature::Signature::builtins(kernel.signature);
     let Some(cons) = builtins.ctor(Known::PreludeListPrepend) else {
         return Ok(list.clone());
     };
@@ -533,7 +533,7 @@ pub(crate) fn array_content<S: Terms>(
     let ValueKind::Array(elem_ty, len) = expected.kind() else {
         return Ok(Stands::No);
     };
-    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
+    let builtins = lus_term::signature::Signature::builtins(kernel.signature);
     let (Some(content), Some(list)) = (
         builtins.type_con(Known::PreludeContent),
         builtins.type_con(Known::PreludeList),
@@ -624,7 +624,7 @@ pub(crate) fn content_list<S: Terms>(
     if cx.position() != Position::Erased {
         return Ok(Stands::No);
     }
-    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
+    let builtins = lus_term::signature::Signature::builtins(kernel.signature);
     let (Some(content), Some(list)) = (
         builtins.type_con(Known::PreludeContent),
         builtins.type_con(Known::PreludeList),
@@ -872,7 +872,7 @@ fn held_by_name<S: Terms>(
 ///
 /// # Mirrors
 ///
-/// [`lus_core::filled::in_hand_typed`], a tuple or a constructor of values
+/// `lus_core::filled::in_hand_typed`, a tuple or a constructor of values
 /// in hand (`lang.md` 2.10).
 ///
 /// # Called by

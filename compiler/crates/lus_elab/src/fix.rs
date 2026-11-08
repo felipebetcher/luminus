@@ -9,11 +9,11 @@
 //! binders and then the function, which is index zero there, while the
 //! telescope and the result do not stand under the function at all.
 
-use lus_core::error::CoreError;
-use lus_core::ids::TermId;
-use lus_core::term::{FixData, FixKind, PiClass, Term, Unfold};
 use lus_core::value::Value;
 use lus_syntax::ast::{ExprId, FunctionId};
+use lus_term::error::CoreError;
+use lus_term::ids::TermId;
+use lus_term::term::{FixData, FixKind, PiClass, Term, Unfold};
 
 use crate::ctx::{Ctx, SelfFunction};
 use crate::error::{Elab, ElabError};

@@ -12,11 +12,12 @@
 
 use std::collections::BTreeSet;
 
-use lus_core::arith::certificate::{Certificate, EndAt, check};
-use lus_core::arith::linear::{BigInt, Linear, Unknown};
-use lus_core::arith::problem::{Guarded, Place, Problem};
-use lus_core::arith::rational::Rational;
+use lus_core::arith::certificate::check;
 use lus_decide::omega::{Decision, decide};
+use lus_term::arith::certificate::{Certificate, EndAt};
+use lus_term::arith::linear::{BigInt, Linear, Unknown};
+use lus_term::arith::problem::{Guarded, Place, Problem};
+use lus_term::arith::rational::Rational;
 
 // ---- writing a problem down -------------------------------------------------
 

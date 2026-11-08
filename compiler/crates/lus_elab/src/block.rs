@@ -16,17 +16,17 @@
 //! A statement `e;` whose value is a fact of a goal form leaves it in scope
 //! with no name, and a hole reads it (`lang.md` 2.7 and 3.1).
 
-use lus_core::error::CoreError;
+use lus_term::error::CoreError;
 
-use lus_core::ids::{Ix, Name, Origin, TermId, TypeConId};
 use lus_core::quote::{QuoteMode, quote};
-use lus_core::term::{Binder, LetData, MatchData, Term, Written};
 use lus_core::value::Value;
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::{Loc, Span};
 use lus_syntax::ast::{Ast, Expr, ExprId, Ident, NodeId, Pat, Range, Stmt, StmtId};
 use lus_syntax::intern::Symbol;
+use lus_term::ids::{Ix, Name, Origin, TermId, TypeConId};
+use lus_term::term::{Binder, LetData, MatchData, Term, Written};
 
 use crate::changes::Branched;
 use crate::ctx::{Ctx, ErasedAs, InFront, LocalKind, Position, Stale, StaleKind};
@@ -39,8 +39,8 @@ use crate::opened;
 use crate::operator;
 use crate::path::Selector;
 use crate::pattern;
-use lus_core::ids::Lvl;
-use lus_core::library::Known;
+use lus_term::ids::Lvl;
+use lus_term::library::Known;
 
 /// `{ stmts tail }` against the type its place asks for. The expected type
 /// goes to the tail, or to the `Unit` of a block with no tail.
@@ -661,7 +661,7 @@ fn in_front<'r>(
             continue;
         }
         let field = u32::try_from(at + 1).unwrap_or(u32::MAX);
-        let var = ctx.add(Term::Var(lus_core::ids::Ix(0)), origin);
+        let var = ctx.add(Term::Var(lus_term::ids::Ix(0)), origin);
         let name = ctx.no_name();
         let read = ctx.add(Term::Proj(var, field, name), origin);
         rebind.value = ctx.eval(read)?;
@@ -714,7 +714,7 @@ fn agreed<'r>(ctx: &mut Ctx<'_, 'r>, frame: &mut TupleFrame<'r>) -> Elab<'r, ()>
         };
         match ctx.quote(&first) {
             Ok(_) => {}
-            Err(ElabError::Core(lus_core::error::CoreError::BadId)) => continue,
+            Err(ElabError::Core(lus_term::error::CoreError::BadId)) => continue,
             Err(error) => return Err(error),
         }
         let mut same = true;
@@ -1046,7 +1046,7 @@ fn left_types<'r>(
         let left = match settled(ctx, &rebind.ty, depth, 0)? {
             Some(ty) => Some(ty),
             None => match settled_match(ctx, &rebind.ty, depth) {
-                Err(ElabError::Core(lus_core::error::CoreError::BadId)) => None,
+                Err(ElabError::Core(lus_term::error::CoreError::BadId)) => None,
                 made => made?,
             },
         };
@@ -1118,7 +1118,7 @@ pub fn enter_branch<'r>(
         return Ok(None);
     };
     let Value::TupleTy(fields, _) = ctx.force(expected)? else {
-        return Err(ElabError::Core(lus_core::error::CoreError::Malformed));
+        return Err(ElabError::Core(lus_term::error::CoreError::Malformed));
     };
     let first = ctx
         .cx()
@@ -1237,7 +1237,7 @@ pub(crate) fn settled<'r>(
     rec: u32,
 ) -> Elab<'r, Option<Value<'r>>> {
     use lus_core::value::{Elim, Head, Spine};
-    if rec >= lus_core::error::MAX_DEPTH {
+    if rec >= lus_term::error::MAX_DEPTH {
         return Err(ElabError::Core(CoreError::TooDeep));
     }
     // A call of a global whose arguments are settled is settled as it is
@@ -1338,7 +1338,7 @@ fn settled_match<'r>(
 /// [`settled`], or `None` when one is not or the spine is no list of calls.
 fn settled_call<'r>(
     ctx: &mut Ctx<'_, 'r>,
-    id: lus_core::ids::GlobalId,
+    id: lus_term::ids::GlobalId,
     spine: &[lus_core::value::Elim<'r>],
     depth: Lvl,
     rec: u32,
@@ -1690,7 +1690,7 @@ fn copies<'r>(value: &Value<'r>, depth: Lvl) -> bool {
 fn reads_outside<'r>(ctx: &mut Ctx<'_, 'r>, rebind: &crate::changes::Rebind<'r>) -> Elab<'r, bool> {
     let fits = |ctx: &mut Ctx<'_, 'r>, value: &Value<'r>| match ctx.quote(value) {
         Ok(_) => Ok(true),
-        Err(ElabError::Core(lus_core::error::CoreError::BadId)) => Ok(false),
+        Err(ElabError::Core(lus_term::error::CoreError::BadId)) => Ok(false),
         Err(error) => Err(error),
     };
     Ok(fits(ctx, &rebind.ty)? && fits(ctx, &rebind.value)?)
@@ -1705,7 +1705,7 @@ fn reads_outside<'r>(ctx: &mut Ctx<'_, 'r>, rebind: &crate::changes::Rebind<'r>)
 /// # Called by
 ///
 /// [`check_block`], `crate::checker_call::stand`.
-pub(crate) fn innermost_loop<'r>(ctx: &Ctx<'_, 'r>) -> Option<lus_core::ids::Lvl> {
+pub(crate) fn innermost_loop<'r>(ctx: &Ctx<'_, 'r>) -> Option<lus_term::ids::Lvl> {
     ctx.locals()
         .iter()
         .rev()
@@ -1974,7 +1974,7 @@ fn no_value<'r>(ctx: &mut Ctx<'_, 'r>, block: ExprId, expected: &Value<'r>) -> E
 /// # Called by
 ///
 /// [`in_front`], `crate::memory::ends`, `crate::function::unit_type`.
-pub fn unit_of<'r>(ctx: &Ctx<'_, 'r>, at: Loc) -> Elab<'r, (TypeConId, lus_core::ids::CtorId)> {
+pub fn unit_of<'r>(ctx: &Ctx<'_, 'r>, at: Loc) -> Elab<'r, (TypeConId, lus_term::ids::CtorId)> {
     let unit = ctx.cx().signature().builtins().type_con(Known::PreludeUnit);
     let ctor = unit.and_then(|unit| {
         let decl = ctx.cx().signature().type_con(unit)?;
@@ -2209,7 +2209,7 @@ pub(crate) fn exited_end<'r>(
                 exited,
                 ctx.cx().region().run(Vec::new()),
             ))?;
-            let var = ctx.add(Term::Var(lus_core::ids::Ix(0)), origin);
+            let var = ctx.add(Term::Var(lus_term::ids::Ix(0)), origin);
             let body = no_branch_on(
                 ctx,
                 (exited, var),
@@ -2443,7 +2443,7 @@ fn binding_of_no_value<'r>(ctx: &mut Ctx<'_, 'r>, value: ExprId, ty: &Value<'r>)
 
 /// Whether a global's declared type is a function whose result is written
 /// `Unit` as it stands, with nothing to compute: a function with no `->`.
-fn declared_unit<'r>(ctx: &Ctx<'_, 'r>, global: lus_core::ids::GlobalId) -> bool {
+fn declared_unit<'r>(ctx: &Ctx<'_, 'r>, global: lus_term::ids::GlobalId) -> bool {
     let store = ctx.cx().store();
     let Some(ty) = ctx.cx().signature().global(global).map(|decl| decl.ty) else {
         return true;
@@ -2574,7 +2574,7 @@ fn own_value<'r>(ctx: &Ctx<'_, 'r>, stmt: StmtId) -> Option<ExprId> {
 pub(crate) fn bring<'r>(
     ctx: &mut Ctx<'_, 'r>,
     sym: Option<Symbol>,
-    name: lus_core::ids::Name,
+    name: lus_term::ids::Name,
     ty: Value<'r>,
     term: TermId,
     made: Value<'r>,
@@ -2586,7 +2586,7 @@ pub(crate) fn bring<'r>(
     // no token to move, and its tokens stay where they are (`lang.md` 4.6).
     let erased = crate::tokens::path_of(ctx, term)
         .and_then(|(root, _)| ctx.local_at(root))
-        .is_some_and(|local| local.mark == Some(lus_core::ids::Mark::Erased));
+        .is_some_and(|local| local.mark == Some(lus_term::ids::Mark::Erased));
     let level = ctx.push_defined(sym, name, ty, made);
     // The core binds it too, so a value that is a path moves into it.
     if !erased {
@@ -2715,7 +2715,7 @@ fn one_statement<'r>(
             // take no type, so no mark (`lang.md` 2.1 and 2.7). The parser
             // reads no other form.
             if name.is_none() && written != Written::None {
-                return Err(ElabError::Core(lus_core::error::CoreError::Malformed));
+                return Err(ElabError::Core(lus_term::error::CoreError::Malformed));
             }
             let Some(bound) = name else {
                 // Any other pattern, and any `else`, is a `match` around the
@@ -2822,7 +2822,7 @@ fn one_statement<'r>(
                 // The target of a write is a name and its steps, and the
                 // parser reads nothing else after `mutable` (`lang.md` 2.1).
                 Target::Other => {
-                    return Err(ElabError::Core(lus_core::error::CoreError::Malformed));
+                    return Err(ElabError::Core(lus_term::error::CoreError::Malformed));
                 }
             };
             let constant = steps.is_empty() && writes_a_constant(ctx, target);
@@ -2842,7 +2842,7 @@ fn one_statement<'r>(
                 .lookup_local(base.sym)
                 .and_then(|at| ctx.local(at))
                 .filter(|local| {
-                    local.kind.binds() && local.mark != Some(lus_core::ids::Mark::Erased)
+                    local.kind.binds() && local.mark != Some(lus_term::ids::Mark::Erased)
                 })
                 .map(|local| local.ty);
             if let Some(before) = before
@@ -2890,7 +2890,7 @@ fn fits<'r>(ctx: &mut Ctx<'_, 'r>, from: &Value<'r>, to: &Value<'r>) -> Elab<'r,
     let (cx, levels) = ctx.core_mut();
     match lus_core::check::typing::same_layout(cx, levels, &mut locals, from, to) {
         Ok(answer) => Ok(answer),
-        Err(lus_core::error::CoreError::Malformed | lus_core::error::CoreError::BadId) => Ok(true),
+        Err(lus_term::error::CoreError::Malformed | lus_term::error::CoreError::BadId) => Ok(true),
         Err(error) => Err(error.into()),
     }
 }

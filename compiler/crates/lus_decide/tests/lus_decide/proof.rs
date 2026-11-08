@@ -11,17 +11,17 @@
 
 use lus_core::check::typing::{Locals, type_of};
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
-use lus_core::error::CoreError;
 use lus_core::eval::{Cx, eval};
-use lus_core::ids::{CtorId, GlobalId, Lvl, Mark, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
-use lus_core::library::{Found, Known};
 use lus_core::region::Region;
-use lus_core::term::{DecidedData, Range, Term};
 use lus_core::testing::Builder;
 use lus_core::value::Value;
 use lus_decide::closure::{Closure, Node, Reason, Shape};
 use lus_decide::proof::{Reasons, Terms, curry, proof};
+use lus_term::error::CoreError;
+use lus_term::ids::{CtorId, GlobalId, Lvl, Mark, Origin, TermId, TypeConId};
+use lus_term::library::{Found, Known};
+use lus_term::term::{DecidedData, Range, Term};
 
 // ---- the library the tests are written against -------------------------------
 

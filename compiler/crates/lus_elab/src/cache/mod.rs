@@ -4,7 +4,7 @@
 //! An entry is found by the key of its statement: its tokens without
 //! layout, the name of its item and the name of its module (`key`). It
 //! holds the body's terms as a piece of the store
-//! (`lus_core::store::portable`), the universe levels it
+//! (`lus_term::store::portable`), the universe levels it
 //! made with their constraints, what the passes found of it, and every read
 //! its elaboration made of what earlier statements made, in slots
 //! (`slots`): a later run takes the entry when every read reads the same
@@ -25,13 +25,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use lus_core::check::closed::Table;
-use lus_core::ids::{CtorId, GlobalId, LevelId, Name, Origin, TermId, TypeConId};
-use lus_core::library::{Found, Known};
-use lus_core::read_set::{self, Derived, Read};
-use lus_core::store::portable::{Export, Outside, PieceImage};
 use lus_image::hash::{Hash, Hasher};
 use lus_image::{Image, Reader, Writer};
 use lus_syntax::ast::StmtId;
+use lus_term::ids::{CtorId, GlobalId, LevelId, Name, Origin, TermId, TypeConId};
+use lus_term::library::{Found, Known};
+use lus_term::read_set::{self, Derived, Read};
+use lus_term::store::portable::{Export, Outside, PieceImage};
 
 use self::key::Tokens;
 use self::slots::{Entity, Of, Parts, Reads, Recorder};
@@ -48,7 +48,7 @@ const VERSION: u32 = 24;
 /// Whether two verdicts of the kernel, each in its bytes with the map that
 /// moves its ids into one run, say the same of that run.
 pub type SameVerdicts =
-    fn(&[u8], &mut dyn lus_core::ids::Relocate, &[u8], &mut dyn lus_core::ids::Relocate) -> bool;
+    fn(&[u8], &mut dyn lus_term::ids::Relocate, &[u8], &mut dyn lus_term::ids::Relocate) -> bool;
 
 /// The identity of this compiler: a hash of the sources that build it, so
 /// two builds of the same sources share what they keep.
@@ -231,8 +231,8 @@ fn difference(would: &Would, kept: &Kept, held: &[u8], bound: &[Entity]) -> Opti
     // entry's references, compared below. So the terms are the ops and
     // their places.
     let terms = match (
-        read_row::<lus_core::store::portable::Piece>(&was.piece.0),
-        read_row::<lus_core::store::portable::Piece>(&made.piece.0),
+        read_row::<lus_term::store::portable::Piece>(&was.piece.0),
+        read_row::<lus_term::store::portable::Piece>(&made.piece.0),
     ) {
         (Some(one), Some(other)) => {
             one.ops == other.ops && one.places == other.places && one.placed == other.placed
@@ -1606,8 +1606,8 @@ pub(crate) struct GlobalOut {
     name: String,
     ty: u32,
     body: Option<u32>,
-    unfold: lus_core::term::Unfold,
-    kind: lus_core::signature::GlobalKind,
+    unfold: lus_term::term::Unfold,
+    kind: lus_term::signature::GlobalKind,
     /// Whether it is the global of the statement's item.
     of_item: bool,
     /// What the signature says of it beside its declaration.
@@ -1623,7 +1623,7 @@ pub(crate) struct GlobalOut {
 }
 
 /// The record of what the signature says of a global beside its declaration
-/// (`lus_core::signature::GlobalMarks`), whole, with its C symbol by its text
+/// (`lus_term::signature::GlobalMarks`), whole, with its C symbol by its text
 /// and its scheme by reference. The module it is defined in is a number of
 /// the run, which the run that takes the statement gives it.
 #[derive(Clone, Debug)]
@@ -1634,7 +1634,7 @@ pub(crate) struct MarksOut {
     c_symbol: Option<String>,
     action: bool,
     lemma: bool,
-    compile: lus_core::signature::Compile,
+    compile: lus_term::signature::Compile,
     objective: Option<bool>,
     scheme: Option<SchemeOut>,
 }
@@ -1651,7 +1651,7 @@ lus_image::image_struct!(MarksOut {
     scheme
 });
 
-/// A scheme of levels (`lus_core::instance::Scheme`) with its levels by
+/// A scheme of levels (`lus_term::instance::Scheme`) with its levels by
 /// reference.
 #[derive(Clone, Debug)]
 pub(crate) struct SchemeOut {
@@ -1698,7 +1698,7 @@ impl SchemeOut {
         binding: &slots::Binding,
         starts: [u32; 4],
         limits: [u32; 4],
-    ) -> Option<lus_core::instance::Scheme> {
+    ) -> Option<lus_term::instance::Scheme> {
         let level =
             |reference: &Ref| resolved(binding, starts, limits, reference).map(LevelId::new);
         let levels = |list: &[Ref]| list.iter().map(level).collect::<Option<Vec<LevelId>>>();
@@ -1713,7 +1713,7 @@ impl SchemeOut {
         for (path, stands) in &self.aliases {
             aliases.push((levels(path)?, level(stands)?));
         }
-        Some(lus_core::instance::Scheme {
+        Some(lus_term::instance::Scheme {
             own: levels(&self.own)?,
             edges: edges(&self.edges)?,
             kept: levels(&self.kept)?,
@@ -1729,7 +1729,7 @@ impl SchemeOut {
 
     /// The scheme by reference, as `reference` names what it holds.
     fn of(
-        scheme: &lus_core::instance::Scheme,
+        scheme: &lus_term::instance::Scheme,
         reference: &mut dyn FnMut(Outside) -> Option<Ref>,
     ) -> Option<SchemeOut> {
         let own = level_refs(&scheme.own, reference)?;
@@ -1990,7 +1990,7 @@ pub(crate) struct TypeOut {
     params: u32,
     indices: u32,
     level: Ref,
-    class: Option<lus_core::ids::Class>,
+    class: Option<lus_term::ids::Class>,
     tagged: Option<u32>,
     /// Whether it is a `proposition type` (`lang.md` 1.3).
     claim: bool,
@@ -2052,12 +2052,12 @@ pub(crate) struct Passes {
     /// The image of what they read, read only when they are checked: the
     /// record of a piece takes them with no read checked.
     reads: lus_image::Bytes,
-    erased: lus_core::check::Kind,
+    erased: lus_term::check::Kind,
     may_not_end: bool,
     holds_endless: u8,
     action: bool,
-    lets: Vec<(u32, lus_core::ids::Mark)>,
-    loops: Vec<(u32, Vec<lus_core::ids::Mark>)>,
+    lets: Vec<(u32, lus_term::ids::Mark)>,
+    loops: Vec<(u32, Vec<lus_term::ids::Mark>)>,
 }
 
 lus_image::image_struct!(Passes {
@@ -2080,12 +2080,12 @@ pub(crate) struct Taken {
     per_part: bool,
     /// The image of what the passes read, read only when checked.
     reads: lus_image::Bytes,
-    erased: lus_core::check::Kind,
+    erased: lus_term::check::Kind,
     may_not_end: bool,
     holds_endless: u8,
     action: bool,
-    lets: Vec<(lus_core::ids::LetId, lus_core::ids::Mark)>,
-    loops: Vec<(lus_core::ids::FixId, Vec<lus_core::ids::Mark>)>,
+    lets: Vec<(lus_term::ids::LetId, lus_term::ids::Mark)>,
+    loops: Vec<(lus_term::ids::FixId, Vec<lus_term::ids::Mark>)>,
 }
 
 // ---- what the run knows of its statements ----------------------------------
@@ -2126,7 +2126,7 @@ struct Current {
     /// left when it is kept whole: the table of builtins, how many level
     /// constraints, whether its item had a global already, and how many
     /// async functions.
-    builtins: lus_core::signature::Builtins,
+    builtins: lus_term::signature::Builtins,
     edges: u32,
     notes: lus_core::level::NotesAt,
     had_global: bool,
@@ -2136,7 +2136,7 @@ struct Current {
     machine: Option<((ModuleId, lus_syntax::ast::ExprId), bool)>,
 }
 
-/// A run of `lus_core::read_set` the cache opened. It is closed when it is
+/// A run of `lus_term::read_set` the cache opened. It is closed when it is
 /// dropped, with every run opened inside it and left open, so a part that
 /// fails or is made again never leaves a run open past its own.
 struct ReadRun {
@@ -2295,10 +2295,10 @@ struct WholeHeld {
 /// A global as the statement that made it left it.
 struct HeldGlobal {
     id: GlobalId,
-    decl: lus_core::signature::GlobalDecl,
+    decl: lus_term::signature::GlobalDecl,
     of_item: bool,
-    marks: lus_core::signature::GlobalMarks,
-    cell: Option<lus_core::signature::StaticCell>,
+    marks: lus_term::signature::GlobalMarks,
+    cell: Option<lus_term::signature::StaticCell>,
     device: Option<GlobalId>,
 }
 
@@ -2650,7 +2650,7 @@ impl State {
         anchor: slots::Anchor,
         found: &mut Naming<'_>,
         counts: [u32; 4],
-        equations: &[(String, Option<lus_core::ids::DecidedId>)],
+        equations: &[(String, Option<lus_term::ids::DecidedId>)],
     ) -> Option<Entity> {
         let names = found.names;
         let module = |at: u32| self.module_ids.get(names.get(at as usize)?).copied();
@@ -2786,14 +2786,14 @@ fn statement_name(
 
 /// The decided holes the table of the library holds by their ids, each by
 /// a name of its place in the table.
-pub(crate) fn equations(ctx: &Ctx<'_, '_>) -> Vec<(String, Option<lus_core::ids::DecidedId>)> {
+pub(crate) fn equations(ctx: &Ctx<'_, '_>) -> Vec<(String, Option<lus_term::ids::DecidedId>)> {
     equations_in(ctx.cx().signature().builtins())
 }
 
 /// The same, of a table of builtins.
 pub(crate) fn equations_in(
-    builtins: &lus_core::signature::Builtins,
-) -> Vec<(String, Option<lus_core::ids::DecidedId>)> {
+    builtins: &lus_term::signature::Builtins,
+) -> Vec<(String, Option<lus_term::ids::DecidedId>)> {
     let equations = &builtins.equations();
     let mut found = vec![
         ("lt_yes".to_string(), equations.lt_yes),
@@ -3404,7 +3404,7 @@ fn apply_whole(
     let mut item_global = None;
     for (at, made) in whole.globals.iter().enumerate() {
         let name = ctx.made_name(&made.name);
-        let decl = lus_core::signature::GlobalDecl::new(
+        let decl = lus_term::signature::GlobalDecl::new(
             name,
             imported.term(made.ty),
             made.body.map(|body| imported.term(body)),
@@ -3428,7 +3428,7 @@ fn apply_whole(
         let signature = ctx.cx_mut().signature_mut();
         // The record is the one the statement left, in the module of this
         // run.
-        let marks = lus_core::signature::GlobalMarks {
+        let marks = lus_term::signature::GlobalMarks {
             ghost: made.marks.ghost,
             module: signature.marks_of(id)?.module,
             runs_in_checker: made.marks.runs_in_checker,
@@ -3445,7 +3445,7 @@ fn apply_whole(
     for (at, access) in cells {
         let made = whole.globals.get(at)?;
         let (ty, value, _) = made.cell.as_ref()?;
-        let cell = lus_core::signature::StaticCell {
+        let cell = lus_term::signature::StaticCell {
             ty: imported.term(*ty),
             value: imported.term(*value),
             access: GlobalId::new(access),
@@ -3466,9 +3466,9 @@ fn apply_whole(
     // being elaborated, which a statement taken whole has none of.
     for (known, index) in knowns {
         let found = match known.kind() {
-            lus_core::library::Kind::Global => Found::Global(GlobalId::new(index)),
-            lus_core::library::Kind::Type => Found::Type(TypeConId::new(index)),
-            lus_core::library::Kind::Ctor(_) => Found::Ctor(CtorId::new(index)),
+            lus_term::library::Kind::Global => Found::Global(GlobalId::new(index)),
+            lus_term::library::Kind::Type => Found::Type(TypeConId::new(index)),
+            lus_term::library::Kind::Ctor(_) => Found::Ctor(CtorId::new(index)),
         };
         crate::top::note_known(ctx, known, found);
     }
@@ -3508,13 +3508,13 @@ fn apply_whole(
             lets: passes
                 .lets
                 .iter()
-                .filter_map(|(op, mark)| Some((lus_core::ids::LetId::new(made(*op)?), *mark)))
+                .filter_map(|(op, mark)| Some((lus_term::ids::LetId::new(made(*op)?), *mark)))
                 .collect(),
             loops: passes
                 .loops
                 .iter()
                 .filter_map(|(op, marks)| {
-                    Some((lus_core::ids::FixId::new(made(*op)?), marks.clone()))
+                    Some((lus_term::ids::FixId::new(made(*op)?), marks.clone()))
                 })
                 .collect(),
         };
@@ -3576,11 +3576,11 @@ fn record_whole(
     ctx: &mut Ctx<'_, '_>,
     closed: &mut Table,
     reads: Vec<Read>,
-    journal: &[lus_core::signature::Touched],
+    journal: &[lus_term::signature::Touched],
     ends: [u32; 4],
     defined: bool,
 ) -> Option<Pending> {
-    use lus_core::signature::Touched;
+    use lus_term::signature::Touched;
     let state = ctx.cache()?;
     let current = state.current()?;
     let starts = current.starts;
@@ -4167,7 +4167,7 @@ fn load(
         (None, Some(ty)) => {
             let ty = imported.term(ty);
             let global = ctx
-                .declare_item(item, name, ty, lus_core::signature::GlobalKind::Def)
+                .declare_item(item, name, ty, lus_term::signature::GlobalKind::Def)
                 .ok()?;
             ctx.set_definition_global(global);
             (global.index() == globals).then_some(global)?
@@ -4188,13 +4188,13 @@ fn load(
             lets: passes
                 .lets
                 .iter()
-                .filter_map(|(op, mark)| Some((lus_core::ids::LetId::new(made(*op)?), *mark)))
+                .filter_map(|(op, mark)| Some((lus_term::ids::LetId::new(made(*op)?), *mark)))
                 .collect(),
             loops: passes
                 .loops
                 .iter()
                 .filter_map(|(op, marks)| {
-                    Some((lus_core::ids::FixId::new(made(*op)?), marks.clone()))
+                    Some((lus_term::ids::FixId::new(made(*op)?), marks.clone()))
                 })
                 .collect(),
         };
@@ -4215,9 +4215,9 @@ fn load(
 fn make_types(
     ctx: &mut Ctx<'_, '_>,
     entry: &Entry,
-    imported: &lus_core::store::portable::Imported,
+    imported: &lus_term::store::portable::Imported,
     (first_type, first_ctor): (u32, u32),
-    levels: &[(u32, Option<(GlobalId, lus_core::instance::Scheme)>)],
+    levels: &[(u32, Option<(GlobalId, lus_term::instance::Scheme)>)],
 ) -> Option<()> {
     let state = ctx.cache()?;
     let mut syms = Vec::with_capacity(entry.ctors.len());
@@ -4231,7 +4231,7 @@ fn make_types(
         let id = ctx
             .cx_mut()
             .signature_mut()
-            .add_type_con(lus_core::signature::TypeConDecl {
+            .add_type_con(lus_term::signature::TypeConDecl {
                 name,
                 own_params: imported.telescope(made.params),
                 own_indices: imported.telescope(made.indices),
@@ -4259,14 +4259,14 @@ fn make_types(
     for (at, made) in entry.ctors.iter().enumerate() {
         let name = ctx.made_name(&made.name);
         let visible = if made.everywhere {
-            lus_core::signature::Visible::Everywhere
+            lus_term::signature::Visible::Everywhere
         } else {
-            lus_core::signature::Visible::Module(module.index())
+            lus_term::signature::Visible::Module(module.index())
         };
         let id = ctx
             .cx_mut()
             .signature_mut()
-            .add_ctor(lus_core::signature::CtorDecl {
+            .add_ctor(lus_term::signature::CtorDecl {
                 name,
                 type_con: TypeConId::new(first_type + made.type_con),
                 own_fields: imported.telescope(made.fields),
@@ -4621,7 +4621,7 @@ pub(crate) fn after_body(ctx: &mut Ctx<'_, '_>, closed: &mut Table, global: Glob
 /// them all.
 pub(crate) fn keep_passed(
     ctx: &mut Ctx<'_, '_>,
-    info: &lus_core::check::CheckInfo,
+    info: &lus_term::check::CheckInfo,
     upto: (u32, u32),
 ) {
     let clock = std::time::Instant::now();
@@ -4665,7 +4665,7 @@ pub(crate) fn keep_passed(
 #[allow(clippy::type_complexity)]
 fn entries_of_finished(
     ctx: &mut Ctx<'_, '_>,
-    info: &lus_core::check::CheckInfo,
+    info: &lus_term::check::CheckInfo,
     batch: Vec<(Hash, Pending)>,
 ) -> (Vec<(Hash, Vec<u8>)>, Vec<(Hash, Vec<u8>)>) {
     let mut rows = Vec::new();
@@ -4733,7 +4733,7 @@ fn entries_of_finished(
     (rows, held_rows)
 }
 
-pub(crate) fn finish_run(ctx: &mut Ctx<'_, '_>, info: &lus_core::check::CheckInfo) {
+pub(crate) fn finish_run(ctx: &mut Ctx<'_, '_>, info: &lus_term::check::CheckInfo) {
     let clock = std::time::Instant::now();
     let Some(state) = ctx.cache_mut() else {
         return;
@@ -4957,7 +4957,7 @@ fn reference(
 /// the entry, and what each slot of the row's reads stood for.
 fn entry_of(
     ctx: &mut Ctx<'_, '_>,
-    info: &lus_core::check::CheckInfo,
+    info: &lus_term::check::CheckInfo,
     pending: Pending,
 ) -> Option<(Kept, Vec<u8>, Vec<Entity>)> {
     let state = ctx.cache()?;
@@ -5015,7 +5015,7 @@ fn entry_of(
                 match (
                     ty,
                     body.transpose(),
-                    cell.map(|(ty, value)| Ok::<_, lus_core::error::CoreError>((ty?, value?)))
+                    cell.map(|(ty, value)| Ok::<_, lus_term::error::CoreError>((ty?, value?)))
                         .transpose(),
                 ) {
                     (Ok(ty), Ok(body), Ok(cell)) => held_out.push((ty, body, cell)),
@@ -5038,7 +5038,7 @@ fn entry_of(
                     crate::machine::kept_seen(ctx, key, &mut |term| export.term(term).ok(), &site);
                 match kept {
                     Some(kept) => seen_out = Some(kept),
-                    None => made = Err(lus_core::error::CoreError::BadId),
+                    None => made = Err(lus_term::error::CoreError::BadId),
                 }
             }
             made
@@ -5105,7 +5105,7 @@ fn entry_of(
             fields: export.telescope(decl.own_fields).ok()?,
             result: export.list(decl.own_result_indices).ok()?,
             result_len: decl.own_result_indices.len,
-            everywhere: decl.visible == lus_core::signature::Visible::Everywhere,
+            everywhere: decl.visible == lus_term::signature::Visible::Everywhere,
             is_pub: found.is_pub,
         });
     }
@@ -5551,7 +5551,7 @@ pub(crate) fn type_passes_begin(ctx: &Ctx<'_, '_>, id: TypeConId) -> Option<Pass
 pub(crate) fn type_passes_end(
     ctx: &mut Ctx<'_, '_>,
     closed: &mut Table,
-    info: &lus_core::check::CheckInfo,
+    info: &lus_term::check::CheckInfo,
     id: TypeConId,
     noted: PassesReads,
     clean: bool,
@@ -5652,7 +5652,7 @@ pub(crate) fn type_passes_end(
 pub(crate) fn take_passed_type(
     ctx: &mut Ctx<'_, '_>,
     closed: &mut Table,
-    info: &mut lus_core::check::CheckInfo,
+    info: &mut lus_term::check::CheckInfo,
     id: TypeConId,
 ) -> bool {
     let Some(taken) = ctx
@@ -5737,7 +5737,7 @@ fn reads_image(reads: &Reads) -> Vec<u8> {
 /// the passes then run.
 pub(crate) fn apply_passes(
     ctx: &mut Ctx<'_, '_>,
-    info: &mut lus_core::check::CheckInfo,
+    info: &mut lus_term::check::CheckInfo,
     global: GlobalId,
     taken: &Taken,
 ) -> bool {
@@ -5758,7 +5758,7 @@ pub(crate) fn apply_passes(
         &mut info.erased,
         global.index(),
         taken.erased,
-        lus_core::check::Kind::Runs,
+        lus_term::check::Kind::Runs,
     );
     put(
         &mut info.may_not_end,
@@ -5777,7 +5777,7 @@ pub(crate) fn apply_passes(
             &mut info.let_marks,
             id.index(),
             *mark,
-            lus_core::ids::Mark::Erased,
+            lus_term::ids::Mark::Erased,
         );
     }
     for (id, marks) in &taken.loops {
@@ -5842,7 +5842,7 @@ lus_image::image_struct!(KeptVerdict {
 /// reads of all else.
 fn verdict_key(
     ctx: &Ctx<'_, '_>,
-    info: &lus_core::check::CheckInfo,
+    info: &lus_term::check::CheckInfo,
     global: GlobalId,
 ) -> Option<Hash> {
     let state = ctx.cache()?;
@@ -5881,7 +5881,7 @@ fn verdict_key(
 /// slots.
 struct IntoRun(Vec<Option<Entity>>);
 
-impl lus_core::ids::Relocate for IntoRun {
+impl lus_term::ids::Relocate for IntoRun {
     fn global(&mut self, id: GlobalId) -> Option<GlobalId> {
         match self.0.get(id.index() as usize).copied().flatten()? {
             Entity::Global(found) => Some(found),
@@ -5909,19 +5909,19 @@ impl lus_core::ids::Relocate for IntoRun {
     fn term(&mut self, _: TermId) -> Option<TermId> {
         None
     }
-    fn telescope(&mut self, _: lus_core::ids::TelescopeId) -> Option<lus_core::ids::TelescopeId> {
+    fn telescope(&mut self, _: lus_term::ids::TelescopeId) -> Option<lus_term::ids::TelescopeId> {
         None
     }
-    fn let_id(&mut self, _: lus_core::ids::LetId) -> Option<lus_core::ids::LetId> {
+    fn let_id(&mut self, _: lus_term::ids::LetId) -> Option<lus_term::ids::LetId> {
         None
     }
-    fn match_id(&mut self, _: lus_core::ids::MatchId) -> Option<lus_core::ids::MatchId> {
+    fn match_id(&mut self, _: lus_term::ids::MatchId) -> Option<lus_term::ids::MatchId> {
         None
     }
-    fn fix(&mut self, _: lus_core::ids::FixId) -> Option<lus_core::ids::FixId> {
+    fn fix(&mut self, _: lus_term::ids::FixId) -> Option<lus_term::ids::FixId> {
         None
     }
-    fn decided(&mut self, _: lus_core::ids::DecidedId) -> Option<lus_core::ids::DecidedId> {
+    fn decided(&mut self, _: lus_term::ids::DecidedId) -> Option<lus_term::ids::DecidedId> {
         None
     }
 }
@@ -5935,7 +5935,7 @@ impl IntoSlots<'_, '_> {
     }
 }
 
-impl lus_core::ids::Relocate for IntoSlots<'_, '_> {
+impl lus_term::ids::Relocate for IntoSlots<'_, '_> {
     fn global(&mut self, id: GlobalId) -> Option<GlobalId> {
         self.slot(Entity::Global(id)).map(GlobalId::new)
     }
@@ -5951,19 +5951,19 @@ impl lus_core::ids::Relocate for IntoSlots<'_, '_> {
     fn term(&mut self, _: TermId) -> Option<TermId> {
         None
     }
-    fn telescope(&mut self, _: lus_core::ids::TelescopeId) -> Option<lus_core::ids::TelescopeId> {
+    fn telescope(&mut self, _: lus_term::ids::TelescopeId) -> Option<lus_term::ids::TelescopeId> {
         None
     }
-    fn let_id(&mut self, _: lus_core::ids::LetId) -> Option<lus_core::ids::LetId> {
+    fn let_id(&mut self, _: lus_term::ids::LetId) -> Option<lus_term::ids::LetId> {
         None
     }
-    fn match_id(&mut self, _: lus_core::ids::MatchId) -> Option<lus_core::ids::MatchId> {
+    fn match_id(&mut self, _: lus_term::ids::MatchId) -> Option<lus_term::ids::MatchId> {
         None
     }
-    fn fix(&mut self, _: lus_core::ids::FixId) -> Option<lus_core::ids::FixId> {
+    fn fix(&mut self, _: lus_term::ids::FixId) -> Option<lus_term::ids::FixId> {
         None
     }
-    fn decided(&mut self, _: lus_core::ids::DecidedId) -> Option<lus_core::ids::DecidedId> {
+    fn decided(&mut self, _: lus_term::ids::DecidedId) -> Option<lus_term::ids::DecidedId> {
         None
     }
 }

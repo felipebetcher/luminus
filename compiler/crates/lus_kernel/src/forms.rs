@@ -19,13 +19,13 @@
 //! states the type. The cell of a local is typed where it is bound and
 //! nowhere else: only there does its frame mark have an end.
 
-use lus_core::store::Terms;
+use lus_term::store::Terms;
 use std::collections::{BTreeMap, BTreeSet};
 
-use lus_core::ids::{Class, CtorId, GlobalId, Ix, Lvl, Origin, TermId, TypeConId};
-use lus_core::library::Known;
-use lus_core::signature::GlobalKind;
-use lus_core::term::{Binder, CELL_FRAME, Form, InPlace, Range, SortClass, Term, Written};
+use lus_term::ids::{Class, CtorId, GlobalId, Ix, Lvl, Origin, TermId, TypeConId};
+use lus_term::library::Known;
+use lus_term::signature::GlobalKind;
+use lus_term::term::{Binder, CELL_FRAME, Form, InPlace, Range, SortClass, Term, Written};
 use num_bigint::BigUint;
 
 use crate::class::{self, Class4};
@@ -83,7 +83,7 @@ fn sized_type<S: Terms>(
     if cx.position() != Position::Erased {
         return Err(kernel.refuse(at, Why::ErasedUse));
     }
-    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
+    let builtins = lus_term::signature::Signature::builtins(kernel.signature);
     let (Some(list_id), Some(content), Some(eq)) = (
         builtins.type_con(Known::PreludeList),
         builtins.type_con(Known::PreludeContent),
@@ -244,7 +244,7 @@ enum Held {
 /// Reads a content: `.Uninitialized`, `.Initialized(v)`, or `None` when it is stuck on
 /// something else.
 fn held<S: Terms>(kernel: &mut Kernel<'_, S>, content: &Value) -> Result<Option<Held>, Refusal> {
-    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
+    let builtins = lus_term::signature::Signature::builtins(kernel.signature);
     let normal = whnf(kernel, content)?;
     Ok(match normal.kind() {
         ValueKind::Ctor(id, _, ..)
@@ -283,7 +283,7 @@ fn held<S: Terms>(kernel: &mut Kernel<'_, S>, content: &Value) -> Result<Option<
 ///
 /// # Mirrors
 ///
-/// [`lus_core::part::value`], the rational a part computes to
+/// `lus_core::part::value`, the rational a part computes to
 /// (`lang.md` 2.10).
 ///
 /// # Called by
@@ -294,7 +294,7 @@ pub(crate) fn part_fraction<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     value: &Value,
 ) -> Result<Option<(BigUint, BigUint)>, Refusal> {
-    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
+    let builtins = lus_term::signature::Signature::builtins(kernel.signature);
     let (Some(whole), Some(frac), Some(last), Some(more)) = (
         builtins.ctor(Known::MemoryPartWhole),
         builtins.ctor(Known::MemoryPartFraction),
@@ -394,7 +394,7 @@ enum Slot {
 ///
 /// # Mirrors
 ///
-/// [`lus_core::check::tokens::is_some_type`], the some-type of `lang.md` 2.3 and
+/// `lus_core::check::tokens::is_some_type`, the some-type of `lang.md` 2.3 and
 /// 2.13.
 ///
 /// # Called by
@@ -606,7 +606,7 @@ fn one_constructor<S: Terms>(
     kernel: &Kernel<'_, S>,
     id: TypeConId,
     given: usize,
-) -> Option<(lus_core::ids::TelescopeId, usize)> {
+) -> Option<(lus_term::ids::TelescopeId, usize)> {
     let decl = kernel.signature.type_con(id)?;
     let [only] = decl.ctors.as_slice() else {
         return None;
@@ -636,8 +636,8 @@ fn some_type<'b, S: Terms>(
     let named = match &telescope.made {
         Some(made) => made.some,
         None => {
-            lus_core::read_set::note(|| {
-                lus_core::read_set::Read::Table(lus_core::read_set::Table::SomeValue)
+            lus_term::read_set::note(|| {
+                lus_term::read_set::Read::Table(lus_term::read_set::Table::SomeValue)
             });
             (kernel.some_value)(last.name)
         }
@@ -951,7 +951,7 @@ pub(crate) fn free_indices<S: Terms>(
     if let Term::Var(ix) = term {
         return Ok(BTreeSet::from([ix.0]));
     }
-    let Ok(children) = lus_core::children::children(store, kernel.signature, term) else {
+    let Ok(children) = lus_term::children::children(store, kernel.signature, term) else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
     };
     let mut out = BTreeSet::new();
@@ -1062,7 +1062,7 @@ fn is_cell_type<S: Terms>(
 
 /// A binder of a tuple type that typing computed: its type is kept beside
 /// it, so the term it names is one the store does not hold.
-fn made_binder(name: lus_core::ids::Name, written: Written) -> Binder {
+fn made_binder(name: lus_term::ids::Name, written: Written) -> Binder {
     Binder::new(name, TermId::new(u32::MAX), written, false)
 }
 
@@ -1317,7 +1317,7 @@ fn taken_args<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     ty: &Value,
 ) -> Result<Option<TakenArgs>, Refusal> {
-    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
+    let builtins = lus_term::signature::Signature::builtins(kernel.signature);
     if let Some(args) = arguments(kernel, ty, builtins.type_con(Known::DeviceDevice), 3)? {
         let [ty, at, part] = args.as_slice() else {
             return Ok(None);
@@ -1380,7 +1380,7 @@ fn scaled<S: Terms>(
     outer: &Value,
     at: Origin,
 ) -> Result<Option<Value>, Refusal> {
-    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
+    let builtins = lus_term::signature::Signature::builtins(kernel.signature);
     let part_of = named(kernel, builtins.global(Known::MemoryPartProduct), at)?;
     let parted = [
         (builtins.global(Known::MemoryAccess).map(Former::Global), 4),
@@ -1638,7 +1638,7 @@ pub(crate) fn form_of<S: Terms>(kernel: &Kernel<'_, S>, term: TermId) -> Option<
 ///
 /// # Mirrors
 ///
-/// [`lus_core::check::tokens::form_type`], the type of a built-in form of memory
+/// `lus_core::check::tokens::form_type`, the type of a built-in form of memory
 /// of `lang.md` 2.10 and 2.11.
 ///
 /// # Called by
@@ -1653,7 +1653,7 @@ pub(crate) fn type_of_form<S: Terms>(
     let Some(form) = form_of(kernel, term) else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
-    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
+    let builtins = lus_term::signature::Signature::builtins(kernel.signature);
     match form {
         Form::Frame(cell) => {
             let ty = type_of(kernel, &cx.erased(), cell)?;
@@ -1764,7 +1764,7 @@ fn constant_type<S: Terms>(
         return Err(kernel.refuse(at, Why::Mismatch));
     }
     crate::ending::mention_in(kernel, cx, global, at)?;
-    let ty = typing::global_type(kernel, global, lus_core::term::Range::empty(), at)?;
+    let ty = typing::global_type(kernel, global, lus_term::term::Range::empty(), at)?;
     let normal = whnf(kernel, &ty)?;
     if matches!(normal.kind(), ValueKind::Pi(..)) {
         return Err(kernel.refuse(at, Why::Mismatch));
@@ -1848,7 +1848,7 @@ fn cut_type<S: Terms>(
             at,
         )?);
     }
-    let name = lus_core::ids::Name(0);
+    let name = lus_term::ids::Name(0);
     let made = types
         .iter()
         .map(|_| made_binder(name, Written::None))
@@ -1987,7 +1987,7 @@ fn end_type<S: Terms>(
     if !is_frame_mark(kernel, cx, frame) {
         return Err(kernel.refuse_at(frame, Why::FrameMark));
     }
-    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
+    let builtins = lus_term::signature::Signature::builtins(kernel.signature);
     let frame_ty = type_of(kernel, cx, frame)?;
     let frame_ty = whnf(kernel, &frame_ty)?;
     let ValueKind::Frame(cell) = frame_ty.kind() else {
@@ -2571,7 +2571,7 @@ fn shell_type<S: Terms>(
     vars: &[Value],
     at: Origin,
 ) -> Result<Value, Refusal> {
-    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
+    let builtins = lus_term::signature::Signature::builtins(kernel.signature);
     let (Some(shell), Some(named), Some(one), Some(nil), Some(cons)) = (
         builtins.global(Known::MemoryShell),
         builtins.type_con(Known::MemoryPiece),
@@ -2613,7 +2613,7 @@ fn mend_type<S: Terms>(
     at: Origin,
 ) -> Result<Value, Refusal> {
     in_code(kernel, cx, at)?;
-    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
+    let builtins = lus_term::signature::Signature::builtins(kernel.signature);
     let parts = kernel.store.terms(parts);
     let Some((&shell, fields)) = parts.split_first() else {
         return Err(kernel.refuse(at, Why::Malformed));
@@ -2998,7 +2998,7 @@ fn fields_fixed<S: Terms>(
 ///
 /// # Mirrors
 ///
-/// [`lus_core::check::tokens::place_fits`], the cell of a match on an
+/// `lus_core::check::tokens::place_fits`, the cell of a match on an
 /// address (`lang.md` 2.6).
 ///
 /// # Called by
@@ -3019,7 +3019,7 @@ pub(crate) fn check_place<S: Terms>(
     if !taken_apart {
         return Err(kernel.refuse_at(place.at, Why::Mismatch));
     }
-    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
+    let builtins = lus_term::signature::Signature::builtins(kernel.signature);
     let depth = cx.depth();
     let address_ty = type_of(kernel, cx, place.at)?;
     let pointed = arguments(
@@ -3074,7 +3074,7 @@ pub(crate) fn check_place<S: Terms>(
 ///
 /// # Mirrors
 ///
-/// [`lus_core::check::tokens::shell_keeps_tag`], what the shell of a variant
+/// `lus_core::check::tokens::shell_keeps_tag`, what the shell of a variant
 /// keeps (`lang.md` 2.10).
 ///
 /// # Called by
@@ -3125,7 +3125,7 @@ pub(crate) fn splits_of<S: Terms>(
 ///
 /// # Mirrors
 ///
-/// [`lus_core::check::nosize::splits`], the judgment of `lang.md` 3.7.
+/// `lus_core::check::nosize::splits`, the judgment of `lang.md` 3.7.
 ///
 /// # Called by
 ///
@@ -3143,11 +3143,11 @@ pub fn splits<S: Terms>(
 mod shells {
     use super::*;
 
-    use lus_core::check::CheckInfo;
-    use lus_core::library::Found;
-    use lus_core::signature::TypeConDecl;
-    use lus_core::term::Unfold;
     use lus_core::testing::Builder;
+    use lus_term::check::CheckInfo;
+    use lus_term::library::Found;
+    use lus_term::signature::TypeConDecl;
+    use lus_term::term::Unfold;
 
     /// The builder with `u64` and `external Pointer: function (T: Type) -> free Type`,
     /// and `Pointer(u64)`.

@@ -47,21 +47,21 @@
 use crate::class::{Class4, Locals};
 use crate::conv::{Conv, ConvAt, ConvMode, NoSolving, convert_at};
 use crate::count;
-use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, Unfolding, close_body, eval_at, force_at, force_at_with};
-use crate::ids::{CtorId, GlobalId, Lvl, Name, Origin, TelescopeId, TermId, TypeConId};
 use crate::index_unify::{
     Equation, Indices, Occurs, as_constructor, index_types, occurs, unify_indices_at,
 };
 use crate::integer::closed_width_at;
 use crate::level::LevelGraph;
-use crate::library::Known;
 use crate::nat::BigUint;
 use crate::quote::{QuoteMode, quote, quote_at};
-use crate::signature::GlobalKind;
-use crate::term::{Binder, Written};
 use crate::value::{Elim, Env, FormValue, Head, Spine, UnfoldHead, Value};
 use crate::walk::{Field, Rules, SelfAt, Walk, argument_of};
+use lus_term::error::{CoreError, MAX_DEPTH};
+use lus_term::ids::{CtorId, GlobalId, Lvl, Name, Origin, TelescopeId, TermId, TypeConId};
+use lus_term::library::Known;
+use lus_term::signature::GlobalKind;
+use lus_term::term::{Binder, Written};
 
 /// Whether a type occupies nothing at runtime.
 #[derive(Clone, Debug)]
@@ -1196,7 +1196,8 @@ fn results_unify<'r>(
     // The constructors at the levels of the mention (`lang.md` 1.4).
     let under_params =
         crate::eval::former_env(cx, left.type_con, at).extend(cx.region(), given.iter().cloned());
-    let (owner, left_fields, left_results) = (left.type_con, left.own_fields, left.own_result_indices);
+    let (owner, left_fields, left_results) =
+        (left.type_con, left.own_fields, left.own_result_indices);
     let right = cx.signature().ctor(second).ok_or(CoreError::BadId)?;
     let (right_fields, right_results) = (right.own_fields, right.own_result_indices);
     // The fields of the two constructors are different variables, so the

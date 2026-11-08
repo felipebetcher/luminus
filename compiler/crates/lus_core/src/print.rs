@@ -27,20 +27,21 @@ use std::fmt::Write as _;
 use std::rc::Rc;
 
 use crate::count;
-use crate::error::MAX_DEPTH;
-use crate::ids::{
+use crate::operators::{OPERATORS, Operands, OperandsOf, TRAIT_OPERATORS};
+use lus_syntax::ast::BinOp;
+use lus_term::error::MAX_DEPTH;
+use lus_term::ids::{
     Class, CtorId, FixId, GlobalId, IdMap, IdSet, Ix, LetId, Mark, MatchId, MetaId, Name,
 };
-use crate::ids::{TelescopeId, TermId, TypeConId};
-use crate::library::{Known, OPERATORS, Operands, OperandsOf, TRAIT_OPERATORS};
-use crate::signature::Signature;
-use crate::store::TermStore;
-use crate::term::Unfold;
-use crate::term::Written;
-use crate::term::{
+use lus_term::ids::{TelescopeId, TermId, TypeConId};
+use lus_term::library::Known;
+use lus_term::signature::Signature;
+use lus_term::store::TermStore;
+use lus_term::term::Unfold;
+use lus_term::term::Written;
+use lus_term::term::{
     Binder, BranchData, FixKind, Form, MatchData, PiClass, Range, Role, SOME_VALUE, Term,
 };
-use lus_syntax::ast::BinOp;
 
 /// What the printer shows beyond the plain surface form.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
@@ -152,7 +153,7 @@ impl WrittenAs for AsWritten {
     }
 }
 
-impl WrittenAs for crate::ids::IdMap<(InBranch, TermId), TermId> {
+impl WrittenAs for lus_term::ids::IdMap<(InBranch, TermId), TermId> {
     fn written_as(&self, id: TermId, branch: InBranch) -> Option<TermId> {
         self.get(&(branch, id)).copied()
     }

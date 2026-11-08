@@ -15,9 +15,9 @@
 use crate::elab_lib;
 use std::path::PathBuf;
 
-use lus_core::ids::GlobalId;
 use lus_diag::text::render_text;
 use lus_elab::{dump, passes, top};
+use lus_term::ids::GlobalId;
 use lus_testkit::snapshot;
 
 /// What one run left.
@@ -79,7 +79,7 @@ fn kernel(session: &lus_elab::session::Session, run: &top::Elaboration) -> Vec<S
         .collect();
     let ctx = run.ctx();
     let cx = ctx.cx();
-    let is_some_value = |name| ctx.text_of(name) == lus_core::term::SOME_VALUE;
+    let is_some_value = |name| ctx.text_of(name) == lus_term::term::SOME_VALUE;
     // Each definition named `main` is the `main` of its program
     // (`lang.md` 4.2).
     let mains: Vec<GlobalId> = run

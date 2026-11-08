@@ -7,13 +7,13 @@
 //! a wrong order first, so each refusal is a program it accepts, with one
 //! order changed in its terms as a checker that was wrong would give it.
 
-use lus_core::ids::{CtorId, GlobalId, Origin, TermId};
-use lus_core::library::Known;
-use lus_core::signature::Signature;
-use lus_core::store::TermStore;
-use lus_core::term::Term;
 use lus_elab::{DiskFiles, collect, load};
 use lus_kernel::Why;
+use lus_term::ids::{CtorId, GlobalId, Origin, TermId};
+use lus_term::library::Known;
+use lus_term::signature::Signature;
+use lus_term::store::TermStore;
+use lus_term::term::Term;
 
 /// The global of the program with that name.
 type Find<'a> = &'a dyn Fn(&str) -> GlobalId;
@@ -178,7 +178,7 @@ fn give_order(
                 changed += 1;
             }
         }
-        let children = lus_core::children::children(store, signature, term)
+        let children = lus_term::children::children(store, signature, term)
             .unwrap_or_else(|error| panic!("a term of the program: {error:?}"));
         todo.extend(children.iter().map(|child| child.term));
     }

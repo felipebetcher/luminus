@@ -14,15 +14,15 @@
 //! of is (`numbers.rs`), and gives `m/n` of two literals its sign and its
 //! width.
 
-use lus_core::error::CoreError;
-use lus_core::ids::{Lvl, TermId};
-use lus_core::library::Known;
-use lus_core::term::Term;
 use lus_core::value::Value;
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::{Loc, Span};
 use lus_syntax::ast::{Expr, ExprId};
+use lus_term::error::CoreError;
+use lus_term::ids::{Lvl, TermId};
+use lus_term::library::Known;
+use lus_term::term::Term;
 
 use crate::ctx::{Ctx, InFront, Position};
 use crate::error::{Elab, ElabError};
@@ -195,7 +195,7 @@ pub fn string<'r>(
         let form = ctx
             .cx_mut()
             .store_mut()
-            .add_form(lus_core::term::Form::Bytes(id));
+            .add_form(lus_term::term::Form::Bytes(id));
         return Ok((ctx.add(Term::Form(form), origin), ty));
     }
     let address = lus_core::check::tokens::ref_of(ctx.cx(), ty, 0)?;
@@ -203,7 +203,7 @@ pub fn string<'r>(
 }
 
 /// The bytes of a string literal, as the store holds them.
-pub(crate) fn literal<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Option<lus_core::ids::StrId> {
+pub(crate) fn literal<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Option<lus_term::ids::StrId> {
     let Expr::Str(span) = ctx.expr(expr) else {
         return None;
     };

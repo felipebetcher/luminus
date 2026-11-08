@@ -10,14 +10,14 @@
 
 use std::collections::BTreeMap;
 
-use lus_core::arith::certificate::{Certificate, EndAt, FactRef};
-use lus_core::check::{CheckInfo, Kind};
-use lus_core::ids::{Class, CtorId, GlobalId, Origin, TermId, TypeConId};
-use lus_core::library::{Found, Known};
-use lus_core::store::Evidence;
-use lus_core::term::{Binder, DecidedData, PiClass, SortClass, Written};
 use lus_core::testing::{Arm, Cells, Scope};
 use lus_kernel::{Refusal, Why, check_program};
+use lus_term::arith::certificate::{Certificate, EndAt, FactRef};
+use lus_term::check::{CheckInfo, Kind};
+use lus_term::ids::{Class, CtorId, GlobalId, Origin, TermId, TypeConId};
+use lus_term::library::{Found, Known};
+use lus_term::store::Evidence;
+use lus_term::term::{Binder, DecidedData, PiClass, SortClass, Written};
 
 /// The place of the one term a test breaks a rule with.
 pub const HERE: Origin = Origin(7);
@@ -202,8 +202,8 @@ pub fn ghost(name: &str, ty: E) -> Param<'_> {
 
 /// A certificate with no problem beside it yet: [`Fm::decided_from`]
 /// writes the one the kernel reads.
-pub fn unread(certificate: lus_core::arith::certificate::Certificate) -> Evidence {
-    Evidence::Refuted(Box::new(lus_core::store::Refutation {
+pub fn unread(certificate: lus_term::arith::certificate::Certificate) -> Evidence {
+    Evidence::Refuted(Box::new(lus_term::store::Refutation {
         problem: Default::default(),
         certificate,
     }))
@@ -807,7 +807,7 @@ impl Fm {
             hypotheses,
             certificate,
         });
-        let node = lus_core::term::Term::Decided(id);
+        let node = lus_term::term::Term::Decided(id);
         E::Closed(match origin {
             Some(origin) => self.c.b.add_at(node, origin),
             None => self.c.b.add(node),

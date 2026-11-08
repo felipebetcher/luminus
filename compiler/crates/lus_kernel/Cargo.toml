@@ -8,10 +8,12 @@ publish.workspace = true
 [lints]
 workspace = true
 
+# The kernel depends on the data of the core and on nothing that judges
+# it (`docs/compiler.md` section 2). `tests/lus_kernel/dependencies.rs` holds this list.
 [dependencies]
-lus_core = { workspace = true }
 lus_decide = { workspace = true }
 lus_image = { workspace = true }
+lus_term = { workspace = true }
 num-bigint = { workspace = true }
 
 [dev-dependencies]

@@ -9,14 +9,14 @@
 //! and `every_natural_is_accessible` and of nothing the source binds. Only the measure itself
 //! mentions the state, so only it is read again at the first values.
 
-use lus_core::error::CoreError;
-use lus_core::ids::{CtorId, GlobalId, Origin, TermId, TypeConId};
-use lus_core::library::Known;
-use lus_core::term::Term;
 use lus_core::value::Value;
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::Loc;
+use lus_term::error::CoreError;
+use lus_term::ids::{CtorId, GlobalId, Origin, TermId, TypeConId};
+use lus_term::library::Known;
+use lus_term::term::Term;
 
 use crate::ctx::Ctx;
 use crate::error::{Elab, ElabError};

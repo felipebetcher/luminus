@@ -7,15 +7,15 @@
 
 use lus_backend::lower::{ErasedUse, LowerError, NoLayout, VariadicWrong};
 use lus_backend::rir::{CType, Ty};
-use lus_core::ids::{GlobalId, Origin, TermId};
-use lus_core::signature::GlobalKind;
-use lus_core::term::{SortClass, Term};
 use lus_diag::codes::{self, Code};
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::{FileId, Loc, Span};
 use lus_elab::items::ItemRef;
 use lus_elab::{Elaboration, Session};
 use lus_kernel::{Refusal, Why};
+use lus_term::ids::{GlobalId, Origin, TermId};
+use lus_term::signature::GlobalKind;
+use lus_term::term::{SortClass, Term};
 
 /// What a refusal of the kernel tells the reader to do: the program is not
 /// wrong, the compiler is (`lang.md` section 8, LUS7001).
@@ -169,7 +169,7 @@ fn declared_class(run: &Elaboration, ty: TermId) -> Option<&'static str> {
 }
 
 /// The name of a constructor, as the source wrote it.
-fn ctor_name(run: &Elaboration, ctor: lus_core::ids::CtorId) -> String {
+fn ctor_name(run: &Elaboration, ctor: lus_term::ids::CtorId) -> String {
     run.ctx()
         .cx()
         .signature()
@@ -544,7 +544,7 @@ fn c_type(ctype: CType) -> String {
 mod tests {
     use super::*;
     use lus_backend::rir::{LayoutId, VariantId};
-    use lus_core::ids::CtorId;
+    use lus_term::ids::CtorId;
 
     /// A type and a function over it, with the two modules every module
     /// has in scope left empty. `Bit` is a `free type`, so `flip` runs
@@ -998,7 +998,7 @@ public flip = function (b: Bit) -> Bit {
 
     /// Runs `check` on the signature of the real `std/`, elaborated as its
     /// own root and input.
-    fn with_the_library(check: impl FnOnce(&lus_core::signature::Signature) + Send) {
+    fn with_the_library(check: impl FnOnce(&lus_term::signature::Signature) + Send) {
         lus_testkit::with_big_stack(|| {
             let std = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../std");
             let path = std.to_string_lossy().into_owned();
@@ -1015,7 +1015,7 @@ public flip = function (b: Bit) -> Bit {
     #[test]
     fn every_name_of_the_table_of_the_library_is_declared_by_std() {
         with_the_library(|signature| {
-            let missing: Vec<_> = lus_core::library::Known::ALL
+            let missing: Vec<_> = lus_term::library::Known::ALL
                 .iter()
                 .filter(|known| signature.builtins().found(**known).is_none())
                 .map(|known| format!("{}.{}", known.module(), known.name()))

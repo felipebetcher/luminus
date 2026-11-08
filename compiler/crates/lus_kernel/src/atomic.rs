@@ -38,11 +38,11 @@
 //! constructor fits is on a value in the program: rule 5 of 1.3 gives a
 //! value that is erased or held `tracked` at most one.
 
-use lus_core::check::Kind;
-use lus_core::ids::{Class, CtorId, FixId, GlobalId, MatchId, Origin, TelescopeId, TermId};
-use lus_core::library::Known;
-use lus_core::store::Terms;
-use lus_core::term::{FixKind, Form, MatchData, Range, Term};
+use lus_term::check::Kind;
+use lus_term::ids::{Class, CtorId, FixId, GlobalId, MatchId, Origin, TelescopeId, TermId};
+use lus_term::library::Known;
+use lus_term::store::Terms;
+use lus_term::term::{FixKind, Form, MatchData, Range, Term};
 
 use crate::class::{self, open_binders};
 use crate::conv::conv;
@@ -83,7 +83,7 @@ use crate::{Kernel, Refusal, Why, action};
 ///
 /// # Mirrors
 ///
-/// [`lus_core::check::atomic::check`], what stands while an atomic invariant is
+/// `lus_core::check::atomic::check`, what stands while an atomic invariant is
 /// open (`lang.md` 4.8). The core follows what the usage walk wrote down and
 /// gives every statement that breaks the rule; this one reads the types again
 /// and stops at the first.
@@ -261,7 +261,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
     /// kind, thread, bound)` whose kind is `.Atomic`, `.Sequential`, or no
     /// constructor at all (`lang.md` 4.8).
     fn follows(&mut self, ty: &Value) -> Result<bool, Refusal> {
-        let builtins = lus_core::signature::Signature::builtins(self.kernel.signature);
+        let builtins = lus_term::signature::Signature::builtins(self.kernel.signature);
         let ty = whnf(self.kernel, ty)?;
         let ValueKind::Global(id, spine, ..) = ty.kind() else {
             return Ok(false);
@@ -289,7 +289,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
     /// The `cells` of `ty` when it is an `Opened` whose kind is written
     /// `.Sequential(cells)` (`lang.md` 4.8).
     fn cells_of(&mut self, ty: &Value) -> Result<Option<Value>, Refusal> {
-        let builtins = lus_core::signature::Signature::builtins(self.kernel.signature);
+        let builtins = lus_term::signature::Signature::builtins(self.kernel.signature);
         let ty = whnf(self.kernel, ty)?;
         let ValueKind::Global(id, spine, ..) = ty.kind() else {
             return Ok(None);

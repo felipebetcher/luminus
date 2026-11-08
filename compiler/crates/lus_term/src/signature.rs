@@ -4,7 +4,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
 
-use crate::class::ClassFormula;
 use crate::count;
 use crate::error::CoreError;
 use crate::float::FloatOp;
@@ -23,6 +22,43 @@ const HEIGHT_DEPTH: usize = 256;
 /// The heights a query found that do not hold for good, each with the
 /// reads that found it (`Signature::height_asking`).
 type Unsettled = BTreeMap<GlobalId, (u32, Kept)>;
+
+/// The class of a type former as a function of its arguments.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub enum ClassFormula {
+    /// The same class at every instance.
+    Constant(Class),
+    /// The class of the argument at this parameter. `Option(T)` is `Param(0)`.
+    Param(u32),
+    /// The class of a whole that holds a part of each formula: used once
+    /// when one is, in the program when one is.
+    Max(Vec<ClassFormula>),
+    /// `linear` when the inner formula is `tracked`, and its class otherwise: what
+    /// a part that needs a tag adds to the type that holds it (`lang.md`
+    /// 2.4).
+    Tag(Box<ClassFormula>),
+    /// `free` when the inner formula is a class that makes a function run, and
+    /// `ghost` otherwise: the class of a function type with a fact for a result
+    /// and a binder of that class (`lang.md` 1.2).
+    Takes(Box<ClassFormula>),
+    /// `ghost` when the inner formula is `ghost` and `free` otherwise: the class of a
+    /// function type whose result waits on a parameter.
+    Runs(Box<ClassFormula>),
+    /// `free` when the argument at this parameter, a length, is the closed number
+    /// `ghost`, and the class of the inner formula otherwise: the class of `[T; n]`
+    /// (`lang.md` 2.10), which holds nothing when `n` is `ghost`.
+    NonEmpty(u32, Box<ClassFormula>),
+    /// The class of the field at `place`, from zero, of the constructor
+    /// `ctor`, read at the arguments: its type waits on a parameter itself,
+    /// as `D.Running(at)` does, and is a type only once the parameter is
+    /// given (rule 2 of `lang.md` 1.3).
+    Field {
+        /// The constructor.
+        ctor: CtorId,
+        /// The place of the field among its fields.
+        place: u32,
+    },
+}
 
 /// What kind of top-level thing a global is.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -126,7 +162,7 @@ impl GlobalDecl {
     ///
     /// As [`GlobalDecl::body`].
     #[inline]
-    pub(crate) fn presence(&self) -> Option<TermId> {
+    pub fn presence(&self) -> Option<TermId> {
         if let Some(id) = self.id() {
             crate::read_set::note(|| crate::read_set::Read::HasBody(id));
         }
@@ -218,7 +254,7 @@ pub struct TypeConDecl {
     ///
     /// This and the other terms of a declaration stand at the levels of its
     /// own statement (`lang.md` 1.4). A reading at a mention takes them
-    /// through [`crate::eval::read_former`] and [`crate::eval::read_ctor`],
+    /// through `lus_core::eval::read_former` and `lus_core::eval::read_ctor`,
     /// which rename those levels to the mention's. As written they serve the
     /// check of the declaration itself, and what reads them without
     /// evaluating them at a mention: a count, a name, a walk of the store.
@@ -470,12 +506,12 @@ impl Builtins {
     ///
     /// Scans the table of names from the first, so linear in the number of names of
     /// [`Known::ALL`], one [`Builtins::global`] for each, and it stops at the first
-    /// match. It keeps nothing; [`crate::eval::Cx::known_of`] keeps a table by global
+    /// match. It keeps nothing; `lus_core::eval::Cx::known_of` keeps a table by global
     /// and calls this once for each change of `version`.
     ///
     /// # Called by
     ///
-    /// [`Builtins::computed`], [`crate::eval::Cx::known_of`].
+    /// [`Builtins::computed`], `lus_core::eval::Cx::known_of`.
     pub fn known_of(&self, id: GlobalId) -> Option<Known> {
         Known::ALL
             .iter()
@@ -505,8 +541,8 @@ impl Builtins {
     ///
     /// # Called by
     ///
-    /// `crate::strict::Run::has_rule`, `crate::strict::Run::keys_of_rule`,
-    /// [`crate::check::closed::no_equation`].
+    /// `lus_core::strict::Run::has_rule`, `lus_core::strict::Run::keys_of_rule`,
+    /// `lus_core::check::closed::no_equation`.
     pub fn computed(&self, id: GlobalId) -> Option<Computed> {
         Builtins::computed_of(self.known_of(id)?)
     }
@@ -520,8 +556,8 @@ impl Builtins {
     ///
     /// # Called by
     ///
-    /// [`Builtins::computed`], `crate::eval::machine_call`,
-    /// [`crate::eval::owes_what_fails`].
+    /// [`Builtins::computed`], `lus_core::eval::machine_call`,
+    /// `lus_core::eval::owes_what_fails`.
     pub fn computed_of(known: Known) -> Option<Computed> {
         let at = |group: &[Known]| group.iter().position(|one| *one == known);
         match known {
@@ -801,7 +837,7 @@ pub struct GlobalMarks {
 ///
 /// # Called by
 ///
-/// [`crate::eval::Cx`], `lus_elab::ctx::Ctx`.
+/// `lus_core::eval::Cx`, `lus_elab::ctx::Ctx`.
 #[derive(Clone, Default)]
 pub struct Signature {
     /// What was written since [`Signature::open_journal`]: each entry and
@@ -982,7 +1018,7 @@ impl Signature {
     ///
     /// # Called by
     ///
-    /// `crate::conv::Conversion::higher`, where two glued calls are compared: it asks the height of
+    /// `lus_core::conv::Conversion::higher`, where two glued calls are compared: it asks the height of
     /// each of the two heads.
     pub fn height(&self, store: &TermStore, id: GlobalId) -> u32 {
         let mut asking = Vec::new();
@@ -1489,7 +1525,7 @@ impl Signature {
     ///
     /// # Called by
     ///
-    /// [`crate::check::action::fill_actions`], `lus_elab::ctx::Ctx::declare_global`.
+    /// `lus_core::check::action::fill_actions`, `lus_elab::ctx::Ctx::declare_global`.
     pub fn set_action(&mut self, id: GlobalId) -> Result<(), CoreError> {
         self.touch(Touched::Global(id));
         self.marks_mut(id)?.action = true;
@@ -1628,7 +1664,7 @@ impl Signature {
     ///
     /// # Called by
     ///
-    /// `crate::eval::code_given_by`.
+    /// `lus_core::eval::code_given_by`.
     pub fn code_binders(&self, id: GlobalId) -> Option<&[bool]> {
         crate::read_set::note(|| crate::read_set::Read::Decl(id));
         Some(
@@ -1658,7 +1694,7 @@ impl Signature {
     ///
     /// # Called by
     ///
-    /// [`crate::check::action::erased_part`].
+    /// `lus_core::check::action::erased_part`.
     pub fn erased_binders(&self, id: GlobalId) -> Option<&[bool]> {
         crate::read_set::note(|| crate::read_set::Read::Decl(id));
         Some(
@@ -1728,7 +1764,7 @@ impl Signature {
     ///
     /// # Called by
     ///
-    /// [`crate::zonk::zonk_type_con`].
+    /// `lus_core::zonk::zonk_type_con`.
     pub fn set_type_con_telescopes(
         &mut self,
         id: TypeConId,
@@ -1855,7 +1891,7 @@ impl Signature {
     ///
     /// # Called by
     ///
-    /// [`crate::zonk::zonk_type_con`].
+    /// `lus_core::zonk::zonk_type_con`.
     pub fn set_ctor_telescopes(
         &mut self,
         id: CtorId,
@@ -2099,7 +2135,7 @@ impl Signature {
     ///
     /// # Called by
     ///
-    /// [`crate::eval::Cx::mark_signature`].
+    /// `lus_core::eval::Cx::mark_signature`.
     pub fn mark(&mut self) -> SignatureMark {
         let mark = SignatureMark {
             globals: self.globals.len(),
@@ -2126,7 +2162,7 @@ impl Signature {
     ///
     /// # Called by
     ///
-    /// [`crate::eval::Cx::rewind_signature`].
+    /// `lus_core::eval::Cx::rewind_signature`.
     pub fn changed_since(&self, mark: &SignatureMark) -> bool {
         self.undo.len() != mark.undo
             || self.globals.len() != mark.globals
@@ -2157,7 +2193,7 @@ impl Signature {
     ///
     /// # Called by
     ///
-    /// [`crate::eval::Cx::rewind_signature`].
+    /// `lus_core::eval::Cx::rewind_signature`.
     pub fn rewind(&mut self, mark: SignatureMark) {
         let mut bodies_changed = false;
         while self.undo.len() > mark.undo {

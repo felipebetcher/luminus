@@ -11,15 +11,15 @@
 //! What a lambda captures is held at `ghost`, so a token in it is no resource
 //! and gives no fact: it counts as objective there, and only there.
 
-use lus_core::ids::{GlobalId, Ix, Origin, TermId};
-use lus_core::signature::Signature;
-use lus_core::store::TermStore;
-use lus_core::term::{Binder, DecidedData, Term};
 use lus_elab::{DiskFiles, collect, load};
 use lus_kernel::eval::{eval, whnf};
 use lus_kernel::typing::Context;
 use lus_kernel::value::{Env, Value, ValueKind};
 use lus_kernel::{Kernel, Refusal, Why, class, objective};
+use lus_term::ids::{GlobalId, Ix, Origin, TermId};
+use lus_term::signature::Signature;
+use lus_term::store::TermStore;
+use lus_term::term::{Binder, DecidedData, Term};
 
 /// The global of the program with that name.
 type Find<'a> = &'a dyn Fn(&str) -> GlobalId;
@@ -372,7 +372,7 @@ fn decided_under(
     {
         return Some((term, under));
     }
-    lus_core::children::children(store, signature, node)
+    lus_term::children::children(store, signature, node)
         .ok()?
         .into_iter()
         .find_map(|child| decided_under(store, signature, child.term, under + child.binders))

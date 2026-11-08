@@ -13,16 +13,16 @@
 
 use lus_core::arith::translate::translate;
 use lus_core::class::Class4;
-use lus_core::ids::Mark;
-use lus_core::ids::{GlobalId, Lvl, Name, Origin, TermId, TypeConId};
-use lus_core::library::Known;
 use lus_core::nat::BigUint;
-use lus_core::signature::Builtins;
 use lus_core::strict::variables_named;
 use lus_core::value::{Head, Value};
 use lus_decide::omega::{Decision, decide};
 use lus_diag::codes;
 use lus_diag::diagnostic::Diagnostic;
+use lus_term::ids::Mark;
+use lus_term::ids::{GlobalId, Lvl, Name, Origin, TermId, TypeConId};
+use lus_term::library::Known;
+use lus_term::signature::Builtins;
 
 use crate::call::{Entry, apply_named, converts_as_is};
 use crate::ctx::{Ctx, LocalKind};
@@ -894,8 +894,8 @@ fn is_field_address<'r>(ctx: &mut Ctx<'_, 'r>, at: &Value<'r>) -> Elab<'r, bool>
     let term = ctx.quote(at)?;
     let store = ctx.cx().store();
     Ok(match store.term(term) {
-        Some(lus_core::term::Term::Form(form)) => {
-            matches!(store.form(form), Some(lus_core::term::Form::Field(..)))
+        Some(lus_term::term::Term::Form(form)) => {
+            matches!(store.form(form), Some(lus_term::term::Form::Field(..)))
         }
         _ => false,
     })
@@ -908,7 +908,7 @@ pub(crate) fn levels_of<'r>(ctx: &mut Ctx<'_, 'r>, values: &[Value<'r>]) -> Elab
     for value in values {
         let term = ctx.quote(value)?;
         for ix in variables_named(ctx.cx(), term, depth)? {
-            if let Some(level) = Lvl::of_index(depth, lus_core::ids::Ix(ix)) {
+            if let Some(level) = Lvl::of_index(depth, lus_term::ids::Ix(ix)) {
                 found.push(level);
             }
         }

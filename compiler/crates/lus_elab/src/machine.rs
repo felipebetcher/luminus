@@ -70,12 +70,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use lus_core::children::{Child, children, map_children};
-use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::Cx;
-use lus_core::ids::{GlobalId, Ix, Lvl, TermId};
 use lus_core::quote::{QuoteMode, quote};
-use lus_core::term::Term;
+use lus_core::rebuild::map_children;
 use lus_core::value::Value;
 use lus_core::zonk::zonk;
 use lus_diag::codes;
@@ -87,6 +84,10 @@ use lus_syntax::ast::{
     TypeDefData,
 };
 use lus_syntax::intern::Symbol;
+use lus_term::children::{Child, children};
+use lus_term::error::{CoreError, MAX_DEPTH};
+use lus_term::ids::{GlobalId, Ix, Lvl, TermId};
+use lus_term::term::Term;
 
 use crate::ctx::{Ctx, LocalKind};
 use crate::error::{Elab, ElabError};
@@ -122,7 +123,7 @@ pub struct Machine<'s> {
     failed: bool,
     /// What building the tree of the other parts read of the signature: a
     /// part that reads the tree reads it too.
-    parts_reads: Vec<lus_core::read_set::Read>,
+    parts_reads: Vec<lus_term::read_set::Read>,
 }
 
 /// Makes the machine of the async function at `key` when the run has none:
@@ -696,8 +697,8 @@ fn build_part<'s, 'r>(
             if let Some(global) =
                 plain_item(ctx, function).and_then(|item| ctx.global_of_item(item))
             {
-                lus_core::read_set::note(|| {
-                    lus_core::read_set::Read::Derived(lus_core::read_set::Derived::Seen, global)
+                lus_term::read_set::note(|| {
+                    lus_term::read_set::Read::Derived(lus_term::read_set::Derived::Seen, global)
                 });
             }
             // A part that failed and left no type is the cause of what the
@@ -725,9 +726,9 @@ fn build_part<'s, 'r>(
             {
                 // What the build reads is noted apart, for each part that
                 // reads the tree after it.
-                lus_core::read_set::start();
+                lus_term::read_set::start();
                 let made = build_parts(ctx, key, function, (src, root), parts_tree(ctx, key));
-                let reads = lus_core::read_set::finish();
+                let reads = lus_term::read_set::finish();
                 let made = match made {
                     Ok(made) => made,
                     Err(error) => {
@@ -742,7 +743,7 @@ fn build_part<'s, 'r>(
                     known.parts_reads = reads;
                 }
             } else if let Some(known) = ctx.machines().get(&key) {
-                lus_core::read_set::note_all(&known.parts_reads);
+                lus_term::read_set::note_all(&known.parts_reads);
             }
             parts_of(ctx, key)
         }
@@ -896,7 +897,7 @@ pub fn core_here<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId, number: u32) -> Elab<'
 struct Reaching<'c, 's, 'r> {
     ctx: &'c mut Ctx<'s, 'r>,
     reach: &'c BTreeMap<u32, Reach>,
-    origin: lus_core::ids::Origin,
+    origin: lus_term::ids::Origin,
 }
 
 impl<'r> Reaching<'_, '_, 'r> {
@@ -1142,8 +1143,8 @@ fn see<'r>(ctx: &mut Ctx<'_, 'r>) -> Elab<'r, Seen> {
 /// exit: a `Host` or a `Mask` (`lang.md` 4.2, 4.8). It is found again after
 /// the stop and never kept in a state.
 fn given<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, bool> {
-    use lus_core::library::Known;
     use lus_core::value::Head;
+    use lus_term::library::Known;
     let builtins = ctx.cx().signature().builtins();
     let host = builtins.global(Known::EffectsHost);
     let mask = builtins.global(Known::InvariantMask);
@@ -2208,7 +2209,7 @@ fn future_awaits<'r>(
 /// function, or of a function whose declared result is a `Future`, as a
 /// helper that builds one is (`lang.md` 2.5).
 fn gives_a_future<'r>(ctx: &mut Ctx<'_, 'r>, src: &Ast, expr: ExprId) -> bool {
-    use lus_core::library::Known;
+    use lus_term::library::Known;
     if calls_an_async_function(ctx, src, expr) {
         return true;
     }
@@ -2282,7 +2283,7 @@ fn late_key<'r>(ctx: &Ctx<'_, 'r>, src: &Ast, binder: &Binder) -> ElabError<'r> 
 
 /// Whether a written type is a `Future` of `driver.lus`, applied or not.
 fn written_future<'r>(ctx: &Ctx<'_, 'r>, src: &Ast, ty: ExprId) -> bool {
-    use lus_core::library::Known;
+    use lus_term::library::Known;
     let mut head = ty;
     loop {
         match *src.expr(head) {
@@ -3492,7 +3493,7 @@ fn build_parts<'s, 'r>(
     }
     // The types of the parameters, read off the plain function's type: they
     // are its first binders.
-    let plain_binders: Vec<lus_core::term::Binder> = {
+    let plain_binders: Vec<lus_term::term::Binder> = {
         let cx = ctx.cx();
         plain
             .and_then(|item| ctx.global_of_item(item))
@@ -3554,13 +3555,13 @@ fn build_parts<'s, 'r>(
         if at >= key_count {
             let written = plain_binders
                 .get(at)
-                .map_or(lus_core::term::Written::None, |binder| binder.written);
+                .map_or(lus_term::term::Written::None, |binder| binder.written);
             let zero = crate::roles::class_here(ctx, &value)
                 .is_ok_and(|class| class == lus_core::class::Class4::Zero);
             let erased = match written {
-                lus_core::term::Written::Ghost => true,
-                lus_core::term::Written::None => zero,
-                lus_core::term::Written::Once | lus_core::term::Written::Tracked => false,
+                lus_term::term::Written::Ghost => true,
+                lus_term::term::Written::None => zero,
+                lus_term::term::Written::Once | lus_term::term::Written::Tracked => false,
             };
             params_erased.push(erased);
             params_zero.push(zero);
@@ -3746,7 +3747,7 @@ fn performed<'r>(
     let body = plain_item(ctx, function)
         .and_then(|item| ctx.global_of_item(item))
         .and_then(|global| {
-            lus_core::read_set::body(global);
+            lus_term::read_set::body(global);
             ctx.cx().signature().global(global)?.body()
         });
     let Some(body) = body else {
@@ -4089,7 +4090,7 @@ fn levels_held<'r>(cx: &Cx<'r>, term: TermId, depth: u32) -> Result<BTreeSet<u32
             continue;
         }
         if let Term::Form(form) = node
-            && let Some(lus_core::term::Form::Sized(list, _)) = cx.store().form(form)
+            && let Some(lus_term::term::Form::Sized(list, _)) = cx.store().form(form)
         {
             todo.push((list, inside));
             continue;
@@ -8646,7 +8647,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
                 self.computes_nothing(seen, held, keys, base, depth, rec + 1)?
             }
             Term::Form(form) => match store.form(form) {
-                Some(lus_core::term::Form::Field(base, _, _)) => {
+                Some(lus_term::term::Form::Field(base, _, _)) => {
                     self.computes_nothing(seen, held, keys, base, depth, rec + 1)?
                 }
                 _ => false,
@@ -8660,7 +8661,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
     /// or not, as `NaturalLess` is. A field holds such a type erased with no
     /// mark (`lang.md` 1.1, 1.2).
     fn declared_zero(&self, ty: TermId) -> bool {
-        use lus_core::term::SortClass;
+        use lus_term::term::SortClass;
         let cx = self.ctx.cx();
         let store = cx.store();
         let head = match store.term(ty) {
@@ -8671,7 +8672,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             Some(Term::TypeCon(id, ..)) => cx
                 .signature()
                 .type_con(id)
-                .is_some_and(|decl| decl.class == Some(lus_core::ids::Class::Zero)),
+                .is_some_and(|decl| decl.class == Some(lus_term::ids::Class::Zero)),
             Some(Term::Global(id, ..)) => {
                 let Some(decl) = cx.signature().global(id) else {
                     return false;
@@ -8730,7 +8731,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
     fn holds_a_type_in(
         &self,
         ty: TermId,
-        formers: &mut BTreeSet<lus_core::ids::TypeConId>,
+        formers: &mut BTreeSet<lus_term::ids::TypeConId>,
         globals: &mut BTreeSet<GlobalId>,
         rec: u32,
     ) -> bool {
@@ -8850,7 +8851,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
     /// which are those over numbers. Another proof, a fuel or the equation
     /// a branch leaves of a value that is no number, is no such fact.
     fn a_fact(&self, ty: TermId) -> bool {
-        use lus_core::library::Known;
+        use lus_term::library::Known;
         let cx = self.ctx.cx();
         let store = cx.store();
         let Some(Term::App(head, args)) = store.term(ty) else {
@@ -8865,7 +8866,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
                 .signature()
                 .global(id)
                 .and_then(|decl| {
-                    lus_core::read_set::body(id);
+                    lus_term::read_set::body(id);
                     decl.body()
                 })
                 .and_then(|body| match store.term(body) {
@@ -9012,7 +9013,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         };
         let op = signature
             .builtins()
-            .type_con(lus_core::library::Known::DriverOperation)
+            .type_con(lus_term::library::Known::DriverOperation)
             .and_then(|op| signature.type_con(op))
             .ok_or_else(missing)?;
         let mut out = Vec::with_capacity(op.ctors.len());
@@ -9026,7 +9027,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             binders.sort_by_key(|binder| {
                 !matches!(
                     binder.role,
-                    lus_core::term::Role::Named | lus_core::term::Role::Positional
+                    lus_term::term::Role::Named | lus_term::term::Role::Positional
                 )
             });
             let fields = binders
@@ -9804,7 +9805,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
     /// known only at each instance (`lang.md` 3.1). An address is one word
     /// at every instance, whatever the key it points to names.
     fn names_an_array(&self, ty: TermId, depth: u32) -> bool {
-        use lus_core::library::Known;
+        use lus_term::library::Known;
         let cx = self.ctx.cx();
         let store = cx.store();
         match store.term(ty) {

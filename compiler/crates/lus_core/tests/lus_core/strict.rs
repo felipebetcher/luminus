@@ -5,16 +5,16 @@
 //! only when it captures no runtime variable; a binding whose value may not
 //! end is not erased (`lang.md` 2.8); and the limits cut an evaluation short.
 
-use lus_core::error::CoreError;
 use lus_core::eval::{Cx, eval};
-use lus_core::ids::{Class, CtorId, DecidedId, GlobalId, Ix, Lvl, Mark, TermId, TypeConId};
-use lus_core::integer::{IntegerType, Operation};
-use lus_core::library::{Found, Known};
 use lus_core::print::PrintOptions;
 use lus_core::strict::{self, Limit, NESTING_LIMIT, STEP_LIMIT, Scope, Stop, Stuck};
-use lus_core::term::{Binder, FixKind, SortClass, Term, Unfold};
 use lus_core::testing::{Builder, Prelude};
 use lus_core::value::{Env, Value};
+use lus_term::error::CoreError;
+use lus_term::ids::{Class, CtorId, DecidedId, GlobalId, Ix, Lvl, Mark, TermId, TypeConId};
+use lus_term::integer::{IntegerType, Operation};
+use lus_term::library::{Found, Known};
+use lus_term::term::{Binder, FixKind, SortClass, Term, Unfold};
 use lus_testkit::with_big_stack;
 
 // ---- the fixture -----------------------------------------------------------
@@ -847,7 +847,7 @@ fn erased_let(b: &mut Builder, name: &str, ty: TermId, value: TermId, body: Term
     let Some(mut data) = b.store.let_data(id) else {
         return term;
     };
-    data.written = lus_core::term::Written::Ghost;
+    data.written = lus_term::term::Written::Ghost;
     let made = b.store.add_let(data);
     b.add(Term::Let(made))
 }

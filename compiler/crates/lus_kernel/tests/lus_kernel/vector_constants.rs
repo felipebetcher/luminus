@@ -6,17 +6,17 @@
 
 use crate::fixture;
 use fixture::{Fx, HERE};
-use lus_core::ids::{Class, CtorId, GlobalId, Lvl, Mark, Origin, TermId};
-use lus_core::integer::IntegerType;
-use lus_core::library::{Found, Known};
-use lus_core::signature::GlobalKind;
-use lus_core::term::{Binder, SortClass};
 use lus_kernel::eval::{eval, whnf};
 use lus_kernel::strict::{self, Outcome, Stuck};
 use lus_kernel::typing::{Context, Forms, Local, is_value_form};
 use lus_kernel::value::{Elim, Env, Value, ValueKind};
 use lus_kernel::vectors;
 use lus_kernel::{Kernel, Refusal, Why};
+use lus_term::ids::{Class, CtorId, GlobalId, Lvl, Mark, Origin, TermId};
+use lus_term::integer::IntegerType;
+use lus_term::library::{Found, Known};
+use lus_term::signature::GlobalKind;
+use lus_term::term::{Binder, SortClass};
 
 /// The pieces of `simd.lus` and `fixed_integers.lus` a vector constant is made
 /// of, typed as the library types them, over the fixture's integer types.
@@ -295,7 +295,7 @@ impl Simd {
         self.fx.call(self.same, &[x])
     }
 
-    fn kernel<'a>(&'a self, info: &'a lus_core::check::CheckInfo) -> Kernel<'a> {
+    fn kernel<'a>(&'a self, info: &'a lus_term::check::CheckInfo) -> Kernel<'a> {
         Kernel::new(&self.fx.b.store, &self.fx.b.signature, info)
     }
 
@@ -398,7 +398,7 @@ fn a_chain_of_integer_literals_is_a_value_form_as_written() {
     let splat = s.literal(x4, &[7]);
     assert!(s.is_form(splat));
     // The call is a value form too, as `from_bits(p, n)` is.
-    let Some(lus_core::term::Term::Proj(call, ..)) = s.fx.b.store.term(literal) else {
+    let Some(lus_term::term::Term::Proj(call, ..)) = s.fx.b.store.term(literal) else {
         panic!("a projection");
     };
     assert!(s.is_form(call));

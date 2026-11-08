@@ -8,9 +8,9 @@
 //! is the token it was. An allocation never fails here: the bound on the
 //! memory is a limit of the compiler, not a `.None` or an `.Error`.
 
-use lus_core::ids::{GlobalId, Origin};
-use lus_core::library::Known;
-use lus_core::store::Terms;
+use lus_term::ids::{GlobalId, Origin};
+use lus_term::library::Known;
+use lus_term::store::Terms;
 
 use super::{Control, Machine, Next, address, discard};
 use crate::eval::{self, apart};

@@ -49,8 +49,6 @@ use std::rc::Rc;
 
 use lus_core::arith::certificate::check;
 use lus_core::arith::goal::{Head as GoalHead, Order, goal_head};
-use lus_core::arith::problem::Problem;
-use lus_core::arith::rational::Rational;
 use lus_core::arith::translate::{
     self, Kind, NotInFragment, Reading, Translated, is_int, is_part, translate_terms,
 };
@@ -59,18 +57,13 @@ use lus_core::check::nosize::{NoSize, SizeReason, covered_by, is_hypothesis, no_
 use lus_core::check::typing::{Locals, field_type, type_of};
 use lus_core::conv::{Conv, ConvAt, ConvMode, NoSolving, convert, full_cells};
 use lus_core::depth::{NoMask, Reach, depth_of, no_mask, no_mask_of, reaches};
-use lus_core::error::CoreError;
 use lus_core::eval::{
     Cx, Decisions, SavedDefs, Unfolding, close_body, eval_at, force, force_at_with, open_telescope,
     project,
 };
 use lus_core::filled::{Filled, Why as FilledWhy, filled, known_of};
-use lus_core::ids::{
-    CtorId, DecidedId, GlobalId, Ix, Lvl, Mark, MetaId, Name, Origin, TermId, TypeConId,
-};
-use lus_core::integer::{Integer, Sign, Width, integer_at, nat_keys};
+use lus_core::integer::{Integer, integer_at, nat_keys};
 use lus_core::level::LevelGraph;
-use lus_core::library::Known;
 use lus_core::nat::BigUint;
 use lus_core::objective::{
     Objective, Part, capturable_of, objective, objective_captured, objective_of,
@@ -78,12 +71,7 @@ use lus_core::objective::{
 use lus_core::print::{Hooks, PrintOptions, PrintScope, print_open_term_in};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::region::Region;
-use lus_core::signature::Builtins;
-use lus_core::store::{Evidence, Refutation};
 use lus_core::strict::variables_named;
-use lus_core::term::{
-    Binder, BranchData, DecidedData, LetData, MatchData, PiClass, SortClass, Term, Written,
-};
 use lus_core::valid::{
     Bound, Fails, Found, Leaf, Length, Placed, Valid, Why, kept, kept_goal, valid, valid_of,
 };
@@ -99,6 +87,19 @@ use lus_decide::proof::{
 use lus_diag::codes::{self, Code};
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::Loc;
+use lus_term::arith::problem::Problem;
+use lus_term::arith::rational::Rational;
+use lus_term::error::CoreError;
+use lus_term::ids::{
+    CtorId, DecidedId, GlobalId, Ix, Lvl, Mark, MetaId, Name, Origin, TermId, TypeConId,
+};
+use lus_term::integer::{Sign, Width};
+use lus_term::library::Known;
+use lus_term::signature::Builtins;
+use lus_term::store::{Evidence, Refutation};
+use lus_term::term::{
+    Binder, BranchData, DecidedData, LetData, MatchData, PiClass, SortClass, Term, Written,
+};
 
 use crate::ctx::{Ctx, HoleSite, HoleSites};
 use crate::hypotheses::{fresh_env, value_of};
@@ -373,12 +374,12 @@ pub struct Decide<'a, 'r> {
 ///
 /// `read` is the count of solutions and the stamp of the store once the
 /// binders were read. They are used again only while the count is the same
-/// and the store stands as it was ([`lus_core::store::TermStore::stands`]),
+/// and the store stands as it was ([`lus_term::store::TermStore::stands`]),
 /// and only for a goal with as many binders.
 pub(crate) struct Binders<'r> {
     scope: Scope<'r>,
     /// The solutions and the store they were read under.
-    read: (u64, lus_core::store::StoreStamp),
+    read: (u64, lus_term::store::StoreStamp),
 }
 
 /// The two stages of a decision. The first reads the goal alone: its own
@@ -1200,7 +1201,7 @@ pub(crate) struct ScopeKey {
 /// `base` is the scope as the site reads it with no goal in it, and `ready` is
 /// the scope after the steps, kept only for a goal that adds nothing to them. A
 /// `Prepared` is used only under an equal `key`, and only while the store stands
-/// at `store` ([`lus_core::store::TermStore::stands`]): every node the two
+/// at `store` ([`lus_term::store::TermStore::stands`]): every node the two
 /// scopes hold or read was in the store when `store` was taken.
 ///
 /// # Called by
@@ -1209,7 +1210,7 @@ pub(crate) struct ScopeKey {
 pub(crate) struct Prepared<'r> {
     key: ScopeKey,
     /// The store once the scope, or what was last kept of it, was read.
-    store: Cell<lus_core::store::StoreStamp>,
+    store: Cell<lus_term::store::StoreStamp>,
     /// The scope as the site reads it, before any goal is in it.
     base: Scope<'r>,
     /// The scope once the steps of the contents and of the constructors
@@ -1227,7 +1228,7 @@ impl<'r> Prepared<'r> {
 
     /// The store once the scope, or what was last kept of it, was read: the
     /// scope reads the same while the store stands there.
-    pub(crate) fn store(&self) -> lus_core::store::StoreStamp {
+    pub(crate) fn store(&self) -> lus_term::store::StoreStamp {
         self.store.get()
     }
 
@@ -3547,7 +3548,7 @@ impl<'r> Decide<'_, 'r> {
         let Some(t_ty) = scope.types.get(level.0 as usize).copied() else {
             return Ok(None);
         };
-        let byte_type = lus_core::integer::IntegerType {
+        let byte_type = lus_term::integer::IntegerType {
             sign: Sign::Unsigned,
             width: Width::W8,
         };
@@ -6050,7 +6051,7 @@ impl<'r> Decide<'_, 'r> {
         // say what a head means included, so it names more than the goal's
         // component.
         let goal: Vec<u32> = unnamed_facts(translated);
-        let mut wanted: Vec<lus_core::arith::linear::Unknown> = Vec::new();
+        let mut wanted: Vec<lus_term::arith::linear::Unknown> = Vec::new();
         for at in &goal {
             let Some(fact) = translated.problem.facts.get(*at as usize) else {
                 continue;
@@ -6675,7 +6676,7 @@ fn bound_goal<'r>(cx: &mut Cx<'r>, bound: &Bound<'r>) -> Result<Option<Value<'r>
     let address = global(cx, address)?;
     let number = applied(cx, &address, &[bound.from, bound.of])?;
     let Some(number) =
-        lus_core::integer::nat_at(cx, lus_core::integer::IntegerType::U64, &number, 0)?
+        lus_core::integer::nat_at(cx, lus_term::integer::IntegerType::U64, &number, 0)?
     else {
         return Ok(None);
     };
@@ -6890,7 +6891,7 @@ fn equation<'r>(cx: &Cx<'r>, ty: &Value<'r>, left: &Value<'r>, right: &Value<'r>
         Some(eq) => {
             lus_core::make::type_con_value(cx, eq, cx.region().run(vec![*ty, *left, *right]))
         }
-        None => Value::Sort(lus_core::ids::LevelId::new(0), SortClass::Any),
+        None => Value::Sort(lus_term::ids::LevelId::new(0), SortClass::Any),
     }
 }
 
@@ -6945,7 +6946,7 @@ fn field_of_proof<'r>(
     let body = cx
         .store_mut()
         .add(Term::Proj(bound, number, name), Origin::CHECKER);
-    let id = cx.store_mut().add_let(lus_core::term::LetData {
+    let id = cx.store_mut().add_let(lus_term::term::LetData {
         name: NO_NAME,
         ty,
         written: Written::Ghost,
@@ -7931,7 +7932,7 @@ fn paths_named<'r>(cx: &Cx<'r>, depth: Lvl, term: TermId) -> Result<BTreeSet<Pat
     };
     let mut found = BTreeSet::new();
     let mut todo = vec![(term, 0u32)];
-    let mut seen: lus_core::ids::IdSet<(TermId, u32)> = lus_core::ids::IdSet::default();
+    let mut seen: lus_term::ids::IdSet<(TermId, u32)> = lus_term::ids::IdSet::default();
     while let Some((term, under)) = todo.pop() {
         if !seen.insert((term, under)) {
             continue;
@@ -7967,7 +7968,7 @@ fn paths_named<'r>(cx: &Cx<'r>, depth: Lvl, term: TermId) -> Result<BTreeSet<Pat
             }
             _ => {}
         }
-        lus_core::children::each_child(cx.store(), cx.signature(), node, &mut |child| {
+        lus_term::children::each_child(cx.store(), cx.signature(), node, &mut |child| {
             todo.push((child.term, under.saturating_add(child.binders)));
         })?;
     }
@@ -8349,7 +8350,7 @@ fn visit<'r>(
     if read.reached.borrow().contains(&level) {
         return Ok(true);
     }
-    if !path.insert(level) || path.len() > lus_core::error::MAX_DEPTH as usize {
+    if !path.insert(level) || path.len() > lus_term::error::MAX_DEPTH as usize {
         return Ok(false);
     }
     let Some(value) = read.defs.get(&level).cloned() else {
@@ -8465,7 +8466,7 @@ fn same_type<'r>(cx: &mut Cx<'r>, depth: Lvl, one: &Value<'r>, other: &Value<'r>
 /// binder declares.
 fn is_a_path<'r>(cx: &Cx<'r>, term: TermId) -> bool {
     let mut at = term;
-    for _ in 0..lus_core::error::MAX_DEPTH {
+    for _ in 0..lus_term::error::MAX_DEPTH {
         match cx.store().term(at) {
             Some(Term::Var(_)) => return true,
             Some(Term::Proj(base, ..)) => at = base,
@@ -9045,7 +9046,7 @@ fn closed_evidence<'r>(
 fn closed_under<'r>(
     cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    telescope: lus_core::ids::TelescopeId,
+    telescope: lus_term::ids::TelescopeId,
     proof: TermId,
 ) -> TermId {
     let Ok(scope) = lus_decide::closed::Scope::of_telescope(cx, telescope, NO_NAME) else {
@@ -9144,7 +9145,7 @@ struct Parts {
     /// What the hole has to prove, under all of them.
     result: TermId,
     /// The binders of the metavariable, when it has any.
-    telescope: Option<lus_core::ids::TelescopeId>,
+    telescope: Option<lus_term::ids::TelescopeId>,
     /// Which procedure decides it.
     kind: GoalKind,
 }
@@ -10840,7 +10841,7 @@ fn differing<'r>(
 struct OpenTag<'r> {
     level: Lvl,
     t_ty: Value<'r>,
-    byte_type: lus_core::integer::IntegerType,
+    byte_type: lus_term::integer::IntegerType,
     count: usize,
     lemmas: (GlobalId, GlobalId, GlobalId),
     proofs: Vec<TermId>,
@@ -10907,7 +10908,7 @@ impl<'r> OpenTag<'r> {
             lus_core::make::type_con_value(cx, decision_type, cx.region().run(vec![said]));
         let taken_as = |cx: &mut Cx<'r>,
                         ctor: CtorId|
-         -> Result<lus_core::ids::TelescopeId, CoreError> {
+         -> Result<lus_term::ids::TelescopeId, CoreError> {
             let built = lus_core::make::ctor_value(
                 cx,
                 ctor,

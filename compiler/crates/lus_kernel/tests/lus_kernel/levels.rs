@@ -1,12 +1,12 @@
 //! The level graph and its check (`lang.md` 1.4): a program is accepted when
 //! no cycle of its constraints goes through a strict step.
 
-use lus_core::check::CheckInfo;
-use lus_core::ids::{GlobalId, Origin};
-use lus_core::signature::Signature;
-use lus_core::store::TermStore;
 use lus_kernel::level::{Graph, Level, check_levels};
 use lus_kernel::{Kernel, Refusal, Why};
+use lus_term::check::CheckInfo;
+use lus_term::ids::{GlobalId, Origin};
+use lus_term::signature::Signature;
+use lus_term::store::TermStore;
 
 /// The empty program a graph is checked in.
 struct Program {

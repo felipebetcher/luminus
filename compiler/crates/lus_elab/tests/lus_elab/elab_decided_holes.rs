@@ -7,10 +7,10 @@
 //!   one is replaced by its solution everywhere, and one nothing solved is
 //!   LUS2002.
 
-use lus_core::ids::{GlobalId, Lvl};
 use lus_core::zonk::{has_unsolved_meta, zonk};
 use lus_elab::files::{DiskFiles, Files, ReadError};
 use lus_elab::{collect, load, top};
+use lus_term::ids::{GlobalId, Lvl};
 
 /// The disk with one file that is not on it, beside the library.
 struct WithSource {

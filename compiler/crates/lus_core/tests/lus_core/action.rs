@@ -13,20 +13,22 @@
 use lus_core::check::action::{action_by_type, binds_a_new_value, call_in_erased, fill_actions};
 use lus_core::check::erased::{NoSize, check_group};
 use lus_core::check::nosize::SizeReason;
+use lus_core::check::order::Orders;
 use lus_core::check::typing::{Locals, type_of};
-use lus_core::check::{CheckCode, CheckError, CheckInfo, Datum, Kind};
+use lus_core::check::{CheckCode, CheckError, Datum};
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
-use lus_core::error::CoreError;
 use lus_core::eval::{Cx, call_is_term, eval, force};
-use lus_core::ids::{CtorId, GlobalId, Ix, Lvl, Mark, Origin, TermId};
-use lus_core::integer::{IntegerType, Operation};
 use lus_core::level::LevelGraph;
-use lus_core::library::{Found, Known};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::region::Region;
-use lus_core::term::{Binder, FixKind, PiClass, SortClass, Term, Unfold, Written};
 use lus_core::testing::Tokens;
 use lus_core::value::{Env, Head, Value};
+use lus_term::check::{CheckInfo, Kind};
+use lus_term::error::CoreError;
+use lus_term::ids::{CtorId, GlobalId, Ix, Lvl, Mark, Origin, TermId};
+use lus_term::integer::{IntegerType, Operation};
+use lus_term::library::{Found, Known};
+use lus_term::term::{Binder, FixKind, PiClass, SortClass, Term, Unfold, Written};
 
 /// The value, or a test that fails saying why.
 fn ok<T>(result: Result<T, CoreError>) -> T {
@@ -196,6 +198,7 @@ impl World {
                 &mut cx,
                 &mut levels,
                 &mut info,
+                &mut Orders::default(),
                 group,
                 no_size,
             )));
@@ -211,7 +214,7 @@ impl World {
 }
 
 /// `name: function (x: u64) -> u64`, a binder that holds a code address.
-fn function_binder(t: &mut Tokens, name: &str) -> lus_core::term::Binder {
+fn function_binder(t: &mut Tokens, name: &str) -> lus_term::term::Binder {
     let x = t.b.written(Written::None, "x", t.u64_ty);
     let ty = t.b.pi(&[x], t.u64_ty);
     t.b.written(Written::None, name, ty)
@@ -542,8 +545,8 @@ fn a_cycle_that_reaches_an_action_is_made_of_actions() {
             name,
             ty,
             None,
-            lus_core::term::Unfold::Transparent,
-            lus_core::signature::GlobalKind::Def,
+            lus_term::term::Unfold::Transparent,
+            lus_term::signature::GlobalKind::Def,
         )
     };
     let ping = forward(&mut w, "ping");
@@ -765,7 +768,7 @@ fn twice_of_a_lambda_that_runs_no_action_reduces() {
     let sum = checked.w.t.b.name("sum");
     let body = checked.add(Term::Proj(pair, 0, sum));
     let name = checked.w.t.b.name("x");
-    let binder = lus_core::term::Binder::new(name, num, Written::None, false);
+    let binder = lus_term::term::Binder::new(name, num, Written::None, false);
     let telescope = checked.cx.store_mut().add_telescope(&[binder]);
     let lambda = checked.add(Term::Lam(telescope, body));
     let one = checked.add(Term::Integer(IntegerType::U64, 1));
@@ -845,7 +848,7 @@ fn a_call_that_is_given_an_action_never_reduces() {
     let minted = checked.call(mint, &[arg]);
     let body = checked.call(spend, &[minted]);
     let name = checked.w.t.b.name("x");
-    let binder = lus_core::term::Binder::new(name, num, Written::None, false);
+    let binder = lus_term::term::Binder::new(name, num, Written::None, false);
     let telescope = checked.cx.store_mut().add_telescope(&[binder]);
     let lambda = checked.add(Term::Lam(telescope, body));
     let one = checked.add(Term::Integer(IntegerType::U64, 1));
@@ -996,8 +999,8 @@ fn a_binding_of_an_action_is_a_new_value_wherever_it_is_evaluated() {
     let left = checked.w.t.b.name("left");
     let right = checked.w.t.b.name("right");
     let fields = [
-        lus_core::term::Binder::new(left, heap, Written::None, false),
-        lus_core::term::Binder::new(right, heap, Written::None, false),
+        lus_term::term::Binder::new(left, heap, Written::None, false),
+        lus_term::term::Binder::new(right, heap, Written::None, false),
     ];
     let telescope = checked.cx.store_mut().add_telescope(&fields);
     let pair_ty = checked.add(Term::TupleTy(telescope, None));
@@ -1008,7 +1011,7 @@ fn a_binding_of_an_action_is_a_new_value_wherever_it_is_evaluated() {
     let name_b = checked.w.t.b.name("b");
     let arg = checked.add(Term::Var(Ix(1)));
     let second = checked.call(mint, &[arg]);
-    let inner = checked.cx.store_mut().add_let(lus_core::term::LetData {
+    let inner = checked.cx.store_mut().add_let(lus_term::term::LetData {
         name: name_b,
         ty: heap,
         written: Written::None,
@@ -1018,7 +1021,7 @@ fn a_binding_of_an_action_is_a_new_value_wherever_it_is_evaluated() {
     let inner = checked.add(Term::Let(inner));
     let arg = checked.add(Term::Var(Ix(0)));
     let first = checked.call(mint, &[arg]);
-    let outer = checked.cx.store_mut().add_let(lus_core::term::LetData {
+    let outer = checked.cx.store_mut().add_let(lus_term::term::LetData {
         name: name_a,
         ty: heap,
         written: Written::None,
@@ -1063,7 +1066,7 @@ fn a_call_through_a_parameter_is_bound() {
         let function = {
             let x = checked.w.t.b.name("x");
             let num = checked.w.t.u64_ty;
-            let binder = lus_core::term::Binder::new(x, num, Written::None, false);
+            let binder = lus_term::term::Binder::new(x, num, Written::None, false);
             let telescope = checked.cx.store_mut().add_telescope(&[binder]);
             let ty = checked.add(Term::Pi(telescope, num, PiClass::Computed));
             ok(eval(&checked.cx, &Env::empty(), ty))
@@ -1375,7 +1378,7 @@ fn a_call_through_an_erased_parameter_in_a_type_is_a_term() {
     //     w: Wrap(twice(g, g(1))) = any; x
     // }
     let g = function_binder(&mut w.t, "g");
-    let g = lus_core::term::Binder {
+    let g = lus_term::term::Binder {
         written: Written::Ghost,
         ..g
     };
@@ -1409,7 +1412,7 @@ fn typing_does_not_unfold_a_binding_of_an_action() {
     let value = checked.call(mint, &[one]);
     let body = checked.add(Term::Var(Ix(0)));
     let name = checked.w.t.b.name("a");
-    let bound = checked.cx.store_mut().add_let(lus_core::term::LetData {
+    let bound = checked.cx.store_mut().add_let(lus_term::term::LetData {
         name,
         ty: heap,
         written: Written::None,
@@ -1559,7 +1562,7 @@ fn a_binding_of_a_loop_that_takes_or_gives_a_token_is_a_new_value() {
     // and the loop is never run in its place.
     let body = checked.add(Term::Var(Ix(0)));
     let name = checked.w.t.b.name("done");
-    let bound = checked.cx.store_mut().add_let(lus_core::term::LetData {
+    let bound = checked.cx.store_mut().add_let(lus_term::term::LetData {
         name,
         ty: u64_ty,
         written: Written::None,

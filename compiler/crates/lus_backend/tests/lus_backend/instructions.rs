@@ -43,15 +43,15 @@ use lus_backend::rir::{
     BlockId, CArg, CType, CheckedOp, Compare, CtorDef, End, Function, IntOp, Lay, Op, Order,
     Program, Rmw, Ty, ValueId, VariantId, Wrap,
 };
-use lus_core::check::{CheckInfo, Kind};
 use lus_core::eval::{Cx, eval};
-use lus_core::ids::{Class, CtorId, GlobalId, Lvl, Name, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
-use lus_core::library::{Found, Known};
 use lus_core::region::Region;
-use lus_core::term::{Binder, SortClass, Written};
 use lus_core::testing::{Builder, Scope};
 use lus_core::value::{Env, Value};
+use lus_term::check::{CheckInfo, Kind};
+use lus_term::ids::{Class, CtorId, GlobalId, Lvl, Name, Origin, TermId, TypeConId};
+use lus_term::library::{Found, Known};
+use lus_term::term::{Binder, SortClass, Written};
 use lus_testkit::with_big_stack;
 
 // ---- the fixture ------------------------------------------------------------------

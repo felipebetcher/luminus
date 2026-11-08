@@ -7,17 +7,17 @@
 
 use std::path::PathBuf;
 
-use lus_core::error::CoreError;
 use lus_core::eval::{Cx, eval};
-use lus_core::ids::{CtorId, Ix, LevelId, Lvl, Mark, MetaId, Origin};
-use lus_core::ids::{Name, TelescopeId, TermId, TypeConId};
 use lus_core::meta::MetaMode;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::region::Region;
-use lus_core::term::{Range, SortClass, Term, Unfold};
 use lus_core::testing::{Arm, Builder};
 use lus_core::value::{Elim, Env, Head, Spine, Value};
 use lus_core::zonk::{has_unsolved_meta, zonk, zonk_telescope, zonk_terms, zonk_type_con};
+use lus_term::error::CoreError;
+use lus_term::ids::{CtorId, Ix, LevelId, Lvl, Mark, MetaId, Origin};
+use lus_term::ids::{Name, TelescopeId, TermId, TypeConId};
+use lus_term::term::{Range, SortClass, Term, Unfold};
 
 /// The value, or a test that fails saying why.
 fn ok<T>(result: Result<T, CoreError>) -> T {

@@ -11,14 +11,14 @@
 
 use crate::elab_lib;
 use lus_core::eval::eval;
-use lus_core::ids::{Lvl, Origin};
 use lus_core::nat::BigUint;
 use lus_core::quote::{QuoteMode, quote};
-use lus_core::term::Term;
 use lus_core::value::Env;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_elab::top::Elaboration;
 use lus_elab::{dump, top};
+use lus_term::ids::{Lvl, Origin};
+use lus_term::term::Term;
 
 /// What one run left.
 struct Out {

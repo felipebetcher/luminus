@@ -10,11 +10,8 @@
 
 use lus_core::check::typing::{Locals, type_of};
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
-use lus_core::error::CoreError;
 use lus_core::eval::{Cx, eval};
-use lus_core::ids::{CtorId, GlobalId, Lvl, Mark, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
-use lus_core::library::{Found, Known};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::region::Region;
 use lus_core::testing::Builder;
@@ -23,6 +20,9 @@ use lus_decide::contents::{
     ContentNames, Lemma, MAX_SPLITS, Normal, Reach, Rule, Scope, Tree, full, full_content,
     normalize, proof_of, reach,
 };
+use lus_term::error::CoreError;
+use lus_term::ids::{CtorId, GlobalId, Lvl, Mark, Origin, TermId, TypeConId};
+use lus_term::library::{Found, Known};
 
 // ---- a small language of terms with names ----------------------------------------
 
@@ -915,7 +915,7 @@ impl<'r> Fx<'r> {
             from_term,
         ));
         let head = self.cx.store_mut().add(
-            lus_core::term::Term::own_type_con(self.s.eq),
+            lus_term::term::Term::own_type_con(self.s.eq),
             Origin::CHECKER,
         );
         let args = [
@@ -937,7 +937,7 @@ impl<'r> Fx<'r> {
         let wanted = self
             .cx
             .store_mut()
-            .add(lus_core::term::Term::App(head, range), Origin::CHECKER);
+            .add(lus_term::term::Term::App(head, range), Origin::CHECKER);
         let wanted = ok(eval(&self.cx, self.locals.env(), wanted));
         if !self.same(&proved, &wanted) {
             let (a, b) = (self.show(&proved), self.show(&wanted));
@@ -958,7 +958,7 @@ impl<'r> Fx<'r> {
 }
 
 fn term_in(cx: &mut Cx, names: &mut Vec<&'static str>, e: &E) -> TermId {
-    let add = |cx: &mut Cx, term: lus_core::term::Term| cx.store_mut().add(term, Origin::CHECKER);
+    let add = |cx: &mut Cx, term: lus_term::term::Term| cx.store_mut().add(term, Origin::CHECKER);
     let applied = |cx: &mut Cx, names: &mut Vec<&'static str>, head: TermId, args: &[E]| {
         if args.is_empty() {
             return head;
@@ -966,9 +966,9 @@ fn term_in(cx: &mut Cx, names: &mut Vec<&'static str>, e: &E) -> TermId {
         let args: Vec<TermId> = args.iter().map(|arg| term_in(cx, names, arg)).collect();
         let range = cx.store_mut().add_terms(&args);
         cx.store_mut()
-            .add(lus_core::term::Term::App(head, range), Origin::CHECKER)
+            .add(lus_term::term::Term::App(head, range), Origin::CHECKER)
     };
-    use lus_core::term::Term;
+    use lus_term::term::Term;
     match e {
         V(name) => {
             let at = names
@@ -976,7 +976,7 @@ fn term_in(cx: &mut Cx, names: &mut Vec<&'static str>, e: &E) -> TermId {
                 .rposition(|n| n == name)
                 .unwrap_or_else(|| panic!("no binder {name}"));
             let ix = u32::try_from(names.len() - 1 - at).unwrap_or(0);
-            add(cx, Term::Var(lus_core::ids::Ix(ix)))
+            add(cx, Term::Var(lus_term::ids::Ix(ix)))
         }
         G(id, args) => {
             let head = add(cx, Term::own_global(*id));
@@ -1324,7 +1324,7 @@ fn leaves_typed<'r>(fx: &mut Fx<'r>, w: &W, tree: &Tree<'r>) -> usize {
                 let (a, b) = (*left, *right);
                 let ty = {
                     let nat = fx.value(&w.nat());
-                    let eq_head = lus_core::term::Term::own_type_con(w.eq);
+                    let eq_head = lus_term::term::Term::own_type_con(w.eq);
                     let head = fx.cx.store_mut().add(eq_head, Origin::CHECKER);
                     let d = fx.locals.depth();
                     let args = [
@@ -1336,17 +1336,17 @@ fn leaves_typed<'r>(fx: &mut Fx<'r>, w: &W, tree: &Tree<'r>) -> usize {
                     let mut term = fx
                         .cx
                         .store_mut()
-                        .add(lus_core::term::Term::App(head, range), Origin::CHECKER);
+                        .add(lus_term::term::Term::App(head, range), Origin::CHECKER);
                     if !holds {
                         let not = fx
                             .cx
                             .store_mut()
-                            .add(lus_core::term::Term::own_global(w.not), Origin::CHECKER);
+                            .add(lus_term::term::Term::own_global(w.not), Origin::CHECKER);
                         let range = fx.cx.store_mut().add_terms(&[term]);
                         term = fx
                             .cx
                             .store_mut()
-                            .add(lus_core::term::Term::App(not, range), Origin::CHECKER);
+                            .add(lus_term::term::Term::App(not, range), Origin::CHECKER);
                     }
                     ok(eval(&fx.cx, fx.locals.env(), term))
                 };
@@ -1362,21 +1362,21 @@ fn leaves_typed<'r>(fx: &mut Fx<'r>, w: &W, tree: &Tree<'r>) -> usize {
                     );
                     let store = fx.cx.store_mut();
                     let nat_head =
-                        store.add(lus_core::term::Term::own_type_con(w.nat), Origin::CHECKER);
+                        store.add(lus_term::term::Term::own_type_con(w.nat), Origin::CHECKER);
                     let eq_head =
-                        store.add(lus_core::term::Term::own_type_con(w.eq), Origin::CHECKER);
+                        store.add(lus_term::term::Term::own_type_con(w.eq), Origin::CHECKER);
                     let args = store.add_terms(&[nat_head, a, b]);
-                    let p = store.add(lus_core::term::Term::App(eq_head, args), Origin::CHECKER);
+                    let p = store.add(lus_term::term::Term::App(eq_head, args), Origin::CHECKER);
                     let dec_head =
-                        store.add(lus_core::term::Term::own_type_con(w.dec), Origin::CHECKER);
+                        store.add(lus_term::term::Term::own_type_con(w.dec), Origin::CHECKER);
                     let args = store.add_terms(&[p]);
                     let decision_ty =
-                        store.add(lus_core::term::Term::App(dec_head, args), Origin::CHECKER);
+                        store.add(lus_term::term::Term::App(dec_head, args), Origin::CHECKER);
                     let eq_nat =
-                        store.add(lus_core::term::Term::own_global(w.eq_nat), Origin::CHECKER);
+                        store.add(lus_term::term::Term::own_global(w.eq_nat), Origin::CHECKER);
                     let args = store.add_terms(&[a, b]);
                     let decision =
-                        store.add(lus_core::term::Term::App(eq_nat, args), Origin::CHECKER);
+                        store.add(lus_term::term::Term::App(eq_nat, args), Origin::CHECKER);
                     let ctors = fx
                         .cx
                         .signature()
@@ -1387,19 +1387,19 @@ fn leaves_typed<'r>(fx: &mut Fx<'r>, w: &W, tree: &Tree<'r>) -> usize {
                     };
                     let store = fx.cx.store_mut();
                     let ctor = store.add(
-                        lus_core::term::Term::own_ctor(if holds { yes } else { no }),
+                        lus_term::term::Term::own_ctor(if holds { yes } else { no }),
                         Origin::CHECKER,
                     );
                     let field_var = store.add(
-                        lus_core::term::Term::Var(lus_core::ids::Ix(0)),
+                        lus_term::term::Term::Var(lus_term::ids::Ix(0)),
                         Origin::CHECKER,
                     );
                     let args = store.add_terms(&[p, field_var]);
-                    let taken = store.add(lus_core::term::Term::App(ctor, args), Origin::CHECKER);
+                    let taken = store.add(lus_term::term::Term::App(ctor, args), Origin::CHECKER);
                     let eq_head =
-                        store.add(lus_core::term::Term::own_type_con(w.eq), Origin::CHECKER);
+                        store.add(lus_term::term::Term::own_type_con(w.eq), Origin::CHECKER);
                     let args = store.add_terms(&[decision_ty, decision, taken]);
-                    let term = store.add(lus_core::term::Term::App(eq_head, args), Origin::CHECKER);
+                    let term = store.add(lus_term::term::Term::App(eq_head, args), Origin::CHECKER);
                     ok(eval(&fx.cx, fx.locals.env(), term))
                 };
                 fx.locals.push_bound(matched);
@@ -1534,7 +1534,7 @@ fn a_write_of_a_cell_read_through_another_is_read_back() {
         let head = fx
             .cx
             .store_mut()
-            .add(lus_core::term::Term::own_ctor(w.init), Origin::CHECKER);
+            .add(lus_term::term::Term::own_ctor(w.init), Origin::CHECKER);
         let d = fx.locals.depth();
         let args = [
             ok(quote(&mut fx.cx, d, &t, QuoteMode::Folded)),
@@ -1544,7 +1544,7 @@ fn a_write_of_a_cell_read_through_another_is_read_back() {
         let term = fx
             .cx
             .store_mut()
-            .add(lus_core::term::Term::App(head, range), Origin::CHECKER);
+            .add(lus_term::term::Term::App(head, range), Origin::CHECKER);
         ok(eval(&fx.cx, fx.locals.env(), term))
     };
     fx.typed(proof, &read_x, &init_px);
@@ -1560,12 +1560,12 @@ fn a_write_of_a_cell_read_through_another_is_read_back() {
         let init_head = fx
             .cx
             .store_mut()
-            .add(lus_core::term::Term::own_ctor(w.init), Origin::CHECKER);
+            .add(lus_term::term::Term::own_ctor(w.init), Origin::CHECKER);
         let range = fx.cx.store_mut().add_terms(&[t, ppx_term]);
         let cell = fx
             .cx
             .store_mut()
-            .add(lus_core::term::Term::App(init_head, range), Origin::CHECKER);
+            .add(lus_term::term::Term::App(init_head, range), Origin::CHECKER);
         let (t, c, i) = (
             fx.term(&V("T")),
             fx.term(&w.cells(V("items"))),
@@ -1574,12 +1574,12 @@ fn a_write_of_a_cell_read_through_another_is_read_back() {
         let head = fx
             .cx
             .store_mut()
-            .add(lus_core::term::Term::own_global(w.update), Origin::CHECKER);
+            .add(lus_term::term::Term::own_global(w.update), Origin::CHECKER);
         let range = fx.cx.store_mut().add_terms(&[t, c, i, cell]);
         let term = fx
             .cx
             .store_mut()
-            .add(lus_core::term::Term::App(head, range), Origin::CHECKER);
+            .add(lus_term::term::Term::App(head, range), Origin::CHECKER);
         ok(eval(&fx.cx, fx.locals.env(), term))
     };
     let again = fx.scoped(|cx, scope| full(cx, scope, &written, &x));
@@ -1794,7 +1794,7 @@ fn a_read_of_the_right_piece_of_a_split_reads_past_the_cut() {
         let head = fx
             .cx
             .store_mut()
-            .add(lus_core::term::Term::own_ctor(w.init), Origin::CHECKER);
+            .add(lus_term::term::Term::own_ctor(w.init), Origin::CHECKER);
         let args = [
             ok(quote(&mut fx.cx, d, &t, QuoteMode::Folded)),
             ok(quote(&mut fx.cx, d, &value, QuoteMode::Folded)),
@@ -1803,7 +1803,7 @@ fn a_read_of_the_right_piece_of_a_split_reads_past_the_cut() {
         let term = fx
             .cx
             .store_mut()
-            .add(lus_core::term::Term::App(head, range), Origin::CHECKER);
+            .add(lus_term::term::Term::App(head, range), Origin::CHECKER);
         ok(eval(&fx.cx, fx.locals.env(), term))
     };
     fx.typed(proof, &read, &init);
@@ -2017,7 +2017,7 @@ fn init_of<'r>(fx: &mut Fx<'r>, w: &W, v: &Value<'r>) -> Value<'r> {
     let head = fx
         .cx
         .store_mut()
-        .add(lus_core::term::Term::own_ctor(w.init), Origin::CHECKER);
+        .add(lus_term::term::Term::own_ctor(w.init), Origin::CHECKER);
     let args = [
         ok(quote(&mut fx.cx, d, &t, QuoteMode::Folded)),
         ok(quote(&mut fx.cx, d, v, QuoteMode::Folded)),
@@ -2026,14 +2026,14 @@ fn init_of<'r>(fx: &mut Fx<'r>, w: &W, v: &Value<'r>) -> Value<'r> {
     let term = fx
         .cx
         .store_mut()
-        .add(lus_core::term::Term::App(head, range), Origin::CHECKER);
+        .add(lus_term::term::Term::App(head, range), Origin::CHECKER);
     ok(eval(&fx.cx, fx.locals.env(), term))
 }
 
 fn is_match(fx: &Fx<'_>, proof: TermId) -> bool {
     matches!(
         fx.cx.store().term(proof),
-        Some(lus_core::term::Term::Match(_))
+        Some(lus_term::term::Term::Match(_))
     )
 }
 
@@ -2230,12 +2230,12 @@ fn a_value_read_and_written_at_an_undecided_index_is_read_again() {
         let head = fx
             .cx
             .store_mut()
-            .add(lus_core::term::Term::own_global(w.update), Origin::CHECKER);
+            .add(lus_term::term::Term::own_global(w.update), Origin::CHECKER);
         let range = fx.cx.store_mut().add_terms(&[t, c, i, cell]);
         let term = fx
             .cx
             .store_mut()
-            .add(lus_core::term::Term::App(head, range), Origin::CHECKER);
+            .add(lus_term::term::Term::App(head, range), Origin::CHECKER);
         ok(eval(&fx.cx, fx.locals.env(), term))
     };
     let again = fx.scoped(|cx, scope| full(cx, scope, &written, &k));
@@ -2249,14 +2249,14 @@ fn a_value_read_and_written_at_an_undecided_index_is_read_again() {
         let content = ok(quote(&mut fx.cx, d, &written, QuoteMode::Folded));
         let (t, k) = (fx.term(&V("T")), fx.term(&V("k")));
         let head = fx.cx.store_mut().add(
-            lus_core::term::Term::own_global(w.content_at),
+            lus_term::term::Term::own_global(w.content_at),
             Origin::CHECKER,
         );
         let range = fx.cx.store_mut().add_terms(&[t, content, k]);
         let term = fx
             .cx
             .store_mut()
-            .add(lus_core::term::Term::App(head, range), Origin::CHECKER);
+            .add(lus_term::term::Term::App(head, range), Origin::CHECKER);
         ok(eval(&fx.cx, fx.locals.env(), term))
     };
     fx.typed(proof, &read, &init_x);

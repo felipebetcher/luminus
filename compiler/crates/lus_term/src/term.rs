@@ -307,7 +307,7 @@ pub enum Form {
 /// A mention with an empty instance stands at the levels of its own
 /// statement (`lang.md` 1.4). The checker writes one only inside that
 /// statement, before its scheme exists; every other mention it writes is
-/// made by `crate::make`. Past the check, where levels are erased, any
+/// made by `lus_core::make`. Past the check, where levels are erased, any
 /// mention may write none.
 impl Term {
     /// The global `id` with an empty instance.
@@ -361,7 +361,7 @@ impl Form {
     ///
     /// # Called by
     ///
-    /// `crate::check::action::path_type`, `crate::check::action::runs`.
+    /// `lus_core::check::action::path_type`, `lus_core::check::action::runs`.
     pub fn acts(self) -> bool {
         matches!(
             self,
@@ -618,7 +618,7 @@ impl Binder {
     ///
     /// # Called by
     ///
-    /// `crate::eval::take_branch`, `lus_elab::lambda::binders`.
+    /// `lus_core::eval::take_branch`, `lus_elab::lambda::binders`.
     pub fn mark_shim(&self) -> Mark {
         self.written.to_mark()
     }

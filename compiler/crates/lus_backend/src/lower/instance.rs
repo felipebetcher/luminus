@@ -24,18 +24,18 @@
 
 use std::collections::BTreeMap;
 
-use lus_core::check::CheckInfo;
 use lus_core::components::components;
-use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::{Cx, close_body, eval, force, open_telescope};
-use lus_core::ids::{GlobalId, Lvl, Name, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
-use lus_core::library::Known;
 use lus_core::print::print_term;
-use lus_core::signature::GlobalKind;
-use lus_core::store::TermStore;
-use lus_core::term::{PiClass, Term, Written};
 use lus_core::value::{Env, Head, UnfoldHead, Value};
+use lus_term::check::CheckInfo;
+use lus_term::error::{CoreError, MAX_DEPTH};
+use lus_term::ids::{GlobalId, Lvl, Name, Origin, TermId, TypeConId};
+use lus_term::library::Known;
+use lus_term::signature::GlobalKind;
+use lus_term::store::TermStore;
+use lus_term::term::{PiClass, Term, Written};
 
 use super::erase::{Scope, core_error, global_exists, internal, is_type_or_family, origin_of};
 use super::names::rewrite;

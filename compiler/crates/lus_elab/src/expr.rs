@@ -4,17 +4,17 @@
 //! A form with no `check` rule of its own is inferred and its type is made
 //! equal to the expected one, and a failure there is LUS2001.
 
-use lus_core::error::CoreError;
-use lus_core::ids::Origin;
-use lus_core::ids::TermId;
-use lus_core::ids::{Class, GlobalId};
-use lus_core::library::Known;
 use lus_core::nat::BigUint;
-use lus_core::term::{PiClass, SortClass, Term};
 use lus_core::value::{Env, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_syntax::ast::{Expr, ExprId, Ident, Mark as AstMark};
+use lus_term::error::CoreError;
+use lus_term::ids::Origin;
+use lus_term::ids::TermId;
+use lus_term::ids::{Class, GlobalId};
+use lus_term::library::Known;
+use lus_term::term::{PiClass, SortClass, Term};
 
 use crate::block;
 use crate::call;
@@ -412,7 +412,7 @@ fn array_of_length<'r>(
             let form = ctx
                 .cx_mut()
                 .store_mut()
-                .add_form(lus_core::term::Form::Sized(term, proof));
+                .add_form(lus_term::term::Form::Sized(term, proof));
             Ok(ctx.add(Term::Form(form), origin))
         }
         // The length that is owed, and how it fails (`lang.md` 2.10 and 3.1).

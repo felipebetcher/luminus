@@ -1,12 +1,6 @@
 //! Evaluation, conversion and typing of the kernel on core terms written by
 //! hand. Each rule of typing has a term it accepts and one it refuses.
 
-use lus_core::check::CheckInfo;
-use lus_core::ids::{Class, GlobalId, Lvl, Mark, Origin, TermId};
-use lus_core::integer::IntegerType;
-use lus_core::library::{Found, Known};
-use lus_core::signature::GlobalKind;
-use lus_core::term::{FixKind, PiClass, SortClass, Term, Unfold, Written};
 use lus_core::testing::{Arm, Builder, Prelude};
 use lus_kernel::conv::conv;
 use lus_kernel::eval::{self, eval, whnf};
@@ -15,6 +9,12 @@ use lus_kernel::typing::{
 };
 use lus_kernel::value::{Elim, Env, Value, ValueKind};
 use lus_kernel::{Kernel, Refusal, Why};
+use lus_term::check::CheckInfo;
+use lus_term::ids::{Class, GlobalId, Lvl, Mark, Origin, TermId};
+use lus_term::integer::IntegerType;
+use lus_term::library::{Found, Known};
+use lus_term::signature::GlobalKind;
+use lus_term::term::{FixKind, PiClass, SortClass, Term, Unfold, Written};
 use num_bigint::BigUint;
 
 // ---- helpers -------------------------------------------------------------------
@@ -561,7 +561,7 @@ fn a_cast_between_types_that_convert_is_its_value() {
     assert_eq!(conv(&mut k, Lvl(1), &same, &two), Ok(true));
     assert_eq!(conv(&mut k, Lvl(1), &three, &same), Ok(false));
     // A cast to a type that does not convert stays, and is not its value.
-    let elsewhere = Value::new(ValueKind::Integer(lus_core::integer::IntegerType::U64, 0));
+    let elsewhere = Value::new(ValueKind::Integer(lus_term::integer::IntegerType::U64, 0));
     let other = cast(&nat, &elsewhere, &x);
     assert_eq!(conv(&mut k, Lvl(1), &other, &x), Ok(false));
     assert_eq!(conv(&mut k, Lvl(1), &other, &other.clone()), Ok(true));
@@ -787,7 +787,7 @@ fn a_function_type_is_one_whether_its_binder_is_implicit_or_written() {
 }
 
 /// `(left: Natural, right: <field>)`, a tuple type of two fields.
-fn pair_ty(f: &mut Fixture, field: lus_core::term::Binder) -> TermId {
+fn pair_ty(f: &mut Fixture, field: lus_term::term::Binder) -> TermId {
     let nat = f.nat();
     let left = f.b().binder(Mark::Many, "left", nat);
     f.b().tuple_ty(&[left, field])
@@ -1409,7 +1409,7 @@ fn a_type_former_is_above_the_level_of_its_fields() {
             .signature
             .type_con(f.p.pair)
             .map(|decl| decl.own_level)
-            .unwrap_or_else(|| lus_core::ids::LevelId::new(0)),
+            .unwrap_or_else(|| lus_term::ids::LevelId::new(0)),
     );
     // Two fields, each at most the level of `Pair`.
     let below: Vec<_> = k

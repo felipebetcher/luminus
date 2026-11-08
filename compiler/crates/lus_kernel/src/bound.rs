@@ -11,8 +11,8 @@
 //! the two meet: [`read`] is what it compares again when the two sides
 //! differ.
 
-use lus_core::ids::{DecidedId, FixId, GlobalId, Lvl, Origin};
-use lus_core::store::Terms;
+use lus_term::ids::{DecidedId, FixId, GlobalId, Lvl, Origin};
+use lus_term::store::Terms;
 
 use crate::eval::{self, enter, leave, replay};
 use crate::value::{Elim, Few, Spine, Value, ValueKind};

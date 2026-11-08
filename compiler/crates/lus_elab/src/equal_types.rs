@@ -15,12 +15,12 @@
 
 use lus_core::check::typing::type_of;
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
-use lus_core::error::CoreError;
-use lus_core::ids::{GlobalId, Ix, Lvl, Mark, Origin, TermId, TypeConId};
-use lus_core::library::Known;
 use lus_core::quote::{QuoteMode, quote};
-use lus_core::term::{Binder, Term, Written};
 use lus_core::value::{Elim, Env, Head, Spine, Value};
+use lus_term::error::CoreError;
+use lus_term::ids::{GlobalId, Ix, Lvl, Mark, Origin, TermId, TypeConId};
+use lus_term::library::Known;
+use lus_term::term::{Binder, Term, Written};
 
 use crate::ctx::{Ctx, DeferredCast};
 use crate::error::{CastFailure, Elab, ElabError};

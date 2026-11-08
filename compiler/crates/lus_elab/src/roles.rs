@@ -7,15 +7,15 @@
 //! written: by name at a counted callee, by position at an erased one. A
 //! `= _` binder of class `tracked` is found among the tokens in scope.
 
-use lus_core::children::children;
 use lus_core::class::{Class4, Locals, class_held_tracked, class_of};
-use lus_core::ids::{Class, Ix, TelescopeId, TermId, TypeConId};
 use lus_core::nat::BigUint;
-use lus_core::term::{Binder, PiClass, Role, Term, Written};
 use lus_core::value::{Env, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::Loc;
+use lus_term::children::children;
+use lus_term::ids::{Class, Ix, TelescopeId, TermId, TypeConId};
+use lus_term::term::{Binder, PiClass, Role, Term, Written};
 
 use crate::ctx::Ctx;
 use crate::error::{Elab, ElabError};
@@ -193,13 +193,13 @@ fn assign_or_wait<'r>(
 pub fn runtime_roles<'r>(
     ctx: &mut Ctx<'_, 'r>,
     env: &Env<'r>,
-    telescope: lus_core::ids::TelescopeId,
-) -> Elab<'r, lus_core::ids::TelescopeId> {
+    telescope: lus_term::ids::TelescopeId,
+) -> Elab<'r, lus_term::ids::TelescopeId> {
     let mut binders = ctx
         .cx()
         .store()
         .telescope(telescope)
-        .ok_or(lus_core::error::CoreError::BadId)?
+        .ok_or(lus_term::error::CoreError::BadId)?
         .to_vec();
     let mut env = *env;
     let mut entries = Vec::with_capacity(binders.len());
@@ -227,7 +227,7 @@ pub fn runtime_roles<'r>(
         });
         env = env.push(
             ctx.cx().region(),
-            Value::var(lus_core::ids::Lvl(depth.saturating_add(to_u32(at)))),
+            Value::var(lus_term::ids::Lvl(depth.saturating_add(to_u32(at)))),
         );
     }
     assign(ctx, Callee::Runtime, &mut binders, &entries)?;
@@ -374,7 +374,7 @@ fn finds<'r>(
         .cx()
         .signature()
         .builtins()
-        .type_con(lus_core::library::Known::PreludeUnit);
+        .type_con(lus_term::library::Known::PreludeUnit);
     if let Value::TypeCon(found, _, ..) = ctx.force(ty)?
         && Some(found) == unit
     {
@@ -474,7 +474,7 @@ pub fn states_a_fact<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>, rec: u32) -> Elab<'r
             let count = ctx.cx().store().telescope_len(closure.telescope);
             let base = ctx.cx().past_defs().0.max(ctx.depth().0);
             let fresh: Vec<Value> = (0..count)
-                .map(|at| Value::var(lus_core::ids::Lvl(base.saturating_add(at))))
+                .map(|at| Value::var(lus_term::ids::Lvl(base.saturating_add(at))))
                 .collect();
             let result = ctx.close(&closure, &fresh)?;
             states_a_fact(ctx, &result, rec.saturating_add(1))?
@@ -531,7 +531,7 @@ fn mentions<'r>(ctx: &Ctx<'_, 'r>, term: TermId, target: u32, depth: u32, unsure
 /// declaration with no body whose type ends in a sort, or a definition whose
 /// body is a `type` (`lang.md` 2.3). A declared function that gives a value,
 /// `natural(k)`, is no former, whether its body is to come or never comes.
-pub(crate) fn is_former<'r>(ctx: &Ctx<'_, 'r>, global: lus_core::ids::GlobalId, rec: u32) -> bool {
+pub(crate) fn is_former<'r>(ctx: &Ctx<'_, 'r>, global: lus_term::ids::GlobalId, rec: u32) -> bool {
     if rec >= MAX_WALK {
         return false;
     }
@@ -574,7 +574,7 @@ pub(crate) fn ends_in_sort<'r>(ctx: &Ctx<'_, 'r>, ty: TermId) -> bool {
 /// parameter of `Type` is not known and counts as `linear` (`lang.md` 2.4).
 pub fn former_class<'r>(ctx: &Ctx<'_, 'r>, type_con: TypeConId) -> Elab<'r, Class4> {
     let Some(decl) = ctx.cx().signature().type_con(type_con) else {
-        return Err(ElabError::Core(lus_core::error::CoreError::BadId));
+        return Err(ElabError::Core(lus_term::error::CoreError::BadId));
     };
     if let Some(class) = decl.class {
         return Ok(class.into());
@@ -586,13 +586,13 @@ pub fn former_class<'r>(ctx: &Ctx<'_, 'r>, type_con: TypeConId) -> Elab<'r, Clas
 /// class it declares.
 pub fn structural_class<'r>(ctx: &Ctx<'_, 'r>, type_con: TypeConId) -> Elab<'r, Class4> {
     let Some(decl) = ctx.cx().signature().type_con(type_con) else {
-        return Err(ElabError::Core(lus_core::error::CoreError::BadId));
+        return Err(ElabError::Core(lus_term::error::CoreError::BadId));
     };
     let params = decl.own_params;
     let formula = lus_core::class::structural(ctx.cx(), type_con)?;
     let (_, types) = open(ctx, &Env::empty(), params, &[])?;
     let args: Vec<Value> = (0..types.len())
-        .map(|level| Value::var(lus_core::ids::Lvl(to_u32(level))))
+        .map(|level| Value::var(lus_term::ids::Lvl(to_u32(level))))
         .collect();
     formula_at(ctx, &formula, &args, &types, 0)
 }
@@ -600,12 +600,12 @@ pub fn structural_class<'r>(ctx: &Ctx<'_, 'r>, type_con: TypeConId) -> Elab<'r, 
 /// A class formula at the given arguments, which stand under `types`.
 fn formula_at<'r>(
     ctx: &Ctx<'_, 'r>,
-    formula: &lus_core::class::ClassFormula,
+    formula: &lus_term::signature::ClassFormula,
     args: &[Value<'r>],
     types: &[Value<'r>],
     rec: u32,
 ) -> Elab<'r, Class4> {
-    use lus_core::class::ClassFormula;
+    use lus_term::signature::ClassFormula;
     if rec >= MAX_WALK {
         return Ok(Class4::Unknown);
     }
@@ -664,7 +664,7 @@ pub fn open<'r>(
         .cx()
         .store()
         .telescope(telescope)
-        .ok_or(lus_core::error::CoreError::BadId)?
+        .ok_or(lus_term::error::CoreError::BadId)?
         .to_vec();
     let mut env = *env;
     let mut types = types.to_vec();
@@ -672,7 +672,7 @@ pub fn open<'r>(
         let ty = ctx.eval_in(&env, binder.ty)?;
         env = env.push(
             ctx.cx().region(),
-            Value::var(lus_core::ids::Lvl(to_u32(types.len()))),
+            Value::var(lus_term::ids::Lvl(to_u32(types.len()))),
         );
         types.push(ty);
     }
@@ -693,7 +693,7 @@ pub fn constructor_roles<'r>(
 ) -> Elab<'r, ()> {
     let callee = Callee::of_class(former_class(ctx, type_con)?);
     let Some(decl) = ctx.cx().signature().type_con(type_con) else {
-        return Err(ElabError::Core(lus_core::error::CoreError::BadId));
+        return Err(ElabError::Core(lus_term::error::CoreError::BadId));
     };
     let params = decl.own_params;
     let ctors = decl.ctors.clone();
@@ -707,7 +707,7 @@ pub fn constructor_roles<'r>(
             .cx()
             .store()
             .telescope(ctor_decl.own_fields)
-            .ok_or(lus_core::error::CoreError::BadId)?
+            .ok_or(lus_term::error::CoreError::BadId)?
             .to_vec();
         let mut entries = Vec::with_capacity(fields.len());
         let mut here_env = env;
@@ -725,7 +725,7 @@ pub fn constructor_roles<'r>(
             });
             here_env = here_env.push(
                 ctx.cx().region(),
-                Value::var(lus_core::ids::Lvl(to_u32(here_types.len()))),
+                Value::var(lus_term::ids::Lvl(to_u32(here_types.len()))),
             );
             here_types.push(ty);
         }
@@ -763,7 +763,7 @@ fn function_type_again<'r>(
         .cx()
         .store()
         .telescope(telescope)
-        .ok_or(lus_core::error::CoreError::BadId)?
+        .ok_or(lus_term::error::CoreError::BadId)?
         .to_vec();
     let whole = ctx.eval_in(env, term)?;
     let around = types;
@@ -789,7 +789,7 @@ fn function_type_again<'r>(
         });
         env = env.push(
             ctx.cx().region(),
-            Value::var(lus_core::ids::Lvl(to_u32(types.len()))),
+            Value::var(lus_term::ids::Lvl(to_u32(types.len()))),
         );
         types.push(ty);
     }

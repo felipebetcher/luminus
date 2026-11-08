@@ -14,9 +14,9 @@
 //! name in its place (`Cx::named`). Each statement then adds one step to
 //! the name before it.
 
-use lus_core::ids::{CtorId, GlobalId, Lvl, Origin, TermId};
-use lus_core::term::Written;
 use lus_core::value::{Elim, Env, Head, UnfoldHead, Value};
+use lus_term::ids::{CtorId, GlobalId, Lvl, Origin, TermId};
+use lus_term::term::Written;
 
 use crate::ctx::Ctx;
 use crate::error::Elab;

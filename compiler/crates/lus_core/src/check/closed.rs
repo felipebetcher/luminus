@@ -26,16 +26,16 @@ use crate::check::close_over_group;
 use crate::check::typing::{
     Locals, callee_binders_at, class_at, enter_branch_at, leave_branch, type_of_at,
 };
-use crate::children::push_children;
 use crate::class::{Locals as ClassLocals, class_of};
-use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, Unfolding, eval_at, force_at, force_at_with, open_telescope};
-use crate::ids::{Class, GlobalId, Origin, TermId};
 use crate::level::LevelGraph;
-use crate::library::Known;
-use crate::signature::GlobalKind;
-use crate::term::{FixKind, Term, Unfold, Written};
 use crate::value::{Env, Value};
+use lus_term::children::push_children;
+use lus_term::error::{CoreError, MAX_DEPTH};
+use lus_term::ids::{Class, GlobalId, Origin, TermId};
+use lus_term::library::Known;
+use lus_term::signature::GlobalKind;
+use lus_term::term::{FixKind, Term, Unfold, Written};
 
 /// What is known of one global.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -119,12 +119,12 @@ impl Table {
     /// some member reaches what never reduces. An answer that reaches a
     /// definition with no body yet is not kept, since the body may change it.
     fn facts<'r>(&mut self, cx: &Cx<'r>, id: GlobalId) -> Result<Facts, CoreError> {
-        crate::read_set::note(|| {
-            crate::read_set::Read::Derived(crate::read_set::Derived::Closed, id)
+        lus_term::read_set::note(|| {
+            lus_term::read_set::Read::Derived(lus_term::read_set::Derived::Closed, id)
         });
-        let was = crate::read_set::pause();
+        let was = lus_term::read_set::pause();
         let found = self.facts_of(cx, id);
-        crate::read_set::resume(was);
+        lus_term::read_set::resume(was);
         found
     }
 
@@ -406,13 +406,13 @@ pub fn is_static_address<'r>(cx: &Cx<'r>, term: TermId) -> bool {
                 });
             }
             Some(Term::Form(form)) => match store.form(form) {
-                Some(crate::term::Form::ConstantRef(_) | crate::term::Form::ValueRef(..)) => {
+                Some(lus_term::term::Form::ConstantRef(_) | lus_term::term::Form::ValueRef(..)) => {
                     return true;
                 }
                 Some(
-                    crate::term::Form::Field(base, ..)
-                    | crate::term::Form::Arm(base, ..)
-                    | crate::term::Form::View(base, _),
+                    lus_term::term::Form::Field(base, ..)
+                    | lus_term::term::Form::Arm(base, ..)
+                    | lus_term::term::Form::View(base, _),
                 ) => at = base,
                 _ => return false,
             },
@@ -757,7 +757,7 @@ impl<'r> Walk<'_, 'r> {
             }
             Term::Var(ix) => {
                 let level =
-                    crate::ids::Lvl::of_index(self.locals.depth(), ix).ok_or(CoreError::BadId)?;
+                    lus_term::ids::Lvl::of_index(self.locals.depth(), ix).ok_or(CoreError::BadId)?;
                 let runtime = self.runtime.get(level.0 as usize).copied().unwrap_or(false);
                 let ghostly = self.ghost.get(level.0 as usize).copied().unwrap_or(false);
                 let reaches = self
@@ -945,7 +945,7 @@ impl<'r> Walk<'_, 'r> {
     /// its binders, each a runtime variable unless it is a key or erased.
     fn function(
         &mut self,
-        telescope: crate::ids::TelescopeId,
+        telescope: lus_term::ids::TelescopeId,
         fix_result: Option<TermId>,
         body: TermId,
         rec: u32,
@@ -981,7 +981,7 @@ impl<'r> Walk<'_, 'r> {
                         telescope,
                         body: result,
                     },
-                    crate::term::PiClass::Computed,
+                    lus_term::term::PiClass::Computed,
                 );
                 self.push_bound(ty, true);
             }
@@ -997,7 +997,7 @@ impl<'r> Walk<'_, 'r> {
         &mut self,
         term: TermId,
         fun: TermId,
-        args: crate::term::Range<TermId>,
+        args: lus_term::term::Range<TermId>,
         rec: u32,
     ) -> Result<Info, CoreError> {
         // A float literal and a vector literal are value forms (`lang.md`
@@ -1062,7 +1062,7 @@ impl<'r> Walk<'_, 'r> {
             let callee = eval_at(self.cx, self.locals.env(), fun, rec)?;
             let named = crate::eval::callee_global(self.cx, callee, rec)?;
             let locals = &self.locals;
-            let types = |level: crate::ids::Lvl| locals.ty(level).cloned();
+            let types = |level: lus_term::ids::Lvl| locals.ty(level).cloned();
             named.is_some_and(|id| self.cx.signature().is_action(id))
                 || super::action::acts_by_type(self.cx, locals.depth(), &types, &head_ty)?
         };
@@ -1087,7 +1087,7 @@ impl<'r> Walk<'_, 'r> {
         Ok(!class_at(self.cx, &self.locals, Written::None, &result)?.in_program())
     }
 
-    fn matching(&mut self, id: crate::ids::MatchId, rec: u32) -> Result<Info, CoreError> {
+    fn matching(&mut self, id: lus_term::ids::MatchId, rec: u32) -> Result<Info, CoreError> {
         let data = self.cx.store().match_data(id).ok_or(CoreError::BadId)?;
         if data.branches.is_empty() && data.default.is_none() {
             // A `match` with no branch is code that is never reached: it has

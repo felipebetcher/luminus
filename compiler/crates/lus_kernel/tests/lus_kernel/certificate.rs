@@ -9,11 +9,11 @@
 
 use std::collections::BTreeSet;
 
-use lus_core::arith::certificate::{Certificate, EndAt, FactRef};
-use lus_core::arith::linear::{BigInt, Linear, Unknown};
-use lus_core::arith::problem::{Guarded, Problem};
-use lus_core::arith::rational::Rational;
 use lus_kernel::arith::{Checked, check_certificate};
+use lus_term::arith::certificate::{Certificate, EndAt, FactRef};
+use lus_term::arith::linear::{BigInt, Linear, Unknown};
+use lus_term::arith::problem::{Guarded, Problem};
+use lus_term::arith::rational::Rational;
 use num_bigint::BigUint;
 
 /// `constant + sum of terms`, the unknowns in rising order.

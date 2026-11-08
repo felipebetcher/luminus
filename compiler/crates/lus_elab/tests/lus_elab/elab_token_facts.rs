@@ -3,9 +3,9 @@
 //! `memory`: a goal that holds by a fact of `placed`, and the same goal
 //! with no token in scope, which is refused with its counterexample.
 
-use lus_core::ids::GlobalId;
 use lus_elab::files::{DiskFiles, Files, ReadError};
 use lus_elab::{collect, load, top};
+use lus_term::ids::GlobalId;
 
 /// The disk with one file that is not on it, beside the library.
 struct WithSource {
@@ -97,7 +97,7 @@ fn run(text: &str) -> Left {
                 .collect();
             let ctx = run.ctx();
             let cx = ctx.cx();
-            let is_some_value = |name| ctx.text_of(name) == lus_core::term::SOME_VALUE;
+            let is_some_value = |name| ctx.text_of(name) == lus_term::term::SOME_VALUE;
             // Each definition named `main` is the `main` of its program
             // (`lang.md` 4.2).
             let mains: Vec<GlobalId> = run

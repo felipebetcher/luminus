@@ -10,13 +10,13 @@
 use std::rc::Rc;
 
 use lus_core::class::Class4;
-use lus_core::ids::Mark;
-use lus_core::ids::{Class, LevelId, TermId};
-use lus_core::term::{Binder, Role, SortClass, Term};
 use lus_core::value::{Head, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_syntax::ast::{Arg, Binder as AstBinder, Expr, ExprId, Ident, Range};
+use lus_term::ids::Mark;
+use lus_term::ids::{Class, LevelId, TermId};
+use lus_term::term::{Binder, Role, SortClass, Term};
 
 use crate::call::{Binders, match_tuple};
 use crate::ctx::{Ctx, Position};
@@ -249,7 +249,7 @@ struct Synthesized<'r> {
     /// The value as a later type would name it.
     shown: TermId,
     ty: Value<'r>,
-    bare: Option<lus_core::ids::Lvl>,
+    bare: Option<lus_term::ids::Lvl>,
     erased: bool,
 }
 
@@ -271,7 +271,7 @@ pub fn synthesize<'r>(
     ctx: &mut Ctx<'_, 'r>,
     expr: ExprId,
     written: &[Arg],
-    origin: lus_core::ids::Origin,
+    origin: lus_term::ids::Origin,
 ) -> Elab<'r, (TermId, Value<'r>)> {
     let loc = ctx.expr_loc(expr);
     let fields = synthesized_fields(ctx, expr, written)?;
@@ -365,7 +365,7 @@ fn synthesized_type<'r>(
     ctx: &mut Ctx<'_, 'r>,
     loc: lus_diag::span::Loc,
     fields: &[Synthesized<'r>],
-    origin: lus_core::ids::Origin,
+    origin: lus_term::ids::Origin,
 ) -> Elab<'r, (TermId, Value<'r>)> {
     let depth = ctx.depth().0;
     let mut binders: Vec<Binder> = Vec::with_capacity(fields.len());
@@ -382,7 +382,7 @@ fn synthesized_type<'r>(
         }
         let inner = u32::try_from(place).unwrap_or(u32::MAX);
         let mut twice = None;
-        let mut map = |lus_core::ids::Ix(ix): lus_core::ids::Ix| {
+        let mut map = |lus_term::ids::Ix(ix): lus_term::ids::Ix| {
             let level = depth.saturating_sub(1).saturating_sub(ix);
             let holders: Vec<usize> = before
                 .iter()
@@ -391,23 +391,23 @@ fn synthesized_type<'r>(
                 .map(|(at, _)| at)
                 .collect();
             match holders.as_slice() {
-                [one] => Ok(lus_core::ids::Ix(
+                [one] => Ok(lus_term::ids::Ix(
                     inner - 1 - u32::try_from(*one).unwrap_or(u32::MAX),
                 )),
                 [] => ix
                     .checked_add(inner)
-                    .map(lus_core::ids::Ix)
-                    .ok_or(lus_core::error::CoreError::TooDeep),
+                    .map(lus_term::ids::Ix)
+                    .ok_or(lus_term::error::CoreError::TooDeep),
                 [first, second, ..] => {
                     twice.get_or_insert((*first, *second));
                     ix.checked_add(inner)
-                        .map(lus_core::ids::Ix)
-                        .ok_or(lus_core::error::CoreError::TooDeep)
+                        .map(lus_term::ids::Ix)
+                        .ok_or(lus_term::error::CoreError::TooDeep)
                 }
             }
         };
         let renamed =
-            lus_core::weaken::rename(ctx.cx_mut(), ty, lus_core::ids::Lvl(depth), &mut map)?;
+            lus_core::weaken::rename(ctx.cx_mut(), ty, lus_term::ids::Lvl(depth), &mut map)?;
         if let Some((first, second)) = twice {
             let shared = fields
                 .get(first)
@@ -453,11 +453,11 @@ fn synthesized_type<'r>(
 fn field_mark<'r>(
     ctx: &mut Ctx<'_, 'r>,
     field: &Synthesized<'r>,
-) -> Elab<'r, lus_core::term::Written> {
+) -> Elab<'r, lus_term::term::Written> {
     Ok(
         match field.erased && roles::class_here(ctx, &field.ty)? != Class4::Zero {
-            true => lus_core::term::Written::Ghost,
-            false => lus_core::term::Written::None,
+            true => lus_term::term::Written::Ghost,
+            false => lus_term::term::Written::None,
         },
     )
 }
@@ -469,7 +469,7 @@ fn field_mark<'r>(
 fn annotation<'r>(
     ctx: &mut Ctx<'_, 'r>,
     fields: &[Synthesized<'r>],
-    at: Option<lus_core::ids::Lvl>,
+    at: Option<lus_term::ids::Lvl>,
 ) -> Elab<'r, String> {
     let outer = ctx.locals_len();
     let base = *ctx.env();
@@ -494,16 +494,16 @@ fn annotation<'r>(
     let telescope = ctx.cx_mut().store_mut().add_telescope(&binders);
     let ty = ctx.add(
         Term::TupleTy(telescope, None),
-        lus_core::ids::Origin::CHECKER,
+        lus_term::ids::Origin::CHECKER,
     );
     // Written with the names in scope where it is to be written, so that a
     // field of the name of a local inside the loop is not renamed.
     // A local of the name of a field is not one the type refers to, so it
     // does not take the field's name from it.
-    let fields_named: Vec<lus_core::ids::Name> = binders.iter().map(|binder| binder.name).collect();
+    let fields_named: Vec<lus_term::ids::Name> = binders.iter().map(|binder| binder.name).collect();
     let no_name = ctx.no_name();
     let names = ctx.names();
-    let names: Rc<[lus_core::ids::Name]> = names
+    let names: Rc<[lus_term::ids::Name]> = names
         .iter()
         .take(at.map_or(usize::MAX, |at| at.0 as usize))
         .map(|name| match fields_named.contains(name) {
@@ -516,7 +516,7 @@ fn annotation<'r>(
 
 /// Whether the local at `level` is a state of a `loop` around: one of the
 /// variables its name starts a turn from.
-fn is_loop_state<'r>(ctx: &Ctx<'_, 'r>, level: lus_core::ids::Lvl) -> bool {
+fn is_loop_state<'r>(ctx: &Ctx<'_, 'r>, level: lus_term::ids::Lvl) -> bool {
     ctx.locals().iter().any(|local| match &local.kind {
         crate::ctx::LocalKind::SelfLoop(data) => data
             .entry
@@ -540,7 +540,7 @@ fn mentions_value<'r>(ctx: &mut Ctx<'_, 'r>, ty: TermId, value: TermId) -> bool 
             continue;
         };
         if let Ok(children) =
-            lus_core::children::children(ctx.cx().store(), ctx.cx().signature(), node)
+            lus_term::children::children(ctx.cx().store(), ctx.cx().signature(), node)
         {
             // A part under a binder of its own is printed in another scope.
             todo.extend(
@@ -563,7 +563,7 @@ fn names_the_loop<'r>(
     ctx: &mut Ctx<'_, 'r>,
     expr: ExprId,
     written: &[Arg],
-    inside: lus_core::ids::Lvl,
+    inside: lus_term::ids::Lvl,
     ty: &Value<'r>,
 ) -> ElabError<'r> {
     let reason = "the loop's type is the type of an exit that names nothing bound inside the loop, and each exit's type names a value bound there".to_string();
@@ -584,12 +584,12 @@ fn names_the_loop<'r>(
         };
         let depth = ctx.depth().0;
         let mut named: Vec<u32> = Vec::new();
-        let mut map = |lus_core::ids::Ix(ix): lus_core::ids::Ix| {
+        let mut map = |lus_term::ids::Ix(ix): lus_term::ids::Ix| {
             named.push(depth.saturating_sub(1).saturating_sub(ix));
-            Ok(lus_core::ids::Ix(ix))
+            Ok(lus_term::ids::Ix(ix))
         };
         let walked =
-            lus_core::weaken::rename(ctx.cx_mut(), term, lus_core::ids::Lvl(depth), &mut map);
+            lus_core::weaken::rename(ctx.cx_mut(), term, lus_term::ids::Lvl(depth), &mut map);
         if walked.is_err() {
             continue;
         }
@@ -613,11 +613,11 @@ fn names_the_loop<'r>(
             let Some(sym) = local.sym else {
                 continue;
             };
-            let at = lus_core::ids::Lvl(level);
+            let at = lus_term::ids::Lvl(level);
             let Some(ix) = at.to_index(ctx.depth()) else {
                 continue;
             };
-            let var = ctx.add(Term::Var(ix), lus_core::ids::Origin::CHECKER);
+            let var = ctx.add(Term::Var(ix), lus_term::ids::Origin::CHECKER);
             added.push(Synthesized {
                 name: Ident {
                     sym,

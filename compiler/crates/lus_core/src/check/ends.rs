@@ -28,18 +28,19 @@
 
 use std::collections::BTreeSet;
 
-use crate::children::{children, running_parts};
-use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, eval_at};
-use crate::ids::{CtorId, GlobalId, IdSet, Lvl, Origin, TelescopeId, TermId, TypeConId};
-use crate::signature::Signature;
-use crate::store::TermStore;
-use crate::term::{PiClass, Term, Unfold, Written};
 use crate::value::{Env, Value};
+use lus_term::children::{children, running_parts};
+use lus_term::error::{CoreError, MAX_DEPTH};
+use lus_term::ids::{CtorId, GlobalId, IdSet, Lvl, Origin, TelescopeId, TermId, TypeConId};
+use lus_term::signature::Signature;
+use lus_term::store::TermStore;
+use lus_term::term::{PiClass, Term, Unfold, Written};
 
+use super::close_over_group;
 use super::erased::runs_by_type;
 use super::function_type::{Reading, Step};
-use super::{CheckInfo, HOLDS_ALL, HOLDS_ENDING, close_over_group};
+use lus_term::check::{CheckInfo, HOLDS_ALL, HOLDS_ENDING};
 
 /// Which fields of a record a walk counts, where a field holds a definition
 /// that may not end.

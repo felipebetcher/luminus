@@ -6,10 +6,10 @@
 //! solution may mention it.
 
 use crate::elab_lib;
-use lus_core::library::Known;
 use lus_diag::diagnostic::Diagnostic;
 use lus_elab::files::{DiskFiles, Files, ReadError};
 use lus_elab::{collect, load, top};
+use lus_term::library::Known;
 
 /// Every diagnostic of a run over the real `std/`, phase 1 and phase 2.
 fn diagnostics_of(inputs: &[&str]) -> Vec<Diagnostic> {

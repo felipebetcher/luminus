@@ -9,17 +9,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use lus_core::check::CheckInfo;
 use lus_core::check::action::fill_actions;
 use lus_core::check::closed::Table;
+use lus_core::check::order::Orders;
 use lus_core::check::recursion::{self, Unproved};
 use lus_core::class::{Class4, Locals};
-use lus_core::error::CoreError;
-use lus_core::ids::{CtorId, GlobalId, IdSet, Lvl, Name, Origin, TermId, TypeConId};
-use lus_core::library::{Found, Kind, Known};
 use lus_core::region::Region;
-use lus_core::signature::{GlobalDecl, GlobalKind};
-use lus_core::term::{PiClass, SortClass, Term, Unfold, Written};
 use lus_core::value::{Env, Head, Value};
 use lus_core::zonk::{has_unsolved_meta, zonk, zonk_type_con};
 use lus_diag::codes;
@@ -27,6 +22,12 @@ use lus_diag::diagnostic::{Data, Diagnostic, sort};
 use lus_diag::span::Loc;
 use lus_syntax::ast::{Expr, ExprId, MachinePart, Mark, Stmt, StmtId};
 use lus_syntax::intern::Symbol;
+use lus_term::check::CheckInfo;
+use lus_term::error::CoreError;
+use lus_term::ids::{CtorId, GlobalId, IdSet, Lvl, Name, Origin, TermId, TypeConId};
+use lus_term::library::{Found, Kind, Known};
+use lus_term::signature::{GlobalDecl, GlobalKind};
+use lus_term::term::{PiClass, SortClass, Term, Unfold, Written};
 
 use crate::cache::Cache;
 use crate::ctx::{Ctx, Definition, Position, SourceExpr};
@@ -139,6 +140,10 @@ pub struct Elaboration<'s, 'r> {
     declared: Vec<Declared>,
     failed: BTreeSet<ItemRef>,
     check: CheckInfo,
+    /// What each function refuses of the orders it gives an atomic
+    /// instruction, at each value of its keys it was called with
+    /// (`lang.md` 4.10): the memo of the pass of the orders across groups.
+    orders: Orders,
     /// What never reduces, filled as `constant` and the rule of closed
     /// computations ask (`lang.md` 2.15).
     closed: Table,
@@ -167,6 +172,7 @@ impl<'s> Elaboration<'s, 'static> {
             declared: Vec::new(),
             failed: BTreeSet::new(),
             check: CheckInfo::default(),
+            orders: Orders::default(),
             closed: Table::new(),
             given: Fuels::default(),
             fuels: Fuels::default(),
@@ -193,6 +199,7 @@ impl<'s, 'r> Elaboration<'s, 'r> {
             declared: self.declared,
             failed: self.failed,
             check: self.check,
+            orders: self.orders,
             closed: self.closed,
             given: self.given,
             fuels: self.fuels,
@@ -275,6 +282,12 @@ impl<'s, 'r> Elaboration<'s, 'r> {
     /// the passes writes into while it reads the terms.
     pub fn checking(&mut self) -> (&mut Ctx<'s, 'r>, &mut CheckInfo) {
         (&mut self.ctx, &mut self.check)
+    }
+
+    /// The context, the table of the passes and the memo of the pass of the
+    /// orders, which the driver of the passes writes into together.
+    pub(crate) fn ordering(&mut self) -> (&mut Ctx<'s, 'r>, &mut CheckInfo, &mut Orders) {
+        (&mut self.ctx, &mut self.check, &mut self.orders)
     }
 
     /// The context with the table of what may not end and never reduces.
@@ -448,6 +461,7 @@ fn elaborate_once<'s>(
         declared: Vec::new(),
         failed: BTreeSet::new(),
         check: CheckInfo::default(),
+        orders: Orders::default(),
         closed: Table::new(),
         given,
         fuels: Fuels::default(),
@@ -792,7 +806,7 @@ fn note_late_action<'r>(run: &mut Elaboration<'_, 'r>, item: ItemRef) {
         signature
             .global(other)
             .and_then(|decl| {
-                lus_core::read_set::body(other);
+                lus_term::read_set::body(other);
                 decl.body()
             })
             .is_some_and(|body| mentions_global(&run.ctx, body, global))
@@ -820,7 +834,7 @@ fn mentions_global<'r>(ctx: &Ctx<'_, 'r>, term: TermId, global: GlobalId) -> boo
         match store.flat_parts(found) {
             Some(parts) => todo.extend(parts),
             None => todo.extend(
-                lus_core::children::children(store, ctx.cx().signature(), found)
+                lus_term::children::children(store, ctx.cx().signature(), found)
                     .unwrap_or_default()
                     .into_iter()
                     .map(|child| child.term),
@@ -1638,7 +1652,7 @@ fn no_mention_of_main<'r>(ctx: &mut Ctx<'_, 'r>, term: TermId) -> Elab<'r, ()> {
                 "nothing calls `main`, itself included, and nothing names it but its definition",
             )));
         }
-        let children = lus_core::children::children(store, ctx.cx().signature(), node)?;
+        let children = lus_term::children::children(store, ctx.cx().signature(), node)?;
         todo.extend(children.iter().map(|child| child.term));
     }
     Ok(())
@@ -1834,7 +1848,7 @@ fn value_of_definition<'r>(
         crate::hoist::point(ctx, &[value], None, goal.as_ref(), &mut body)
     })?;
     let Some(ty) = found else {
-        return Err(ElabError::Core(lus_core::error::CoreError::BadId));
+        return Err(ElabError::Core(lus_term::error::CoreError::BadId));
     };
     Ok((term, ty))
 }
@@ -2088,7 +2102,7 @@ fn note_equations<'r>(ctx: &mut Ctx<'_, 'r>, known: Known, id: GlobalId) -> Elab
     if known.module() != "fixed_integers" && known.module() != "floats" {
         return Ok(());
     }
-    use lus_core::term::{DecidedData, Range, Term};
+    use lus_term::term::{DecidedData, Range, Term};
     let not = ctx.cx().signature().builtins().global(Known::PreludeNot);
     let Some(ty) = ctx.cx().signature().global(id).map(|decl| decl.ty) else {
         return Ok(());
@@ -2100,7 +2114,7 @@ fn note_equations<'r>(ctx: &mut Ctx<'_, 'r>, known: Known, id: GlobalId) -> Elab
         return Ok(());
     };
     let parts = ctx.cx().store().terms(parts).to_vec();
-    let origin = lus_core::ids::Origin::CHECKER;
+    let origin = lus_term::ids::Origin::CHECKER;
     let negated = |ctx: &mut Ctx<'_, 'r>, body: TermId| -> Option<TermId> {
         let not = not?;
         let head = lus_core::make::add_global(ctx.cx_mut(), not, origin);
@@ -2120,7 +2134,7 @@ fn note_equations<'r>(ctx: &mut Ctx<'_, 'r>, known: Known, id: GlobalId) -> Elab
             .store_mut()
             .add(Term::Pi(telescope, body, PiClass::Computed), origin)
     };
-    let decided_float = lus_core::float::FloatOp::DECIDED
+    let decided_float = lus_term::float::FloatOp::DECIDED
         .into_iter()
         .find(|op| op.known() == known);
     match (known, parts.as_slice()) {
