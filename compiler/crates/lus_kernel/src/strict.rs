@@ -569,6 +569,12 @@ fn same_form<S: Terms>(
                 }
                 true
             }
+            // A mention of a top-level definition that is not a function is
+            // its value form (`lang.md` 2.2, 2.15). The run reads its body, so
+            // what it computed is compared with the name by computation.
+            (_, ValueKind::Global(_, spine, ..)) if spine.is_empty() => {
+                converts(kernel, cx, &one, &other)?
+            }
             _ if is_data(&one) || is_data(&other) || waits(&other) => false,
             // Two lambdas of one term are one function when what they
             // captured is one: the body is code, and a call in it that is no
