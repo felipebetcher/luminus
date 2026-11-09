@@ -7471,10 +7471,44 @@ fn empty<'r>(
     let place = crate::tokens::path_text(ctx, token.root, &token.steps);
     let name = ctx.made_name(&place);
     let ty = ctx.quote(&made_ty)?;
+    let back = crate::memory::at_some_type(ctx, &made_ty)?;
     ctx.push_bound(None, name, made_ty, None);
     let rest = body(ctx);
     ctx.truncate_locals(here);
-    Ok(binding(ctx, name, ty, Written::None, value, rest?, origin))
+    let rest = rest?;
+    let ty = match back {
+        true => bare_address(ctx, ty, origin)?,
+        false => ty,
+    };
+    Ok(binding(ctx, name, ty, Written::None, value, rest, origin))
+}
+
+/// The type of an access taken back at the some-type, with its address
+/// bare (`lang.md` 2.10). The address of the access `Empty` took may be
+/// an unknown when the move is read, which unification solves later to
+/// the address at the full type, `At`. The core leaves out the values of
+/// an `At` it sees, and this leaves them out of the solution.
+///
+/// # Cost
+///
+/// One zonk of the type, and a look at its address.
+fn bare_address<'r>(ctx: &mut Ctx<'_, 'r>, ty: TermId, origin: Origin) -> Elab<'r, TermId> {
+    let depth = ctx.depth();
+    let ty = lus_core::zonk::zonk(ctx.cx_mut(), depth, ty)?;
+    let store = ctx.cx().store();
+    let Some(Term::App(fun, args)) = store.term(ty) else {
+        return Ok(ty);
+    };
+    let mut parts = store.terms(args).to_vec();
+    let Some(Term::Form(form)) = parts.get(1).and_then(|at| store.term(*at)) else {
+        return Ok(ty);
+    };
+    let Some(Form::At(place, _)) = store.form(form) else {
+        return Ok(ty);
+    };
+    parts[1] = place;
+    let args = ctx.cx_mut().store_mut().add_terms(&parts);
+    Ok(ctx.add(Term::App(fun, args), origin))
 }
 
 fn as_bytes<'r>(

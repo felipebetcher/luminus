@@ -7790,6 +7790,17 @@ fn full_values<'r>(
     found
 }
 
+/// Whether `ty` is an `Access` of a cell of a some-type (`lang.md` 2.10).
+pub(crate) fn at_some_type<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, bool> {
+    let Some(access) = ctx.cx().signature().builtins().global(Known::MemoryAccess) else {
+        return Ok(false);
+    };
+    match arguments_of(ctx, ty, access, 4)? {
+        Some(args) => is_some_type(ctx, &args[0]),
+        None => Ok(false),
+    }
+}
+
 /// Whether a type is a some-type: a tuple type whose last field is the
 /// value, named by the word of the language, every other field erased
 /// (`lang.md` 2.3).
