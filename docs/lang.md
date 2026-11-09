@@ -2809,34 +2809,46 @@ cannot unify is omitted, and a `match` with no branches is allowed when no
 constructor fits (`match e { }` with `e: Empty`). A `match` on an `Exited`
 is an error (LUS2042): one is only given back (section 4.2).
 
-Unifying the indices goes equation by equation, left to right, with six
-rules. An equation whose type has one value, a claim, a token, a constructor
-of a type with no other and no field, or a tuple of those, never fails: two
-values of such a type are one value (1.5). Where the rules below solve no
-variable by it, it is dropped, so `.Left(.Unit)` against `.Right(.Unit)` of
-the claim `Or(Unit, Unit)` is no clash and leaves no hypothesis. A variable against a term that does not mention it is solved, on
-either side. Two applications of one constructor give an equation for each
-pair of fields, and so do two tuples of one tuple type. The field equations
-are solved left to right, so a field whose type depends on the fields before
-it is unified once they are. Two different constructors do not unify. A variable against
-a term that has it under a constructor does not unify. An equation between
-two terms that are already equal is dropped, which is the K rule. A closed
-`Natural` counts as `.Zero` or `.Successor`. Unification reads a term up to
-conversion: a proof that 3.1 decided is read by its goal, so a local that
-only its hypotheses read is not in it. The same procedure answers rule 5 of 1.3
-and the question of 3.3.
+Unifying the indices works on a list of equations, one for each index,
+left to right. Each step takes the first equation of the list that a rule
+fits, and applies the rule. A side is read in weak head normal form (1.5).
+The rules, in the order a step tries them on one equation:
+- An equation whose two sides convert is dropped. This is the K rule.
+- A variable against a term that does not mention it, both of one type, is
+  solved, on either side: a field of the constructor, or a local of the
+  scope that has no definition. The solution is applied to the other
+  equations and to the whole context. Of two variables, the one bound later
+  is solved.
+- An equation whose type has one value, a claim, a token, a constructor of a
+  type with no other and no field, or a tuple of those, is dropped: two
+  values of such a type are one value (1.5). So `.Left(.Unit)` against
+  `.Right(.Unit)` of the claim `Or(Unit, Unit)` is no clash and leaves no
+  hypothesis.
+- A variable against a term that has it under constructors only does not
+  unify.
+- Two applications of one constructor, or two tuples of one tuple type,
+  become an equation for each pair of fields, in order, at the end of the
+  list. A closed `Natural` counts as `.Zero` or `.Successor`.
+- Two different constructors of one type do not unify. Two constructors of
+  two types fit no rule.
 
-An equation that no rule fits, such as `natural_sum(a, b)` against `.Successor(n)`,
-stops the unification. The equations solved before it are applied as usual.
-That equation and every one after it are hypotheses of the branch, with no
-name: `Equal(natural_sum(a, b), .Successor(n))`. A hypothesis equates two values of one
-type, so a later equation whose two sides have different types, because
-its type mentions an index still open, is dropped, and so is every one
-after it. The branch is required, its fields are bound, and the scrutinee
-is not refined to the constructor there. So coverage depends on unification
-alone: a constructor whose indices do not unify is omitted, and one whose
-indices unify or stop has a branch (LUS2014). A branch that can never be
-taken is an error (LUS2003).
+An equation that does not unify omits the constructor, whatever was left
+open before it. Unification reads a term up to conversion: a proof that 3.1
+decided is read by its goal, so a local that only its hypotheses read is
+not in it. The same procedure answers rule 5 of 1.3 and the question of
+3.3.
+
+Unification ends when no rule fits any equation left. The equations left,
+such as `natural_sum(a, b)` against `.Successor(n)`, are hypotheses of the
+branch, with no name, in the order of the list:
+`Equal(natural_sum(a, b), .Successor(n))`. A hypothesis equates two values
+of one type, so an equation left whose two sides have different types,
+because its type mentions an index still open, is dropped. A branch with an
+equation left is required, its fields are bound, and the scrutinee is not
+refined to the constructor there. So coverage depends on unification alone:
+a constructor whose indices do not unify is omitted, and one whose indices
+unify or leave an equation has a branch (LUS2014). A branch that can never
+be taken is an error (LUS2003).
 
 A branch that its hypotheses refute closes with `absurd()`. `absurd` is
 the prelude's `function (T: Type, e: Empty) -> T`. `e` is erased and left
@@ -2957,8 +2969,11 @@ LUS4001.
 **A `match` on an address.** A `match` whose scrutinee is an address,
 `match p { ... }` with `p: Pointer(T)`, takes apart the value in the cell at
 `p` where it lies, as C switches on `p->tag` and Rust matches a `&mut`.
-`T` is a `type` whose constructors refine no index: a variant, or a record
-(section 2.10). Any other `T` is LUS2013. The `match` reads the tag of the
+`T` is a `type` with constructors, indexed or not (section 2.10). Any
+other `T` is LUS2013. The branches are those whose indices may unify with
+`T`, as for a value. Where `T` keeps a tag (3.3) the `match` reads it;
+where it keeps none, the indices leave one constructor, which is taken as
+for a value. The `match` reads the tag of the
 cell, and nothing else, through the access at `p`. It asks that access as a
 read does, at any part, with the content `.Initialized(v)` (section 2.10); a
 content that no step brings to `.Initialized` is opened first (section 4.6). With
@@ -4684,17 +4699,10 @@ A type of several constructors asks three questions of its parameters, and
 it is laid out where each has the same answer whatever the variables they
 name:
 
-- whether it needs a tag (section 3.3). The result types of each pair of
-  its constructors are unified as 3.3 asks, with the fields of both as the
-  only unknowns: a variable of the parameters stands as it is. A pair is
-  decided where the unification clashes, where it ends with no equation
-  left open, and where the equation it stops at, with what it solved put
-  in, names no variable but the fields. An equation that names a variable
-  of the parameters and that no rule decides, as `n` against `0`, leaves the
-  pair waiting: a value of the variable may decide it either way. The type
-  needs a tag where one pair is decided to unify, whatever the pairs that
-  wait, and needs none where every pair is decided to clash. Where no pair
-  unifies and one waits, the type is stuck;
+- whether it needs a tag (section 3.3). It is decided at the declaration,
+  with the parameters as variables, so it has the same answer at every
+  instance: `type (n, k) { A: Self(n, n), B: Self(n, 0) }` needs one, since
+  its two constructors meet where `n` is `0`;
 - the layout of every field of every constructor, as for a record;
 - which constructor it is laid out as alone, if one (section 5). A
   constructor is not built where one of its fields is of a `type` of no
@@ -4709,24 +4717,20 @@ name:
   the constructors that wait. Where fewer are built and one waits, the type
   is stuck.
 
-In the first and the third question a value names a variable in every part
-of it, the indices of a `type` among them: a value of the variable may make
-two indices equal, and the unification go on past them. A function, a
-function type and a tuple type name what they were made under.
+In the third question a value names a variable in every part of it, the
+indices of a `type` among them. A function, a function type and a tuple
+type name what they were made under.
 
-Each question is answered for the whole type. A pair or a constructor
-whose answer waits on a variable leaves the type stuck only where the
-answer of the type waits on it: `type (n: Natural, k: Natural) { A(x: u64):
-Self(n, n), B(y: u64): Self(n, n), C(z: u64): Self(n, 0) }` needs a tag
-whatever `n` is, since `A` and `B` unify, and `type (T: Type) { A(x: ghost
-T, never: Empty), B(n: u64) }` is `B` alone whatever `T` is.
+Each question is answered for the whole type. A constructor whose answer
+waits on a variable leaves the type stuck only where the answer of the type
+waits on it: `type (T: Type) { A(x: ghost T, never: Empty), B(n: u64) }` is
+`B` alone whatever `T` is.
 
 `Option(Pointer(T))` is one word for every `T`, and `Result(Pointer(T), E)` of an
 `E` that is laid out is laid out for every `T`: the result types of their
 constructors are the same, and each field is known.
 `type (n: Natural, k: Natural) { A(x: u64): Self(n, n), B(y: u64): Self(n, 0) }`
-is stuck where `n` is a variable: at `n = 0` it has a tag, and at `n = 1`
-none. So is `type (T: Type) { A(x: ghost T), B(n: u64) }`: at a `T` of no
+has a tag at every `n`, as 3.3 decides it once. `type (T: Type) { A(x: ghost T), B(n: u64) }` is stuck where `T` is a variable: at a `T` of no
 constructor it is `B` alone, and elsewhere it has a tag. Where the parameters name no
 variable each answer is decided, and the type is laid out. A field in the
 program whose layout a variable gives, as `value: T` of a `type` over `T:
@@ -8330,9 +8334,16 @@ with the counterexample of 3.1: "I do not know that `p` is `q`: `p = 16`, `q
 
 **A tag.** A `type` needs a tag when it has more than one constructor whose
 result types unify: nothing but a tag then tells two of its values apart.
-Whether two result types unify is asked as in 2.6, with the fields of both
-constructors as variables. An equation left open counts as "may unify", so the
-type needs a tag, and an error that rests on it shows the equation. `Option`
+Whether two constructors may meet is decided once, at the declaration of
+the type: their result types are unified as in 2.6, with the parameters of
+the type and the fields of both constructors as variables. Two constructors
+whose unification omits one of them are apart; any other two may meet, and
+the type needs a tag when two of its constructors may meet. An equation left
+open counts as "may meet", and an error that rests on it shows the equation.
+The indices are read in weak head normal form and compared by conversion
+(1.5), so the answer is the language's and the same at every instance. A
+computation that passes a limit of the compiler is an error at the
+declaration (LUS9002), not a tag. `Option`
 needs one: `.None` and `.Some` have the same result type. `Equal`, `Accessible` and
 `Unit` have one constructor and need none, and neither does a type whose
 indices leave one constructor at each instance, as `Holds` of `chain.lus`.
@@ -15588,7 +15599,7 @@ A dump of the core, `lus dump core`, writes every call by its name.
 | LUS2010 | a value that is not a function is called | Its type. |
 | LUS2011 | a value has no such field | The type, and its fields when it has any, the closest first. A module shows its `public` names: "`memory` has no `Hepa`". A tuple pattern of one entry that names no field of the tuple shows the closest field. A step goes through an address, so `.dereference` before a field or an index is "write `p.x`: the step goes through the address", and `.dereference` on what is no `Pointer` is "`x` points to nothing". An index on a value with no cells: its type. In an erased position a path through an address names no content, and an index step is such a path: the content is named through the access. A field of a variant whose access states no constructor: "`p` holds a `Seat`, of several constructors: `match p` to reach a field" (section 2.10). |
 | LUS2012 | a block has no value, and one is expected here | The block, the `;` or the binding it ends with, and the type that is expected. The fix is to drop the `;` of the last expression, or to add an expression. Where a tuple type of class `tracked` is expected a block with no value is accepted: no field of it is named, and its fields are found (section 2.7). |
-| LUS2013 | a match on a value whose type has no constructors to look at | The type, and whether it is declared with `external`, or what it is when it is not a declared type: a function type, `Type`. A `match` on an address whose cell holds no `type`, or a `type` whose constructors refine an index: the type of the cell; or whose content holds a value that is no name, no path and no constructor: that value (section 2.6). |
+| LUS2013 | a match on a value whose type has no constructors to look at | The type, and whether it is declared with `external`, or what it is when it is not a declared type: a function type, `Type`. A `match` on an address whose cell holds no `type` with constructors: the type of the cell; or whose content holds a value that is no name, no path and no constructor: that value (section 2.6). |
 | LUS2014 | a constructor has no branch | The constructors that fit and have none, each as the branch to write, with its fields named. A `match` on a tuple with no branch: a tuple has one. |
 | LUS2015 | an integer literal does not fit | The literal, the integer type that is expected, and the lowest and the highest value it holds. |
 | LUS2016 | an operator cannot be used here | The reason: an operator of the machine in a position that runs, where nothing binds it in front. In a type and in an erased argument an operator is a proposition, a function of a number, or its external's call where it stands (section 2.12), and none of these is this error. |

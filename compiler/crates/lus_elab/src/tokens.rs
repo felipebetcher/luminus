@@ -3480,13 +3480,13 @@ fn stopped_trace<'r>(
     let store = ctx.cx_mut().store_mut();
     let branches = store.add_branches(&[]);
     let id = store.add_match(lus_term::term::MatchData {
+        omitted: lus_term::term::Range::empty(),
         scrutinee,
         type_con: Some(stopped.1),
         motive_name,
         motive,
         branches,
         default: None,
-        on_a_binding: false,
         place: None,
         of,
         respects: None,
@@ -3519,13 +3519,13 @@ fn stopped_answers<'r>(
         let store = ctx.cx_mut().store_mut();
         let branches = store.add_branches(&[]);
         let id = store.add_match(lus_term::term::MatchData {
+            omitted: lus_term::term::Range::empty(),
             scrutinee,
             type_con: Some(exited),
             motive_name,
             motive,
             branches,
             default: None,
-            on_a_binding: false,
             place: None,
             of: None,
             respects: None,

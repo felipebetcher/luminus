@@ -49,6 +49,10 @@ struct Def<'r> {
     /// For a binding a branch defines as its constructor, the value it was
     /// bound to, which computes to no constructor, in weak head normal form.
     bound: Option<Value<'r>>,
+    /// Whether the checker knows it ahead of a `match` that teaches it: the
+    /// index unification of that `match` does not read it, so that its
+    /// trace is one the kernel replays (`lang.md` 2.6).
+    ahead: bool,
 }
 
 /// What a cached value rests on: one local definition, by its place on the
@@ -1150,6 +1154,7 @@ impl<'r> Cx<'r> {
             number,
             glue: None,
             bound: None,
+            ahead: false,
         });
     }
 
@@ -1165,6 +1170,37 @@ impl<'r> Cx<'r> {
         if let Some(def) = self.defs.last_mut() {
             def.glue = Some(glue);
         }
+    }
+
+    /// Gives a variable a definition the checker knows ahead of a `match`
+    /// that teaches it, whose index unification does not read it.
+    ///
+    /// # Cost
+    ///
+    /// As [`Cx::push_def`].
+    pub fn push_def_ahead(&mut self, level: Lvl, value: Value<'r>) {
+        self.push_def(level, value);
+        if let Some(def) = self.defs.last_mut() {
+            def.ahead = true;
+        }
+    }
+
+    /// The definitions in force less the ones known ahead of a `match`, when
+    /// there is one: what index unification reads. `None` when every
+    /// definition is read.
+    ///
+    /// # Cost
+    ///
+    /// A scan of the stack; where one is known ahead, a copy of the rest.
+    pub fn defs_unification_reads(&self) -> Option<SavedDefs<'r>> {
+        if !self.defs.iter().any(|def| def.ahead) {
+            return None;
+        }
+        self.ask_defs();
+        Some(SavedDefs {
+            defs: self.defs.iter().filter(|def| !def.ahead).cloned().collect(),
+            names: self.names.at,
+        })
     }
 
     /// Marks the innermost definition as one a branch gave a binding whose

@@ -852,12 +852,14 @@ fn match_on_nat(run: &mut Run, level: Lvl) -> TermId {
     let hypotheses = run.cx.store_mut().add_telescope(&[]);
     let branches = [
         BranchData {
+            trace: lus_term::term::Range::empty(),
             ctor: Some(zero),
             names: Range::empty(),
             hypotheses,
             body: scrutinee,
         },
         BranchData {
+            trace: lus_term::term::Range::empty(),
             ctor: Some(succ),
             names: Range::empty(),
             hypotheses,
@@ -867,13 +869,13 @@ fn match_on_nat(run: &mut Run, level: Lvl) -> TermId {
     let range = run.cx.store_mut().add_branches(&branches);
     let motive_name = run.p.b.name("scrutinee");
     let id = run.cx.store_mut().add_match(MatchData {
+        omitted: lus_term::term::Range::empty(),
         scrutinee,
         type_con: Some(nat),
         motive_name,
         motive: nat_ty,
         branches: range,
         default: None,
-        on_a_binding: false,
         place: None,
         of: None,
         respects: None,
@@ -1492,30 +1494,21 @@ fn c_is_zero(w: &mut WithEq, above: u32) -> TermId {
 }
 
 #[test]
-fn a_stuck_branch_owes_the_open_equation_and_every_one_after_it() {
-    // Both, in order.
-    assert_eq!(
-        two_indices_open(|w| {
-            let first = sum_is_succ_k(w, 0);
-            let second = c_is_zero(w, 1);
-            vec![w.p.b.erased("h", first), w.p.b.erased("k", second)]
-        }),
-        Ok(())
-    );
-    // The first alone leaves one out.
+fn a_stuck_branch_owes_the_open_equation_and_solves_the_ones_after_it() {
+    // The open one alone: `c = zero` after it is solved (`lang.md` 2.6).
     assert_eq!(
         two_indices_open(|w| {
             let first = sum_is_succ_k(w, 0);
             vec![w.p.b.erased("h", first)]
         }),
-        Err(CoreError::Malformed)
+        Ok(())
     );
-    // In the other order.
+    // The solved one kept too is one too many.
     assert_eq!(
         two_indices_open(|w| {
-            let second = c_is_zero(w, 0);
-            let first = sum_is_succ_k(w, 1);
-            vec![w.p.b.erased("k", second), w.p.b.erased("h", first)]
+            let first = sum_is_succ_k(w, 0);
+            let second = c_is_zero(w, 1);
+            vec![w.p.b.erased("h", first), w.p.b.erased("k", second)]
         }),
         Err(CoreError::Malformed)
     );
@@ -1530,8 +1523,7 @@ fn a_stuck_branch_owes_the_open_equation_and_every_one_after_it() {
             let b = w.p.b.var(3);
             let sum = w.p.call(w.p.add, &[a, b]);
             let first = w.eq_of(nat_ty, succ_k, sum);
-            let second = c_is_zero(w, 1);
-            vec![w.p.b.erased("h", first), w.p.b.erased("k", second)]
+            vec![w.p.b.erased("h", first)]
         }),
         Err(CoreError::Malformed)
     );

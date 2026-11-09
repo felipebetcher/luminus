@@ -2372,13 +2372,13 @@ fn no_branch_on<'r>(
     let store = ctx.cx_mut().store_mut();
     let branches = store.add_branches(&[]);
     let id = store.add_match(MatchData {
+        omitted: lus_term::term::Range::empty(),
         scrutinee,
         type_con: Some(exited),
         motive_name,
         motive,
         branches,
         default: None,
-        on_a_binding: false,
         place: None,
         of: None,
         respects: None,

@@ -669,11 +669,11 @@ pub struct MatchData {
     /// The body of a catch-all branch, under no binder. A constructor with no
     /// branch of its own takes this one.
     pub default: Option<TermId>,
-    /// True when the scrutinee is a name the program bound to a value. In
-    /// each branch the value it was bound to is the constructor too
-    /// (`lang.md` 2.6, 2.7). The binding the checker makes of a scrutinee
-    /// that is no name is not one: the types in scope keep its value.
-    pub on_a_binding: bool,
+    /// The constructors whose indices do not unify with the scrutinee's
+    /// type, each as `Step::Omits` and then its trace, which ends in a
+    /// `Clash` or a `Cycle` (`lang.md` 2.6). A constructor that is neither
+    /// here nor a branch is under the catch-all.
+    pub omitted: Range<Step>,
     /// Where the scrutinee lies, for a `match` on an address (`lang.md`
     /// 2.6): the scrutinee is the value in that cell, erased, and the tag
     /// is read from the cell. `None` for a `match` on a value.
@@ -729,6 +729,59 @@ pub struct BranchData {
     /// The body, under every field of the constructor, in order, and then
     /// under every hypothesis.
     pub body: TermId,
+    /// The steps of the index unification of this branch's constructor
+    /// against the scrutinee's type (`lang.md` 2.6), which the kernel
+    /// replays. Empty for the tuple branch.
+    pub trace: Range<Step>,
+}
+
+/// One side of an equation of index unification: the left one is the
+/// scrutinee's side, the right one the constructor's.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Side {
+    /// The scrutinee's side.
+    Left,
+    /// The constructor's side.
+    Right,
+}
+
+/// One step of index unification (`lang.md` 2.6), on the equation of that
+/// number. The equations of the indices are numbered 0 to k-1, left to
+/// right, and an `Inject` gives the equations of its pairs of fields the
+/// next numbers, in field order. A trace is a run of steps; one that ends
+/// in a `Clash` or a `Cycle` omits the constructor. Each step is an
+/// equivalence of the telescope of equations (Cockx and Devriese, JFP
+/// 2018), so the trace is the unifier, and the kernel checks each step
+/// where it stands.
+///
+/// In the run of a `match`'s omitted constructors, `Omits` begins the trace
+/// of each.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Step {
+    /// The equation's type has one value, so it says nothing and is dropped.
+    Irrelevant(u32),
+    /// The two sides convert, so the equation is dropped: the K rule.
+    Delete(u32),
+    /// The variable on this side is defined as the other side.
+    Solve(u32, Side),
+    /// The two sides are one constructor applied, or two tuples: one
+    /// equation for each pair of fields.
+    Inject(u32),
+    /// The two sides are two different constructors of one type.
+    Clash(u32),
+    /// The variable on this side stands under constructors only in the
+    /// other side.
+    Cycle(u32, Side),
+    /// The trace of this constructor follows, in a `match`'s run of the
+    /// constructors it omits.
+    Omits(CtorId),
+}
+
+impl Step {
+    /// Whether the step ends a trace by omitting the constructor.
+    pub fn omits(self) -> bool {
+        matches!(self, Step::Clash(_) | Step::Cycle(..))
+    }
 }
 
 /// Which statement made a `Fix`. Neither fact can be read off the term, and
@@ -789,8 +842,11 @@ lus_image::image_struct!(BranchData {
     ctor,
     names,
     hypotheses,
-    body
+    body,
+    trace
 });
+lus_image::image_enum!(Side { 0 = Left, 1 = Right });
+lus_image::image_enum!(Step { 0 = Irrelevant(a0), 1 = Delete(a0), 2 = Solve(a0, a1), 3 = Inject(a0), 4 = Clash(a0), 5 = Cycle(a0, a1), 6 = Omits(a0) });
 lus_image::image_struct!(DecidedData {
     goal,
     hypotheses,
@@ -818,8 +874,8 @@ lus_image::image_struct!(MatchData {
     motive,
     branches,
     default,
+    omitted,
     place,
-    on_a_binding,
     invert,
     of,
     respects

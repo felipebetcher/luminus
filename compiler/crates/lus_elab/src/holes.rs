@@ -10157,14 +10157,15 @@ impl<'r> Decide<'_, 'r> {
             // (`lang.md` 1.5).
             let stated = equation(cx, &built.ty, &built.left, &built.right);
             let of = quote(cx, depth, &stated, QuoteMode::Folded)?;
+            let (_, omitted) = lus_core::index_unify::traces_at(cx, depth, &stated, &[])?;
             let id = cx.store_mut().add_match(MatchData {
+                omitted,
                 scrutinee: proof,
                 type_con: Some(eq),
                 motive_name: NO_NAME,
                 motive,
                 branches,
                 default: None,
-                on_a_binding: false,
                 place: None,
                 of: Some(of),
                 respects: None,
@@ -10272,7 +10273,13 @@ impl<'r> Decide<'_, 'r> {
             let hypotheses =
                 cx.store_mut()
                     .add_telescope(&[Binder::new(NO_NAME, says, Written::Ghost, false)]);
+            let (traces, omitted) =
+                lus_core::index_unify::traces_at(cx, under, &built.ty, &[*one])?;
             let branches = cx.store_mut().add_branches(&[BranchData {
+                trace: traces
+                    .first()
+                    .copied()
+                    .unwrap_or(lus_term::term::Range::empty()),
                 ctor: Some(*one),
                 names,
                 hypotheses,
@@ -10284,13 +10291,13 @@ impl<'r> Decide<'_, 'r> {
             };
             let scrutinee = cx.store_mut().add(Term::Var(Ix(0)), Origin::CHECKER);
             let id = cx.store_mut().add_match(MatchData {
+                omitted,
                 scrutinee,
                 type_con: Some(decl.type_con),
                 motive_name: NO_NAME,
                 motive,
                 branches,
                 default,
-                on_a_binding: false,
                 place: None,
                 of: None,
                 respects: None,
@@ -10565,13 +10572,13 @@ fn no_branch<'r>(
         _ => None,
     };
     let id = cx.store_mut().add_match(MatchData {
+        omitted: lus_term::term::Range::empty(),
         scrutinee,
         type_con: empty,
         motive_name: NO_NAME,
         motive,
         branches,
         default: None,
-        on_a_binding: false,
         place: None,
         of,
         respects: None,
@@ -10935,7 +10942,13 @@ impl<'r> OpenTag<'r> {
         let refl_hypothesis =
             cx.store_mut()
                 .add_telescope(&[Binder::new(NO_NAME, says, Written::Ghost, false)]);
+        let (traces, refl_omitted) =
+            lus_core::index_unify::traces_at(cx, body_depth, &said, &[refl])?;
         let refl_branch = cx.store_mut().add_branches(&[BranchData {
+            trace: traces
+                .first()
+                .copied()
+                .unwrap_or(lus_term::term::Range::empty()),
             ctor: Some(refl),
             names: none,
             hypotheses: refl_hypothesis,
@@ -10945,13 +10958,13 @@ impl<'r> OpenTag<'r> {
         let of = quote(cx, body_depth, &said, QuoteMode::Folded)?;
         let equation_var = variable(cx, body_depth, field);
         let taken = cx.store_mut().add_match(MatchData {
+            omitted: refl_omitted,
             scrutinee: equation_var,
             type_con: Some(eq),
             motive_name: NO_NAME,
             motive,
             branches: refl_branch,
             default: None,
-            on_a_binding: false,
             place: None,
             of: Some(of),
             respects: None,
@@ -10994,12 +11007,14 @@ impl<'r> OpenTag<'r> {
         let no_hypothesis = taken_as(cx, no)?;
         let branches = cx.store_mut().add_branches(&[
             BranchData {
+                trace: lus_term::term::Range::empty(),
                 ctor: Some(yes),
                 names: one,
                 hypotheses: yes_hypothesis,
                 body: taken,
             },
             BranchData {
+                trace: lus_term::term::Range::empty(),
                 ctor: Some(no),
                 names: one,
                 hypotheses: no_hypothesis,
@@ -11008,13 +11023,13 @@ impl<'r> OpenTag<'r> {
         ]);
         let motive = quote(cx, Lvl(depth.0.saturating_add(1)), &goal, QuoteMode::Folded)?;
         let decided = cx.store_mut().add_match(MatchData {
+            omitted: lus_term::term::Range::empty(),
             scrutinee: decision,
             type_con: Some(decision_type),
             motive_name: NO_NAME,
             motive,
             branches,
             default: None,
-            on_a_binding: false,
             place: None,
             of: None,
             respects: None,

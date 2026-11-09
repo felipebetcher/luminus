@@ -643,9 +643,9 @@ fn two_formers_that_hold_each_other_pass_together() {
     let mut p = Prelude::new(false);
     let nat = p.nat_ty;
     let index = p.b.written(Written::Ghost, "n", nat);
-    let even = p.b.declare_type("Even", &[index], &[]);
+    let even = p.b.declare_type("Even", &[], &[index]);
     let index = p.b.written(Written::Ghost, "n", nat);
-    let odd = p.b.declare_type("Odd", &[index], &[]);
+    let odd = p.b.declare_type("Odd", &[], &[index]);
 
     let end = p.b.ctor(p.zero);
     p.b.declare_ctor(even, "even_zero", &[], &[end]);

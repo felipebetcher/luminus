@@ -1061,6 +1061,7 @@ fn wrap<'r>(ctx: &mut Ctx<'_, 'r>, binding: &Binding, rest: TermId) -> Elab<'r, 
             let names = ctx.cx_mut().store_mut().add_names(names);
             let hypotheses = ctx.cx_mut().store_mut().add_telescope(hypotheses);
             let branch = BranchData {
+                trace: lus_term::term::Range::empty(),
                 ctor: None,
                 names,
                 hypotheses,
@@ -1068,13 +1069,13 @@ fn wrap<'r>(ctx: &mut Ctx<'_, 'r>, binding: &Binding, rest: TermId) -> Elab<'r, 
             };
             let branches = ctx.cx_mut().store_mut().add_branches(&[branch]);
             let id = ctx.cx_mut().store_mut().add_match(MatchData {
+                omitted: lus_term::term::Range::empty(),
                 scrutinee: *scrutinee,
                 type_con: None,
                 motive_name: *motive_name,
                 motive: *motive,
                 branches,
                 default: None,
-                on_a_binding: false,
                 place: None,
                 of: None,
                 respects: None,

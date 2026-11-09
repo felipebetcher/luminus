@@ -2428,6 +2428,7 @@ fn tagged_type(m: &mut Machine, name: &str, width: u32, ctors: &[&[(Mark, TermId
     let empty = fx.b.telescope(&[]);
     let level = fx.b.level();
     let ty = fx.b.signature.add_type_con(TypeConDecl {
+        tags: Vec::new(),
         name,
         own_params: empty,
         own_indices: empty,

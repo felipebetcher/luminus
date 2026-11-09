@@ -707,6 +707,8 @@ impl<'r> Rename<'r> {
             let body = eval_at(cx, &env, branch.body, rec)?;
             let body = self.value(cx, level, &body, next)?;
             out.push(BranchData {
+                // A step names equations by number and no node of the store.
+                trace: branch.trace,
                 ctor: branch.ctor,
                 // The names point into this same store, so they are kept as
                 // they are: the core never reads one.
@@ -762,13 +764,13 @@ impl<'r> Rename<'r> {
             None => None,
         };
         let made = cx.store_mut().add_match(MatchData {
+            omitted: data.omitted,
             scrutinee,
             type_con: data.type_con,
             motive_name: data.motive_name,
             motive,
             branches: range,
             default,
-            on_a_binding: false,
             place,
             of,
             respects,

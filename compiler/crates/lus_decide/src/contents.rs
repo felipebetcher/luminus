@@ -2714,6 +2714,7 @@ fn decision_match<'r>(
             cx.store_mut()
                 .add_telescope(&[Binder::new(Name(0), ty, Written::Ghost, false)]);
         made.push(BranchData {
+            trace: lus_term::term::Range::empty(),
             ctor: Some(branch.ctor),
             names,
             hypotheses,
@@ -2722,13 +2723,13 @@ fn decision_match<'r>(
     }
     let branches = cx.store_mut().add_branches(&made);
     let id = cx.store_mut().add_match(MatchData {
+        omitted: lus_term::term::Range::empty(),
         scrutinee,
         type_con: Some(dec),
         motive_name: Name(0),
         motive,
         branches,
         default: None,
-        on_a_binding: false,
         place: None,
         of: None,
         respects: None,

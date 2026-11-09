@@ -4454,6 +4454,9 @@ fn check_type_con_parts<S: Terms>(
     {
         return Err(kernel.refuse(Origin::CHECKER, Why::Tagged));
     }
+    // Which pairs of constructors may meet, which the layout reads
+    // (`lang.md` 3.3).
+    crate::size::check_tags(kernel, id)?;
     let cx = Context::new().erased();
     let (after_params, _) = open_telescope(
         kernel,

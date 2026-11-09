@@ -22,7 +22,7 @@ use lus_term::signature::{CtorDecl, GlobalDecl, GlobalKind, Signature, TypeConDe
 use lus_term::store::TermStore;
 use lus_term::term::{
     Binder, BranchData, DecidedData, FixData, FixKind, Form, LetData, MatchData, PiClass, Range,
-    SortClass, Term, Unfold, Written,
+    SortClass, Step, Term, Unfold, Written,
 };
 
 /// The map of ids of one run into itself: each id stands for itself.
@@ -519,6 +519,7 @@ impl Builder {
             .map(|arm| {
                 let names: Vec<Name> = arm.names.iter().map(|text| self.name(text)).collect();
                 BranchData {
+                    trace: lus_term::term::Range::empty(),
                     ctor: arm.ctor,
                     names: self.store.add_names(&names),
                     hypotheses: self.store.add_telescope(&[]),
@@ -528,13 +529,13 @@ impl Builder {
             .collect();
         let range = self.store.add_branches(&branches);
         let id = self.store.add_match(MatchData {
+            omitted: lus_term::term::Range::empty(),
             scrutinee,
             type_con,
             motive_name,
             motive,
             branches: range,
             default,
-            on_a_binding: false,
             place: None,
             of: None,
             respects: None,
@@ -581,6 +582,44 @@ impl Builder {
             branches: range,
             ..data
         });
+        self.add(Term::Match(made))
+    }
+
+    /// The same `match` with the trace of index unification of its branch at
+    /// `branch` replaced by `steps` (`lang.md` 2.6), which the kernel
+    /// replays.
+    pub fn with_trace(&mut self, term: TermId, branch: usize, steps: &[Step]) -> TermId {
+        let Some(Term::Match(id)) = self.store.term(term) else {
+            return term;
+        };
+        let Some(data) = self.store.match_data(id) else {
+            return term;
+        };
+        let mut branches = self.store.branches(data.branches).to_vec();
+        let trace = self.store.add_steps(steps);
+        match branches.get_mut(branch) {
+            Some(found) => found.trace = trace,
+            None => return term,
+        }
+        let range = self.store.add_branches(&branches);
+        let made = self.store.add_match(MatchData {
+            branches: range,
+            ..data
+        });
+        self.add(Term::Match(made))
+    }
+
+    /// The same `match` with the run of its omitted constructors replaced by
+    /// `steps`: `Step::Omits` and the trace of each (`lang.md` 2.6).
+    pub fn with_omitted(&mut self, term: TermId, steps: &[Step]) -> TermId {
+        let Some(Term::Match(id)) = self.store.term(term) else {
+            return term;
+        };
+        let Some(data) = self.store.match_data(id) else {
+            return term;
+        };
+        let omitted = self.store.add_steps(steps);
+        let made = self.store.add_match(MatchData { omitted, ..data });
         self.add(Term::Match(made))
     }
 
@@ -822,6 +861,7 @@ impl Builder {
         let indices = self.telescope(indices);
         let level = self.level();
         self.signature.add_type_con(TypeConDecl {
+            tags: Vec::new(),
             name,
             own_params: params,
             own_indices: indices,
@@ -845,7 +885,8 @@ impl Builder {
         let name = self.name(name);
         let fields = self.telescope(fields);
         let result_indices = self.store.add_terms(result_indices);
-        self.signature
+        let ctor = self
+            .signature
             .add_ctor(CtorDecl {
                 name,
                 type_con,
@@ -854,7 +895,26 @@ impl Builder {
                 number: 0,
                 visible: lus_term::signature::Visible::Everywhere,
             })
-            .unwrap_or(CtorId::new(0))
+            .unwrap_or(CtorId::new(0));
+        self.fill_tags(type_con);
+        ctor
+    }
+
+    /// Fills the table of the pairs of constructors of `type_con` as the
+    /// checker does at a declaration (`lang.md` 3.3), so that a type built
+    /// by hand reads as one the checker made. A table it cannot find is
+    /// left empty, which the kernel refuses.
+    pub fn fill_tags(&mut self, type_con: TypeConId) {
+        let region = Region::new();
+        let mut levels = self.level_graph();
+        let mut cx = self.take_cx(&region);
+        let found =
+            crate::index_unify::pair_traces(&mut cx, &mut levels, lus_term::ids::Lvl(0), type_con);
+        self.store = std::mem::take(cx.store_mut());
+        self.signature = std::mem::take(cx.signature_mut());
+        if let Ok(tags) = found {
+            let _ = self.signature.set_type_con_tags(type_con, tags);
+        }
     }
 
     // ---- evaluation --------------------------------------------------------

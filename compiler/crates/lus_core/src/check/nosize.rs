@@ -1193,6 +1193,18 @@ fn results_unify<'r>(
 ) -> Result<Option<SizeReason>, CoreError> {
     let (first, second) = pair;
     let left = cx.signature().ctor(first).ok_or(CoreError::BadId)?;
+    // Whether the two may meet is read off the declaration (`lang.md` 3.3);
+    // the unification below only finds the equation the reason shows.
+    let owner = cx
+        .signature()
+        .type_con(left.type_con)
+        .ok_or(CoreError::BadId)?;
+    let place = |ctor| owner.ctors.iter().position(|each| *each == ctor);
+    if let (Some(i), Some(j)) = (place(first), place(second))
+        && !owner.may_meet(i, j)
+    {
+        return Ok(None);
+    }
     // The constructors at the levels of the mention (`lang.md` 1.4).
     let under_params =
         crate::eval::former_env(cx, left.type_con, at).extend(cx.region(), given.iter().cloned());
@@ -1220,15 +1232,16 @@ fn results_unify<'r>(
     }
     // Each equation carries its type, so that two values of a type that has
     // one value are not read as a clash (`lang.md` 2.6).
-    let types = index_types(cx, (owner, at), given, &lefts, rec)?;
-    let mut types = types.into_iter();
+    let left_types = index_types(cx, (owner, at), given, &lefts, rec)?;
+    let right_types = index_types(cx, (owner, at), given, &rights, rec)?;
     let equations: Vec<Equation> = lefts
         .into_iter()
         .zip(rights)
-        .map(|(left, right)| Equation {
+        .zip(left_types.into_iter().zip(right_types))
+        .map(|((left, right), types)| Equation {
             left,
             right,
-            ty: types.next(),
+            types: Some(types),
         })
         .collect();
     let above = Lvl(depth
@@ -1244,14 +1257,16 @@ fn results_unify<'r>(
     // under them here.
     cx.truncate_defs(before);
     let equation = match answer {
-        Indices::No { .. } => return Ok(None),
-        Indices::Yes(_) => None,
-        // An equation left open counts as "may unify", and the reason shows it
-        // (`lang.md` 3.3).
-        Indices::Open { left, right } => Some((
-            quote(cx, above, &left, QuoteMode::Folded)?,
-            quote(cx, above, &right, QuoteMode::Folded)?,
-        )),
+        Indices::No { .. } => None,
+        // An equation left open counts as "may unify", and the reason shows
+        // the first (`lang.md` 3.3).
+        Indices::Yes { open, .. } => match open.first() {
+            Some(first) => Some((
+                quote(cx, above, &first.equation.left, QuoteMode::Folded)?,
+                quote(cx, above, &first.equation.right, QuoteMode::Folded)?,
+            )),
+            None => None,
+        },
     };
     Ok(Some(SizeReason::TwoCtors(Box::new(UnifyingCtors {
         first,

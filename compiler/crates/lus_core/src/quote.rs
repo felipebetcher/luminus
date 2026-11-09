@@ -1912,6 +1912,8 @@ fn quote_match<'r, V: Vars<'r>, S: Sink<'r>>(
             names: branch.names,
             hypotheses,
             body,
+            // A step names equations by number and no node of the store.
+            trace: branch.trace,
         });
     }
     let range = sink.branches(cx, &out);
@@ -1968,7 +1970,7 @@ fn quote_match<'r, V: Vars<'r>, S: Sink<'r>>(
             motive,
             branches: range,
             default,
-            on_a_binding: data.on_a_binding,
+            omitted: data.omitted,
             place,
             of,
             respects,

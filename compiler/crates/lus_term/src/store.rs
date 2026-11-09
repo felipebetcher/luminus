@@ -32,7 +32,7 @@ use crate::ids::{CertificateId, DecidedId, FixId, FormId, LetId, MatchId, Name, 
 use crate::ids::{IdMap, IdSet, StrId, TelescopeId, TermId};
 
 use crate::term::{
-    Binder, BranchData, DecidedData, FixData, Form, LetData, MatchData, Range, Term,
+    Binder, BranchData, DecidedData, FixData, Form, LetData, MatchData, Range, Step, Term,
 };
 
 /// What stands behind a decided hole (`lang.md` section 3).
@@ -110,6 +110,7 @@ pub struct StoreMark {
     term_lists: usize,
     branch_lists: usize,
     name_lists: usize,
+    step_lists: usize,
     lets: usize,
     matches: usize,
     fixes: usize,
@@ -203,6 +204,7 @@ pub struct TermStore {
     branch_lists: Vec<BranchData>,
     /// The names a branch gives the fields it binds, as neighbours.
     name_lists: Vec<Name>,
+    step_lists: Vec<Step>,
     /// The parts of every `Let`. `LetId` indexes this.
     lets: Vec<LetData>,
     /// Every `match`. `MatchId` indexes this.
@@ -722,6 +724,20 @@ impl TermStore {
         slice(&self.name_lists, range)
     }
 
+    /// Adds a run of steps of index unification, as neighbours.
+    ///
+    /// # Cost
+    ///
+    /// Copies the steps: linear in their number.
+    pub fn add_steps(&mut self, steps: &[Step]) -> Range<Step> {
+        append(&mut self.step_lists, steps)
+    }
+
+    /// The steps a range points at. A range that does not fit gives nothing.
+    pub fn steps(&self, range: Range<Step>) -> &[Step] {
+        slice(&self.step_lists, range)
+    }
+
     // ---- nodes with their own vector ---------------------------------------
 
     /// Adds the parts of a `Let`.
@@ -967,6 +983,7 @@ impl TermStore {
             term_lists: self.term_lists.len(),
             branch_lists: self.branch_lists.len(),
             name_lists: self.name_lists.len(),
+            step_lists: self.step_lists.len(),
             lets: self.lets.len(),
             matches: self.matches.len(),
             fixes: self.fixes.len(),
@@ -1033,6 +1050,7 @@ impl TermStore {
         self.term_lists.truncate(mark.term_lists);
         self.branch_lists.truncate(mark.branch_lists);
         self.name_lists.truncate(mark.name_lists);
+        self.step_lists.truncate(mark.step_lists);
         self.lets.truncate(mark.lets);
         self.matches.truncate(mark.matches);
         self.fixes.truncate(mark.fixes);
@@ -1213,6 +1231,7 @@ impl TermStore {
             telescopes: tail(&self.telescopes, mark.telescopes),
             branch_lists: tail(&self.branch_lists, mark.branch_lists),
             name_lists: tail(&self.name_lists, mark.name_lists),
+            step_lists: tail(&self.step_lists, mark.step_lists),
             lets: tail(&self.lets, mark.lets),
             matches: tail(&self.matches, mark.matches),
             fixes: tail(&self.fixes, mark.fixes),
@@ -1496,6 +1515,7 @@ pub struct StoreDelta {
     telescopes: Vec<Range<Binder>>,
     branch_lists: Vec<BranchData>,
     name_lists: Vec<Name>,
+    step_lists: Vec<Step>,
     lets: Vec<LetData>,
     matches: Vec<MatchData>,
     fixes: Vec<FixData>,
@@ -1663,6 +1683,7 @@ pub struct StoreCopy {
     telescopes: Vec<Range<Binder>>,
     branch_lists: Vec<BranchData>,
     name_lists: Vec<Name>,
+    step_lists: Vec<Step>,
     lets: Vec<LetData>,
     matches: Vec<MatchData>,
     fixes: Vec<FixData>,
@@ -1731,6 +1752,7 @@ impl StoreCopy {
         }
         self.branch_lists.extend(delta.branch_lists);
         self.name_lists.extend(delta.name_lists);
+        self.step_lists.extend(delta.step_lists);
         self.lets.extend(delta.lets);
         self.matches.extend(delta.matches);
         self.fixes.extend(delta.fixes);
@@ -1839,6 +1861,9 @@ pub trait Terms {
 
     /// The names a range points at.
     fn names(&self, range: Range<Name>) -> &[Name];
+
+    /// The steps of index unification a range points at.
+    fn steps(&self, range: Range<Step>) -> &[Step];
 
     /// The parts of a `Let`.
     fn let_data(&self, id: LetId) -> Option<LetData>;
@@ -1957,6 +1982,10 @@ impl Terms for TermStore {
         TermStore::names(self, range)
     }
 
+    fn steps(&self, range: Range<Step>) -> &[Step] {
+        TermStore::steps(self, range)
+    }
+
     fn let_data(&self, id: LetId) -> Option<LetData> {
         TermStore::let_data(self, id)
     }
@@ -2012,6 +2041,10 @@ impl Terms for StoreCopy {
         slice(&self.name_lists, range)
     }
 
+    fn steps(&self, range: Range<Step>) -> &[Step] {
+        slice(&self.step_lists, range)
+    }
+
     fn let_data(&self, id: LetId) -> Option<LetData> {
         self.lets.get(id.index() as usize).copied()
     }
@@ -2054,6 +2087,7 @@ impl StoreMark {
         term_lists: usize::MAX,
         branch_lists: usize::MAX,
         name_lists: usize::MAX,
+        step_lists: usize::MAX,
         lets: usize::MAX,
         matches: usize::MAX,
         fixes: usize::MAX,
@@ -2074,6 +2108,7 @@ impl StoreMark {
             term_lists: self.term_lists.min(other.term_lists),
             branch_lists: self.branch_lists.min(other.branch_lists),
             name_lists: self.name_lists.min(other.name_lists),
+            step_lists: self.step_lists.min(other.step_lists),
             lets: self.lets.min(other.lets),
             matches: self.matches.min(other.matches),
             fixes: self.fixes.min(other.fixes),

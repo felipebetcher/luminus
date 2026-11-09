@@ -2652,19 +2652,20 @@ fn open_fuel<'r>(
     let names = ctx.cx_mut().store_mut().add_names(&names);
     let hypotheses = ctx.cx_mut().store_mut().add_telescope(&hypotheses);
     let branches = ctx.cx_mut().store_mut().add_branches(&[BranchData {
+        trace: lus_term::term::Range::empty(),
         ctor: Some(ctor),
         names,
         hypotheses,
         body,
     }]);
     let id = ctx.cx_mut().store_mut().add_match(MatchData {
+        omitted: lus_term::term::Range::empty(),
         scrutinee,
         type_con: Some(acc),
         motive_name,
         motive,
         branches,
         default: None,
-        on_a_binding: false,
         place: None,
         of: None,
         respects: None,

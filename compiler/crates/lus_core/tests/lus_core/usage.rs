@@ -107,6 +107,7 @@ fn match_at(
             let names: Vec<Name> = case.names.iter().map(|text| b.name(text)).collect();
             let hypotheses = b.store.add_telescope(&[]);
             BranchData {
+                trace: lus_term::term::Range::empty(),
                 ctor: case.ctor,
                 names: b.store.add_names(&names),
                 hypotheses,
@@ -116,13 +117,13 @@ fn match_at(
         .collect();
     let range = b.store.add_branches(&branches);
     let id = b.store.add_match(MatchData {
+        omitted: lus_term::term::Range::empty(),
         scrutinee,
         type_con,
         motive_name,
         motive,
         branches: range,
         default,
-        on_a_binding: false,
         place: None,
         of: None,
         respects: None,

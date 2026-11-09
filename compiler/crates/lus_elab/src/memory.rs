@@ -2733,19 +2733,20 @@ pub(crate) fn with_tuple<'r>(
         let names = ctx.cx_mut().store_mut().add_names(&names);
         let hypotheses = ctx.cx_mut().store_mut().add_telescope(&hypotheses);
         let branches = ctx.cx_mut().store_mut().add_branches(&[BranchData {
+            trace: lus_term::term::Range::empty(),
             ctor: None,
             names,
             hypotheses,
             body: rest,
         }]);
         let id = ctx.cx_mut().store_mut().add_match(MatchData {
+            omitted: lus_term::term::Range::empty(),
             scrutinee,
             type_con: None,
             motive_name,
             motive,
             branches,
             default: None,
-            on_a_binding: false,
             place: None,
             of: None,
             respects: None,
@@ -2971,7 +2972,7 @@ fn known_at_index<'r>(
     // The value read is the value the steps found, as they wrote it: the
     // pattern below teaches the same, and would write it unfolded.
     if ctx.cx().def(got).is_none() {
-        ctx.cx_mut().push_def(got, known.value);
+        ctx.cx_mut().push_def_ahead(got, known.value);
     }
     let body = knowing(ctx, level, "", origin, expected, rest);
     ctx.cx_mut().truncate_defs(defs);

@@ -2984,7 +2984,7 @@ fn fields_fixed<S: Terms>(
 
 /// Checks the cell a `match` on an address reads its tag from (`lang.md`
 /// 2.6, `Why::Mismatch` else). The type of the scrutinee, `S`, is a `type`
-/// whose constructors refine no index: a variant or a record. `place.at`
+/// with constructors, indexed or not. `place.at`
 /// is an address in the program of type `Pointer(S)`, and `place.access` is a
 /// token, at any part, of type `Access(S, at, .Initialized(scrutinee), part)`, or
 /// `Shell(S, at, .Initialized(scrutinee), part, taken)` where [`shell_keeps_tag`] holds
@@ -3013,7 +3013,10 @@ pub(crate) fn check_place<S: Terms>(
 ) -> Result<(), Refusal> {
     let normal = whnf(kernel, scrutinee_ty)?;
     let taken_apart = match normal.kind() {
-        ValueKind::TypeCon(id, args, ..) => refines_no_index(kernel, *id, args.len()),
+        ValueKind::TypeCon(id, ..) => kernel
+            .signature
+            .type_con(*id)
+            .is_some_and(|decl| !decl.ctors.is_empty()),
         _ => false,
     };
     if !taken_apart {
@@ -3176,6 +3179,7 @@ mod shells {
         let empty = b.telescope(&[]);
         let level = b.level();
         let slot = b.signature.add_type_con(TypeConDecl {
+            tags: Vec::new(),
             name,
             own_params: empty,
             own_indices: empty,

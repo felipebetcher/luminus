@@ -2052,19 +2052,13 @@ impl<S: Terms> Walk<'_, '_, S> {
         let Some(decl) = self.kernel.signature.type_con(id) else {
             return Err(self.refuse(Why::Malformed));
         };
-        let ctors = decl.ctors.clone();
         let count = self.kernel.store.telescope_len(decl.own_params) as usize;
-        let Some(params) = args.get(..count) else {
+        if args.len() < count {
             return Err(self.refuse(Why::Malformed));
-        };
-        for (at, &first) in ctors.iter().enumerate() {
-            for &second in ctors.iter().skip(at + 1) {
-                if crate::size::may_unify(self.kernel, cx.depth(), params, first, second)? {
-                    return Ok(true);
-                }
-            }
         }
-        Ok(false)
+        let _ = cx;
+        // Read off the declaration, whatever the parameters (`lang.md` 3.3).
+        Ok(decl.needs_tag())
     }
 
     /// The formula of the type `ty` of a field, under the `params` first

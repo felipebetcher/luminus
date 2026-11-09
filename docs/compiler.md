@@ -678,7 +678,10 @@ What it checks, for each definition, in this order:
 1. Typing of the definition and of the type former it is bound to, with its
    constructors (`typing`, `matching`, `forms`, `cells`, `class`). With it:
    the branches of every `match` are exactly the constructors that fit, in
-   the order of the type (`lang.md` 2.6); the evidence of every decided
+   the order of the type (`lang.md` 2.6), each by the trace of its index
+   unification that the `match` holds, replayed step by step, and every
+   other constructor is under the catch-all or omitted by a trace that ends
+   in a clash or a cycle; the evidence of every decided
    hole proves its goal (`arith` and `reading` for 3.1, `formation` and
    `objective` for `Splits`, `Objective` and `NoMask`, `depth` for 3.6,
    typing for a term); every `constant` computes to the value form it carries
@@ -714,6 +717,33 @@ recursion of a cycle read; the calls through a function value that takes or
 gives a value used once, which make a definition an action; and the calls
 of a definition with keys, with the values of the keys, from which the
 orders are judged.
+
+**The trace of a `match`.** Each branch holds the steps of the index
+unification of its constructor against the scrutinee's type, and the
+`match` holds, for each constructor it omits, `Omits` and that
+constructor's steps. The equations are numbered: the indices first, 0 to
+k-1, left to right, and the pairs of fields of an `Inject` after the last,
+in field order. A step names an equation and a rule: `Irrelevant`,
+`Delete`, `Solve(side)`, `Inject`, `Clash` or `Cycle(side)`, the left side
+being the scrutinee's. The kernel takes the equations again from the
+scrutinee's type, with the definitions of the context put in, and the
+constructor's result indices at fresh fields, and checks each step on its
+equation once the solutions so far are applied and both sides are in weak
+head normal form: the type has one value (`claims::all_one`); the sides
+convert; the side is a variable of the context with no definition or a
+field, the other side does not mention it, and the two types convert; the
+sides split; the sides are two constructors of one former, last in the
+trace; the variable stands under constructors only in a constructor, last
+in the trace. It never checks that an equation left fits no rule. The
+equations left whose two types convert are the hypotheses of the branch.
+The checker chooses the step: the first equation in number order that a
+rule fits, the rules tried in the order of `lang.md` 2.6, and an equation
+no rule fits read again only after a new solution. Two sides that convert
+in a type of one value are `Irrelevant`, since the kernel's conversion does
+not read the type. A definition the checker knows ahead of the `match`
+that teaches it (a read of memory knows its value before the `match` on
+the equation that says so) is not read by that unification, so its trace
+solves it as the kernel does.
 
 **The evidence of an arithmetic hole.** The evidence holds a certificate and
 the problem the checker read. A certificate names unknowns and facts by
