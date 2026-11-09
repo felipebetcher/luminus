@@ -1427,6 +1427,9 @@ pub struct Ctx<'s, 'r> {
     cycles: crate::cycle_order::Cycles,
     /// The member of such a cycle the statement being elaborated defines.
     member: Option<crate::cycle_order::Member>,
+    /// What the run adds to the statement being elaborated: 0 for one that
+    /// is no member of a cycle being ordered ([`Ctx::statement_mode`]).
+    statement_mode: u64,
     /// The arguments given to a binder of type `c Type` in the definition
     /// being elaborated, checked by class once its holes are decided
     /// (`lang.md` 1.3).
@@ -1689,6 +1692,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             new_order: false,
             cycles: crate::cycle_order::Cycles::default(),
             member: None,
+            statement_mode: 0,
             class_checks: Vec::new(),
             const_sites: Vec::new(),
             key_sites: Vec::new(),
@@ -1841,6 +1845,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             new_order: self.new_order,
             cycles: self.cycles,
             member: self.member,
+            statement_mode: self.statement_mode,
             class_checks: Vec::new(),
             const_sites: Vec::new(),
             key_sites: Vec::new(),
@@ -6466,6 +6471,25 @@ impl<'s, 'r> Ctx<'s, 'r> {
     /// The same, to change.
     pub(crate) fn member_mut(&mut self) -> Option<&mut crate::cycle_order::Member> {
         self.member.as_mut()
+    }
+
+    /// What the run adds to the statement being elaborated, which the
+    /// statement's key in the cache reads: 0 for a statement elaborated as
+    /// it is written, and otherwise a hash of the run that orders its cycle
+    /// (the one that fills the tables, or the one that gives the fuel), the
+    /// member's place in its cycle and the order it is given. A statement is
+    /// elaborated differently in each, so no run takes another's record.
+    ///
+    /// # Cost
+    ///
+    /// Constant: the value is set where the statement begins.
+    pub fn statement_mode(&self) -> u64 {
+        self.statement_mode
+    }
+
+    /// Sets what the run adds to the statement that begins.
+    pub(crate) fn set_statement_mode(&mut self, mode: u64) {
+        self.statement_mode = mode;
     }
 
     /// Says which member of a cycle the statement defines, or none.

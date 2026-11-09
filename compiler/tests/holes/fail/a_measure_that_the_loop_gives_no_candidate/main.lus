@@ -1,15 +1,15 @@
-// The list of lang.md 2.8 can be empty: this loop has no test `a < b`,
-// and its one state is a `Switch`, which is none of `u64`, `Natural` and `List`.
-// So no candidate is tried, and the error says that the list is empty.
-// The marker is on the loop.
+// The list of lang.md 2.14 can be empty: this loop has no test `a < b`, and
+// its one state is a tuple, which is none of an unsigned type, `Natural`,
+// `List` or another inductive type. So no candidate is tried, and the error
+// says that the list is empty. The marker is on the loop.
 
 public Switch = type { public Up, public Down };
 
 public settle = function (start: Switch) -> Switch {
-    loop (state: Switch = start) {   //~ ERROR LUS5005
-        match state {
-            .Up { self(state = .Down) }
-            .Down { state }
+    loop (state: (flag: Switch) = (flag = start)) {   //~ ERROR LUS5005
+        match state.flag {
+            .Up { self(state = (flag = .Down)) }
+            .Down { state.flag }
         }
     }
 };

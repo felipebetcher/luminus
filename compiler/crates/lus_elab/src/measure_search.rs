@@ -759,7 +759,7 @@ fn candidate_terms<'r>(
         }
     }
     let states = states(ctx, head)?;
-    for kind in [Kind::U64, Kind::Nat, Kind::List] {
+    for kind in [Kind::U64, Kind::Nat, Kind::List, Kind::Nodes] {
         for (found, term) in &states {
             if *found == kind {
                 terms.push(*term);
@@ -802,15 +802,19 @@ enum Kind {
     Nat,
     /// A `List`: its candidate is `length(x)`.
     List,
+    /// A value of any other inductive type: its candidate is `nodes(x)`, the
+    /// number of constructors it is made of.
+    Nodes,
 }
 
 /// The state variables that give a candidate, in declaration order, each with
 /// its kind and its candidate.
 fn states<'r>(ctx: &mut Ctx<'_, 'r>, head: &Head) -> Elab<'r, Vec<(Kind, TermId)>> {
     let builtins = *ctx.cx().signature().builtins();
-    let (list, length) = (
+    let (list, length, nodes) = (
         builtins.type_con(Known::PreludeList),
         builtins.global(Known::PreludeLength),
+        builtins.global(Known::PreludeNodes),
     );
     let mut found = Vec::new();
     for sym in &head.states {
@@ -838,17 +842,21 @@ fn states<'r>(ctx: &mut Ctx<'_, 'r>, head: &Head) -> Elab<'r, Vec<(Kind, TermId)
             found.push((Kind::Nat, var));
             continue;
         }
-        let (Some(list), Some(length)) = (list, length) else {
+        // `length` and `nodes` take the type first, which the core writes as
+        // it writes every implicit argument (`lang.md` 2.3).
+        let Value::TypeCon(id, args, ..) = ctx.force(&local.ty)? else {
             continue;
         };
-        // `length` takes the type of the items first, which the core writes
-        // as it writes every implicit argument (`lang.md` 2.3).
-        if let Value::TypeCon(id, args, ..) = ctx.force(&local.ty)?
-            && id == list
-            && let [item] = &args[..]
+        if Some(id) == list
+            && let (Some(length), [item]) = (length, &args[..])
         {
             let item = ctx.quote(item)?;
             found.push((Kind::List, call(ctx, length, &[item, var])));
+            continue;
+        }
+        if let Some(nodes) = nodes {
+            let ty = ctx.quote(&local.ty)?;
+            found.push((Kind::Nodes, call(ctx, nodes, &[ty, var])));
         }
     }
     Ok(found)

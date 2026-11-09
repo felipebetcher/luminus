@@ -512,6 +512,14 @@ members call it with `below(y, p)`, and `define` makes the member's `Fix`
 its body (`cycle_order::lifted_body`). A cycle with no order is elaborated
 once more as written, and the structural check reports it (LUS5001).
 
+The cache keeps the orders of a run whose cycles passed, by the cycles the
+text has (`cache::keep_cycle_orders`), and the first run of a later check
+asks for them (`Cycles::from_hints`), so it is the run that gives the fuel.
+A hint the run refutes, a cycle still refused or a member that failed, is
+dropped and the three runs are made. Each run tells the cache what it adds
+to a member's statement (`Ctx::statement_mode`), which the statement's key
+reads, so no run takes the record of another.
+
 **Instances of a cycle.** After the structural check of a cycle,
 `lus_core::check::expansion` builds the graph of its instance binders (keys,
 `Type` and family binders, read with `check::chosen`): an edge at each
@@ -838,7 +846,8 @@ For the whole run it keeps what never changes: what evaluation learned of
 each term it met (the variables it names, whether it makes a closure, and
 the value of a closed term that makes none), the declared type of each
 global and the value of its name, which globals a rule of evaluation
-computes (a machine extern, a literal builtin, a primitive of layout), the
+computes (a machine extern, a literal builtin, a primitive of layout,
+`nodes` on a constructor), the
 class formula of each type former, the kind of each global's type, the
 height of each global, what the body of each loop says of it, what each
 decided hole names of its locals, and which holes had their evidence

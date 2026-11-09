@@ -1,11 +1,11 @@
 error[LUS5005]: cannot prove that it ends: no state of this loop goes down structurally, and the list of measures gives no candidate
  --> compiler/tests/holes/fail/a_measure_that_the_loop_gives_no_candidate/main.lus:9:5
   |
-9 |     loop (state: Switch = start) {   //~ ERROR LUS5005
-  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+9 |     loop (state: (flag: Switch) = (flag = start)) {   //~ ERROR LUS5005
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   = structural: state
   = tried: 
-note: the list is empty: the body has no test `a < b` with a side that leaves, and there is no state or parameter of type `u64`, `Natural` or `List`
+note: the list is empty: the body has no test `a < b` with a side that leaves, and there is no state or parameter of an unsigned type, `Natural`, `List` or another inductive type
  --> compiler/tests/holes/fail/a_measure_that_the_loop_gives_no_candidate/main.lus:9:5
 note: write a `fuel`, or `unbounded` on a loop
  --> compiler/tests/holes/fail/a_measure_that_the_loop_gives_no_candidate/main.lus:9:5

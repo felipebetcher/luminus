@@ -74,6 +74,13 @@ const A_TYPE: &str = "a definition of a type";
 const A_ZERO_RESULT: &str = "a result of class `ghost`";
 /// What it says about a definition written `ghost function`.
 const A_ZERO_FUNCTION: &str = "a `ghost function`";
+
+/// The note on an error in the body of a definition its type would erase,
+/// which runs because it may not end (`lang.md` 2.8).
+pub const RUNS_ENDLESS: &str = "this definition runs though its type would erase it, because it may not \
+     end: an `unbounded` loop, or a definition that may not end, is in it. Drop `unbounded` for the \
+     loop to end, and the definition is erased";
+
 /// What it says about a declared value of class `ghost`.
 const A_GHOST_CONSTANT: &str = "a ghost constant";
 
@@ -179,11 +186,18 @@ pub fn check_group<'r>(
         };
         let by_type = by_type(cx, decl.ty)?;
         member.declared = decl.kind == GlobalKind::Extern && !matches!(by_type, ByType::Erased(_));
+        // What may not end runs whatever its result, so only a written
+        // `ghost` erases it, and its body is then an erased position, where
+        // what may not end is an error (`lang.md` 1.2 and 2.8).
+        let written_ghost = cx.signature().is_ghost(id) || zero_function(cx, decl.ty)?;
+        let endless_ghost =
+            decl.kind == GlobalKind::Def && global_may_not_end(info, id) && written_ghost;
         // A binder of a `ghost function` that is used once writes its `ghost`
         // (`lang.md` 1.2).
         // And `ghost function` on a function that its result erases already says
-        // nothing: with it gone no binder owes a `ghost`.
-        if matches!(by_type, ByType::Erased(_)) {
+        // nothing: with it gone no binder owes a `ghost`. It says something on
+        // one that may not end, which its result does not erase.
+        if matches!(by_type, ByType::Erased(_)) && !endless_ghost {
             match says_nothing(cx, decl.ty)? {
                 Some(error) => member.own.push(error),
                 None => member.own.extend(unmarked(cx, decl.ty)?),
@@ -232,6 +246,27 @@ pub fn check_group<'r>(
                     }
                 }
             }
+            // Written `ghost`, it is erased, and what may not end in its body
+            // stands in an erased position (LUS5003).
+            GlobalKind::Def if endless_ghost => {
+                set_kind(info, id, Kind::Erased);
+                let found = match decl.body() {
+                    Some(body) => super::ends::erased_may_not_end_at(
+                        cx.store(),
+                        cx.signature(),
+                        info,
+                        body,
+                        0,
+                    )?,
+                    None => None,
+                };
+                let at = found
+                    .or_else(|| cx.store().origin(decl.ty))
+                    .unwrap_or_default();
+                member
+                    .own
+                    .push(CheckError::new(at, CheckCode::MayNotEndInErasedPosition));
+            }
             // What may not end runs whatever its type, and keeps every error
             // (`lang.md` 2.8).
             GlobalKind::Def if global_may_not_end(info, id) => member.body = decl.body(),
@@ -279,6 +314,25 @@ fn action_in_erased<'r>(cx: &Cx<'r>, id: GlobalId) -> Result<Option<CheckError>,
         error = error.with("definition", Datum::Global(callee));
     }
     Ok(Some(error.note(IN_AN_ERASED_FUNCTION)))
+}
+
+/// Whether a definition runs only because it may not end: its type would
+/// erase it, and nothing written `ghost` erases it (`lang.md` 2.8). An error
+/// in its body carries [`RUNS_ENDLESS`], since a reader of its type does not
+/// see why its body is code.
+pub fn runs_endless<'r>(
+    cx: &Cx<'r>,
+    info: &CheckInfo,
+    id: GlobalId,
+) -> Result<bool, CoreError> {
+    let decl = *cx.signature().global(id).ok_or(CoreError::BadId)?;
+    if decl.kind != GlobalKind::Def || !global_may_not_end(info, id) {
+        return Ok(false);
+    }
+    if cx.signature().is_ghost(id) || zero_function(cx, decl.ty)? {
+        return Ok(false);
+    }
+    Ok(matches!(by_type(cx, decl.ty)?, ByType::Erased(_)))
 }
 
 /// Whether the global is a function with no code: its type is a function
@@ -548,6 +602,15 @@ pub(super) fn used_once_under<'r>(
         Class::One => Some(Mark::One),
         Class::Zero | Class::Many => None,
     })
+}
+
+/// Whether a type is that of a function written `ghost function`.
+fn zero_function<'r>(cx: &Cx<'r>, ty: TermId) -> Result<bool, CoreError> {
+    let value = eval_at(cx, &Env::empty(), ty, 0)?;
+    Ok(matches!(
+        force_at(cx, value, 0)?,
+        Value::Pi(_, PiClass::Zero)
+    ))
 }
 
 /// LUS2018 for a `ghost function` that its result erases already: its result is

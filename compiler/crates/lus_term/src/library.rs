@@ -224,6 +224,11 @@ table! {
     /// measures (`lang.md` 2.14).
     PreludeLexicographicAccessible: "prelude" "lexicographic_accessible" Global;
     ///
+    /// `nodes` of the prelude: the number of constructors a value is made of,
+    /// which the checker computes, a measure of any inductive value
+    /// (`lang.md` 2.14).
+    PreludeNodes: "prelude" "nodes" Global;
+    ///
     /// `natural_first_pairs_are_accessible` of the prelude: what makes every
     /// measure of an order of three or more accessible (`lang.md` 2.14).
     PreludeNaturalFirstPairsAreAccessible: "prelude" "natural_first_pairs_are_accessible" Global;
