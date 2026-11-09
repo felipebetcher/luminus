@@ -8,7 +8,6 @@
 
 use lus_core::eval::Cx;
 use lus_core::level::LevelGraph;
-use lus_core::print::{PrintOptions, print_open_term};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::region::Region;
 use lus_core::value::Value;
@@ -282,14 +281,14 @@ pub enum LowerError {
         origin: Origin,
         /// Its type, as it stands in the core.
         ty: TermId,
-        /// Which of the shapes of `lang.md` 5 with no layout it is.
+        /// Which of the shapes of `lang.md` 5 with no layout it is. The
+        /// term a shape names is the one to show: the erased value the type
+        /// is stuck on, or what runs in the length of the array, `count` of
+        /// `natural(count)`.
         why: NoLayout,
-        /// The type as the source writes it, with the names of its scope.
-        ty_text: String,
-        /// Written the same way, the erased value the type is stuck on, or
-        /// what runs in the length of the array: `count` of `natural(count)`.
-        /// Nothing for the other shapes.
-        why_text: Option<String>,
+        /// The names of the variables `ty` and the term of `why` stand
+        /// under, outermost first.
+        scope: Vec<Name>,
     },
     /// LUS6006: one C symbol declared with two C types, by two externs of
     /// one name or by one generic extern at two layouts (`lang.md` 5).
@@ -359,8 +358,6 @@ pub enum LowerError {
         origin: Origin,
         /// The type it has.
         found: TermId,
-        /// The type it has, in the surface syntax.
-        found_text: String,
         /// The type it should have, in the surface syntax.
         expected: &'static str,
     },
@@ -421,7 +418,6 @@ impl ErasedUse {
 /// `Slot(n)` where the source writes it and not the `match` it unfolds to.
 pub(crate) fn no_layout<'r>(
     cx: &mut Cx<'r>,
-    names: &dyn Fn(Name) -> String,
     (depth, scope): (Lvl, &[Name]),
     origin: Origin,
     ty: &Value<'r>,
@@ -433,32 +429,16 @@ pub(crate) fn no_layout<'r>(
             what: "a type with no layout could not be written",
         };
     };
-    let shown = |cx: &Cx<'r>, term: TermId| {
-        print_open_term(
-            cx.store(),
-            cx.signature(),
-            names,
-            scope,
-            term,
-            PrintOptions {
-                operators: true,
-                ..PrintOptions::default()
-            },
-        )
-    };
-    let why_text = match &why {
-        NoLayout::StuckOnErased(on) => Some(shown(cx, *on)),
-        NoLayout::LengthRuns(length) | NoLayout::SizeRuns(length) => {
-            Some(shown(cx, what_runs(cx, *length)))
-        }
-        _ => None,
+    let why = match why {
+        NoLayout::LengthRuns(length) => NoLayout::LengthRuns(what_runs(cx, length)),
+        NoLayout::SizeRuns(length) => NoLayout::SizeRuns(what_runs(cx, length)),
+        why => why,
     };
     LowerError::NoLayout {
         origin,
         ty: term,
-        ty_text: shown(cx, term),
         why,
-        why_text,
+        scope: scope.to_vec(),
     }
 }
 

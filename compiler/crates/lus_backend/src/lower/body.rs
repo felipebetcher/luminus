@@ -234,7 +234,7 @@ fn lower_walk<'r>(
         exports,
     } = entries;
     if let Some(main) = main {
-        main_of(cx, levels, info, names, main).map_err(|error| vec![error])?;
+        main_of(cx, levels, info, main).map_err(|error| vec![error])?;
     }
     let main = main.map(|main| alias_target(cx, main));
     let instances = Instances::new(cx).map_err(|error| vec![error])?;
@@ -6235,7 +6235,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
         match error {
             LeafError::NoLayout(why) => {
                 let scope = self.scope_names(depth);
-                no_layout(self.cx, self.names, (depth, &scope), origin, ty, why)
+                no_layout(self.cx, (depth, &scope), origin, ty, why)
             }
             LeafError::TooDeep => LowerError::TooDeep { origin },
             // An array or a record past the leaves a value lists is held in

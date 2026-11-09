@@ -12,6 +12,7 @@ workspace = true
 lus_core = { workspace = true }
 lus_kernel = { workspace = true }
 lus_term = { workspace = true }
+num-bigint = { workspace = true }
 
 [dev-dependencies]
 libtest-mimic = { workspace = true }
