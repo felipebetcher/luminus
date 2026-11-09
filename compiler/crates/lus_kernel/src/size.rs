@@ -161,8 +161,10 @@ pub(crate) fn check_tags<S: Terms>(
             let (first, second) = (decl.ctors[i], decl.ctors[j]);
             let one = ctor_fields(kernel, first)?.len();
             let two = ctor_fields(kernel, second)?.len();
+            // The type former is closed: its parameters and the fields of the
+            // two constructors are the only variables, from level 0.
             let total = u32::try_from(params + one + two).unwrap_or(u32::MAX);
-            let start = eval::placeholders(kernel, total, Origin::CHECKER)?;
+            let start = Lvl(0);
             let vars = fresh(start, params + one + two);
             let (given, rest) = vars.split_at(params);
             let (first_fields, second_fields) = rest.split_at(one);
