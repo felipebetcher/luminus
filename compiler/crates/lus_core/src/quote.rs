@@ -198,7 +198,7 @@ fn printed_match_calls<'r>(
         for binder in hypotheses {
             walked = walked
                 .and_then(|()| printed_calls_at(cx, (under, here), binder.ty, found, rec))
-                .and_then(|()| match binder.default {
+                .and_then(|()| match binder.default.given() {
                     Some(default) => printed_calls_at(cx, (under, here), default, found, rec),
                     None => Ok(()),
                 });
@@ -1653,24 +1653,19 @@ fn quote_telescope<'r, V: Vars<'r>, S: Sink<'r>>(
     let mut level = depth;
     for binder in open {
         let ty = quote_in(cx, sink, vars, level, &binder.ty, mode, rec)?;
-        let default = match &binder.default {
-            Some(default) => {
-                sink.aside(cx, true);
-                let default = quote_in(cx, sink, vars, level, default, mode, rec);
-                sink.aside(cx, false);
-                Some(default?)
-            }
-            None => None,
-        };
+        let default = binder.default.map(|default| {
+            sink.aside(cx, true);
+            let default = quote_in(cx, sink, vars, level, &default, mode, rec);
+            sink.aside(cx, false);
+            default
+        })?;
         out.push(Binder {
             name: binder.name,
             ty,
             written: binder.written,
-            implicit: binder.implicit,
             role: binder.role,
             key: binder.key,
             default,
-            default_found: binder.default_found,
             declared: binder.declared,
         });
         level = Lvl(level.0.saturating_add(1));
@@ -1699,15 +1694,12 @@ fn closed_telescope<'r, S: Sink<'r>>(
     let mut env = Env::empty();
     for (count, (binder, value)) in (0u32..).zip(binders.iter().zip(fresh)) {
         let ty = quote_closed(cx, sink, &env, depth, count, binder.ty, mode, (rec, rec))?;
-        let default = match binder.default {
-            Some(default) => {
-                sink.aside(cx, true);
-                let default = quote_closed(cx, sink, &env, depth, count, default, mode, (rec, rec));
-                sink.aside(cx, false);
-                Some(default?)
-            }
-            None => None,
-        };
+        let default = binder.default.map(|default| {
+            sink.aside(cx, true);
+            let default = quote_closed(cx, sink, &env, depth, count, default, mode, (rec, rec));
+            sink.aside(cx, false);
+            default
+        })?;
         out.push(Binder {
             ty,
             default,

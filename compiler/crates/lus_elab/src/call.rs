@@ -929,9 +929,16 @@ fn match_with<'r>(
     // leave it out (`lang.md` 2.3). It is asked once for each call the
     // program writes, and not again inside that asking.
     let here = ctx.loc(origin);
+    // A `_` whose binder stands in front has its type read off the call as
+    // written, so the call checked again without an entry still reads the
+    // entry through it: the call cannot tell what leaving it out gives.
+    let in_front = args
+        .iter()
+        .any(|arg| matches!(ctx.expr(arg.value), Expr::Hole) && ctx.in_front(arg.value).is_some());
     if !ctx.probing()
         && !leaving_out
         && !call.made
+        && !in_front
         && call.one_entry == OneEntry::No
         && !ctx.binder_sites().inside_a_claim(here)
     {
@@ -1200,8 +1207,10 @@ fn match_with<'r>(
     let counted = kind_of(&list, call) == Callee::Runtime;
     if !call.inside && !counted {
         for (at, binder) in list.iter().enumerate() {
-            let (Some(default), None) = (binder.default, plan.given.get(at).copied().flatten())
-            else {
+            let (Some(default), None) = (
+                binder.default.given(),
+                plan.given.get(at).copied().flatten(),
+            ) else {
                 continue;
             };
             if table_waits.contains(&at) {
@@ -1283,7 +1292,8 @@ fn match_with<'r>(
     let table_waits = fill_from_table(ctx, binders, &list, &metas, &left_out, origin, true)?;
     if !call.inside && counted {
         for (at, binder) in list.iter().enumerate() {
-            let (Some(default), true) = (binder.default, left_out.get(at) == Some(&true)) else {
+            let (Some(default), true) = (binder.default.given(), left_out.get(at) == Some(&true))
+            else {
                 continue;
             };
             if table_waits.contains(&at) {
@@ -1461,7 +1471,6 @@ pub(crate) fn found_where_left_out(binder: &mut Binder) {
         Role::Written { token: true } => Role::Found,
         _ => Role::Implicit,
     };
-    binder.implicit = binder.role == Role::Implicit;
 }
 
 /// What leaves out the binders of LUS2054.
@@ -1802,7 +1811,7 @@ fn leaving_out_gives<'r>(
     let mut found = ctx.force(&found)?;
     let mut gives = Gives::Found;
     if matches!(found, Value::Flex(..)) {
-        let Some(default) = binder.default.filter(|_| !call.inside) else {
+        let Some(default) = binder.default.given().filter(|_| !call.inside) else {
             return Ok(None);
         };
         found = default_here(ctx, binders, list, &matched.values, at, default, origin)?;
@@ -3327,7 +3336,7 @@ fn left_out_slot<'r>(
         .builtins()
         .type_con(Known::PreludeAccessible);
     let fuel = inside
-        && binder.default.is_some()
+        && binder.default.given().is_some()
         && matches!(ctx.force(ty)?, Value::TypeCon(found, ..) if Some(found) == acc);
     let write = match fuel {
         true => format!("{name} = {name}.below(p)"),
@@ -4011,7 +4020,7 @@ pub(crate) fn given_twice<'r>(
 /// The names of the implicit binders of a telescope, in order.
 fn implicit_names<'r>(ctx: &Ctx<'_, 'r>, list: &[Binder]) -> Vec<Data> {
     list.iter()
-        .filter(|binder| binder.implicit)
+        .filter(|binder| binder.is_implicit())
         .map(|binder| Data::Str(ctx.text_of(binder.name)))
         .collect()
 }
@@ -4038,7 +4047,7 @@ pub(crate) fn wrong_count<'r>(
 ) -> ElabError<'r> {
     let explicit: Vec<Data> = list
         .iter()
-        .filter(|binder| !binder.implicit)
+        .filter(|binder| !binder.is_implicit())
         .map(|binder| Data::Str(ctx.text_of(binder.name)))
         .collect();
     let wanted = crate::error::counted(explicit.len(), places);

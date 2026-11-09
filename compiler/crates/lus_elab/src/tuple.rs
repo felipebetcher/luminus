@@ -70,7 +70,6 @@ pub fn infer_tuple_type_of_class<'r>(
     for at in hidden {
         if let Some(binder) = binders.get_mut(at) {
             binder.role = Role::Implicit;
-            binder.implicit = true;
         }
     }
     // A tuple of one field is written by name whatever its class, so that

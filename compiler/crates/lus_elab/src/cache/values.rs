@@ -482,14 +482,20 @@ impl Run<'_, '_, '_> {
                 let ty = export.term(binder.ty).ok()?;
                 hasher.hash(&export.hash_of(ty)?).text(&format!(
                     "{:?} {} {:?} {}",
-                    binder.written, binder.implicit, binder.role, binder.key
+                    binder.written,
+                    binder.is_implicit(),
+                    binder.role,
+                    binder.key
                 ));
                 match binder.default {
-                    Some(default) => {
+                    lus_term::term::Default::Given(default) => {
                         let default = export.term(default).ok()?;
                         hasher.u8(1).hash(&export.hash_of(default)?);
                     }
-                    None => {
+                    lus_term::term::Default::Found => {
+                        hasher.u8(2);
+                    }
+                    lus_term::term::Default::None => {
                         hasher.u8(0);
                     }
                 }

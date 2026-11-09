@@ -573,18 +573,10 @@ struct Slot {
 
 impl Slot {
     fn of(binder: &Binder) -> Slot {
-        // A binder made with `Binder::new` takes its role from `implicit`,
-        // so the two agree; the flag is read too so that an implicit binder
-        // is left out whatever made it.
-        let role = if binder.implicit && binder.role == Role::Positional {
-            Role::Implicit
-        } else {
-            binder.role
-        };
         Slot {
-            role,
+            role: binder.role,
             name: binder.name,
-            default: binder.default,
+            default: binder.default.given(),
             is_type: false,
             number: false,
         }
@@ -1810,7 +1802,9 @@ impl<'a> Printer<'a> {
         self.out.push('(');
         let mut written = 0;
         for (position, field) in self.store.terms(fields).to_vec().into_iter().enumerate() {
-            let implicit = binders.get(position).is_some_and(|binder| binder.implicit);
+            let implicit = binders
+                .get(position)
+                .is_some_and(|binder| binder.is_implicit());
             if implicit && !self.options.implicits {
                 continue;
             }
@@ -2058,7 +2052,7 @@ impl<'a> Printer<'a> {
         // The explicit fields come in order, and the implicit ones by name
         // after them, which is how `lang.md` 2.6 writes `le_step(rest, k: k)`.
         // A tuple pattern has no declared binders, so every name is explicit.
-        let implicit_at = |position: usize| fields.get(position).is_some_and(|b| b.implicit);
+        let implicit_at = |position: usize| fields.get(position).is_some_and(|b| b.is_implicit());
         let explicit = (0..count).filter(|position| !implicit_at(*position));
         let implicit = (0..count).filter(|position| implicit_at(*position));
         self.out.push('(');
@@ -2140,7 +2134,7 @@ impl<'a> Printer<'a> {
             self.out.push_str("constant ");
         }
         self.term(binder.ty, Place::Top, depth);
-        if let Some(default) = binder.default {
+        if let Some(default) = binder.default.given() {
             self.out.push_str(" = ");
             self.term(default, Place::Top, depth);
         }

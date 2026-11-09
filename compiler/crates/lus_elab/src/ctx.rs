@@ -4896,13 +4896,10 @@ impl<'s, 'r> Ctx<'s, 'r> {
             let env = closure.env.extend(self.cx.region(), values.iter().cloned());
             let at = self.eval_in(&env, binder.ty)?;
             let written = self.quote(&at)?;
-            let default = match binder.default {
-                Some(default) => {
-                    let value = self.eval_in(&env, default)?;
-                    Some(self.quote(&value)?)
-                }
-                None => None,
-            };
+            let default = binder.default.map(|default| {
+                let value = self.eval_in(&env, default)?;
+                self.quote(&value)
+            })?;
             binders.push(binder.with_ty(written).with_default(default));
             let level = self.push_bound(None, binder.name, at, Some(binder.mark_shim()));
             values.push(Value::var(level));

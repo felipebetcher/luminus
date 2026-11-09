@@ -753,7 +753,7 @@ fn with_a_default(p: &mut Prelude) -> (TermId, Vec<Binder>) {
     let result = p.nat_ty;
     let x = nat(p, "x");
     let default = endless_loop(p);
-    let k = nat(p, "k").with_default(Some(default));
+    let k = nat(p, "k").with_default(lus_term::term::Default::Given(default));
     let binders = vec![x, k];
     let ty = p.b.pi(&binders, result);
     (ty, binders)

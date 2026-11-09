@@ -164,7 +164,7 @@ pub(crate) fn whole_part<'r>(ctx: &mut Ctx<'_, 'r>, former: Former) -> Elab<'r, 
     let default = store
         .telescope(telescope)
         .and_then(|binders| binders.last())
-        .and_then(|binder| binder.default)
+        .and_then(|binder| binder.default.given())
         .ok_or_else(bad)?;
     // The default of the part mentions no binder before it.
     ctx.eval_in(&Env::empty(), default)

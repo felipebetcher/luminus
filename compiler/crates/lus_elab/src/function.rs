@@ -383,7 +383,6 @@ pub fn signature_of_class<'r>(
     for at in hidden {
         if let Some(binder) = binders.get_mut(at) {
             binder.role = Role::Implicit;
-            binder.implicit = true;
         }
     }
     // In a function the checker runs, `constant T` at the head of a binder's
@@ -407,7 +406,6 @@ pub fn signature_of_class<'r>(
         for (binder, entry) in binders.iter_mut().zip(&entries) {
             if binder.key && binder.role == Role::Implicit && entry.class != Class4::Zero {
                 binder.role = Role::Named;
-                binder.implicit = false;
             }
         }
     }
@@ -1556,11 +1554,9 @@ pub fn elab_binder_waiting<'r>(
         name,
         ty,
         written: written_mark,
-        implicit: false,
         role: Role::Positional,
         key: prefix.key.is_some(),
-        default_found: found,
-        default,
+        default: written_default(found, default),
         declared: here,
     };
     Ok(MadeBinder {
@@ -1641,11 +1637,9 @@ pub fn elab_binder_naming<'r>(
                 name,
                 ty: term,
                 written: Written::Ghost,
-                implicit: true,
                 role: Role::Implicit,
                 key: false,
-                default: None,
-                default_found: false,
+                default: lus_term::term::Default::None,
                 declared: Origin::CHECKER,
             },
             ty,
@@ -1759,11 +1753,9 @@ fn given_binder<'r>(
             name: ctx.name(sym),
             ty,
             written: written_mark,
-            implicit: false,
             role: Role::Positional,
             key: false,
-            default,
-            default_found: found,
+            default: written_default(found, default),
             declared: at_name,
         },
         value,
@@ -2053,6 +2045,16 @@ fn prefix_diagnostic<'r>(
         diagnostic = diagnostic.with_edit(ctx.loc_of_span(keyword), replacement);
     }
     diagnostic
+}
+
+/// What a declaration writes for a binder left out: `= _` where `found`,
+/// else the default elaborated, if any (`lang.md` 2.3).
+fn written_default(found: bool, default: Option<TermId>) -> lus_term::term::Default<TermId> {
+    match (found, default) {
+        (true, _) => lus_term::term::Default::Found,
+        (false, Some(default)) => lus_term::term::Default::Given(default),
+        (false, None) => lus_term::term::Default::None,
+    }
 }
 
 /// LUS2018 on a prefix whatever the type: the reason says it all.

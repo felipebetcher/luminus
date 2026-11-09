@@ -1535,7 +1535,7 @@ fn a_constructor_takes_the_parameters_of_its_type_as_implicit() {
     let found: Vec<(Mark, bool)> = eval::binders(&k, telescope, Origin::CHECKER)
         .unwrap_or_default()
         .iter()
-        .map(|binder| (binder.mark_shim(), binder.implicit))
+        .map(|binder| (binder.mark_shim(), binder.is_implicit()))
         .collect();
     // `A` and `B` are never written (`lang.md` 2.3); the fields are.
     assert_eq!(

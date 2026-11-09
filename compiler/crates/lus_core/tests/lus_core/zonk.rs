@@ -694,9 +694,9 @@ fn the_type_of_a_binder_is_read_under_the_binders_before_it() {
         second.and_then(|binder| cx.store().term(binder.ty)),
         Some(Term::Var(Ix(0)))
     );
-    // The mark, the name and the implicit flag are what they were.
+    // The mark, the name and whether it is implicit are what they were.
     assert_eq!(second.map(|binder| binder.mark_shim()), Some(Mark::Many));
-    assert_eq!(second.map(|binder| binder.implicit), Some(false));
+    assert_eq!(second.map(|binder| binder.is_implicit()), Some(false));
     let first = binders.first().copied();
     assert_eq!(first.map(|binder| binder.mark_shim()), Some(Mark::Erased));
     assert_eq!(

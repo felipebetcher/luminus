@@ -5751,7 +5751,7 @@ fn tuple_with_refl<'r>(
     // at every turn of a loop that adds (`lang.md` 2.15). The head is read
     // as a value, since a module may name `Equal` through a path.
     if let Some(Term::App(head, args)) = cx.store.term(last.ty)
-        && last.default.is_none()
+        && last.default.given().is_none()
     {
         let env = values
             .iter()
@@ -6926,20 +6926,26 @@ pub struct OpenBinder<'r> {
     pub name: Name,
     /// The mark written at the head of the type, when one was.
     pub written: Written,
-    /// True when a caller leaves this argument out.
-    pub implicit: bool,
-    /// How a call gives its argument.
+    /// How a call gives its argument; [`Role::Implicit`] when a caller
+    /// leaves it out.
     pub role: Role,
     /// True for a `constant` binder.
     pub key: bool,
-    /// Its default, under the values before it.
-    pub default: Option<Value<'r>>,
-    /// True for a binder declared `= _` (`lang.md` 2.3).
-    pub default_found: bool,
+    /// What its declaration writes for an argument left out, under the
+    /// values before it (`lang.md` 2.3).
+    pub default: lus_term::term::Default<Value<'r>>,
     /// Where it is declared in the source.
     pub declared: lus_term::ids::Origin,
     /// Its type, under the values before it.
     pub ty: Value<'r>,
+}
+
+impl OpenBinder<'_> {
+    /// Whether a caller leaves the argument out and the checker infers it
+    /// (`lang.md` 2.3).
+    pub fn is_implicit(&self) -> bool {
+        self.role == Role::Implicit
+    }
 }
 
 /// Every binder of a closure's telescope, with its type evaluated under the
@@ -6977,19 +6983,16 @@ pub fn open_telescope<'r>(
     let mut open = Vec::with_capacity(binders.len());
     for (at, (binder, value)) in binders.iter().zip(values.iter()).enumerate() {
         let ty = eval_at(cx, &env, binder.ty, depth)?;
-        let default = match binder.default {
-            Some(default) => Some(eval_at(cx, &env, default, depth)?),
-            None => None,
-        };
+        let default = binder
+            .default
+            .map(|default| eval_at(cx, &env, default, depth))?;
         open.push(OpenBinder {
             mark: binder.mark_shim(),
             name: binder.name,
             written: binder.written,
-            implicit: binder.implicit,
             role: binder.role,
             key: binder.key,
             default,
-            default_found: binder.default_found,
             declared: binder.declared,
             ty,
         });

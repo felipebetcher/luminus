@@ -1009,7 +1009,9 @@ fn in_a_default(broken: bool) -> Case {
     let nat = fx.nat_ty();
     let x = fx.many("x", nat);
     let looped = nat_loop(&mut fx, broken);
-    let k = fx.erased("k", nat).with_default(Some(looped));
+    let k = fx
+        .erased("k", nat)
+        .with_default(lus_term::term::Default::Given(looped));
     let ty = fx.b.pi(&[x, k], nat);
     let x_use = fx.var(1);
     let body = fx.b.lam(&[x, k], x_use);

@@ -192,7 +192,7 @@ impl TermStore {
             let mut at = under;
             for binder in binders {
                 out.add(of(binder.ty), at);
-                if let Some(default) = binder.default {
+                if let Some(default) = binder.default.given() {
                     out.add(of(default), at);
                 }
                 at = at.saturating_add(1);

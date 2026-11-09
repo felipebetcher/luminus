@@ -2878,7 +2878,7 @@ fn family_binder<'r>(run: &Proofs<'_, 'r>) -> (Mark, Name, bool) {
         .telescope(inner)
         .and_then(|list| list.first())
     {
-        Some(binder) => (binder.mark_shim(), binder.name, binder.implicit),
+        Some(binder) => (binder.mark_shim(), binder.name, binder.is_implicit()),
         None => fallback,
     }
 }

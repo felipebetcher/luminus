@@ -1411,7 +1411,7 @@ fn unbounded(p: &mut Prelude) -> TermId {
 /// A binder of type `Natural` named `k` whose default is `default`.
 fn defaulted(p: &mut Prelude, default: TermId) -> Binder {
     p.b.binder(Mark::Many, "k", p.nat_ty)
-        .with_default(Some(default))
+        .with_default(lus_term::term::Default::Given(default))
 }
 
 /// A global with no body and the type `function (x: Natural, k) -> Natural`, `k` the

@@ -167,11 +167,11 @@ fn assign_or_wait<'r>(
                 let runs = !binder.key && !token && entry.class != Class4::Zero;
                 match entry.default_at {
                     Some(_) if runs && waiting => Role::Implicit,
-                    Some(loc) if runs || (token && binder.default.is_some()) => {
+                    Some(loc) if runs || (token && binder.default.given().is_some()) => {
                         return Err(default_that_runs(ctx, loc, binder, &entry.ty, token));
                     }
                     Some(_) if token => Role::Found,
-                    Some(_) if binder.default.is_some() => Role::Defaulted,
+                    Some(_) if binder.default.given().is_some() => Role::Defaulted,
                     Some(_) => Role::Implicit,
                     None if runs => Role::Named,
                     None => Role::Written { token },
@@ -181,7 +181,6 @@ fn assign_or_wait<'r>(
             Callee::Erased => Role::Positional,
         };
         binder.role = role;
-        binder.implicit = role == Role::Implicit;
     }
     Ok(())
 }
@@ -214,7 +213,8 @@ pub fn runtime_roles<'r>(
         let runs = !binder.key && !matches!(class, Class4::Zero | Class4::Tracked);
         let default_at = binder
             .default
-            .or(binder.default_found.then_some(binder.ty))
+            .given()
+            .or(binder.default.is_found().then_some(binder.ty))
             .filter(|_| !runs)
             .map(|default| {
                 let origin = ctx.cx().store().origin(default).unwrap_or_default();
@@ -301,7 +301,7 @@ pub fn check_found<'r>(
         return Ok(());
     }
     for (at, binder) in binders.iter().enumerate() {
-        if !binder.default_found || binder.role != Role::Implicit {
+        if !binder.default.is_found() || binder.role != Role::Implicit {
             continue;
         }
         let Some(entry) = entries.get(at) else {
@@ -416,6 +416,7 @@ pub fn mentioned<'r>(ctx: &Ctx<'_, 'r>, binders: &[Binder], results: &[TermId], 
         if mentions(ctx, binder.ty, target, 0, true)
             || binder
                 .default
+                .given()
                 .is_some_and(|default| mentions(ctx, default, target, 0, true))
         {
             return true;
@@ -777,7 +778,8 @@ fn function_type_again<'r>(
         // A default `_` has no term: the binder's type says where it is.
         let default_at = binder
             .default
-            .or(binder.default_found.then_some(binder.ty))
+            .given()
+            .or(binder.default.is_found().then_some(binder.ty))
             .map(|default| {
                 let origin = ctx.cx().store().origin(default).unwrap_or_default();
                 ctx.loc(origin)
