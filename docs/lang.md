@@ -852,7 +852,11 @@ items of a list of propositions: it reads the declared type, of a former, a
 constructor, a global or a variable of the scope, and never asks which terms
 are proofs. Two `match`es on proofs of one proposition, `match p { }` and
 `match q { }` among them, are compared by their motives and branches, and
-not by the two proofs: a `match` on a proof holds the proposition it is on. A comparison knows the type of each variable of the scope it is
+not by the two proofs: a `match` on a proof holds the proposition it is on.
+Two closures of one body, such as the `match` a call unfolds to, are
+compared by the values they capture, place by place, and two captured values
+are skipped where one of them is a variable or a stuck value whose type is a
+proposition. A comparison knows the type of each variable of the scope it is
 made in, and of none other.
 
 **Lemmas.** A function whose result type is a proposition is a **lemma**. A call

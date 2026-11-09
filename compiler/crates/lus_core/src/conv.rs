@@ -1524,6 +1524,27 @@ impl<'r> Conversion<'_, 'r> {
         crate::class::all_there_is(cx, locals, &ty)
     }
 
+    /// Whether one of two values of one type is stuck at a type that is all
+    /// there is of its values, a claim or a token (`lang.md` 1.5). The type
+    /// is read off a stuck value's head and spine.
+    ///
+    /// # Cost
+    ///
+    /// Asked only at a place found different: one type read off a stuck
+    /// value, and one walk of that type.
+    fn one_proof(&self, at: At, left: &Value<'r>, right: &Value<'r>) -> Result<bool, CoreError> {
+        let cx: &Cx<'r> = self.cx;
+        let lookup = |level: Lvl| self.local_type(level);
+        for side in [right, left] {
+            let locals = crate::class::Locals::Lookup(at.depth, &lookup);
+            if let Some(ty) = crate::class::type_of_stuck(cx, locals, side)? {
+                let locals = crate::class::Locals::Lookup(at.depth, &lookup);
+                return crate::class::all_there_is(cx, locals, &ty);
+            }
+        }
+        Ok(false)
+    }
+
     /// The type the place `place` of a list is declared at, read at the
     /// values before it.
     fn declared_type(
@@ -2960,7 +2981,17 @@ impl<'r> Conversion<'_, 'r> {
                 return Err(CoreError::BadId);
             };
             let (left, right) = (*left, *right);
-            let answer = self.step(Step::Captured(place), |run| run.values(at, &left, &right))?;
+            let mark = self.mark();
+            let mut answer =
+                self.step(Step::Captured(place), |run| run.values(at, &left, &right))?;
+            // Two closures of one body capture values of one type at each
+            // place: where it is all there is of its values, a proof, the two
+            // are one value (`lang.md` 1.5). A body unfolded from a call
+            // holds the proof the call was given.
+            if matches!(answer, Conv::Different { .. }) && self.one_proof(at, &left, &right)? {
+                self.take_back(mark);
+                answer = Conv::Equal;
+            }
             if let Some(settled) = places.add(answer) {
                 return Ok(settled);
             }
@@ -3116,8 +3147,13 @@ impl<'r> Conversion<'_, 'r> {
                 }
             };
             for (left, right) in pairs {
-                let answer =
+                let mark = self.mark();
+                let mut answer =
                     self.step(Step::Captured(place), |run| run.values(at, &left, &right))?;
+                if matches!(answer, Conv::Different { .. }) && self.one_proof(at, &left, &right)? {
+                    self.take_back(mark);
+                    answer = Conv::Equal;
+                }
                 if let Some(settled) = places.add(answer) {
                     return Ok(settled);
                 }
