@@ -320,7 +320,10 @@ declared `ghost`. A function is erased, is tracked, or runs:
   is.
 
 A definition that may not end runs, whatever its result, and so does a
-binding whose value may not end, whatever its class (section 2.8).
+binding whose value may not end, whatever its class (section 2.8). Its
+result does not erase it, so `ghost function` on it says something: it is
+erased, and what may not end in its body stands in an erased position, an
+error (LUS5003).
 
 An erased function is mentioned in erased positions only. A mention in a
 position that runs or is tracked is reported at the mention (LUS4002).

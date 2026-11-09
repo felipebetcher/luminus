@@ -1,0 +1,11 @@
+// `ghost function` erases `sum`, so its body is an erased position, and an
+// `unbounded` loop there is what may not end where code has to end (lang.md
+// 1.2 and 2.8). The `ghost` is no mark that says nothing: without it `sum`
+// would run, since what may not end runs whatever its result.
+
+sum = ghost function (n: Natural) -> Natural {
+    loop (i: Natural = 0, total: Natural = 0) unbounded {   //~ ERROR LUS5003
+        .Yes = i < n else { .No { total } };
+        self(i = i + 1, total = total + i)
+    }
+};
