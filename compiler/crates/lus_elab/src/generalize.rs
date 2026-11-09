@@ -106,17 +106,25 @@ pub fn close<'r>(ctx: &mut Ctx<'_, 'r>, block: &Block) -> Elab<'r, ()> {
     let Some(&first) = block.globals.first() else {
         return Ok(());
     };
+    // A cell of static memory is one place every mention reads and writes,
+    // so the levels its type names are levels of the program: one at every
+    // mention, in no instance (`lang.md` 1.4).
+    let program = program_levels(ctx, block)?;
+    if std::env::var_os("LUS_LEVEL_TRACE").is_some() && !program.is_empty() {
+        eprintln!(
+            "LUSPROGRAM {:?} {:?}",
+            block.globals.first().map(|g| g.index()),
+            program.iter().map(|l| l.index()).collect::<Vec<_>>()
+        );
+    }
     let signature = ctx.cx().signature();
-    let program = block.globals.iter().any(|&global| {
-        signature.static_cell(global).is_some() || signature.static_of_access(global).is_some()
-    });
     // A name the library knows keeps the terms the checker reads it by.
     let known = block
         .globals
         .iter()
         .any(|&global| signature.builtins().known_of(global).is_some());
-    let renamed = match !program && !known {
-        true => minimize(ctx, block)?,
+    let renamed = match !known {
+        true => minimize(ctx, block, &program)?,
         false => std::collections::BTreeMap::new(),
     };
     // The marks the block wrote read their instances at the levels its terms
@@ -125,10 +133,7 @@ pub fn close<'r>(ctx: &mut Ctx<'_, 'r>, block: &Block) -> Elab<'r, ()> {
         let (cx, levels) = ctx.core_mut();
         levels.rename_marks(cx, block.window.levels, &renamed)?;
     }
-    let context = match program {
-        true => program_context(ctx, block)?,
-        false => read_block(ctx, block, first)?,
-    };
+    let context = read_block(ctx, block, first, &program)?;
     if std::env::var_os("LUS_LEVEL_TRACE").is_some() {
         let signature = ctx.cx().signature();
         let store = ctx.cx().store();
@@ -216,17 +221,222 @@ pub fn close<'r>(ctx: &mut Ctx<'_, 'r>, block: &Block) -> Elab<'r, ()> {
                 .extend(context.levels.iter().chain(&context.inner).copied())
         });
     }
-    let signature = ctx.cx_mut().signature_mut();
-    let context = signature.add_context(context);
-    for &global in &block.globals {
-        signature.set_context(global, context);
+    if std::env::var_os("LUS_LEVEL_TRACE").is_some() {
+        let (store, signature) = (ctx.cx().store(), ctx.cx().signature());
+        let lowest = ctx.levels().lowest();
+        for &global in &block.globals {
+            let Some(decl) = signature.global(global) else { continue };
+            let roots: Vec<TermId> = [Some(decl.ty), decl.body()].into_iter().flatten().collect();
+            let (named, held) = lus_core::instance::levels_of(store, signature, &roots, Skip::Nothing)?;
+            let lost: Vec<u32> = named
+                .iter()
+                .chain(&held)
+                .filter(|&&level| {
+                    Some(level) != lowest
+                        && context.levels.binary_search(&level).is_err()
+                        && context.inner.binary_search(&level).is_err()
+                        && !program.contains(&level)
+                        && level.index() >= block.window.levels
+                })
+                .map(|level| level.index())
+                .collect();
+            if !lost.is_empty() {
+                eprintln!("LUSLOST {} window={} {:?}", global.index(), block.window.levels, lost);
+            }
+        }
     }
-    for &(former, global) in &block.formers {
-        if let Some(global) = global.or(Some(first)) {
-            signature.set_former_context(former, global, context);
+    let (contexts, of_global, of_former) = per_member(ctx, block, context)?;
+    let signature = ctx.cx_mut().signature_mut();
+    let mut ids = Vec::with_capacity(contexts.len());
+    for mut context in contexts {
+        context.block = ids.first().copied();
+        ids.push(signature.add_context(context));
+    }
+    for (&global, &at) in block.globals.iter().zip(&of_global) {
+        if let Some(&id) = ids.get(at) {
+            signature.set_context(global, id);
+        }
+    }
+    for (&(former, global), &at) in block.formers.iter().zip(&of_former) {
+        if let (Some(global), Some(&id)) = (global.or(Some(first)), ids.get(at)) {
+            signature.set_former_context(former, global, id);
         }
     }
     Ok(())
+}
+
+/// The contexts of the members of `block`, read off the context of the
+/// whole block (`lang.md` 1.4, `docs/compiler.md` 3.3): a mention of a
+/// member writes the levels its own type names and the mark of the block,
+/// and every other level of the block is an inner level of the mention,
+/// read at its mark. Members that write the same levels share one context.
+/// Gives the contexts, the first one first, and the place of the context of
+/// each global and of each former of the block, in their order.
+///
+/// # Cost
+///
+/// One walk of the type of each member, and for each context but the
+/// first one, one [`lus_core::instance::scheme`] of the block's constraints
+/// on a graph of their own.
+#[allow(clippy::type_complexity)]
+fn per_member<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    block: &Block,
+    mut whole: lus_term::level::LevelContext,
+) -> Elab<'r, (Vec<lus_term::level::LevelContext>, Vec<usize>, Vec<usize>)> {
+    use std::collections::BTreeMap;
+    let (members, _) = members(ctx, block)?;
+    let (store, signature) = (ctx.cx().store(), ctx.cx().signature());
+    let block_levels: BTreeSet<LevelId> = whole.levels.iter().copied().collect();
+    // What each member's own type names among the levels of the block: the
+    // globals in order, then the formers by id, as `members` gives them.
+    let mut written: Vec<BTreeSet<LevelId>> = Vec::with_capacity(members.len());
+    for member in &members {
+        let named = lus_core::instance::levels_of(store, signature, &member.typed, Skip::Nothing)?.0;
+        written.push(named.intersection(&block_levels).copied().collect());
+    }
+    let without_mark: BTreeSet<LevelId> = block_levels
+        .iter()
+        .copied()
+        .filter(|&level| Some(level) != whole.mark)
+        .collect();
+    // A member that writes every level of the block reads the block as it
+    // is; any other needs the mark, to read the rest at.
+    let all = written.iter().all(|levels| *levels == without_mark)
+        || std::env::var_os("LUS_NO_SPLIT").is_some();
+    if all {
+        let formers = block.formers.len();
+        return Ok((vec![whole], vec![0; block.globals.len()], vec![0; formers]));
+    }
+    let variance: BTreeMap<LevelId, Variance> = whole
+        .levels
+        .iter()
+        .copied()
+        .zip(whole.variance.iter().copied())
+        .collect();
+    let mark = match whole.mark {
+        Some(mark) => mark,
+        None => {
+            let mark = ctx.fresh_level();
+            let at = whole.levels.partition_point(|&level| level < mark);
+            whole.levels.insert(at, mark);
+            whole.variance.insert(at, Variance::Irrelevant);
+            whole.mark = Some(mark);
+            mark
+        }
+    };
+    let every: BTreeSet<LevelId> = whole.levels.iter().chain(&whole.inner).copied().collect();
+    let mut contexts: Vec<lus_term::level::LevelContext> = Vec::new();
+    let mut by_levels: BTreeMap<Vec<LevelId>, usize> = BTreeMap::new();
+    let mut places = Vec::with_capacity(written.len());
+    for levels in written {
+        let mut levels: Vec<LevelId> = levels.into_iter().chain([mark]).collect();
+        levels.sort_unstable();
+        levels.dedup();
+        if let Some(&at) = by_levels.get(&levels) {
+            places.push(at);
+            continue;
+        }
+        let edges = project(&whole.within, &levels, &every, ctx.levels().lowest());
+        let inner: Vec<LevelId> = every
+            .iter()
+            .copied()
+            .filter(|level| levels.binary_search(level).is_err())
+            .collect();
+        let context = lus_term::level::LevelContext {
+            variance: levels
+                .iter()
+                .map(|level| variance.get(level).copied().unwrap_or_default())
+                .collect(),
+            levels: levels.clone(),
+            edges,
+            inner,
+            mark: Some(mark),
+            within: whole.within.clone(),
+            aliases: whole.aliases.clone(),
+            block: None,
+        };
+        by_levels.insert(levels, contexts.len());
+        places.push(contexts.len());
+        contexts.push(context);
+    }
+    let globals = block.globals.len();
+    let of_global = places.get(..globals).map(<[usize]>::to_vec).unwrap_or_default();
+    // `members` gives the formers by id; the block lists them in its order.
+    let sorted: Vec<TypeConId> = block
+        .formers
+        .iter()
+        .map(|(id, _)| *id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let of_former = block
+        .formers
+        .iter()
+        .map(|(id, _)| {
+            sorted
+                .binary_search(id)
+                .ok()
+                .and_then(|at| places.get(globals + at).copied())
+                .unwrap_or(0)
+        })
+        .collect();
+    Ok((contexts, of_global, of_former))
+}
+
+/// The constraints `within` states, read onto `levels`: each constraint
+/// between two of them, or between one of them and a level outside `every`,
+/// along a path through the other levels of `every`, with the most steps
+/// of such a path (`lang.md` 1.4). It is what a mention that writes `levels`
+/// must satisfy, the rest read through at its mark. Every level is at least
+/// `lowest`, so a path from a level nothing bounds from below starts there.
+///
+/// # Cost
+///
+/// One [`lus_core::instance::scheme`] of `within` on a graph of its own:
+/// linear in its edges, with a lookup of each level.
+fn project(
+    within: &[(LevelId, LevelId, u32)],
+    levels: &[LevelId],
+    every: &BTreeSet<LevelId>,
+    lowest: Option<LevelId>,
+) -> Vec<(LevelId, LevelId, u32)> {
+    use std::collections::BTreeMap;
+    let mut graph = lus_core::level::LevelGraph::new();
+    let mut to: BTreeMap<LevelId, LevelId> = BTreeMap::new();
+    let mut back: BTreeMap<LevelId, LevelId> = BTreeMap::new();
+    let mut node = |graph: &mut lus_core::level::LevelGraph, level: LevelId| {
+        *to.entry(level).or_insert_with(|| {
+            let made = graph.fresh();
+            back.insert(made, level);
+            made
+        })
+    };
+    let own: Vec<LevelId> = levels.iter().map(|&level| node(&mut graph, level)).collect();
+    for &(from, upper, steps) in within {
+        let (a, b) = (node(&mut graph, from), node(&mut graph, upper));
+        // The levels are this graph's own, so no edge is refused.
+        let _ = graph.add_steps(a, b, steps, Origin::CHECKER);
+    }
+    if let Some(lowest) = lowest {
+        let bottom = node(&mut graph, lowest);
+        for &level in every {
+            let at = node(&mut graph, level);
+            let _ = graph.add_steps(bottom, at, 0, Origin::CHECKER);
+        }
+    }
+    let outside: BTreeSet<LevelId> = to
+        .iter()
+        .filter(|(level, _)| !every.contains(level))
+        .map(|(_, &made)| made)
+        .collect();
+    let read = lus_core::instance::scheme(&graph, own, 0, 0, &outside, false);
+    read.edges
+        .into_iter()
+        .filter_map(|(from, upper, steps)| Some((*back.get(&from)?, *back.get(&upper)?, steps)))
+        // That the lowest level is below is no constraint.
+        .filter(|&(from, _, steps)| !(Some(from) == lowest && steps == 0))
+        .collect()
 }
 
 /// The terms of `block`, what each global adds to its reading, and the
@@ -305,6 +515,7 @@ fn read_block<'r>(
     ctx: &mut Ctx<'_, 'r>,
     block: &Block,
     first: GlobalId,
+    program: &BTreeSet<LevelId>,
 ) -> Elab<'r, lus_term::level::LevelContext> {
     let (members, held) = members(ctx, block)?;
     let typed: Vec<TermId> = members
@@ -315,7 +526,7 @@ fn read_block<'r>(
         .iter()
         .flat_map(|m| m.body.iter().copied())
         .collect();
-    let mut context = read_global(ctx, block.window, first, (&typed, &body), held)?;
+    let mut context = read_global(ctx, block.window, first, (&typed, &body), held, program)?;
     // The levels that tell two mentions apart, over every member.
     let (store, signature) = (ctx.cx().store(), ctx.cx().signature());
     let mut told: BTreeSet<LevelId> = BTreeSet::new();
@@ -340,39 +551,30 @@ fn read_block<'r>(
     Ok(context)
 }
 
-/// The context of a block that makes a cell of static memory: no level of
-/// its own, and the constraints its check put between the levels its terms
-/// name, which are levels of the program (`lang.md` 1.4).
-fn program_context<'r>(
-    ctx: &mut Ctx<'_, 'r>,
-    block: &Block,
-) -> Elab<'r, lus_term::level::LevelContext> {
+/// The levels the types of the cells of static memory `block` makes name:
+/// levels of the program, one at every mention, in no instance (`lang.md`
+/// 1.4). The access to a cell names them too, and is polymorphic in its
+/// other levels.
+///
+/// # Cost
+///
+/// One walk of the type of each cell the block makes.
+fn program_levels<'r>(ctx: &Ctx<'_, 'r>, block: &Block) -> Elab<'r, BTreeSet<LevelId>> {
     let (store, signature) = (ctx.cx().store(), ctx.cx().signature());
     let mut roots: Vec<TermId> = Vec::new();
     for &global in &block.globals {
-        let decl = signature.global(global).ok_or(CoreError::BadId)?;
-        roots.push(decl.ty);
-        roots.extend(decl.body());
+        if signature.static_cell(global).is_some() {
+            roots.push(signature.global(global).ok_or(CoreError::BadId)?.ty);
+        }
     }
-    for &(former, _) in &block.formers {
-        let (outer, fields) = lus_core::instance::former_parts(store, signature, former)?;
-        roots.extend(outer);
-        roots.extend(fields);
+    if roots.is_empty() {
+        return Ok(BTreeSet::new());
     }
     let (mut named, held) = lus_core::instance::levels_of(store, signature, &roots, Skip::Nothing)?;
     named.extend(held);
-    let read = lus_core::instance::scheme(
-        ctx.levels(),
-        Vec::new(),
-        block.window.levels,
-        block.window.edges as usize,
-        &named,
-        true,
-    );
-    Ok(lus_term::level::LevelContext {
-        within: read.edges,
-        ..lus_term::level::LevelContext::default()
-    })
+    let lowest = ctx.levels().lowest();
+    named.retain(|&level| Some(level) != lowest && level.index() >= block.window.levels);
+    Ok(named)
 }
 
 /// The levels `block` made, each named at the least it can be, as Rocq
@@ -404,6 +606,7 @@ fn program_context<'r>(
 fn minimize<'r>(
     ctx: &mut Ctx<'_, 'r>,
     block: &Block,
+    program: &BTreeSet<LevelId>,
 ) -> Elab<'r, std::collections::BTreeMap<LevelId, LevelId>> {
     let (store, signature) = (ctx.cx().store(), ctx.cx().signature());
     let mut roots: Vec<TermId> = Vec::new();
@@ -437,7 +640,12 @@ fn minimize<'r>(
         .first()
         .and_then(|&ty| ctx.cx().store().origin(ty))
         .unwrap_or(Origin::CHECKER);
-    let renamed = least_levels(ctx, block.window, (&named, &typed, &binders, &read), origin)?;
+    let renamed = least_levels(
+        ctx,
+        (block.window, program),
+        (&named, &typed, &binders, &read),
+        origin,
+    )?;
     if renamed.is_empty() {
         return Ok(renamed);
     }
@@ -517,7 +725,7 @@ fn told_apart<'r>(ctx: &Ctx<'_, 'r>, roots: &[TermId]) -> Elab<'r, BTreeSet<Leve
 /// statement added, then one pass over its classes, the smaller first.
 fn least_levels<'r>(
     ctx: &mut Ctx<'_, 'r>,
-    window: Window,
+    (window, program): (Window, &BTreeSet<LevelId>),
     (named, typed, binders, read): (
         &BTreeSet<LevelId>,
         &BTreeSet<LevelId>,
@@ -528,7 +736,11 @@ fn least_levels<'r>(
 ) -> Elab<'r, std::collections::BTreeMap<LevelId, LevelId>> {
     use std::collections::BTreeMap;
     let lowest = ctx.levels().lowest();
-    let made = |level: LevelId| level.index() >= window.levels && Some(level) != lowest;
+    // A level of the program is one at every mention: it is no level the
+    // block made, and stays as it is.
+    let made = |level: LevelId| {
+        level.index() >= window.levels && Some(level) != lowest && !program.contains(&level)
+    };
     // A mark, and an inner level of a mention the statement gave a level,
     // stay as they are: they name what a mention reads (`lang.md` 1.4).
     let mut binders = binders.clone();
@@ -784,10 +996,14 @@ fn read_global<'r>(
     global: GlobalId,
     (typed_roots, body): (&[TermId], &[TermId]),
     held: BTreeSet<LevelId>,
+    program: &BTreeSet<LevelId>,
 ) -> Elab<'r, lus_term::level::LevelContext> {
     let typed = typed_roots;
     let lowest = ctx.levels().lowest();
-    let made = |level: LevelId| level.index() >= window.levels && Some(level) != lowest;
+    // A level of the program is no level of the context (`lang.md` 1.4).
+    let made = |level: LevelId| {
+        level.index() >= window.levels && Some(level) != lowest && !program.contains(&level)
+    };
     // The mentions the statement wrote, and the inner levels of each that
     // its check gave a level, by their path out to the mention.
     let written = ctx.levels_mut().marks_written(window.levels, global);
@@ -858,11 +1074,12 @@ fn read_global<'r>(
         both
     };
     let first_edge = window.edges as usize;
-    let none = BTreeSet::new();
+    // A path is read through no level of the program: what the block says
+    // of one is said of the program.
     let mut scheme =
-        lus_core::instance::scheme(ctx.levels(), own, window.levels, first_edge, &none, false);
+        lus_core::instance::scheme(ctx.levels(), own, window.levels, first_edge, program, false);
     let within =
-        lus_core::instance::scheme(ctx.levels(), both, window.levels, first_edge, &none, true);
+        lus_core::instance::scheme(ctx.levels(), both, window.levels, first_edge, program, true);
     scheme.inner = inner.into_iter().collect();
     scheme.mark = mark;
     scheme.within = within.edges;

@@ -174,6 +174,10 @@ struct Blocks {
     /// The blocks begun and not closed yet, by their first item, with what
     /// their statements made so far.
     open: BTreeMap<u32, crate::generalize::Block>,
+    /// How many globals and formers the run had made where each open block
+    /// began: what lies past the least of them is not handed on until the
+    /// block closes, since it has no context yet (`lang.md` 1.4).
+    begun: BTreeMap<u32, (u32, u32)>,
     /// The place of the statement being elaborated.
     at: u32,
 }
@@ -198,6 +202,7 @@ impl Blocks {
         Blocks {
             spans,
             open: BTreeMap::new(),
+            begun: BTreeMap::new(),
             at: 0,
         }
     }
@@ -585,6 +590,9 @@ fn module_items<'s>(
         let Some(item) = item_of(run.ctx.session(), module, stmt) else {
             // A statement that phase 1 refused is no item, and it was
             // reported already.
+            if std::env::var_os("LUS_LEVEL_TRACE").is_some() {
+                eprintln!("LUSNOITEM at={}", at);
+            }
             continue;
         };
         in_own_region(run, |run| {
@@ -592,10 +600,11 @@ fn module_items<'s>(
             crate::cache::begin_statement(&mut run.ctx, item, stmt);
             let defined = run.definitions.len();
             // A block of more than one statement opens its window at its
-            // first; its statements are kept with it, not whole.
+            // first item; its statements are kept with it, not whole.
             let span = block_span(run, item);
             if let Some((block, (first, _))) = span
-                && first == at
+                && first <= at
+                && !run.blocks.open.contains_key(&block)
             {
                 let block_record = crate::generalize::Block {
                     window: crate::generalize::Window::open(&run.ctx),
@@ -603,6 +612,7 @@ fn module_items<'s>(
                     formers: Vec::new(),
                 };
                 run.blocks.open.insert(block, block_record);
+                run.blocks.begun.insert(block, made_counts(&run.ctx));
             }
             let made_from = made_counts(&run.ctx);
             // A statement an earlier run kept whole, whose reads read the
@@ -615,6 +625,7 @@ fn module_items<'s>(
             match span {
                 Some((block, (_, last))) if last == at => {
                     run.blocks.open.remove(&block);
+                    run.blocks.begun.remove(&block);
                 }
                 Some((block, _)) => {
                     let (globals, formers) = made_since(&run.ctx, item, made_from);
@@ -634,6 +645,18 @@ fn module_items<'s>(
                 module,
                 globals: (first.0, run.ctx.cx().signature().global_count()),
                 type_cons: (first.1, run.ctx.cx().signature().type_con_count()),
+            };
+            // A statement of a block still open waits for the block.
+            let so_far = match run.blocks.begun.values().min() {
+                Some(&(globals, type_cons)) => Declared {
+                    globals: (so_far.globals.0, so_far.globals.1.min(globals.max(so_far.globals.0))),
+                    type_cons: (
+                        so_far.type_cons.0,
+                        so_far.type_cons.1.min(type_cons.max(so_far.type_cons.0)),
+                    ),
+                    ..so_far
+                },
+                None => so_far,
             };
             left(run, &so_far, false);
         });
@@ -1066,6 +1089,18 @@ fn attempts_short<'r>(
             Err(error) if hit_a_limit(error) => made_unproved(&mut run.ctx, first_term, fuelled),
             Err(_) => Vec::new(),
         };
+        if std::env::var_os("LUS_LEVEL_TRACE").is_some()
+            && let Some((block, span)) = block_span(run, attempt.item)
+            && span.1 == run.blocks.at
+        {
+            eprintln!(
+                "LUSBLOCKEND {} {:?} wanted={} ok={}",
+                block,
+                span,
+                wanted.len(),
+                outcome.is_ok()
+            );
+        }
         // The globals of a block share the context of its levels, read
         // when its last statement ends (`lang.md` 1.4).
         if wanted.is_empty() && outcome.is_ok() {
@@ -1088,7 +1123,12 @@ fn attempts_short<'r>(
                     })
                 }
                 // A statement of a block that ends later is closed with it.
-                Some(_) => None,
+                Some((block, span)) => {
+                    if std::env::var_os("LUS_LEVEL_TRACE").is_some() {
+                        eprintln!("LUSBLOCKWAIT {} {:?} at={}", block, span, run.blocks.at);
+                    }
+                    None
+                }
                 None => Some(crate::generalize::Block {
                     window,
                     globals,
@@ -1096,7 +1136,15 @@ fn attempts_short<'r>(
                 }),
             };
             if let Some(block) = block {
-                crate::generalize::close(&mut run.ctx, &block)?;
+                let closed = crate::generalize::close(&mut run.ctx, &block);
+                if std::env::var_os("LUS_LEVEL_TRACE").is_some() && block.globals.len() > 20 {
+                    eprintln!(
+                        "LUSCLOSE globals={} ok={}",
+                        block.globals.len(),
+                        closed.is_ok()
+                    );
+                }
+                closed?;
             }
         }
         if wanted.is_empty() {
@@ -2388,6 +2436,17 @@ fn universe_cycle<'r>(run: &mut Elaboration<'_, 'r>) {
     let Err(cycle) = run.ctx.levels().check() else {
         return;
     };
+    if std::env::var_os("LUS_LEVEL_TRACE").is_some() {
+        for edge in cycle.edges() {
+            eprintln!(
+                "LUSCYCLE {} -> {} +{} origin={}",
+                edge.from.index(),
+                edge.to.index(),
+                edge.steps,
+                edge.origin.0
+            );
+        }
+    }
     // The cycle is shown where it closes: at the definition checked last,
     // the program's own where the cycle goes through it, as the library is
     // checked first.

@@ -515,6 +515,21 @@ impl Graph {
                 );
             }
         }
+        if std::env::var("LUS_TRACE_GLOBAL").ok().and_then(|t| t.parse::<u32>().ok())
+            == Some(global.index())
+        {
+            let at = self.constraints.len();
+            eprintln!(
+                "LUSCON {} {}->{} +{} core {:?} {:?} {}",
+                at,
+                lower.0,
+                upper.0,
+                steps,
+                self.core.get(&lower).map(|l| l.index()),
+                self.core.get(&upper).map(|l| l.index()),
+                std::backtrace::Backtrace::force_capture()
+            );
+        }
         self.constraints.push(Constraint {
             lower,
             upper,
@@ -547,8 +562,9 @@ impl Graph {
             let Some(context) = signature.context(id) else {
                 continue;
             };
+            let block = signature.block_of(id);
             for &level in context.levels.iter().chain(&context.inner) {
-                self.owned.insert(level, id);
+                self.owned.insert(level, block);
             }
             let mine = |level: LevelId| {
                 context.place(level).is_some() || context.inner.binary_search(&level).is_ok()
@@ -950,6 +966,7 @@ fn check_context<S: Terms>(
     let mine = |level: LevelId| {
         context.place(level).is_some() || context.inner.binary_search(&level).is_ok()
     };
+    let block = kernel.signature.block_of(id);
     let closed = |level: LevelId| {
         mine(level)
             || Some(level) == lowest
@@ -957,7 +974,7 @@ fn check_context<S: Terms>(
                 .levels
                 .owned
                 .get(&level)
-                .is_none_or(|owner| *owner == id)
+                .is_none_or(|owner| *owner == block)
     };
     let all = context.edges.iter().chain(&context.within);
     if !all.clone().all(|&(from, to, _)| closed(from) && closed(to)) {
@@ -1047,6 +1064,9 @@ fn check_context<S: Terms>(
 /// [`crate::Checking::module`].
 pub fn check_global<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Result<(), Refusal> {
     let context = kernel.signature.context_id(id);
+    if context.is_none() && std::env::var_os("LUS_LEVEL_TRACE").is_some() {
+        eprintln!("LUSNOCTX {}", id.index());
+    }
     if let Some(context) = context
         && let Err(refusal) = check_context(kernel, context, id)
     {
@@ -1145,13 +1165,17 @@ pub fn check_global<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Resul
             missing += 1;
             let name = kernel.signature.global(id).map(|decl| decl.name.clone());
             eprintln!(
-                "LUSMISS {:?} {} {} {} {} origin={}",
+                "LUSMISS {:?} {} {} {} {} origin={} nodes={:?}->{} first={}->{}",
                 name,
                 id.index(),
                 class(from),
                 class(Some(to)),
                 steps,
-                first.origin.0
+                first.origin.0,
+                from.map(|n| n.0),
+                to.0,
+                first.lower.0,
+                first.upper.0
             );
             continue;
         }

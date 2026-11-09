@@ -1949,7 +1949,11 @@ pub(crate) fn mention<S: Terms>(
         ),
     };
     // Inside its block a mention stands at the block's own levels.
-    if kernel.signature.context_id(kernel.global) == Some(context) {
+    if kernel
+        .signature
+        .context_id(kernel.global)
+        .is_some_and(|here| kernel.signature.same_block(here, context))
+    {
         return None;
     }
     let signature = kernel.signature;
@@ -1980,7 +1984,11 @@ fn fresh_outside<S: Terms>(
     at: Origin,
 ) -> Instance {
     let context = context?;
-    if kernel.signature.context_id(kernel.global) == Some(context) {
+    if kernel
+        .signature
+        .context_id(kernel.global)
+        .is_some_and(|here| kernel.signature.same_block(here, context))
+    {
         return None;
     }
     let signature = kernel.signature;
@@ -2087,7 +2095,7 @@ fn written_instance_at<S: Terms>(
         };
         // A mention of another block read under a renaming of this one's
         // levels stands at new nodes, as it does where nothing is renamed.
-        if own.iter().all(|&level| env.level(level).is_none()) {
+        if !reads_block(kernel, env, &own) {
             return Ok(fresh_outside(kernel, kernel.signature.context_id(id), at));
         }
         let nodes: Vec<Level> = own
@@ -2104,6 +2112,29 @@ fn written_instance_at<S: Terms>(
         nodes.push(level_in(kernel, env, level));
     }
     Ok(Some(Rc::new(nodes)))
+}
+
+/// True where `env` reads the block whose member writes the levels `own`:
+/// it renames one of them, or reads one as an inner level of the member it
+/// reads (`lang.md` 1.4). A mention with no instance inside a member read so
+/// is a mention of the block at the levels it is read at.
+///
+/// # Cost
+///
+/// A lookup of each level in the renaming and in the inner levels.
+fn reads_block<S: Terms>(kernel: &Kernel<'_, S>, env: &Env, own: &[LevelId]) -> bool {
+    let Some(renaming) = env.levels() else {
+        return false;
+    };
+    let within = renaming
+        .inner
+        .and_then(|(global, _)| within_of(kernel, global));
+    own.iter().any(|level| {
+        renaming.own.contains_key(level)
+            || within
+                .as_ref()
+                .is_some_and(|within| within.inner.contains(level))
+    })
 }
 
 /// The nodes a mention of the former `id`, or of one of its constructors,
@@ -2132,7 +2163,7 @@ pub(crate) fn former_instance_at<S: Terms>(
         let Some(own) = places else {
             return Ok(None);
         };
-        if own.iter().all(|&level| env.level(level).is_none()) {
+        if !reads_block(kernel, env, &own) {
             let context = kernel.signature.former_context_id(id);
             return Ok(fresh_outside(kernel, context, at));
         }

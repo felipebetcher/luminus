@@ -822,6 +822,19 @@ impl LevelGraph {
                 } else {
                     other
                 };
+                if Some(at) == self.bottom && up && steps > 0 {
+                    eprintln!(
+                        "LUSRESOLVE body={} other={} steps={} global={} levels={:?} inner={:?} within={:?} marked={:?}",
+                        body.index(),
+                        other.index(),
+                        steps,
+                        marked.global.index(),
+                        scheme.levels.iter().map(|l| l.index()).collect::<Vec<_>>(),
+                        scheme.inner.iter().map(|l| l.index()).collect::<Vec<_>>(),
+                        scheme.within.iter().map(|(a, b, k)| (a.index(), b.index(), *k)).collect::<Vec<_>>(),
+                        marked.levels.iter().map(|l| l.index()).collect::<Vec<_>>(),
+                    );
+                }
                 match up {
                     true => self.add(node, at, steps, Origin::CHECKER)?,
                     false => self.add(at, node, steps, Origin::CHECKER)?,
@@ -1221,6 +1234,9 @@ impl LevelGraph {
     fn add(&mut self, a: LevelId, b: LevelId, steps: u32, origin: Origin) -> Result<(), CoreError> {
         if !self.holds(a) || !self.holds(b) {
             return Err(CoreError::BadId);
+        }
+        if steps > 0 && Some(b) == self.bottom && std::env::var_os("LUS_LEVEL_TRACE").is_some() {
+            eprintln!("LUSINTOBOTTOM {} {}", a.index(), std::backtrace::Backtrace::force_capture());
         }
         DEBUG_OWNED.with(|owned| {
             let owned = owned.borrow();

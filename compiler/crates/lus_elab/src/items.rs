@@ -143,18 +143,20 @@ fn cycles(ast: &Ast, items: &mut [Item]) {
 }
 
 /// Gives every item the index of the first item of its block (`lang.md`
-/// 1.4). A definition that mentions an item declared ahead whose own
-/// definition comes later stands at levels that item's block names before
-/// they are generalized, so the two are one block. That covers each cycle
-/// of forward declarations, and each statement between a declaration and
-/// its definition that mentions the declared name, directly or through
-/// another such statement. Mentions are read off the text, as the cycles
-/// are, so a block is never smaller than it must be.
+/// 1.4). A definition that mentions an item whose block is still open where
+/// the definition stands, as an item declared ahead whose definition comes
+/// later, stands at levels that block names before they are generalized, so
+/// the two are one block. That covers each cycle of forward declarations,
+/// and each statement between a declaration and its definition that
+/// mentions a name of the cycle, directly or through another such
+/// statement. Mentions are read off the text, as the cycles are, so a block
+/// is never smaller than it must be.
 ///
 /// # Cost
 ///
-/// One walk of the names of each definition, and a union for each mention
-/// of a name defined later, with path halving.
+/// One walk of the names of each definition, then passes over the mentions
+/// until no block grows: a union for each mention of an item whose block
+/// closes later, with path halving.
 fn blocks(ast: &Ast, items: &mut [Item]) {
     let place: BTreeMap<StmtId, usize> = ast
         .stmt_list(ast.top)
@@ -168,7 +170,18 @@ fn blocks(ast: &Ast, items: &mut [Item]) {
         .enumerate()
         .map(|(at, item)| (item.name.sym, at))
         .collect();
+    let mentions: Vec<Vec<usize>> = items
+        .iter()
+        .map(|item| {
+            ast.bare_names(vec![NodeId::Stmt(item.definition)])
+                .into_iter()
+                .filter_map(|name| by_name.get(&name.sym).copied())
+                .collect()
+        })
+        .collect();
     let mut parent: Vec<usize> = (0..items.len()).collect();
+    // The last definition of each block, by its root: the block closes there.
+    let mut closes: Vec<usize> = items.iter().map(defined_at).collect();
     let root = |parent: &mut Vec<usize>, mut at: usize| {
         while let Some(&up) = parent.get(at)
             && up != at
@@ -181,24 +194,33 @@ fn blocks(ast: &Ast, items: &mut [Item]) {
         }
         at
     };
-    for (at, item) in items.iter().enumerate() {
-        let names = ast.bare_names(vec![NodeId::Stmt(item.definition)]);
-        for name in names {
-            let Some(&target) = by_name.get(&name.sym) else {
-                continue;
-            };
-            let Some(other) = items.get(target) else {
-                continue;
-            };
-            if other.declaration.is_none() || defined_at(other) <= defined_at(item) {
-                continue;
+    // A union can move a block's close later, which can open it to an item
+    // looked at before, so the passes go on until no block grows.
+    loop {
+        let mut grew = false;
+        for (at, item) in items.iter().enumerate() {
+            let here = defined_at(item);
+            for &target in mentions.get(at).map(Vec::as_slice).unwrap_or(&[]) {
+                let (one, two) = (root(&mut parent, at), root(&mut parent, target));
+                let open = closes.get(two).is_some_and(|&close| close > here);
+                if one == two || !open {
+                    continue;
+                }
+                // The smaller index stands for the block, so it is its first
+                // item.
+                let (low, high) = (one.min(two), one.max(two));
+                let close = closes.get(one).copied().max(closes.get(two).copied());
+                if let Some(slot) = parent.get_mut(high) {
+                    *slot = low;
+                }
+                if let (Some(slot), Some(close)) = (closes.get_mut(low), close) {
+                    *slot = close;
+                }
+                grew = true;
             }
-            let (one, two) = (root(&mut parent, at), root(&mut parent, target));
-            // The smaller index stands for the block, so it is its first item.
-            let (low, high) = (one.min(two), one.max(two));
-            if let Some(slot) = parent.get_mut(high) {
-                *slot = low;
-            }
+        }
+        if !grew {
+            break;
         }
     }
     for at in 0..items.len() {

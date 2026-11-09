@@ -3,7 +3,7 @@
 //! global, former and constructor the block made. The checker writes it
 //! (`lus_core::instance`); the kernel checks it (`docs/compiler.md` 3.5).
 
-use crate::ids::LevelId;
+use crate::ids::{ContextId, LevelId};
 
 /// How a level of a context is compared where two mentions of one head
 /// meet (`lang.md` 1.4). The order of the variants is no order of the
@@ -55,8 +55,17 @@ impl Variance {
     }
 }
 
-/// What the check of a block said of its levels, and how a mention of a
-/// global of the block reads them.
+/// What the check of a block said of its levels, and how a mention of one
+/// member of the block, a global or a former, reads them.
+///
+/// Each member of a block has a context of its own, and the contexts of one
+/// block are added to the signature one after the other. They share the
+/// levels of the block, `within`, `aliases` and the mark: they differ in
+/// which levels a mention writes. A mention of a member writes the levels
+/// its own type names and the mark; every other level of the block is an
+/// inner level of that mention, read at its mark (`docs/compiler.md` 3.3).
+/// So `levels` and `inner` together are the same levels for every member,
+/// and a mention of a large block writes no more than its member names.
 ///
 /// A level a term of the block names is one of: a level of the context
 /// (`levels`, then `inner`), a level of the program (of a cell of static
@@ -98,6 +107,10 @@ pub struct LevelContext {
     /// block wrote; each at the inner level of this context that stands
     /// for it.
     pub aliases: Vec<(Vec<LevelId>, LevelId)>,
+    /// The context of the first member of the block, where this one is of
+    /// another member; `None` for the first. Two mentions are inside one
+    /// block where their contexts name one first context.
+    pub block: Option<ContextId>,
 }
 
 impl LevelContext {

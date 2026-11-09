@@ -2291,6 +2291,27 @@ impl Signature {
         ContextId::new(crate::count(self.contexts.len()).saturating_sub(1))
     }
 
+    /// The first context of the block of the context `id` (`lang.md` 1.4):
+    /// the contexts of the members of one block name one first context.
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
+    pub fn block_of(&self, id: ContextId) -> ContextId {
+        self.context(id).and_then(|context| context.block).unwrap_or(id)
+    }
+
+    /// True where the contexts `one` and `other` are of members of one
+    /// block: a mention of one inside the other stands at the block's own
+    /// levels.
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
+    pub fn same_block(&self, one: ContextId, other: ContextId) -> bool {
+        self.block_of(one) == self.block_of(other)
+    }
+
     /// How many level contexts the signature holds.
     pub fn context_count(&self) -> u32 {
         crate::count(self.contexts.len())
