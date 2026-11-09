@@ -636,14 +636,15 @@ fn stuck_calls_of_one_global(
 }
 
 #[test]
-fn the_pinned_step_splits_two_calls_of_one_global_with_an_erased_meta() {
+fn two_calls_of_one_global_with_erased_metas_are_solved_by_their_arguments_at_once() {
     let region = Region::new();
     let (mut run, left_meta, right_meta, left, right) =
         stuck_calls_of_one_global(&region, MetaMode::Erased, MetaMode::Erased);
     run.assert_unify(&["a", "b"], &left, &right);
-    // Pattern unification alone cannot move: the call is stuck on `?l`.
-    assert_eq!(run.unifier.postponed(), 1);
-    assert!(!run.solved(left_meta));
+    // Pattern unification alone cannot move, since the call is stuck on
+    // `?l`; the arguments compared first-order solve both metas where the
+    // equation would wait (`lang.md` 2.3).
+    assert_eq!(run.unifier.postponed(), 0);
     assert!(run.end().is_ok());
     assert_eq!(
         run.solution(left_meta),
@@ -655,20 +656,19 @@ fn the_pinned_step_splits_two_calls_of_one_global_with_an_erased_meta() {
     );
 }
 
-/// Where each equation of the two tests below stands, so that the error says
+/// Where each equation of the tests below stands, so that the error says
 /// which one it is.
 const STEP: Origin = Origin(7);
 const HOLDS: Origin = Origin(8);
 const FAILS: Origin = Origin(9);
 
 #[test]
-fn an_equation_that_fails_after_the_pinned_step_stands_where_it_was_written() {
+fn an_equation_that_fails_after_the_arguments_solve_stands_where_it_was_written() {
     let region = Region::new();
     let (mut run, left_meta, right_meta, left, right) =
         stuck_calls_of_one_global(&region, MetaMode::Erased, MetaMode::Erased);
-    run.assert_unify_at(STEP, &["a", "b"], &left, &right);
-    // Two more equations wait: a spine of numbers is no list of variables, so
-    // pattern unification cannot move on either.
+    // Two equations wait first: a spine of numbers is no list of variables,
+    // so pattern unification cannot move on either.
     let zero = Value::Nat(region.nat(0u32.into()));
     let numbers = region.run([zero, zero]);
     let left_at_numbers = Value::Flex(left_meta, Spine::of(&region, &[Elim::App(numbers)]));
@@ -676,20 +676,22 @@ fn an_equation_that_fails_after_the_pinned_step_stands_where_it_was_written() {
     let one = Value::Nat(region.nat(1u32.into()));
     run.assert_unify_at(HOLDS, &["a", "b"], &right_at_numbers, &zero);
     run.assert_unify_at(FAILS, &["a", "b"], &left_at_numbers, &one);
-    assert_eq!(run.unifier.postponed(), 3);
-    // The step solves both metas, the first of the two becomes true and the
-    // second becomes false. What is reported is that second equation: its own
-    // place, its own values, and the difference the comparison found.
-    match run.end() {
-        Err(EndError::Mismatch(mismatch)) => {
+    assert_eq!(run.unifier.postponed(), 2);
+    // The two calls solve both metas by their arguments, the first of the
+    // two becomes true and the second becomes false. What is reported is
+    // that second equation: its own place, its own values, and the
+    // difference the comparison found.
+    match run.unify_at(STEP, &["a", "b"], &left, &right) {
+        Err(UnifyError::Mismatch(mismatch)) => {
             assert_eq!(mismatch.at.origin, FAILS);
             assert_eq!(run.show(&mismatch.right.clone(), 2), "1");
             assert!(mismatch.found.is_some());
         }
-        other => panic!(
+        Err(other) => panic!(
             "the equation that failed should be the error: {}",
-            ended(other)
+            run.show_error(&other)
         ),
+        Ok(()) => panic!("the equation that failed should be the error"),
     }
 }
 

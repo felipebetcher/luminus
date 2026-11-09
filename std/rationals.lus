@@ -845,7 +845,7 @@ public rational_product_by_nonnegative_keeps_less_or_equal = function (x: Ration
     py = rational_bottom_is_positive(y);
     pz = rational_bottom_is_positive(z);
     above: 0 <= tz = _;
-    whole = magnitude_same(above, x = tz);
+    whole = magnitude_same(above);
     K = magnitude(tz) * bz;
     factor = congruence(function (u) { u * Dz }, whole);
     scaled = integer_product_by_natural_keeps_less_or_equal(tx * Dy, ty * Dx, K, less_or_equal);
