@@ -213,22 +213,15 @@ fn expected_here(name: &str) -> Option<String> {
     None
 }
 
-/// Builds one program with the command, with or without the facts, runs it,
-/// and says what went wrong, if anything.
-fn build_and_run(dir: &Path, name: &str, attributes: bool) -> Result<String, String> {
-    let out = build_one(dir, name, attributes)?;
-    let variant = if attributes { "facts" } else { "no-facts" };
-    let ran = run_in(&out, Some(dir), LIMIT)
-        .map_err(|error| format!("{name} ({variant}) did not run: {error}"))?;
-    Ok(transcript(&ran))
-}
-
-/// Builds one program with the command, with or without the facts, and gives
-/// where it is.
-fn build_one(dir: &Path, name: &str, attributes: bool) -> Result<PathBuf, String> {
-    let variant = if attributes { "facts" } else { "no-facts" };
-    let out = dir.join(format!("{name}-{variant}"));
-    let out_arg = out.to_string_lossy().into_owned();
+/// Builds one program with the command, with the facts and with none, in one
+/// run that checks it once, and gives where the two are, in that order. The
+/// run must write no warning either: a program here is checked as the kernel
+/// test once checked it, and the corpus keeps one spelling (`lang.md` 8).
+fn build_both(dir: &Path, name: &str) -> Result<[PathBuf; 2], String> {
+    let facts = dir.join(format!("{name}-facts"));
+    let none = dir.join(format!("{name}-no-facts"));
+    let facts_arg = facts.to_string_lossy().into_owned();
+    let none_arg = none.to_string_lossy().into_owned();
     let std = std_arg();
     let examples = examples_arg();
     let file = main_of(name);
@@ -239,11 +232,10 @@ fn build_one(dir: &Path, name: &str, attributes: bool) -> Result<PathBuf, String
         "--root",
         examples.as_str(),
         "-o",
-        out_arg.as_str(),
+        facts_arg.as_str(),
+        "--also-no-attributes",
+        none_arg.as_str(),
     ];
-    if !attributes {
-        args.push("--no-attributes");
-    }
     let case = case_root(name);
     if let Some(case) = &case {
         args.extend(["--root", case.as_str()]);
@@ -256,11 +248,12 @@ fn build_one(dir: &Path, name: &str, attributes: bool) -> Result<PathBuf, String
     }
     let (status, _, err) = call(&args);
     if status != 0 {
-        return Err(format!(
-            "{name} ({variant}) did not build, status {status}:\n{err}"
-        ));
+        return Err(format!("{name} did not build, status {status}:\n{err}"));
     }
-    Ok(out)
+    if err.contains("warning[") {
+        return Err(format!("{name} built with a warning:\n{err}"));
+    }
+    Ok([facts, none])
 }
 
 /// One program is built with and without facts and prints what its
@@ -268,21 +261,19 @@ fn build_one(dir: &Path, name: &str, attributes: bool) -> Result<PathBuf, String
 fn builds_and_runs_as_expected_with_and_without_facts(name: String) {
     require_clang();
     let dir = scratch(&format!("programs/{name}"));
+    let built = build_both(&dir, &name).unwrap_or_else(|said| panic!("{said}"));
+    let Some(expected) = expected_here(&name) else {
+        return;
+    };
     let mut failures: Vec<String> = Vec::new();
-    let expected = expected_here(&name);
-    for attributes in [true, false] {
-        let Some(expected) = &expected else {
-            if let Err(said) = build_one(&dir, &name, attributes) {
-                failures.push(said);
-            }
-            continue;
-        };
-        match build_and_run(&dir, &name, attributes) {
-            Ok(got) if &got == expected => {}
-            Ok(got) => failures.push(format!(
-                "{name} (attributes: {attributes}) printed\n{got}and not\n{expected}"
+    for (out, variant) in built.iter().zip(["facts", "no-facts"]) {
+        match run_in(out, Some(&dir), LIMIT) {
+            Ok(ran) if transcript(&ran) == expected => {}
+            Ok(ran) => failures.push(format!(
+                "{name} ({variant}) printed\n{}and not\n{expected}",
+                transcript(&ran)
             )),
-            Err(said) => failures.push(said),
+            Err(error) => failures.push(format!("{name} ({variant}) did not run: {error}")),
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));

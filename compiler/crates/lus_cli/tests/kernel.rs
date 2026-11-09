@@ -1,7 +1,9 @@
 //! The kernel over every program the checker accepts: the library, the
-//! examples, the programs that are built and run, the holes that are decided,
-//! and the steps of the elaboration ladder. `lus check` runs the kernel on
-//! every definition with no error, so a refusal is a LUS7001 in its output.
+//! examples, the holes that are decided, and the steps of the elaboration
+//! ladder. `lus check` runs the kernel on every definition with no error, so
+//! a refusal is a LUS7001 in its output. The programs of `build/` are not
+//! here: `lus build` runs the same check and stops at a refusal, and the
+//! build test fails on any error or warning of it.
 //!
 //! A refusal here is a bug in the compiler (`lang.md` section 8, LUS7001),
 //! so the kernel is to refuse nothing of it.
@@ -153,7 +155,7 @@ fn ladder_step(step: &Path) -> Run {
     }
 }
 
-/// Every run of the corpus: the library with the examples, then each program
+/// Every run of the corpus: the library with the examples, then each case
 /// on its own.
 fn corpus() -> Vec<Run> {
     let repo = lus_testkit::repo_root();
@@ -172,11 +174,6 @@ fn corpus() -> Vec<Run> {
         std: std.clone(),
         inputs: vec![repo.join("std"), repo.join("examples")],
     }];
-    runs.extend(
-        each(&tests.join("build"), "main.lus")
-            .into_iter()
-            .map(alone),
-    );
     runs.extend(
         each(&tests.join("holes").join("ok"), "main.lus")
             .into_iter()

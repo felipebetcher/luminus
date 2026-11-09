@@ -41,7 +41,7 @@ use crate::pipeline::Pipeline;
 /// The ten lines of the usage, printed on a wrong use.
 const USAGE: &str = "\
 lus check [--root NAME=DIR]... [--target arm64-apple|x86_64-linux] [--format text|json] [--timings] [--fix] [--fix-only CODES] [--deny-warnings] [--runs FILE] PATH...
-lus build [--root NAME=DIR]... [--target arm64-apple|x86_64-linux] [--no-attributes] [--emit-ir] [--timings] [-l NAME] [-L DIR]... -o OUT FILE [INPUT]...
+lus build [--root NAME=DIR]... [--target arm64-apple|x86_64-linux] [--no-attributes] [--also-no-attributes OUT] [--emit-ir] [--timings] [-l NAME] [-L DIR]... -o OUT FILE [INPUT]...
 lus run [--root NAME=DIR]... [-l NAME] [-L DIR]... FILE [INPUT]...
 lus dump tokens FILE
 lus dump ast FILE
@@ -1179,7 +1179,8 @@ mod tests {
         assert_eq!(
             lines[1],
             "lus build [--root NAME=DIR]... [--target arm64-apple|x86_64-linux] \
-             [--no-attributes] [--emit-ir] [--timings] [-l NAME] [-L DIR]... -o OUT FILE [INPUT]..."
+             [--no-attributes] [--also-no-attributes OUT] [--emit-ir] [--timings] [-l NAME] [-L DIR]... \
+             -o OUT FILE [INPUT]..."
         );
         assert_eq!(
             lines[2],

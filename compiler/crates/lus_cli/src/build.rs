@@ -52,19 +52,18 @@ pub(crate) fn build(build: &Build, settings: &Settings, err: &mut dyn Write) -> 
     status
 }
 
-/// The work of `build`, with the clock it laps.
+/// The work of `build`, with the clock it laps. The program is checked and
+/// lowered once; each output is emitted from it, so `--also-no-attributes`
+/// costs an emission and a `clang`, not a second check.
 fn build_with(build: &Build, settings: &Settings, clock: &mut Clock, err: &mut dyn Write) -> u8 {
     let target = build.target.unwrap_or_else(default_target);
-    let (clang, ir) = match compiled(
-        &build.program,
-        target,
-        build.attributes,
-        settings,
-        clock,
-        err,
-    ) {
-        Ok(compiled) => compiled,
+    let program = match lowered(&build.program, target, clock, err) {
+        Ok(program) => program,
         Err(status) => return status,
+    };
+    // The C compiler is found first: the IR is written for the LLVM it has.
+    let Some(clang) = found_clang(settings, err) else {
+        return 2;
     };
     let object_only = Target::host() != Some(target);
     if object_only {
@@ -74,24 +73,31 @@ fn build_with(build: &Build, settings: &Settings, clock: &mut Clock, err: &mut d
             "the target is not this machine, so this is an object file and it is not linked",
         );
     }
-    let out = PathBuf::from(&build.out);
-    let built = if build.emit_ir {
-        // The driver writes the IR beside what it builds, which is where
-        // `--emit-ir` asks for it.
-        clang
-            .build(&job(&ir, &build.link, out, target, object_only))
-            .map_err(|error| error.to_string())
-    } else {
-        build_elsewhere(&clang, &ir, &build.link, &out, target, object_only)
-    };
-    clock.lap("clang");
-    match built {
-        Ok(()) => 0,
-        Err(message) => {
+    let outputs = std::iter::once((build.attributes, build.out.as_str()))
+        .chain(build.also_no_attributes.as_deref().map(|out| (false, out)));
+    for (attributes, out) in outputs {
+        let ir = match emitted(&program, target, attributes, &clang, err) {
+            Ok(ir) => ir,
+            Err(status) => return status,
+        };
+        clock.lap("emit");
+        let out = PathBuf::from(out);
+        let built = if build.emit_ir {
+            // The driver writes the IR beside what it builds, which is where
+            // `--emit-ir` asks for it.
+            clang
+                .build(&job(&ir, &build.link, out, target, object_only))
+                .map_err(|error| error.to_string())
+        } else {
+            build_elsewhere(&clang, &ir, &build.link, &out, target, object_only)
+        };
+        clock.lap("clang");
+        if let Err(message) = built {
             let _ = writeln!(err, "lus: {message}");
-            2
+            return 2;
         }
     }
+    0
 }
 
 /// `lus run`: builds the program for this machine into a directory of its

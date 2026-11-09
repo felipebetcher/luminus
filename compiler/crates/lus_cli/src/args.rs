@@ -5,8 +5,8 @@
 //!           [--format text|json] [--timings] [--fix] [--fix-only CODES]
 //!           [--deny-warnings] [--runs FILE] PATH...
 //! lus build [--root NAME=DIR]... [--target arm64-apple|x86_64-linux]
-//!           [--no-attributes] [--emit-ir] [--timings] [-l NAME] [-L DIR]...
-//!           -o OUT FILE [INPUT]...
+//!           [--no-attributes] [--also-no-attributes OUT] [--emit-ir] [--timings]
+//!           [-l NAME] [-L DIR]... -o OUT FILE [INPUT]...
 //! lus run [--root NAME=DIR]... [-l NAME] [-L DIR]... FILE [INPUT]...
 //! lus dump tokens FILE
 //! lus dump ast FILE
@@ -115,6 +115,9 @@ pub(crate) struct Build {
     pub(crate) target: Option<Target>,
     /// False with `--no-attributes`: no fact a proof gave reaches LLVM.
     pub(crate) attributes: bool,
+    /// With `--also-no-attributes OUT`: a second output, the same checked
+    /// program built with no attribute, so the two builds share one check.
+    pub(crate) also_no_attributes: Option<String>,
     /// Whether the LLVM IR is kept beside the output.
     pub(crate) emit_ir: bool,
     /// Whether the time each phase took is printed to standard error.
@@ -293,6 +296,7 @@ fn build(args: &[String]) -> Option<Command> {
     let mut roots = Vec::new();
     let mut target = None;
     let mut attributes = true;
+    let mut also_no_attributes = None;
     let mut emit_ir = false;
     let mut timings = false;
     let mut out = None;
@@ -306,6 +310,13 @@ fn build(args: &[String]) -> Option<Command> {
         }
         match arg.as_str() {
             "--no-attributes" => attributes = false,
+            "--also-no-attributes" => {
+                if also_no_attributes.is_some() {
+                    return None;
+                }
+                also_no_attributes = Some(args.get(at + 1)?.clone());
+                at += 1;
+            }
             "--emit-ir" => emit_ir = true,
             "--timings" => timings = true,
             "--root" => {
@@ -341,6 +352,7 @@ fn build(args: &[String]) -> Option<Command> {
         },
         target,
         attributes,
+        also_no_attributes,
         emit_ir,
         timings,
         out: out?,
@@ -845,6 +857,7 @@ mod tests {
         assert_eq!(build.out, "hello");
         assert_eq!(build.target, None);
         assert!(build.attributes);
+        assert_eq!(build.also_no_attributes, None);
         assert!(!build.emit_ir);
         assert!(!build.timings);
     }
@@ -858,6 +871,8 @@ mod tests {
             "--target",
             "x86_64-linux",
             "--no-attributes",
+            "--also-no-attributes",
+            "plain",
             "--emit-ir",
             "--timings",
             "-o",
@@ -872,6 +887,8 @@ mod tests {
             "out",
             "--emit-ir",
             "--no-attributes",
+            "--also-no-attributes",
+            "plain",
             "--target",
             "x86_64-linux",
             "--root",
@@ -881,6 +898,7 @@ mod tests {
         assert_eq!(before.program, program(&["std"], "a.lus"));
         assert_eq!(before.target, Some(Target::X8664Linux));
         assert!(!before.attributes);
+        assert_eq!(before.also_no_attributes.as_deref(), Some("plain"));
         assert!(before.emit_ir);
         assert!(before.timings);
         assert_eq!(
