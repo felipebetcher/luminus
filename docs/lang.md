@@ -15723,7 +15723,7 @@ A dump of the core, `lus dump core`, writes every call by its name.
 | LUS6013 | a C function with `...` takes what C does not pass there | The call, the `external` and the binder: one after `...` narrower than 32 bits, "C promotes it to `int` before the call: write `u32` or `i32`"; an `f32`, "C promotes it to `double` before the call: write an `f64`, which `to_precision(precision = .Double, x)` makes of it with no rounding"; a struct, "pass its address"; a token or a value of no size, "put it before `...`"; nothing that crosses before `...`; a struct before it or as the result (section 5). |
 | LUS6014 | a declared C function is used as a function value | The mention and the `external`: "call it, or wrap the call in a function of the program" (section 5). |
 | LUS6015 | a vector crosses to C | The call and the `external`: "no vector crosses to C: pass the address of a cell that holds it". |
-| LUS7001 | the kernel refuses a definition the checker accepted | The definition, the term the kernel stopped at, and why, in one sentence. The program is not wrong: this is a bug in the compiler, and the message says so and asks for the file. |
+| LUS7001 | the kernel refuses a definition the checker accepted | The definition, the term the kernel stopped at, and why, in one sentence. The kernel refused what the checker wrote: a term, a table, a certificate, a level. The program is not wrong: this is a bug in the compiler, and the message says so and asks for the file. A rule of the program that the kernel alone checks, the uses of a binder among them, is reported under that rule's own code. |
 | LUS9001 | retired | Was "this compiler cannot check this yet". The compiler checks every form of the language. |
 | LUS9002 | a term is too deep for the checker | The definition. The checker stops at a depth of 10,000 and never overflows its stack. It stops at 10,000,000 calls evaluated for one definition too: a function that calls itself twice at each step is not deep, and does not end in years. The depth of a type (section 3.6) is read through at most 256 formers nested and 10,000 in all, a `type` read again at the same parameters not counted. A definition the kernel cannot finish within its own limits of depth and steps is this error too, at the definition: no rule was broken, so it is no LUS7001. So is a request that the moves of one statement left unanswered at their limit of 64 (section 4.6): what the request would be with no move, and the note that says the limit was met. A hole of 3.1 or 3.2 that is not proved where a limit of its reading bit is this error too, at the hole: the goal, and a note for each limit (section 3.1). It shows no counterexample and no difference, since a limit never answers that a goal does not hold. The lowering stops at types nested 256 deep by value, and at a value of more than 4,096 leaves outside a cell: "keep it in a cell and pass its address". |
 | LUS9003 | an error inside the compiler | The definition, and what the compiler found wrong in its own data: a type whose layout the checker and the backend give apart is one (section 5). It is a defect of the compiler. A hole of 3.1 that passes the compiler's budget of work is refused under this code too, at 100,000,000 facts read over the integers or 10,000,000 over the rationals: it says nothing about the program. |
@@ -15768,8 +15768,10 @@ with the first name it mentions that has no type, and the same object.
 Errors come in the order of the modules, a module after the ones it reaches
 and ties by path, and inside a module by position. The same source gives
 the same bytes. The exit status is not zero when there is any error. The
-kernel (LUS7001) runs only on a run with no other error: it checks the
-program that would be compiled, and a run with an error compiles nothing.
+kernel checks every definition that elaborated, on every run. On a run with
+another error, a definition that has one is read by its declared type alone,
+and only the rules of the program that the kernel checks are reported; a
+run with an error compiles nothing.
 
 **Structured form.** `lus check --format json` writes one JSON object for
 each error, one on each line, with the same content as the text. Here it is
