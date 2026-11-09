@@ -346,6 +346,13 @@ fn is_empty<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool, Re
     Ok(kernel.signature.builtins().type_con(Known::PreludeEmpty) == Some(id))
 }
 
+/// Whether `normal`, already in weak head normal form, is `Empty` of the
+/// prelude.
+fn is_empty_as_it_stands<S: Terms>(kernel: &Kernel<'_, S>, normal: &Value) -> bool {
+    matches!(normal.kind(), ValueKind::TypeCon(id, args, ..)
+        if args.is_empty() && kernel.signature.builtins().type_con(Known::PreludeEmpty) == Some(*id))
+}
+
 /// The orders that are read where their call stands, before they unfold:
 /// `NaturalLessOrEqual`, which the prelude defines by recursion on its two
 /// numbers, `NaturalLess`, and the orders of `Integer` and of `Part`,
@@ -465,9 +472,15 @@ fn not_of<S: Terms>(kernel: &Kernel<'_, S>, value: &Value) -> Option<Value> {
 
 /// Whether a negation of `premise` is a goal form, which stays whole: it is
 /// unless `premise` is a `Not` as written or computes to `Empty`, as the
-/// checker reads it (`lang.md` 3.1).
+/// checker reads it (`lang.md` 3.1). An order is read at its call, before it
+/// computes, so `Not(1 < 0)` is a goal form.
 fn kept_whole<S: Terms>(kernel: &mut Kernel<'_, S>, premise: &Value) -> Result<bool, Refusal> {
-    Ok(not_of(kernel, premise).is_none() && !is_empty(kernel, premise)?)
+    if not_of(kernel, premise).is_some() {
+        return Ok(false);
+    }
+    let orders = orders(kernel);
+    let normal = whnf_to(kernel, premise, &orders)?;
+    Ok(!is_empty_as_it_stands(kernel, &normal))
 }
 
 /// Checks a certificate of 3.1 against `goal` and `hypotheses`, the
