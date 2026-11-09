@@ -1,0 +1,46 @@
+// A row of two patterns writes its body at each leaf the row reaches, and
+// the program runs it in one block that each leaf jumps to with the values
+// of the row's names (lang.md 5). Each function here is called on both
+// sides of its row, so the status goes through every copy. The number
+// comes from `a_row_of_two_patterns_runs_its_body_in_one_block.c`, so no
+// call is closed.
+
+(Host, exit, Exited) = std.effects;
+
+external given: function () -> u64;
+
+Shape = type {
+    Circle(radius: u64),
+    Square(side: u64),
+    Dot,
+};
+
+size = function (s: Shape) -> u64 {
+    match s {
+        .Circle(radius = r) | .Square(side = r) { r }
+        .Dot { 0 }
+    }
+};
+
+both = function (a: Option(u64), b: Option(u64)) -> u64 {
+    match (first = a, second = b) {
+        (first = .Some(value = x), second = .Some(value = y)) { y }
+        (first = .Some(value = x)) | (first = .None, second = .Some(value = x)) { x }
+        _ { 0 }
+    }
+};
+
+P = type { A(x: u64), B(x: u64), C };
+
+f = function (p: P) -> u64 {
+    .A(x) | .B(x) = p else { .C { 0 } };
+    x
+};
+
+main = function (host: Host(.Nil)) -> Exited {
+    inner = both(a = .None, b = .Some(value = given()));
+    outer = both(a = .Some(value = inner), b = .None);
+    square = size(s = .Square(side = outer));
+    circle = size(s = .Circle(radius = square));
+    exit(status = f(p = .A(x = f(p = .B(x = circle)))))
+};
