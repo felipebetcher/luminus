@@ -25,7 +25,8 @@ use crate::{Kernel, Refusal, Why, depth, formation, forms, objective, size};
 /// none is `Why::Unproved`, and evidence that does not prove the goal is
 /// `Why::Evidence`. Both stand at `at`, the place of the hole.
 ///
-/// The goal is closed, `function (locals) -> G` or `G`, and the hypotheses
+/// The goal is closed, `function (locals) -> G`, with no local where `G` is a
+/// function type and the evidence a certificate, or `G`, and the hypotheses
 /// are terms under the locals; `G` is what the evidence proves.
 ///
 /// # Cost
@@ -480,7 +481,9 @@ fn kept_whole<S: Terms>(kernel: &mut Kernel<'_, S>, premise: &Value) -> Result<b
     }
     let orders = orders(kernel);
     let normal = whnf_to(kernel, premise, &orders)?;
-    Ok(!is_empty_as_it_stands(kernel, &normal))
+    // A `Not` that an instance of a signature wrote reaches here unfolded,
+    // a function type to `Empty`, and is the `Not` it was.
+    Ok(!is_empty_as_it_stands(kernel, &normal) && negation(kernel, &normal)?.is_none())
 }
 
 /// Checks a certificate of 3.1 against `goal` and `hypotheses`, the

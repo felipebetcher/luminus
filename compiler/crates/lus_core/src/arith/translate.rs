@@ -91,7 +91,7 @@ pub struct Translated<'r> {
     /// numbered after the hypotheses it was given.
     pub made: Vec<(TermId, Value<'r>)>,
     /// What the problem was folded from.
-    reading: Folding,
+    reading: Folding<'r>,
 }
 
 impl<'r> Translated<'r> {
@@ -241,7 +241,7 @@ pub fn translate<'r>(
 ///
 /// The caller vouches that `kept` was read from the first `kept.read()`
 /// hypotheses of this list, the same values, and that no unknown in them
-/// was solved since. A reading made at another depth is dropped, and so is
+/// was solved since. A reading made deeper than `depth` is dropped, and so is
 /// what it holds past `keep`.
 ///
 /// # Cost
@@ -336,7 +336,7 @@ pub struct Kept<'r> {
     depth: Option<Lvl>,
     named: Vec<Named<'r>>,
     nodes: Vec<Node>,
-    atoms: Vec<Draft>,
+    atoms: Vec<Draft<'r>>,
     sources: Vec<Read>,
     table: Table,
     /// For each hypothesis read, how long each list was before it.
@@ -525,14 +525,16 @@ enum Node {
 /// An atom as the checker builds it: what the format holds, with nodes in
 /// the place of readings.
 #[derive(Clone, Debug)]
-enum Draft {
-    /// A term under the binders of the hole.
-    Term { term: TermId, sort: Sort },
-    /// A rule over the readings of its arguments.
+enum Draft<'r> {
+    /// A term under the binders of the hole, as a value: it is quoted when
+    /// the certificate is written, at the depth of the hole then, so a
+    /// reading made at one depth serves a hole deeper in the same scope.
+    Term { value: Value<'r>, sort: Sort },
+    /// A rule over the readings of its arguments, with its proof as a value.
     Made {
         rule: Made,
         args: Vec<u32>,
-        proof: Option<TermId>,
+        proof: Option<Value<'r>>,
     },
     /// A product of unknowns of the table.
     Product(Vec<Unknown>),
@@ -566,10 +568,12 @@ struct Read {
 }
 
 /// What the problem of a reading was folded from.
-#[derive(Clone, Debug, Default)]
-struct Folding {
+#[derive(Clone, Debug)]
+struct Folding<'r> {
+    /// The depth the atoms are quoted at.
+    depth: Lvl,
     nodes: Vec<Node>,
-    atoms: Vec<Draft>,
+    atoms: Vec<Draft<'r>>,
     sources: Vec<Read>,
     table: Table,
     folded: Folded,
@@ -778,10 +782,10 @@ fn applied(cx: &mut Cx<'_>, head: TermId, args: &[TermId]) -> TermId {
     cx.store_mut().add(Term::App(head, range), Origin::CHECKER)
 }
 
-impl Folding {
+impl<'r> Folding<'r> {
     /// Every atom and every source written and folded, each at its own
     /// number.
-    fn folded_whole(&self, cx: &mut Cx<'_>) -> Result<Folded, CoreError> {
+    fn folded_whole(&self, cx: &mut Cx<'r>) -> Result<Folded, CoreError> {
         let place = self.renumbered_none();
         let keep_atoms = vec![true; self.atoms.len()];
         let keep_sources = vec![true; self.sources.len()];
@@ -803,7 +807,7 @@ impl Folding {
     /// with theirs, numbered by `hypothesis`.
     fn written(
         &self,
-        cx: &mut Cx<'_>,
+        cx: &mut Cx<'r>,
         keep: (&[bool], &[bool]),
         place: &[Option<u32>],
         hypothesis: &dyn Fn(u32) -> Option<u32>,
@@ -815,8 +819,8 @@ impl Folding {
                 continue;
             }
             atoms.push(match draft {
-                Draft::Term { term, sort } => Atom::Term {
-                    term: *term,
+                Draft::Term { value, sort } => Atom::Term {
+                    term: quote(cx, self.depth, value, QuoteMode::Folded)?,
                     sort: *sort,
                 },
                 Draft::Made { rule, args, proof } => {
@@ -832,10 +836,14 @@ impl Folding {
                         Made::TowardsRemainder(of) => Made::TowardsRemainder(moved(place, *of)?),
                         other => *other,
                     };
+                    let proof = match proof {
+                        Some(proof) => Some(quote(cx, self.depth, proof, QuoteMode::Folded)?),
+                        None => None,
+                    };
                     Atom::Made {
                         rule,
                         args: read,
-                        proof: *proof,
+                        proof,
                     }
                 }
                 Draft::Product(factors) => {
@@ -924,7 +932,7 @@ impl Folding {
     }
 
     /// The cut of [`Translated::refutation`].
-    fn cut<'r>(
+    fn cut(
         &self,
         cx: &mut Cx<'r>,
         certificate: &Certificate,
@@ -1483,7 +1491,7 @@ struct Translation<'a, 'r> {
     /// The readings, children first.
     nodes: Vec<Node>,
     /// The atoms as the format holds them, one for each of `named`.
-    atoms: Vec<Draft>,
+    atoms: Vec<Draft<'r>>,
     /// The unknowns of the atoms.
     table: Table,
     /// The sources so far.
@@ -1515,7 +1523,7 @@ impl<'a, 'r> Translation<'a, 'r> {
     }
 
     /// A reading that goes on from a kept one, which it takes. A reading
-    /// at another depth is not taken, and nothing past `keep` hypotheses is.
+    /// deeper than `depth` is not taken, and nothing past `keep` hypotheses is.
     fn resume(
         cx: &Cx<'r>,
         levels: &'a mut LevelGraph,
@@ -1525,7 +1533,10 @@ impl<'a, 'r> Translation<'a, 'r> {
     ) -> Translation<'a, 'r> {
         let mut run = Translation::new(cx, levels, depth);
         let mut kept = std::mem::take(kept);
-        if kept.depth != Some(depth) {
+        // Values name variables by level, so a reading made under fewer
+        // binders holds under more: what depends on the depth is quoted
+        // when the certificate is written.
+        if kept.depth.is_none_or(|kept| kept.0 > depth.0) {
             return run;
         }
         kept.truncate(keep);
@@ -1593,6 +1604,7 @@ impl<'a, 'r> Translation<'a, 'r> {
             }
         }
         let mut reading = Folding {
+            depth: self.depth,
             nodes: self.nodes,
             atoms: self.atoms,
             sources: self.sources,
@@ -1980,12 +1992,11 @@ impl<'a, 'r> Translation<'a, 'r> {
                         jobs.push(Job::Read(left));
                     }
                     Shape::Exact(left, right, fits) => {
-                        let proof = quote(cx, self.depth, &fits, QuoteMode::Folded)?;
                         jobs.push(Job::Made(
                             Made::Difference,
                             value,
                             vec![left, right],
-                            Some(proof),
+                            Some(fits),
                         ));
                         jobs.push(Job::Read(right));
                         jobs.push(Job::Read(left));
@@ -2253,7 +2264,7 @@ impl<'a, 'r> Translation<'a, 'r> {
         rule: Made,
         call: Value<'r>,
         (args, read): (Vec<Value<'r>>, Vec<u32>),
-        proof: Option<TermId>,
+        proof: Option<Value<'r>>,
     ) -> Result<u32, CoreError> {
         let quotient = match rule {
             Made::Remainder(_) => Some(Made::Quotient),
@@ -2316,7 +2327,7 @@ impl<'a, 'r> Translation<'a, 'r> {
             }
             _ => self.nat(BigUint::ZERO),
         };
-        let proof = quote(cx, self.depth, &of, QuoteMode::Folded)?;
+        let proof = of;
         let mut args = Vec::with_capacity(read.len() + 1);
         args.push(largest);
         args.extend(read);
@@ -2393,7 +2404,7 @@ impl<'a, 'r> Translation<'a, 'r> {
         call: Value<'r>,
         args: &[Value<'r>],
         read: Vec<u32>,
-        proof: Option<TermId>,
+        proof: Option<Value<'r>>,
     ) -> Result<(u32, bool), CoreError> {
         let kind = Kind::of_made(rule);
         let (at, fresh) = self.name(cx, kind, args, call)?;
@@ -2418,14 +2429,13 @@ impl<'a, 'r> Translation<'a, 'r> {
         let args = vec![value];
         let (at, fresh) = self.name(cx, kind, &args, value)?;
         if fresh {
-            let term = quote(cx, self.depth, &value, QuoteMode::Folded)?;
-            self.push_atom(Draft::Term { term, sort })?;
+            self.push_atom(Draft::Term { value, sort })?;
         }
         Ok(self.node(Node::Atom(at)))
     }
 
     /// Enters the format's side of the atom just named.
-    fn push_atom(&mut self, draft: Draft) -> Result<(), CoreError> {
+    fn push_atom(&mut self, draft: Draft<'r>) -> Result<(), CoreError> {
         let atom = match &draft {
             Draft::Term { sort, .. } => Atom::Term {
                 term: TermId::new(0),
@@ -2850,7 +2860,7 @@ enum Job<'r> {
     /// Take the readings of the arguments of this call, compared as these
     /// values, and leave the atom the rule makes of it, with the proof it
     /// takes.
-    Made(Made, Value<'r>, Vec<Value<'r>>, Option<TermId>),
+    Made(Made, Value<'r>, Vec<Value<'r>>, Option<Value<'r>>),
     /// Take the readings of these bounds of the type of this `depth` call,
     /// and leave the atom of the call.
     Depth(Value<'r>, Value<'r>, Vec<Value<'r>>),

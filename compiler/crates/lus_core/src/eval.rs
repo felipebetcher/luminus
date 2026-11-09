@@ -1697,6 +1697,38 @@ impl<'r> Cx<'r> {
         ))
     }
 
+    /// True when the definitions in force are those that were when `since`
+    /// was the innermost (no definition when it is `None`), with only
+    /// definitions of locals at or above `depth` pushed after it: what was
+    /// read of the binders below `depth` then reads the same now.
+    ///
+    /// # Cost
+    ///
+    /// One look at the place of `since`, and one at each definition after it.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::reads::Reads::reading`.
+    pub fn defs_since_are_at_or_above(&self, since: Option<DefStamp>, depth: Lvl) -> bool {
+        self.ask_defs();
+        let start = match since {
+            None => 0,
+            Some(stamp) => {
+                if self
+                    .defs
+                    .get(stamp.position() as usize)
+                    .is_none_or(|def| def.number != stamp.number())
+                {
+                    return false;
+                }
+                stamp.position() as usize + 1
+            }
+        };
+        self.defs
+            .get(start..)
+            .is_some_and(|after| after.iter().all(|def| def.level.0 >= depth.0))
+    }
+
     /// True while that very definition is still on the stack: the same number
     /// at the same place.
     ///

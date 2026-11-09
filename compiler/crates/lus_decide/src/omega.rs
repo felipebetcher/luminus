@@ -386,6 +386,17 @@ fn decide_linear(problem: &Problem, goal: &[u32], budget: u64, solved: &mut Solv
             Some(Entry::Vacant(place)) => Some(place),
             None => None,
         };
+        // The facts over the goal's own unknowns are tried alone first: a
+        // goal next to many facts that reach it only through others is
+        // refuted by its neighbours, and the whole component is searched
+        // only where they do not refute it.
+        if goals
+            && let Some(near) = near_the_goal(problem, &component, goal)
+            && let Ok(Answer::NoSolution(Some(certificate))) = search_one(problem, near, budget)
+            && check(problem, &certificate).is_ok()
+        {
+            return Decision::Proved(certificate);
+        }
         match search_one(problem, component, budget) {
             Err(why) => {
                 if goals {
@@ -511,6 +522,61 @@ impl Component {
             goals: false,
         }
     }
+}
+
+/// The part of the goal's component over the unknowns the facts of the
+/// negated goal name: the statements that name no other unknown. `None`
+/// where that is the whole component.
+fn near_the_goal(problem: &Problem, component: &Component, goal: &[u32]) -> Option<Component> {
+    let mut near: BTreeSet<Unknown> = BTreeSet::new();
+    for at in goal {
+        if let Some(fact) = problem.facts.get(*at as usize) {
+            near.extend(fact.terms.iter().map(|(unknown, _)| *unknown));
+        }
+    }
+    let within = |term: &Linear| term.terms.iter().all(|(unknown, _)| near.contains(unknown));
+    let facts: Vec<u32> = component
+        .facts
+        .iter()
+        .copied()
+        .filter(|at| problem.facts.get(*at as usize).is_some_and(within))
+        .collect();
+    let differ: Vec<u32> = component
+        .differ
+        .iter()
+        .copied()
+        .filter(|at| problem.differ.get(*at as usize).is_some_and(within))
+        .collect();
+    let guarded: Vec<u32> = component
+        .guarded
+        .iter()
+        .copied()
+        .filter(|at| {
+            problem
+                .guarded
+                .get(*at as usize)
+                .is_some_and(|guarded| within(&guarded.guard) && guarded.then.iter().all(within))
+        })
+        .collect();
+    if facts.len() == component.facts.len()
+        && differ.len() == component.differ.len()
+        && guarded.len() == component.guarded.len()
+    {
+        return None;
+    }
+    Some(Component {
+        sort: component.sort,
+        unknowns: component
+            .unknowns
+            .iter()
+            .copied()
+            .filter(|unknown| near.contains(unknown))
+            .collect(),
+        facts,
+        differ,
+        guarded,
+        goals: true,
+    })
 }
 
 /// The problem cut into the parts that share no unknown, the one that holds

@@ -2051,7 +2051,11 @@ fn decided<'r>(
             Ok(Ix(count - 1 - place))
         })
     })?;
-    if count > 0 {
+    // A goal of function type closed over no local is still written under
+    // a list of locals, an empty one, so that whoever checks it reads the
+    // binders of the function type as its parameters (`lang.md` section 3).
+    let function = matches!(force_at(cx, moved, 0)?, Value::Pi(..));
+    if count > 0 || function {
         let telescope = cx.store_mut().add_telescope(&binders);
         closed = cx.store_mut().add(
             Term::Pi(telescope, closed, PiClass::Computed),
@@ -2066,7 +2070,7 @@ fn decided<'r>(
         certificate: Some(certificate),
     });
     let head = cx.store_mut().add(Term::Decided(id), Origin::CHECKER);
-    if count == 0 {
+    if count == 0 && !function {
         return Ok(head);
     }
     let mut args = Vec::with_capacity(kept.len());

@@ -66,6 +66,9 @@ pub struct Reads<'r> {
     facts: RefCell<BTreeMap<u64, FactRead<'r>>>,
     /// The reading of the first hypotheses of the last hole.
     reading: RefCell<Option<Reading<'r>>>,
+    /// When each hypothesis of the reading a hole goes on from was read,
+    /// between [`Reads::reading`] and [`Reads::keep_reading`].
+    going_on: RefCell<Vec<When>>,
     /// The components of the problems of 3.1 that a search found to have a
     /// solution, by what they state.
     solved: RefCell<Solved>,
@@ -94,7 +97,17 @@ struct Reading<'r> {
     depth: Lvl,
     /// Each hypothesis it read, by its local and the term of its proof.
     first: Vec<(u64, TermId)>,
+    /// For each of them, when it was read: how many terms the store held,
+    /// and the innermost local definition in force.
+    when: Vec<When>,
     kept: Kept<'r>,
+}
+
+/// When a hypothesis of a reading was read.
+#[derive(Clone, Copy)]
+struct When {
+    terms: u32,
+    defs: Option<lus_core::eval::DefStamp>,
 }
 
 /// What the decision read of one hypothesis.
@@ -122,6 +135,7 @@ impl<'r> Reads<'r> {
     fn clear_but_binder_types(&self) {
         self.facts.borrow_mut().clear();
         self.reading.replace(None);
+        self.going_on.borrow_mut().clear();
         self.solved.borrow_mut().clear();
         self.decided.borrow_mut().clear();
         self.prepared.replace(None);
@@ -138,8 +152,29 @@ impl<'r> Reads<'r> {
     /// checkpoint was taken. A value kept before the checkpoint was read
     /// from solutions and globals that were there at the checkpoint and are
     /// there again as they were; its stamp says whether the nodes are.
-    pub fn go_back(&self, kept: u64) {
+    ///
+    /// The reading kept is kept too when it was kept before the checkpoint:
+    /// when the store held fewer terms than `terms`, the count the store is
+    /// taken back to. What it names was made before the checkpoint, and is
+    /// not handed out again.
+    pub fn go_back(&self, kept: u64, terms: u32) {
+        // A reading goes on from the one before it, so what was read before
+        // the checkpoint is a first part of it, cut back to.
+        let reading = self.reading.take().and_then(|mut reading| {
+            let before = reading
+                .when
+                .iter()
+                .take_while(|when| when.terms < terms)
+                .count();
+            (before > 0).then(|| {
+                reading.kept.truncate(before);
+                reading.first.truncate(before);
+                reading.when.truncate(before);
+                reading
+            })
+        });
         self.clear_but_binder_types();
+        self.reading.replace(reading);
         self.binder_types
             .borrow_mut()
             .values
@@ -245,16 +280,32 @@ impl<'r> Reads<'r> {
     /// two share at their start. A hypothesis is the same one when its
     /// local and the term of its proof are: that term is written once for
     /// the values kept with the local.
-    pub(crate) fn reading(&self, depth: Lvl, first: &[(u64, TermId)]) -> Kept<'r> {
+    ///
+    /// Unlike the other things kept, it is taken under local definitions:
+    /// a value names its variables by level, so a reading made under fewer
+    /// binders holds under more, and under the same definitions with only
+    /// definitions of later locals added.
+    pub(crate) fn reading(&self, cx: &Cx<'r>, depth: Lvl, first: &[(u64, TermId)]) -> Kept<'r> {
+        self.forget_taken_back(cx);
+        self.going_on.borrow_mut().clear();
         let Some(Reading {
             depth: at,
             first: read,
+            mut when,
             mut kept,
         }) = self.reading.take()
         else {
             return Kept::default();
         };
-        if at != depth {
+        // The definitions in force when the first of it was read are in
+        // force still, with only later locals defined since.
+        let defs = when.first().and_then(|first| first.defs);
+        if !cx.defs_since_are_at_or_above(defs, at) {
+            return Kept::default();
+        }
+        // A reading holds under more binders than it was made under
+        // (`lus_core::arith::translate::Kept`).
+        if at.0 > depth.0 {
             return Kept::default();
         }
         let shared = read
@@ -263,12 +314,32 @@ impl<'r> Reads<'r> {
             .take_while(|(one, other)| one == other)
             .count();
         kept.truncate(shared);
+        when.truncate(shared);
+        self.going_on.replace(when);
         kept
     }
 
     /// Keeps the reading of the first hypotheses of a hole for the next.
-    pub(crate) fn keep_reading(&self, depth: Lvl, mut first: Vec<(u64, TermId)>, kept: Kept<'r>) {
+    pub(crate) fn keep_reading(
+        &self,
+        cx: &Cx<'r>,
+        depth: Lvl,
+        mut first: Vec<(u64, TermId)>,
+        kept: Kept<'r>,
+    ) {
         first.truncate(kept.read());
-        self.reading.replace(Some(Reading { depth, first, kept }));
+        let mut when = std::mem::take(&mut *self.going_on.borrow_mut());
+        when.truncate(first.len());
+        let now = When {
+            terms: cx.store().term_count(),
+            defs: cx.innermost_def(),
+        };
+        when.resize(first.len(), now);
+        self.reading.replace(Some(Reading {
+            depth,
+            first,
+            when,
+            kept,
+        }));
     }
 }

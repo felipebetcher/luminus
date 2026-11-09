@@ -7284,7 +7284,10 @@ what it reads and nothing else of the scope.
   is one is its value under the type its binding declares, `let h: P = v;
   h` in the term, so whoever checks it reads `P` as the checker did and not
   the type `v` alone has. A hole whose goal and hypotheses mention no local
-  is the term alone, applied to nothing.
+  is the term alone, with the goal as it is. Where that goal is a function
+  type and the evidence a certificate, the goal is written over no local,
+  `function () -> G`, and the term stands applied to nothing: whoever
+  checks it reads the binders of `G` as parameters and not as locals.
 - **Who checks it** reads a certificate of 3.1 once, over the binders of
   the goal, the type of each hypothesis under the same binders, and the
   certificate against those. It finds the goal a type once too, over its

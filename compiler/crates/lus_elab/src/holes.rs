@@ -2408,7 +2408,9 @@ impl<'r> Decide<'_, 'r> {
         facts: &Facts<'r>,
     ) -> Result<Result<Translated<'r>, NotInFragment>, CoreError> {
         let read = read_of(scope, facts);
-        let Some(reads) = self.kept(cx).filter(|_| !self.ringed.get()) else {
+        // The reading kept is taken under local definitions too
+        // ([`crate::reads::Reads::reading`]).
+        let Some(reads) = self.reads.filter(|_| !self.ringed.get()) else {
             return self.translate_in_scope(cx, levels, scope, goal, &read);
         };
         // A hypothesis is known by its local and by the term of its proof,
@@ -2423,7 +2425,13 @@ impl<'r> Decide<'_, 'r> {
                 _ => None,
             })
             .collect();
-        let mut kept = reads.reading(scope.depth, &keys);
+        // A hole that shares no hypothesis leaves the reading kept for the
+        // next one, which may share many: the holes of the operators of a
+        // statement come between the holes of a body.
+        if keys.is_empty() {
+            return self.translate_in_scope(cx, levels, scope, goal, &read);
+        }
+        let mut kept = reads.reading(cx, scope.depth, &keys);
         let made = translate_goal(
             cx,
             levels,
@@ -2432,7 +2440,7 @@ impl<'r> Decide<'_, 'r> {
             &read,
             Some((&mut kept, keys.len())),
         );
-        reads.keep_reading(scope.depth, keys, kept);
+        reads.keep_reading(cx, scope.depth, keys, kept);
         debug_assert!(
             !self.tries.tried() || same_translation(cx, levels, scope.depth, goal, &read, &made),
             "the reading gone on from a kept one is not the reading of the hypotheses"
@@ -8886,9 +8894,22 @@ fn decided_kept<'r>(
     let mut evidence = evidence;
     let mut moved = closing.bound.iter();
     evidence.map_bound_terms(&mut |_| moved.next().copied().ok_or(CoreError::Malformed))?;
-    let id = add_decided(cx, levels, closing.goal, &closing.hypotheses, evidence);
+    // A goal of function type closed over no local is written under an
+    // empty list of locals, so that whoever checks its certificate reads the
+    // binders of the function type as parameters (`lang.md` section 3).
+    // The term is that list applied to nothing, which gives the goal.
+    let mut goal = closing.goal;
+    let mut no_local = false;
+    if closing.kept.is_empty() && matches!(evidence, Evidence::Refuted(_)) {
+        let value = eval_at(cx, &Env::empty(), goal, 0)?;
+        if matches!(lus_core::eval::force_at(cx, value, 0)?, Value::Pi(..)) {
+            goal = pi_over(cx, &[], goal);
+            no_local = true;
+        }
+    }
+    let id = add_decided(cx, levels, goal, &closing.hypotheses, evidence);
     let head = cx.store_mut().add(Term::Decided(id), Origin::CHECKER);
-    if closing.kept.is_empty() {
+    if closing.kept.is_empty() && !no_local {
         return Ok(head);
     }
     let mut args = Vec::with_capacity(closing.kept.len());
