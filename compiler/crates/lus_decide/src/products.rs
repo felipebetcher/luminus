@@ -87,8 +87,9 @@ impl Made {
 /// The problem with the facts of products after its own: for each, the two
 /// facts it is the product of, and, under the guards of each guarded fact,
 /// each of those guards times each divisor. Empty where the problem has no
-/// product of the integer sort.
-pub fn with_products(problem: &Problem) -> (Problem, Made) {
+/// product of the integer sort. Only the facts `read` marks are multiplied
+/// (`crate::omega::facts_read`).
+pub fn with_products(problem: &Problem, read: &[bool]) -> (Problem, Made) {
     let integer: Vec<&lus_term::arith::problem::Product> = problem
         .products
         .iter()
@@ -121,7 +122,13 @@ pub fn with_products(problem: &Problem) -> (Problem, Made) {
         }
     }
     // The facts in hand of the integer sort, by what names them.
+    // A fact the search does not read, which another fact or the sort
+    // states, makes no fact of products either: its products are stated by
+    // those of the fact that states it.
     let whole = |at: usize| -> Option<&Linear> {
+        if !read.get(at).copied().unwrap_or(true) {
+            return None;
+        }
         let fact = problem.facts.get(at)?;
         let strict = problem.strict.contains(&u32::try_from(at).ok()?);
         (!strict && !problem.names(fact, Sort::Rational)).then_some(fact)

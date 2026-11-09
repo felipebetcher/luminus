@@ -324,14 +324,14 @@ pub fn decide_remembering(
         return Decision::Counterexample(fixed);
     }
     // The facts of products, once (`lang.md` 3.1).
-    let (extended, made) = crate::products::with_products(problem);
+    let (extended, made) = crate::products::with_products(problem, &facts_read(problem, goal));
     if made.is_empty() {
         return Decision::Undecided(values.clone());
     }
     // The real shadow first: the facts of products mostly refute a goal
     // over the rationals already, by one sum, where the integer search
     // would split on values of large coefficients one by one.
-    let found = match real_shadow(&extended, budget) {
+    let found = match real_shadow(&extended, goal, budget) {
         Some(certificate) => Decision::Proved(certificate),
         // The round is a search with no promise: where it fails, a
         // certificate deeper than one may be among them, the goal is not
@@ -375,13 +375,17 @@ pub fn decide_remembering(
 /// elimination over the rationals finds one: a certificate over integers
 /// of one `Add` and one end. `None` where the facts have a solution over the
 /// rationals, or the elimination gives anything else.
-fn real_shadow(problem: &Problem, budget: u64) -> Option<Certificate> {
+fn real_shadow(problem: &Problem, goal: &[u32], budget: u64) -> Option<Certificate> {
     if problem.facts.is_empty() || !problem.strict.is_empty() || !problem.rational.is_empty() {
         return None;
     }
-    let facts: Vec<u32> = (0..problem.facts.len())
-        .map(|at| u32::try_from(at).unwrap_or(u32::MAX))
-        .collect();
+    // The facts of the goal's component, as the linear search reads them:
+    // a component apart from the goal had a solution before the facts of
+    // products, and the integer search reads it after them.
+    let facts: Vec<u32> = components(problem, goal)
+        .into_iter()
+        .find(|component| component.goals)?
+        .facts;
     let crate::fourier::Outcome::NoSolution(certificate) =
         crate::fourier::search(problem, &facts, &[], budget).ok()?
     else {
@@ -653,6 +657,65 @@ fn near_the_goal(problem: &Problem, component: &Component, goal: &[u32]) -> Opti
 /// The problem cut into the parts that share no unknown, the one that holds
 /// the goal first and the others by how many facts they have. A statement that
 /// names no unknown goes into the first part that can read it.
+/// Which facts of a problem a search reads: every one but those another
+/// fact or the sort already states. A fact over unknowns of the integer
+/// sort alone, each a natural number, whose constant and coefficients are
+/// all at least zero holds of every assignment; and of facts with the same
+/// unknowns and coefficients, the one with the least constant states all
+/// the others do. Any model of the facts read is one of them all, and a
+/// refutation of them is one of the problem. A fact of the goal is always
+/// read, and so is a strict one, or one over a rational.
+///
+/// Lean's `omega` keeps the same: one lower and one upper bound for each
+/// linear combination, the tightest it has met.
+///
+/// # Cost
+///
+/// One pass over the facts and one look-up in a map keyed by the terms of
+/// each: linear in the size of the facts.
+pub(crate) fn facts_read(problem: &Problem, goal: &[u32]) -> Vec<bool> {
+    let mut read = vec![true; problem.facts.len()];
+    let mut tightest: lus_term::ids::IdMap<&[(Unknown, BigInt)], usize> =
+        lus_term::ids::IdMap::default();
+    for (at, fact) in problem.facts.iter().enumerate() {
+        let index = number(at);
+        if goal.contains(&index)
+            || problem.strict.contains(&index)
+            || fact.terms.is_empty()
+            || fact
+                .terms
+                .iter()
+                .any(|(unknown, _)| problem.sort(*unknown) != Sort::Integer)
+        {
+            continue;
+        }
+        if fact.constant >= BigInt::ZERO && fact.terms.iter().all(|(_, by)| *by >= BigInt::ZERO) {
+            if let Some(slot) = read.get_mut(at) {
+                *slot = false;
+            }
+            continue;
+        }
+        match tightest.entry(fact.terms.as_slice()) {
+            std::collections::hash_map::Entry::Vacant(place) => {
+                place.insert(at);
+            }
+            std::collections::hash_map::Entry::Occupied(mut place) => {
+                let kept = *place.get();
+                let kept_constant = problem.facts.get(kept).map(|fact| &fact.constant);
+                let (weaker, stronger) = match kept_constant {
+                    Some(constant) if *constant <= fact.constant => (at, kept),
+                    _ => (kept, at),
+                };
+                place.insert(stronger);
+                if let Some(slot) = read.get_mut(weaker) {
+                    *slot = false;
+                }
+            }
+        }
+    }
+    read
+}
+
 fn components(problem: &Problem, goal: &[u32]) -> Vec<Component> {
     let mut parent: Vec<u32> = (0..problem.unknowns).collect();
     let join = |parent: &mut [u32], terms: &[&Linear]| {
@@ -666,8 +729,11 @@ fn components(problem: &Problem, goal: &[u32]) -> Vec<Component> {
             }
         }
     };
-    for fact in &problem.facts {
-        join(&mut parent, &[fact]);
+    let read = facts_read(problem, goal);
+    for (fact, read) in problem.facts.iter().zip(&read) {
+        if *read {
+            join(&mut parent, &[fact]);
+        }
     }
     for term in &problem.differ {
         join(&mut parent, &[term]);
@@ -705,6 +771,9 @@ fn components(problem: &Problem, goal: &[u32]) -> Vec<Component> {
         pick(home.unwrap_or(loose));
     };
     for (index, fact) in problem.facts.iter().enumerate() {
+        if !read.get(index).copied().unwrap_or(true) {
+            continue;
+        }
         let index = number(index);
         place(&mut parts, &mut loose, &[fact], &|part| {
             part.facts.push(index)

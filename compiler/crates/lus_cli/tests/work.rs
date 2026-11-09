@@ -177,7 +177,17 @@ fn apart(count: usize) -> String {
 }
 
 /// The most calls each statement of [`apart`] may take, at one hundred and
-/// sixty and three hundred and twenty statements. Both take about 260.
+/// sixty and three hundred and twenty statements. Both take 588, the same
+/// at both sizes. They took about 260 before 3.1 read a product of two
+/// terms: each `q` now owes that `start * { start + i }` fits, and decides
+/// it by the facts of products (`lang.md` 3.1).
+///
+/// Read so, each `q` names `start`, as the goal of each `p` does, and the
+/// facts share a component. What keeps a hole from paying for them is that
+/// the search reads no fact another fact or the sort states: each `q` holds
+/// of every natural `start`, and each `p` is weaker than `small`. Without
+/// that the real shadow ran over every fact of the body, and three hundred
+/// and twenty statements took 197 seconds.
 ///
 /// A hole reads every hypothesis in scope (`lang.md` 3.1), and what it
 /// reads of one is kept with its local: the hypothesis as the hole writes
@@ -187,7 +197,7 @@ fn apart(count: usize) -> String {
 /// statements took 1,050 calls each. Reading each type again as a problem
 /// counts no call, but it compared every atom with every other at each
 /// hole, and the same statements took two minutes where they take seconds.
-const CALLS_PER_HOLE_APART: [(usize, u64); 2] = [(160, 300), (320, 300)];
+const CALLS_PER_HOLE_APART: [(usize, u64); 2] = [(160, 650), (320, 650)];
 
 /// The facts in scope that share no atom with the goal of a hole add
 /// nothing to the work of each hole: they are read once along the body.
