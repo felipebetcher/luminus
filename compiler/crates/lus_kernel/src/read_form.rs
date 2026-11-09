@@ -12,7 +12,7 @@
 //! keeps the sorts apart: an atom stands only where a term of its own sort
 //! does, and a `Natural` reading is never below zero.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 use lus_term::arith::linear::{BigInt, Linear, Unknown};
 use lus_term::arith::problem::{Guarded, Problem};
@@ -153,6 +153,7 @@ pub fn made_head(builtins: &Builtins, rule: Made) -> Option<GlobalId> {
         Made::Modulo(_) => Known::PreludeModulo,
         Made::Towards => Known::PreludeIntegerTotalQuotient,
         Made::TowardsRemainder(_) => Known::PreludeIntegerTotalRemainder,
+        Made::Depth => Known::PreludeDepth,
     })
 }
 
@@ -171,6 +172,8 @@ pub fn made_sorts(rule: Made) -> (Sort, &'static [Sort]) {
         Made::Floored => (Integer, &[Integer, Natural]),
         Made::Modulo(_) => (Natural, &[Integer, Natural]),
         Made::Towards | Made::TowardsRemainder(_) => (Integer, &[Integer, Integer]),
+        // The arguments of a depth are as many as its bounds, and one more.
+        Made::Depth => (Natural, &[Natural]),
     }
 }
 
@@ -254,6 +257,14 @@ impl Poly {
         self.plus(&Poly::integer(by))
     }
 
+    /// The one unknown the term is, with coefficient one and no constant.
+    fn as_single(&self) -> Option<Unknown> {
+        let [(unknown, coefficient)] = self.terms.iter().collect::<Vec<_>>()[..] else {
+            return None;
+        };
+        (self.constant.is_zero() && *coefficient == Rational::one()).then_some(*unknown)
+    }
+
     /// The constant, when nothing else is left.
     pub fn as_constant(&self) -> Option<&Rational> {
         self.terms.is_empty().then_some(&self.constant)
@@ -314,7 +325,7 @@ pub struct Table {
     unknowns: u32,
     rational: BTreeSet<Unknown>,
     factors: Vec<Vec<Unknown>>,
-    monomials: HashMap<Vec<Unknown>, Unknown>,
+    monomials: lus_term::ids::IdMap<Vec<Unknown>, Unknown>,
 }
 
 impl Table {
@@ -326,13 +337,13 @@ impl Table {
     pub fn of(atoms: &[Atom]) -> Result<Table, Unread> {
         let mut table = Table::default();
         for (at, atom) in atoms.iter().enumerate() {
-            table.push(atom).map_err(|()| Unread::Atom(number(at)))?;
+            table.push(atom).ok_or(Unread::Atom(number(at)))?;
         }
         Ok(table)
     }
 
-    /// Makes room for one more atom.
-    pub fn push(&mut self, atom: &Atom) -> Result<(), ()> {
+    /// Makes room for one more atom, or `None` where it is ill formed.
+    pub fn push(&mut self, atom: &Atom) -> Option<()> {
         let first = self.unknowns;
         let (count, sort, rational) = match atom {
             Atom::Term { sort, .. } => match sort {
@@ -348,23 +359,23 @@ impl Table {
                 // A product has two factors or more, of one sort, in order,
                 // each an unknown of the table that is no product.
                 if factors.len() < 2 || factors.windows(2).any(|pair| pair[0] > pair[1]) {
-                    return Err(());
+                    return None;
                 }
                 let mut rational = None;
                 for factor in factors {
                     if factor.0 >= self.unknowns
                         || self.factors.get(factor.0 as usize).map(Vec::len) != Some(1)
                     {
-                        return Err(());
+                        return None;
                     }
                     let here = self.rational.contains(factor);
                     if rational.is_some_and(|was| was != here) {
-                        return Err(());
+                        return None;
                     }
                     rational = Some(here);
                 }
                 if self.monomials.contains_key(factors) {
-                    return Err(());
+                    return None;
                 }
                 self.monomials.insert(factors.clone(), Unknown(first));
                 self.factors.push(factors.clone());
@@ -373,8 +384,8 @@ impl Table {
                 if rational == Some(true) {
                     self.rational.insert(Unknown(first));
                 }
-                self.unknowns = first.checked_add(1).ok_or(())?;
-                return Ok(());
+                self.unknowns = first.checked_add(1)?;
+                return Some(());
             }
         };
         for offset in 0..count {
@@ -386,8 +397,8 @@ impl Table {
         }
         self.first.push(first);
         self.value_sort.push(sort);
-        self.unknowns = first.checked_add(count).ok_or(())?;
-        Ok(())
+        self.unknowns = first.checked_add(count)?;
+        Some(())
     }
 
     /// Cuts the table back to its first `atoms` atoms.
@@ -856,9 +867,43 @@ impl<'a, S: Terms> Reader<'a, S> {
                 }])
             }
             Atom::Term { .. } | Atom::Product(_) => None,
+            Atom::Made {
+                rule: Made::Depth,
+                args,
+                proof: Some(_),
+            } => {
+                // `depth(P)` is the largest of its bounds: the first argument
+                // is that largest, a chain of maxima over the others in
+                // their order, and the kernel checks that the others are
+                // the bounds of `P` (`lang.md` 3.6).
+                let (largest, bounds) = args.split_first()?;
+                let me = self.table.value(at, Sort::Natural)?;
+                let largest = self.number(*largest, Sort::Natural, at)?;
+                let mut read = Vec::with_capacity(bounds.len());
+                for bound in bounds {
+                    read.push(self.number(*bound, Sort::Natural, at)?);
+                }
+                if !self.largest_of(atoms, &largest, &read) {
+                    return None;
+                }
+                obligations.push(number(at));
+                Some(vec![
+                    Statement::Fact {
+                        term: me.minus(&largest).integral()?,
+                        strict: false,
+                    },
+                    Statement::Fact {
+                        term: largest.minus(&me).integral()?,
+                        strict: false,
+                    },
+                ])
+            }
             Atom::Made { rule, args, proof } => {
                 let (sort, wanted) = made_sorts(*rule);
-                if args.len() != wanted.len() || proof.is_some() != (*rule == Made::Difference) {
+                if *rule == Made::Depth
+                    || args.len() != wanted.len()
+                    || proof.is_some() != (*rule == Made::Difference)
+                {
                     return None;
                 }
                 let mut read = Vec::with_capacity(args.len());
@@ -976,6 +1021,55 @@ impl<'a, S: Terms> Reader<'a, S> {
                     _ => None,
                 }
             }
+        }
+    }
+
+    /// Whether `largest` is the largest of `bounds` as the reading writes
+    /// it: no bound is `0`, one is that bound, and more are the
+    /// `natural_maximum` of the largest of all but the last and the last.
+    fn largest_of(&self, atoms: &[Atom], largest: &Poly, bounds: &[Poly]) -> bool {
+        let mut largest = largest.clone();
+        let mut bounds = bounds.to_vec();
+        loop {
+            match bounds.len() {
+                0 => return largest == Poly::default(),
+                1 => return bounds.first() == Some(&largest),
+                _ => {}
+            }
+            // The largest is the unknown of a maximum of two, whose second
+            // argument is the last bound.
+            let Some(unknown) = largest.as_single() else {
+                return false;
+            };
+            let Some(at) = self
+                .table
+                .first
+                .iter()
+                .position(|first| *first == unknown.0)
+            else {
+                return false;
+            };
+            let Some(Atom::Made {
+                rule: Made::Maximum,
+                args,
+                ..
+            }) = atoms.get(at)
+            else {
+                return false;
+            };
+            let [before, last] = args.as_slice() else {
+                return false;
+            };
+            let (Some(before), Some(last)) = (
+                self.number(*before, Sort::Natural, at),
+                self.number(*last, Sort::Natural, at),
+            ) else {
+                return false;
+            };
+            if bounds.pop().as_ref() != Some(&last) {
+                return false;
+            }
+            largest = before;
         }
     }
 

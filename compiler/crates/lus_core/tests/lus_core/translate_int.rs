@@ -23,7 +23,6 @@ use lus_term::arith::problem::Guarded;
 use lus_term::arith::rational::Rational;
 use lus_term::error::CoreError;
 use lus_term::ids::{CtorId, GlobalId, Lvl, Mark, TermId, TypeConId};
-use lus_term::integer::Width;
 use lus_term::library::{Found, Known};
 
 // ---- the fixture ------------------------------------------------------------
@@ -635,12 +634,12 @@ fn a_quotient_by_a_literal_is_an_unknown_with_two_plain_facts() {
     assert_eq!(
         out.problem.facts,
         vec![
-            // `q <= 0` negated.
-            lin(-1, &[(1, 1)]),
             // `4q <= x` and `x <= 4q + 3`, what the rule of the quotient
-            // states, after every hypothesis.
+            // states where it makes `q`.
             lin(0, &[(0, 1), (1, -4)]),
             lin(3, &[(0, -1), (1, 4)]),
+            // `q <= 0` negated.
+            lin(-1, &[(1, 1)]),
         ]
     );
     assert_eq!(out.facts, vec![None, None, None]);
@@ -665,13 +664,13 @@ fn a_remainder_is_what_the_quotient_leaves_and_shares_its_unknown() {
     assert_eq!(
         out.problem.facts,
         vec![
-            // `r <= q` negated is `r - q - 1 >= 0`.
-            lin(-1, &[(1, -1), (2, 1)]),
             lin(0, &[(0, 1), (1, -4)]),
             lin(3, &[(0, -1), (1, 4)]),
             // `r = x - 4q`, as two facts.
             lin(0, &[(0, -1), (1, 4), (2, 1)]),
             lin(0, &[(0, 1), (1, -4), (2, -1)]),
+            // `r <= q` negated is `r - q - 1 >= 0`.
+            lin(-1, &[(1, -1), (2, 1)]),
         ]
     );
 }
@@ -1180,10 +1179,10 @@ fn a_quotient_rounded_down_is_a_pair_of_unknowns_with_two_plain_facts() {
     assert_eq!(
         out.problem.facts,
         vec![
-            lin(-1, &[(2, 1), (3, -1)]),
             // `4q <= x` and `x <= 4q + 3`.
             lin(0, &[(0, 1), (1, -1), (2, -4), (3, 4)]),
             lin(3, &[(0, -1), (1, 1), (2, 4), (3, -4)]),
+            lin(-1, &[(2, 1), (3, -1)]),
         ]
     );
     assert!(out.problem.guarded.is_empty());
@@ -1210,9 +1209,9 @@ fn what_a_quotient_rounded_down_leaves_is_a_nat_read_through_it() {
     );
     // `r <= 0` negated, and `r = x - 4q` as two facts, what the rule of
     // `modulo` states.
-    assert_eq!(out.problem.facts.first(), Some(&lin(-1, &[(4, 1)])));
+    assert_eq!(out.problem.facts.last(), Some(&lin(-1, &[(4, 1)])));
     assert_eq!(
-        out.problem.facts[3..],
+        out.problem.facts[2..4],
         [
             lin(0, &[(0, -1), (1, 1), (2, 4), (3, -4), (4, 1)]),
             lin(0, &[(0, 1), (1, -1), (2, -4), (3, 4), (4, -1)]),
@@ -1284,13 +1283,13 @@ fn a_quotient_by_a_literal_below_zero_has_the_other_sign_and_the_same_remainder(
         ]
     );
     assert_eq!(out.problem.guarded.len(), 2);
-    // `t <= r` negated is `t - r - 1 >= 0`, then `r = x + 4t` as two facts.
+    // `r = x + 4t` as two facts, then `t <= r` negated, `t - r - 1 >= 0`.
     assert_eq!(
         out.problem.facts,
         vec![
-            lin(-1, &[(2, 1), (3, -1), (4, -1), (5, 1)]),
             lin(0, &[(0, -1), (1, 1), (2, -4), (3, 4), (4, 1), (5, -1)]),
             lin(0, &[(0, 1), (1, -1), (2, 4), (3, -4), (4, -1), (5, 1)]),
+            lin(-1, &[(2, 1), (3, -1), (4, -1), (5, 1)]),
         ]
     );
 }

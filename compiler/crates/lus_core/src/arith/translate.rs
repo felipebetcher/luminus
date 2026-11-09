@@ -1427,6 +1427,8 @@ pub enum Kind {
     Max,
     /// The smaller of two terms: how `natural_minimum(a, b)` is read.
     Min,
+    /// A `depth(P)` whose bounds `P` gives: the largest of them.
+    Depth,
 }
 
 impl Kind {
@@ -1450,6 +1452,7 @@ impl Kind {
             Made::Modulo(_) => Kind::Modulo,
             Made::Towards => Kind::Towards,
             Made::TowardsRemainder(_) => Kind::TowardsRemainder,
+            Made::Depth => Kind::Depth,
         }
     }
 }
@@ -1574,12 +1577,9 @@ impl<'a, 'r> Translation<'a, 'r> {
         let made = self.state_built_in(cx, hypotheses)?;
         for at in 0..self.atoms.len() {
             let defines = match self.atoms.get(at) {
-                Some(
-                    Draft::Made { .. }
-                    | Draft::Term {
-                        sort: Sort::Part, ..
-                    },
-                ) => true,
+                Some(Draft::Term {
+                    sort: Sort::Part, ..
+                }) => true,
                 Some(Draft::Product(factors)) => factors
                     .first()
                     .is_some_and(|first| self.kind_of_unknown(*first) == Some(Kind::Part)),
@@ -1618,10 +1618,7 @@ impl<'a, 'r> Translation<'a, 'r> {
                     prints: [None; 2],
                 });
                 let atom = Atom::Product(factors.clone());
-                reading
-                    .table
-                    .push(&atom)
-                    .map_err(|()| CoreError::Malformed)?;
+                reading.table.push(&atom).ok_or(CoreError::Malformed)?;
                 reading.atoms.push(Draft::Product(factors));
             }
             folded = reading.folded_whole(cx)?;
@@ -1883,12 +1880,14 @@ impl<'a, 'r> Translation<'a, 'r> {
                 self.node(Node::Equal(Sort::Part, a, b))
             }
         };
-        let not = self
-            .builtins
-            .global(Known::PreludeNot)
-            .ok_or(CoreError::Malformed)?;
-        for _ in 0..read.nots {
-            node = self.node(Node::Global(not, vec![node]));
+        if read.nots > 0 {
+            let not = self
+                .builtins
+                .global(Known::PreludeNot)
+                .ok_or(CoreError::Malformed)?;
+            for _ in 0..read.nots {
+                node = self.node(Node::Global(not, vec![node]));
+            }
         }
         Ok(node)
     }
@@ -2057,15 +2056,27 @@ impl<'a, 'r> Translation<'a, 'r> {
                     }
                     // A call a rule of computation reads is read as what the
                     // rule gives, and read again (`lang.md` 1.5, 3.1).
-                    Shape::Atom(atom) => {
-                        match crate::conv::read_by_rule(cx, self.levels, self.depth, &atom)? {
-                            Some(read) => jobs.push(Job::Read(read)),
-                            None => {
-                                let node = self.atom(cx, Kind::Atom, atom, Sort::Natural)?;
-                                done.push(node);
+                    Shape::Atom(atom) => match self.depth_bounds(cx, &atom)? {
+                        // `depth(P)` is the largest bound `P` reaches, and
+                        // `0` where it reaches none (`lang.md` 3.6).
+                        Some((of, bounds)) => {
+                            jobs.push(Job::Depth(atom, of, bounds.clone()));
+                            for bound in bounds.into_iter().rev() {
+                                jobs.push(Job::Read(bound));
                             }
                         }
-                    }
+                        // A call a rule of computation reads is read as what
+                        // the rule gives, and read again (`lang.md` 1.5, 3.1).
+                        None => {
+                            match crate::conv::read_by_rule(cx, self.levels, self.depth, &atom)? {
+                                Some(read) => jobs.push(Job::Read(read)),
+                                None => {
+                                    let node = self.atom(cx, Kind::Atom, atom, Sort::Natural)?;
+                                    done.push(node);
+                                }
+                            }
+                        }
+                    },
                 },
                 Job::ReadInt(value) => match int_shape(cx, &self.builtins, &value)? {
                     IntShape::NonNeg(inner) => {
@@ -2140,9 +2151,17 @@ impl<'a, 'r> Translation<'a, 'r> {
                     done.push(node);
                 }
                 Job::Succ(count) => {
-                    let inner = pop(&mut done)?;
-                    let k = self.nat(BigUint::from(count));
-                    let node = self.call(Known::PreludeNaturalSum, vec![k, inner])?;
+                    let mut node = pop(&mut done)?;
+                    if self.builtins.global(Known::PreludeNaturalSum).is_some() {
+                        let k = self.nat(BigUint::from(count));
+                        node = self.call(Known::PreludeNaturalSum, vec![k, node])?;
+                    } else {
+                        // Without `natural_sum` the chain is written as it
+                        // stands.
+                        for _ in 0..count {
+                            node = self.ctor(Known::PreludeNaturalSuccessor, vec![node])?;
+                        }
+                    }
                     done.push(node);
                 }
                 Job::Call(known, arity) => {
@@ -2191,6 +2210,15 @@ impl<'a, 'r> Translation<'a, 'r> {
                     let left = pop(&mut done)?;
                     self.monomials(cx, (left, right), sort, call)?;
                     let node = self.call(known, vec![left, right])?;
+                    done.push(node);
+                }
+                Job::Depth(call, of, bounds) => {
+                    let at = done
+                        .len()
+                        .checked_sub(bounds.len())
+                        .ok_or(CoreError::Malformed)?;
+                    let read = done.split_off(at);
+                    let node = self.depth_atom(cx, call, of, (bounds, read))?;
                     done.push(node);
                 }
                 Job::Made(rule, call, args, proof) => {
@@ -2243,6 +2271,98 @@ impl<'a, 'r> Translation<'a, 'r> {
         };
         let (at, _) = self.name_made(cx, rule, call, &args, read, proof)?;
         Ok(self.node(Node::Atom(at)))
+    }
+
+    /// The atom of `call`, a `depth(P)` with `of` its `P`, whose bounds are
+    /// `bounds`, read as `read`: the largest of them is a chain of
+    /// `natural_maximum` over the bounds in their order, each link a made
+    /// atom, and the depth is a made atom whose arguments are that largest
+    /// and the bounds (`lang.md` 3.6).
+    fn depth_atom(
+        &mut self,
+        cx: &mut Cx<'r>,
+        call: Value<'r>,
+        of: Value<'r>,
+        (bounds, read): (Vec<Value<'r>>, Vec<u32>),
+    ) -> Result<u32, CoreError> {
+        let largest = match (bounds.split_first(), read.split_first()) {
+            (Some((first, rest)), Some((&first_read, rest_read))) => {
+                let maximum = self
+                    .builtins
+                    .global(Known::PreludeNaturalMaximum)
+                    .ok_or(CoreError::Malformed)?;
+                let (mut value, mut node) = (*first, first_read);
+                for (bound, &bound_read) in rest.iter().zip(rest_read) {
+                    let args = vec![value, *bound];
+                    let fun = crate::make::global_value(cx, maximum)?;
+                    let made = apply_at(cx, fun, cx.region().run(args.iter().copied()), 0)?;
+                    let (at, _) = self.name_made(
+                        cx,
+                        Made::Maximum,
+                        made,
+                        &args,
+                        vec![node, bound_read],
+                        None,
+                    )?;
+                    value = made;
+                    node = self.node(Node::Atom(at));
+                }
+                node
+            }
+            _ => self.nat(BigUint::ZERO),
+        };
+        let proof = quote(cx, self.depth, &of, QuoteMode::Folded)?;
+        let mut args = Vec::with_capacity(read.len() + 1);
+        args.push(largest);
+        args.extend(read);
+        let (at, _) = self.name_made(cx, Made::Depth, call, &[call], args, Some(proof))?;
+        Ok(self.node(Node::Atom(at)))
+    }
+
+    /// The bounds a `depth(P)` is the largest of, read off `P` as `lang.md`
+    /// 3.6 computes them, in the order the type gives, with `P`. `None`
+    /// where the value is no call of `depth`, and where `depth(P)` is an
+    /// atom: `P` is a part that nothing computes, or a bound is a binder
+    /// inside `P`.
+    fn depth_bounds(
+        &mut self,
+        cx: &mut Cx<'r>,
+        value: &Value<'r>,
+    ) -> Result<Option<(Value<'r>, Vec<Value<'r>>)>, CoreError> {
+        let Some(of) = crate::depth::depth_of(cx, value, 0)? else {
+            return Ok(None);
+        };
+        let none = |_: Lvl| None;
+        let locals = crate::class::Locals::Lookup(self.depth, &none);
+        // A fact on a depth is read by the hole of a depth only (`lang.md`
+        // 3.6); here `depth(P)` is computed from `P` alone.
+        let (found, _) = crate::depth::reaches(cx, self.levels, locals, &of, &[])?;
+        // A bound may stand under the fields before its own, as in a tuple
+        // type; one that names any of them is a binder inside `P`.
+        for reach in &found {
+            let inner = count(reach.under.len())?;
+            if inner == 0 {
+                continue;
+            }
+            let under = Lvl(self.depth.0.saturating_add(inner));
+            let term = quote(cx, under, &reach.bound, QuoteMode::Folded)?;
+            if variables_named(cx, term, under)?
+                .iter()
+                .any(|ix| *ix < inner)
+            {
+                return Ok(None);
+            }
+        }
+        if let [only] = found.as_slice()
+            && !only.computed
+            && self.convertible(cx, &only.ty, &of)?
+        {
+            return Ok(None);
+        }
+        Ok(Some((
+            of,
+            found.into_iter().map(|reach| reach.bound).collect(),
+        )))
     }
 
     /// The call of the quotient `rule` on `args`, as a value.
@@ -2313,8 +2433,18 @@ impl<'a, 'r> Translation<'a, 'r> {
             },
             Draft::Product(factors) => Atom::Product(factors.clone()),
         };
-        self.table.push(&atom).map_err(|()| CoreError::Malformed)?;
+        self.table.push(&atom).ok_or(CoreError::Malformed)?;
+        let made = matches!(draft, Draft::Made { .. });
         self.atoms.push(draft);
+        // What a rule says of the unknown it makes is stated where it is
+        // made, before the facts of what is being read.
+        if made {
+            let at = count(self.atoms.len() - 1)?;
+            self.sources.push(Read {
+                from: From::Defines,
+                form: SourceForm::Defines(at),
+            });
+        }
         Ok(())
     }
 
@@ -2709,6 +2839,9 @@ enum Job<'r> {
     /// values, and leave the atom the rule makes of it, with the proof it
     /// takes.
     Made(Made, Value<'r>, Vec<Value<'r>>, Option<TermId>),
+    /// Take the readings of these bounds of the type of this `depth` call,
+    /// and leave the atom of the call.
+    Depth(Value<'r>, Value<'r>, Vec<Value<'r>>),
 }
 
 /// One step of the walk over a term of type `Part`.

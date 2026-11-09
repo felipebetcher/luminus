@@ -481,7 +481,7 @@ pub fn refutes_goal<S: Terms>(
     at: Origin,
 ) -> Result<(), Refusal> {
     use crate::read_form::{fold, made_head};
-    use lus_term::arith::read::{Atom, Source};
+    use lus_term::arith::read::{Atom, Made, Source};
     let builtins = *kernel.signature.builtins();
     let Ok(folded) = fold(kernel.store, &builtins, &found.atoms, &found.sources) else {
         return Err(kernel.refuse(at, Why::Evidence));
@@ -496,8 +496,12 @@ pub fn refutes_goal<S: Terms>(
                 };
                 let before = Env::new().extend(&values);
                 let mut given = Vec::with_capacity(args.len() + 1);
-                for arg in args {
-                    given.push(eval(kernel, &before, *arg)?);
+                // `depth` takes its type alone: the arguments of the atom
+                // are what it reaches, checked below.
+                if *rule != Made::Depth {
+                    for arg in args {
+                        given.push(eval(kernel, &before, *arg)?);
+                    }
                 }
                 if let Some(proof) = proof {
                     given.push(eval(kernel, opened.env(), *proof)?);
@@ -541,36 +545,43 @@ pub fn refutes_goal<S: Terms>(
         }
     }
     // A made difference states that its second argument is at most its
-    // first: its proof says so.
+    // first: its proof says so. A depth names as its arguments, after the
+    // first, the bounds its type reaches (`lang.md` 3.6).
     let at_most = builtins.global(Known::PreludeNaturalLessOrEqual);
     for atom in &folded.obligations {
-        let (
-            Some(Atom::Made {
-                args,
-                proof: Some(proof),
-                ..
-            }),
-            Some(value),
-            Some(at_most),
-        ) = (
-            found.atoms.get(*atom as usize),
-            values.get(*atom as usize),
-            at_most,
-        )
+        let index = *atom as usize;
+        let Some(Atom::Made {
+            rule,
+            args,
+            proof: Some(proof),
+        }) = found.atoms.get(index)
         else {
             return Err(kernel.refuse(at, Why::Evidence));
         };
-        let _ = args;
-        let ValueKind::Global(_, spine, ..) = value.kind() else {
+        let before = Env::new().extend(values.get(..index).unwrap_or(&[]));
+        if *rule == Made::Depth {
+            let content = eval(kernel, opened.env(), *proof)?;
+            let bounds = depth::reaches(kernel, opened, &content, &[])?;
+            let named = args.get(1..).unwrap_or(&[]);
+            if bounds.len() != named.len() {
+                return Err(kernel.refuse(at, Why::Evidence));
+            }
+            for ((under, bound), arg) in bounds.iter().zip(named) {
+                // A bound under fields of `P` names none of them where it
+                // converts with a reading over the atoms.
+                let read = eval(kernel, &before, *arg)?;
+                if !crate::conv::conv(kernel, under.depth(), &read, bound)? {
+                    return Err(kernel.refuse(at, Why::Evidence));
+                }
+            }
+            continue;
+        }
+        let (Made::Difference, [a, b], Some(at_most)) = (rule, args.as_slice(), at_most) else {
             return Err(kernel.refuse(at, Why::Evidence));
         };
-        let [Elim::App(given)] = spine.as_slice() else {
-            return Err(kernel.refuse(at, Why::Evidence));
-        };
-        let [a, b, _] = given.as_slice() else {
-            return Err(kernel.refuse(at, Why::Evidence));
-        };
-        let owed = call(at_most, b, a);
+        let a = eval(kernel, &before, *a)?;
+        let b = eval(kernel, &before, *b)?;
+        let owed = call(at_most, &b, &a);
         typing::check(kernel, opened, *proof, &owed)?;
     }
     match crate::certificate::check(&folded.problem, &found.certificate) {

@@ -21,7 +21,7 @@
 //! what a fact in hand and the products of the problem name (`rationale.md`
 //! 3.1).
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 use lus_term::arith::certificate::{Certificate, EndAt, FactRef};
 use lus_term::arith::linear::{BigInt, Linear, Unknown};
@@ -108,7 +108,7 @@ pub fn with_products(problem: &Problem) -> (Problem, Vec<(FactRef, FactRef)>) {
     };
     let mut made: Vec<(FactRef, FactRef)> = Vec::new();
     let mut facts: Vec<Linear> = Vec::new();
-    let mut seen: HashSet<Linear> = problem.facts.iter().cloned().collect();
+    let mut seen: lus_term::ids::IdSet<Linear> = problem.facts.iter().cloned().collect();
     let mut add = |left: FactRef, right: FactRef, term: Option<Linear>| {
         let Some(term) = term else {
             return;

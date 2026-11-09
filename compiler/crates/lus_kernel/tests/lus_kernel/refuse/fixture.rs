@@ -124,12 +124,34 @@ fn translated_of<'r>(
             }
             close_body(cx, &closure, &vars, 0).ok()?
         }
-        other => other,
+        // The head as written is read first (`lang.md` 3.1): a goal that is
+        // no function type is kept as it is, not computed.
+        _ => goal,
     };
     let mut read = Vec::with_capacity(hypotheses.len());
     for term in hypotheses {
         let ty = type_of(cx, levels, &mut locals, *term).ok()?;
         read.push((*term, ty));
+    }
+    // The parameters of a goal of function type are hypotheses after those
+    // the hole holds, as the checker reads them (`lang.md` section 3). A
+    // `Not` stays whole, as the kernel opens it.
+    let not = cx.signature().builtins().global(Known::PreludeNot);
+    let is_not = |value: &CoreValue| matches!(value.applied(), Some((id, [_])) if Some(id) == not);
+    let mut conclusion = conclusion;
+    while !is_not(&conclusion)
+        && let CoreValue::Pi(closure, _) = force_at(cx, conclusion, 0).ok()?
+    {
+        let count = cx.store().telescope_len(closure.telescope);
+        let vars: Vec<CoreValue> = (0..count)
+            .map(|at| CoreValue::var(Lvl(locals.depth().0 + at)))
+            .collect();
+        let binders = open_telescope(cx, &closure, &vars, 0).ok()?;
+        for binder in binders {
+            read.push((TermId::new(0), binder.ty));
+            locals.push_bound(binder.ty);
+        }
+        conclusion = close_body(cx, &closure, &vars, 0).ok()?;
     }
     let depth = locals.depth();
     let empty = matches!(
@@ -137,12 +159,19 @@ fn translated_of<'r>(
         CoreValue::TypeCon(id, args, ..)
             if args.is_empty() && cx.signature().builtins().type_con(Known::PreludeEmpty) == Some(id)
     );
-    Some(match empty {
-        true => translate_empty(cx, levels, depth, &read).ok()?,
-        false => translate(cx, levels, depth, &conclusion, &read)
-            .ok()?
-            .ok()?,
-    })
+    // A `Not(P)` of a `P` that states nothing is decided from the
+    // hypotheses alone.
+    if !empty
+        && is_not(&conclusion)
+        && let Ok(Err(_)) = translate(cx, levels, depth, &conclusion, &read)
+    {
+        return translate_empty(cx, levels, depth, &read).ok();
+    }
+    let made = match empty {
+        true => translate_empty(cx, levels, depth, &read).map(Ok),
+        false => translate(cx, levels, depth, &conclusion, &read),
+    };
+    made.ok()?.ok()
 }
 
 /// The place of the one term a test breaks a rule with.

@@ -2566,8 +2566,7 @@ impl<'r> Decide<'_, 'r> {
                     here.depth,
                     goal,
                     (terms, &[]),
-                    &[],
-                    &bound,
+                    (&[], &bound),
                 )? {
                     Some(closing) => decided_kept(cx, levels, &closing, evidence, here.depth),
                     None => {
@@ -5801,8 +5800,7 @@ impl<'r> Decide<'_, 'r> {
                         scope.depth,
                         &goal,
                         (&terms, &[]),
-                        &[],
-                        &bound,
+                        (&[], &bound),
                     )? {
                         Some(closing) => decided_kept(cx, levels, &closing, evidence, scope.depth)?,
                         None => {
@@ -8545,8 +8543,7 @@ fn closing<'r>(
     depth: Lvl,
     goal: &Value<'r>,
     (hypotheses, read_as): (&[TermId], &[Value<'r>]),
-    given: &[Value<'r>],
-    bound: &[Value<'r>],
+    (given, bound): (&[Value<'r>], &[Value<'r>]),
 ) -> Result<Option<Closing>, CoreError> {
     // The definitions of the branches, the proofs of the scope and the types
     // of its binders are the same for every goal closed at this depth, so
@@ -8925,8 +8922,7 @@ fn decided_meta<'r>(
         scope.arity,
         &scope.written,
         hypotheses,
-        &[],
-        &bound,
+        (&[], &bound),
     )?
     else {
         return decided_value(cx, levels, closed, terms, evidence);
@@ -8951,8 +8947,7 @@ fn decided_given<'r>(
         scope.arity,
         &scope.written,
         (terms, &[]),
-        std::slice::from_ref(proof),
-        &[],
+        (std::slice::from_ref(proof), &[]),
     )?;
     let Some(mut closing) = closing else {
         let term = quote(cx, scope.depth, proof, QuoteMode::Folded)?;
@@ -9029,8 +9024,7 @@ fn decided_body<'r>(
         scope.arity,
         goal,
         (terms, &[]),
-        &[],
-        &bound,
+        (&[], &bound),
     )? {
         Some(closing) => decided_kept(cx, levels, &closing, evidence, scope.arity),
         None => {

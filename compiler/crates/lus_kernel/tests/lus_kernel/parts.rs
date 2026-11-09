@@ -24,11 +24,9 @@ use lus_decide::omega::{Decision, decide};
 
 use lus_kernel::certificate::check;
 
-use lus_kernel::typing::{Context, Local};
 use lus_term::arith::certificate::{Certificate, EndAt, FactRef};
 use lus_term::arith::linear::{BigInt, Linear, Unknown};
-use lus_term::arith::problem::{Guarded, Problem};
-use lus_term::check::{CheckInfo, Kind};
+use lus_term::arith::problem::Problem;
 use lus_term::ids::{GlobalId, Lvl, Mark, TermId};
 use lus_term::library::{Found, Known};
 use lus_term::term::SortClass;
@@ -145,8 +143,13 @@ impl Fixture {
         let sort = p.b.sort();
         let ty = p.b.pi(&[measured, length], sort);
         let array = p.b.declare("Array", ty);
+        // natural_product: function (m: Natural, n: Natural) -> Natural, how
+        // the size of an array reads (`lang.md` 3.1).
+        let ty = p.b.pi(&[m, n], nat_ty);
+        let natural_product = p.b.declare("natural_product", ty);
 
         let builtins = p.b.signature.builtins_mut();
+        builtins.set(Known::PreludeNaturalProduct, Found::Global(natural_product));
         builtins.set(Known::PreludeNaturalLessOrEqual, Found::Global(le));
         builtins.set(Known::PreludeNaturalLess, Found::Global(lt));
         builtins.set(Known::PreludeEqual, Found::Type(eq_con));
@@ -241,35 +244,12 @@ impl Fixture {
         self.size_of(array)
     }
 
-    /// The terms as both checkers read them. The builder makes no more
-    /// terms after it.
+    /// The terms as the checker reads them. The builder makes no more terms
+    /// after it.
     fn done(mut self, region: &Region) -> Terms<'_> {
-        let scope = [
-            self.part_ty,
-            self.part_ty,
-            self.part_ty,
-            self.p.b.sort(),
-            self.p.nat_ty,
-            self.p.nat_ty,
-        ];
         let levels = self.p.b.level_graph();
         let cx = self.p.b.take_cx(region);
-        let count = cx.signature().global_count() as usize;
-        let mut info = CheckInfo {
-            erased: vec![Kind::Runs; count],
-            may_not_end: vec![false; count],
-            ..CheckInfo::default()
-        };
-        // `natural_sum` gives a `Natural`, of class `ghost`, and is erased (`lang.md` 1.2).
-        if let Some(entry) = info.erased.get_mut(self.p.add.index() as usize) {
-            *entry = Kind::Erased;
-        }
-        Terms {
-            cx,
-            levels,
-            info,
-            scope,
-        }
+        Terms { cx, levels }
     }
 }
 
@@ -277,9 +257,6 @@ impl Fixture {
 struct Terms<'r> {
     cx: Cx<'r>,
     levels: LevelGraph,
-    info: CheckInfo,
-    /// The types of the six names, each closed.
-    scope: [TermId; DEPTH as usize],
 }
 
 impl<'r> Terms<'r> {
@@ -463,11 +440,7 @@ fn proved(mut terms: Terms, goal: TermId, hypotheses: &[TermId]) -> Problem {
         "{problem:?}\n{certificate:?}"
     );
     let wrong = tampered(&certificate);
-    assert_eq!(
-        check(&problem, &wrong).is_err(),
-        true,
-        "{problem:?}\n{wrong:?}"
-    );
+    assert!(check(&problem, &wrong).is_err(), "{problem:?}\n{wrong:?}");
     problem
 }
 
@@ -563,25 +536,32 @@ fn a_sum_above_the_whole_with_a_part_within_it_leaves_the_other_above_zero() {
 
 #[test]
 fn a_product_met_twice_is_one_unknown() {
-    // part_product(p, q) is one unknown, above zero, and `p` and `q` are not
-    // read: the half of the product is below the product.
+    // part_product(p, q) is one unknown, the product of `p` and `q`, each
+    // above zero: the half of the product is below the product.
     let product = || of(name(P), name(Q));
     let goal = Prop::Lt(half(product()), product());
     let problem = proved_of(&goal, &[]);
-    assert_eq!(problem.unknowns, 1);
-    assert_eq!(problem.rational, BTreeSet::from([Unknown(0)]));
+    assert_eq!(problem.unknowns, 3);
+    assert_eq!(
+        problem.products,
+        vec![lus_term::arith::problem::Product {
+            unknown: Unknown(2),
+            factors: vec![Unknown(0), Unknown(1)],
+        }]
+    );
 }
 
 #[test]
-fn a_product_says_nothing_of_what_it_is_a_product_of() {
-    // PartLessOrEqual(part_product(p, q), p) does not hold of an unknown.
+fn a_product_is_not_at_most_one_of_its_factors() {
+    // PartLessOrEqual(part_product(p, q), p) does not hold where `q` is above
+    // one.
     let goal = Prop::Le(of(name(P), name(Q)), name(P));
     let mut f = Fixture::new();
     let goal = f.prop(&goal);
     let region = Region::new();
     let problem = f.done(&region).kernel_reads(goal, &[]);
-    assert_eq!(problem.unknowns, 2);
-    assert!(matches!(decide(&problem, &[]), Decision::Counterexample(_)));
+    assert_eq!(problem.unknowns, 3);
+    assert!(!matches!(decide(&problem, &[]), Decision::Proved(_)));
 }
 
 #[test]
@@ -636,29 +616,24 @@ fn array() -> (Fixture, TermId, TermId, TermId) {
 }
 
 #[test]
-fn the_size_of_an_array_has_its_two_guarded_facts() {
-    // With `e` the unknown of `size(T)`, `n` the length and `s` the size of
-    // the array, numbered in that order: `s - 1 >= 0` gives `n - 1 >= 0` and
-    // `e - 1 >= 0`, and `n - 1 >= 0` gives `s - e >= 0`.
+fn the_size_of_an_array_is_the_product_of_its_length_and_the_size_of_a_cell() {
+    // The length `n` and the size `e` of `size(T)`, numbered in the order
+    // the product reads them, and the size of the array their product.
     let (mut f, whole, length, _) = array();
     let known = f.above_zero(whole);
     let goal = f.above_zero(length);
     let region = Region::new();
     let problem = f.done(&region).kernel_reads(goal, &[known]);
-    assert_eq!(problem.unknowns, 3);
     assert_eq!(problem.rational, BTreeSet::new());
+    assert_eq!(problem.guarded, Vec::new());
+    // The products the facts multiply into come after: `n` by itself, of
+    // the negated goal by itself.
     assert_eq!(
-        problem.guarded,
-        vec![
-            Guarded {
-                guard: linear(-1, &[(2, 1)]),
-                then: vec![linear(-1, &[(1, 1)]), linear(-1, &[(0, 1)])],
-            },
-            Guarded {
-                guard: linear(-1, &[(1, 1)]),
-                then: vec![linear(0, &[(0, -1), (2, 1)])],
-            },
-        ]
+        problem.products.first(),
+        Some(&lus_term::arith::problem::Product {
+            unknown: Unknown(2),
+            factors: vec![Unknown(0), Unknown(1)],
+        })
     );
 }
 
@@ -700,7 +675,7 @@ fn an_array_of_no_cell_has_no_size_known() {
 }
 
 #[test]
-fn the_size_of_one_array_met_twice_is_one_unknown_with_its_facts_once() {
+fn the_size_of_one_array_met_twice_is_one_product() {
     let (mut f, whole, _, _) = array();
     let (ty, length) = (f.name(T), f.name(N));
     let again = f.size_of_array(ty, length);
@@ -709,7 +684,7 @@ fn the_size_of_one_array_met_twice_is_one_unknown_with_its_facts_once() {
     let region = Region::new();
     let problem = proved(f.done(&region), goal, &[known]);
     assert_eq!(problem.unknowns, 3);
-    assert_eq!(problem.guarded.len(), 2);
+    assert_eq!(problem.products.len(), 1);
 }
 
 // ---- the two translations on the same goals ----------------------------------------

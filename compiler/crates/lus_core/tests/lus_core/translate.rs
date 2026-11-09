@@ -888,17 +888,17 @@ fn half_is_an_unknown_with_two_plain_facts() {
     assert_eq!(
         out.problem.facts,
         vec![
+            // `t - 2h >= 0` and `2h + 1 - t >= 0`, which is `2h <= t <= 2h + 1`,
+            // what the rule of `half` states where it makes `h`.
+            lin(0, &[(0, 1), (1, -2)]),
+            lin(1, &[(0, -1), (1, 2)]),
             // The negated goal.
             lin(-1, &[(1, 1)]),
             bound(0),
-            // `t - 2h >= 0` and `2h + 1 - t >= 0`, which is `2h <= t <= 2h + 1`,
-            // what the rule of `half` states, after every hypothesis.
-            lin(0, &[(0, 1), (1, -2)]),
-            lin(1, &[(0, -1), (1, 2)]),
         ]
     );
     // The two facts of `half` hold whatever the hypotheses are.
-    assert_eq!(out.facts, vec![None, Some(0), None, None]);
+    assert_eq!(out.facts, vec![None, None, None, Some(0)]);
     assert!(out.problem.guarded.is_empty());
 }
 
@@ -1196,6 +1196,9 @@ fn the_hole_of_a_binary_search_reads_as_a_reader_would_write_it() {
             // natural(mid) = natural(lower) + natural(h), as two facts
             lin(0, &[(0, -1), (2, 1), (3, -1)]),
             lin(0, &[(0, 1), (2, -1), (3, 1)]),
+            // what half(natural(diff)) means, where it is made
+            lin(0, &[(4, 1), (5, -2)]),
+            lin(1, &[(4, -1), (5, 2)]),
             // natural(h) = half(natural(diff)), as two facts
             lin(0, &[(3, 1), (5, -1)]),
             lin(0, &[(3, -1), (5, 1)]),
@@ -1210,9 +1213,6 @@ fn the_hole_of_a_binary_search_reads_as_a_reader_would_write_it() {
             bound(2),
             bound(3),
             bound(4),
-            // what half(natural(diff)) means, stated by its rule last
-            lin(0, &[(4, 1), (5, -2)]),
-            lin(1, &[(4, -1), (5, 2)]),
         ]
     );
     assert_eq!(
@@ -1221,6 +1221,8 @@ fn the_hole_of_a_binary_search_reads_as_a_reader_would_write_it() {
             Some(0),
             Some(1),
             Some(1),
+            None,
+            None,
             Some(2),
             Some(2),
             Some(3),
@@ -1231,8 +1233,6 @@ fn the_hole_of_a_binary_search_reads_as_a_reader_would_write_it() {
             Some(6),
             Some(7),
             Some(8),
-            None,
-            None,
         ]
     );
     assert!(out.problem.differ.is_empty());

@@ -62,8 +62,9 @@ pub enum Atom {
         rule: Made,
         /// The readings of the arguments the rule reads.
         args: Vec<TermId>,
-        /// The proof the call takes after them, under the binders of the
-        /// decided term: the `fits` of `natural_difference`.
+        /// The term the call takes after them, under the binders of the
+        /// decided term: the `fits` of `natural_difference`, and the `P` of
+        /// a `depth(P)`.
         proof: Option<TermId>,
     },
     /// The product of these unknowns, each named as often as it is a
@@ -104,6 +105,10 @@ pub enum Made {
     /// `integer_total_quotient(x, k)` by a literal `k` that is not zero: an
     /// integer, two guarded facts.
     Towards,
+    /// `depth(P)`, the largest bound `P` reaches (`lang.md` 3.6): its first
+    /// argument is the reading of the largest of the others, the bounds in
+    /// the order the judgment gives them, and its proof is `P`.
+    Depth,
     /// `integer_total_remainder(x, k)` by a literal `k` that is not zero: an
     /// integer, `x - n*q` with `n` the distance of `k` from zero. The atom of
     /// this number is the `integer_total_quotient` of the same `x` by a
@@ -205,5 +210,5 @@ lus_image::image_struct!(Refutation {
 });
 lus_image::image_enum!(Sort { 0 = Natural, 1 = Integer, 2 = Part });
 lus_image::image_enum!(Atom { 0 = Term { term, sort }, 1 = Made { rule, args, proof }, 2 = Product(a0) });
-lus_image::image_enum!(Made { 0 = Difference, 1 = Truncated, 2 = Half, 3 = Minimum, 4 = Maximum, 5 = Quotient, 6 = Remainder(a0), 7 = Floored, 8 = Modulo(a0), 9 = Towards, 10 = TowardsRemainder(a0) });
+lus_image::image_enum!(Made { 0 = Difference, 1 = Truncated, 2 = Half, 3 = Minimum, 4 = Maximum, 5 = Quotient, 6 = Remainder(a0), 7 = Floored, 8 = Modulo(a0), 9 = Towards, 10 = TowardsRemainder(a0), 11 = Depth });
 lus_image::image_enum!(Source { 0 = Hypothesis { at, read }, 1 = Guarded { at, guards, result }, 2 = Goal { read }, 3 = Defines { atom } });
