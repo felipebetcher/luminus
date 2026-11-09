@@ -686,7 +686,10 @@ reads, with one general checker (`lus_kernel::tables`).
   refuses more. These are the positive parameters of a type former and the
   polarity of a definition that calls itself and gives a type (rule 9 of
   `lang.md` 2.4), which the checker writes when it checks the definition's
-  own group (`positivity::fill_polarity`).
+  own group (`positivity::fill_polarity`), and the polarity of each local
+  function that gives a type (`FixCertificates::polarity`), read with the
+  values it was made with as variables; the kernel checks a local
+  function's table the first time a walk reads it.
 - **The positions a recursion decreases on** (`lang.md` 2.8), a list for
   each member of a cycle (`Certificates::decreasing`) and for each local
   function or loop (`FixCertificates::decreasing`), in lexicographic order.

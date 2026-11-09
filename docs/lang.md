@@ -2280,10 +2280,9 @@ which. `Self` may stand in its branches when all of these hold:
 - None occurs in the type of the `match`, nor in the hypotheses of its
   branches.
 - Each branch, and the catch-all, is strictly positive by the rules of this
-  section, a `match` in it by this one. A call of a definition at the top
-  level met inside its own body is read as below. A `match` that one of
-  its own branches reaches again, through a local function that calls
-  itself, is refused.
+  section, a `match` in it by this one. A call of a definition that calls
+  itself, at the top level or local, met inside its own body is read as
+  below.
 
 ```lus
 (Pointer) = std.memory;
@@ -2302,11 +2301,13 @@ does not reduce and holds an occurrence is refused, since nothing says where
 the occurrence stands: a variable applied, `F(Self(F))` with `F` a parameter,
 and an opaque definition applied.
 
-**Through a definition that calls itself.** A call of a definition at the
-top level is opened, and its body read by these rules. A call of it met
-inside that body, `Tuple(m, T)` in the body of `Tuple`, is not opened
-again: it is read by the parameters the definition uses positively, as a
-call of a `type` is. An argument for a parameter it uses positively is
+**Through a definition that calls itself.** A call of a definition, at the
+top level or local, is opened, and its body read by these rules. A call of
+it met inside that body, `Tuple(m, T)` in the body of `Tuple`, is not
+opened again: it is read by the parameters the definition uses positively,
+as a call of a `type` is. A local function is read with the values it was
+made with as variables, so which parameters it uses positively is one
+answer wherever it is made. An argument for a parameter it uses positively is
 checked by the rules of this section; every other argument holds nothing
 being defined, read as the scrutinee of a stuck `match` is (above). The
 definition uses a parameter positively where its body, read with each
