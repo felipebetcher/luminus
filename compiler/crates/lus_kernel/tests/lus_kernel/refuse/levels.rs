@@ -85,7 +85,8 @@ fn polymorphic(fx: &mut Fx) -> (GlobalId, LevelId, LevelId) {
     let context = fx.b.signature.add_context(LevelContext {
         levels: vec![k, l],
         edges: vec![(l, k, 1)],
-        variance: vec![Variance::Irrelevant; 2],
+        within: vec![(l, k, 1)],
+        variance: vec![Variance::Covariant; 2],
         ..LevelContext::default()
     });
     fx.b.signature.set_context(t, context);
@@ -100,19 +101,23 @@ fn at_instance(fx: &mut Fx, global: GlobalId, levels: &[LevelId]) -> TermId {
 }
 
 /// `W: T = T;`: `T` unfolds to `Type@l`, and `T` is a value of `Type@k`, so
-/// the body asks `k <= l` against `l < k`. At own levels that is a cycle; at
-/// two instances, `W: T.{k1, l1} = T.{k2, l2}`, it asks `k2 <= l1` only.
+/// the body asks `k <= l` against `l < k`. At one instance for both
+/// mentions, `W: T.{k1, l1} = T.{k1, l1}`, that is a cycle; at two
+/// instances, `W: T.{k1, l1} = T.{k2, l2}`, it asks `k2 <= l1` only.
 fn a_value_of_itself(instances: bool) -> Case {
     let mut fx = Fx::new();
     let (t, _, _) = polymorphic(&mut fx);
+    let levels: Vec<LevelId> = (0..4).map(|_| fx.b.level()).collect();
     let (ty, body) = if instances {
-        let levels: Vec<LevelId> = (0..4).map(|_| fx.b.level()).collect();
         (
             at_instance(&mut fx, t, &levels[..2]),
             at_instance(&mut fx, t, &levels[2..]),
         )
     } else {
-        (fx.b.global(t), fx.b.global(t))
+        (
+            at_instance(&mut fx, t, &levels[..2]),
+            at_instance(&mut fx, t, &levels[..2]),
+        )
     };
     let body = fx.here(body);
     let w = fx.define("W", ty, body, true);
@@ -126,7 +131,7 @@ fn a_definition_at_two_instances_is_a_value_of_itself() {
 }
 
 #[test]
-fn a_definition_at_its_own_levels_is_no_value_of_itself() {
+fn a_definition_at_one_instance_is_no_value_of_itself() {
     a_value_of_itself(false).refused_for(Why::Universe);
 }
 
@@ -143,16 +148,21 @@ enum Places {
 /// `U: Type@m = T.{k2, l2};`. The kernel reads the places of an instance off
 /// the checker's scheme and takes each as an own level of its own reading
 /// of the scheme: a level an earlier global names was made in an earlier
-/// statement, and a global with no scheme takes no instance.
+/// statement, so `O`, which names it outside the context that claims it,
+/// is refused; and a global with no scheme takes no instance.
 fn an_instance(places: Places) -> Case {
     let mut fx = Fx::new();
     let earlier = fx.b.level();
-    if matches!(places, Places::Earlier) {
-        let above = fx.b.level();
-        let ty = fx.sort_at(above);
-        let body = fx.sort_at(earlier);
-        let _ = fx.define("O", ty, body, true);
-    }
+    let named_earlier = match places {
+        Places::Earlier => {
+            let above = fx.b.level();
+            let ty = fx.sort_at(above);
+            let body = fx.sort_at(earlier);
+            let body = fx.here(body);
+            Some(fx.define("O", ty, body, true))
+        }
+        _ => None,
+    };
     let (t, k, l) = polymorphic(&mut fx);
     match places {
         Places::Own => {}
@@ -163,7 +173,8 @@ fn an_instance(places: Places) -> Case {
             let context = fx.b.signature.add_context(LevelContext {
                 levels: vec![earlier, k],
                 edges: vec![(earlier, k, 1)],
-                variance: vec![Variance::Irrelevant; 2],
+                within: vec![(earlier, k, 1)],
+                variance: vec![Variance::Covariant; 2],
                 ..LevelContext::default()
             });
             fx.b.signature.set_context(named, context);
@@ -171,10 +182,10 @@ fn an_instance(places: Places) -> Case {
             let m = fx.b.level();
             let ty = fx.sort_at(m);
             let body = at_instance(&mut fx, named, &levels);
-            let body = fx.here(body);
-            let u = fx.define("U", ty, body, true);
+            let _ = fx.define("U", ty, body, true);
             let info = fx.info();
-            return fx.case(info, u);
+            let o = named_earlier.unwrap_or(named);
+            return fx.case(info, o);
         }
         Places::NoScheme => {
             let _ = (k, l);
@@ -205,7 +216,7 @@ fn an_instance_of_own_levels_passes() {
 }
 
 #[test]
-fn an_instance_of_a_level_an_earlier_global_names_is_refused() {
+fn a_level_an_earlier_global_names_is_no_own_level_of_a_later_scheme() {
     an_instance(Places::Earlier).refused(Why::Instance);
 }
 

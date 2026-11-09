@@ -1134,12 +1134,16 @@ fn check_context<S: Terms>(
 /// lowest one, and every constraint its check needed, read through the
 /// nodes no term names, is one the context declares, with those of the
 /// program. That covers the instance of each mention: its constraints are
-/// among those the check needed.
+/// among those the check needed. A global with no context stands at levels
+/// of the program: what its check needed between them joins the
+/// constraints of the program, which must stay without a cycle that goes
+/// up a level, as a monomorphic universe constraint does in Coq.
 ///
 /// # Errors
 ///
 /// `Why::Universe` where the check needed a cycle that goes up a level, or
-/// the context has one; `Why::Instance` where a level belongs to another
+/// the context has one, or a global with no context closes one in the
+/// program; `Why::Instance` where a level belongs to another
 /// context or a constraint is not declared.
 ///
 /// # Cost
@@ -1264,6 +1268,7 @@ pub fn check_global<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Resul
         }
     };
     let mut missing = 0usize;
+    let mut monomorphic: Vec<((LevelId, LevelId, u32), Origin)> = Vec::new();
     for (from, to, steps, first) in needed {
         let refuse = |why: Why| Refusal {
             origin: first.origin,
@@ -1290,6 +1295,20 @@ pub fn check_global<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Resul
         if entailed {
             continue;
         }
+        // A global with no context is at the levels of the program: what
+        // its check needs holds for the whole program (`lang.md` 1.4).
+        if context.is_none()
+            && let Ok((lower, upper)) = points
+        {
+            let at = |point: Point2| match point {
+                Point2::Lowest => lowest,
+                Point2::At(level) => Some(level),
+            };
+            if let (Some(lower), Some(upper)) = (at(lower), at(upper)) {
+                monomorphic.push(((lower, upper, steps), first.origin));
+                continue;
+            }
+        }
         if counting {
             missing += 1;
             let name = kernel.signature.global(id).map(|decl| decl.name.clone());
@@ -1314,6 +1333,18 @@ pub fn check_global<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Resul
         });
     }
     let _ = missing;
+    // The refusal stands at the step that closes a cycle.
+    for (edge, origin) in monomorphic {
+        kernel.levels.program.push(edge);
+        let lowest = kernel.levels.lowest;
+        if !Hypotheses::of(&kernel.levels.program, lowest).consistent() {
+            return Err(Refusal {
+                origin,
+                global: id,
+                why: Why::Universe,
+            });
+        }
+    }
     Ok(())
 }
 
