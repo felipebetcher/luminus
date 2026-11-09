@@ -21,9 +21,9 @@ use lus_core::region::Region;
 use lus_core::testing::Prelude;
 use lus_core::value::{Env as CoreEnv, Value as CoreValue};
 use lus_decide::omega::{Decision, decide};
-use lus_kernel::Kernel;
-use lus_kernel::arith::{Checked, check_certificate, problem_of};
-use lus_kernel::eval::eval;
+
+use lus_kernel::certificate::check;
+
 use lus_kernel::typing::{Context, Local};
 use lus_term::arith::certificate::{Certificate, EndAt, FactRef};
 use lus_term::arith::linear::{BigInt, Linear, Unknown};
@@ -283,27 +283,11 @@ struct Terms<'r> {
 }
 
 impl<'r> Terms<'r> {
-    /// The problem the kernel makes of a goal under its hypotheses.
-    fn kernel_reads(&self, goal: TermId, hypotheses: &[TermId]) -> Problem {
-        let mut kernel = Kernel::new(self.cx.store(), self.cx.signature(), &self.info);
-        let mut cx = Context::new();
-        for ty in self.scope {
-            let ty = eval(&mut kernel, cx.env(), ty).unwrap_or_else(|no| panic!("{no:?}"));
-            cx = cx.push(Local {
-                ty,
-                definition: None,
-            });
-        }
-        let goal = eval(&mut kernel, cx.env(), goal).unwrap_or_else(|no| panic!("{no:?}"));
-        let hypotheses: Vec<_> = hypotheses
-            .iter()
-            .map(|ty| eval(&mut kernel, cx.env(), *ty).unwrap_or_else(|no| panic!("{no:?}")))
-            .collect();
-        match problem_of(&mut kernel, &cx, &goal, &hypotheses) {
-            Ok(Some(problem)) => problem,
-            Ok(None) => panic!("the kernel does not read the goal as arithmetic"),
-            Err(refusal) => panic!("the kernel refuses the goal: {refusal:?}"),
-        }
+    /// The problem a goal under its hypotheses reads as: the fold of the
+    /// checker's reading, which is what the kernel checks a certificate
+    /// against (`compiler.md` 3.5).
+    fn kernel_reads(&mut self, goal: TermId, hypotheses: &[TermId]) -> Problem {
+        self.checker_reads(goal, hypotheses).problem
     }
 
     /// The problem the checker makes of the same goal.
@@ -392,6 +376,7 @@ fn found(problem: &Problem) -> Certificate {
     match decide(problem, &[]) {
         Decision::Proved(certificate) => certificate,
         Decision::Counterexample(values) => panic!("{problem:?} is solved by {values:?}"),
+        Decision::Undecided(values) => panic!("not decided: {values:?}"),
         Decision::Fault(why) => panic!("the procedure failed on {problem:?}: {why}"),
     }
 }
@@ -412,6 +397,11 @@ fn tampered(certificate: &Certificate) -> Certificate {
         Certificate::Divide { fact, by, then } => Certificate::Divide {
             fact: *fact,
             by: by.clone(),
+            then: Box::new(tampered(then)),
+        },
+        Certificate::Multiply { left, right, then } => Certificate::Multiply {
+            left: *left,
+            right: *right,
             then: Box::new(tampered(then)),
         },
         Certificate::Split {
@@ -464,18 +454,18 @@ fn tampered(certificate: &Certificate) -> Certificate {
 /// The kernel reads the goal, the procedure refutes the problem it made, and
 /// the kernel takes the certificate and refuses the tampered one. Gives the
 /// problem back.
-fn proved(terms: &Terms, goal: TermId, hypotheses: &[TermId]) -> Problem {
+fn proved(mut terms: Terms, goal: TermId, hypotheses: &[TermId]) -> Problem {
     let problem = terms.kernel_reads(goal, hypotheses);
     let certificate = found(&problem);
     assert_eq!(
-        check_certificate(&problem, &certificate),
-        Checked::Refuted,
+        check(&problem, &certificate),
+        Ok(()),
         "{problem:?}\n{certificate:?}"
     );
     let wrong = tampered(&certificate);
     assert_eq!(
-        check_certificate(&problem, &wrong),
-        Checked::Wrong,
+        check(&problem, &wrong).is_err(),
+        true,
         "{problem:?}\n{wrong:?}"
     );
     problem
@@ -487,7 +477,7 @@ fn proved_of(goal: &Prop, hypotheses: &[Prop]) -> Problem {
     let goal = f.prop(goal);
     let hypotheses: Vec<TermId> = hypotheses.iter().map(|prop| f.prop(prop)).collect();
     let region = Region::new();
-    proved(&f.done(&region), goal, &hypotheses)
+    proved(f.done(&region), goal, &hypotheses)
 }
 
 fn linear(constant: i64, terms: &[(u32, i64)]) -> Linear {
@@ -517,6 +507,7 @@ fn two_halves_are_the_whole() {
             strict: BTreeSet::from([0]),
             differ: vec![linear(0, &[])],
             guarded: Vec::new(),
+            products: Vec::new(),
         }
     );
 }
@@ -677,7 +668,7 @@ fn an_array_with_a_size_has_a_length_above_zero() {
     let known = f.above_zero(whole);
     let goal = f.above_zero(length);
     let region = Region::new();
-    proved(&f.done(&region), goal, &[known]);
+    proved(f.done(&region), goal, &[known]);
 }
 
 #[test]
@@ -686,7 +677,7 @@ fn an_array_with_a_size_has_cells_with_a_size() {
     let known = f.above_zero(whole);
     let goal = f.above_zero(cell);
     let region = Region::new();
-    proved(&f.done(&region), goal, &[known]);
+    proved(f.done(&region), goal, &[known]);
 }
 
 #[test]
@@ -695,7 +686,7 @@ fn an_array_of_cells_with_a_size_and_a_length_above_zero_has_a_size() {
     let known = [f.above_zero(length), f.above_zero(cell)];
     let goal = f.above_zero(whole);
     let region = Region::new();
-    proved(&f.done(&region), goal, &known);
+    proved(f.done(&region), goal, &known);
 }
 
 #[test]
@@ -716,33 +707,9 @@ fn the_size_of_one_array_met_twice_is_one_unknown_with_its_facts_once() {
     let known = f.above_zero(whole);
     let goal = f.above_zero(again);
     let region = Region::new();
-    let problem = proved(&f.done(&region), goal, &[known]);
+    let problem = proved(f.done(&region), goal, &[known]);
     assert_eq!(problem.unknowns, 3);
     assert_eq!(problem.guarded.len(), 2);
-}
-
-#[test]
-fn the_two_translations_make_the_same_problem_of_the_size_of_an_array() {
-    let (mut f, whole, length, cell) = array();
-    let (ty, other) = (f.name(T), f.name(N + 1));
-    // An array of arrays: the size of the inner one is read first.
-    let inner = f.p.call(f.array, &[ty, other]);
-    let nested = f.size_of_array(inner, length);
-    let facts = [
-        f.above_zero(whole),
-        f.above_zero(length),
-        f.above_zero(cell),
-        f.above_zero(nested),
-    ];
-    let region = Region::new();
-    let mut terms = f.done(&region);
-    for goal in facts {
-        for known in facts {
-            let translated = terms.checker_reads(goal, &[known]);
-            let problem = terms.kernel_reads(goal, &[known]);
-            assert_eq!(problem, translated.problem);
-        }
-    }
 }
 
 // ---- the two translations on the same goals ----------------------------------------
@@ -864,8 +831,8 @@ fn every_certificate_found_for_the_checkers_problem_refutes_the_kernels_problem(
             Decision::Proved(certificate) => {
                 let problem = terms.kernel_reads(*goal_term, hypothesis_terms);
                 assert_eq!(
-                    check_certificate(&problem, &certificate),
-                    Checked::Refuted,
+                    check(&problem, &certificate),
+                    Ok(()),
                     "the two number a goal differently.\n\
                      the goal: {goal:?}\nunder: {hypotheses:?}\n\
                      the checker's problem: {:?}\nthe kernel's problem: {problem:?}\n\
@@ -875,30 +842,11 @@ fn every_certificate_found_for_the_checkers_problem_refutes_the_kernels_problem(
                 proved += 1;
             }
             Decision::Counterexample(_) => solved += 1,
+            Decision::Undecided(values) => panic!("not decided: {values:?}"),
             Decision::Fault(why) => panic!("the procedure failed on {goal:?}: {why}"),
         }
     }
     println!("{proved} certificates accepted, {solved} goals with a counterexample");
     assert!(proved >= CERTIFICATES, "only {proved} goals were proved");
     assert!(solved > 0);
-}
-
-#[test]
-fn the_two_translations_make_the_same_problem_of_a_goal_over_parts() {
-    let region = Region::new();
-    let (mut terms, goals) = goals(&region);
-    for Goal {
-        goal,
-        hypotheses,
-        goal_term,
-        hypothesis_terms,
-    } in &goals
-    {
-        let translated = terms.checker_reads(*goal_term, hypothesis_terms);
-        let problem = terms.kernel_reads(*goal_term, hypothesis_terms);
-        assert_eq!(
-            problem, translated.problem,
-            "the two number a goal differently.\nthe goal: {goal:?}\nunder: {hypotheses:?}"
-        );
-    }
 }

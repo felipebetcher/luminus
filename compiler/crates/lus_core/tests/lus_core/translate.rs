@@ -174,6 +174,12 @@ impl Fixture {
         let ty = p.b.pi(&[one, other], sort);
         let part_lt = p.b.declare("PartLess", ty);
 
+        // extern natural_product: function (a: Natural, b: Natural) -> Natural;
+        let a = p.b.binder(Mark::Many, "a", nat_ty);
+        let b = p.b.binder(Mark::Many, "b", nat_ty);
+        let ty = p.b.pi(&[a, b], nat_ty);
+        let product = p.b.declare("natural_product", ty);
+
         // extern Array: function (T: Type, n: Natural) -> Type;
         let sort = p.b.sort();
         let item = p.b.binder(Mark::Many, "T", sort);
@@ -190,10 +196,17 @@ impl Fixture {
         builtins.set(Known::MemoryPartLess, Found::Global(part_lt));
         builtins.set(Known::PreludeArray, Found::Global(array));
         builtins.set(Known::MemorySize, Found::Global(size));
+        builtins.set(Known::PreludeNaturalProduct, Found::Global(product));
         builtins.set(Known::PreludeTruncatedDifference, Found::Global(sub));
         builtins.set(Known::PreludeHalf, Found::Global(half));
         builtins.set(Known::FixedIntegersNatural, Found::Global(nat_of));
         builtins.set(Known::PreludeNaturalLessOrEqual, Found::Global(le));
+        let bound_of = p.b.unsigned_bound_of_integers(nat_of, le);
+        let builtins = p.b.signature.builtins_mut();
+        builtins.set(
+            Known::FixedIntegersUnsignedValueIsBelowPowerOfTwo,
+            Found::Global(bound_of),
+        );
         builtins.set(Known::PreludeNaturalLess, Found::Global(lt));
         builtins.set(Known::PreludeEqual, Found::Type(eq_con));
         builtins.set(Known::PreludeNot, Found::Global(not));
@@ -562,12 +575,13 @@ fn le_as_a_hypothesis_is_one_fact() {
     let goal = trivial_goal(&mut f);
     let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 2, goal, &[hypothesis]);
-    // `NaturalLessOrEqual(a, b)` is `b - a >= 0`, then the negated goal, then the bounds.
+    // `NaturalLessOrEqual(a, b)` is `b - a >= 0`, then the negated goal, then
+    // the bounds, each the hypothesis the reading made of its atom.
     assert_eq!(
         out.problem.facts,
         vec![lin(0, &[(0, -1), (1, 1)]), lin(-1, &[]), bound(0), bound(1),]
     );
-    assert_eq!(out.facts, vec![Some(0), None, None, None]);
+    assert_eq!(out.facts, vec![Some(0), None, Some(1), Some(2)]);
     assert_eq!(out.problem.unknowns, 2);
 }
 
@@ -609,7 +623,7 @@ fn eq_at_nat_as_a_hypothesis_is_two_facts() {
             bound(1),
         ]
     );
-    assert_eq!(out.facts, vec![Some(0), Some(0), None, None, None]);
+    assert_eq!(out.facts, vec![Some(0), Some(0), None, Some(1), Some(2)]);
     assert!(out.problem.differ.is_empty());
 }
 
@@ -646,7 +660,7 @@ fn not_eq_at_nat_as_a_hypothesis_is_a_difference() {
     assert_eq!(out.differ_from, vec![Some(0)]);
     // The facts are the negated goal and the two bounds, and nothing else.
     assert_eq!(out.problem.facts, vec![lin(-1, &[]), bound(0), bound(1)]);
-    assert_eq!(out.facts, vec![None, None, None]);
+    assert_eq!(out.facts, vec![None, Some(1), Some(2)]);
 }
 
 /// `Not(Not(Equal(a, b)))`, what the `.No` branch of `!=` gives, is read as
@@ -685,7 +699,7 @@ fn le_as_a_goal_is_negated() {
         out.problem.facts,
         vec![lin(-1, &[(0, 1), (1, -1)]), bound(0), bound(1)]
     );
-    assert_eq!(out.facts, vec![None, None, None]);
+    assert_eq!(out.facts, vec![None, Some(0), Some(1)]);
 }
 
 #[test]
@@ -874,16 +888,17 @@ fn half_is_an_unknown_with_two_plain_facts() {
     assert_eq!(
         out.problem.facts,
         vec![
-            // `t - 2h >= 0` and `2h + 1 - t >= 0`, which is `2h <= t <= 2h + 1`.
-            lin(0, &[(0, 1), (1, -2)]),
-            lin(1, &[(0, -1), (1, 2)]),
             // The negated goal.
             lin(-1, &[(1, 1)]),
             bound(0),
+            // `t - 2h >= 0` and `2h + 1 - t >= 0`, which is `2h <= t <= 2h + 1`,
+            // what the rule of `half` states, after every hypothesis.
+            lin(0, &[(0, 1), (1, -2)]),
+            lin(1, &[(0, -1), (1, 2)]),
         ]
     );
     // The two facts of `half` hold whatever the hypotheses are.
-    assert_eq!(out.facts, vec![None, None, None, None]);
+    assert_eq!(out.facts, vec![None, Some(0), None, None]);
     assert!(out.problem.guarded.is_empty());
 }
 
@@ -1094,8 +1109,12 @@ fn every_fact_names_the_hypothesis_it_came_from() {
     let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 2, goal, &[first, second]);
     // One fact for the first hypothesis, two for the second, one for the
-    // negated goal, and one bound for each of the two atoms.
-    assert_eq!(out.facts, vec![Some(0), Some(1), Some(1), None, None, None]);
+    // negated goal, and one bound for each of the two atoms, each read from
+    // the hypothesis the reading made of it.
+    assert_eq!(
+        out.facts,
+        vec![Some(0), Some(1), Some(1), None, Some(2), Some(3)]
+    );
 }
 
 // ---- the hole of `examples/binary_search.lus` -----------------------------
@@ -1177,9 +1196,6 @@ fn the_hole_of_a_binary_search_reads_as_a_reader_would_write_it() {
             // natural(mid) = natural(lower) + natural(h), as two facts
             lin(0, &[(0, -1), (2, 1), (3, -1)]),
             lin(0, &[(0, 1), (2, -1), (3, 1)]),
-            // what half(natural(diff)) means
-            lin(0, &[(4, 1), (5, -2)]),
-            lin(1, &[(4, -1), (5, 2)]),
             // natural(h) = half(natural(diff)), as two facts
             lin(0, &[(3, 1), (5, -1)]),
             lin(0, &[(3, -1), (5, 1)]),
@@ -1188,12 +1204,15 @@ fn the_hole_of_a_binary_search_reads_as_a_reader_would_write_it() {
             lin(0, &[(4, -1), (6, 1)]),
             // the negated goal: succ(u7) > u6 is u7 - u6 >= 0
             lin(0, &[(6, -1), (7, 1)]),
-            // the bound of every natural(x)
+            // the bound of every natural(x), each a hypothesis the reading made
             bound(0),
             bound(1),
             bound(2),
             bound(3),
             bound(4),
+            // what half(natural(diff)) means, stated by its rule last
+            lin(0, &[(4, 1), (5, -2)]),
+            lin(1, &[(4, -1), (5, 2)]),
         ]
     );
     assert_eq!(
@@ -1202,16 +1221,16 @@ fn the_hole_of_a_binary_search_reads_as_a_reader_would_write_it() {
             Some(0),
             Some(1),
             Some(1),
-            None,
-            None,
             Some(2),
             Some(2),
             Some(3),
             Some(3),
             None,
-            None,
-            None,
-            None,
+            Some(4),
+            Some(5),
+            Some(6),
+            Some(7),
+            Some(8),
             None,
             None,
         ]
@@ -1439,7 +1458,10 @@ fn a_skipped_hypothesis_does_not_shift_the_numbering() {
     let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 2, goal, &[first, skipped, third]);
     // The third hypothesis is still the third, not the second.
-    assert_eq!(out.facts, vec![Some(0), Some(2), Some(2), None, None, None]);
+    assert_eq!(
+        out.facts,
+        vec![Some(0), Some(2), Some(2), None, Some(3), Some(4)]
+    );
 }
 
 #[test]
@@ -1643,8 +1665,8 @@ fn a_product_with_a_literal_is_a_multiple_and_half_of_it_is_the_same_term() {
 fn a_product_of_two_parts_is_one_unknown_and_the_same_product_is_the_same_one() {
     let region = Region::new();
     // `PartLessOrEqual(part_product(p, q), r)` and `PartLess(r, part_sum(part_product(p, q), q))`:
-    // the product is unknown 0 both times, `r` is 1 and `q` is 2. `p` is met
-    // only inside the product, so it is no unknown at all.
+    // `p` is unknown 0 and `q` 1, the product of the two is 2 both times,
+    // and `r` is 3 (`lang.md` 3.1).
     let mut f = Fixture::new();
     let (p, q, r) = (f.var(2), f.var(1), f.var(0));
     let product = f.part_of(p, q);
@@ -1656,20 +1678,24 @@ fn a_product_of_two_parts_is_one_unknown_and_the_same_product_is_the_same_one() 
     let goal = trivial_goal(&mut f);
     let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 3, goal, &[first, second]);
-    assert_eq!(out.kinds, vec![Kind::Product, Kind::Part, Kind::Part]);
-    assert_eq!(rational(&out), vec![0, 1, 2]);
+    assert_eq!(
+        out.kinds,
+        vec![Kind::Part, Kind::Part, Kind::Product, Kind::Part]
+    );
+    assert_eq!(rational(&out), vec![0, 1, 2, 3]);
     assert_eq!(
         out.problem.facts,
         vec![
-            lin(0, &[(0, -1), (1, 1)]),
-            lin(0, &[(0, 1), (1, -1), (2, 1)]),
+            lin(0, &[(2, -1), (3, 1)]),
+            lin(0, &[(1, 1), (2, 1), (3, -1)]),
             lin(-1, &[]),
             lin(0, &[(0, 1)]),
             lin(0, &[(1, 1)]),
             lin(0, &[(2, 1)]),
+            lin(0, &[(3, 1)]),
         ]
     );
-    assert_eq!(strict(&out), vec![1, 3, 4, 5]);
+    assert_eq!(strict(&out), vec![1, 3, 4, 5, 6]);
 }
 
 #[test]
@@ -1732,21 +1758,21 @@ fn the_facts_that_are_built_in_are_stated_in_the_order_of_the_unknowns() {
             lin(0, &[(1, 1), (3, -1)]),
             lin(-1, &[]),
             bound(0),
-            lin(0, &[(2, 1)]),
             bound(3),
+            lin(0, &[(2, 1)]),
         ]
     );
-    assert_eq!(strict(&out), vec![5]);
+    assert_eq!(strict(&out), vec![6]);
 }
 
 // ---- the size of an array (lang.md 3.1) -----------------------------------------
 
 #[test]
-fn the_size_of_an_array_is_an_atom_with_two_guarded_facts() {
+fn the_size_of_an_array_is_its_length_times_the_size_of_a_cell() {
     let region = Region::new();
-    // `NaturalLess(0, size(Array(T, n)))`: `size(T)` is unknown 0, `n` is 1 and the
-    // size of the array is 2. When it is above zero so are `n` and
-    // `size(T)`, and when `n` is above zero it is at least `size(T)`.
+    // `NaturalLess(0, size(Array(T, n)))`: the size of the array is what its
+    // layout computes, `natural_product(n, size(T))` (`lang.md` 3.1). `n` is
+    // unknown 0, `size(T)` is 1, and their product is 2.
     let mut f = Fixture::new();
     let (ty, n, zero) = (f.var(1), f.var(0), f.p.b.nat_lit(0));
     let array = f.array_of(ty, n);
@@ -1755,28 +1781,17 @@ fn the_size_of_an_array_is_an_atom_with_two_guarded_facts() {
     let goal = trivial_goal(&mut f);
     let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 2, goal, &[hypothesis]);
-    assert_eq!(out.kinds, vec![Kind::Atom, Kind::Atom, Kind::Atom]);
+    assert_eq!(out.kinds, vec![Kind::Atom, Kind::Atom, Kind::Product]);
     assert_eq!(rational(&out), Vec::<u32>::new());
     assert_eq!(out.problem.facts, vec![lin(-1, &[(2, 1)]), lin(-1, &[])]);
-    assert_eq!(
-        out.problem.guarded,
-        vec![
-            Guarded {
-                guard: lin(-1, &[(2, 1)]),
-                then: vec![lin(-1, &[(1, 1)]), lin(-1, &[(0, 1)])],
-            },
-            Guarded {
-                guard: lin(-1, &[(1, 1)]),
-                then: vec![lin(0, &[(0, -1), (2, 1)])],
-            },
-        ]
-    );
+    assert!(out.problem.guarded.is_empty());
 }
 
 #[test]
-fn the_size_of_an_array_met_twice_states_its_facts_once() {
+fn the_size_of_an_array_of_arrays_is_one_product_of_three() {
     let region = Region::new();
-    // An array of arrays: each size is one atom, with its own two facts.
+    // `size(Array(Array(T, n), m))` is `m` times `n` times `size(T)`, and met
+    // twice it is the same product.
     let mut f = Fixture::new();
     let (ty, n, m) = (f.var(2), f.var(1), f.var(0));
     let inner = f.array_of(ty, n);
@@ -1791,13 +1806,20 @@ fn the_size_of_an_array_met_twice_states_its_facts_once() {
     let goal = trivial_goal(&mut f);
     let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 3, goal, &[first, second]);
-    // `size(T)`, `n`, `size(Array(T, n))`, `m`, and the size of the whole.
-    assert_eq!(out.problem.unknowns, 5);
-    assert_eq!(out.problem.guarded.len(), 4);
-    assert_eq!(out.problem.guarded[2].guard, lin(-1, &[(4, 1)]));
+    // `m`, `n`, `size(T)`, `n * size(T)` and `m * n * size(T)`.
     assert_eq!(
-        out.problem.guarded[2].then,
-        vec![lin(-1, &[(3, 1)]), lin(-1, &[(2, 1)])]
+        out.kinds,
+        vec![
+            Kind::Atom,
+            Kind::Atom,
+            Kind::Atom,
+            Kind::Product,
+            Kind::Product
+        ]
+    );
+    assert_eq!(
+        out.problem.facts,
+        vec![lin(-1, &[(4, 1)]), lin(-1, &[(4, 1)]), lin(-1, &[])]
     );
 }
 

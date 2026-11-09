@@ -377,6 +377,7 @@ dependencies = [
  "libc",
  "lus_core",
  "lus_image",
+ "lus_kernel",
  "lus_syntax",
  "lus_term",
  "lus_testkit",
@@ -388,6 +389,7 @@ name = "lus_decide"
 version = "0.0.0"
 dependencies = [
  "lus_core",
+ "lus_kernel",
  "lus_term",
  "lus_testkit",
  "num-bigint",

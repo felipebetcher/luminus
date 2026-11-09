@@ -1740,7 +1740,7 @@ mod tests {
                 | Why::Instance => 1,
             };
         }
-        assert_eq!(counted, 48);
+        assert_eq!(counted, 47);
         all
     }
 

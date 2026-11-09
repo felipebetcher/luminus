@@ -5,7 +5,6 @@ use crate::fixture;
 use crate::tokens;
 use fixture::Fx;
 use lus_decide::omega::{Decision, decide};
-use lus_kernel::arith::problem_of;
 use lus_kernel::eval::eval;
 use lus_kernel::size::{Laid, Layout, closed_laid, laid, niche, no_byte};
 use lus_kernel::typing::{Context, Local};
@@ -665,27 +664,25 @@ impl Machine {
         found.unwrap_or_else(|refusal| panic!("the layout refused with {refusal:?}"))
     }
 
-    /// The problem the kernel reads `Equal(Natural, measured, number)` as, under
-    /// locals of the types `scope`.
+    /// The problem `Equal(Natural, measured, number)` reads as, under locals of
+    /// the types `scope`: the fold of the checker's reading, which is what
+    /// the kernel checks a certificate against (`compiler.md` 3.5).
     fn reads(&mut self, scope: &[TermId], measured: TermId, number: u64) -> Problem {
         let nat = self.fx.nat_ty();
         let number = self.fx.lit(number);
         let goal = self.fx.eq_of(nat, measured, number);
-        let info = self.fx.info();
-        let mut kernel = Kernel::new(&self.fx.b.store, &self.fx.b.signature, &info);
-        let mut cx = Context::new();
-        for &local in scope {
-            let ty = eval(&mut kernel, cx.env(), local).unwrap_or_else(|no| panic!("{no:?}"));
-            cx = cx.push(Local {
-                ty,
-                definition: None,
-            });
-        }
-        let goal = eval(&mut kernel, cx.env(), goal).unwrap_or_else(|no| panic!("{no:?}"));
-        match problem_of(&mut kernel, &cx, &goal, &[]) {
-            Ok(Some(problem)) => problem,
-            Ok(None) => panic!("the kernel does not read the goal as arithmetic"),
-            Err(refusal) => panic!("the kernel refuses the goal: {refusal:?}"),
+        let binders: Vec<_> = scope
+            .iter()
+            .enumerate()
+            .map(|(at, ty)| self.fx.erased(&format!("x{at}"), *ty))
+            .collect();
+        let closed = match binders.is_empty() {
+            true => goal,
+            false => self.fx.b.pi(&binders, goal),
+        };
+        match crate::fixture::checker_problem(&mut self.fx.b, closed) {
+            Some(problem) => problem,
+            None => panic!("the goal is not read as arithmetic"),
         }
     }
 }

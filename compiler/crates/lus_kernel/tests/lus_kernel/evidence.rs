@@ -15,7 +15,6 @@
 use crate::fixture;
 use fixture::{Fx, HERE, shift, unread};
 use lus_elab::{DiskFiles, collect, load};
-use lus_kernel::reading::{Differs, From, Statement};
 use lus_kernel::typing::check_global;
 use lus_kernel::{Kernel, Refusal, Why};
 use lus_term::arith::certificate::{Certificate, EndAt, FactRef};
@@ -195,96 +194,6 @@ fn the_same_certificate_on_another_goal_is_refused() {
 }
 
 // ---- the problem a certificate came with is compared ---------------------------
-
-/// `function (a: Natural) -> NaturalLessOrEqual(a, natural_sum(a, 1))`, refuted at fact 0, with
-/// `stated` as the problem the certificate came with. The kernel reads one
-/// unknown, `a`, and one fact, `-2 >= 0`.
-fn stated_as(stated: Problem) -> (Arith, GlobalId) {
-    let mut ar = arith();
-    let goal = over_a(&mut ar, |ar| {
-        let a = ar.fx.var(0);
-        let one = ar.fx.lit(1);
-        let a_plus_one = ar.call(ar.add, &[a, one]);
-        ar.fx.le_of(a, a_plus_one)
-    });
-    let evidence = Evidence::Refuted(Box::new(Refutation {
-        problem: stated,
-        certificate: ends_at(0),
-    }));
-    let lemma = ar.lemma(goal, &[], Some(evidence));
-    (ar, lemma)
-}
-
-/// A problem of `unknowns` unknowns and the one fact `constant >= 0`.
-fn one_fact(unknowns: u32, constant: i32) -> Problem {
-    Problem {
-        unknowns,
-        facts: vec![Linear {
-            constant: BigInt::from(constant),
-            terms: Vec::new(),
-        }],
-        ..Problem::default()
-    }
-}
-
-#[test]
-fn a_certificate_with_the_problem_the_kernel_reads_checks() {
-    let (ar, lemma) = stated_as(one_fact(1, -2));
-    ar.accepted(lemma);
-}
-
-#[test]
-fn a_stated_problem_with_another_fact_is_refused_at_that_fact() {
-    // The certificate ends at `-3 >= 0` as well as at `-2 >= 0`: it holds on
-    // both readings, and the two still differ.
-    let (ar, lemma) = stated_as(one_fact(1, -3));
-    ar.refused(
-        lemma,
-        Why::Reading(Differs {
-            statement: Statement::Fact,
-            number: 0,
-            from: From::Goal,
-            stated: 1,
-            read: 1,
-        }),
-    );
-}
-
-#[test]
-fn a_stated_problem_with_fewer_unknowns_is_refused_at_the_unknown() {
-    // Every statement is the same, and the certificate names no unknown.
-    let (ar, lemma) = stated_as(one_fact(0, -2));
-    ar.refused(
-        lemma,
-        Why::Reading(Differs {
-            statement: Statement::Unknown,
-            number: 0,
-            from: From::Bounds,
-            stated: 0,
-            read: 1,
-        }),
-    );
-}
-
-#[test]
-fn a_stated_problem_with_one_more_fact_is_refused_past_the_last() {
-    let mut stated = one_fact(1, -2);
-    stated.facts.push(Linear {
-        constant: BigInt::from(0),
-        terms: Vec::new(),
-    });
-    let (ar, lemma) = stated_as(stated);
-    ar.refused(
-        lemma,
-        Why::Reading(Differs {
-            statement: Statement::Fact,
-            number: 1,
-            from: From::Bounds,
-            stated: 1,
-            read: 1,
-        }),
-    );
-}
 
 // ---- a truncated sub is two cases ----------------------------------------------------
 
@@ -956,81 +865,6 @@ fn below_goal(fx: &mut Fx) -> TermId {
     fx.b.pi(&[n, k], conclusion)
 }
 
-/// `function (n: Natural, * c: Count(n)) -> Natural { match c { at_zero => zero,
-/// at_succ(k) => { proof = hole(n, k); zero } } }`, where the hole's goal is
-/// `below_goal`. Closed, its negated goal is `k + 1 - n - 1 >= 0`, which
-/// ends nothing; in the branch `n` is `successor(k)`, and read there it is
-/// `-1 >= 0`. The certificate that ends at fact 0 holds only where the hole
-/// stands.
-fn in_branch(evidence: Evidence) -> (Arith, GlobalId) {
-    let mut ar = arith();
-    let fx = &mut ar.fx;
-    let nat = fx.nat_ty();
-    let index = fx.erased("n", nat);
-    let count = fx.b.declare_type("Count", &[], &[index]);
-    let zero = fx.ctor(fx.zero);
-    let at_zero = fx.b.declare_ctor(count, "at_zero", &[], &[zero]);
-    let k = fx.erased("k", nat);
-    let k_var = fx.var(0);
-    let succ_k = fx.succ_of(k_var);
-    let at_succ = fx.b.declare_ctor(count, "at_succ", &[k], &[succ_k]);
-    let goal = below_goal(fx);
-    let hole = fx.decided(goal, &[], Some(evidence));
-    let hole = fx.here(hole);
-    let n = fx.erased("n", nat);
-    let n_in_c = fx.var(0);
-    let c_ty = fx.type_app(count, &[n_in_c]);
-    let c = fx.many("c", c_ty);
-    let result = fx.nat_ty();
-    let ty = fx.b.pi(&[n, c], result);
-    let motive = fx.nat_ty();
-    let zero_body = fx.ctor(fx.zero);
-    // The branch of `at_succ` stands under [n, c, k].
-    let n_in_branch = fx.var(2);
-    let k_in_branch = fx.var(0);
-    let proof = fx.b.app(hole, &[n_in_branch, k_in_branch]);
-    let succ_k_branch = fx.succ_of(k_in_branch);
-    let proof_ty = fx.le_of(succ_k_branch, n_in_branch);
-    // The rest stands under [n, c, k, proof].
-    let rest = fx.ctor(fx.zero);
-    let succ_body = fx.b.let_in("proof", proof_ty, proof, rest);
-    let scrutinee = fx.var(0);
-    let body = fx.b.match_on(
-        scrutinee,
-        count,
-        motive,
-        &[(at_zero, zero_body), (at_succ, succ_body)],
-    );
-    // The hypothesis of each branch stands after its fields.
-    let c_ty_there = shift(&mut fx.b, c_ty, 1);
-    let body = fx.with_eq(body, c_ty_there);
-    let value = fx.b.lam(&[n, c], body);
-    let global = fx.define("in_branch", ty, value, false);
-    (ar, global)
-}
-
-#[test]
-fn a_hole_applied_in_a_branch_is_checked_with_the_refinements_of_the_branch() {
-    // The problem is the one the kernel reads where the hole stands.
-    let (ar, global) = in_branch(unread(ends_at(0)));
-    let info = ar.fx.info();
-    let mut kernel = Kernel::new(&ar.fx.b.store, &ar.fx.b.signature, &info);
-    let read = lus_kernel::arith::readings_of(&mut kernel, global);
-    let Some(Some(problem)) = read.first().cloned() else {
-        panic!("the hole in the branch is read as no problem: {read:?}");
-    };
-    let (ar, global) = in_branch(Evidence::Refuted(Box::new(Refutation {
-        problem,
-        certificate: ends_at(0),
-    })));
-    ar.accepted(global);
-    // The same hole bare, on its closed goal, is refused.
-    let mut closed = arith();
-    let goal = below_goal(&mut closed.fx);
-    let lemma = closed.lemma_refuted(goal, &[], ends_at(0));
-    closed.refused(lemma, Why::Evidence);
-}
-
 /// `function (n: Natural) -> NaturalLessOrEqual(n, successor(n))`, refuted over its own binder:
 /// negated it is `n - (n + 1) - 1 >= 0`, a negative constant over one
 /// unknown.
@@ -1308,30 +1142,6 @@ fn through_the_checker(name: &str, text: &str) -> Result<(), Vec<Refusal>> {
     })
 }
 
-/// The problem the kernel reads for each certificate of the definition
-/// `definition` of a program the checker accepts with no error, as
-/// [`through_the_checker`] checks it. No certificate is run.
-fn kernel_readings(name: &str, text: &str, definition: &str) -> Vec<Option<Problem>> {
-    over_the_library(name, text, |run| {
-        let ctx = run.ctx();
-        let cx = ctx.cx();
-        // The definitions come in the order of the modules, and a module
-        // after every module it imports: the program's own is the last of
-        // that name, past one of the library, as `product` of the prelude.
-        let Some(global) = run
-            .definitions()
-            .iter()
-            .rev()
-            .find(|defined| ctx.text_of(defined.name) == definition)
-            .map(|defined| defined.global)
-        else {
-            panic!("the program defines no `{definition}`");
-        };
-        let mut kernel = Kernel::new(cx.store(), cx.signature(), run.check_info());
-        lus_kernel::arith::readings_of(&mut kernel, global)
-    })
-}
-
 /// `then` of the elaboration of the file `main.lus` holding `text`, over the
 /// library of the repository. The checker accepts it with no error, or the
 /// test stops.
@@ -1422,56 +1232,6 @@ fn pow2_of_a_succ_is_read_through_its_definition_by_both_checkers() {
     let text =
         &lus_testkit::program!("pow2_of_a_succ_is_read_through_its_definition_by_both_checkers");
     assert_eq!(through_the_checker("pow2-step", text), Ok(()));
-}
-
-#[test]
-fn the_kernel_reads_a_named_function_no_rule_fits_through_its_definition_until_it_is_stuck() {
-    // A call of a function the table of 3.1 names that no rule reads is
-    // read through its definition where conversion reduces it, and is one
-    // atom where it is stuck (`lang.md` 3.1). `natural_product(a, b)` waits on `a` and
-    // `power_of_two(w)` on `w`, so each problem is the atom `x` and `n`:
-    // `n - x >= 0` from `h`, and `x - n - 1 >= 0` from the negated goal.
-    // `natural_product(.Successor(k), s)` is `natural_sum(s, natural_product(k, s))`: `s`, the atom `natural_product(k, s)`
-    // and `n`. `power_of_two(.Successor(k))` is twice the atom `power_of_two(k)`, then `n`.
-    let atom_and_n = Problem {
-        unknowns: 2,
-        facts: vec![
-            linear_of(0, &[(0, -1), (1, 1)]),
-            linear_of(-1, &[(0, 1), (1, -1)]),
-        ],
-        ..Problem::new()
-    };
-    let sum = Problem {
-        unknowns: 3,
-        facts: vec![
-            linear_of(0, &[(0, -1), (1, -1), (2, 1)]),
-            linear_of(-1, &[(0, 1), (1, 1), (2, -1)]),
-        ],
-        ..Problem::new()
-    };
-    let twice = Problem {
-        unknowns: 2,
-        facts: vec![
-            linear_of(0, &[(0, -2), (1, 1)]),
-            linear_of(-1, &[(0, 2), (1, -1)]),
-        ],
-        ..Problem::new()
-    };
-    for (definition, problem) in [
-        ("open_product", &atom_and_n),
-        ("open_power", &atom_and_n),
-        ("product", &sum),
-        ("power", &twice),
-    ] {
-        let read = kernel_readings(
-            "named-step",
-            &lus_testkit::program!(&format!(
-                "the_kernel_reads_a_named_function_no_rule_fits_through_its_definition_until_it_is_stuck_{definition}"
-            )),
-            definition,
-        );
-        assert_eq!(read, vec![Some(problem.clone())], "{definition}");
-    }
 }
 
 #[test]
@@ -1897,57 +1657,11 @@ fn linear_of(constant: i32, terms: &[(u32, i32)]) -> Linear {
     }
 }
 
-/// The problem of [`guarded_goal`] as the text reads it.
-fn guarded_problem() -> Problem {
-    Problem {
-        unknowns: 3,
-        facts: vec![
-            linear_of(0, &[(0, -1), (1, 1)]),
-            linear_of(-1, &[(1, -1), (2, 1)]),
-        ],
-        guarded: vec![lus_term::arith::problem::Guarded {
-            guard: linear_of(0, &[(0, -1), (1, 1)]),
-            then: vec![linear_of(0, &[(0, 1), (2, -1)])],
-        }],
-        ..Problem::default()
-    }
-}
-
 #[test]
 fn a_hypothesis_from_an_order_to_an_order_is_a_guarded_fact() {
     let mut ar = arith();
     let lemma = guarded_goal(&mut ar, false, unread(through_the_guard()));
     ar.accepted(lemma);
-    // The same with the problem stated as the text reads it.
-    let mut ar = arith();
-    let evidence = Evidence::Refuted(Box::new(Refutation {
-        problem: guarded_problem(),
-        certificate: through_the_guard(),
-    }));
-    let lemma = guarded_goal(&mut ar, false, evidence);
-    ar.accepted(lemma);
-}
-
-#[test]
-fn a_stated_problem_with_no_guarded_fact_for_the_hypothesis_is_refused_there() {
-    let mut ar = arith();
-    let mut stated = guarded_problem();
-    stated.guarded.clear();
-    let evidence = Evidence::Refuted(Box::new(Refutation {
-        problem: stated,
-        certificate: through_the_guard(),
-    }));
-    let lemma = guarded_goal(&mut ar, false, evidence);
-    ar.refused(
-        lemma,
-        Why::Reading(Differs {
-            statement: Statement::Guarded,
-            number: 0,
-            from: From::Hypothesis(0),
-            stated: 3,
-            read: 3,
-        }),
-    );
 }
 
 #[test]

@@ -185,6 +185,7 @@ fn opened_scope<S: Terms>(
     hypotheses.extend(opened.parameters);
     let scope = Scope {
         cx: opened.cx.clone(),
+        opened: opened.cx.clone(),
         hypotheses,
         known,
         at,
@@ -196,6 +197,10 @@ fn opened_scope<S: Terms>(
 struct Scope {
     /// Those locals, which the size judgment reads the classes of.
     cx: Context,
+    /// The context the binders of the decided term were opened in: the
+    /// terms of a certificate stand under those binders, where a case of a
+    /// depth is proved under more.
+    opened: Context,
     /// The type of each hypothesis, in the order the certificate numbers
     /// them.
     hypotheses: Vec<Value>,
@@ -443,9 +448,11 @@ fn is_not<S: Terms>(kernel: &Kernel<'_, S>, value: &Value) -> bool {
 
 /// Checks a certificate of 3.1 against `goal` and `hypotheses`, the
 /// types of the hypotheses a decided term holds and then the parameters of
-/// its goal, in `cx` (`lang.md` 3.1, `compiler.md` 3.5).
+/// its goal, in `cx` (`lang.md` 3.1, `compiler.md` 3.5). `opened` is the
+/// context the binders of the decided term were opened in, which `cx`
+/// extends where a case of a depth stands under more.
 ///
-/// Each atom is given its value: a term is evaluated in `cx`, and a made
+/// Each atom is given its value: a term is evaluated in `opened`, and a made
 /// atom is the call of its rule's head on its arguments. Each source's
 /// reading, with those values put in, converts with what it is read from:
 /// its hypothesis, the binders and the result of its hypothesis of function
@@ -467,7 +474,7 @@ fn is_not<S: Terms>(kernel: &Kernel<'_, S>, value: &Value) -> bool {
 /// [`prove_goal`].
 pub fn refutes_goal<S: Terms>(
     kernel: &mut Kernel<'_, S>,
-    cx: &Context,
+    (opened, cx): (&Context, &Context),
     goal: &Value,
     hypotheses: &[Value],
     found: &lus_term::arith::read::Refutation,
@@ -482,7 +489,7 @@ pub fn refutes_goal<S: Terms>(
     let mut values: Vec<Value> = Vec::with_capacity(found.atoms.len());
     for atom in &found.atoms {
         let value = match atom {
-            Atom::Term { term, .. } => eval(kernel, cx.env(), *term)?,
+            Atom::Term { term, .. } => eval(kernel, opened.env(), *term)?,
             Atom::Made { rule, args, proof } => {
                 let Some(head) = made_head(&builtins, *rule) else {
                     return Err(kernel.refuse(at, Why::Evidence));
@@ -493,7 +500,7 @@ pub fn refutes_goal<S: Terms>(
                     given.push(eval(kernel, &before, *arg)?);
                 }
                 if let Some(proof) = proof {
-                    given.push(eval(kernel, cx.env(), *proof)?);
+                    given.push(eval(kernel, opened.env(), *proof)?);
                 }
                 Value::new(ValueKind::Global(head, few![Elim::App(given.into())], None))
             }
@@ -537,15 +544,20 @@ pub fn refutes_goal<S: Terms>(
     // first: its proof says so.
     let at_most = builtins.global(Known::PreludeNaturalLessOrEqual);
     for atom in &folded.obligations {
-        let (Some(Atom::Made {
-            args,
-            proof: Some(proof),
-            ..
-        }), Some(value), Some(at_most)) = (
+        let (
+            Some(Atom::Made {
+                args,
+                proof: Some(proof),
+                ..
+            }),
+            Some(value),
+            Some(at_most),
+        ) = (
             found.atoms.get(*atom as usize),
             values.get(*atom as usize),
             at_most,
-        ) else {
+        )
+        else {
             return Err(kernel.refuse(at, Why::Evidence));
         };
         let _ = args;
@@ -559,7 +571,7 @@ pub fn refutes_goal<S: Terms>(
             return Err(kernel.refuse(at, Why::Evidence));
         };
         let owed = call(at_most, b, a);
-        typing::check(kernel, cx, *proof, &owed)?;
+        typing::check(kernel, opened, *proof, &owed)?;
     }
     match crate::certificate::check(&folded.problem, &found.certificate) {
         Ok(()) => Ok(()),
@@ -594,14 +606,18 @@ fn guarded_says<S: Terms>(
         let earlier = vars.get(..place).unwrap_or(&[]);
         let declared = binder_type(kernel, telescope, binder, earlier)?;
         let said = eval(kernel, atoms, *guard)?;
-        let here = Lvl(depth.0.saturating_add(u32::try_from(place).unwrap_or(u32::MAX)));
+        let here = Lvl(depth
+            .0
+            .saturating_add(u32::try_from(place).unwrap_or(u32::MAX)));
         if !crate::conv::conv(kernel, here, &said, &declared)? {
             return Ok(false);
         }
     }
     let gives = open(kernel, closure, &vars, at)?;
     let said = eval(kernel, atoms, result)?;
-    let under = Lvl(depth.0.saturating_add(u32::try_from(list.len()).unwrap_or(u32::MAX)));
+    let under = Lvl(depth
+        .0
+        .saturating_add(u32::try_from(list.len()).unwrap_or(u32::MAX)));
     crate::conv::conv(kernel, under, &said, &gives)
 }
 
@@ -626,9 +642,14 @@ fn prove_goal<S: Terms>(
 ) -> Result<(), Refusal> {
     let refused = kernel.refuse(scope.at, Why::Evidence);
     match evidence {
-        Evidence::Refuted(found) => {
-            refutes_goal(kernel, &scope.cx, goal, &scope.hypotheses, found, scope.at)
-        }
+        Evidence::Refuted(found) => refutes_goal(
+            kernel,
+            (&scope.opened, &scope.cx),
+            goal,
+            &scope.hypotheses,
+            found,
+            scope.at,
+        ),
         Evidence::Splits => {
             let Some(of) = forms::splits_of(kernel, goal)? else {
                 return Err(refused);
@@ -702,6 +723,7 @@ fn prove_depth<S: Terms>(
         };
         let under = Scope {
             cx,
+            opened: scope.opened.clone(),
             hypotheses: scope.hypotheses.clone(),
             known: scope.known.clone(),
             at: scope.at,

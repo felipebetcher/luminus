@@ -3001,8 +3001,8 @@ fn app_type<S: Terms>(
         // A certificate is checked once over the binders of its goal; one
         // that holds only with what the site refined is read there.
         crate::bound::as_they_are(kernel, |kernel| {
-            let once = arith::is_certificate(kernel, id)
-                && arith::check_once(kernel, id, at).is_ok();
+            let once =
+                arith::is_certificate(kernel, id) && arith::check_once(kernel, id, at).is_ok();
             match once {
                 true => Ok(()),
                 false => arith::check_evidence_at(kernel, cx, id, &values, at),

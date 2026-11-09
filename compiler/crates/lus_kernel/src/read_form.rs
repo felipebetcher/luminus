@@ -390,6 +390,23 @@ impl Table {
         Ok(())
     }
 
+    /// Cuts the table back to its first `atoms` atoms.
+    ///
+    /// # Cost
+    ///
+    /// Linear in what is cut, and in the products left.
+    pub fn truncate(&mut self, atoms: usize) {
+        let Some(&end) = self.first.get(atoms) else {
+            return;
+        };
+        self.first.truncate(atoms);
+        self.value_sort.truncate(atoms);
+        self.factors.truncate(end as usize);
+        self.rational.retain(|unknown| unknown.0 < end);
+        self.monomials.retain(|_, unknown| unknown.0 < end);
+        self.unknowns = end;
+    }
+
     /// How many atoms the table has.
     pub fn atoms(&self) -> usize {
         self.first.len()
@@ -420,7 +437,9 @@ impl Table {
     /// The product of two terms, expanded: each product of unknowns is the
     /// unknown of the table with those factors (`lang.md` 3.1).
     fn product(&self, left: &Poly, right: &Poly) -> Option<Poly> {
-        let mut sum = right.scaled(&left.constant).plus(&left.scaled(&right.constant));
+        let mut sum = right
+            .scaled(&left.constant)
+            .plus(&left.scaled(&right.constant));
         sum = sum.minus(&Poly::constant(left.constant.times(&right.constant)));
         for (one, a) in &left.terms {
             for (other, b) in &right.terms {
@@ -596,9 +615,10 @@ impl<'a, S: Terms> Reader<'a, S> {
                                     jobs.push(Job::Read(*p, Sort::Part));
                                 }
                                 (Sort::Part, [p]) if is(h.part_half) => {
-                                    jobs.push(Job::Scale(
-                                        Rational::new(BigInt::from(1), BigInt::from(2))?,
-                                    ));
+                                    jobs.push(Job::Scale(Rational::new(
+                                        BigInt::from(1),
+                                        BigInt::from(2),
+                                    )?));
                                     jobs.push(Job::Read(*p, Sort::Part));
                                 }
                                 (Sort::Part, [p, q]) if is(h.part_product) => {
@@ -658,8 +678,9 @@ impl<'a, S: Terms> Reader<'a, S> {
                 _ => return None,
             }
         };
-        let inverse =
-            |x: &Rational| Rational::new(BigInt::from(x.denominator().clone()), x.numerator().clone());
+        let inverse = |x: &Rational| {
+            Rational::new(BigInt::from(x.denominator().clone()), x.numerator().clone())
+        };
         let mut above = tail;
         for term in terms.iter().rev() {
             above = term.add(&inverse(&above)?);
@@ -743,9 +764,14 @@ impl<'a, S: Terms> Reader<'a, S> {
                 } else {
                     return None;
                 };
-                let difference = self.number(*a, sort, atoms)?.minus(&self.number(*b, sort, atoms)?);
+                let difference = self
+                    .number(*a, sort, atoms)?
+                    .minus(&self.number(*b, sort, atoms)?);
                 Some(match negated {
-                    false => vec![fact(difference.clone()), fact(difference.scaled(&minus_one()))],
+                    false => vec![
+                        fact(difference.clone()),
+                        fact(difference.scaled(&minus_one())),
+                    ],
                     true => vec![Statement::Differ(difference.whole())],
                 })
             }
@@ -771,10 +797,12 @@ impl<'a, S: Terms> Reader<'a, S> {
                 for each in guards {
                     guard.extend(self.proposition(*each, false, all)?);
                 }
-                let [Statement::Fact {
-                    term: guard,
-                    strict: false,
-                }] = guard.as_slice()
+                let [
+                    Statement::Fact {
+                        term: guard,
+                        strict: false,
+                    },
+                ] = guard.as_slice()
                 else {
                     return None;
                 };
@@ -788,7 +816,11 @@ impl<'a, S: Terms> Reader<'a, S> {
                         _ => return None,
                     }
                 }
-                let integer = |term: &Linear| term.terms.iter().all(|(u, _)| !self.table.rational.contains(u));
+                let integer = |term: &Linear| {
+                    term.terms
+                        .iter()
+                        .all(|(u, _)| !self.table.rational.contains(u))
+                };
                 if !integer(guard) || !then.iter().all(integer) {
                     return None;
                 }
@@ -817,10 +849,12 @@ impl<'a, S: Terms> Reader<'a, S> {
                 term: Linear::unknown(first),
                 strict: true,
             }]),
-            Atom::Product(_) if self.table.rational.contains(&first) => Some(vec![Statement::Fact {
-                term: Linear::unknown(first),
-                strict: true,
-            }]),
+            Atom::Product(_) if self.table.rational.contains(&first) => {
+                Some(vec![Statement::Fact {
+                    term: Linear::unknown(first),
+                    strict: true,
+                }])
+            }
             Atom::Term { .. } | Atom::Product(_) => None,
             Atom::Made { rule, args, proof } => {
                 let (sort, wanted) = made_sorts(*rule);
@@ -903,7 +937,10 @@ impl<'a, S: Terms> Reader<'a, S> {
                         let multiple = q.scaled(&n);
                         let most = Poly::constant(n).shifted(-1);
                         guarded(vec![
-                            (x.clone(), vec![x.minus(&multiple), multiple.minus(x).plus(&most)]),
+                            (
+                                x.clone(),
+                                vec![x.minus(&multiple), multiple.minus(x).plus(&most)],
+                            ),
                             (
                                 x.scaled(&minus_one()).shifted(-1),
                                 vec![multiple.minus(x), x.minus(&multiple).plus(&most)],
@@ -1024,9 +1061,19 @@ pub fn fold<S: Terms>(
         first: table.first.clone(),
         ..Folded::default()
     };
+    let mut products: Vec<lus_term::arith::problem::Product> = table
+        .monomials
+        .iter()
+        .map(|(factors, unknown)| lus_term::arith::problem::Product {
+            unknown: *unknown,
+            factors: factors.clone(),
+        })
+        .collect();
+    products.sort_by_key(|product| product.unknown);
     let mut problem = Problem {
         unknowns: table.unknowns,
         rational: table.rational.clone(),
+        products,
         ..Problem::new()
     };
     for (at, source) in sources.iter().enumerate() {
@@ -1061,9 +1108,11 @@ pub fn fold<S: Terms>(
             Place::Fact(at) | Place::Strict(at) => folded.facts.get(at as usize),
             Place::Differ(at) => folded.differ.get(at as usize),
             Place::Guard(at) | Place::Then { guarded: at, .. } => folded.guarded.get(at as usize),
-            Place::Rational(_) => None,
+            Place::Rational(_) | Place::Product(_) => None,
         };
-        return Err(Unread::Source(source.copied().unwrap_or(number(sources.len()))));
+        return Err(Unread::Source(
+            source.copied().unwrap_or(number(sources.len())),
+        ));
     }
     folded.problem = problem;
     Ok(folded)

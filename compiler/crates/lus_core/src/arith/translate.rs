@@ -1,51 +1,25 @@
-//! The translation from a goal and the hypotheses in scope to a problem of
-//! linear arithmetic (`lang.md` 3.1).
+//! The reading of a goal and the hypotheses in scope as arithmetic
+//! (`lang.md` 3.1), written as a certificate holds it (`compiler.md` 3.5).
 //!
-//! The problem is the hypotheses **and the negated goal**, so a certificate
-//! that refutes it is what proves the goal. Nothing here searches: it only
-//! reads types and terms as inequalities between unknown numbers, natural
-//! numbers for a term of type `Natural`, integers for a term of type `Integer` and
-//! rationals for a term of type `Part`.
+//! The reading is what the kernel checks. Each hypothesis, and the goal, is
+//! read as a *reading*: a term over atoms, written in the heads 3.1
+//! interprets. An atom is a term no rule interprets, `length(items)` or
+//! `natural(i)`, or an unknown a rule makes, as the call `truncated_difference(a, b)`
+//! over the readings of `a` and `b`. The kernel's fold
+//! ([`lus_kernel::read_form`]) turns the readings into the facts of a
+//! problem, and the search runs on that problem: so the problem searched is
+//! the problem the kernel checks, by construction.
 //!
-//! This is part of the trusted checker (`lang.md` section 0): a reading that
-//! says more than the source does would let a false goal be proved. So every
-//! step below is either exact or weaker than the truth. A term that is not
-//! interpreted becomes a fresh unknown, which says only that it is a natural
-//! number, or an integer for a term of type `Integer`; a hypothesis that is not
-//! of a goal form is dropped. Both leave the
-//! problem easier to satisfy and so harder to refute, which can lose a proof
-//! but never make one up.
+//! Nothing here searches. A reading says no more than its source: a term
+//! that no rule interprets is an atom, which says only that it is a number
+//! of its sort, and a hypothesis that is not of a goal form is read as
+//! nothing. Each reading converts with its source, and the kernel checks
+//! that it does; what does not convert is refused there, never believed.
 //!
-//! **What the heads are read as.** `NaturalLessOrEqual(a, b)` is `b - a >= 0`. It is a definition
-//! by recursion on `a` and `b`, so it is read where its call stands, before
-//! anything unfolds it: unfolded at an open `a` it is a `match` that names
-//! nothing. `NaturalLess(a, b)` is a definition whose body is
-//! `NaturalLessOrEqual(successor(a), b)`, so one step of unfolding reaches the call.
-//! `natural_minimum(a, b)` and `natural_maximum(a, b)` are definitions by cases too, read
-//! where their call stands: each is one unknown, with two guarded facts that
-//! say it is `a` on one side of the order and `b` on the other.
-//! `Equal(Natural, a, b)` is two facts. `Not(P)` is a definition whose body is a
-//! function type, so it has to be seen before anything is unfolded, exactly as
-//! `lang.md` 3.1 lists it.
-//!
-//! **What an integer is.** `IntegerLessOrEqual(x, y)` is `y - x >= 0` and `IntegerLess(x, y)` is
-//! `y - x - 1 >= 0`. `Equal(Integer, x, y)` is two facts. A term of type `Integer` is
-//! read as one of type `Natural` is, with no "at least zero". An unknown of the
-//! integer sort stands for a natural number, so a term of type `Integer` that no
-//! rule interprets is the difference of two unknowns, which is any integer
-//! and says no more. `integer(x)` of an `x` of a signed type of `w` bits is one
-//! unknown less `power_of_two(w - 1)`: the unknown is at least zero, which is the
-//! lowest value of the type, and its bound is the highest. `integer(x)` of an
-//! `x` of an unsigned type is the unknown of `natural(x)`, at any width.
-//!
-//! **What a part is.** `PartLessOrEqual(p, q)` is `q - p >= 0` and `PartLess(p, q)` is
-//! `q - p > 0`, strict: between two rationals there is no next one. `Equal(Part,
-//! p, q)` is two facts. A term of type `Part` is a sum of unknowns with
-//! fractions as coefficients, and a statement over parts is multiplied by the
-//! least common multiple of its denominators before it is stated, so that a
-//! problem holds whole numbers only. An unknown that stands for a part is
-//! above zero, and that is a strict fact of the problem, not a thing the
-//! unknown carries.
+//! **The heads.** `NaturalLessOrEqual(a, b)` and `NaturalLess(a, b)` are read
+//! where their call stands, before anything unfolds them, and so are the
+//! orders of `Integer` and of `Part`, `Equal` over the three, and `Not`. A
+//! reading holds the head the source holds, so that it converts with it.
 //!
 //! **What a meta is.** The goal is decided last, after unification has fixed
 //! the expected type (`lang.md` 3.1, "When"), and nothing here solves
@@ -57,40 +31,45 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::arith::goal::{Head as GoalHead, Order, goal_head};
 use crate::conv::converts_unsolved;
 use crate::eval::{
-    Cx, Decisions, Unfolding, apply_at, close_body, force_at, force_at_with, open_telescope,
+    Cx, Decisions, Unfolding, apply_at, close_body, eval_at, force_at, force_at_with,
+    open_telescope,
 };
-use crate::integer::{nat_at, sign_at, width_at};
+use crate::integer::sign_at;
 use crate::level::LevelGraph;
 use crate::nat::BigUint;
 use crate::quote::{QuoteMode, quote};
 use crate::strict::variables_named;
-use crate::value::{Elim, Head, Identity, UnfoldHead, Value};
+use crate::value::{Elim, Env, Head, Identity, UnfoldHead, Value};
+use lus_kernel::read_form::{Folded, Poly, Table, fold};
 use lus_term::arith::certificate::{Certificate, EndAt, FactRef};
-use lus_term::arith::linear::{BigInt, Linear, Unknown, gcd};
-use lus_term::arith::problem::{Guarded, Problem};
+use lus_term::arith::linear::{BigInt, Linear, Unknown};
+use lus_term::arith::problem::Problem;
 use lus_term::arith::rational::Rational;
+use lus_term::arith::read::{Atom, Made, Refutation, Sort, Source};
 use lus_term::error::{CoreError, MAX_DEPTH};
-use lus_term::ids::{GlobalId, IdMap, Lvl, TermId};
-use lus_term::integer::{IntegerType, Sign, Width};
+use lus_term::ids::{CtorId, GlobalId, IdMap, Ix, Lvl, Origin, TermId};
+use lus_term::integer::Sign;
 use lus_term::library::Known;
 use lus_term::signature::Builtins;
+use lus_term::term::Term;
 
 /// A goal and its hypotheses read as a problem, with what the reading stands
 /// for.
 ///
 /// # Invariants
 ///
-/// `unknowns` and `kinds` have one entry for each unknown of `problem`, in its
-/// order. `facts` has one entry for each fact of `problem.facts`, `differ_from`
-/// one for each of `problem.differ` and `guarded_from` one for each of
-/// `problem.guarded`. Every index in `goal` is a fact of `problem`. The problem
-/// has been through [`Problem::check`].
+/// `unknowns` and `kinds` have one entry for each unknown of `problem`, in
+/// its order. `facts` has one entry for each fact of `problem.facts`,
+/// `differ_from` one for each of `problem.differ` and `guarded_from` one for
+/// each of `problem.guarded`: the hypothesis it was read from, numbered in
+/// the list the reading was given and then in `made`. Every index in `goal`
+/// is a fact of `problem`. The problem is the fold of the reading's sources.
 #[derive(Clone, Debug)]
 pub struct Translated<'r> {
     /// The hypotheses and the negated goal.
     pub problem: Problem,
-    /// The value `Unknown(i)` stands for: an atom, or the `truncated_difference`, the `half`
-    /// or the `part_product` call the unknown names.
+    /// The value each unknown stands for: an atom as it was written, or the
+    /// call an unknown a rule made is.
     pub unknowns: Vec<Value<'r>>,
     /// Which rule made each unknown, in the same order. A counterexample is
     /// read out as one line for each atom, so what is an atom is said here
@@ -98,109 +77,57 @@ pub struct Translated<'r> {
     pub kinds: Vec<Kind>,
     /// For each fact of `problem.facts`, the hypothesis it came from.
     /// `None` for a fact of the negated goal, and for a fact that only says
-    /// what an interpreted head or a `natural` atom means.
+    /// what an interpreted head means.
     pub facts: Vec<Option<u32>>,
-    /// The same for each of `problem.differ`, which is where a
-    /// `Not(Equal(Natural, a, b))` went.
-    ///
+    /// The same for each of `problem.differ`.
     pub differ_from: Vec<Option<u32>>,
-    /// The same for each of `problem.guarded`: the hypothesis of function
-    /// type it is the reading of, and `None` for one that says what a
-    /// truncated `truncated_difference` or a quotient means.
+    /// The same for each of `problem.guarded`.
     pub guarded_from: Vec<Option<u32>>,
-    /// The facts of `problem.facts` that the negated goal left, with what
-    /// the heads it names mean. A search reads their component first
-    /// (`lang.md` 3.1). A fact that says what a head of a hypothesis means
-    /// is not one: it would pull a component that shares no atom with the
-    /// goal in front of the goal's own.
+    /// The facts of `problem.facts` that the negated goal left. A search
+    /// reads their component first (`lang.md` 3.1).
     pub goal: Vec<u32>,
+    /// The hypotheses the reading made, with their types: the bound of the
+    /// type of each integer it read (`lang.md` 3.1, "Built in"). They are
+    /// numbered after the hypotheses it was given.
+    pub made: Vec<(TermId, Value<'r>)>,
+    /// What the problem was folded from.
+    reading: Folding,
 }
 
 impl<'r> Translated<'r> {
-    /// The hypotheses a certificate names: those that stated a fact or a
-    /// difference a step or an end of it reads, each by its place in the list
-    /// the problem was read from (`lang.md` 3.1).
+    /// The hypotheses a certificate names: those whose reading stated a
+    /// fact, a difference or a guarded fact that a step or an end of it
+    /// reads, each by its number (`lang.md` 3.1).
     ///
     /// # Cost
     ///
     /// One pass over the certificate, each step once, on a stack of its own.
-    /// Each fact a step names is one lookup in `facts`, and the answer is a
-    /// set.
-    ///
-    /// # Called by
-    ///
-    /// `lus_elab::holes::Decide::refute_with`.
     pub fn named_by(&self, certificate: &Certificate) -> BTreeSet<u32> {
+        let named = named_statements(certificate);
         let mut found = BTreeSet::new();
-        let fact = |named: &FactRef, found: &mut BTreeSet<u32>| {
-            if let FactRef::Problem(at) = named
-                && let Some(Some(from)) = self.facts.get(*at as usize)
-            {
-                found.insert(*from);
+        let mut take = |from: Option<&Option<u32>>| {
+            if let Some(Some(at)) = from {
+                found.insert(*at);
             }
         };
-        let mut todo = vec![certificate];
-        while let Some(step) = todo.pop() {
-            match step {
-                Certificate::Add { parts, then } => {
-                    parts.iter().for_each(|(named, _)| fact(named, &mut found));
-                    todo.push(then);
-                }
-                Certificate::AddRational { parts, then } => {
-                    parts.iter().for_each(|(named, _)| fact(named, &mut found));
-                    todo.push(then);
-                }
-                Certificate::Divide {
-                    fact: named, then, ..
-                } => {
-                    fact(named, &mut found);
-                    todo.push(then);
-                }
-                Certificate::Use {
-                    guarded,
-                    guard,
-                    then,
-                } => {
-                    // A guarded fact that is the reading of a hypothesis rests
-                    // on it.
-                    if let Some(Some(from)) = self.guarded_from.get(*guarded as usize) {
-                        found.insert(*from);
-                    }
-                    fact(guard, &mut found);
-                    todo.push(then);
-                }
-                Certificate::Split { low, high, .. }
-                | Certificate::SplitRational { low, high, .. } => {
-                    todo.push(low);
-                    todo.push(high);
-                }
-                Certificate::End(EndAt::Negative(named) | EndAt::NotPositive(named)) => {
-                    fact(named, &mut found);
-                }
-                Certificate::End(EndAt::Differ { differ, up, down }) => {
-                    if let Some(Some(from)) = self.differ_from.get(*differ as usize) {
-                        found.insert(*from);
-                    }
-                    fact(up, &mut found);
-                    fact(down, &mut found);
-                }
-            }
+        for at in &named.facts {
+            take(self.facts.get(*at as usize));
+        }
+        for at in &named.differ {
+            take(self.differ_from.get(*at as usize));
+        }
+        for at in &named.guarded {
+            take(self.guarded_from.get(*at as usize));
         }
         found
     }
 
     /// The number a model gives the value `unknowns[at]` stands for, when
-    /// that value is one a reader wrote: an atom, a part or a product of two
-    /// parts. `None` for an unknown the reading made, and for a model that
-    /// gives it no number.
+    /// that value is one a reader wrote: an atom, a part or a product. `None`
+    /// for an unknown a rule made, and for a model that gives it no number.
     ///
     /// An atom of type `Integer` is read as more than its own unknown, so its
     /// number is not the number of that unknown.
-    ///
-    /// # Cost
-    ///
-    /// One lookup of the kind and at most one addition and one shift: constant,
-    /// apart from the exact arithmetic on the value.
     pub fn value_of(&self, at: usize, values: &[Rational]) -> Option<Rational> {
         let own = values.get(at)?;
         match self.kinds.get(at)? {
@@ -209,19 +136,55 @@ impl<'r> Translated<'r> {
                 let below = values.get(at.checked_add(1)?)?;
                 Some(own.add(&below.negate()))
             }
-            Kind::IntOf(width) => {
-                let lowest = BigInt::from(1u8) << (width.bits() - 1);
-                Some(own.add(&Rational::from(-lowest)))
-            }
-            Kind::Sub
-            | Kind::Half
-            | Kind::Quotient
-            | Kind::Floor
-            | Kind::Towards
-            | Kind::Below
-            | Kind::Max
-            | Kind::Min => None,
+            _ => None,
         }
+    }
+
+    /// The hypotheses of the numbers `kept`, as [`Translated::refutation`]
+    /// gives them: one of the first `held.len()` is that one of `held`, and
+    /// one past those the reading was given is one it made.
+    pub fn held(&self, kept: &[u32], held: &[(TermId, Value<'r>)]) -> Vec<(TermId, Value<'r>)> {
+        kept.iter()
+            .filter_map(|at| {
+                let at = *at as usize;
+                match held.get(at) {
+                    Some(found) => Some(*found),
+                    None => self
+                        .made
+                        .get(at.checked_sub(self.reading.given as usize)?)
+                        .copied(),
+                }
+            })
+            .collect()
+    }
+
+    /// The certificate as a decided term holds it, cut to what `certificate`
+    /// reads: its atoms, the sources it names and the steps, numbered again
+    /// over those alone (`lang.md` 3.1, `compiler.md` 3.5). `held` is how many
+    /// of the hypotheses the reading was given the decided term holds; the
+    /// rest are the parameters of its goal, which it does not hold. Also
+    /// gives the hypotheses the term holds, each by its number in the list
+    /// the reading was given and then in `made`, in the order the term holds
+    /// them: those given first. With `whole`, the term holds every one of
+    /// the `held` given, named or not, and they keep their numbers: the list
+    /// several certificates of one term share.
+    ///
+    /// The steps are checked on the problem the cut sources fold into, by
+    /// the kernel's checker of certificates, before the term is made.
+    ///
+    /// # Cost
+    ///
+    /// One pass over the certificate to find what it names, one over the
+    /// sources and the atoms they name, one writing of the readings of the
+    /// sources kept, one fold, one pass to number the steps again, and one
+    /// [`lus_kernel::certificate::check`].
+    pub fn refutation(
+        &self,
+        cx: &mut Cx<'r>,
+        certificate: &Certificate,
+        (held, whole): (u32, bool),
+    ) -> Result<(Refutation, Vec<u32>), CoreError> {
+        self.reading.cut(cx, certificate, (held, whole))
     }
 }
 
@@ -246,19 +209,12 @@ pub enum NotInFragment {
 /// along so that the caller can name what a fact came from.
 ///
 /// `levels` takes the universe constraints that comparing two atoms records,
-/// so they reach the one cycle check of the run (`lang.md` 1.4). They are the
-/// caller's, because a graph of its own would hold none of the levels the
-/// values name and every comparison that met a `Sort` would fail.
+/// so they reach the one cycle check of the run (`lang.md` 1.4).
 ///
 /// # Cost
 ///
 /// [`translate_kept`] with nothing kept: every hypothesis and the goal are
 /// read.
-///
-/// # Mirrors
-///
-/// `lus_kernel::arith::problem_of` checks this again: a goal read as a problem
-/// under the facts in scope (`lang.md` 3.1).
 ///
 /// # Called by
 ///
@@ -286,32 +242,21 @@ pub fn translate<'r>(
 /// The caller vouches that `kept` was read from the first `kept.read()`
 /// hypotheses of this list, the same values, and that no unknown in them
 /// was solved since. A reading made at another depth is dropped, and so is
-/// what it holds past `keep`. The problem is the one [`translate`] reads:
-/// the kept reading is where reading the same hypotheses again would come
-/// to, so each hypothesis is read once (`lang.md` 3.1).
+/// what it holds past `keep`.
 ///
 /// # Cost
 ///
-/// Each hypothesis the kept reading does not hold is read once, in the order of
-/// the scope. [`Translation::read_prop`] forces the type, and each side of the
-/// proposition is walked once by [`Translation::term`], on a stack. A term no
-/// rule interprets is named by [`Translation::name`], which compares it by
-/// conversion, [`converts_unsolved`], with every earlier unknown of its kind:
-/// quadratic in the unknowns, one conversion for each pair.
+/// Each hypothesis the kept reading does not hold is read once, in the order
+/// of the scope. [`Translation::read_prop`] forces the type, and each side of
+/// the proposition is walked once on a stack. A term no rule interprets is
+/// named by [`Translation::name`], which compares it by conversion,
+/// [`converts_unsolved`], with every earlier atom of its kind that its
+/// identity and its print do not settle.
 ///
-/// It then copies the whole reading so far into `kept`, [`Translation::kept`],
-/// which clones every list of the reading: linear in what the first `keep`
-/// hypotheses read, once for each call. The rest of the hypotheses and the goal
-/// are read after it. [`Translation::state_built_in`] and
-/// [`Translation::finish`] end it with one pass over the unknowns and one
-/// [`Problem::check`] over the whole problem. A `kept` that holds the
-/// hypotheses saves reading them again, and not the copy or the final check.
-///
-/// # Invariants
-///
-/// Takes `kept` and leaves in it the reading of the first `keep` hypotheses, at
-/// this depth. A kept reading at another depth is dropped, and so is what it
-/// holds past `keep`.
+/// It then copies the reading so far into `kept`, linear in what the first
+/// `keep` hypotheses read. The rest of the hypotheses and the goal are read
+/// after it. [`Translation::finish`] makes the bound of each integer read,
+/// writes the readings and folds them, linear in their size.
 ///
 /// # Called by
 ///
@@ -325,30 +270,24 @@ pub fn translate_kept<'r>(
     (kept, keep): (&mut Kept<'r>, usize),
 ) -> Result<Result<Translated<'r>, NotInFragment>, CoreError> {
     let mut run = Translation::resume(cx, levels, depth, kept, keep);
-    // The hypotheses come first so that the facts of the problem are read in
-    // the order the scope was written, and the negated goal is what is left.
     run.read_hypotheses(cx, hypotheses, keep)?;
     *kept = run.kept();
     run.read_hypotheses(cx, hypotheses, hypotheses.len())?;
-    let first = count(run.facts.len())?;
     let Some(read) = run.read_prop(cx, goal)? else {
         return Ok(Err(NotInFragment::Goal(why_not(cx, &run.builtins, goal)?)));
     };
-    run.assert(cx, &read.negated())?;
-    let last = count(run.facts.len())?;
-    run.state_built_in(cx)?;
-    let mut translated = run.finish()?;
-    translated.goal = (first..last).collect();
-    Ok(Ok(translated))
+    let form = run.prop_form(cx, &read)?;
+    run.sources.push(Read {
+        from: From::Goal,
+        form: SourceForm::Goal(form),
+    });
+    Ok(Ok(run.finish(cx, hypotheses)?))
 }
 
 /// The hypotheses in scope as a problem whose refutation proves the goal
 /// `Empty`. `Empty` has no atom and nothing to negate, so the problem is the
-/// hypotheses alone and the bound of each atom, and a certificate of it says
-/// that they contradict each other (`lang.md` 3.1).
-///
-/// Everything else is as [`translate`] reads it, so the facts are numbered as
-/// they would be under any goal, without the facts of a negated one.
+/// hypotheses alone, and a certificate of it says that they contradict each
+/// other (`lang.md` 3.1).
 ///
 /// # Cost
 ///
@@ -367,9 +306,7 @@ pub fn translate_empty<'r>(
 ///
 /// # Cost
 ///
-/// As [`translate_kept`] for the hypotheses, with the same copy into `kept`,
-/// and no goal: [`Translation::state_built_in`] and [`Translation::finish`]
-/// follow the last hypothesis.
+/// As [`translate_kept`], with no goal.
 ///
 /// # Called by
 ///
@@ -385,51 +322,33 @@ pub fn translate_empty_kept<'r>(
     run.read_hypotheses(cx, hypotheses, keep)?;
     *kept = run.kept();
     run.read_hypotheses(cx, hypotheses, hypotheses.len())?;
-    run.state_built_in(cx)?;
-    run.finish()
+    run.finish(cx, hypotheses)
 }
 
 /// The reading of the first hypotheses of a list, kept so that a goal read
 /// under the same hypotheses, or under those and more after them, reads only
 /// what is new. It is the state of the reading once those hypotheses are
-/// read, with what each of them added, so that it can be cut back to fewer.
-///
-/// # Invariants
-///
-/// `marks` has one entry for each hypothesis read, and each records how long
-/// every list was before that hypothesis, so that cutting back to `count`
-/// hypotheses with [`Kept::truncate`] leaves exactly what reading those alone
-/// gives. `narrowed` holds the bounds that a later hypothesis changed, in the
-/// order of the changes, so that a cut can put them back. `facts` and
-/// `from_each` are as long as each other, and so are `differ` and
-/// `differ_from`.
+/// read, with how long each list was before each of them, so that it can be
+/// cut back to fewer.
 #[derive(Clone, Default)]
 pub struct Kept<'r> {
     /// How many binders every value stands under, once something is read.
     depth: Option<Lvl>,
     named: Vec<Named<'r>>,
-    facts: Vec<Linear>,
-    strict: BTreeSet<u32>,
-    from_each: Vec<Option<u32>>,
-    differ: Vec<Linear>,
-    differ_from: Vec<Option<u32>>,
-    guarded: Vec<Guarded>,
-    guarded_from: BTreeMap<u32, u32>,
+    nodes: Vec<Node>,
+    atoms: Vec<Draft>,
+    sources: Vec<Read>,
+    table: Table,
     /// For each hypothesis read, how long each list was before it.
     marks: Vec<Mark>,
-    /// The bound an unknown had before a later hypothesis met it again and
-    /// narrowed it, in the order of the changes.
-    narrowed: Vec<(usize, Option<Width>)>,
 }
 
 /// How long each list of a reading was before one hypothesis was read.
 #[derive(Clone, Copy, Default)]
 struct Mark {
     named: usize,
-    facts: usize,
-    differ: usize,
-    guarded: usize,
-    narrowed: usize,
+    nodes: usize,
+    sources: usize,
 }
 
 impl<'r> Kept<'r> {
@@ -443,37 +362,26 @@ impl<'r> Kept<'r> {
     ///
     /// # Cost
     ///
-    /// Puts back the narrowed bounds past the cut, newest first, truncates each
-    /// list, and filters `strict` and the guarded places with `retain`: linear
-    /// in what is cut and in the size of those two sets.
+    /// Truncates each list, and the table of atoms with them: linear in what
+    /// is cut.
     pub fn truncate(&mut self, count: usize) {
         let Some(mark) = self.marks.get(count).copied() else {
             return;
         };
-        let undone: Vec<(usize, Option<Width>)> = self.narrowed.drain(mark.narrowed..).collect();
-        for (at, was) in undone.into_iter().rev() {
-            if let Some(named) = self.named.get_mut(at) {
-                named.bounded = was;
-            }
-        }
         self.named.truncate(mark.named);
-        self.facts.truncate(mark.facts);
-        self.from_each.truncate(mark.facts);
-        self.strict.retain(|at| (*at as usize) < mark.facts);
-        self.differ.truncate(mark.differ);
-        self.differ_from.truncate(mark.differ);
-        self.guarded.truncate(mark.guarded);
-        self.guarded_from
-            .retain(|at, _| (*at as usize) < mark.guarded);
+        self.atoms.truncate(mark.named);
+        self.table.truncate(mark.named);
+        self.nodes.truncate(mark.nodes);
+        self.sources.truncate(mark.sources);
         self.marks.truncate(count);
     }
 }
 
 /// The hypotheses in scope as a problem, with terms read after them: each
-/// term is given as the proposition `Equal(T, t, t)` at its own type of numbers,
-/// and what comes back is how `t` reads, which is how a goal that names `t`
-/// reads it. The problem holds the hypotheses, what the heads of the terms
-/// mean and the bound of each atom, and no fact of the terms themselves.
+/// term is given as the proposition `Equal(T, t, t)` at its own type of
+/// numbers, and what comes back is how `t` reads, which is how a goal that
+/// names `t` reads it. The problem holds the hypotheses and what the heads of
+/// the terms mean, and no fact of the terms themselves.
 ///
 /// A model of that problem gives each term a number. A goal `Equal(T, a, b)`
 /// over two of the terms, read under the same hypotheses, is a problem whose
@@ -486,10 +394,9 @@ impl<'r> Kept<'r> {
 /// # Cost
 ///
 /// The hypotheses as [`translate_kept`] reads them, with nothing kept. Then
-/// each of `terms` is read as a proposition with [`Translation::read_prop`] and
-/// its side walked once. [`Translation::state_built_in`] and
-/// [`Translation::finish`] end it, so one [`Problem::check`] over the whole
-/// problem.
+/// each of `terms` is read with [`Translation::read_prop`] and its side
+/// walked once, and [`Translation::finish`] ends it. Each reading of a term is
+/// then written and folded once more, alone.
 ///
 /// # Called by
 ///
@@ -503,27 +410,40 @@ pub fn translate_terms<'r>(
 ) -> Result<Option<(Translated<'r>, Vec<Reading>)>, CoreError> {
     let mut run = Translation::new(cx, levels, depth);
     run.read_hypotheses(cx, hypotheses, hypotheses.len())?;
-    let mut readings = Vec::with_capacity(terms.len());
+    let mut sides = Vec::with_capacity(terms.len());
     for prop in terms {
         let Some(read) = run.read_prop(cx, prop)? else {
             return Ok(None);
         };
-        let reading = match (&read.prop, read.negated) {
-            (Prop::Eq(term, _), false) => Mix::of(&run.term(cx, term)?),
-            (Prop::IntEq(term, _), false) => Mix::of(&run.int_term(cx, term)?),
-            (Prop::PartEq(term, _), false) => run.part_term(cx, term)?,
+        let side = match (&read.prop, read.nots) {
+            (Prop::Eq(term, _), 0) => (run.term(cx, term)?, Sort::Natural),
+            (Prop::IntEq(term, _), 0) => (run.int_term(cx, term)?, Sort::Integer),
+            (Prop::PartEq(term, _), 0) => (run.part_term(cx, term)?, Sort::Part),
             _ => return Ok(None),
         };
-        readings.push(Reading(reading));
+        sides.push(side);
     }
-    run.state_built_in(cx)?;
-    Ok(Some((run.finish()?, readings)))
+    let translated = run.finish(cx, hypotheses)?;
+    let reading = &translated.reading;
+    let mut readings = Vec::with_capacity(sides.len());
+    let atoms = reading.atoms.len();
+    let mut written = Writer::new(atoms);
+    for (node, sort) in sides {
+        let term = written.node(cx, &reading.nodes, &reading.renumbered_none(), node)?;
+        let table = &reading.table;
+        let builtins = *cx.signature().builtins();
+        let read = lus_kernel::read_form::Reader::new(cx.store(), &builtins, table)
+            .number(term, sort, atoms)
+            .ok_or(CoreError::Malformed)?;
+        readings.push(Reading(read));
+    }
+    Ok(Some((translated, readings)))
 }
 
 /// How a term of a type of numbers reads: a constant and a coefficient for
 /// each unknown, as fractions.
 #[derive(Clone, Debug)]
-pub struct Reading(Mix);
+pub struct Reading(Poly);
 
 impl Reading {
     /// The number the term is under an assignment, or `None` when the
@@ -551,72 +471,934 @@ impl Reading {
     /// unknown, then makes every coefficient whole by the common multiple of
     /// the denominators.
     pub fn minus(&self, other: &Reading) -> Linear {
-        self.0.minus(&other.0).whole()
+        let mut terms: BTreeMap<Unknown, Rational> = self.0.terms.clone();
+        for (unknown, coefficient) in &other.0.terms {
+            let next = match terms.get(unknown) {
+                Some(have) => have.add(&coefficient.negate()),
+                None => coefficient.negate(),
+            };
+            if next.is_zero() {
+                terms.remove(unknown);
+            } else {
+                terms.insert(*unknown, next);
+            }
+        }
+        let constant = self.0.constant.add(&other.0.constant.negate());
+        let mut multiple = BigUint::from(1u8);
+        for value in terms.values().chain(std::iter::once(&constant)) {
+            let bottom = value.denominator();
+            let common = lus_term::arith::linear::gcd(&multiple, bottom);
+            multiple = (&multiple * bottom) / common;
+        }
+        let by = Rational::from(multiple);
+        let whole = |value: &Rational| value.times(&by).numerator().clone();
+        Linear::new(
+            whole(&constant),
+            terms
+                .iter()
+                .map(|(unknown, coefficient)| (*unknown, whole(coefficient)))
+                .collect(),
+        )
     }
+}
+
+// ---- the reading --------------------------------------------------------------
+
+/// One node of a reading, after its children: the readings are written in
+/// an arena, children first, so writing them is one pass and never recurses.
+#[derive(Clone, Debug)]
+enum Node {
+    /// The atom of this number.
+    Atom(u32),
+    /// A closed `Natural`.
+    Nat(BigUint),
+    /// A closed `Part`, its numerator and its denominator, both above zero.
+    Part(BigUint, BigUint),
+    /// A call of a global the fold reads.
+    Global(GlobalId, Vec<u32>),
+    /// A constructor the fold reads, with its fields.
+    Ctor(CtorId, Vec<u32>),
+    /// `Equal` at the type of this sort.
+    Equal(Sort, u32, u32),
+}
+
+/// An atom as the checker builds it: what the format holds, with nodes in
+/// the place of readings.
+#[derive(Clone, Debug)]
+enum Draft {
+    /// A term under the binders of the hole.
+    Term { term: TermId, sort: Sort },
+    /// A rule over the readings of its arguments.
+    Made {
+        rule: Made,
+        args: Vec<u32>,
+        proof: Option<TermId>,
+    },
+    /// A product of unknowns of the table.
+    Product(Vec<Unknown>),
+}
+
+/// What a source was read from.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum From {
+    /// The hypothesis of this number: those given, then those made.
+    Hypothesis(u32),
+    /// The goal.
+    Goal,
+    /// The rule of an atom.
+    Defines,
+}
+
+/// A source as the checker builds it.
+#[derive(Clone, Debug)]
+enum SourceForm {
+    Prop(u32),
+    Guarded(Vec<u32>, u32),
+    Goal(u32),
+    Defines(u32),
+}
+
+/// One source and what it was read from.
+#[derive(Clone, Debug)]
+struct Read {
+    from: From,
+    form: SourceForm,
+}
+
+/// What the problem of a reading was folded from.
+#[derive(Clone, Debug, Default)]
+struct Folding {
+    nodes: Vec<Node>,
+    atoms: Vec<Draft>,
+    sources: Vec<Read>,
+    table: Table,
+    folded: Folded,
+    /// How many hypotheses the reading was given.
+    given: u32,
+}
+
+/// The statements of a problem a certificate reads.
+#[derive(Default)]
+struct Cited {
+    facts: BTreeSet<u32>,
+    differ: BTreeSet<u32>,
+    guarded: BTreeSet<u32>,
+    unknowns: BTreeSet<Unknown>,
+}
+
+/// What `certificate` reads of its problem: the facts, the differences and
+/// the guarded facts it names, and the unknowns it names in a split or by
+/// the `x >= 0` they carry.
+fn named_statements(certificate: &Certificate) -> Cited {
+    let mut named = Cited::default();
+    let fact = |at: &FactRef, named: &mut Cited| match at {
+        FactRef::Problem(at) => {
+            named.facts.insert(*at);
+        }
+        FactRef::NonNegative(unknown) => {
+            named.unknowns.insert(*unknown);
+        }
+        FactRef::Derived(_) => {}
+    };
+    let mut todo = vec![certificate];
+    while let Some(step) = todo.pop() {
+        match step {
+            Certificate::Add { parts, then } => {
+                parts.iter().for_each(|(at, _)| fact(at, &mut named));
+                todo.push(then);
+            }
+            Certificate::AddRational { parts, then } => {
+                parts.iter().for_each(|(at, _)| fact(at, &mut named));
+                todo.push(then);
+            }
+            Certificate::Divide { fact: at, then, .. } => {
+                fact(at, &mut named);
+                todo.push(then);
+            }
+            Certificate::Multiply { left, right, then } => {
+                fact(left, &mut named);
+                fact(right, &mut named);
+                todo.push(then);
+            }
+            Certificate::Use {
+                guarded,
+                guard,
+                then,
+            } => {
+                named.guarded.insert(*guarded);
+                fact(guard, &mut named);
+                todo.push(then);
+            }
+            Certificate::Split {
+                term, low, high, ..
+            }
+            | Certificate::SplitRational {
+                term, low, high, ..
+            } => {
+                named
+                    .unknowns
+                    .extend(term.terms.iter().map(|(unknown, _)| *unknown));
+                todo.push(low);
+                todo.push(high);
+            }
+            Certificate::End(EndAt::Negative(at) | EndAt::NotPositive(at)) => fact(at, &mut named),
+            Certificate::End(EndAt::Differ { differ, up, down }) => {
+                named.differ.insert(*differ);
+                fact(up, &mut named);
+                fact(down, &mut named);
+            }
+        }
+    }
+    named
+}
+
+/// Writes nodes as terms over the atoms, each node once.
+struct Writer {
+    /// How many atoms the terms stand under.
+    atoms: usize,
+    written: Vec<Option<TermId>>,
+}
+
+impl Writer {
+    fn new(atoms: usize) -> Writer {
+        Writer {
+            atoms,
+            written: Vec::new(),
+        }
+    }
+
+    /// The term of node `at`, with each atom by its new number in `place`.
+    /// Every node it reads is written first, in the order of the arena.
+    fn node(
+        &mut self,
+        cx: &mut Cx<'_>,
+        nodes: &[Node],
+        place: &[Option<u32>],
+        at: u32,
+    ) -> Result<TermId, CoreError> {
+        let at = at as usize;
+        if self.written.len() <= at {
+            self.written.resize(at + 1, None);
+        }
+        if let Some(Some(done)) = self.written.get(at) {
+            return Ok(*done);
+        }
+        // The children of a node come before it, so a pass from the first
+        // node not written yet up to `at` writes every child first.
+        let start = self.written.iter().position(Option::is_none).unwrap_or(at);
+        for here in start..=at {
+            if self.written.get(here).is_some_and(Option::is_some) {
+                continue;
+            }
+            let term = self.one(cx, nodes, place, here)?;
+            if let Some(slot) = self.written.get_mut(here) {
+                *slot = term;
+            }
+        }
+        self.written
+            .get(at)
+            .copied()
+            .flatten()
+            .ok_or(CoreError::Malformed)
+    }
+
+    /// One node, its children written. `None` where it names an atom that
+    /// has no place, or a child that has none.
+    fn one(
+        &self,
+        cx: &mut Cx<'_>,
+        nodes: &[Node],
+        place: &[Option<u32>],
+        at: usize,
+    ) -> Result<Option<TermId>, CoreError> {
+        let child = |child: &u32| self.written.get(*child as usize).copied().flatten();
+        let builtins = *cx.signature().builtins();
+        Ok(Some(match nodes.get(at).ok_or(CoreError::Malformed)? {
+            Node::Atom(number) => {
+                let Some(Some(new)) = place.get(*number as usize) else {
+                    return Ok(None);
+                };
+                let ix = (self.atoms as u32)
+                    .checked_sub(new.saturating_add(1))
+                    .ok_or(CoreError::Malformed)?;
+                cx.store_mut().add(Term::Var(Ix(ix)), Origin::CHECKER)
+            }
+            Node::Nat(number) => {
+                let id = cx.store_mut().add_nat(number.clone());
+                cx.store_mut().add(Term::Nat(id), Origin::CHECKER)
+            }
+            Node::Part(top, bottom) => {
+                crate::part::literal(cx.store_mut(), &builtins, top, bottom, Origin::CHECKER)
+                    .ok_or(CoreError::Malformed)?
+            }
+            Node::Global(_, args) | Node::Ctor(_, args)
+                if args.iter().any(|a| child(a).is_none()) =>
+            {
+                return Ok(None);
+            }
+            Node::Global(id, args) => {
+                let args: Vec<TermId> = args.iter().filter_map(child).collect();
+                let head = crate::make::add_global(cx, *id, Origin::CHECKER);
+                applied(cx, head, &args)
+            }
+            Node::Ctor(id, args) => {
+                let args: Vec<TermId> = args.iter().filter_map(child).collect();
+                let head = crate::make::add_ctor(cx, *id, Origin::CHECKER);
+                applied(cx, head, &args)
+            }
+            Node::Equal(sort, a, b) => {
+                let (Some(a), Some(b)) = (child(a), child(b)) else {
+                    return Ok(None);
+                };
+                let known = match sort {
+                    Sort::Natural => Known::PreludeNatural,
+                    Sort::Integer => Known::PreludeInteger,
+                    Sort::Part => Known::MemoryPart,
+                };
+                let (Some(equal), Some(of)) = (
+                    builtins.type_con(Known::PreludeEqual),
+                    builtins.type_con(known),
+                ) else {
+                    return Err(CoreError::Malformed);
+                };
+                let ty = crate::make::add_type_con(cx, of, Origin::CHECKER);
+                let head = crate::make::add_type_con(cx, equal, Origin::CHECKER);
+                applied(cx, head, &[ty, a, b])
+            }
+        }))
+    }
+}
+
+/// `head` applied to `args`, or `head` alone with none.
+fn applied(cx: &mut Cx<'_>, head: TermId, args: &[TermId]) -> TermId {
+    if args.is_empty() {
+        return head;
+    }
+    let range = cx.store_mut().add_terms(args);
+    cx.store_mut().add(Term::App(head, range), Origin::CHECKER)
+}
+
+impl Folding {
+    /// Every atom and every source written and folded, each at its own
+    /// number.
+    fn folded_whole(&self, cx: &mut Cx<'_>) -> Result<Folded, CoreError> {
+        let place = self.renumbered_none();
+        let keep_atoms = vec![true; self.atoms.len()];
+        let keep_sources = vec![true; self.sources.len()];
+        let numbered = |at: u32| Some(at);
+        let (atoms, sources) = self.written(cx, (&keep_atoms, &keep_sources), &place, &numbered)?;
+        let builtins = *cx.signature().builtins();
+        fold(cx.store(), &builtins, &atoms, &sources).map_err(|_| CoreError::Malformed)
+    }
+
+    /// Each atom at its own number.
+    fn renumbered_none(&self) -> Vec<Option<u32>> {
+        (0..self.atoms.len())
+            .map(|at| Some(count(at).unwrap_or(u32::MAX)))
+            .collect()
+    }
+
+    /// The atoms with their readings written, each over the atoms in
+    /// `keep` before it and numbered by `place`, and the sources in `keep`
+    /// with theirs, numbered by `hypothesis`.
+    fn written(
+        &self,
+        cx: &mut Cx<'_>,
+        keep: (&[bool], &[bool]),
+        place: &[Option<u32>],
+        hypothesis: &dyn Fn(u32) -> Option<u32>,
+    ) -> Result<(Vec<Atom>, Vec<Source>), CoreError> {
+        let (keep_atoms, keep_sources) = keep;
+        let mut atoms = Vec::new();
+        for (at, draft) in self.atoms.iter().enumerate() {
+            if !keep_atoms.get(at).copied().unwrap_or(false) {
+                continue;
+            }
+            atoms.push(match draft {
+                Draft::Term { term, sort } => Atom::Term {
+                    term: *term,
+                    sort: *sort,
+                },
+                Draft::Made { rule, args, proof } => {
+                    // The arguments stand over the atoms before this one.
+                    let mut writer = Writer::new(atoms.len());
+                    let mut read = Vec::with_capacity(args.len());
+                    for arg in args {
+                        read.push(writer.node(cx, &self.nodes, place, *arg)?);
+                    }
+                    let rule = match rule {
+                        Made::Remainder(of) => Made::Remainder(moved(place, *of)?),
+                        Made::Modulo(of) => Made::Modulo(moved(place, *of)?),
+                        Made::TowardsRemainder(of) => Made::TowardsRemainder(moved(place, *of)?),
+                        other => *other,
+                    };
+                    Atom::Made {
+                        rule,
+                        args: read,
+                        proof: *proof,
+                    }
+                }
+                Draft::Product(factors) => {
+                    let mut new = Vec::with_capacity(factors.len());
+                    for factor in factors {
+                        new.push(self.moved_unknown(place, *factor)?);
+                    }
+                    Atom::Product(new)
+                }
+            });
+        }
+        let mut writer = Writer::new(atoms.len());
+        let mut sources = Vec::new();
+        for (at, read) in self.sources.iter().enumerate() {
+            if !keep_sources.get(at).copied().unwrap_or(false) {
+                continue;
+            }
+            let number = |from: From| match from {
+                From::Hypothesis(at) => hypothesis(at).ok_or(CoreError::Malformed),
+                From::Goal | From::Defines => Err(CoreError::Malformed),
+            };
+            sources.push(match &read.form {
+                SourceForm::Prop(node) => Source::Hypothesis {
+                    at: number(read.from)?,
+                    read: writer.node(cx, &self.nodes, place, *node)?,
+                },
+                SourceForm::Guarded(guards, result) => {
+                    let mut written = Vec::with_capacity(guards.len());
+                    for guard in guards {
+                        written.push(writer.node(cx, &self.nodes, place, *guard)?);
+                    }
+                    Source::Guarded {
+                        at: number(read.from)?,
+                        guards: written,
+                        result: writer.node(cx, &self.nodes, place, *result)?,
+                    }
+                }
+                SourceForm::Goal(node) => Source::Goal {
+                    read: writer.node(cx, &self.nodes, place, *node)?,
+                },
+                SourceForm::Defines(atom) => Source::Defines {
+                    atom: moved(place, *atom)?,
+                },
+            });
+        }
+        Ok((atoms, sources))
+    }
+
+    /// The unknown `unknown` of the table, numbered over the atoms `place`
+    /// keeps.
+    fn moved_unknown(&self, place: &[Option<u32>], unknown: Unknown) -> Result<Unknown, CoreError> {
+        let first = self.table.first();
+        // The atom it is an unknown of, and how far into that atom it is.
+        let atom = first.partition_point(|start| *start <= unknown.0);
+        let atom = atom.checked_sub(1).ok_or(CoreError::Malformed)?;
+        let offset = unknown.0 - first.get(atom).copied().ok_or(CoreError::Malformed)?;
+        let new_atom = moved(place, count(atom)?)?;
+        // The unknowns of the kept atoms, numbered again in their order.
+        let mut start = 0u32;
+        for (at, kept) in place.iter().enumerate() {
+            if kept.is_none() {
+                continue;
+            }
+            if *kept == Some(new_atom) {
+                return Ok(Unknown(start + offset));
+            }
+            start += self.unknowns_of(at);
+        }
+        Err(CoreError::Malformed)
+    }
+
+    /// How many unknowns atom `at` has.
+    fn unknowns_of(&self, at: usize) -> u32 {
+        let first = self.table.first();
+        let start = first.get(at).copied().unwrap_or(0);
+        let end = first.get(at + 1).copied().unwrap_or(self.table.unknowns());
+        end - start
+    }
+
+    /// The atom of an unknown of the table.
+    fn atom_of(&self, unknown: Unknown) -> Option<usize> {
+        let first = self.table.first();
+        first
+            .partition_point(|start| *start <= unknown.0)
+            .checked_sub(1)
+    }
+
+    /// The cut of [`Translated::refutation`].
+    fn cut<'r>(
+        &self,
+        cx: &mut Cx<'r>,
+        certificate: &Certificate,
+        (held, whole): (u32, bool),
+    ) -> Result<(Refutation, Vec<u32>), CoreError> {
+        let named = named_statements(certificate);
+        // The sources the certificate reads.
+        let mut keep_sources = vec![false; self.sources.len()];
+        let mut mark = |source: Option<&u32>| {
+            if let Some(slot) = source.and_then(|at| keep_sources.get_mut(*at as usize)) {
+                *slot = true;
+            }
+        };
+        named
+            .facts
+            .iter()
+            .for_each(|at| mark(self.folded.facts.get(*at as usize)));
+        named
+            .differ
+            .iter()
+            .for_each(|at| mark(self.folded.differ.get(*at as usize)));
+        named
+            .guarded
+            .iter()
+            .for_each(|at| mark(self.folded.guarded.get(*at as usize)));
+        // The atoms they name, and every atom those name in turn.
+        let mut keep_atoms = vec![false; self.atoms.len()];
+        let mut todo: Vec<usize> = Vec::new();
+        for unknown in &named.unknowns {
+            todo.extend(self.atom_of(*unknown));
+        }
+        for (at, read) in self.sources.iter().enumerate() {
+            if !keep_sources.get(at).copied().unwrap_or(false) {
+                continue;
+            }
+            match &read.form {
+                SourceForm::Prop(node) | SourceForm::Goal(node) => {
+                    self.atoms_in(*node, &mut todo);
+                }
+                SourceForm::Guarded(guards, result) => {
+                    for guard in guards {
+                        self.atoms_in(*guard, &mut todo);
+                    }
+                    self.atoms_in(*result, &mut todo);
+                }
+                SourceForm::Defines(atom) => todo.push(*atom as usize),
+            }
+        }
+        while let Some(at) = todo.pop() {
+            let Some(slot) = keep_atoms.get_mut(at) else {
+                return Err(CoreError::Malformed);
+            };
+            if *slot {
+                continue;
+            }
+            *slot = true;
+            match self.atoms.get(at) {
+                Some(Draft::Made { rule, args, .. }) => {
+                    for arg in args {
+                        self.atoms_in(*arg, &mut todo);
+                    }
+                    if let Made::Remainder(of) | Made::Modulo(of) | Made::TowardsRemainder(of) =
+                        rule
+                    {
+                        todo.push(*of as usize);
+                    }
+                }
+                Some(Draft::Product(factors)) => {
+                    todo.extend(factors.iter().filter_map(|factor| self.atom_of(*factor)));
+                }
+                _ => {}
+            }
+        }
+        // A product the readings kept read is one of their factors: each
+        // product whose factors are all kept is kept, since a reading names a
+        // product by its factors and not as a variable.
+        for (at, draft) in self.atoms.iter().enumerate() {
+            if let Draft::Product(factors) = draft
+                && factors.iter().all(|factor| {
+                    self.atom_of(*factor)
+                        .and_then(|of| keep_atoms.get(of).copied())
+                        .unwrap_or(false)
+                })
+                && let Some(slot) = keep_atoms.get_mut(at)
+            {
+                *slot = true;
+            }
+        }
+        // The new number of each atom kept.
+        let mut place = vec![None; self.atoms.len()];
+        let mut next = 0u32;
+        for (at, kept) in keep_atoms.iter().enumerate() {
+            if *kept {
+                if let Some(slot) = place.get_mut(at) {
+                    *slot = Some(next);
+                }
+                next += 1;
+            }
+        }
+        // The hypotheses kept: the given ones the term holds, then the made
+        // ones, then the parameters, which the term does not hold.
+        let mut named_hypotheses = BTreeSet::new();
+        for (at, read) in self.sources.iter().enumerate() {
+            if let (true, From::Hypothesis(number)) =
+                (keep_sources.get(at).copied().unwrap_or(false), read.from)
+            {
+                named_hypotheses.insert(number);
+            }
+        }
+        let held_given: Vec<u32> = match whole {
+            true => (0..held).collect(),
+            false => named_hypotheses
+                .iter()
+                .copied()
+                .filter(|at| *at < held)
+                .collect(),
+        };
+        let made: Vec<u32> = named_hypotheses
+            .iter()
+            .copied()
+            .filter(|at| *at >= self.given)
+            .collect();
+        let kept_count = count(held_given.len() + made.len())?;
+        let hypothesis = |at: u32| -> Option<u32> {
+            if at < held {
+                held_given
+                    .iter()
+                    .position(|kept| *kept == at)
+                    .map(|p| p as u32)
+            } else if at < self.given {
+                Some(kept_count + (at - held))
+            } else {
+                made.iter()
+                    .position(|kept| *kept == at)
+                    .map(|p| (held_given.len() + p) as u32)
+            }
+        };
+        let (atoms, sources) =
+            self.written(cx, (&keep_atoms, &keep_sources), &place, &hypothesis)?;
+        let builtins = *cx.signature().builtins();
+        let refolded =
+            fold(cx.store(), &builtins, &atoms, &sources).map_err(|_| CoreError::Malformed)?;
+        // Each statement of a kept source keeps its place within the source.
+        let moved_list = |old: &[u32], new: &[u32]| -> Vec<Option<u32>> {
+            let mut seen: BTreeMap<u32, u32> = BTreeMap::new();
+            let mut starts: BTreeMap<u32, u32> = BTreeMap::new();
+            for (at, source) in new.iter().enumerate() {
+                starts.entry(*source).or_insert(at as u32);
+            }
+            let mut kept_index = 0u32;
+            let mut old_to_new_source: BTreeMap<u32, u32> = BTreeMap::new();
+            for (at, kept) in keep_sources.iter().enumerate() {
+                if *kept {
+                    old_to_new_source.insert(at as u32, kept_index);
+                    kept_index += 1;
+                }
+            }
+            old.iter()
+                .map(|source| {
+                    let new_source = old_to_new_source.get(source)?;
+                    let offset = seen.entry(*source).or_insert(0);
+                    let place = starts.get(new_source).map(|start| start + *offset);
+                    *offset += 1;
+                    place
+                })
+                .collect()
+        };
+        let facts = moved_list(&self.folded.facts, &refolded.facts);
+        let differ = moved_list(&self.folded.differ, &refolded.differ);
+        let guarded = moved_list(&self.folded.guarded, &refolded.guarded);
+        let unknown = |unknown: Unknown| self.moved_unknown(&place, unknown);
+        let steps = renumbered(certificate, &facts, &differ, &guarded, &unknown)?;
+        if lus_kernel::certificate::check(&refolded.problem, &steps).is_err() {
+            return Err(CoreError::Malformed);
+        }
+        let mut kept = held_given;
+        kept.extend(made);
+        Ok((
+            Refutation {
+                atoms,
+                sources,
+                certificate: steps,
+            },
+            kept,
+        ))
+    }
+
+    /// Pushes the number of each atom the reading at `node` names.
+    fn atoms_in(&self, node: u32, found: &mut Vec<usize>) {
+        let mut todo = vec![node];
+        while let Some(at) = todo.pop() {
+            match self.nodes.get(at as usize) {
+                Some(Node::Atom(number)) => found.push(*number as usize),
+                Some(Node::Global(_, args) | Node::Ctor(_, args)) => {
+                    todo.extend(args.iter().copied())
+                }
+                Some(Node::Equal(_, a, b)) => todo.extend([*a, *b]),
+                _ => {}
+            }
+        }
+    }
+}
+
+/// The products of unknowns that rule (a) of the facts of products
+/// multiplies into and the problem has not (`lang.md` 3.1): each unknown of
+/// a fact that names a factor or a product, times each proper divisor of a
+/// product of the integer sort, up to the largest degree a product of the
+/// problem has. Each is given by its factors, in order, once.
+fn crossed_products(problem: &Problem) -> Vec<Vec<Unknown>> {
+    use lus_term::arith::problem::Sort as Kind;
+    let integer: Vec<&lus_term::arith::problem::Product> = problem
+        .products
+        .iter()
+        .filter(|product| problem.sort(product.unknown) == Kind::Integer)
+        .collect();
+    let Some(most) = integer.iter().map(|product| product.factors.len()).max() else {
+        return Vec::new();
+    };
+    let factors: BTreeMap<Unknown, &[Unknown]> = problem
+        .products
+        .iter()
+        .map(|product| (product.unknown, product.factors.as_slice()))
+        .collect();
+    let known: BTreeSet<&[Unknown]> = problem
+        .products
+        .iter()
+        .map(|product| product.factors.as_slice())
+        .collect();
+    let of = |unknown: Unknown| -> Vec<Unknown> {
+        factors
+            .get(&unknown)
+            .map_or_else(|| vec![unknown], |found| found.to_vec())
+    };
+    let mut named: BTreeSet<Unknown> = BTreeSet::new();
+    let mut divisors: BTreeSet<Vec<Unknown>> = BTreeSet::new();
+    for product in &integer {
+        named.insert(product.unknown);
+        named.extend(product.factors.iter().copied());
+        let count = product.factors.len().min(16);
+        for mask in 1u32..(1u32 << count) - 1 {
+            let picked: Vec<Unknown> = (0..count)
+                .filter(|at| mask & (1 << at) != 0)
+                .filter_map(|at| product.factors.get(at).copied())
+                .collect();
+            if picked.len() == 1 || known.contains(picked.as_slice()) {
+                divisors.insert(picked);
+            }
+        }
+    }
+    let mut found: Vec<Vec<Unknown>> = Vec::new();
+    for (at, fact) in problem.facts.iter().enumerate() {
+        let strict = problem.strict.contains(&count(at).unwrap_or(u32::MAX));
+        if strict
+            || problem.names(fact, Kind::Rational)
+            || !fact
+                .terms
+                .iter()
+                .any(|(unknown, _)| named.contains(unknown))
+        {
+            continue;
+        }
+        for (unknown, _) in &fact.terms {
+            for divisor in &divisors {
+                let mut key = of(*unknown);
+                key.extend(divisor.iter().copied());
+                key.sort();
+                if key.len() <= most && !known.contains(key.as_slice()) && !found.contains(&key) {
+                    found.push(key);
+                }
+            }
+        }
+    }
+    found
+}
+
+/// The new number of atom `at`.
+fn moved(place: &[Option<u32>], at: u32) -> Result<u32, CoreError> {
+    place
+        .get(at as usize)
+        .copied()
+        .flatten()
+        .ok_or(CoreError::Malformed)
+}
+
+/// `certificate` with every fact, difference, guarded fact and unknown it
+/// names numbered again.
+fn renumbered(
+    certificate: &Certificate,
+    facts: &[Option<u32>],
+    differ: &[Option<u32>],
+    guarded: &[Option<u32>],
+    unknown: &dyn Fn(Unknown) -> Result<Unknown, CoreError>,
+) -> Result<Certificate, CoreError> {
+    let at = |list: &[Option<u32>], at: u32| -> Result<u32, CoreError> {
+        list.get(at as usize)
+            .copied()
+            .flatten()
+            .ok_or(CoreError::Malformed)
+    };
+    let fact = |reference: &FactRef| -> Result<FactRef, CoreError> {
+        Ok(match reference {
+            FactRef::Problem(number) => FactRef::Problem(at(facts, *number)?),
+            FactRef::NonNegative(of) => FactRef::NonNegative(unknown(*of)?),
+            FactRef::Derived(number) => FactRef::Derived(*number),
+        })
+    };
+    let term = |term: &Linear| -> Result<Linear, CoreError> {
+        let mut terms = Vec::with_capacity(term.terms.len());
+        for (of, coefficient) in &term.terms {
+            terms.push((unknown(*of)?, coefficient.clone()));
+        }
+        Ok(Linear::new(term.constant.clone(), terms))
+    };
+    // The tree is rebuilt bottom up: each step is visited, then built once
+    // every child it holds is built.
+    enum Job<'c> {
+        Visit(&'c Certificate),
+        Build(&'c Certificate),
+    }
+    let mut jobs = vec![Job::Visit(certificate)];
+    let mut built: Vec<Certificate> = Vec::new();
+    while let Some(job) = jobs.pop() {
+        if jobs.len() > MAX_DEPTH as usize {
+            return Err(CoreError::TooDeep);
+        }
+        match job {
+            Job::Visit(step) => {
+                jobs.push(Job::Build(step));
+                match step {
+                    Certificate::Add { then, .. }
+                    | Certificate::AddRational { then, .. }
+                    | Certificate::Divide { then, .. }
+                    | Certificate::Multiply { then, .. }
+                    | Certificate::Use { then, .. } => jobs.push(Job::Visit(then)),
+                    Certificate::Split { low, high, .. }
+                    | Certificate::SplitRational { low, high, .. } => {
+                        jobs.push(Job::Visit(high));
+                        jobs.push(Job::Visit(low));
+                    }
+                    Certificate::End(_) => {}
+                }
+            }
+            Job::Build(step) => {
+                let mut child = || built.pop().map(Box::new).ok_or(CoreError::Malformed);
+                let made = match step {
+                    Certificate::Add { parts, .. } => Certificate::Add {
+                        parts: parts
+                            .iter()
+                            .map(|(at, by)| Ok((fact(at)?, by.clone())))
+                            .collect::<Result<_, CoreError>>()?,
+                        then: child()?,
+                    },
+                    Certificate::AddRational { parts, .. } => Certificate::AddRational {
+                        parts: parts
+                            .iter()
+                            .map(|(at, by)| Ok((fact(at)?, by.clone())))
+                            .collect::<Result<_, CoreError>>()?,
+                        then: child()?,
+                    },
+                    Certificate::Multiply { left, right, .. } => Certificate::Multiply {
+                        left: fact(left)?,
+                        right: fact(right)?,
+                        then: child()?,
+                    },
+                    Certificate::Divide { fact: of, by, .. } => Certificate::Divide {
+                        fact: fact(of)?,
+                        by: by.clone(),
+                        then: child()?,
+                    },
+                    Certificate::Use {
+                        guarded: of, guard, ..
+                    } => Certificate::Use {
+                        guarded: at(guarded, *of)?,
+                        guard: fact(guard)?,
+                        then: child()?,
+                    },
+                    Certificate::Split { term: t, at: c, .. } => {
+                        let high = child()?;
+                        let low = child()?;
+                        Certificate::Split {
+                            term: term(t)?,
+                            at: c.clone(),
+                            low,
+                            high,
+                        }
+                    }
+                    Certificate::SplitRational { term: t, at: c, .. } => {
+                        let high = child()?;
+                        let low = child()?;
+                        Certificate::SplitRational {
+                            term: term(t)?,
+                            at: c.clone(),
+                            low,
+                            high,
+                        }
+                    }
+                    Certificate::End(EndAt::Negative(of)) => {
+                        Certificate::End(EndAt::Negative(fact(of)?))
+                    }
+                    Certificate::End(EndAt::NotPositive(of)) => {
+                        Certificate::End(EndAt::NotPositive(fact(of)?))
+                    }
+                    Certificate::End(EndAt::Differ {
+                        differ: of,
+                        up,
+                        down,
+                    }) => Certificate::End(EndAt::Differ {
+                        differ: at(differ, *of)?,
+                        up: fact(up)?,
+                        down: fact(down)?,
+                    }),
+                };
+                built.push(made);
+            }
+        }
+    }
+    built.pop().ok_or(CoreError::Malformed)
 }
 
 // ---- propositions -----------------------------------------------------------
 
-/// What a proposition of the fragment compares, and whether a `Not` stands in
-/// front of it.
+/// What a proposition of the fragment compares, and how many `Not` stand in
+/// front of it as it is written.
 #[derive(Clone, Debug)]
-struct Read<'r> {
+struct ReadProp<'r> {
     /// The two terms and how they are compared.
     prop: Prop<'r>,
-    /// True when the source wrote `Not` around it.
-    negated: bool,
+    /// How many `Not` the source wrote around it.
+    nots: u32,
 }
 
 /// How two terms of type `Natural`, two of type `Integer` or two of type `Part` are
 /// compared.
 #[derive(Clone, Debug)]
 enum Prop<'r> {
-    /// `NaturalLessOrEqual(a, b)`, which is `a <= b`.
+    /// `NaturalLessOrEqual(a, b)`.
     Le(Value<'r>, Value<'r>),
+    /// `NaturalLess(a, b)`.
+    Lt(Value<'r>, Value<'r>),
     /// `Equal(Natural, a, b)`.
     Eq(Value<'r>, Value<'r>),
-    /// `IntegerLessOrEqual(x, y)`, which is `x <= y` between two integers.
+    /// `IntegerLessOrEqual(x, y)`.
     IntLe(Value<'r>, Value<'r>),
-    /// `IntegerLess(x, y)`, which is `x < y` between two integers.
+    /// `IntegerLess(x, y)`.
     IntLt(Value<'r>, Value<'r>),
     /// `Equal(Integer, x, y)`.
     IntEq(Value<'r>, Value<'r>),
-    /// `PartLessOrEqual(p, q)`, which is `p <= q`.
+    /// `PartLessOrEqual(p, q)`.
     PartLe(Value<'r>, Value<'r>),
-    /// `PartLess(p, q)`, which is `p < q`.
+    /// `PartLess(p, q)`.
     PartLt(Value<'r>, Value<'r>),
     /// `Equal(Part, p, q)`.
     PartEq(Value<'r>, Value<'r>),
 }
 
-impl<'r> Read<'r> {
-    /// The proposition with the `Not` put on or taken off. This is what makes
-    /// the problem hold the negated goal.
-    fn negated(&self) -> Read<'r> {
-        Read {
-            prop: self.prop.clone(),
-            negated: !self.negated,
-        }
-    }
-}
-
 // ---- the run ----------------------------------------------------------------
 
-/// What kind of thing an unknown names. Two unknowns of different kinds are
-/// never the same, whatever their values.
+/// What kind of thing an unknown names. Two atoms of different kinds are
+/// never one, whatever their values.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Kind {
     /// A term of type `Natural` that no rule interprets: what a counterexample
     /// gives a number to.
     Atom,
-    /// A truncated `truncated_difference(a, b)`, which the guarded facts of the problem
-    /// describe.
+    /// A `natural_difference(a, b, fits)`.
+    Difference,
+    /// A truncated `truncated_difference(a, b)`.
     Sub,
-    /// A `half(t)`, which two plain facts describe.
+    /// A `half(t)`.
     Half,
-    /// The quotient of a `natural_total_quotient(a, k)` by a literal, which two plain facts
-    /// describe. A `natural_total_remainder(a, k)` is read through it.
+    /// The quotient of a `natural_total_quotient(a, k)` by a literal.
     Quotient,
+    /// A `natural_total_remainder(a, k)` by a literal.
+    Remainder,
     /// A term of type `Integer` that no rule interprets: what a counterexample
     /// gives an integer to. It is this unknown less the next one, a
     /// [`Kind::Below`], because an unknown of the integer sort is never
@@ -625,31 +1407,25 @@ pub enum Kind {
     /// What is taken from the unknown before it, so that the two together
     /// stand for an integer of either sign.
     Below,
-    /// `integer(x)` of an `x` of a signed type of this width, above its lowest
-    /// value: the unknown is `integer(x) + power_of_two(bits - 1)`.
-    IntOf(Width),
-    /// The quotient of an `floored_quotient(x, m)` by a literal, rounded down,
-    /// which two plain facts describe. It is this unknown less the next one.
-    /// An `modulo(x, m)` is read through it.
+    /// The quotient of a `floored_quotient(x, m)` by a literal, rounded down.
     Floor,
-    /// The quotient of an `integer_total_quotient(x, k)` by a literal, rounded towards
-    /// zero, which two guarded facts describe. It is this unknown less the
-    /// next one. An `integer_total_remainder(x, k)` is read through it.
+    /// A `modulo(x, m)` by a literal.
+    Modulo,
+    /// The quotient of an `integer_total_quotient(x, k)` by a literal.
     Towards,
+    /// An `integer_total_remainder(x, k)` by a literal.
+    TowardsRemainder,
     /// A term of type `Part` that no rule interprets: an unknown of the
     /// rational sort, above zero, that a counterexample gives a part to.
     Part,
-    /// A `part_product(p, q)` of two parts that are not literals: one unknown of
-    /// the rational sort, above zero. The problem says nothing of what it is
-    /// a product of.
+    /// A product of unknowns that a reading met.
     Product,
-    /// The larger of two terms, which the guarded facts of the problem
-    /// describe: how `depth(P)` is read where `P` reaches more than one
-    /// bound (`lang.md` 3.6), and how `natural_maximum(a, b)` is read
-    /// (`lang.md` 3.1).
+    /// A product of unknowns that no reading met, which the facts of
+    /// products multiply into: no counterexample shows it.
+    Crossed,
+    /// The larger of two terms: how `natural_maximum(a, b)` is read.
     Max,
-    /// The smaller of two terms, which the guarded facts of the problem
-    /// describe: how `natural_minimum(a, b)` is read (`lang.md` 3.1).
+    /// The smaller of two terms: how `natural_minimum(a, b)` is read.
     Min,
 }
 
@@ -657,11 +1433,28 @@ impl Kind {
     /// True when an unknown of this kind is of the rational sort
     /// (`lang.md` 3.1).
     pub fn is_rational(self) -> bool {
-        matches!(self, Kind::Part | Kind::Product)
+        matches!(self, Kind::Part)
+    }
+
+    /// The kind of the value of a made atom of `rule`.
+    fn of_made(rule: Made) -> Kind {
+        match rule {
+            Made::Difference => Kind::Difference,
+            Made::Truncated => Kind::Sub,
+            Made::Half => Kind::Half,
+            Made::Minimum => Kind::Min,
+            Made::Maximum => Kind::Max,
+            Made::Quotient => Kind::Quotient,
+            Made::Remainder(_) => Kind::Remainder,
+            Made::Floored => Kind::Floor,
+            Made::Modulo(_) => Kind::Modulo,
+            Made::Towards => Kind::Towards,
+            Made::TowardsRemainder(_) => Kind::TowardsRemainder,
+        }
     }
 }
 
-/// One unknown: what it names, and what says two of them are the same.
+/// One atom: what it names, and what says two of them are the same.
 #[derive(Clone)]
 struct Named<'r> {
     /// Which rule made it.
@@ -669,65 +1462,36 @@ struct Named<'r> {
     /// The arguments compared to decide that two of them are one. For an
     /// atom it is the atom itself.
     args: Vec<Value<'r>>,
-    /// The value the unknown stands for, as it was written.
+    /// The value the atom stands for, as it was written.
     value: Value<'r>,
     /// The [`print_of`] of each argument, which tells most arguments that
     /// cannot convert apart without comparing them.
     prints: Prints,
-    /// The width of the type of `x` when one of the values this unknown
-    /// stands for is a `natural(x)`, so that it carries the bound of `lang.md`
-    /// 3.1, "Built in". Two values that merged into one unknown are
-    /// convertible, so the bound of either one holds for both, and the
-    /// narrower is kept.
-    bounded: Option<Width>,
 }
 
-/// The fact "Built in" of one unknown (`lang.md` 3.1).
-#[derive(Clone, Copy)]
-enum Bound<'r> {
-    /// An unknown of the rational sort: above zero.
-    Above,
-    /// The bound of an integer type of a closed width.
-    Closed(Width),
-    /// The bound of an integer type of this sign whose width, this value, is
-    /// not closed.
-    Open(Sign, Value<'r>),
-}
-
-/// The problem as it is being built.
+/// The reading as it is being built.
 struct Translation<'a, 'r> {
     /// How many binders every value stands under.
     depth: Lvl,
     /// The names the checker knows (`lang.md` 2.11).
     builtins: Builtins,
-    /// The unknowns, in the order they were first met.
+    /// The atoms, in the order they were first met.
     named: Vec<Named<'r>>,
-    /// The facts so far.
-    facts: Vec<Linear>,
-    /// The facts that are strict, each by its index in `facts`.
-    strict: BTreeSet<u32>,
-    /// Where each fact came from.
-    from_each: Vec<Option<u32>>,
-    /// The differences so far.
-    differ: Vec<Linear>,
-    /// Where each difference came from.
-    differ_from: Vec<Option<u32>>,
-    /// The guarded facts so far.
-    guarded: Vec<Guarded>,
-    /// The hypothesis each guarded fact is the reading of, for the ones
-    /// that are: the others are found by their place in `guarded`.
-    guarded_from: BTreeMap<u32, u32>,
-    /// Which hypothesis is being read, and `None` for the goal.
-    from: Option<u32>,
+    /// The readings, children first.
+    nodes: Vec<Node>,
+    /// The atoms as the format holds them, one for each of `named`.
+    atoms: Vec<Draft>,
+    /// The unknowns of the atoms.
+    table: Table,
+    /// The sources so far.
+    sources: Vec<Read>,
     /// The levels of the run, where comparing two atoms records what its
     /// answer rests on.
     levels: &'a mut LevelGraph,
     /// For each hypothesis read, how long each list was before it.
     marks: Vec<Mark>,
-    /// The bound an unknown had before a later hypothesis narrowed it.
-    narrowed: Vec<(usize, Option<Width>)>,
-    /// The first unknown of each kind and each list of arguments, by the
-    /// identities of the arguments. The values are those `named` keeps.
+    /// The first atom of each kind and each list of arguments, by the
+    /// identities of the arguments.
     by_identity: IdMap<(Kind, Vec<Identity>), usize>,
 }
 
@@ -737,17 +1501,12 @@ impl<'a, 'r> Translation<'a, 'r> {
             depth,
             builtins: *cx.signature().builtins(),
             named: Vec::new(),
-            facts: Vec::new(),
-            strict: BTreeSet::new(),
-            from_each: Vec::new(),
-            differ: Vec::new(),
-            differ_from: Vec::new(),
-            guarded: Vec::new(),
-            guarded_from: BTreeMap::new(),
-            from: None,
+            nodes: Vec::new(),
+            atoms: Vec::new(),
+            table: Table::default(),
+            sources: Vec::new(),
             levels,
             marks: Vec::new(),
-            narrowed: Vec::new(),
             by_identity: IdMap::default(),
         }
     }
@@ -768,27 +1527,19 @@ impl<'a, 'r> Translation<'a, 'r> {
         }
         kept.truncate(keep);
         run.named = kept.named;
-        run.facts = kept.facts;
-        run.strict = kept.strict;
-        run.from_each = kept.from_each;
-        run.differ = kept.differ;
-        run.differ_from = kept.differ_from;
-        run.guarded = kept.guarded;
-        run.guarded_from = kept.guarded_from;
+        run.nodes = kept.nodes;
+        run.atoms = kept.atoms;
+        run.table = kept.table;
+        run.sources = kept.sources;
         run.marks = kept.marks;
-        run.narrowed = kept.narrowed;
         for at in 0..run.named.len() {
             run.know(at);
         }
         run
     }
 
-    /// Enters the unknown at `at` in [`Translation::by_identity`], where no
-    /// unknown before it holds its key.
-    ///
-    /// # Cost
-    ///
-    /// Constant: one read of the identity of each argument and one hash.
+    /// Enters the atom at `at` in [`Translation::by_identity`], where no
+    /// atom before it holds its key.
     fn know(&mut self, at: usize) {
         let Some(named) = self.named.get(at) else {
             return;
@@ -803,67 +1554,131 @@ impl<'a, 'r> Translation<'a, 'r> {
         Kept {
             depth: Some(self.depth),
             named: self.named.clone(),
-            facts: self.facts.clone(),
-            strict: self.strict.clone(),
-            from_each: self.from_each.clone(),
-            differ: self.differ.clone(),
-            differ_from: self.differ_from.clone(),
-            guarded: self.guarded.clone(),
-            guarded_from: self.guarded_from.clone(),
+            nodes: self.nodes.clone(),
+            atoms: self.atoms.clone(),
+            sources: self.sources.clone(),
+            table: self.table.clone(),
             marks: self.marks.clone(),
-            narrowed: self.narrowed.clone(),
         }
     }
 
-    /// The problem, with what each unknown stands for.
-    ///
-    /// The problem is put through `Problem::check` here, so that nothing
-    /// outside has to: a term out of normal form, or one over an unknown the
-    /// problem does not have, could only be a defect of the reading above,
-    /// and is a failure of the checker and not a problem to search.
-    fn finish(self) -> Result<Translated<'r>, CoreError> {
-        let unknowns = u32::try_from(self.named.len()).map_err(|_| CoreError::TooDeep)?;
-        let mut rational = BTreeSet::new();
-        for (at, named) in self.named.iter().enumerate() {
-            if named.kind.is_rational() {
-                rational.insert(Unknown(count(at)?));
+    /// The problem, with what each unknown stands for. The reading ends with
+    /// the hypotheses it makes, the bound of each integer read, then what
+    /// each rule and each part states; then it is written and folded.
+    fn finish(
+        mut self,
+        cx: &mut Cx<'r>,
+        hypotheses: &[(TermId, Value<'r>)],
+    ) -> Result<Translated<'r>, CoreError> {
+        let given = hypotheses.len();
+        let made = self.state_built_in(cx, hypotheses)?;
+        for at in 0..self.atoms.len() {
+            let defines = match self.atoms.get(at) {
+                Some(
+                    Draft::Made { .. }
+                    | Draft::Term {
+                        sort: Sort::Part, ..
+                    },
+                ) => true,
+                Some(Draft::Product(factors)) => factors
+                    .first()
+                    .is_some_and(|first| self.kind_of_unknown(*first) == Some(Kind::Part)),
+                _ => false,
+            };
+            if defines {
+                self.sources.push(Read {
+                    from: From::Defines,
+                    form: SourceForm::Defines(count(at)?),
+                });
             }
         }
-        let mut guarded_from = Vec::with_capacity(self.guarded.len());
-        for at in 0..self.guarded.len() {
-            guarded_from.push(self.guarded_from.get(&count(at)?).copied());
-        }
-        let problem = Problem {
-            unknowns,
-            rational,
-            facts: self.facts,
-            strict: self.strict,
-            differ: self.differ,
-            guarded: self.guarded,
+        let mut reading = Folding {
+            nodes: self.nodes,
+            atoms: self.atoms,
+            sources: self.sources,
+            table: self.table,
+            folded: Folded::default(),
+            given: count(given)?,
         };
-        // A statement over both sorts is refused here too. Well typed terms
-        // give none: a term of type `Natural` is never read as a part.
-        problem.check().map_err(|_| CoreError::Malformed)?;
-        let mut values = Vec::with_capacity(self.named.len());
-        let mut kinds = Vec::with_capacity(self.named.len());
-        for named in self.named {
-            values.push(named.value);
-            kinds.push(named.kind);
+        let mut folded = reading.folded_whole(cx)?;
+        // The products the facts of products multiply into are unknowns of
+        // the table too, so that a certificate can name them (`lang.md` 3.1).
+        let crossed = crossed_products(&folded.problem);
+        if !crossed.is_empty() {
+            for factors in crossed {
+                let value = reading
+                    .atom_of(factors.first().copied().unwrap_or(Unknown(0)))
+                    .and_then(|at| self.named.get(at))
+                    .map(|named| named.value)
+                    .ok_or(CoreError::Malformed)?;
+                self.named.push(Named {
+                    kind: Kind::Crossed,
+                    args: Vec::new(),
+                    value,
+                    prints: [None; 2],
+                });
+                let atom = Atom::Product(factors.clone());
+                reading
+                    .table
+                    .push(&atom)
+                    .map_err(|()| CoreError::Malformed)?;
+                reading.atoms.push(Draft::Product(factors));
+            }
+            folded = reading.folded_whole(cx)?;
         }
+        let from = |source: &u32| match reading.sources.get(*source as usize).map(|read| read.from)
+        {
+            Some(From::Hypothesis(at)) => Some(at),
+            _ => None,
+        };
+        let facts: Vec<Option<u32>> = folded.facts.iter().map(from).collect();
+        let differ_from: Vec<Option<u32>> = folded.differ.iter().map(from).collect();
+        let guarded_from: Vec<Option<u32>> = folded.guarded.iter().map(from).collect();
+        let goal: Vec<u32> = folded
+            .facts
+            .iter()
+            .enumerate()
+            .filter(|(_, source)| {
+                reading.sources.get(**source as usize).map(|read| read.from) == Some(From::Goal)
+            })
+            .map(|(at, _)| count(at))
+            .collect::<Result<_, _>>()?;
+        let mut unknowns = Vec::with_capacity(folded.problem.unknowns as usize);
+        let mut kinds = Vec::with_capacity(folded.problem.unknowns as usize);
+        for (at, named) in self.named.iter().enumerate() {
+            let two = reading.unknowns_of(at) == 2;
+            unknowns.push(named.value);
+            kinds.push(named.kind);
+            if two {
+                unknowns.push(named.value);
+                kinds.push(Kind::Below);
+            }
+        }
+        let problem = folded.problem.clone();
         Ok(Translated {
             problem,
-            unknowns: values,
+            unknowns,
             kinds,
-            facts: self.from_each,
-            differ_from: self.differ_from,
+            facts,
+            differ_from,
             guarded_from,
-            goal: Vec::new(),
+            goal,
+            made,
+            reading: Folding { folded, ..reading },
         })
     }
 
-    /// States every hypothesis of a goal form that is not read yet, up to
-    /// the first `upto`, in the order of the scope, each fact marked with
-    /// the hypothesis it came from.
+    /// The kind of the atom an unknown is of.
+    fn kind_of_unknown(&self, unknown: Unknown) -> Option<Kind> {
+        let first = self.table.first();
+        let at = first
+            .partition_point(|start| *start <= unknown.0)
+            .checked_sub(1)?;
+        self.named.get(at).map(|named| named.kind)
+    }
+
+    /// Reads every hypothesis of a goal form that is not read yet, up to
+    /// the first `upto`, in the order of the scope.
     fn read_hypotheses(
         &mut self,
         cx: &mut Cx<'r>,
@@ -874,34 +1689,40 @@ impl<'a, 'r> Translation<'a, 'r> {
         for (at, (_, ty)) in hypotheses.iter().enumerate().take(upto).skip(from) {
             self.marks.push(Mark {
                 named: self.named.len(),
-                facts: self.facts.len(),
-                differ: self.differ.len(),
-                guarded: self.guarded.len(),
-                narrowed: self.narrowed.len(),
+                nodes: self.nodes.len(),
+                sources: self.sources.len(),
             });
-            let at = u32::try_from(at).map_err(|_| CoreError::TooDeep)?;
             Decisions::one(&cx.decisions().hypotheses_read);
-            let Some(read) = self.read_prop(cx, ty)? else {
-                // A function type from one goal form to another is a
-                // guarded fact (`lang.md` 3.1). A local of any other type
-                // says nothing about numbers and is passed over.
-                self.from = Some(at);
-                self.read_guarded(cx, ty, at)?;
-                continue;
-            };
-            self.from = Some(at);
-            self.assert(cx, &read)?;
+            self.read_hypothesis(cx, ty, count(at)?)?;
         }
-        self.from = None;
+        Ok(())
+    }
+
+    /// Reads one hypothesis, of this number.
+    fn read_hypothesis(
+        &mut self,
+        cx: &mut Cx<'r>,
+        ty: &Value<'r>,
+        at: u32,
+    ) -> Result<(), CoreError> {
+        let Some(read) = self.read_prop(cx, ty)? else {
+            // A function type from one goal form to another is a guarded
+            // fact (`lang.md` 3.1). A local of any other type says nothing
+            // about numbers and is passed over.
+            return self.read_guarded(cx, ty, at);
+        };
+        let form = self.prop_form(cx, &read)?;
+        self.sources.push(Read {
+            from: From::Hypothesis(at),
+            form: SourceForm::Prop(form),
+        });
         Ok(())
     }
 
     /// A hypothesis `function (g: G) -> R` as a guarded fact
     /// (`lang.md` 3.1): one parameter, `G` an order over `Natural` or `Integer`,
     /// `R` an order or an equation over `Natural` or `Integer` that does not mention
-    /// `g`. The unknowns of `G` are made first, then those of `R`, and the
-    /// guarded fact takes the next number of its list after what a `truncated_difference` or
-    /// a quotient met on the way stated. Any other type states nothing.
+    /// `g`. Any other type states nothing.
     fn read_guarded(
         &mut self,
         cx: &mut Cx<'r>,
@@ -931,67 +1752,34 @@ impl<'a, 'r> Translation<'a, 'r> {
         else {
             return Ok(());
         };
-        if guard.negated || result.negated {
+        if guard.nots != 0 || result.nots != 0 {
             return Ok(());
         }
-        // Both are known to be of the integer sort before an unknown is
-        // made: a type that is no guarded fact makes none.
-        if !matches!(guard.prop, Prop::Le(..) | Prop::IntLe(..) | Prop::IntLt(..))
-            || matches!(
-                result.prop,
-                Prop::PartLe(..) | Prop::PartLt(..) | Prop::PartEq(..)
-            )
-        {
+        // Both are known to be of the integer sort before an atom is made:
+        // a type that is no guarded fact makes none.
+        if !matches!(
+            guard.prop,
+            Prop::Le(..) | Prop::Lt(..) | Prop::IntLe(..) | Prop::IntLt(..)
+        ) || matches!(
+            result.prop,
+            Prop::PartLe(..) | Prop::PartLt(..) | Prop::PartEq(..)
+        ) {
             return Ok(());
         }
-        // The guard is the order said as "at least zero".
-        let guard = match &guard.prop {
-            Prop::Le(left, right) => {
-                let (left, right) = self.two(cx, left, right)?;
-                minus(&right, &left)
-            }
-            Prop::IntLe(left, right) => {
-                let (left, right) = self.two_ints(cx, left, right)?;
-                minus(&right, &left)
-            }
-            Prop::IntLt(left, right) => {
-                let (left, right) = self.two_ints(cx, left, right)?;
-                shifted(&minus(&right, &left), -1)
-            }
-            Prop::Eq(..)
-            | Prop::IntEq(..)
-            | Prop::PartLe(..)
-            | Prop::PartLt(..)
-            | Prop::PartEq(..) => {
-                return Ok(());
-            }
+        // The result names no parameter, so it is read where the guard is.
+        let result = ReadProp {
+            prop: match result.prop {
+                Prop::Le(a, b) => Prop::Le(a, b),
+                other => other,
+            },
+            nots: 0,
         };
-        let then = match &result.prop {
-            Prop::Le(left, right) => {
-                let (left, right) = self.two(cx, left, right)?;
-                vec![minus(&right, &left)]
-            }
-            Prop::IntLe(left, right) => {
-                let (left, right) = self.two_ints(cx, left, right)?;
-                vec![minus(&right, &left)]
-            }
-            Prop::IntLt(left, right) => {
-                let (left, right) = self.two_ints(cx, left, right)?;
-                vec![shifted(&minus(&right, &left), -1)]
-            }
-            Prop::Eq(left, right) => {
-                let (left, right) = self.two(cx, left, right)?;
-                vec![minus(&left, &right), minus(&right, &left)]
-            }
-            Prop::IntEq(left, right) => {
-                let (left, right) = self.two_ints(cx, left, right)?;
-                vec![minus(&left, &right), minus(&right, &left)]
-            }
-            Prop::PartLe(..) | Prop::PartLt(..) | Prop::PartEq(..) => return Ok(()),
-        };
-        let at = count(self.guarded.len())?;
-        self.guarded.push(Guarded { guard, then });
-        self.guarded_from.insert(at, from);
+        let guard = self.prop_form(cx, &guard)?;
+        let result = self.prop_form(cx, &result)?;
+        self.sources.push(Read {
+            from: From::Hypothesis(from),
+            form: SourceForm::Guarded(vec![guard], result),
+        });
         Ok(())
     }
 
@@ -1002,29 +1790,23 @@ impl<'a, 'r> Translation<'a, 'r> {
         &mut self,
         cx: &mut Cx<'r>,
         ty: &Value<'r>,
-    ) -> Result<Option<Read<'r>>, CoreError> {
+    ) -> Result<Option<ReadProp<'r>>, CoreError> {
         // `Not(Not(P))` is read as `P`: every proposition read here is
-        // decidable, so the two say the same (`lang.md` 3.1).
-        let mut negated = false;
+        // decidable, so the two say the same (`lang.md` 3.1). The reading
+        // writes each `Not`, so that it converts with its source.
+        let mut nots = 0u32;
         let mut inner = goal_head(cx, ty)?;
         for _ in 0..MAX_DEPTH {
             let GoalHead::Not(only) = inner else {
                 break;
             };
-            negated = !negated;
+            nots += 1;
             inner = goal_head(cx, &only)?;
         }
         let prop = match inner {
             GoalHead::Order(order, left, right) => match order {
                 Order::NaturalLessOrEqual => Prop::Le(left, right),
-                // `NaturalLess(a, b)` is `NaturalLessOrEqual(.Successor(a), b)`.
-                Order::NaturalLess => {
-                    let Some(successor) = self.builtins.ctor(Known::PreludeNaturalSuccessor) else {
-                        return Ok(None);
-                    };
-                    let after = crate::make::ctor_value(cx, successor, cx.region().run(vec![left]));
-                    Prop::Le(after, right)
-                }
+                Order::NaturalLess => Prop::Lt(left, right),
                 Order::IntegerLessOrEqual => Prop::IntLe(left, right),
                 Order::IntegerLess => Prop::IntLt(left, right),
                 Order::PartLessOrEqual => Prop::PartLe(left, right),
@@ -1049,189 +1831,135 @@ impl<'a, 'r> Translation<'a, 'r> {
             }
             _ => return Ok(None),
         };
-        Ok(Some(Read { prop, negated }))
+        Ok(Some(ReadProp { prop, nots }))
     }
 
-    /// Puts what the proposition says into the problem.
-    ///
-    /// `NaturalLessOrEqual(a, b)` is `b - a >= 0` and its `Not` is `a - b - 1 >= 0`, because
-    /// an unknown is a natural number and "not less or equal" is "greater",
-    /// which on whole numbers is "greater by at least one". `Equal(Natural, a, b)`
-    /// is `a - b >= 0` and `b - a >= 0`, and its `Not` is `a - b != 0`.
-    ///
-    /// Over `Integer` the orders are read the same way, on whole numbers of
-    /// either sign: `IntegerLess(x, y)` is `y - x - 1 >= 0`.
-    ///
-    /// Over parts nothing is added to turn an order around: the `Not` of
-    /// `PartLessOrEqual(p, q)` is `p - q > 0`, and `PartLess(p, q)` is `q - p > 0`.
-    fn assert(&mut self, cx: &mut Cx<'r>, read: &Read<'r>) -> Result<(), CoreError> {
-        match (&read.prop, read.negated) {
-            (Prop::Le(left, right), false) => {
-                let (left, right) = self.two(cx, left, right)?;
-                self.fact(minus(&right, &left));
+    /// The reading of a proposition: its head on the readings of its two
+    /// sides, the left one read first, inside each `Not` the source wrote.
+    fn prop_form(&mut self, cx: &mut Cx<'r>, read: &ReadProp<'r>) -> Result<u32, CoreError> {
+        let order =
+            |known: Known, this: &Self| this.builtins.global(known).ok_or(CoreError::Malformed);
+        let mut node = match &read.prop {
+            Prop::Le(a, b) => {
+                let (a, b) = (self.term(cx, a)?, self.term(cx, b)?);
+                let head = order(Known::PreludeNaturalLessOrEqual, self)?;
+                self.node(Node::Global(head, vec![a, b]))
             }
-            (Prop::Le(left, right), true) => {
-                let (left, right) = self.two(cx, left, right)?;
-                self.fact(shifted(&minus(&left, &right), -1));
+            Prop::Lt(a, b) => {
+                let (a, b) = (self.term(cx, a)?, self.term(cx, b)?);
+                let head = order(Known::PreludeNaturalLess, self)?;
+                self.node(Node::Global(head, vec![a, b]))
             }
-            (Prop::Eq(left, right), false) => {
-                let (left, right) = self.two(cx, left, right)?;
-                self.fact(minus(&left, &right));
-                self.fact(minus(&right, &left));
+            Prop::IntLe(a, b) => {
+                let (a, b) = (self.int_term(cx, a)?, self.int_term(cx, b)?);
+                let head = order(Known::PreludeIntegerLessOrEqual, self)?;
+                self.node(Node::Global(head, vec![a, b]))
             }
-            (Prop::Eq(left, right), true) => {
-                let (left, right) = self.two(cx, left, right)?;
-                self.differ.push(minus(&left, &right));
-                self.differ_from.push(self.from);
+            Prop::IntLt(a, b) => {
+                let (a, b) = (self.int_term(cx, a)?, self.int_term(cx, b)?);
+                let head = order(Known::PreludeIntegerLess, self)?;
+                self.node(Node::Global(head, vec![a, b]))
             }
-            (Prop::IntLe(left, right), false) => {
-                let (left, right) = self.two_ints(cx, left, right)?;
-                self.fact(minus(&right, &left));
+            Prop::PartLe(a, b) => {
+                let (a, b) = (self.part_term(cx, a)?, self.part_term(cx, b)?);
+                let head = order(Known::MemoryPartLessOrEqual, self)?;
+                self.node(Node::Global(head, vec![a, b]))
             }
-            (Prop::IntLe(left, right), true) => {
-                let (left, right) = self.two_ints(cx, left, right)?;
-                self.fact(shifted(&minus(&left, &right), -1));
+            Prop::PartLt(a, b) => {
+                let (a, b) = (self.part_term(cx, a)?, self.part_term(cx, b)?);
+                let head = order(Known::MemoryPartLess, self)?;
+                self.node(Node::Global(head, vec![a, b]))
             }
-            (Prop::IntLt(left, right), false) => {
-                let (left, right) = self.two_ints(cx, left, right)?;
-                self.fact(shifted(&minus(&right, &left), -1));
+            Prop::Eq(a, b) => {
+                let (a, b) = (self.term(cx, a)?, self.term(cx, b)?);
+                self.node(Node::Equal(Sort::Natural, a, b))
             }
-            (Prop::IntLt(left, right), true) => {
-                let (left, right) = self.two_ints(cx, left, right)?;
-                self.fact(minus(&left, &right));
+            Prop::IntEq(a, b) => {
+                let (a, b) = (self.int_term(cx, a)?, self.int_term(cx, b)?);
+                self.node(Node::Equal(Sort::Integer, a, b))
             }
-            (Prop::IntEq(left, right), false) => {
-                let (left, right) = self.two_ints(cx, left, right)?;
-                self.fact(minus(&left, &right));
-                self.fact(minus(&right, &left));
+            Prop::PartEq(a, b) => {
+                let (a, b) = (self.part_term(cx, a)?, self.part_term(cx, b)?);
+                self.node(Node::Equal(Sort::Part, a, b))
             }
-            (Prop::IntEq(left, right), true) => {
-                let (left, right) = self.two_ints(cx, left, right)?;
-                self.differ.push(minus(&left, &right));
-                self.differ_from.push(self.from);
-            }
-            (Prop::PartLe(left, right), false) => {
-                let (left, right) = self.two_parts(cx, left, right)?;
-                self.fact(right.minus(&left).whole());
-            }
-            (Prop::PartLe(left, right), true) => {
-                let (left, right) = self.two_parts(cx, left, right)?;
-                self.strict_fact(left.minus(&right).whole())?;
-            }
-            (Prop::PartLt(left, right), false) => {
-                let (left, right) = self.two_parts(cx, left, right)?;
-                self.strict_fact(right.minus(&left).whole())?;
-            }
-            (Prop::PartLt(left, right), true) => {
-                let (left, right) = self.two_parts(cx, left, right)?;
-                self.fact(left.minus(&right).whole());
-            }
-            (Prop::PartEq(left, right), false) => {
-                let (left, right) = self.two_parts(cx, left, right)?;
-                let difference = left.minus(&right).whole();
-                self.fact(difference.clone());
-                self.fact(difference.negate());
-            }
-            (Prop::PartEq(left, right), true) => {
-                let (left, right) = self.two_parts(cx, left, right)?;
-                self.differ.push(left.minus(&right).whole());
-                self.differ_from.push(self.from);
-            }
+        };
+        let not = self
+            .builtins
+            .global(Known::PreludeNot)
+            .ok_or(CoreError::Malformed)?;
+        for _ in 0..read.nots {
+            node = self.node(Node::Global(not, vec![node]));
         }
-        Ok(())
+        Ok(node)
     }
 
-    /// Both sides of a proposition, read as linear terms.
-    fn two(
-        &mut self,
-        cx: &mut Cx<'r>,
-        left: &Value<'r>,
-        right: &Value<'r>,
-    ) -> Result<(Linear, Linear), CoreError> {
-        let left = self.term(cx, left)?;
-        let right = self.term(cx, right)?;
-        Ok((left, right))
+    /// Adds a node and gives its number.
+    fn node(&mut self, node: Node) -> u32 {
+        let at = u32::try_from(self.nodes.len()).unwrap_or(u32::MAX);
+        self.nodes.push(node);
+        at
     }
 
-    /// Both sides of a proposition over `Integer`, read as linear terms.
-    fn two_ints(
-        &mut self,
-        cx: &mut Cx<'r>,
-        left: &Value<'r>,
-        right: &Value<'r>,
-    ) -> Result<(Linear, Linear), CoreError> {
-        let left = self.int_term(cx, left)?;
-        let right = self.int_term(cx, right)?;
-        Ok((left, right))
+    /// A call of a global the table names, as a node.
+    fn call(&mut self, known: Known, args: Vec<u32>) -> Result<u32, CoreError> {
+        let head = self.builtins.global(known).ok_or(CoreError::Malformed)?;
+        Ok(self.node(Node::Global(head, args)))
     }
 
-    /// Both sides of a proposition over parts, the left one read first.
-    fn two_parts(
-        &mut self,
-        cx: &mut Cx<'r>,
-        left: &Value<'r>,
-        right: &Value<'r>,
-    ) -> Result<(Mix, Mix), CoreError> {
-        let left = self.part_term(cx, left)?;
-        let right = self.part_term(cx, right)?;
-        Ok((left, right))
+    /// A constructor the table names, as a node.
+    fn ctor(&mut self, known: Known, args: Vec<u32>) -> Result<u32, CoreError> {
+        let head = self.builtins.ctor(known).ok_or(CoreError::Malformed)?;
+        Ok(self.node(Node::Ctor(head, args)))
     }
 
-    /// A strict fact of whatever is being read now: `term > 0`.
-    fn strict_fact(&mut self, term: Linear) -> Result<(), CoreError> {
-        self.strict.insert(count(self.facts.len())?);
-        self.fact(term);
-        Ok(())
+    /// A closed number, as a node.
+    fn nat(&mut self, number: BigUint) -> u32 {
+        self.node(Node::Nat(number))
     }
 
-    /// A fact of whatever is being read now.
-    fn fact(&mut self, term: Linear) {
-        self.facts.push(term);
-        self.from_each.push(self.from);
+    /// A closed integer, as a node: `.NonNegative(n)` or `.Negative(p)`.
+    fn int(&mut self, number: &BigInt) -> Result<u32, CoreError> {
+        if *number >= BigInt::ZERO {
+            let n = self.nat(number.magnitude().clone());
+            return self.ctor(Known::PreludeIntegerNonNegative, vec![n]);
+        }
+        let p = self.nat(number.magnitude() - BigUint::from(1u8));
+        self.ctor(Known::PreludeIntegerNegative, vec![p])
     }
 
-    /// A fact that only says what an interpreted head means. It holds
-    /// whatever the hypotheses are, so it names none of them.
-    fn given_fact(&mut self, term: Linear) {
-        self.facts.push(term);
-        self.from_each.push(None);
-    }
-
-    /// A term of type `Natural` as a linear term.
-    ///
-    /// The walk is a stack and not a recursion, so a term that is nested
-    /// deeper than the checker allows gives `CoreError::TooDeep` and never
-    /// runs the machine out of stack. How far the walk has come is no part of
-    /// how far evaluation may go: the reading of a subterm is the same
-    /// wherever it stands.
-    fn term(&mut self, cx: &mut Cx<'r>, value: &Value<'r>) -> Result<Linear, CoreError> {
+    /// A term of type `Natural` as a reading.
+    fn term(&mut self, cx: &mut Cx<'r>, value: &Value<'r>) -> Result<u32, CoreError> {
         self.walk(cx, Job::Read(*value))
     }
 
-    /// A term of type `Integer` as a linear term (`lang.md` 3.1).
-    fn int_term(&mut self, cx: &mut Cx<'r>, value: &Value<'r>) -> Result<Linear, CoreError> {
+    /// A term of type `Integer` as a reading (`lang.md` 3.1).
+    fn int_term(&mut self, cx: &mut Cx<'r>, value: &Value<'r>) -> Result<u32, CoreError> {
         self.walk(cx, Job::ReadInt(*value))
     }
 
     /// The one walk over terms of both types: a term of type `Integer` holds
-    /// terms of type `Natural`, as `.NonNegative(n)` does, and the other way round,
-    /// as `modulo(x, m)` does.
-    fn walk(&mut self, cx: &mut Cx<'r>, first: Job<'r>) -> Result<Linear, CoreError> {
+    /// terms of type `Natural`, as `.NonNegative(n)` does, and the other way
+    /// round, as `modulo(x, m)` does. The walk is a stack and not a
+    /// recursion, so a term nested deeper than the checker allows gives
+    /// `CoreError::TooDeep` and never runs the machine out of stack.
+    fn walk(&mut self, cx: &mut Cx<'r>, first: Job<'r>) -> Result<u32, CoreError> {
         let mut jobs = vec![first];
-        let mut done: Vec<Linear> = Vec::new();
+        let mut done: Vec<u32> = Vec::new();
+        let pop = |done: &mut Vec<u32>| done.pop().ok_or(CoreError::Malformed);
         while let Some(job) = jobs.pop() {
-            // How wide the walk is allowed to get. Evaluating one subterm has
-            // a budget of its own: a term deep in a chain is forced with as
-            // many steps as the same term written at the top.
             if jobs.len() >= MAX_DEPTH as usize {
                 return Err(CoreError::TooDeep);
             }
             match job {
                 Job::Read(value) => match shape_of(cx, &self.builtins, &value)? {
-                    Shape::Number(number) => done.push(Linear::constant(BigInt::from(number))),
+                    Shape::Number(number) => {
+                        let node = self.nat(number);
+                        done.push(node);
+                    }
                     // A chain of `.Successor` is one constant added, read in a
                     // loop: a closed length of a long list is a chain as
-                    // long as the list.
+                    // long as the list. `natural_sum` counts down its first
+                    // operand, so `natural_sum(k, t)` computes to the chain.
                     Shape::Succ(inner) => {
                         let mut count = 1u64;
                         let mut inner = inner;
@@ -1243,27 +1971,72 @@ impl<'a, 'r> Translation<'a, 'r> {
                         jobs.push(Job::Read(inner));
                     }
                     Shape::Add(left, right) => {
-                        jobs.push(Job::Add);
+                        jobs.push(Job::Call(Known::PreludeNaturalSum, 2));
                         jobs.push(Job::Read(right));
                         jobs.push(Job::Read(left));
                     }
                     Shape::Sub(left, right) => {
-                        let args = vec![left, right];
-                        jobs.push(Job::Sub(value, args));
+                        jobs.push(Job::Made(Made::Truncated, value, vec![left, right], None));
                         jobs.push(Job::Read(right));
                         jobs.push(Job::Read(left));
                     }
-                    Shape::Exact(left, right) => {
-                        jobs.push(Job::Exact);
+                    Shape::Exact(left, right, fits) => {
+                        let proof = quote(cx, self.depth, &fits, QuoteMode::Folded)?;
+                        jobs.push(Job::Made(
+                            Made::Difference,
+                            value,
+                            vec![left, right],
+                            Some(proof),
+                        ));
                         jobs.push(Job::Read(right));
                         jobs.push(Job::Read(left));
                     }
                     Shape::Half(inner) => {
-                        let args = vec![inner];
-                        jobs.push(Job::Half(value, args));
+                        jobs.push(Job::Made(Made::Half, value, vec![inner], None));
                         jobs.push(Job::Read(inner));
                     }
-                    Shape::Sized(call, elem, length) => {
+                    Shape::Scaled(by, inner, side) => {
+                        jobs.push(Job::Scaled(by, side));
+                        jobs.push(Job::Read(inner));
+                    }
+                    Shape::Product(left, right) => {
+                        jobs.push(Job::Product(
+                            Known::PreludeNaturalProduct,
+                            Sort::Natural,
+                            value,
+                        ));
+                        jobs.push(Job::Read(right));
+                        jobs.push(Job::Read(left));
+                    }
+                    Shape::Div(call, of, by) => {
+                        let k = Value::Nat(cx.region().nat(by.clone()));
+                        jobs.push(Job::Made(Made::Quotient, call, vec![of, k], None));
+                        jobs.push(Job::Number(by));
+                        jobs.push(Job::Read(of));
+                    }
+                    Shape::Rem(call, of, by) => {
+                        let k = Value::Nat(cx.region().nat(by.clone()));
+                        jobs.push(Job::Made(Made::Remainder(0), call, vec![of, k], None));
+                        jobs.push(Job::Number(by));
+                        jobs.push(Job::Read(of));
+                    }
+                    Shape::IntMod(call, of, by) => {
+                        let m = Value::Nat(cx.region().nat(by.clone()));
+                        jobs.push(Job::Made(Made::Modulo(0), call, vec![of, m], None));
+                        jobs.push(Job::Number(by));
+                        jobs.push(Job::ReadInt(of));
+                    }
+                    Shape::Extreme(call, left, right, larger) => {
+                        let rule = if larger { Made::Maximum } else { Made::Minimum };
+                        jobs.push(Job::Made(rule, call, vec![left, right], None));
+                        jobs.push(Job::Read(right));
+                        jobs.push(Job::Read(left));
+                    }
+                    // The size of an array is its length times the size of
+                    // one cell, as its layout computes it (`lang.md` 3.1,
+                    // section 5).
+                    Shape::Sized(elem, length) => {
+                        let call = value;
                         let size = self
                             .builtins
                             .global(Known::MemorySize)
@@ -1274,431 +2047,373 @@ impl<'a, 'r> Translation<'a, 'r> {
                             cx.region().run([elem]),
                             0,
                         )?;
-                        jobs.push(Job::Sized(call));
-                        jobs.push(Job::Read(length));
+                        jobs.push(Job::Product(
+                            Known::PreludeNaturalProduct,
+                            Sort::Natural,
+                            call,
+                        ));
                         jobs.push(Job::Read(of_one));
+                        jobs.push(Job::Read(length));
                     }
-                    Shape::Scaled(by, inner) => {
-                        jobs.push(Job::Scale(BigInt::from(by)));
-                        jobs.push(Job::Read(inner));
-                    }
-                    Shape::Div(call, of, by) => {
-                        let args = vec![of, Value::Nat(cx.region().nat(by.clone()))];
-                        jobs.push(Job::Div(call, args, by, Which::Quotient));
-                        jobs.push(Job::Read(of));
-                    }
-                    Shape::Rem(call, of, by) => {
-                        let args = vec![of, Value::Nat(cx.region().nat(by.clone()))];
-                        jobs.push(Job::Div(call, args, by, Which::Remainder));
-                        jobs.push(Job::Read(of));
-                    }
-                    Shape::IntMod(call, of, by) => {
-                        let args = vec![of, Value::Nat(cx.region().nat(by.clone()))];
-                        jobs.push(Job::Floor(call, args, by, Which::Remainder));
-                        jobs.push(Job::ReadInt(of));
-                    }
-                    Shape::Extreme(call, left, right, larger) => {
-                        jobs.push(Job::Extreme(call, vec![left, right], larger));
-                        jobs.push(Job::Read(right));
-                        jobs.push(Job::Read(left));
-                    }
-                    Shape::Atom(atom) => match self.depth_bounds(cx, &atom)? {
-                        // `depth(P)` is the largest bound `P` reaches, and
-                        // `ghost` where it reaches none (`lang.md` 3.6).
-                        Some(bounds) if bounds.is_empty() => {
-                            done.push(Linear::constant(BigInt::ZERO));
-                        }
-                        Some(bounds) => {
-                            jobs.push(Job::Max(atom, bounds.clone()));
-                            for bound in bounds.into_iter().rev() {
-                                jobs.push(Job::Read(bound));
+                    // A call a rule of computation reads is read as what the
+                    // rule gives, and read again (`lang.md` 1.5, 3.1).
+                    Shape::Atom(atom) => {
+                        match crate::conv::read_by_rule(cx, self.levels, self.depth, &atom)? {
+                            Some(read) => jobs.push(Job::Read(read)),
+                            None => {
+                                let node = self.atom(cx, Kind::Atom, atom, Sort::Natural)?;
+                                done.push(node);
                             }
                         }
-                        // A call a rule of computation reads is read as what
-                        // the rule gives, and read again (`lang.md` 1.5, 3.1).
-                        None => {
-                            match crate::conv::read_by_rule(cx, self.levels, self.depth, &atom)? {
-                                Some(read) => jobs.push(Job::Read(read)),
-                                None => {
-                                    let args = vec![atom];
-                                    let (unknown, _) = self.name(cx, Kind::Atom, &args, atom)?;
-                                    done.push(Linear::unknown(unknown));
-                                }
-                            }
-                        }
-                    },
+                    }
                 },
                 Job::ReadInt(value) => match int_shape(cx, &self.builtins, &value)? {
-                    IntShape::NonNeg(inner) => jobs.push(Job::Read(inner)),
+                    IntShape::NonNeg(inner) => {
+                        jobs.push(Job::Ctor(Known::PreludeIntegerNonNegative));
+                        jobs.push(Job::Read(inner));
+                    }
                     IntShape::Neg(pred) => {
-                        // `.Negative(predecessor)` is `-(predecessor + 1)` (`lang.md` 2.11).
-                        jobs.push(Job::Scale(BigInt::from(-1)));
-                        jobs.push(Job::Succ(1));
+                        jobs.push(Job::Ctor(Known::PreludeIntegerNegative));
                         jobs.push(Job::Read(pred));
                     }
                     IntShape::Diff(left, right) => {
-                        jobs.push(Job::Minus);
+                        jobs.push(Job::Call(Known::PreludeSignedDifference, 2));
                         jobs.push(Job::Read(right));
                         jobs.push(Job::Read(left));
                     }
                     IntShape::Add(left, right) => {
-                        jobs.push(Job::Add);
+                        jobs.push(Job::Call(Known::PreludeIntegerSum, 2));
                         jobs.push(Job::ReadInt(right));
                         jobs.push(Job::ReadInt(left));
                     }
-                    IntShape::Scaled(by, inner) => {
-                        jobs.push(Job::Scale(by));
+                    IntShape::Negated(inner) => {
+                        jobs.push(Job::Call(Known::PreludeIntegerNegation, 1));
                         jobs.push(Job::ReadInt(inner));
                     }
+                    IntShape::Scaled(by, inner, side) => {
+                        jobs.push(Job::IntScaled(by, side));
+                        jobs.push(Job::ReadInt(inner));
+                    }
+                    IntShape::Product(left, right) => {
+                        jobs.push(Job::Product(
+                            Known::PreludeIntegerProduct,
+                            Sort::Integer,
+                            value,
+                        ));
+                        jobs.push(Job::ReadInt(right));
+                        jobs.push(Job::ReadInt(left));
+                    }
                     IntShape::Floor(call, of, by) => {
-                        let args = vec![of, Value::Nat(cx.region().nat(by.clone()))];
-                        jobs.push(Job::Floor(call, args, by, Which::Quotient));
+                        let m = Value::Nat(cx.region().nat(by.clone()));
+                        jobs.push(Job::Made(Made::Floored, call, vec![of, m], None));
+                        jobs.push(Job::Number(by));
                         jobs.push(Job::ReadInt(of));
                     }
                     IntShape::Div(call, of, by) => {
-                        let args = vec![of, Value::Nat(cx.region().nat(by.magnitude().clone()))];
-                        jobs.push(Job::Towards(call, args, by, Which::Quotient));
+                        let k = int_value(cx, &self.builtins, &by)?;
+                        jobs.push(Job::Made(Made::Towards, call, vec![of, k], None));
+                        jobs.push(Job::IntNumber(by));
                         jobs.push(Job::ReadInt(of));
                     }
                     IntShape::Rem(call, of, by) => {
-                        let args = vec![of, Value::Nat(cx.region().nat(by.magnitude().clone()))];
-                        jobs.push(Job::Towards(call, args, by, Which::Remainder));
+                        let k = int_value(cx, &self.builtins, &by)?;
+                        jobs.push(Job::Made(
+                            Made::TowardsRemainder(0),
+                            call,
+                            vec![of, k],
+                            None,
+                        ));
+                        jobs.push(Job::IntNumber(by));
                         jobs.push(Job::ReadInt(of));
                     }
-                    IntShape::Of(call, width) => {
-                        let ty = IntegerType {
-                            sign: Sign::Signed,
-                            width,
-                        };
-                        let args = vec![call];
-                        let (unknown, _) = self.name(cx, Kind::IntOf(width), &args, call)?;
-                        let lowest = BigInt::from(ty.below_zero());
-                        done.push(Linear::new(-lowest, vec![(unknown, BigInt::from(1))]));
-                    }
                     IntShape::Atom(atom) => {
-                        done.push(self.free_atom(cx, atom)?);
+                        let node = self.atom(cx, Kind::Int, atom, Sort::Integer)?;
+                        done.push(node);
                     }
                 },
-                Job::Minus => {
-                    let right = done.pop().ok_or(CoreError::Malformed)?;
-                    let left = done.pop().ok_or(CoreError::Malformed)?;
-                    done.push(minus(&left, &right));
+                Job::Number(number) => {
+                    let node = self.nat(number);
+                    done.push(node);
                 }
-                Job::Scale(by) => {
-                    let inner = done.pop().ok_or(CoreError::Malformed)?;
-                    done.push(times(&inner, &by));
-                }
-                Job::Div(call, args, by, part) => {
-                    let of = done.pop().ok_or(CoreError::Malformed)?;
-                    let (unknown, fresh) = self.name(cx, Kind::Quotient, &args, call)?;
-                    let quotient = Linear::unknown(unknown);
-                    if fresh {
-                        self.divided(&quotient, &of, &by);
-                    }
-                    done.push(part.of(&of, &quotient, &BigInt::from(by)));
-                }
-                Job::Floor(call, args, by, part) => {
-                    let of = done.pop().ok_or(CoreError::Malformed)?;
-                    let (quotient, fresh) = self.free(cx, Kind::Floor, &args, call)?;
-                    if fresh {
-                        self.divided(&quotient, &of, &by);
-                    }
-                    done.push(part.of(&of, &quotient, &BigInt::from(by)));
-                }
-                Job::Towards(call, args, by, part) => {
-                    let of = done.pop().ok_or(CoreError::Malformed)?;
-                    let (quotient, fresh) = self.free(cx, Kind::Towards, &args, call)?;
-                    if fresh {
-                        self.towards_zero(&quotient, &of, by.magnitude());
-                    }
-                    // The unknown is the quotient by the distance of `by`
-                    // from zero. By a number below zero the quotient has the
-                    // other sign and the remainder is the same.
-                    let whole = BigInt::from(by.magnitude().clone());
-                    done.push(match part {
-                        Which::Quotient if by < BigInt::ZERO => quotient.negate(),
-                        Which::Quotient => quotient,
-                        Which::Remainder => part.of(&of, &quotient, &whole),
-                    });
-                }
-                Job::Sized(call) => {
-                    let length = done.pop().ok_or(CoreError::Malformed)?;
-                    let of_one = done.pop().ok_or(CoreError::Malformed)?;
-                    let args = vec![call];
-                    let (unknown, fresh) = self.name(cx, Kind::Atom, &args, call)?;
-                    if fresh {
-                        self.sized(unknown, &length, &of_one);
-                    }
-                    done.push(Linear::unknown(unknown));
+                Job::IntNumber(number) => {
+                    let node = self.int(&number)?;
+                    done.push(node);
                 }
                 Job::Succ(count) => {
-                    let inner = done.pop().ok_or(CoreError::Malformed)?;
-                    done.push(inner.add(&Linear::constant(BigInt::from(count))));
+                    let inner = pop(&mut done)?;
+                    let k = self.nat(BigUint::from(count));
+                    let node = self.call(Known::PreludeNaturalSum, vec![k, inner])?;
+                    done.push(node);
                 }
-                Job::Add => {
-                    let right = done.pop().ok_or(CoreError::Malformed)?;
-                    let left = done.pop().ok_or(CoreError::Malformed)?;
-                    done.push(left.add(&right));
+                Job::Call(known, arity) => {
+                    let at = done.len().checked_sub(arity).ok_or(CoreError::Malformed)?;
+                    let args = done.split_off(at);
+                    let node = self.call(known, args)?;
+                    done.push(node);
                 }
-                // `natural_difference(a, b, fits)` is `a - b`, and `fits`
-                // states `a - b >= 0` of what is being read (`lang.md` 3.1).
-                Job::Exact => {
-                    let right = done.pop().ok_or(CoreError::Malformed)?;
-                    let left = done.pop().ok_or(CoreError::Malformed)?;
-                    let difference = minus(&left, &right);
-                    self.fact(difference.clone());
-                    done.push(difference);
+                Job::Ctor(known) => {
+                    let inner = pop(&mut done)?;
+                    let node = self.ctor(known, vec![inner])?;
+                    done.push(node);
                 }
-                Job::Sub(call, args) => {
-                    let right = done.pop().ok_or(CoreError::Malformed)?;
-                    let left = done.pop().ok_or(CoreError::Malformed)?;
-                    let (unknown, fresh) = self.name(cx, Kind::Sub, &args, call)?;
-                    if fresh {
-                        self.truncated(unknown, &left, &right);
-                    }
-                    done.push(Linear::unknown(unknown));
+                Job::Scaled(by, side) => {
+                    let inner = pop(&mut done)?;
+                    let node = match side {
+                        Side::Same => inner,
+                        Side::Left => {
+                            let k = self.nat(by);
+                            self.call(Known::PreludeNaturalProduct, vec![k, inner])?
+                        }
+                        Side::Right => {
+                            let k = self.nat(by);
+                            self.call(Known::PreludeNaturalProduct, vec![inner, k])?
+                        }
+                    };
+                    done.push(node);
                 }
-                Job::Max(call, bounds) => {
+                Job::IntScaled(by, side) => {
+                    let inner = pop(&mut done)?;
+                    let node = match side {
+                        Side::Same => inner,
+                        Side::Left => {
+                            let k = self.int(&by)?;
+                            self.call(Known::PreludeIntegerProduct, vec![k, inner])?
+                        }
+                        Side::Right => {
+                            let k = self.int(&by)?;
+                            self.call(Known::PreludeIntegerProduct, vec![inner, k])?
+                        }
+                    };
+                    done.push(node);
+                }
+                Job::Product(known, sort, call) => {
+                    let right = pop(&mut done)?;
+                    let left = pop(&mut done)?;
+                    self.monomials(cx, (left, right), sort, call)?;
+                    let node = self.call(known, vec![left, right])?;
+                    done.push(node);
+                }
+                Job::Made(rule, call, args, proof) => {
                     let at = done
                         .len()
-                        .checked_sub(bounds.len())
+                        .checked_sub(args.len())
                         .ok_or(CoreError::Malformed)?;
-                    let terms = done.split_off(at);
-                    let mut terms = terms.into_iter();
-                    let mut larger = terms.next().ok_or(CoreError::Malformed)?;
-                    // The larger of the first `k` bounds is one unknown, named
-                    // by those bounds, so that two calls of `depth` on types
-                    // that reach the same bounds read as one.
-                    for (k, term) in (2..).zip(terms) {
-                        let args = bounds.get(..k).ok_or(CoreError::Malformed)?.to_vec();
-                        let (unknown, fresh) = self.name(cx, Kind::Max, &args, call)?;
-                        if fresh {
-                            self.larger(unknown, &larger, &term);
-                        }
-                        larger = Linear::unknown(unknown);
-                    }
-                    done.push(larger);
-                }
-                Job::Extreme(call, args, larger) => {
-                    let right = done.pop().ok_or(CoreError::Malformed)?;
-                    let left = done.pop().ok_or(CoreError::Malformed)?;
-                    let kind = match larger {
-                        true => Kind::Max,
-                        false => Kind::Min,
-                    };
-                    let (unknown, fresh) = self.name(cx, kind, &args, call)?;
-                    if fresh {
-                        match larger {
-                            true => self.larger(unknown, &left, &right),
-                            false => self.smaller(unknown, &left, &right),
-                        }
-                    }
-                    done.push(Linear::unknown(unknown));
-                }
-                Job::Half(call, args) => {
-                    let inner = done.pop().ok_or(CoreError::Malformed)?;
-                    let (unknown, fresh) = self.name(cx, Kind::Half, &args, call)?;
-                    if fresh {
-                        self.halved(unknown, &inner);
-                    }
-                    done.push(Linear::unknown(unknown));
+                    let read = done.split_off(at);
+                    let node = self.made(cx, rule, call, (args, read), proof)?;
+                    done.push(node);
                 }
             }
         }
-        done.pop().ok_or(CoreError::Malformed)
+        let read = pop(&mut done)?;
+        if !done.is_empty() {
+            return Err(CoreError::Malformed);
+        }
+        Ok(read)
     }
 
-    /// What `truncated_difference(a, b)` means: it is `a - b` when `a` is at least `b`, and
-    /// zero otherwise (`lang.md` 3.1). Neither case is a fact on its own, so
-    /// each one is a guard with what holds under it.
-    fn truncated(&mut self, unknown: Unknown, left: &Linear, right: &Linear) {
-        let difference = minus(left, right);
-        let named = Linear::unknown(unknown);
-        self.guarded.push(Guarded {
-            guard: difference.clone(),
-            then: vec![minus(&named, &difference), minus(&difference, &named)],
-        });
-        self.guarded.push(Guarded {
-            guard: shifted(&minus(right, left), -1),
-            then: vec![named.clone(), named.negate()],
-        });
-    }
-
-    /// What the larger `m` of `a` and `b` means: it is `a` when `a` is at
-    /// least `b`, and `b` otherwise. Neither case is a fact on its own, so
-    /// each one is a guard with what holds under it, as for `truncated_difference`.
-    fn larger(&mut self, unknown: Unknown, left: &Linear, right: &Linear) {
-        let named = Linear::unknown(unknown);
-        self.guarded.push(Guarded {
-            guard: minus(left, right),
-            then: vec![minus(&named, left), minus(left, &named)],
-        });
-        self.guarded.push(Guarded {
-            guard: shifted(&minus(right, left), -1),
-            then: vec![minus(&named, right), minus(right, &named)],
-        });
-    }
-
-    /// What the smaller `m` of `a` and `b` means: it is `a` when `a` is at
-    /// most `b`, and `b` otherwise. Each case is a guard with what holds
-    /// under it, as for [`Translation::larger`]: together they say `m <= a`,
-    /// `m <= b`, and that `m` is one of the two.
-    fn smaller(&mut self, unknown: Unknown, left: &Linear, right: &Linear) {
-        let named = Linear::unknown(unknown);
-        self.guarded.push(Guarded {
-            guard: minus(right, left),
-            then: vec![minus(&named, left), minus(left, &named)],
-        });
-        self.guarded.push(Guarded {
-            guard: shifted(&minus(left, right), -1),
-            then: vec![minus(&named, right), minus(right, &named)],
-        });
-    }
-
-    /// The bounds a `depth(P)` is the largest of, read off `P` as `lang.md`
-    /// 3.6 computes them, in the order the type gives. `None` where the value
-    /// is no call of `depth`, and where `depth(P)` is an atom: `P` is a part
-    /// that nothing computes, or a bound is a binder inside `P`, which no
-    /// level is above.
-    fn depth_bounds(
+    /// The node of the atom a rule makes of `call`, with `args` its
+    /// arguments compared and `read` their readings. A remainder is made
+    /// with its quotient, which it names (`lang.md` 3.1).
+    fn made(
         &mut self,
         cx: &mut Cx<'r>,
-        value: &Value<'r>,
-    ) -> Result<Option<Vec<Value<'r>>>, CoreError> {
-        let Some(of) = crate::depth::depth_of(cx, value, 0)? else {
-            return Ok(None);
+        rule: Made,
+        call: Value<'r>,
+        (args, read): (Vec<Value<'r>>, Vec<u32>),
+        proof: Option<TermId>,
+    ) -> Result<u32, CoreError> {
+        let quotient = match rule {
+            Made::Remainder(_) => Some(Made::Quotient),
+            Made::Modulo(_) => Some(Made::Floored),
+            Made::TowardsRemainder(_) => Some(Made::Towards),
+            _ => None,
         };
-        let none = |_: Lvl| None;
-        let locals = crate::class::Locals::Lookup(self.depth, &none);
-        // A fact on a depth is read by the hole of a depth only (`lang.md`
-        // 3.6); here `depth(P)` is computed from `P` alone.
-        let (found, _) = crate::depth::reaches(cx, self.levels, locals, &of, &[])?;
-        // A bound may stand under the fields before its own, as in a tuple
-        // type; one that names any of them is a binder inside `P`.
-        for reach in &found {
-            let inner = count(reach.under.len())?;
-            if inner == 0 {
-                continue;
+        let rule = match quotient {
+            // The quotient of the same arguments, named as a quotient is.
+            Some(of) => {
+                let quotient_call = self.quotient_call(cx, of, &args)?;
+                let (at, _) = self.name_made(cx, of, quotient_call, &args, read.clone(), None)?;
+                match rule {
+                    Made::Remainder(_) => Made::Remainder(at),
+                    Made::Modulo(_) => Made::Modulo(at),
+                    _ => Made::TowardsRemainder(at),
+                }
             }
-            let under = Lvl(self.depth.0.saturating_add(inner));
-            let term = quote(cx, under, &reach.bound, QuoteMode::Folded)?;
-            if variables_named(cx, term, under)?
-                .iter()
-                .any(|ix| *ix < inner)
-            {
-                return Ok(None);
-            }
+            None => rule,
+        };
+        let (at, _) = self.name_made(cx, rule, call, &args, read, proof)?;
+        Ok(self.node(Node::Atom(at)))
+    }
+
+    /// The call of the quotient `rule` on `args`, as a value.
+    fn quotient_call(
+        &self,
+        cx: &Cx<'r>,
+        rule: Made,
+        args: &[Value<'r>],
+    ) -> Result<Value<'r>, CoreError> {
+        let head =
+            lus_kernel::read_form::made_head(&self.builtins, rule).ok_or(CoreError::Malformed)?;
+        let fun = crate::make::global_value(cx, head)?;
+        apply_at(cx, fun, cx.region().run(args.iter().copied()), 0)
+    }
+
+    /// The atom a rule makes, named as [`Translation::name`] names an atom:
+    /// one already made of the same rule with convertible arguments is that
+    /// one.
+    fn name_made(
+        &mut self,
+        cx: &mut Cx<'r>,
+        rule: Made,
+        call: Value<'r>,
+        args: &[Value<'r>],
+        read: Vec<u32>,
+        proof: Option<TermId>,
+    ) -> Result<(u32, bool), CoreError> {
+        let kind = Kind::of_made(rule);
+        let (at, fresh) = self.name(cx, kind, args, call)?;
+        if fresh {
+            self.push_atom(Draft::Made {
+                rule,
+                args: read,
+                proof,
+            })?;
         }
-        if let [only] = found.as_slice()
-            && !only.computed
-            && self.convertible(cx, &only.ty, &of)?
-        {
-            return Ok(None);
+        Ok((at, fresh))
+    }
+
+    /// The node of an atom that is a term, of sort `sort`.
+    fn atom(
+        &mut self,
+        cx: &mut Cx<'r>,
+        kind: Kind,
+        value: Value<'r>,
+        sort: Sort,
+    ) -> Result<u32, CoreError> {
+        let args = vec![value];
+        let (at, fresh) = self.name(cx, kind, &args, value)?;
+        if fresh {
+            let term = quote(cx, self.depth, &value, QuoteMode::Folded)?;
+            self.push_atom(Draft::Term { term, sort })?;
         }
-        Ok(Some(found.into_iter().map(|reach| reach.bound).collect()))
+        Ok(self.node(Node::Atom(at)))
     }
 
-    /// What the quotient `q` of `t` by a literal `k` above zero, rounded
-    /// down, means: `k * q <= t <= k * q + k - 1` (`lang.md` 3.1). Both hold
-    /// whatever `t` is, so neither needs a guard.
-    fn divided(&mut self, quotient: &Linear, of: &Linear, by: &BigUint) {
-        let multiple = quotient.scale(by);
-        let most = BigInt::from(by.clone()) - 1;
-        self.given_fact(minus(of, &multiple));
-        self.given_fact(minus(&multiple, of).add(&Linear::constant(most)));
+    /// Enters the format's side of the atom just named.
+    fn push_atom(&mut self, draft: Draft) -> Result<(), CoreError> {
+        let atom = match &draft {
+            Draft::Term { sort, .. } => Atom::Term {
+                term: TermId::new(0),
+                sort: *sort,
+            },
+            Draft::Made { rule, .. } => Atom::Made {
+                rule: *rule,
+                args: Vec::new(),
+                proof: None,
+            },
+            Draft::Product(factors) => Atom::Product(factors.clone()),
+        };
+        self.table.push(&atom).map_err(|()| CoreError::Malformed)?;
+        self.atoms.push(draft);
+        Ok(())
     }
 
-    /// What the quotient `q` of `t` by a literal `k` above zero, rounded
-    /// towards zero, means (`lang.md` 2.11). When `t` is at least zero it is
-    /// rounded down, `k * q <= t <= k * q + k - 1`, and when `t` is below
-    /// zero it is rounded up, `k * q - (k - 1) <= t <= k * q`. Each case is
-    /// a guard with what holds under it, as the two cases of a `truncated_difference` are.
-    fn towards_zero(&mut self, quotient: &Linear, of: &Linear, by: &BigUint) {
-        let multiple = quotient.scale(by);
-        let most = Linear::constant(BigInt::from(by.clone()) - 1);
-        self.guarded.push(Guarded {
-            guard: of.clone(),
-            then: vec![minus(of, &multiple), minus(&multiple, of).add(&most)],
-        });
-        self.guarded.push(Guarded {
-            guard: shifted(&of.negate(), -1),
-            then: vec![minus(&multiple, of), minus(of, &multiple).add(&most)],
-        });
-    }
-
-    /// What the size `s` of an `Array(T, n)` is known to be, with `e` the size
-    /// of `T`: above zero exactly when `n` and `e` are (`lang.md` 3.1). When
-    /// `s >= 1`, then `n >= 1` and `e >= 1`. When `n >= 1`, then `s >= e`:
-    /// an array of one cell or more is at least as large as one cell, so it
-    /// has a size when its cell has one. Each is a guard with what holds
-    /// under it, as the two cases of a `truncated_difference` are.
-    fn sized(&mut self, unknown: Unknown, length: &Linear, of_one: &Linear) {
-        let size = Linear::unknown(unknown);
-        self.guarded.push(Guarded {
-            guard: shifted(&size, -1),
-            then: vec![shifted(length, -1), shifted(of_one, -1)],
-        });
-        self.guarded.push(Guarded {
-            guard: shifted(length, -1),
-            then: vec![minus(&size, of_one)],
-        });
-    }
-
-    /// A term of type `Part` as a sum of unknowns with fractions as
-    /// coefficients (`lang.md` 3.1). The walk is a stack, as the walk over a
-    /// term of type `Natural` is.
-    fn part_term(&mut self, cx: &mut Cx<'r>, value: &Value<'r>) -> Result<Mix, CoreError> {
+    /// A term of type `Part` as a reading (`lang.md` 3.1).
+    fn part_term(&mut self, cx: &mut Cx<'r>, value: &Value<'r>) -> Result<u32, CoreError> {
         let mut jobs = vec![PartJob::Read(*value)];
-        let mut done: Vec<Mix> = Vec::new();
+        let mut done: Vec<u32> = Vec::new();
+        let pop = |done: &mut Vec<u32>| done.pop().ok_or(CoreError::Malformed);
         while let Some(job) = jobs.pop() {
             if jobs.len() >= MAX_DEPTH as usize {
                 return Err(CoreError::TooDeep);
             }
             match job {
                 PartJob::Read(value) => match part_shape(cx, &self.builtins, &value)? {
-                    PartShape::Literal(part) => done.push(Mix::constant(part)),
+                    PartShape::Literal(part) => {
+                        let top = part.numerator().magnitude().clone();
+                        let bottom = part.denominator().clone();
+                        let node = self.node(Node::Part(top, bottom));
+                        done.push(node);
+                    }
                     PartShape::Sum(left, right) => {
-                        jobs.push(PartJob::Sum);
+                        jobs.push(PartJob::Call(Known::MemoryPartSum, 2));
                         jobs.push(PartJob::Read(right));
                         jobs.push(PartJob::Read(left));
                     }
-                    PartShape::Scaled(by, inner) => {
-                        jobs.push(PartJob::Scale(by));
+                    PartShape::Half(inner) => {
+                        jobs.push(PartJob::Call(Known::MemoryPartHalf, 1));
                         jobs.push(PartJob::Read(inner));
                     }
-                    PartShape::Product(call, left, right) => {
-                        // The two parts are compared and not read: the
-                        // problem says nothing of what the product is of.
-                        let args = vec![left, right];
-                        let (unknown, _) = self.name(cx, Kind::Product, &args, call)?;
-                        done.push(Mix::unknown(unknown));
+                    PartShape::Product(left, right) => {
+                        jobs.push(PartJob::Product(value));
+                        jobs.push(PartJob::Read(right));
+                        jobs.push(PartJob::Read(left));
                     }
                     PartShape::Atom(atom) => {
-                        let args = vec![atom];
-                        let (unknown, _) = self.name(cx, Kind::Part, &args, atom)?;
-                        done.push(Mix::unknown(unknown));
+                        let node = self.atom(cx, Kind::Part, atom, Sort::Part)?;
+                        done.push(node);
                     }
                 },
-                PartJob::Sum => {
-                    let right = done.pop().ok_or(CoreError::Malformed)?;
-                    let left = done.pop().ok_or(CoreError::Malformed)?;
-                    done.push(left.add(&right));
+                PartJob::Call(known, arity) => {
+                    let at = done.len().checked_sub(arity).ok_or(CoreError::Malformed)?;
+                    let args = done.split_off(at);
+                    let node = self.call(known, args)?;
+                    done.push(node);
                 }
-                PartJob::Scale(by) => {
-                    let inner = done.pop().ok_or(CoreError::Malformed)?;
-                    done.push(inner.scale(&by));
+                PartJob::Product(call) => {
+                    let right = pop(&mut done)?;
+                    let left = pop(&mut done)?;
+                    self.monomials(cx, (left, right), Sort::Part, call)?;
+                    let node = self.call(Known::MemoryPartProduct, vec![left, right])?;
+                    done.push(node);
                 }
             }
         }
-        done.pop().ok_or(CoreError::Malformed)
+        let read = pop(&mut done)?;
+        if !done.is_empty() {
+            return Err(CoreError::Malformed);
+        }
+        Ok(read)
     }
 
-    /// What `half(t)` means: `2h <= t <= 2h + 1` (`lang.md` 3.1). Both hold
-    /// whatever `t` is, so neither needs a guard and `half` costs no case.
-    fn halved(&mut self, unknown: Unknown, inner: &Linear) {
-        let twice = Linear::unknown(unknown).scale(&BigUint::from(2u32));
-        self.given_fact(minus(inner, &twice));
-        self.given_fact(shifted(&minus(&twice, inner), 1));
+    /// Adds to the table each product of unknowns that the product of the
+    /// readings `left` and `right` names (`lang.md` 3.1), each standing for
+    /// `call`, the product whose reading made it, in a counterexample.
+    fn monomials(
+        &mut self,
+        cx: &mut Cx<'r>,
+        (left, right): (u32, u32),
+        sort: Sort,
+        call: Value<'r>,
+    ) -> Result<(), CoreError> {
+        let atoms = self.atoms.len();
+        let place: Vec<Option<u32>> = (0..atoms)
+            .map(|at| Some(count(at).unwrap_or(u32::MAX)))
+            .collect();
+        let mut writer = Writer::new(atoms);
+        let left = writer.node(cx, &self.nodes, &place, left)?;
+        let right = writer.node(cx, &self.nodes, &place, right)?;
+        let builtins = self.builtins;
+        let missing = {
+            let reader = lus_kernel::read_form::Reader::new(cx.store(), &builtins, &self.table);
+            let (Some(left), Some(right)) = (
+                reader.number(left, sort, atoms),
+                reader.number(right, sort, atoms),
+            ) else {
+                return Err(CoreError::Malformed);
+            };
+            self.table.missing_monomials(&left, &right)
+        };
+        for factors in missing {
+            self.named.push(Named {
+                kind: Kind::Product,
+                args: Vec::new(),
+                value: call,
+                prints: [None; 2],
+            });
+            self.push_atom(Draft::Product(factors))?;
+        }
+        Ok(())
     }
 
     /// Whether two lists of arguments are convertible place by place.
@@ -1716,71 +2431,43 @@ impl<'a, 'r> Translation<'a, 'r> {
         Ok(true)
     }
 
-    /// The unknown for this value, and whether it is a new one. An atom, a
-    /// `truncated_difference` or a `half` whose arguments are convertible to those of one
-    /// already named is that same unknown (`lang.md` 3.1).
+    /// The atom for this value, and whether it is a new one. An atom whose
+    /// arguments are convertible to those of one already named is that same
+    /// atom (`lang.md` 3.1). A new one is entered in `named`; the caller
+    /// enters its side of the format.
     fn name(
         &mut self,
         cx: &mut Cx<'r>,
         kind: Kind,
         args: &[Value<'r>],
         value: Value<'r>,
-    ) -> Result<(Unknown, bool), CoreError> {
+    ) -> Result<(u32, bool), CoreError> {
         let prints = prints_of(cx, args);
-        let Some(at) = self.named_before(cx, kind, args, &prints)? else {
-            let at = self.named.len();
-            let bounded = match kind {
-                Kind::Atom => self.nat_width(cx, &value)?,
-                _ => None,
-            };
-            self.named.push(Named {
-                kind,
-                args: args.to_vec(),
-                value,
-                prints,
-                bounded,
-            });
-            self.know(at);
-            let at = u32::try_from(at).map_err(|_| CoreError::TooDeep)?;
-            return Ok((Unknown(at), true));
-        };
-        let bounded = match kind {
-            Kind::Atom => self.nat_width(cx, &value)?,
-            _ => None,
-        };
-        if let Some(named) = self.named.get_mut(at) {
-            self.narrowed.push((at, named.bounded));
-            named.bounded = match (named.bounded, bounded) {
-                (Some(one), Some(other)) => Some(one.min(other)),
-                (one, other) => one.or(other),
-            };
+        if let Some(at) = self.named_before(cx, kind, args, &prints)? {
+            return Ok((count(at)?, false));
         }
-        let at = u32::try_from(at).map_err(|_| CoreError::TooDeep)?;
-        Ok((Unknown(at), false))
+        let at = self.named.len();
+        self.named.push(Named {
+            kind,
+            args: args.to_vec(),
+            value,
+            prints,
+        });
+        self.know(at);
+        Ok((count(at)?, true))
     }
 
-    /// The first unknown of this kind whose arguments are convertible to
+    /// The first atom of this kind whose arguments are convertible to
     /// `arguments`. Arguments that are the very values of one named before are
     /// found by their identities; only a list the table does not hold is
-    /// compared with each unknown before it, and only where `prints`, the
-    /// [`print_of`] of each argument, does not tell the two apart.
+    /// compared with each atom before it, and only where `prints` does not
+    /// tell the two apart.
     ///
     /// # Cost
     ///
     /// One hash where the table finds the arguments. Otherwise a look at the
-    /// prints of each unknown of the same kind and length, and one
-    /// conversion of the arguments with those of each one the prints do not
-    /// tell apart, two for a product.
-    ///
-    /// # Invariants
-    ///
-    /// An unknown the table gives is the one the comparisons would give: an
-    /// unknown is only named where no unknown before it converts with it, so
-    /// none before the one with the same values does.
-    ///
-    /// # Called by
-    ///
-    /// [`Translation::name`].
+    /// prints of each atom of the same kind and length, and one conversion
+    /// of the arguments with those of each one the prints do not tell apart.
     fn named_before(
         &mut self,
         cx: &mut Cx<'r>,
@@ -1788,109 +2475,35 @@ impl<'a, 'r> Translation<'a, 'r> {
         args: &[Value<'r>],
         prints: &Prints,
     ) -> Result<Option<usize>, CoreError> {
-        if let Some(mut key) = identities(args) {
-            if let Some(at) = self.by_identity.get(&(kind, key.clone())) {
-                return Ok(Some(*at));
-            }
-            // A product does not depend on the order of its two parts
-            // (`lang.md` 3.1).
-            if kind == Kind::Product {
-                key.reverse();
-                if let Some(at) = self.by_identity.get(&(kind, key)) {
-                    return Ok(Some(*at));
-                }
-            }
+        if let Some(key) = identities(args)
+            && let Some(at) = self.by_identity.get(&(kind, key))
+        {
+            return Ok(Some(*at));
         }
         for at in 0..self.named.len() {
             let Some(named) = self.named.get(at) else {
                 break;
             };
-            if named.kind != kind || named.args.len() != args.len() {
+            if named.kind != kind || named.args.len() != args.len() || args.is_empty() {
                 continue;
             }
-            // `part_product(p, q)` and `part_product(q, p)` are one unknown
-            // (`lang.md` 3.1), so a product is apart only in both orders.
-            let apart = prints_apart(prints, &named.prints)
-                && (kind != Kind::Product || prints_apart(prints, &swapped(&named.prints)));
-            if apart {
+            if prints_apart(prints, &named.prints) {
                 continue;
             }
-            let mut theirs = named.args.clone();
+            let theirs = named.args.clone();
             Decisions::one(&cx.decisions().atoms_compared);
-            let mut same = self.all_convertible(cx, args, &theirs)?;
-            // `part_product(p, q)` and `part_product(q, p)` are one unknown
-            // (`lang.md` 3.1).
-            if !same && kind == Kind::Product {
-                theirs.reverse();
-                same = self.all_convertible(cx, args, &theirs)?;
-            }
-            if same {
+            if self.all_convertible(cx, args, &theirs)? {
                 return Ok(Some(at));
             }
         }
         Ok(None)
     }
 
-    /// The term for a value that stands for an integer of either sign, and
-    /// whether it is a new one: the unknown [`Translation::name`] gives it,
-    /// less the unknown that follows, which is made with it and named by
-    /// nothing else. Each of the two is at least zero, so the difference is
-    /// any integer, and that is all it says (`lang.md` 3.1).
-    fn free(
-        &mut self,
-        cx: &mut Cx<'r>,
-        kind: Kind,
-        args: &[Value<'r>],
-        value: Value<'r>,
-    ) -> Result<(Linear, bool), CoreError> {
-        let (above, fresh) = self.name(cx, kind, args, value)?;
-        if fresh {
-            self.named.push(Named {
-                kind: Kind::Below,
-                args: Vec::new(),
-                value,
-                prints: [None; 2],
-                bounded: None,
-            });
-        }
-        let below = Unknown(above.0.checked_add(1).ok_or(CoreError::TooDeep)?);
-        let term = vec![(above, BigInt::from(1)), (below, BigInt::from(-1))];
-        Ok((Linear::new(BigInt::ZERO, term), fresh))
-    }
-
-    /// The term for a term of type `Integer` that no rule interprets.
-    fn free_atom(&mut self, cx: &mut Cx<'r>, atom: Value<'r>) -> Result<Linear, CoreError> {
-        let args = vec![atom];
-        Ok(self.free(cx, Kind::Int, &args, atom)?.0)
-    }
-
-    /// The width of the type of `x` when the value is `natural(x)` of
-    /// `fixed_integers.lus`, which is what carries the built-in bound of `lang.md`
-    /// 3.1, read off the width `natural` takes before `x`. `None` for any other
-    /// value, and for a `natural` at a width that is not closed.
-    ///
-    /// The head is read in normal form, the very form that says two atoms are
-    /// one unknown: a definition whose body is `natural(x)` is `natural(x)` and is
-    /// bounded like it. `natural` is an axiom, so no unfolding loses it.
-    fn nat_width(&self, cx: &Cx<'r>, value: &Value<'r>) -> Result<Option<Width>, CoreError> {
-        let forced = force_at(cx, *value, 0)?;
-        let Some((id, args)) = forced.applied() else {
-            return Ok(None);
-        };
-        if self.builtins.global(Known::FixedIntegersNatural) != Some(id) {
-            return Ok(None);
-        }
-        match args {
-            [width, _] => width_at(cx, width, 0),
-            _ => Ok(None),
-        }
-    }
-
     /// Whether two values are the same with nothing solved (`lang.md` 3.1
-    /// reads two convertible atoms as one unknown).
+    /// reads two convertible atoms as one).
     ///
     /// A comparison that cannot be made is read as "not the same", which only
-    /// splits one unknown in two: the problem then says less and is harder to
+    /// splits one atom in two: the problem then says less and is harder to
     /// refute, so a goal may be lost but none is invented. Running out of
     /// depth is still reported, because that is a term the checker refuses.
     fn convertible(
@@ -1902,222 +2515,210 @@ impl<'a, 'r> Translation<'a, 'r> {
         converts_unsolved(cx, self.levels, self.depth, left, right)
     }
 
-    /// What `lang.md` 3.1 lists under "Built in", stated in the order of the
-    /// unknowns, in one pass.
-    ///
-    /// For an atom `natural(x)` of an `x` of `w` bits it is `NaturalLess(natural(x), power_of_two(w))`,
-    /// which `fixed_integers.lus` proves as `unsigned_value_is_below_power_of_two`: the fact is `natural(x) <=
-    /// 2^w - 1`. For an `integer(x)` of a signed `x` of `w` bits the unknown is
-    /// `integer(x) + 2^(w - 1)`. That it is at least zero is `integer_range_low`,
-    /// and the fact stated here, the same `u <= 2^w - 1`, is
-    /// `integer_range_high`.
-    ///
-    /// At a width `width` that is not closed the bound is the same with the
-    /// number of bits not known: `natural(x) <= power_of_two(bits(width)) -
-    /// 1`, and for a signed `x`, whose `integer(x)` is an atom `u - v`, the
-    /// two facts `u - v + h >= 0` and `h - 1 - (u - v) >= 0` with `h` the term
-    /// of `power_of_two(truncated_difference(bits(width), 1))`. That term is
-    /// an atom, read here, and numbered after every unknown before it where
-    /// no earlier one converts with it.
-    ///
-    /// For a `Part` atom and for a product of two parts it is the strict fact
-    /// `p > 0`: an unknown of the rational sort carries nothing, and a part is
-    /// above zero.
-    fn state_built_in(&mut self, cx: &mut Cx<'r>) -> Result<(), CoreError> {
-        let mut stated: Vec<(Unknown, Bound<'r>)> = Vec::new();
-        for (at, named) in self.named.iter().enumerate() {
-            let unknown = Unknown(count(at)?);
-            match (named.kind, named.bounded) {
-                (kind, _) if kind.is_rational() => stated.push((unknown, Bound::Above)),
-                (Kind::Atom, Some(width)) => stated.push((unknown, Bound::Closed(width))),
-                (Kind::IntOf(width), _) => stated.push((unknown, Bound::Closed(width))),
-                (Kind::Atom | Kind::Int, None) => {
-                    if let Some((sign, width)) = self.open_width(cx, &named.value)?
-                        && (sign == Sign::Signed) == (named.kind == Kind::Int)
-                    {
-                        stated.push((unknown, Bound::Open(sign, width)));
-                    }
+    /// The hypotheses `lang.md` 3.1 lists under "Built in", made for every
+    /// atom that is an integer of a fixed-width type, and read: for each
+    /// `natural(x)`, `unsigned_value_is_below_power_of_two(x)`; for each
+    /// `integer(x)` of a signed `x`, `integer_range_low(x)` and
+    /// `integer_range_high(x)`; and for each `integer(x)` of an unsigned `x`,
+    /// `integer_natural(x)`. Each is the lemma of `fixed_integers.lus` applied
+    /// to the keys and to `x`, and is numbered after the `given` hypotheses.
+    /// Reading one may make atoms, the power of two of a width that is not
+    /// closed among them; those are no integers of a fixed width.
+    fn state_built_in(
+        &mut self,
+        cx: &mut Cx<'r>,
+        hypotheses: &[(TermId, Value<'r>)],
+    ) -> Result<Vec<(TermId, Value<'r>)>, CoreError> {
+        let given = hypotheses.len();
+        let mut made = Vec::new();
+        let mut at = 0;
+        while at < self.named.len() {
+            let Some(named) = self.named.get(at).cloned() else {
+                break;
+            };
+            at += 1;
+            let lemmas = match named.kind {
+                Kind::Atom => self.unsigned_bound(cx, &named.value)?,
+                Kind::Int => self.integer_bounds(cx, &named.value)?,
+                _ => Vec::new(),
+            };
+            for (term, ty) in lemmas {
+                // A bound given already, as a hypothesis of a list read
+                // again, is read where it was given.
+                if hypotheses.iter().any(|(given, _)| *given == term) {
+                    continue;
                 }
-                _ => {}
+                let number = count(given + made.len())?;
+                made.push((term, ty));
+                self.read_hypothesis(cx, &ty, number)?;
             }
         }
-        for (unknown, bound) in stated {
-            match bound {
-                Bound::Above => {
-                    self.strict.insert(count(self.facts.len())?);
-                    self.given_fact(Linear::unknown(unknown));
-                }
-                Bound::Closed(width) => {
-                    let largest = (BigInt::from(1u8) << width.bits()) - 1;
-                    self.given_fact(Linear::new(largest, vec![(unknown, BigInt::from(-1))]));
-                }
-                Bound::Open(sign, width) => {
-                    let Some(top) = self.top_of_width(cx, sign, width)? else {
-                        continue;
-                    };
-                    let top = self.term(cx, &top)?;
-                    if sign == Sign::Unsigned {
-                        let value = Linear::unknown(unknown);
-                        self.given_fact(minus(&shifted(&top, -1), &value));
-                    } else {
-                        let below = Unknown(unknown.0.checked_add(1).ok_or(CoreError::TooDeep)?);
-                        let value = minus(&Linear::unknown(unknown), &Linear::unknown(below));
-                        self.given_fact(value.add(&top));
-                        self.given_fact(minus(&shifted(&top, -1), &value));
-                    }
-                }
-            }
-        }
-        Ok(())
+        Ok(made)
     }
 
-    /// The sign and the width of the type of `x` where `value` is
-    /// `natural(x)` or `integer(x)` of `fixed_integers.lus`, read in normal form as
-    /// [`Translation::nat_width`] reads it, and the width is not closed. The
-    /// sign of `integer(x)` has to be closed and signed: of an unsigned `x`
-    /// it is read as `natural(x)` (`lang.md` 3.1).
-    fn open_width(
-        &self,
-        cx: &Cx<'r>,
+    /// The bound of `value` when it is `natural(x)`, read in normal form: a
+    /// definition whose body is `natural(x)` is `natural(x)` and is bounded
+    /// like it.
+    fn unsigned_bound(
+        &mut self,
+        cx: &mut Cx<'r>,
         value: &Value<'r>,
-    ) -> Result<Option<(Sign, Value<'r>)>, CoreError> {
+    ) -> Result<Vec<(TermId, Value<'r>)>, CoreError> {
         let forced = force_at(cx, *value, 0)?;
         let Some((id, args)) = forced.applied() else {
-            return Ok(None);
+            return Ok(Vec::new());
         };
-        let builtins = self.builtins;
-        let (sign, width) = match args {
-            [width, _] if builtins.global(Known::FixedIntegersNatural) == Some(id) => {
-                (Sign::Unsigned, *width)
-            }
-            [sign, width, _] if builtins.global(Known::FixedIntegersInteger) == Some(id) => {
-                if sign_at(cx, sign, 0)? != Some(Sign::Signed) {
-                    return Ok(None);
-                }
-                (Sign::Signed, *width)
-            }
-            _ => return Ok(None),
-        };
-        if width_at(cx, &width, 0)?.is_some() {
-            return Ok(None);
+        if self.builtins.global(Known::FixedIntegersNatural) != Some(id) || args.len() != 2 {
+            return Ok(Vec::new());
         }
-        Ok(Some((sign, width)))
+        let args = args.to_vec();
+        Ok(self
+            .lemma(
+                cx,
+                Known::FixedIntegersUnsignedValueIsBelowPowerOfTwo,
+                &args,
+            )?
+            .into_iter()
+            .collect())
     }
 
-    /// One past the highest value of the type of `x` at a width that is not
-    /// closed, as a value: `power_of_two(bits(width))` of an unsigned type, and
-    /// `power_of_two(truncated_difference(bits(width), 1))` of a signed one,
-    /// the bounds `range_high` of `fixed_integers.lus` gives (`lang.md` 3.1). `None`
-    /// where the library does not name the functions.
-    fn top_of_width(
-        &self,
-        cx: &Cx<'r>,
-        sign: Sign,
-        width: Value<'r>,
-    ) -> Result<Option<Value<'r>>, CoreError> {
-        let builtins = self.builtins;
-        let (Some(power), Some(bits), Some(difference)) = (
-            builtins.global(Known::PreludePowerOfTwo),
-            builtins.global(Known::FixedIntegersBits),
-            builtins.global(Known::PreludeTruncatedDifference),
-        ) else {
+    /// The bounds of `value` when it is `integer(x)`: the range of a signed
+    /// type, or the value of an unsigned one.
+    fn integer_bounds(
+        &mut self,
+        cx: &mut Cx<'r>,
+        value: &Value<'r>,
+    ) -> Result<Vec<(TermId, Value<'r>)>, CoreError> {
+        let forced = force_at(cx, *value, 0)?;
+        let Some((id, args)) = forced.applied() else {
+            return Ok(Vec::new());
+        };
+        if self.builtins.global(Known::FixedIntegersInteger) != Some(id) {
+            return Ok(Vec::new());
+        }
+        let [sign, width, of] = args else {
+            return Ok(Vec::new());
+        };
+        let (sign, width, of) = (*sign, *width, *of);
+        let mut found = Vec::new();
+        match sign_at(cx, &sign, 0)? {
+            Some(Sign::Signed) => {
+                for known in [
+                    Known::FixedIntegersIntegerRangeLow,
+                    Known::FixedIntegersIntegerRangeHigh,
+                ] {
+                    found.extend(self.lemma(cx, known, &[sign, width, of])?);
+                }
+            }
+            Some(Sign::Unsigned) => {
+                found.extend(self.lemma(cx, Known::FixedIntegersIntegerNatural, &[width, of])?);
+            }
+            None => {}
+        }
+        Ok(found)
+    }
+
+    /// The lemma `known` applied to `args`, and its type there. `None` where
+    /// the library does not declare it.
+    fn lemma(
+        &mut self,
+        cx: &mut Cx<'r>,
+        known: Known,
+        args: &[Value<'r>],
+    ) -> Result<Option<(TermId, Value<'r>)>, CoreError> {
+        let Some(id) = self.builtins.global(known) else {
             return Ok(None);
         };
-        let region = cx.region();
-        let mut count = apply_at(
-            cx,
-            crate::make::global_value(cx, bits)?,
-            region.run([width]),
-            0,
-        )?;
-        if sign == Sign::Signed {
-            let one = Value::Nat(region.nat(BigUint::from(1u32)));
-            count = apply_at(
-                cx,
-                crate::make::global_value(cx, difference)?,
-                region.run([count, one]),
-                0,
-            )?;
+        let declared = cx.signature().global(id).ok_or(CoreError::BadId)?.ty;
+        let ty = eval_at(cx, &Env::empty(), declared, 0)?;
+        let Value::Pi(closure, _) = force_at(cx, ty, 0)? else {
+            return Ok(None);
+        };
+        if cx.store().telescope_len(closure.telescope) as usize != args.len() {
+            return Ok(None);
         }
-        Ok(Some(apply_at(
-            cx,
-            crate::make::global_value(cx, power)?,
-            region.run([count]),
-            0,
-        )?))
+        let result = close_body(cx, &closure, args, 0)?;
+        let mut written = Vec::with_capacity(args.len());
+        for arg in args {
+            written.push(quote(cx, self.depth, arg, QuoteMode::Folded)?);
+        }
+        let head = crate::make::add_global(cx, id, Origin::CHECKER);
+        let term = applied(cx, head, &written);
+        Ok(Some((term, result)))
     }
+}
+
+/// A closed integer as a value: `.NonNegative(n)` or `.Negative(p)`.
+fn int_value<'r>(
+    cx: &Cx<'r>,
+    builtins: &Builtins,
+    number: &BigInt,
+) -> Result<Value<'r>, CoreError> {
+    let (ctor, n) = if *number >= BigInt::ZERO {
+        (Known::PreludeIntegerNonNegative, number.magnitude().clone())
+    } else {
+        (
+            Known::PreludeIntegerNegative,
+            number.magnitude() - BigUint::from(1u8),
+        )
+    };
+    let ctor = builtins.ctor(ctor).ok_or(CoreError::Malformed)?;
+    let n = Value::Nat(cx.region().nat(n));
+    Ok(crate::make::ctor_value(cx, ctor, cx.region().run([n])))
 }
 
 // ---- reading one term -------------------------------------------------------
 
-/// Which of the two results of a division a term is.
-#[derive(Clone, Copy)]
-enum Which {
-    /// The quotient.
-    Quotient,
-    /// The remainder that goes with it.
-    Remainder,
-}
-
-impl Which {
-    /// The term, given what is divided, the quotient and the divisor: the
-    /// quotient, or `of - by * quotient`.
-    fn of(self, of: &Linear, quotient: &Linear, by: &BigInt) -> Linear {
-        match self {
-            Which::Quotient => quotient.clone(),
-            Which::Remainder => minus(of, &times(quotient, by)),
-        }
-    }
+/// Where the literal of a product by a literal stands.
+#[derive(Clone, Copy, Debug)]
+enum Side {
+    /// On the left: `product(k, t)`.
+    Left,
+    /// On the right: `product(t, k)`.
+    Right,
+    /// There is no product: the term is the other one unchanged, as the
+    /// remainder by zero is what it divides.
+    Same,
 }
 
 /// One step of the walk over a term of type `Natural` or of type `Integer`.
 enum Job<'r> {
-    /// Read this value of type `Natural` and leave what it stands for.
+    /// Read this value of type `Natural` and leave its reading.
     Read(Value<'r>),
-    /// Read this value of type `Integer` and leave what it stands for.
+    /// Read this value of type `Integer` and leave its reading.
     ReadInt(Value<'r>),
-    /// Take two terms and leave the first less the second, not truncated.
-    Minus,
-    /// The same for a `natural_difference`, whose proof states that the
-    /// difference is at least zero.
-    Exact,
-    /// Take one term and multiply it by this number.
-    Scale(BigInt),
-    /// Take what this `natural_total_quotient` or `natural_total_remainder` call divides, name the quotient by
-    /// this literal above zero, and leave that part of the division.
-    Div(Value<'r>, Vec<Value<'r>>, BigUint, Which),
-    /// The same for an `floored_quotient` or an `modulo` call.
-    Floor(Value<'r>, Vec<Value<'r>>, BigUint, Which),
-    /// The same for an `integer_total_quotient` or an `integer_total_remainder` call, by a literal that is
-    /// not zero.
-    Towards(Value<'r>, Vec<Value<'r>>, BigInt, Which),
-    /// Take one term and add this many ones.
+    /// Leave this closed number.
+    Number(BigUint),
+    /// Leave this closed integer.
+    IntNumber(BigInt),
+    /// Take one reading and add this many ones.
     Succ(u64),
-    /// Take two terms and add them.
-    Add,
-    /// Take the two arguments of this `truncated_difference` call and name its result.
-    Sub(Value<'r>, Vec<Value<'r>>),
-    /// Take the argument of this `half` call and name its result.
-    Half(Value<'r>, Vec<Value<'r>>),
-    /// Take the terms of the bounds this `depth` call is the largest of,
-    /// and leave the larger of them.
-    Max(Value<'r>, Vec<Value<'r>>),
-    /// Take the two arguments of this `natural_maximum` call, with true, or
-    /// of this `natural_minimum` call, and name its result.
-    Extreme(Value<'r>, Vec<Value<'r>>, bool),
-    /// Take the size of a cell and the length of the array this `size` call
-    /// is of, and name its result.
-    Sized(Value<'r>),
+    /// Take this many readings and leave the call of this global on them.
+    Call(Known, usize),
+    /// Take one reading and leave this constructor of `Integer` on it.
+    Ctor(Known),
+    /// Take one reading and leave its product by this number.
+    Scaled(BigUint, Side),
+    /// The same over `Integer`.
+    IntScaled(BigInt, Side),
+    /// Take two readings of this sort and leave the call of this product on
+    /// them, with each product of unknowns it names in the table: the
+    /// reading of this call.
+    Product(Known, Sort, Value<'r>),
+    /// Take the readings of the arguments of this call, compared as these
+    /// values, and leave the atom the rule makes of it, with the proof it
+    /// takes.
+    Made(Made, Value<'r>, Vec<Value<'r>>, Option<TermId>),
 }
 
 /// One step of the walk over a term of type `Part`.
 enum PartJob<'r> {
-    /// Read this value and leave what it stands for.
+    /// Read this value and leave its reading.
     Read(Value<'r>),
-    /// Take two terms and add them.
-    Sum,
-    /// Take one term and multiply it by this number.
-    Scale(Rational),
+    /// Take this many readings and leave the call of this global on them.
+    Call(Known, usize),
+    /// Take two readings and leave their product, this call.
+    Product(Value<'r>),
 }
 
 /// What a term of type `Part` is, by the table of interpreted heads
@@ -2127,12 +2728,10 @@ enum PartShape<'r> {
     Literal(Rational),
     /// `part_sum(p, q)`.
     Sum(Value<'r>, Value<'r>),
-    /// `part_half(p)`, or `part_product` with a literal on one side: the other
-    /// side times a number.
-    Scaled(Rational, Value<'r>),
-    /// `part_product(p, q)` of two parts that are not literals: the call, and its
-    /// two arguments.
-    Product(Value<'r>, Value<'r>, Value<'r>),
+    /// `part_half(p)`.
+    Half(Value<'r>),
+    /// `part_product(p, q)`.
+    Product(Value<'r>, Value<'r>),
     /// Anything else, which is one unknown.
     Atom(Value<'r>),
 }
@@ -2161,117 +2760,17 @@ fn part_shape<'r>(
         if builtins.global(Known::MemoryPartHalf) == Some(id)
             && let [only] = args
         {
-            let half =
-                Rational::new(BigInt::from(1), BigInt::from(2)).ok_or(CoreError::Malformed)?;
-            return Ok(PartShape::Scaled(half, *only));
+            return Ok(PartShape::Half(*only));
         }
         if builtins.global(Known::MemoryPartProduct) == Some(id)
             && let [left, right] = args
         {
-            if let Some(by) = crate::part::value(cx, left, 0)? {
-                return Ok(PartShape::Scaled(by, *right));
-            }
-            if let Some(by) = crate::part::value(cx, right, 0)? {
-                return Ok(PartShape::Scaled(by, *left));
-            }
-            return Ok(PartShape::Product(folded, *left, *right));
+            return Ok(PartShape::Product(*left, *right));
         }
     }
     // The atom is kept as it was written, so that a counterexample shows the
     // name the source gave the part.
     Ok(PartShape::Atom(folded))
-}
-
-/// A term of type `Part` as it is being read: a constant and a coefficient
-/// for each unknown, all fractions. No coefficient is zero.
-#[derive(Clone, Debug)]
-struct Mix {
-    constant: Rational,
-    terms: BTreeMap<Unknown, Rational>,
-}
-
-impl Mix {
-    /// A linear term, which has whole coefficients.
-    fn of(term: &Linear) -> Mix {
-        Mix {
-            constant: Rational::from(term.constant.clone()),
-            terms: term
-                .terms
-                .iter()
-                .map(|(unknown, coefficient)| (*unknown, Rational::from(coefficient.clone())))
-                .collect(),
-        }
-    }
-
-    /// A number.
-    fn constant(constant: Rational) -> Mix {
-        Mix {
-            constant,
-            terms: BTreeMap::new(),
-        }
-    }
-
-    /// One unknown.
-    fn unknown(unknown: Unknown) -> Mix {
-        Mix {
-            constant: Rational::zero(),
-            terms: BTreeMap::from([(unknown, Rational::one())]),
-        }
-    }
-
-    /// `self + other`.
-    fn add(&self, other: &Mix) -> Mix {
-        let mut terms = self.terms.clone();
-        for (unknown, coefficient) in &other.terms {
-            let sum = terms.entry(*unknown).or_insert_with(Rational::zero);
-            *sum = sum.add(coefficient);
-        }
-        terms.retain(|_, coefficient| !coefficient.is_zero());
-        Mix {
-            constant: self.constant.add(&other.constant),
-            terms,
-        }
-    }
-
-    /// `self * by`.
-    fn scale(&self, by: &Rational) -> Mix {
-        let mut terms: BTreeMap<Unknown, Rational> = self
-            .terms
-            .iter()
-            .map(|(unknown, coefficient)| (*unknown, coefficient.times(by)))
-            .collect();
-        terms.retain(|_, coefficient| !coefficient.is_zero());
-        Mix {
-            constant: self.constant.times(by),
-            terms,
-        }
-    }
-
-    /// `self - other`.
-    fn minus(&self, other: &Mix) -> Mix {
-        self.add(&other.scale(&Rational::one().negate()))
-    }
-
-    /// The term brought to whole coefficients: multiplied by the least
-    /// common multiple of the denominators of its coefficients and of its
-    /// constant, and by nothing else (`lang.md` 3.1). The factor is above
-    /// zero, so a fact keeps its direction and a difference stays one.
-    fn whole(&self) -> Linear {
-        let mut factor = self.constant.denominator().clone();
-        for coefficient in self.terms.values() {
-            let below = coefficient.denominator();
-            factor = &factor / gcd(&factor, below) * below;
-        }
-        let times =
-            |number: &Rational| number.numerator() * BigInt::from(&factor / number.denominator());
-        Linear::new(
-            times(&self.constant),
-            self.terms
-                .iter()
-                .map(|(unknown, coefficient)| (*unknown, times(coefficient)))
-                .collect(),
-        )
-    }
 }
 
 /// What a term of type `Natural` is, by the table of interpreted heads
@@ -2287,14 +2786,17 @@ enum Shape<'r> {
     Sub(Value<'r>, Value<'r>),
     /// `natural_difference(a, b, fits)`, which is `a - b` exactly: `fits`
     /// says `b <= a`.
-    Exact(Value<'r>, Value<'r>),
+    Exact(Value<'r>, Value<'r>, Value<'r>),
     /// `half(t)`.
     Half(Value<'r>),
-    /// `size(Array(T, n))`: the call, then `T` and `n`.
-    Sized(Value<'r>, Value<'r>, Value<'r>),
+    /// `size(Array(T, n))` whose `T` has no closed size: `T` and `n`.
+    Sized(Value<'r>, Value<'r>),
+    /// `natural_product(a, b)` of two terms that are not literals: their
+    /// product, expanded (`lang.md` 3.1).
+    Product(Value<'r>, Value<'r>),
     /// `natural_product` with a literal on one side: the literal and the other side.
     /// It is also what a term that is another term unchanged is read as.
-    Scaled(BigUint, Value<'r>),
+    Scaled(BigUint, Value<'r>, Side),
     /// `natural_total_quotient(a, k)` by a literal above zero: the call, `a` and `k`.
     Div(Value<'r>, Value<'r>, BigUint),
     /// `natural_total_remainder(a, k)` by a literal above zero: the call, `a` and `k`.
@@ -2320,18 +2822,19 @@ enum IntShape<'r> {
     Diff(Value<'r>, Value<'r>),
     /// `integer_sum(x, y)`.
     Add(Value<'r>, Value<'r>),
-    /// `integer_negation(x)`, or `integer_product` with a literal on one side: the literal
-    /// and the other side.
-    Scaled(BigInt, Value<'r>),
+    /// `integer_negation(x)`.
+    Negated(Value<'r>),
+    /// `integer_product(x, y)` of two terms that are not literals.
+    Product(Value<'r>, Value<'r>),
+    /// `integer_product` with a literal on one side: the literal, the other
+    /// side and where the literal stands.
+    Scaled(BigInt, Value<'r>, Side),
     /// `floored_quotient(x, m)` by a literal above zero: the call, `x` and `m`.
     Floor(Value<'r>, Value<'r>, BigUint),
     /// `integer_total_quotient(x, k)` by a literal that is not zero: the call, `x` and `k`.
     Div(Value<'r>, Value<'r>, BigInt),
     /// `integer_total_remainder(x, k)` by a literal that is not zero: the call, `x` and `k`.
     Rem(Value<'r>, Value<'r>, BigInt),
-    /// `integer(x)` of an `x` of a signed type of a closed width: the call and
-    /// the width.
-    Of(Value<'r>, Width),
     /// Anything else, which is one integer of either sign.
     Atom(Value<'r>),
 }
@@ -2595,10 +3098,37 @@ fn shape_by_head<'r>(
         if builtins.global(Known::PreludeTruncatedDifference) == Some(id)
             && let [left, right] = args
         {
+            // A successor less a literal above zero computes, one successor
+            // at a time, to what it is: `truncated_difference(.Successor(n),
+            // 1)` is `n` (`lang.md` 3.1). It is read through its definition.
+            if let Some(mut by) = closed_nat(cx, builtins, right)? {
+                let mut of = *left;
+                let mut peeled = false;
+                while by > BigUint::ZERO {
+                    let Value::Ctor(ctor, fields, ..) = force_at(cx, of, 0)? else {
+                        break;
+                    };
+                    let ([inner], true) = (
+                        fields.as_ref(),
+                        builtins.ctor(Known::PreludeNaturalSuccessor) == Some(ctor),
+                    ) else {
+                        break;
+                    };
+                    of = *inner;
+                    by -= 1u32;
+                    peeled = true;
+                }
+                if peeled {
+                    return Ok(Some(match by == BigUint::ZERO {
+                        true => Shape::Scaled(BigUint::from(1u8), of, Side::Same),
+                        false => Shape::Sub(of, Value::Nat(cx.region().nat(by))),
+                    }));
+                }
+            }
             return Ok(Some(Shape::Sub(*left, *right)));
         }
         if builtins.global(Known::PreludeNaturalDifference) == Some(id)
-            && let [left, right, _] = args
+            && let [left, right, fits] = args
         {
             // Of two closed numbers it is the number it computes to, and
             // states nothing: the proof is no number of the call.
@@ -2608,7 +3138,7 @@ fn shape_by_head<'r>(
             ) {
                 return Ok(Some(Shape::Number(crate::nat::sub(&a, &b))));
             }
-            return Ok(Some(Shape::Exact(*left, *right)));
+            return Ok(Some(Shape::Exact(*left, *right, *fits)));
         }
         if builtins.global(Known::PreludeHalf) == Some(id)
             && let [only] = args
@@ -2631,11 +3161,12 @@ fn shape_by_head<'r>(
             && let [left, right] = args
         {
             if let Some(by) = closed_nat(cx, builtins, left)? {
-                return Ok(Some(Shape::Scaled(by, *right)));
+                return Ok(Some(Shape::Scaled(by, *right, Side::Left)));
             }
             if let Some(by) = closed_nat(cx, builtins, right)? {
-                return Ok(Some(Shape::Scaled(by, *left)));
+                return Ok(Some(Shape::Scaled(by, *left, Side::Right)));
             }
+            return Ok(Some(Shape::Product(*left, *right)));
         }
         // A division by a literal. Both functions are total: `natural_total_quotient(a, 0)` is
         // `0` and `natural_total_remainder(a, 0)` is `a` (`lang.md` 2.11).
@@ -2647,7 +3178,7 @@ fn shape_by_head<'r>(
             let quotient = builtins.global(Known::PreludeNaturalTotalQuotient) == Some(id);
             return Ok(Some(match (quotient, by == BigUint::ZERO) {
                 (true, true) => Shape::Number(BigUint::ZERO),
-                (false, true) => Shape::Scaled(BigUint::from(1u8), *of),
+                (false, true) => Shape::Scaled(BigUint::from(1u8), *of, Side::Same),
                 (true, false) => Shape::Div(*folded, *of, by),
                 (false, false) => Shape::Rem(*folded, *of, by),
             }));
@@ -2662,19 +3193,19 @@ fn shape_by_head<'r>(
         {
             return Ok(Some(Shape::IntMod(*folded, *of, by)));
         }
-        // The size of an array whose element has a closed size is that size
-        // times the length (section 5). The size of any other array that is
-        // not closed is an atom that two guarded facts speak of (`lang.md`
-        // 3.1). The size of any other type is an atom and no more.
+        // The size of an array is its length times the size of a cell
+        // (section 5): a multiple where the cell has a closed size, and a
+        // product of two terms where it has not (`lang.md` 3.1). The size of
+        // any other type is an atom and no more.
         if builtins.global(Known::MemorySize) == Some(id)
             && let [ty] = args
             && let Some((elem, length)) = array_parts(cx, builtins, ty)?
         {
             let forced = crate::eval::force_at_with(cx, elem, 0, crate::eval::Unfolding::Yes)?;
             if let Some(laid) = crate::layout::closed_laid(cx, &forced)? {
-                return Ok(Some(Shape::Scaled(laid.size(), length)));
+                return Ok(Some(Shape::Scaled(laid.size(), length, Side::Right)));
             }
-            return Ok(Some(Shape::Sized(*folded, elem, length)));
+            return Ok(Some(Shape::Sized(elem, length)));
         }
     }
     Ok(None)
@@ -2768,11 +3299,12 @@ fn int_shape_by_head<'r>(
             // terms that are not literals is an atom.
             if builtins.global(Known::PreludeIntegerProduct) == Some(id) {
                 if let Some(by) = closed_int(cx, builtins, left)? {
-                    return Ok(Some(IntShape::Scaled(by, *right)));
+                    return Ok(Some(IntShape::Scaled(by, *right, Side::Left)));
                 }
                 if let Some(by) = closed_int(cx, builtins, right)? {
-                    return Ok(Some(IntShape::Scaled(by, *left)));
+                    return Ok(Some(IntShape::Scaled(by, *left, Side::Right)));
                 }
+                return Ok(Some(IntShape::Product(*left, *right)));
             }
             // By zero the quotient is `0`, and what was divided is not read.
             // The remainder is what was divided. Both are as `natural_total_quotient` and `natural_total_remainder`
@@ -2784,7 +3316,7 @@ fn int_shape_by_head<'r>(
                 let quotient = builtins.global(Known::PreludeIntegerTotalQuotient) == Some(id);
                 return Ok(Some(match (quotient, by == BigInt::ZERO) {
                     (true, true) => IntShape::NonNeg(Value::Nat(cx.region().nat(BigUint::ZERO))),
-                    (false, true) => IntShape::Scaled(BigInt::from(1), *left),
+                    (false, true) => IntShape::Scaled(BigInt::from(1), *left, Side::Same),
                     (true, false) => IntShape::Div(*folded, *left, by),
                     (false, false) => IntShape::Rem(*folded, *left, by),
                 }));
@@ -2802,66 +3334,10 @@ fn int_shape_by_head<'r>(
         if builtins.global(Known::PreludeIntegerNegation) == Some(id)
             && let [only] = args
         {
-            return Ok(Some(IntShape::Scaled(BigInt::from(-1), *only)));
-        }
-        // `integer(x)` is read by the keys of the type of `x` (`lang.md` 3.1).
-        // At an unsigned sign it is the term of `natural(x)`, whether the width
-        // is closed or not. At a signed sign and a closed width it is one
-        // unknown above the lowest value of the type. With a sign that is
-        // not closed, and at a signed sign with a width that is not, it is
-        // an atom. On a literal it reduces to that literal, which is read
-        // below.
-        if builtins.global(Known::FixedIntegersInteger) == Some(id)
-            && int_literal_shape(builtins, &force_at(cx, *folded, 0)?).is_none()
-            && let [sign, width, of] = args
-            && let Some(sign) = sign_at(cx, sign, 0)?
-        {
-            let closed = width_at(cx, width, 0)?;
-            match (sign, closed) {
-                (Sign::Unsigned, _) => {
-                    if let Some(number) = nat_of_unsigned(cx, builtins, closed, width, of)? {
-                        return Ok(Some(IntShape::NonNeg(number)));
-                    }
-                }
-                (Sign::Signed, Some(width)) => {
-                    return Ok(Some(IntShape::Of(*folded, width)));
-                }
-                (Sign::Signed, None) => {}
-            }
+            return Ok(Some(IntShape::Negated(*only)));
         }
     }
     Ok(None)
-}
-
-/// `natural(x)` of an `x` of an unsigned type, as a value: what `integer(x)` of that
-/// `x` is the term of (`lang.md` 3.1). At a closed width it is the call
-/// `natural` of the library takes for that type. At a width that is not closed
-/// it is `natural(width, x)` with the width as it was written, which has no
-/// bound. `None` where the library has no such `natural`.
-fn nat_of_unsigned<'r>(
-    cx: &Cx<'r>,
-    builtins: &Builtins,
-    closed: Option<Width>,
-    width: &Value<'r>,
-    of: &Value<'r>,
-) -> Result<Option<Value<'r>>, CoreError> {
-    if let Some(width) = closed {
-        let ty = IntegerType {
-            sign: Sign::Unsigned,
-            width,
-        };
-        return nat_at(cx, ty, of, 0);
-    }
-    let Some(nat) = builtins.global(Known::FixedIntegersNatural) else {
-        return Ok(None);
-    };
-    let args = cx.region().run([*width, *of]);
-    Ok(Some(apply_at(
-        cx,
-        crate::make::global_value(cx, nat)?,
-        args,
-        0,
-    )?))
 }
 
 /// True when the value is a call and every argument of it computes to a
@@ -3114,26 +3590,6 @@ fn why_not<'r>(cx: &mut Cx<'r>, builtins: &Builtins, ty: &Value<'r>) -> Result<S
 
 // ---- linear terms -----------------------------------------------------------
 
-/// `left - right`.
-fn minus(left: &Linear, right: &Linear) -> Linear {
-    left.add(&right.negate())
-}
-
-/// `term * by`, by a number of either sign.
-fn times(term: &Linear, by: &BigInt) -> Linear {
-    let scaled = term.scale(by.magnitude());
-    if *by < BigInt::ZERO {
-        scaled.negate()
-    } else {
-        scaled
-    }
-}
-
-/// `term + by`.
-fn shifted(term: &Linear, by: i64) -> Linear {
-    term.add(&Linear::constant(BigInt::from(by)))
-}
-
 /// An index of the problem as a number.
 fn count(index: usize) -> Result<u32, CoreError> {
     u32::try_from(index).map_err(|_| CoreError::TooDeep)
@@ -3166,11 +3622,6 @@ fn prints_apart(ours: &Prints, theirs: &Prints) -> bool {
     ours.iter()
         .zip(theirs)
         .any(|(one, other)| matches!((one, other), (Some(one), Some(other)) if one != other))
-}
-
-/// The two prints of a product in the other order.
-fn swapped(prints: &Prints) -> Prints {
-    [prints[1], prints[0]]
 }
 
 /// A hash of what any value that converts with `value` unfolds to as well,
@@ -3327,6 +3778,7 @@ fn identities<'r>(args: &[Value<'r>]) -> Option<Vec<Identity>> {
 mod tests {
     use super::*;
     use crate::region::Region;
+    use lus_term::integer::IntegerType;
 
     #[test]
     fn empty_under_hypotheses_of_no_goal_form_is_a_problem_of_no_fact() {

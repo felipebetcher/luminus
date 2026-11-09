@@ -102,6 +102,26 @@ impl Evidence {
         Ok(())
     }
 
+    /// Puts each term the evidence holds under the binders of its decided
+    /// term through `map`, in place: the atoms of each certificate and the
+    /// proofs its made atoms take, at any depth. A reading stands over the
+    /// atoms and is left as it is, and so is the proof of a term, which its
+    /// writer moves itself.
+    pub fn map_bound_terms<E>(
+        &mut self,
+        map: &mut impl FnMut(TermId) -> Result<TermId, E>,
+    ) -> Result<(), E> {
+        let mut todo: Vec<&mut Evidence> = vec![self];
+        while let Some(evidence) = todo.pop() {
+            match evidence {
+                Evidence::Depth(parts) => todo.extend(parts.iter_mut().rev()),
+                Evidence::Refuted(found) => found.map_terms(map)?,
+                Evidence::Term(_) | Evidence::Splits | Evidence::Objective | Evidence::NoMask => {}
+            }
+        }
+        Ok(())
+    }
+
     /// Each term the evidence holds, in the order [`Evidence::map_terms`]
     /// meets them.
     pub fn terms(&self) -> Vec<TermId> {

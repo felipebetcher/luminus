@@ -9,11 +9,11 @@
 //! Every answer is read back: a proof goes through the trusted checker again,
 //! and a counterexample through `Problem::holds`.
 
-use lus_core::arith::certificate::check;
 use lus_core::nat::BigUint;
 use lus_decide::omega::{
     BUDGET, Decided, Decision, Solved, decide, decide_remembering, decide_within,
 };
+use lus_kernel::certificate::check;
 use lus_term::arith::certificate::Certificate;
 use lus_term::arith::linear::{BigInt, Linear, Unknown};
 use lus_term::arith::problem::{Guarded, Problem};
@@ -92,6 +92,7 @@ fn proved(problem: &Problem) {
         Decision::Counterexample(values) => {
             panic!("expected a proof, found the solution {values:?} of {problem:?}");
         }
+        Decision::Undecided(values) => panic!("not decided: {values:?}"),
         Decision::Fault(why) => panic!("the search failed on {problem:?}: {why}"),
     }
 }
@@ -119,6 +120,7 @@ fn counterexample(problem: &Problem) -> Vec<BigUint> {
                 .collect()
         }
         Decision::Proved(_) => panic!("expected a counterexample of {problem:?}"),
+        Decision::Undecided(values) => panic!("not decided: {values:?}"),
         Decision::Fault(why) => panic!("the search failed on {problem:?}: {why}"),
     }
 }
@@ -489,6 +491,7 @@ fn an_equality_that_no_natural_number_meets_is_refuted() {
                 then
             }
             Certificate::Use { then, .. } => then,
+            Certificate::Multiply { .. } => panic!("no product to multiply: {certificate:?}"),
             Certificate::Split { .. } => panic!("no case to split on: {certificate:?}"),
             Certificate::AddRational { .. } | Certificate::SplitRational { .. } => {
                 panic!("no rational unknown to step over: {certificate:?}")
@@ -528,6 +531,7 @@ fn a_bound_with_a_large_coefficient_is_still_searched() {
             assert_eq!(check(&problem, &certificate), Ok(()));
         }
         Decision::Counterexample(values) => assert!(problem.holds(&values)),
+        Decision::Undecided(values) => panic!("not decided: {values:?}"),
         Decision::Fault(why) => panic!("the search failed: {why}"),
     }
 }
@@ -662,6 +666,7 @@ fn small_problems_agree_with_a_search_over_small_numbers() {
             (Decision::Counterexample(values), _) => {
                 assert!(problem.holds(values), "round {round}: {problem:?}");
             }
+            (Decision::Undecided(values), _) => panic!("not decided: {values:?}"),
             (Decision::Fault(why), _) => panic!("round {round}: {problem:?} failed: {why}"),
         }
     }

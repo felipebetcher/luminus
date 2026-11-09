@@ -9,12 +9,12 @@
 
 use std::collections::BTreeSet;
 
-use lus_core::arith::certificate::{CertificateError, check};
-use lus_core::nat::BigUint;
+use lus_kernel::certificate::{CertificateError, check};
 use lus_term::arith::certificate::{Certificate, EndAt, FactRef};
 use lus_term::arith::linear::{BigInt, Linear, Unknown};
 use lus_term::arith::problem::{Place, Problem};
 use lus_term::arith::rational::Rational;
+use num_bigint::BigUint;
 
 /// A whole number.
 fn int(value: i64) -> BigInt {

@@ -8,7 +8,7 @@
 //! only counted.
 
 use lus_decide::omega::{Decision, decide};
-use lus_kernel::arith::{Checked, check_certificate};
+use lus_kernel::certificate::check;
 use lus_term::arith::linear::{BigInt, Linear, Unknown};
 use lus_term::arith::problem::Problem;
 
@@ -89,14 +89,15 @@ fn every_certificate_the_procedure_finds_over_rationals_is_one_the_kernel_accept
         match decide(&problem, &[]) {
             Decision::Proved(certificate) => {
                 assert_eq!(
-                    check_certificate(&problem, &certificate),
-                    Checked::Refuted,
+                    check(&problem, &certificate),
+                    Ok(()),
                     "the kernel refuses a certificate the procedure found:\n\
                      {problem:?}\n{certificate:?}"
                 );
                 proved += 1;
             }
             Decision::Counterexample(_) => solved += 1,
+            Decision::Undecided(values) => panic!("not decided: {values:?}"),
             Decision::Fault(why) => panic!("the procedure failed on {problem:?}: {why}"),
         }
     }

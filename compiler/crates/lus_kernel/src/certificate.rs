@@ -40,12 +40,12 @@
 //! The walk uses a stack of its own and never recurses, so a certificate that
 //! is nested deeply is an error and not a crash.
 
-use num_bigint::BigUint;
 use lus_term::arith::certificate::{Certificate, EndAt, FactRef};
 use lus_term::arith::linear::{BigInt, Linear, Unknown};
 use lus_term::arith::problem::{Place, Problem, Sort, fits};
 use lus_term::arith::rational::Rational;
 use lus_term::error::MAX_DEPTH;
+use num_bigint::BigUint;
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -70,6 +70,12 @@ pub enum CertificateError {
         at: Vec<u32>,
         /// The reference that is out of range.
         fact: FactRef,
+    },
+    /// A `Multiply` whose product names a product of unknowns the problem
+    /// does not have.
+    NoProduct {
+        /// The path to the step.
+        at: Vec<u32>,
     },
     /// A `Divide` whose number is zero, or that does not divide every
     /// coefficient of the fact.
@@ -141,6 +147,12 @@ impl fmt::Display for CertificateError {
             }
             CertificateError::NoFact { at, fact } => {
                 write!(out, "the step at {at:?} has no fact {fact:?}")
+            }
+            CertificateError::NoProduct { at } => {
+                write!(
+                    out,
+                    "the step at {at:?} multiplies into a product the problem has not"
+                )
             }
             CertificateError::NotAFactor { at, by } => {
                 write!(out, "the step at {at:?} does not divide by {by}")
@@ -222,6 +234,16 @@ pub fn check(problem: &Problem, certificate: &Certificate) -> Result<(), Certifi
     problem.check().map_err(CertificateError::BadProblem)?;
     let mut walk = Walk {
         problem,
+        products: problem
+            .products
+            .iter()
+            .map(|product| (product.factors.clone(), product.unknown))
+            .collect(),
+        factors: problem
+            .products
+            .iter()
+            .map(|product| (product.unknown, product.factors.as_slice()))
+            .collect(),
         derived: Vec::new(),
         at: Vec::new(),
         stack: vec![Branch {
@@ -300,12 +322,50 @@ impl Sum {
 /// what is left to read.
 struct Walk<'a> {
     problem: &'a Problem,
+    /// The unknown each product of unknowns is, by its factors in order.
+    products: BTreeMap<Vec<Unknown>, Unknown>,
+    /// The factors of each unknown that is a product.
+    factors: BTreeMap<Unknown, &'a [Unknown]>,
     derived: Vec<Held>,
     at: Vec<u32>,
     stack: Vec<Branch<'a>>,
 }
 
 impl<'a> Walk<'a> {
+    /// The product of two terms, expanded, with each product of two unknowns
+    /// the unknown of the problem with those factors. `None` where one has
+    /// none.
+    fn multiplied(&self, left: &Linear, right: &Linear) -> Option<Linear> {
+        let factors = |unknown: Unknown| -> Vec<Unknown> {
+            match self.factors.get(&unknown) {
+                Some(factors) => factors.to_vec(),
+                None => vec![unknown],
+            }
+        };
+        let mut sum = Linear::constant(&left.constant * &right.constant);
+        let scaled = |term: &Linear, by: &BigInt| -> Linear {
+            Linear::new(
+                BigInt::ZERO,
+                term.terms
+                    .iter()
+                    .map(|(unknown, coefficient)| (*unknown, coefficient * by))
+                    .collect(),
+            )
+        };
+        sum = sum.add(&scaled(right, &left.constant));
+        sum = sum.add(&scaled(left, &right.constant));
+        for (one, a) in &left.terms {
+            for (other, b) in &right.terms {
+                let mut key = factors(*one);
+                key.extend(factors(*other));
+                key.sort();
+                let product = *self.products.get(&key)?;
+                sum = sum.add(&Linear::new(BigInt::ZERO, vec![(product, a * b)]));
+            }
+        }
+        Some(sum)
+    }
+
     /// The path to where the walk stands. It is built only for an error.
     fn here(&self) -> Vec<u32> {
         self.at.clone()
@@ -368,6 +428,18 @@ impl<'a> Walk<'a> {
                     strict,
                 };
                 self.down(then, vec![Held::Fraction(sum)]);
+            }
+            // Two facts at least zero have a product at least zero. It is
+            // over integers only, where every unknown is at least zero too,
+            // and each product of two unknowns is the unknown the problem
+            // says it is (`lang.md` 3.1, "The facts of products").
+            Certificate::Multiply { left, right, then } => {
+                let left = self.whole(*left)?;
+                let right = self.whole(*right)?;
+                let product = self
+                    .multiplied(&left, &right)
+                    .ok_or_else(|| CertificateError::NoProduct { at: self.here() })?;
+                self.down(then, vec![Held::Whole(product)]);
             }
             Certificate::Divide {
                 fact: reference,

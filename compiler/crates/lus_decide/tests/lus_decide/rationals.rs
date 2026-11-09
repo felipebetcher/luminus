@@ -12,8 +12,8 @@
 
 use std::collections::BTreeSet;
 
-use lus_core::arith::certificate::check;
 use lus_decide::omega::{Decision, decide};
+use lus_kernel::certificate::check;
 use lus_term::arith::certificate::{Certificate, EndAt};
 use lus_term::arith::linear::{BigInt, Linear, Unknown};
 use lus_term::arith::problem::{Guarded, Place, Problem};
@@ -98,6 +98,7 @@ fn proved(problem: &Problem) -> Certificate {
         Decision::Counterexample(values) => {
             panic!("expected a proof, found the solution {values:?} of {problem:?}");
         }
+        Decision::Undecided(values) => panic!("not decided: {values:?}"),
         Decision::Fault(why) => panic!("the search failed on {problem:?}: {why}"),
     }
 }
@@ -113,6 +114,7 @@ fn counterexample(problem: &Problem) -> Vec<Rational> {
             values
         }
         Decision::Proved(_) => panic!("expected a counterexample of {problem:?}"),
+        Decision::Undecided(values) => panic!("not decided: {values:?}"),
         Decision::Fault(why) => panic!("the search failed on {problem:?}: {why}"),
     }
 }
@@ -327,6 +329,7 @@ fn a_fact_over_both_sorts_is_refused() {
     state(&mut problem, vec![weak(lin(0, &[(0, 1), (1, -1)]))]);
     assert_eq!(problem.check(), Err(Place::Fact(3)));
     match decide(&problem, &[]) {
+        Decision::Undecided(values) => panic!("not decided: {values:?}"),
         Decision::Fault(why) => assert!(why.contains("both sorts"), "{why}"),
         other => panic!("expected a refusal, found {other:?}"),
     }
@@ -334,6 +337,7 @@ fn a_fact_over_both_sorts_is_refused() {
     let mut problem = both_sorts();
     problem.differ.push(lin(0, &[(0, 1), (1, -1)]));
     match decide(&problem, &[]) {
+        Decision::Undecided(values) => panic!("not decided: {values:?}"),
         Decision::Fault(why) => assert!(why.contains("both sorts"), "{why}"),
         other => panic!("expected a refusal, found {other:?}"),
     }
@@ -651,6 +655,7 @@ fn small_problems_agree_with_a_search_over_a_grid_of_fractions() {
                 assert!(solves(&slow, &values), "round {round}: {values:?}");
                 models += 1;
             }
+            Decision::Undecided(values) => panic!("not decided: {values:?}"),
             Decision::Fault(why) => panic!("round {round}: {problem:?} failed: {why}"),
         }
     }
