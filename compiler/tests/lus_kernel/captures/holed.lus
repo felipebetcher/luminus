@@ -1,5 +1,5 @@
 (View, In) = std.atomic;
 Below = function (n: u64) -> Type { function (y: u64) -> (k: u64, fits: natural(n) < 5) };
-holed = function (v: View, seen: In(v), n: u64, small: natural(n) < 4) -> Below(n) {
+holed = function (v: View, seen: In(v) = _, n: u64, small: natural(n) < 4) -> Below(n) {
     function (y) { (k = y, fits = _) }
 };

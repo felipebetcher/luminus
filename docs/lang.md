@@ -1716,7 +1716,10 @@ call** when three things hold. Each is read off the signature:
   as `Empty`; or a function type to one of these, as a `Not`. A type that
   takes no value, `Natural`, `List(T)` or `MemoryOrder`, is data: which value is given
   says something, and it is never searched. A call that computes to a type
-  is read as that type, and one that is stuck is no proposition.
+  is read as that type. One that is stuck is read by its callee: a call of
+  a function declared `-> proposition Type` that takes a value is stated of
+  values, as `Below(level, bound)` is where `bound` is a variable, and a
+  call of any other is no proposition.
 - Nothing else in the signature mentions the binder: not the type or the
   default of another binder and not the result type, under any function.
   For a constructor the result is its indices, and a field of a tuple is
@@ -11275,7 +11278,7 @@ public Bound = ghost type {
     public At(level: Natural),
 };
 
-public Below = function (level: Natural, bound: Bound) -> ghost Type {
+public Below = function (level: Natural, bound: Bound) -> proposition Type {
     match bound {
         .Top { Unit }
         .At(b) { level < b }
@@ -11316,8 +11319,7 @@ public external Opened:    function (name: Name, kind: Kind, thread: ThreadId, b
   (below). Where the bound is known `Below` is `Unit`, which the checker
   builds, or `NaturalLess(level, b)`, which it decides (section 3.1), as `Runs` is
   (below). Where the bound is a variable, `Below(level, bound)` does not
-  reduce, and a call writes it, `above = above`, as it writes `runs` where
-  the kind is a variable. A `ThreadId` is erased, and nobody builds one. `first` is the
+  reduce, and a hypothesis in scope answers it (section 2.3). A `ThreadId` is erased, and nobody builds one. `first` is the
   first thread, the one that runs `main`: a declared `ThreadId`.
 - `Opened(name, kind, thread, bound)` is the token of an invariant that is
   open. It records the `Mask` that its `open` took, so `close` gives that
@@ -11335,7 +11337,7 @@ public Owed = function (kind: Kind, Q: ghost Type) -> ghost Type {
     }
 };
 
-public Runs = function (kind: Kind, thread: ThreadId) -> ghost Type {
+public Runs = function (kind: Kind, thread: ThreadId) -> proposition Type {
     match kind {
         .Atomic { Unit }
         .Local(owner) { owner == thread }
@@ -12178,14 +12180,14 @@ by unification. Its laws are proved, and so are the moves of `Pending` and
 
 ```
 public view_less_or_equal_is_reflexive = tracked function (a: View) -> (less_or_equal: ViewLessOrEqual(a, a)) { .. };
-public natural_less_or_equal_is_transitive = tracked function (a: View = _, b: View = _, c: View = _, left: ViewLessOrEqual(a, b), right: ViewLessOrEqual(b, c))
+public natural_less_or_equal_is_transitive = tracked function (a: View = _, b: View = _, c: View = _, left: ViewLessOrEqual(a, b) = _, right: ViewLessOrEqual(b, c) = _)
     -> (less_or_equal: ViewLessOrEqual(a, c)) { .. };
 public left_view_is_at_most_join = tracked function (a: View, b: View = _) -> (less_or_equal: ViewLessOrEqual(a, join(a, b))) { .. };
 public right_view_is_at_most_join = tracked function (a: View, b: View = _) -> (less_or_equal: ViewLessOrEqual(b, join(a, b))) { .. };
 public external in_none: tracked function () -> (saw: In(none));
-public external in_mono: tracked function (a: View = _, b: View = _, less_or_equal: ViewLessOrEqual(a, b) = _, saw: In(b)) -> (saw: In(a));
-public external in_join: tracked function (a: View = _, b: View = _, left: In(a), right: In(b)) -> (saw: In(join(a, b)));
-public external sees_introduction: tracked function (v: View = _, saw: In(v)) -> (sees: Sees(v));
+public external in_mono: tracked function (a: View = _, b: View = _, less_or_equal: ViewLessOrEqual(a, b) = _, saw: In(b) = _) -> (saw: In(a));
+public external in_join: tracked function (a: View = _, b: View = _, left: In(a) = _, right: In(b) = _) -> (saw: In(join(a, b)));
+public external sees_introduction: tracked function (v: View = _, saw: In(v) = _) -> (sees: Sees(v));
 public external sees_elimination: tracked function (v: View = _, sees: Sees(v)) -> (sees, saw: In(v));
 public external sees_forget: tracked function (v: View = _, sees: Sees(v));
 
@@ -12206,10 +12208,10 @@ public external at_step: tracked function (P: tracked Type = _, Q: tracked Type 
     -> (kept: At(Q, v));
 
 public external acquires_join: tracked function (a: View, b: View, thread: ThreadId,
-                                            left: Acquires(a, thread), right: Acquires(b, thread))
+                                            left: Acquires(a, thread) = _, right: Acquires(b, thread) = _)
     -> (will: Acquires(join(a, b), thread));
 public external releases_join: tracked function (a: View, b: View, thread: ThreadId,
-                                            left: Releases(a, thread), right: Releases(b, thread))
+                                            left: Releases(a, thread) = _, right: Releases(b, thread) = _)
     -> (did: Releases(join(a, b), thread));
 
 public pending_at = tracked function (P: tracked Type = _, v: View = _, thread: ThreadId = _,
@@ -12234,10 +12236,10 @@ public pending_unpair = tracked function (
 public external acquires_none: tracked function (thread: ThreadId) -> (will: Acquires(none, thread));
 public external released_none: tracked function (thread: ThreadId) -> (did: Releases(none, thread));
 public external releases_in: tracked function (v: View, thread: ThreadId, bound: Bound,
-                                          did: Releases(v, thread), mask: Mask(thread, bound) = _)
+                                          did: Releases(v, thread) = _, mask: Mask(thread, bound) = _)
     -> (saw: In(v), mask);
 public released_at = tracked function (P: tracked Type, v: View, thread: ThreadId,
-                                    did: Releases(v, thread), kept: At(P, v))
+                                    did: Releases(v, thread) = _, kept: At(P, v))
     -> (released: Released(P, thread)) { .. };
 public released_view = tracked function (
     P: tracked Type = _,
@@ -12254,7 +12256,7 @@ public released_objective = tracked function (
 ) -> (released: Released(P, thread)) {
     (did = nothing) = released_none(thread);
     (kept = stamped) = at_plain(P, v = none, objective = objective, held = held);
-    released_at(P, v = none, thread, did = nothing, kept = stamped)
+    released_at(P, v = none, thread, kept = stamped)
 };
 public released_pair = tracked function (P: tracked Type, Q: tracked Type, thread: ThreadId,
                                       left: Released(P, thread), right: Released(Q, thread))
@@ -12303,8 +12305,10 @@ public released_unpair = tracked function (P: tracked Type, Q: tracked Type, thr
 - `acquires_none` says that every thread will have seen `none` once it
   acquires. With `pending_at` and `at_plain` it makes a `Pending` of `Unit`,
   which a `fence(.Sequential)` that acquires nothing takes.
-- `In`, `ViewLessOrEqual`, `Acquires` and `Releases` are facts that no search reads
-  (section 4.6): a call gives one by name, `saw = seen`.
+- `In`, `ViewLessOrEqual`, `Acquires` and `Releases` are propositions of a call
+  (section 2.3): a binder of one is declared `= _`, and a call that leaves
+  it out has it answered by the hypothesis in scope that states it. Where
+  several state different ones, the call names one, `saw = seen`.
 - `Sees(v)` is `In(v)` held as a token, for a value that crosses to
   another task. `sees_introduction` makes it of an `In`, `sees_elimination` gives the `In`
   and keeps it, and `sees_forget` lets it go. A token of the library of
@@ -12944,7 +12948,7 @@ public external sequential_load: function (
     before: View = _,
     cell: SequentialCell(at, id, value) = _,
     seen: Seen(at, id, part) = _,
-    saw: In(before),
+    saw: In(before) = _,
     mask: Mask(thread, bound) = _,
 ) -> (
     got: u64,
@@ -12960,7 +12964,7 @@ public external sequential_load: function (
 public external sequential_store: function (
     at: Pointer(u64), value: u64,
     id: Name = _, old: ghost u64 = _, part: Part = _, thread: ThreadId = _, bound: Bound = _, before: View = _,
-    cell: SequentialCell(at, id, old) = _, seen: Seen(at, id, part) = _, saw: In(before),
+    cell: SequentialCell(at, id, old) = _, seen: Seen(at, id, part) = _, saw: In(before) = _,
     mask: Mask(thread, bound) = _,
 ) -> (now: View,
       cell: SequentialCell(at, id, value), seen: At(Seen(at, id, part), now), saw: In(now),
@@ -12992,7 +12996,7 @@ public external sequential_compare_exchange: function (
     before: View = _,
     cell: SequentialCell(at, id, value) = _,
     seen: Seen(at, id, part) = _,
-    saw: In(before),
+    saw: In(before) = _,
     mask: Mask(thread, bound) = _,
 ) -> (
     found: u64,
@@ -13019,7 +13023,7 @@ public external sequential_read_modify_write: function (
     fits: ReadModifyWriteFits(operation, value, by) = _,
     cell: SequentialCell(at, id, value) = _,
     seen: Seen(at, id, part) = _,
-    saw: In(before),
+    saw: In(before) = _,
     mask: Mask(thread, bound) = _,
 ) -> (
     old: u64,
@@ -13209,9 +13213,9 @@ public external rise_store: function (
     cell: RiseCell(at, id, old, w) = _,
     seen: Seen(at, id, part) = _,
     turn: Turn(at, id, w) = _,
-    saw: In(before),
+    saw: In(before) = _,
     grows: natural(old) < natural(value) = _,
-    knows: ViewLessOrEqual(view(w), before),
+    knows: ViewLessOrEqual(view(w), before) = _,
     mask: Mask(thread, bound) = _,
 ) -> (
     next: Write,

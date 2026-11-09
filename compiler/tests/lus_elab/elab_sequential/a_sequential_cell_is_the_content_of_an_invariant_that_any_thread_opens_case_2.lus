@@ -24,7 +24,6 @@ keep = tracked function (
         kind = .Sequential(.Prepend(at, .Nil)),
         fill = function () { },
         level = 1,
-        above = above,
     );
     (name = made, shared = fact)
 };

@@ -581,7 +581,6 @@ start = tracked function (
             )
         },
         level = 1,
-        above = above,
         kept = (
             x1 = first_seat_cell_is_first_cell,
             x2 = second_cell,
@@ -683,7 +682,7 @@ raise_first = function (
 ) -> (up: Mark(one.up), stake = _, seen = _, mask = _) {
     (saw = before) = atomic.in_none();
     (inside = (b = theirs, turn = whose, first = flag, second = other, room = place)) =
-        invariant.open(handle = shared, above = above);
+        invariant.open(handle = shared);
     (flag = set, room = moved, up = raised) = rise(flag, room = place, down);
     (seen = lent, saw = after) = atomic.sequential_store(at = f1, value = 1, saw = before);
     invariant.close(
@@ -723,7 +722,7 @@ lower_first = function (
 ) -> (down: Mark(one.down), stake = _, seen = _, mask = _) {
     (saw = before) = atomic.in_none();
     (inside = (b = theirs, turn = whose, first = flag, second = other, room = place)) =
-        invariant.open(handle = shared, above = above);
+        invariant.open(handle = shared);
     (flag = set, room = moved, down = rest) = fall(flag, room = place, up);
     (seen = lent, saw = after) = atomic.sequential_store(at = f1, value = 0, saw = before);
     invariant.close(
@@ -764,7 +763,7 @@ leave_first = function (
 ) -> (down: Mark(one.down), stake = _, seen = _, mask = _) {
     (saw = before) = atomic.in_none();
     (inside = (b = theirs, turn = whose, first = flag, second = other, room = place)) =
-        invariant.open(handle = shared, above = above);
+        invariant.open(handle = shared);
     (flag = set, room = moved, down = rest) = leave(
         flag,
         room = place,
@@ -809,7 +808,7 @@ look_first = function (
 ) -> (got: u64, entry: Entry(c, idc, one, got), stake = _, seen = _, mask = _) {
     (saw = before) = atomic.in_none();
     (inside = (a = mine, b = theirs, turn = whose, first = flag, second = other, room = place)) =
-        invariant.open(handle = shared, above = above);
+        invariant.open(handle = shared);
     (got = read, same = known, seen = lent, saw = after) = atomic.sequential_load(at = f2, saw = before);
     (flag = kept, room = moved, entry = result) = enter(
         same = known,
@@ -854,7 +853,7 @@ raise_second = function (
 ) -> (up: Mark(two.up), stake = _, seen = _, mask = _) {
     (saw = before) = atomic.in_none();
     (inside = (a = mine, turn = whose, first = other, second = flag, room = place)) =
-        invariant.open(handle = shared, above = above);
+        invariant.open(handle = shared);
     (flag = set, room = moved, up = raised) = second_rise(flag, room = place, down);
     (seen = lent, saw = after) = atomic.sequential_store(at = f2, value = 1, saw = before);
     invariant.close(
@@ -894,7 +893,7 @@ lower_second = function (
 ) -> (down: Mark(two.down), stake = _, seen = _, mask = _) {
     (saw = before) = atomic.in_none();
     (inside = (a = mine, turn = whose, first = other, second = flag, room = place)) =
-        invariant.open(handle = shared, above = above);
+        invariant.open(handle = shared);
     (flag = set, room = moved, down = rest) = second_fall(flag, room = place, up);
     (seen = lent, saw = after) = atomic.sequential_store(at = f2, value = 0, saw = before);
     invariant.close(
@@ -935,7 +934,7 @@ leave_second = function (
 ) -> (down: Mark(two.down), stake = _, seen = _, mask = _) {
     (saw = before) = atomic.in_none();
     (inside = (a = mine, turn = whose, first = other, second = flag, room = place)) =
-        invariant.open(handle = shared, above = above);
+        invariant.open(handle = shared);
     (flag = set, room = moved, down = rest) = second_leave(
         flag,
         room = place,
@@ -980,7 +979,7 @@ look_second = function (
 ) -> (got: u64, entry: Entry(c, idc, two, got), stake = _, seen = _, mask = _) {
     (saw = before) = atomic.in_none();
     (inside = (a = mine, b = theirs, turn = whose, first = other, second = flag, room = place)) =
-        invariant.open(handle = shared, above = above);
+        invariant.open(handle = shared);
     (got = read, same = known, seen = lent, saw = after) = atomic.sequential_load(at = f1, saw = before);
     (flag = kept, room = moved, entry = result) = second_enter(
         same = known,
@@ -1024,7 +1023,7 @@ load_turn = function (
 ) -> (got: u64, stake = _, seen = _, mask = _) {
     (saw = before) = atomic.in_none();
     (inside = (a = mine, b = theirs, turn = whose, first = flag_1, second = flag_2, room = place)) =
-        invariant.open(handle = shared, above = above);
+        invariant.open(handle = shared);
     (got = read, seen = lent, saw = after) = atomic.sequential_load(at = t, saw = before);
     invariant.close(
         handle = shared,
@@ -1070,7 +1069,7 @@ store_turn = function (
 ) -> (stake = _, seen = _, mask = _) {
     (saw = before) = atomic.in_none();
     (inside = (a = mine, b = theirs, first = flag_1, second = flag_2, room = place)) =
-        invariant.open(handle = shared, above = above);
+        invariant.open(handle = shared);
     (seen = lent, saw = after) = atomic.sequential_store(at = t, value, saw = before);
     invariant.close(
         handle = shared,

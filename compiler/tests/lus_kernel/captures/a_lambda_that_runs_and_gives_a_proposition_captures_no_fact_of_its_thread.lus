@@ -1,6 +1,6 @@
 (View, In) = std.atomic;
 consume = function (n: u64) -> u64 { n };
-runs = function (v: View, seen: In(v)) -> (f: function (n: linear u64) -> 0 == 0) {
+runs = function (v: View, seen: In(v) = _) -> (f: function (n: linear u64) -> 0 == 0) {
     (f = function (n: linear u64) -> 0 == 0 {
         kept: In(v) = seen;
         used = consume(n);

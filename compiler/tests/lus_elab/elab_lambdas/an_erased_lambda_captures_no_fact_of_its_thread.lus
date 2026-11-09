@@ -2,6 +2,6 @@
 (u64, natural_sum) = std.fixed_integers;
 (View, Token, Fact, In, ViewLessOrEqual, At, at_elimination, at_step) = std.atomic;
 (Inside, family, apply, run, lemma, Sealed, Open) = std.atomic;
-bad = tracked function (v: View, seen: In(v)) -> Fact {
+bad = tracked function (v: View, seen: In(v) = _) -> Fact {
     lemma(f = function (n) { seen })
 };

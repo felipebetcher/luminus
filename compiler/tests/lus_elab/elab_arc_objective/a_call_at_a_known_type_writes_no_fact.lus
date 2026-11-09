@@ -5,5 +5,5 @@ arc = std.arc;
 (ThreadId, Bound, Below, Mask) = std.invariant;
 make = function (state: Heap, thread: ThreadId, bound: Bound, above: Below(1, bound),
     mask: Mask(thread, bound)) -> (state, mask, made: Option(arc.Arc(7, T = u64))) {
-    arc.new(value = 7, T = u64, above = above)
+    arc.new(value = 7, T = u64)
 };

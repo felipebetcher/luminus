@@ -10,6 +10,6 @@ Exists = proposition type (T: Type = _, objective: Objective(T) = _, P: function
     Exists(witness: T, proof: P(witness)),
 };
 
-leak = function (v: View, seen: In(v)) -> Exists(function (x: In(v)) -> proposition Type { Unit }) {   //~ ERROR LUS3007
+leak = function (v: View, seen: In(v) = _) -> Exists(function (x: In(v) = _) -> proposition Type { Unit }) {   //~ ERROR LUS3007
     .Exists(seen, .Unit)
 };

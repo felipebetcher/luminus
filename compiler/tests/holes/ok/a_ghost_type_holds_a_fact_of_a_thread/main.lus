@@ -6,10 +6,10 @@
 (View, In) = std.atomic;
 
 Saw = ghost type (v: View) {
-    Saw(seen: In(v)),
+    Saw(seen: In(v) = _),
 };
 
-keep = function (v: View = _, seen: In(v), n: Natural, small: n < 3) -> Saw(v) {
+keep = function (v: View = _, seen: In(v) = _, n: Natural, small: n < 3) -> Saw(v) {
     below: n < 4 = _;
-    .Saw(seen)
+    .Saw
 };

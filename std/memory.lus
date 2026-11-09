@@ -992,7 +992,7 @@ public external address: function (T: Type = _, at: Pointer(T)) -> u64;
 
 // The same address at another type has the same number.
 public external address_retype: function (T: Type = _, U: Type, at: Pointer(T), fits: size(U) <= size(T))
-    -> address(at = retype(U, at, fits = fits)) == address(at);
+    -> address(at = retype(U, at)) == address(at);
 
 // A range of an array starts `i` cells after the array: its number is the
 // array's and `i` times the size of a cell, whatever its count. It is the
@@ -1748,7 +1748,6 @@ arrays_with_parts_above_whole_start_apart = tracked function (
         b = at_offset(b, 0),
         left = one,
         right = other,
-        above = above,
     );
     (fact = differ)
 };
@@ -1845,7 +1844,6 @@ public held_ranges_do_not_overlap = tracked function (
                                 second,
                                 left,
                                 right,
-                                starts = starts,
                             );
                             (
                                 fact = function (meet) { absurd(e = contra) },

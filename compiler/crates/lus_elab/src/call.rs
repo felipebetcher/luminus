@@ -2086,6 +2086,13 @@ pub(crate) fn is_proposition<'r>(
     if !crate::roles::states_a_fact(ctx, ty, 0)? {
         return Ok(false);
     }
+    // A call of a function declared `-> proposition Type` is a proposition
+    // whatever it waits on, so it is of class `ghost` before it reduces.
+    if crate::holes::decides_a_hole(ctx.cx(), ty, 0).is_none()
+        && lus_core::class::stuck_proposition_call(ctx.cx(), ty)?.is_some()
+    {
+        return Ok(true);
+    }
     Ok(crate::roles::class_here(ctx, ty)? == lus_core::class::Class4::Zero)
 }
 

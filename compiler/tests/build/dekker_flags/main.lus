@@ -279,7 +279,7 @@ crown_first = tracked function (
                     (spare = .First(zero = .Reflexivity), outcome = .Won(mark = held, zero = .Reflexivity))
                 }
                 .Successor(less) {
-                    (spare = .Here(mark = held, second = theirs), outcome = .Lost)
+                    (spare = .Here(mark = held), outcome = .Lost)
                 }
             }
         }
@@ -316,7 +316,7 @@ crown_second = tracked function (
                     (spare = .Second(zero = .Reflexivity), outcome = .Won(mark = held, zero = .Reflexivity))
                 }
                 .Successor(less) {
-                    (spare = .Here(mark = held, first = theirs), outcome = .Lost)
+                    (spare = .Here(mark = held), outcome = .Lost)
                 }
             }
         }
@@ -494,7 +494,6 @@ start = tracked function (
             )
         },
         level = 1,
-        above = above,
         kept = (
             cell_1 = made_1,
             cell_2 = made_2,

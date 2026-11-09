@@ -104,7 +104,7 @@ public Inside = function (P: tracked Type, flag: Pointer(u64), id: Name, book: N
 // the write that took the mutex. Only `lock` makes one, and only its holder
 // stores 0.
 public Guard = tracked type (flag: Pointer(u64), id: Name) {
-    Guard(w: Write = _, turn: Turn(flag, id, w) = _, saw: In(view(w))),
+    Guard(w: Write = _, turn: Turn(flag, id, w) = _, saw: In(view(w)) = _),
 };
 
 // ---- make ------------------------------------------------------------------
@@ -163,7 +163,6 @@ public make = tracked function (
         ),
         kind = .Atomic,
         fill = function () { },
-        above = above,
     );
     (id = flag_id, book = issue, all = whole)
 };
@@ -192,7 +191,7 @@ settle = tracked function (
     here: View = _,
     found: ghost u64 = _,
     ok: Decision(found == 0),
-    saw: In(here),
+    saw: In(here) = _,
     held: At(Guarded(P, book, tickets, old), view(last)) = _,
     ticket: Tickets(book, tickets, 1) = _,
     outcome: tracked Exchanged(
@@ -227,7 +226,7 @@ settle = tracked function (
                 above = carried,
             ) = outcome;
             .Reflexivity = was_free;
-            (saw = seen_written) = atomic.in_mono(saw);
+            (saw = seen_written) = atomic.in_mono(saw = saw);
             // A ticket is ghost state, which is objective: it goes under any
             // stamp (lang.md 3.8).
             (kept = ticket_at) = atomic.at_plain(
@@ -293,7 +292,7 @@ public lock = function (
     // loop found it (lang.md 2.14).
     loop (ticket: Tickets(book, tickets, 1)) unbounded {
         // The Cell and the Mask at the level are in scope with no name.
-        (inside = (w = last)) = invariant.open(handle = shared, above = above);
+        (inside = (w = last)) = invariant.open(handle = shared);
         // The one atomic instruction.
         (ok, saw = seen_here) = atomic.compare_exchange(
             at = flag,
@@ -363,7 +362,7 @@ public try_lock = function (
 ) {
     atomic.in_none();
     atomic.released_none(thread);
-    (inside = (w = last)) = invariant.open(handle = shared, above = above);
+    (inside = (w = last)) = invariant.open(handle = shared);
     (found, ok, saw = seen_here) = atomic.compare_exchange(
         at = flag,
         expected = 0,
@@ -446,7 +445,7 @@ public unlock = function (
     // The `P` goes under a view that the thread has seen, which the store
     // takes as the view before it.
     (saw = seen_shown) = atomic.at_introduction(P = Guarded(P, book, tickets, 0), held = .Free);
-    (inside = (held = stale)) = invariant.open(handle = shared, above = above);
+    (inside = (held = stale)) = invariant.open(handle = shared);
     (saw = seen_last, busy = held_flag) = turn_holder_sees_mutex_held(flag);
     // The one atomic instruction. A write of 0 leaves no Turn.
     (
@@ -525,7 +524,7 @@ public cancel = tracked function (
     all: Tickets(book, tickets, tickets),
     mask: Mask(thread, bound) = _,
 ) -> (state: ghost u64 = _, access: Access(flag, state) = _, zero: state == 0 = _, inner: P = _, mask = _) {
-    (inside = (w = last)) = invariant.cancel(handle = shared, above = above);
+    (inside = (w = last)) = invariant.cancel(handle = shared);
     (saw = seen_last) = atomic.whole_seen(at = flag);
     (held = guarded) = atomic.at_elimination();
     atomic.unshare(at = flag);

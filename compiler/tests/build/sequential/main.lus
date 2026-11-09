@@ -234,7 +234,6 @@ start = tracked function (
             )
         },
         level = 1,
-        above = above,
         kept = (cell = made_cell, one = first_receipt, two = second_receipt),
     );
     (

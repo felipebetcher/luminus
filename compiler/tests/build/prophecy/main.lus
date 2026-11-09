@@ -73,7 +73,6 @@ start = tracked function (
         kind = .Atomic,
         fill = function () { },
         level = 1,
-        above = above,
     );
     (id = flag_id, name = made, first = written, shared = fact, turn = held)
 };
@@ -150,7 +149,7 @@ look = function (
     mask = _,
 ) {
     (saw = start_view) = atomic.in_none();
-    invariant.open(handle = shared, above = above);
+    invariant.open(handle = shared);
     // The one atomic instruction.
     (got, seen = lent, saw = here) = atomic.load(at, order = .Acquire, saw = start_view);
     // No instruction: the value loaded is the next of the prophecy.

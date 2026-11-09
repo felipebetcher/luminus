@@ -5,7 +5,7 @@ invariant = std.invariant;
 (ThreadId, Bound, Below, Mask, Invariant, Stake) = std.invariant;
 (SequentialCell, Seen, View, In) = std.atomic;
 take = function (at: Pointer(u64), id: Name, value: ghost u64, part: Part, thread: ThreadId, bound: Bound, before: View,
-    cell: SequentialCell(at, id, value), seen: Seen(at, id, part), saw: In(before),
+    cell: SequentialCell(at, id, value), seen: Seen(at, id, part), saw: In(before) = _,
     mask: Mask(thread, bound),
 ) -> (found: u64, ok: Decision(found == 0), same: found == value,
       cell: SequentialCell(at, id, atomic.swapped(value, desired = 1, ok)) = _, seen = _, mask = _) {
@@ -13,7 +13,7 @@ take = function (at: Pointer(u64), id: Name, value: ghost u64, part: Part, threa
         at,
         expected = 0,
         desired = 1,
-        saw,
+        saw = saw,
     );
     atomic.at_elimination(saw = here, kept = lent);
     (found, ok, same = was)

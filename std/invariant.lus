@@ -66,7 +66,7 @@ public Bound = ghost type {
 // A level below a bound. Where the bound is known the type is Unit, which the
 // checker builds, or `level < b`, which it decides: a call leaves `above`
 // out at .Top.
-public Below = function (level: Natural, bound: Bound) -> ghost Type {
+public Below = function (level: Natural, bound: Bound) -> proposition Type {
     match bound {
         .Top { Unit }
         .At(b) { level < b }
@@ -135,7 +135,7 @@ public Owed = function (kind: Kind, Q: ghost Type) -> ghost Type {
 // which the checker decides, or Unit: a call leaves `runs` out. With the Mask
 // of another thread the equation fails, and the call is an error. `close`
 // takes the Opened, which records the thread of its `open`.
-public Runs = function (kind: Kind, thread: ThreadId) -> ghost Type {
+public Runs = function (kind: Kind, thread: ThreadId) -> proposition Type {
     match kind {
         .Atomic { Unit }
         .Local(owner) { owner == thread }

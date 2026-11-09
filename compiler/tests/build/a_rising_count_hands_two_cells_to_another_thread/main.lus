@@ -87,7 +87,6 @@ start = tracked function (
         kind = .Atomic,
         fill = function () { },
         level = 1,
-        above = above,
         kept = (publishing_appends_message_to_chain = .None(zero = .Reflexivity, token = held)),
     );
     (id = count_id)
@@ -327,23 +326,23 @@ wait = function (
 ) -> (stake = _, seen = _, mask = _, left: Access(a, 7), right: Access(b, 9), marked: mutex.Tickets(mark, 1, 1)) {
     (saw = start_view) = atomic.in_none();
     loop (living: mutex.Tickets(handle_keeps_state_positive, 1, 1) = living) unbounded {
-        invariant.open(handle = shared, above = above);
+        invariant.open(handle = shared);
         (got, r = read, saw = here, wrote = was, read = acquired) = atomic.rise_load(at, order = .Acquire);
         invariant.close(handle = shared);
         atomic.at_elimination();
         match got < 2 {
             .Yes { self() }
             .No(refutation = enough) {
-                (saw = seen_read) = atomic.in_mono(saw = here, less_or_equal = acquired);
-                invariant.open(handle = shared, above = above);
+                (saw = seen_read) = atomic.in_mono(less_or_equal = acquired, saw = here);
+                invariant.open(handle = shared);
                 (below = under) = atomic.rise_below(at, wrote = was);
                 (w1 = w1, wrote1 = wrote1, first = first, w2 = w2, wrote2 = wrote2, second = second, mark = marked) =
                     take(a, b, mark, handle_keeps_state_positive, got, enough, below = under, living);
                 (less_or_equal = up1) = atomic.risen(at, first = wrote1, second = was);
                 (less_or_equal = up2) = atomic.risen(at, first = wrote2, second = was);
                 invariant.close(handle = shared);
-                (saw = seen1) = atomic.in_mono(saw = seen_read, less_or_equal = up1);
-                (saw = seen2) = atomic.in_mono(saw = seen_read, less_or_equal = up2);
+                (saw = seen1) = atomic.in_mono(less_or_equal = up1, saw = seen_read);
+                (saw = seen2) = atomic.in_mono(less_or_equal = up2, saw = seen_read);
                 (held = left) = atomic.at_elimination(saw = seen1, kept = first);
                 (held = right) = atomic.at_elimination(saw = seen2, kept = second);
                 (left, right, marked)

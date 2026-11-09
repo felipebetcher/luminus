@@ -72,7 +72,6 @@ start = tracked function (
         kind = .Atomic,
         fill = function () { },
         level = 1,
-        above = above,
     );
     (id = flag_id)
 };
@@ -137,7 +136,7 @@ wait = function (
     // The Stake, the Seen and the Mask are captured: each turn takes them and
     // gives them back as they were.
     loop () unbounded {
-        invariant.open(handle = shared, above = above);
+        invariant.open(handle = shared);
         // The one atomic instruction.
         (got, saw = here) = atomic.load(at, order = o);
         invariant.close(handle = shared);
@@ -162,7 +161,7 @@ waits = function (
     mask: Mask(thread, bound) = _,
     o: constant atomic.MemoryOrder,
 ) -> (stake = _, seen = _, mask = _) {
-    wait(at, o, above = above)
+    wait(at, o)
 };
 
 main = function (host: Host(.Nil)) -> Exited {

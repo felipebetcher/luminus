@@ -522,6 +522,34 @@ pub fn is_claim_by_head<'r>(cx: &Cx<'r>, ty: &Value<'r>) -> Result<bool, CoreErr
     )
 }
 
+/// The global `ty` is a call of, where `ty`, unfolded no further, is a call
+/// of a global whose declared type ends in `proposition Type` and the call
+/// does not reduce to a type: a stuck call of such a function is a
+/// proposition, since what it would compute to is one (`lang.md` 2.3).
+///
+/// # Cost
+///
+/// One force with no unfolding, one [`is_claim_by_head`], and one force
+/// with unfolding where the head is such a call.
+pub fn stuck_proposition_call<'r>(
+    cx: &Cx<'r>,
+    ty: &Value<'r>,
+) -> Result<Option<GlobalId>, CoreError> {
+    let glued = force_at_with(cx, *ty, 0, Unfolding::No)?;
+    let Some((id, _)) = a_call(&glued) else {
+        return Ok(None);
+    };
+    if !is_claim_by_head(cx, &glued)? {
+        return Ok(None);
+    }
+    // A call that waits on an unknown is stuck until it is fixed, and is
+    // read as stuck now, as one that waits on a variable is.
+    let forced = force_at(cx, glued, 0)?;
+    let stuck = does_not_reduce(&forced)
+        || matches!(forced, Value::Flex(_, spine) if matches!(spine.last(), Some(Elim::Match(..))));
+    Ok(stuck.then_some(id))
+}
+
 /// Whether a closed type is the type of a lemma: past its function types it
 /// ends in a claim (`lang.md` 1.5). A type that is not read yet is no
 /// lemma's.
