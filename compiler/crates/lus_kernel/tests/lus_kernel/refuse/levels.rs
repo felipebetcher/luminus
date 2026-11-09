@@ -4,7 +4,7 @@
 
 use lus_kernel::Why;
 use lus_term::ids::{GlobalId, LevelId, TermId};
-use lus_term::instance::Scheme;
+use lus_term::level::{LevelContext, Variance};
 use lus_term::library::{Found, Known};
 use lus_term::signature::GlobalKind;
 use lus_term::term::Term;
@@ -82,15 +82,13 @@ fn polymorphic(fx: &mut Fx) -> (GlobalId, LevelId, LevelId) {
     let ty = fx.sort_at(k);
     let body = fx.sort_at(l);
     let t = fx.define("T", ty, body, true);
-    fx.b.signature.set_scheme(
-        t,
-        Scheme {
-            own: vec![k, l],
-            edges: vec![(l, k, 1)],
-            kept: Vec::new(),
-            ..Scheme::default()
-        },
-    );
+    let context = fx.b.signature.add_context(LevelContext {
+        levels: vec![k, l],
+        edges: vec![(l, k, 1)],
+        variance: vec![Variance::Irrelevant; 2],
+        ..LevelContext::default()
+    });
+    fx.b.signature.set_context(t, context);
     (t, k, l)
 }
 
@@ -162,15 +160,13 @@ fn an_instance(places: Places) -> Case {
             let ty = fx.sort_at(k);
             let body = fx.sort_at(earlier);
             let named = fx.define("S", ty, body, true);
-            fx.b.signature.set_scheme(
-                named,
-                Scheme {
-                    own: vec![earlier, k],
-                    edges: vec![(earlier, k, 1)],
-                    kept: Vec::new(),
-                    ..Scheme::default()
-                },
-            );
+            let context = fx.b.signature.add_context(LevelContext {
+                levels: vec![earlier, k],
+                edges: vec![(earlier, k, 1)],
+                variance: vec![Variance::Irrelevant; 2],
+                ..LevelContext::default()
+            });
+            fx.b.signature.set_context(named, context);
             let levels = [fx.b.level(), fx.b.level()];
             let m = fx.b.level();
             let ty = fx.sort_at(m);

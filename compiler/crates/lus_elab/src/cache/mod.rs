@@ -1651,14 +1651,14 @@ lus_image::image_struct!(MarksOut {
     scheme
 });
 
-/// A scheme of levels (`lus_term::instance::Scheme`) with its levels by
+/// A scheme of levels (`lus_term::level::LevelContext`) with its levels by
 /// reference.
 #[derive(Clone, Debug)]
 pub(crate) struct SchemeOut {
     own: Vec<Ref>,
     edges: Vec<(Ref, Ref, u32)>,
-    /// The own levels a field of a `type` names.
-    kept: Vec<Ref>,
+    /// The variance of each of `own`, by place.
+    variance: Vec<lus_term::level::Variance>,
     inner: Vec<Ref>,
     mark: Option<Ref>,
     within: Vec<(Ref, Ref, u32)>,
@@ -1668,7 +1668,7 @@ pub(crate) struct SchemeOut {
 lus_image::image_struct!(SchemeOut {
     own,
     edges,
-    kept,
+    variance,
     inner,
     mark,
     within,
@@ -1679,7 +1679,6 @@ impl SchemeOut {
     /// Every reference it holds, to change.
     fn refs<'a>(&'a mut self, refs: &mut Vec<&'a mut Ref>) {
         refs.extend(self.own.iter_mut());
-        refs.extend(self.kept.iter_mut());
         for (from, to, _) in self.edges.iter_mut().chain(self.within.iter_mut()) {
             refs.push(from);
             refs.push(to);
@@ -1698,7 +1697,7 @@ impl SchemeOut {
         binding: &slots::Binding,
         starts: [u32; 4],
         limits: [u32; 4],
-    ) -> Option<lus_term::instance::Scheme> {
+    ) -> Option<lus_term::level::LevelContext> {
         let level =
             |reference: &Ref| resolved(binding, starts, limits, reference).map(LevelId::new);
         let levels = |list: &[Ref]| list.iter().map(level).collect::<Option<Vec<LevelId>>>();
@@ -1713,10 +1712,10 @@ impl SchemeOut {
         for (path, stands) in &self.aliases {
             aliases.push((levels(path)?, level(stands)?));
         }
-        Some(lus_term::instance::Scheme {
-            own: levels(&self.own)?,
+        Some(lus_term::level::LevelContext {
+            levels: levels(&self.own)?,
             edges: edges(&self.edges)?,
-            kept: levels(&self.kept)?,
+            variance: self.variance.clone(),
             inner: levels(&self.inner)?,
             mark: match &self.mark {
                 Some(mark) => Some(level(mark)?),
@@ -1729,11 +1728,10 @@ impl SchemeOut {
 
     /// The scheme by reference, as `reference` names what it holds.
     fn of(
-        scheme: &lus_term::instance::Scheme,
+        scheme: &lus_term::level::LevelContext,
         reference: &mut dyn FnMut(Outside) -> Option<Ref>,
     ) -> Option<SchemeOut> {
-        let own = level_refs(&scheme.own, reference)?;
-        let kept = level_refs(&scheme.kept, reference)?;
+        let own = level_refs(&scheme.levels, reference)?;
         let inner = level_refs(&scheme.inner, reference)?;
         let edges_out = edge_refs(&scheme.edges, reference)?;
         let within = edge_refs(&scheme.within, reference)?;
@@ -1751,7 +1749,7 @@ impl SchemeOut {
         Some(SchemeOut {
             own,
             edges: edges_out,
-            kept,
+            variance: scheme.variance.clone(),
             inner,
             mark,
             within,
@@ -2298,6 +2296,8 @@ struct HeldGlobal {
     decl: lus_term::signature::GlobalDecl,
     of_item: bool,
     marks: lus_term::signature::GlobalMarks,
+    /// The level context `marks` names.
+    context: Option<lus_term::level::LevelContext>,
     cell: Option<lus_term::signature::StaticCell>,
     device: Option<GlobalId>,
 }
@@ -3438,9 +3438,13 @@ fn apply_whole(
             lemma: made.marks.lemma,
             compile: made.marks.compile,
             objective: made.marks.objective,
-            scheme: levels_of.get(at)?.clone(),
+            context: None,
         };
         signature.set_marks(id, marks).ok()?;
+        if let Some(context) = levels_of.get(at)?.clone() {
+            let context = signature.add_context(context);
+            signature.set_context(id, context);
+        }
     }
     for (at, access) in cells {
         let made = whole.globals.get(at)?;
@@ -3657,6 +3661,7 @@ fn record_whole(
             decl,
             of_item: of == Some(item),
             marks: signature.marks_of(id).cloned().unwrap_or_default(),
+            context: signature.level_context(id).cloned(),
             cell: signature.static_cell(id).copied(),
             device: signature.device_of(id),
         });
@@ -4217,7 +4222,7 @@ fn make_types(
     entry: &Entry,
     imported: &lus_term::store::portable::Imported,
     (first_type, first_ctor): (u32, u32),
-    levels: &[(u32, Option<(GlobalId, lus_term::instance::Scheme)>)],
+    levels: &[(u32, Option<(GlobalId, lus_term::level::LevelContext)>)],
 ) -> Option<()> {
     let state = ctx.cache()?;
     let mut syms = Vec::with_capacity(entry.ctors.len());
@@ -4251,9 +4256,9 @@ fn make_types(
                 .ok()?;
         }
         if let Some((global, former)) = former {
-            ctx.cx_mut()
-                .signature_mut()
-                .set_former_scheme(id, *global, former.clone());
+            let signature = ctx.cx_mut().signature_mut();
+            let context = signature.add_context(former.clone());
+            signature.set_former_context(id, *global, context);
         }
     }
     for (at, made) in entry.ctors.iter().enumerate() {
@@ -5069,7 +5074,7 @@ fn entry_of(
         type_formers.push(
             signature
                 .former_global(id)
-                .zip(signature.former_scheme(id).cloned()),
+                .zip(signature.former_context(id).cloned()),
         );
         types.push(TypeOut {
             name: ctx.text_of(decl.name),
@@ -5281,7 +5286,7 @@ fn entry_of(
                 )?),
                 None => None,
             };
-            let scheme = match &global.marks.scheme {
+            let scheme = match &global.context {
                 Some(scheme) => {
                     let mut named = |outside| reference(&mut recorder, ctx, starts, ends, outside);
                     Some(SchemeOut::of(scheme, &mut named)?)

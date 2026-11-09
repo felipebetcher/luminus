@@ -408,15 +408,15 @@ impl<'r> Walk<'_, 'r> {
         let signature = self.cx.signature();
         let store = self.cx.store();
         let (scheme, instance) = match store.term(head) {
-            Some(Term::TypeCon(id, instance)) => (signature.former_scheme(id), instance),
+            Some(Term::TypeCon(id, instance)) => (signature.former_context(id), instance),
             Some(Term::Ctor(id, instance)) => {
                 let former = signature.ctor(id).ok_or(CoreError::BadId)?.type_con;
-                (signature.former_scheme(former), instance)
+                (signature.former_context(former), instance)
             }
-            Some(Term::Global(id, instance)) => (signature.scheme(id), instance),
+            Some(Term::Global(id, instance)) => (signature.level_context(id), instance),
             _ => return Ok(BTreeMap::new()),
         };
-        let Some(scheme) = scheme.filter(|scheme| !scheme.own.is_empty()) else {
+        let Some(scheme) = scheme.filter(|scheme| !scheme.levels.is_empty()) else {
             return Ok(BTreeMap::new());
         };
         if instance.is_empty() {

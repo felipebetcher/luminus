@@ -70,6 +70,7 @@ use lus_term::ids::{
     CtorId, DecidedId, FixId, GlobalId, IdMap, Ix, LevelId, Lvl, MatchId, MetaId, Name, Origin,
     TelescopeId, TermId,
 };
+use lus_term::level::Variance;
 use lus_term::library::Known;
 use lus_term::term::BranchData;
 
@@ -1908,7 +1909,7 @@ impl<'r> Conversion<'_, 'r> {
             return false;
         }
         let apart = crate::instance::apart(
-            self.cx.signature().scheme(left),
+            self.cx.signature().level_context(left),
             left_levels.as_slice(),
             right_levels.as_slice(),
         );
@@ -1919,11 +1920,11 @@ impl<'r> Conversion<'_, 'r> {
                 .map(|(one, other)| (one, other, origin, Gathered::Equal)),
         );
         // The inner levels each reads are one where the two are one term.
-        let scheme = self.cx.signature().scheme(left);
+        let scheme = self.cx.signature().level_context(left);
         if let Some(place) = scheme.and_then(|scheme| {
             scheme
                 .mark
-                .and_then(|mark| scheme.own.binary_search(&mark).ok())
+                .and_then(|mark| scheme.levels.binary_search(&mark).ok())
         }) && let (Some(&one), Some(&other)) = (
             left_levels.as_slice().get(place),
             right_levels.as_slice().get(place),
@@ -1947,14 +1948,18 @@ impl<'r> Conversion<'_, 'r> {
         if left.is_empty() && right.is_empty() {
             return;
         }
-        let Some(scheme) = self.cx.signature().former_scheme(id) else {
+        let Some(scheme) = self.cx.signature().former_context(id) else {
             return;
         };
         let pairs: Vec<(LevelId, LevelId)> = scheme
-            .own
+            .levels
             .iter()
             .enumerate()
-            .filter(|(_, own)| scheme.kept.binary_search(own).is_ok())
+            .filter(|(_, own)| {
+                scheme
+                    .variance_of(**own)
+                    .is_some_and(|variance| variance != Variance::Irrelevant)
+            })
             .map(|(place, &own)| {
                 let side = |levels: Levels<'r>| *levels.as_slice().get(place).unwrap_or(&own);
                 (side(left), side(right))
@@ -1970,7 +1975,7 @@ impl<'r> Conversion<'_, 'r> {
         // The inner levels each reads are one where the two are one type.
         if let Some(place) = scheme
             .mark
-            .and_then(|mark| scheme.own.binary_search(&mark).ok())
+            .and_then(|mark| scheme.levels.binary_search(&mark).ok())
             && let (Some(&one), Some(&other)) =
                 (left.as_slice().get(place), right.as_slice().get(place))
             && one != other

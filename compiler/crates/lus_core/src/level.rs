@@ -476,7 +476,7 @@ impl LevelGraph {
         };
         let renamed = crate::instance::mention(self, scheme, global, Origin::CHECKER)?;
         let nodes: Vec<LevelId> = scheme
-            .own
+            .levels
             .iter()
             .map(|own| renamed.get(own).copied().unwrap_or(*own))
             .collect();
@@ -730,7 +730,7 @@ impl LevelGraph {
         let marked = self.marks.get(&mark).cloned().ok_or(CoreError::BadId)?;
         let scheme = cx
             .signature()
-            .scheme(marked.global)
+            .level_context(marked.global)
             .ok_or(CoreError::BadId)?;
         let index = self.within_of(marked.global, scheme);
         let node = self.fresh();
@@ -770,7 +770,7 @@ impl LevelGraph {
                 }
             }
             for (other, steps) in ends {
-                let at = if let Ok(place) = scheme.own.binary_search(&other) {
+                let at = if let Ok(place) = scheme.levels.binary_search(&other) {
                     let value = marked.levels.get(place).copied().ok_or(CoreError::BadId)?;
                     self.resolve_at(cx, value, next)?
                 } else if scheme.inner.binary_search(&other).is_ok() {
@@ -859,7 +859,7 @@ impl LevelGraph {
                     let around = self.marks.get(&outer).cloned().ok_or(CoreError::BadId)?;
                     let scheme = cx
                         .signature()
-                        .scheme(around.global)
+                        .level_context(around.global)
                         .ok_or(CoreError::BadId)?;
                     if let Some(stands) = alias_in(scheme, &path) {
                         return Ok(Some(cx.inner_level(stands, outer)));
@@ -872,7 +872,7 @@ impl LevelGraph {
                     // only, where its inner levels are made already.
                     let Some(scheme) = marked
                         .written_by
-                        .and_then(|writer| cx.signature().scheme(writer))
+                        .and_then(|writer| cx.signature().level_context(writer))
                     else {
                         return Ok(None);
                     };
@@ -888,7 +888,7 @@ impl LevelGraph {
     fn within_of(
         &mut self,
         global: lus_term::ids::GlobalId,
-        scheme: &lus_term::instance::Scheme,
+        scheme: &lus_term::level::LevelContext,
     ) -> std::rc::Rc<WithinIndex> {
         if let Some(index) = self.within_index.get(&global) {
             return std::rc::Rc::clone(index);
@@ -1305,7 +1305,7 @@ impl LevelGraph {
 /// The inner level of `scheme`'s definition that stands for the inner level
 /// of a mention its statement wrote at `path`, where one does. The aliases
 /// are sorted by path.
-fn alias_in(scheme: &lus_term::instance::Scheme, path: &[LevelId]) -> Option<LevelId> {
+fn alias_in(scheme: &lus_term::level::LevelContext, path: &[LevelId]) -> Option<LevelId> {
     let found = scheme
         .aliases
         .binary_search_by(|(written, _)| written.as_slice().cmp(path))
@@ -1320,7 +1320,7 @@ fn alias_in(scheme: &lus_term::instance::Scheme, path: &[LevelId]) -> Option<Lev
 /// as it is (`lang.md` 1.4).
 fn read_at(
     cx: &crate::eval::Cx<'_>,
-    scheme: &lus_term::instance::Scheme,
+    scheme: &lus_term::level::LevelContext,
     own: &[LevelId],
     mark: LevelId,
     level: LevelId,
@@ -1329,7 +1329,7 @@ fn read_at(
     if rec >= lus_term::error::MAX_DEPTH {
         return Err(CoreError::TooDeep);
     }
-    if let Ok(place) = scheme.own.binary_search(&level) {
+    if let Ok(place) = scheme.levels.binary_search(&level) {
         return own.get(place).copied().ok_or(CoreError::BadId);
     }
     if scheme.inner.binary_search(&level).is_ok() {

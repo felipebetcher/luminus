@@ -2666,7 +2666,10 @@ pub(crate) fn mention_levels<'r>(
     id: GlobalId,
     written: lus_term::term::Range<TermId>,
 ) -> Result<Levels<'r>, CoreError> {
-    let own = cx.signature.scheme(id).map(|scheme| scheme.own.as_slice());
+    let own = cx
+        .signature
+        .level_context(id)
+        .map(|scheme| scheme.levels.as_slice());
     instance_levels(cx, env, own, written)
 }
 
@@ -2691,8 +2694,8 @@ pub(crate) fn former_levels<'r>(
 ) -> Result<Levels<'r>, CoreError> {
     let own = cx
         .signature
-        .former_scheme(id)
-        .map(|scheme| scheme.own.as_slice());
+        .former_context(id)
+        .map(|scheme| scheme.levels.as_slice());
     instance_levels(cx, env, own, written)
 }
 
@@ -2786,8 +2789,14 @@ pub fn former_env<'r>(cx: &Cx<'r>, id: lus_term::ids::TypeConId, levels: Levels<
     if levels.is_empty() {
         return Env::empty();
     }
-    match cx.signature.former_scheme(id) {
-        Some(scheme) => Env::at_levels(cx.region, &scheme.own, levels, &scheme.inner, scheme.mark),
+    match cx.signature.former_context(id) {
+        Some(scheme) => Env::at_levels(
+            cx.region,
+            &scheme.levels,
+            levels,
+            &scheme.inner,
+            scheme.mark,
+        ),
         None => Env::empty(),
     }
 }
@@ -2832,10 +2841,14 @@ fn instance_levels<'r>(
 ///
 /// Nothing for its own levels; otherwise [`Env::at_levels`].
 pub fn levels_env<'r>(cx: &Cx<'r>, id: GlobalId, levels: Levels<'r>) -> Env<'r> {
-    match cx.signature.scheme(id) {
-        Some(scheme) if !levels.is_empty() => {
-            Env::at_levels(cx.region, &scheme.own, levels, &scheme.inner, scheme.mark)
-        }
+    match cx.signature.level_context(id) {
+        Some(scheme) if !levels.is_empty() => Env::at_levels(
+            cx.region,
+            &scheme.levels,
+            levels,
+            &scheme.inner,
+            scheme.mark,
+        ),
         _ => Env::empty(),
     }
 }

@@ -7,9 +7,10 @@ use std::sync::{Arc, OnceLock};
 use crate::count;
 use crate::error::CoreError;
 use crate::float::FloatOp;
-use crate::ids::TypeConId;
 use crate::ids::{Class, CtorId, DecidedId, GlobalId, LevelId, Name, TelescopeId, TermId};
+use crate::ids::{ContextId, TypeConId};
 use crate::integer::{Named, Operation};
+use crate::level::LevelContext;
 use crate::library::{Found, Known};
 use crate::read_set::{Kept, Memo};
 use crate::store::TermStore;
@@ -736,6 +737,7 @@ pub struct SignatureMark {
     globals: usize,
     type_cons: usize,
     ctors: usize,
+    contexts: usize,
     builtins: Shared,
     some_value: Option<Name>,
     undo: usize,
@@ -816,8 +818,9 @@ pub struct GlobalMarks {
     /// its answer (`lang.md` 3.8). Any other declared type is answered by its
     /// class.
     pub objective: Option<bool>,
-    /// Its scheme of levels, when it is polymorphic in them (`lang.md` 1.4).
-    pub scheme: Option<crate::instance::Scheme>,
+    /// The level context of its block, once the block is closed and when
+    /// it is polymorphic in its levels (`lang.md` 1.4).
+    pub context: Option<ContextId>,
 }
 
 /// Everything the core knows about the top level of a program.
@@ -906,8 +909,11 @@ pub struct Signature {
     /// back.
     heights: Vec<Memo<u32>>,
     /// The same of each type former, which its constructors share, with
-    /// the global of its statement, whose scheme it is.
-    formers: BTreeMap<TypeConId, (GlobalId, crate::instance::Scheme)>,
+    /// the global of its statement and the context of its block.
+    formers: BTreeMap<TypeConId, (GlobalId, ContextId)>,
+    /// The level context of each closed block, by id (`lang.md` 1.4). A
+    /// rewind drops the contexts added since its mark.
+    contexts: Vec<LevelContext>,
 }
 
 impl Signature {
@@ -2141,6 +2147,7 @@ impl Signature {
             globals: self.globals.len(),
             type_cons: self.type_cons.len(),
             ctors: self.ctors.len(),
+            contexts: self.contexts.len(),
             builtins: self.builtins.clone(),
             some_value: self.some_value,
             undo: self.undo.len(),
@@ -2242,6 +2249,7 @@ impl Signature {
         self.ctors.truncate(mark.ctors);
         self.formers
             .retain(|id, _| (id.index() as usize) < mark.type_cons);
+        self.contexts.truncate(mark.contexts);
         if !self.builtins.same(&mark.builtins) || self.some_value != mark.some_value {
             self.touch(Touched::Builtins);
         }
@@ -2258,36 +2266,63 @@ impl Signature {
 
     // ---- levels ------------------------------------------------------------
 
-    /// Keeps the scheme of a global polymorphic in its levels.
-    pub fn set_scheme(&mut self, id: GlobalId, scheme: crate::instance::Scheme) {
+    /// Keeps the level context of a block, and names it.
+    ///
+    /// # Cost
+    ///
+    /// Amortized constant time.
+    pub fn add_context(&mut self, context: LevelContext) -> ContextId {
+        self.contexts.push(context);
+        ContextId::new(crate::count(self.contexts.len()).saturating_sub(1))
+    }
+
+    /// The level context `id` names.
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
+    pub fn context(&self, id: ContextId) -> Option<&LevelContext> {
+        self.contexts.get(id.index() as usize)
+    }
+
+    /// Says that the global `id` stands at the levels of the context
+    /// `context`, the context of its block.
+    pub fn set_context(&mut self, id: GlobalId, context: ContextId) {
         if let Ok(marks) = self.marks_mut(id) {
-            marks.scheme = Some(scheme);
+            marks.context = Some(context);
         }
     }
 
-    /// The scheme of a global polymorphic in its levels, if it is one
-    /// (`lang.md` 1.4).
-    pub fn scheme(&self, id: GlobalId) -> Option<&crate::instance::Scheme> {
+    /// The context of the block of the global `id`, when it is polymorphic
+    /// in its levels.
+    pub fn context_id(&self, id: GlobalId) -> Option<ContextId> {
         crate::read_set::note(|| crate::read_set::Read::Decl(id));
-        self.marks_of(id).and_then(|marks| marks.scheme.as_ref())
+        self.marks_of(id).and_then(|marks| marks.context)
     }
 
-    /// Keeps the scheme of a type former, which its constructors share: the
-    /// scheme of `global`, the global of its statement.
-    pub fn set_former_scheme(
-        &mut self,
-        id: TypeConId,
-        global: GlobalId,
-        scheme: crate::instance::Scheme,
-    ) {
-        self.formers.insert(id, (global, scheme));
+    /// The level context of the global `id`, when it is polymorphic in its
+    /// levels (`lang.md` 1.4).
+    pub fn level_context(&self, id: GlobalId) -> Option<&LevelContext> {
+        self.context(self.context_id(id)?)
     }
 
-    /// The scheme a mention of the former `id`, or of one of its
-    /// constructors, is read under, if it has one (`lang.md` 1.4).
-    pub fn former_scheme(&self, id: TypeConId) -> Option<&crate::instance::Scheme> {
+    /// Says that the former `id`, and its constructors, stand at the levels
+    /// of the context `context`, the context of the block of `global`, the
+    /// global of its statement.
+    pub fn set_former_context(&mut self, id: TypeConId, global: GlobalId, context: ContextId) {
+        self.formers.insert(id, (global, context));
+    }
+
+    /// The context of the block of the former `id`, when it has one.
+    pub fn former_context_id(&self, id: TypeConId) -> Option<ContextId> {
         crate::read_set::note(|| crate::read_set::Read::TypeCon(id));
-        self.formers.get(&id).map(|(_, scheme)| scheme)
+        self.formers.get(&id).map(|&(_, context)| context)
+    }
+
+    /// The level context a mention of the former `id`, or of one of its
+    /// constructors, is read under, if it has one (`lang.md` 1.4).
+    pub fn former_context(&self, id: TypeConId) -> Option<&LevelContext> {
+        self.context(self.former_context_id(id)?)
     }
 
     /// The global of the statement of the former `id`, whose scheme a
@@ -2343,6 +2378,7 @@ impl Signature {
             && self.marks.get(..globals) == Some(earlier.marks.as_slice())
             && self.type_cons.get(..earlier.type_cons.len()) == Some(earlier.type_cons.as_slice())
             && self.ctors.get(..earlier.ctors.len()) == Some(earlier.ctors.as_slice())
+            && self.contexts.get(..earlier.contexts.len()) == Some(earlier.contexts.as_slice())
             && same_keys_below(&self.statics, &earlier.statics, old_global)
             && same_keys_below(&self.static_accesses, &earlier.static_accesses, old_global)
             && same_keys_below(&self.devices, &earlier.devices, old_global)

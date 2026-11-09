@@ -948,7 +948,7 @@ fn at_former<'r>(
     ty: TermId,
     at: TermId,
 ) -> Result<TermId, CoreError> {
-    let Some(scheme) = cx.signature().former_scheme(id).cloned() else {
+    let Some(scheme) = cx.signature().former_context(id).cloned() else {
         return Ok(ty);
     };
     let written = match cx.store().term(at) {
@@ -996,8 +996,8 @@ fn ctor_type<'r>(
     // levels here, which the reading at the mention renames.
     let own: Vec<lus_term::ids::LevelId> = cx
         .signature()
-        .former_scheme(decl.type_con)
-        .map(|scheme| scheme.own.clone())
+        .former_context(decl.type_con)
+        .map(|scheme| scheme.levels.clone())
         .unwrap_or_default();
     let sorts: Vec<TermId> = own
         .iter()

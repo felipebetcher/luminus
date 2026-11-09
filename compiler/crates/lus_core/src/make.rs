@@ -21,7 +21,7 @@ use crate::eval::Cx;
 use crate::value::{Args, Levels, Value};
 use lus_term::error::CoreError;
 use lus_term::ids::{CtorId, GlobalId, Origin, TermId, TypeConId};
-use lus_term::instance::Scheme;
+use lus_term::level::LevelContext;
 use lus_term::signature::Signature;
 use lus_term::term::{Range, SortClass, Term};
 
@@ -37,12 +37,12 @@ pub enum Owner {
 
 /// The scheme a mention of `owner` stands under, with the global a mark of
 /// it marks a mention of, where it has a scheme with own levels.
-pub fn scheme_of(signature: &Signature, owner: Owner) -> Option<(&Scheme, Option<GlobalId>)> {
+pub fn scheme_of(signature: &Signature, owner: Owner) -> Option<(&LevelContext, Option<GlobalId>)> {
     let (scheme, global) = match owner {
-        Owner::Global(id) => (signature.scheme(id)?, Some(id)),
-        Owner::Former(id) => (signature.former_scheme(id)?, signature.former_global(id)),
+        Owner::Global(id) => (signature.level_context(id)?, Some(id)),
+        Owner::Former(id) => (signature.former_context(id)?, signature.former_global(id)),
     };
-    (!scheme.own.is_empty()).then_some((scheme, global))
+    (!scheme.levels.is_empty()).then_some((scheme, global))
 }
 
 /// The owner of the scheme a constructor stands under: its former.
@@ -64,7 +64,7 @@ pub fn levels<'r>(cx: &Cx<'r>, owner: Owner) -> Levels<'r> {
     let Some((scheme, _)) = scheme_of(cx.signature(), owner) else {
         return Levels::empty();
     };
-    let count = crate::count(scheme.own.len());
+    let count = crate::count(scheme.levels.len());
     let named = cx.name_instance(owner, count);
     cx.region().run_of(&named)
 }

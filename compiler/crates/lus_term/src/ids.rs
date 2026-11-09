@@ -63,6 +63,9 @@ define_id! {
     MetaId,
     /// One universe level in the level graph.
     LevelId,
+    /// The level context of one block (`lang.md` 1.4), which every global,
+    /// former and constructor the block made shares.
+    ContextId,
     /// A closed natural number, kept in binary.
     NatId,
     /// The bytes of a string literal.

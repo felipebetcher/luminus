@@ -10,6 +10,7 @@ use lus_term::store::Terms;
 use std::collections::{BTreeMap, BTreeSet};
 
 use lus_term::ids::{GlobalId, LevelId, Origin, TermId, TypeConId};
+use lus_term::level::Variance;
 
 use crate::{Kernel, Refusal, Why};
 
@@ -443,9 +444,9 @@ impl Graph {
     /// # Cost
     ///
     /// One lookup of each level of each edge the checker read.
-    pub fn given_within(&mut self, scheme: &lus_term::instance::Scheme) -> Within {
+    pub fn given_within(&mut self, scheme: &lus_term::level::LevelContext) -> Within {
         let inner: BTreeSet<LevelId> = scheme.inner.iter().copied().collect();
-        let mut point = |level: LevelId| match scheme.own.binary_search(&level).is_ok()
+        let mut point = |level: LevelId| match scheme.levels.binary_search(&level).is_ok()
             || inner.contains(&level)
         {
             true => Point::Own(level),
@@ -478,8 +479,8 @@ impl Graph {
     /// # Cost
     ///
     /// One lookup of each level of each edge.
-    pub fn given(&mut self, scheme: &lus_term::instance::Scheme) -> Scheme {
-        let mut point = |level: LevelId| match scheme.own.binary_search(&level) {
+    pub fn given(&mut self, scheme: &lus_term::level::LevelContext) -> Scheme {
+        let mut point = |level: LevelId| match scheme.levels.binary_search(&level) {
             Ok(_) => Point::Own(level),
             Err(_) => Point::Node(self.of_core(level)),
         };
@@ -489,7 +490,7 @@ impl Graph {
             .map(|&(from, to, steps)| (point(from), point(to), steps))
             .collect();
         Scheme {
-            own: scheme.own.clone(),
+            own: scheme.levels.clone(),
             edges,
         }
     }
@@ -1531,14 +1532,14 @@ fn with_inner<S: Terms>(
     through: &mut BTreeSet<LevelId>,
     (first, made): (usize, u32),
 ) -> Vec<LevelId> {
-    let Some(checked) = kernel.signature.scheme(id) else {
+    let Some(checked) = kernel.signature.level_context(id) else {
         return levels;
     };
     let mark = checked.mark;
     let (mut own, inner): (Vec<LevelId>, Vec<LevelId>) = levels
         .iter()
         .copied()
-        .partition(|level| checked.own.binary_search(level).is_ok());
+        .partition(|level| checked.levels.binary_search(level).is_ok());
     if let Some(mark) = mark {
         let mut both = levels;
         both.push(mark);
@@ -1742,26 +1743,28 @@ pub(crate) fn told_places<S: Terms>(
     let signature = kernel.signature;
     let (scheme, told) = match term {
         Term::TypeCon(former, _) => (
-            signature.former_scheme(former)?,
+            signature.former_context(former)?,
             kernel.levels.former_kept(former),
         ),
         Term::Ctor(ctor, _) => {
             let former = signature.ctor(ctor)?.type_con;
             (
-                signature.former_scheme(former)?,
+                signature.former_context(former)?,
                 kernel.levels.former_kept(former),
             )
         }
-        Term::Global(id, _) => (signature.scheme(id)?, kernel.levels.told_apart(id)),
+        Term::Global(id, _) => (signature.level_context(id)?, kernel.levels.told_apart(id)),
         _ => return None,
     };
     Some(
         scheme
-            .own
+            .levels
             .iter()
             .map(|level| match told {
                 Some(told) => told.contains(level),
-                None => scheme.kept.binary_search(level).is_ok(),
+                None => scheme
+                    .variance_of(*level)
+                    .is_some_and(|variance| variance != Variance::Irrelevant),
             })
             .collect(),
     )

@@ -170,9 +170,9 @@ fn run_over(beside: &[(&str, &str)], main: &str) -> Out {
             .flat_map(|declared| (declared.globals.0..declared.globals.1).map(GlobalId::new))
             .filter_map(|global| {
                 let signature = run.ctx().cx().signature();
-                let scheme = signature.scheme(global)?;
+                let scheme = signature.level_context(global)?;
                 let name = signature.global(global)?.name;
-                let written = scheme.own.len() - usize::from(scheme.mark.is_some());
+                let written = scheme.levels.len() - usize::from(scheme.mark.is_some());
                 Some((run.ctx().text_of(name), written, scheme.inner.len()))
             })
             .collect();
@@ -204,16 +204,18 @@ fn run_over(beside: &[(&str, &str)], main: &str) -> Out {
                     // The scheme a mention stands under, and the global of
                     // the statement that made it.
                     let (scheme, owner, instance) = match node {
-                        Term::Global(id, instance) => (signature.scheme(id), Some(id), instance),
+                        Term::Global(id, instance) => {
+                            (signature.level_context(id), Some(id), instance)
+                        }
                         Term::TypeCon(id, instance) => (
-                            signature.former_scheme(id),
+                            signature.former_context(id),
                             signature.former_global(id),
                             instance,
                         ),
                         Term::Ctor(id, instance) => {
                             let former = signature.ctor(id)?.type_con;
                             (
-                                signature.former_scheme(former),
+                                signature.former_context(former),
                                 signature.former_global(former),
                                 instance,
                             )
@@ -222,7 +224,7 @@ fn run_over(beside: &[(&str, &str)], main: &str) -> Out {
                     };
                     if owner != Some(global)
                         && instance.is_empty()
-                        && scheme.is_some_and(|scheme| !scheme.own.is_empty())
+                        && scheme.is_some_and(|scheme| !scheme.levels.is_empty())
                     {
                         count += 1;
                     }
