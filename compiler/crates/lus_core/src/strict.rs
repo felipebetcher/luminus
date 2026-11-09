@@ -1723,6 +1723,7 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
                 builtins.global(Known::PreludeNaturalSum),
                 builtins.global(Known::PreludeTruncatedDifference),
                 builtins.global(Known::PreludeHalf),
+                builtins.global(Known::BytesValue),
             ]
             .contains(&Some(id))
     }
@@ -1753,6 +1754,12 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
     fn call_global(&mut self, id: GlobalId, args: Vec<Slot<'r>>) -> Result<Next<'r>, Stop> {
         if let Some(op) = self.memory_op(id) {
             return self.run_memory(op, id, args);
+        }
+        if let Some(view) = self.view_of(id, &args)? {
+            return Ok(Next::Done(view));
+        }
+        if let Some(byte) = self.byte_of(id, &args)? {
+            return Ok(Next::Done(byte));
         }
         if let Some(value) = self.checker_heap(id)? {
             return Ok(Next::Done(value));

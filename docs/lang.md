@@ -7131,9 +7131,23 @@ checker's memory, and a read or a write through it reaches that place. An
 allocation there never fails: one past the bound of the memory cuts the
 evaluation short (LUS9005). A cell ends where the program ends it, the cell of
 a local at the `}` of its scope and an allocation at its `deallocate`, and what it
-held no longer counts against the bound. A cell there holds a value, not
-bytes: `retype`, and every view of a cell as its bytes, which is one, have no
-equation there, and a `constant` that reaches one is stuck at it.
+held no longer counts against the bound. A cell there holds a value until
+a view at another type reads it. `retype` there is an address: the same
+place at the other type. A view at a byte array, `bytes_of`, turns the place
+into its bytes, those `to_bytes` of `bytes.lus` gives of its value (section
+3.5), and the value is kept beside them while no byte is written. An
+address there is its eight pieces, `piece(at, k)`. A read through a view
+reads the bytes back: at the type of the place, the value they were made
+from; at a byte array, the bytes; at `Byte`, the byte; at an integer type,
+the number its bytes are, the lowest first, where each is a `number`. Any
+other read is stuck at `retype`, and so is a byte that is a piece where a
+number is asked. A write through a view puts the bytes of the value written
+in place of the first ones, and a write at the type of the place puts a
+value there again. `number(n)` of a literal is a value form there, and
+`value(number(n))` is `n`. `freeze_bytes` gives the numbers of bytes that
+are numbers: a byte that nothing defined becomes some number the checker
+does not know, and the number of a piece is the number of an address, so
+either is stuck there.
 `memory.checker_heap` is a function the checker runs that gives the `Heap` of
 the checker's `malloc`, and `memory.close_checker_heap` takes it back
 (section 4.2). Tokens

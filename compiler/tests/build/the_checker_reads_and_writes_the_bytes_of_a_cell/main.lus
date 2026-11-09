@@ -1,0 +1,62 @@
+// The checker's memory has bytes (lang.md 2.15): a view of a cell as its
+// bytes reads those `to_bytes` gives of its value, a byte that is a number
+// has that number, and a write of a byte changes the value the cell holds.
+// Each constant is computed by the checker, the equations below hold by
+// computation, and the kernel runs each again.
+
+(Host, exit, Exited) = std.effects;
+memory = std.memory;
+bytes = std.bytes;
+
+Shape = type {
+    Empty,
+    Narrow(byte: u8),
+    Wide(low: u64, high: u64),
+};
+
+// 258 is 0x0102: its byte 1 is 1.
+second_byte = function () -> constant u8 {
+    cell: u64 = 258;
+    raw = bytes.bytes_of(at = cell.pointer);
+    bytes.value(b = raw[1])
+};
+one: u8 = second_byte();
+same_one: one == 1 = .Reflexivity;
+
+// Frozen, the bytes are numbers, and stay those of 258.
+frozen = function () -> constant u8 {
+    cell: u64 = 258;
+    raw = bytes.bytes_of(at = cell.pointer);
+    (values) = bytes.freeze_bytes(count = 8, at = raw);
+    bytes.value(b = raw[0])
+};
+two: u8 = frozen();
+same_two: two == 2 = .Reflexivity;
+
+// A byte written through the view: the cell holds 256.
+written = function () -> constant u64 {
+    word: u64 = 0;
+    raw = bytes.bytes_of(at = word.pointer);
+    mutable raw[1] = bytes.number(n = 1);
+    word
+};
+two_fifty_six: u64 = written();
+same_256: two_fifty_six == 256 = .Reflexivity;
+
+// The bytes of a `Shape`, read and not written: the cell holds the value
+// they were made from, read again at its own type.
+kept = function () -> constant u64 {
+    shape: Shape = .Wide(low = 7, high = 9);
+    raw = bytes.bytes_of(at = shape.pointer);
+    low_byte = bytes.value(b = raw[8]);
+    match shape {
+        .Wide(low, high) { high }
+        _ { 0 }
+    }
+};
+nine: u64 = kept();
+same_nine: nine == 9 = .Reflexivity;
+
+main = function (host: Host(.Nil)) -> Exited {
+    exit(status = 0)
+};

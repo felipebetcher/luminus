@@ -400,6 +400,7 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
         let cells = match content {
             Content::Empty => return Ok(None),
             Content::Value(value) => return Ok(Some(value.clone())),
+            Content::Bytes(items, was) => return self.read_bytes((ty, ty), items, was.as_ref()),
             Content::Array(cells) => cells,
             Content::Record(head, fields) => return self.load_record(ty, head, fields),
         };
@@ -682,7 +683,13 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
         if let Some((len, index)) = index {
             path.push(Step::Index { index, len });
         }
+        let Some((path, view)) = self.through_views(cell, &path, at)? else {
+            return stuck(self);
+        };
         self.tick()?;
+        if let Some((from, to)) = view {
+            return self.view_call(id, (cell, &path), (&from, &to), (args, shape), at);
+        }
         let done = match shape.value {
             Some(value) => {
                 let Some(value) = args.get(value) else {
@@ -1012,12 +1019,15 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
         let count = store.telescope_len(decl.own_params) as usize;
         let kernel: &Kernel<'_, S> = self.kernel;
         let (ctor, params, held): (_, Vec<Value>, Vec<Option<Value>>) = match &content {
-            Content::Value(value) => match record_fields(kernel, value) {
-                Some((Head::Ctor(ctor, params), fields)) => {
-                    (ctor, params, fields.into_iter().map(Some).collect())
+            Content::Value(value) | Content::Bytes(_, Some(value)) => {
+                match record_fields(kernel, value) {
+                    Some((Head::Ctor(ctor, params), fields)) => {
+                        (ctor, params, fields.into_iter().map(Some).collect())
+                    }
+                    _ => return Ok(None),
                 }
-                _ => return Ok(None),
-            },
+            }
+            Content::Bytes(_, None) => return Ok(None),
             Content::Record(head, fields) => {
                 let (ctor, params) = match head {
                     Head::Ctor(ctor, params) => (*ctor, params.clone()),
@@ -1251,5 +1261,544 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
         let tokens = Value::new(ValueKind::Tuple(fields.into()));
         self.given_tokens.insert(tokens.address(), tokens.clone());
         Ok(tokens)
+    }
+}
+
+// ---- the bytes of a place ----------------------------------------------------
+
+/// A path with its views taken, and the last view with its two types where
+/// a read or a write is at the type it sees.
+type Viewed = (Vec<Step>, Option<(Value, Value)>);
+
+impl<S: Terms> Machine<'_, '_, '_, S> {
+    /// `retype(T, U, at, fits)` of a place of this memory: the address of
+    /// the same place seen at `U`, a symbol whose path ends with a view of
+    /// it (`lang.md` 2.15). The proof is not read.
+    fn retype_call(&mut self, args: &[Value], at: Origin) -> Result<Option<Next>, Refusal> {
+        let [from, to, address_of, _] = args else {
+            return Err(self.kernel.refuse(at, Why::Arity));
+        };
+        let Some((cell, mut path)) = self.place_of(address_of) else {
+            return Ok(None);
+        };
+        let number =
+            u32::try_from(self.views.len()).map_err(|_| self.kernel.refuse(at, Why::Limit))?;
+        self.views.push((from.clone(), to.clone()));
+        path.push(Step::View(number));
+        self.tick()?;
+        let place = self.token(at)?;
+        let Some(symbol) = address(&place) else {
+            return Err(self.malformed(at));
+        };
+        self.places.insert(symbol, (cell, path));
+        Ok(Some(Next::Go(Control::Return(place))))
+    }
+
+    /// The calls of `bytes.lus` and of `memory.lus` on bytes that have an
+    /// equation in this memory: `retype` of a place, `number` of a literal,
+    /// which is a value form, and `freeze_bytes`, the numbers of bytes that
+    /// are numbers (`lang.md` 2.15). `None` for any other call.
+    ///
+    /// # Cost
+    ///
+    /// One step for `retype` and `number`, and one more entry in the table
+    /// of views and of places for `retype`. `freeze_bytes` clones the place
+    /// it reads and forces each byte and its number: linear in the bytes.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_core::strict::memory::Run::view_of`, the views and the bytes of
+    /// the checker's memory, `lang.md` 2.15.
+    ///
+    /// # Called by
+    ///
+    /// [`Machine::call_global`].
+    pub(super) fn byte_call(
+        &mut self,
+        id: GlobalId,
+        args: &[Value],
+        at: Origin,
+    ) -> Result<Option<Next>, Refusal> {
+        let builtins = lus_term::signature::Signature::builtins(self.kernel.signature);
+        let id = Some(id);
+        if id == builtins.global(Known::MemoryRetype) {
+            return self.retype_call(args, at);
+        }
+        if id == builtins.global(Known::BytesNumber) {
+            let [digit] = args else {
+                return Ok(None);
+            };
+            if !matches!(digit.kind(), ValueKind::Integer(..)) {
+                return Ok(None);
+            }
+            self.tick()?;
+            let Some(number) = id else {
+                return Ok(None);
+            };
+            let call = Value::new(ValueKind::Global(
+                number,
+                few![Elim::App(args.iter().cloned().collect())],
+                None,
+            ));
+            return Ok(Some(Next::Go(Control::Return(call))));
+        }
+        if id == builtins.global(Known::BytesFreezeBytes) {
+            return self.freeze_bytes(args, at);
+        }
+        Ok(None)
+    }
+
+    /// `freeze_bytes(count, at)`: the numbers of the bytes at `at`, which
+    /// stay. A byte nothing defined and a piece of an address have no
+    /// number here, and the call is stuck at its extern.
+    fn freeze_bytes(&mut self, args: &[Value], at: Origin) -> Result<Option<Next>, Refusal> {
+        let builtins = lus_term::signature::Signature::builtins(self.kernel.signature);
+        let (Some(freeze), Some(number)) = (
+            builtins.global(Known::BytesFreezeBytes),
+            builtins.global(Known::BytesNumber),
+        ) else {
+            return Ok(None);
+        };
+        let stuck = |machine: &Self| Ok(Some(Next::Stuck(machine.waiting(freeze, args.to_vec()))));
+        if args.len() != 6 {
+            return Err(self.kernel.refuse(at, Why::Arity));
+        }
+        let Some((cell, path)) = self.place_of(&args[4]) else {
+            return Ok(None);
+        };
+        let Some((path, view)) = self.through_views(cell, &path, at)? else {
+            return stuck(self);
+        };
+        self.tick()?;
+        let content = match self.get_place(cell, &path) {
+            Ok(content) => content,
+            Err(fault) => return self.fault(fault, at).map(Some),
+        };
+        let cells = match (&content, view) {
+            (Content::Bytes(cells, _), _) => cells.clone(),
+            (Content::Array(cells), None) => cells.clone(),
+            _ => return stuck(self),
+        };
+        let mut digits = Vec::with_capacity(cells.len());
+        for cell in &cells {
+            let Content::Value(byte) = cell else {
+                return stuck(self);
+            };
+            let byte = apart(self.kernel, |kernel| eval::whnf(kernel, byte))?;
+            match byte.kind() {
+                ValueKind::Global(head, spine, ..) if *head == number => match spine.as_slice() {
+                    [Elim::App(found)] if found.len() == 1 => {
+                        let digit = apart(self.kernel, |kernel| eval::whnf(kernel, &found[0]))?;
+                        if !matches!(digit.kind(), ValueKind::Integer(..)) {
+                            return stuck(self);
+                        }
+                        digits.push(digit);
+                    }
+                    _ => return stuck(self),
+                },
+                _ => return stuck(self),
+            }
+        }
+        self.spend(digits.len() as u64)?;
+        let byte_type = lus_term::integer::IntegerType {
+            sign: lus_term::integer::Sign::Unsigned,
+            width: lus_term::integer::Width::W8,
+        };
+        let elem = crate::integers::type_value(self.kernel, byte_type);
+        let Some(elem) = elem else {
+            return Err(self.malformed(at));
+        };
+        let values = self.list(&elem, digits, at)?;
+        let mut fields = vec![values];
+        for _ in 0..4 {
+            fields.push(self.token(at)?);
+        }
+        Ok(Some(Next::Go(Control::Return(Value::new(
+            ValueKind::Tuple(fields.into()),
+        )))))
+    }
+
+    /// The path of a read or a write with each view of a place taken: a
+    /// view at the type of the place is no step, and any other turns the
+    /// place into its bytes, where the steps after it are elements of a
+    /// byte array. The last view, with its two types, where the read or
+    /// the write is at the type it sees. `None` where the run is stuck.
+    fn through_views(
+        &mut self,
+        cell: Lvl,
+        path: &[Step],
+        at: Origin,
+    ) -> Result<Option<Viewed>, Refusal> {
+        let mut out: Vec<Step> = Vec::with_capacity(path.len());
+        for (place, step) in path.iter().enumerate() {
+            let Step::View(number) = *step else {
+                out.push(*step);
+                continue;
+            };
+            let Some((from, to)) = self.views.get(number as usize).cloned() else {
+                return Err(self.malformed(at));
+            };
+            if self.same_type(&from, &to, 0)? {
+                continue;
+            }
+            if !self.as_bytes(cell, &out, &from, at)? {
+                return Ok(None);
+            }
+            if place.saturating_add(1) == path.len() {
+                return Ok(Some((out, Some((from, to)))));
+            }
+            // Inside a view, only the elements of a byte array are places.
+            if self.byte_element(&to)?.is_none() {
+                return Ok(None);
+            }
+        }
+        Ok(Some((out, None)))
+    }
+
+    /// Turns the place at `path` of the cell, of the type `ty`, into its
+    /// bytes where it is not already: the bytes of its value, kept beside
+    /// them, or `size(ty)` bytes that hold nothing. False where the run is
+    /// stuck.
+    fn as_bytes(
+        &mut self,
+        cell: Lvl,
+        path: &[Step],
+        ty: &Value,
+        at: Origin,
+    ) -> Result<bool, Refusal> {
+        let content = match self.get_place(cell, path) {
+            Ok(content) => content,
+            Err(_) => return Ok(false),
+        };
+        let bytes = match content {
+            Content::Bytes(..) => return Ok(true),
+            Content::Empty => {
+                let Some(size) = self.size_of(ty)? else {
+                    return Ok(false);
+                };
+                Content::Bytes(vec![Content::Empty; size], None)
+            }
+            other => {
+                let Some(value) = self.load(ty, &other)? else {
+                    return Ok(false);
+                };
+                let Some(items) = self.bytes_of_value(ty, &value, at)? else {
+                    return Ok(false);
+                };
+                Content::Bytes(items, Some(value))
+            }
+        };
+        match self.put_place(cell, path, bytes) {
+            Ok(old) => {
+                let mut held = Vec::new();
+                old.values_into(&mut held);
+                discard(held);
+                Ok(true)
+            }
+            Err(_) => Ok(false),
+        }
+    }
+
+    /// A read or a write at the type `to` of the bytes of a place of the
+    /// type `from`: the value the bytes are read as, or the bytes of the
+    /// value written in place of the first ones.
+    fn view_call(
+        &mut self,
+        id: GlobalId,
+        (cell, path): (Lvl, &[Step]),
+        (from, to): (&Value, &Value),
+        (args, shape): (&[Value], Shape),
+        at: Origin,
+    ) -> Result<Option<Next>, Refusal> {
+        let stuck = |machine: &Self| Ok(Some(Next::Stuck(machine.waiting(id, args.to_vec()))));
+        let Ok(Content::Bytes(mut items, was)) = self.get_place(cell, path) else {
+            return stuck(self);
+        };
+        let done = match shape.value {
+            Some(value) => {
+                let Some(value) = args.get(value) else {
+                    return Err(self.kernel.refuse(at, Why::Arity));
+                };
+                let written = match self.byte_element(to)? {
+                    Some(_) => match list_items(self.kernel, value) {
+                        Some(items) => items.into_iter().map(Content::Value).collect(),
+                        None => return stuck(self),
+                    },
+                    None => match self.bytes_of_value(to, value, at)? {
+                        Some(written) => written,
+                        None => return stuck(self),
+                    },
+                };
+                if written.len() > items.len() {
+                    return Err(self.malformed(at));
+                }
+                self.spend(written.len() as u64)?;
+                for (place, byte) in written.into_iter().enumerate() {
+                    if let Some(slot) = items.get_mut(place) {
+                        *slot = byte;
+                    }
+                }
+                match self.put_place(cell, path, Content::Bytes(items, None)) {
+                    Ok(old) => {
+                        let mut held = Vec::new();
+                        old.values_into(&mut held);
+                        discard(held);
+                    }
+                    Err(fault) => return self.fault(fault, at).map(Some),
+                }
+                vec![self.token(at)?]
+            }
+            None => {
+                let Some(got) = self.read_bytes((from, to), &items, was.as_ref())? else {
+                    return stuck(self);
+                };
+                self.spend(1)?;
+                let access = if shape.moves {
+                    let emptied = Content::Bytes(vec![Content::Empty; items.len()], None);
+                    if let Err(fault) = self.put_place(cell, path, emptied) {
+                        return self.fault(fault, at).map(Some);
+                    }
+                    self.token(at)?
+                } else {
+                    match args.last() {
+                        Some(access) => access.clone(),
+                        None => return Err(self.kernel.refuse(at, Why::Arity)),
+                    }
+                };
+                vec![got, self.token(at)?, access]
+            }
+        };
+        Ok(Some(Next::Go(Control::Return(Value::new(
+            ValueKind::Tuple(done.into()),
+        )))))
+    }
+
+    /// The value the bytes `items` of a place of the type `place` are, read
+    /// at the type `at`: the value they were made from where `at` is the
+    /// type of the place, the list of the bytes at a byte array, a byte,
+    /// and an integer from its numbers, the lowest first. `None` for
+    /// anything else, where the run is stuck.
+    fn read_bytes(
+        &mut self,
+        (place, at): (&Value, &Value),
+        items: &[Content],
+        was: Option<&Value>,
+    ) -> Result<Option<Value>, Refusal> {
+        if let Some(value) = was
+            && self.same_type(place, at, 0)?
+        {
+            return Ok(Some(value.clone()));
+        }
+        let byte = |content: &Content| match content {
+            Content::Value(value) => Some(value.clone()),
+            _ => None,
+        };
+        let origin = self.at;
+        if let Some(elem) = self.byte_element(at)? {
+            let at_ty = apart(self.kernel, |kernel| eval::whnf(kernel, at))?;
+            let ValueKind::Array(_, len) = at_ty.kind() else {
+                return Ok(None);
+            };
+            let Some(count) = apart(self.kernel, |kernel| eval::closed_number(kernel, len))?
+                .and_then(|count| usize::try_from(count).ok())
+            else {
+                return Ok(None);
+            };
+            let mut values = Vec::with_capacity(count);
+            for item in items.iter().take(count) {
+                match byte(item) {
+                    Some(value) => values.push(value),
+                    None => return Ok(None),
+                }
+            }
+            if values.len() != count {
+                return Ok(None);
+            }
+            return self.list(&elem, values, origin).map(Some);
+        }
+        if self.is_byte(at)? {
+            return Ok(items.first().and_then(byte));
+        }
+        let integer = apart(self.kernel, |kernel| {
+            crate::integers::closed_type(kernel, at)
+        })?;
+        let Some(integer) = integer else {
+            return Ok(None);
+        };
+        let Some(number) = self.kernel.signature.builtins().global(Known::BytesNumber) else {
+            return Ok(None);
+        };
+        let count = integer.width.bytes() as usize;
+        let mut bits = 0u64;
+        for (place, item) in items.iter().take(count).enumerate() {
+            let Some(value) = byte(item) else {
+                return Ok(None);
+            };
+            let value = apart(self.kernel, |kernel| eval::whnf(kernel, &value))?;
+            let digit = match value.kind() {
+                ValueKind::Global(head, spine, ..) if *head == number => match spine.as_slice() {
+                    [Elim::App(found)] if found.len() == 1 => {
+                        let digit = apart(self.kernel, |kernel| eval::whnf(kernel, &found[0]))?;
+                        match digit.kind() {
+                            ValueKind::Integer(_, digit) => *digit,
+                            _ => return Ok(None),
+                        }
+                    }
+                    _ => return Ok(None),
+                },
+                _ => return Ok(None),
+            };
+            bits |= (digit & 0xff) << (8 * place);
+        }
+        Ok(Some(crate::integers::literal_value(integer, bits)))
+    }
+
+    /// The bytes of `value: ty`, those `to_bytes` of `bytes.lus` gives,
+    /// computed as the checker computes a type: each a `Byte`, or nothing.
+    /// `None` where they are stuck.
+    fn bytes_of_value(
+        &mut self,
+        ty: &Value,
+        value: &Value,
+        at: Origin,
+    ) -> Result<Option<Vec<Content>>, Refusal> {
+        let builtins = lus_term::signature::Signature::builtins(self.kernel.signature);
+        let (Some(to_bytes), Some(cons), Some(nil), Some(full), Some(empty)) = (
+            builtins.global(Known::BytesToBytes),
+            builtins.ctor(Known::PreludeListPrepend),
+            builtins.ctor(Known::PreludeListNil),
+            builtins.ctor(Known::PreludeContentInitialized),
+            builtins.ctor(Known::PreludeContentUninitialized),
+        ) else {
+            return Ok(None);
+        };
+        let Some(body) = self
+            .kernel
+            .signature
+            .global(to_bytes)
+            .and_then(|decl| decl.body())
+        else {
+            return Ok(None);
+        };
+        let function = apart(self.kernel, |kernel| eval::eval(kernel, &Env::new(), body))?;
+        let mut rest = apart(self.kernel, |kernel| {
+            eval::apply(kernel, &function, few![ty.clone(), value.clone()], at)
+        })?;
+        let mut bytes = Vec::new();
+        loop {
+            self.tick()?;
+            let forced = apart(self.kernel, |kernel| eval::whnf(kernel, &rest))?;
+            match forced.kind() {
+                ValueKind::Ctor(ctor, args, ..) if *ctor == cons => {
+                    let [_, item, tail] = args.as_slice() else {
+                        return Ok(None);
+                    };
+                    let item = apart(self.kernel, |kernel| eval::whnf(kernel, item))?;
+                    bytes.push(match item.kind() {
+                        ValueKind::Ctor(ctor, args, ..) if *ctor == full => match args.last() {
+                            Some(byte) => Content::Value(byte.clone()),
+                            None => return Ok(None),
+                        },
+                        ValueKind::Ctor(ctor, ..) if *ctor == empty => Content::Empty,
+                        _ => return Ok(None),
+                    });
+                    rest = tail.clone();
+                }
+                ValueKind::Ctor(ctor, ..) if *ctor == nil => return Ok(Some(bytes)),
+                _ => return Ok(None),
+            }
+        }
+    }
+
+    /// The number `size(ty)` of `memory.lus` gives.
+    fn size_of(&mut self, ty: &Value) -> Result<Option<usize>, Refusal> {
+        let Some(size) = self.kernel.signature.builtins().global(Known::MemorySize) else {
+            return Ok(None);
+        };
+        let call = Value::new(ValueKind::Global(
+            size,
+            few![Elim::App(few![ty.clone()])],
+            None,
+        ));
+        let number = apart(self.kernel, |kernel| eval::closed_number(kernel, &call))?;
+        Ok(number.and_then(|number| usize::try_from(number).ok()))
+    }
+
+    /// The element type of `ty` where it is an array of `Byte`.
+    fn byte_element(&mut self, ty: &Value) -> Result<Option<Value>, Refusal> {
+        let Some(elem) = self.element(ty)? else {
+            return Ok(None);
+        };
+        Ok(self.is_byte(&elem)?.then_some(elem))
+    }
+
+    /// Whether `ty` is `Byte`.
+    fn is_byte(&mut self, ty: &Value) -> Result<bool, Refusal> {
+        let byte = self.kernel.signature.builtins().global(Known::PreludeByte);
+        let ty = apart(self.kernel, |kernel| eval::whnf(kernel, ty))?;
+        Ok(match ty.kind() {
+            ValueKind::Global(id, spine, ..) => spine.is_empty() && Some(*id) == byte,
+            _ => false,
+        })
+    }
+
+    /// Whether two closed types are one, read by their formers and their
+    /// arguments. It says no where it cannot tell: the place is then read
+    /// through its bytes.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_core::strict::memory::Run::same_type`.
+    fn same_type(&mut self, one: &Value, other: &Value, rec: u32) -> Result<bool, Refusal> {
+        if rec >= 64 {
+            return Ok(false);
+        }
+        let next = rec.saturating_add(1);
+        let one = apart(self.kernel, |kernel| eval::whnf(kernel, one))?;
+        let other = apart(self.kernel, |kernel| eval::whnf(kernel, other))?;
+        let all = |machine: &mut Self, left: &[Value], right: &[Value]| -> Result<bool, Refusal> {
+            if left.len() != right.len() {
+                return Ok(false);
+            }
+            for (a, b) in left.iter().zip(right) {
+                if !machine.same_type(a, b, next)? {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        };
+        Ok(match (one.kind(), other.kind()) {
+            (ValueKind::TypeCon(a, left, ..), ValueKind::TypeCon(b, right, ..)) => {
+                a == b && all(self, left, right)?
+            }
+            (ValueKind::Ctor(a, left, ..), ValueKind::Ctor(b, right, ..)) => {
+                a == b && all(self, left, right)?
+            }
+            (ValueKind::Array(a, n), ValueKind::Array(b, m)) => {
+                self.same_type(a, b, next)? && self.same_type(n, m, next)?
+            }
+            (ValueKind::Global(a, left, ..), ValueKind::Global(b, right, ..)) => {
+                let args = |spine: &crate::value::Spine| -> Option<Vec<Value>> {
+                    let mut out = Vec::new();
+                    for elim in spine.iter() {
+                        match elim {
+                            Elim::App(args) => out.extend(args.iter().cloned()),
+                            _ => return None,
+                        }
+                    }
+                    Some(out)
+                };
+                match (args(left), args(right)) {
+                    (Some(left), Some(right)) => a == b && all(self, &left, &right)?,
+                    _ => false,
+                }
+            }
+            (ValueKind::Integer(a, x), ValueKind::Integer(b, y)) => a == b && x == y,
+            _ => {
+                let left = apart(self.kernel, |kernel| eval::closed_number(kernel, &one))?;
+                let right = apart(self.kernel, |kernel| eval::closed_number(kernel, &other))?;
+                matches!((left, right), (Some(a), Some(b)) if a == b)
+            }
+        })
     }
 }

@@ -7,8 +7,10 @@
 //! array. A cell holds nothing, a value, the cells of an array, or the
 //! fields of a record, so a write through a place changes that part in
 //! place: a value is taken apart into its parts where a place inside it is
-//! written. A cell holds a value and not bytes. The frame mark of a cell is
-//! a symbol too, and the cell ends with it.
+//! written. A cell holds a value until a view of it at another type reads
+//! its bytes: the place then holds its bytes, with the value they were made
+//! from while no byte is written. The frame mark of a cell is a symbol too,
+//! and the cell ends with it.
 //!
 //! The memory is bounded by `MAX_SLOTS`, counted over the cells alive: an
 //! array is one slot for each of its cells. A run that asks for more is cut
@@ -36,6 +38,9 @@ pub(crate) enum Content {
     /// The fields of a record, the first one first: a value of it taken
     /// apart, or a record written field by field.
     Record(Head, Vec<Content>),
+    /// The bytes of the place, each a `Byte` or nothing, and the value of
+    /// the type of the place they were made from, while no byte was written.
+    Bytes(Vec<Content>, Option<Value>),
 }
 
 /// What a record taken apart is a value of.
@@ -59,6 +64,9 @@ pub(crate) enum Step {
     Index { index: u64, len: u64 },
     /// The `count` cells from `from` on of an array of `count` cells.
     Range { from: u64, count: u64, len: u64 },
+    /// The place seen at another type, by `retype`: the number of the pair
+    /// of types the machine keeps. It moves to no other place.
+    View(u32),
 }
 
 /// The fields of a record value, and what it is a value of.
@@ -126,6 +134,15 @@ pub(crate) fn folded(path: &[Step]) -> Result<Vec<Step>, Fault> {
 /// The part `step` reaches of `content`, without taking anything apart.
 fn part_of(content: &Content, step: Step, parts: &Parts) -> Result<Content, Fault> {
     match (content, step) {
+        (_, Step::View(_)) => Ok(content.clone()),
+        (Content::Bytes(cells, _), Step::Index { index, .. }) => {
+            let at = usize::try_from(index).map_err(|_| Fault::Wrong)?;
+            cells.get(at).cloned().ok_or(Fault::Wrong)
+        }
+        (Content::Bytes(cells, _), Step::Range { from, count, .. }) => {
+            let range = span(from, count, cells.len())?;
+            Ok(Content::Array(cells[range].to_vec()))
+        }
         (Content::Empty, _) => Ok(Content::Empty),
         (Content::Record(_, fields), Step::Field(number)) => {
             Ok(fields.get(number).cloned().unwrap_or(Content::Empty))
@@ -182,6 +199,10 @@ fn part_in<'c>(
     parts: &Parts,
     grown: &mut u64,
 ) -> Result<&'c mut Content, Fault> {
+    // A view moves to no other place.
+    if let Step::View(_) = step {
+        return Ok(content);
+    }
     // A value or nothing becomes the parts the step reaches into.
     let spread = match (&*content, step) {
         (Content::Value(value), Step::Field(_)) => {
@@ -225,6 +246,12 @@ fn part_in<'c>(
             let at = usize::try_from(index).map_err(|_| Fault::Wrong)?;
             cells.get_mut(at).ok_or(Fault::Wrong)
         }
+        // A byte written: the bytes are no longer those of the value.
+        (Content::Bytes(cells, was), Step::Index { index, .. }) => {
+            *was = None;
+            let at = usize::try_from(index).map_err(|_| Fault::Wrong)?;
+            cells.get_mut(at).ok_or(Fault::Wrong)
+        }
         _ => Err(Fault::Wrong),
     }
 }
@@ -238,7 +265,9 @@ impl Content {
         while let Some(content) = todo.pop() {
             match content {
                 Content::Empty | Content::Value(_) => total = total.saturating_add(1),
-                Content::Array(cells) | Content::Record(_, cells) => todo.extend(cells.iter()),
+                Content::Array(cells) | Content::Record(_, cells) | Content::Bytes(cells, _) => {
+                    todo.extend(cells.iter());
+                }
             }
         }
         total
@@ -264,6 +293,10 @@ impl Content {
                 Content::Empty => {}
                 Content::Value(value) => out.push(value),
                 Content::Array(cells) => todo.extend(cells),
+                Content::Bytes(cells, was) => {
+                    out.extend(was);
+                    todo.extend(cells);
+                }
                 Content::Record(head, cells) => {
                     if let Head::Ctor(_, params) = head {
                         out.extend(params);
@@ -456,8 +489,13 @@ impl Memory {
                 // The cells of the range, spread from what the place held.
                 let index = Step::Index { index: 0, len };
                 let _ = part_in(place, index, parts, &mut grown)?;
-                let Content::Array(cells) = place else {
-                    return Err(Fault::Wrong);
+                let cells = match place {
+                    Content::Array(cells) => cells,
+                    Content::Bytes(cells, was) => {
+                        *was = None;
+                        cells
+                    }
+                    _ => return Err(Fault::Wrong),
                 };
                 let range = span(from, count, cells.len())?;
                 let given = match content {

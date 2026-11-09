@@ -342,20 +342,20 @@ fn a_cell_of_the_heap_ends_at_its_free() {
 }
 
 #[test]
-fn a_cell_of_the_checker_holds_a_value_and_not_bytes() {
-    // `retype`, and a view of the bytes of a cell, which is one, have no
-    // equation in the checker's memory (`lang.md` 2.15).
-    let stuck = "LUS2029: this call runs in the checker, and it is stuck at `retype`, an external with no equation";
-    let errors = own(&lus_testkit::program!(
-        "a_cell_of_the_checker_holds_a_value_and_not_bytes"
-    ))
-    .0;
-    assert_eq!(errors, vec![stuck.to_string()]);
-    let errors = own(&lus_testkit::program!(
-        "a_cell_of_the_checker_holds_a_value_and_not_bytes_2"
-    ))
-    .0;
-    assert_eq!(errors, vec![stuck.to_string()]);
+fn a_cell_of_the_checker_is_read_as_its_bytes_through_a_view() {
+    // `retype` of a place of the checker's memory is the same place at
+    // another type, and a view at the type of the place reads its value;
+    // a view of its bytes reads the bytes of its value (`lang.md` 2.15).
+    let (errors, computed) = own(&lus_testkit::program!(
+        "a_cell_of_the_checker_is_read_as_its_bytes_through_a_view"
+    ));
+    assert_eq!(errors, Vec::<String>::new());
+    assert_eq!(value_of(&computed, "cast()"), "7");
+    let (errors, computed) = own(&lus_testkit::program!(
+        "a_cell_of_the_checker_is_read_as_its_bytes_through_a_view_2"
+    ));
+    assert_eq!(errors, Vec::<String>::new());
+    assert_eq!(value_of(&computed, "view()"), "7");
 }
 
 /// What `lang.md` 2.15 says of a result `constant U` anywhere but on the type
