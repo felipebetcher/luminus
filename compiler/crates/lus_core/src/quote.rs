@@ -1522,7 +1522,7 @@ fn literal_items<'r>(
     let Some(elem) = args.first() else {
         return Ok(None);
     };
-    if matches!(force_at(cx, *elem, rec)?, Value::TypeCon(of, _, ..) if of == content) {
+    if matches!(force_at(cx, *elem, rec)?, Value::TypeCon(of, ..) if of == content) {
         return Ok(None);
     }
     let mut items = Vec::new();

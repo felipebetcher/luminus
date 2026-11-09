@@ -886,7 +886,7 @@ pub(crate) fn lane_count<S: Terms>(
     lanes: &Value,
 ) -> Result<Option<u32>, Refusal> {
     let lanes = whnf(kernel, lanes)?;
-    let ValueKind::Ctor(ctor, _, ..) = lanes.kind() else {
+    let ValueKind::Ctor(ctor, ..) = lanes.kind() else {
         return Ok(None);
     };
     let at = kernel
@@ -922,7 +922,7 @@ fn scalar_rep<S: Terms>(kernel: &Kernel<'_, S>, ty: &Value, value: &Value) -> Op
         )),
         // A float is seen as the first bytes of its bits, four or eight.
         (Some(Declared::Float), [precision]) => {
-            let ValueKind::Ctor(ctor, _, ..) = precision.kind() else {
+            let ValueKind::Ctor(ctor, ..) = precision.kind() else {
                 return None;
             };
             let at = builtins
@@ -1054,7 +1054,7 @@ pub fn closed_laid<S: Terms>(
 ) -> Result<Option<Laid>, Refusal> {
     let ty = whnf(kernel, ty)?;
     let former = match ty.kind() {
-        ValueKind::TypeCon(id, _, ..) => Some(*id),
+        ValueKind::TypeCon(id, ..) => Some(*id),
         _ => None,
     };
     if let Some(id) = former {
@@ -1137,19 +1137,19 @@ fn lay<S: Terms>(
                 (Some(Declared::Integer), [sign, width]) => {
                     let (sign, width) = (whnf(kernel, sign)?, whnf(kernel, width)?);
                     let signed = match sign.kind() {
-                        ValueKind::Ctor(ctor, _, ..)
+                        ValueKind::Ctor(ctor, ..)
                             if Some(*ctor) == builtins.ctor(Known::FixedIntegersSignSigned) =>
                         {
                             true
                         }
-                        ValueKind::Ctor(ctor, _, ..)
+                        ValueKind::Ctor(ctor, ..)
                             if Some(*ctor) == builtins.ctor(Known::FixedIntegersSignUnsigned) =>
                         {
                             false
                         }
                         _ => return Ok(None),
                     };
-                    let ValueKind::Ctor(ctor, _, ..) = width.kind() else {
+                    let ValueKind::Ctor(ctor, ..) = width.kind() else {
                         return Ok(None);
                     };
                     let at = builtins
@@ -1164,7 +1164,7 @@ fn lay<S: Terms>(
                 // or eight at the alignment of its size.
                 (Some(Declared::Float), [precision]) => {
                     let precision = whnf(kernel, precision)?;
-                    let ValueKind::Ctor(ctor, _, ..) = precision.kind() else {
+                    let ValueKind::Ctor(ctor, ..) = precision.kind() else {
                         return Ok(None);
                     };
                     let at = builtins
@@ -1182,7 +1182,7 @@ fn lay<S: Terms>(
                 // targets (`lang.md` section 5).
                 (Some(Declared::Vector), [_, width, lanes]) => {
                     let width = whnf(kernel, width)?;
-                    let ValueKind::Ctor(ctor, _, ..) = width.kind() else {
+                    let ValueKind::Ctor(ctor, ..) = width.kind() else {
                         return Ok(None);
                     };
                     let at = builtins
@@ -1416,7 +1416,7 @@ pub(crate) fn built_alone<S: Terms>(
 /// field of it.
 fn holds_nothing<S: Terms>(kernel: &mut Kernel<'_, S>, types: &[Value]) -> Result<bool, Refusal> {
     for ty in types {
-        if let ValueKind::TypeCon(id, _, ..) = whnf(kernel, ty)?.kind()
+        if let ValueKind::TypeCon(id, ..) = whnf(kernel, ty)?.kind()
             && kernel
                 .signature
                 .type_con(*id)
@@ -1994,7 +1994,7 @@ fn unsigned<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool, Re
         .signature
         .builtins()
         .ctor(Known::FixedIntegersSignUnsigned);
-    Ok(matches!(sign.kind(), ValueKind::Ctor(ctor, _, ..) if Some(*ctor) == unsigned))
+    Ok(matches!(sign.kind(), ValueKind::Ctor(ctor, ..) if Some(*ctor) == unsigned))
 }
 
 /// The values that the field at `field` of the record whose fields are

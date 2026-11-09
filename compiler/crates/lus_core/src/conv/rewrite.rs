@@ -128,7 +128,7 @@ impl<'r> Conversion<'_, 'r> {
                 let literal = eval_at(self.cx, &Env::empty(), pattern, at.rec)?;
                 self.converts(at, &literal, &value)
             }
-            Term::Ctor(ctor, ..) => Ok(matches!(value, Value::Ctor(found, _, ..) if found == ctor)),
+            Term::Ctor(ctor, ..) => Ok(matches!(value, Value::Ctor(found, ..) if found == ctor)),
             Term::App(callee, args) => {
                 let callee = self.cx.store().term(callee).ok_or(CoreError::BadId)?;
                 let found: Vec<Value<'r>> = match (callee, &value) {

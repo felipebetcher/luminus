@@ -143,7 +143,7 @@ pub(crate) fn mentions<S: Terms>(
             Term::App(head, args) => {
                 let args = store.terms(args);
                 let erased = erased_args(kernel, &scope, head, args.len())?;
-                let builds = matches!(store.term(head), Some(Term::Ctor(_, ..)));
+                let builds = matches!(store.term(head), Some(Term::Ctor(..)));
                 todo.push((head, scope.clone()));
                 for (place, &arg) in args.iter().enumerate() {
                     if erased.get(place).copied().unwrap_or(false) {
@@ -258,8 +258,8 @@ pub(crate) fn mentions<S: Terms>(
                 }
             }
             // A type, a proof the checker decided, and what holds no term.
-            Term::TypeCon(_, ..)
-            | Term::Ctor(_, ..)
+            Term::TypeCon(..)
+            | Term::Ctor(..)
             | Term::Meta(_)
             | Term::MetaIn(..)
             | Term::Sort(..)
@@ -371,7 +371,7 @@ fn erased_args<S: Terms>(
 ) -> Result<Vec<bool>, Refusal> {
     let store = kernel.store;
     let telescope = match store.term(head) {
-        Some(Term::TypeCon(_, ..) | Term::Decided(_)) => return Ok(vec![true; count]),
+        Some(Term::TypeCon(..) | Term::Decided(_)) => return Ok(vec![true; count]),
         Some(Term::Global(id, ..)) => {
             let Some(decl) = kernel.signature.global(id).copied() else {
                 return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));

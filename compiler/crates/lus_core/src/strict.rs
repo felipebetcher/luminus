@@ -1384,8 +1384,8 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
                 }
                 // What is left is a type, a literal, a function, a constructor
                 // alone or a proof: the lazy evaluator's value is the value.
-                Term::Ctor(_, ..)
-                | Term::TypeCon(_, ..)
+                Term::Ctor(..)
+                | Term::TypeCon(..)
                 | Term::Meta(_)
                 | Term::MetaIn(..)
                 | Term::Sort(..)
@@ -2672,8 +2672,8 @@ fn free_reads<'r>(cx: &Cx<'r>, roots: Vec<(TermId, u32)>, depth: Lvl) -> Result<
                 Some(Term::Meta(meta)) => scope(meta, &mut found),
                 Some(
                     Term::Global(..)
-                    | Term::TypeCon(_, ..)
-                    | Term::Ctor(_, ..)
+                    | Term::TypeCon(..)
+                    | Term::Ctor(..)
                     | Term::Sort(..)
                     | Term::Nat(_)
                     | Term::Integer(..)
@@ -3160,8 +3160,8 @@ fn free_variables_by<'r>(
                 Some(Term::Meta(meta)) => scope(meta, &mut found),
                 Some(
                     Term::Global(..)
-                    | Term::TypeCon(_, ..)
-                    | Term::Ctor(_, ..)
+                    | Term::TypeCon(..)
+                    | Term::Ctor(..)
                     | Term::Sort(..)
                     | Term::Nat(_)
                     | Term::Integer(..)

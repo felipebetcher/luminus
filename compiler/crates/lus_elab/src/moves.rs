@@ -1096,7 +1096,7 @@ fn record_ctor<'r>(
         else {
             return Ok(None);
         };
-        let Value::TypeCon(type_con, _, ..) = ctx.force(cell)? else {
+        let Value::TypeCon(type_con, ..) = ctx.force(cell)? else {
             return Ok(None);
         };
         let visible = ctx.ctor_is_visible(type_con, ctor);
@@ -1126,7 +1126,7 @@ fn record_ctor<'r>(
                 }
                 current = ctx.eval_in(&env, last.ty)?;
             }
-            Value::TypeCon(type_con, _, ..) => {
+            Value::TypeCon(type_con, ..) => {
                 let Some(decl) = ctx.cx().signature().type_con(type_con) else {
                     return Ok(None);
                 };
@@ -1156,7 +1156,7 @@ fn not_visible<'r>(
     let shown = ctx.show(cell, &names);
     let place = address_text(ctx, at);
     let file = match ctx.force(cell) {
-        Ok(Value::TypeCon(type_con, _, ..)) => crate::tokens::module_file(ctx, type_con),
+        Ok(Value::TypeCon(type_con, ..)) => crate::tokens::module_file(ctx, type_con),
         _ => String::new(),
     };
     let binder = &made.binder;
@@ -1194,7 +1194,7 @@ pub fn field_outside<'r>(
     let names = ctx.names();
     let shown = ctx.show(cell, &names);
     let file = match ctx.force(cell) {
-        Ok(Value::TypeCon(type_con, _, ..)) => crate::tokens::module_file(ctx, type_con),
+        Ok(Value::TypeCon(type_con, ..)) => crate::tokens::module_file(ctx, type_con),
         _ => String::new(),
     };
     let name = ctx.text(field.sym).to_string();
@@ -1240,7 +1240,7 @@ fn content_variable<'r>(
     let Some(ty) = ctx.local_at(level).map(|local| local.ty) else {
         return Ok(None);
     };
-    let Value::TypeCon(type_con, _, ..) = ctx.force(&ty)? else {
+    let Value::TypeCon(type_con, ..) = ctx.force(&ty)? else {
         return Ok(None);
     };
     let Some(ctor) = crate::path::the_one_constructor(ctx, type_con) else {
@@ -2096,7 +2096,7 @@ fn at_cell_type<'r>(
 ) -> Elab<'r, Value<'r>> {
     let builtins = *ctx.cx().signature().builtins();
     Ok(match ctx.force(content)? {
-        Value::Ctor(id, _, ..) if Some(id) == builtins.ctor(Known::PreludeContentUninitialized) => {
+        Value::Ctor(id, ..) if Some(id) == builtins.ctor(Known::PreludeContentUninitialized) => {
             lus_core::make::ctor_value(ctx.cx(), id, ctx.cx().region().run(vec![*cell]))
         }
         Value::Ctor(id, args, ..)
@@ -2645,7 +2645,7 @@ fn refines_an_index<'r>(ctx: &mut Ctx<'_, 'r>, value: &Value<'r>) -> Elab<'r, bo
     let Some(ty) = crate::memory::type_of_value(ctx, value) else {
         return Ok(false);
     };
-    let Value::TypeCon(type_con, _, ..) = ctx.force(&ty)? else {
+    let Value::TypeCon(type_con, ..) = ctx.force(&ty)? else {
         return Ok(false);
     };
     let signature = ctx.cx().signature();
@@ -6069,7 +6069,7 @@ fn around_cell<'r>(
     // `append([], rest)` is `rest`.
     let tail = match folded_call(ctx, tail)? {
         Some((id, args)) if id == append => match args.as_slice() {
-            [_, left, right] if matches!(ctx.force(left)?, Value::Ctor(id, _, ..) if id == nil) => {
+            [_, left, right] if matches!(ctx.force(left)?, Value::Ctor(id, ..) if id == nil) => {
                 *right
             }
             _ => *tail,

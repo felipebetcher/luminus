@@ -190,7 +190,7 @@ fn in_place<'r>(
     };
     // A variant, or a record: a `type` whose constructors refine no index.
     let fits = match ctx.force(&cell)? {
-        Value::TypeCon(type_con, _, ..) => {
+        Value::TypeCon(type_con, ..) => {
             let ctors = ctx
                 .cx()
                 .signature()
@@ -560,7 +560,7 @@ fn walk<'r>(
         of,
     };
     let term = match ctx.force(&subject.ty)? {
-        Value::TypeCon(type_con, _, ..)
+        Value::TypeCon(type_con, ..)
             if ctx
                 .cx()
                 .signature()
@@ -3426,8 +3426,8 @@ impl<'r> Inline<'_, 'r> {
                 Term::MetaIn(meta, args)
             }
             Term::Global(..)
-            | Term::TypeCon(_, ..)
-            | Term::Ctor(_, ..)
+            | Term::TypeCon(..)
+            | Term::Ctor(..)
             | Term::Sort(..)
             | Term::Nat(_)
             | Term::Integer(..)
@@ -4682,9 +4682,7 @@ fn what_it_is<'r>(ty: &Value<'r>) -> &'static str {
         Value::Sort(..) => "`Type`",
         Value::Lam(_) => "a function",
         Value::Flex(_, _) => "a type the checker has not worked out yet",
-        Value::Ctor(_, _, ..) | Value::Nat(_) | Value::Integer(..) | Value::Str(_) => {
-            "no type at all"
-        }
+        Value::Ctor(..) | Value::Nat(_) | Value::Integer(..) | Value::Str(_) => "no type at all",
         _ => "not a type with constructors",
     }
 }

@@ -1039,8 +1039,8 @@ fn shift_from(b: &mut Builder, term: TermId, by: u32, cutoff: u32) -> TermId {
         }
         Term::Var(_)
         | Term::Global(..)
-        | Term::TypeCon(_, ..)
-        | Term::Ctor(_, ..)
+        | Term::TypeCon(..)
+        | Term::Ctor(..)
         | Term::Meta(_)
         | Term::Sort(..)
         | Term::Nat(_)

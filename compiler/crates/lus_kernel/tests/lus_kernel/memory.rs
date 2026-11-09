@@ -270,7 +270,7 @@ impl Arrays {
                     }
                     _ => return None,
                 },
-                ValueKind::Ctor(ctor, _, ..) if *ctor == self.nil => return Some(out),
+                ValueKind::Ctor(ctor, ..) if *ctor == self.nil => return Some(out),
                 _ => return None,
             };
             at = next;

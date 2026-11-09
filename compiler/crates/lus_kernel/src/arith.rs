@@ -1750,12 +1750,12 @@ fn read_proposition<S: Terms>(
                 [of, a, b] => {
                     let of = whnf(kernel, of)?;
                     match of.kind() {
-                        ValueKind::TypeCon(nat, _, ..)
+                        ValueKind::TypeCon(nat, ..)
                             if Some(*nat) == builtins.type_con(Known::PreludeNatural) =>
                         {
                             Some(Prop::Eq(a.clone(), b.clone()))
                         }
-                        ValueKind::TypeCon(int, _, ..)
+                        ValueKind::TypeCon(int, ..)
                             if Some(*int) == builtins.type_con(Known::PreludeInteger) =>
                         {
                             Some(Prop::IntEq(a.clone(), b.clone()))

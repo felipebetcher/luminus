@@ -1038,7 +1038,7 @@ pub(crate) fn host_of_state<'r>(
     let before = match trace.call() {
         Some((called, [_, front, rest]))
             if called == append
-                && matches!(ctx.force(front)?, Value::Ctor(id, _, ..) if id == nil) =>
+                && matches!(ctx.force(front)?, Value::Ctor(id, ..) if id == nil) =>
         {
             *rest
         }
@@ -1446,7 +1446,7 @@ impl<'r> Former<'r> {
                 .extend(ctx.cx().region(), asked.iter().take(arg).cloned());
             let binder_ty = ctx.eval_in(&env, binder.ty)?;
             match ctx.force(&binder_ty)? {
-                Value::TypeCon(id, _, ..) if id == content || host => open.push((
+                Value::TypeCon(id, ..) if id == content || host => open.push((
                     Open {
                         arg,
                         name: binder.name,

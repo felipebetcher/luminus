@@ -8641,7 +8641,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
                     },
                 }
             }
-            Term::Integer(..) | Term::Str(_) | Term::Global(..) | Term::Ctor(_, ..) => true,
+            Term::Integer(..) | Term::Str(_) | Term::Global(..) | Term::Ctor(..) => true,
             Term::Const(..) => true,
             Term::Proj(base, _, _) => {
                 self.computes_nothing(seen, held, keys, base, depth, rec + 1)?

@@ -258,7 +258,7 @@ fn takes_host_at_start<'r>(ctx: &Ctx<'_, 'r>, locals: &[SignatureLocal<'r>]) -> 
     if global != host {
         return Ok(false);
     }
-    Ok(matches!(ctx.force(done)?, Value::Ctor(ctor, _, ..) if ctor == nil))
+    Ok(matches!(ctx.force(done)?, Value::Ctor(ctor, ..) if ctor == nil))
 }
 
 /// The body of `main`, with a token of the first thread in scope from its

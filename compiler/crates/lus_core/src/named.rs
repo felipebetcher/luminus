@@ -160,7 +160,7 @@ fn is_content<'r>(
     content: TypeConId,
     depth: u32,
 ) -> Result<bool, CoreError> {
-    Ok(matches!(force_at(cx, *of, depth)?, Value::TypeCon(id, _, ..) if id == content))
+    Ok(matches!(force_at(cx, *of, depth)?, Value::TypeCon(id, ..) if id == content))
 }
 
 /// The list `list`, each element named at `elem`.

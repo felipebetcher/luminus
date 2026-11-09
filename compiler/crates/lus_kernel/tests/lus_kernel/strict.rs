@@ -438,7 +438,7 @@ fn word(number: u64) -> Value {
 
 fn ctor_of(value: &Value) -> Option<CtorId> {
     match value.kind() {
-        ValueKind::Ctor(id, _, ..) => Some(*id),
+        ValueKind::Ctor(id, ..) => Some(*id),
         _ => None,
     }
 }
@@ -589,7 +589,7 @@ fn length(value: &Value, list: &Rounds) -> Option<u64> {
     loop {
         let next = match at.kind() {
             ValueKind::Ctor(ctor, args, ..) if *ctor == list.more => args.first().cloned()?,
-            ValueKind::Ctor(ctor, _, ..) if *ctor == list.done => return Some(count),
+            ValueKind::Ctor(ctor, ..) if *ctor == list.done => return Some(count),
             _ => return None,
         };
         count += 1;

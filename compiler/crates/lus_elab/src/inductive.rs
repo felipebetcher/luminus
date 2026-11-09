@@ -768,12 +768,10 @@ fn fixed_by_indices<'r>(ctx: &Ctx<'_, 'r>, arg: TermId, ix: u32, rec: u32) -> bo
     let store = ctx.cx().store();
     match store.term(arg) {
         Some(Term::Var(found)) => found.0 == ix,
-        Some(Term::App(head, given)) if matches!(store.term(head), Some(Term::Ctor(_, ..))) => {
-            store
-                .terms(given)
-                .iter()
-                .any(|one| fixed_by_indices(ctx, *one, ix, rec.saturating_add(1)))
-        }
+        Some(Term::App(head, given)) if matches!(store.term(head), Some(Term::Ctor(..))) => store
+            .terms(given)
+            .iter()
+            .any(|one| fixed_by_indices(ctx, *one, ix, rec.saturating_add(1))),
         _ => false,
     }
 }

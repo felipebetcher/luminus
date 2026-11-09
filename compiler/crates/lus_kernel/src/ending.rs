@@ -255,8 +255,8 @@ pub(crate) fn parts_into<S: Terms>(
         }
         Term::Var(_)
         | Term::Global(..)
-        | Term::TypeCon(_, ..)
-        | Term::Ctor(_, ..)
+        | Term::TypeCon(..)
+        | Term::Ctor(..)
         | Term::Meta(_)
         | Term::MetaIn(..)
         | Term::Sort(..)
@@ -561,7 +561,7 @@ fn facts_of<S: Terms>(store: &S, signature: &Signature, body: TermId) -> Option<
         // The parts that are records held as this one is.
         let mut inner: Vec<TermId> = Vec::new();
         match term {
-            Term::App(head, args) if matches!(store.term(head), Some(Term::Ctor(_, ..))) => {
+            Term::App(head, args) if matches!(store.term(head), Some(Term::Ctor(..))) => {
                 let args = store.terms(args);
                 if held {
                     inner.extend(args.iter().copied().filter(|&arg| is_record(store, arg)));
@@ -622,7 +622,7 @@ fn facts_of<S: Terms>(store: &S, signature: &Signature, body: TermId) -> Option<
 /// a tuple.
 pub(crate) fn is_record<S: Terms>(store: &S, term: TermId) -> bool {
     match store.term(term) {
-        Some(Term::App(head, _)) => matches!(store.term(head), Some(Term::Ctor(_, ..))),
+        Some(Term::App(head, _)) => matches!(store.term(head), Some(Term::Ctor(..))),
         Some(Term::Tuple(..)) => true,
         _ => false,
     }
@@ -887,7 +887,7 @@ fn check_holds<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Result<(), Ref
 /// `crate::ending::facts_of`, `crate::typing::app_type`.
 pub(crate) fn forms_a_type<S: Terms>(store: &S, signature: &Signature, head: TermId) -> bool {
     match store.term(head) {
-        Some(Term::TypeCon(_, ..)) => true,
+        Some(Term::TypeCon(..)) => true,
         Some(Term::Global(id, ..)) => {
             let Some(mut at) = signature.global(id).map(|decl| decl.ty) else {
                 return false;

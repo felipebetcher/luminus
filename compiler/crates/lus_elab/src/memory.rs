@@ -1563,7 +1563,7 @@ pub(crate) fn is_uninit<'r>(ctx: &Ctx<'_, 'r>, content: &Value<'r>) -> Elab<'r, 
         .signature()
         .builtins()
         .ctor(Known::PreludeContentUninitialized);
-    Ok(matches!(ctx.force(content)?, Value::Ctor(id, _, ..) if Some(id) == uninit))
+    Ok(matches!(ctx.force(content)?, Value::Ctor(id, ..) if Some(id) == uninit))
 }
 
 /// What a full content holds: `v` of `.Initialized(v)`.
@@ -2025,7 +2025,7 @@ fn branch_constructor<'r>(
     ctx: &mut Ctx<'_, 'r>,
     variant: &Value<'r>,
 ) -> Elab<'r, Option<lus_term::ids::CtorId>> {
-    let (Some(eq), Value::TypeCon(of, _, ..)) = (
+    let (Some(eq), Value::TypeCon(of, ..)) = (
         ctx.cx()
             .signature()
             .builtins()
@@ -2054,7 +2054,7 @@ fn branch_constructor<'r>(
         if id != eq {
             continue;
         }
-        let Value::Ctor(ctor, _, ..) = ctx.force(right)? else {
+        let Value::Ctor(ctor, ..) = ctx.force(right)? else {
             continue;
         };
         let of_variant = ctx
@@ -2260,7 +2260,7 @@ fn through_shell<'r>(
                 // (`lang.md` 2.2, 5).
                 Some(lus_core::layout::Laid::Niche(records, ..)) => {
                     let former = match ctx.force(cell)? {
-                        Value::TypeCon(id, _, ..) => {
+                        Value::TypeCon(id, ..) => {
                             ctx.cx().signature().type_con(id).map(|decl| decl.name)
                         }
                         _ => None,
@@ -3044,7 +3044,7 @@ fn filled_proof<'r>(
 /// Whether a type is `Full(content)` of the prelude.
 pub(crate) fn is_full<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, bool> {
     let full = ctx.cx().signature().builtins().type_con(Known::PreludeFull);
-    Ok(matches!(ctx.force(ty)?, Value::TypeCon(id, _, ..) if Some(id) == full))
+    Ok(matches!(ctx.force(ty)?, Value::TypeCon(id, ..) if Some(id) == full))
 }
 
 /// Decides the `Full` proof of each call of the source that left it out and
@@ -3522,7 +3522,7 @@ fn side_not_full_by_case<'r>(
             under = under.push(ctx.cx().region(), Value::var(Lvl(depth.saturating_add(at))));
         }
         let there = ctx.eval_in(&under, branch.body)?;
-        if matches!(ctx.force(&there)?, Value::Ctor(found, _, ..) if found == init) {
+        if matches!(ctx.force(&there)?, Value::Ctor(found, ..) if found == init) {
             continue;
         }
         // A field of the case is no local here: the content that names one
@@ -3875,7 +3875,7 @@ fn knowing<'r>(
         .builtins()
         .type_con(Known::PreludeEqual);
     let refl = match ctx.force(&ty)? {
-        Value::TypeCon(id, _, ..) if Some(id) == eq => {
+        Value::TypeCon(id, ..) if Some(id) == eq => {
             ctx.cx()
                 .signature()
                 .type_con(id)
@@ -5913,8 +5913,7 @@ pub fn same_by_proof<'r>(
         return Ok(Rest4::Yes);
     }
     // Two constructors are never the same value: `.Uninitialized` is no `.Initialized`.
-    if let (Value::Ctor(one, _, ..), Value::Ctor(other, _, ..)) =
-        (ctx.force(asked)?, ctx.force(held)?)
+    if let (Value::Ctor(one, ..), Value::Ctor(other, ..)) = (ctx.force(asked)?, ctx.force(held)?)
         && one != other
     {
         return Ok(Rest4::Differs);
@@ -7032,7 +7031,7 @@ fn stated_view<'r>(
         // A token that states the content, or a token at the full type,
         // which an empty cell was taken to: its access, or the shell its cut
         // left.
-        let full = matches!(ctx.force(&args[2])?, Value::Ctor(id, _, ..) if id == init);
+        let full = matches!(ctx.force(&args[2])?, Value::Ctor(id, ..) if id == init);
         if !full && is_some_type(ctx, &args[0])? {
             continue;
         }

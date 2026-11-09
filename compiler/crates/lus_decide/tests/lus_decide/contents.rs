@@ -1668,7 +1668,7 @@ fn get_after_set_at_another_index_reads_the_item() {
     // the value.
     let shown = fx.show(&normal.term);
     assert!(
-        matches!(normal.term, Value::Ctor(id, _, ..) if id == w.init) && shown.starts_with("nth("),
+        matches!(normal.term, Value::Ctor(id, ..) if id == w.init) && shown.starts_with("nth("),
         "{shown}"
     );
     fx.steps_typed(&normal);

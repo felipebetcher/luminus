@@ -357,7 +357,7 @@ fn walk_in(
     let holds = |id| holds_at(info, id, fields);
     let record = |part: TermId| is_record(store, part);
     match node {
-        Term::App(head, args) if matches!(store.term(head), Some(Term::Ctor(_, ..))) => {
+        Term::App(head, args) if matches!(store.term(head), Some(Term::Ctor(..))) => {
             let ctor = match store.term(head) {
                 Some(Term::Ctor(ctor, ..)) => Some(ctor),
                 _ => None,
@@ -477,7 +477,7 @@ fn walk_in(
 /// a tuple.
 fn is_record(store: &TermStore, term: TermId) -> bool {
     match store.term(term) {
-        Some(Term::App(head, _)) => matches!(store.term(head), Some(Term::Ctor(_, ..))),
+        Some(Term::App(head, _)) => matches!(store.term(head), Some(Term::Ctor(..))),
         Some(Term::Tuple(..)) => true,
         _ => false,
     }
@@ -887,7 +887,7 @@ fn open_types<'r>(
 /// [`term_may_not_end_at`].
 pub fn forms_a_type(store: &TermStore, signature: &Signature, head: TermId) -> bool {
     match store.term(head) {
-        Some(Term::TypeCon(_, ..)) => true,
+        Some(Term::TypeCon(..)) => true,
         Some(Term::Global(id, ..)) => {
             let Some(mut at) = signature.global(id).map(|decl| decl.ty) else {
                 return false;

@@ -185,7 +185,7 @@ fn is_host_at_start<S: Terms>(
         return Ok(false);
     };
     let done = whnf(kernel, done)?;
-    Ok(matches!(done.kind(), ValueKind::Ctor(ctor, _, ..) if *ctor == nil))
+    Ok(matches!(done.kind(), ValueKind::Ctor(ctor, ..) if *ctor == nil))
 }
 
 /// The bindings at the start of `main` in the global `id` that bind a token
@@ -428,7 +428,7 @@ pub fn dies_in_static<S: Terms>(
         return Ok(false);
     };
     let content = whnf(kernel, &content)?;
-    if let ValueKind::Ctor(ctor, _, ..) = content.kind()
+    if let ValueKind::Ctor(ctor, ..) = content.kind()
         && Some(*ctor) == builtins.ctor(Known::PreludeContentUninitialized)
     {
         return Ok(false);

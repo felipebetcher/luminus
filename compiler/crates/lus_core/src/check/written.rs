@@ -243,7 +243,7 @@ impl<'r> Walk<'_, 'r> {
                         let decl = self.cx.signature().global(id).ok_or(CoreError::BadId)?;
                         let ty = crate::eval::eval(self.cx, &crate::value::Env::empty(), decl.ty)?;
                         match crate::eval::force(self.cx, ty)? {
-                            Value::TypeCon(id, _, ..) => Some(Of::Former(id)),
+                            Value::TypeCon(id, ..) => Some(Of::Former(id)),
                             _ => None,
                         }
                     }
@@ -455,7 +455,7 @@ impl<'r> Walk<'_, 'r> {
         };
         Ok(match crate::eval::force(self.cx, ty)? {
             Value::Sort(level, _) => Some(Of::Sort(level)),
-            Value::TypeCon(id, _, ..) => Some(Of::Former(id)),
+            Value::TypeCon(id, ..) => Some(Of::Former(id)),
             _ => None,
         })
     }

@@ -3524,7 +3524,7 @@ pub fn gives_a_new_value<'r>(
             return gives_a_new_value(cx, &env.push(cx.region(), bound), data.body, next);
         }
         Term::Tuple(_, fields) => return any(cx.store.terms(fields), env),
-        Term::App(fun, args) if matches!(cx.store.term(fun), Some(Term::Ctor(_, ..))) => {
+        Term::App(fun, args) if matches!(cx.store.term(fun), Some(Term::Ctor(..))) => {
             return any(cx.store.terms(args), env);
         }
         Term::Match(id) => {
@@ -3571,10 +3571,7 @@ fn call_gives_a_new_value<'r>(
     // A call through a variable, or a field of one, is read by the type of
     // its callee, whatever the signature holds.
     if let Some(Term::App(fun, _)) = cx.store.term(value)
-        && !matches!(
-            cx.store.term(fun),
-            Some(Term::Global(..) | Term::Ctor(_, ..))
-        )
+        && !matches!(cx.store.term(fun), Some(Term::Global(..) | Term::Ctor(..)))
     {
         let callee = eval_at(cx, env, fun, depth)?;
         let callee = force_at(cx, callee, depth)?;
@@ -3595,7 +3592,7 @@ fn call_gives_a_new_value<'r>(
     };
     let called = match cx.store.term(fun).ok_or(CoreError::BadId)? {
         Term::Global(id, ..) => Some(id),
-        Term::Ctor(_, ..) => return Ok(false),
+        Term::Ctor(..) => return Ok(false),
         // A field of an instance is the definition the instance holds
         // there (`lang.md` 4.7).
         _ => {

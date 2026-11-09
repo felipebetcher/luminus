@@ -375,7 +375,7 @@ fn finds<'r>(
         .signature()
         .builtins()
         .type_con(lus_term::library::Known::PreludeUnit);
-    if let Value::TypeCon(found, _, ..) = ctx.force(ty)?
+    if let Value::TypeCon(found, ..) = ctx.force(ty)?
         && Some(found) == unit
     {
         return Ok(true);
@@ -452,7 +452,7 @@ pub fn states_a_fact<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>, rec: u32) -> Elab<'r
             .is_some_and(|binders| binders.iter().any(|binder| !ends_in_sort(ctx, binder.ty)))
     };
     Ok(match ctx.force(ty)? {
-        Value::TypeCon(id, _, ..) => ctx.cx().signature().type_con(id).is_some_and(|decl| {
+        Value::TypeCon(id, ..) => ctx.cx().signature().type_con(id).is_some_and(|decl| {
             decl.ctors.is_empty()
                 || takes_a_value(decl.own_params)
                 || takes_a_value(decl.own_indices)
@@ -547,8 +547,8 @@ pub(crate) fn is_former<'r>(ctx: &Ctx<'_, 'r>, global: lus_term::ids::GlobalId, 
         body = inner;
     }
     match store.term(body) {
-        Some(Term::TypeCon(_, ..)) => true,
-        Some(Term::App(head, _)) => matches!(store.term(head), Some(Term::TypeCon(_, ..))),
+        Some(Term::TypeCon(..)) => true,
+        Some(Term::App(head, _)) => matches!(store.term(head), Some(Term::TypeCon(..))),
         Some(Term::Global(other, ..)) => is_former(ctx, other, rec.saturating_add(1)),
         _ => false,
     }

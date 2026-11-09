@@ -1408,14 +1408,14 @@ impl<'a> Printer<'a> {
             Some(
                 Term::Nat(_)
                 | Term::Integer(..)
-                | Term::Ctor(_, ..)
+                | Term::Ctor(..)
                 | Term::Meta(_)
                 | Term::MetaIn(..)
                 | Term::Decided(_),
             ) => true,
             Some(Term::App(fun, _)) => matches!(
                 self.store.term(fun),
-                Some(Term::Ctor(_, ..) | Term::Decided(_) | Term::Meta(_) | Term::MetaIn(..))
+                Some(Term::Ctor(..) | Term::Decided(_) | Term::Meta(_) | Term::MetaIn(..))
             ),
             _ => false,
         }
@@ -1520,7 +1520,7 @@ impl<'a> Printer<'a> {
         // parameters keeps its empty parentheses (`lang.md` 2.3).
         let bare = matches!(
             self.store.term(fun),
-            Some(Term::Ctor(_, ..) | Term::TypeCon(_, ..))
+            Some(Term::Ctor(..) | Term::TypeCon(..))
         );
         if written.is_empty() && (bare || left > 0) {
             return;
@@ -1634,7 +1634,7 @@ impl<'a> Printer<'a> {
     fn write_left_out(&self, fun: TermId, slots: &[Slot], shown: &mut [Shown]) {
         if matches!(
             self.store.term(fun),
-            Some(Term::Ctor(_, ..) | Term::TypeCon(_, ..))
+            Some(Term::Ctor(..) | Term::TypeCon(..))
         ) {
             return;
         }

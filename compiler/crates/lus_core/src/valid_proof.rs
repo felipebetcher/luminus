@@ -950,7 +950,7 @@ impl<'r> Build<'_, 'r> {
         }
         let forced = self.force(&current, Unfolding::Yes)?;
         match &forced {
-            Value::TypeCon(id, _, ..) if *id == self.names.unit_type => Ok(Some(
+            Value::TypeCon(id, ..) if *id == self.names.unit_type => Ok(Some(
                 self.mention(crate::make::Head::Ctor(self.names.unit), Vec::new())?,
             )),
             Value::TypeCon(id, args, ..) if *id == self.names.eq => match args.as_ref() {
@@ -1005,7 +1005,7 @@ impl<'r> Build<'_, 'r> {
         if let Some(proof) = self.exact(left, right)? {
             return Ok(Some(proof));
         }
-        if let Value::TypeCon(id, _, ..) = self.force(of, Unfolding::Yes)?
+        if let Value::TypeCon(id, ..) = self.force(of, Unfolding::Yes)?
             && id == self.names.nat
         {
             // A size that computes is asked as its number: 3.1 reads no layout.
@@ -1331,7 +1331,7 @@ impl<'r> Build<'_, 'r> {
         let one = self.force(one, Unfolding::No)?;
         let other = self.force(other, Unfolding::No)?;
         Ok(match (&one, &other) {
-            (Value::TypeCon(a, _, ..), Value::TypeCon(b, _, ..)) => a == b,
+            (Value::TypeCon(a, ..), Value::TypeCon(b, ..)) => a == b,
             _ => matches!((one.call(), other.call()), (Some((a, _)), Some((b, _))) if a == b),
         })
     }

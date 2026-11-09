@@ -1074,7 +1074,7 @@ fn sides<'r>(
 > {
     let mut left_now = written(cx, *left, rec)?;
     let mut right_now = written(cx, *right, rec)?;
-    if let Value::TypeCon(id, _, ..) = ty
+    if let Value::TypeCon(id, ..) = ty
         && (left_now.is_none() || right_now.is_none())
         && let Some((only, _)) = crate::class::only_constructor(cx, *id)?
     {
@@ -1118,7 +1118,7 @@ enum Former {
 
 fn former<'r>(cx: &Cx<'r>, value: Value<'r>, rec: u32) -> Result<Option<Former>, CoreError> {
     Ok(match force_at(cx, value, rec)? {
-        Value::TypeCon(id, _, ..) => Some(Former::Type(id)),
+        Value::TypeCon(id, ..) => Some(Former::Type(id)),
         Value::Pi(..) => Some(Former::Function),
         Value::Sort(..) => Some(Former::Sort),
         Value::TupleTy(..) => Some(Former::Tuple),

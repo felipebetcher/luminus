@@ -939,7 +939,7 @@ fn calls_tracked<'r>(
         }
         // A constructor builds a value, and a `loop` and a local function
         // run.
-        Some(Term::Ctor(_, ..) | Term::Fix(_)) => return Ok(false),
+        Some(Term::Ctor(..) | Term::Fix(_)) => return Ok(false),
         _ => {
             let mut locals = scope.locals().clone();
             type_of_at(cx, levels, &mut locals, fun, 0)?
@@ -1194,7 +1194,7 @@ pub fn runtime_position_check<'r>(
         Term::Nat(_)
         | Term::Sort(..)
         | Term::Pi(..)
-        | Term::TypeCon(_, ..)
+        | Term::TypeCon(..)
         | Term::TupleTy(..)
         | Term::Decided(_) => Err(internal(
             origin,

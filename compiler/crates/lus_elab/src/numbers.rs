@@ -372,7 +372,7 @@ pub fn number_arguments<'r>(
 fn closed_no_machine<'r>(ctx: &mut Ctx<'_, 'r>, ty: TermId) -> Elab<'r, bool> {
     match ctx.cx().store().term(ty) {
         Some(Term::Sort(..)) => Ok(true),
-        Some(Term::Global(..) | Term::TypeCon(_, ..)) => {
+        Some(Term::Global(..) | Term::TypeCon(..)) => {
             let value = ctx.eval_in(&lus_core::value::Env::empty(), ty)?;
             Ok(number_of(ctx, &value)?.is_some())
         }
@@ -797,10 +797,10 @@ fn number_type<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId, number: Number) -> Elab<'r, 
 pub(crate) fn number_of<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<Number>> {
     let builtins = *ctx.cx().signature().builtins();
     Ok(match ctx.force(ty)? {
-        Value::TypeCon(id, _, ..) if builtins.type_con(Known::PreludeNatural) == Some(id) => {
+        Value::TypeCon(id, ..) if builtins.type_con(Known::PreludeNatural) == Some(id) => {
             Some(Number::Nat)
         }
-        Value::TypeCon(id, _, ..) if builtins.type_con(Known::PreludeInteger) == Some(id) => {
+        Value::TypeCon(id, ..) if builtins.type_con(Known::PreludeInteger) == Some(id) => {
             Some(Number::Int)
         }
         _ => None,
@@ -1424,7 +1424,7 @@ pub(crate) fn of_the_machine<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<
 /// Whether a type is `Part` of `memory.lus`.
 pub(crate) fn is_part<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>) -> bool {
     let part = ctx.cx().signature().builtins().type_con(Known::MemoryPart);
-    matches!(ty, Value::TypeCon(id, _, ..) if part == Some(*id))
+    matches!(ty, Value::TypeCon(id, ..) if part == Some(*id))
 }
 
 /// The precision of a float type, when the type is one.

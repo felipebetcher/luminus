@@ -196,14 +196,14 @@ fn typed<'r>(
     match forced {
         // A negative literal is an `Integer` or a value of a signed type, so
         // one where a `Natural` is expected is a value of another type.
-        Value::TypeCon(id, _, ..)
+        Value::TypeCon(id, ..)
             if builtins.type_con(Known::PreludeNatural) == Some(id) && !negative =>
         {
             Ok(nat_term(ctx, number, origin))
         }
         // Every integer has one spelling: `.NonNegative(n)`, and `.Negative(n - 1)`
         // for `-n`. Minus zero is zero.
-        Value::TypeCon(id, _, ..) if builtins.type_con(Known::PreludeInteger) == Some(id) => {
+        Value::TypeCon(id, ..) if builtins.type_con(Known::PreludeInteger) == Some(id) => {
             let (Some(non_neg), Some(neg)) = (
                 builtins.ctor(Known::PreludeIntegerNonNegative),
                 builtins.ctor(Known::PreludeIntegerNegative),
@@ -472,7 +472,7 @@ fn by_case<'r>(
         .local_at(level)
         .map(|local| local.ty)
         .ok_or(ElabError::Core(CoreError::BadId))?;
-    let Value::TypeCon(type_con, _, ..) = ctx.force(&ty)? else {
+    let Value::TypeCon(type_con, ..) = ctx.force(&ty)? else {
         return Err(ElabError::Core(CoreError::Malformed));
     };
     let ctors = ctx

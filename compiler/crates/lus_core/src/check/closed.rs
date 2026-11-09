@@ -339,7 +339,7 @@ fn mentions<'r>(cx: &Cx<'r>, term: TermId) -> Result<(Vec<GlobalId>, bool), Core
         // may not end reduces, and a projection of that field stops at it
         // (`lang.md` 2.8).
         let held = |child: TermId| match node {
-            Term::App(head, args) if matches!(store.term(head), Some(Term::Ctor(_, ..))) => {
+            Term::App(head, args) if matches!(store.term(head), Some(Term::Ctor(..))) => {
                 store.terms(args).contains(&child)
                     && matches!(store.term(child), Some(Term::Global(..)))
             }
@@ -791,8 +791,8 @@ impl<'r> Walk<'_, 'r> {
                     ..Info::leaf(true)
                 })
             }
-            Term::TypeCon(_, ..)
-            | Term::Ctor(_, ..)
+            Term::TypeCon(..)
+            | Term::Ctor(..)
             | Term::Meta(_)
             | Term::MetaIn(..)
             | Term::Sort(..)
@@ -1009,7 +1009,7 @@ impl<'r> Walk<'_, 'r> {
         }
         let terms = self.cx.store().terms(args).to_vec();
         let node = self.cx.store().term(fun).ok_or(CoreError::BadId)?;
-        if let Term::TypeCon(_, ..) = node {
+        if let Term::TypeCon(..) = node {
             return Ok(Info::leaf(true));
         }
         let head_ty = type_of_at(self.cx, self.levels, &mut self.locals, fun, rec)?;
@@ -1031,7 +1031,7 @@ impl<'r> Walk<'_, 'r> {
         // A constructor's parameters are erased, and its type takes them
         // before its fields; `callee_binders` counts the type's parameters as
         // binders of the constructor's type, so the classes line up.
-        let is_ctor = matches!(node, Term::Ctor(_, ..));
+        let is_ctor = matches!(node, Term::Ctor(..));
         let result_zero = self.result_is_zero(&head_ty, &values, rec)?;
         let mut parts = Vec::new();
         if !is_ctor {

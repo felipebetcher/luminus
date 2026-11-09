@@ -1721,7 +1721,7 @@ fn succ_of_a_sum_with_an_unknown_is_one_step_and_not_a_million() {
             .unwrap_or(Value::integer(IntegerType::U64, 0)),
     ));
     assert!(
-        matches!(&inner, Value::Ctor(id, _, ..) if *id == binary.succ),
+        matches!(&inner, Value::Ctor(id, ..) if *id == binary.succ),
         "{inner:?}"
     );
 }
@@ -1786,7 +1786,7 @@ fn a_list_literal_is_the_list_of_the_prelude() {
         inner.get(1).and_then(Value::as_integer),
         Some((IntegerType::U64, 2))
     ));
-    assert!(matches!(inner.get(2), Some(Value::Ctor(id, _, ..)) if *id == m.nil));
+    assert!(matches!(inner.get(2), Some(Value::Ctor(id, ..)) if *id == m.nil));
 }
 
 #[test]
@@ -2012,7 +2012,7 @@ fn add_exact_computes_up_to_the_largest_word_and_no_further() {
         vec![Some(4096), Some(0), Some(u64::MAX), Some(u64::MAX)]
     );
     assert!(stuck_at(&values[4], add), "{:?}", values[4]);
-    assert!(matches!(values[5], Value::Ctor(id, _, ..) if id == refl));
+    assert!(matches!(values[5], Value::Ctor(id, ..) if id == refl));
 }
 
 #[test]
@@ -2096,12 +2096,8 @@ fn eq_decides_and_an_equality_holds_by_refl() {
     let found: Vec<Option<(CtorId, bool)>> = values
         .iter()
         .map(|value| {
-            ctor_of(value).map(|(id, proof)| {
-                (
-                    id,
-                    matches!(proof, Value::Ctor(made, _, ..) if made == refl),
-                )
-            })
+            ctor_of(value)
+                .map(|(id, proof)| (id, matches!(proof, Value::Ctor(made, ..) if made == refl)))
         })
         .collect();
     assert_eq!(

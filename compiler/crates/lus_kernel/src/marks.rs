@@ -1120,12 +1120,12 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
                 | Term::Global(..)
                 | Term::Tuple(..)
                 | Term::Decided(_)
-                | Term::Ctor(_, ..)
+                | Term::Ctor(..)
                 | Term::Nat(_)
                 | Term::Integer(..)
                 | Term::Str(_),
             ) => true,
-            Some(Term::App(head, _)) if matches!(store.term(head), Some(Term::Ctor(_, ..))) => true,
+            Some(Term::App(head, _)) if matches!(store.term(head), Some(Term::Ctor(..))) => true,
             _ => return self.count(scope, term, scale),
         };
         if scale == Class::Zero || value {
@@ -1248,12 +1248,12 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
             }
             Term::Meta(_) | Term::MetaIn(..) => Err(self.refuse(at, Why::Meta)),
             // Types are erased (`lang.md` 1.3), and so is a proof.
-            Term::TypeCon(_, ..)
+            Term::TypeCon(..)
             | Term::Sort(..)
             | Term::Pi(..)
             | Term::TupleTy(..)
             | Term::Decided(_)
-            | Term::Ctor(_, ..)
+            | Term::Ctor(..)
             | Term::Nat(_)
             | Term::Integer(..)
             | Term::Str(_) => Ok(Flow::empty()),
@@ -1336,7 +1336,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
                 let built = matches!(store.term(data.value), Some(Term::Tuple(..)))
                     || matches!(
                         store.term(data.value),
-                        Some(Term::App(head, _)) if matches!(store.term(head), Some(Term::Ctor(_, ..)))
+                        Some(Term::App(head, _)) if matches!(store.term(head), Some(Term::Ctor(..)))
                     );
                 let value_scale = match class == Class::Tracked && built {
                     true => times(scale, Class::Tracked),
@@ -1479,7 +1479,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
                 let fix_at = self.origin(fun);
                 return self.count_loop(scope, id, &args, scale, fix_at);
             }
-            Some(Term::TypeCon(_, ..) | Term::Decided(_)) => return Ok(Flow::empty()),
+            Some(Term::TypeCon(..) | Term::Decided(_)) => return Ok(Flow::empty()),
             Some(Term::Ctor(ctor, ..)) => self.ctor_classes(scope, ctor, &args, scale, at)?,
             _ => {
                 let (telescope, kind) = self.head_function(scope, fun, at)?;

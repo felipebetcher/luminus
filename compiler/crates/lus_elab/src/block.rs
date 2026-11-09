@@ -2183,7 +2183,7 @@ pub(crate) fn exited_end<'r>(
     else {
         return Ok(None);
     };
-    let bare = matches!(ctx.force(ty)?, Value::TypeCon(id, _, ..) if id == exited);
+    let bare = matches!(ctx.force(ty)?, Value::TypeCon(id, ..) if id == exited);
     let depth = ctx.depth();
     // The calls bound in front of the value run first.
     let store = ctx.cx().store();
@@ -2272,7 +2272,7 @@ fn exited_inside<'r>(
         Some(Term::Var(ix)) => {
             return Ok(is_exited_var(ctx, ix, (exited, lets))?.then_some(term));
         }
-        Some(Term::App(fun, args)) if matches!(store.term(fun), Some(Term::Ctor(_, ..))) => args,
+        Some(Term::App(fun, args)) if matches!(store.term(fun), Some(Term::Ctor(..))) => args,
         Some(Term::Tuple(_, fields)) => fields,
         _ => return Ok(None),
     };
@@ -2312,7 +2312,7 @@ fn is_exited_var<'r>(
         if local.level.0 as usize == level
             && matches!(local.kind, LocalKind::Bound | LocalKind::Defined(_))
         {
-            return Ok(matches!(ctx.force(&local.ty)?, Value::TypeCon(id, _, ..) if id == exited));
+            return Ok(matches!(ctx.force(&local.ty)?, Value::TypeCon(id, ..) if id == exited));
         }
         if (local.level.0 as usize) < level {
             break;

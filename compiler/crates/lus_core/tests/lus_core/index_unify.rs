@@ -206,7 +206,7 @@ fn a_variable_against_a_value_that_does_not_mention_it_is_defined() {
     // The definition is in force at once, so the variable forces to `successor(n)`.
     let forced = ok(force(&f.cx, Value::var(Lvl(1))));
     assert!(
-        matches!(forced, Value::Ctor(id, _, ..) if id == f.succ),
+        matches!(forced, Value::Ctor(id, ..) if id == f.succ),
         "found {forced:?}"
     );
 }
@@ -563,11 +563,11 @@ fn the_fields_of_a_constructor_pair_are_the_equations_that_answer() {
     };
     // `successor(zero) = successor(successor(n))` gives `zero = successor(n)`.
     assert!(
-        matches!(left, Value::Ctor(id, _, ..) if *id == f.zero),
+        matches!(left, Value::Ctor(id, ..) if *id == f.zero),
         "found {left:?}"
     );
     assert!(
-        matches!(right, Value::Ctor(id, _, ..) if *id == f.succ),
+        matches!(right, Value::Ctor(id, ..) if *id == f.succ),
         "found {right:?}"
     );
 }

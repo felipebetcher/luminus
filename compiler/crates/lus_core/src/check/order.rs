@@ -410,7 +410,7 @@ impl<'r> Walk<'_, 'r> {
                 let Some(value) = self.judged(scope, arg, rec)? else {
                     continue;
                 };
-                let Value::Ctor(ctor, _, ..) = force_at(self.cx, value, rec)? else {
+                let Value::Ctor(ctor, ..) = force_at(self.cx, value, rec)? else {
                     continue;
                 };
                 let Some(order) = Order::of(self.cx.signature().builtins(), ctor) else {

@@ -395,7 +395,7 @@ fn takes_and_gives_host<'r>(
     let taken = taken.ty;
     let nil = cx.signature().builtins().ctor(Known::PreludeListNil);
     let at_start = |cx: &Cx<'r>, done: &Value<'r>| -> Result<bool, CoreError> {
-        Ok(matches!(force(cx, *done)?, Value::Ctor(id, _, ..) if Some(id) == nil))
+        Ok(matches!(force(cx, *done)?, Value::Ctor(id, ..) if Some(id) == nil))
     };
     match host_at(cx, &taken, host)? {
         Some(done) if at_start(cx, &done)? => {}

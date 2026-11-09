@@ -305,7 +305,7 @@ fn orders_admitted<S: Terms>(
             continue;
         };
         let normal = whnf(kernel, key)?;
-        let ValueKind::Ctor(ctor, _, ..) = normal.kind() else {
+        let ValueKind::Ctor(ctor, ..) = normal.kind() else {
             continue;
         };
         let Some(order) = order_of(kernel, *ctor) else {

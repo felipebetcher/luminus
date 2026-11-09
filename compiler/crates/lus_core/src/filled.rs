@@ -1476,7 +1476,7 @@ impl<'r> Read<'_, 'r> {
     ) -> Result<Result<(Value<'r>, Value<'r>), Box<Stops<'r>>>, CoreError> {
         let builtins = *self.cx.signature().builtins();
         match force_at(self.cx, *content, 0)? {
-            Value::Ctor(id, _, ..)
+            Value::Ctor(id, ..)
                 if builtins.ctor(library::Known::PreludeContentUninitialized) == Some(id) =>
             {
                 Ok(Err(Box::new(Stops {

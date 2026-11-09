@@ -1133,7 +1133,7 @@ fn proposition<'r>(
 /// apart.
 fn same_head<'r>(asked: &Value<'r>, held: &Value<'r>) -> bool {
     match (asked, held) {
-        (Value::TypeCon(one, _, ..), Value::TypeCon(other, _, ..)) => one == other,
+        (Value::TypeCon(one, ..), Value::TypeCon(other, ..)) => one == other,
         (Value::Rigid(Head::Global(one, ..), _), Value::Rigid(Head::Global(other, ..), _)) => {
             one == other
         }
@@ -1200,7 +1200,7 @@ fn is_device<'r>(ctx: &Ctx<'_, 'r>, asked: &Value<'r>) -> bool {
         .signature()
         .builtins()
         .type_con(Known::DeviceDevice);
-    device.is_some() && matches!(asked, Value::TypeCon(id, _, ..) if Some(*id) == device)
+    device.is_some() && matches!(asked, Value::TypeCon(id, ..) if Some(*id) == device)
 }
 
 /// Whether a request is for an `Access`, which its address chooses.
@@ -1899,7 +1899,7 @@ pub fn held_in<'r>(
 fn record_binders<'r>(ctx: &Ctx<'_, 'r>, forced: &Value<'r>) -> Option<Vec<Binder>> {
     let telescope = match forced {
         Value::TupleTy(closure, _) => closure.telescope,
-        Value::TypeCon(type_con, _, ..) => {
+        Value::TypeCon(type_con, ..) => {
             let ctor = crate::path::the_one_constructor(ctx, *type_con)?;
             ctx.cx().signature().ctor(ctor)?.own_fields
         }
@@ -2016,7 +2016,7 @@ fn walk<'r>(
         out.candidates.push(node.clone());
     }
     let Some(binders) = record_binders(ctx, &forced) else {
-        if let (Some(Held::Tracked), Value::TypeCon(type_con, _, ..)) = (held, &forced) {
+        if let (Some(Held::Tracked), Value::TypeCon(type_con, ..)) = (held, &forced) {
             out.wholes.push(Whole {
                 at: node,
                 type_con: *type_con,
@@ -2024,9 +2024,9 @@ fn walk<'r>(
         }
         return Ok(());
     };
-    if let Value::TypeCon(former, _, ..) = &forced {
+    if let Value::TypeCon(former, ..) = &forced {
         for one in above.iter() {
-            let same_former = matches!(one, Value::TypeCon(other, _, ..) if other == former);
+            let same_former = matches!(one, Value::TypeCon(other, ..) if other == former);
             if same_former && crate::call::converts_as_is(ctx, one, &forced)? {
                 out.cut = true;
                 return Ok(());
@@ -2712,7 +2712,7 @@ impl From<lus_core::value::Former> for Former {
 /// The former of a type whose head is forced.
 fn former_of<'r>(forced: &Value<'r>) -> Former {
     match forced {
-        Value::TypeCon(id, _, ..) => Former::Type(*id),
+        Value::TypeCon(id, ..) => Former::Type(*id),
         Value::Rigid(Head::Global(id, ..), _) => Former::Declared(*id),
         _ => Former::Other,
     }
@@ -2861,7 +2861,7 @@ fn access_answers<'r>(
             // constructor: the content is brought to that form first, a move
             // of its own (`lang.md` 4.6).
             if place == 2
-                && let Value::Ctor(asked, _, ..) = &wanted
+                && let Value::Ctor(asked, ..) = &wanted
                 && Some(*asked)
                     == ctx
                         .cx()
@@ -2886,7 +2886,7 @@ fn access_answers<'r>(
             }
             // A content that is asked full, whatever it holds, is not one
             // that is `.Uninitialized`, and the other way.
-            if let (2, Value::Ctor(asked, _, ..), Value::Ctor(found, _, ..)) =
+            if let (2, Value::Ctor(asked, ..), Value::Ctor(found, ..)) =
                 (place, &wanted, ctx.force(has)?)
                 && *asked != found
             {
@@ -3436,7 +3436,7 @@ fn exited_in_scope<'r>(
         if !matches!(local.kind, LocalKind::Bound | LocalKind::Defined(_)) {
             continue;
         }
-        if matches!(ctx.force(&local.ty)?, Value::TypeCon(id, _, ..) if id == exited) {
+        if matches!(ctx.force(&local.ty)?, Value::TypeCon(id, ..) if id == exited) {
             return Ok(Some((local.level, exited)));
         }
     }
@@ -4253,7 +4253,7 @@ fn holds_the_former<'r>(ctx: &Ctx<'_, 'r>, ctor: CtorId, asked: &Value<'r>, rec:
             other => other,
         };
         match (head, asked) {
-            (Some(Term::TypeCon(one, ..)), Value::TypeCon(other, _, ..)) if one == *other => true,
+            (Some(Term::TypeCon(one, ..)), Value::TypeCon(other, ..)) if one == *other => true,
             (Some(Term::Global(one, ..)), Value::Rigid(Head::Global(other, ..), _)) => {
                 one == *other
             }

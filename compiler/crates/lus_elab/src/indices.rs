@@ -154,7 +154,7 @@ fn call_type<'r>(
     // built over a smaller one, a `List` or a `Natural`. A call that gives a
     // type, or a value of any other type, is no index.
     let result = ctx.close(&closure, args)?;
-    let Value::TypeCon(own, _, ..) = ctx.force(&result)? else {
+    let Value::TypeCon(own, ..) = ctx.force(&result)? else {
         return Ok(None);
     };
     let ctors = ctx
@@ -227,7 +227,7 @@ fn recursive_ctor<'r>(ctx: &Ctx<'_, 'r>, id: CtorId) -> Elab<'r, bool> {
         let Ok(ty) = ctx.eval_in(&env, field.ty) else {
             continue;
         };
-        if matches!(ctx.force(&ty), Ok(Value::TypeCon(found, _, ..)) if found == own) {
+        if matches!(ctx.force(&ty), Ok(Value::TypeCon(found, ..)) if found == own) {
             return Ok(true);
         }
         env = env.push(ctx.cx().region(), Value::var(Lvl(env.len())));

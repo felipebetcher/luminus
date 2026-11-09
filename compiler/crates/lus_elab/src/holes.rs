@@ -3555,7 +3555,7 @@ impl<'r> Decide<'_, 'r> {
         if integer_at(cx, &t_ty, 0)? != Integer::Closed(byte_type) {
             return Ok(None);
         }
-        let Value::TypeCon(former, _, ..) = force_at_with(cx, *ty, 0, Unfolding::Yes)? else {
+        let Value::TypeCon(former, ..) = force_at_with(cx, *ty, 0, Unfolding::Yes)? else {
             return Ok(None);
         };
         let count = cx
@@ -6910,7 +6910,7 @@ fn indexed_type<'r>(
     builtins: &Builtins,
     ty: &Value<'r>,
 ) -> Result<Option<TypeConId>, CoreError> {
-    let Value::TypeCon(id, _, ..) = force_at_with(cx, *ty, 0, Unfolding::Yes)? else {
+    let Value::TypeCon(id, ..) = force_at_with(cx, *ty, 0, Unfolding::Yes)? else {
         return Ok(None);
     };
     if builtins.type_con(Known::PreludeNatural) == Some(id)
@@ -6962,7 +6962,7 @@ fn same_former<'r>(cx: &Cx<'r>, one: &Value<'r>, other: &Value<'r>) -> Result<bo
     let one = force_at_with(cx, *one, 0, Unfolding::Yes)?;
     let other = force_at_with(cx, *other, 0, Unfolding::Yes)?;
     Ok(match (one, other) {
-        (Value::TypeCon(a, _, ..), Value::TypeCon(b, _, ..)) => a == b,
+        (Value::TypeCon(a, ..), Value::TypeCon(b, ..)) => a == b,
         (Value::TypeCon(..), _) | (_, Value::TypeCon(..)) => false,
         _ => true,
     })
@@ -6991,7 +6991,7 @@ fn sides_of_equation<'r>(
 fn names_of_fields<'r>(cx: &mut Cx<'r>, ty: &Value<'r>) -> Result<Option<Vec<Name>>, CoreError> {
     let telescope = match force_at_with(cx, *ty, 0, Unfolding::Yes)? {
         Value::TupleTy(closure, _) => closure.telescope,
-        Value::TypeCon(id, _, ..) => {
+        Value::TypeCon(id, ..) => {
             let Some(decl) = cx.signature().type_con(id) else {
                 return Ok(None);
             };
@@ -7403,7 +7403,7 @@ fn may_be_a_number<'r>(cx: &Cx<'r>, value: &Value<'r>) -> bool {
         | Value::Lam(..)
         | Value::Tuple(..)
         | Value::Integer(..) => false,
-        Value::Ctor(id, _, ..) => {
+        Value::Ctor(id, ..) => {
             let builtins = cx.signature().builtins();
             cx.signature().ctor(*id).is_none_or(|decl| {
                 [
@@ -10609,7 +10609,7 @@ fn constructed_type<'r>(
     builtins: &Builtins,
     ty: &Value<'r>,
 ) -> Result<Option<TypeConId>, CoreError> {
-    let Value::TypeCon(id, _, ..) = force_at_with(cx, *ty, 0, Unfolding::Yes)? else {
+    let Value::TypeCon(id, ..) = force_at_with(cx, *ty, 0, Unfolding::Yes)? else {
         return Ok(None);
     };
     if builtins.type_con(Known::PreludeNatural) == Some(id)

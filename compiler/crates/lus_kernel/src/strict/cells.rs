@@ -57,7 +57,7 @@ fn list_items<S: Terms>(kernel: &Kernel<'_, S>, value: &Value) -> Option<Vec<Val
                 items.push(item.clone());
                 tail.clone()
             }
-            ValueKind::Ctor(ctor, _, ..) if Some(*ctor) == builtins.ctor(Known::PreludeListNil) => {
+            ValueKind::Ctor(ctor, ..) if Some(*ctor) == builtins.ctor(Known::PreludeListNil) => {
                 return Some(items);
             }
             _ => return None,
@@ -368,7 +368,7 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
                     }
                     tail.clone()
                 }
-                ValueKind::Ctor(ctor, _, ..) if Some(*ctor) == nil => break,
+                ValueKind::Ctor(ctor, ..) if Some(*ctor) == nil => break,
                 _ => return Ok(None),
             };
             rest = next;

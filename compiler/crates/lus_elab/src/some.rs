@@ -121,7 +121,7 @@ fn value_type<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<Value<'r
 /// The `type` a some-type is some value of.
 fn former_of<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<TypeConId>> {
     Ok(match value_type(ctx, ty)? {
-        Some(Value::TypeCon(id, _, ..)) => Some(id),
+        Some(Value::TypeCon(id, ..)) => Some(id),
         _ => None,
     })
 }
@@ -144,7 +144,7 @@ fn is_a_type<'r>(ctx: &mut Ctx<'_, 'r>, term: TermId) -> Elab<'r, bool> {
         Value::Lam(closure) => {
             let store = ctx.cx().store();
             match store.term(closure.body) {
-                Some(Term::App(head, _)) => matches!(store.term(head), Some(Term::TypeCon(_, ..))),
+                Some(Term::App(head, _)) => matches!(store.term(head), Some(Term::TypeCon(..))),
                 _ => false,
             }
         }
@@ -551,7 +551,7 @@ fn former_text<'r>(
     }
     let value = ctx.eval_in(&env, last.ty)?;
     Ok(match ctx.force(&value)? {
-        Value::TypeCon(id, _, ..) => ctx
+        Value::TypeCon(id, ..) => ctx
             .cx()
             .signature()
             .type_con(id)
@@ -581,7 +581,7 @@ pub fn pack_found<'r>(
         return Ok(None);
     };
     let same = match (ctx.force(found)?, value) {
-        (Value::TypeCon(one, _, ..), Value::TypeCon(other, _, ..)) => one == other,
+        (Value::TypeCon(one, ..), Value::TypeCon(other, ..)) => one == other,
         (Value::Rigid(Head::Global(one, ..), _), Value::Rigid(Head::Global(other, ..), _)) => {
             one == other
         }

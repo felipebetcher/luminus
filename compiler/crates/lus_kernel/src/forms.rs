@@ -247,7 +247,7 @@ fn held<S: Terms>(kernel: &mut Kernel<'_, S>, content: &Value) -> Result<Option<
     let builtins = lus_term::signature::Signature::builtins(kernel.signature);
     let normal = whnf(kernel, content)?;
     Ok(match normal.kind() {
-        ValueKind::Ctor(id, _, ..)
+        ValueKind::Ctor(id, ..)
             if Some(*id) == builtins.ctor(Known::PreludeContentUninitialized) =>
         {
             Some(Held::Empty)
@@ -490,7 +490,7 @@ fn telescope_of<S: Terms>(kernel: &Kernel<'_, S>, ty: &Value) -> Option<Telescop
 /// its constructor: its cell is not cut, mended or reached by a path there
 /// (`lang.md` 2.9, 2.10, 4.1). A tuple type is always opened.
 fn visible_here<S: Terms>(kernel: &Kernel<'_, S>, ty: &Value, at: Origin) -> Result<(), Refusal> {
-    let ValueKind::TypeCon(id, _, ..) = ty.kind() else {
+    let ValueKind::TypeCon(id, ..) = ty.kind() else {
         return Ok(());
     };
     let seen = kernel
@@ -583,7 +583,7 @@ fn arm_of<S: Terms>(
     };
     let value = whnf(kernel, &value)?;
     Ok(match value.kind() {
-        ValueKind::Ctor(ctor, _, ..) => Some(Some(*ctor)),
+        ValueKind::Ctor(ctor, ..) => Some(Some(*ctor)),
         _ => None,
     })
 }
@@ -595,7 +595,7 @@ fn is_ctor<S: Terms>(
     ctor: CtorId,
 ) -> Result<bool, Refusal> {
     let normal = whnf(kernel, value)?;
-    Ok(matches!(normal.kind(), ValueKind::Ctor(id, _, ..) if *id == ctor))
+    Ok(matches!(normal.kind(), ValueKind::Ctor(id, ..) if *id == ctor))
 }
 
 /// The fields of the one constructor of a `type` given `given` arguments,
@@ -1462,7 +1462,7 @@ pub(crate) fn allocator_token<S: Terms>(
     };
     let record = whnf(kernel, &record)?;
     Ok(match record.kind() {
-        ValueKind::TypeCon(id, _, ..) if *id == allocator => {
+        ValueKind::TypeCon(id, ..) if *id == allocator => {
             Some((*level, *field, args.iter().cloned().collect()))
         }
         _ => None,
@@ -2340,8 +2340,8 @@ fn same_head(one: &Value, other: &Value) -> bool {
     match (one.kind(), other.kind()) {
         (ValueKind::Global(a, ..), ValueKind::Global(b, ..)) => a == b,
         (ValueKind::Var(a, _), ValueKind::Var(b, _)) => a == b,
-        (ValueKind::TypeCon(a, _, ..), ValueKind::TypeCon(b, _, ..)) => a == b,
-        (ValueKind::Ctor(a, _, ..), ValueKind::Ctor(b, _, ..)) => a == b,
+        (ValueKind::TypeCon(a, ..), ValueKind::TypeCon(b, ..)) => a == b,
+        (ValueKind::Ctor(a, ..), ValueKind::Ctor(b, ..)) => a == b,
         _ => false,
     }
 }
@@ -2910,7 +2910,7 @@ fn fixed_by_type<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<boo
     let normal = whnf(kernel, ty)?;
     let (id, spine) = match normal.kind() {
         ValueKind::Global(id, spine, ..) => (*id, spine),
-        ValueKind::TypeCon(id, _, ..) => {
+        ValueKind::TypeCon(id, ..) => {
             let signature = kernel.signature;
             let fieldless = |ctor| {
                 signature

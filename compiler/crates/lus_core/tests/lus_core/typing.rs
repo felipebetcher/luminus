@@ -2248,7 +2248,7 @@ fn a_constructor_that_reaches_a_branch_gives_each_hypothesis_refl() {
     };
     assert_eq!(ctor, refl);
     assert_eq!(args.len(), 2);
-    assert!(matches!(args.first(), Some(Value::TypeCon(id, _, ..)) if *id == nat));
+    assert!(matches!(args.first(), Some(Value::TypeCon(id, ..)) if *id == nat));
     assert!(matches!(args.get(1), Some(Value::Nat(value)) if **value == BigUint::from(3u32)));
 }
 

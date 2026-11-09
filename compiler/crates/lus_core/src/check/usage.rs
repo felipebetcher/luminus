@@ -883,8 +883,8 @@ impl<'a, 'r> Walk<'a, 'r> {
             // A constructor with no field, a type former, a literal, a
             // decided hole (its goal is a type, an erased position): nothing
             // to count.
-            Term::TypeCon(_, ..)
-            | Term::Ctor(_, ..)
+            Term::TypeCon(..)
+            | Term::Ctor(..)
             | Term::Nat(_)
             | Term::Integer(..)
             | Term::Str(_)
@@ -1509,7 +1509,7 @@ impl<'a, 'r> Walk<'a, 'r> {
             self.see_call(term, fun, typed, rec)?;
             return Ok(Flow::Normal);
         }
-        let builds = matches!(self.cx.store().term(fun), Some(Term::Ctor(_, ..)));
+        let builds = matches!(self.cx.store().term(fun), Some(Term::Ctor(..)));
         let ty = type_of_at(self.cx, self.levels, &mut self.locals, fun, rec)?;
         let env = *self.locals.env();
         let mut values = Vec::with_capacity(args.len());
@@ -1647,12 +1647,7 @@ impl<'a, 'r> Walk<'a, 'r> {
         rec: u32,
     ) -> Result<Option<(PiClass, Value<'r>)>, CoreError> {
         let head = self.cx.store().term(fun).ok_or(CoreError::BadId)?;
-        if !self.watches()
-            || matches!(
-                head,
-                Term::Fix(_) | Term::Ctor(_, ..) | Term::TypeCon(_, ..)
-            )
-        {
+        if !self.watches() || matches!(head, Term::Fix(_) | Term::Ctor(..) | Term::TypeCon(..)) {
             return Ok(None);
         }
         let ty = type_of_at(self.cx, self.levels, &mut self.locals, fun, rec)?;
@@ -1769,7 +1764,7 @@ impl<'a, 'r> Walk<'a, 'r> {
         Ok(Some(
             match self.cx.store().term(fun).ok_or(CoreError::BadId)? {
                 Term::Fix(_) => return Ok(None),
-                Term::Ctor(_, ..) | Term::TypeCon(_, ..) => Runs::Nothing,
+                Term::Ctor(..) | Term::TypeCon(..) => Runs::Nothing,
                 Term::Global(id, ..)
                     if builtins.globals(Known::INSTRUCTIONS).contains(&Some(id))
                         || builtins
@@ -1884,7 +1879,7 @@ impl<'a, 'r> Walk<'a, 'r> {
             Value::Rigid(Head::Global(id, ..), _) => {
                 builtins.global(Known::MemoryAccess) == Some(id)
             }
-            Value::TypeCon(id, _, ..) => builtins.type_con(Known::PreludeFull) == Some(id),
+            Value::TypeCon(id, ..) => builtins.type_con(Known::PreludeFull) == Some(id),
             _ => false,
         })
     }
@@ -2316,7 +2311,7 @@ impl<'a, 'r> Walk<'a, 'r> {
     ) -> Result<Option<TelescopeId>, CoreError> {
         match force_at(self.cx, *ty, rec)? {
             Value::TupleTy(closure, _) => Ok(Some(closure.telescope)),
-            Value::TypeCon(id, _, ..) => {
+            Value::TypeCon(id, ..) => {
                 let decl = self.cx.signature().type_con(id).ok_or(CoreError::BadId)?;
                 let [only] = decl.ctors.as_slice() else {
                     return Ok(None);
@@ -2448,7 +2443,7 @@ impl<'a, 'r> Walk<'a, 'r> {
             }
             // A `Device`, whatever its address and its part: a register
             // does not end (`lang.md` 4.2).
-            Value::TypeCon(id, _, ..) if Some(id) == builtins.type_con(Known::DeviceDevice) => {
+            Value::TypeCon(id, ..) if Some(id) == builtins.type_con(Known::DeviceDevice) => {
                 Ok(true)
             }
             // The `Blocking` of the first thread ends with the thread
@@ -2481,7 +2476,7 @@ impl<'a, 'r> Walk<'a, 'r> {
                         if Some(id) == builtins.global(Known::InvariantFirst) && spine.is_empty()
                 ) && matches!(
                     bound,
-                    Value::Ctor(ctor, _, ..) if Some(ctor) == builtins.ctor(Known::InvariantBoundTop)
+                    Value::Ctor(ctor, ..) if Some(ctor) == builtins.ctor(Known::InvariantBoundTop)
                 ))
             }
             forced @ Value::TupleTy(..) => {
@@ -2507,7 +2502,7 @@ impl<'a, 'r> Walk<'a, 'r> {
         let Some(future) = self.cx.signature().builtins().type_con(Known::DriverFuture) else {
             return Ok(false);
         };
-        Ok(matches!(force_at(self.cx, *ty, rec)?, Value::TypeCon(id, _, ..) if id == future))
+        Ok(matches!(force_at(self.cx, *ty, rec)?, Value::TypeCon(id, ..) if id == future))
     }
 
     /// The cell of static memory of a token of type `ty` that `main` may
@@ -2556,7 +2551,7 @@ impl<'a, 'r> Walk<'a, 'r> {
                 };
                 let empty = matches!(
                     force_at(self.cx, *content, rec)?,
-                    Value::Ctor(ctor, _, ..) if Some(ctor) == builtins.ctor(Known::PreludeContentUninitialized)
+                    Value::Ctor(ctor, ..) if Some(ctor) == builtins.ctor(Known::PreludeContentUninitialized)
                 );
                 if empty {
                     return Ok(None);
@@ -3148,8 +3143,8 @@ impl<'a, 'r> Walk<'a, 'r> {
         match node {
             Term::Var(_)
             | Term::Global(..)
-            | Term::TypeCon(_, ..)
-            | Term::Ctor(_, ..)
+            | Term::TypeCon(..)
+            | Term::Ctor(..)
             | Term::Meta(_)
             | Term::Sort(..)
             | Term::Nat(_)
@@ -3307,7 +3302,7 @@ impl<'a, 'r> Walk<'a, 'r> {
     fn head_of(&self, ty: &Value<'r>) -> Option<Datum> {
         match ty {
             Value::Rigid(Head::Global(id, ..), _) => Some(Datum::Global(*id)),
-            Value::TypeCon(id, _, ..) => Some(Datum::TypeCon(*id)),
+            Value::TypeCon(id, ..) => Some(Datum::TypeCon(*id)),
             Value::Rigid(Head::Var(level), _) => {
                 let slot = self.slots.get(level.0 as usize)?;
                 Some(Datum::Name(slot.name))

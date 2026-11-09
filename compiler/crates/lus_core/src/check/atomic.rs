@@ -229,7 +229,7 @@ pub fn is_opened<'r>(cx: &Cx<'r>, ty: &Value<'r>, rec: u32) -> Result<bool, Core
         return Ok(false);
     };
     Ok(match force_at(cx, *kind, rec)? {
-        Value::Ctor(ctor, _, ..) => {
+        Value::Ctor(ctor, ..) => {
             Some(ctor) == builtins.ctor(Known::InvariantKindAtomic)
                 || Some(ctor) == builtins.ctor(Known::InvariantKindSequential)
         }

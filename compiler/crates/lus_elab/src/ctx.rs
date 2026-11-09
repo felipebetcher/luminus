@@ -4903,7 +4903,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
         // A function type to `Empty` is a `Not`, written or under a name:
         // its `P` is read where the goal stands (`lang.md` 3.1).
         let empty = self.cx.signature().builtins().type_con(Known::PreludeEmpty);
-        if matches!(self.force(&result)?, Value::TypeCon(id, _, ..) if Some(id) == empty) {
+        if matches!(self.force(&result)?, Value::TypeCon(id, ..) if Some(id) == empty) {
             self.truncate_locals(here);
             return Ok(None);
         }

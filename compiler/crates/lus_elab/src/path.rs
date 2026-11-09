@@ -522,7 +522,7 @@ fn is_path<'r>(ctx: &Ctx<'_, 'r>, term: TermId, depth: u32) -> bool {
 fn field_names<'r>(ctx: &mut Ctx<'_, 'r>, forced: &Value<'r>) -> Vec<String> {
     let telescope = match forced {
         Value::TupleTy(closure, _) => Some(closure.telescope),
-        Value::TypeCon(type_con, _, ..) => the_one_constructor(ctx, *type_con)
+        Value::TypeCon(type_con, ..) => the_one_constructor(ctx, *type_con)
             .and_then(|ctor| ctx.cx().signature().ctor(ctor))
             .map(|decl| decl.own_fields),
         _ => None,

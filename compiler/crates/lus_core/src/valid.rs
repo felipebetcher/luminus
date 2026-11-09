@@ -1509,7 +1509,7 @@ impl<'r> Judge<'_, 'r> {
         }
         let builtins = *self.cx.signature().builtins();
         match force_at(self.cx, *entry, 0)? {
-            Value::Ctor(id, _, ..)
+            Value::Ctor(id, ..)
                 if builtins.ctor(Known::PreludeContentUninitialized) == Some(id) =>
             {
                 Ok(Kind::Uninit)
@@ -1886,7 +1886,7 @@ impl<'r> Judge<'_, 'r> {
                         let count = count.min(*left);
                         let uninit = matches!(
                             force_at(self.cx, *item, 0)?,
-                            Value::Ctor(id, _, ..) if builtins.ctor(Known::PreludeContentUninitialized) == Some(id)
+                            Value::Ctor(id, ..) if builtins.ctor(Known::PreludeContentUninitialized) == Some(id)
                         );
                         if uninit {
                             into.push(run(Kind::Uninit, count.saturating_mul(each.size)));
@@ -1954,7 +1954,7 @@ impl<'r> Judge<'_, 'r> {
         let builtins = *self.cx.signature().builtins();
         let (elem, each) = cell;
         let kind = match force_at(self.cx, *content, 0)? {
-            Value::Ctor(id, _, ..)
+            Value::Ctor(id, ..)
                 if builtins.ctor(Known::PreludeContentUninitialized) == Some(id) =>
             {
                 Kind::Uninit

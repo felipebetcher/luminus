@@ -112,8 +112,8 @@ pub fn zonk_at<'r>(
         // Nothing of these holds a term or a meta.
         Term::Var(_)
         | Term::Global(..)
-        | Term::TypeCon(_, ..)
-        | Term::Ctor(_, ..)
+        | Term::TypeCon(..)
+        | Term::Ctor(..)
         | Term::Sort(..)
         | Term::Nat(_)
         | Term::Integer(..)

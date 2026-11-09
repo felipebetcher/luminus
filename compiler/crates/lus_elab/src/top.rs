@@ -1220,7 +1220,7 @@ fn value_kind<'r>(
         .signature()
         .builtins()
         .type_con(Known::PreludeEmpty);
-    if matches!(forced, Value::TypeCon(id, _, ..) if Some(id) == empty) {
+    if matches!(forced, Value::TypeCon(id, ..) if Some(id) == empty) {
         return Err(ElabError::of(
             Diagnostic::new(
                 codes::TOP_LEVEL_VALUE_OF_CLASS_ONE,

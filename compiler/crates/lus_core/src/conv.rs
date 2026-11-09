@@ -866,7 +866,7 @@ impl<'r> Conversion<'_, 'r> {
         let fieldless = |value: &Value<'r>| -> Result<bool, CoreError> {
             Ok(match value {
                 Value::Tuple(_, fields) => fields.is_empty(),
-                Value::Ctor(id, _, ..) => {
+                Value::Ctor(id, ..) => {
                     let ctor = self.cx.signature().ctor(*id).ok_or(CoreError::BadId)?;
                     self.cx.store().telescope_len(ctor.own_fields) == 0
                 }
@@ -886,7 +886,7 @@ impl<'r> Conversion<'_, 'r> {
             }
         };
         let same_one = |one: &Value<'r>, other: &Value<'r>| match (one, other) {
-            (Value::Ctor(a, _, ..), Value::Ctor(b, _, ..)) => a == b,
+            (Value::Ctor(a, ..), Value::Ctor(b, ..)) => a == b,
             (Value::Tuple(_, a), Value::Tuple(_, b)) => a.is_empty() && b.is_empty(),
             _ => false,
         };
@@ -1311,7 +1311,7 @@ impl<'r> Conversion<'_, 'r> {
             let numbers = |run: &mut Self, ty: &Value<'r>| -> Result<bool, CoreError> {
                 let builtins = *run.cx.signature().builtins();
                 Ok(match crate::eval::force_at(run.cx, *ty, at.rec)? {
-                    Value::TypeCon(id, _, ..) => {
+                    Value::TypeCon(id, ..) => {
                         builtins.type_con(Known::PreludeNatural) == Some(id)
                             || builtins.type_con(Known::PreludeInteger) == Some(id)
                     }

@@ -78,12 +78,10 @@ impl Heads {
     fn number(&self, value: &Value<'_>) -> Option<Number> {
         match value {
             Value::Nat(_) => Some(Number::Natural),
-            Value::Ctor(id, _, ..) if Some(*id) == self.zero || Some(*id) == self.successor => {
+            Value::Ctor(id, ..) if Some(*id) == self.zero || Some(*id) == self.successor => {
                 Some(Number::Natural)
             }
-            Value::Ctor(id, _, ..)
-                if Some(*id) == self.non_negative || Some(*id) == self.negative =>
-            {
+            Value::Ctor(id, ..) if Some(*id) == self.non_negative || Some(*id) == self.negative => {
                 Some(Number::Integer)
             }
             _ => {

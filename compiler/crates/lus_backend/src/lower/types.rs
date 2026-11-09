@@ -459,8 +459,8 @@ fn free_in<'r>(
             Ok(())
         }
         Term::Global(..)
-        | Term::TypeCon(_, ..)
-        | Term::Ctor(_, ..)
+        | Term::TypeCon(..)
+        | Term::Ctor(..)
         | Term::Meta(_)
         | Term::MetaIn(..)
         | Term::Sort(..)
@@ -588,8 +588,8 @@ pub(crate) fn children(
         Term::Cast(parts) | Term::Ap(parts) => terms(parts, todo),
         Term::Var(_)
         | Term::Global(..)
-        | Term::TypeCon(_, ..)
-        | Term::Ctor(_, ..)
+        | Term::TypeCon(..)
+        | Term::Ctor(..)
         | Term::Meta(_)
         | Term::MetaIn(..)
         | Term::Sort(..)

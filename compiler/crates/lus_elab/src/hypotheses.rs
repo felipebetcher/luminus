@@ -748,7 +748,7 @@ fn speaks_of<'r>(
             Value::Flex(..) => true,
             solved => speaks_of(cx, &solved, names, types, left, next)?,
         },
-        Value::TypeCon(id, _, ..) if types.contains(id) => true,
+        Value::TypeCon(id, ..) if types.contains(id) => true,
         Value::TypeCon(_, list, ..) | Value::Ctor(_, list, ..) | Value::Tuple(_, list) => {
             for one in list.iter() {
                 if speaks_of(cx, one, names, types, left, next)? {
@@ -970,7 +970,7 @@ fn gather_into<'r>(
     if depth >= MAX_FIELDS {
         let mut left = MAX_BEYOND;
         let mut path = Vec::new();
-        if let Value::TypeCon(id, _, ..) = &forced {
+        if let Value::TypeCon(id, ..) = &forced {
             path.push(*id);
         }
         if could_hold_a_fact(ctx, site, (term, value), fields, &mut path, &mut left) {
@@ -1041,7 +1041,7 @@ fn could_hold_a_fact<'r>(
             continue;
         };
         let record = match &forced {
-            Value::TypeCon(id, _, ..) => Some(*id),
+            Value::TypeCon(id, ..) => Some(*id),
             _ => None,
         };
         if let Some(id) = record {

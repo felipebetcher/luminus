@@ -408,7 +408,7 @@ fn orders_admitted<'r>(
         let Some(orders) = lus_core::check::order::admitted(instruction, place) else {
             continue;
         };
-        let Value::Ctor(ctor, _, ..) = ctx.force(value)? else {
+        let Value::Ctor(ctor, ..) = ctx.force(value)? else {
             continue;
         };
         let Some(order) = Order::of(ctx.cx().signature().builtins(), ctor) else {
@@ -2609,9 +2609,9 @@ fn is_written_value_form<'r>(ctx: &Ctx<'_, 'r>, term: TermId) -> bool {
                 | Term::Nat(_)
                 | Term::Str(_)
                 | Term::Lam(..)
-                | Term::Ctor(_, ..)
+                | Term::Ctor(..)
                 | Term::Global(..)
-                | Term::TypeCon(_, ..)
+                | Term::TypeCon(..)
         )
     )
 }
@@ -3194,7 +3194,7 @@ fn left_out_slot<'r>(
         .type_con(Known::PreludeAccessible);
     let fuel = inside
         && binder.default.is_some()
-        && matches!(ctx.force(ty)?, Value::TypeCon(found, _, ..) if Some(found) == acc);
+        && matches!(ctx.force(ty)?, Value::TypeCon(found, ..) if Some(found) == acc);
     let write = match fuel {
         true => format!("{name} = {name}.below(p)"),
         false => format!("{name} = ..."),

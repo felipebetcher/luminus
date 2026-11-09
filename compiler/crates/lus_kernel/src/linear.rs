@@ -88,7 +88,7 @@ impl Names {
     fn number(&self, value: &Value) -> Option<Number> {
         match value.kind() {
             ValueKind::Nat(_) => return Some(Number::Natural),
-            ValueKind::Ctor(id, _, ..) => {
+            ValueKind::Ctor(id, ..) => {
                 let id = Some(*id);
                 if id == self.zero || id == self.successor {
                     return Some(Number::Natural);

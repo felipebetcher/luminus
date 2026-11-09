@@ -555,8 +555,8 @@ impl Bare {
             Value::Rigid(Head::Form(form), _) if !matches!(**form, FormValue::Sized(..)) => {
                 Some(Bare::Form)
             }
-            Value::Ctor(id, _, ..) => Some(Bare::Ctor(*id)),
-            Value::TypeCon(id, _, ..) => Some(Bare::TypeCon(*id)),
+            Value::Ctor(id, ..) => Some(Bare::Ctor(*id)),
+            Value::TypeCon(id, ..) => Some(Bare::TypeCon(*id)),
             Value::Nat(_) => Some(Bare::Nat),
             Value::Integer(..) => Some(Bare::Integer),
             Value::Str(_) => Some(Bare::Str),
@@ -2660,7 +2660,7 @@ fn at_declared<'r>(
     let builtins = *run.cx.signature().builtins();
     match force_at(run.cx, have, 0)? {
         Value::Array(_) => Ok(Some((node_ty, made))),
-        Value::TypeCon(id, _, ..) if Some(id) == builtins.type_con(library::Known::PreludeList) => {
+        Value::TypeCon(id, ..) if Some(id) == builtins.type_con(library::Known::PreludeList) => {
             let Some(array_eq) =
                 builtins.global(library::Known::PreludeEqualContentsGiveEqualArrays)
             else {

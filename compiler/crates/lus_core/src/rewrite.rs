@@ -122,15 +122,13 @@ fn pattern(store: &TermStore, term: TermId, binders: u32, seen: &mut [bool]) -> 
             }
             true
         }
-        Some(Term::Nat(_)) | Some(Term::Ctor(_, ..)) => true,
+        Some(Term::Nat(_)) | Some(Term::Ctor(..)) => true,
         Some(Term::App(callee, args)) => {
-            matches!(
-                store.term(callee),
-                Some(Term::Ctor(_, ..) | Term::Global(..))
-            ) && store
-                .terms(args)
-                .iter()
-                .all(|arg| pattern(store, *arg, binders, seen))
+            matches!(store.term(callee), Some(Term::Ctor(..) | Term::Global(..)))
+                && store
+                    .terms(args)
+                    .iter()
+                    .all(|arg| pattern(store, *arg, binders, seen))
         }
         _ => false,
     }

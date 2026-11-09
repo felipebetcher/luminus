@@ -132,7 +132,7 @@ pub(crate) fn words_against_numbers<S: Terms>(
     );
     let word =
         |value: &Value| matches!(value.kind(), ValueKind::Global(id, ..) if Some(*id) == integer);
-    let number = |value: &Value| matches!(value.kind(), ValueKind::TypeCon(id, _, ..) if Some(*id) == nat || Some(*id) == int);
+    let number = |value: &Value| matches!(value.kind(), ValueKind::TypeCon(id, ..) if Some(*id) == nat || Some(*id) == int);
     let of = whnf(kernel, of)?;
     let other_of = whnf(kernel, other_of)?;
     Ok((word(&of) && number(&other_of)) || (number(&of) && word(&other_of)))
@@ -173,7 +173,7 @@ fn words<S: Terms>(
     };
     let sign_now = whnf(kernel, sign)?;
     let unsigned =
-        matches!(sign_now.kind(), ValueKind::Ctor(ctor, _, ..) if Some(*ctor) == unsigned_ctor);
+        matches!(sign_now.kind(), ValueKind::Ctor(ctor, ..) if Some(*ctor) == unsigned_ctor);
     let read = |side: &Value| -> Value {
         let args: Few<Value> = match unsigned {
             true => [width.clone(), side.clone()].into_iter().collect(),
@@ -748,7 +748,7 @@ enum Former {
 /// that waits.
 fn former_of<S: Terms>(kernel: &Kernel<'_, S>, ty: &Value) -> Option<Former> {
     Some(match ty.kind() {
-        ValueKind::TypeCon(id, _, ..) => Former::Declared(*id),
+        ValueKind::TypeCon(id, ..) => Former::Declared(*id),
         ValueKind::Pi(..) => Former::Function,
         ValueKind::Sort(..) => Former::Sort,
         ValueKind::TupleTy(..) => Former::Tuple,

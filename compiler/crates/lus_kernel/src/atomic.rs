@@ -278,7 +278,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
         };
         let kind = whnf(self.kernel, &kind)?;
         Ok(match kind.kind() {
-            ValueKind::Ctor(ctor, _, ..) => {
+            ValueKind::Ctor(ctor, ..) => {
                 Some(*ctor) == builtins.ctor(Known::InvariantKindAtomic)
                     || Some(*ctor) == builtins.ctor(Known::InvariantKindSequential)
             }
@@ -491,8 +491,8 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
             // A name, a literal, a type and a proof run nothing.
             Term::Var(_)
             | Term::Global(..)
-            | Term::TypeCon(_, ..)
-            | Term::Ctor(_, ..)
+            | Term::TypeCon(..)
+            | Term::Ctor(..)
             | Term::Sort(..)
             | Term::Pi(..)
             | Term::TupleTy(..)
@@ -701,8 +701,8 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
                 let fix_at = self.origin(fun);
                 return self.looped(cx, id, &args, scale, state, fix_at);
             }
-            Some(Term::TypeCon(_, ..) | Term::Decided(_)) => return Ok(()),
-            Some(Term::Ctor(_, ..)) => return self.built(cx, fun, &args, scale, state, at),
+            Some(Term::TypeCon(..) | Term::Decided(_)) => return Ok(()),
+            Some(Term::Ctor(..)) => return self.built(cx, fun, &args, scale, state, at),
             Some(Term::Global(..)) => {}
             _ => self.walk(cx, fun, scale, state)?,
         }

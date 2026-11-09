@@ -1026,7 +1026,7 @@ fn nil<'r>(ctx: &Ctx<'_, 'r>, item: &Value<'r>) -> Elab<'r, Value<'r>> {
 /// Whether a list is `.Nil`.
 fn is_nil<'r>(ctx: &Ctx<'_, 'r>, list: &Value<'r>) -> Elab<'r, bool> {
     let nil = ctx.cx().signature().builtins().ctor(Known::PreludeListNil);
-    Ok(matches!(ctx.force(list)?, Value::Ctor(id, _, ..) if Some(id) == nil))
+    Ok(matches!(ctx.force(list)?, Value::Ctor(id, ..) if Some(id) == nil))
 }
 
 /// `List(item)`.

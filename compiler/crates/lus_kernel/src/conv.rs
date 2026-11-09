@@ -1352,7 +1352,7 @@ fn shapes<S: Terms>(
         }
         // An `Equal` against any other form stands for the claim its type
         // computes (`lang.md` 1.5).
-        (V::TypeCon(id, _, ..), _) | (_, V::TypeCon(id, _, ..))
+        (V::TypeCon(id, ..), _) | (_, V::TypeCon(id, ..))
             if crate::equality::is_eq(kernel, *id) =>
         {
             equalities(kernel, depth, left, right, mode, Answer::Different)

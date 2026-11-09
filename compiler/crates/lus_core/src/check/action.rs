@@ -507,7 +507,7 @@ pub(crate) fn erased_part<'r>(cx: &Cx<'r>, node: Term, at: usize) -> Result<bool
             match store.term(fun).ok_or(CoreError::BadId)? {
                 // The binders of a former are erased (`lang.md` 2.3), and a
                 // decided hole stands for a proof.
-                Term::TypeCon(_, ..) | Term::Decided(_) => Ok(true),
+                Term::TypeCon(..) | Term::Decided(_) => Ok(true),
                 // The answer reads the declared type alone, so it is kept
                 // for the next call of the same global.
                 Term::Global(id, ..) => {

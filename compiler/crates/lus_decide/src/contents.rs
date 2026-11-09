@@ -2311,7 +2311,7 @@ fn of_a_content<'r>(
     let [element, list] = args else {
         return Ok(false);
     };
-    if matches!(force_at(cx, *element, 0)?, Value::TypeCon(id, _, ..) if id == names.content) {
+    if matches!(force_at(cx, *element, 0)?, Value::TypeCon(id, ..) if id == names.content) {
         return Ok(true);
     }
     Ok(call_of(cx, list, names.set_nth)?.is_some())
@@ -2696,7 +2696,7 @@ fn decision_match<'r>(
 ) -> Result<TermId, CoreError> {
     let decision = eval_at(cx, scope.locals.env(), scrutinee, 0)?;
     let dec = match &branches[0].decision {
-        Value::TypeCon(dec, _, ..) => *dec,
+        Value::TypeCon(dec, ..) => *dec,
         _ => return Err(CoreError::Malformed),
     };
     let depth = scope.depth();

@@ -893,7 +893,7 @@ pub(crate) fn in_hand_typed<S: Terms>(
         (ValueKind::Tuple(parts), ValueKind::TupleTy(telescope, _)) => {
             (telescope.clone(), parts.to_vec())
         }
-        (ValueKind::Ctor(id, args, ..), ValueKind::TypeCon(of, _, ..)) => {
+        (ValueKind::Ctor(id, args, ..), ValueKind::TypeCon(of, ..)) => {
             let store = kernel.store;
             // A constructor of another type than the one it is read at, as a
             // list of contents read at an array type, is no value of it.

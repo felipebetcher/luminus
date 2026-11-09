@@ -48,7 +48,7 @@ pub fn decide<'r>(cx: &Cx<'r>, ty: Value<'r>, depth: u32) -> Result<Option<bool>
                 let right = force_at(cx, *right, depth)?;
                 return Ok(match (&left, &right) {
                     (Value::Nat(a), Value::Nat(b)) => Some(**a == **b),
-                    (Value::Ctor(a, _, ..), Value::Ctor(b, _, ..)) if a != b => Some(false),
+                    (Value::Ctor(a, ..), Value::Ctor(b, ..)) if a != b => Some(false),
                     (Value::Ctor(_, first, ..), Value::Ctor(_, second, ..))
                         if first.is_empty() && second.is_empty() =>
                     {

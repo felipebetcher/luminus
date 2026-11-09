@@ -1057,7 +1057,7 @@ fn check_scrutinee<'r>(
 ) -> Result<Value<'r>, CoreError> {
     let forced = force_at(cx, *ty, rec)?;
     match &forced {
-        Value::TypeCon(found, _, ..) if data.type_con == Some(*found) => Ok(forced),
+        Value::TypeCon(found, ..) if data.type_con == Some(*found) => Ok(forced),
         Value::TupleTy(_, _) if data.type_con.is_none() => Ok(forced),
         _ => Err(CoreError::Malformed),
     }
@@ -1302,7 +1302,7 @@ pub fn content_length<'r>(
         rest = force_at_with(cx, tail, rec, Unfolding::No)?;
     }
     let of_rest = 'read: {
-        if matches!(&rest, Value::Ctor(id, _, ..) if Some(*id) == builtins.ctor(Known::PreludeListNil))
+        if matches!(&rest, Value::Ctor(id, ..) if Some(*id) == builtins.ctor(Known::PreludeListNil))
         {
             break 'read Some(Value::Nat(cx.region().nat(BigUint::ZERO)));
         }
@@ -2616,7 +2616,7 @@ fn open_branch<'r>(
         None => Taken::Whole(tuple_branch(cx, locals, &subject, branch, entered, rec)?),
     };
     let indexed = match &subject.forced {
-        Value::TypeCon(id, _, ..) => {
+        Value::TypeCon(id, ..) => {
             let indices = cx
                 .signature()
                 .type_con(*id)
@@ -3054,7 +3054,7 @@ pub fn typed_against<'r>(
     }
     let node = cx.store().term(term).ok_or(CoreError::BadId)?;
     let parts = match node {
-        Term::App(fun, args) if matches!(cx.store().term(fun), Some(Term::Ctor(_, ..))) => {
+        Term::App(fun, args) if matches!(cx.store().term(fun), Some(Term::Ctor(..))) => {
             let callee = type_of_at(cx, levels, locals, fun, next)?;
             Some((callee, cx.store().terms(args).to_vec(), false))
         }

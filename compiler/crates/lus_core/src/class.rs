@@ -509,7 +509,7 @@ pub fn is_claim<'r>(
 /// its head read through its spine.
 pub fn is_claim_by_head<'r>(cx: &Cx<'r>, ty: &Value<'r>) -> Result<bool, CoreError> {
     let glued = force_at_with(cx, *ty, 0, Unfolding::No)?;
-    if let Value::TypeCon(id, _, ..) = glued {
+    if let Value::TypeCon(id, ..) = glued {
         return Ok(cx.signature().type_con(id).ok_or(CoreError::BadId)?.claim);
     }
     let Some((id, spine)) = a_call(&glued) else {
@@ -2602,7 +2602,7 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
             return Ok(false);
         }
         Ok(match forced {
-            Value::TypeCon(id, _, ..) => {
+            Value::TypeCon(id, ..) => {
                 let decl = self.cx.signature().type_con(id).ok_or(CoreError::BadId)?;
                 decl.claim
             }
@@ -2762,7 +2762,7 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
             return Ok(true);
         }
         Ok(match force_at(self.cx, ty, rec)? {
-            Value::TypeCon(id, _, ..) => match only_constructor(self.cx, id)? {
+            Value::TypeCon(id, ..) => match only_constructor(self.cx, id)? {
                 Some((only, _)) => fieldless(self.cx, only)?,
                 None => false,
             },

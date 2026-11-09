@@ -175,7 +175,7 @@ fn walk_type<S: Terms>(
             }
             Ok(true)
         }
-        ValueKind::TypeCon(id, _, ..) => {
+        ValueKind::TypeCon(id, ..) => {
             Ok(declared_claim(kernel, *id) || (ask == Ask::AllOne && one_value(kernel, *id)))
         }
         ValueKind::Global(id, spine, ..) => {

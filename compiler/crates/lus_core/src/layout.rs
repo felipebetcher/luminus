@@ -617,7 +617,7 @@ pub(crate) fn closed_laid<'r>(cx: &Cx<'r>, forced: &Value<'r>) -> Result<Option<
 /// [`closed_laid`] of a type not kept.
 fn laid_now<'r>(cx: &Cx<'r>, forced: &Value<'r>) -> Result<Option<Laid>, CoreError> {
     let former = match forced {
-        Value::TypeCon(id, _, ..) => Some(*id),
+        Value::TypeCon(id, ..) => Some(*id),
         _ => None,
     };
     if let Some(id) = former {
@@ -1089,7 +1089,7 @@ pub(crate) fn decided<'r>(
         for (at, binder) in binders.iter().enumerate() {
             let ty = eval_at(cx, &env, binder.ty, rec)?;
             let ty = force_at(cx, ty, rec)?;
-            if let Value::TypeCon(of, _, ..) = ty
+            if let Value::TypeCon(of, ..) = ty
                 && cx
                     .signature()
                     .type_con(of)
@@ -1953,7 +1953,7 @@ pub fn built_alone<'r>(
         let mut built = true;
         for (at, binder) in ctor_fields(cx, ctor)?.iter().enumerate() {
             let ty = eval_at(cx, &env, binder.ty, depth)?;
-            if let Value::TypeCon(of, _, ..) = force_at(cx, ty, depth)?
+            if let Value::TypeCon(of, ..) = force_at(cx, ty, depth)?
                 && cx
                     .signature()
                     .type_con(of)

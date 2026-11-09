@@ -936,7 +936,7 @@ pub(crate) fn checked_type<S: Terms>(
             let fun_ty = match store.term(fun) {
                 // A bare constructor or type former is typed without a
                 // check of anything.
-                Some(Term::Ctor(_, ..) | Term::TypeCon(_, ..)) => type_of(kernel, cx, fun)?,
+                Some(Term::Ctor(..) | Term::TypeCon(..)) => type_of(kernel, cx, fun)?,
                 _ => checked_type(kernel, cx, fun)?,
             };
             // A proof of an equality of functions is called as the
@@ -2780,7 +2780,7 @@ fn app_type<S: Terms>(
     // A constructor applied where a record is held holds the names it is
     // given, and the records written in its fields are held too (`lang.md`
     // 2.8). Nothing else of the call is.
-    let held = cx.held && matches!(store.term(fun), Some(Term::Ctor(_, ..)));
+    let held = cx.held && matches!(store.term(fun), Some(Term::Ctor(..)));
     let cx = &cx.unheld();
     // A decided hole applied to the locals of its site has its evidence
     // checked there, with the arguments in its goal and hypotheses, so the
@@ -2844,8 +2844,8 @@ fn app_type<S: Terms>(
         return Err(kernel.refuse(at, Why::Arity));
     }
     let callee = match store.term(fun) {
-        Some(Term::Ctor(_, ..)) => Callee::Builds,
-        Some(Term::TypeCon(_, ..) | Term::Decided(_)) => Callee::Other,
+        Some(Term::Ctor(..)) => Callee::Builds,
+        Some(Term::TypeCon(..) | Term::Decided(_)) => Callee::Other,
         _ => Callee::Function,
     };
     // The kind of the function called. A tracked one is written so. Whether
@@ -2904,7 +2904,7 @@ fn app_type<S: Terms>(
         let held = match store.term(arg) {
             Some(Term::Global(id, written))
                 if (held && ending::endless(kernel, id))
-                    || (matches!(store.term(fun), Some(Term::Ctor(_, ..)))
+                    || (matches!(store.term(fun), Some(Term::Ctor(..)))
                         && ending::held_name(kernel, cx, fun, number, id))
                     || ((ending::forms_a_type(store, kernel.signature, fun)
                         || (binder.key && cx.position() == Position::Runtime))
@@ -3702,8 +3702,8 @@ pub fn is_value_form<S: Terms>(
             | Term::Str(_)
             | Term::Lam(..)
             | Term::Global(..)
-            | Term::Ctor(_, ..)
-            | Term::TypeCon(_, ..)
+            | Term::Ctor(..)
+            | Term::TypeCon(..)
             | Term::Sort(..)
             | Term::Pi(..)
             | Term::TupleTy(..) => {}
@@ -3749,7 +3749,7 @@ pub fn is_value_form<S: Terms>(
                 let args = store.terms(args);
                 match store.term(head) {
                     // A type former applied is a type.
-                    Some(Term::TypeCon(_, ..)) => {}
+                    Some(Term::TypeCon(..)) => {}
                     // A call of a function the checker runs, at value forms,
                     // stands for the value it computes: a value that holds a
                     // lambda is written so, since the lambda is code

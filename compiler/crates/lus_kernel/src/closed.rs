@@ -52,7 +52,7 @@ pub fn decide<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<Option
                 let right = whnf(kernel, right)?;
                 return Ok(match (left.kind(), right.kind()) {
                     (ValueKind::Nat(a), ValueKind::Nat(b)) => Some(a == b),
-                    (ValueKind::Ctor(a, _, ..), ValueKind::Ctor(b, _, ..)) if a != b => Some(false),
+                    (ValueKind::Ctor(a, ..), ValueKind::Ctor(b, ..)) if a != b => Some(false),
                     (ValueKind::Ctor(_, first, ..), ValueKind::Ctor(_, second, ..))
                         if first.is_empty() && second.is_empty() =>
                     {

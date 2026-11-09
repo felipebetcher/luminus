@@ -1117,7 +1117,7 @@ fn constructors_of<'r>(ctx: &mut Ctx<'_, 'r>, level: Lvl) -> Elab<'r, (TypeConId
     let Some(ty) = ctx.local_at(level).map(|local| local.ty) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
-    let Value::TypeCon(type_con, _, ..) = ctx.force(&ty)? else {
+    let Value::TypeCon(type_con, ..) = ctx.force(&ty)? else {
         return Err(ElabError::Core(CoreError::Malformed));
     };
     match ctx.cx().signature().type_con(type_con) {

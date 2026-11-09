@@ -209,7 +209,7 @@ pub(crate) fn hides_action<S: Terms>(
                     todo.push(body);
                 }
             }
-            Term::App(head, args) if matches!(store.term(head), Some(Term::Ctor(_, ..))) => {
+            Term::App(head, args) if matches!(store.term(head), Some(Term::Ctor(..))) => {
                 todo.extend(store.terms(args).iter().copied());
             }
             Term::Tuple(_, fields) => todo.extend(store.terms(fields).iter().copied()),
@@ -857,7 +857,7 @@ pub(crate) fn is_term<S: Terms>(
 ) -> Result<bool, Refusal> {
     let store = kernel.store;
     match store.term(fun) {
-        Some(Term::Ctor(_, ..) | Term::TypeCon(_, ..) | Term::Decided(_)) => return Ok(true),
+        Some(Term::Ctor(..) | Term::TypeCon(..) | Term::Decided(_)) => return Ok(true),
         Some(Term::Global(id, ..)) => {
             if kernel.is_action(id) {
                 return Ok(false);

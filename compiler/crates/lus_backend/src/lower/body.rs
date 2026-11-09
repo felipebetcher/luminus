@@ -4727,7 +4727,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
                 "a value with leaves taken apart with no tag that is not held whole",
             ));
         };
-        let Value::TypeCon(type_con, _, ..) = ty else {
+        let Value::TypeCon(type_con, ..) = ty else {
             return Err(internal(origin, "a match on a type that is no inductive"));
         };
         let number = self
@@ -5128,7 +5128,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
         tail: Tail,
         rec: u32,
     ) -> Result<Vec<ValueId>, LowerError> {
-        let Value::TypeCon(type_con, _, ..) = ty else {
+        let Value::TypeCon(type_con, ..) = ty else {
             return Err(internal(origin, "a switch on a type that is no inductive"));
         };
         let ctors = self
@@ -5297,7 +5297,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
         rec: u32,
     ) -> Result<Vec<ValueId>, LowerError> {
         let ty = self.type_here(data.scrutinee, origin)?;
-        let Value::TypeCon(type_con, _, ..) = &ty else {
+        let Value::TypeCon(type_con, ..) = &ty else {
             return Err(internal(origin, "a switch on a type that is no inductive"));
         };
         let type_con = *type_con;
@@ -5573,7 +5573,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
         let [Ty::Variant(variant)] = tys.as_slice() else {
             return Err(internal(origin, "a switch on a type that is no variant"));
         };
-        let Value::TypeCon(type_con, _, ..) = ty else {
+        let Value::TypeCon(type_con, ..) = ty else {
             return Err(internal(origin, "a switch on a type that is no inductive"));
         };
         let ctors = self

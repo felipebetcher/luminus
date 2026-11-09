@@ -1727,9 +1727,9 @@ fn length_computes(program: &Program, list: TermId) -> bool {
     let store = &program.store;
     let builtins = program.signature.builtins();
     match store.term(list) {
-        Some(Term::List(..) | Term::Repeat(..) | Term::Ctor(_, ..)) => true,
+        Some(Term::List(..) | Term::Repeat(..) | Term::Ctor(..)) => true,
         Some(Term::App(head, args)) => match store.term(head) {
-            Some(Term::Ctor(_, ..)) => true,
+            Some(Term::Ctor(..)) => true,
             Some(Term::Global(id, ..)) if Some(id) == builtins.global(Known::PreludeReplicate) => {
                 true
             }
@@ -1954,8 +1954,8 @@ fn liftable(store: &TermStore, term: TermId) -> bool {
             Term::Var(_)
             | Term::Decided(_)
             | Term::Global(..)
-            | Term::TypeCon(_, ..)
-            | Term::Ctor(_, ..)
+            | Term::TypeCon(..)
+            | Term::Ctor(..)
             | Term::Nat(_)
             | Term::Integer(..)
             | Term::Str(_)
@@ -1987,8 +1987,8 @@ fn lifted(store: &mut TermStore, term: TermId, by: u32, under: u32) -> Option<Te
         Term::Var(_)
         | Term::Decided(_)
         | Term::Global(..)
-        | Term::TypeCon(_, ..)
-        | Term::Ctor(_, ..)
+        | Term::TypeCon(..)
+        | Term::Ctor(..)
         | Term::Nat(_)
         | Term::Integer(..)
         | Term::Str(_)
@@ -2230,7 +2230,7 @@ fn equation(store: &TermStore, ty: TermId) -> Option<(TermId, [TermId; 3])> {
     let Some(Term::App(head, args)) = store.term(ty) else {
         return None;
     };
-    if !matches!(store.term(head), Some(Term::TypeCon(_, ..))) {
+    if !matches!(store.term(head), Some(Term::TypeCon(..))) {
         return None;
     }
     match store.terms(args) {
@@ -2309,7 +2309,7 @@ fn index_parts(store: &TermStore, branch: &lus_term::term::BranchData) -> Option
 /// with no variable, so that [`moved`] can read it in another scope.
 fn movable(store: &TermStore, term: TermId) -> bool {
     match store.term(term) {
-        Some(Term::Var(_) | Term::Global(..) | Term::TypeCon(_, ..) | Term::Ctor(_, ..))
+        Some(Term::Var(_) | Term::Global(..) | Term::TypeCon(..) | Term::Ctor(..))
         | Some(Term::Nat(_) | Term::Integer(IntegerType::U64, _) | Term::Str(_) | Term::Sort(..)) => {
             true
         }

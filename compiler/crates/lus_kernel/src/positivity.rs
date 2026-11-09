@@ -570,9 +570,7 @@ impl<S: Terms> Walker<'_, '_, S> {
             }
             ValueKind::Tuple(fields) => self.occurs_values(fields),
             ValueKind::TypeCon(id, args, ..) => Ok(self.is_self(*id) || self.occurs_values(args)?),
-            ValueKind::Ctor(id, _, ..) if self.strict.is_some() && self.ctor_of_self(*id)? => {
-                Ok(true)
-            }
+            ValueKind::Ctor(id, ..) if self.strict.is_some() && self.ctor_of_self(*id)? => Ok(true),
             ValueKind::Ctor(id, args, ..) => {
                 let skip = if self.skip_params {
                     self.ctor_params(*id)?
