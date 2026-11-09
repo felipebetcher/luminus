@@ -995,28 +995,23 @@ pub struct Lifted {
     pub ty: TermId,
 }
 
-/// One function of a cycle lifted together, elaborated in the current scope:
-/// its name, its term (a `Lam`, or the `Fix` of one that calls itself), its
-/// function type, and the local that names it in the scope where the other
-/// functions of the cycle call it by that local.
-#[derive(Clone, Copy, Debug)]
-pub struct ToLift {
-    /// What the definition is called.
-    pub name: Name,
-    /// The function.
-    pub term: TermId,
-    /// Its type.
-    pub ty: TermId,
-    /// The local of the scope the other functions call it by, if any.
-    pub local: Option<lus_term::ids::Lvl>,
-}
-
 /// Makes a function elaborated in the current scope a definition at the top
-/// level (`lang.md` 2.15): [`lift_cycle`] of the one function.
+/// level (`lang.md` 2.15). `term` is a `Lam` or the `Fix` of one that calls
+/// itself, and `ty` its function type, both under the scope as it stands.
+///
+/// Its binders are the locals of the scope it names, outermost first, then
+/// its own. A local it names is one its term or its type names, and the
+/// locals their types name in turn. A key of the scope stays a key, so the
+/// definition is compiled once for each of its values; a `Type` binder or a
+/// family stays one; any other is erased, since a function captures only
+/// erased values (`lang.md` 2.5). A call of itself in its body is a call of
+/// the definition, which gives those binders back unchanged.
 ///
 /// # Cost
 ///
-/// As [`lift_cycle`].
+/// One walk of `term` and of `ty` for the variables they name, one for the
+/// type of each local named, and one [`lus_core::weaken::rename`] of each; for
+/// a `Fix`, one more walk of its body. One global is declared.
 ///
 /// # Called by
 ///
@@ -1027,73 +1022,26 @@ pub fn lift_function<'r>(
     term: TermId,
     ty: TermId,
 ) -> Elab<'r, Lifted> {
-    let one = ToLift {
-        name,
-        term,
-        ty,
-        local: None,
-    };
-    lift_cycle(ctx, &[one])?
-        .pop()
-        .ok_or(ElabError::Core(CoreError::BadId))
-}
-
-/// Makes functions elaborated in the current scope that call each other
-/// definitions at the top level, one for each (`lang.md` 2.15). Each term is
-/// a `Lam` or the `Fix` of one that calls itself, and each type its function
-/// type, all under the scope as it stands, holding no unknown.
-///
-/// Each definition's binders are the locals of the scope the functions name,
-/// outermost first, then its own. A local they name is one a term or a type
-/// names, but the locals that name the functions themselves, and the locals
-/// their types name in turn. The functions share them, since a call of one
-/// gives them to it. A key of the scope stays a key, so each definition is
-/// compiled once for each of its values; a `Type` binder or a family stays
-/// one; any other is erased, since a function captures only erased values
-/// (`lang.md` 2.5). Every definition is declared before any body is made, so
-/// a call of a function of the cycle, by its local or by a `Fix`'s self name,
-/// is a call of its definition, which gives the shared binders first.
-///
-/// # Cost
-///
-/// One walk of each term and each type for the variables they name, one for
-/// the type of each local named, one walk of each term for the calls of the
-/// cycle, and one [`lus_core::weaken::rename`] of each term and type; for a
-/// `Fix`, one more walk of its body. One global is declared for each
-/// function.
-///
-/// # Called by
-///
-/// [`lift_function`].
-pub fn lift_cycle<'r>(ctx: &mut Ctx<'_, 'r>, members: &[ToLift]) -> Elab<'r, Vec<Lifted>> {
     use lus_term::ids::{Ix, Lvl};
     let depth = ctx.depth();
-    let named_by: std::collections::BTreeSet<u32> = members
-        .iter()
-        .filter_map(|member| member.local)
-        .map(|level| level.0)
-        .collect();
     let as_levels = |named: std::collections::BTreeSet<u32>, at: Lvl| -> Vec<u32> {
         named
             .into_iter()
             .filter_map(|ix| at.0.checked_sub(ix.saturating_add(1)))
             .collect()
     };
-    // The locals named, and those their types name, to a fixed point; the
-    // locals of the functions themselves become their definitions.
+    // The locals named, and those their types name, to a fixed point.
     let mut captured: std::collections::BTreeSet<u32> = std::collections::BTreeSet::new();
     let mut todo: Vec<u32> = Vec::new();
-    for member in members {
-        for part in [member.term, member.ty] {
-            todo.extend(as_levels(
-                lus_core::strict::variables_named(ctx.cx(), part, depth)?,
-                depth,
-            ));
-        }
+    for part in [term, ty] {
+        todo.extend(as_levels(
+            lus_core::strict::variables_named(ctx.cx(), part, depth)?,
+            depth,
+        ));
     }
     let mut types: std::collections::BTreeMap<u32, TermId> = std::collections::BTreeMap::new();
     while let Some(level) = todo.pop() {
-        if named_by.contains(&level) || !captured.insert(level) {
+        if !captured.insert(level) {
             continue;
         }
         let Some(local) = ctx.local_at(Lvl(level)) else {
@@ -1160,211 +1108,85 @@ pub fn lift_cycle<'r>(ctx: &mut Ctx<'_, 'r>, members: &[ToLift]) -> Elab<'r, Vec
         binder.key = key;
         binders.push(binder);
     }
-    // Every definition first, so that a body may call any of them.
-    let mut declared = Vec::with_capacity(members.len());
-    for member in members {
-        let renamed_ty = lus_core::weaken::rename(
-            ctx.cx_mut(),
-            member.ty,
-            depth,
-            &mut moved(depth, count, &captures),
-        )?;
-        let origin = ctx
-            .cx()
-            .store()
-            .origin(member.term)
-            .unwrap_or(Origin::CHECKER);
-        let Some(Term::Pi(own_telescope, result, class)) = ctx.cx().store().term(renamed_ty) else {
-            return Err(ElabError::Core(CoreError::Malformed));
-        };
-        let own: Vec<Binder> = ctx
-            .cx()
-            .store()
-            .telescope(own_telescope)
-            .ok_or(ElabError::Core(CoreError::BadId))?
-            .to_vec();
-        let mut all = binders.clone();
-        all.extend(own.iter().copied());
-        let store = ctx.cx_mut().store_mut();
-        let telescope = store.add_telescope(&all);
-        let pi = store.add(Term::Pi(telescope, result, class), origin);
-        let global = ctx.declare_global(
-            None,
-            GlobalDecl::new(member.name, pi, None, Unfold::Transparent, GlobalKind::Def),
-        )?;
-        declared.push((global, pi, own, origin));
-    }
-    // A call of a function of the cycle by its local is a call of its
-    // definition, with the captures first, still under the scope.
-    let calls = CycleCalls {
+    let renamed_ty =
+        lus_core::weaken::rename(ctx.cx_mut(), ty, depth, &mut moved(depth, count, &captures))?;
+    let renamed = lus_core::weaken::rename(
+        ctx.cx_mut(),
+        term,
         depth,
-        callees: members
-            .iter()
-            .zip(&declared)
-            .filter_map(|(member, (global, ..))| Some((member.local?.0, *global)))
-            .collect(),
-        captures: captures.clone(),
+        &mut moved(depth, count, &captures),
+    )?;
+    let origin = ctx.cx().store().origin(term).unwrap_or(Origin::CHECKER);
+    let Some(Term::Pi(own_telescope, result, class)) = ctx.cx().store().term(renamed_ty) else {
+        return Err(ElabError::Core(CoreError::Malformed));
     };
-    let mut lifted = Vec::with_capacity(members.len());
-    for (member, (global, pi, own, origin)) in members.iter().zip(declared) {
-        let called = calls.rewrite(ctx, member.term, 0, 0)?;
-        let renamed = lus_core::weaken::rename(
-            ctx.cx_mut(),
-            called,
-            depth,
-            &mut moved(depth, count, &captures),
-        )?;
-        let own_count = u32::try_from(own.len()).map_err(|_| CoreError::TooDeep)?;
-        let body = match ctx.cx().store().term(renamed) {
-            Some(Term::Lam(lam_telescope, body)) => {
-                let mut all = binders.clone();
-                all.extend(
-                    ctx.cx()
-                        .store()
-                        .telescope(lam_telescope)
-                        .ok_or(ElabError::Core(CoreError::BadId))?
-                        .iter()
-                        .copied(),
-                );
-                let store = ctx.cx_mut().store_mut();
-                let telescope = store.add_telescope(&all);
-                store.add(Term::Lam(telescope, body), origin)
-            }
-            Some(Term::Fix(id)) => {
-                let data = ctx
-                    .cx()
+    let own: Vec<Binder> = ctx
+        .cx()
+        .store()
+        .telescope(own_telescope)
+        .ok_or(ElabError::Core(CoreError::BadId))?
+        .to_vec();
+    let mut all = binders.clone();
+    all.extend(own.iter().copied());
+    let store = ctx.cx_mut().store_mut();
+    let telescope = store.add_telescope(&all);
+    let pi = store.add(Term::Pi(telescope, result, class), origin);
+    let global = ctx.declare_global(
+        None,
+        GlobalDecl::new(name, pi, None, Unfold::Transparent, GlobalKind::Def),
+    )?;
+    let own_count = u32::try_from(own.len()).map_err(|_| CoreError::TooDeep)?;
+    let body = match ctx.cx().store().term(renamed) {
+        Some(Term::Lam(lam_telescope, body)) => {
+            let mut all = binders.clone();
+            all.extend(
+                ctx.cx()
                     .store()
-                    .fix_data(id)
-                    .ok_or(ElabError::Core(CoreError::BadId))?;
-                let mut all = binders.clone();
-                all.extend(
-                    ctx.cx()
-                        .store()
-                        .telescope(data.telescope)
-                        .ok_or(ElabError::Core(CoreError::BadId))?
-                        .iter()
-                        .copied(),
-                );
-                let calls = SelfCalls {
-                    global,
-                    own: own_count,
-                    captures: count,
-                };
-                let body = calls.unfix(ctx, data.body, 0, 0)?;
-                let store = ctx.cx_mut().store_mut();
-                let telescope = store.add_telescope(&all);
-                store.add(Term::Lam(telescope, body), origin)
-            }
-            _ => return Err(ElabError::Core(CoreError::Malformed)),
-        };
-        ctx.cx_mut().signature_mut().set_global_body(global, body)?;
-        let own = ctx.cx_mut().store_mut().add_telescope(&own);
-        lifted.push(Lifted {
-            global,
-            captures: captures.iter().copied().map(Lvl).collect(),
-            own,
-            site: None,
-            ty: pi,
-        });
-    }
-    Ok(lifted)
-}
-
-/// The calls of the functions of a cycle by the locals that name them,
-/// written as calls of their definitions, in a term that stands under the
-/// scope of `depth` variables.
-struct CycleCalls {
-    depth: lus_term::ids::Lvl,
-    /// The level of the local of each function, with its definition.
-    callees: Vec<(u32, GlobalId)>,
-    /// The levels the definitions take first.
-    captures: Vec<u32>,
-}
-
-impl CycleCalls {
-    /// The definition the variable `ix`, under `inside` binders of the term,
-    /// names, if it names one.
-    fn callee(&self, ix: u32, inside: u32) -> Option<GlobalId> {
-        let outer = ix.checked_sub(inside)?;
-        let level = self.depth.0.checked_sub(outer.saturating_add(1))?;
-        self.callees
-            .iter()
-            .find(|(own, _)| *own == level)
-            .map(|(_, global)| *global)
-    }
-
-    /// `term`, under `inside` binders of its own.
-    fn rewrite<'r>(
-        &self,
-        ctx: &mut Ctx<'_, 'r>,
-        term: TermId,
-        inside: u32,
-        rec: u32,
-    ) -> Elab<'r, TermId> {
-        use lus_term::ids::Ix;
-        if self.callees.is_empty() {
-            return Ok(term);
+                    .telescope(lam_telescope)
+                    .ok_or(ElabError::Core(CoreError::BadId))?
+                    .iter()
+                    .copied(),
+            );
+            let store = ctx.cx_mut().store_mut();
+            let telescope = store.add_telescope(&all);
+            store.add(Term::Lam(telescope, body), origin)
         }
-        if rec >= MAX_WALK.saturating_mul(32) {
-            return Err(ElabError::Core(CoreError::TooDeep));
+        Some(Term::Fix(id)) => {
+            let data = ctx
+                .cx()
+                .store()
+                .fix_data(id)
+                .ok_or(ElabError::Core(CoreError::BadId))?;
+            let mut all = binders.clone();
+            all.extend(
+                ctx.cx()
+                    .store()
+                    .telescope(data.telescope)
+                    .ok_or(ElabError::Core(CoreError::BadId))?
+                    .iter()
+                    .copied(),
+            );
+            let calls = SelfCalls {
+                global,
+                own: own_count,
+                captures: count,
+            };
+            let body = calls.unfix(ctx, data.body, 0, 0)?;
+            let store = ctx.cx_mut().store_mut();
+            let telescope = store.add_telescope(&all);
+            store.add(Term::Lam(telescope, body), origin)
         }
-        let node = ctx
-            .cx()
-            .store()
-            .term(term)
-            .ok_or(ElabError::Core(CoreError::BadId))?;
-        let origin = ctx.cx().store().origin(term).unwrap_or(Origin::CHECKER);
-        let made = match node {
-            // A function of the cycle mentioned other than as a callee: a
-            // function with a choice is no value (`lang.md` 2.15).
-            Term::Var(Ix(ix)) if self.callee(ix, inside).is_some() => {
-                return Err(ElabError::Core(CoreError::Malformed));
-            }
-            Term::App(head, args)
-                if let Some(Term::Var(Ix(ix))) = ctx.cx().store().term(head)
-                    && let Some(global) = self.callee(ix, inside) =>
-            {
-                let args = ctx.cx().store().terms(args).to_vec();
-                let mut given = Vec::with_capacity(args.len().saturating_add(self.captures.len()));
-                for level in &self.captures {
-                    let ix = inside
-                        .saturating_add(self.depth.0)
-                        .saturating_sub(level.saturating_add(1));
-                    given.push(ctx.add(Term::Var(Ix(ix)), origin));
-                }
-                for arg in args {
-                    given.push(self.rewrite(ctx, arg, inside, rec.saturating_add(1))?);
-                }
-                let callee = lus_core::make::add_global(ctx.cx_mut(), global, origin);
-                let range = ctx.cx_mut().store_mut().add_terms(&given);
-                Term::App(callee, range)
-            }
-            _ => {
-                let children =
-                    lus_term::children::children(ctx.cx().store(), ctx.cx().signature(), node)?;
-                let mut replaced = Vec::with_capacity(children.len());
-                for child in children.iter() {
-                    replaced.push(self.rewrite(
-                        ctx,
-                        child.term,
-                        inside.saturating_add(child.binders),
-                        rec.saturating_add(1),
-                    )?);
-                }
-                let mut at = 0usize;
-                let mut put = |_: &mut lus_core::eval::Cx<'r>, child: lus_term::children::Child| {
-                    let found = replaced.get(at).copied().unwrap_or(child.term);
-                    at += 1;
-                    Ok(found)
-                };
-                match lus_core::rebuild::map_children(ctx.cx_mut(), node, &mut put)? {
-                    Some(moved) => moved,
-                    None => return Ok(term),
-                }
-            }
-        };
-        Ok(ctx.add(made, origin))
-    }
+        _ => return Err(ElabError::Core(CoreError::Malformed)),
+    };
+    ctx.cx_mut().signature_mut().set_global_body(global, body)?;
+    let own = ctx.cx_mut().store_mut().add_telescope(&own);
+    Ok(Lifted {
+        global,
+        captures: captures.into_iter().map(Lvl).collect(),
+        own,
+        site: None,
+        ty: pi,
+    })
 }
 
 /// Whether a type is a sort or a function type into one: what a `Type`
