@@ -19,22 +19,27 @@
 use lus_image::hash::{Hash, Hasher};
 use lus_image::{Image, Reader, Writer};
 use lus_term::check::CheckInfo;
-use lus_term::identity::Thing;
+use lus_term::identity::{Identities, Thing};
 use lus_term::ids::{
-    CtorId, DecidedId, FixId, GlobalId, IdMap, LetId, LevelId, MatchId, Relocate, TelescopeId,
-    TermId, TypeConId,
+    CtorId, DecidedId, FixId, GlobalId, IdMap, LetId, LevelId, MatchId, Name, Relocate,
+    TelescopeId, TermId, TypeConId,
 };
 use lus_term::read_set::{self, Read};
+use lus_term::store::portable::{Export, Outside};
 
-use super::known::{Known, names};
+use super::known::{Known, equation_identity, equations, lowest_identity, name_text, names};
 use crate::ctx::Ctx;
 
 /// What the run knows of the identities the kernel reads, and of the
 /// verdicts it was offered and found.
 #[derive(Default)]
 pub(crate) struct Verdicts {
-    /// The identities the kernel reads.
-    kernel: Known,
+    /// The identity the kernel reads of each global, type former and
+    /// constructor identified so far.
+    kernel: Identities,
+    /// The globals and type formers below these counts were identified,
+    /// with an identity or with none.
+    done: (u32, u32),
     /// The key of the verdict of each global sent to the kernel.
     keys: IdMap<GlobalId, Hash>,
     /// Under `verify`: what a verdict found under each key holds, to compare
@@ -89,6 +94,7 @@ fn key(tables: &Hash, identity: &Hash) -> Hash {
 /// identities.
 struct IntoThings<'a> {
     verdicts: &'a Verdicts,
+    elab: &'a Known,
     things: Vec<(u8, Hash)>,
     places: IdMap<(u8, u32), u32>,
 }
@@ -107,19 +113,19 @@ impl IntoThings<'_> {
 
 impl Relocate for IntoThings<'_> {
     fn global(&mut self, id: GlobalId) -> Option<GlobalId> {
-        let identity = self.verdicts.kernel.things.of(Thing::Global(id));
+        let identity = self.verdicts.kernel.of(Thing::Global(id));
         self.place(GLOBAL, id.index(), identity).map(GlobalId::new)
     }
     fn type_con(&mut self, id: TypeConId) -> Option<TypeConId> {
-        let identity = self.verdicts.kernel.things.of(Thing::TypeCon(id));
+        let identity = self.verdicts.kernel.of(Thing::TypeCon(id));
         self.place(FORMER, id.index(), identity).map(TypeConId::new)
     }
     fn ctor(&mut self, id: CtorId) -> Option<CtorId> {
-        let identity = self.verdicts.kernel.things.of(Thing::Ctor(id));
+        let identity = self.verdicts.kernel.of(Thing::Ctor(id));
         self.place(CTOR, id.index(), identity).map(CtorId::new)
     }
     fn level(&mut self, id: LevelId) -> Option<LevelId> {
-        let identity = self.verdicts.kernel.levels.get(&id).copied();
+        let identity = self.elab.levels.get(&id).copied();
         self.place(LEVEL, id.index(), identity).map(LevelId::new)
     }
     fn term(&mut self, _: TermId) -> Option<TermId> {
@@ -186,21 +192,135 @@ impl Relocate for IntoRun {
 }
 
 impl Verdicts {
+    /// Gives each global below `globals` and each type former not
+    /// identified yet the identity the kernel reads: its elaboration
+    /// identity, with its body and what its decisions found, walked once
+    /// with what they name by their elaboration identity, and what the
+    /// tables of the passes say of it. What the kernel reads of anything
+    /// else is in the record's list of reads, so no cycle is hashed whole.
+    ///
+    /// # Cost
+    ///
+    /// One walk of the body and the cell of each new global; a few hashes
+    /// for each new type former and constructor.
+    fn identify(&mut self, ctx: &Ctx<'_, '_>, info: &CheckInfo, elab: &Known, globals: u32) {
+        let paused = read_set::pause();
+        let store = ctx.cx().store();
+        let signature = ctx.cx().signature();
+        let table = equations(ctx);
+        let lowest = ctx.levels().lowest();
+        let text = |name: Name| name_text(ctx, name);
+        let identified = |id: DecidedId| table.contains(&id);
+        for at in self.done.0..globals {
+            let id = GlobalId::new(at);
+            let (Some(base), Some(decl)) =
+                (elab.things.of(Thing::Global(id)), signature.global(id))
+            else {
+                continue;
+            };
+            let later: std::cell::RefCell<Vec<LevelId>> = std::cell::RefCell::new(Vec::new());
+            let identify = |outside: Outside| match outside {
+                Outside::Global(id) => elab.things.of(Thing::Global(id)),
+                Outside::TypeCon(id) => elab.things.of(Thing::TypeCon(id)),
+                Outside::Ctor(id) => elab.things.of(Thing::Ctor(id)),
+                Outside::Level(id) if Some(id) == lowest => Some(lowest_identity()),
+                Outside::Level(id) => match elab.levels.get(&id) {
+                    Some(found) if id.index() < lus_term::ids::WRITTEN_BASE => Some(*found),
+                    _ => {
+                        let mut seen = later.borrow_mut();
+                        let place = match seen.iter().position(|level| *level == id) {
+                            Some(place) => place,
+                            None => {
+                                seen.push(id);
+                                seen.len() - 1
+                            }
+                        };
+                        Some(
+                            Hasher::new("luminus kernel level")
+                                .u64(place as u64)
+                                .finish_hash(),
+                        )
+                    }
+                },
+                Outside::Decided(id) => table
+                    .iter()
+                    .position(|found| *found == id)
+                    .map(equation_identity),
+                Outside::Name(_) => None,
+            };
+            let mut export = Export::new(store, &text, &identified).with_identities(&identify);
+            let mut hasher = Hasher::new("luminus kernel identity");
+            hasher.hash(&base).hash(&info.global_hash(id));
+            let mut roots: Vec<TermId> = decl.body_unnoted().into_iter().collect();
+            if let Some(cell) = signature.static_cell(id) {
+                roots.extend([cell.ty, cell.value]);
+            }
+            let mut whole = true;
+            for root in roots {
+                match export
+                    .term(root)
+                    .ok()
+                    .and_then(|place| export.hash_of(place))
+                {
+                    Some(found) => {
+                        hasher.hash(&found);
+                    }
+                    None => whole = false,
+                }
+            }
+            let mut lets: Vec<(u32, Hash)> = export
+                .let_places()
+                .into_iter()
+                .map(|(id, place)| (place, info.let_hash(id)))
+                .collect();
+            lets.sort_unstable();
+            let mut fixes: Vec<(u32, Hash)> = export
+                .fix_places()
+                .into_iter()
+                .map(|(id, place)| (place, info.fix_hash(id)))
+                .collect();
+            fixes.sort_unstable();
+            for (place, found) in lets.iter().chain(&fixes) {
+                hasher.u32(*place).hash(found);
+            }
+            if whole && !export.unidentified() {
+                self.kernel.set(Thing::Global(id), hasher.finish_hash());
+            }
+        }
+        let formers = signature.type_con_count();
+        for at in self.done.1..formers {
+            let id = TypeConId::new(at);
+            if let Some(base) = elab.things.of(Thing::TypeCon(id)) {
+                let identity = Hasher::new("luminus kernel former")
+                    .hash(&base)
+                    .hash(&info.type_con_hash(id))
+                    .finish_hash();
+                self.kernel.set(Thing::TypeCon(id), identity);
+            }
+            for &ctor in signature.type_con(id).map_or(&[][..], |decl| &decl.ctors) {
+                if let Some(base) = elab.things.of(Thing::Ctor(ctor)) {
+                    let identity = Hasher::new("luminus kernel ctor")
+                        .hash(&base)
+                        .hash(&info.ctor_hash(ctor))
+                        .finish_hash();
+                    self.kernel.set(Thing::Ctor(ctor), identity);
+                }
+            }
+        }
+        self.done = (globals.max(self.done.0), formers.max(self.done.1));
+        read_set::resume(paused);
+    }
+
     /// How many globals have an identity.
     fn kernel_count(&self, globals: u32) -> usize {
         (0..globals)
-            .filter(|at| {
-                self.kernel
-                    .things
-                    .of(Thing::Global(GlobalId::new(*at)))
-                    .is_some()
-            })
+            .filter(|at| self.kernel.of(Thing::Global(GlobalId::new(*at))).is_some())
             .count()
     }
 
     /// The thing of this run a kept verdict names by `kind` and `identity`.
     fn thing(&self, kind: u8, identity: &Hash) -> Option<u32> {
-        match (kind, self.kernel.things.find(identity)?) {
+        match (kind, self.kernel.find(identity)?) {
             (GLOBAL, Thing::Global(id)) => Some(id.index()),
             (FORMER, Thing::TypeCon(id)) => Some(id.index()),
             (CTOR, Thing::Ctor(id)) => Some(id.index()),
@@ -208,9 +328,9 @@ impl Verdicts {
         }
     }
 
-    fn thing_or_level(&self, kind: u8, identity: &Hash) -> Option<u32> {
+    fn thing_or_level(&self, elab: &Known, kind: u8, identity: &Hash) -> Option<u32> {
         if kind == LEVEL {
-            return self.kernel.level_of.get(identity).map(|id| id.index());
+            return elab.level_of.get(identity).map(|id| id.index());
         }
         self.thing(kind, identity)
     }
@@ -240,13 +360,16 @@ pub(crate) fn offers(
         None => return Vec::new(),
     };
     let clock = std::time::Instant::now();
-    verdicts.kernel.identify(ctx, Some(info), end);
-    let tables = verdicts.kernel.tables(ctx);
+    let Some(elab) = ctx.cache().map(|state| &state.elab) else {
+        return Vec::new();
+    };
+    verdicts.identify(ctx, info, elab, end);
+    let tables = elab.tables(ctx);
     verdicts.identifying += clock.elapsed();
     let mut asked: Vec<(GlobalId, Hash)> = Vec::new();
     if let Some(tables) = tables {
         for id in globals {
-            if let Some(identity) = verdicts.kernel.things.of(Thing::Global(*id)) {
+            if let Some(identity) = verdicts.kernel.of(Thing::Global(*id)) {
                 let key = key(&tables, &identity);
                 verdicts.keys.insert(*id, key);
                 asked.push((*id, key));
@@ -280,7 +403,7 @@ pub(crate) fn offers(
             if !kept
                 .read
                 .iter()
-                .all(|identity| verdicts.kernel.things.find(identity).is_some())
+                .all(|identity| verdicts.kernel.find(identity).is_some())
             {
                 continue;
             }
@@ -290,7 +413,9 @@ pub(crate) fn offers(
             let places: Option<Vec<(u8, u32)>> = kept
                 .things
                 .iter()
-                .map(|(kind, identity)| Some((*kind, verdicts.thing_or_level(*kind, identity)?)))
+                .map(|(kind, identity)| {
+                    Some((*kind, verdicts.thing_or_level(elab, *kind, identity)?))
+                })
                 .collect();
             let Some(places) = places else {
                 continue;
@@ -341,7 +466,7 @@ pub(crate) fn keep(ctx: &mut Ctx<'_, '_>, found: Vec<crate::verdicts::Found>) {
         let members: Option<Vec<Hash>> = verdict
             .globals
             .iter()
-            .map(|id| verdicts.kernel.things.of(Thing::Global(*id)))
+            .map(|id| verdicts.kernel.of(Thing::Global(*id)))
             .collect();
         let (Some(keys), Some(members)) = (keys, members) else {
             continue;
@@ -351,6 +476,7 @@ pub(crate) fn keep(ctx: &mut Ctx<'_, '_>, found: Vec<crate::verdicts::Found>) {
         };
         let mut into = IntoThings {
             verdicts,
+            elab: &state.elab,
             things: Vec::new(),
             places: IdMap::default(),
         };
@@ -416,7 +542,7 @@ fn read_identities(verdicts: &Verdicts, reads: &read_set::Packed) -> Option<Vec<
             Read::Ctor(id) => Thing::Ctor(id),
             _ => continue,
         };
-        let identity = verdicts.kernel.things.of(thing)?;
+        let identity = verdicts.kernel.of(thing)?;
         if !found.contains(&identity) {
             found.push(identity);
         }

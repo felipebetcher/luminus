@@ -113,6 +113,9 @@ fn write_loop(
     received: &Receiver<Job>,
 ) {
     let mut conn = connect(file, identity).ok();
+    let mut packing = Duration::ZERO;
+    let mut committing = Duration::ZERO;
+    let mut written = 0usize;
     let mut ready: Vec<Ready> = Vec::new();
     let mut used: Vec<Hash> = Vec::new();
     let mut bytes = 0usize;
@@ -123,8 +126,12 @@ fn write_loop(
         });
         let (commit, flushed, done) = match received.recv_timeout(wait) {
             Ok(Job::Keep(key, value)) => {
+                let clock = Instant::now();
                 let hash = hash_bytes(BLOB, &value);
-                if let Ok(packed) = zstd::bulk::compress(&value, LEVEL) {
+                written += value.len();
+                let packed = zstd::bulk::compress(&value, LEVEL);
+                packing += clock.elapsed();
+                if let Ok(packed) = packed {
                     bytes += packed.len();
                     ready.push(Ready { key, hash, packed });
                     since.get_or_insert_with(Instant::now);
@@ -141,6 +148,7 @@ fn write_loop(
             Err(RecvTimeoutError::Disconnected) => (true, None, true),
         };
         if commit && (!ready.is_empty() || !used.is_empty()) {
+            let clock = Instant::now();
             if let Some(open) = &conn
                 && let Err(error) = commit_results(open, file, &ready, &used)
             {
@@ -154,6 +162,7 @@ fn write_loop(
                     eprintln!("lus: the cache of checking dropped a write: {error}");
                 }
             }
+            committing += clock.elapsed();
             ready.clear();
             used.clear();
             bytes = 0;
@@ -163,6 +172,11 @@ fn write_loop(
             let _ = answer.send(());
         }
         if done {
+            if say && written > 0 {
+                eprintln!(
+                    "lus: cache: writer: {written} bytes hashed and packed in {packing:?}, committed in {committing:?}"
+                );
+            }
             return;
         }
     }

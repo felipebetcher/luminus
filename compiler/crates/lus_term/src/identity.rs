@@ -18,7 +18,6 @@
 
 use lus_image::hash::{Hash, Hasher};
 
-use crate::check::CheckInfo;
 use crate::error::CoreError;
 use crate::ids::{CtorId, DecidedId, GlobalId, IdMap, LevelId, Name, TypeConId};
 use crate::level::LevelContext;
@@ -163,12 +162,13 @@ pub struct Block<'a> {
     /// What the tables of the run derive of a global the block made, that
     /// another block can read: it counts in the global's identity.
     pub derived: &'a dyn Fn(GlobalId) -> Option<Hash>,
-    /// The tables of the passes, for the identity the kernel reads: with
-    /// them, every body counts, each decided hole counts what its decision
-    /// found, and what the tables say of each global, binding, loop, type
-    /// former and constructor of the block counts. Without them, the
-    /// identity is what a later block's elaboration reads.
-    pub info: Option<&'a CheckInfo>,
+    /// Whether a level `level` gives an identity of is this block's alone,
+    /// as a place among the levels it names: a node that names one hashes
+    /// apart in each block.
+    pub level_local: &'a dyn Fn(LevelId) -> bool,
+    /// The hashes of nodes earlier blocks made, which name nothing of their
+    /// block: shared by every block of a run, and filled as they hash.
+    pub memo: Option<&'a std::cell::RefCell<crate::store::portable::NodeHashes>>,
 }
 
 /// The identities a block gives what it made.
@@ -201,7 +201,8 @@ pub struct BlockIdentity {
 /// type or an unfolded body holds one. A decided hole counts its goal
 /// alone: its hypotheses and evidence are attached after the block, and no
 /// reader of the block's terms depends on them; the kernel's verdict, which
-/// does, is keyed on them apart. Reads of the store and the signature
+/// does, is keyed on them apart. With `memo`, a node an earlier block
+/// hashed, naming nothing of its block, is not walked again. Reads of the store and the signature
 /// made here are not noted.
 ///
 /// # Errors
@@ -265,9 +266,22 @@ fn hash_block(
             Outside::Name(_) => None,
         }
     };
-    let mut export = Export::new(store, block.name_text, block.identified)
+    let local = |outside: Outside| match outside {
+        Outside::Global(id) => own_globals.contains_key(&id),
+        Outside::TypeCon(id) => own_formers.contains_key(&id),
+        Outside::Ctor(id) => signature
+            .ctor(id)
+            .is_none_or(|ctor| own_formers.contains_key(&ctor.type_con)),
+        Outside::Level(id) => own_levels.contains_key(&id) || (block.level_local)(id),
+        Outside::Decided(_) | Outside::Name(_) => false,
+    };
+    let export = Export::new(store, block.name_text, block.identified)
         .with_identities(&identify)
         .without_decisions();
+    let mut export = match block.memo {
+        Some(memo) => export.hashes_only(memo, &local),
+        None => export,
+    };
     let mut levels_known = true;
     let mut level = |id: LevelId, hasher: &mut Hasher| match identify(Outside::Level(id)) {
         Some(identity) => {
@@ -298,7 +312,7 @@ fn hash_block(
             .hash(&ty)
             .u8(u8::from(body.is_some()));
         match body {
-            Some(body) if decl.unfold == Unfold::Transparent || block.info.is_some() => {
+            Some(body) if decl.unfold == Unfold::Transparent => {
                 hasher.u8(1).hash(&body);
             }
             _ => {
@@ -312,9 +326,6 @@ fn hash_block(
             Some(derived) => hasher.u8(1).hash(&derived),
             None => hasher.u8(0),
         };
-        if let Some(info) = block.info {
-            hasher.hash(&info.global_hash(id));
-        }
         members.push(hasher.finish_hash());
     }
     let mut ctors = Vec::new();
@@ -370,9 +381,6 @@ fn hash_block(
                 .hash(&export.hash_of(fields).ok_or(CoreError::BadId)?)
                 .hash(&export.hash_of(result).ok_or(CoreError::BadId)?)
                 .u32(found.number);
-            if let Some(info) = block.info {
-                hasher.hash(&info.ctor_hash(ctor));
-            }
             match found.visible {
                 Visible::Everywhere => hasher.u8(0),
                 Visible::Module(module) => hasher
@@ -380,34 +388,6 @@ fn hash_block(
                     .text(&(block.module_name)(module).unwrap_or_default()),
             };
             ctors.push(ctor);
-        }
-        if let Some(info) = block.info {
-            hasher.hash(&info.type_con_hash(id));
-        }
-        members.push(hasher.finish_hash());
-    }
-    // What the tables say of each binding and loop the block's terms hold,
-    // by the place of its op: the walk of the export, not the ids of the
-    // run, orders them.
-    if let Some(info) = block.info {
-        let mut hasher = Hasher::new("luminus identity marks");
-        let mut lets: Vec<(u32, Hash)> = export
-            .let_places()
-            .into_iter()
-            .map(|(id, place)| (place, info.let_hash(id)))
-            .collect();
-        lets.sort_unstable();
-        let mut fixes: Vec<(u32, Hash)> = export
-            .fix_places()
-            .into_iter()
-            .map(|(id, place)| (place, info.fix_hash(id)))
-            .collect();
-        fixes.sort_unstable();
-        for list in [lets, fixes] {
-            hasher.u64(list.len() as u64);
-            for (place, hash) in list {
-                hasher.u32(place).hash(&hash);
-            }
         }
         members.push(hasher.finish_hash());
     }
@@ -566,17 +546,6 @@ mod tests {
         name: &str,
         known: &Identities,
     ) -> Option<BlockIdentity> {
-        identity_with(store, signature, global, name, known, None)
-    }
-
-    fn identity_with(
-        store: &TermStore,
-        signature: &Signature,
-        global: GlobalId,
-        name: &str,
-        known: &Identities,
-        info: Option<&CheckInfo>,
-    ) -> Option<BlockIdentity> {
         let names = [name.to_string()];
         let name_text = |name: Name| format!("n{}", name.0);
         let module_name = |_: u32| None;
@@ -596,7 +565,8 @@ mod tests {
             identified: &identified,
             decided: &decided,
             derived: &derived,
-            info,
+            level_local: &|_| false,
+            memo: None,
         };
         block(store, signature, &found, known).ok().flatten()
     }
@@ -673,36 +643,5 @@ mod tests {
         assert_eq!(known.find(&identity), None);
         assert_eq!(known.of(Thing::Global(GlobalId::new(2))), None);
         assert!(known.set(Thing::Global(GlobalId::new(3)), identity));
-    }
-
-    #[test]
-    fn the_identity_the_kernel_reads_counts_the_tables_and_opaque_bodies() {
-        let known = Identities::new();
-        let (store, signature, f) = run(0, Term::Var(Ix(0)), Unfold::Opaque);
-        let (other_store, other_signature, other_f) = run(0, Term::Var(Ix(1)), Unfold::Opaque);
-        let info = CheckInfo::default();
-        let one = identity_with(&store, &signature, f, "m.f", &known, Some(&info));
-        let two = identity_with(
-            &other_store,
-            &other_signature,
-            other_f,
-            "m.f",
-            &known,
-            Some(&info),
-        );
-        assert!(one.is_some());
-        assert_ne!(
-            one.as_ref().map(|found| &found.globals),
-            two.as_ref().map(|found| &found.globals)
-        );
-        let ending = CheckInfo {
-            may_not_end: vec![true],
-            ..CheckInfo::default()
-        };
-        let three = identity_with(&store, &signature, f, "m.f", &known, Some(&ending));
-        assert_ne!(
-            one.map(|found| found.globals),
-            three.map(|found| found.globals)
-        );
     }
 }

@@ -595,6 +595,10 @@ fn outside_kind(outside: Outside) -> u8 {
     }
 }
 
+/// Hashes of nodes, each with the node it was made of, which several
+/// exports for hashes share (`Export::hashes_only`).
+pub type NodeHashes = IdMap<u32, (Term, Hash)>;
+
 /// Writes the nodes some roots of a store reach into a [`Piece`].
 pub struct Export<'a> {
     store: &'a TermStore,
@@ -612,6 +616,20 @@ pub struct Export<'a> {
     /// Whether a decided hole is written with what its decision found: its
     /// hypotheses and its evidence.
     decisions: bool,
+    /// Whether the ops are kept in the piece; an export for its hashes alone
+    /// keeps none.
+    keep_ops: bool,
+    /// Hashes of nodes another export of the same identities made, by node,
+    /// with the node they were made of: a node found there is not walked
+    /// again (`crate::identity`).
+    memo: Option<&'a std::cell::RefCell<NodeHashes>>,
+    /// Whether a thing outside the piece counts by something of this export
+    /// alone, as a place in a block: a node that holds one is not shared.
+    local: Option<&'a dyn Fn(Outside) -> bool>,
+    /// For each place, whether its hash holds something local.
+    locals: Vec<bool>,
+    /// For each hash of `children`, whether it holds something local.
+    children_local: Vec<bool>,
     /// Whether each op gets its hash, and the hashes of the children of the
     /// ops being made, innermost last.
     hashed: bool,
@@ -672,6 +690,11 @@ impl<'a> Export<'a> {
             identify: None,
             unidentified: false,
             decisions: true,
+            keep_ops: true,
+            memo: None,
+            local: None,
+            locals: Vec::new(),
+            children_local: Vec::new(),
             hashed: true,
             children: Vec::new(),
             scratch: Vec::new(),
@@ -718,6 +741,22 @@ impl<'a> Export<'a> {
     /// hole's type or body depends on (`crate::identity`).
     pub fn without_decisions(mut self) -> Export<'a> {
         self.decisions = false;
+        self
+    }
+
+    /// An export for its hashes alone, which keeps no op: its piece holds
+    /// what it names outside and nothing else. With `memo`, a node another
+    /// such export hashed with no local thing in it is taken from there and
+    /// not walked, and each node this one hashes with none goes there;
+    /// `local` says which things outside count by this export alone.
+    pub fn hashes_only(
+        mut self,
+        memo: &'a std::cell::RefCell<NodeHashes>,
+        local: &'a dyn Fn(Outside) -> bool,
+    ) -> Export<'a> {
+        self.keep_ops = false;
+        self.memo = Some(memo);
+        self.local = Some(local);
         self
     }
 
@@ -862,7 +901,16 @@ impl<'a> Export<'a> {
     /// hashes of its children, those from `start` in [`Export::children`].
     /// An op whose image cannot be written is [`CoreError::Malformed`].
     fn push(&mut self, op: Op, start: usize) -> Result<u32, CoreError> {
-        let at = crate::count(self.piece.ops.len());
+        let at = match self.keep_ops {
+            true => crate::count(self.piece.ops.len()),
+            false => crate::count(self.hashes.len()),
+        };
+        let local = self
+            .children_local
+            .get(start..)
+            .is_some_and(|found| found.contains(&true));
+        self.children_local.truncate(start);
+        self.locals.push(local);
         if self.hashed {
             let mut skeleton = op.clone();
             map_ids(&mut skeleton, &mut |_, _, _, _| Ok(0))?;
@@ -881,8 +929,18 @@ impl<'a> Export<'a> {
             self.hashes.push(hasher.finish_hash());
             self.children.truncate(start);
         }
-        self.piece.ops.push(op);
+        if self.keep_ops {
+            self.piece.ops.push(op);
+        }
         Ok(at)
+    }
+
+    /// Whether the thing outside at `place` counts by this export alone.
+    fn outside_local(&self, place: u32) -> bool {
+        match (self.local, self.piece.outside.get(place as usize)) {
+            (Some(local), Some(outside)) => local(*outside),
+            _ => false,
+        }
     }
 
     /// The place of `found` in [`Piece::places`], pushed the first time.
@@ -924,6 +982,18 @@ impl<'a> Export<'a> {
         if let Some(at) = memo {
             return Ok(at);
         }
+        if slot == Slot::Term
+            && let Some(memo) = self.memo
+            && let Some(term) = self.store.term(TermId::new(id))
+            && let Some(&(was, hash)) = memo.borrow().get(&id)
+            && was == term
+        {
+            let at = crate::count(self.hashes.len());
+            self.hashes.push(hash);
+            self.locals.push(false);
+            self.terms.insert(id, at);
+            return Ok(at);
+        }
         if self.depth >= MAX_DEPTH {
             return Err(CoreError::TooDeep);
         }
@@ -934,6 +1004,8 @@ impl<'a> Export<'a> {
             if self.hashed {
                 let child = self.outside_child(place);
                 self.children.push(child);
+                let local = self.outside_local(place);
+                self.children_local.push(local);
             }
             let at = self.push(Op::Outside(place), start)?;
             self.decided.insert(id, at);
@@ -983,17 +1055,22 @@ impl<'a> Export<'a> {
         let mapped = map_ids(&mut op, &mut |slot, id, len, outside| {
             let at = self.slot(slot, id, len, outside)?;
             if self.hashed {
-                let child = match slot {
-                    Slot::Outside => self.outside_child(at),
-                    _ => self.hash_of(at).ok_or(CoreError::BadId)?,
+                let (child, local) = match slot {
+                    Slot::Outside => (self.outside_child(at), self.outside_local(at)),
+                    _ => (
+                        self.hash_of(at).ok_or(CoreError::BadId)?,
+                        self.locals.get(at as usize).copied().unwrap_or(true),
+                    ),
                 };
                 self.children.push(child);
+                self.children_local.push(local);
             }
             Ok(at)
         });
         self.depth -= 1;
         if mapped.is_err() {
             self.children.truncate(start);
+            self.children_local.truncate(start);
         }
         mapped?;
         let place = self.place;
@@ -1005,6 +1082,13 @@ impl<'a> Export<'a> {
             },
         );
         let at = self.push(op, start)?;
+        if slot == Slot::Term
+            && let Some(memo) = self.memo
+            && !self.locals.get(at as usize).copied().unwrap_or(true)
+            && let (Some(term), Some(hash)) = (self.store.term(TermId::new(id)), self.hash_of(at))
+        {
+            memo.borrow_mut().insert(id, (term, hash));
+        }
         if slot == Slot::Term
             && let Some(place) = self.place
             && let Some(origin) = store.origin(TermId::new(id))

@@ -2,13 +2,11 @@
 //! cache's records name them: those a later block's elaboration reads, and
 //! those the kernel reads (`lus_term::identity`).
 //!
-//! Globals and type formers not hashed yet are hashed by strongly connected
-//! components of what they name, so a cycle through a forward declaration
-//! is one unit. A global declared ahead and not given its body waits: what
-//! names it has no identity until its body comes.
+//! What a block made is hashed as one unit when the block ends. A global
+//! declared ahead and not given its body waits: what names it has no
+//! identity, and the global joins the block that gives its body.
 
 use lus_image::hash::{Hash, Hasher};
-use lus_term::check::CheckInfo;
 use lus_term::identity::{self, Block, Identities, Thing};
 use lus_term::ids::{DecidedId, GlobalId, IdMap, LevelId, Name, TermId, TypeConId};
 use lus_term::read_set;
@@ -41,10 +39,19 @@ pub(crate) struct Known {
     done: (u32, u32),
     /// The globals declared ahead whose body has not come yet.
     waiting: Vec<GlobalId>,
-    /// The levels each node not hashed yet names, in the order its terms
-    /// first name them.
-    node_levels: IdMap<Node, Vec<LevelId>>,
+    /// The hash of each node a block hashed that names nothing of its block,
+    /// which every later block reuses.
+    memo: std::cell::RefCell<lus_term::store::portable::NodeHashes>,
+    /// The hash of the tables last made with every thing they name
+    /// identified, with what it was made of: the version of the table of
+    /// builtins and how many cells, devices and actions there were. An
+    /// identity once given does not change, so that hash stands while those
+    /// do.
+    tables: std::cell::Cell<Option<(TablesOf, Hash)>>,
 }
+
+/// What the tables of the signature are made of, as [`Known`] counts them.
+type TablesOf = (u32, usize, usize, bool);
 
 /// The text of a name of the run as an identity counts it. A name the
 /// checker makes, with `#`, counts only up to the `#`: its number is the
@@ -94,14 +101,13 @@ impl Known {
     ///
     /// Two walks of the nodes the new globals and formers reach: one for
     /// what each names, one for the hashes.
-    pub(crate) fn identify(&mut self, ctx: &Ctx<'_, '_>, info: Option<&CheckInfo>, globals: u32) {
+    pub(crate) fn identify(&mut self, ctx: &Ctx<'_, '_>, globals: u32) {
         let paused = read_set::pause();
-        self.identify_unnoted(ctx, info, globals);
+        self.identify_unnoted(ctx, globals);
         read_set::resume(paused);
     }
 
-    fn identify_unnoted(&mut self, ctx: &Ctx<'_, '_>, info: Option<&CheckInfo>, globals: u32) {
-        let store = ctx.cx().store();
+    fn identify_unnoted(&mut self, ctx: &Ctx<'_, '_>, globals: u32) {
         let signature = ctx.cx().signature();
         let formers = signature.type_con_count();
         let (from_global, from_former) = self.done;
@@ -120,81 +126,13 @@ impl Known {
         self.waiting = waits;
         let mut nodes: Vec<Node> = ready.iter().map(|id| Node::Global(id.index())).collect();
         nodes.extend((from_former..formers).map(Node::Former));
-        let place: IdMap<Node, usize> = nodes
-            .iter()
-            .enumerate()
-            .map(|(at, node)| (*node, at))
-            .collect();
-        let text = |name: Name| name_text(ctx, name);
         let table = equations(ctx);
-        let identified = |id: DecidedId| table.contains(&id);
-        // What each new node names among the new nodes.
-        let mut edges: Vec<Vec<usize>> = Vec::with_capacity(nodes.len());
-        for node in &nodes {
-            // What elaboration reads of a decided hole is its goal: the
-            // levels its decision names are none of the block's.
-            let export = Export::new(store, &text, &identified).without_hashes();
-            let mut export = match info {
-                Some(_) => export,
-                None => export.without_decisions(),
-            };
-            let mut extra = Vec::new();
-            match *node {
-                Node::Global(at) => {
-                    let id = GlobalId::new(at);
-                    if let Some(decl) = signature.global(id) {
-                        let _ = export.term(decl.ty);
-                        if let Some(body) = decl.body_unnoted() {
-                            let _ = export.term(body);
-                        }
-                    }
-                }
-                Node::Former(at) => {
-                    let id = TypeConId::new(at);
-                    if let Some(decl) = signature.type_con(id) {
-                        let _ = export.telescope(decl.own_params);
-                        let _ = export.telescope(decl.own_indices);
-                        for ctor in &decl.ctors {
-                            if let Some(ctor) = signature.ctor(*ctor) {
-                                let _ = export.telescope(ctor.own_fields);
-                                let _ = export.list(ctor.own_result_indices);
-                            }
-                        }
-                    }
-                    if let Some(global) = signature.former_global(id) {
-                        extra.push(Node::Global(global.index()));
-                    }
-                }
-            }
-            let mut named: Vec<Node> = extra;
-            let mut levels = Vec::new();
-            for outside in export.outside_list() {
-                match *outside {
-                    Outside::Level(id) => levels.push(id),
-                    Outside::Global(id) => named.push(Node::Global(id.index())),
-                    Outside::TypeCon(id) => named.push(Node::Former(id.index())),
-                    Outside::Ctor(id) => {
-                        if let Some(ctor) = signature.ctor(id) {
-                            named.push(Node::Former(ctor.type_con.index()));
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            named.sort_unstable();
-            named.dedup();
-            self.node_levels.insert(*node, levels);
-            edges.push(
-                named
-                    .iter()
-                    .filter_map(|named| place.get(named).copied())
-                    .collect(),
-            );
+        // What is new is one block: a statement, or the cycle a definition
+        // given late closes with it.
+        let component: Vec<usize> = (0..nodes.len()).collect();
+        if !nodes.is_empty() {
+            self.identify_component(ctx, &nodes, &component, &table);
         }
-        for component in components(&edges) {
-            self.identify_component(ctx, info, &nodes, &component, &table);
-        }
-        self.node_levels.clear();
         self.done = (globals.max(from_global), formers.max(from_former));
     }
 
@@ -203,7 +141,6 @@ impl Known {
     fn identify_component(
         &mut self,
         ctx: &Ctx<'_, '_>,
-        info: Option<&CheckInfo>,
         nodes: &[Node],
         component: &[usize],
         table: &[DecidedId],
@@ -297,20 +234,36 @@ impl Known {
                 add(level, &mut levels);
             }
         }
-        for &at in component {
-            let Some(named) = nodes.get(at).and_then(|node| self.node_levels.get(node)) else {
-                continue;
-            };
-            for level in named {
-                add(*level, &mut levels);
-            }
-        }
         let known_levels = &self.levels;
+        // Any other level the block's terms name, of no block before, counts
+        // by where the walk first names it, after those above.
+        let later: std::cell::RefCell<Vec<LevelId>> = std::cell::RefCell::new(Vec::new());
         let level = |id: LevelId| {
             if Some(id) == lowest {
                 return Some(lowest_identity());
             }
-            known_levels.get(&id).copied()
+            if id.index() < lus_term::ids::WRITTEN_BASE
+                && let Some(found) = known_levels.get(&id)
+            {
+                return Some(*found);
+            }
+            let mut seen = later.borrow_mut();
+            let at = match seen.iter().position(|level| *level == id) {
+                Some(at) => at,
+                None => {
+                    seen.push(id);
+                    seen.len() - 1
+                }
+            };
+            Some(
+                Hasher::new("luminus identity later level")
+                    .u64(at as u64)
+                    .finish_hash(),
+            )
+        };
+        let level_local = |id: LevelId| {
+            Some(id) != lowest
+                && (id.index() >= lus_term::ids::WRITTEN_BASE || !known_levels.contains_key(&id))
         };
         let text = |name: Name| name_text(ctx, name);
         let module = |at: u32| module_name(ctx, at);
@@ -334,7 +287,8 @@ impl Known {
             identified: &identified,
             decided: &decided,
             derived: &derived,
-            info,
+            level_local: &level_local,
+            memo: Some(&self.memo),
         };
         let Ok(Some(found)) = identity::block(store, signature, &block, &self.things) else {
             if ctx.cache().is_some_and(|state| state.cache.debug) {
@@ -352,6 +306,7 @@ impl Known {
         for (id, hash) in &found.ctors {
             self.things.set(Thing::Ctor(*id), *hash);
         }
+        let levels: Vec<LevelId> = levels.into_iter().chain(later.into_inner()).collect();
         for (at, id) in levels.iter().enumerate() {
             let hash = Hasher::new("luminus identity level")
                 .hash(&found.block)
@@ -472,7 +427,23 @@ impl Known {
     /// `None` when one has none.
     pub(crate) fn tables(&self, ctx: &Ctx<'_, '_>) -> Option<Hash> {
         let paused = read_set::pause();
-        let found = self.tables_unnoted(ctx);
+        let signature = ctx.cx().signature();
+        let version = (
+            signature.builtins().version(),
+            signature.statics().count(),
+            signature.devices().count(),
+            signature.has_actions(),
+        );
+        let found = match self.tables.get() {
+            Some((made, hash)) if made == version => Some(hash),
+            _ => {
+                let found = self.tables_unnoted(ctx);
+                if let Some(hash) = found {
+                    self.tables.set(Some((version, hash)));
+                }
+                found
+            }
+        };
         read_set::resume(paused);
         found
     }
@@ -567,68 +538,6 @@ impl Known {
     }
 }
 
-/// The strongly connected components of the graph `edges`, each a list of
-/// places, those a component names before it: Tarjan's algorithm, with an
-/// explicit stack.
-///
-/// # Cost
-///
-/// Linear in the nodes and the edges.
-pub(crate) fn components(edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
-    const NONE: usize = usize::MAX;
-    let count = edges.len();
-    let mut index = vec![NONE; count];
-    let mut low = vec![0usize; count];
-    let mut on_stack = vec![false; count];
-    let mut stack: Vec<usize> = Vec::new();
-    let mut found: Vec<Vec<usize>> = Vec::new();
-    let mut next = 0usize;
-    for root in 0..count {
-        if index[root] != NONE {
-            continue;
-        }
-        // Each frame: a node and the place of its next edge.
-        let mut frames: Vec<(usize, usize)> = vec![(root, 0)];
-        index[root] = next;
-        low[root] = next;
-        next += 1;
-        stack.push(root);
-        on_stack[root] = true;
-        while let Some(&mut (node, ref mut at)) = frames.last_mut() {
-            if let Some(&child) = edges[node].get(*at) {
-                *at += 1;
-                if index[child] == NONE {
-                    index[child] = next;
-                    low[child] = next;
-                    next += 1;
-                    stack.push(child);
-                    on_stack[child] = true;
-                    frames.push((child, 0));
-                } else if on_stack[child] {
-                    low[node] = low[node].min(index[child]);
-                }
-                continue;
-            }
-            frames.pop();
-            if let Some(&(parent, _)) = frames.last() {
-                low[parent] = low[parent].min(low[node]);
-            }
-            if low[node] == index[node] {
-                let mut component = Vec::new();
-                while let Some(member) = stack.pop() {
-                    on_stack[member] = false;
-                    component.push(member);
-                    if member == node {
-                        break;
-                    }
-                }
-                found.push(component);
-            }
-        }
-    }
-    found
-}
-
 /// The names of `globals`, to say.
 pub(crate) fn names(ctx: &Ctx<'_, '_>, globals: &[GlobalId]) -> String {
     let signature = ctx.cx().signature();
@@ -643,23 +552,4 @@ pub(crate) fn names(ctx: &Ctx<'_, '_>, globals: &[GlobalId]) -> String {
         .collect();
     read_set::resume(paused);
     found.join(", ")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::components;
-
-    #[test]
-    fn components_come_after_what_they_name() {
-        // 0 -> 1 -> 2 -> 1, 3 alone, 4 -> 0.
-        let edges = vec![vec![1], vec![2], vec![1], vec![], vec![0]];
-        let found: Vec<Vec<usize>> = components(&edges)
-            .into_iter()
-            .map(|mut component| {
-                component.sort_unstable();
-                component
-            })
-            .collect();
-        assert_eq!(found, vec![vec![1, 2], vec![0], vec![3], vec![4]]);
-    }
 }

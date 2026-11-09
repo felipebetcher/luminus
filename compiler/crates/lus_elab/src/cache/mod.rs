@@ -907,6 +907,8 @@ struct Timing {
     statements_elaborated: std::time::Duration,
     /// Giving blocks their identities.
     identified: std::time::Duration,
+    /// Making the keys of blocks.
+    keyed: std::time::Duration,
 }
 
 /// What the run knows of its blocks for the cache.
@@ -1053,7 +1055,9 @@ pub(crate) fn begin_statement(ctx: &mut Ctx<'_, '_>, item: ItemRef, stmt: StmtId
     let text = ctx.session().sources.text(file);
     let text = text.get(span.0 as usize..span.1 as usize).unwrap_or("");
     let (hash, tokens) = key::statement_key(text, &module, &own, part);
+    let clock = std::time::Instant::now();
     let block_key = block::key(ctx, item, &hash, text);
+    let keyed = clock.elapsed();
     let machine = crate::machine::of_statement(ctx, stmt);
     let starts = counts(ctx);
     let builtins = *ctx.cx().signature().builtins();
@@ -1087,6 +1091,7 @@ pub(crate) fn begin_statement(ctx: &mut Ctx<'_, '_>, item: ItemRef, stmt: StmtId
         _ => None,
     };
     if let Some(state) = ctx.cache_mut() {
+        state.timing.keyed += keyed;
         state.stmt = Some(Statement {
             current: Current {
                 name,
@@ -1192,7 +1197,7 @@ pub(crate) fn block_ends(ctx: &mut Ctx<'_, '_>) {
     };
     let clock = std::time::Instant::now();
     let globals = ctx.cx().signature().global_count();
-    elab.identify(ctx, None, globals);
+    elab.identify(ctx, globals);
     if let Some(state) = ctx.cache_mut() {
         state.elab = elab;
         state.timing.identified += clock.elapsed();
@@ -2251,7 +2256,7 @@ pub(crate) fn report(run: &Elaboration<'_, '_>) {
         })
         .count();
     eprintln!(
-        "lus: cache: blocks: {} taken, {} elaborated, {} kept, refused {:?}; goals: {} taken, {} kept; looked up in {:?}, taken in {:?}, written in {:?}; statements taken {:?}, others {:?}; {identified} globals identified in {:?}",
+        "lus: cache: blocks: {} taken, {} elaborated, {} kept, refused {:?}; goals: {} taken, {} kept; looked up in {:?}, taken in {:?}, written in {:?}; statements taken {:?}, others {:?}; {identified} globals identified in {:?}, keyed in {:?}",
         state.blocks_taken,
         state.elaborated,
         state.blocks_kept,
@@ -2263,6 +2268,7 @@ pub(crate) fn report(run: &Elaboration<'_, '_>) {
         state.timing.written,
         state.timing.statements_taken,
         state.timing.statements_elaborated,
-        state.timing.identified
+        state.timing.identified,
+        state.timing.keyed
     );
 }

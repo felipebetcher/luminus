@@ -50,8 +50,8 @@ pub fn kept(run: &Elaboration<'_, '_>) -> bool {
 /// The identities of the globals not identified yet, and one lookup in the
 /// store for each global.
 pub fn offers(run: &mut Elaboration<'_, '_>, globals: &[GlobalId]) -> Vec<Offer> {
-    let info = run.check_info().clone();
-    crate::cache::verdict::offers(run.ctx_mut(), &info, globals)
+    let (ctx, info) = run.checking();
+    crate::cache::verdict::offers(ctx, info, globals)
 }
 
 /// Keeps what the kernel found, for a later run.
