@@ -651,7 +651,8 @@ fn check_run(
     let findings = lus_elab::passes::finish(&mut run, passed);
     let layouts = declared_layouts(&session, &run);
     clock.lap("passes over the core");
-    let refused = kernel(&session, &mut run, &findings, !layouts.is_empty(), pipeline);
+    let answer = kernel(&session, &mut run, &findings, !layouts.is_empty(), pipeline);
+    let refused = answer.err().unwrap_or_default();
     let global_name = build::qualified_names(&session, &run);
     let mut passes = lus_elab::passes::report(&mut run, findings, refused, &global_name);
     passes.extend(layouts);
@@ -842,10 +843,11 @@ impl Clock {
     }
 }
 
-/// The kernel's refusals on every global of the run, from the thread that
+/// The kernel's answer on every global of the run, from the thread that
 /// checked each module as it was left, or from a run of the kernel here when
-/// the thread's answer does not count. `findings` are what the passes
-/// refused, and `others` says whether another phase found an error.
+/// the thread's answer does not count: its yes, which the lowering requires,
+/// or its refusals. `findings` are what the passes refused, and `others`
+/// says whether another phase found an error.
 ///
 /// The kernel checks every definition that elaborated, also on a run with
 /// errors (`lang.md` section 8). There a definition with an error is taken
@@ -857,32 +859,20 @@ fn kernel(
     findings: &lus_elab::passes::Findings,
     others: bool,
     pipeline: Pipeline,
-) -> Vec<lus_kernel::Refusal> {
+) -> Result<lus_kernel::Checked, Vec<lus_kernel::Refusal>> {
     // A warning stops nothing: only errors make a run one with errors.
     let clean = failing(session.diagnostics(), false) == 0
         && failing(run.diagnostics(), false) == 0
         && !findings.fails()
         && !others;
     if !clean {
-        return lus_elab::kernel::check_with_errors(run, &findings.items());
+        return Err(lus_elab::kernel::check_with_errors(run, &findings.items()));
     }
     let globals = lus_elab::kernel::globals(run);
     let mains = lus_elab::kernel::mains(run);
-    let answer = match pipeline.end(run, &globals, &mains) {
+    match pipeline.end(run, &globals, &mains) {
         Some(answer) => answer,
-        None if !lus_elab::verdicts::kept(run) => {
-            let ctx = run.ctx();
-            let cx = ctx.cx();
-            let some_value = |name| ctx.text_of(name) == lus_term::term::SOME_VALUE;
-            lus_kernel::check_program(
-                cx.store(),
-                cx.signature(),
-                run.check_info(),
-                &globals,
-                &some_value,
-                &mains,
-            )
-        }
+        None if !lus_elab::verdicts::kept(run) => lus_elab::kernel::check(run),
         None => {
             let offers = lus_elab::verdicts::offers(run, &globals, lus_elab::verdicts::At::End)
                 .into_iter()
@@ -907,8 +897,7 @@ fn kernel(
             lus_elab::verdicts::keep(run, found);
             answer
         }
-    };
-    answer.err().unwrap_or_default()
+    }
 }
 
 /// Elaborates the session, taking from `cache` when there is one, runs the

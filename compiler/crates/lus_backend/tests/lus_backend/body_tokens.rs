@@ -19,6 +19,7 @@
 //! module are C symbols, which a C caller compiled by `clang` calls
 //! (`lang.md` 5).
 
+use lus_kernel::Checked;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -1053,9 +1054,11 @@ impl World {
                 .map(|(_, text)| library_name(text))
                 .unwrap_or_default(),
         };
+        let checked = Checked::assumed(cx.signature());
         lower_entries(
             &mut cx,
             &mut levels,
+            &checked,
             &info,
             &names,
             &global_name,
@@ -3482,9 +3485,11 @@ fn a_main_of_another_type_is_refused_with_the_type_it_should_have() {
                 erased: vec![Kind::Runs; main.index() as usize + 1],
                 ..CheckInfo::default()
             };
+            let checked = Checked::assumed(cx.signature());
             lower_entries(
                 &mut cx,
                 &mut levels,
+                &checked,
                 &info,
                 &|_| String::new(),
                 &|_| "hand.main".to_string(),
@@ -3521,9 +3526,11 @@ fn a_definition_the_checker_gave_no_kind_stops_the_lowering_before_it_starts() {
         let lowered = {
             let mut levels = w.c.b.level_graph();
             let mut cx = w.c.b.take_cx(&region);
+            let checked = Checked::assumed(cx.signature());
             lower_entries(
                 &mut cx,
                 &mut levels,
+                &checked,
                 &CheckInfo::default(),
                 &|_| String::new(),
                 &|_| "hand.main".to_string(),

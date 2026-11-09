@@ -40,17 +40,18 @@ Each crate is in `compiler/crates/`. The dependencies say who may know what.
                 lus_term            the data of the core; judges nothing
                /        \
       lus_kernel        lus_core    checks | the checker's logic over the data
-                       /        \
-              lus_decide        lus_backend
-                   |
-               lus_elab
+          |            /        \
+          |   lus_decide        lus_backend
+          |        |
+          +---- lus_elab
                    |
                lus_cli              the command
 ```
 
 A crate depends on the crates above it that a line joins it to, and on
 those the table adds: `lus_term` on `lus_image` and `num-bigint`,
-`lus_core` on `lus_syntax`, `lus_elab` on `lus_cache`.
+`lus_core` on `lus_syntax`, `lus_elab` on `lus_cache`, `lus_backend` on
+`lus_kernel`, whose yes it takes (section 3.6).
 
 | Crate | What it is for | Depends on |
 |---|---|---|
@@ -63,7 +64,7 @@ those the table adds: `lus_term` on `lus_image` and `num-bigint`,
 | `lus_kernel` | The second checker over the core | `lus_term`, `lus_image`, `num-bigint`; `lus_decide` in its tests only, to propose the certificates of terms they build by hand |
 | `lus_image` | The bytes of a state of the checker, written and read back by field, and the hash of a content: BLAKE3 at 256 bits, with a context for each kind of thing hashed | `blake3`, `num-bigint` |
 | `lus_cache` | The store of the cache of checking: rows of bytes under a key, pieces by the hash of their bytes, what is known of the files of a worktree, the locks of work in progress and the GC, in one SQLite file per compiler that every process of the machine shares. It knows bytes and hashes, never terms. An error of SQLite is a miss or a dropped write, never a failure of the run | `lus_image`, `rusqlite` |
-| `lus_backend` | The lowering, the runtime IR, the layout, the C ABI, LLVM IR and the `clang` driver | `lus_core`, `lus_term` |
+| `lus_backend` | The lowering, the runtime IR, the layout, the C ABI, LLVM IR and the `clang` driver | `lus_core`, `lus_term`, `lus_kernel`; `lus_kernel` under the feature `testing` in its tests, whose terms built by hand no kernel checked |
 | `lus_cli` | The command `lus` | every crate above but `lus_decide` |
 | `lus_testkit` | Snapshot files, the `//~` markers of a failing file, the path of the repository, files in memory, a thread with a large stack, and the programs of the differential test | nothing |
 
@@ -122,9 +123,11 @@ source files
   -> elaborate             lus_elab::top. Source -> core, one definition at
                            a time, in order
   -> passes over the core  lus_elab::passes drives lus_core::check
-  -> kernel                lus_kernel, on a run with no error. It checks
+  -> kernel                lus_kernel, on every definition that
+                           elaborated. On a run with no error it checks
                            each module on a thread of its own as the
-                           elaborator leaves it
+                           elaborator leaves it, and its yes is what the
+                           lowering takes
   ------------------------------------------------ `lus check` stops here
   -> lower                 lus_backend::lower. From `main` and the
                            exports outwards, one walk of each function
@@ -817,9 +820,13 @@ parsing, names, and what the elaborator makes of a form. The backend. And an
 
 ### 3.6 Lowering and the runtime IR
 
-`lus_backend::lower` reads the core through the evaluation and conversion
-of `lus_core` and writes the runtime IR directly: there is no form between
-the two. It starts from `main` and from the exports: each `public` definition
+`lus_backend::lower` lowers only what the kernel accepted. It takes the
+kernel's yes, a `lus_kernel::Checked` that only the kernel makes, and takes
+no step until that yes covers every definition of the signature: a driver
+that lowers what the kernel refused or never saw is a defect of the
+compiler, which the lowering refuses. The lowering reads the core through
+the evaluation and conversion of `lus_core` and writes the runtime IR
+directly: there is no form between the two. It starts from `main` and from the exports: each `public` definition
 of the file of `main` that is a C symbol, a function that runs, with no
 `Type` binder and no key, and a C prototype (`lang.md` 5). Any other `public`
 definition is not lowered for being named. Erasure, instances and layout

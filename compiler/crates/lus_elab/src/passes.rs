@@ -58,26 +58,12 @@ pub fn run<'r>(run: &mut Elaboration<'_, 'r>) -> Vec<Diagnostic> {
         && run.diagnostics().is_empty()
         && findings.is_empty();
     let refusals = match clean {
-        true => {
-            let ctx = run.ctx();
-            let cx = ctx.cx();
-            let some_value = |name| ctx.text_of(name) == lus_term::term::SOME_VALUE;
-            crate::kernel::unnoted(|| {
-                lus_kernel::check_program(
-                    cx.store(),
-                    cx.signature(),
-                    run.check_info(),
-                    &crate::kernel::globals(run),
-                    &some_value,
-                    &crate::kernel::mains(run),
-                )
-            })
+        true => crate::kernel::check(run)
             .err()
             .unwrap_or_default()
             .into_iter()
             .filter(|refusal| matches!(refusal.why.blame(), Blame::Rule(_)))
-            .collect()
-        }
+            .collect(),
         false => crate::kernel::check_with_errors(run, &findings.items()),
     };
     let name = |global: GlobalId| {

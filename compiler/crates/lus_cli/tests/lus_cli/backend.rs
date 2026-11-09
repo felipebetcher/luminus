@@ -111,6 +111,10 @@ fn lowered_file(file: &Path, target: Target) -> Program {
             .unwrap_or_else(|| "_".to_string())
     };
     let info = run.check_info().clone();
+    let checked = match lus_elab::kernel::check(&run) {
+        Ok(checked) => checked,
+        Err(refusals) => panic!("{example} was refused by the kernel: {refusals:?}"),
+    };
     // The `public` definitions of the file are C symbols (`lang.md` 5), as they
     // are when the command builds it.
     let public: Vec<(GlobalId, String)> = run
@@ -138,7 +142,16 @@ fn lowered_file(file: &Path, target: Target) -> Program {
         ..Entries::default()
     };
     let (cx, levels) = run.ctx_mut().core_mut();
-    match lower_entries(cx, levels, &info, &names, &global_name, entries, target) {
+    match lower_entries(
+        cx,
+        levels,
+        &checked,
+        &info,
+        &names,
+        &global_name,
+        entries,
+        target,
+    ) {
         Ok((program, _)) => program,
         Err(errors) => {
             let said: Vec<String> = errors.iter().map(|error| format!("{error:?}")).collect();

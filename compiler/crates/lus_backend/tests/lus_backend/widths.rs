@@ -12,6 +12,7 @@
 //! and built by `clang` at `-O0` and at `-O2`, with the facts of the proofs
 //! and without them, and the two have to agree.
 
+use lus_kernel::Checked;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -418,9 +419,11 @@ impl Lib {
         let names = |name: Name| b.text(name);
         let named = self.named.clone();
         let global_name = move |id: GlobalId| named.get(&id).cloned().unwrap_or_default();
+        let checked = Checked::assumed(cx.signature());
         lower_entries(
             &mut cx,
             &mut levels,
+            &checked,
             &info,
             &names,
             &global_name,

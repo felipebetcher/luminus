@@ -974,6 +974,60 @@ pub fn check_program<S: Terms>(
     checking.finish(store, signature, info, some_value, mains)
 }
 
+/// The kernel's yes to a program: the globals it checked and accepted. Only
+/// the kernel makes one, so a caller that holds one holds the kernel's
+/// answer, and the backend lowers only what one vouches for
+/// (`docs/compiler.md` 3.5, 3.6). It borrows nothing, so the thread that
+/// checks a copy of the store hands it over.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Checked {
+    /// The globals accepted, sorted.
+    accepted: Vec<GlobalId>,
+}
+
+impl Checked {
+    /// The kernel's yes to `globals`.
+    fn of(globals: &[GlobalId]) -> Checked {
+        let mut accepted = globals.to_vec();
+        accepted.sort_unstable();
+        accepted.dedup();
+        Checked { accepted }
+    }
+
+    /// Whether the kernel accepted the global `id`.
+    ///
+    /// # Cost
+    ///
+    /// A binary search of the globals accepted.
+    pub fn vouches_for(&self, id: GlobalId) -> bool {
+        self.accepted.binary_search(&id).is_ok()
+    }
+
+    /// A yes the kernel did not give, to every global of `signature`, for
+    /// the tests of a crate that lower terms they build by hand.
+    #[cfg(feature = "testing")]
+    pub fn assumed(signature: &Signature) -> Checked {
+        let globals: Vec<GlobalId> = (0..signature.global_count()).map(GlobalId::new).collect();
+        Checked::of(&globals)
+    }
+}
+
+/// [`check_program`], with the kernel's yes as a [`Checked`].
+///
+/// # Cost
+///
+/// One [`check_program`], and a sort of `globals`.
+pub fn check_program_vouched<S: Terms>(
+    store: &S,
+    signature: &Signature,
+    info: &CheckInfo,
+    globals: &[GlobalId],
+    some_value: &dyn Fn(Name) -> bool,
+    mains: &[GlobalId],
+) -> Result<Checked, Vec<Refusal>> {
+    check_program(store, signature, info, globals, some_value, mains).map(|()| Checked::of(globals))
+}
+
 /// As [`check_program`], taking each offered verdict as
 /// [`Checking::module_offered`] does, with what was checked and accepted. A
 /// refusal is never kept, and what was accepted beside it is. A refusal at
@@ -993,14 +1047,14 @@ pub fn check_program_offered<S: Terms>(
     some_value: &dyn Fn(Name) -> bool,
     mains: &[GlobalId],
     offered: Vec<verdict::Offered>,
-) -> (Result<(), Vec<Refusal>>, Vec<verdict::Accepted>) {
+) -> (Result<Checked, Vec<Refusal>>, Vec<verdict::Accepted>) {
     let mut checking = Checking::new();
     checking.module_offered(store, signature, info, globals, some_value, mains, offered);
     let accepted = checking.accepted();
     let taken = checking.taken.clone();
     let of_globals = checking.refusals.len();
-    match checking.finish(store, signature, info, some_value, mains) {
-        Ok(()) => (Ok(()), accepted),
+    match checking.finish_vouched(store, signature, info, some_value, mains) {
+        Ok(checked) => (Ok(checked), accepted),
         Err(refusals) => {
             // What was accepted stands beside a refusal of another global:
             // each check is of its own global, and the end of the check runs
@@ -1020,7 +1074,7 @@ pub fn check_program_offered<S: Terms>(
             match placed {
                 true => (Err(refusals), accepted),
                 false => (
-                    check_program(store, signature, info, globals, some_value, mains),
+                    check_program_vouched(store, signature, info, globals, some_value, mains),
                     accepted,
                 ),
             }
@@ -1357,6 +1411,27 @@ impl Checking {
         let place = |id: GlobalId| globals.iter().position(|g| *g == id).unwrap_or(usize::MAX);
         refusals.sort_by_key(|refusal| place(refusal.global));
         Err(refusals)
+    }
+}
+
+impl Checking {
+    /// [`Checking::finish`], with the kernel's yes to every global given as
+    /// a [`Checked`].
+    ///
+    /// # Cost
+    ///
+    /// One [`Checking::finish`], and a sort of the globals given.
+    pub fn finish_vouched<S: Terms>(
+        self,
+        store: &S,
+        signature: &Signature,
+        info: &CheckInfo,
+        some_value: &dyn Fn(Name) -> bool,
+        mains: &[GlobalId],
+    ) -> Result<Checked, Vec<Refusal>> {
+        let globals = self.globals.clone();
+        self.finish(store, signature, info, some_value, mains)
+            .map(|()| Checked::of(&globals))
     }
 }
 
@@ -1899,7 +1974,7 @@ mod tests {
             &[],
             Vec::new(),
         );
-        assert_eq!(answer, Ok(()));
+        assert_eq!(answer, Ok(Checked::of(&[])));
         assert!(accepted.is_empty());
     }
 

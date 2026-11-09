@@ -18,7 +18,7 @@ use std::collections::BTreeSet;
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::Loc;
-use lus_kernel::{Blame, Refusal, Why};
+use lus_kernel::{Blame, Checked, Refusal, Why};
 use lus_term::check::Datum;
 use lus_term::ids::GlobalId;
 
@@ -79,6 +79,28 @@ pub fn item_of(run: &Elaboration<'_, '_>, global: GlobalId) -> Option<ItemRef> {
     run.ctx()
         .definition_of_origin(origin)
         .map(|definition| definition.item)
+}
+
+/// The kernel on a whole run with no error: its yes, which the lowering
+/// requires, or its refusals.
+///
+/// # Cost
+///
+/// One [`lus_kernel::check_program_vouched`] over every global of the run.
+pub fn check(run: &Elaboration<'_, '_>) -> Result<Checked, Vec<Refusal>> {
+    let ctx = run.ctx();
+    let cx = ctx.cx();
+    let some_value = |name| ctx.text_of(name) == lus_term::term::SOME_VALUE;
+    unnoted(|| {
+        lus_kernel::check_program_vouched(
+            cx.store(),
+            cx.signature(),
+            run.check_info(),
+            &globals(run),
+            &some_value,
+            &mains(run),
+        )
+    })
 }
 
 /// The kernel on a run with errors: every global that elaborated is checked,

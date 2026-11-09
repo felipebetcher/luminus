@@ -5,6 +5,11 @@ rust-version.workspace = true
 version.workspace = true
 publish.workspace = true
 
+[features]
+# `Checked::assumed`, for the tests of other crates that lower terms they
+# build by hand.
+testing = []
+
 [lints]
 workspace = true
 

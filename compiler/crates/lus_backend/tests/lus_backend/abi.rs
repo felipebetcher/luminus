@@ -2218,12 +2218,25 @@ fn lowered_program(source: &str, target: Target) -> Program {
                 .unwrap_or_else(|| "_".to_string())
         };
         let info = run.check_info().clone();
+        let checked = match lus_elab::kernel::check(&run) {
+            Ok(checked) => checked,
+            Err(refusals) => panic!("the kernel refused: {refusals:?}"),
+        };
         let entries = Entries {
             main: Some(main),
             ..Entries::default()
         };
         let (cx, levels) = run.ctx_mut().core_mut();
-        match lower_entries(cx, levels, &info, &names, &global_name, entries, target) {
+        match lower_entries(
+            cx,
+            levels,
+            &checked,
+            &info,
+            &names,
+            &global_name,
+            entries,
+            target,
+        ) {
             Ok((program, _)) => program,
             Err(errors) => panic!("the lowering refused: {errors:?}"),
         }

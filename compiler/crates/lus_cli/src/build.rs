@@ -208,7 +208,11 @@ fn lowered(
     clock.lap("passes over the core");
     // Only what the kernel accepted is compiled: a refusal is an error of the
     // run like any other, and stops the build below.
-    let refused = kernel(&session, &mut run, &findings, !layouts.is_empty(), pipeline);
+    let answer = kernel(&session, &mut run, &findings, !layouts.is_empty(), pipeline);
+    let (checked, refused) = match answer {
+        Ok(checked) => (Some(checked), Vec::new()),
+        Err(refused) => (None, refused),
+    };
     let global_name = qualified_names(&session, &run);
     let mut passes = lus_elab::passes::report(&mut run, findings, refused, &global_name);
     passes.extend(layouts);
@@ -219,13 +223,18 @@ fn lowered(
     // Warnings are said, and the program is built as written.
     output::write_diagnostics(err, &diags, &session.sources, Format::Text);
     let errors = failing(&diags, false);
-    if trouble || errors != 0 || !skipped.is_empty() {
-        output::write_not_checked(err, &skipped);
-        output::write_count(err, &diags);
-        // What was not checked always has an error behind it, but a build
-        // must not go on from a definition nobody checked.
-        return Err(status(trouble, errors.max(1)));
-    }
+    // A refusal of the kernel is an error said above, so its yes is there
+    // whenever no error is: the lowering takes nothing else.
+    let checked = match checked {
+        Some(checked) if !trouble && errors == 0 && skipped.is_empty() => checked,
+        _ => {
+            output::write_not_checked(err, &skipped);
+            output::write_count(err, &diags);
+            // What was not checked always has an error behind it, but a
+            // build must not go on from a definition nobody checked.
+            return Err(status(trouble, errors.max(1)));
+        }
+    };
     output::write_count(err, &diags);
     let Some(module) = session
         .modules()
@@ -285,7 +294,16 @@ fn lowered(
     };
     let lowered = {
         let (cx, levels) = run.ctx_mut().core_mut();
-        lower_entries_laid(cx, levels, &info, &names, &global_name, entries, target)
+        lower_entries_laid(
+            cx,
+            levels,
+            &checked,
+            &info,
+            &names,
+            &global_name,
+            entries,
+            target,
+        )
     };
     clock.lap("lower");
     let (program, _, laid) = lowered.map_err(|errors| {

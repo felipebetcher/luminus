@@ -511,7 +511,8 @@ public flip = function (b: Bit) -> Bit {
         let mut run = lus_elab::elaborate(&session);
         let findings = lus_elab::passes::finish(&mut run, lus_elab::passes::Passed::default());
         let pipeline = crate::pipeline::Pipeline::stopped();
-        assert!(crate::kernel(&session, &mut run, &findings, false, pipeline).is_empty());
+        let answer = crate::kernel(&session, &mut run, &findings, false, pipeline);
+        assert!(answer.err().unwrap_or_default().is_empty());
         let _ = std::fs::remove_dir_all(&dir);
 
         // With no error, every global of the run goes to the kernel, which
@@ -535,7 +536,7 @@ public flip = function (b: Bit) -> Bit {
         }
         let findings = lus_elab::passes::finish(&mut run, lus_elab::passes::Passed::default());
         let pipeline = crate::pipeline::Pipeline::stopped();
-        assert!(crate::kernel(&session, &mut run, &findings, false, pipeline).is_empty());
+        assert!(crate::kernel(&session, &mut run, &findings, false, pipeline).is_ok());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

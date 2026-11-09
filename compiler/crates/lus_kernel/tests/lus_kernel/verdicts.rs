@@ -105,8 +105,7 @@ fn verdicts_kept_and_offered_back_are_all_taken_with_the_same_answer() {
             )
         };
         let (first, accepted) = check(Vec::new());
-        assert_eq!(first, Ok(()));
-        let plain = lus_kernel::check_program(
+        let plain = lus_kernel::check_program_vouched(
             cx.store(),
             cx.signature(),
             run.check_info(),
@@ -114,6 +113,7 @@ fn verdicts_kept_and_offered_back_are_all_taken_with_the_same_answer() {
             &some_value,
             &[],
         );
+        assert!(first.is_ok());
         assert_eq!(first, plain);
         assert!(!accepted.is_empty());
         // Every global is in one verdict at most.
