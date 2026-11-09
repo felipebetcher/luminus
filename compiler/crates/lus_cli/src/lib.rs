@@ -776,6 +776,8 @@ fn write_counts(err: &mut dyn Write, ctx: &lus_elab::ctx::Ctx) {
             "goals read under every hypothesis",
             decisions.whole_scopes.get(),
         ),
+        ("problems searched", decisions.problems_searched.get()),
+        ("problems remembered", decisions.problems_remembered.get()),
         ("unfoldings", ctx.cx().forces()),
         (
             "terms in the store",

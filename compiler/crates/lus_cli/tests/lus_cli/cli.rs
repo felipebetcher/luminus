@@ -562,6 +562,8 @@ fn timings_prints_the_time_of_each_phase_and_the_counts_to_standard_error() {
             "hypotheses read",
             "atoms compared",
             "goals read under every hypothesis",
+            "problems searched",
+            "problems remembered",
             "unfoldings",
             "terms in the store",
             "telescope binders",

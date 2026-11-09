@@ -128,6 +128,7 @@ impl<'r> Reads<'r> {
     /// Forgets everything.
     pub fn clear(&self) {
         self.clear_but_binder_types();
+        self.clear_decisions();
         self.binder_types.borrow_mut().values.clear();
     }
 
@@ -136,9 +137,17 @@ impl<'r> Reads<'r> {
         self.facts.borrow_mut().clear();
         self.reading.replace(None);
         self.going_on.borrow_mut().clear();
+        self.prepared.replace(None);
+    }
+
+    /// Forgets the decisions of problems too. A decision is a function of
+    /// the problem alone, numbers and nothing of the program, so a rewind
+    /// keeps them: an attempt that goes back and reads the same scope again
+    /// asks the same problems, and they are not searched again. A new
+    /// definition starts with none.
+    fn clear_decisions(&self) {
         self.solved.borrow_mut().clear();
         self.decided.borrow_mut().clear();
-        self.prepared.replace(None);
     }
 
     /// How many values of types of binders were kept so far: a checkpoint
@@ -185,11 +194,27 @@ impl<'r> Reads<'r> {
     /// decided before is not searched again, and no component that an
     /// earlier search found to have a solution is (`lang.md` 3.1: each
     /// component is decided alone).
-    pub(crate) fn decide(&self, problem: &Problem, goal: &[u32], budget: u64) -> Decision {
-        match (self.decided.try_borrow_mut(), self.solved.try_borrow_mut()) {
-            (Ok(mut decided), Ok(mut solved)) => decided.decide(problem, goal, budget, &mut solved),
-            _ => decide_within(problem, goal, budget),
-        }
+    pub(crate) fn decide(
+        &self,
+        cx: &Cx<'r>,
+        problem: &Problem,
+        goal: &[u32],
+        budget: u64,
+    ) -> Decision {
+        let counts = cx.decisions();
+        let (decision, searched) =
+            match (self.decided.try_borrow_mut(), self.solved.try_borrow_mut()) {
+                (Ok(mut decided), Ok(mut solved)) => {
+                    decided.decide_counted(problem, goal, budget, &mut solved)
+                }
+                _ => (decide_within(problem, goal, budget), true),
+            };
+        let count = match searched {
+            true => &counts.problems_searched,
+            false => &counts.problems_remembered,
+        };
+        count.set(count.get().saturating_add(1));
+        decision
     }
 
     /// Whether what is kept may be read and added to where the decision
@@ -204,7 +229,10 @@ impl<'r> Reads<'r> {
     fn forget_taken_back(&self, cx: &Cx<'r>) {
         let taken_back = cx.metas().taken_back();
         if self.taken_back.get() != taken_back {
-            self.clear();
+            // The decisions of problems stand: they read nothing a solution
+            // gave.
+            self.clear_but_binder_types();
+            self.binder_types.borrow_mut().values.clear();
             self.taken_back.set(taken_back);
         }
     }

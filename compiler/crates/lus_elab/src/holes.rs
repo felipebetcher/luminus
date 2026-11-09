@@ -4939,10 +4939,16 @@ impl<'r> Decide<'_, 'r> {
 
     /// Decides a problem of 3.1 within a budget, with what the searches
     /// before it kept when they are kept.
-    fn search(&self, problem: &Problem, goal: &[u32], budget: u64) -> Decision {
+    fn search(&self, cx: &Cx<'r>, problem: &Problem, goal: &[u32], budget: u64) -> Decision {
         match self.reads {
-            Some(reads) => reads.decide(problem, goal, budget),
-            None => decide_within(problem, goal, budget),
+            Some(reads) => reads.decide(cx, problem, goal, budget),
+            None => {
+                let counts = cx.decisions();
+                counts
+                    .problems_searched
+                    .set(counts.problems_searched.get().saturating_add(1));
+                decide_within(problem, goal, budget)
+            }
         }
     }
 
@@ -4957,7 +4963,7 @@ impl<'r> Decide<'_, 'r> {
     ) -> Result<bool, CoreError> {
         let hint = search_hint(cx, goal, translated)?;
         Ok(matches!(
-            self.search(&translated.problem, &hint, self.budget),
+            self.search(cx, &translated.problem, &hint, self.budget),
             Decision::Proved(_)
         ))
     }
@@ -4974,7 +4980,7 @@ impl<'r> Decide<'_, 'r> {
         facts: Facts<'r>,
     ) -> Result<Refuted<'r>, CoreError> {
         let hint = search_hint(cx, goal, translated)?;
-        let decision = self.search(&translated.problem, &hint, self.budget);
+        let decision = self.search(cx, &translated.problem, &hint, self.budget);
         match decision {
             Decision::Proved(certificate) => {
                 // The decided hole holds the hypotheses its certificate names
@@ -5974,7 +5980,7 @@ impl<'r> Decide<'_, 'r> {
                     // not proved equal: the refutation would find that model.
                     if let (Some(models), Some(Some(mine)), Some(Some(theirs))) =
                         (models.as_mut(), kept.get(left), kept.get(right))
-                        && models.tell_apart(self, *mine, *theirs)
+                        && models.tell_apart(cx, self, *mine, *theirs)
                     {
                         continue;
                     }
@@ -6091,7 +6097,8 @@ impl<'r> Decide<'_, 'r> {
         let Some((translated, readings)) = read(cx, levels, &facts)? else {
             return Ok(None);
         };
-        let Decision::Counterexample(values) = self.search(&translated.problem, &[], self.budget)
+        let Decision::Counterexample(values) =
+            self.search(cx, &translated.problem, &[], self.budget)
         else {
             return Ok(None);
         };
@@ -7085,7 +7092,13 @@ impl Models {
     /// Whether a model gives two leaves two numbers. When none found so far
     /// does, the search is asked for one that does, and it is kept for the
     /// pairs after this one.
-    fn tell_apart<'r>(&mut self, decide: &Decide<'_, 'r>, left: usize, right: usize) -> bool {
+    fn tell_apart<'r>(
+        &mut self,
+        cx: &Cx<'r>,
+        decide: &Decide<'_, 'r>,
+        left: usize,
+        right: usize,
+    ) -> bool {
         let apart = |numbers: &Vec<Option<Rational>>| {
             matches!((numbers.get(left), numbers.get(right)),
                 (Some(Some(mine)), Some(Some(theirs))) if mine != theirs)
@@ -7098,7 +7111,8 @@ impl Models {
         };
         let mut problem = self.problem.clone();
         problem.differ.push(mine.minus(theirs));
-        let Decision::Counterexample(values) = decide.search(&problem, &[], decide.budget) else {
+        let Decision::Counterexample(values) = decide.search(cx, &problem, &[], decide.budget)
+        else {
             return false;
         };
         self.keep(&values);

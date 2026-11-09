@@ -124,6 +124,10 @@ pub struct Decisions {
     /// Goals read again under every hypothesis in scope, after the
     /// hypotheses their atoms reach did not decide them.
     pub whole_scopes: Cell<u64>,
+    /// Problems of 3.1 searched (`lang.md` 3.1).
+    pub problems_searched: Cell<u64>,
+    /// Problems of 3.1 answered by an earlier search of the same problem.
+    pub problems_remembered: Cell<u64>,
 }
 
 impl Decisions {

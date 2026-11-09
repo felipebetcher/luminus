@@ -239,13 +239,28 @@ impl Decided {
         budget: u64,
         solved: &mut Solved,
     ) -> Decision {
+        self.decide_counted(problem, goal, budget, solved).0
+    }
+
+    /// [`Decided::decide`], and whether the problem was searched now: false
+    /// where an earlier search of it answers.
+    pub fn decide_counted(
+        &mut self,
+        problem: &Problem,
+        goal: &[u32],
+        budget: u64,
+        solved: &mut Solved,
+    ) -> (Decision, bool) {
         // The key is the whole problem, so it is hashed once: the entry is
         // where its decision is or goes.
         match self.found.entry(Asked::of(problem, goal, budget)) {
-            Entry::Occupied(found) => found.get().clone(),
-            Entry::Vacant(place) => place
-                .insert(decide_remembering(problem, goal, budget, solved))
-                .clone(),
+            Entry::Occupied(found) => (found.get().clone(), false),
+            Entry::Vacant(place) => (
+                place
+                    .insert(decide_remembering(problem, goal, budget, solved))
+                    .clone(),
+                true,
+            ),
         }
     }
 }
