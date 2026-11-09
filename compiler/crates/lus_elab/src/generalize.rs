@@ -13,6 +13,7 @@ use lus_core::instance::Skip;
 use lus_core::value::{Env, Value};
 use lus_term::error::CoreError;
 use lus_term::ids::{GlobalId, LevelId, Origin, TermId, TypeConId};
+use lus_term::level::Variance;
 use lus_term::signature::GlobalKind;
 use lus_term::term::{SortClass, Term};
 
@@ -115,11 +116,10 @@ pub fn close<'r>(ctx: &mut Ctx<'_, 'r>, item: ItemRef, window: Window) -> Elab<'
         }
         let scheme = read_global(ctx, window, global, (&roots, &[]), BTreeSet::new())?;
         let scheme = scheme.map(|mut scheme| {
-            scheme.kept = scheme
-                .own
+            scheme.variance = scheme
+                .levels
                 .iter()
-                .copied()
-                .filter(|level| kept.contains(level))
+                .map(|level| told(kept.contains(level)))
                 .collect();
             scheme
         });
@@ -174,12 +174,15 @@ pub fn close<'r>(ctx: &mut Ctx<'_, 'r>, item: ItemRef, window: Window) -> Elab<'
             };
             let scheme = read_global(ctx, window, global, (&[decl.ty], &body), held)?;
             let scheme = scheme.map(|mut scheme| {
-                scheme.kept = scheme
-                    .own
+                scheme.variance = scheme
+                    .levels
                     .iter()
-                    .copied()
-                    .filter(|level| Some(*level) != scheme.mark)
-                    .filter(|level| read.as_ref().is_none_or(|read| read.contains(level)))
+                    .map(|level| {
+                        told(
+                            Some(*level) != scheme.mark
+                                && read.as_ref().is_none_or(|read| read.contains(level)),
+                        )
+                    })
                     .collect();
                 scheme
             });
@@ -192,11 +195,10 @@ pub fn close<'r>(ctx: &mut Ctx<'_, 'r>, item: ItemRef, window: Window) -> Elab<'
             let body: Vec<TermId> = decl.body().into_iter().collect();
             let scheme = read_global(ctx, window, global, (&[decl.ty], &body), held)?;
             let scheme = scheme.map(|mut scheme| {
-                scheme.kept = scheme
-                    .own
+                scheme.variance = scheme
+                    .levels
                     .iter()
-                    .copied()
-                    .filter(|level| Some(*level) != scheme.mark)
+                    .map(|level| told(Some(*level) != scheme.mark))
                     .collect();
                 scheme
             });
@@ -207,11 +209,20 @@ pub fn close<'r>(ctx: &mut Ctx<'_, 'r>, item: ItemRef, window: Window) -> Elab<'
         return Ok(());
     };
     let signature = ctx.cx_mut().signature_mut();
+    let context = signature.add_context(scheme);
     if let (Some(id), true) = (former, mention) {
-        signature.set_former_scheme(id, global, scheme.clone());
+        signature.set_former_context(id, global, context);
     }
-    signature.set_scheme(global, scheme.clone());
+    signature.set_context(global, context);
     Ok(())
+}
+
+/// The variance of a level that tells two mentions apart, or tells none.
+fn told(apart: bool) -> Variance {
+    match apart {
+        true => Variance::Invariant,
+        false => Variance::Irrelevant,
+    }
 }
 
 /// The definition `global`, of declaration `decl`, with each level its
@@ -694,7 +705,7 @@ fn read_global<'r>(
     global: GlobalId,
     (typed_roots, body): (&[TermId], &[TermId]),
     held: BTreeSet<LevelId>,
-) -> Elab<'r, Option<lus_term::instance::Scheme>> {
+) -> Elab<'r, Option<lus_term::level::LevelContext>> {
     let typed = typed_roots;
     let lowest = ctx.levels().lowest();
     let made = |level: LevelId| {
@@ -801,8 +812,8 @@ pub fn mention<'r>(
     let Some(scheme) = ctx
         .cx()
         .signature()
-        .scheme(global)
-        .filter(|scheme| !scheme.own.is_empty())
+        .level_context(global)
+        .filter(|scheme| !scheme.levels.is_empty())
         .cloned()
     else {
         let ty = crate::expr::global_type(ctx, global)?;
@@ -821,7 +832,7 @@ pub fn mention<'r>(
         lus_core::instance::mention(levels, &scheme, Some(global), origin)?
     };
     let levels: Vec<LevelId> = scheme
-        .own
+        .levels
         .iter()
         .map(|own| renamed.get(own).copied().unwrap_or(*own))
         .collect();
@@ -834,7 +845,7 @@ pub fn mention<'r>(
     let at = ctx.cx().region().run_of(&levels);
     let env = Env::at_levels(
         ctx.cx().region(),
-        &scheme.own,
+        &scheme.levels,
         at,
         &scheme.inner,
         scheme.mark,

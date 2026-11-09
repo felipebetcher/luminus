@@ -22,7 +22,7 @@ use crate::rebuild::map_children;
 use lus_term::children::each_child;
 use lus_term::error::{CoreError, MAX_DEPTH};
 use lus_term::ids::{LevelId, TermId};
-use lus_term::instance::Scheme;
+use lus_term::level::{LevelContext, Variance};
 use lus_term::signature::Signature;
 use lus_term::store::Terms;
 use lus_term::term::Term;
@@ -151,12 +151,12 @@ pub fn relevant_levels_of<S: Terms + ?Sized>(
         }
         let node = store.term(id).ok_or(CoreError::BadId)?;
         let scheme = match node {
-            Term::TypeCon(former, _) => Some(signature.former_scheme(former)),
+            Term::TypeCon(former, _) => Some(signature.former_context(former)),
             Term::Ctor(ctor, _) => {
                 let former = signature.ctor(ctor).ok_or(CoreError::BadId)?.type_con;
-                Some(signature.former_scheme(former))
+                Some(signature.former_context(former))
             }
-            Term::Global(global, _) => Some(signature.scheme(global)),
+            Term::Global(global, _) => Some(signature.level_context(global)),
             _ => None,
         };
         match (node, scheme) {
@@ -166,10 +166,11 @@ pub fn relevant_levels_of<S: Terms + ?Sized>(
             ) => {
                 for (place, &level) in store.terms(levels).iter().enumerate() {
                     let relevant = scheme.is_none_or(|scheme| {
-                        scheme
-                            .own
-                            .get(place)
-                            .is_none_or(|own| scheme.kept.binary_search(own).is_ok())
+                        scheme.levels.get(place).is_none_or(|own| {
+                            scheme
+                                .variance_of(*own)
+                                .is_some_and(|variance| variance != Variance::Irrelevant)
+                        })
                     });
                     if relevant {
                         todo.push((level, in_hole));
@@ -233,7 +234,7 @@ pub fn scheme(
     first_level: u32,
     first_edge: usize,
     kept: &BTreeSet<LevelId>,
-) -> Scheme {
+) -> LevelContext {
     let mine: BTreeSet<LevelId> = own.iter().copied().collect();
     // The lowest level is one at every use, even where the check made it.
     let bottom = graph.lowest();
@@ -274,10 +275,11 @@ pub fn scheme(
             }
         }
     }
-    Scheme {
-        own,
+    LevelContext {
+        variance: vec![Variance::Irrelevant; own.len()],
+        levels: own,
         edges,
-        ..Scheme::default()
+        ..LevelContext::default()
     }
 }
 
@@ -292,12 +294,12 @@ pub fn scheme(
 /// the scheme.
 pub fn mention(
     graph: &mut LevelGraph,
-    scheme: &Scheme,
+    scheme: &LevelContext,
     global: Option<lus_term::ids::GlobalId>,
     origin: lus_term::ids::Origin,
 ) -> Result<BTreeMap<LevelId, LevelId>, CoreError> {
     let levels: BTreeMap<LevelId, LevelId> = scheme
-        .own
+        .levels
         .iter()
         .map(|&level| (level, graph.fresh()))
         .collect();
@@ -309,7 +311,7 @@ pub fn mention(
         graph.note_mark(
             at(mark),
             global,
-            scheme.own.iter().map(|&level| at(level)).collect(),
+            scheme.levels.iter().map(|&level| at(level)).collect(),
         );
     }
     Ok(levels)
@@ -323,9 +325,9 @@ pub fn mention(
 /// # Cost
 ///
 /// One pass over the own levels.
-pub fn written_mention(scheme: &Scheme, written: &[LevelId]) -> BTreeMap<LevelId, LevelId> {
+pub fn written_mention(scheme: &LevelContext, written: &[LevelId]) -> BTreeMap<LevelId, LevelId> {
     scheme
-        .own
+        .levels
         .iter()
         .copied()
         .zip(written.iter().copied())
@@ -403,7 +405,7 @@ pub fn rename_mention<'r>(
     cx: &mut Cx<'r>,
     term: TermId,
     levels: &BTreeMap<LevelId, LevelId>,
-    scheme: &Scheme,
+    scheme: &LevelContext,
 ) -> Result<TermId, CoreError> {
     let inner = scheme
         .mark
@@ -476,7 +478,7 @@ fn rename_at<'r>(
 ///
 /// One pass over the own levels, with a search of the kept levels at each.
 pub fn apart(
-    scheme: Option<&Scheme>,
+    scheme: Option<&LevelContext>,
     left: &[LevelId],
     right: &[LevelId],
 ) -> Vec<(LevelId, LevelId)> {
@@ -488,10 +490,14 @@ pub fn apart(
         _ => levels.get(place).copied().unwrap_or(own),
     };
     scheme
-        .own
+        .levels
         .iter()
         .enumerate()
-        .filter(|(_, own)| scheme.kept.binary_search(own).is_ok())
+        .filter(|(_, own)| {
+            scheme
+                .variance_of(**own)
+                .is_some_and(|variance| variance != Variance::Irrelevant)
+        })
         .map(|(place, &own)| (at(left, place, own), at(right, place, own)))
         .filter(|(mine, theirs)| mine != theirs)
         .collect()

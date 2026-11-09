@@ -2111,13 +2111,13 @@ pub(crate) fn former_at<S: Terms>(
     // A former the run does not check is taken as given, and so is the
     // scheme the checker read of it.
     if kernel.levels.former_instance_scheme(id).is_none()
-        && let Some(given) = kernel.signature.former_scheme(id).cloned()
+        && let Some(given) = kernel.signature.former_context(id).cloned()
     {
         let scheme = kernel.levels.given(&given);
         kernel.levels.take_former_scheme(id, scheme);
         kernel
             .levels
-            .take_former_kept(id, given.kept.iter().copied().collect());
+            .take_former_kept(id, given.relevant().collect());
         if let Some(global) = kernel.signature.former_global(id)
             && kernel.levels.within(global).is_none()
         {
@@ -2181,8 +2181,8 @@ pub(crate) fn former_places<S: Terms>(
 ) -> Option<Vec<LevelId>> {
     kernel
         .signature
-        .former_scheme(id)
-        .map(|scheme| scheme.own.clone())
+        .former_context(id)
+        .map(|scheme| scheme.levels.clone())
 }
 
 /// The levels of the definition `id` the places of an instance of it stand
@@ -2193,7 +2193,10 @@ pub(crate) fn former_places<S: Terms>(
 ///
 /// A lookup and a copy of the own levels.
 pub(crate) fn places<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Option<Vec<LevelId>> {
-    kernel.signature.scheme(id).map(|scheme| scheme.own.clone())
+    kernel
+        .signature
+        .level_context(id)
+        .map(|scheme| scheme.levels.clone())
 }
 
 /// The nodes of the levels the places of an instance of the definition `id`
@@ -2318,9 +2321,9 @@ pub fn mention_type<S: Terms>(
     // scheme the checker read of it.
     if !kernel.levels.noted(id)
         && kernel.levels.instance_scheme(id).is_none()
-        && let Some(given) = kernel.signature.scheme(id).cloned()
+        && let Some(given) = kernel.signature.level_context(id).cloned()
     {
-        let told = given.kept.iter().copied().collect();
+        let told = given.relevant().collect();
         let within = kernel.levels.given_within(&given);
         let given = kernel.levels.given(&given);
         kernel.levels.take_scheme(id, given);

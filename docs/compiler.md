@@ -89,7 +89,7 @@ The kernel shares all of `lus_term` and nothing else of the checker:
 - `ids`, `term` (`Term`, `Form`, `Binder`, `MatchData`, `BranchData`,
   `FixKind`, `Unfold`, `Written`, `PiClass`, `SortClass`), `store::TermStore`
   with `Evidence`, `signature::Signature` with `Builtins`, `GlobalKind`,
-  `GlobalDecl`, `TypeConDecl`, and the level scheme `instance::Scheme`;
+  `GlobalDecl`, `TypeConDecl`, and the level context of a block, `level::LevelContext`;
 - `store::Terms`, what a reader reads of a store, which the kernel is
   generic over: the `TermStore` a run built, or the `StoreCopy` its thread
   holds (section 3.5), each read by its own code;

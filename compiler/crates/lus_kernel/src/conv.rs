@@ -1056,8 +1056,8 @@ fn one_definition<S: Terms>(
         kernel.levels.told_apart(one).cloned().or_else(|| {
             kernel
                 .signature
-                .scheme(one)
-                .map(|scheme| scheme.kept.iter().copied().collect())
+                .level_context(one)
+                .map(|scheme| scheme.relevant().collect())
         });
     let places = eval::places(kernel, one).unwrap_or_default();
     // The mark is one where the two are one term: their inner levels are
@@ -1110,8 +1110,8 @@ fn same_kept<S: Terms>(
         .or_else(|| {
             kernel
                 .signature
-                .former_scheme(id)
-                .map(|scheme| scheme.kept.iter().copied().collect())
+                .former_context(id)
+                .map(|scheme| scheme.relevant().collect())
         })
         .unwrap_or_default();
     // The mark is one where the two are one type: their inner levels are

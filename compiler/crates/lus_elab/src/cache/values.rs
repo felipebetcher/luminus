@@ -194,7 +194,7 @@ pub(crate) fn entity_of(outside: Outside) -> Option<Entity> {
 fn hash_scheme(
     hasher: &mut Hasher,
     named: &mut Vec<Entity>,
-    scheme: Option<&lus_term::instance::Scheme>,
+    scheme: Option<&lus_term::level::LevelContext>,
 ) {
     let Some(scheme) = scheme else {
         hasher.u8(0);
@@ -202,7 +202,7 @@ fn hash_scheme(
     };
     // A level as its place in the scheme, or as an entity named outside it.
     let mut level = |hasher: &mut Hasher, id: LevelId| {
-        if let Ok(place) = scheme.own.binary_search(&id) {
+        if let Ok(place) = scheme.levels.binary_search(&id) {
             hasher.u8(0).u64(place as u64);
         } else if let Ok(place) = scheme.inner.binary_search(&id) {
             hasher.u8(1).u64(place as u64);
@@ -213,11 +213,10 @@ fn hash_scheme(
     };
     hasher
         .u8(1)
-        .u64(scheme.own.len() as u64)
-        .u64(scheme.inner.len() as u64)
-        .u64(scheme.kept.len() as u64);
-    for &kept in &scheme.kept {
-        level(hasher, kept);
+        .u64(scheme.levels.len() as u64)
+        .u64(scheme.inner.len() as u64);
+    for &variance in &scheme.variance {
+        hasher.u8(variance as u8);
     }
     match scheme.mark {
         Some(mark) => {
@@ -306,7 +305,7 @@ impl Run<'_, '_, '_> {
                 hasher.hash(&shape);
                 std::hash::Hash::hash(&decl_flags(signature, id, &decl), &mut hasher);
                 // Its levels are read by each mention of it (`lang.md` 1.4).
-                hash_scheme(&mut hasher, &mut named, signature.scheme(id));
+                hash_scheme(&mut hasher, &mut named, signature.level_context(id));
                 Some((hasher.finish_hash(), named))
             }
             (Of::Body, Entity::Global(id)) => {
@@ -363,7 +362,7 @@ impl Run<'_, '_, '_> {
                     ))
                     .text(&self.ctx.text_of(decl.name))
                     .u64(decl.ctors.len() as u64);
-                hash_scheme(&mut hasher, &mut named, signature.former_scheme(id));
+                hash_scheme(&mut hasher, &mut named, signature.former_context(id));
                 Some((hasher.finish_hash(), named))
             }
             (Of::Ctor, Entity::Ctor(id)) => {
@@ -960,10 +959,10 @@ impl Run<'_, '_, '_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lus_term::instance::Scheme;
+    use lus_term::level::{LevelContext, Variance};
 
     /// The hash of `scheme` and the entities it names.
-    fn hashed(scheme: &Scheme) -> (Hash, Vec<Entity>) {
+    fn hashed(scheme: &LevelContext) -> (Hash, Vec<Entity>) {
         let mut hasher = Hasher::new("test scheme");
         let mut named = Vec::new();
         hash_scheme(&mut hasher, &mut named, Some(scheme));
@@ -981,10 +980,10 @@ mod tests {
             (LevelId::new(3), LevelId::new(4)),
         );
         let outside = LevelId::new(9);
-        let scheme = |above: LevelId| Scheme {
-            own: vec![own, mark],
+        let scheme = |above: LevelId| LevelContext {
+            levels: vec![own, mark],
             edges: vec![(outside, own, 0)],
-            kept: vec![own],
+            variance: vec![Variance::Invariant, Variance::Irrelevant],
             inner: vec![inner.0, inner.1],
             mark: Some(mark),
             within: vec![(own, above, 1)],
