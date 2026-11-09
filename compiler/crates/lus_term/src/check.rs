@@ -419,6 +419,9 @@ pub enum CheckCode {
     /// a local function that runs, and a binder or a result in the program
     /// whose type holds a function type with one (`lang.md` 2.15).
     ChosenOnNoDefinition,
+    /// LUS2006: the universe levels of a block go up a level around a
+    /// cycle (`lang.md` 1.4).
+    UniverseCycle,
     /// LUS2038: an address of what is no place: a field that is erased or
     /// a token, a value of a type that is not in the program.
     NoPlace,
@@ -485,6 +488,7 @@ impl CheckCode {
     pub fn number(self) -> u16 {
         match self {
             CheckCode::MarkMissing | CheckCode::ChosenOnNoDefinition => 2018,
+            CheckCode::UniverseCycle => 2006,
             CheckCode::NoPlace => 2038,
             CheckCode::ContentDiffers => 3002,
             CheckCode::Usage => 4001,

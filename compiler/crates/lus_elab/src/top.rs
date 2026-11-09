@@ -584,9 +584,6 @@ fn module_items<'s>(
         let Some(item) = item_of(run.ctx.session(), module, stmt) else {
             // A statement that phase 1 refused is no item, and it was
             // reported already.
-            if lus_term::debug_on!("LUS_LEVEL_TRACE") {
-                eprintln!("LUSNOITEM at={}", at);
-            }
             continue;
         };
         in_own_region(run, |run| {
@@ -1095,18 +1092,6 @@ fn attempts_short<'r>(
             Err(error) if hit_a_limit(error) => made_unproved(&mut run.ctx, first_term, fuelled),
             Err(_) => Vec::new(),
         };
-        if lus_term::debug_on!("LUS_LEVEL_TRACE")
-            && let Some((block, span)) = block_span(run, attempt.item)
-            && span.1 == run.blocks.at
-        {
-            eprintln!(
-                "LUSBLOCKEND {} {:?} wanted={} ok={}",
-                block,
-                span,
-                wanted.len(),
-                outcome.is_ok()
-            );
-        }
         // The globals of a block share the context of its levels, read
         // when its last statement ends (`lang.md` 1.4).
         if wanted.is_empty() && outcome.is_ok() {
@@ -1129,12 +1114,7 @@ fn attempts_short<'r>(
                     })
                 }
                 // A statement of a block that ends later is closed with it.
-                Some((block, span)) => {
-                    if lus_term::debug_on!("LUS_LEVEL_TRACE") {
-                        eprintln!("LUSBLOCKWAIT {} {:?} at={}", block, span, run.blocks.at);
-                    }
-                    None
-                }
+                Some(_) => None,
                 None => Some(crate::generalize::Block {
                     window,
                     globals,
@@ -1142,15 +1122,7 @@ fn attempts_short<'r>(
                 }),
             };
             if let Some(block) = block {
-                let closed = crate::generalize::close(&mut run.ctx, &block);
-                if lus_term::debug_on!("LUS_LEVEL_TRACE") && block.globals.len() > 20 {
-                    eprintln!(
-                        "LUSCLOSE globals={} ok={}",
-                        block.globals.len(),
-                        closed.is_ok()
-                    );
-                }
-                closed?;
+                crate::generalize::close(&mut run.ctx, &block)?;
             }
         }
         if wanted.is_empty() {
@@ -2535,17 +2507,6 @@ fn universe_cycle<'r>(run: &mut Elaboration<'_, 'r>) {
     let Err(cycle) = run.ctx.levels().check() else {
         return;
     };
-    if lus_term::debug_on!("LUS_LEVEL_TRACE") {
-        for edge in cycle.edges() {
-            eprintln!(
-                "LUSCYCLE {} -> {} +{} origin={}",
-                edge.from.index(),
-                edge.to.index(),
-                edge.steps,
-                edge.origin.0
-            );
-        }
-    }
     // The cycle is shown where it closes: at the definition checked last,
     // the program's own where the cycle goes through it, as the library is
     // checked first.

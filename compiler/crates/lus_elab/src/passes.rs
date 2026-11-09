@@ -872,6 +872,9 @@ fn furthest<'r>(ctx: &Ctx<'_, 'r>, term: TermId, at: Loc) -> u32 {
 /// row of `lang.md` section 8 says it shows, and every other place it points
 /// at.
 fn diagnostic<'r>(ctx: &mut Ctx<'_, 'r>, error: &CheckError, loc: Loc) -> Diagnostic {
+    if error.code == CheckCode::UniverseCycle {
+        return universe_cycle(ctx, error, loc);
+    }
     let names = names_around(ctx, error);
     let mut made = Diagnostic::new(code_of(error.code), loc, message(ctx, error, &names));
     // A future used no time is a call of an async function that ran
@@ -959,6 +962,44 @@ fn as_written<'r>(ctx: &Ctx<'_, 'r>, term: TermId) -> Option<String> {
     Some(words.join(" "))
 }
 
+/// LUS2006 as the kernel found it (`lang.md` 1.4): the definitions whose
+/// checks needed the steps of the cycle, and each step the source wrote,
+/// named by the definition it stands in, as the checker shows its own.
+fn universe_cycle<'r>(ctx: &mut Ctx<'_, 'r>, error: &CheckError, loc: Loc) -> Diagnostic {
+    let mut names: Vec<String> = Vec::new();
+    let mut notes: Vec<(Loc, String)> = Vec::new();
+    for (origin, what) in &error.related {
+        let name = match ctx.definition_of_origin(*origin) {
+            Some(definition) => ctx.text(definition.sym).to_string(),
+            None => String::new(),
+        };
+        if !name.is_empty() && !names.contains(&name) {
+            names.push(name.clone());
+        }
+        notes.push((ctx.loc(*origin), format!("`{name}` {what}")));
+    }
+    if names.is_empty() {
+        for (_, datum) in &error.data {
+            if matches!(datum, Datum::Global(_)) {
+                names.push(shown(ctx, datum, &[]));
+            }
+        }
+    }
+    let mut made = Diagnostic::new(
+        codes::UNIVERSE_CYCLE,
+        loc,
+        "the universe levels of these definitions need each other around a cycle",
+    )
+    .with_data(
+        "definitions",
+        Data::List(names.into_iter().map(Data::Str).collect()),
+    );
+    for (at, message) in notes {
+        made = made.with_note(at, message);
+    }
+    made
+}
+
 /// The code of `lus_diag` for a row of the table the passes use.
 fn code_of(code: CheckCode) -> Code {
     match code {
@@ -980,6 +1021,7 @@ fn code_of(code: CheckCode) -> Code {
         // The elaborator refuses these itself, before the passes run, and
         // the core reads the same forms: a pass that refuses one found the
         // elaborator and the core apart, a defect of the compiler.
+        CheckCode::UniverseCycle => codes::UNIVERSE_CYCLE,
         CheckCode::NoPlace | CheckCode::ContentDiffers | CheckCode::AccessNotWhole => {
             codes::INTERNAL_ERROR
         }

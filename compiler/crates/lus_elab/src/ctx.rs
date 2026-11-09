@@ -1260,6 +1260,9 @@ pub struct Ctx<'s, 'r> {
     statement: u32,
     cx: Cx<'r>,
     levels: LevelGraph,
+    /// The levels of the contexts of the signature, read so far, with how
+    /// many contexts were read: the levels of the blocks that ended.
+    closed_levels: RefCell<(u32, std::collections::BTreeSet<LevelId>)>,
     unifier: Unifier<'r>,
     locals: Vec<Local<'r>>,
     env: Env<'r>,
@@ -1630,6 +1633,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             statement: 0,
             cx: Cx::empty(region),
             levels: LevelGraph::new(),
+            closed_levels: RefCell::new((0, std::collections::BTreeSet::new())),
             unifier: Unifier::new(),
             locals: Vec::new(),
             env: Env::empty(),
@@ -1780,6 +1784,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             statement: self.statement,
             cx: self.cx.rebrand(region),
             levels: self.levels,
+            closed_levels: self.closed_levels,
             unifier: self.unifier.rebrand(),
             locals: Vec::new(),
             env: Env::empty(),
@@ -2100,6 +2105,31 @@ impl<'s, 'r> Ctx<'s, 'r> {
     /// `crate::tokens::stopped_answers`, `crate::tokens::take_cast`.
     pub fn overwrite(&mut self, node: TermId, term: Term, origin: Origin) -> bool {
         self.cx.store_mut().overwrite(node, term, origin)
+    }
+
+    /// True where `level` is a level of a block that ended: a level of its
+    /// context, own or inner (`lang.md` 1.4).
+    ///
+    /// # Cost
+    ///
+    /// A lookup, after reading the levels of the contexts added since the
+    /// last call; all of them again where contexts were taken back.
+    pub fn closed_level(&self, level: LevelId) -> bool {
+        let signature = self.cx.signature();
+        let count = signature.context_count();
+        let mut closed = self.closed_levels.borrow_mut();
+        if count < closed.0 {
+            *closed = (0, std::collections::BTreeSet::new());
+        }
+        for index in closed.0..count {
+            if let Some(context) = signature.context(lus_term::ids::ContextId::new(index)) {
+                closed
+                    .1
+                    .extend(context.levels.iter().chain(&context.inner).copied());
+            }
+        }
+        closed.0 = count;
+        closed.1.contains(&level)
     }
 
     /// The universe levels of the run.

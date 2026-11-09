@@ -1304,19 +1304,20 @@ fn shapes<S: Terms>(
         (_, V::Tuple(fields)) if !fields.is_empty() && waits_on_head(left) => {
             eta_fields(kernel, depth, fields, left, mode, None)
         }
-        (V::Ctor(id, args, ..), _) if waits_on_head(right) => {
-            match record_fields(kernel, *id, args) {
+        (V::Ctor(id, args, instance), _) if waits_on_head(right) => {
+            match record_fields(kernel, *id, args, instance) {
                 Some((fields, declared)) => {
                     eta_fields(kernel, depth, fields, right, mode, declared)
                 }
                 None => Ok(Answer::Different),
             }
         }
-        (_, V::Ctor(id, args, ..)) if waits_on_head(left) => match record_fields(kernel, *id, args)
-        {
-            Some((fields, declared)) => eta_fields(kernel, depth, fields, left, mode, declared),
-            None => Ok(Answer::Different),
-        },
+        (_, V::Ctor(id, args, instance)) if waits_on_head(left) => {
+            match record_fields(kernel, *id, args, instance) {
+                Some((fields, declared)) => eta_fields(kernel, depth, fields, left, mode, declared),
+                None => Ok(Answer::Different),
+            }
+        }
         // Two function types are one only of one kind: `ghost function` is no
         // code and `tracked function` emits none, and a function type whose
         // class is computed is erased where its result and binders say so
@@ -1606,13 +1607,13 @@ fn casts<S: Terms>(
         (_, V::Tuple(fields)) if !fields.is_empty() => {
             eta_fields(kernel, depth, fields, left, mode, None)
         }
-        (V::Ctor(id, args, ..), _) | (_, V::Ctor(id, args, ..)) => {
+        (V::Ctor(id, args, instance), _) | (_, V::Ctor(id, args, instance)) => {
             let other = if matches!(left.kind(), V::Ctor(..)) {
                 right
             } else {
                 left
             };
-            match record_fields(kernel, *id, args) {
+            match record_fields(kernel, *id, args, instance) {
                 Some((fields, declared)) => {
                     eta_fields(kernel, depth, fields, other, mode, declared)
                 }
@@ -1696,9 +1697,10 @@ fn waits_on_head(value: &Value) -> bool {
 /// is one value where its declared type is read, by the rule of tokens: a
 /// value that waits against its one constructor here could be of any type.
 fn record_fields<'v, S: Terms>(
-    kernel: &Kernel<'_, S>,
+    kernel: &mut Kernel<'_, S>,
     id: CtorId,
     args: &'v [Value],
+    instance: &crate::value::Instance,
 ) -> Option<(&'v [Value], Option<Telescope>)> {
     let decl = kernel.signature.ctor(id)?;
     let owner = kernel.signature.type_con(decl.type_con)?;
@@ -1712,7 +1714,9 @@ fn record_fields<'v, S: Terms>(
     if fields == 0 || args.len() != params + fields {
         return None;
     }
-    let declared = Telescope::of_term(Env::new().extend(args.get(..params)?), decl.own_fields);
+    // The field types stand at the levels of the instance (`lang.md` 1.4).
+    let base = eval::former_env(kernel, decl.type_con, instance);
+    let declared = Telescope::of_term(base.extend(args.get(..params)?), decl.own_fields);
     Some((args.get(params..)?, Some(declared)))
 }
 
