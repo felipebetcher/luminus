@@ -5179,8 +5179,11 @@ functions read a rational as a fraction in lowest terms, the numerator
 | `rational_inverse(x)`, `rational_quotient(x, y)` | `1 / x` and `x / y`; both are `0` where the divisor is zero, as `natural_total_quotient` is |
 | `RationalLessOrEqual(x, y)`, `RationalLess(x, y)` | the orders, of class `ghost`, by cross products over `Integer` |
 
-A hole does not decide an equation or an order between rationals: 3.1 has no
-sort for them. A proof names the laws of `rationals.lus`: `rational_fraction` reads
+A hole decides an order between rationals, and an equation that
+congruence (3.2) does not prove, by 3.1, in its rational sort: what is
+linear in the rationals, their sums, differences, negations and products
+by a literal (section 3.1). What is outside it is proved by the laws of
+`rationals.lus`: `rational_fraction` reads
 only the ratio of its two numbers (`equal_cross_products_give_equal_fractions`, `rational_fraction_ignores_common_factor`),
 each function and order reads a fraction as the rational it is
 (`rational_sum_of_fractions_is_cross_sum`, `rational_product_of_fractions_multiplies_parts`, `cross_less_or_equal_gives_fraction_less_or_equal` and its converse),
@@ -7435,7 +7438,17 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   their product (below, "Products"). Any other term of type `Part` is read
   through its definition where conversion reduces it, as a term of type
   `Natural` is, and is an atom where it is stuck, as the part of a token that
-  differs by case is (section 4.6). A fact over parts is
+  differs by case is (section 4.6). Of `Rational`, `.Zero` is `0`,
+  `.Positive(p)` is the term of the part `p` and `.Negative(p)` minus it, and
+  `rational_sum`, `rational_difference`, `rational_negation` and
+  `rational_product` are interpreted where their call stands, a product of
+  two terms that are not literals as a product (below, "Products"). Any
+  other term of type `Rational` is read through its definition where
+  conversion reduces it, and is an atom where it is stuck: an unknown of
+  the rational sort of either sign, with no fact of its own.
+  `RationalLessOrEqual(x, y)` and `RationalLess(x, y)` are goal forms, read at their call, the
+  second strict, and an `Equal` at `Rational` is one where congruence does not
+  prove it (section 3.2). A fact over parts is
   multiplied by the least common multiple of its denominators before it is
   stated (below).
 

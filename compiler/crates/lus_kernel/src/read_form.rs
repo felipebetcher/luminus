@@ -97,6 +97,16 @@ struct Heads {
     part_sum: Option<GlobalId>,
     part_half: Option<GlobalId>,
     part_product: Option<GlobalId>,
+    rational: Option<TypeConId>,
+    rational_zero: Option<CtorId>,
+    rational_positive: Option<CtorId>,
+    rational_negative: Option<CtorId>,
+    rational_sum: Option<GlobalId>,
+    rational_difference: Option<GlobalId>,
+    rational_negation: Option<GlobalId>,
+    rational_product: Option<GlobalId>,
+    rational_less_or_equal: Option<GlobalId>,
+    rational_less: Option<GlobalId>,
 }
 
 impl Heads {
@@ -130,6 +140,16 @@ impl Heads {
             part_sum: builtins.global(Known::MemoryPartSum),
             part_half: builtins.global(Known::MemoryPartHalf),
             part_product: builtins.global(Known::MemoryPartProduct),
+            rational: builtins.type_con(Known::RationalsRational),
+            rational_zero: builtins.ctor(Known::RationalsRationalZero),
+            rational_positive: builtins.ctor(Known::RationalsRationalPositive),
+            rational_negative: builtins.ctor(Known::RationalsRationalNegative),
+            rational_sum: builtins.global(Known::RationalsRationalSum),
+            rational_difference: builtins.global(Known::RationalsRationalDifference),
+            rational_negation: builtins.global(Known::RationalsRationalNegation),
+            rational_product: builtins.global(Known::RationalsRationalProduct),
+            rational_less_or_equal: builtins.global(Known::RationalsRationalLessOrEqual),
+            rational_less: builtins.global(Known::RationalsRationalLess),
         }
     }
 }
@@ -354,6 +374,7 @@ impl Table {
                 Sort::Natural => (1, Some(Sort::Natural), false),
                 Sort::Integer => (2, Some(Sort::Integer), false),
                 Sort::Part => (1, Some(Sort::Part), true),
+                Sort::Rational => (1, Some(Sort::Rational), true),
             },
             Atom::Made { rule, .. } => match made_sorts(*rule).0 {
                 Sort::Integer => (2, Some(Sort::Integer), false),
@@ -445,7 +466,7 @@ impl Table {
         let first = Unknown(*self.first.get(at)?);
         Some(match sort {
             Sort::Integer => Poly::unknown(first).minus(&Poly::unknown(Unknown(first.0 + 1))),
-            Sort::Natural | Sort::Part => Poly::unknown(first),
+            Sort::Natural | Sort::Part | Sort::Rational => Poly::unknown(first),
         })
     }
 
@@ -569,6 +590,9 @@ impl<'a, S: Terms> Reader<'a, S> {
                         (Sort::Natural, Term::Ctor(id, _)) if Some(id) == h.zero => {
                             done.push(Poly::default());
                         }
+                        (Sort::Rational, Term::Ctor(id, _)) if Some(id) == h.rational_zero => {
+                            done.push(Poly::default());
+                        }
                         (Sort::Part, _) if self.part_literal(term).is_some() => {
                             done.push(Poly::constant(self.part_literal(term)?));
                         }
@@ -640,6 +664,36 @@ impl<'a, S: Terms> Reader<'a, S> {
                                     jobs.push(Job::Product);
                                     jobs.push(Job::Read(*q, Sort::Part));
                                     jobs.push(Job::Read(*p, Sort::Part));
+                                }
+                                (Sort::Rational, []) if ctor_is(h.rational_zero) => {
+                                    done.push(Poly::default());
+                                }
+                                (Sort::Rational, [p]) if ctor_is(h.rational_positive) => {
+                                    jobs.push(Job::Read(*p, Sort::Part));
+                                }
+                                (Sort::Rational, [p]) if ctor_is(h.rational_negative) => {
+                                    jobs.push(Job::Scale(minus_one()));
+                                    jobs.push(Job::Read(*p, Sort::Part));
+                                }
+                                (Sort::Rational, [x, y]) if is(h.rational_sum) => {
+                                    jobs.push(Job::Add);
+                                    jobs.push(Job::Read(*y, Sort::Rational));
+                                    jobs.push(Job::Read(*x, Sort::Rational));
+                                }
+                                (Sort::Rational, [x, y]) if is(h.rational_difference) => {
+                                    jobs.push(Job::Add);
+                                    jobs.push(Job::Scale(minus_one()));
+                                    jobs.push(Job::Read(*y, Sort::Rational));
+                                    jobs.push(Job::Read(*x, Sort::Rational));
+                                }
+                                (Sort::Rational, [x]) if is(h.rational_negation) => {
+                                    jobs.push(Job::Scale(minus_one()));
+                                    jobs.push(Job::Read(*x, Sort::Rational));
+                                }
+                                (Sort::Rational, [x, y]) if is(h.rational_product) => {
+                                    jobs.push(Job::Product);
+                                    jobs.push(Job::Read(*y, Sort::Rational));
+                                    jobs.push(Job::Read(*x, Sort::Rational));
                                 }
                                 _ => return None,
                             }
@@ -746,6 +800,8 @@ impl<'a, S: Terms> Reader<'a, S> {
                     (h.integer_less, Sort::Integer, true),
                     (h.part_less_or_equal, Sort::Part, false),
                     (h.part_less, Sort::Part, true),
+                    (h.rational_less_or_equal, Sort::Rational, false),
+                    (h.rational_less, Sort::Rational, true),
                 ];
                 let (_, sort, less) = order.into_iter().find(|(want, ..)| *want == Some(id))?;
                 let a = self.number(*a, sort, atoms)?;
@@ -753,10 +809,11 @@ impl<'a, S: Terms> Reader<'a, S> {
                 Some(vec![match (sort, less, negated) {
                     // Over whole numbers `a < b` is `b - a - 1 >= 0`, and not
                     // `a <= b` is `a - b - 1 >= 0`.
-                    (Sort::Part, false, false) => fact(b.minus(&a)),
-                    (Sort::Part, false, true) => strict(a.minus(&b)),
-                    (Sort::Part, true, false) => strict(b.minus(&a)),
-                    (Sort::Part, true, true) => fact(a.minus(&b)),
+                    // Over rationals `a < b` is strict.
+                    (Sort::Part | Sort::Rational, false, false) => fact(b.minus(&a)),
+                    (Sort::Part | Sort::Rational, false, true) => strict(a.minus(&b)),
+                    (Sort::Part | Sort::Rational, true, false) => strict(b.minus(&a)),
+                    (Sort::Part | Sort::Rational, true, true) => fact(a.minus(&b)),
                     (_, false, false) => fact(b.minus(&a)),
                     (_, false, true) => fact(a.minus(&b).shifted(-1)),
                     (_, true, false) => fact(b.minus(&a).shifted(-1)),
@@ -776,6 +833,8 @@ impl<'a, S: Terms> Reader<'a, S> {
                     Sort::Integer
                 } else if Some(of) == h.part {
                     Sort::Part
+                } else if Some(of) == h.rational {
+                    Sort::Rational
                 } else {
                     return None;
                 };

@@ -1839,9 +1839,18 @@ impl<'r> Decide<'_, 'r> {
             // decided by that hypothesis before the closure reads anything
             // (`lang.md` 3.1).
             Some(Shape::Equality { ty, left, right }) => {
-                match self.by_double_negation(cx, levels, scope, parts)? {
+                let made = match self.by_double_negation(cx, levels, scope, parts)? {
                     Some(term) => Ok(under_the_binders(cx, levels, scope, parts, term)?),
                     None => self.equality_hole(cx, levels, scope, (&ty, &left, &right), parts)?,
+                };
+                // An equation of rationals that congruence does not prove is
+                // one of 3.1 too (`lang.md` 3.1): its error is that one's.
+                let builtins = *cx.signature().builtins();
+                match made {
+                    Err(_) if lus_core::arith::translate::is_rational(cx, &builtins, &ty)? => {
+                        self.arithmetic_goal(cx, levels, scope, closed, parts)?
+                    }
+                    made => made,
                 }
             }
             Some(Shape::Float { .. }) => match self.float_hole(cx, levels, scope, parts)? {

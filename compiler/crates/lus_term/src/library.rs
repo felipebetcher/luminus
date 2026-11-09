@@ -829,6 +829,23 @@ table! {
     /// token held inside a content whose access has a part.
     MemoryPartProduct: "memory" "part_product" Global;
     ///
+    /// `Rational` of `rationals.lus`, the rationals of either sign, which 3.1
+    /// reads in its rational sort (`lang.md` 3.1).
+    RationalsRational: "rationals" "Rational" Type;
+    ///
+    /// `Rational.Zero`, `Rational.Positive(part)` and `Rational.Negative(part)`.
+    RationalsRationalZero: "rationals" "Zero" Ctor(RationalsRational);
+    RationalsRationalPositive: "rationals" "Positive" Ctor(RationalsRational);
+    RationalsRationalNegative: "rationals" "Negative" Ctor(RationalsRational);
+    ///
+    /// The functions and the orders of `rationals.lus` that 3.1 reads.
+    RationalsRationalSum: "rationals" "rational_sum" Global;
+    RationalsRationalDifference: "rationals" "rational_difference" Global;
+    RationalsRationalNegation: "rationals" "rational_negation" Global;
+    RationalsRationalProduct: "rationals" "rational_product" Global;
+    RationalsRationalLessOrEqual: "rationals" "RationalLessOrEqual" Global;
+    RationalsRationalLess: "rationals" "RationalLess" Global;
+    ///
     /// `PartLessOrEqual` of `memory.lus`, the order of parts.
     MemoryPartLessOrEqual: "memory" "PartLessOrEqual" Global;
     ///

@@ -745,6 +745,10 @@ public rational_less_then_less_or_equal_gives_less = function (x: Rational, y: R
 };
 
 public rational_less_or_equal_is_antisymmetric = function (x: Rational = _, y: Rational = _, xy: RationalLessOrEqual(x, y), yx: RationalLessOrEqual(y, x)) -> x == y {
+    // Each order as the cross products it is: decided arithmetic reads an
+    // order of rationals as one of its rational sort (lang.md 3.1).
+    xy_crossed: rational_top(x) * .NonNegative(rational_bottom(y)) <= rational_top(y) * .NonNegative(rational_bottom(x)) = xy;
+    yx_crossed: rational_top(y) * .NonNegative(rational_bottom(x)) <= rational_top(x) * .NonNegative(rational_bottom(y)) = yx;
     cross: rational_top(x) * .NonNegative(rational_bottom(y)) == rational_top(y) * .NonNegative(rational_bottom(x)) = _;
     same = equal_cross_products_give_equal_fractions(rational_top(x), rational_bottom(x), rational_top(y), rational_bottom(y), rational_bottom_is_positive(x), rational_bottom_is_positive(y), cross);
     transitivity(symmetry(rational_fraction_rebuilds_rational()), transitivity(same, rational_fraction_rebuilds_rational()))
@@ -844,6 +848,8 @@ public rational_product_by_nonnegative_keeps_less_or_equal = function (x: Ration
     px = rational_bottom_is_positive(x);
     py = rational_bottom_is_positive(y);
     pz = rational_bottom_is_positive(z);
+    // `at_least` as the cross products it is (lang.md 3.1).
+    at_least_crossed: rational_top(.Zero) * .NonNegative(rational_bottom(z)) <= rational_top(z) * .NonNegative(rational_bottom(.Zero)) = at_least;
     above: 0 <= tz = _;
     whole = magnitude_same(above, x = tz);
     K = magnitude(tz) * bz;

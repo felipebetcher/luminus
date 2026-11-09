@@ -760,6 +760,7 @@ impl Writer {
                     Sort::Natural => Known::PreludeNatural,
                     Sort::Integer => Known::PreludeInteger,
                     Sort::Part => Known::MemoryPart,
+                    Sort::Rational => Known::RationalsRational,
                 };
                 let (Some(equal), Some(of)) = (
                     builtins.type_con(Known::PreludeEqual),
@@ -1404,6 +1405,12 @@ enum Prop<'r> {
     PartLt(Value<'r>, Value<'r>),
     /// `Equal(Part, p, q)`.
     PartEq(Value<'r>, Value<'r>),
+    /// `RationalLessOrEqual(x, y)`.
+    RatLe(Value<'r>, Value<'r>),
+    /// `RationalLess(x, y)`.
+    RatLt(Value<'r>, Value<'r>),
+    /// `Equal(Rational, x, y)`.
+    RatEq(Value<'r>, Value<'r>),
 }
 
 // ---- the run ----------------------------------------------------------------
@@ -1444,6 +1451,9 @@ pub enum Kind {
     /// A term of type `Part` that no rule interprets: an unknown of the
     /// rational sort, above zero, that a counterexample gives a part to.
     Part,
+    /// A term of type `Rational` that no rule interprets: an unknown of the
+    /// rational sort, of either sign.
+    Rational,
     /// A product of unknowns that a reading met.
     Product,
     /// A product of unknowns that no reading met, which the facts of
@@ -1465,7 +1475,7 @@ impl Kind {
     /// True when an unknown of this kind is of the rational sort
     /// (`lang.md` 3.1).
     pub fn is_rational(self) -> bool {
-        matches!(self, Kind::Part)
+        matches!(self, Kind::Part | Kind::Rational)
     }
 
     /// The kind of the value of a made atom of `rule`.
@@ -1819,7 +1829,12 @@ impl<'a, 'r> Translation<'a, 'r> {
         if result.nots != 0
             || matches!(
                 result.prop,
-                Prop::PartLe(..) | Prop::PartLt(..) | Prop::PartEq(..)
+                Prop::PartLe(..)
+                    | Prop::PartLt(..)
+                    | Prop::PartEq(..)
+                    | Prop::RatLe(..)
+                    | Prop::RatLt(..)
+                    | Prop::RatEq(..)
             )
         {
             return Ok(());
@@ -1864,6 +1879,8 @@ impl<'a, 'r> Translation<'a, 'r> {
                 Order::IntegerLess => Prop::IntLt(left, right),
                 Order::PartLessOrEqual => Prop::PartLe(left, right),
                 Order::PartLess => Prop::PartLt(left, right),
+                Order::RationalLessOrEqual => Prop::RatLe(left, right),
+                Order::RationalLess => Prop::RatLt(left, right),
             },
             GoalHead::Computed(Value::TypeCon(id, args, ..))
                 if self.builtins.type_con(Known::PreludeEqual) == Some(id) =>
@@ -1878,6 +1895,8 @@ impl<'a, 'r> Translation<'a, 'r> {
                     Prop::IntEq(left, right)
                 } else if is_part(cx, &self.builtins, ty)? {
                     Prop::PartEq(left, right)
+                } else if is_rational(cx, &self.builtins, ty)? {
+                    Prop::RatEq(left, right)
                 } else {
                     return Ok(None);
                 }
@@ -1934,6 +1953,20 @@ impl<'a, 'r> Translation<'a, 'r> {
             Prop::PartEq(a, b) => {
                 let (a, b) = (self.part_term(cx, a)?, self.part_term(cx, b)?);
                 self.node(Node::Equal(Sort::Part, a, b))
+            }
+            Prop::RatLe(a, b) => {
+                let (a, b) = (self.rational_term(cx, a)?, self.rational_term(cx, b)?);
+                let head = order(Known::RationalsRationalLessOrEqual, self)?;
+                self.node(Node::Global(head, vec![a, b]))
+            }
+            Prop::RatLt(a, b) => {
+                let (a, b) = (self.rational_term(cx, a)?, self.rational_term(cx, b)?);
+                let head = order(Known::RationalsRationalLess, self)?;
+                self.node(Node::Global(head, vec![a, b]))
+            }
+            Prop::RatEq(a, b) => {
+                let (a, b) = (self.rational_term(cx, a)?, self.rational_term(cx, b)?);
+                self.node(Node::Equal(Sort::Rational, a, b))
             }
         };
         if read.nots > 0 {
@@ -2551,6 +2584,72 @@ impl<'a, 'r> Translation<'a, 'r> {
         Ok(())
     }
 
+    /// A term of type `Rational` as a reading (`lang.md` 3.1): its
+    /// constructors, around the reading of a part, and `rational_sum`,
+    /// `rational_difference`, `rational_negation` and `rational_product`.
+    /// Anything else is an atom of the rational sort, of either sign.
+    fn rational_term(&mut self, cx: &mut Cx<'r>, value: &Value<'r>) -> Result<u32, CoreError> {
+        let mut jobs = vec![RationalJob::Read(*value)];
+        let mut done: Vec<u32> = Vec::new();
+        let pop = |done: &mut Vec<u32>| done.pop().ok_or(CoreError::Malformed);
+        while let Some(job) = jobs.pop() {
+            if jobs.len() >= MAX_DEPTH as usize {
+                return Err(CoreError::TooDeep);
+            }
+            match job {
+                RationalJob::Read(value) => match rational_shape(cx, &self.builtins, &value)? {
+                    RationalShape::Zero => {
+                        let node = self.ctor(Known::RationalsRationalZero, Vec::new())?;
+                        done.push(node);
+                    }
+                    RationalShape::Signed(known, part) => {
+                        let part = self.part_term(cx, &part)?;
+                        let node = self.ctor(known, vec![part])?;
+                        done.push(node);
+                    }
+                    RationalShape::Call(known, args) => {
+                        jobs.push(RationalJob::Call(known, args.len()));
+                        for arg in args.into_iter().rev() {
+                            jobs.push(RationalJob::Read(arg));
+                        }
+                    }
+                    RationalShape::Product(left, right) => {
+                        jobs.push(RationalJob::Product(value));
+                        jobs.push(RationalJob::Read(right));
+                        jobs.push(RationalJob::Read(left));
+                    }
+                    RationalShape::Atom(atom) => {
+                        match crate::conv::read_by_rule(cx, self.levels, self.depth, &atom)? {
+                            Some(read) => jobs.push(RationalJob::Read(read)),
+                            None => {
+                                let node = self.atom(cx, Kind::Rational, atom, Sort::Rational)?;
+                                done.push(node);
+                            }
+                        }
+                    }
+                },
+                RationalJob::Call(known, arity) => {
+                    let at = done.len().checked_sub(arity).ok_or(CoreError::Malformed)?;
+                    let args = done.split_off(at);
+                    let node = self.call(known, args)?;
+                    done.push(node);
+                }
+                RationalJob::Product(call) => {
+                    let right = pop(&mut done)?;
+                    let left = pop(&mut done)?;
+                    self.monomials(cx, (left, right), Sort::Rational, call)?;
+                    let node = self.call(Known::RationalsRationalProduct, vec![left, right])?;
+                    done.push(node);
+                }
+            }
+        }
+        let read = pop(&mut done)?;
+        if !done.is_empty() {
+            return Err(CoreError::Malformed);
+        }
+        Ok(read)
+    }
+
     /// A term of type `Part` as a reading (`lang.md` 3.1).
     fn part_term(&mut self, cx: &mut Cx<'r>, value: &Value<'r>) -> Result<u32, CoreError> {
         let mut jobs = vec![PartJob::Read(*value)];
@@ -2955,6 +3054,99 @@ enum Job<'r> {
 }
 
 /// One step of the walk over a term of type `Part`.
+enum RationalJob<'r> {
+    /// Read this value and leave its reading.
+    Read(Value<'r>),
+    /// Take this many readings and leave the call of this global on them.
+    Call(Known, usize),
+    /// Take two readings and leave their product, this call.
+    Product(Value<'r>),
+}
+
+/// What a term of type `Rational` is, by the table of interpreted heads
+/// (`lang.md` 3.1).
+enum RationalShape<'r> {
+    /// `.Zero`.
+    Zero,
+    /// `.Positive(p)` or `.Negative(p)`: the constructor and the part.
+    Signed(Known, Value<'r>),
+    /// `rational_sum`, `rational_difference` or `rational_negation` on these.
+    Call(Known, Vec<Value<'r>>),
+    /// `rational_product(x, y)`.
+    Product(Value<'r>, Value<'r>),
+    /// Anything else, which is one unknown of either sign.
+    Atom(Value<'r>),
+}
+
+/// Which row of the table a term of type `Rational` falls in: its head as
+/// written, and where none fits, the term computed one unfolding at a time,
+/// as a term of type `Natural` is (`lang.md` 3.1).
+fn rational_shape<'r>(
+    cx: &Cx<'r>,
+    builtins: &Builtins,
+    value: &Value<'r>,
+) -> Result<RationalShape<'r>, CoreError> {
+    let written = rational_shape_written(cx, builtins, value)?;
+    let RationalShape::Atom(atom) = written else {
+        return Ok(written);
+    };
+    let mut at = atom;
+    for _ in 0..MAX_DEPTH {
+        let Some(body) = one_step(cx, &at)? else {
+            break;
+        };
+        match rational_shape_written(cx, builtins, &body)? {
+            RationalShape::Atom(next) => at = next,
+            found => return Ok(found),
+        }
+    }
+    Ok(RationalShape::Atom(atom))
+}
+
+/// The row of the table of `Rational` a term falls in as it is written, or
+/// an atom.
+fn rational_shape_written<'r>(
+    cx: &Cx<'r>,
+    builtins: &Builtins,
+    value: &Value<'r>,
+) -> Result<RationalShape<'r>, CoreError> {
+    let folded = force_at_with(cx, *value, 0, Unfolding::No)?;
+    if let Value::Ctor(id, args, ..) = &folded {
+        let args: Vec<Value<'r>> = args.iter().copied().collect();
+        for (known, signed) in [
+            (Known::RationalsRationalPositive, true),
+            (Known::RationalsRationalNegative, true),
+            (Known::RationalsRationalZero, false),
+        ] {
+            if builtins.ctor(known) != Some(*id) {
+                continue;
+            }
+            return Ok(match (signed, args.as_slice()) {
+                (false, []) => RationalShape::Zero,
+                (true, [part]) => RationalShape::Signed(known, *part),
+                _ => RationalShape::Atom(folded),
+            });
+        }
+    }
+    if let Some((id, args)) = folded.applied() {
+        for (known, arity) in [
+            (Known::RationalsRationalSum, 2),
+            (Known::RationalsRationalDifference, 2),
+            (Known::RationalsRationalNegation, 1),
+        ] {
+            if builtins.global(known) == Some(id) && args.len() == arity {
+                return Ok(RationalShape::Call(known, args.to_vec()));
+            }
+        }
+        if builtins.global(Known::RationalsRationalProduct) == Some(id)
+            && let [left, right] = args
+        {
+            return Ok(RationalShape::Product(*left, *right));
+        }
+    }
+    Ok(RationalShape::Atom(folded))
+}
+
 enum PartJob<'r> {
     /// Read this value and leave its reading.
     Read(Value<'r>),
@@ -3811,6 +4003,29 @@ pub fn is_int<'r>(cx: &Cx<'r>, builtins: &Builtins, ty: &Value<'r>) -> Result<bo
     Ok(match force_at(cx, *ty, 0)? {
         Value::TypeCon(id, args, ..) => {
             builtins.type_con(Known::PreludeInteger) == Some(id) && args.is_empty()
+        }
+        _ => false,
+    })
+}
+
+/// True when this type is `Rational` of `rationals.lus`, the type whose
+/// terms are read as rationals of either sign (`lang.md` 3.1).
+///
+/// # Cost
+///
+/// One [`force_at`] of the type.
+///
+/// # Called by
+///
+/// [`Translation::read_prop`], `lus_elab::holes::shape_of`.
+pub fn is_rational<'r>(
+    cx: &Cx<'r>,
+    builtins: &Builtins,
+    ty: &Value<'r>,
+) -> Result<bool, CoreError> {
+    Ok(match force_at(cx, *ty, 0)? {
+        Value::TypeCon(id, args, ..) => {
+            builtins.type_con(Known::RationalsRational) == Some(id) && args.is_empty()
         }
         _ => false,
     })
