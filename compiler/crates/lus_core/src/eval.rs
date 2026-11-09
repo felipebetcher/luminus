@@ -599,6 +599,53 @@ pub struct Inners {
 }
 
 impl<'r> Cx<'r> {
+    /// How many levels were named so far: inner levels, and levels of
+    /// instances the checker wrote.
+    ///
+    /// # Cost
+    ///
+    /// Constant.
+    pub fn named_counts(&self) -> (u32, u32) {
+        (
+            crate::count(self.inners.borrow().pairs.len()),
+            self.written.borrow().count,
+        )
+    }
+
+    /// The levels named since [`Cx::named_counts`] gave `counts`, in the
+    /// order they were named: the pair of each inner level, and what each
+    /// instance the checker wrote mentions with how many levels it has. A
+    /// run that takes a decided goal in place of deciding it names them
+    /// again.
+    ///
+    /// # Cost
+    ///
+    /// One copy of each pair and each instance named since.
+    #[allow(clippy::type_complexity)]
+    pub fn named_since(
+        &self,
+        counts: (u32, u32),
+    ) -> (Vec<(LevelId, LevelId)>, Vec<(crate::make::Owner, u32)>) {
+        let pairs = self
+            .inners
+            .borrow()
+            .pairs
+            .get(counts.0 as usize..)
+            .unwrap_or(&[])
+            .to_vec();
+        let written = self.written.borrow();
+        let from = written.runs.partition_point(|&(_, first)| first < counts.1);
+        let mut runs = Vec::new();
+        for (at, &(owner, first)) in written.runs.iter().enumerate().skip(from) {
+            let end = match written.runs.get(at + 1) {
+                Some(&(_, next)) => next,
+                None => written.count,
+            };
+            runs.push((owner, end.saturating_sub(first)));
+        }
+        (pairs, runs)
+    }
+
     /// The level the body of a definition names as `level`, read at the
     /// mention that `mark` marks: the same for the same pair (`lang.md` 1.4).
     ///
@@ -629,7 +676,7 @@ impl<'r> Cx<'r> {
     /// # Cost
     ///
     /// One push.
-    pub(crate) fn name_instance(&self, owner: crate::make::Owner, count: u32) -> Vec<LevelId> {
+    pub fn name_instance(&self, owner: crate::make::Owner, count: u32) -> Vec<LevelId> {
         let mut written = self.written.borrow_mut();
         let first = written.count;
         written.runs.push((owner, first));

@@ -159,6 +159,19 @@ pub struct Notes {
     pub links: Vec<(LevelId, LevelId)>,
 }
 
+/// What a graph took on since a mark, which a run that takes a decided
+/// goal in place of deciding it gives the graph again: the levels made, in
+/// order from the mark, the constraints added and the notes.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Since {
+    /// How many levels were made.
+    pub levels: u32,
+    /// Each constraint added, in order.
+    pub edges: Vec<LevelEdge>,
+    /// The marks, inner levels and links noted.
+    pub notes: Notes,
+}
+
 /// The constraints between the universe levels of one program.
 ///
 /// Levels are made by [`LevelGraph::fresh`], constraints by the `add_*`
@@ -184,6 +197,9 @@ pub struct Notes {
 pub struct LevelGraph {
     /// Every constraint, in the order it was added.
     edges: Vec<LevelEdge>,
+    /// Each constraint of `edges` by its ends and steps: one asked again,
+    /// as a conversion that ran again asks it, is not added twice.
+    edge_set: lus_term::ids::IdSet<(LevelId, LevelId, u32)>,
     /// For each level, the places in `edges` of the constraints that leave it,
     /// in the order they were added. `LevelId` indexes this, so its length is
     /// also the number of levels.
@@ -312,8 +328,8 @@ impl LevelGraph {
     ///
     /// # Cost
     ///
-    /// Reads both ends, then pushes two edges, one for each direction.
-    /// Constant time, amortised.
+    /// Reads both ends, then pushes an edge for each direction not held
+    /// already. Constant time, amortised.
     ///
     /// # Called by
     ///
@@ -398,6 +414,7 @@ impl LevelGraph {
             if let Some(list) = self.out.get_mut(edge.from.index() as usize) {
                 list.pop();
             }
+            self.edge_set.remove(&(edge.from, edge.to, edge.steps));
         }
         self.edges.truncate(mark.edges);
         self.out.truncate(mark.levels);
@@ -519,6 +536,34 @@ impl LevelGraph {
         self.marks_log.push(mark);
     }
 
+    /// What the graph took on since `mark`. `None` when it also took on
+    /// what giving levels and constraints again would not give: the lowest
+    /// level, a level [`LevelGraph::above`] keeps for its parts, or the
+    /// levels of an instance the checker wrote.
+    ///
+    /// # Cost
+    ///
+    /// One copy of each constraint added since, one walk of the levels
+    /// `above` keeps, and [`LevelGraph::notes_since`].
+    pub fn since(&self, mark: LevelMark) -> Option<Since> {
+        let first = count(mark.levels);
+        let changed = self.bottom != mark.bottom
+            || self.written_log.len() != mark.written
+            || self.aboves.values().any(|level| level.index() >= first);
+        if changed {
+            return None;
+        }
+        Some(Since {
+            levels: count(self.out.len().saturating_sub(mark.levels)),
+            edges: self.edges.get(mark.edges..).unwrap_or(&[]).to_vec(),
+            notes: self.notes_since(NotesAt {
+                marks: mark.marks,
+                inners: mark.inners,
+                links: mark.links,
+            }),
+        })
+    }
+
     /// How far the graph has noted marks, inner levels and links.
     ///
     /// # Cost
@@ -571,6 +616,9 @@ impl LevelGraph {
             self.inners_log.push((mark, body));
         }
         for (one, other) in notes.links {
+            if self.linked(one, other) {
+                continue;
+            }
             self.links.entry(one).or_default().push(other);
             self.links.entry(other).or_default().push(one);
             self.links_log.push((one, other));
@@ -653,7 +701,9 @@ impl LevelGraph {
     ) -> Result<(), CoreError> {
         let one = self.resolve(cx, one)?;
         let other = self.resolve(cx, other)?;
-        if one == other {
+        // Two marks linked before are linked still: each inner level made
+        // since was made one with those of the marks it is linked to.
+        if one == other || self.linked(one, other) {
             return Ok(());
         }
         let mine: Vec<(LevelId, LevelId)> = self
@@ -671,6 +721,17 @@ impl LevelGraph {
         self.links.entry(other).or_default().push(one);
         self.links_log.push((one, other));
         Ok(())
+    }
+
+    /// Whether the marks `one` and `other` are linked.
+    ///
+    /// # Cost
+    ///
+    /// One walk of the marks linked to `one`.
+    fn linked(&self, one: LevelId, other: LevelId) -> bool {
+        self.links
+            .get(&one)
+            .is_some_and(|list| list.contains(&other))
     }
 
     /// The level of the graph `level` stands at: itself for a level of the
@@ -1171,6 +1232,9 @@ impl LevelGraph {
     fn add(&mut self, a: LevelId, b: LevelId, steps: u32, origin: Origin) -> Result<(), CoreError> {
         if !self.holds(a) || !self.holds(b) {
             return Err(CoreError::BadId);
+        }
+        if !self.edge_set.insert((a, b, steps)) {
+            return Ok(());
         }
         let place = count(self.edges.len());
         self.edges.push(LevelEdge {

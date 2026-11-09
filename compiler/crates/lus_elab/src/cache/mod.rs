@@ -222,7 +222,9 @@ fn difference(would: &Would, fuels: &[i64], held: &[u8], bound: &[Entity]) -> Op
             "levels",
             was.levels == made.levels
                 && edge_set(&was.edges) == edge_set(&made.edges)
-                && same(&was.notes, &made.notes),
+                && same(&was.notes.marks, &made.notes.marks)
+                && same(&was.notes.inners, &made.notes.inners)
+                && link_set(&was.notes.links) == link_set(&made.notes.links),
         ),
         (
             "types",
@@ -236,6 +238,15 @@ fn difference(would: &Would, fuels: &[i64], held: &[u8], bound: &[Entity]) -> Op
         .map(|(name, _)| *name)
         .collect();
     (!differ.is_empty()).then(|| format!("makes other {}", differ.join(", ")))
+}
+
+/// The links of an entry as a set: a conversion a run made before is
+/// remembered, and one that converts again links its marks again.
+fn link_set(links: &[(Ref, Ref)]) -> Vec<Option<Vec<u8>>> {
+    let mut found: Vec<Option<Vec<u8>>> = links.iter().map(image_of).collect();
+    found.sort();
+    found.dedup();
+    found
 }
 
 /// The constraints of an entry as a set: a run may note one twice.
@@ -934,6 +945,23 @@ pub(crate) struct State {
     /// The levels of no block the goal keyed last names, in the order it
     /// first names them: a record names them by their place.
     hole_levels: RefCell<Vec<LevelId>>,
+    /// The decided holes of the site of the goal keyed last, in the order
+    /// its key first reads them: a record names them by their place.
+    hole_decided: RefCell<Vec<lus_term::ids::DecidedId>>,
+    /// The places in the source the goal keyed last and its site come from,
+    /// in the order its key first reads them: a record names them by their
+    /// place in this list.
+    hole_origins: RefCell<Vec<lus_term::ids::Origin>>,
+    /// Under `verify`, the record of the goal keyed last, which its
+    /// decision is compared with, under its key.
+    hole_would: RefCell<Option<(lus_image::hash::Hash, Vec<u8>)>>,
+    /// The keys of the goals of the statement decided so far, hashed in
+    /// order, which the key of the next goal holds: a decision reads what
+    /// the decisions before it in its definition kept of the scope
+    /// (`crate::reads`), which a goal taken from its record keeps none of.
+    /// `None` once a goal with no key was decided: no goal after it in the
+    /// statement has a key.
+    hole_chain: std::cell::Cell<Option<lus_image::hash::Hash>>,
 }
 
 impl State {
@@ -953,6 +981,10 @@ impl State {
             holes_taken: std::cell::Cell::new(0),
             holes_kept: std::cell::Cell::new(0),
             hole_levels: RefCell::new(Vec::new()),
+            hole_decided: RefCell::new(Vec::new()),
+            hole_origins: RefCell::new(Vec::new()),
+            hole_would: RefCell::new(None),
+            hole_chain: std::cell::Cell::new(None),
         }))
     }
 
@@ -1092,6 +1124,7 @@ pub(crate) fn begin_statement(ctx: &mut Ctx<'_, '_>, item: ItemRef, stmt: StmtId
     };
     if let Some(state) = ctx.cache_mut() {
         state.timing.keyed += keyed;
+        state.hole_chain.set(Some(lus_image::hash::Hash::default()));
         state.stmt = Some(Statement {
             current: Current {
                 name,

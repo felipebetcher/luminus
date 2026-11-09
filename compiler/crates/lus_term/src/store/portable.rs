@@ -342,9 +342,11 @@ fn map_term<F: FnMut(Slot, u32, u32, Option<Outside>) -> Result<u32, CoreError>>
         Term::Global(id, levels) => {
             *id = GlobalId::new(f(Slot::Outside, id.index(), 0, Some(Outside::Global(*id)))?);
             // A mention at its own levels writes no instance, and no list.
-            if !levels.is_empty() {
-                levels.start = f(Slot::List, levels.start, levels.len, None)?;
-            }
+            levels.start = match levels.is_empty() {
+                false => f(Slot::List, levels.start, levels.len, None)?,
+                // Where the store keeps an empty list says nothing of it.
+                true => 0,
+            };
         }
         Term::TypeCon(id, levels) => {
             *id = TypeConId::new(f(
@@ -353,15 +355,19 @@ fn map_term<F: FnMut(Slot, u32, u32, Option<Outside>) -> Result<u32, CoreError>>
                 0,
                 Some(Outside::TypeCon(*id)),
             )?);
-            if !levels.is_empty() {
-                levels.start = f(Slot::List, levels.start, levels.len, None)?;
-            }
+            levels.start = match levels.is_empty() {
+                false => f(Slot::List, levels.start, levels.len, None)?,
+                // Where the store keeps an empty list says nothing of it.
+                true => 0,
+            };
         }
         Term::Ctor(id, levels) => {
             *id = CtorId::new(f(Slot::Outside, id.index(), 0, Some(Outside::Ctor(*id)))?);
-            if !levels.is_empty() {
-                levels.start = f(Slot::List, levels.start, levels.len, None)?;
-            }
+            levels.start = match levels.is_empty() {
+                false => f(Slot::List, levels.start, levels.len, None)?,
+                // Where the store keeps an empty list says nothing of it.
+                true => 0,
+            };
         }
         Term::Meta(_) | Term::MetaIn(..) => return Err(CoreError::Malformed),
         Term::Sort(level, _) => {

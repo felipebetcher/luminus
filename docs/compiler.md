@@ -1215,20 +1215,35 @@ back to its own things. A verdict also lists the identity of each global
 and type former the kernel read, since a read through a memo filled in
 another check names what the key does not hold.
 
-A decided hole is not kept yet. Its record (`lus_elab::cache::holes`) is
+A decided hole is kept too. Its record (`lus_elab::cache::holes`) is
 keyed by what the decision reads, in the order of the scope: the goal
 closed over the binders of its site, the proof and the type of each
 hypothesis of the site, as terms over those binders, and the value of each
 local definition a branch put in force, quoted there, with each other
-thing by its identity and each level of no block by where the goal first
-names it. The record is the closed term the decision gave. A decision also
-adds constraints between levels, which a goal taken from its record does
-not, so a run that took one would make other terms than a run with no
-cache: the records are off until a record holds those constraints too.
+thing by its identity. A level of no block, a decided hole of the site
+and a place in the source count by where the key first reads them. The
+key also holds the keys of the goals of the statement decided before it:
+a decision reads what those kept of the scope (`lus_elab::reads`), which a
+goal taken keeps none of, so a goal is taken only after goals decided or
+taken alike. A goal decided with no key ends that chain for the
+statement.
+
+The record is the closed term the decision gave, and what the decision
+gave the level graph and the levels named in `Cx`: the levels it made, its
+constraints and notes, and the inner levels and instances it named, in
+order. Each level is one the decision made or named, by its place, the
+lowest, one of an identified block by its identity, or one the goal names.
+Taking a record gives all of it again in that order, so the run goes on as
+one that decides the goal. A decision is not kept when it set the lowest
+level, made a level of `above`, made the graph read an instance the
+checker wrote, or named a level outside these. Two marks linked before are
+not linked again, and a constraint held is not added again
+(`lus_core::level`): a conversion remembered from a decision is made again
+by a run that took it, and must find the graph as it was.
 
 | Variable | What it does |
 |---|---|
-| `LUS_CACHE` | `on` (the default of `lus check`), `off` or `verify`. `verify` takes nothing: it checks as with no cache and compares what it makes with what the cache would have given (each block and verdict) and with what a whole check kept: a difference is said on standard error, and the status is 3. The constraints of levels of a block compare as a set, since a run may note one twice |
+| `LUS_CACHE` | `on` (the default of `lus check`), `off` or `verify`. `verify` takes nothing: it checks as with no cache and compares what it makes with what the cache would have given (each block, verdict and decided goal) and with what a whole check kept: a difference is said on standard error, and the status is 3. The constraints and the links of marks of a block compare as sets |
 | `LUS_CACHE_DIR` | The directory of the stores, in place of the user's cache directory |
 | `LUS_CACHE_FROM` | Stores of other machines, read only, asked after the local one |
 | `LUS_CACHE_SAY` | Says what a run took and kept |

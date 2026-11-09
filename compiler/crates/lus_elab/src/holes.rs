@@ -246,11 +246,8 @@ pub struct SetAside {
     pub shown: String,
 }
 
-/// Whether a decision takes and keeps records of decided goals. Off: a
-/// decision adds constraints between levels and writes its term, and a goal
-/// taken from its record does neither as the decision does, so a run that
-/// takes one makes other terms than a run with no cache.
-const HOLE_RECORDS: bool = false;
+/// Whether a decision takes and keeps records of decided goals.
+const HOLE_RECORDS: bool = true;
 
 /// The records of decided goals (`docs/compiler.md` 3.10): a goal is keyed
 /// by what its decision reads, and its record is the closed term its
@@ -269,30 +266,60 @@ pub(crate) trait HoleRecords<'r> {
         lowest: Option<lus_term::ids::LevelId>,
     ) -> Option<lus_image::hash::Hash>;
     /// The closed term kept under `key`, added to the store, and the kind of
-    /// its goal; a name it holds is the one of that text in `texts`.
+    /// its goal; a name it holds is the one of that text in `texts`. Taking
+    /// it gives `levels` and `cx` what the decision gave them: its levels,
+    /// constraints and notes, and the levels it named.
     fn take(
         &self,
         cx: &mut Cx<'r>,
+        levels: &mut LevelGraph,
         texts: &[String],
         key: &lus_image::hash::Hash,
         lowest: Option<lus_term::ids::LevelId>,
     ) -> Option<(TermId, GoalKind)>;
-    /// The levels of no block the goal keyed last names, by place, which a
-    /// decision in between may change: [`HoleRecords::name_levels`] puts
-    /// them back before a keep.
-    fn named_levels(&self) -> Vec<lus_term::ids::LevelId>;
-    /// Puts back what [`HoleRecords::named_levels`] gave.
-    fn name_levels(&self, levels: Vec<lus_term::ids::LevelId>);
-    /// Keeps the closed term `term` a decision gave under `key`.
+    /// Notes that a goal was decided or taken under `key`, `None` for a goal
+    /// decided with no key: the key of each goal after it holds it.
+    fn decided(&self, key: Option<&lus_image::hash::Hash>);
+    /// What the goal keyed last names by place: the levels of no block,
+    /// the decided holes it reads and its places in the source. A decision in between may change
+    /// them: [`HoleRecords::set_goal_named`] puts them back before a keep.
+    fn goal_named(&self) -> GoalNamed;
+    /// Puts back what [`HoleRecords::goal_named`] gave.
+    fn set_goal_named(&self, named: GoalNamed);
+    /// Keeps the closed term `term` of the kind `kind` a decision gave
+    /// under `key`, with what it gave `levels` and `cx` since `before`.
     fn keep(
         &self,
         cx: &Cx<'r>,
+        levels: &LevelGraph,
+        before: &Before,
+        decided: (&lus_image::hash::Hash, TermId, GoalKind),
         texts: &[String],
-        key: &lus_image::hash::Hash,
-        term: TermId,
-        kind: GoalKind,
         lowest: Option<lus_term::ids::LevelId>,
     );
+}
+
+/// What a goal names by place, in the order its key first reads them: the
+/// levels of no block, the decided holes of its site, and the places in
+/// the source its binders and nodes come from.
+#[derive(Clone, Default)]
+pub(crate) struct GoalNamed {
+    /// The levels.
+    pub(crate) levels: Vec<lus_term::ids::LevelId>,
+    /// The decided holes.
+    pub(crate) decided: Vec<lus_term::ids::DecidedId>,
+    /// The places in the source.
+    pub(crate) origins: Vec<Origin>,
+}
+
+/// Where the level graph and the levels named stood before a decision.
+pub(crate) struct Before {
+    /// The point of the graph.
+    pub(crate) mark: lus_core::level::LevelMark,
+    /// The first level the decision may make.
+    pub(crate) first: u32,
+    /// How many levels were named, as [`Cx::named_counts`] counts them.
+    pub(crate) named: (u32, u32),
 }
 
 /// What a goal asked where its statement stands answers (`lang.md` 3.1,
@@ -863,9 +890,10 @@ impl<'r> Decide<'_, 'r> {
         let key = records
             .and_then(|records| records.key(cx, self.texts, closed, site, self.budget, lowest));
         if let (Some(records), Some(key)) = (records, &key)
-            && let Some((term, kind)) = records.take(cx, self.texts, key, lowest)
+            && let Some((term, kind)) = records.take(cx, levels, self.texts, key, lowest)
         {
             cx.truncate_defs(held);
+            records.decided(Some(key));
             let value = eval_at(cx, &Env::empty(), term, 0)?;
             let hole = FoundHole {
                 origin: Origin::CHECKER,
@@ -880,10 +908,18 @@ impl<'r> Decide<'_, 'r> {
         }
         let named = records
             .zip(key.as_ref())
-            .map(|(records, _)| records.named_levels());
+            .map(|(records, _)| records.goal_named());
+        let before = Before {
+            mark: levels.mark(),
+            first: levels.level_count(),
+            named: cx.named_counts(),
+        };
         let made = self.run(cx, levels, closed, parts, site, shown);
         if let (Some(records), Some(named)) = (records, named) {
-            records.name_levels(named);
+            records.set_goal_named(named);
+        }
+        if let Some(all) = self.records {
+            all.decided(key.as_ref());
         }
         // A goal decided with nothing set aside is kept, as the term its
         // decision gives, closed.
@@ -892,7 +928,14 @@ impl<'r> Decide<'_, 'r> {
             && hole.set_aside.is_empty()
             && let Ok(term) = quote(cx, Lvl(0), value, QuoteMode::Folded)
         {
-            records.keep(cx, self.texts, key, term, hole.kind, lowest);
+            records.keep(
+                cx,
+                levels,
+                &before,
+                (key, term, hole.kind),
+                self.texts,
+                lowest,
+            );
         }
         // What the binders of this hole are written as says nothing of the
         // next one.
