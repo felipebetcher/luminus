@@ -26,8 +26,11 @@ fn check(p: &Prelude, table: &Table, globals: &[GlobalId], id: GlobalId) -> Resu
         erased: vec![lus_term::check::Kind::Runs; count],
         ..CheckInfo::default()
     };
-    for id in &table.may_not_end {
+    // Each yes takes the rank of its place in the list: an entry rests on
+    // the ones listed before it (`compiler.md` 3.4).
+    for (rank, id) in (1u32..).zip(&table.may_not_end) {
         info.may_not_end[id.index() as usize] = true;
+        info.of_global_mut(*id).ranks.may_not_end = rank;
     }
     for id in &table.erased {
         info.erased[id.index() as usize] = lus_term::check::Kind::Erased;
@@ -35,10 +38,13 @@ fn check(p: &Prelude, table: &Table, globals: &[GlobalId], id: GlobalId) -> Resu
     if !table.holds.is_empty() {
         info.holds_endless = vec![0; count];
     }
-    for id in &table.holds {
+    for (rank, id) in (1u32..).zip(&table.holds) {
         info.holds_endless[id.index() as usize] =
             lus_term::check::HOLDS_ALL | lus_term::check::HOLDS_ENDING;
+        let ranks = &mut info.of_global_mut(*id).ranks;
+        (ranks.holds_all, ranks.holds_ending) = (rank, rank);
     }
+    crate::answers::with_decreasing(&p.b.store, &p.b.signature, &mut info, globals);
     let mut kernel = Kernel::new(&p.b.store, &p.b.signature, &info);
     kernel.global = id;
     let cycles = Cycles::of(&kernel, globals)?;
@@ -1328,7 +1334,8 @@ fn the_cycles_are_found_in_the_order_given() {
 
 /// The check of what `id` declares besides its body: its type.
 fn declared(p: &Prelude, id: GlobalId) -> Result<(), Refusal> {
-    let info = CheckInfo::default();
+    let mut info = CheckInfo::default();
+    crate::answers::with_decreasing(&p.b.store, &p.b.signature, &mut info, &[id]);
     let mut kernel = Kernel::new(&p.b.store, &p.b.signature, &info);
     kernel.global = id;
     check_declared(&kernel, id)
@@ -1337,7 +1344,8 @@ fn declared(p: &Prelude, id: GlobalId) -> Result<(), Refusal> {
 /// The check of a type former's telescopes and constructors, named after
 /// `id`.
 fn former(p: &Prelude, id: GlobalId, type_con: TypeConId) -> Result<(), Refusal> {
-    let info = CheckInfo::default();
+    let mut info = CheckInfo::default();
+    crate::answers::with_decreasing(&p.b.store, &p.b.signature, &mut info, &[id]);
     let mut kernel = Kernel::new(&p.b.store, &p.b.signature, &info);
     kernel.global = id;
     check_former_ending(&kernel, type_con)

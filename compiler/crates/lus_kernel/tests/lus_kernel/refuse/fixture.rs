@@ -778,6 +778,12 @@ impl Fx {
                 decl.is_some_and(|decl| self.b.text(decl.name) == "main")
             })
             .collect();
+        crate::answers::with_decreasing(
+            &self.b.store,
+            &self.b.signature,
+            &mut settled,
+            &self.order,
+        );
         check_program(
             &self.b.store,
             &self.b.signature,

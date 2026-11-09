@@ -43,7 +43,7 @@ use crate::top::Elaboration;
 
 /// The version of the bytes of what the cache keeps. It is part of the
 /// identity of the compiler, which names the store, so no row repeats it.
-const VERSION: u32 = 24;
+const VERSION: u32 = 25;
 
 /// Whether two verdicts of the kernel, each in its bytes with the map that
 /// moves its ids into one run, say the same of that run.
@@ -260,8 +260,10 @@ fn difference(would: &Would, kept: &Kept, held: &[u8], bound: &[Entity]) -> Opti
                         && one.may_not_end == other.may_not_end
                         && one.holds_endless == other.holds_endless
                         && one.action == other.action
+                        && one.certificates == other.certificates
                         && one.lets == other.lets
                         && one.loops == other.loops
+                        && one.fixes == other.fixes
                 }
                 (one, other) => one.is_none() && other.is_none(),
             },
@@ -2056,8 +2058,11 @@ pub(crate) struct Passes {
     may_not_end: bool,
     holds_endless: u8,
     action: bool,
+    certificates: lus_term::check::Certificates,
     lets: Vec<(u32, lus_term::ids::Mark)>,
     loops: Vec<(u32, Vec<lus_term::ids::Mark>)>,
+    /// What the passes gave the kernel of each local function and loop.
+    fixes: Vec<(u32, lus_term::check::FixCertificates)>,
 }
 
 lus_image::image_struct!(Passes {
@@ -2067,8 +2072,10 @@ lus_image::image_struct!(Passes {
     may_not_end,
     holds_endless,
     action,
+    certificates,
     lets,
-    loops
+    loops,
+    fixes
 });
 
 /// What the passes found of a body taken from an entry, by the ids it has in
@@ -2084,8 +2091,10 @@ pub(crate) struct Taken {
     may_not_end: bool,
     holds_endless: u8,
     action: bool,
+    certificates: lus_term::check::Certificates,
     lets: Vec<(lus_term::ids::LetId, lus_term::ids::Mark)>,
     loops: Vec<(lus_term::ids::FixId, Vec<lus_term::ids::Mark>)>,
+    fixes: Vec<(lus_term::ids::FixId, lus_term::check::FixCertificates)>,
 }
 
 // ---- what the run knows of its statements ----------------------------------
@@ -3505,6 +3514,7 @@ fn apply_whole(
             may_not_end: passes.may_not_end,
             holds_endless: passes.holds_endless,
             action: passes.action,
+            certificates: passes.certificates,
             lets: passes
                 .lets
                 .iter()
@@ -3515,6 +3525,13 @@ fn apply_whole(
                 .iter()
                 .filter_map(|(op, marks)| {
                     Some((lus_term::ids::FixId::new(made(*op)?), marks.clone()))
+                })
+                .collect(),
+            fixes: passes
+                .fixes
+                .iter()
+                .filter_map(|(op, given)| {
+                    Some((lus_term::ids::FixId::new(made(*op)?), given.clone()))
                 })
                 .collect(),
         };
@@ -4185,6 +4202,7 @@ fn load(
             may_not_end: passes.may_not_end,
             holds_endless: passes.holds_endless,
             action: passes.action,
+            certificates: passes.certificates,
             lets: passes
                 .lets
                 .iter()
@@ -4195,6 +4213,13 @@ fn load(
                 .iter()
                 .filter_map(|(op, marks)| {
                     Some((lus_term::ids::FixId::new(made(*op)?), marks.clone()))
+                })
+                .collect(),
+            fixes: passes
+                .fixes
+                .iter()
+                .filter_map(|(op, given)| {
+                    Some((lus_term::ids::FixId::new(made(*op)?), given.clone()))
                 })
                 .collect(),
         };
@@ -5132,6 +5157,7 @@ fn entry_of(
             .copied()
             .unwrap_or(0),
         action: ctx.cx().signature().is_action(global),
+        certificates: info.of_global(global),
         lets: export
             .let_places()
             .into_iter()
@@ -5149,6 +5175,11 @@ fn entry_of(
                     .get(id.index() as usize)
                     .map(|marks| (op, marks.clone()))
             })
+            .collect(),
+        fixes: export
+            .fix_places()
+            .into_iter()
+            .map(|(id, op)| (op, info.of_fix(id)))
             .collect(),
     });
     let piece = export.finish();
@@ -5772,6 +5803,7 @@ pub(crate) fn apply_passes(
         taken.holds_endless,
         0,
     );
+    *info.of_global_mut(global) = taken.certificates.clone();
     for (id, mark) in &taken.lets {
         put(
             &mut info.let_marks,
@@ -5782,6 +5814,9 @@ pub(crate) fn apply_passes(
     }
     for (id, marks) in &taken.loops {
         put(&mut info.loop_marks, id.index(), marks.clone(), Vec::new());
+    }
+    for (id, given) in &taken.fixes {
+        *info.of_fix_mut(*id) = given.clone();
     }
     true
 }

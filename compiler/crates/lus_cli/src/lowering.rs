@@ -59,7 +59,9 @@ pub(crate) fn kernel_refusal(
         Why::Positivity { ctor, field } => made
             .with_data("constructor", Data::str(ctor_name(run, ctor)))
             .with_data("field", Data::str(field.to_string())),
-        Why::Ending(entry) => made.with_data("entry", Data::str(global_name(entry))),
+        Why::Ending(entry) | Why::MayNotEnd(entry) => {
+            made.with_data("entry", Data::str(global_name(entry)))
+        }
         Why::Reading(differs) => made.with_data("first difference", Data::str(differs.to_string())),
         _ => made,
     };

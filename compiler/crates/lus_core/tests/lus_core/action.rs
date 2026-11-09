@@ -193,7 +193,7 @@ impl World {
         let mut errors = Vec::new();
         let no_size: &NoSize<'_, 'r> = &|_, _, _, _, _| Ok(None::<SizeReason>);
         for group in groups {
-            ok(fill_actions(&mut cx, group));
+            ok(fill_actions(&mut cx, &mut info, group));
             errors.extend(ok(check_group(
                 &mut cx,
                 &mut levels,
@@ -574,8 +574,9 @@ fn a_cycle_that_reaches_an_action_is_made_of_actions() {
     groups.push(vec![ping, pong]);
     groups.push(vec![quiet]);
     let mut cx = w.t.b.take_cx(&region);
+    let mut info = CheckInfo::default();
     for group in &groups {
-        ok(fill_actions(&mut cx, group));
+        ok(fill_actions(&mut cx, &mut info, group));
     }
     assert!(cx.signature().is_action(ping));
     assert!(cx.signature().is_action(pong));

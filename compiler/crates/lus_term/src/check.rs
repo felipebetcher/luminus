@@ -1,7 +1,7 @@
 //! What the passes of the checker inferred about a run, which the kernel
 //! checks and the backend reads. The passes are `lus_core::check`.
 
-use crate::ids::{GlobalId, Mark};
+use crate::ids::{FixId, GlobalId, Mark};
 
 /// What the passes inferred about a run. Each list is indexed by the id its
 /// comment names, and a pass grows it to the ids it has seen.
@@ -42,7 +42,161 @@ pub struct CheckInfo {
     /// For each type former, by `TypeConId`, whether each of its parameters is
     /// only used strictly positively.
     pub positive_params: Vec<Vec<bool>>,
+    /// What the checker gives the kernel of each global, by `GlobalId`, so
+    /// that the kernel checks its tables and searches nothing
+    /// (`compiler.md` 3.4). A global the list does not reach has none.
+    pub certificates: Vec<Certificates>,
+    /// The same for each local function or loop, by `FixId`.
+    pub fix_certificates: Vec<FixCertificates>,
 }
+
+/// What the checker gives the kernel of one global (`compiler.md` 3.4).
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Certificates {
+    /// The rank of each entry of the least tables that says yes.
+    pub ranks: Ranks,
+    /// The positions of the parameters the global recurses on, in
+    /// lexicographic order (`lang.md` 2.8). Empty when it calls no member of
+    /// its cycle, or is `unbounded`.
+    pub decreasing: Vec<u32>,
+    /// For a global that calls itself and gives a type, whether each of its
+    /// parameters is used positively (`lang.md` 2.4). Empty reads as none.
+    pub polarity: Vec<bool>,
+    /// For a function, what is known of each of its binders for what the
+    /// optimizer is told (`lang.md` 5), in order. Empty reads as nothing
+    /// known of any.
+    pub alias: Vec<Alias>,
+}
+
+lus_image::image_struct!(Certificates {
+    ranks,
+    decreasing,
+    polarity,
+    alias
+});
+
+/// What is known of one binder of a function for what the optimizer is told
+/// (`lang.md` 5), and the rank of that answer among those of its cycle: an
+/// answer rests only on answers of lower rank in its cycle (`compiler.md`
+/// 3.4).
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Alias {
+    /// The binder's summary, when every use of the cells behind it goes
+    /// through it; nothing otherwise.
+    pub faithful: Option<Faithful>,
+    /// Its rank.
+    pub rank: u32,
+}
+
+lus_image::image_struct!(Alias { faithful, rank });
+
+/// What the optimizer may be told of one binder of a function (`lang.md` 5).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Told {
+    /// The function holds an access to a cell behind the address, and every
+    /// use of those cells goes through the address.
+    pub noalias: bool,
+    /// And nothing writes through the address.
+    pub readonly: bool,
+    /// And one of the accesses is to the cell of the address itself, which
+    /// is then there from entry to exit.
+    pub held: bool,
+}
+
+impl Alias {
+    /// What the optimizer may be told of the binder.
+    pub fn told(&self) -> Told {
+        let Some(faithful) = &self.faithful else {
+            return Told::default();
+        };
+        let noalias = !faithful.tokens.is_empty();
+        Told {
+            noalias,
+            readonly: noalias && !faithful.writes,
+            held: noalias && faithful.exact,
+        }
+    }
+}
+
+/// What a binder of type `Pointer(T)` that every use of its cells goes
+/// through gives its callers (`lang.md` 5).
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Faithful {
+    /// The places of the binders that are its tokens.
+    pub tokens: Vec<u32>,
+    /// One of them is an access at the binder itself.
+    pub exact: bool,
+    /// A token of it is written through.
+    pub writes: bool,
+    /// What the result is, with the binder as the address.
+    pub result: Shape,
+}
+
+lus_image::image_struct!(Faithful {
+    tokens,
+    exact,
+    writes,
+    result
+});
+
+/// What a result is for one address.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub enum Shape {
+    /// Nothing of the address is in it.
+    #[default]
+    Clean,
+    /// An address made from it.
+    Address,
+    /// A token of it.
+    Token,
+    /// A tuple, field by field.
+    Tuple(Vec<Shape>),
+}
+
+lus_image::image_enum!(Shape {
+    0 = Clean,
+    1 = Address,
+    2 = Token,
+    3 = Tuple(fields)
+});
+
+/// What the checker gives the kernel of one local function or loop.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct FixCertificates {
+    /// As [`Certificates::decreasing`], over the binders of the `Fix`.
+    pub decreasing: Vec<u32>,
+    /// As [`Certificates::polarity`], over the binders of the `Fix`.
+    pub polarity: Vec<bool>,
+}
+
+lus_image::image_struct!(FixCertificates {
+    decreasing,
+    polarity
+});
+
+/// The rank of a global in each least table whose entry for it says yes:
+/// what the entry rests on in its own cycle has a lower rank
+/// (`compiler.md` 3.4). Zero for an entry that says no.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Ranks {
+    /// In the table of what may not end.
+    pub may_not_end: u32,
+    /// In the table of records that hold it, every field counted
+    /// ([`HOLDS_ALL`]).
+    pub holds_all: u32,
+    /// In the same, the fields only code that runs calls left out
+    /// ([`HOLDS_ENDING`]).
+    pub holds_ending: u32,
+    /// In the table of actions.
+    pub action: u32,
+}
+
+lus_image::image_struct!(Ranks {
+    may_not_end,
+    holds_all,
+    holds_ending,
+    action
+});
 
 /// The bit of [`CheckInfo::holds_endless`] that counts every field of a
 /// record: what mentions the record may run any of them where code runs.
@@ -80,7 +234,70 @@ impl CheckInfo {
             None => hasher.u8(0),
             Some(bits) => hasher.u8(bits.saturating_add(1)),
         };
+        if let Some(given) = self.certificates.get(at) {
+            let ranks = given.ranks;
+            hasher.u32(ranks.may_not_end).u32(ranks.holds_all);
+            hasher.u32(ranks.holds_ending).u32(ranks.action);
+            hasher.u32(given.decreasing.len() as u32);
+            for place in &given.decreasing {
+                hasher.u32(*place);
+            }
+            hasher.u32(given.polarity.len() as u32);
+            for flag in &given.polarity {
+                hasher.u8(u8::from(*flag));
+            }
+            let mut alias = lus_image::Writer::new();
+            lus_image::Image::put(&given.alias, &mut alias);
+            hasher.sized(&alias.finish().unwrap_or_default());
+        }
         hasher.finish_hash()
+    }
+
+    /// The certificates of the global `id`, none past the end of the list.
+    pub fn of_global(&self, id: GlobalId) -> Certificates {
+        self.certificates
+            .get(id.index() as usize)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// What the optimizer may be told of each binder of the function `id`,
+    /// in order; nothing when the table says nothing of it.
+    pub fn told(&self, id: GlobalId) -> Vec<Told> {
+        self.certificates
+            .get(id.index() as usize)
+            .map(|given| given.alias.iter().map(Alias::told).collect())
+            .unwrap_or_default()
+    }
+
+    /// The certificates of the global `id`, the list grown to reach it.
+    pub fn of_global_mut(&mut self, id: GlobalId) -> &mut Certificates {
+        let at = id.index() as usize;
+        if self.certificates.len() <= at {
+            self.certificates
+                .resize(at.saturating_add(1), Certificates::default());
+        }
+        &mut self.certificates[at]
+    }
+
+    /// The certificates of the local function or loop `id`, none past the
+    /// end of the list.
+    pub fn of_fix(&self, id: FixId) -> FixCertificates {
+        self.fix_certificates
+            .get(id.index() as usize)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// The certificates of the local function or loop `id`, the list grown
+    /// to reach it.
+    pub fn of_fix_mut(&mut self, id: FixId) -> &mut FixCertificates {
+        let at = id.index() as usize;
+        if self.fix_certificates.len() <= at {
+            self.fix_certificates
+                .resize(at.saturating_add(1), FixCertificates::default());
+        }
+        &mut self.fix_certificates[at]
     }
 }
 

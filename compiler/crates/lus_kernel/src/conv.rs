@@ -2295,7 +2295,10 @@ fn fixes<S: Terms>(
     if found != Answer::Equal {
         return Ok(found);
     }
-    bind(kernel, inner, [unknown()]);
+    // The local function itself is of the function type it writes, a type
+    // the comparison knows (`lang.md` 1.5).
+    let self_type = crate::typing::self_name_type(e, a.telescope, a.result, PiClass::Computed);
+    bind(kernel, inner, [self_type]);
     let itself = Value::var(inner);
     let body = eval::eval(kernel, &e.extend(&vars).push(itself.clone()), a.body)?;
     let other_body = eval::eval(kernel, &f.extend(&vars).push(itself), b.body)?;

@@ -15,6 +15,7 @@
 #![forbid(unsafe_code)]
 
 pub mod action;
+pub mod alias;
 pub mod arith;
 pub mod atomic;
 mod bound;
@@ -49,6 +50,7 @@ pub mod running;
 pub mod size;
 pub mod statics;
 pub mod strict;
+mod tables;
 pub mod typing;
 pub mod value;
 pub mod vectors;
@@ -138,6 +140,17 @@ pub enum Why {
     /// loop stands in a definition the table says ends, or a tracked function
     /// may not end (`lang.md` 2.8).
     Ending(GlobalId),
+    /// What may not end, the definition named or an `unbounded` loop of
+    /// the definition checked, stands where code has to end: in an erased
+    /// position or in a tracked function (`lang.md` 2.8).
+    MayNotEnd(GlobalId),
+    /// The table of the parameters a definition that calls itself uses
+    /// positively marks this parameter, and the body of the definition
+    /// holds it where no type may stand (`lang.md` 2.4).
+    Polarity(u32),
+    /// What the checker says of a binder of this function for what the
+    /// optimizer is told is not what its body gives (`lang.md` 5).
+    Alias,
     /// A call that is no term stands where no code is: in a type, in a
     /// binding written `ghost`, as an argument held at `ghost`, in an erased
     /// function; or a call of what runs, the cell of a local or a literal
@@ -299,6 +312,11 @@ impl fmt::Display for Why {
             Why::Positivity { .. } => "a type is mentioned where it is not strictly positive",
             Why::Recursion => "a recursive call or a loop call breaks the rules of recursion",
             Why::Ending(_) => "the table of what may not end is wrong for this definition",
+            Why::MayNotEnd(_) => "what may not end stands where code has to end",
+            Why::Alias => "what the optimizer is told of a binder is wrong for this function",
+            Why::Polarity(_) => {
+                "the table of the parameters a definition uses positively is wrong for it"
+            }
             Why::Action => "a call that is no term stands where no code is",
             Why::Actions(_) => "the table of actions is wrong for this definition",
             Why::Marks => "the uses of a binder do not fit the class of its type",
@@ -1349,6 +1367,9 @@ fn check_rest<S: Terms>(
         kernel.cache.clear();
         checked?;
     }
+    let polar = positivity::check_polarity(kernel, id);
+    kernel.cache.clear();
+    polar?;
     let ended = ending::check_ending(kernel, cycles, id);
     kernel.cache.clear();
     ended?;
@@ -1362,6 +1383,7 @@ fn check_rest<S: Terms>(
         formation::check_former_stored(kernel, type_con)?;
         objective::check_former_objective(kernel, type_con)?;
     }
+    alias::check_alias(kernel, cycles, id)?;
     let acted = action::check_action(kernel, cycles, id);
     kernel.cache.clear();
     acted?;
@@ -1676,6 +1698,9 @@ mod tests {
             },
             Why::Recursion,
             Why::Ending(GlobalId::new(0)),
+            Why::MayNotEnd(GlobalId::new(0)),
+            Why::Polarity(0),
+            Why::Alias,
             Why::Action,
             Why::Actions(GlobalId::new(0)),
             Why::Marks,
@@ -1728,6 +1753,9 @@ mod tests {
                 | Why::Positivity { .. }
                 | Why::Recursion
                 | Why::Ending(_)
+                | Why::MayNotEnd(_)
+                | Why::Polarity(_)
+                | Why::Alias
                 | Why::Action
                 | Why::Actions(_)
                 | Why::Marks
@@ -1763,7 +1791,7 @@ mod tests {
                 | Why::Instance => 1,
             };
         }
-        assert_eq!(counted, 48);
+        assert_eq!(counted, 51);
         all
     }
 

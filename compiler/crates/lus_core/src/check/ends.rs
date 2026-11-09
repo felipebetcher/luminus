@@ -112,7 +112,10 @@ pub fn fill_may_not_end<'r>(
         let decl = signature.global(id).ok_or(CoreError::BadId)?;
         let (ty, body) = (decl.ty, decl.body());
         if let Some(body) = body {
-            let fields = match runs_by_type(cx, ty)? {
+            // A definition written `ghost` runs nothing, whatever its type
+            // (`lang.md` 1.2).
+            let runs = !signature.is_ghost(id) && runs_by_type(cx, ty)?;
+            let fields = match runs {
                 true => Fields::All,
                 false => Fields::Ending,
             };
@@ -122,7 +125,17 @@ pub fn fill_may_not_end<'r>(
         // no and only the rounds below can raise it.
         set(info, id, false);
         set_holds(info, id, 0);
+        let ranks = &mut info.of_global_mut(id).ranks;
+        (ranks.may_not_end, ranks.holds_all, ranks.holds_ending) = (0, 0, 0);
     }
+    // Each entry that turns to yes takes the next rank, so what it rests on
+    // in the group was set before it (`compiler.md` 3.4).
+    let mut next: u32 = 1;
+    let mut rank = || {
+        let this = next;
+        next = next.saturating_add(1);
+        this
+    };
     close_over_group(
         info,
         bodies.len(),
@@ -139,11 +152,19 @@ pub fn fill_may_not_end<'r>(
             let mut raised = now & !was != 0;
             if raised {
                 set_holds(info, id, was | now);
+                let ranks = &mut info.of_global_mut(id).ranks;
+                if now & !was & HOLDS_ALL != 0 {
+                    ranks.holds_all = rank();
+                }
+                if now & !was & HOLDS_ENDING != 0 {
+                    ranks.holds_ending = rank();
+                }
             }
             if !global_may_not_end(info, id)
                 && walk(store, signature, info, body, 0, fields, true)?.is_some()
             {
                 set(info, id, true);
+                info.of_global_mut(id).ranks.may_not_end = rank();
                 raised = true;
             }
             Ok(raised)
@@ -437,8 +458,10 @@ fn walk_in(
                 return Ok(None);
             }
         }
-        // Anywhere else what takes the record may project it.
-        Term::Global(id, ..) if holds(id) => {
+        // Anywhere else what takes the record may project it. A name that
+        // is the value of a definition is held: the definition is an alias
+        // of it, and holds what it holds (`lang.md` 2.8, 2.9).
+        Term::Global(id, ..) if !held && holds(id) => {
             return Ok(Some(origin_of(store, term)?));
         }
         // A decided hole mentions what its goal and the hypotheses it holds

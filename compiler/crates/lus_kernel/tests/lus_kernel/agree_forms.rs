@@ -84,7 +84,7 @@ fn checker_says_with(fm: &mut Fm, id: GlobalId, marks: Marks) -> Result<(), Stri
         let mut info = CheckInfo::default();
         let no_size: &NoSize<'_, '_> = &|_, _, _, _, _| Ok(None::<SizeReason>);
         for global in (0..cx.signature().global_count()).map(GlobalId::new) {
-            fill_actions(cx, &[global]).map_err(|error| format!("{error:?}"))?;
+            fill_actions(cx, &mut info, &[global]).map_err(|error| format!("{error:?}"))?;
             let counted = check_group(
                 cx,
                 levels,

@@ -2375,7 +2375,6 @@ fn state_arguments<'r>(
         },
         name: None,
         global: None,
-        inside: true,
         one_entry: crate::call::OneEntry::No,
         constructor: false,
         tuple: false,

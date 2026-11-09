@@ -1633,6 +1633,80 @@ fn fill_positive_params<'r>(
     }
 }
 
+/// Writes the table of the parameters each member of `group` uses
+/// positively, for the members that call a member of the group and whose
+/// declared type ends in a sort: the greatest table of rule 9 of `lang.md`
+/// 2.4, which the kernel checks as a post-fixpoint and reads at every call
+/// of the member it meets in a field (`compiler.md` 3.4). Another member
+/// gets an empty table.
+///
+/// # Cost
+///
+/// For each such member, the rounds of [`Run::polarity_of`]: at most one
+/// walk of its body per parameter per round, and one round more.
+///
+/// # Mirrors
+///
+/// `lus_kernel::positivity::check_polarity` checks this again.
+///
+/// # Called by
+///
+/// `lus_elab::passes::passes_of`.
+pub fn fill_polarity<'r>(
+    cx: &Cx<'r>,
+    info: &mut CheckInfo,
+    group: &[GlobalId],
+    recursive: bool,
+) -> Result<(), CoreError> {
+    let tables = RefCell::new(Tables::default());
+    let mut found = Vec::with_capacity(group.len());
+    for &id in group {
+        let gives_a_type = recursive && gives_a_sort(cx, id)?;
+        let table = if gives_a_type {
+            let opened = RefCell::new(Vec::new());
+            let read = RefCell::new(Read::default());
+            let scope = RefCell::new(Vec::new());
+            let walking = RefCell::new(Vec::new());
+            let inside = RefCell::new(Vec::new());
+            let run = Run {
+                cx,
+                info,
+                look: Looking::Param(Lvl(0)),
+                opened: &opened,
+                read: &read,
+                skip_params: false,
+                scope: &scope,
+                walking: &walking,
+                strict: None,
+                inside: &inside,
+                tables: &tables,
+            };
+            run.polarity_of(id)?
+        } else {
+            Vec::new()
+        };
+        found.push((id, table));
+    }
+    for (id, table) in found {
+        info.of_global_mut(id).polarity = table;
+    }
+    Ok(())
+}
+
+/// Whether the declared type of a global ends in a sort, under the binders
+/// of its function types.
+fn gives_a_sort<'r>(cx: &Cx<'r>, id: GlobalId) -> Result<bool, CoreError> {
+    let store = cx.store();
+    let mut at = cx.signature().global(id).ok_or(CoreError::BadId)?.ty;
+    loop {
+        match store.term(at) {
+            Some(Term::Sort(..)) => return Ok(true),
+            Some(Term::Pi(_, body, _)) => at = body,
+            _ => return Ok(false),
+        }
+    }
+}
+
 /// True when every field of every constructor is positive in what the run
 /// looks for.
 fn uses_positively<'r>(run: &Run<'_, 'r>, id: TypeConId) -> Result<bool, CoreError> {

@@ -1168,9 +1168,9 @@ fn coins(p: &mut Prelude) -> (TypeConId, GlobalId) {
 /// [`answers`], with the actions the checker finds over `globals` written to
 /// the signature.
 fn acting(cx: &mut Cx, add: GlobalId, globals: &[GlobalId]) -> CheckInfo {
-    let info = answers(cx, add);
+    let mut info = answers(cx, add);
     for id in globals {
-        lus_core::check::action::fill_actions(cx, &[*id]).unwrap_or_else(|error| panic!("{error}"));
+        lus_core::check::action::fill_actions(cx, &mut info, &[*id]).unwrap_or_else(|error| panic!("{error}"));
     }
     info
 }
@@ -1415,7 +1415,7 @@ fn passes(findings: &mut Findings) {
         let region = Region::new();
         let mut cx = p.b.take_cx(&region);
         let mut levels = levels;
-        let errors = lus_core::check::recursion::check_globals(&mut cx, &mut levels, &[f])
+        let errors = lus_core::check::recursion::check_globals(&mut cx, &mut levels, &mut lus_term::check::CheckInfo::default(), &[f])
             .unwrap_or_else(|error| panic!("{error}"));
         let mut info = answers(&cx, p.add);
         info.erased[f.index() as usize] = lus_term::check::Kind::Erased;

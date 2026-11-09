@@ -16,7 +16,9 @@
 //! branches, and the `match` is not on an address. Each branch is then held
 //! to the same rules, and a `match` that one of its own branches reaches
 //! again is refused. For the types of the variables the walk keeps the type
-//! of each one it brings into scope.
+//! of each one it brings into scope. A call of a definition that calls
+//! itself is read by the checker's table of the parameters it uses
+//! positively, which [`check_polarity`] checks as a post-fixpoint.
 
 use lus_term::store::Terms;
 use std::collections::{BTreeMap, BTreeSet};
@@ -27,13 +29,13 @@ use lus_term::library::Known;
 use lus_term::signature::Signature;
 use lus_term::term::{Binder, Term};
 
-use crate::ending::{Edge, FormerTerm, Place, branch_fields, former_terms, parts, parts_into};
+use crate::ending::{Edge, FormerTerm, Place, branch_fields, former_terms, parts};
 use crate::eval::{Depth, binders, eval, open, unfold_once};
 use crate::fx::FxSet;
 use crate::level::strong_components;
 use crate::value::{Closure, Elim, Env, Value, ValueKind};
 use crate::value::{Few, few};
-use crate::{Kernel, Refusal, Why};
+use crate::{Kernel, Refusal, Why, tables};
 
 /// Checks the type former `id` and its entry in the table of positive
 /// parameters, refusing with `Why::Positivity` at the field that breaks the
@@ -148,6 +150,98 @@ fn positive_param(info: &CheckInfo, id: TypeConId, param: u32) -> bool {
         .unwrap_or(false)
 }
 
+/// The checker's table of the parameters the global `id` uses positively,
+/// one flag for each of its `arity` parameters, no where it says nothing.
+///
+/// The table is the checker's, so the read is noted as one of the checker's
+/// answers about the global.
+fn polarity_entry(info: &CheckInfo, id: GlobalId, arity: usize) -> Vec<bool> {
+    crate::note_info(id);
+    let given = info
+        .certificates
+        .get(id.index() as usize)
+        .map(|given| given.polarity.as_slice())
+        .unwrap_or_default();
+    (0..arity)
+        .map(|place| given.get(place).copied().unwrap_or(false))
+        .collect()
+}
+
+/// Checks the checker's table of the parameters the global `id` uses
+/// positively, a greatest table ([`tables::check_greatest`]): the body of
+/// `id`, applied to a variable for each parameter, holds each parameter the
+/// table marks only where a type may stand, with every call of a global
+/// that calls itself read by its table, this one's included (`lang.md`
+/// 2.4). A global the table says nothing of passes.
+///
+/// # Cost
+///
+/// One walk of the body for each parameter the table marks.
+///
+/// # Mirrors
+///
+/// `lus_core::check::positivity::fill_polarity`, which fills the table.
+///
+/// # Called by
+///
+/// [`crate::check_rest`].
+pub fn check_polarity<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Result<(), Refusal> {
+    let given_len = kernel
+        .info
+        .certificates
+        .get(id.index() as usize)
+        .map_or(0, |given| given.polarity.len());
+    if given_len == 0 {
+        return Ok(());
+    }
+    let arity = {
+        let store = kernel.store;
+        let malformed = kernel.refuse(Origin::CHECKER, Why::Malformed);
+        let ty = kernel.signature.global(id).ok_or(malformed)?.ty;
+        match store.term(ty).ok_or(malformed)? {
+            Term::Pi(binders, _, _) => store.telescope_len(binders) as usize,
+            _ => 0,
+        }
+    };
+    let table = polarity_entry(kernel.info, id, arity);
+    if given_len > arity {
+        return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+    }
+    let origin = kernel
+        .signature
+        .global(id)
+        .and_then(|decl| decl.body())
+        .and_then(|body| kernel.store.origin(body))
+        .unwrap_or(Origin::CHECKER);
+    let mut walker = Walker {
+        kernel: &mut *kernel,
+        target: Target::Selves(&[]),
+        reach: BTreeMap::new(),
+        reach_typed: BTreeMap::new(),
+        next: 0,
+        depth: Depth::default(),
+        skip_params: false,
+        scope: BTreeMap::new(),
+        walking: Vec::new(),
+        opening: Vec::new(),
+        strict: None,
+        inside: Vec::new(),
+        tables: Tables::default(),
+    };
+    let failed = tables::check_greatest(&table, |place| {
+        let level = Lvl(u32::try_from(place).unwrap_or(u32::MAX));
+        walker.probe(id, Target::Param(level))
+    })?;
+    match failed {
+        None => Ok(()),
+        Some(place) => Err(Refusal {
+            origin,
+            global: id,
+            why: Why::Polarity(u32::try_from(place).unwrap_or(u32::MAX)),
+        }),
+    }
+}
+
 // ---- the cycle of a type former ----------------------------------------------
 
 /// A type former or a global, as a node of the graph of what mentions what.
@@ -167,7 +261,7 @@ fn mentions<S: Terms>(
 ) -> Option<()> {
     let mut seen: FxSet<TermId> = FxSet::default();
     let mut stack = vec![term];
-    let mut parts = Vec::new();
+    let mut parts: Vec<TermId> = Vec::new();
     while let Some(at) = stack.pop() {
         if !seen.insert(at) {
             continue;
@@ -176,10 +270,18 @@ fn mentions<S: Terms>(
         match node {
             Term::TypeCon(id, ..) => out.push(Node::Type(id)),
             Term::Global(id, ..) => out.push(Node::Global(id)),
+            // A decided hole is read by its goal, as conversion reads it
+            // (`lang.md` 2.6, 3.1).
+            Term::Decided(id) => parts.push(store.decided(id)?.goal),
             _ => {}
         }
-        parts_into(store, signature, node, &mut parts)?;
-        stack.extend(parts.iter().rev().map(|part| part.term));
+        // The walker of the checker's groups (`lus_elab::passes::types_of`),
+        // so that the two read one relation.
+        lus_term::children::each_child(store, signature, node, &mut |child| {
+            parts.push(child.term);
+        })
+        .ok()?;
+        stack.extend(parts.drain(..).rev());
     }
     Some(())
 }
@@ -328,10 +430,6 @@ struct Walker<'k, 'a, S: Terms> {
 /// (`lang.md` 2.4).
 #[derive(Default)]
 struct Tables {
-    /// Which parameters each global uses positively, once found.
-    done: BTreeMap<GlobalId, Vec<bool>>,
-    /// The table of each global being found, as it stands.
-    assumed: BTreeMap<GlobalId, Vec<bool>>,
     /// Whether the body of each global, read with its parameters as
     /// variables, holds a self only where it may stand.
     bodies: BTreeMap<GlobalId, bool>,
@@ -966,50 +1064,13 @@ impl<S: Terms> Walker<'_, '_, S> {
         })
     }
 
-    /// Which parameters a global that calls itself uses positively: the
-    /// greatest table such that its body, read with each parameter a
-    /// variable, holds each parameter the table marks only where a type may
-    /// stand, every call of itself read by the table. It starts from every
-    /// parameter and takes away those that fail, round after round, until a
-    /// round takes none (`lang.md` 2.4).
+    /// Which parameters a global that calls itself uses positively, as the
+    /// checker's table has it ([`check_polarity`] checks the table). A
+    /// table it does not have says no of every parameter, which only
+    /// refuses more (`lang.md` 2.4).
     fn polarity_of(&mut self, id: GlobalId) -> Result<Vec<bool>, Refusal> {
-        if let Some(found) = self
-            .tables
-            .done
-            .get(&id)
-            .or_else(|| self.tables.assumed.get(&id))
-        {
-            return Ok(found.clone());
-        }
         let arity = self.arity_of(id)?.unwrap_or(0);
-        let mut table = vec![true; arity];
-        self.tables.assumed.insert(id, table.clone());
-        self.tables.busy = self.tables.busy.saturating_add(1);
-        loop {
-            let mut changed = false;
-            for place in 0..arity {
-                if !table.get(place).copied().unwrap_or(false) {
-                    continue;
-                }
-                let level = Lvl(u32::try_from(place).unwrap_or(u32::MAX));
-                if !self.probe(id, Target::Param(level))? {
-                    if let Some(flag) = table.get_mut(place) {
-                        *flag = false;
-                    }
-                    self.tables.assumed.insert(id, table.clone());
-                    changed = true;
-                }
-            }
-            if !changed {
-                break;
-            }
-        }
-        self.tables.assumed.remove(&id);
-        self.tables.busy = self.tables.busy.saturating_sub(1);
-        if self.tables.busy == 0 {
-            self.tables.done.insert(id, table.clone());
-        }
-        Ok(table)
+        Ok(polarity_entry(self.kernel.info, id, arity))
     }
 
     /// Whether the body of a global that calls itself, read with its
