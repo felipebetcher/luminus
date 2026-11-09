@@ -401,9 +401,10 @@ pub fn convert<'r>(
     right: &Value<'r>,
     flex: &mut dyn FlexHandler<'r>,
 ) -> Result<Conv<'r>, CoreError> {
-    cx.with_scope_types(None, at.depth, |cx| {
-        convert_at(cx, levels, at, left, right, flex, 0)
-    })
+    // The types a caller put in place for its scope stay known: a
+    // comparison knows the type of each variable of its scope (`lang.md`
+    // 1.5).
+    convert_at(cx, levels, at, left, right, flex, 0)
 }
 
 /// [`convert`], where `types` gives the type of each variable around the
@@ -515,6 +516,8 @@ fn run_at<'r>(
         flex,
         path: Vec::new(),
         under: Vec::new(),
+        top: at.depth,
+        opened: Vec::new(),
         pending: Vec::new(),
         cumulative,
         reading_bound: false,
@@ -606,6 +609,13 @@ struct Conversion<'a, 'r> {
     /// so a `Different` copies it and its reader knows where the two
     /// sub-values stand.
     under: Vec<Name>,
+    /// The depth the comparison started at: a variable below it is of the
+    /// scope, whose types [`Cx::local_type`] gives, and one at or past it
+    /// is a binder the comparison opened.
+    top: Lvl,
+    /// The type of each binder the comparison opened, from `top` on, where
+    /// it is known (`lang.md` 1.5).
+    opened: Vec<Option<Value<'r>>>,
     /// The `a = b` that `Sort` against `Sort` met, in order, and the use that
     /// made each, or `a <= b`, or two marks of mentions found to be one term.
     /// They reach the graph only through `flush`.
@@ -702,6 +712,8 @@ impl<'r> Conversion<'_, 'r> {
             flex: none,
             path: Vec::new(),
             under: Vec::new(),
+            top: self.top,
+            opened: self.opened.clone(),
             pending: Vec::new(),
             cumulative: false,
             reading_bound,
@@ -878,7 +890,7 @@ impl<'r> Conversion<'_, 'r> {
                 return Ok(None);
             }
             let cx: &Cx<'r> = self.cx;
-            let lookup = |level: Lvl| cx.local_type(level);
+            let lookup = |level: Lvl| self.local_type(level);
             let locals = crate::class::Locals::Lookup(at.depth, &lookup);
             match crate::class::type_of_stuck(cx, locals, value)? {
                 Some(ty) => crate::class::one_value(cx, &ty),
@@ -1042,7 +1054,10 @@ impl<'r> Conversion<'_, 'r> {
                 continue;
             }
             let taken = take_branch(self.cx, &data, Some(found.ctor), found.fields, env, at.rec)?;
-            let rest = Spine::of(region, elims.get(place.saturating_add(1)..).unwrap_or_default());
+            let rest = Spine::of(
+                region,
+                elims.get(place.saturating_add(1)..).unwrap_or_default(),
+            );
             return apply_spine(self.cx, taken, rest, at.rec).map(Some);
         }
         Ok(None)
@@ -1504,7 +1519,7 @@ impl<'r> Conversion<'_, 'r> {
             return Ok(false);
         };
         let cx: &Cx<'r> = self.cx;
-        let lookup = |level: Lvl| cx.local_type(level);
+        let lookup = |level: Lvl| self.local_type(level);
         let locals = crate::class::Locals::Lookup(at.depth, &lookup);
         crate::class::all_there_is(cx, locals, &ty)
     }
@@ -1601,7 +1616,7 @@ impl<'r> Conversion<'_, 'r> {
             // A variable of the scope is read by its type, where the caller
             // knows it.
             Value::Rigid(Head::Var(level), _) => {
-                return Ok(match self.cx.local_type(*level) {
+                return Ok(match self.local_type(*level) {
                     Some(ty) => Declared::Callee(ty),
                     None => Declared::Nothing,
                 });
@@ -2180,9 +2195,15 @@ impl<'r> Conversion<'_, 'r> {
             at.rec,
         )?;
         let names = self.telescope_names(left_data.telescope);
-        let result = self.beneath(&names, |run| {
-            run.step(Step::Result, |run| {
-                run.values(at.under(count), &left_result, &right_result)
+        let types: Vec<Value<'r>> = open_telescope(self.cx, &left_closure, &fresh, at.rec)?
+            .iter()
+            .map(|binder| binder.ty)
+            .collect();
+        let result = self.typed(at.depth, &types, |run| {
+            run.beneath(&names, |run| {
+                run.step(Step::Result, |run| {
+                    run.values(at.under(count), &left_result, &right_result)
+                })
             })
         })?;
         if let Some(settled) = places.add(result) {
@@ -2199,9 +2220,20 @@ impl<'r> Conversion<'_, 'r> {
         // so its name comes last.
         let mut names = names;
         names.push(left_data.name);
-        let body = self.beneath(&names, |run| {
-            run.step(Step::Result, |run| {
-                run.values(at.under(count.saturating_add(1)), &left_body, &right_body)
+        // The function itself is of its own type: its binders to its result.
+        let mut types = types;
+        types.push(Value::Pi(
+            Closure {
+                body: left_data.result,
+                ..left_closure
+            },
+            lus_term::term::PiClass::Computed,
+        ));
+        let body = self.typed(at.depth, &types, |run| {
+            run.beneath(&names, |run| {
+                run.step(Step::Result, |run| {
+                    run.values(at.under(count.saturating_add(1)), &left_body, &right_body)
+                })
             })
         })?;
         Ok(places.add(body).unwrap_or_else(|| places.done()))
@@ -2787,11 +2819,17 @@ impl<'r> Conversion<'_, 'r> {
         let count = self.cx.store().telescope_len(left.telescope);
         let names = self.telescope_names(left.telescope);
         let fresh = fresh_values(self.cx.region(), at.depth, count);
+        let types: Vec<Value<'r>> = open_telescope(self.cx, left, &fresh, at.rec)?
+            .iter()
+            .map(|binder| binder.ty)
+            .collect();
         let left_under = close_body(self.cx, left, &fresh, at.rec)?;
         let right_under = close_body(self.cx, right, &fresh, at.rec)?;
-        let under = self.beneath(&names, |run| {
-            run.step(Step::Result, |run| {
-                run.values(at.under(count), &left_under, &right_under)
+        let under = self.typed(at.depth, &types, |run| {
+            run.beneath(&names, |run| {
+                run.step(Step::Result, |run| {
+                    run.values(at.under(count), &left_under, &right_under)
+                })
             })
         })?;
         Ok(places.add(under).unwrap_or_else(|| places.done()))
@@ -2822,10 +2860,14 @@ impl<'r> Conversion<'_, 'r> {
         // again when the telescope is done.
         let mark = self.under.len();
         let mut settled = None;
+        let types: Vec<Value<'r>> = left.iter().map(|binder| binder.ty).collect();
         for (place, (left, right)) in left.iter().zip(right.iter()).enumerate() {
             let place = index(place);
-            let answer = self.step(Step::Binder(place), |run| {
-                run.binder(at.under(place), here, left, right)
+            let before = types.get(..place as usize).unwrap_or_default();
+            let answer = self.typed(at.depth, before, |run| {
+                run.step(Step::Binder(place), |run| {
+                    run.binder(at.under(place), here, left, right)
+                })
             })?;
             if let Some(found) = places.add(answer) {
                 settled = Some(found);
@@ -2989,7 +3031,13 @@ impl<'r> Conversion<'_, 'r> {
         let (Some(of), Some(type_con)) = (data.of, data.type_con) else {
             return Ok(None);
         };
-        if !self.cx.signature().type_con(type_con).ok_or(CoreError::BadId)?.claim {
+        if !self
+            .cx
+            .signature()
+            .type_con(type_con)
+            .ok_or(CoreError::BadId)?
+            .claim
+        {
             return Ok(None);
         }
         let claim = eval_at(self.cx, env, of, at.rec)?;
@@ -3270,6 +3318,33 @@ impl<'r> Conversion<'_, 'r> {
     /// Runs `work` under `names`, the binders it goes beneath. They are taken
     /// back afterwards, as a step is; a `Different` made inside has copied
     /// them already.
+    /// Runs `work` with the binders from level `from` on known at `types`,
+    /// one for each, and forgets them after (`lang.md` 1.5).
+    fn typed<T>(&mut self, from: Lvl, types: &[Value<'r>], work: impl FnOnce(&mut Self) -> T) -> T {
+        let Some(start) = from.0.checked_sub(self.top.0) else {
+            return work(self);
+        };
+        let start = start as usize;
+        let mark = self.opened.len();
+        if self.opened.len() < start {
+            self.opened.resize(start, None);
+        }
+        self.opened.truncate(start);
+        self.opened.extend(types.iter().copied().map(Some));
+        let answer = work(self);
+        self.opened.truncate(start.min(mark));
+        answer
+    }
+
+    /// The type of the variable at `level`, where the comparison knows it:
+    /// of the scope, as the caller gave it, or of a binder it opened.
+    fn local_type(&self, level: Lvl) -> Option<Value<'r>> {
+        match level.0.checked_sub(self.top.0) {
+            None => self.cx.local_type(level),
+            Some(place) => self.opened.get(place as usize).copied().flatten(),
+        }
+    }
+
     fn beneath<T>(&mut self, names: &[Name], work: impl FnOnce(&mut Self) -> T) -> T {
         let mark = self.under.len();
         self.under.extend_from_slice(names);

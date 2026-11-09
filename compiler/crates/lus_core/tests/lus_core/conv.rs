@@ -2606,7 +2606,9 @@ fn a_match_on_a_type_of_one_constructor_and_no_field_is_its_branch_once_the_indi
         let Some(data) = p.b.store.match_data(id) else {
             panic!("its data");
         };
-        let id = p.b.store.add_match(lus_term::term::MatchData { of: None, ..data });
+        let id =
+            p.b.store
+                .add_match(lus_term::term::MatchData { of: None, ..data });
         p.b.store.add(Term::Match(id), Origin::CHECKER)
     };
     let v = p.b.var(0);
