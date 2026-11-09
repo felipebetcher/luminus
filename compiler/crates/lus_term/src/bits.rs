@@ -120,6 +120,6 @@ mod tests {
         assert_eq!(bits.minus(&other), Bits::one(3));
         assert_eq!(bits.and(&other), other);
         assert!(Bits::one(70).minus(&Bits::one(70)).is_empty());
-        assert_eq!(Bits::one(1).or(&Bits::one(130)).contains(130), true);
+        assert!(Bits::one(1).or(&Bits::one(130)).contains(130));
     }
 }

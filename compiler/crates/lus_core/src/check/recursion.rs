@@ -720,7 +720,7 @@ fn column<'r>(
     Ok(None)
 }
 
-/// The search of [`column`] from the `at`-th member of `order` on: true
+/// The search of [`column()`] from the `at`-th member of `order` on: true
 /// when a parameter for each of them makes every call of `left` between
 /// chosen members stay or go down, and, once all are chosen, one go down.
 fn search_column<'r>(
