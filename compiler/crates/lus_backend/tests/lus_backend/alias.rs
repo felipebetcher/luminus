@@ -1,12 +1,13 @@
 //! What the body of a function says of the addresses it takes
 //! (`lang.md` 5), on definitions elaborated and checked as `lus check` does:
-//! the table of `lus_core::check::alias`, binder by binder.
+//! the table the passes write (`lus_elab::alias`) and the kernel checks,
+//! binder by binder.
 
 use std::collections::BTreeMap;
 
-use lus_core::check::alias::{Table, Told};
 use lus_elab::files::{DiskFiles, Files, ReadError};
 use lus_elab::{collect, load, passes, top};
+use lus_term::check::Told;
 use lus_term::ids::GlobalId;
 use lus_testkit::{repo_root, with_big_stack};
 
@@ -65,10 +66,9 @@ fn told_of(source: &str) -> BTreeMap<String, Vec<Told>> {
             .filter(|defined| session.name_of(defined.module) == "main")
             .map(|defined| (run.ctx().text_of(defined.name), defined.global))
             .collect();
-        let cx = run.ctx().cx();
-        let mut table = Table::new();
+        let info = run.check_info();
         defs.into_iter()
-            .map(|(name, global)| (name, table.told(cx.store(), cx.signature(), global)))
+            .map(|(name, global)| (name, info.told(global)))
             .collect()
     })
 }

@@ -1582,9 +1582,10 @@ fn a_key_given_a_lambda_whose_type_shows_its_action_is_accepted() {
 /// `peek = function (o: Option(<f>), n: u64) -> u64 { n };` and `g = function
 /// (k: const Option(<f>), same: Eq(u64, peek(k, 1), peek(k, 1))) -> u64 { 0
 /// }`, where `<f>` is `function (heap: Heap) -> u64` or `function (x: u64) ->
-/// u64`. A key is not known in the body, so it is read by its type: with
-/// the first, a function in it takes a token and is an action at any value
-/// of the key.
+/// u64`. A key holds only the actions its type shows: one it hides is
+/// refused where the key is given, and a call through one its type shows
+/// makes the callee an action. So given on, it holds no action the call
+/// could run, and the call is a term either way (rule 6 of `lang.md` 1.3).
 fn key_passed_on(takes_a_token: bool) -> (Tk, GlobalId) {
     let mut tk = Tk::new();
     let u64 = tk.t.u64_ty;
@@ -1621,9 +1622,8 @@ fn key_passed_on(takes_a_token: bool) -> (Tk, GlobalId) {
 }
 
 #[test]
-fn a_call_given_a_key_whose_type_holds_an_action_is_no_term() {
-    let (tk, g) = key_passed_on(true);
-    tk.refused(g, Why::Action);
+fn a_call_given_a_key_whose_type_holds_an_action_is_a_term() {
+    key_passed_on(true).0.accepted();
 }
 
 #[test]

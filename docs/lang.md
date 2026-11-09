@@ -577,9 +577,10 @@ position that runs or is tracked is reported at the mention (LUS4002).
    action: `absurd` and `cast` of the prelude, which give a bare `T` and a
    `Family(to)`, stand in a type. The checker works this out, as it works
    out what may not end (section 2.8); nothing is written on the
-   definition. In a cycle of forward declarations a member whose body makes
-   it an action is one for the members before that body too. A declared
-   function is an action by its type alone.
+   definition. In a cycle of forward declarations the table is read over
+   the whole cycle: a member is an action when its body makes it one or it
+   calls, where it runs, a member that is one, wherever its body stands in
+   the file. A declared function is an action by its type alone.
 
    A call is a **term** only when its callee is no tracked function, the
    type of its callee neither takes nor gives a value used once, its callee
@@ -589,7 +590,9 @@ position that runs or is tracked is reported at the mention (LUS4002).
    whatever its head: a definition, a declared function, a parameter, or a
    field of a key, `A.allocate(T = Node)` with `A: constant Allocator`
    (section 4.7). The last is about binders in the program: an argument
-   for an erased binder is only mentioned. A closed argument is read as it
+   for an erased binder is only mentioned. A key of the caller given on
+   holds no action there: what it holds its type shows (section 2.15),
+   and a call through that makes the callee an action. A closed argument is read as it
    computes: `pick(a = 1)`, with `pick = function (a: u64) -> Option(Step) {
    .Some(noisy) }`, holds the action `noisy`, though `pick` is no action and
    its call is a term. Any other call stands in code
@@ -855,7 +858,9 @@ constructor, a global or a variable of the scope, and never asks which terms
 are proofs. Two `match`es on proofs of one proposition, `match p { }` and
 `match q { }` among them, are compared by their motives and branches, and
 not by the two proofs: a `match` on a proof holds the proposition it is on. A comparison knows the type of each variable of the scope it is
-made in, and of none other.
+made in, and of each binder it goes under: a parameter of a function or of
+a function type, a field of a tuple type, the fields of a branch at the type
+of the scrutinee where it is known, and a local function itself.
 
 **Lemmas.** A function whose result type is a proposition is a **lemma**. A call
 of a lemma is never unfolded: its value is a proof, and no rule reads a
@@ -1826,9 +1831,10 @@ statement never changes what a call took. With `mk = function (n: Natural = 0)
 `Is(5)` is expected is a mismatch.
 
 A call from inside the definition's own body, through `self`, a label or a
-name of its cycle of forward declarations, that leaves out a binder with a
-default does not get `e`: the checker finds it as it finds an implicit
-binder, or the message says to write it, `fuel = fuel.below(p)`.
+name of its cycle of forward declarations, takes a default it leaves out as
+any call does. Where that default makes the recursion not go down, as a
+fuel started again, the error of section 2.8 says to write the binder,
+`fuel = fuel.below(p)`.
 
 **Keys.** A key, `name: constant T`, is written at a call as any binder is:
 by name where it has no default, and left out where it has `= _` or `= e`.
@@ -2232,7 +2238,9 @@ position: as the type of the field, or as the result of a function type,
 never as a parameter of one (LUS5004). `Accessible` in the prelude is the one
 library type with a field of the second kind. The check is made after type
 formers are unfolded, so `Not(Self)` is caught. The same goes for every type of a
-cycle of forward declarations.
+cycle of forward declarations. A type mentions the formers its fields' types
+mention, through the bodies of the definitions they call, a decided proof read
+by its goal; the types that mention one another are one cycle.
 
 `Self` inside an argument of another type former follows that former. For a
 `type`, the checker reads from its body whether the parameter is only used
@@ -3326,19 +3334,23 @@ Code ends unless it says otherwise, and only a `loop` can say otherwise. The
 core accepts one kind of recursion: structural recursion on an inductive
 argument, the kind the recursor of the type can express.
 
-**Structural.** The function recurses on one of its parameters, and the
-checker takes the first one, in order, for which every recursive call
-passes a piece. A **piece** of that parameter is a variable that a pattern
-bound while taking apart the parameter or a piece of it, at any depth, in a
-`match`, a binding or a path; or a piece of function type applied to any
-arguments: `fuel.below(less)` is a piece of `fuel`. A binding `y = piece;`
-is a piece, because bindings are transparent. Nothing else is: a piece that
-went into a tuple, a constructor or a call and came back is not. In a cycle
-of forward declarations each function has its own parameter, and every call
-inside the cycle passes a piece of the caller's to the callee's. The
-checker tries the choices in order, the parameters of the first function
-first, and takes the first that passes. The core keeps the function as it
-is written and does not rewrite it into the recursor.
+**Structural.** The function recurses on a list of its parameters: every
+recursive call passes, at the first place of the list where its argument
+is not the parameter itself, a piece of that parameter. A **piece** of a
+parameter is a variable that a pattern bound while taking apart the
+parameter or a piece of it, at any depth, in a `match`, a binding or a
+path; or a piece of function type applied to any arguments:
+`fuel.below(less)` is a piece of `fuel`. A binding `y = piece;` is a piece,
+because bindings are transparent. Nothing else is: a piece that went into a
+tuple, a constructor or a call and came back is not. So `ackermann(m, n)`,
+which calls `ackermann(m, n - 1)` on a piece of `n` and
+`ackermann(m - 1, ...)` on a piece of `m`, recurses on `(m, n)`. In a cycle
+of forward declarations each function has its own list, and every call
+inside the cycle passes, at the callee's list, the caller's parameters at
+the caller's list up to one place, where it passes a piece. Such lists
+exist, or the recursion is an error (LUS5001); which lists the checker
+finds changes nothing. The core keeps the function as it is written and
+does not rewrite it into the recursor.
 
 A `function` that calls itself, directly or through a forward declaration,
 must do so structurally, on a parameter or on a fuel, written or inferred

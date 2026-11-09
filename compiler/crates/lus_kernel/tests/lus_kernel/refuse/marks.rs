@@ -1301,7 +1301,7 @@ fn tracked_loop(broken: bool) -> (Tk, GlobalId) {
 #[test]
 fn a_tracked_function_that_may_not_end_is_refused() {
     let (tk, spin) = tracked_loop(true);
-    tk.refused(spin, Why::Ending(spin));
+    tk.refused(spin, Why::MayNotEnd(spin));
 }
 
 #[test]

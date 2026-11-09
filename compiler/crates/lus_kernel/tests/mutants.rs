@@ -42,6 +42,9 @@ use lus_term::store::TermStore;
 use lus_term::term::{Binder, FixKind, Form, SOME_VALUE, SortClass, Term, Unfold, Written};
 
 #[allow(dead_code)]
+#[path = "lus_kernel/answers.rs"]
+mod answers;
+#[allow(dead_code)]
 #[path = "lus_kernel/refuse/fixture.rs"]
 mod fixture;
 

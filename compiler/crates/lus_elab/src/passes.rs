@@ -365,6 +365,11 @@ fn types_of<'r>(run: &mut Elaboration<'_, 'r>, module: &Declared, found: &mut Ve
     loop {
         let before = left.len();
         left.retain(|id| {
+            // The passes of a former whose terms hold a loop give the kernel
+            // what that loop decreases on, which no entry keeps.
+            if holds_a_fix(run.ctx(), *id) {
+                return true;
+            }
             let (ctx, closed, info) = run.passing();
             !crate::cache::take_passed_type(ctx, closed, info, *id)
         });
@@ -398,6 +403,15 @@ fn types_of<'r>(run: &mut Elaboration<'_, 'r>, module: &Declared, found: &mut Ve
             let (ctx, info) = run.checking();
             positivity::check(ctx.cx(), &group, info)
                 .and_then(|errors| fill_code_only(ctx.cx(), &group, info).map(|()| errors))
+                .and_then(|mut errors| {
+                    // The loops a declaration writes end as those of a body
+                    // do (`lang.md` 2.8).
+                    let (cx, levels) = ctx.core_mut();
+                    for id in &group {
+                        errors.extend(recursion::check_former(cx, levels, info, *id)?);
+                    }
+                    Ok(errors)
+                })
         };
         if let (Some(noted), [one]) = (noted, group.as_slice()) {
             let clean = matches!(&outcome, Ok(errors) if errors.is_empty());
@@ -502,9 +516,9 @@ fn passes_of<'r>(run: &mut Elaboration<'_, 'r>, group: &[GlobalId], found: &mut 
     // Each group is counted apart, as each definition was.
     run.ctx().limit_work();
     let recursive = {
-        let (ctx, _) = run.checking();
+        let (ctx, info) = run.checking();
         let (cx, levels) = ctx.core_mut();
-        recursion::check_globals(cx, levels, group)
+        recursion::check_globals(cx, levels, info, group)
     };
     match recursive {
         Ok(errors) => push(run, errors, member, at, found),
@@ -513,6 +527,30 @@ fn passes_of<'r>(run: &mut Elaboration<'_, 'r>, group: &[GlobalId], found: &mut 
             at,
             what: Refused::Fault(error),
         }),
+    }
+    // What the optimizer may be told of the binders of each function
+    // (`lang.md` 5).
+    {
+        let (ctx, info) = run.checking();
+        let cx = ctx.cx();
+        crate::alias::fill_alias(cx.store(), cx.signature(), info, group);
+    }
+    // The table of the parameters a definition that calls itself and gives
+    // a type uses positively, which positivity reads at its calls
+    // (`lang.md` 2.4).
+    {
+        let calls_itself = group.len() > 1
+            || global_edges(run.ctx(), group)
+                .first()
+                .is_some_and(|edges| !edges.is_empty());
+        let (ctx, info) = run.checking();
+        if let Err(error) = positivity::fill_polarity(ctx.cx(), info, group, calls_itself) {
+            found.push(Found {
+                item: member,
+                at,
+                what: Refused::Fault(error),
+            });
+        }
     }
     {
         let (ctx, info) = run.checking();
@@ -530,8 +568,8 @@ fn passes_of<'r>(run: &mut Elaboration<'_, 'r>, group: &[GlobalId], found: &mut 
     // cycle is asked as a whole: one member is an action by what another
     // runs.
     {
-        let (ctx, _) = run.checking();
-        if let Err(error) = fill_actions(ctx.cx_mut(), group) {
+        let (ctx, info) = run.checking();
+        if let Err(error) = fill_actions(ctx.cx_mut(), info, group) {
             found.push(Found {
                 item: member,
                 at,
@@ -750,6 +788,34 @@ fn type_cons_in<'r>(ctx: &Ctx<'_, 'r>, term: TermId, globals: (u32, u32)) -> BTr
         }
     }
     out
+}
+
+/// Whether a term the type former `id` declares holds a local function or a
+/// loop: in the type or the default of a binder, or in an index of the
+/// result of a constructor.
+fn holds_a_fix<'r>(ctx: &Ctx<'_, 'r>, id: TypeConId) -> bool {
+    let cx = ctx.cx();
+    let (store, signature) = (cx.store(), cx.signature());
+    let Some(decl) = signature.type_con(id) else {
+        return false;
+    };
+    let mut roots: Vec<TermId> = Vec::new();
+    let mut telescopes = vec![decl.own_params, decl.own_indices];
+    for ctor in decl.ctors.iter().filter_map(|ctor| signature.ctor(*ctor)) {
+        telescopes.push(ctor.own_fields);
+        roots.extend(store.terms(ctor.own_result_indices).iter().copied());
+    }
+    for telescope in telescopes {
+        for binder in store.telescope(telescope).unwrap_or_default() {
+            roots.push(binder.ty);
+            roots.extend(binder.default.given());
+        }
+    }
+    roots.into_iter().any(|root| {
+        nodes(cx, root)
+            .iter()
+            .any(|term| matches!(term, Term::Fix(_)))
+    })
 }
 
 /// Every node of a term, each one once. A term is a graph: one subterm stands

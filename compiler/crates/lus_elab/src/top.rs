@@ -1011,7 +1011,9 @@ fn actions_of<'r>(run: &mut Elaboration<'_, 'r>, item: ItemRef) -> Elab<'r, ()> 
     let Some(global) = run.ctx.global_of_item(item) else {
         return Ok(());
     };
-    fill_actions(run.ctx.cx_mut(), &[global])?;
+    // The ranks are what the passes write when they ask the cycle as a whole;
+    // the answer here is read before that, and its ranks go.
+    fill_actions(run.ctx.cx_mut(), &mut CheckInfo::default(), &[global])?;
     Ok(())
 }
 

@@ -7,7 +7,6 @@
 //! is data: `lus_elab` knows spans and names and makes the diagnostic.
 
 pub mod action;
-pub mod alias;
 mod chosen;
 pub use chosen::is_chosen;
 pub mod closed;

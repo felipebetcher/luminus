@@ -599,8 +599,8 @@ passes, in this order:
 
 | Pass | Module | What it does |
 |---|---|---|
-| Recursion | `recursion` | A recursive call passes a piece of a parameter, one parameter for each member of a cycle; a loop name is called in tail position (2.8, 2.14) |
-| What may not end | `ends` | Fills the table (2.8). Raises nothing |
+| Recursion | `recursion` | Finds, for each member of a cycle and each local function or loop, the list of parameters it decreases on in lexicographic order, and writes it; a loop name is called in tail position (2.8, 2.14) |
+| What may not end | `ends` | Fills the table, with the rank of each yes (2.8). Raises nothing |
 | Actions | `action` | Which definitions are actions (rule 6 of 1.3): by a binder or a result declared used once, by a mention of an action where it runs, or by a call through a parameter or a field of a key whose type takes or gives a value used once. Fills the table |
 | Kinds | `erased`, `function_type` | Whether each definition is erased, tracked or runs, read off its type alone (1.2). A `ghost function` written to run that hands over a value with a size is LUS6001 |
 | Held | `held` | For each definition that runs, the minimal sets of its `Type` binders that, all of class `ghost`, erase what it hands to an extern at a binder in the program or matches on with two arms or more, through its calls too, found by asking the class of the type read with those binders as `ghost Type`; written into `CheckInfo::held`. A call whose `Type` arguments erase a set of its callee with no binder of the caller left is LUS6008 (5). A `match` on a type that names a key gives no set, since the key may leave one arm at an instance. A cycle is read again until no set changes |
@@ -634,10 +634,11 @@ may drop it. `tokens` gives the type of each form of memory. `nosize` is
 the judgment of 3.3, which `usage` and `erased` ask, and the backend asks
 of a closed type. `closed` says what the checker can compute and what has
 to be written `constant` (2.15); the elaborator asks it at the end of each
-definition (LUS2028). `alias` says, for each `Pointer` parameter, whether every
-use of the cells behind it goes through it, whether anything writes through
-it, and whether the function holds its cell from entry to exit; only the
-backend asks it.
+definition (LUS2028). `lus_elab::alias` fills, for each `Pointer` parameter,
+whether every use of the cells behind it goes through it, whether anything
+writes through it, and whether the function holds its cell from entry to
+exit, with the kernel's own walk of a body (`lus_kernel::alias`); the
+backend reads the table.
 
 Classes (`lus_core::class`), objectivity (`objective`) and `depth` are
 judgments on a type that passes and holes ask. `NoSize`, `depth`, `Splits`, `Objective`
@@ -649,13 +650,66 @@ and `filled` writes the proofs of `Filled` (`lang.md` 3.1, 3.5).
 `CheckInfo` holds the tables of the passes: the kind of each definition, what may not end, which
 definitions are records that hold what may not end, which fields of a
 constructor only code that runs calls, and the positive parameters of each
-type former. The two tables of what may not end are filled together,
-in one least fixpoint over each cycle, so no depth bounds how far a record
-is read. The kernel checks the kinds, both tables of what may not end and
-the positive parameters against its own reading, and
-the backend reads the kinds and what may not end. The table of actions
+type former; and the certificates of each definition and of each local
+function and loop (below). The two tables of what may not end are filled
+together, in one least fixpoint over each cycle, so no depth bounds how far
+a record is read. The kernel checks the kinds, both tables of what may not
+end and the positive parameters against its own reading, and
+the backend reads the kinds, what may not end and what the optimizer is
+told. The table of actions
 is kept in the signature, since evaluation reads it: a call of an action is
 no term and never unfolds. The kernel checks it too.
+
+**The tables the kernel checks.** The kernel searches nothing (section
+1): where a rule asks for a fixpoint or a choice, the checker writes the
+answer, and the kernel checks each entry once, against the entries its rule
+reads, with one general checker (`lus_kernel::tables`).
+
+- **A least table** says yes of a node when the node has a reason of its
+  own or rests on a yes. The checker gives each yes a rank, the order it
+  was set in within its group, so what it rests on was set before it. The
+  kernel checks it is closed (a reason that holds needs a yes) and that a
+  yes has a witness: a reason of its own, or a yes it rests on that stands
+  in another cycle or has a lower rank. So no yes rests on itself, and the
+  table is the least. These are what may not end and the records that hold
+  it, with one count of ranks for the three (`ends`), and the actions
+  (`action`). A wrong yes changes what evaluation unfolds and what the
+  backend lowers, so both ways are checked.
+- **A greatest table** is checked as a post-fixpoint: each yes holds with
+  the whole table assumed, and a no is always allowed, since it only
+  refuses more. These are the positive parameters of a type former and the
+  polarity of a definition that calls itself and gives a type (rule 9 of
+  `lang.md` 2.4), which the checker writes when it checks the definition's
+  own group (`positivity::fill_polarity`).
+- **The positions a recursion decreases on** (`lang.md` 2.8), a list for
+  each member of a cycle (`Certificates::decreasing`) and for each local
+  function or loop (`FixCertificates::decreasing`), in lexicographic order.
+  The kernel walks each body once with its parameters read at its list, and
+  checks each call against the callee's list. The checker finds the lists
+  as Lean's `GuessLex` does (Bulwahn, Krauss and Nipkow, TPHOLs 2007): for
+  the calls left, any column, one parameter for each member they involve,
+  under which every call left passes the parameter itself or a piece and one
+  passes a piece; the calls that pass a piece are dropped, and the search
+  goes on until none is left. Dropping calls only frees the next column, so
+  the greedy choice finds lists whenever some exist. A column is found by a
+  search over the members, each choice checked against the calls between
+  members chosen; each step counts as work of the definition (LUS9002).
+- **What the optimizer is told** of each `Pointer` binder of a function
+  (`lang.md` 5): its summary, or nothing. The summary of a binder rests on
+  the summaries of the callees its address reaches, so each carries a rank.
+  The kernel runs the same walk (`lus_kernel::alias::faithful`) with the
+  summaries of the table, those of its own cycle only where their rank is
+  lower, and requires the summary written. The checker asks that walk of
+  each binder of a group, callees first; a callee of the group whose answer
+  is still being found reads nothing, so a cycle of calls says nothing of
+  the binders it goes through. A binder the table says nothing of tells
+  the optimizer nothing, which is always sound.
+
+A cycle of forward declarations is read again with a member that turns out
+an action marked from its declaration on, so that a definition elaborated
+before that body binds its calls (`lus_elab::top::note_late_action`): the
+table is the least one over the cycle (rule 6 of `lang.md` 1.3), and
+actions only grow, so the reading ends.
 
 ### 3.5 The kernel
 
@@ -696,8 +750,10 @@ rule of `lang.md` it enforces; the last column says whom a refusal blames.
 | A call that is no term stands in code only | `typing`, `forms`, `marks` | rule 6 of 1.3 | LUS4021 |
 | A lambda captures no fact that is not objective | `typing`, `objective` | 2.5, 3.8 | LUS4028 |
 | The table of positive parameters, and positivity | `positivity` | 2.4 | LUS7001 |
-| Recursion, and the tables of what may not end | `ending` | 2.8, 2.14 | LUS7001 |
+| Recursion against the checker's lists of decreasing positions; the tables of what may not end and of the records that hold it, and the polarity of a definition that calls itself, each table by `tables` | `ending`, `positivity`, `tables` | 2.4, 2.8, 2.14 | LUS7001 |
+| What may not end stands nowhere code has to end: in an erased position or in a tracked function | `ending` | 2.8 | LUS5003 |
 | A declared type of class `free` or `linear` is one the backend lays out; no field of a type stores a mask | `size`, `formation` | 2.2, 4.8 | LUS7001 |
+| What the optimizer is told of each `Pointer` binder | `alias` | 5 | LUS7001 |
 | The table of actions | `action`, `running` | rule 6 of 1.3 | LUS7001 |
 | The `Mask` of the first thread, each access to static memory and each `Device` are bound at the start of `main` and mentioned nowhere else | `held`, `statics` | 2.2, 4.2 | LUS7001 |
 | The uses of every binder fit the class of its type; the table of kinds | `marks` | 1.1, 1.2, 2.10 | LUS4001; the table LUS7001 |
@@ -893,7 +949,7 @@ backend lays it out, by `lus_core::layout::declared`.
 | `lower/forward` | A lambda whose one block calls a function of no cycle with the block's parameters, in order, and returns what the call gives: every use of it takes the callee, and the functions after it move down. A lambda around a C symbol or a function of a cycle stays, since those are called another way |
 | `lower/inline` | A call that is the last instruction of its block, whose result only the `switch` ending the block reads, and whose callee is small (32 instructions), of no recursion cycle, not `noinline`, holds no cell of the frame, and gives on each return a constructor its block makes: the callee's blocks go right after, and each return jumps to the arm of its constructor with the fields. The copy of the callee's entry begins with an `assume` of each fact of a parameter that is a fact of its value (`nonnull`, `deref`, `pow2`), so they hold of the argument; `noalias` and `readonly` say what a call does, which the code put in place shows. The tag is never made, as GHC's case of a known constructor and rustc's MIR inliner with `JumpThreading`; LLVM simplifies the caller before it inlines and keeps a `switch` on `select`s. Repeated up to eight times, so an order built from others is put in place level by level |
 | `lower/externs` | The table of externs that are instructions; every other extern as a C symbol with its prototype (LUS6006, LUS6010, LUS6011, LUS6015), under the symbol its declaration names after `=`; one written with `...` as a symbol of the C types before it, the binders after it what each call passes there (LUS6013); the entries of threads |
-| `lower/facts` | The facts of a function: that it returns, what each address it takes or gives is, and which words it takes are powers of two. A `Pointer` is never null by its type; `noalias`, `readonly` and `dereferenceable` are what `lus_core::check::alias` reads in the body. Whether it returns and the size behind an address are settled once the program is whole |
+| `lower/facts` | The facts of a function: that it returns, what each address it takes or gives is, and which words it takes are powers of two. A `Pointer` is never null by its type; `noalias`, `readonly` and `dereferenceable` are what the table of `lus_elab::alias` says of the body, which the kernel checks. Whether it returns and the size behind an address are settled once the program is whole |
 | `lower/names` | An injective rewriting of a name into one the text form accepts |
 
 **The runtime IR** (`rir`) is what is left when everything erased is gone:
@@ -1010,7 +1066,7 @@ behaviour is a bug of the checker.
 | A field path through an address | 2.10 | `getelementptr inbounds` | dropped |
 | A constructor a proof ruled out | 2.6 | `unreachable` | `llvm.trap`, then `unreachable` |
 | A `Pointer` in a parameter, or a result that is one `Pointer` | its type | `nonnull` | not written |
-| A `Pointer` parameter whose cells the body reaches through it alone | `lus_core::check::alias` | `noalias` | not written |
+| A `Pointer` parameter whose cells the body reaches through it alone | `lus_elab::alias`, checked by `lus_kernel::alias` | `noalias` | not written |
 | The same, and nothing writes through it | `alias` | `readonly` | not written |
 | The function holds the cell of the parameter from entry to exit, or gives a binder back in place | `alias`, and the layout | `dereferenceable(n)` | not written |
 | A definition that ends, calls only functions that end, calls nothing through a code address and never `exit` | 2.8, then the calls of the whole program | `mustprogress willreturn` | not written |
@@ -1627,9 +1683,7 @@ a rule of the language.
 | Leaves of one type held against the kernel's layout | 4,096 | `lus_cli::layouts` | a longer array is held by its size, its alignment and its first leaves |
 | Formers open in one walk over the formation of a type, and formers it reads in all | 256 and 10,000 | `lus_core::walk` | LUS9002; where a field is asked whether it stores a mask, a reach that does not end is no mention |
 | Depth of one reading of a layout | 10,000 | `lus_core::layout` | the type has no layout there, and `layout` is stuck |
-| Choices of the parameter a cycle of definitions recurses on | 100,000 | `lus_core::check::recursion` | LUS5001, at the first call that fails under the last choice |
 | Depth of the fields of a fact `Objective` in scope read for what a lambda captures | 3 | `lus_core::check::usage` | deeper fields are not read |
-| Callees followed in a chain by the alias walk | 64 | `lus_core::check::alias` | the binder is read as one whose cells another path may reach, and the backend states no fact of it |
 | Cells of a value read for `Filled`, and runs of a layout or stretches of bytes read for `Valid` and `Kept` | 2^16 | `lus_core::filled`, `valid` | the hole is not decided |
 | Scrutinees of an address that is a `match` | 8 | `lus_elab::cases` | LUS9006 |
 | Steps of one outermost evaluation or conversion in the kernel | 1,000,000 | `lus_kernel::eval` | LUS9002 |
@@ -1639,7 +1693,6 @@ a rule of the language.
 | Steps of one `constant` in the kernel, and nesting of its calls | 10,000,000 and 2,000 | `lus_kernel::strict` | LUS9002 |
 | Slots of the cells alive in the kernel's memory | 2^24 | `lus_kernel::memory` | LUS9002 |
 | Elements of a literal a type names one by one | 2^16 | `lus_kernel::cells` | LUS9002 |
-| Choices of the parameter a cycle of definitions recurses on | 100,000 | `lus_kernel::ending` | LUS9002 |
 | Formers open at once in a walk of the kernel over a type, and types it reads in all | 64 and 2^16 | `lus_kernel::formation` | LUS9002; for a field that stores a mask, a reach that does not end is no mention |
 | Depth and types of one reading of a layout | 64 and 4,096 | `lus_kernel::size` | the reading stops, and the type has no layout there, as a record that holds itself |
 | Binders of the type of a declared former read for its class | 256 | `lus_kernel::size` | LUS9002 |

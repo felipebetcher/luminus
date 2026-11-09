@@ -1,0 +1,11 @@
+public ackermann = function (m: Natural, n: Natural) -> Natural {
+    match m {
+        .Zero { .Successor(n) }
+        .Successor(k) {
+            match n {
+                .Zero { self(k, .Successor(.Zero)) }
+                .Successor(j) { self(k, self(m, j)) }
+            }
+        }
+    }
+};

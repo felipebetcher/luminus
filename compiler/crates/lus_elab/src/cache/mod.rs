@@ -261,6 +261,8 @@ fn difference(would: &Would, kept: &Kept, held: &[u8], bound: &[Entity]) -> Opti
                         && one.holds_endless == other.holds_endless
                         && one.held == other.held
                         && one.action == other.action
+                        && one.certificates == other.certificates
+                        && one.fixes == other.fixes
                 }
                 (one, other) => one.is_none() && other.is_none(),
             },
@@ -2058,6 +2060,9 @@ pub(crate) struct Passes {
     /// set taken from here points at the call alone.
     held: Vec<(Vec<u32>, bool)>,
     action: bool,
+    certificates: lus_term::check::Certificates,
+    /// What the passes gave the kernel of each local function and loop.
+    fixes: Vec<(u32, lus_term::check::FixCertificates)>,
 }
 
 lus_image::image_struct!(Passes {
@@ -2067,7 +2072,9 @@ lus_image::image_struct!(Passes {
     may_not_end,
     holds_endless,
     held,
-    action
+    action,
+    certificates,
+    fixes
 });
 
 /// What the passes found of a body taken from an entry, by the ids it has in
@@ -2084,6 +2091,8 @@ pub(crate) struct Taken {
     holds_endless: u8,
     held: Vec<(Vec<u32>, bool)>,
     action: bool,
+    certificates: lus_term::check::Certificates,
+    fixes: Vec<(lus_term::ids::FixId, lus_term::check::FixCertificates)>,
 }
 
 // ---- what the run knows of its statements ----------------------------------
@@ -3494,6 +3503,7 @@ fn apply_whole(
     }
     let mut passes_made = None;
     if let (Some(passes), Some((global, _))) = (entry.passes.take(), item_global) {
+        let made = |op: u32| imported.made.get(op as usize).copied();
         let taken = Taken {
             sum: Some(sum),
             per_part: passes.per_part,
@@ -3503,6 +3513,14 @@ fn apply_whole(
             holds_endless: passes.holds_endless,
             held: passes.held.clone(),
             action: passes.action,
+            certificates: passes.certificates,
+            fixes: passes
+                .fixes
+                .iter()
+                .filter_map(|(op, given)| {
+                    Some((lus_term::ids::FixId::new(made(*op)?), given.clone()))
+                })
+                .collect(),
         };
         passes_made = Some((global, taken));
     }
@@ -4162,6 +4180,7 @@ fn load(
     };
     let mut taken_passes = None;
     if let Some(passes) = entry.passes.take() {
+        let made = |op: u32| imported.made.get(op as usize).copied();
         let taken = Taken {
             sum: None,
             per_part: passes.per_part,
@@ -4171,6 +4190,14 @@ fn load(
             holds_endless: passes.holds_endless,
             held: passes.held.clone(),
             action: passes.action,
+            certificates: passes.certificates,
+            fixes: passes
+                .fixes
+                .iter()
+                .filter_map(|(op, given)| {
+                    Some((lus_term::ids::FixId::new(made(*op)?), given.clone()))
+                })
+                .collect(),
         };
         taken_passes = Some(taken);
     }
@@ -5115,6 +5142,12 @@ fn entry_of(
             })
             .unwrap_or_default(),
         action: ctx.cx().signature().is_action(global),
+        certificates: info.of_global(global),
+        fixes: export
+            .fix_places()
+            .into_iter()
+            .map(|(id, op)| (op, info.of_fix(id)))
+            .collect(),
     });
     let piece = export.finish();
     let starts = pending.starts;
@@ -5751,6 +5784,10 @@ pub(crate) fn apply_passes(
             .collect(),
         Vec::new(),
     );
+    *info.of_global_mut(global) = taken.certificates.clone();
+    for (id, given) in &taken.fixes {
+        *info.of_fix_mut(*id) = given.clone();
+    }
     true
 }
 

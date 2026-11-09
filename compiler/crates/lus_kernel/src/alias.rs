@@ -29,188 +29,174 @@
 //! it cannot tell, the answer is no: a function that calls itself, or one of
 //! a cycle of calls, says nothing of the parameters the cycle goes through.
 
-use crate::count;
+use lus_term::check::{Faithful, Shape};
 use lus_term::error::MAX_DEPTH;
-use lus_term::ids::{Class, FixId, GlobalId, IdMap, Ix, LetId, MatchId, TermId};
+use lus_term::ids::{Class, FixId, GlobalId, Ix, LetId, MatchId, Origin, TermId};
 use lus_term::library::Known;
 use lus_term::signature::{Builtins, GlobalKind, Signature};
-use lus_term::store::TermStore;
+use lus_term::store::Terms;
 use lus_term::term::{Binder, FixKind, Form, PiClass, Range, Term, Written};
 
-/// What may be said of one binder of a function.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub struct Told {
-    /// The function holds an access to a cell behind the address, and every
-    /// use of those cells goes through the address.
-    pub noalias: bool,
-    /// And nothing writes through the address.
-    pub readonly: bool,
-    /// And one of the accesses is to the cell of the address itself, which
-    /// is then there from entry to exit.
-    pub held: bool,
+use crate::ending::Cycles;
+use crate::{Kernel, Refusal, Why};
+
+/// A place in a list as a number, saturating.
+fn count(place: usize) -> u32 {
+    u32::try_from(place).unwrap_or(u32::MAX)
 }
 
-/// The answers found so far, by function and binder. One table serves a
-/// whole program: an answer never changes once it is found.
-///
-/// # Invariants
-///
-/// An entry is `None` while its function is being walked, so a function
-/// reached again through a cycle of calls reads the least answer. Once
-/// [`Table::told`] returns, every entry it made holds its final answer.
-#[derive(Default, Debug)]
-pub struct Table {
-    found: IdMap<(GlobalId, u32), Option<Summary>>,
-}
+/// What the callers of the walk say of the binder of a callee that an
+/// address reaches: its summary, or nothing when it says nothing.
+pub type Callee<'c> = dyn FnMut(GlobalId, u32) -> Option<Faithful> + 'c;
 
-impl Table {
-    /// A table with nothing in it.
-    ///
-    /// # Cost
-    ///
-    /// Constant: an empty map.
-    pub fn new() -> Table {
-        Table::default()
+/// The summary of the binder `binder` of the function `global` when every
+/// use of the cells behind it goes through it (`lang.md` 5), with `callee`
+/// for what is known of the binders of the functions it calls. Nothing when
+/// the binder is no `Pointer`, when `global` is no function with a body, or
+/// when the body uses the cells around the binder.
+///
+/// # Cost
+///
+/// One walk of the body of the function, reading the terms as they are
+/// written, once, and evaluating nothing; one `callee` for each call that
+/// passes an address made from the binder.
+///
+/// # Called by
+///
+/// [`check_alias`], `lus_elab::alias::fill_alias`.
+pub fn faithful<S: Terms>(
+    store: &S,
+    signature: &Signature,
+    global: GlobalId,
+    binder: u32,
+    callee: &mut Callee<'_>,
+) -> Option<Faithful> {
+    let (binders, body) = function_of(store, signature, global)?;
+    let builtins = *signature.builtins();
+    if !is_ref(store, &builtins, binders.get(binder as usize)?.ty) {
+        return None;
     }
+    let (tokens, exact) = tokens_of(store, &builtins, binders, binder);
+    let mut env = Vec::with_capacity(binders.len());
+    for place in 0..binders.len() {
+        env.push(if count(place) == binder {
+            Abs::Addr
+        } else if tokens.contains(&place) {
+            Abs::Tok
+        } else {
+            Abs::Clean
+        });
+    }
+    let mut walk = Walk {
+        store,
+        signature,
+        builtins,
+        callee,
+        env,
+        loops: Vec::new(),
+        failed: false,
+        writes: false,
+        inside: 0,
+    };
+    let result = walk.abs(body, 0);
+    let result = match result {
+        // A function that never comes back gives nothing.
+        Abs::Never => Abs::Clean,
+        other => other,
+    };
+    if walk.failed {
+        return None;
+    }
+    Some(Faithful {
+        tokens: tokens.into_iter().map(count).collect(),
+        exact,
+        writes: walk.writes,
+        result: result.shape()?,
+    })
+}
 
-    /// What may be said of each binder of a definition, in order. A binder
-    /// that is no `Pointer`, and every binder of what is no function with a
-    /// body, has nothing said of it.
-    ///
-    /// # Cost
-    ///
-    /// For each binder of type `Pointer` not yet in the table, one walk of the
-    /// body of the function with [`Table::summary`], reading the terms as
-    /// they are written, once, and evaluating nothing. A call met in the walk
-    /// asks for the summary of the callee at the binder it passes the
-    /// address to, so a callee is walked once for each of its binders that
-    /// an address reaches, and never again: the answers are kept for the whole
-    /// program. A function reached again while it is walked is answered no
-    /// without a walk. Callees are followed up to `MAX_NESTING` deep. A
-    /// function with `r` `Pointer` binders costs `r` walks of its body.
-    ///
-    /// # Invariants
-    ///
-    /// Reads `store` and `signature` and changes only the table.
-    pub fn told(
-        &mut self,
-        store: &TermStore,
-        signature: &Signature,
-        global: GlobalId,
-    ) -> Vec<Told> {
-        let Some((binders, _)) = function_of(store, signature, global) else {
-            return Vec::new();
+/// How many binders the function `global` takes, for the list of what is
+/// known of each; none when it is no function with a body.
+///
+/// # Called by
+///
+/// [`check_alias`], `lus_elab::alias::fill_alias`.
+pub fn binders_of<S: Terms>(store: &S, signature: &Signature, global: GlobalId) -> u32 {
+    function_of(store, signature, global).map_or(0, |(binders, _)| count(binders.len()))
+}
+
+/// Checks what the checker says of each binder of the function `id` for
+/// what the optimizer is told (`lang.md` 5): each answer is what the walk of
+/// [`faithful`] gives, with the answers it reads of its callees as the
+/// table has them, those of its own cycle only where their rank is lower
+/// (`compiler.md` 3.4). A wrong `noalias` lets LLVM fold away a write made
+/// through another pointer, so a yes is checked whole; the table may say
+/// nothing of a binder, which only tells the optimizer less.
+///
+/// # Cost
+///
+/// One walk of the body of `id` for each binder the table says something
+/// of, and one read of the table for each call such a walk meets.
+///
+/// # Mirrors
+///
+/// `lus_elab::alias::fill_alias`, which fills the table.
+///
+/// # Called by
+///
+/// [`crate::check_rest`].
+pub fn check_alias<S: Terms>(
+    kernel: &Kernel<'_, S>,
+    cycles: &Cycles,
+    id: GlobalId,
+) -> Result<(), Refusal> {
+    let info = kernel.info;
+    crate::note_info(id);
+    let Some(given) = info.certificates.get(id.index() as usize) else {
+        return Ok(());
+    };
+    if given.alias.is_empty() {
+        return Ok(());
+    }
+    let (store, signature) = (kernel.store, kernel.signature);
+    let origin = signature
+        .global(id)
+        .and_then(|decl| decl.body())
+        .and_then(|body| store.origin(body))
+        .unwrap_or(Origin::CHECKER);
+    let refuse = || Refusal {
+        origin,
+        global: id,
+        why: Why::Alias,
+        error: None,
+    };
+    if given.alias.len() != binders_of(store, signature, id) as usize {
+        return Err(refuse());
+    }
+    let cycle = cycles.cycle(id);
+    for (binder, entry) in (0u32..).zip(&given.alias) {
+        let Some(claimed) = &entry.faithful else {
+            continue;
         };
-        let builtins = *signature.builtins();
-        let mut told = vec![Told::default(); binders.len()];
-        for (place, slot) in told.iter_mut().enumerate() {
-            let Some(binder) = binders.get(place) else {
-                continue;
-            };
-            if !is_ref(store, &builtins, binder.ty) {
-                continue;
+        let rank = entry.rank;
+        let mut callee = |other: GlobalId, place: u32| -> Option<Faithful> {
+            crate::note_info(other);
+            let theirs = info
+                .certificates
+                .get(other.index() as usize)?
+                .alias
+                .get(place as usize)?;
+            if cycle.contains(&other) && theirs.rank >= rank {
+                return None;
             }
-            let Some(summary) = self.summary(store, signature, global, count(place), 0) else {
-                continue;
-            };
-            let noalias = !summary.tokens.is_empty();
-            *slot = Told {
-                noalias,
-                readonly: noalias && !summary.writes,
-                held: noalias && summary.exact,
-            };
-        }
-        told
-    }
-
-    /// The summary of one binder of a function, when it is faithful.
-    fn summary(
-        &mut self,
-        store: &TermStore,
-        signature: &Signature,
-        global: GlobalId,
-        binder: u32,
-        nesting: u32,
-    ) -> Option<Summary> {
-        if let Some(found) = self.found.get(&(global, binder)) {
-            return found.clone();
-        }
-        // A function reached again while it is walked says nothing, which
-        // is the least answer and so a sound one.
-        self.found.insert((global, binder), None);
-        let found = self.walk(store, signature, global, binder, nesting);
-        self.found.insert((global, binder), found.clone());
-        found
-    }
-
-    fn walk(
-        &mut self,
-        store: &TermStore,
-        signature: &Signature,
-        global: GlobalId,
-        binder: u32,
-        nesting: u32,
-    ) -> Option<Summary> {
-        if nesting >= MAX_NESTING {
-            return None;
-        }
-        let (binders, body) = function_of(store, signature, global)?;
-        let builtins = *signature.builtins();
-        let (tokens, exact) = tokens_of(store, &builtins, binders, binder);
-        let mut env = Vec::with_capacity(binders.len());
-        for place in 0..binders.len() {
-            env.push(if count(place) == binder {
-                Abs::Addr
-            } else if tokens.contains(&place) {
-                Abs::Tok
-            } else {
-                Abs::Clean
-            });
-        }
-        let mut walk = Walk {
-            store,
-            signature,
-            builtins,
-            table: self,
-            env,
-            loops: Vec::new(),
-            failed: false,
-            writes: false,
-            inside: 0,
-            nesting,
+            theirs.faithful.clone()
         };
-        let result = walk.abs(body, 0);
-        let result = match result {
-            // A function that never comes back gives nothing.
-            Abs::Never => Abs::Clean,
-            other => other,
-        };
-        if walk.failed || !result.is_plain() {
-            return None;
+        let found = faithful(store, signature, id, binder, &mut callee);
+        if found.as_ref() != Some(claimed) {
+            return Err(refuse());
         }
-        Some(Summary {
-            tokens,
-            exact,
-            writes: walk.writes,
-            result,
-        })
     }
-}
-
-/// How deep a chain of callees is followed.
-const MAX_NESTING: u32 = 64;
-
-/// What a faithful binder gives its callers.
-#[derive(Clone, PartialEq, Eq, Debug)]
-struct Summary {
-    /// The binders that are its tokens.
-    tokens: Vec<usize>,
-    /// One of them is an access at the binder itself.
-    exact: bool,
-    /// A token of it is written through.
-    writes: bool,
-    /// What the result is, with the binder as the address.
-    result: Abs,
+    Ok(())
 }
 
 /// What a term is, for one address.
@@ -235,6 +221,28 @@ enum Abs {
 }
 
 impl Abs {
+    /// The result a caller reads: clean values, addresses and tokens alone,
+    /// or nothing for anything else.
+    fn shape(&self) -> Option<Shape> {
+        Some(match self {
+            Abs::Clean => Shape::Clean,
+            Abs::Addr => Shape::Address,
+            Abs::Tok => Shape::Token,
+            Abs::Agg(fields) => Shape::Tuple(fields.iter().map(Abs::shape).collect::<Option<_>>()?),
+            Abs::Mention | Abs::Mixed | Abs::Never | Abs::Loop(_) => return None,
+        })
+    }
+
+    /// What a result a callee gives is, for the caller.
+    fn of_shape(shape: &Shape) -> Abs {
+        match shape {
+            Shape::Clean => Abs::Clean,
+            Shape::Address => Abs::Addr,
+            Shape::Token => Abs::Tok,
+            Shape::Tuple(fields) => Abs::Agg(fields.iter().map(Abs::of_shape).collect()),
+        }
+    }
+
     /// A tuple of these, or clean when every one is.
     fn tuple(fields: Vec<Abs>) -> Abs {
         if fields.iter().all(|field| *field == Abs::Clean) {
@@ -312,8 +320,8 @@ impl Abs {
 }
 
 /// The binders and the body of a definition that is a function.
-fn function_of<'a>(
-    store: &'a TermStore,
+fn function_of<'a, S: Terms>(
+    store: &'a S,
     signature: &Signature,
     global: GlobalId,
 ) -> Option<(&'a [Binder], TermId)> {
@@ -328,7 +336,7 @@ fn function_of<'a>(
 }
 
 /// True for the type `Pointer(T)`, as it is written.
-fn is_ref(store: &TermStore, builtins: &Builtins, ty: TermId) -> bool {
+fn is_ref<S: Terms>(store: &S, builtins: &Builtins, ty: TermId) -> bool {
     let Some(Term::App(head, _)) = store.term(ty) else {
         return false;
     };
@@ -337,7 +345,7 @@ fn is_ref(store: &TermStore, builtins: &Builtins, ty: TermId) -> bool {
 
 /// The address of the type of a token, `Access(T, at, ..)` or
 /// `Shell(T, at, ..)`, and whether it is an access.
-fn token_address(store: &TermStore, builtins: &Builtins, ty: TermId) -> Option<(TermId, bool)> {
+fn token_address<S: Terms>(store: &S, builtins: &Builtins, ty: TermId) -> Option<(TermId, bool)> {
     let Term::App(head, args) = store.term(ty)? else {
         return None;
     };
@@ -355,7 +363,7 @@ fn token_address(store: &TermStore, builtins: &Builtins, ty: TermId) -> Option<(
 /// True when a term is an address made from the variable of that index, as
 /// it is written: the variable, a field of such an address, a cell or a
 /// range of one, or one at another type.
-fn made_from(store: &TermStore, builtins: &Builtins, term: TermId, ix: u32, rec: u32) -> bool {
+fn made_from<S: Terms>(store: &S, builtins: &Builtins, term: TermId, ix: u32, rec: u32) -> bool {
     if rec >= MAX_DEPTH {
         return false;
     }
@@ -389,8 +397,8 @@ fn made_from(store: &TermStore, builtins: &Builtins, term: TermId, ix: u32, rec:
 
 /// The binders of a telescope that are tokens of the binder of that number,
 /// and whether one of them is an access at the binder itself.
-fn tokens_of(
-    store: &TermStore,
+fn tokens_of<S: Terms>(
+    store: &S,
     builtins: &Builtins,
     binders: &[Binder],
     binder: u32,
@@ -421,7 +429,7 @@ fn tokens_of(
 
 /// True when two addresses are written the same, the first under `shift`
 /// binders more than the second.
-fn same_address(store: &TermStore, left: TermId, right: TermId, shift: u32, rec: u32) -> bool {
+fn same_address<S: Terms>(store: &S, left: TermId, right: TermId, shift: u32, rec: u32) -> bool {
     if rec >= MAX_DEPTH {
         return false;
     }
@@ -469,11 +477,12 @@ enum Memory {
 }
 
 /// The walk of one body, for one binder.
-struct Walk<'a> {
-    store: &'a TermStore,
+struct Walk<'a, 'c, S: Terms> {
+    store: &'a S,
     signature: &'a Signature,
     builtins: Builtins,
-    table: &'a mut Table,
+    /// What is known of the binders of the functions called.
+    callee: &'a mut Callee<'c>,
     /// What each variable in scope is, the outermost first.
     env: Vec<Abs>,
     /// What the state of each loop being walked is.
@@ -485,11 +494,9 @@ struct Walk<'a> {
     /// How many lambdas and local functions the walk is inside. Their bodies
     /// run when they are called, so nothing of the address may be used there.
     inside: u32,
-    /// How deep in a chain of callees this walk is.
-    nesting: u32,
 }
 
-impl Walk<'_> {
+impl<S: Terms> Walk<'_, '_, S> {
     fn fail(&mut self) -> Abs {
         self.failed = true;
         Abs::Mixed
@@ -1105,22 +1112,17 @@ impl Walk<'_> {
             if !is_address {
                 continue;
             }
-            let Some(summary) = self.table.summary(
-                self.store,
-                self.signature,
-                id,
-                count(place),
-                self.nesting.saturating_add(1),
-            ) else {
+            let Some(summary) = (self.callee)(id, count(place)) else {
                 return self.fail();
             };
             for token in &summary.tokens {
-                if found.get(*token) != Some(&Abs::Tok) {
+                let token = *token as usize;
+                if found.get(token) != Some(&Abs::Tok) {
                     // The callee uses at this address a token that is not
                     // one of the parameter.
                     return self.fail();
                 }
-                if let Some(slot) = taken.get_mut(*token) {
+                if let Some(slot) = taken.get_mut(token) {
                     *slot = true;
                 }
             }
@@ -1129,7 +1131,7 @@ impl Walk<'_> {
             }
             self.uses();
             self.writes |= summary.writes;
-            result = result.over(summary.result);
+            result = result.over(Abs::of_shape(&summary.result));
         }
         for ((binder, arg), taken) in binders.iter().zip(found).zip(&taken) {
             let harmless = *taken
@@ -1197,9 +1199,15 @@ mod tests {
 
     #[test]
     fn only_clean_values_addresses_and_tokens_are_a_result() {
-        assert!(Abs::Agg(vec![Abs::Clean, Abs::Tok, Abs::Addr]).is_plain());
-        assert!(!Abs::Agg(vec![Abs::Clean, Abs::Mention]).is_plain());
-        assert!(!Abs::Mixed.is_plain());
+        assert!(
+            Abs::Agg(vec![Abs::Clean, Abs::Tok, Abs::Addr])
+                .shape()
+                .is_some()
+        );
+        assert!(Abs::Agg(vec![Abs::Clean, Abs::Mention]).shape().is_none());
+        assert!(Abs::Mixed.shape().is_none());
+        let shape = Shape::Tuple(vec![Shape::Token, Shape::Address]);
+        assert_eq!(Abs::of_shape(&shape).shape(), Some(shape));
     }
 
     #[test]
@@ -1213,9 +1221,13 @@ mod tests {
 
     #[test]
     fn a_definition_that_is_no_function_has_nothing_said() {
-        let store = TermStore::new();
+        let store = lus_term::store::TermStore::new();
         let signature = Signature::new();
-        let mut table = Table::new();
-        assert_eq!(table.told(&store, &signature, GlobalId::new(0)), Vec::new());
+        assert_eq!(binders_of(&store, &signature, GlobalId::new(0)), 0);
+        let mut callee = |_: GlobalId, _: u32| None;
+        assert_eq!(
+            faithful(&store, &signature, GlobalId::new(0), 0, &mut callee),
+            None
+        );
     }
 }

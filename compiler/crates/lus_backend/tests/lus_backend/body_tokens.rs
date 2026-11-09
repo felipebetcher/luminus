@@ -1027,7 +1027,9 @@ impl World {
         let no_size =
             |_: &mut Cx, _: &mut LevelGraph, _: Lvl, _: &Value, _: &[Value]| Ok(None::<SizeReason>);
         for id in (0..cx.signature().global_count()).map(GlobalId::new) {
-            ok(fill_actions(&mut cx, &[id]));
+            ok(fill_actions(&mut cx, &mut info, &[id]));
+            // What the optimizer is told, as the passes write it (`lang.md` 5).
+            lus_elab::alias::fill_alias(cx.store(), cx.signature(), &mut info, &[id]);
             errors.extend(ok(check_group(
                 &mut cx,
                 &mut levels,

@@ -104,7 +104,6 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use lus_core::check::action::binds_a_new_value;
-use lus_core::check::alias;
 use lus_core::check::closed;
 use lus_core::check::erased::is_zero_function;
 use lus_core::check::typing::type_of_at;
@@ -277,7 +276,6 @@ fn lower_walk<'r>(
         closed_lambdas: BTreeMap::new(),
         sized: Vec::new(),
         roles: Roles::new(),
-        alias: alias::Table::new(),
         target,
         cycle_slots: BTreeMap::new(),
         kin,
@@ -1210,9 +1208,6 @@ struct Lowering<'a, 'r> {
     sized: Vec<Sized>,
     /// What each parameter of the function of each instance is.
     roles: Roles,
-    /// What the body of each function says of the addresses it takes
-    /// (`lang.md` 5).
-    alias: alias::Table,
     /// The machine the program is for: how many bytes a word and a value
     /// take there says which binders are given back through an address.
     target: Target,
@@ -1884,9 +1879,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
         // What the body says of each binder that is one address
         // (`lang.md` 5). Nothing is said where the walk has no answer for
         // every binder of the instance.
-        let told = self
-            .alias
-            .told(self.cx.store(), self.cx.signature(), instance.global);
+        let told = self.info.told(instance.global);
         if told.len() == kinds.len() {
             for (place, told) in told.iter().enumerate() {
                 if !told.noalias || kinds.get(place) != Some(&vec![LeafFact::Address]) {

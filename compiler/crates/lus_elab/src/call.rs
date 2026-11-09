@@ -322,7 +322,6 @@ fn call<'r>(
         callee: Some(callee_kind),
         name: callee_name(ctx, callee),
         global,
-        inside: from_inside(ctx, callee, fun),
         one_entry: OneEntry::No,
         constructor: false,
         tuple: false,
@@ -621,44 +620,6 @@ fn callee_name<'r>(ctx: &Ctx<'_, 'r>, callee: ExprId) -> Option<String> {
     }
 }
 
-/// Whether a call stands inside the body of what it calls: through `self`,
-/// a label, or a name of the definition's cycle of forward declarations
-/// (`lang.md` 2.2 and 2.3). Such a call asks the checker for a default it
-/// leaves out.
-fn from_inside<'r>(ctx: &Ctx<'_, 'r>, callee: ExprId, fun: TermId) -> bool {
-    let local = match ctx.expr(callee) {
-        Expr::SelfFn => return true,
-        Expr::Name(name) => ctx.lookup_local(name.sym),
-        _ => None,
-    };
-    if let Some(at) = local
-        && let Some(found) = ctx.local(at)
-    {
-        return matches!(
-            found.kind,
-            LocalKind::SelfFunction(_) | LocalKind::SelfLoop(_)
-        );
-    }
-    let Some(Term::Global(global, ..)) = ctx.cx().store().term(fun) else {
-        return false;
-    };
-    let Some(definition) = ctx.definition() else {
-        return false;
-    };
-    if definition.global == Some(global) {
-        return true;
-    }
-    let Some(item) = ctx.item_of_global(global) else {
-        return false;
-    };
-    if item.module != definition.item.module {
-        return false;
-    }
-    let items = ctx.session().items(item.module);
-    let cycle_of = |at: u32| items.get(at as usize).and_then(|one| one.cycle);
-    cycle_of(item.index).is_some() && cycle_of(item.index) == cycle_of(definition.item.index)
-}
-
 /// Puts in the casts of `lang.md` 3.4 that the arguments put off.
 ///
 /// An argument whose type differed from the one its binder asked for waited
@@ -707,7 +668,7 @@ fn calls_a_loop<'r>(ctx: &Ctx<'_, 'r>, callee: ExprId) -> bool {
 ///
 /// # Invariants
 ///
-/// `inside`, `constructor` and `tuple` are set by the caller that knows what is
+/// `constructor` and `tuple` are set by the caller that knows what is
 /// called; [`OneEntry`] is `No` unless `tuple` is.
 #[derive(Clone, Debug, Default)]
 pub struct Call {
@@ -720,10 +681,6 @@ pub struct Call {
     /// What is called, when it is a declared name: whether a token given
     /// to it comes back at its address is read off it.
     pub global: Option<lus_term::ids::GlobalId>,
-    /// True for a call from inside the definition's own body: through `self`,
-    /// a label or a name of its cycle of forward declarations. A binder with
-    /// a default it leaves out is asked of the checker (`lang.md` 2.3).
-    pub inside: bool,
     /// Whether the entries are the one entry of a tuple value, and how it is
     /// written (`lang.md` 2.3 and 2.13).
     pub one_entry: OneEntry,
@@ -1028,7 +985,7 @@ fn match_with<'r>(
         ctx.set_position(was);
         let (term, value) = made?;
         if asked && let Value::Flex(meta, _) = list_of_sized(&value) {
-            let slot = left_out_slot(ctx, binder, &ty, call.inside)?;
+            let slot = left_out_slot(ctx, binder)?;
             ctx.note_left_out(*meta, slot);
         }
         terms.push(Some(term));
@@ -1205,7 +1162,7 @@ fn match_with<'r>(
     let left_out_now: Vec<bool> = plan.given.iter().map(Option::is_none).collect();
     let table_waits = fill_from_table(ctx, binders, &list, &metas, &left_out_now, origin, false)?;
     let counted = kind_of(&list, call) == Callee::Runtime;
-    if !call.inside && !counted {
+    if !counted {
         for (at, binder) in list.iter().enumerate() {
             let (Some(default), None) = (
                 binder.default.given(),
@@ -1290,7 +1247,7 @@ fn match_with<'r>(
     // unknown waits for it to the end of the definition, and takes no
     // default (`lang.md` 4.7).
     let table_waits = fill_from_table(ctx, binders, &list, &metas, &left_out, origin, true)?;
-    if !call.inside && counted {
+    if counted {
         for (at, binder) in list.iter().enumerate() {
             let (Some(default), true) = (binder.default.given(), left_out.get(at) == Some(&true))
             else {
@@ -1811,7 +1768,7 @@ fn leaving_out_gives<'r>(
     let mut found = ctx.force(&found)?;
     let mut gives = Gives::Found;
     if matches!(found, Value::Flex(..)) {
-        let Some(default) = binder.default.given().filter(|_| !call.inside) else {
+        let Some(default) = binder.default.given() else {
             return Ok(None);
         };
         found = default_here(ctx, binders, list, &matched.values, at, default, origin)?;
@@ -2405,7 +2362,6 @@ pub fn apply_binders<'r>(
         callee: Some(Callee::Runtime),
         name: Some(name.to_string()),
         global,
-        inside: false,
         one_entry: OneEntry::No,
         constructor: false,
         tuple: false,
@@ -2471,7 +2427,7 @@ pub fn apply_binders<'r>(
                 ctx.set_position(was);
                 let (term, value) = made?;
                 if let Value::Flex(meta, _) = list_of_sized(&value) {
-                    let slot = left_out_slot(ctx, binder, &ty, false)?;
+                    let slot = left_out_slot(ctx, binder)?;
                     ctx.note_left_out(*meta, slot);
                 }
                 (term, value)
@@ -2626,12 +2582,13 @@ fn left_out_lengths<'r>(
 }
 
 /// Whether a binder a call leaves out is asked of the checker: an implicit
-/// one, a default left out inside its own definition, and a positional
-/// field beside the one entry of a tuple value (`lang.md` 2.3 and 2.13).
+/// one, and a positional field beside the one entry of a tuple value
+/// (`lang.md` 2.3 and 2.13). A default left out takes the default, inside
+/// the definition's own body too.
 fn is_asked(binder: &Binder, call: &Call) -> bool {
     match binder.role {
         Role::Implicit => true,
-        Role::Defaulted => call.inside,
+        Role::Defaulted => false,
         Role::Positional => call.one_entry != OneEntry::No,
         Role::Named | Role::Found | Role::Written { .. } => false,
     }
@@ -3321,27 +3278,10 @@ fn source_of<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId) -> Option<String> {
 }
 
 /// What "cannot infer" says of a binder a call left out: its name, and what
-/// to write. A fuel asked of the checker inside its own definition is a
-/// piece of the fuel there (`lang.md` 2.3).
-fn left_out_slot<'r>(
-    ctx: &Ctx<'_, 'r>,
-    binder: &Binder,
-    ty: &Value<'r>,
-    inside: bool,
-) -> Elab<'r, LeftOut> {
+/// to write.
+fn left_out_slot<'r>(ctx: &Ctx<'_, 'r>, binder: &Binder) -> Elab<'r, LeftOut> {
     let name = ctx.text_of(binder.name);
-    let acc = ctx
-        .cx()
-        .signature()
-        .builtins()
-        .type_con(Known::PreludeAccessible);
-    let fuel = inside
-        && binder.default.given().is_some()
-        && matches!(ctx.force(ty)?, Value::TypeCon(found, ..) if Some(found) == acc);
-    let write = match fuel {
-        true => format!("{name} = {name}.below(p)"),
-        false => format!("{name} = ..."),
-    };
+    let write = format!("{name} = ...");
     Ok(LeftOut { name, write })
 }
 

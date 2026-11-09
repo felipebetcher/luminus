@@ -1582,7 +1582,7 @@ impl<'r> Cx<'r> {
 
     /// Counts one call against the work allowed, and is `TooDeep` when none
     /// is left.
-    fn spend(&self) -> Result<(), CoreError> {
+    pub(crate) fn spend(&self) -> Result<(), CoreError> {
         match self.work.get() {
             None => Ok(()),
             Some(0) => {

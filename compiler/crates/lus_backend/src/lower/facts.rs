@@ -22,7 +22,8 @@
 //! `noalias`; where nothing writes through it, `readonly` too; and where
 //! the function holds an access to its own cell from entry to exit, it is
 //! `dereferenceable` for the size of that cell. The walk of the core that
-//! finds this is `lus_core::check::alias`, and nothing is written where it
+//! finds this is the table `lus_elab::alias` writes and `lus_kernel::alias`
+//! checks, and nothing is written where it
 //! is silent. The cell of a binder given back in place is there for the
 //! whole call, so its address is `dereferenceable` for the size of what it
 //! holds. A size is the target's, so it is settled with the layouts.

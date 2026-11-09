@@ -45,6 +45,7 @@
 //! private `fn` is read where it is called, and is left to its module.
 
 pub mod address;
+pub mod alias;
 pub mod block;
 pub mod bundled;
 mod cache;

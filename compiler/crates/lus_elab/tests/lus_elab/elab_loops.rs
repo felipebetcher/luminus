@@ -157,6 +157,19 @@ fn a_structural_function_takes_no_fuel() {
     assert!(body.contains("down(k)"), "{body}");
 }
 
+/// Ackermann on two `Natural`s: one call keeps `m` and passes a piece of
+/// `n`, the others pass a piece of `m`, so the function recurses on `(m, n)`
+/// in lexicographic order and takes no fuel (`lang.md` 2.8).
+#[test]
+fn a_recursion_on_two_parameters_in_lexicographic_order_takes_no_fuel() {
+    let out = run(&lus_testkit::program!(
+        "a_recursion_on_two_parameters_in_lexicographic_order_takes_no_fuel"
+    ));
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    let body = body_of(&out, "ackermann");
+    assert!(!body.contains("every_natural_is_accessible"), "{body}");
+}
+
 // ---- a fuel the checker makes -------------------------------------------------
 
 /// A loop over `u64` state: no state goes down structurally, so the checker
