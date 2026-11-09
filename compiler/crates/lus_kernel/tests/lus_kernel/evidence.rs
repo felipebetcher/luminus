@@ -218,7 +218,7 @@ fn sub_goal(ar: &mut Arith, certificate: Certificate) -> GlobalId {
 fn when_a_is_above(guard: FactRef) -> Certificate {
     Certificate::Use {
         guarded: 0,
-        guard,
+        guards: vec![guard],
         // The derived facts after `Use` are the guard's two, after the ones
         // already derived on this side.
         then: Box::new(add_then(
@@ -237,7 +237,7 @@ fn when_a_is_above(guard: FactRef) -> Certificate {
 fn when_a_is_below(guard: FactRef) -> Certificate {
     Certificate::Use {
         guarded: 1,
-        guard,
+        guards: vec![guard],
         then: Box::new(add_then(
             &[
                 FactRef::Problem(0),
@@ -1577,7 +1577,7 @@ fn guarded_goal(ar: &mut Arith, two_parameters: bool, evidence: Evidence) -> Glo
 fn through_the_guard() -> Certificate {
     Certificate::Use {
         guarded: 0,
-        guard: FactRef::Problem(0),
+        guards: vec![FactRef::Problem(0)],
         then: Box::new(add_then(
             &[
                 FactRef::Problem(0),

@@ -494,7 +494,7 @@ impl<'a> Walk<'a> {
             }
             Certificate::Use {
                 guarded,
-                guard,
+                guards,
                 then,
             } => {
                 let held = self
@@ -502,14 +502,23 @@ impl<'a> Walk<'a> {
                     .guarded
                     .get(*guarded as usize)
                     .ok_or_else(|| CertificateError::NoStatement { at: self.here() })?;
-                // The fact in hand has to be the guard itself, term for term.
-                // A fact that only implies it is not enough: the problem
-                // states what holds under that guard and under no other.
-                if self.whole(*guard)? != held.guard {
+                // Each fact in hand has to be its guard itself, term for
+                // term, in order. A fact that only implies it is not enough:
+                // the problem states what holds under those guards and under
+                // no other.
+                if guards.len() != held.guards.len() {
                     return Err(CertificateError::NotTheGuard {
                         at: self.here(),
                         guarded: *guarded,
                     });
+                }
+                for (reference, guard) in guards.iter().zip(&held.guards) {
+                    if self.whole(*reference)? != *guard {
+                        return Err(CertificateError::NotTheGuard {
+                            at: self.here(),
+                            guarded: *guarded,
+                        });
+                    }
                 }
                 let carried = held.then.iter().cloned().map(Held::Whole).collect();
                 self.down(then, carried);

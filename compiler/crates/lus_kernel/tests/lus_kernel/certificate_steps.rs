@@ -114,7 +114,7 @@ fn a_problem_says_which_assignments_solve_it() {
         facts: vec![lin(0, &[(0, 1), (1, -1)])],
         differ: vec![lin(0, &[(0, 1), (1, -1)])],
         guarded: vec![Guarded {
-            guard: lin(-1, &[(0, -1), (1, 1)]),
+            guards: vec![lin(-1, &[(0, -1), (1, 1)])],
             then: vec![lin(0, &[(2, -1)])],
         }],
         ..Problem::new()
@@ -135,7 +135,7 @@ fn a_guard_that_does_not_hold_carries_nothing() {
     let problem = Problem {
         unknowns: 3,
         guarded: vec![Guarded {
-            guard: lin(-1, &[(0, -1), (1, 1)]),
+            guards: vec![lin(-1, &[(0, -1), (1, 1)])],
             then: vec![lin(0, &[(2, -1)])],
         }],
         ..Problem::new()
@@ -171,7 +171,7 @@ fn every_kind_of_term_of_a_problem_is_checked() {
     let guard = Problem {
         unknowns: 1,
         guarded: vec![Guarded {
-            guard: past,
+            guards: vec![past],
             then: Vec::new(),
         }],
         ..Problem::new()
@@ -467,14 +467,14 @@ fn truncated() -> Problem {
         facts: vec![lin(-1, &[(0, -1), (2, 1)])],
         guarded: vec![
             Guarded {
-                guard: lin(0, &[(0, 1), (1, -1)]),
+                guards: vec![lin(0, &[(0, 1), (1, -1)])],
                 then: vec![
                     lin(0, &[(0, -1), (1, 1), (2, 1)]),
                     lin(0, &[(0, 1), (1, -1), (2, -1)]),
                 ],
             },
             Guarded {
-                guard: lin(-1, &[(0, -1), (1, 1)]),
+                guards: vec![lin(-1, &[(0, -1), (1, 1)])],
                 then: vec![lin(0, &[(2, -1)])],
             },
         ],
@@ -487,7 +487,7 @@ fn truncated() -> Problem {
 fn truncated_low() -> Box<Certificate> {
     Box::new(Certificate::Use {
         guarded: 1,
-        guard: FactRef::Derived(0),
+        guards: vec![FactRef::Derived(0)],
         then: add_once(
             &[
                 FactRef::Problem(0),
@@ -509,7 +509,7 @@ fn truncated_proof() -> Certificate {
         // `a >= b`, so `d = a - b`, and `d > a` needs `b < 0`.
         high: Box::new(Certificate::Use {
             guarded: 0,
-            guard: FactRef::Derived(0),
+            guards: vec![FactRef::Derived(0)],
             then: add_once(
                 &[
                     FactRef::Problem(0),
@@ -532,7 +532,7 @@ fn a_use_whose_fact_is_not_the_guard_is_refused() {
     // `d > a` is a fact of the problem, but it is not the guard `a >= b`.
     let proof = Certificate::Use {
         guarded: 0,
-        guard: FactRef::Problem(0),
+        guards: vec![FactRef::Problem(0)],
         then: negative(FactRef::Derived(0)),
     };
     assert_eq!(
@@ -550,7 +550,7 @@ fn a_use_whose_fact_is_not_the_guard_is_refused() {
         low: truncated_low(),
         high: Box::new(Certificate::Use {
             guarded: 1,
-            guard: FactRef::Derived(0),
+            guards: vec![FactRef::Derived(0)],
             then: negative(FactRef::Derived(1)),
         }),
     };
@@ -573,14 +573,14 @@ fn a_use_whose_fact_only_implies_the_guard_is_refused() {
         unknowns: 2,
         facts: vec![lin(-1, &[(0, 1), (1, -1)])],
         guarded: vec![Guarded {
-            guard: lin(0, &[(0, 1), (1, -1)]),
+            guards: vec![lin(0, &[(0, 1), (1, -1)])],
             then: vec![lin(-1, &[])],
         }],
         ..Problem::new()
     };
     let proof = Certificate::Use {
         guarded: 0,
-        guard: FactRef::Problem(0),
+        guards: vec![FactRef::Problem(0)],
         then: negative(FactRef::Derived(0)),
     };
     assert_eq!(
@@ -601,7 +601,7 @@ fn a_use_whose_fact_only_implies_the_guard_is_refused() {
         ),
         high: Box::new(Certificate::Use {
             guarded: 0,
-            guard: FactRef::Derived(0),
+            guards: vec![FactRef::Derived(0)],
             then: negative(FactRef::Derived(1)),
         }),
     };
@@ -612,7 +612,7 @@ fn a_use_whose_fact_only_implies_the_guard_is_refused() {
 fn a_use_of_a_guarded_fact_the_problem_does_not_have_is_refused() {
     let proof = Certificate::Use {
         guarded: 5,
-        guard: FactRef::Problem(0),
+        guards: vec![FactRef::Problem(0)],
         then: negative(FactRef::Derived(0)),
     };
     assert_eq!(

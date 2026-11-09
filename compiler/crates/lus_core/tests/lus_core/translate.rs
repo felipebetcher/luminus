@@ -852,7 +852,7 @@ fn sub_is_an_unknown_with_two_guarded_facts() {
         vec![
             Guarded {
                 // When `a >= b`, the unknown is `a - b`.
-                guard: lin(0, &[(0, 1), (1, -1)]),
+                guards: vec![lin(0, &[(0, 1), (1, -1)])],
                 then: vec![
                     lin(0, &[(0, -1), (1, 1), (2, 1)]),
                     lin(0, &[(0, 1), (1, -1), (2, -1)]),
@@ -860,7 +860,7 @@ fn sub_is_an_unknown_with_two_guarded_facts() {
             },
             Guarded {
                 // When `b > a`, it is zero.
-                guard: lin(-1, &[(0, -1), (1, 1)]),
+                guards: vec![lin(-1, &[(0, -1), (1, 1)])],
                 then: vec![lin(0, &[(2, 1)]), lin(0, &[(2, -1)])],
             },
         ]
@@ -1242,25 +1242,25 @@ fn the_hole_of_a_binary_search_reads_as_a_reader_would_write_it() {
         out.problem.guarded,
         vec![
             Guarded {
-                guard: lin(0, &[(0, -1), (1, 1)]),
+                guards: vec![lin(0, &[(0, -1), (1, 1)])],
                 then: vec![
                     lin(0, &[(0, 1), (1, -1), (6, 1)]),
                     lin(0, &[(0, -1), (1, 1), (6, -1)]),
                 ],
             },
             Guarded {
-                guard: lin(-1, &[(0, 1), (1, -1)]),
+                guards: vec![lin(-1, &[(0, 1), (1, -1)])],
                 then: vec![lin(0, &[(6, 1)]), lin(0, &[(6, -1)])],
             },
             Guarded {
-                guard: lin(0, &[(0, -1), (2, 1)]),
+                guards: vec![lin(0, &[(0, -1), (2, 1)])],
                 then: vec![
                     lin(0, &[(0, 1), (2, -1), (7, 1)]),
                     lin(0, &[(0, -1), (2, 1), (7, -1)]),
                 ],
             },
             Guarded {
-                guard: lin(-1, &[(0, 1), (2, -1)]),
+                guards: vec![lin(-1, &[(0, 1), (2, -1)])],
                 then: vec![lin(0, &[(7, 1)]), lin(0, &[(7, -1)])],
             },
         ]

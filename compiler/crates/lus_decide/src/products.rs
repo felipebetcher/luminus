@@ -65,17 +65,37 @@ pub fn repaired(problem: &Problem, values: &[Rational]) -> Vec<Rational> {
     fixed
 }
 
-/// The problem with the facts of products after its own, and for each of
-/// them the two facts it is the product of. Empty where the problem has no
+/// The facts of products a problem was extended with.
+#[derive(Default)]
+pub struct Made {
+    /// For each fact after the problem's own, the two facts it is the
+    /// product of.
+    pub facts: Vec<(FactRef, FactRef)>,
+    /// For each guarded fact after the problem's own, which guard of the
+    /// guarded fact it copies the guards of it multiplies, and by which
+    /// unknown.
+    pub guarded: Vec<(usize, Unknown)>,
+}
+
+impl Made {
+    /// True when the problem was extended with nothing.
+    pub fn is_empty(&self) -> bool {
+        self.facts.is_empty() && self.guarded.is_empty()
+    }
+}
+
+/// The problem with the facts of products after its own: for each, the two
+/// facts it is the product of, and, under the guards of each guarded fact,
+/// each of those guards times each divisor. Empty where the problem has no
 /// product of the integer sort.
-pub fn with_products(problem: &Problem) -> (Problem, Vec<(FactRef, FactRef)>) {
+pub fn with_products(problem: &Problem) -> (Problem, Made) {
     let integer: Vec<&lus_term::arith::problem::Product> = problem
         .products
         .iter()
         .filter(|product| problem.sort(product.unknown) == Sort::Integer)
         .collect();
     if integer.is_empty() {
-        return (problem.clone(), Vec::new());
+        return (problem.clone(), Made::default());
     }
     let multiply = Multiplier::of(problem);
     // The factors and the products of the problem.
@@ -164,16 +184,110 @@ pub fn with_products(problem: &Problem) -> (Problem, Vec<(FactRef, FactRef)>) {
             }
         }
     }
+    // (b) of integers of either sign: for each two that a product joins,
+    // each bound of one times each bound of the other, a bound being a fact
+    // over the two unknowns of that integer alone. Neither has an `x >= 0`
+    // of its own: `u - v` is any integer.
+    let pair_of: BTreeMap<Unknown, usize> = problem
+        .signed
+        .iter()
+        .enumerate()
+        .flat_map(|(at, (u, v))| [(*u, at), (*v, at)])
+        .collect();
+    let mut joined: BTreeSet<(usize, usize)> = BTreeSet::new();
+    for product in &integer {
+        if let [x, y] = product.factors.as_slice()
+            && let (Some(a), Some(b)) = (pair_of.get(x), pair_of.get(y))
+        {
+            joined.insert(((*a).min(*b), (*a).max(*b)));
+        }
+    }
+    let pair_bounds = |at: usize| -> Vec<(FactRef, Linear)> {
+        let Some((u, v)) = problem.signed.get(at) else {
+            return Vec::new();
+        };
+        (0..problem.facts.len())
+            .filter_map(|index| {
+                let fact = whole(index)?;
+                (!fact.terms.is_empty()
+                    && fact
+                        .terms
+                        .iter()
+                        .all(|(unknown, _)| unknown == u || unknown == v))
+                .then(|| {
+                    (
+                        FactRef::Problem(u32::try_from(index).unwrap_or(u32::MAX)),
+                        fact.clone(),
+                    )
+                })
+            })
+            .collect()
+    };
+    for (a, b) in joined {
+        let left = pair_bounds(a);
+        let right = pair_bounds(b);
+        for (one, l) in &left {
+            for (other, r) in &right {
+                add(*one, *other, multiply.times(l, r));
+            }
+        }
+    }
+    // (a) under a guard: each guard of a guarded fact that names a factor
+    // or a product, times each divisor, under the same guards: a guard is a
+    // fact in hand only where its guarded fact is used.
+    let mut guarded = Vec::new();
+    let mut guarded_made = Vec::new();
+    for held in &problem.guarded {
+        for (which, guard) in held.guards.iter().enumerate() {
+            if problem.names(guard, Sort::Rational)
+                || !guard
+                    .terms
+                    .iter()
+                    .any(|(unknown, _)| named.contains(unknown))
+            {
+                continue;
+            }
+            for divisor in &divisors {
+                let Some(term) = multiply.times(guard, &Linear::unknown(*divisor)) else {
+                    continue;
+                };
+                if term.terms.is_empty() {
+                    continue;
+                }
+                guarded.push(lus_term::arith::problem::Guarded {
+                    guards: held.guards.clone(),
+                    then: vec![term],
+                });
+                guarded_made.push((which, *divisor));
+            }
+        }
+    }
     let mut extended = problem.clone();
     extended.facts.extend(facts);
-    (extended, made)
+    extended.guarded.extend(guarded);
+    (
+        extended,
+        Made {
+            facts: made,
+            guarded: guarded_made,
+        },
+    )
 }
 
 /// Every product a certificate of the extended problem reads, derived at
 /// its root with a `Multiply`, and every fact it names numbered again: the
 /// facts of products are derived facts there, and every derived fact comes
 /// after them (`lang.md` 3.1, "Numbering" of derived facts).
-pub fn wrapped(own: u32, made: &[(FactRef, FactRef)], certificate: &Certificate) -> Certificate {
+pub fn wrapped(
+    (own, own_guarded): (u32, u32),
+    made: &Made,
+    certificate: &Certificate,
+) -> Certificate {
+    let unguarded = |at: u32| -> Option<(usize, Unknown)> {
+        made.guarded
+            .get(at.checked_sub(own_guarded)? as usize)
+            .copied()
+    };
     // The facts of products the certificate reads, in their order.
     let mut used: BTreeSet<u32> = BTreeSet::new();
     let mut todo = vec![certificate];
@@ -200,9 +314,10 @@ pub fn wrapped(own: u32, made: &[(FactRef, FactRef)], certificate: &Certificate)
         FactRef::Derived(at) => FactRef::Derived(at.saturating_add(shift)),
         other => other,
     };
-    let mut wrapped = mapped(certificate, &moved);
+    let mut wrapped = mapped(certificate, &moved, &unguarded);
     for at in used.iter().rev() {
         let (left, right) = made
+            .facts
             .get(*at as usize)
             .copied()
             .unwrap_or((FactRef::Problem(u32::MAX), FactRef::Problem(u32::MAX)));
@@ -225,7 +340,7 @@ fn for_each_ref(step: &Certificate, each: &mut impl FnMut(&FactRef)) {
             each(left);
             each(right);
         }
-        Certificate::Use { guard, .. } => each(guard),
+        Certificate::Use { guards, .. } => guards.iter().for_each(&mut *each),
         Certificate::Split { .. } | Certificate::SplitRational { .. } => {}
         Certificate::End(EndAt::Negative(at) | EndAt::NotPositive(at)) => each(at),
         Certificate::End(EndAt::Differ { up, down, .. }) => {
@@ -252,7 +367,11 @@ fn children(step: &Certificate) -> Vec<&Certificate> {
 
 /// `certificate` with every fact it names put through `map`. The tree is
 /// rebuilt from the bottom on a stack of its own.
-fn mapped(certificate: &Certificate, map: &dyn Fn(FactRef) -> FactRef) -> Certificate {
+fn mapped(
+    certificate: &Certificate,
+    map: &dyn Fn(FactRef) -> FactRef,
+    unguarded: &dyn Fn(u32) -> Option<(usize, Unknown)>,
+) -> Certificate {
     enum Job<'c> {
         Visit(&'c Certificate),
         Build(&'c Certificate),
@@ -297,10 +416,24 @@ fn mapped(certificate: &Certificate, map: &dyn Fn(FactRef) -> FactRef) -> Certif
                         right: map(*right),
                         then: next(),
                     },
-                    Certificate::Use { guarded, guard, .. } => Certificate::Use {
-                        guarded: *guarded,
-                        guard: map(*guard),
-                        then: next(),
+                    // A guarded fact of products is the product of one of its
+                    // guards, in hand, and an unknown at least zero.
+                    Certificate::Use {
+                        guarded, guards, ..
+                    } => match unguarded(*guarded) {
+                        Some((which, divisor)) => Certificate::Multiply {
+                            left: map(guards
+                                .get(which)
+                                .copied()
+                                .unwrap_or(FactRef::Problem(u32::MAX))),
+                            right: FactRef::NonNegative(divisor),
+                            then: next(),
+                        },
+                        None => Certificate::Use {
+                            guarded: *guarded,
+                            guards: guards.iter().map(|guard| map(*guard)).collect(),
+                            then: next(),
+                        },
                     },
                     Certificate::Split { term, at, .. } => {
                         let low = next();

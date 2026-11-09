@@ -4036,8 +4036,10 @@ fn facts_of<'r>(
         return Ok(());
     }
     let forced = ctx.force(ty)?;
-    if depth >= crate::hypotheses::MAX_FIELDS {
-        return Ok(());
+    // A tuple type nests as deep as it is written, so the walk ends; the
+    // checker's depth is the only bound.
+    if depth >= lus_term::error::MAX_DEPTH {
+        return Err(CoreError::TooDeep.into());
     }
     let names: Vec<Name> = match &forced {
         Value::TupleTy(closure, _) => ctx

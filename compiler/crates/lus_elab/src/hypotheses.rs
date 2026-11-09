@@ -217,13 +217,9 @@ pub(crate) fn quoted<'r>(ctx: &Ctx<'_, 'r>, at: Loc) -> Option<String> {
     Some(found.to_string())
 }
 
-/// How deep a record is looked into. A field of a field of a field is a path
-/// a program writes; deeper than that nothing real goes, and a type that
-/// holds itself at other indices would have no end.
-pub(crate) const MAX_FIELDS: u32 = 3;
-
-/// How many fields the look past [`MAX_FIELDS`] reads. It only says whether
-/// a fact could stand there, and past this count it says that one could.
+/// How many fields the look past a type that holds itself reads. It only
+/// says whether a fact could stand there, and past this count it says that
+/// one could.
 const MAX_BEYOND: u32 = 256;
 
 /// What a hole may read, and what a limit kept it from reading.
@@ -328,9 +324,10 @@ impl<'r> ScopeRead<'r> {
     ///   [`lus_core::eval::eval`] of each in the environment of the site, and
     ///   two quotes again to write them, so four quotes of whole values for
     ///   each hypothesis; one kept with its local costs two quotes;
-    /// - a record is read field by field down to `MAX_FIELDS` (3) deep, with one
-    ///   projection and one `eval` for each field, and past that depth
-    ///   `could_hold_a_fact` looks at up to `MAX_BEYOND` (256) more fields.
+    /// - a record is read field by field along each path until a record of a
+    ///   type former already on the path, with one projection and one `eval`
+    ///   for each field, and there `could_hold_a_fact` looks at up to
+    ///   `MAX_BEYOND` (256) more fields.
     ///
     /// The facts the checker states of a token are only gathered here; they are
     /// read when a goal asks, by [`ScopeRead::for_goal`]. Each local read, and
@@ -662,9 +659,12 @@ impl<'r> ScopeRead<'r> {
 
 /// Where a value that is gathered stands: how many fields deep, and, for a
 /// local itself, whether its type is a goal form and which local it is.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Root<'a, 'r> {
-    depth: u32,
+    /// The records the path went through, outermost first, each by its
+    /// type former and its type: a record of one of them met again holds
+    /// itself, and its fields are not read (`lang.md` 3.1).
+    formers: Vec<(TypeConId, Value<'r>)>,
     is: Option<bool>,
     local: Option<(usize, &'a Local<'r>, &'a crate::tokens::Defs)>,
 }
@@ -678,16 +678,16 @@ impl<'a, 'r> Root<'a, 'r> {
         defs: &'a crate::tokens::Defs,
     ) -> Root<'a, 'r> {
         Root {
-            depth: 0,
+            formers: Vec::new(),
             is: Some(is),
             local: Some((at, local, defs)),
         }
     }
 
-    /// A field, `depth` fields deep.
-    fn field(depth: u32) -> Root<'a, 'r> {
+    /// A field, under the records of these type formers.
+    fn field(formers: Vec<(TypeConId, Value<'r>)>) -> Root<'a, 'r> {
         Root {
-            depth,
+            formers,
             is: None,
             local: None,
         }
@@ -834,7 +834,7 @@ fn facts_of_a_statement<'r>(
             out,
             (term, &field_value, &field_ty),
             text,
-            Root::field(0),
+            Root::field(Vec::new()),
         );
     }
 }
@@ -932,7 +932,11 @@ fn gather_into<'r>(
     root: Root<'_, 'r>,
     kept: &mut Option<Collected<'r>>,
 ) {
-    let Root { depth, is, local } = root;
+    let Root {
+        mut formers,
+        is,
+        local,
+    } = root;
     let (term, value, ty) = at;
     if is.unwrap_or_else(|| decides_a_hole(ctx.cx(), ty, 0).is_some()) {
         // A proof holds no field a hole would read, so this is the leaf.
@@ -967,16 +971,36 @@ fn gather_into<'r>(
     let Ok(Some(fields)) = fields_of(ctx, &forced, value) else {
         return;
     };
-    if depth >= MAX_FIELDS {
-        let mut left = MAX_BEYOND;
-        let mut path = Vec::new();
-        if let Value::TypeCon(id, ..) = &forced {
-            path.push(*id);
+    // At the very type of a record on the path, its fields say again what
+    // that record's fields said: nothing is cut. A record met again under
+    // itself at other indices is read on, up to `MAX_SELF` times, since
+    // indices that never come back would make the path endless: past that
+    // its fields are not read, and a note says so where a fact could stand
+    // there.
+    let record = match &forced {
+        Value::TypeCon(id, ..) => Some(*id),
+        _ => None,
+    };
+    let mut met = 0;
+    if let Some(id) = record {
+        for (former, ty) in &formers {
+            if *former != id {
+                continue;
+            }
+            met += 1;
+            if crate::call::converts_as_is(ctx, ty, &forced).unwrap_or(false) {
+                return;
+            }
         }
+    }
+    if met >= crate::path::MAX_SELF {
+        let mut left = MAX_BEYOND;
+        let mut path: Vec<TypeConId> = formers.iter().map(|(former, _)| *former).collect();
         if could_hold_a_fact(ctx, site, (term, value), fields, &mut path, &mut left) {
             let said = format!(
-                "the fields of `{text}` were not read: a path is read \
-                 {MAX_FIELDS} fields deep"
+                "the fields of `{text}` were not read: its type former is met \
+                 {} times on the path, at other indices",
+                crate::path::MAX_SELF
             );
             if let Some((_, notes)) = kept.as_mut() {
                 notes.push(said.clone());
@@ -985,6 +1009,7 @@ fn gather_into<'r>(
         }
         return;
     }
+    formers.extend(record.map(|id| (id, forced)));
     for field in fields {
         let Some((term, field_ty)) = field_place(ctx, site, term, value, &field) else {
             continue;
@@ -999,13 +1024,13 @@ fn gather_into<'r>(
             out,
             (term, &field_value, &field_ty),
             format!("{text}.{name}"),
-            Root::field(depth.saturating_add(1)),
+            Root::field(formers.clone()),
             kept,
         );
     }
 }
 
-/// Whether one of the fields of a value that [`MAX_FIELDS`] cut off could
+/// Whether one of the fields of a record that holds itself on the path could
 /// hold a hypothesis: a field of a goal form, or a record whose fields
 /// could. Only then did the limit keep anything from the hole (`lang.md`
 /// 3.1). A record met again under itself, at whatever indices, could hold

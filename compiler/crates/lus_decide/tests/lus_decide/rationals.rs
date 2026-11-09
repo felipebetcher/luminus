@@ -296,14 +296,14 @@ fn a_truncated_sub_beside_a_part_is_still_read() {
         rational: BTreeSet::from([Unknown(3)]),
         guarded: vec![
             Guarded {
-                guard: lin(0, &[(0, 1), (1, -1)]),
+                guards: vec![lin(0, &[(0, 1), (1, -1)])],
                 then: vec![
                     lin(0, &[(2, 1), (0, -1), (1, 1)]),
                     lin(0, &[(2, -1), (0, 1), (1, -1)]),
                 ],
             },
             Guarded {
-                guard: lin(-1, &[(0, -1), (1, 1)]),
+                guards: vec![lin(-1, &[(0, -1), (1, 1)])],
                 then: vec![lin(0, &[(2, -1)])],
             },
         ],
@@ -350,7 +350,7 @@ fn a_strict_fact_over_integers_and_a_guard_over_a_part_are_refused() {
     assert!(matches!(decide(&problem, &[]), Decision::Fault(_)));
     let mut problem = both_sorts();
     problem.guarded.push(Guarded {
-        guard: lin(0, &[(1, 1)]),
+        guards: vec![lin(0, &[(1, 1)])],
         then: Vec::new(),
     });
     assert!(matches!(decide(&problem, &[]), Decision::Fault(_)));

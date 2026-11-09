@@ -32,6 +32,13 @@ use crate::opened;
 /// stops far below this, so nothing real reaches it.
 pub(crate) const MAX_PATH: u32 = 512;
 
+/// How many records of one declared type former a walk down the fields of a
+/// value goes through, at other indices, before it stops. A type that holds
+/// itself at indices that never come back would make the walk endless, and
+/// each record met is compared with those of its former above it, so the
+/// count also bounds that comparison (`lang.md` 3.1 and 4.6).
+pub(crate) const MAX_SELF: usize = 64;
+
 /// The field a path reaches: its number, its name and its type.
 #[derive(Clone)]
 pub struct Field<'r> {

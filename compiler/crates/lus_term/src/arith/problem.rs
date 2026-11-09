@@ -61,13 +61,16 @@ pub struct Problem {
     pub strict: BTreeSet<u32>,
     /// Each one means `linear != 0`.
     pub differ: Vec<Linear>,
-    /// Each one means: when `guard >= 0`, then every `then >= 0`. A guarded
+    /// Each one means: when every `guard >= 0`, then every `then >= 0`. A guarded
     /// fact is how a truncated `truncated_difference` is read, so it is over integers only.
     pub guarded: Vec<Guarded>,
     /// The unknowns that are products of others: each is the product of its
     /// factors, which are no products, of one sort (`lang.md` 3.1). A step
     /// that multiplies two facts names the product of two unknowns by it.
     pub products: Vec<Product>,
+    /// The pairs of unknowns of the integer sort that are one integer of
+    /// either sign, `u - v`. The facts of products read them; no step does.
+    pub signed: Vec<(Unknown, Unknown)>,
 }
 
 /// An unknown that is a product of unknowns.
@@ -82,8 +85,8 @@ pub struct Product {
 /// Facts that hold only when a guard does.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Guarded {
-    /// The guard, which means `guard >= 0`.
-    pub guard: Linear,
+    /// The guards, each meaning `guard >= 0`: one or more.
+    pub guards: Vec<Linear>,
     /// What holds under the guard, each meaning `linear >= 0`.
     pub then: Vec<Linear>,
 }
@@ -190,7 +193,9 @@ impl Problem {
         }
         for (index, guarded) in self.guarded.iter().enumerate() {
             let index = at(index);
-            fits_at(&guarded.guard, self.unknowns, Place::Guard(index))?;
+            for guard in &guarded.guards {
+                fits_at(guard, self.unknowns, Place::Guard(index))?;
+            }
             for (then, fact) in guarded.then.iter().enumerate() {
                 let place = Place::Then {
                     guarded: index,
@@ -216,7 +221,11 @@ impl Problem {
         }
         for (index, guarded) in self.guarded.iter().enumerate() {
             let index = at(index);
-            if self.names(&guarded.guard, Sort::Rational) {
+            if guarded
+                .guards
+                .iter()
+                .any(|guard| self.names(guard, Sort::Rational))
+            {
                 return Err(Place::Guard(index));
             }
             for (then, fact) in guarded.then.iter().enumerate() {
@@ -329,7 +338,7 @@ impl Problem {
                     .is_some_and(|value| !value.is_zero())
             })
             && self.guarded.iter().all(|guarded| {
-                !at_least_zero(&guarded.guard) || guarded.then.iter().all(at_least_zero)
+                !guarded.guards.iter().all(at_least_zero) || guarded.then.iter().all(at_least_zero)
             })
     }
 }
@@ -374,9 +383,10 @@ lus_image::image_struct!(Problem {
     strict,
     differ,
     guarded,
-    products
+    products,
+    signed
 });
-lus_image::image_struct!(Guarded { guard, then });
+lus_image::image_struct!(Guarded { guards, then });
 lus_image::image_struct!(Product { unknown, factors });
 
 #[cfg(test)]
@@ -397,7 +407,7 @@ mod tests {
         let problem = Problem {
             unknowns: 1,
             guarded: vec![Guarded {
-                guard: Linear::unknown(Unknown(0)),
+                guards: vec![Linear::unknown(Unknown(0))],
                 then: vec![Linear::constant(int(0)), Linear::unknown(Unknown(9))],
             }],
             ..Problem::new()
@@ -477,7 +487,7 @@ mod tests {
             unknowns: 1,
             rational: BTreeSet::from([Unknown(0)]),
             guarded: vec![Guarded {
-                guard: Linear::constant(int(0)),
+                guards: vec![Linear::constant(int(0))],
                 then: vec![Linear::unknown(Unknown(0))],
             }],
             ..Problem::new()

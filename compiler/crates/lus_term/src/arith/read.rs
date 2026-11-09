@@ -42,6 +42,8 @@ pub enum Sort {
     Integer,
     /// `Part`: an unknown of the rational sort, above zero.
     Part,
+    /// `Rational`: an unknown of the rational sort, of either sign.
+    Rational,
 }
 
 /// One entry of the table of atoms.
@@ -114,6 +116,10 @@ pub enum Made {
     /// this number is the `integer_total_quotient` of the same `x` by a
     /// literal at the same distance from zero.
     TowardsRemainder(u32),
+    /// `integer_minimum(x, y)`: an integer, two guarded facts.
+    IntMinimum,
+    /// `integer_maximum(x, y)`: an integer, two guarded facts.
+    IntMaximum,
 }
 
 /// Where the facts of one source come from, and what it reads as.
@@ -208,7 +214,7 @@ lus_image::image_struct!(Refutation {
     sources,
     certificate
 });
-lus_image::image_enum!(Sort { 0 = Natural, 1 = Integer, 2 = Part });
+lus_image::image_enum!(Sort { 0 = Natural, 1 = Integer, 2 = Part, 3 = Rational });
 lus_image::image_enum!(Atom { 0 = Term { term, sort }, 1 = Made { rule, args, proof }, 2 = Product(a0) });
-lus_image::image_enum!(Made { 0 = Difference, 1 = Truncated, 2 = Half, 3 = Minimum, 4 = Maximum, 5 = Quotient, 6 = Remainder(a0), 7 = Floored, 8 = Modulo(a0), 9 = Towards, 10 = TowardsRemainder(a0), 11 = Depth });
+lus_image::image_enum!(Made { 0 = Difference, 1 = Truncated, 2 = Half, 3 = Minimum, 4 = Maximum, 5 = Quotient, 6 = Remainder(a0), 7 = Floored, 8 = Modulo(a0), 9 = Towards, 10 = TowardsRemainder(a0), 11 = Depth, 12 = IntMinimum, 13 = IntMaximum });
 lus_image::image_enum!(Source { 0 = Hypothesis { at, read }, 1 = Guarded { at, guards, result }, 2 = Goal { read }, 3 = Defines { atom } });

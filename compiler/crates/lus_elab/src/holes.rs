@@ -1839,9 +1839,18 @@ impl<'r> Decide<'_, 'r> {
             // decided by that hypothesis before the closure reads anything
             // (`lang.md` 3.1).
             Some(Shape::Equality { ty, left, right }) => {
-                match self.by_double_negation(cx, levels, scope, parts)? {
+                let made = match self.by_double_negation(cx, levels, scope, parts)? {
                     Some(term) => Ok(under_the_binders(cx, levels, scope, parts, term)?),
                     None => self.equality_hole(cx, levels, scope, (&ty, &left, &right), parts)?,
+                };
+                // An equation of rationals that congruence does not prove is
+                // one of 3.1 too (`lang.md` 3.1): its error is that one's.
+                let builtins = *cx.signature().builtins();
+                match made {
+                    Err(_) if lus_core::arith::translate::is_rational(cx, &builtins, &ty)? => {
+                        self.arithmetic_goal(cx, levels, scope, closed, parts)?
+                    }
+                    made => made,
                 }
             }
             Some(Shape::Float { .. }) => match self.float_hole(cx, levels, scope, parts)? {
@@ -6135,10 +6144,17 @@ impl<'r> Decide<'_, 'r> {
             let parameter = at.checked_sub(held)?;
             scope.facts.get(scope.held.checked_add(parameter)?)
         };
-        // The report reads every fact that names no hypothesis, those that
-        // say what a head means included, so it names more than the goal's
-        // component.
-        let goal: Vec<u32> = unnamed_facts(translated);
+        // The report reads every fact that names no hypothesis of the scope,
+        // so it names more than the goal's component: those of the negated
+        // goal, those that say what a head means, and those of a hypothesis
+        // the reading made, the bound of an integer it read.
+        let goal: Vec<u32> = translated
+            .facts
+            .iter()
+            .enumerate()
+            .filter(|(_, from)| from.is_none_or(|from| fact_of(from).is_none()))
+            .filter_map(|(at, _)| u32::try_from(at).ok())
+            .collect();
         let mut wanted: Vec<lus_term::arith::linear::Unknown> = Vec::new();
         for at in &goal {
             let Some(fact) = translated.problem.facts.get(*at as usize) else {
@@ -6948,18 +6964,6 @@ fn refining_env<'r>(cx: &Cx<'r>, depth: Lvl) -> Env<'r> {
         env = env.push(cx.region(), value);
     }
     env
-}
-
-/// The facts of a problem that name no hypothesis: those the negated goal
-/// left, and those that say what an interpreted head means.
-fn unnamed_facts<'r>(translated: &Translated<'r>) -> Vec<u32> {
-    translated
-        .facts
-        .iter()
-        .enumerate()
-        .filter(|(_, from)| from.is_none())
-        .filter_map(|(at, _)| u32::try_from(at).ok())
-        .collect()
 }
 
 /// The first `depth` binders of the scope of a goal as the typing pass reads
@@ -10689,7 +10693,17 @@ fn entry_applied<'r>(
 
 /// The `match` with no branch on a proof of `Empty`, at the type `stated`:
 /// the proof of any goal under a contradiction (`lang.md` 3.2).
-fn no_branch<'r>(
+///
+/// # Cost
+///
+/// One [`quote`] of `stated` for the motive, and one `match` added to the
+/// store.
+///
+/// # Called by
+///
+/// [`Decide::equality_reading`], [`Decide::by_a_contradiction`],
+/// [`Decide::split`], `crate::literal::never_reached`.
+pub(crate) fn no_branch<'r>(
     cx: &mut Cx<'r>,
     depth: Lvl,
     scrutinee: TermId,

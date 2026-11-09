@@ -5263,8 +5263,11 @@ functions read a rational as a fraction in lowest terms, the numerator
 | `rational_inverse(x)`, `rational_quotient(x, y)` | `1 / x` and `x / y`; both are `0` where the divisor is zero, as `natural_total_quotient` is |
 | `RationalLessOrEqual(x, y)`, `RationalLess(x, y)` | the orders, of class `ghost`, by cross products over `Integer` |
 
-A hole does not decide an equation or an order between rationals: 3.1 has no
-sort for them. A proof names the laws of `rationals.lus`: `rational_fraction` reads
+A hole decides an order between rationals, and an equation that
+congruence (3.2) does not prove, by 3.1, in its rational sort: what is
+linear in the rationals, their sums, differences, negations and products
+by a literal (section 3.1). What is outside it is proved by the laws of
+`rationals.lus`: `rational_fraction` reads
 only the ratio of its two numbers (`equal_cross_products_give_equal_fractions`, `rational_fraction_ignores_common_factor`),
 each function and order reads a fraction as the rational it is
 (`rational_sum_of_fractions_is_cross_sum`, `rational_product_of_fractions_multiplies_parts`, `cross_less_or_equal_gives_fraction_less_or_equal` and its converse),
@@ -5547,7 +5550,8 @@ program, in the order they are declared. Everything else of this section is an
 
 A decimal literal is typed by the expected type: `Natural`, `Integer`, an integer type
 whose sign and width are closed, a float type, or a `Part` (below). A literal that does not
-fit its integer type is an error (LUS2015). No integer type is the default:
+fit its integer type is an error (LUS2015), except where no value reaches
+(below). No integer type is the default:
 in code that runs, a literal that nothing gives a type is LUS2002, "cannot
 infer", since the width matters there. A literal whose type is an unknown
 where it stands waits for the end of its definition, as any unknown does
@@ -5570,6 +5574,13 @@ key: it stands as a `match` on the key, which each copy decides, so each copy
 holds one immediate. It has to fit each integer type the keys can give, or it
 is LUS2015 at the first it does not fit: `0` fits `FixedInteger(sign, width)`, and
 `300` does not fit `FixedInteger(.Unsigned, width)`, since `width` can be `.Bits8`.
+
+A literal that does not fit its integer type where the hypotheses in scope
+refute themselves is never reached, and is no error: it stands as the
+`match` with no branch on a proof of `Empty` from them (section 3). So with
+`fits: 300 < power_of_two(bits(width))` in scope, `300` at
+`FixedInteger(.Unsigned, width)` checks: the copy at `.Bits8` holds `300 <
+256`, and the others hold the immediate.
 
 `-` right before a number, where an operand starts, is part of the literal:
 `-1`. A negative literal is an `Integer` or a value of a signed type. Where an
@@ -5900,7 +5911,7 @@ kept in binary too. Its functions are definitions of the prelude:
 | `integer_sum(x, y)`, `integer_difference(x, y)`, `integer_product(x, y)` | the sum, the difference, which is not truncated, and the product |
 | `integer_total_quotient(x, y)`, `integer_total_remainder(x, y)` | the quotient rounded towards zero, and the remainder that goes with it, which has the sign of `x`: what the division of the machine gives |
 | `floored_quotient(x, m)`, `modulo(x, m)` | with `m: Natural`, the quotient rounded down, an `Integer`, and the remainder that goes with it, a `Natural` that is never below zero: `-1` and `m` give `-1` and `m - 1`. They say what a shift right of a signed integer gives, and what its bits are |
-| `integer_minimum(x, y)`, `integer_maximum(x, y)` | the lesser and the greater. Each takes its two arguments apart, so where one is not closed it is an atom of 3.1 |
+| `integer_minimum(x, y)`, `integer_maximum(x, y)` | the lesser and the greater. 3.1 reads each where its call stands, as it reads `natural_minimum` and `natural_maximum` |
 | `IntegerLessOrEqual(x, y)`, `IntegerLess(x, y)` | the orders, of class `ghost` |
 
 The names the checker treats specially are the definitions of `prelude.lus`,
@@ -7494,7 +7505,7 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   (section 2.11): `natural_operation(.Sum, a, b)` is `natural_sum(a, b)`. Any other term of type
   `Natural` is read through its definition where conversion reduces it, and is
   an atom where it is stuck (below): `natural(count)`, `length(items)`, a `match` that waits on a
-  scrutinee that is no constructor, a `natural_total_quotient` or a `natural_total_remainder` by a term that is not a literal, a `natural_operation`
+  scrutinee that is no constructor, a `natural_operation`
   whose `operation` is not closed, a `bitwise`. `Integer` is read as `Natural` is, and its
   terms may be below zero: its literals, the negative ones included,
   `.NonNegative(n)`, `.Negative(p)`, `signed_difference`, `integer_negation`, `integer_sum` and `integer_difference`,
@@ -7511,11 +7522,10 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   and `modulo` round down (section 2.11). Each pair is read through one
   quotient (below): `integer_total_quotient(x, k)` and `integer_total_remainder(x, k)` by a literal `k` that
   is not zero, `floored_quotient(x, m)` and `modulo(x, m)` by a literal `m` above
-  zero. By zero, `integer_total_quotient(x, 0)` is `0` and `x` is not read, `integer_total_remainder(x, 0)`
-  is the term of `x`, and `floored_quotient(x, 0)` and `modulo(x, 0)` have no
-  rule: they are read through their definition where `x` is a constructor,
-  and are atoms where it is not, the first of type `Integer` and the second of
-  type `Natural`. `integer_operation(operation, x, y)` at a
+  zero. By zero each is a quotient made with the values the prelude gives
+  there: `integer_total_quotient(x, 0)` is `0` and `integer_total_remainder(x, 0)` is `x`;
+  `floored_quotient(x, 0)` is `0` where `x` is at or above zero and `-1` where it is
+  below, and `modulo(x, 0)` is `x` and `0` there, two guarded facts each. `integer_operation(operation, x, y)` at a
   closed `operation` is read as the function `operation` names, as `natural_operation` is. Any
   other term of type `Integer` is read the same way, an atom where it is stuck,
   and an atom of type
@@ -7544,7 +7554,17 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   their product (below, "Products"). Any other term of type `Part` is read
   through its definition where conversion reduces it, as a term of type
   `Natural` is, and is an atom where it is stuck, as the part of a token that
-  differs by case is (section 4.6). A fact over parts is
+  differs by case is (section 4.6). Of `Rational`, `.Zero` is `0`,
+  `.Positive(p)` is the term of the part `p` and `.Negative(p)` minus it, and
+  `rational_sum`, `rational_difference`, `rational_negation` and
+  `rational_product` are interpreted where their call stands, a product of
+  two terms that are not literals as a product (below, "Products"). Any
+  other term of type `Rational` is read through its definition where
+  conversion reduces it, and is an atom where it is stuck: an unknown of
+  the rational sort of either sign, with no fact of its own.
+  `RationalLessOrEqual(x, y)` and `RationalLess(x, y)` are goal forms, read at their call, the
+  second strict, and an `Equal` at `Rational` is one where congruence does not
+  prove it (section 3.2). A fact over parts is
   multiplied by the least common multiple of its denominators before it is
   stated (below).
 
@@ -7594,11 +7614,15 @@ sort, stands for a rational, and a `Part` is one that is above zero.
 
   Every hypothesis in scope is read, however many there are: a hole sets
   no bound on them. The compiler has two limits here, limits of the
-  compiler and not of the language. It reads the fields of a record at most
-  three deep, since a type may hold itself at other indices and a path into
-  it would have no end. That limit bites where a field it did not read is
-  of a goal form, or is a record whose fields could be, at any depth: a
-  record met again inside itself counts as one that could. And it reads no
+  compiler and not of the language. It reads the fields of records along a
+  path as deep as they go. At a record of the same type as one the path
+  went through, its fields say again what the earlier one's said: the path
+  stops there, and nothing is cut. At other indices it goes on, through at
+  most 64 records of one type former, since a type that holds itself at
+  indices that never come back would make the path endless: that is the
+  limit, and it bites where a field of the record it stopped at is of a
+  goal form, or is a record whose fields could be, at any depth. And it
+  reads no
   value that computes deeper than the checker goes (LUS9002): the closure
   of 3.2 leaves such a value out, and the reading modulo evaluation
   (below) does not make such a call equal to a value. A limit never answers
@@ -7759,7 +7783,9 @@ component of the negated goal has no solution, or when another component
 has none, since hypotheses that contradict each other prove anything.
 `half(n)` costs one unknown `h` with `2h <= n
 <= 2h + 1`, and no case. `natural_minimum(a, b)` and `natural_maximum(a, b)`
-are each read where their call stands, as one unknown `m`: `a` is read, then
+are each read where their call stands, as one unknown `m`, and so are
+`integer_minimum(x, y)` and `integer_maximum(x, y)`, as one integer of either
+sign: `a` is read, then
 `b`, then `m` is named, with two guarded facts. For the smaller, `m` is `a`
 where `b - a >= 0` and `b` where `a - b - 1 >= 0`; for the larger, `m` is `a`
 where `a - b >= 0` and `b` where `b - a - 1 >= 0`. A call whose two arguments
@@ -7829,23 +7855,26 @@ only, and exists in both sorts. `Not(Equal(a, b))` is the difference `a - b`, ov
 `Natural`, over `Integer` and over `Part`. A difference over parts is brought to whole
 coefficients as a fact is.
 
-A guarded fact is a guard `g` and a list of terms, and means: when `g >= 0`,
-every term of the list is at least zero. It exists over integers only: no term
+A guarded fact is a list of guards, one or more, and a list of terms, and
+means: when every guard `g` is `g >= 0`, every term of the list is at least
+zero. It exists over integers only: no term
 of it names an unknown of the rational sort. A truncated `truncated_difference(a, b)` is an
 unknown `d` with two guarded facts, `d = a - b` when `a >= b` and `d = 0` when
 `a < b`.
 
-A hypothesis of function type, `function (g: G) -> R`, is a guarded fact
-when all of this holds:
+A hypothesis of function type, `function (g1: G1, .., gk: Gk) -> R`, is a
+guarded fact when all of this holds:
 
-- it has exactly one parameter;
-- `G` is `NaturalLess(a, b)` or `NaturalLessOrEqual(a, b)` over `Natural`, or `IntegerLess` or `IntegerLessOrEqual` over
-  `Integer`;
+- it has one parameter or more;
+- each `G` is `NaturalLess(a, b)`, `NaturalLessOrEqual(a, b)` or `Equal(a, b)` over `Natural`, or
+  `IntegerLess`, `IntegerLessOrEqual` or `Equal` over `Integer`, and says nothing of a
+  parameter;
 - `R` is `NaturalLess`, `NaturalLessOrEqual` or `Equal` over `Natural` or over `Integer`, and says nothing of
-  `g`.
+  a parameter.
 
-The guard is `G` said as "at least zero": `b - a - 1` for `NaturalLess(a, b)` and
-`b - a` for `NaturalLessOrEqual(a, b)`. The terms are the facts of `R`, none strict, as a
+The guards are the facts of the `G`s, in their order, each said as "at least
+zero": `b - a - 1` for `NaturalLess(a, b)`, `b - a` for `NaturalLessOrEqual(a, b)`, and `a - b`
+then `b - a` for `Equal(a, b)`. The terms are the facts of `R`, none strict, as a
 hypothesis `R` would state them: `d - c` for `NaturalLessOrEqual(c, d)`, `d - c - 1` for
 `NaturalLess(c, d)`, and `c - d` then `d - c` for `Equal(c, d)`. Nothing of `Part` is
 read so: a guarded fact names no unknown of the rational sort. A function
@@ -7880,6 +7909,12 @@ once: a quotient that is met again is the same unknown and states nothing.
   >= 0` and `k*q - a + k - 1 >= 0`. The term of `div(a, k)` is `q`, and the
   term of `natural_total_remainder(a, k)` is `a - k*q`. A `natural_total_quotient` and a `natural_total_remainder` of the same `a` by the
   same `k` share one `q`.
+- `natural_total_quotient(a, n)` by a term `n` that is not a literal is one unknown `q`
+  with the product `n*q` (below, "Products"), and two guarded facts: under
+  the guard `n - 1`, `a - n*q >= 0` and `n*q - a + n - 1 >= 0`; under the
+  guard `-n`, `-q >= 0`, which is the prelude's `0` at a divisor of zero. The
+  term of `natural_total_remainder(a, n)` is `a - n*q`, which is `a` at a divisor of zero,
+  as the prelude says. The two share one `q`, as by a literal.
 - `floored_quotient(x, m)`, with `m` above zero, is two unknowns `u` and `v`, made as
   those of an atom of type `Integer` are, and `q` is `u - v`. It has the same two
   facts, `x - m*q >= 0` and `m*q - x + m - 1 >= 0`. The term of `floored_quotient(x,
@@ -7920,11 +7955,20 @@ it states a fixed set of facts and decides again, once:
 - each fact that names a product or a factor of it, times each proper
   divisor of that product: one of its factors, or the product of some of
   them;
+- under the guards of each guarded fact, each of those guards that names a
+  product or a factor of it, times each such divisor: the guard is a fact
+  wherever the guarded fact is used;
 - for each product of two unknowns `x * y`, each bound of `x` times each bound
   of `y`: a bound is a fact that names one unknown, and the `x >= 0` it
-  carries.
+  carries;
+- for each two integers of either sign that a product joins, `u - v` and
+  `u' - v'`, each bound of one times each bound of the other: a bound of
+  such an integer is a fact that names its two unknowns and no other, since
+  neither has an `x >= 0` of its own.
 
-Each is the product of two facts that are at least zero, so it holds. A
+Each is the product of two facts that are at least zero, so it holds. The
+round looks first for a refutation over the rationals, one sum of the facts
+with whole multipliers, and then searches over the integers. A
 product of unknowns that this makes and the problem does not have is an
 unknown of its own, the product of its factors. The
 set is read off the problem and not off the values the procedure met, so

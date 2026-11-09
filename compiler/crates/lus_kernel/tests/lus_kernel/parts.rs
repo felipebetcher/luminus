@@ -409,11 +409,11 @@ fn tampered(certificate: &Certificate) -> Certificate {
         },
         Certificate::Use {
             guarded,
-            guard,
+            guards,
             then,
         } => Certificate::Use {
             guarded: *guarded,
-            guard: *guard,
+            guards: guards.clone(),
             then: Box::new(tampered(then)),
         },
         Certificate::End(EndAt::Negative(fact)) => Certificate::End(EndAt::Negative(next(fact))),
@@ -481,6 +481,7 @@ fn two_halves_are_the_whole() {
             differ: vec![linear(0, &[])],
             guarded: Vec::new(),
             products: Vec::new(),
+            signed: Vec::new(),
         }
     );
 }

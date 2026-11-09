@@ -97,6 +97,16 @@ struct Heads {
     part_sum: Option<GlobalId>,
     part_half: Option<GlobalId>,
     part_product: Option<GlobalId>,
+    rational: Option<TypeConId>,
+    rational_zero: Option<CtorId>,
+    rational_positive: Option<CtorId>,
+    rational_negative: Option<CtorId>,
+    rational_sum: Option<GlobalId>,
+    rational_difference: Option<GlobalId>,
+    rational_negation: Option<GlobalId>,
+    rational_product: Option<GlobalId>,
+    rational_less_or_equal: Option<GlobalId>,
+    rational_less: Option<GlobalId>,
 }
 
 impl Heads {
@@ -130,6 +140,16 @@ impl Heads {
             part_sum: builtins.global(Known::MemoryPartSum),
             part_half: builtins.global(Known::MemoryPartHalf),
             part_product: builtins.global(Known::MemoryPartProduct),
+            rational: builtins.type_con(Known::RationalsRational),
+            rational_zero: builtins.ctor(Known::RationalsRationalZero),
+            rational_positive: builtins.ctor(Known::RationalsRationalPositive),
+            rational_negative: builtins.ctor(Known::RationalsRationalNegative),
+            rational_sum: builtins.global(Known::RationalsRationalSum),
+            rational_difference: builtins.global(Known::RationalsRationalDifference),
+            rational_negation: builtins.global(Known::RationalsRationalNegation),
+            rational_product: builtins.global(Known::RationalsRationalProduct),
+            rational_less_or_equal: builtins.global(Known::RationalsRationalLessOrEqual),
+            rational_less: builtins.global(Known::RationalsRationalLess),
         }
     }
 }
@@ -154,6 +174,8 @@ pub fn made_head(builtins: &Builtins, rule: Made) -> Option<GlobalId> {
         Made::Towards => Known::PreludeIntegerTotalQuotient,
         Made::TowardsRemainder(_) => Known::PreludeIntegerTotalRemainder,
         Made::Depth => Known::PreludeDepth,
+        Made::IntMinimum => Known::PreludeIntegerMinimum,
+        Made::IntMaximum => Known::PreludeIntegerMaximum,
     })
 }
 
@@ -171,7 +193,9 @@ pub fn made_sorts(rule: Made) -> (Sort, &'static [Sort]) {
         Made::Half => (Natural, &[Natural]),
         Made::Floored => (Integer, &[Integer, Natural]),
         Made::Modulo(_) => (Natural, &[Integer, Natural]),
-        Made::Towards | Made::TowardsRemainder(_) => (Integer, &[Integer, Integer]),
+        Made::Towards | Made::TowardsRemainder(_) | Made::IntMinimum | Made::IntMaximum => {
+            (Integer, &[Integer, Integer])
+        }
         // The arguments of a depth are as many as its bounds, and one more.
         Made::Depth => (Natural, &[Natural]),
     }
@@ -350,6 +374,7 @@ impl Table {
                 Sort::Natural => (1, Some(Sort::Natural), false),
                 Sort::Integer => (2, Some(Sort::Integer), false),
                 Sort::Part => (1, Some(Sort::Part), true),
+                Sort::Rational => (1, Some(Sort::Rational), true),
             },
             Atom::Made { rule, .. } => match made_sorts(*rule).0 {
                 Sort::Integer => (2, Some(Sort::Integer), false),
@@ -441,7 +466,7 @@ impl Table {
         let first = Unknown(*self.first.get(at)?);
         Some(match sort {
             Sort::Integer => Poly::unknown(first).minus(&Poly::unknown(Unknown(first.0 + 1))),
-            Sort::Natural | Sort::Part => Poly::unknown(first),
+            Sort::Natural | Sort::Part | Sort::Rational => Poly::unknown(first),
         })
     }
 
@@ -565,6 +590,9 @@ impl<'a, S: Terms> Reader<'a, S> {
                         (Sort::Natural, Term::Ctor(id, _)) if Some(id) == h.zero => {
                             done.push(Poly::default());
                         }
+                        (Sort::Rational, Term::Ctor(id, _)) if Some(id) == h.rational_zero => {
+                            done.push(Poly::default());
+                        }
                         (Sort::Part, _) if self.part_literal(term).is_some() => {
                             done.push(Poly::constant(self.part_literal(term)?));
                         }
@@ -636,6 +664,36 @@ impl<'a, S: Terms> Reader<'a, S> {
                                     jobs.push(Job::Product);
                                     jobs.push(Job::Read(*q, Sort::Part));
                                     jobs.push(Job::Read(*p, Sort::Part));
+                                }
+                                (Sort::Rational, []) if ctor_is(h.rational_zero) => {
+                                    done.push(Poly::default());
+                                }
+                                (Sort::Rational, [p]) if ctor_is(h.rational_positive) => {
+                                    jobs.push(Job::Read(*p, Sort::Part));
+                                }
+                                (Sort::Rational, [p]) if ctor_is(h.rational_negative) => {
+                                    jobs.push(Job::Scale(minus_one()));
+                                    jobs.push(Job::Read(*p, Sort::Part));
+                                }
+                                (Sort::Rational, [x, y]) if is(h.rational_sum) => {
+                                    jobs.push(Job::Add);
+                                    jobs.push(Job::Read(*y, Sort::Rational));
+                                    jobs.push(Job::Read(*x, Sort::Rational));
+                                }
+                                (Sort::Rational, [x, y]) if is(h.rational_difference) => {
+                                    jobs.push(Job::Add);
+                                    jobs.push(Job::Scale(minus_one()));
+                                    jobs.push(Job::Read(*y, Sort::Rational));
+                                    jobs.push(Job::Read(*x, Sort::Rational));
+                                }
+                                (Sort::Rational, [x]) if is(h.rational_negation) => {
+                                    jobs.push(Job::Scale(minus_one()));
+                                    jobs.push(Job::Read(*x, Sort::Rational));
+                                }
+                                (Sort::Rational, [x, y]) if is(h.rational_product) => {
+                                    jobs.push(Job::Product);
+                                    jobs.push(Job::Read(*y, Sort::Rational));
+                                    jobs.push(Job::Read(*x, Sort::Rational));
                                 }
                                 _ => return None,
                             }
@@ -742,6 +800,8 @@ impl<'a, S: Terms> Reader<'a, S> {
                     (h.integer_less, Sort::Integer, true),
                     (h.part_less_or_equal, Sort::Part, false),
                     (h.part_less, Sort::Part, true),
+                    (h.rational_less_or_equal, Sort::Rational, false),
+                    (h.rational_less, Sort::Rational, true),
                 ];
                 let (_, sort, less) = order.into_iter().find(|(want, ..)| *want == Some(id))?;
                 let a = self.number(*a, sort, atoms)?;
@@ -749,10 +809,11 @@ impl<'a, S: Terms> Reader<'a, S> {
                 Some(vec![match (sort, less, negated) {
                     // Over whole numbers `a < b` is `b - a - 1 >= 0`, and not
                     // `a <= b` is `a - b - 1 >= 0`.
-                    (Sort::Part, false, false) => fact(b.minus(&a)),
-                    (Sort::Part, false, true) => strict(a.minus(&b)),
-                    (Sort::Part, true, false) => strict(b.minus(&a)),
-                    (Sort::Part, true, true) => fact(a.minus(&b)),
+                    // Over rationals `a < b` is strict.
+                    (Sort::Part | Sort::Rational, false, false) => fact(b.minus(&a)),
+                    (Sort::Part | Sort::Rational, false, true) => strict(a.minus(&b)),
+                    (Sort::Part | Sort::Rational, true, false) => strict(b.minus(&a)),
+                    (Sort::Part | Sort::Rational, true, true) => fact(a.minus(&b)),
                     (_, false, false) => fact(b.minus(&a)),
                     (_, false, true) => fact(a.minus(&b).shifted(-1)),
                     (_, true, false) => fact(b.minus(&a).shifted(-1)),
@@ -772,6 +833,8 @@ impl<'a, S: Terms> Reader<'a, S> {
                     Sort::Integer
                 } else if Some(of) == h.part {
                     Sort::Part
+                } else if Some(of) == h.rational {
+                    Sort::Rational
                 } else {
                     return None;
                 };
@@ -802,21 +865,23 @@ impl<'a, S: Terms> Reader<'a, S> {
             Source::Hypothesis { read, .. } => self.proposition(*read, false, all),
             Source::Goal { read } => self.proposition(*read, true, all),
             Source::Guarded { guards, result, .. } => {
-                // Today a guarded fact has one guard: the guards say one
-                // fact in all (`lang.md` 3.1).
-                let mut guard = Vec::new();
+                // Each premise says its facts, and each of those is a guard
+                // (`lang.md` 3.1): an order is one, an `Equal` two.
+                let mut said = Vec::new();
                 for each in guards {
-                    guard.extend(self.proposition(*each, false, all)?);
+                    for statement in self.proposition(*each, false, all)? {
+                        match statement {
+                            Statement::Fact {
+                                term,
+                                strict: false,
+                            } => said.push(term),
+                            _ => return None,
+                        }
+                    }
                 }
-                let [
-                    Statement::Fact {
-                        term: guard,
-                        strict: false,
-                    },
-                ] = guard.as_slice()
-                else {
+                if said.is_empty() {
                     return None;
-                };
+                }
                 let mut then = Vec::new();
                 for statement in self.proposition(*result, false, all)? {
                     match statement {
@@ -832,13 +897,10 @@ impl<'a, S: Terms> Reader<'a, S> {
                         .iter()
                         .all(|(u, _)| !self.table.rational.contains(u))
                 };
-                if !integer(guard) || !then.iter().all(integer) {
+                if !said.iter().all(integer) || !then.iter().all(integer) {
                     return None;
                 }
-                Some(vec![Statement::Guarded(Guarded {
-                    guard: guard.clone(),
-                    then,
-                })])
+                Some(vec![Statement::Guarded(Guarded { guards: said, then })])
             }
             Source::Defines { atom } => self.defines(atoms, *atom as usize, obligations),
         }
@@ -927,7 +989,7 @@ impl<'a, S: Terms> Reader<'a, S> {
                         .into_iter()
                         .map(|(guard, then)| {
                             Some(Statement::Guarded(Guarded {
-                                guard: guard.integral()?,
+                                guards: vec![guard.integral()?],
                                 then: then
                                     .iter()
                                     .map(Poly::integral)
@@ -952,14 +1014,55 @@ impl<'a, S: Terms> Reader<'a, S> {
                         let twice = me.scaled(&Rational::from(BigInt::from(2)));
                         facts(vec![a.minus(&twice), twice.minus(a).shifted(1)])
                     }
-                    (Made::Minimum, [a, b]) => guarded(vec![
+                    (Made::Minimum | Made::IntMinimum, [a, b]) => guarded(vec![
                         (b.minus(a), equal(&me, a)),
                         (a.minus(b).shifted(-1), equal(&me, b)),
                     ]),
-                    (Made::Maximum, [a, b]) => guarded(vec![
+                    (Made::Maximum | Made::IntMaximum, [a, b]) => guarded(vec![
                         (a.minus(b), equal(&me, a)),
                         (b.minus(a).shifted(-1), equal(&me, b)),
                     ]),
+                    // By zero, the values the prelude gives (`lang.md` 3.1):
+                    // a quotient towards zero is `0` and its remainder what
+                    // was divided; a floored quotient is `0` at or above zero
+                    // and `-1` below, and the modulo what was divided at or
+                    // above zero and `0` below.
+                    (Made::Towards, [_, k]) if is_zero(k) => facts(equal(&me, &Poly::default())),
+                    (Made::TowardsRemainder(_), [x, k]) if is_zero(k) => facts(equal(&me, x)),
+                    (Made::Floored, [x, k]) if is_zero(k) => guarded(vec![
+                        (x.clone(), equal(&me, &Poly::default())),
+                        (
+                            x.scaled(&minus_one()).shifted(-1),
+                            equal(&me, &Poly::constant(minus_one())),
+                        ),
+                    ]),
+                    (Made::Modulo(_), [x, k]) if is_zero(k) => guarded(vec![
+                        (x.clone(), equal(&me, x)),
+                        (
+                            x.scaled(&minus_one()).shifted(-1),
+                            equal(&me, &Poly::default()),
+                        ),
+                    ]),
+                    // By a term that is not a literal, `q` with the product
+                    // `n*q`: the two facts under `n >= 1`, and `q = 0` under
+                    // `n <= 0`, which is the prelude's value at a divisor of
+                    // zero (`lang.md` 3.1).
+                    (Made::Quotient, [a, n]) if positive(n).is_none() => {
+                        let multiple = self.table.product(&me, n)?;
+                        guarded(vec![
+                            (
+                                n.shifted(-1),
+                                vec![a.minus(&multiple), multiple.minus(a).plus(n).shifted(-1)],
+                            ),
+                            (n.scaled(&minus_one()), vec![me.scaled(&minus_one())]),
+                        ])
+                    }
+                    (Made::Remainder(of), [a, n]) if positive(n).is_none() => {
+                        let quotient =
+                            self.made_of(atoms, *of as usize, at, Made::Quotient, a, n)?;
+                        let multiple = self.table.product(&quotient, n)?;
+                        facts(equal(&me, &a.minus(&multiple)))
+                    }
                     (Made::Quotient | Made::Floored, [a, k]) => {
                         let k = positive(k)?;
                         let multiple = me.scaled(&k);
@@ -1125,6 +1228,11 @@ fn minus_one() -> Rational {
     Rational::from(BigInt::from(-1))
 }
 
+/// Whether a reading is the literal zero.
+fn is_zero(k: &Poly) -> bool {
+    k.as_constant().is_some_and(|k| *k == Rational::zero())
+}
+
 /// The literal a reading is, when it is a whole number above zero.
 fn positive(k: &Poly) -> Option<Rational> {
     let k = k.as_constant()?;
@@ -1164,10 +1272,20 @@ pub fn fold<S: Terms>(
         })
         .collect();
     products.sort_by_key(|product| product.unknown);
+    // Each atom of sort `Integer`, and each integer a rule makes, is two
+    // unknowns `u - v`.
+    let signed = table
+        .first
+        .iter()
+        .zip(&table.value_sort)
+        .filter(|(_, sort)| **sort == Some(Sort::Integer))
+        .map(|(first, _)| (Unknown(*first), Unknown(first.saturating_add(1))))
+        .collect();
     let mut problem = Problem {
         unknowns: table.unknowns,
         rational: table.rational.clone(),
         products,
+        signed,
         ..Problem::new()
     };
     for (at, source) in sources.iter().enumerate() {

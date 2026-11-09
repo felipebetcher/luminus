@@ -626,11 +626,13 @@ fn named_statements(certificate: &Certificate) -> Cited {
             }
             Certificate::Use {
                 guarded,
-                guard,
+                guards,
                 then,
             } => {
                 named.guarded.insert(*guarded);
-                fact(guard, &mut named);
+                for guard in guards {
+                    fact(guard, &mut named);
+                }
                 todo.push(then);
             }
             Certificate::Split {
@@ -758,6 +760,7 @@ impl Writer {
                     Sort::Natural => Known::PreludeNatural,
                     Sort::Integer => Known::PreludeInteger,
                     Sort::Part => Known::MemoryPart,
+                    Sort::Rational => Known::RationalsRational,
                 };
                 let (Some(equal), Some(of)) = (
                     builtins.type_con(Known::PreludeEqual),
@@ -1182,30 +1185,44 @@ fn crossed_products(problem: &Problem) -> Vec<Vec<Unknown>> {
             }
         }
     }
-    let mut found: Vec<Vec<Unknown>> = Vec::new();
-    for (at, fact) in problem.facts.iter().enumerate() {
-        let strict = problem.strict.contains(&count(at).unwrap_or(u32::MAX));
-        if strict
-            || problem.names(fact, Kind::Rational)
-            || !fact
+    // What a fact or a guard names, times each divisor: the guards of a
+    // guarded fact are multiplied too (`lang.md` 3.1).
+    let mut found: BTreeSet<Vec<Unknown>> = BTreeSet::new();
+    let strict = |at: usize| problem.strict.contains(&count(at).unwrap_or(u32::MAX));
+    let mut terms: Vec<&Linear> = problem
+        .facts
+        .iter()
+        .enumerate()
+        .filter(|(at, _)| !strict(*at))
+        .map(|(_, fact)| fact)
+        .collect();
+    terms.extend(
+        problem
+            .guarded
+            .iter()
+            .flat_map(|guarded| guarded.guards.iter()),
+    );
+    for term in terms {
+        if problem.names(term, Kind::Rational)
+            || !term
                 .terms
                 .iter()
                 .any(|(unknown, _)| named.contains(unknown))
         {
             continue;
         }
-        for (unknown, _) in &fact.terms {
+        for (unknown, _) in &term.terms {
             for divisor in &divisors {
                 let mut key = of(*unknown);
                 key.extend(divisor.iter().copied());
                 key.sort();
-                if key.len() <= most && !known.contains(key.as_slice()) && !found.contains(&key) {
-                    found.push(key);
+                if key.len() <= most && !known.contains(key.as_slice()) {
+                    found.insert(key);
                 }
             }
         }
     }
-    found
+    found.into_iter().collect()
 }
 
 /// The new number of atom `at`.
@@ -1303,10 +1320,12 @@ fn renumbered(
                         then: child()?,
                     },
                     Certificate::Use {
-                        guarded: of, guard, ..
+                        guarded: of,
+                        guards,
+                        ..
                     } => Certificate::Use {
                         guarded: at(guarded, *of)?,
-                        guard: fact(guard)?,
+                        guards: guards.iter().map(&fact).collect::<Result<_, _>>()?,
                         then: child()?,
                     },
                     Certificate::Split { term: t, at: c, .. } => {
@@ -1386,6 +1405,12 @@ enum Prop<'r> {
     PartLt(Value<'r>, Value<'r>),
     /// `Equal(Part, p, q)`.
     PartEq(Value<'r>, Value<'r>),
+    /// `RationalLessOrEqual(x, y)`.
+    RatLe(Value<'r>, Value<'r>),
+    /// `RationalLess(x, y)`.
+    RatLt(Value<'r>, Value<'r>),
+    /// `Equal(Rational, x, y)`.
+    RatEq(Value<'r>, Value<'r>),
 }
 
 // ---- the run ----------------------------------------------------------------
@@ -1426,6 +1451,9 @@ pub enum Kind {
     /// A term of type `Part` that no rule interprets: an unknown of the
     /// rational sort, above zero, that a counterexample gives a part to.
     Part,
+    /// A term of type `Rational` that no rule interprets: an unknown of the
+    /// rational sort, of either sign.
+    Rational,
     /// A product of unknowns that a reading met.
     Product,
     /// A product of unknowns that no reading met, which the facts of
@@ -1435,6 +1463,10 @@ pub enum Kind {
     Max,
     /// The smaller of two terms: how `natural_minimum(a, b)` is read.
     Min,
+    /// The smaller of two integers: how `integer_minimum(x, y)` is read.
+    IntMin,
+    /// The larger of two integers: how `integer_maximum(x, y)` is read.
+    IntMax,
     /// A `depth(P)` whose bounds `P` gives: the largest of them.
     Depth,
 }
@@ -1443,7 +1475,7 @@ impl Kind {
     /// True when an unknown of this kind is of the rational sort
     /// (`lang.md` 3.1).
     pub fn is_rational(self) -> bool {
-        matches!(self, Kind::Part)
+        matches!(self, Kind::Part | Kind::Rational)
     }
 
     /// The kind of the value of a made atom of `rule`.
@@ -1461,6 +1493,8 @@ impl Kind {
             Made::Towards => Kind::Towards,
             Made::TowardsRemainder(_) => Kind::TowardsRemainder,
             Made::Depth => Kind::Depth,
+            Made::IntMinimum => Kind::IntMin,
+            Made::IntMaximum => Kind::IntMax,
         }
     }
 }
@@ -1728,10 +1762,11 @@ impl<'a, 'r> Translation<'a, 'r> {
         Ok(())
     }
 
-    /// A hypothesis `function (g: G) -> R` as a guarded fact
-    /// (`lang.md` 3.1): one parameter, `G` an order over `Natural` or `Integer`,
-    /// `R` an order or an equation over `Natural` or `Integer` that does not mention
-    /// `g`. Any other type states nothing.
+    /// A hypothesis `function (g1: G1, .., gk: Gk) -> R` as a guarded fact
+    /// (`lang.md` 3.1): one parameter or more, each `G` an order or an
+    /// equation over `Natural` or `Integer` that names no parameter, and `R`
+    /// an order or an equation over `Natural` or `Integer` that names none.
+    /// Any other type states nothing.
     fn read_guarded(
         &mut self,
         cx: &mut Cx<'r>,
@@ -1741,53 +1776,77 @@ impl<'a, 'r> Translation<'a, 'r> {
         let Value::Pi(closure, _) = force_at(cx, *ty, 0)? else {
             return Ok(());
         };
-        if cx.store().telescope_len(closure.telescope) != 1 {
+        let count = cx.store().telescope_len(closure.telescope);
+        if count == 0 {
             return Ok(());
         }
-        let proof = [Value::var(self.depth)];
-        let binders = open_telescope(cx, &closure, &proof, 0)?;
-        let Some(guard) = binders.first().map(|binder| binder.ty) else {
+        let proofs: Vec<Value<'r>> = (0..count)
+            .map(|at| Value::var(Lvl(self.depth.0.saturating_add(at))))
+            .collect();
+        let binders = open_telescope(cx, &closure, &proofs, 0)?;
+        let result = close_body(cx, &closure, &proofs, 0)?;
+        // Neither a premise nor the result says anything of a parameter, so
+        // each is read where the hypothesis is.
+        let under = Lvl(self.depth.0.checked_add(count).ok_or(CoreError::TooDeep)?);
+        let names_a_parameter = |cx: &mut Cx<'r>, value: &Value<'r>| -> Result<bool, CoreError> {
+            let written = quote(cx, under, value, QuoteMode::Folded)?;
+            Ok(variables_named(cx, written, under)?
+                .iter()
+                .any(|ix| *ix < count))
+        };
+        let mut premises = Vec::with_capacity(binders.len());
+        for binder in &binders {
+            if names_a_parameter(cx, &binder.ty)? {
+                return Ok(());
+            }
+            let Some(premise) = self.read_prop(cx, &binder.ty)? else {
+                return Ok(());
+            };
+            // Each premise is of the integer sort and says facts that are
+            // not strict, which are the guards, before an atom is made: a
+            // type that is no guarded fact makes none.
+            if premise.nots != 0
+                || !matches!(
+                    premise.prop,
+                    Prop::Le(..)
+                        | Prop::Lt(..)
+                        | Prop::IntLe(..)
+                        | Prop::IntLt(..)
+                        | Prop::Eq(..)
+                        | Prop::IntEq(..)
+                )
+            {
+                return Ok(());
+            }
+            premises.push(premise);
+        }
+        if names_a_parameter(cx, &result)? {
+            return Ok(());
+        }
+        let Some(result) = self.read_prop(cx, &result)? else {
             return Ok(());
         };
-        let result = close_body(cx, &closure, &proof, 0)?;
-        // The result is read under the parameter, and says nothing of it.
-        let under = Lvl(self.depth.0.checked_add(1).ok_or(CoreError::TooDeep)?);
-        let written = quote(cx, under, &result, QuoteMode::Folded)?;
-        if variables_named(cx, written, under)?.contains(&0) {
+        if result.nots != 0
+            || matches!(
+                result.prop,
+                Prop::PartLe(..)
+                    | Prop::PartLt(..)
+                    | Prop::PartEq(..)
+                    | Prop::RatLe(..)
+                    | Prop::RatLt(..)
+                    | Prop::RatEq(..)
+            )
+        {
             return Ok(());
         }
-        let (Some(guard), Some(result)) =
-            (self.read_prop(cx, &guard)?, self.read_prop(cx, &result)?)
-        else {
-            return Ok(());
-        };
-        if guard.nots != 0 || result.nots != 0 {
-            return Ok(());
+        let mut guards = Vec::with_capacity(premises.len());
+        for premise in &premises {
+            guards.push(self.prop_form(cx, premise)?);
         }
-        // Both are known to be of the integer sort before an atom is made:
-        // a type that is no guarded fact makes none.
-        if !matches!(
-            guard.prop,
-            Prop::Le(..) | Prop::Lt(..) | Prop::IntLe(..) | Prop::IntLt(..)
-        ) || matches!(
-            result.prop,
-            Prop::PartLe(..) | Prop::PartLt(..) | Prop::PartEq(..)
-        ) {
-            return Ok(());
-        }
-        // The result names no parameter, so it is read where the guard is.
-        let result = ReadProp {
-            prop: match result.prop {
-                Prop::Le(a, b) => Prop::Le(a, b),
-                other => other,
-            },
-            nots: 0,
-        };
-        let guard = self.prop_form(cx, &guard)?;
         let result = self.prop_form(cx, &result)?;
         self.sources.push(Read {
             from: From::Hypothesis(from),
-            form: SourceForm::Guarded(vec![guard], result),
+            form: SourceForm::Guarded(guards, result),
         });
         Ok(())
     }
@@ -1820,6 +1879,8 @@ impl<'a, 'r> Translation<'a, 'r> {
                 Order::IntegerLess => Prop::IntLt(left, right),
                 Order::PartLessOrEqual => Prop::PartLe(left, right),
                 Order::PartLess => Prop::PartLt(left, right),
+                Order::RationalLessOrEqual => Prop::RatLe(left, right),
+                Order::RationalLess => Prop::RatLt(left, right),
             },
             GoalHead::Computed(Value::TypeCon(id, args, ..))
                 if self.builtins.type_con(Known::PreludeEqual) == Some(id) =>
@@ -1834,6 +1895,8 @@ impl<'a, 'r> Translation<'a, 'r> {
                     Prop::IntEq(left, right)
                 } else if is_part(cx, &self.builtins, ty)? {
                     Prop::PartEq(left, right)
+                } else if is_rational(cx, &self.builtins, ty)? {
+                    Prop::RatEq(left, right)
                 } else {
                     return Ok(None);
                 }
@@ -1890,6 +1953,20 @@ impl<'a, 'r> Translation<'a, 'r> {
             Prop::PartEq(a, b) => {
                 let (a, b) = (self.part_term(cx, a)?, self.part_term(cx, b)?);
                 self.node(Node::Equal(Sort::Part, a, b))
+            }
+            Prop::RatLe(a, b) => {
+                let (a, b) = (self.rational_term(cx, a)?, self.rational_term(cx, b)?);
+                let head = order(Known::RationalsRationalLessOrEqual, self)?;
+                self.node(Node::Global(head, vec![a, b]))
+            }
+            Prop::RatLt(a, b) => {
+                let (a, b) = (self.rational_term(cx, a)?, self.rational_term(cx, b)?);
+                let head = order(Known::RationalsRationalLess, self)?;
+                self.node(Node::Global(head, vec![a, b]))
+            }
+            Prop::RatEq(a, b) => {
+                let (a, b) = (self.rational_term(cx, a)?, self.rational_term(cx, b)?);
+                self.node(Node::Equal(Sort::Rational, a, b))
             }
         };
         if read.nots > 0 {
@@ -2030,6 +2107,16 @@ impl<'a, 'r> Translation<'a, 'r> {
                         jobs.push(Job::Number(by));
                         jobs.push(Job::Read(of));
                     }
+                    Shape::DivBy(call, of, by) => {
+                        jobs.push(Job::Made(Made::Quotient, call, vec![of, by], None));
+                        jobs.push(Job::Read(by));
+                        jobs.push(Job::Read(of));
+                    }
+                    Shape::RemBy(call, of, by) => {
+                        jobs.push(Job::Made(Made::Remainder(0), call, vec![of, by], None));
+                        jobs.push(Job::Read(by));
+                        jobs.push(Job::Read(of));
+                    }
                     Shape::IntMod(call, of, by) => {
                         let m = Value::Nat(cx.region().nat(by.clone()));
                         jobs.push(Job::Made(Made::Modulo(0), call, vec![of, m], None));
@@ -2147,6 +2234,16 @@ impl<'a, 'r> Translation<'a, 'r> {
                         ));
                         jobs.push(Job::IntNumber(by));
                         jobs.push(Job::ReadInt(of));
+                    }
+                    IntShape::Extreme(call, left, right, larger) => {
+                        let rule = if larger {
+                            Made::IntMaximum
+                        } else {
+                            Made::IntMinimum
+                        };
+                        jobs.push(Job::Made(rule, call, vec![left, right], None));
+                        jobs.push(Job::ReadInt(right));
+                        jobs.push(Job::ReadInt(left));
                     }
                     IntShape::Atom(atom) => {
                         match crate::conv::read_by_rule(cx, self.levels, self.depth, &atom)? {
@@ -2276,7 +2373,11 @@ impl<'a, 'r> Translation<'a, 'r> {
             // The quotient of the same arguments, named as a quotient is.
             Some(of) => {
                 let quotient_call = self.quotient_call(cx, of, &args)?;
-                let (at, _) = self.name_made(cx, of, quotient_call, &args, read.clone(), None)?;
+                let (at, fresh) =
+                    self.name_made(cx, of, quotient_call, &args, read.clone(), None)?;
+                if fresh && of == Made::Quotient {
+                    self.divisor_products(cx, &read, at, quotient_call)?;
+                }
                 match rule {
                     Made::Remainder(_) => Made::Remainder(at),
                     Made::Modulo(_) => Made::Modulo(at),
@@ -2285,8 +2386,28 @@ impl<'a, 'r> Translation<'a, 'r> {
             }
             None => rule,
         };
-        let (at, _) = self.name_made(cx, rule, call, &args, read, proof)?;
+        let (at, fresh) = self.name_made(cx, rule, call, &args, read.clone(), proof)?;
+        if fresh && rule == Made::Quotient {
+            self.divisor_products(cx, &read, at, call)?;
+        }
         Ok(self.node(Node::Atom(at)))
+    }
+
+    /// The products of the divisor with the quotient `at` makes, in the
+    /// table: the facts of a quotient by a term that is not a literal name
+    /// them. A literal divisor makes none.
+    fn divisor_products(
+        &mut self,
+        cx: &mut Cx<'r>,
+        read: &[u32],
+        at: u32,
+        call: Value<'r>,
+    ) -> Result<(), CoreError> {
+        let Some(&by) = read.get(1) else {
+            return Err(CoreError::Malformed);
+        };
+        let quotient = self.node(Node::Atom(at));
+        self.monomials(cx, (by, quotient), Sort::Natural, call)
     }
 
     /// The atom of `call`, a `depth(P)` with `of` its `P`, whose bounds are
@@ -2461,6 +2582,72 @@ impl<'a, 'r> Translation<'a, 'r> {
             });
         }
         Ok(())
+    }
+
+    /// A term of type `Rational` as a reading (`lang.md` 3.1): its
+    /// constructors, around the reading of a part, and `rational_sum`,
+    /// `rational_difference`, `rational_negation` and `rational_product`.
+    /// Anything else is an atom of the rational sort, of either sign.
+    fn rational_term(&mut self, cx: &mut Cx<'r>, value: &Value<'r>) -> Result<u32, CoreError> {
+        let mut jobs = vec![RationalJob::Read(*value)];
+        let mut done: Vec<u32> = Vec::new();
+        let pop = |done: &mut Vec<u32>| done.pop().ok_or(CoreError::Malformed);
+        while let Some(job) = jobs.pop() {
+            if jobs.len() >= MAX_DEPTH as usize {
+                return Err(CoreError::TooDeep);
+            }
+            match job {
+                RationalJob::Read(value) => match rational_shape(cx, &self.builtins, &value)? {
+                    RationalShape::Zero => {
+                        let node = self.ctor(Known::RationalsRationalZero, Vec::new())?;
+                        done.push(node);
+                    }
+                    RationalShape::Signed(known, part) => {
+                        let part = self.part_term(cx, &part)?;
+                        let node = self.ctor(known, vec![part])?;
+                        done.push(node);
+                    }
+                    RationalShape::Call(known, args) => {
+                        jobs.push(RationalJob::Call(known, args.len()));
+                        for arg in args.into_iter().rev() {
+                            jobs.push(RationalJob::Read(arg));
+                        }
+                    }
+                    RationalShape::Product(left, right) => {
+                        jobs.push(RationalJob::Product(value));
+                        jobs.push(RationalJob::Read(right));
+                        jobs.push(RationalJob::Read(left));
+                    }
+                    RationalShape::Atom(atom) => {
+                        match crate::conv::read_by_rule(cx, self.levels, self.depth, &atom)? {
+                            Some(read) => jobs.push(RationalJob::Read(read)),
+                            None => {
+                                let node = self.atom(cx, Kind::Rational, atom, Sort::Rational)?;
+                                done.push(node);
+                            }
+                        }
+                    }
+                },
+                RationalJob::Call(known, arity) => {
+                    let at = done.len().checked_sub(arity).ok_or(CoreError::Malformed)?;
+                    let args = done.split_off(at);
+                    let node = self.call(known, args)?;
+                    done.push(node);
+                }
+                RationalJob::Product(call) => {
+                    let right = pop(&mut done)?;
+                    let left = pop(&mut done)?;
+                    self.monomials(cx, (left, right), Sort::Rational, call)?;
+                    let node = self.call(Known::RationalsRationalProduct, vec![left, right])?;
+                    done.push(node);
+                }
+            }
+        }
+        let read = pop(&mut done)?;
+        if !done.is_empty() {
+            return Err(CoreError::Malformed);
+        }
+        Ok(read)
     }
 
     /// A term of type `Part` as a reading (`lang.md` 3.1).
@@ -2867,6 +3054,99 @@ enum Job<'r> {
 }
 
 /// One step of the walk over a term of type `Part`.
+enum RationalJob<'r> {
+    /// Read this value and leave its reading.
+    Read(Value<'r>),
+    /// Take this many readings and leave the call of this global on them.
+    Call(Known, usize),
+    /// Take two readings and leave their product, this call.
+    Product(Value<'r>),
+}
+
+/// What a term of type `Rational` is, by the table of interpreted heads
+/// (`lang.md` 3.1).
+enum RationalShape<'r> {
+    /// `.Zero`.
+    Zero,
+    /// `.Positive(p)` or `.Negative(p)`: the constructor and the part.
+    Signed(Known, Value<'r>),
+    /// `rational_sum`, `rational_difference` or `rational_negation` on these.
+    Call(Known, Vec<Value<'r>>),
+    /// `rational_product(x, y)`.
+    Product(Value<'r>, Value<'r>),
+    /// Anything else, which is one unknown of either sign.
+    Atom(Value<'r>),
+}
+
+/// Which row of the table a term of type `Rational` falls in: its head as
+/// written, and where none fits, the term computed one unfolding at a time,
+/// as a term of type `Natural` is (`lang.md` 3.1).
+fn rational_shape<'r>(
+    cx: &Cx<'r>,
+    builtins: &Builtins,
+    value: &Value<'r>,
+) -> Result<RationalShape<'r>, CoreError> {
+    let written = rational_shape_written(cx, builtins, value)?;
+    let RationalShape::Atom(atom) = written else {
+        return Ok(written);
+    };
+    let mut at = atom;
+    for _ in 0..MAX_DEPTH {
+        let Some(body) = one_step(cx, &at)? else {
+            break;
+        };
+        match rational_shape_written(cx, builtins, &body)? {
+            RationalShape::Atom(next) => at = next,
+            found => return Ok(found),
+        }
+    }
+    Ok(RationalShape::Atom(atom))
+}
+
+/// The row of the table of `Rational` a term falls in as it is written, or
+/// an atom.
+fn rational_shape_written<'r>(
+    cx: &Cx<'r>,
+    builtins: &Builtins,
+    value: &Value<'r>,
+) -> Result<RationalShape<'r>, CoreError> {
+    let folded = force_at_with(cx, *value, 0, Unfolding::No)?;
+    if let Value::Ctor(id, args, ..) = &folded {
+        let args: Vec<Value<'r>> = args.iter().copied().collect();
+        for (known, signed) in [
+            (Known::RationalsRationalPositive, true),
+            (Known::RationalsRationalNegative, true),
+            (Known::RationalsRationalZero, false),
+        ] {
+            if builtins.ctor(known) != Some(*id) {
+                continue;
+            }
+            return Ok(match (signed, args.as_slice()) {
+                (false, []) => RationalShape::Zero,
+                (true, [part]) => RationalShape::Signed(known, *part),
+                _ => RationalShape::Atom(folded),
+            });
+        }
+    }
+    if let Some((id, args)) = folded.applied() {
+        for (known, arity) in [
+            (Known::RationalsRationalSum, 2),
+            (Known::RationalsRationalDifference, 2),
+            (Known::RationalsRationalNegation, 1),
+        ] {
+            if builtins.global(known) == Some(id) && args.len() == arity {
+                return Ok(RationalShape::Call(known, args.to_vec()));
+            }
+        }
+        if builtins.global(Known::RationalsRationalProduct) == Some(id)
+            && let [left, right] = args
+        {
+            return Ok(RationalShape::Product(*left, *right));
+        }
+    }
+    Ok(RationalShape::Atom(folded))
+}
+
 enum PartJob<'r> {
     /// Read this value and leave its reading.
     Read(Value<'r>),
@@ -2983,6 +3263,11 @@ enum Shape<'r> {
     Div(Value<'r>, Value<'r>, BigUint),
     /// `natural_total_remainder(a, k)` by a literal above zero: the call, `a` and `k`.
     Rem(Value<'r>, Value<'r>, BigUint),
+    /// `natural_total_quotient(a, n)` by a term that is not a literal: the
+    /// call, `a` and `n`.
+    DivBy(Value<'r>, Value<'r>, Value<'r>),
+    /// `natural_total_remainder(a, n)` by a term that is not a literal.
+    RemBy(Value<'r>, Value<'r>, Value<'r>),
     /// `modulo(x, m)` by a literal above zero: the call, `x` and `m`.
     IntMod(Value<'r>, Value<'r>, BigUint),
     /// `natural_maximum(a, b)`, with true, or `natural_minimum(a, b)`: the
@@ -3017,6 +3302,9 @@ enum IntShape<'r> {
     Div(Value<'r>, Value<'r>, BigInt),
     /// `integer_total_remainder(x, k)` by a literal that is not zero: the call, `x` and `k`.
     Rem(Value<'r>, Value<'r>, BigInt),
+    /// `integer_maximum(x, y)`, with true, or `integer_minimum(x, y)`: the
+    /// call, `x` and `y`.
+    Extreme(Value<'r>, Value<'r>, Value<'r>, bool),
     /// Anything else, which is one integer of either sign.
     Atom(Value<'r>),
 }
@@ -3365,13 +3653,21 @@ fn shape_by_head<'r>(
                 (false, false) => Shape::Rem(*folded, *of, by),
             }));
         }
-        // By zero `modulo` is not what is left of `floored_quotient`, so no row
-        // reads it there: it is read through its definition, and is an atom
-        // where that is stuck.
+        // A division by a term that is not a literal is one quotient too,
+        // with the product of the divisor and the quotient (`lang.md` 3.1).
+        if let [of, by] = args {
+            if builtins.global(Known::PreludeNaturalTotalQuotient) == Some(id) {
+                return Ok(Some(Shape::DivBy(*folded, *of, *by)));
+            }
+            if builtins.global(Known::PreludeNaturalTotalRemainder) == Some(id) {
+                return Ok(Some(Shape::RemBy(*folded, *of, *by)));
+            }
+        }
+        // By zero `modulo` is what was divided at or above zero and `0`
+        // below, as the prelude says, which its rule states.
         if builtins.global(Known::PreludeModulo) == Some(id)
             && let [of, by] = args
             && let Some(by) = closed_nat(cx, builtins, by)?
-            && by != BigUint::ZERO
         {
             return Ok(Some(Shape::IntMod(*folded, *of, by)));
         }
@@ -3470,6 +3766,16 @@ fn int_shape_by_head<'r>(
         }
     }
     if let Some((id, args)) = folded.applied() {
+        // The smaller and the larger of two integers are read where their
+        // call stands, as those of two numbers are (`lang.md` 3.1).
+        if let [left, right] = args {
+            if builtins.global(Known::PreludeIntegerMinimum) == Some(id) {
+                return Ok(Some(IntShape::Extreme(*folded, *left, *right, false)));
+            }
+            if builtins.global(Known::PreludeIntegerMaximum) == Some(id) {
+                return Ok(Some(IntShape::Extreme(*folded, *left, *right, true)));
+            }
+        }
         if let [left, right] = args {
             if builtins.global(Known::PreludeSignedDifference) == Some(id) {
                 return Ok(Some(IntShape::Diff(*left, *right)));
@@ -3488,27 +3794,24 @@ fn int_shape_by_head<'r>(
                 }
                 return Ok(Some(IntShape::Product(*left, *right)));
             }
-            // By zero the quotient is `0`, and what was divided is not read.
-            // The remainder is what was divided. Both are as `natural_total_quotient` and `natural_total_remainder`
-            // are (`lang.md` 3.1).
+            // By zero the quotient is `0` and the remainder what was divided,
+            // as the prelude says; each is a made unknown, so that whoever
+            // checks a certificate reads the call and not a number it does not
+            // compute to (`lang.md` 3.1).
             if (builtins.global(Known::PreludeIntegerTotalQuotient) == Some(id)
                 || builtins.global(Known::PreludeIntegerTotalRemainder) == Some(id))
                 && let Some(by) = closed_int(cx, builtins, right)?
             {
                 let quotient = builtins.global(Known::PreludeIntegerTotalQuotient) == Some(id);
-                return Ok(Some(match (quotient, by == BigInt::ZERO) {
-                    (true, true) => IntShape::NonNeg(Value::Nat(cx.region().nat(BigUint::ZERO))),
-                    (false, true) => IntShape::Scaled(BigInt::from(1), *left, Side::Same),
-                    (true, false) => IntShape::Div(*folded, *left, by),
-                    (false, false) => IntShape::Rem(*folded, *left, by),
+                return Ok(Some(match quotient {
+                    true => IntShape::Div(*folded, *left, by),
+                    false => IntShape::Rem(*folded, *left, by),
                 }));
             }
-            // By zero `floored_quotient` of a number below zero is `-1`, which is
-            // no quotient, so no row reads it there: it is read through its
-            // definition, and is an atom where that is stuck.
+            // By zero `floored_quotient` is `0` at or above zero and `-1`
+            // below, as the prelude says, which its rule states.
             if builtins.global(Known::PreludeFlooredQuotient) == Some(id)
                 && let Some(by) = closed_nat(cx, builtins, right)?
-                && by != BigUint::ZERO
             {
                 return Ok(Some(IntShape::Floor(*folded, *left, by)));
             }
@@ -3700,6 +4003,29 @@ pub fn is_int<'r>(cx: &Cx<'r>, builtins: &Builtins, ty: &Value<'r>) -> Result<bo
     Ok(match force_at(cx, *ty, 0)? {
         Value::TypeCon(id, args, ..) => {
             builtins.type_con(Known::PreludeInteger) == Some(id) && args.is_empty()
+        }
+        _ => false,
+    })
+}
+
+/// True when this type is `Rational` of `rationals.lus`, the type whose
+/// terms are read as rationals of either sign (`lang.md` 3.1).
+///
+/// # Cost
+///
+/// One [`force_at`] of the type.
+///
+/// # Called by
+///
+/// [`Translation::read_prop`], `lus_elab::holes::shape_of`.
+pub fn is_rational<'r>(
+    cx: &Cx<'r>,
+    builtins: &Builtins,
+    ty: &Value<'r>,
+) -> Result<bool, CoreError> {
+    Ok(match force_at(cx, *ty, 0)? {
+        Value::TypeCon(id, args, ..) => {
+            builtins.type_con(Known::RationalsRational) == Some(id) && args.is_empty()
         }
         _ => false,
     })

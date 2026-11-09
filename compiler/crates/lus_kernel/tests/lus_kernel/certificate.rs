@@ -660,7 +660,7 @@ fn a_strict_fact_over_an_integer_unknown_is_no_problem() {
 fn a_guarded_fact_with_a_rational_unknown_is_no_problem() {
     let guarded = |guard: Linear, then: Linear| Problem {
         guarded: vec![Guarded {
-            guard,
+            guards: vec![guard],
             then: vec![then],
         }],
         ..one_of_each_sort()
