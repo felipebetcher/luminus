@@ -1,7 +1,8 @@
 //! A list given where an erased `Array(T, n)` is expected owes its length
-//! (`lang.md` 2.10). The kernel reads no length off a list: the list is as
-//! long as the array by conversion or by the facts in scope, or it carries
-//! the proof of its length, a `Sized` form, which is typed as the array.
+//! (`lang.md` 2.10). The kernel reads no length off a list and looks for no
+//! fact in scope: the list is as long as the array by conversion, or it
+//! carries the proof of its length, a `Sized` form, which is typed as the
+//! array. A fact in scope is such a proof once the checker writes it there.
 //!
 //! Each case is one program, built with the length the array asks and with
 //! another:
@@ -397,13 +398,19 @@ fn wrong(l: Lists, binders: &[X], length: &X, given: &X) {
 }
 
 #[test]
-fn a_list_whose_length_a_fact_in_scope_states_is_the_content_of_an_array() {
+fn a_fact_in_scope_of_the_length_of_a_list_is_the_proof_it_carries() {
+    // `whole: Equal(length(cells), n)` is in scope. Bare, `cells` is refused:
+    // the kernel looks for no fact. With `whole` as its proof it is the array
+    // of `n` cells, and of no other length.
     let l = Lists::new();
     let binders = over_cells(&l, vec![]);
-    right(l, &binders, &v(N), &v(CELLS));
+    wrong(l, &binders, &v(N), &v(CELLS));
     let l = Lists::new();
     let binders = over_cells(&l, vec![]);
-    wrong(l, &binders, &succ(v(N)), &v(CELLS));
+    right(l, &binders, &v(N), &sized(&v(CELLS), v(2)));
+    let l = Lists::new();
+    let binders = over_cells(&l, vec![]);
+    wrong(l, &binders, &succ(v(N)), &sized(&v(CELLS), v(2)));
 }
 
 #[test]
@@ -426,11 +433,14 @@ fn an_erased_field_of_a_tuple_in_scope_states_the_length_of_a_list() {
         (l, vec![X::Nat, pair])
     };
     let given = X::Field(Box::new(v(1)), 0);
+    let whole = X::Field(Box::new(v(1)), 1);
     let (l, binders) = case();
-    right(l, &binders, &v(0), &given);
+    wrong(l, &binders, &v(0), &given);
+    let (l, binders) = case();
+    right(l, &binders, &v(0), &sized(&given, whole.clone()));
     // The field states that length and no other.
     let (l, binders) = case();
-    wrong(l, &binders, &succ(v(0)), &given);
+    wrong(l, &binders, &succ(v(0)), &sized(&given, whole));
     // A tuple with no such field states nothing of its list.
     let l = Lists::new();
     let binders = vec![X::Nat, X::Tuple(vec![list(cell()), X::Nat])];
@@ -461,10 +471,13 @@ fn an_erased_field_of_a_record_with_a_parameter_left_out_states_a_length() {
     let held = || Box::new(v(0));
     let length = X::Field(held(), 0);
     let given = X::Field(Box::new(X::Field(held(), 1)), 0);
+    let whole = X::Field(Box::new(X::Field(held(), 1)), 1);
     let (l, binders) = case(true);
-    right(l, &binders, &length, &given);
+    wrong(l, &binders, &length, &given);
     let (l, binders) = case(true);
-    wrong(l, &binders, &succ(length.clone()), &given);
+    right(l, &binders, &length, &sized(&given, whole.clone()));
+    let (l, binders) = case(true);
+    wrong(l, &binders, &succ(length.clone()), &sized(&given, whole));
     // A record that holds the list and not the fact states no length.
     let (l, binders) = case(false);
     wrong(l, &binders, &length, &given);
@@ -593,14 +606,19 @@ fn a_list_with_the_proof_of_its_length_is_no_value_in_hand() {
 #[test]
 fn the_body_of_an_erased_function_that_gives_an_array_owes_its_length() {
     // `f = ghost function (n, cells, whole) -> Array(u64, n) { cells }`: the
-    // body stands where the array is expected, and `whole` states its
-    // length.
+    // body stands where the array is expected, with `whole` as the proof of
+    // its length; bare, it is refused.
     let l = Lists::new();
     let binders = over_cells(&l, vec![]);
-    l.gives(&binders, &v(N), None, &v(CELLS)).accepted();
+    l.gives(&binders, &v(N), None, &v(CELLS))
+        .refused(Why::Mismatch);
     let l = Lists::new();
     let binders = over_cells(&l, vec![]);
-    l.gives(&binders, &succ(v(N)), None, &v(CELLS))
+    l.gives(&binders, &v(N), None, &sized(&v(CELLS), v(2)))
+        .accepted();
+    let l = Lists::new();
+    let binders = over_cells(&l, vec![]);
+    l.gives(&binders, &succ(v(N)), None, &sized(&v(CELLS), v(2)))
         .refused(Why::Mismatch);
 }
 
@@ -611,19 +629,20 @@ fn a_list_at_the_end_of_a_block_owes_its_length_under_the_bindings_of_the_block(
     //     -> Eq(length(shuffle(items)), n);`
     // `f = ghost function (n, cells, whole) -> Array(u64, n) {
     //     fact = long(n, cells); shuffle(cells) }`
-    // The length of `shuffle(cells)` is an atom, and only `fact` states it.
+    // The length of `shuffle(cells)` is an atom, and only `fact`, the binder
+    // at level 3, states it: it is the proof the list carries.
     for (stated, asked) in [(true, v(N)), (true, succ(v(N))), (false, v(N))] {
         let mut l = Lists::new();
         let shuffle = l.declare("shuffle", &[X::Sort, list(v(0))], list(v(0)), true);
         let shuffled = |items: X| X::Call(shuffle, vec![cell(), items]);
         let states = eq(l.len(cell(), shuffled(v(1))), v(0));
         let long = l.declare("long", &[X::Nat, list(cell())], states, true);
-        let given = shuffled(v(CELLS));
+        let given = sized(&shuffled(v(CELLS)), v(3));
         // With nothing stated the binding is of the fact the scope has
         // already, which says nothing of the list given.
         let fact = if stated {
             (
-                eq(l.len(cell(), given.clone()), v(N)),
+                eq(l.len(cell(), shuffled(v(CELLS))), v(N)),
                 X::Call(long, vec![v(N), v(CELLS)]),
             )
         } else {

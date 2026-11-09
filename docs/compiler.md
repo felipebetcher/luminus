@@ -50,10 +50,7 @@ Each crate is in `compiler/crates/`. The dependencies say who may know what.
 
 A crate depends on the crates above it that a line joins it to, and on
 those the table adds: `lus_term` on `lus_image` and `num-bigint`,
-`lus_core` on `lus_syntax`, `lus_elab` on `lus_cache`. One line is not
-drawn because it goes away: `lus_kernel` depends on `lus_decide` until the
-checker writes the certificate that the kernel asks `lus_decide` for today
-(below).
+`lus_core` on `lus_syntax`, `lus_elab` on `lus_cache`.
 
 | Crate | What it is for | Depends on |
 |---|---|---|
@@ -63,7 +60,7 @@ checker writes the certificate that the kernel asks `lus_decide` for today
 | `lus_core` | The checker's logic over the core: values, evaluation, quoting, conversion, metavariables and their replacement (`zonk`), index unification, levels, classes, the layout of a type, the judgments on a type and the builders of their proofs, the strict evaluator, the translation of arithmetic and the checker of certificates, a node built again over new children (`rebuild`), the functions an operator stands for (`operators`), the components of a graph (`components`), and the passes over the core (`check/`) | `lus_term`, `lus_syntax`, `num-bigint` |
 | `lus_decide` | The searches behind a decided hole: Omega (`omega`), Fourier-Motzkin (`fourier`), counterexamples (`model`), congruence closure (`closure`) and its proof terms (`proof`), the steps on contents (`contents`), `Full` (`full`), and the casts and functions of `congruence` it builds, closed over what they would capture (`closed`) | `lus_core`, `lus_term`, `num-bigint` |
 | `lus_elab` | The module graph, the top-level names and the elaborator: source to core. It drives the passes and makes every diagnostic of the checker, and keeps and takes what it made (section 3.10) | `lus_core`, `lus_term`, `lus_decide`, `lus_diag`, `lus_syntax`, `lus_cache`, `lus_image`; `lus_testkit` under the feature `testing`, which opens files in memory to the tests of other crates |
-| `lus_kernel` | The second checker over the core | `lus_term`, `lus_image`, `num-bigint`, `lus_decide` |
+| `lus_kernel` | The second checker over the core | `lus_term`, `lus_image`, `num-bigint`; `lus_decide` in its tests only, to propose the certificates of terms they build by hand |
 | `lus_image` | The bytes of a state of the checker, written and read back by field, and the hash of a content: BLAKE3 at 256 bits, with a context for each kind of thing hashed | `blake3`, `num-bigint` |
 | `lus_cache` | The store of the cache of checking: rows of bytes under a key, pieces by the hash of their bytes, what is known of the files of a worktree, the locks of work in progress and the GC, in one SQLite file per compiler that every process of the machine shares. It knows bytes and hashes, never terms. An error of SQLite is a miss or a dropped write, never a failure of the run | `lus_image`, `rusqlite` |
 | `lus_backend` | The lowering, the runtime IR, the layout, the C ABI, LLVM IR and the `clang` driver | `lus_core`, `lus_term` |
@@ -76,9 +73,8 @@ kernel and the backend answer with data, and `lus_elab` and `lus_cli` make
 the diagnostics.
 
 **The kernel depends only on the data.** `lus_kernel` depends on
-`lus_term` and on no crate that judges, so it calls nothing above it, and
-any crate may call it. The one exception today is `lus_decide`, below.
-Cargo holds this: a crate cannot name what it does
+`lus_term` and on no crate that judges, so it calls nothing above it and
+searches nothing, and any crate may call it. Cargo holds this: a crate cannot name what it does
 not depend on, and `lus_kernel/tests/lus_kernel/dependencies.rs` fails when
 the kernel or `lus_term` gains a dependency outside its list. A function
 of `lus_term` that the checker and the kernel both call is kernel code in
@@ -112,13 +108,6 @@ evaluator, translation of arithmetic, checker of certificates, layout,
 written from `lang.md` and not from the pass of `lus_core` it mirrors. It
 has no rule for `Filled`, `NoSize`, `Valid` or `Kept`: those are
 definitions of the library, and a proof of one is a term it types.
-
-From `lus_decide` it calls one function, `omega::decide`. Where a rule gives
-a goal to the arithmetic of 3.1 and no hole stands for it, the search
-proposes a certificate and the kernel's own checker of certificates runs it.
-The search is not trusted there either. This is the one dependency on a
-crate above the data, and it goes when the checker writes that certificate
-for the kernel to check.
 
 ## 3. The path of a program
 
@@ -724,12 +713,11 @@ its own translation, and compares its reading with the checker's
 differs, and the certificate is not run. When the two agree, the kernel's
 own checker of certificates runs the certificate on the kernel's reading.
 
-**A goal of 3.1 with no hole.** The length of a list given where an erased
-`Array(T, n)` is expected is owed by the rule itself, and no hole stands for
-it (`lang.md` 2.10). There the search of `lus_decide` proposes a certificate
-for the kernel's own reading of the goal, and the kernel's checker runs it:
-the goal holds only when the certificate refutes its negation. The search is
-not trusted; a counterexample or a search that gives up decides nothing.
+**A list given for an array.** A list given where an erased `Array(T, n)`
+is expected stands bare only when `length(list)` converts with `n` (`lang.md`
+2.10). Any other list carries the proof of its length, a `Sized` form, which
+the kernel types as it types any decided proof. The kernel looks for no fact
+in scope and runs no search.
 
 **Its values** are simpler than the checker's: no glued forms, no unknowns,
 and a stuck `match` is an elimination in a spine. A value keeps its weak
@@ -1509,10 +1497,6 @@ an earlier run of this compiler. The store is written only by this user's
 processes, and a store of another machine is read only. `LUS_CACHE=verify`
 checks again.
 
-It does not trust the search of `lus_decide`, which it calls for a goal of
-3.1 that no hole stands for (section 3.5): it runs the certificate the
-search proposes through its own checker.
-
 The kernel computes `layout` and `rep` (`size`), and many externs speak
 of what they give. Those `lang.md` 0 names as trusted of bytes are
 `layout_apart`, that the parts of a whole layout lie apart; `held` and
@@ -1626,7 +1610,6 @@ a rule of the language.
 | Formers open at once in a walk of the kernel over a type, and types it reads in all | 64 and 2^16 | `lus_kernel::formation` | LUS9002; for a field that stores a mask, a reach that does not end is no mention |
 | Depth and types of one reading of a layout | 64 and 4,096 | `lus_kernel::size` | the reading stops, and the type has no layout there, as a record that holds itself |
 | Binders of the type of a declared former read for its class | 256 | `lus_kernel::size` | LUS9002 |
-| Depth of the records in scope read for the facts of a goal of 3.1, and facts read | 8 and 4,096 | `lus_kernel::arith` | the rest is not read, and the goal is decided without it |
 | Depth of the fields of a local read for facts `Objective(X)` | 4 | `lus_kernel::typing` | deeper fields are not read |
 | Depth of a record read for what `main` may leave | 32 | `lus_kernel::marks` | a deeper part is read as one that has to be used |
 | Instances of definitions read from one call for the orders of atomic instructions | 65,536 | `lus_kernel::order` | LUS9002 |

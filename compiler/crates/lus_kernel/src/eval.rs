@@ -5184,7 +5184,7 @@ fn only_field_type<S: Terms>(
 ///
 /// # Called by
 ///
-/// [`crate::integers::operation`], [`crate::arith::decides_under`].
+/// [`crate::integers::operation`].
 pub(crate) fn decide<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     ty: &Value,

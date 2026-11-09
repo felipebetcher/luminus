@@ -4455,8 +4455,9 @@ with its counterexample (LUS3001).
 
 Who checks it reads no length off a list. It checks the proof the list
 carries as it checks any decided proof (section 3), and the pair then has the
-type `Array(T, n)`. A list given with no proof is of length `n` only when the
-two convert, or when 3.1 decides `Equal(length(list), n)` with the facts in scope.
+type `Array(T, n)`. A list given with no proof is of length `n` only when
+`length(list)` and `n` convert. The checker gives every other list its proof:
+a fact in scope is the proof, and 3.1 decides the rest.
 
 In a type the facts in scope are the binders before it. `binary_search` of
 section 4.7 takes `values: Pointer(Array(T, length(items)))`, so the content
