@@ -16,7 +16,9 @@
 //! branches, and the `match` is not on an address. Each branch is then held
 //! to the same rules, and a `match` that one of its own branches reaches
 //! again is refused. For the types of the variables the walk keeps the type
-//! of each one it brings into scope.
+//! of each one it brings into scope. A call of a definition that calls
+//! itself is read by the checker's table of the parameters it uses
+//! positively, which [`check_polarity`] checks as a post-fixpoint.
 
 use lus_term::store::Terms;
 use std::collections::{BTreeMap, BTreeSet};
@@ -27,13 +29,13 @@ use lus_term::library::Known;
 use lus_term::signature::Signature;
 use lus_term::term::{Binder, Term};
 
-use crate::ending::{Edge, FormerTerm, Place, branch_fields, former_terms, parts, parts_into};
+use crate::ending::{Edge, FormerTerm, Place, branch_fields, former_terms, parts};
 use crate::eval::{Depth, binders, eval, open, unfold_once};
 use crate::fx::FxSet;
 use crate::level::strong_components;
 use crate::value::{Closure, Elim, Env, Value, ValueKind};
 use crate::value::{Few, few};
-use crate::{Kernel, Refusal, Why};
+use crate::{Kernel, Refusal, Why, tables};
 
 /// Checks the type former `id` and its entry in the table of positive
 /// parameters, refusing with `Why::Positivity` at the field that breaks the
@@ -72,8 +74,8 @@ pub fn check_positivity<S: Terms>(
 ) -> Result<(), Refusal> {
     let (store, signature) = (kernel.store, kernel.signature);
     let malformed = kernel.refuse(Origin::CHECKER, Why::Malformed);
-    let decl = signature.type_con(id).ok_or(malformed)?;
-    let selves = cycle_of(store, signature, id).ok_or(malformed)?;
+    let decl = signature.type_con(id).ok_or_else(|| malformed.clone())?;
+    let selves = cycle_of(store, signature, id).ok_or_else(|| malformed.clone())?;
     let params = store.telescope_len(decl.own_params);
     let marked: Vec<u32> = (0..params)
         .filter(|param| positive_param(kernel.info, id, *param))
@@ -84,8 +86,11 @@ pub fn check_positivity<S: Terms>(
     let mut reach = BTreeMap::new();
     let mut reach_typed = BTreeMap::new();
     for ctor in &decl.ctors {
-        let fields = signature.ctor(*ctor).ok_or(malformed)?.own_fields;
-        let binders = store.telescope(fields).ok_or(malformed)?;
+        let fields = signature
+            .ctor(*ctor)
+            .ok_or_else(|| malformed.clone())?
+            .own_fields;
+        let binders = store.telescope(fields).ok_or_else(|| malformed.clone())?;
         for (field, binder) in binders.iter().enumerate() {
             let field = u32::try_from(field).unwrap_or(u32::MAX);
             let refused = kernel.refuse_at(binder.ty, Why::Positivity { ctor: *ctor, field });
@@ -96,7 +101,9 @@ pub fn check_positivity<S: Terms>(
             targets.extend(marked.iter().map(|param| Target::Param(Lvl(*param))));
             // The type of each variable in scope: the parameters, then the
             // fields before this one, each under the variables before it.
-            let param_binders = store.telescope(decl.own_params).ok_or(malformed)?;
+            let param_binders = store
+                .telescope(decl.own_params)
+                .ok_or_else(|| malformed.clone())?;
             let before = param_binders
                 .iter()
                 .chain(binders.iter().take(field as usize));
@@ -148,6 +155,144 @@ fn positive_param(info: &CheckInfo, id: TypeConId, param: u32) -> bool {
         .unwrap_or(false)
 }
 
+/// A definition the walk has opened: a global with a body, or a local
+/// function, whatever values it was made with.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+enum Opened {
+    Global(GlobalId),
+    Fix(lus_term::ids::FixId),
+}
+
+/// A definition that calls itself, which rule 9 reads at a call met in its
+/// own body: a global, or a local function with the values it was made with
+/// (`lang.md` 2.4).
+#[derive(Clone, Debug)]
+enum Callee {
+    Global(GlobalId),
+    Fix(lus_term::ids::FixId, Env),
+}
+
+impl Callee {
+    /// The definition, as the walk keeps the ones it opened.
+    fn opened(&self) -> Opened {
+        match self {
+            Callee::Global(id) => Opened::Global(*id),
+            Callee::Fix(id, _) => Opened::Fix(*id),
+        }
+    }
+}
+
+/// The checker's table of the parameters the local function `id` uses
+/// positively, one flag for each of its `arity` parameters, no where it says
+/// nothing.
+fn fix_polarity_entry(info: &CheckInfo, id: lus_term::ids::FixId, arity: usize) -> Vec<bool> {
+    let given = info
+        .fix_certificates
+        .get(id.index() as usize)
+        .map(|given| given.polarity.as_slice())
+        .unwrap_or_default();
+    (0..arity)
+        .map(|place| given.get(place).copied().unwrap_or(false))
+        .collect()
+}
+
+/// The checker's table of the parameters the global `id` uses positively,
+/// one flag for each of its `arity` parameters, no where it says nothing.
+///
+/// The table is the checker's, so the read is noted as one of the checker's
+/// answers about the global.
+fn polarity_entry(info: &CheckInfo, id: GlobalId, arity: usize) -> Vec<bool> {
+    crate::note_info(id);
+    let given = info
+        .certificates
+        .get(id.index() as usize)
+        .map(|given| given.polarity.as_slice())
+        .unwrap_or_default();
+    (0..arity)
+        .map(|place| given.get(place).copied().unwrap_or(false))
+        .collect()
+}
+
+/// Checks the checker's table of the parameters the global `id` uses
+/// positively, a greatest table ([`tables::check_greatest`]): the body of
+/// `id`, applied to a variable for each parameter, holds each parameter the
+/// table marks only where a type may stand, with every call of a global
+/// that calls itself read by its table, this one's included (`lang.md`
+/// 2.4). A global the table says nothing of passes.
+///
+/// # Cost
+///
+/// One walk of the body for each parameter the table marks.
+///
+/// # Mirrors
+///
+/// `lus_core::check::positivity::fill_polarity`, which fills the table.
+///
+/// # Called by
+///
+/// [`crate::check_rest`].
+pub fn check_polarity<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Result<(), Refusal> {
+    let given_len = kernel
+        .info
+        .certificates
+        .get(id.index() as usize)
+        .map_or(0, |given| given.polarity.len());
+    if given_len == 0 {
+        return Ok(());
+    }
+    let arity = {
+        let store = kernel.store;
+        let malformed = kernel.refuse(Origin::CHECKER, Why::Malformed);
+        let ty = kernel
+            .signature
+            .global(id)
+            .ok_or_else(|| malformed.clone())?
+            .ty;
+        match store.term(ty).ok_or(malformed)? {
+            Term::Pi(binders, _, _) => store.telescope_len(binders) as usize,
+            _ => 0,
+        }
+    };
+    let table = polarity_entry(kernel.info, id, arity);
+    if given_len > arity {
+        return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+    }
+    let origin = kernel
+        .signature
+        .global(id)
+        .and_then(|decl| decl.body())
+        .and_then(|body| kernel.store.origin(body))
+        .unwrap_or(Origin::CHECKER);
+    let mut walker = Walker {
+        kernel: &mut *kernel,
+        target: Target::Selves(&[]),
+        reach: BTreeMap::new(),
+        reach_typed: BTreeMap::new(),
+        next: 0,
+        depth: Depth::default(),
+        skip_params: false,
+        scope: BTreeMap::new(),
+        walking: Vec::new(),
+        opening: Vec::new(),
+        strict: None,
+        inside: Vec::new(),
+        tables: Tables::default(),
+    };
+    let failed = tables::check_greatest(&table, |place| {
+        let level = Lvl(u32::try_from(place).unwrap_or(u32::MAX));
+        walker.probe(&Callee::Global(id), Target::Param(level))
+    })?;
+    match failed {
+        None => Ok(()),
+        Some(place) => Err(Refusal {
+            origin,
+            global: id,
+            why: Why::Polarity(u32::try_from(place).unwrap_or(u32::MAX)),
+            error: None,
+        }),
+    }
+}
+
 // ---- the cycle of a type former ----------------------------------------------
 
 /// A type former or a global, as a node of the graph of what mentions what.
@@ -167,7 +312,7 @@ fn mentions<S: Terms>(
 ) -> Option<()> {
     let mut seen: FxSet<TermId> = FxSet::default();
     let mut stack = vec![term];
-    let mut parts = Vec::new();
+    let mut parts: Vec<TermId> = Vec::new();
     while let Some(at) = stack.pop() {
         if !seen.insert(at) {
             continue;
@@ -176,10 +321,18 @@ fn mentions<S: Terms>(
         match node {
             Term::TypeCon(id, ..) => out.push(Node::Type(id)),
             Term::Global(id, ..) => out.push(Node::Global(id)),
+            // A decided hole is read by its goal, as conversion reads it
+            // (`lang.md` 2.6, 3.1).
+            Term::Decided(id) => parts.push(store.decided(id)?.goal),
             _ => {}
         }
-        parts_into(store, signature, node, &mut parts)?;
-        stack.extend(parts.iter().rev().map(|part| part.term));
+        // The walker of the checker's groups (`lus_elab::passes::types_of`),
+        // so that the two read one relation.
+        lus_term::children::each_child(store, signature, node, &mut |child| {
+            parts.push(child.term);
+        })
+        .ok()?;
+        stack.extend(parts.drain(..).rev());
     }
     Some(())
 }
@@ -318,7 +471,7 @@ struct Walker<'k, 'a, S: Terms> {
     /// The globals whose bodies the walk stands in, each unfolded at a call
     /// it read. A call of one of them is read by the parameters the global
     /// uses positively, and not unfolded again (`lang.md` 2.4).
-    inside: Vec<GlobalId>,
+    inside: Vec<Opened>,
     /// What the walk found of the globals that call themselves, shared by
     /// the walks of one type former.
     tables: Tables,
@@ -328,13 +481,12 @@ struct Walker<'k, 'a, S: Terms> {
 /// (`lang.md` 2.4).
 #[derive(Default)]
 struct Tables {
-    /// Which parameters each global uses positively, once found.
-    done: BTreeMap<GlobalId, Vec<bool>>,
-    /// The table of each global being found, as it stands.
-    assumed: BTreeMap<GlobalId, Vec<bool>>,
+    /// The local functions whose table of the checker the walks read, each
+    /// checked once (`compiler.md` 3.4).
+    checked: BTreeSet<lus_term::ids::FixId>,
     /// Whether the body of each global, read with its parameters as
     /// variables, holds a self only where it may stand.
-    bodies: BTreeMap<GlobalId, bool>,
+    bodies: BTreeMap<Opened, bool>,
     /// How many tables and bodies are being found: what is found while one
     /// is rests on what it assumes, and is kept only when none is.
     busy: u32,
@@ -581,9 +733,11 @@ impl<S: Terms> Walker<'_, '_, S> {
             }
             ValueKind::Fix(id, env, spine) => {
                 let malformed = self.kernel.refuse(Origin::CHECKER, Why::Malformed);
-                let data = store.fix_data(*id).ok_or(malformed)?;
+                let data = store.fix_data(*id).ok_or_else(|| malformed.clone())?;
                 let count = store.telescope_len(data.telescope);
-                let binders = store.telescope(data.telescope).ok_or(malformed)?;
+                let binders = store
+                    .telescope(data.telescope)
+                    .ok_or_else(|| malformed.clone())?;
                 Ok(self.occurs_telescope(env, binders)?
                     || self.occurs_term(env, count, data.result)?
                     || self.occurs_term(env, count.saturating_add(1), data.body)?
@@ -591,7 +745,7 @@ impl<S: Terms> Walker<'_, '_, S> {
             }
             ValueKind::Decided(id, spine, at) => {
                 let malformed = self.kernel.refuse(Origin::CHECKER, Why::Malformed);
-                let goal = store.decided(*id).ok_or(malformed)?.goal;
+                let goal = store.decided(*id).ok_or_else(|| malformed.clone())?.goal;
                 Ok(self.occurs_term(at, 0, goal)? || self.occurs_spine(spine)?)
             }
             ValueKind::Array(..)
@@ -639,11 +793,11 @@ impl<S: Terms> Walker<'_, '_, S> {
                 Elim::Proj(_) => false,
                 Elim::Match(id, env) => {
                     let malformed = self.kernel.refuse(Origin::CHECKER, Why::Malformed);
-                    let data = store.match_data(*id).ok_or(malformed)?;
+                    let data = store.match_data(*id).ok_or_else(|| malformed.clone())?;
                     let mut found = false;
                     for branch in store.branches(data.branches) {
-                        let count =
-                            branch_fields(store, self.kernel.signature, branch).ok_or(malformed)?;
+                        let count = branch_fields(store, self.kernel.signature, branch)
+                            .ok_or_else(|| malformed.clone())?;
                         let count = count.saturating_add(store.telescope_len(branch.hypotheses));
                         if self.occurs_term(env, count, branch.body)? {
                             found = true;
@@ -704,8 +858,12 @@ impl<S: Terms> Walker<'_, '_, S> {
                 return Ok(true);
             }
             let mut out = Vec::new();
-            if let Some(body) = signature.global(at).ok_or(malformed)?.body() {
-                mentions(store, signature, body, &mut out).ok_or(malformed)?;
+            if let Some(body) = signature
+                .global(at)
+                .ok_or_else(|| malformed.clone())?
+                .body()
+            {
+                mentions(store, signature, body, &mut out).ok_or_else(|| malformed.clone())?;
             }
             for node in out {
                 match node {
@@ -745,11 +903,11 @@ impl<S: Terms> Walker<'_, '_, S> {
                 found = true;
                 break;
             }
-            let decl = signature.global(at).ok_or(malformed)?;
+            let decl = signature.global(at).ok_or_else(|| malformed.clone())?;
             let mut out = Vec::new();
-            mentions(store, signature, decl.ty, &mut out).ok_or(malformed)?;
+            mentions(store, signature, decl.ty, &mut out).ok_or_else(|| malformed.clone())?;
             if let Some(body) = decl.body() {
-                mentions(store, signature, body, &mut out).ok_or(malformed)?;
+                mentions(store, signature, body, &mut out).ok_or_else(|| malformed.clone())?;
             }
             for node in out {
                 match node {
@@ -870,12 +1028,18 @@ impl<S: Terms> Walker<'_, '_, S> {
 
     fn positive_value(&mut self, value: Value) -> Result<bool, Refusal> {
         let (value, opened) = self.unfolded(value)?;
-        // A call of a global whose body the walk stands in is read by what
-        // the global uses positively (`lang.md` 2.4).
-        if let ValueKind::Global(id, spine, ..) = value.kind()
-            && (opened.contains(id) || self.inside.contains(id))
+        // A call of a definition whose body the walk stands in, a global or
+        // a local function, is read by what it uses positively (`lang.md`
+        // 2.4).
+        let callee = match value.kind() {
+            ValueKind::Global(id, spine, ..) => Some((Callee::Global(*id), spine)),
+            ValueKind::Fix(id, env, spine) => Some((Callee::Fix(*id, env.clone()), spine)),
+            _ => None,
+        };
+        if let Some((callee, spine)) = callee
+            && (opened.contains(&callee.opened()) || self.inside.contains(&callee.opened()))
         {
-            return self.through_itself(*id, spine);
+            return self.through_itself(callee, spine);
         }
         let before = self.inside.len();
         self.inside.extend(opened);
@@ -889,7 +1053,7 @@ impl<S: Terms> Walker<'_, '_, S> {
     /// in already, or one unfolded on the way, is not unfolded: it is given
     /// back as it stands. Only a call of a global with a body or of a `Fix`
     /// is computed at all, as the rules read every other head as it is.
-    fn unfolded(&mut self, value: Value) -> Result<(Value, Vec<GlobalId>), Refusal> {
+    fn unfolded(&mut self, value: Value) -> Result<(Value, Vec<Opened>), Refusal> {
         let signature = self.kernel.signature;
         let unfolds = match value.kind() {
             ValueKind::Global(id, ..) => signature.global(*id).is_some_and(|decl| decl.has_body()),
@@ -902,13 +1066,20 @@ impl<S: Terms> Walker<'_, '_, S> {
         }
         let mut value = value;
         loop {
-            if let ValueKind::Global(id, ..) = value.kind()
-                && signature.global(*id).is_some_and(|decl| decl.has_body())
-            {
-                if opened.contains(id) || self.inside.contains(id) {
+            let what = match value.kind() {
+                ValueKind::Global(id, ..)
+                    if signature.global(*id).is_some_and(|decl| decl.has_body()) =>
+                {
+                    Some(Opened::Global(*id))
+                }
+                ValueKind::Fix(id, ..) => Some(Opened::Fix(*id)),
+                _ => None,
+            };
+            if let Some(what) = what {
+                if opened.contains(&what) || self.inside.contains(&what) {
                     return Ok((value, opened));
                 }
-                opened.push(*id);
+                opened.push(what);
             }
             self.enter(None)?;
             let step = unfold_once(self.kernel, &value);
@@ -920,21 +1091,21 @@ impl<S: Terms> Walker<'_, '_, S> {
         }
     }
 
-    /// A call of a global whose body the walk stands in, as `Tuple(m, T)` in
-    /// the body of `Tuple`: an argument for a parameter the global uses
-    /// positively is positive, and every other one holds no self, read as a
-    /// scrutinee is. A global whose body reaches a self has that body read
-    /// once more with its parameters as variables, so that every branch a
-    /// call may take is read (`lang.md` 2.4).
-    fn through_itself(&mut self, id: GlobalId, spine: &[Elim]) -> Result<bool, Refusal> {
-        let arity = self.arity_of(id)?;
+    /// A call of a definition whose body the walk stands in, as `Tuple(m, T)`
+    /// in the body of `Tuple`: an argument for a parameter the definition
+    /// uses positively is positive, and every other one holds no self, read
+    /// as a scrutinee is. A definition whose body reaches a self has that
+    /// body read once more with its parameters as variables, so that every
+    /// branch a call may take is read (`lang.md` 2.4).
+    fn through_itself(&mut self, callee: Callee, spine: &[Elim]) -> Result<bool, Refusal> {
+        let arity = self.arity_of(&callee)?;
         let args = match applied(spine) {
             Some(args) if Some(args.len()) == arity => args,
-            // A call applied to fewer or more arguments than the global
+            // A call applied to fewer or more arguments than the definition
             // takes: the walk cannot see where an occurrence stands.
             _ => return Ok(!self.occurs_spine(spine)?),
         };
-        let table = self.polarity_of(id)?;
+        let table = self.polarity_of(&callee)?;
         for (place, arg) in args.into_iter().enumerate() {
             let fine = if table.get(place).copied().unwrap_or(false) {
                 self.positive(arg)?
@@ -946,84 +1117,102 @@ impl<S: Terms> Walker<'_, '_, S> {
                 return Ok(false);
             }
         }
-        if let Target::Selves(_) = self.target
-            && self.reaches(id)?
-        {
-            return self.body_of(id);
+        if let Target::Selves(_) = self.target {
+            let reaches = match &callee {
+                Callee::Global(id) => self.reaches(*id)?,
+                // What a local function reaches is read off the values it
+                // was made with.
+                Callee::Fix(..) => true,
+            };
+            if reaches {
+                return self.body_of(callee);
+            }
         }
         Ok(true)
     }
 
-    /// The number of parameters of a global whose type is a function type,
-    /// `None` for any other.
-    fn arity_of(&self, id: GlobalId) -> Result<Option<usize>, Refusal> {
+    /// The number of parameters of a definition: of the function type of a
+    /// global, `None` for a global of any other type, or of the telescope of
+    /// a local function.
+    fn arity_of(&self, callee: &Callee) -> Result<Option<usize>, Refusal> {
         let store = self.kernel.store;
         let malformed = self.kernel.refuse(Origin::CHECKER, Why::Malformed);
-        let ty = self.kernel.signature.global(id).ok_or(malformed)?.ty;
-        Ok(match store.term(ty).ok_or(malformed)? {
-            Term::Pi(binders, _, _) => Some(store.telescope_len(binders) as usize),
-            _ => None,
-        })
+        match callee {
+            Callee::Global(id) => {
+                let ty = self
+                    .kernel
+                    .signature
+                    .global(*id)
+                    .ok_or_else(|| malformed.clone())?
+                    .ty;
+                Ok(match store.term(ty).ok_or_else(|| malformed.clone())? {
+                    Term::Pi(binders, _, _) => Some(store.telescope_len(binders) as usize),
+                    _ => None,
+                })
+            }
+            Callee::Fix(id, _) => {
+                let data = store.fix_data(*id).ok_or_else(|| malformed.clone())?;
+                Ok(Some(store.telescope_len(data.telescope) as usize))
+            }
+        }
     }
 
-    /// Which parameters a global that calls itself uses positively: the
-    /// greatest table such that its body, read with each parameter a
-    /// variable, holds each parameter the table marks only where a type may
-    /// stand, every call of itself read by the table. It starts from every
-    /// parameter and takes away those that fail, round after round, until a
-    /// round takes none (`lang.md` 2.4).
-    fn polarity_of(&mut self, id: GlobalId) -> Result<Vec<bool>, Refusal> {
-        if let Some(found) = self
-            .tables
-            .done
-            .get(&id)
-            .or_else(|| self.tables.assumed.get(&id))
-        {
-            return Ok(found.clone());
-        }
-        let arity = self.arity_of(id)?.unwrap_or(0);
-        let mut table = vec![true; arity];
-        self.tables.assumed.insert(id, table.clone());
-        self.tables.busy = self.tables.busy.saturating_add(1);
-        loop {
-            let mut changed = false;
-            for place in 0..arity {
-                if !table.get(place).copied().unwrap_or(false) {
-                    continue;
-                }
-                let level = Lvl(u32::try_from(place).unwrap_or(u32::MAX));
-                if !self.probe(id, Target::Param(level))? {
-                    if let Some(flag) = table.get_mut(place) {
-                        *flag = false;
-                    }
-                    self.tables.assumed.insert(id, table.clone());
-                    changed = true;
-                }
+    /// Which parameters a definition that calls itself uses positively, as
+    /// the checker's table has it. A table it does not have says no of every
+    /// parameter, which only refuses more (`lang.md` 2.4). The table of a
+    /// global is checked by [`check_polarity`]; that of a local function is
+    /// checked here, the first time a walk reads it, as a post-fixpoint
+    /// ([`tables::check_greatest`]): its body, made with a variable for each
+    /// value it was made with, holds each marked parameter only where a
+    /// type may stand. Those values hold no parameter, so the table holds at
+    /// whatever values the function is made with.
+    fn polarity_of(&mut self, callee: &Callee) -> Result<Vec<bool>, Refusal> {
+        let arity = self.arity_of(callee)?.unwrap_or(0);
+        let Callee::Fix(id, made_in) = callee else {
+            let Callee::Global(id) = callee else {
+                return Ok(Vec::new());
+            };
+            return Ok(polarity_entry(self.kernel.info, *id, arity));
+        };
+        let table = fix_polarity_entry(self.kernel.info, *id, arity);
+        if self.tables.checked.insert(*id) {
+            let captured = made_in.len();
+            let fresh = Callee::Fix(*id, fresh_env(captured));
+            // The probe is a walk of its own, whose variables start at the
+            // values the function was made with.
+            let outer = std::mem::replace(&mut self.next, captured);
+            let failed = tables::check_greatest(&table, |place| {
+                let level = Lvl(captured.saturating_add(u32::try_from(place).unwrap_or(u32::MAX)));
+                self.probe(&fresh, Target::Param(level))
+            });
+            self.next = outer;
+            let failed = failed?;
+            if let Some(place) = failed {
+                return Err(self.kernel.refuse(
+                    Origin::CHECKER,
+                    Why::Polarity(u32::try_from(place).unwrap_or(u32::MAX)),
+                ));
             }
-            if !changed {
-                break;
-            }
-        }
-        self.tables.assumed.remove(&id);
-        self.tables.busy = self.tables.busy.saturating_sub(1);
-        if self.tables.busy == 0 {
-            self.tables.done.insert(id, table.clone());
         }
         Ok(table)
     }
 
-    /// Whether the body of a global that calls itself, read with its
+    /// Whether the body of a definition that calls itself, read with its
     /// parameters as variables, holds a self only where one may stand. While
-    /// it is read, a call of itself in it is taken to be.
-    fn body_of(&mut self, id: GlobalId) -> Result<bool, Refusal> {
+    /// it is read, a call of itself in it is taken to be. A local function's
+    /// body is read with the values it was made with, so what is found of it
+    /// is kept only while it is read.
+    fn body_of(&mut self, callee: Callee) -> Result<bool, Refusal> {
+        let id = callee.opened();
         if let Some(found) = self.tables.bodies.get(&id) {
             return Ok(*found);
         }
         self.tables.bodies.insert(id, true);
         self.tables.busy = self.tables.busy.saturating_add(1);
-        let found = self.probe(id, self.target)?;
+        let found = self.probe(&callee, self.target)?;
         self.tables.busy = self.tables.busy.saturating_sub(1);
-        if self.tables.busy == 0 || !found {
+        let local = matches!(callee, Callee::Fix(..));
+        if (self.tables.busy == 0 && !local) || !found {
             self.tables.bodies.insert(id, found);
         } else {
             self.tables.bodies.remove(&id);
@@ -1031,31 +1220,74 @@ impl<S: Terms> Walker<'_, '_, S> {
         Ok(found)
     }
 
-    /// The walk of a call of `id` on a variable for each parameter, each in
-    /// scope with the type of its binder, asking `target`. The walk has a
-    /// scope, a stack and a depth of its own, and the tables of this one.
-    fn probe(&mut self, id: GlobalId, target: Target<'_>) -> Result<bool, Refusal> {
+    /// The walk of a call of a definition on a variable for each parameter,
+    /// each in scope with the type of its binder, asking `target`. A local
+    /// function is made with the values its callee carries; its parameters
+    /// stand after them. The walk has a scope, a stack and a depth of its
+    /// own, and the tables of this one.
+    fn probe(&mut self, callee: &Callee, target: Target<'_>) -> Result<bool, Refusal> {
         let store = self.kernel.store;
         let malformed = self.kernel.refuse(Origin::CHECKER, Why::Malformed);
-        let ty = self.kernel.signature.global(id).ok_or(malformed)?.ty;
-        let binders = match store.term(ty).ok_or(malformed)? {
-            Term::Pi(binders, _, _) => store.telescope(binders).ok_or(malformed)?,
-            _ => return Ok(false),
+        let (binders, made_in) = match callee {
+            Callee::Global(id) => {
+                let ty = self
+                    .kernel
+                    .signature
+                    .global(*id)
+                    .ok_or_else(|| malformed.clone())?
+                    .ty;
+                match store.term(ty).ok_or_else(|| malformed.clone())? {
+                    Term::Pi(binders, _, _) => (
+                        store.telescope(binders).ok_or_else(|| malformed.clone())?,
+                        None,
+                    ),
+                    _ => return Ok(false),
+                }
+            }
+            Callee::Fix(id, env) => {
+                let data = store.fix_data(*id).ok_or_else(|| malformed.clone())?;
+                (
+                    store
+                        .telescope(data.telescope)
+                        .ok_or_else(|| malformed.clone())?,
+                    Some(env.clone()),
+                )
+            }
+        };
+        // The parameters stand above every variable the values a local
+        // function was made with may name: those of the walk that made it.
+        let base = match &made_in {
+            Some(env) => env.len().max(self.next),
+            None => 0,
         };
         let mut scope = BTreeMap::new();
         let mut args = Vec::with_capacity(binders.len());
-        for (level, binder) in (0u32..).zip(binders) {
-            scope.insert(level, InScope::Typed(fresh_env(level), binder.ty));
+        for (level, binder) in (base..).zip(binders) {
+            // The type of a binder stands under the values the definition was
+            // made with and the binders before it.
+            let under = match &made_in {
+                Some(env) => env.extend(&args),
+                None => fresh_env(level),
+            };
+            scope.insert(level, InScope::Typed(under, binder.ty));
             args.push(Value::new(ValueKind::Var(Lvl(level), Few::new())));
         }
-        let arity = u32::try_from(args.len()).unwrap_or(u32::MAX);
-        let call = Value::new(ValueKind::Global(id, few![Elim::App(args.into())], None));
+        let next = base.saturating_add(u32::try_from(args.len()).unwrap_or(u32::MAX));
+        let call = match (callee, made_in) {
+            (Callee::Fix(id, _), Some(env)) => {
+                Value::new(ValueKind::Fix(*id, env, few![Elim::App(args.into())]))
+            }
+            (Callee::Global(id), _) => {
+                Value::new(ValueKind::Global(*id, few![Elim::App(args.into())], None))
+            }
+            _ => return Err(malformed),
+        };
         let mut walker = Walker {
             kernel: &mut *self.kernel,
             target,
             reach: BTreeMap::new(),
             reach_typed: BTreeMap::new(),
-            next: arity,
+            next,
             depth: Depth::default(),
             skip_params: false,
             scope,
@@ -1120,7 +1352,7 @@ impl<S: Terms> Walker<'_, '_, S> {
     fn stuck_match(&mut self, scrutinee: Value, id: MatchId, env: &Env) -> Result<bool, Refusal> {
         let store = self.kernel.store;
         let malformed = self.kernel.refuse(Origin::CHECKER, Why::Malformed);
-        let data = store.match_data(id).ok_or(malformed)?;
+        let data = store.match_data(id).ok_or_else(|| malformed.clone())?;
         // A `match` on an address reads its tag from the cell, not from a
         // value of a type.
         if data.place.is_some() || data.type_con.is_some_and(|former| self.is_self(former)) {
@@ -1152,12 +1384,15 @@ impl<S: Terms> Walker<'_, '_, S> {
         let store = self.kernel.store;
         let malformed = self.kernel.refuse(Origin::CHECKER, Why::Malformed);
         for branch in store.branches(data.branches) {
-            let fields = branch_fields(store, self.kernel.signature, branch).ok_or(malformed)?;
+            let fields = branch_fields(store, self.kernel.signature, branch)
+                .ok_or_else(|| malformed.clone())?;
             let mut inner = env.clone();
             for _ in 0..fields {
                 inner = inner.push(self.fresh_clean());
             }
-            let hypotheses = store.telescope(branch.hypotheses).ok_or(malformed)?;
+            let hypotheses = store
+                .telescope(branch.hypotheses)
+                .ok_or_else(|| malformed.clone())?;
             for hypothesis in hypotheses {
                 let held = self.strictly(tainted.clone(), |walker| {
                     walker.occurs_term(&inner, 0, hypothesis.ty)
@@ -1250,7 +1485,7 @@ impl<S: Terms> Walker<'_, '_, S> {
             self.kernel
                 .signature
                 .type_con(id)
-                .ok_or(malformed)?
+                .ok_or_else(|| malformed.clone())?
                 .own_params,
         );
         for (at, arg) in args.into_iter().enumerate() {
@@ -1275,9 +1510,14 @@ impl<S: Terms> Walker<'_, '_, S> {
     fn declared(&mut self, id: GlobalId, args: Vec<Item>) -> Result<bool, Refusal> {
         let store = self.kernel.store;
         let malformed = self.kernel.refuse(Origin::CHECKER, Why::Malformed);
-        let ty = self.kernel.signature.global(id).ok_or(malformed)?.ty;
-        let binders = match store.term(ty).ok_or(malformed)? {
-            Term::Pi(binders, _, _) => store.telescope(binders).ok_or(malformed)?,
+        let ty = self
+            .kernel
+            .signature
+            .global(id)
+            .ok_or_else(|| malformed.clone())?
+            .ty;
+        let binders = match store.term(ty).ok_or_else(|| malformed.clone())? {
+            Term::Pi(binders, _, _) => store.telescope(binders).ok_or_else(|| malformed.clone())?,
             _ => &[],
         };
         // The `Give` of a `Trade` and the type a judgment speaks of are read as

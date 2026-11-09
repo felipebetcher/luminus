@@ -12,6 +12,7 @@ use lus_core::print::{PrintOptions, print_open_term};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::region::Region;
 use lus_core::value::Value;
+use lus_kernel::Checked;
 use lus_term::check::CheckInfo;
 use lus_term::ids::{GlobalId, Lvl, Name, Origin, TermId, TypeConId};
 use lus_term::library::Known;
@@ -90,17 +91,31 @@ pub struct Exported<'a> {
 /// and what code a value holds (`lang.md` 2.15 and rule 6 of 1.3). The
 /// lowering asks neither, and evaluation unfolds a definition by whether
 /// it is an action alone, not by that set.
+///
+/// `checked` is the kernel's yes: the lowering takes no step until it
+/// vouches for every definition of the signature (`docs/compiler.md` 3.5).
+#[allow(clippy::too_many_arguments)]
 pub fn lower_entries<'r>(
     cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
+    checked: &Checked,
     info: &CheckInfo,
     names: &dyn Fn(Name) -> String,
     global_name: &dyn Fn(GlobalId) -> String,
     entries: Entries<'_>,
     target: Target,
 ) -> Result<(Program, Vec<DataId>), Vec<LowerError>> {
-    lower_entries_laid(cx, levels, info, names, global_name, entries, target)
-        .map(|(program, data, _)| (program, data))
+    lower_entries_laid(
+        cx,
+        levels,
+        checked,
+        info,
+        names,
+        global_name,
+        entries,
+        target,
+    )
+    .map(|(program, data, _)| (program, data))
 }
 
 /// Every type the lowering laid out: its term under the one binder of the
@@ -109,15 +124,18 @@ pub type Laid = Vec<(TermId, Lay)>;
 
 /// The same, with every type the lowering laid out. The layout the checker
 /// computes is compared with these (`lang.md` section 5).
+#[allow(clippy::too_many_arguments)]
 pub fn lower_entries_laid<'r>(
     cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
+    checked: &Checked,
     info: &CheckInfo,
     names: &dyn Fn(Name) -> String,
     global_name: &dyn Fn(GlobalId) -> String,
     entries: Entries<'_>,
     target: Target,
 ) -> Result<(Program, Vec<DataId>, Laid), Vec<LowerError>> {
+    unchecked(cx, checked)?;
     unkinded(cx, info)?;
     // The values the lowering makes live in a region of its own, given back
     // when it ends: the context moves into it and back out.
@@ -142,6 +160,35 @@ pub fn lower_entries_laid<'r>(
     inline::inline_matched_calls(&mut program);
     let program = settled(program, &sized, target)?;
     Ok((program, lowered.data, lowered.laid))
+}
+
+/// Refuses a signature with a definition the kernel did not accept. What
+/// the lowering compiles is what the kernel checked, and nothing else: the
+/// checker's passes infer, and only the kernel's yes says that what they
+/// wrote holds (`docs/compiler.md` 3.5). A caller that lowers a definition
+/// the kernel refused or never saw is a defect.
+fn unchecked<'r>(cx: &Cx<'r>, checked: &Checked) -> Result<(), Vec<LowerError>> {
+    let signature = cx.signature();
+    let missing: Vec<LowerError> = (0..signature.global_count())
+        .map(GlobalId::new)
+        .filter(|id| {
+            signature
+                .global(*id)
+                .is_some_and(|decl| decl.kind == GlobalKind::Def)
+                && !checked.vouches_for(*id)
+        })
+        .map(|id| LowerError::Internal {
+            origin: signature
+                .global(id)
+                .map_or(Origin::CHECKER, |decl| erase::origin_of(cx, decl.ty)),
+            what: "a definition the kernel did not accept",
+        })
+        .collect();
+    if missing.is_empty() {
+        Ok(())
+    } else {
+        Err(missing)
+    }
 }
 
 /// Refuses a `CheckInfo` that leaves the kind of a definition out. Whether a
@@ -521,9 +568,11 @@ mod tests {
             main: Some(GlobalId::new(0)),
             ..Entries::default()
         };
+        let checked = Checked::assumed(cx.signature());
         let result = lower_entries(
             &mut cx,
             &mut levels,
+            &checked,
             &info,
             &|_| String::new(),
             &|_| String::new(),

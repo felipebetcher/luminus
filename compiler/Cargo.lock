@@ -335,6 +335,7 @@ dependencies = [
  "libtest-mimic",
  "lus_core",
  "lus_elab",
+ "lus_kernel",
  "lus_term",
  "lus_testkit",
 ]

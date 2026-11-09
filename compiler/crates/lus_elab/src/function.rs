@@ -14,7 +14,7 @@ use lus_syntax::ast::{FunctionData, FunctionId};
 use lus_syntax::ast::{Mark as AstMark, NodeId};
 use lus_syntax::intern::Symbol;
 use lus_term::error::CoreError;
-use lus_term::ids::{GlobalId, LevelId, Mark, Name, Origin, TelescopeId, TermId};
+use lus_term::ids::{GlobalId, LevelId, Lvl, Mark, Name, Origin, TelescopeId, TermId};
 use lus_term::library::Known;
 use lus_term::signature::{GlobalDecl, GlobalKind};
 use lus_term::term::{Binder, LetData, PiClass, Role, SortClass, Term, Unfold, Written};
@@ -382,7 +382,6 @@ pub fn signature_of_class<'r>(
     for at in hidden {
         if let Some(binder) = binders.get_mut(at) {
             binder.role = Role::Implicit;
-            binder.implicit = true;
         }
     }
     // In a function the checker runs, `constant T` at the head of a binder's
@@ -393,19 +392,12 @@ pub fn signature_of_class<'r>(
         ctx.ast()
             .is_some_and(|ast| under_const(ast, result).is_some())
     });
+    // Each binder of it in the program is a `constant`, written or not: what
+    // it is given is closed and computed (`lang.md` 2.15).
     if checker_runs && callee == Callee::Runtime && pending.is_none() {
-        // Each binder of it declared `linear` or `free` is a `constant` (LUS2033).
-        for ((binder, entry), written) in binders.iter().zip(&entries).zip(&list) {
-            let in_program = matches!(entry.class, Class4::One | Class4::Many | Class4::Unknown);
-            if in_program && !binder.key {
-                let function = ctx
-                    .definition()
-                    .map(|definition| ctx.text(definition.sym).to_string())
-                    .unwrap_or_else(|| "this function".to_string());
-                let name = ctx.text(written.name.sym).to_string();
-                return Err(crate::checker_call::runtime_binder(
-                    ctx, &function, &name, written.ty,
-                ));
+        for (binder, entry) in binders.iter_mut().zip(&entries) {
+            if matches!(entry.class, Class4::One | Class4::Many | Class4::Unknown) {
+                binder.key = true;
             }
         }
     }
@@ -413,7 +405,6 @@ pub fn signature_of_class<'r>(
         for (binder, entry) in binders.iter_mut().zip(&entries) {
             if binder.key && binder.role == Role::Implicit && entry.class != Class4::Zero {
                 binder.role = Role::Named;
-                binder.implicit = false;
             }
         }
     }
@@ -454,10 +445,8 @@ const ZERO_ON_THE_BINDER: &str = "a `ghost function` counts nothing, so it takes
 /// function type with its class computed and one [`roles::class_here`] of
 /// it. Then one look at each binder's entry.
 ///
-/// # Mirrors
-///
-/// `lus_kernel::typing::zero_function`, what `ghost function` asks of a
-/// function type (`lang.md` 1.2).
+/// Both are spellings, so warnings: the kernel holds every binder of a
+/// `ghost function` at `ghost`, and checks neither.
 ///
 /// # Called by
 ///
@@ -477,7 +466,18 @@ fn zero_mark<'r>(
     let computed = ctx.add(Term::Pi(telescope, result, PiClass::Computed), origin);
     let value = ctx.eval_in(around, computed)?;
     if roles::class_here(ctx, &value)? == Class4::Zero {
-        return Err(plain_prefix_error(ctx, expr, ZERO_SAYS_NOTHING));
+        // The fix takes the word `ghost` off.
+        let loc = ctx.expr_loc(expr);
+        let source = ctx.session().sources.text(loc.file);
+        let mut diagnostic = plain_prefix(loc, ZERO_SAYS_NOTHING);
+        if source
+            .get(loc.span.start as usize..)
+            .is_some_and(|text| text.starts_with("ghost function"))
+        {
+            let word = lus_diag::span::Span::new(loc.span.start, loc.span.start.saturating_add(6));
+            diagnostic = diagnostic.with_edit(ctx.loc_of_span(word), "");
+        }
+        ctx.spell(diagnostic);
     }
     let written = (0..binders.len()).filter(|at| !hidden.contains(at));
     for (at, source) in written.zip(list) {
@@ -485,7 +485,12 @@ fn zero_mark<'r>(
             continue;
         };
         if binder.written == Written::None && matches!(entry.class, Class4::One | Class4::Tracked) {
-            return Err(plain_prefix_error(ctx, source.ty, ZERO_ON_THE_BINDER));
+            // The binder is held at `ghost` anyway; the fix writes it.
+            let loc = ctx.expr_loc(source.ty);
+            let here = lus_diag::span::Span::empty(loc.span.start);
+            let diagnostic =
+                plain_prefix(loc, ZERO_ON_THE_BINDER).with_edit(ctx.loc_of_span(here), "ghost ");
+            ctx.spell(diagnostic);
         }
     }
     Ok(())
@@ -575,6 +580,15 @@ fn binders_and_result<'r>(
         binders.push(made.binder);
         entries.push(made.entry);
     }
+    // A key of a function that is compiled once per choice is closed at
+    // compile time, so its type names keys only (`lang.md` 2.15).
+    let checker_runs = written_result.is_some_and(|result| {
+        ctx.ast()
+            .is_some_and(|ast| under_const(ast, result).is_some())
+    });
+    if written == PiClass::Computed && !checker_runs && pending.is_none() {
+        key_types_name_keys(ctx, from, &binders, (&entries, &locals))?;
+    }
     let of_result = ctx.fresh_level();
     // A bare entry of the result names one of the parameters, which stand
     // from here among the locals (`lang.md` 2.5).
@@ -587,6 +601,57 @@ fn binders_and_result<'r>(
     Ok((
         binders, entries, locals, result, result_ty, written, pending, hidden,
     ))
+}
+
+/// LUS2018 at the first key whose type names a binder of the signature that
+/// runs and is not chosen at compile time (`lang.md` 2.15): a key is closed
+/// where the function is compiled, and so is its type. An erased binder
+/// has no value that runs, so a key's type may name it. The binders stand
+/// from the local `from`, one local each.
+///
+/// # Cost
+///
+/// For each binder one [`lus_core::check::is_chosen`] of its type, and
+/// for each key one [`lus_core::strict::variables_named`] of its type.
+fn key_types_name_keys<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    from: usize,
+    binders: &[Binder],
+    (entries, locals): (&[Entry<'r>], &[SignatureLocal<'r>]),
+) -> Elab<'r, ()> {
+    let from = u32::try_from(from).unwrap_or(u32::MAX);
+    let mut chosen = Vec::with_capacity(binders.len());
+    for (at, ((binder, entry), local)) in binders.iter().zip(entries).zip(locals).enumerate() {
+        let depth = Lvl(from.saturating_add(u32::try_from(at).unwrap_or(u32::MAX)));
+        let erased = entry.class == Class4::Zero;
+        chosen.push(erased || lus_core::check::is_chosen(ctx.cx(), binder, &local.ty, depth)?);
+        if !binder.key {
+            continue;
+        }
+        let named = lus_core::strict::variables_named(ctx.cx(), binder.ty, depth)?;
+        let not_chosen = named.iter().find_map(|ix| {
+            let level = Lvl::of_index(depth, lus_term::ids::Ix(*ix))?;
+            let place = usize::try_from(level.0.checked_sub(from)?).ok()?;
+            (!chosen.get(place).copied().unwrap_or(true)).then_some(place)
+        });
+        let Some(place) = not_chosen else {
+            continue;
+        };
+        let origin = ctx.cx().store().origin(binder.ty).unwrap_or_default();
+        let key = ctx.text_of(binder.name);
+        let other = binders
+            .get(place)
+            .map(|other| ctx.text_of(other.name))
+            .unwrap_or_default();
+        let why = format!(
+            "the type of the key `{key}` names `{other}`, which runs: a key is closed at compile time, so its type names no binder that runs"
+        );
+        return Err(ElabError::of(
+            Diagnostic::new(codes::PREFIX_DOES_NOT_FIT, ctx.loc(origin), why.clone())
+                .with_data("reason", Data::str(why)),
+        ));
+    }
+    Ok(())
 }
 
 /// The result of a signature, with its binders in scope.
@@ -918,12 +983,16 @@ pub fn lift_local_function<'r>(
         }
     }
     let first_site = ctx.hole_sites().len();
+    let first_search = ctx.searches_len();
     let allowed = ctx.allow_own_function(id);
     // Its `constant`s and keys are settled where it ends, those of the
-    // definition around it at that definition's end.
+    // definition around it at that definition's end. So is the measure the
+    // checker searches for it, which its lifted type and body hold
+    // (`lang.md` 2.14).
     let (outer_consts, outer_keys) = (ctx.take_const_sites(), ctx.take_key_sites());
     let made = infer_function(ctx, value, id, SelfAs::Local).and_then(|made| {
         crate::constant::settle_local(ctx)?;
+        crate::measure_search::run_since(ctx, first_search)?;
         Ok(made)
     });
     ctx.put_back_sites(outer_consts, outer_keys);
@@ -994,28 +1063,23 @@ pub struct Lifted {
     pub ty: TermId,
 }
 
-/// One function of a cycle lifted together, elaborated in the current scope:
-/// its name, its term (a `Lam`, or the `Fix` of one that calls itself), its
-/// function type, and the local that names it in the scope where the other
-/// functions of the cycle call it by that local.
-#[derive(Clone, Copy, Debug)]
-pub struct ToLift {
-    /// What the definition is called.
-    pub name: Name,
-    /// The function.
-    pub term: TermId,
-    /// Its type.
-    pub ty: TermId,
-    /// The local of the scope the other functions call it by, if any.
-    pub local: Option<lus_term::ids::Lvl>,
-}
-
 /// Makes a function elaborated in the current scope a definition at the top
-/// level (`lang.md` 2.15): [`lift_cycle`] of the one function.
+/// level (`lang.md` 2.15). `term` is a `Lam` or the `Fix` of one that calls
+/// itself, and `ty` its function type, both under the scope as it stands.
+///
+/// Its binders are the locals of the scope it names, outermost first, then
+/// its own. A local it names is one its term or its type names, and the
+/// locals their types name in turn. A key of the scope stays a key, so the
+/// definition is compiled once for each of its values; a `Type` binder or a
+/// family stays one; any other is erased, since a function captures only
+/// erased values (`lang.md` 2.5). A call of itself in its body is a call of
+/// the definition, which gives those binders back unchanged.
 ///
 /// # Cost
 ///
-/// As [`lift_cycle`].
+/// One walk of `term` and of `ty` for the variables they name, one for the
+/// type of each local named, and one [`lus_core::weaken::rename`] of each; for
+/// a `Fix`, one more walk of its body. One global is declared.
 ///
 /// # Called by
 ///
@@ -1026,73 +1090,26 @@ pub fn lift_function<'r>(
     term: TermId,
     ty: TermId,
 ) -> Elab<'r, Lifted> {
-    let one = ToLift {
-        name,
-        term,
-        ty,
-        local: None,
-    };
-    lift_cycle(ctx, &[one])?
-        .pop()
-        .ok_or(ElabError::Core(CoreError::BadId))
-}
-
-/// Makes functions elaborated in the current scope that call each other
-/// definitions at the top level, one for each (`lang.md` 2.15). Each term is
-/// a `Lam` or the `Fix` of one that calls itself, and each type its function
-/// type, all under the scope as it stands, holding no unknown.
-///
-/// Each definition's binders are the locals of the scope the functions name,
-/// outermost first, then its own. A local they name is one a term or a type
-/// names, but the locals that name the functions themselves, and the locals
-/// their types name in turn. The functions share them, since a call of one
-/// gives them to it. A key of the scope stays a key, so each definition is
-/// compiled once for each of its values; a `Type` binder or a family stays
-/// one; any other is erased, since a function captures only erased values
-/// (`lang.md` 2.5). Every definition is declared before any body is made, so
-/// a call of a function of the cycle, by its local or by a `Fix`'s self name,
-/// is a call of its definition, which gives the shared binders first.
-///
-/// # Cost
-///
-/// One walk of each term and each type for the variables they name, one for
-/// the type of each local named, one walk of each term for the calls of the
-/// cycle, and one [`lus_core::weaken::rename`] of each term and type; for a
-/// `Fix`, one more walk of its body. One global is declared for each
-/// function.
-///
-/// # Called by
-///
-/// [`lift_function`].
-pub fn lift_cycle<'r>(ctx: &mut Ctx<'_, 'r>, members: &[ToLift]) -> Elab<'r, Vec<Lifted>> {
     use lus_term::ids::{Ix, Lvl};
     let depth = ctx.depth();
-    let named_by: std::collections::BTreeSet<u32> = members
-        .iter()
-        .filter_map(|member| member.local)
-        .map(|level| level.0)
-        .collect();
     let as_levels = |named: std::collections::BTreeSet<u32>, at: Lvl| -> Vec<u32> {
         named
             .into_iter()
             .filter_map(|ix| at.0.checked_sub(ix.saturating_add(1)))
             .collect()
     };
-    // The locals named, and those their types name, to a fixed point; the
-    // locals of the functions themselves become their definitions.
+    // The locals named, and those their types name, to a fixed point.
     let mut captured: std::collections::BTreeSet<u32> = std::collections::BTreeSet::new();
     let mut todo: Vec<u32> = Vec::new();
-    for member in members {
-        for part in [member.term, member.ty] {
-            todo.extend(as_levels(
-                lus_core::strict::variables_named(ctx.cx(), part, depth)?,
-                depth,
-            ));
-        }
+    for part in [term, ty] {
+        todo.extend(as_levels(
+            lus_core::strict::variables_named(ctx.cx(), part, depth)?,
+            depth,
+        ));
     }
     let mut types: std::collections::BTreeMap<u32, TermId> = std::collections::BTreeMap::new();
     while let Some(level) = todo.pop() {
-        if named_by.contains(&level) || !captured.insert(level) {
+        if !captured.insert(level) {
             continue;
         }
         let Some(local) = ctx.local_at(Lvl(level)) else {
@@ -1159,211 +1176,85 @@ pub fn lift_cycle<'r>(ctx: &mut Ctx<'_, 'r>, members: &[ToLift]) -> Elab<'r, Vec
         binder.key = key;
         binders.push(binder);
     }
-    // Every definition first, so that a body may call any of them.
-    let mut declared = Vec::with_capacity(members.len());
-    for member in members {
-        let renamed_ty = lus_core::weaken::rename(
-            ctx.cx_mut(),
-            member.ty,
-            depth,
-            &mut moved(depth, count, &captures),
-        )?;
-        let origin = ctx
-            .cx()
-            .store()
-            .origin(member.term)
-            .unwrap_or(Origin::CHECKER);
-        let Some(Term::Pi(own_telescope, result, class)) = ctx.cx().store().term(renamed_ty) else {
-            return Err(ElabError::Core(CoreError::Malformed));
-        };
-        let own: Vec<Binder> = ctx
-            .cx()
-            .store()
-            .telescope(own_telescope)
-            .ok_or(ElabError::Core(CoreError::BadId))?
-            .to_vec();
-        let mut all = binders.clone();
-        all.extend(own.iter().copied());
-        let store = ctx.cx_mut().store_mut();
-        let telescope = store.add_telescope(&all);
-        let pi = store.add(Term::Pi(telescope, result, class), origin);
-        let global = ctx.declare_global(
-            None,
-            GlobalDecl::new(member.name, pi, None, Unfold::Transparent, GlobalKind::Def),
-        )?;
-        declared.push((global, pi, own, origin));
-    }
-    // A call of a function of the cycle by its local is a call of its
-    // definition, with the captures first, still under the scope.
-    let calls = CycleCalls {
+    let renamed_ty =
+        lus_core::weaken::rename(ctx.cx_mut(), ty, depth, &mut moved(depth, count, &captures))?;
+    let renamed = lus_core::weaken::rename(
+        ctx.cx_mut(),
+        term,
         depth,
-        callees: members
-            .iter()
-            .zip(&declared)
-            .filter_map(|(member, (global, ..))| Some((member.local?.0, *global)))
-            .collect(),
-        captures: captures.clone(),
+        &mut moved(depth, count, &captures),
+    )?;
+    let origin = ctx.cx().store().origin(term).unwrap_or(Origin::CHECKER);
+    let Some(Term::Pi(own_telescope, result, class)) = ctx.cx().store().term(renamed_ty) else {
+        return Err(ElabError::Core(CoreError::Malformed));
     };
-    let mut lifted = Vec::with_capacity(members.len());
-    for (member, (global, pi, own, origin)) in members.iter().zip(declared) {
-        let called = calls.rewrite(ctx, member.term, 0, 0)?;
-        let renamed = lus_core::weaken::rename(
-            ctx.cx_mut(),
-            called,
-            depth,
-            &mut moved(depth, count, &captures),
-        )?;
-        let own_count = u32::try_from(own.len()).map_err(|_| CoreError::TooDeep)?;
-        let body = match ctx.cx().store().term(renamed) {
-            Some(Term::Lam(lam_telescope, body)) => {
-                let mut all = binders.clone();
-                all.extend(
-                    ctx.cx()
-                        .store()
-                        .telescope(lam_telescope)
-                        .ok_or(ElabError::Core(CoreError::BadId))?
-                        .iter()
-                        .copied(),
-                );
-                let store = ctx.cx_mut().store_mut();
-                let telescope = store.add_telescope(&all);
-                store.add(Term::Lam(telescope, body), origin)
-            }
-            Some(Term::Fix(id)) => {
-                let data = ctx
-                    .cx()
+    let own: Vec<Binder> = ctx
+        .cx()
+        .store()
+        .telescope(own_telescope)
+        .ok_or(ElabError::Core(CoreError::BadId))?
+        .to_vec();
+    let mut all = binders.clone();
+    all.extend(own.iter().copied());
+    let store = ctx.cx_mut().store_mut();
+    let telescope = store.add_telescope(&all);
+    let pi = store.add(Term::Pi(telescope, result, class), origin);
+    let global = ctx.declare_global(
+        None,
+        GlobalDecl::new(name, pi, None, Unfold::Transparent, GlobalKind::Def),
+    )?;
+    let own_count = u32::try_from(own.len()).map_err(|_| CoreError::TooDeep)?;
+    let body = match ctx.cx().store().term(renamed) {
+        Some(Term::Lam(lam_telescope, body)) => {
+            let mut all = binders.clone();
+            all.extend(
+                ctx.cx()
                     .store()
-                    .fix_data(id)
-                    .ok_or(ElabError::Core(CoreError::BadId))?;
-                let mut all = binders.clone();
-                all.extend(
-                    ctx.cx()
-                        .store()
-                        .telescope(data.telescope)
-                        .ok_or(ElabError::Core(CoreError::BadId))?
-                        .iter()
-                        .copied(),
-                );
-                let calls = SelfCalls {
-                    global,
-                    own: own_count,
-                    captures: count,
-                };
-                let body = calls.unfix(ctx, data.body, 0, 0)?;
-                let store = ctx.cx_mut().store_mut();
-                let telescope = store.add_telescope(&all);
-                store.add(Term::Lam(telescope, body), origin)
-            }
-            _ => return Err(ElabError::Core(CoreError::Malformed)),
-        };
-        ctx.cx_mut().signature_mut().set_global_body(global, body)?;
-        let own = ctx.cx_mut().store_mut().add_telescope(&own);
-        lifted.push(Lifted {
-            global,
-            captures: captures.iter().copied().map(Lvl).collect(),
-            own,
-            site: None,
-            ty: pi,
-        });
-    }
-    Ok(lifted)
-}
-
-/// The calls of the functions of a cycle by the locals that name them,
-/// written as calls of their definitions, in a term that stands under the
-/// scope of `depth` variables.
-struct CycleCalls {
-    depth: lus_term::ids::Lvl,
-    /// The level of the local of each function, with its definition.
-    callees: Vec<(u32, GlobalId)>,
-    /// The levels the definitions take first.
-    captures: Vec<u32>,
-}
-
-impl CycleCalls {
-    /// The definition the variable `ix`, under `inside` binders of the term,
-    /// names, if it names one.
-    fn callee(&self, ix: u32, inside: u32) -> Option<GlobalId> {
-        let outer = ix.checked_sub(inside)?;
-        let level = self.depth.0.checked_sub(outer.saturating_add(1))?;
-        self.callees
-            .iter()
-            .find(|(own, _)| *own == level)
-            .map(|(_, global)| *global)
-    }
-
-    /// `term`, under `inside` binders of its own.
-    fn rewrite<'r>(
-        &self,
-        ctx: &mut Ctx<'_, 'r>,
-        term: TermId,
-        inside: u32,
-        rec: u32,
-    ) -> Elab<'r, TermId> {
-        use lus_term::ids::Ix;
-        if self.callees.is_empty() {
-            return Ok(term);
+                    .telescope(lam_telescope)
+                    .ok_or(ElabError::Core(CoreError::BadId))?
+                    .iter()
+                    .copied(),
+            );
+            let store = ctx.cx_mut().store_mut();
+            let telescope = store.add_telescope(&all);
+            store.add(Term::Lam(telescope, body), origin)
         }
-        if rec >= MAX_WALK.saturating_mul(32) {
-            return Err(ElabError::Core(CoreError::TooDeep));
+        Some(Term::Fix(id)) => {
+            let data = ctx
+                .cx()
+                .store()
+                .fix_data(id)
+                .ok_or(ElabError::Core(CoreError::BadId))?;
+            let mut all = binders.clone();
+            all.extend(
+                ctx.cx()
+                    .store()
+                    .telescope(data.telescope)
+                    .ok_or(ElabError::Core(CoreError::BadId))?
+                    .iter()
+                    .copied(),
+            );
+            let calls = SelfCalls {
+                global,
+                own: own_count,
+                captures: count,
+            };
+            let body = calls.unfix(ctx, data.body, 0, 0)?;
+            let store = ctx.cx_mut().store_mut();
+            let telescope = store.add_telescope(&all);
+            store.add(Term::Lam(telescope, body), origin)
         }
-        let node = ctx
-            .cx()
-            .store()
-            .term(term)
-            .ok_or(ElabError::Core(CoreError::BadId))?;
-        let origin = ctx.cx().store().origin(term).unwrap_or(Origin::CHECKER);
-        let made = match node {
-            // A function of the cycle mentioned other than as a callee: a
-            // function with a choice is no value (`lang.md` 2.15).
-            Term::Var(Ix(ix)) if self.callee(ix, inside).is_some() => {
-                return Err(ElabError::Core(CoreError::Malformed));
-            }
-            Term::App(head, args)
-                if let Some(Term::Var(Ix(ix))) = ctx.cx().store().term(head)
-                    && let Some(global) = self.callee(ix, inside) =>
-            {
-                let args = ctx.cx().store().terms(args).to_vec();
-                let mut given = Vec::with_capacity(args.len().saturating_add(self.captures.len()));
-                for level in &self.captures {
-                    let ix = inside
-                        .saturating_add(self.depth.0)
-                        .saturating_sub(level.saturating_add(1));
-                    given.push(ctx.add(Term::Var(Ix(ix)), origin));
-                }
-                for arg in args {
-                    given.push(self.rewrite(ctx, arg, inside, rec.saturating_add(1))?);
-                }
-                let callee = lus_core::make::add_global(ctx.cx_mut(), global, origin);
-                let range = ctx.cx_mut().store_mut().add_terms(&given);
-                Term::App(callee, range)
-            }
-            _ => {
-                let children =
-                    lus_term::children::children(ctx.cx().store(), ctx.cx().signature(), node)?;
-                let mut replaced = Vec::with_capacity(children.len());
-                for child in children.iter() {
-                    replaced.push(self.rewrite(
-                        ctx,
-                        child.term,
-                        inside.saturating_add(child.binders),
-                        rec.saturating_add(1),
-                    )?);
-                }
-                let mut at = 0usize;
-                let mut put = |_: &mut lus_core::eval::Cx<'r>, child: lus_term::children::Child| {
-                    let found = replaced.get(at).copied().unwrap_or(child.term);
-                    at += 1;
-                    Ok(found)
-                };
-                match lus_core::rebuild::map_children(ctx.cx_mut(), node, &mut put)? {
-                    Some(moved) => moved,
-                    None => return Ok(term),
-                }
-            }
-        };
-        Ok(ctx.add(made, origin))
-    }
+        _ => return Err(ElabError::Core(CoreError::Malformed)),
+    };
+    ctx.cx_mut().signature_mut().set_global_body(global, body)?;
+    let own = ctx.cx_mut().store_mut().add_telescope(&own);
+    Ok(Lifted {
+        global,
+        captures: captures.into_iter().map(Lvl).collect(),
+        own,
+        site: None,
+        ty: pi,
+    })
 }
 
 /// Whether a type is a sort or a function type into one: what a `Type`
@@ -1673,11 +1564,9 @@ pub fn elab_binder_waiting<'r>(
         name,
         ty,
         written: written_mark,
-        implicit: false,
         role: Role::Positional,
         key: prefix.key.is_some(),
-        default_found: found,
-        default,
+        default: written_default(found, default),
         declared: here,
     };
     Ok(MadeBinder {
@@ -1758,11 +1647,9 @@ pub fn elab_binder_naming<'r>(
                 name,
                 ty: term,
                 written: Written::Ghost,
-                implicit: true,
                 role: Role::Implicit,
                 key: false,
-                default: None,
-                default_found: false,
+                default: lus_term::term::Default::None,
                 declared: Origin::CHECKER,
             },
             ty,
@@ -1876,11 +1763,9 @@ fn given_binder<'r>(
             name: ctx.name(sym),
             ty,
             written: written_mark,
-            implicit: false,
             role: Role::Positional,
             key: false,
-            default,
-            default_found: found,
+            default: written_default(found, default),
             declared: at_name,
         },
         value,
@@ -2031,12 +1916,11 @@ pub fn mark_on<'r>(
             // A `ghost type` whose fields may be used once is held `tracked` by a
             // binder of a tracked value: there the `ghost` says that the binder
             // holds no token (`lang.md` 2.4).
-            Class4::Zero if !roles::held_once(ctx, ty)? => Err(prefix_error(
+            Class4::Zero if !roles::held_once(ctx, ty)? => Ok(prefix_spelling(
                 ctx,
-                at,
-                ty,
-                class,
+                (at, ty, class),
                 "the `ghost` says nothing: the type holds nothing to erase",
+                (Some(""), Written::None),
             )),
             _ => Ok(Written::Ghost),
         },
@@ -2054,12 +1938,11 @@ pub fn mark_on<'r>(
             // What a sort says a class counts as is not known: the mark is
             // checked at each instance.
             Class4::One if !roles::known_once(ctx, ty)? => Ok(Written::Once),
-            Class4::One => Err(prefix_error(
+            Class4::One => Ok(prefix_spelling(
                 ctx,
-                at,
-                ty,
-                class,
+                (at, ty, class),
                 "the `linear` says nothing",
+                (Some(""), Written::None),
             )),
             Class4::Zero => Err(prefix_error(
                 ctx,
@@ -2077,38 +1960,46 @@ pub fn mark_on<'r>(
                 let why = format!(
                     "a copyable value out of the program is only mentioned: write `ghost {text}`"
                 );
-                Err(prefix_error(ctx, at, ty, class, &why))
+                Ok(prefix_spelling(
+                    ctx,
+                    (at, ty, class),
+                    &why,
+                    (Some("ghost "), Written::Ghost),
+                ))
             }
             // A type that counts as `tracked` is of a class not known: the
             // mark is read at each instance.
             Class4::Tracked if !roles::known_once(ctx, ty)? => Ok(Written::Tracked),
-            Class4::Tracked => Err(prefix_error(
+            Class4::Tracked => Ok(prefix_spelling(
                 ctx,
-                at,
-                ty,
-                class,
+                (at, ty, class),
                 "the `tracked` says nothing",
+                (Some(""), Written::None),
             )),
             // A `ghost type` sets the class a binder has with nothing written,
             // and held `tracked` its fields are held as their own classes
             // say (`lang.md` 2.4).
             Class4::Zero if roles::held_once(ctx, ty)? => Ok(Written::Tracked),
-            Class4::Zero => Err(prefix_error(
+            Class4::Zero => Ok(prefix_spelling(
                 ctx,
-                at,
-                ty,
-                class,
+                (at, ty, class),
                 "the `tracked` says nothing: no field of an erased value is used once",
+                (Some(""), Written::None),
             )),
         },
-        AstMark::Many => {
-            let why = if class == Class4::Many {
-                "the `free` says nothing"
-            } else {
-                "a type is `free` by itself or cannot be"
-            };
-            Err(prefix_error(ctx, at, ty, class, why))
-        }
+        AstMark::Many if class == Class4::Many => Ok(prefix_spelling(
+            ctx,
+            (at, ty, class),
+            "the `free` says nothing",
+            (Some(""), Written::None),
+        )),
+        AstMark::Many => Err(prefix_error(
+            ctx,
+            at,
+            ty,
+            class,
+            "a type is `free` by itself or cannot be",
+        )),
         AstMark::Prop => Err(prefix_error(ctx, at, ty, class, crate::expr::PROP_PLACE)),
     }
 }
@@ -2122,6 +2013,32 @@ fn prefix_error<'r>(
     class: Class4,
     why: &str,
 ) -> ElabError<'r> {
+    ElabError::of(prefix_diagnostic(ctx, (at, ty, class), why, None))
+}
+
+/// LUS2018 as a warning on a mark that is a second spelling: one that says
+/// nothing, whose fix deletes it, or `tracked` on a copyable value, whose
+/// fix writes `ghost` (`lang.md` 1.2, 8). The binder is read as the first
+/// spelling, `means`.
+fn prefix_spelling<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    (at, ty, class): (ExprId, &Value<'r>, Class4),
+    why: &str,
+    (replacement, means): (Option<&str>, Written),
+) -> Written {
+    let diagnostic = prefix_diagnostic(ctx, (at, ty, class), why, replacement);
+    ctx.spell(diagnostic);
+    means
+}
+
+/// The diagnostic of LUS2018 on a prefix, with the edit that writes
+/// `replacement` in place of the mark when there is one.
+fn prefix_diagnostic<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    (at, ty, class): (ExprId, &Value<'r>, Class4),
+    why: &str,
+    replacement: Option<&str>,
+) -> Diagnostic {
     let names = ctx.names();
     let text = ctx.show(ty, &names);
     let loc = ctx.expr_loc(at);
@@ -2133,29 +2050,32 @@ fn prefix_error<'r>(
     )
     .with_data("type", Data::str(text))
     .with_data("class", Data::str(class_name));
-    // A mark that says nothing goes, and `tracked` on a copyable value is
-    // `ghost`: either way one mark is the one spelling (`lang.md` 1.2).
-    let replacement = match (why.contains("says nothing"), class) {
-        (true, _) => Some(""),
-        (false, Class4::Many) if why.starts_with("a copyable value out of the program") => {
-            Some("ghost ")
-        }
-        _ => None,
-    };
     if let (Some(replacement), Expr::Marked { inner, .. }) = (replacement, ctx.expr(at)) {
         let keyword = lus_diag::span::Span::new(loc.span.start, ctx.expr_loc(inner).span.start);
         diagnostic = diagnostic.with_edit(ctx.loc_of_span(keyword), replacement);
     }
-    ElabError::of(diagnostic)
+    diagnostic
+}
+
+/// What a declaration writes for a binder left out: `= _` where `found`,
+/// else the default elaborated, if any (`lang.md` 2.3).
+fn written_default(found: bool, default: Option<TermId>) -> lus_term::term::Default<TermId> {
+    match (found, default) {
+        (true, _) => lus_term::term::Default::Found,
+        (false, Some(default)) => lus_term::term::Default::Given(default),
+        (false, None) => lus_term::term::Default::None,
+    }
 }
 
 /// LUS2018 on a prefix whatever the type: the reason says it all.
 pub fn plain_prefix_error<'r>(ctx: &Ctx<'_, 'r>, at: ExprId, why: &str) -> ElabError<'r> {
-    let loc = ctx.expr_loc(at);
-    ElabError::of(
-        Diagnostic::new(codes::PREFIX_DOES_NOT_FIT, loc, why.to_string())
-            .with_data("reason", Data::str(why)),
-    )
+    ElabError::of(plain_prefix(ctx.expr_loc(at), why))
+}
+
+/// The diagnostic of [`plain_prefix_error`], at `loc`.
+fn plain_prefix(loc: lus_diag::span::Loc, why: &str) -> Diagnostic {
+    Diagnostic::new(codes::PREFIX_DOES_NOT_FIT, loc, why.to_string())
+        .with_data("reason", Data::str(why))
 }
 
 /// A default, elaborated under the binders before it (`lang.md` 2.3). Its

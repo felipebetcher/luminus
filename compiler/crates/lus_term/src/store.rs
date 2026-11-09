@@ -1390,7 +1390,7 @@ impl TermStore {
             None => {
                 for binder in binders {
                     todo.push(binder.ty);
-                    todo.extend(binder.default);
+                    todo.extend(binder.default.given());
                 }
                 delta.binders.push(binders.to_vec());
                 reached.hold_run(range.start, range.len)

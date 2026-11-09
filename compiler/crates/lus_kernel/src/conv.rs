@@ -2343,7 +2343,10 @@ fn fixes<S: Terms>(
     if found != Answer::Equal {
         return Ok(found);
     }
-    bind(kernel, inner, [unknown()]);
+    // The local function itself is of the function type it writes, a type
+    // the comparison knows (`lang.md` 1.5).
+    let self_type = crate::typing::self_name_type(e, a.telescope, a.result, PiClass::Computed);
+    bind(kernel, inner, [self_type]);
     let itself = Value::var(inner);
     let body = eval::eval(kernel, &e.extend(&vars).push(itself.clone()), a.body)?;
     let other_body = eval::eval(kernel, &f.extend(&vars).push(itself), b.body)?;
@@ -2465,6 +2468,12 @@ fn decided<S: Terms>(
 /// proof of an equation of a machine extern has the type that equation gives
 /// at its literals (`lang.md` 2.15). `None` when the arguments do not fit
 /// the goal.
+///
+/// # Cost
+///
+/// One evaluation of the stored goal, and for each list of arguments one
+/// [`crate::eval::whnf`] of the function type it fills and one opening of
+/// its binders at those arguments.
 pub(crate) fn decided_goal<'a, S: Terms>(
     kernel: &mut Kernel<'_, S>,
     (id, at): (DecidedId, &Env),

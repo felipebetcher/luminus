@@ -41,17 +41,19 @@
 //! Evaluation reads the signature, so [`fill_actions`] writes its answers
 //! there and keeps no table of its own.
 
+use std::collections::BTreeSet;
+
 use super::close_over_group;
 use super::count::held_in;
 use super::erased::erased_by_type;
 use super::function_type::{Reading, Step};
 use super::typing::{Locals, field_type_at};
 use crate::class::{self, Class4, class_of};
-use crate::eval::may_be_given_code;
 use crate::eval::project_at;
 use crate::eval::{Code, Cx, code_given_written, eval_at, force_at, gives_a_new_value};
 use crate::region::Region;
 use crate::value::{Closure, Env, Value};
+use lus_term::check::CheckInfo;
 use lus_term::children::{branch_fields, children, running_parts};
 use lus_term::error::{CoreError, MAX_DEPTH};
 use lus_term::ids::{Class, FixId, GlobalId, Lvl, Name, Origin, TermId};
@@ -89,14 +91,27 @@ use lus_term::term::{FixKind, PiClass, Range, Term, Written};
 /// # Called by
 ///
 /// `lus_elab::passes::one_group`, `lus_elab::top::actions_of`.
-pub fn fill_actions<'r>(cx: &mut Cx<'r>, group: &[GlobalId]) -> Result<(), CoreError> {
+pub fn fill_actions<'r>(
+    cx: &mut Cx<'r>,
+    info: &mut CheckInfo,
+    group: &[GlobalId],
+) -> Result<(), CoreError> {
+    // Each entry that turns to yes takes the next rank, so what it rests on
+    // in the group was set before it (`compiler.md` 3.4).
+    let mut next: u32 = 1;
+    // The members found to be actions so far. A member an earlier answer
+    // marked counts only once this fill finds it again, so that every yes
+    // here rests on one found before it.
+    let mut found: BTreeSet<GlobalId> = BTreeSet::new();
     // The body of each member that its type does not settle.
     let mut bodies = Vec::with_capacity(group.len());
     for &id in group {
+        info.of_global_mut(id).ranks.action = 0;
         let decl = *cx.signature().global(id).ok_or(CoreError::BadId)?;
         let by_type = action_by_type(cx, decl.ty)?;
         if by_type {
             cx.signature_mut().set_action(id)?;
+            found.insert(id);
         }
         // A function the checker runs is computed at every call, and the
         // call stands for the value form it gives: its body runs nowhere in
@@ -109,22 +124,24 @@ pub fn fill_actions<'r>(cx: &mut Cx<'r>, group: &[GlobalId]) -> Result<(), CoreE
         bodies.extend(decl.body().filter(|_| open).map(|body| (id, body)));
     }
     close_over_group(
-        cx,
+        &mut (cx, info, found),
         bodies.len(),
-        |cx, at| {
-            bodies
-                .get(at)
-                .is_none_or(|&(id, _)| cx.signature().is_action(id))
-        },
-        |cx, at| {
+        |(_, _, found), at| bodies.get(at).is_none_or(|(id, _)| found.contains(id)),
+        |(cx, info, found), at| {
             let Some(&(id, body)) = bodies.get(at) else {
                 return Ok(false);
             };
             let signature = cx.signature();
-            let acts = |id: GlobalId| signature.is_action(id);
+            let acts = |other: GlobalId| match group.contains(&other) {
+                true => found.contains(&other),
+                false => signature.is_action(other),
+            };
             let raised = runs_an_action(cx, &Env::empty(), &acts, body, 0)?.is_some();
             if raised {
                 cx.signature_mut().set_action(id)?;
+                found.insert(id);
+                info.of_global_mut(id).ranks.action = next;
+                next = next.saturating_add(1);
             }
             Ok(raised)
         },
@@ -993,35 +1010,6 @@ pub(crate) fn call_in_erased_past<'r>(
         quiet,
     };
     scan.term(term, rec)
-}
-
-/// Whether [`call_in_erased`] may find a call that is no term at this node: a
-/// call of an action, or of a global that may be given code, or a call
-/// through a path; a form of memory that acts; a `Fix`. A term none of whose
-/// nodes is one, reached through its children, holds no such call, whatever
-/// binders it stands under and whatever they hold.
-///
-/// # Cost
-///
-/// It reads the node, and the head of a call or the form. A call of a global
-/// asks [`may_be_given_code`], which reads its declared type the first time
-/// the run asks of it.
-///
-/// # Called by
-///
-/// `crate::check::usage::Walk::inside`.
-pub(crate) fn may_be_no_term_at(cx: &Cx<'_>, node: Term, rec: u32) -> Result<bool, CoreError> {
-    let store = cx.store();
-    Ok(match node {
-        Term::App(fun, _) => match store.term(fun).ok_or(CoreError::BadId)? {
-            Term::Global(id, ..) => cx.signature().is_action(id) || may_be_given_code(cx, id, rec)?,
-            Term::Var(_) | Term::Proj(..) => true,
-            _ => false,
-        },
-        Term::Form(id) => store.form(id).ok_or(CoreError::BadId)?.acts(),
-        Term::Fix(_) => true,
-        _ => false,
-    })
 }
 
 /// The walk of [`call_in_erased`].

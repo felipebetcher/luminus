@@ -1136,6 +1136,9 @@ pub struct Checkpoint<'r> {
     /// The binders of the table that wait are filled where the definition
     /// ends, so they are kept whole.
     instances: Vec<crate::table::DeferredInstance<'r>>,
+    /// A lambda that waits for its type is asked again where its call
+    /// ends, so they are kept whole.
+    lambdas: Vec<crate::numbers::WaitingLambda<'r>>,
     /// A search gains the sites of its loop's calls, so they are kept whole.
     searches: Vec<Search<'r>>,
     class_checks: usize,
@@ -1399,6 +1402,10 @@ pub struct Ctx<'s, 'r> {
     /// number of the trait was an unknown, oldest first, filled at the end
     /// of the definition (`lang.md` 4.7).
     instances: Vec<crate::table::DeferredInstance<'r>>,
+    /// The lambdas whose binders were of a type not known yet where they
+    /// were checked, asked again of LUS2046 where their call ends (`lang.md`
+    /// 2.12).
+    lambdas: Vec<crate::numbers::WaitingLambda<'r>>,
     /// The searches for the measure of a recursion of the definition being
     /// elaborated, in the order their `loop`s and functions were met
     /// (`lang.md` 2.14).
@@ -1408,6 +1415,18 @@ pub struct Ctx<'s, 'r> {
     /// each: they are elaborated with a fuel the checker makes
     /// (`lang.md` 2.14).
     fuelled: BTreeMap<SourceExpr, ()>,
+    /// The order of measures the search found for a recursion of the
+    /// statement that no one measure proves, by the expression that writes
+    /// it: the places of its candidates, the first counting most
+    /// (`lang.md` 2.14). It holds for every attempt at the statement.
+    orders: BTreeMap<SourceExpr, Vec<u32>>,
+    /// Whether the last attempt found an order no attempt before it had.
+    new_order: bool,
+    /// What the runs learned of the cycles of forward declarations that no
+    /// parameter proves (`lang.md` 2.14). It holds for the whole run.
+    cycles: crate::cycle_order::Cycles,
+    /// The member of such a cycle the statement being elaborated defines.
+    member: Option<crate::cycle_order::Member>,
     /// The arguments given to a binder of type `c Type` in the definition
     /// being elaborated, checked by class once its holes are decided
     /// (`lang.md` 1.3).
@@ -1663,8 +1682,13 @@ impl<'s, 'r> Ctx<'s, 'r> {
             literals: Vec::new(),
             defaults: Vec::new(),
             instances: Vec::new(),
+            lambdas: Vec::new(),
             searches: Vec::new(),
             fuelled: BTreeMap::new(),
+            orders: BTreeMap::new(),
+            new_order: false,
+            cycles: crate::cycle_order::Cycles::default(),
+            member: None,
             class_checks: Vec::new(),
             const_sites: Vec::new(),
             key_sites: Vec::new(),
@@ -1810,8 +1834,13 @@ impl<'s, 'r> Ctx<'s, 'r> {
             literals: Vec::new(),
             defaults: Vec::new(),
             instances: Vec::new(),
+            lambdas: Vec::new(),
             searches: Vec::new(),
             fuelled: self.fuelled,
+            orders: self.orders,
+            new_order: self.new_order,
+            cycles: self.cycles,
+            member: self.member,
             class_checks: Vec::new(),
             const_sites: Vec::new(),
             key_sites: Vec::new(),
@@ -4887,13 +4916,10 @@ impl<'s, 'r> Ctx<'s, 'r> {
             let env = closure.env.extend(self.cx.region(), values.iter().cloned());
             let at = self.eval_in(&env, binder.ty)?;
             let written = self.quote(&at)?;
-            let default = match binder.default {
-                Some(default) => {
-                    let value = self.eval_in(&env, default)?;
-                    Some(self.quote(&value)?)
-                }
-                None => None,
-            };
+            let default = binder.default.map(|default| {
+                let value = self.eval_in(&env, default)?;
+                self.quote(&value)
+            })?;
             binders.push(binder.with_ty(written).with_default(default));
             let level = self.push_bound(None, binder.name, at, Some(binder.mark_shim()));
             values.push(Value::var(level));
@@ -5816,6 +5842,25 @@ impl<'s, 'r> Ctx<'s, 'r> {
         std::mem::take(&mut self.instances)
     }
 
+    /// Puts off a lambda whose binders wait for their type.
+    pub(crate) fn defer_lambda(&mut self, lambda: crate::numbers::WaitingLambda<'r>) {
+        self.lambdas.push(lambda);
+    }
+
+    /// How many lambdas wait.
+    pub(crate) fn lambdas_len(&self) -> usize {
+        self.lambdas.len()
+    }
+
+    /// The lambdas that waited from `from` on, taken off the list.
+    pub(crate) fn take_lambdas_from(
+        &mut self,
+        from: usize,
+    ) -> Vec<crate::numbers::WaitingLambda<'r>> {
+        let from = from.min(self.lambdas.len());
+        self.lambdas.split_off(from)
+    }
+
     /// How many casts wait, which is what a call notes before it checks its
     /// arguments so that it drains only its own.
     pub fn deferred_casts(&self) -> usize {
@@ -6350,6 +6395,92 @@ impl<'s, 'r> Ctx<'s, 'r> {
     /// One lookup in a map: logarithmic in the sites.
     pub fn is_fuelled(&self, expr: ExprId) -> bool {
         self.fuelled.contains_key(&self.written(expr))
+            || self
+                .member
+                .as_ref()
+                .is_some_and(|member| member.value == Some(expr))
+    }
+
+    /// The order of measures an earlier attempt at the statement found for
+    /// the recursion this expression writes, when no one measure proves it
+    /// (`lang.md` 2.14).
+    ///
+    /// # Cost
+    ///
+    /// One lookup in a map: logarithmic in the orders.
+    ///
+    /// # Called by
+    ///
+    /// `crate::measure_search::begin`.
+    pub(crate) fn order_of(&self, expr: ExprId) -> Option<Vec<u32>> {
+        if let Some(member) = self
+            .member
+            .as_ref()
+            .filter(|member| member.value == Some(expr))
+            && member.mode == crate::cycle_order::Mode::Fuel
+        {
+            return self.cycles.orders.get(&member.item).cloned();
+        }
+        self.orders.get(&self.written(expr)).cloned()
+    }
+
+    /// Keeps the order of measures found for the recursion written at
+    /// `origin`, for the attempts at the statement that follow.
+    ///
+    /// # Called by
+    ///
+    /// `crate::measure_search::choose`.
+    pub(crate) fn set_order(&mut self, origin: Origin, order: Vec<u32>) {
+        if let Some(site) = self.written_at(origin) {
+            self.orders.insert(site, order);
+            self.new_order = true;
+        }
+    }
+
+    /// Whether the last attempt found an order of measures, which the
+    /// statement is elaborated again with; and forgets that it did.
+    ///
+    /// # Called by
+    ///
+    /// `crate::top::attempts_short`.
+    pub(crate) fn take_new_order(&mut self) -> bool {
+        std::mem::take(&mut self.new_order)
+    }
+
+    /// What the runs learned of the cycles of forward declarations that no
+    /// parameter proves.
+    pub(crate) fn cycles(&self) -> &crate::cycle_order::Cycles {
+        &self.cycles
+    }
+
+    /// The same, to change.
+    pub(crate) fn cycles_mut(&mut self) -> &mut crate::cycle_order::Cycles {
+        &mut self.cycles
+    }
+
+    /// The member of a cycle the statement being elaborated defines.
+    pub(crate) fn member(&self) -> Option<&crate::cycle_order::Member> {
+        self.member.as_ref()
+    }
+
+    /// The same, to change.
+    pub(crate) fn member_mut(&mut self) -> Option<&mut crate::cycle_order::Member> {
+        self.member.as_mut()
+    }
+
+    /// Says which member of a cycle the statement defines, or none.
+    pub(crate) fn set_member(&mut self, member: Option<crate::cycle_order::Member>) {
+        self.member = member;
+    }
+
+    /// Forgets the orders of the statement that ended.
+    ///
+    /// # Called by
+    ///
+    /// `crate::top::until_it_ends`.
+    pub(crate) fn clear_orders(&mut self) {
+        self.orders.clear();
+        self.new_order = false;
     }
 
     /// The expression an origin was made for, when it was made for one. It is
@@ -6418,6 +6549,19 @@ impl<'s, 'r> Ctx<'s, 'r> {
         std::mem::take(&mut self.searches)
     }
 
+    /// How many searches the definition has registered so far: the place
+    /// the next one takes.
+    pub fn searches_len(&self) -> usize {
+        self.searches.len()
+    }
+
+    /// Puts back searches taken off the context that have not run, before
+    /// any registered since.
+    pub(crate) fn put_back_searches(&mut self, searches: Vec<Search<'r>>) {
+        let since = std::mem::replace(&mut self.searches, searches);
+        self.searches.extend(since);
+    }
+
     /// Tries the holes of some sites alone and takes back all it did: the
     /// first hole that did not hold, or `None` when all held. The search for a
     /// measure asks this once for each candidate (`lang.md` 2.14).
@@ -6464,6 +6608,56 @@ impl<'s, 'r> Ctx<'s, 'r> {
         .reporting(*reports_holes)
         .keeping(hole_reads);
         Ok(holes.attempt(cx, levels, sites)?)
+    }
+
+    /// Whether the two sides of the decrease a site owes are one value by
+    /// conversion: the measure the unknown of the search holds stays at that
+    /// call (`lang.md` 2.14). A site whose goal is no `NaturalLess` stays
+    /// nowhere.
+    ///
+    /// # Cost
+    ///
+    /// The goal opened under fresh variables, its head read
+    /// ([`lus_core::arith::goal::goal_head`]), and one conversion.
+    ///
+    /// # Called by
+    ///
+    /// `crate::measure_search::column`.
+    pub(crate) fn site_sides_convert(&mut self, site: usize) -> Elab<'r, bool> {
+        use lus_core::arith::goal::{Head, Order, goal_head};
+        let Some((meta, arity)) = self
+            .hole_sites()
+            .get(site)
+            .and_then(|site| site.meta.map(|meta| (meta, site.arity)))
+        else {
+            return Ok(false);
+        };
+        if self.cx.metas().is_solved(meta) {
+            return Ok(false);
+        }
+        let ty = lus_core::meta::closed_type(&mut self.cx, meta)?;
+        let goal = match arity.0 {
+            0 => ty,
+            count => {
+                let Value::Pi(closure, _) = self.force(&ty)? else {
+                    return Ok(false);
+                };
+                let fresh: Vec<Value<'r>> = (0..count).map(|at| Value::var(Lvl(at))).collect();
+                self.close(&closure, &fresh)?
+            }
+        };
+        let Head::Order(Order::NaturalLess, small, big) = goal_head(&self.cx, &goal)? else {
+            return Ok(false);
+        };
+        let at = lus_core::conv::ConvAt {
+            depth: arity,
+            mode: lus_core::conv::ConvMode::Full,
+            origin: Origin::CHECKER,
+        };
+        let Ctx { cx, levels, .. } = self;
+        let found =
+            lus_core::conv::convert(cx, levels, at, &small, &big, &mut lus_core::conv::NoSolving)?;
+        Ok(found.is_equal())
     }
 
     /// The solution a metavariable made here takes to stand for a value of
@@ -6890,6 +7084,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             spellings: self.spellings.clone(),
             defaults: self.defaults.clone(),
             instances: self.instances.clone(),
+            lambdas: self.lambdas.clone(),
             searches: self.searches.clone(),
             class_checks: self.class_checks.len(),
             const_sites: self.const_sites.len(),
@@ -7039,6 +7234,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             spellings,
             defaults,
             instances,
+            lambdas,
             searches,
             class_checks,
             const_sites,
@@ -7158,6 +7354,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
         self.literals.truncate(literals);
         self.defaults = defaults;
         self.instances = instances;
+        self.lambdas = lambdas;
         self.searches = searches;
         self.class_checks.truncate(class_checks);
         self.const_sites.truncate(const_sites);
@@ -7300,11 +7497,18 @@ impl<'s, 'r> Ctx<'s, 'r> {
         }
     }
 
-    /// Notes a name written where an operator is the spelling (`lang.md`
-    /// 2.12). The definition is checked as the name says, which is what the
-    /// operator would make.
+    /// Notes a second spelling of one meaning, a warning (`lang.md` 8). The
+    /// definition is checked as it is written. A spelling with no edit that
+    /// writes the first one is not reported.
+    ///
+    /// # Cost
+    ///
+    /// Constant: one push.
     pub(crate) fn spell(&mut self, diagnostic: lus_diag::diagnostic::Diagnostic) {
-        self.spellings.push(diagnostic);
+        if diagnostic.edits.is_empty() {
+            return;
+        }
+        self.spellings.push(diagnostic.as_warning());
     }
 
     /// Whether a spelling was noted at this place, and drops it when `drop`
@@ -7531,6 +7735,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
         self.literals.clear();
         self.defaults.clear();
         self.instances.clear();
+        self.lambdas.clear();
         // So is a search for a measure: it belongs to the definition that met
         // its loop.
         self.searches.clear();

@@ -712,7 +712,7 @@ fn the_bytes_of_a_string_literal_in_code_are_refused() {
     let mut fm = Fm::new();
     let text = E::Closed(fm.c.str_ty);
     let id = fm.function("bytes", &[], text, here(E::Bytes("hello".to_string())));
-    fm.refused(id, Why::ErasedUse);
+    fm.refused(id, Why::Malformed);
 }
 
 // ---- a form whose place states no type ----------------------------------------------

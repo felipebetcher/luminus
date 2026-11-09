@@ -98,10 +98,13 @@ fn a_type_to_the_left_of_an_arrow_is_refused() {
     let ctor = types.b.declare_ctor(bad, "bad", &[f], &[]);
     let refused = types.check(bad, &[]).err();
     assert_eq!(
-        refused.map(|refusal| refusal.why),
+        refused.as_ref().map(|refusal| refusal.why),
         Some(Why::Positivity { ctor, field: 0 })
     );
-    assert_eq!(refused.map(|refusal| refusal.origin), Some(Origin(7)));
+    assert_eq!(
+        refused.as_ref().map(|refusal| refusal.origin),
+        Some(Origin(7))
+    );
 }
 
 #[test]
@@ -132,10 +135,13 @@ fn a_parameter_used_in_a_domain_is_not_positive() {
     // Marked, it is refused at the field.
     let refused = types.check(p, &[(p, vec![true])]).err();
     assert_eq!(
-        refused.map(|refusal| refusal.why),
+        refused.as_ref().map(|refusal| refusal.why),
         Some(Why::Positivity { ctor: mk, field: 0 })
     );
-    assert_eq!(refused.map(|refusal| refusal.origin), Some(Origin(5)));
+    assert_eq!(
+        refused.as_ref().map(|refusal| refusal.origin),
+        Some(Origin(5))
+    );
 }
 
 #[test]

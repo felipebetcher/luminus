@@ -61,6 +61,11 @@ pub fn is_claim<S: Terms>(
 ///
 /// As [`is_claim`], with a walk of the binders of the former for a type of
 /// a declared former.
+///
+/// # Mirrors
+///
+/// `lus_core::index_unify::says_nothing`, the step of index unification
+/// that a type of one value says nothing to (`lang.md` 2.6).
 pub fn all_one<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -156,11 +161,12 @@ fn walk_type<S: Terms>(
             let mut walked: Vec<Value> = Vec::with_capacity(list.len());
             for binder in &list {
                 let field = binder_type(kernel, telescope, binder, &vars)?;
-                // A field whose type is the value of an earlier one answers
-                // as it did: the value was made before the earlier fields
-                // were bound, so it mentions none of them. Walking it again
-                // would double the work at each level of a type nested in
-                // its own fields, as `(a: T, b: T)` is.
+                // A field whose type is the same value as an earlier one's
+                // answers as it did, whatever earlier fields it names: the
+                // walk reads the type and the types of the levels it names,
+                // and the context only grows, which keeps those. Walking it again would
+                // double the work at each level of a type nested in its own
+                // fields, as `(a: T, b: T)` is.
                 if !walked.iter().any(|done| done.same(&field)) {
                     if !walk(kernel, &inner, &field, ask)? {
                         return Ok(false);

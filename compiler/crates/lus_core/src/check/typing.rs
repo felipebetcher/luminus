@@ -35,7 +35,7 @@ use crate::count;
 use crate::eval::force_at_with;
 use crate::eval::{Cx, Unfolding, close_body, eval_at, force_at, open_telescope};
 use crate::eval::{apply, project_at, see_through_local};
-use crate::index_unify::{Indices, says_nothing, unify_indices_at};
+use crate::index_unify::{Indices, unify_indices_at};
 use crate::integer::integer_type_value;
 use crate::level::LevelGraph;
 use crate::nat;
@@ -316,8 +316,8 @@ pub fn type_of<'r>(
 /// result with [`quote_at`] and writes a new `Pi` into the store, on each call.
 /// A `Match` types its scrutinee and evaluates the scrutinee and the motive;
 /// its branches are not read. A `Proj` types and evaluates its base. A list, an
-/// array or a repeat checks the element type and each item against it, with
-/// [`of_type`]. A built-in form of memory is typed by
+/// array or a repeat reads the element type; no item is compared with it,
+/// since the kernel types every term again. A built-in form of memory is typed by
 /// [`crate::check::tokens::form_type`]. Nothing is cached, so the same question
 /// asked twice is worked twice. Nesting past [`MAX_DEPTH`] is `TooDeep`.
 ///
@@ -347,27 +347,15 @@ pub fn type_of_at<'r>(
     let node = cx.store().term(term).ok_or(CoreError::BadId)?;
     match node {
         Term::Array(elem, len) => array_type(cx, levels, locals, elem, len, next),
-        Term::List(elem, items) => {
+        // The type of a position is read, not checked: the elaborator
+        // compared, and the kernel types every term again (`docs/compiler.md`
+        // 3.5).
+        Term::List(elem, _) | Term::Repeat(elem, _, _) => {
             let elem = type_value(cx, levels, locals, elem, next)?;
-            for item in cx.store().terms(items).to_vec() {
-                of_type(cx, levels, locals, item, &elem, next)?;
-            }
             list_of(cx, elem)
         }
-        Term::Repeat(elem, item, count) => {
-            let elem = type_value(cx, levels, locals, elem, next)?;
-            of_type(cx, levels, locals, item, &elem, next)?;
-            is_nat(cx, levels, locals, count, next)?;
-            list_of(cx, elem)
-        }
-        // The term written and its value form have one type. The term is only
-        // typed: it is erased, and the value form is what runs (`lang.md`
-        // 2.15).
-        Term::Const(written, value) => {
-            let ty = type_of_at(cx, levels, locals, written, next)?;
-            form_of_type(cx, levels, locals, value, &ty, next)?;
-            Ok(ty)
-        }
+        // The term written and its value form have one type (`lang.md` 2.15).
+        Term::Const(written, _) => type_of_at(cx, levels, locals, written, next),
         Term::Var(ix) => {
             let level = Lvl::of_index(locals.depth(), ix).ok_or(CoreError::BadId)?;
             locals.ty(level).cloned().ok_or(CoreError::BadId)
@@ -439,37 +427,15 @@ pub fn type_of_at<'r>(
             })?;
             let (_, ty) =
                 field_type_at(cx, &value, row.as_ref().unwrap_or(&base_type), field, next)?;
-            // A field of a proof is read only where its type is a claim: which
-            // proof shows a claim is no data (rule 4 of `lang.md` 1.3).
-            let depth = locals.depth();
-            let lookup = |level: Lvl| locals.ty(level).cloned();
-            let seen = crate::class::Locals::Lookup(depth, &lookup);
-            if crate::class::is_claim(cx, seen, &base_type)?
-                && !crate::class::is_claim(cx, seen, &ty)?
-            {
-                return Err(CoreError::Malformed);
-            }
             Ok(ty)
         }
         Term::Match(id) => {
             let data = cx.store().match_data(id).ok_or(CoreError::BadId)?;
             let scrutinee_ty = type_of_at(cx, levels, locals, data.scrutinee, next)?;
             check_scrutinee(cx, &data, &scrutinee_ty, next)?;
-            if let Some(place) = data.place {
-                let scrutinee = (data.scrutinee, &scrutinee_ty);
-                if !super::tokens::place_fits(cx, levels, locals, place, scrutinee, next)? {
-                    return Err(CoreError::Malformed);
-                }
-            }
-            proof_type(cx, levels, locals, data.of, &scrutinee_ty, next)?;
-            respects_type(cx, levels, locals, &data, &scrutinee_ty, next)?;
             let env = *locals.env();
             let scrutinee = eval_at(cx, &env, data.scrutinee, next)?;
-            let whole = eval_at(cx, &env.push(cx.region(), scrutinee), data.motive, next)?;
-            if !gives_no_data(cx, locals, &data, &whole)? {
-                return Err(CoreError::Malformed);
-            }
-            Ok(whole)
+            eval_at(cx, &env.push(cx.region(), scrutinee), data.motive, next)
         }
         Term::Fix(id) => {
             let data = cx.store().fix_data(id).ok_or(CoreError::BadId)?;
@@ -526,30 +492,7 @@ pub fn type_of_at<'r>(
         // `Equal(A, B)` at it, `x` of `A`; the cast is of `B` (`lang.md` 1.5).
         Term::Cast(parts) => {
             let data = cx.store().cast(parts).ok_or(CoreError::BadId)?;
-            let sort = type_of_at(cx, levels, locals, data.from, next)?;
-            let sort = force_at(cx, sort, next)?;
-            if !matches!(sort, Value::Sort(..)) {
-                return Err(CoreError::Malformed);
-            }
-            let env = *locals.env();
-            let from = eval_at(cx, &env, data.from, next)?;
-            let to = type_value(cx, levels, locals, data.to, next)?;
-            let eq = cx
-                .signature()
-                .builtins()
-                .type_con(Known::PreludeEqual)
-                .ok_or(CoreError::BadId)?;
-            let args = cx.region().run(vec![sort, from, to]);
-            of_type(
-                cx,
-                levels,
-                locals,
-                data.eq,
-                &crate::make::type_con_value(cx, eq, args),
-                next,
-            )?;
-            of_type(cx, levels, locals, data.value, &from, next)?;
-            Ok(to)
+            type_value(cx, levels, locals, data.to, next)
         }
         // `ap(F, a, b, e)`: `F` a function of one binder `x: T` whose result
         // is a sort `S`, `a` and `b` of `T`, `e` a proof of `Equal(T, a, b)`;
@@ -568,15 +511,10 @@ pub fn type_of_at<'r>(
             let [binder] = binders else {
                 return Err(CoreError::Malformed);
             };
-            let index = eval_at(cx, &closure.env, binder.ty, next)?;
+            let _index = eval_at(cx, &closure.env, binder.ty, next)?;
             let fresh = Value::var(locals.depth());
             let sort = close_body(cx, &closure, &[fresh], next)?;
             let sort = force_at(cx, sort, next)?;
-            if !matches!(sort, Value::Sort(..)) {
-                return Err(CoreError::Malformed);
-            }
-            of_type(cx, levels, locals, data.left, &index, next)?;
-            of_type(cx, levels, locals, data.right, &index, next)?;
             let env = *locals.env();
             let family = eval_at(cx, &env, data.family, next)?;
             let left = eval_at(cx, &env, data.left, next)?;
@@ -586,15 +524,6 @@ pub fn type_of_at<'r>(
                 .builtins()
                 .type_con(Known::PreludeEqual)
                 .ok_or(CoreError::BadId)?;
-            let between = cx.region().run(vec![index, left, right]);
-            of_type(
-                cx,
-                levels,
-                locals,
-                data.eq,
-                &crate::make::type_con_value(cx, eq, between),
-                next,
-            )?;
             let one = apply(cx, family, cx.region().run([left]))?;
             let other = apply(cx, family, cx.region().run([right]))?;
             Ok(crate::make::type_con_value(
@@ -616,129 +545,6 @@ pub fn type_of_at<'r>(
     }
 }
 
-/// Whether a `match` takes no data out of a proof (rule 4 of `lang.md`
-/// 1.3): its scrutinee is no proof, or no constructor fits, or the claim is
-/// taken apart wherever any value is expected, or the `match` gives a
-/// claim.
-///
-/// # Cost
-///
-/// Constant where the scrutinee is no proof; otherwise one
-/// [`crate::class::taken_apart_anywhere`] and one
-/// [`crate::class::is_claim`] of the type of the whole.
-fn gives_no_data<'r>(
-    cx: &Cx<'r>,
-    locals: &Locals<'r>,
-    data: &MatchData,
-    whole: &Value<'r>,
-) -> Result<bool, CoreError> {
-    let (Some(_), Some(type_con)) = (data.of, data.type_con) else {
-        return Ok(true);
-    };
-    if cx.store().branches(data.branches).is_empty() && data.default.is_none() {
-        return Ok(true);
-    }
-    if crate::class::taken_apart_anywhere(cx, type_con)? {
-        return Ok(true);
-    }
-    let depth = locals.depth();
-    let lookup = |level: Lvl| locals.ty(level).cloned();
-    let seen = crate::class::Locals::Lookup(depth, &lookup);
-    crate::class::is_claim(cx, seen, whole)
-}
-
-/// The type a `match` holds of its scrutinee, against the one the
-/// scrutinee has: held exactly when that type is a claim, and then the same
-/// type (`lang.md` 1.5).
-///
-/// # Cost
-///
-/// One [`crate::class::is_claim`] of the scrutinee's type, and where the
-/// type is held, its evaluation and one comparison.
-fn proof_type<'r>(
-    cx: &mut Cx<'r>,
-    levels: &mut LevelGraph,
-    locals: &Locals<'r>,
-    of: Option<TermId>,
-    scrutinee_ty: &Value<'r>,
-    rec: u32,
-) -> Result<(), CoreError> {
-    let depth = locals.depth();
-    let lookup = |level: Lvl| locals.ty(level).cloned();
-    let seen = crate::class::Locals::Lookup(depth, &lookup);
-    let claim = crate::class::is_claim(cx, seen, scrutinee_ty)?;
-    match (of, claim) {
-        (None, false) => Ok(()),
-        (Some(of), true) => {
-            let held = eval_at(cx, locals.env(), of, rec)?;
-            match same(cx, levels, depth, &held, scrutinee_ty, rec)? {
-                true => Ok(()),
-                false => Err(CoreError::Malformed),
-            }
-        }
-        _ => Err(CoreError::Malformed),
-    }
-}
-
-/// A `match` on a quotient holds the proof that its one branch gives one
-/// value for two related values, where its type is no claim, and its type
-/// is one at every class (`lang.md` 2.6). Any other `match` holds none.
-fn respects_type<'r>(
-    cx: &mut Cx<'r>,
-    levels: &mut LevelGraph,
-    locals: &mut Locals<'r>,
-    data: &MatchData,
-    scrutinee_ty: &Value<'r>,
-    rec: u32,
-) -> Result<(), CoreError> {
-    let quotient = data
-        .type_con
-        .is_some_and(|id| crate::quotient::is_quotient(cx.signature(), id));
-    if !quotient {
-        return match data.respects {
-            None => Ok(()),
-            Some(_) => Err(CoreError::Malformed),
-        };
-    }
-    let Value::TypeCon(_, args, ..) = force_at(cx, *scrutinee_ty, rec)? else {
-        return Err(CoreError::Malformed);
-    };
-    let [carrier, related, objective] = args.as_slice() else {
-        return Err(CoreError::Malformed);
-    };
-    let branches = cx.store().branches(data.branches).to_vec();
-    let [branch] = branches.as_slice() else {
-        return Err(CoreError::Malformed);
-    };
-    if data.default.is_some() {
-        return Err(CoreError::Malformed);
-    }
-    let env = *locals.env();
-    let hypotheses = cx.store().telescope_len(branch.hypotheses);
-    let owed = crate::quotient::obligation(
-        cx,
-        levels,
-        locals.depth(),
-        &env,
-        (carrier, related, objective),
-        (data.motive, branch.body, hypotheses),
-        [lus_term::ids::Name(0); 3],
-    )?;
-    match owed {
-        crate::quotient::Obligation::None => Ok(()),
-        crate::quotient::Obligation::Owes(goal) => {
-            let Some(proof) = data.respects else {
-                return Err(CoreError::Malformed);
-            };
-            let found = type_of_at(cx, levels, locals, proof, rec)?;
-            match same(cx, levels, locals.depth(), &found, &goal, rec)? {
-                true => Ok(()),
-                false => Err(CoreError::Malformed),
-            }
-        }
-    }
-}
-
 /// The type of a list given for an array with the proof of its length
 /// (`lang.md` 2.10): `Array(T, n)`, where the list is a `List(Content(T))`
 /// and the proof an `Equal(length(list), n)`.
@@ -751,7 +557,7 @@ fn sized_type<'r>(
     rec: u32,
 ) -> Result<Value<'r>, CoreError> {
     let builtins = *cx.signature().builtins();
-    let (Some(list_id), Some(content), Some(eq), Some(length)) = (
+    let (Some(list_id), Some(content), Some(eq), Some(_length)) = (
         builtins.type_con(Known::PreludeList),
         builtins.type_con(Known::PreludeContent),
         builtins.type_con(Known::PreludeEqual),
@@ -762,7 +568,7 @@ fn sized_type<'r>(
     // An array in an erased position is the list of the contents of its
     // cells, so it is such a list here too.
     let found = type_of_at(cx, levels, locals, list, rec)?;
-    let (cell, elem) = match force_at(cx, found, rec)? {
+    let (_cell, elem) = match force_at(cx, found, rec)? {
         Value::TypeCon(id, args, ..) if id == list_id => {
             let [cell] = args.as_ref() else {
                 return Err(CoreError::Malformed);
@@ -785,16 +591,9 @@ fn sized_type<'r>(
     let Value::TypeCon(id, sides, ..) = force_at(cx, stated, rec)? else {
         return Err(CoreError::Malformed);
     };
-    let ([_, long, count], true) = (sides.as_ref(), id == eq) else {
+    let ([_, _, count], true) = (sides.as_ref(), id == eq) else {
         return Err(CoreError::Malformed);
     };
-    let env = *locals.env();
-    let items = eval_at(cx, &env, list, rec)?;
-    let head = crate::make::global_value(cx, length)?;
-    let measured = apply(cx, head, cx.region().run([cell, items]))?;
-    if !same(cx, levels, locals.depth(), &measured, long, rec)? {
-        return Err(CoreError::Malformed);
-    }
     Ok(Value::Array(cx.region().alloc((elem, *count))))
 }
 
@@ -1029,7 +828,6 @@ fn ctor_type<'r>(
         .iter()
         .map(|binder| Binder {
             written: Written::Ghost,
-            implicit: true,
             role: Role::Implicit,
             ..*binder
         })
@@ -1089,160 +887,6 @@ fn class4_at<'r>(cx: &Cx<'r>, locals: &Locals<'r>, ty: &Value<'r>) -> Result<Cla
     class_of(cx, class::Locals::Lookup(depth, &lookup), ty)
 }
 
-/// Checks the value form of a `constant` against the type of its term. An
-/// array literal is read by its items, each at the element type: the length
-/// of the literal, and those inside it, are the lengths of the value the
-/// term computes, and the term holds the proof that they fit where only
-/// 3.1 decides it (`lang.md` 2.15, 3.4). Strict evaluation ties the two.
-fn form_of_type<'r>(
-    cx: &mut Cx<'r>,
-    levels: &mut LevelGraph,
-    locals: &mut Locals<'r>,
-    form: TermId,
-    ty: &Value<'r>,
-    rec: u32,
-) -> Result<(), CoreError> {
-    let mut todo = vec![(form, *ty)];
-    while let Some((at, ty)) = todo.pop() {
-        let Some(Term::List(_, items)) = cx.store().term(at) else {
-            of_type(cx, levels, locals, at, &ty, rec)?;
-            continue;
-        };
-        match force_at(cx, ty, rec)? {
-            Value::Array(parts) => {
-                let elem = &parts.0;
-                todo.extend(cx.store().terms(items).iter().map(|&item| (item, *elem)));
-            }
-            _ => of_type(cx, levels, locals, at, &ty, rec)?,
-        }
-    }
-    Ok(())
-}
-
-/// Checks that a term has the type `expected`, by conversion: a list
-/// literal fits an array of its length (`lang.md` 2.10).
-///
-/// # Cost
-///
-/// For a list or a repeat written against an array type, one [`of_type`] per
-/// item and one conversion of the length. Otherwise one [`type_of_at`] of the
-/// term and up to three conversions of the type it found against `expected`:
-/// the type itself, as the content of an array (which asks [`has_length`]), and
-/// as an array standing for its content. Each conversion is one [`convert_at`]
-/// of the two types.
-///
-/// # Invariants
-///
-/// Never solves a meta; the conversions run with nothing to solve.
-///
-/// # Called by
-///
-/// [`type_of_at`], `crate::check::tokens::At::closed_value`,
-/// `lus_elab::function::is_const_of_type`.
-pub(crate) fn of_type<'r>(
-    cx: &mut Cx<'r>,
-    levels: &mut LevelGraph,
-    locals: &mut Locals<'r>,
-    term: TermId,
-    expected: &Value<'r>,
-    rec: u32,
-) -> Result<(), CoreError> {
-    if let Some(fits) = array_literal(cx, levels, locals, term, expected, rec)? {
-        return if fits {
-            Ok(())
-        } else {
-            Err(CoreError::Malformed)
-        };
-    }
-    let found = type_of_at(cx, levels, locals, term, rec)?;
-    let depth = locals.depth();
-    // Conversion reads the types of these locals.
-    let types = Some(locals.scope_types());
-    let fits = cx.with_scope_types(types, depth, |cx| {
-        same(cx, levels, depth, &found, expected, rec)
-    })? || is_content_of_array(cx, levels, locals, term, &found, expected, rec)?
-        || is_array_as_content(cx, levels, depth, &found, expected, rec)?;
-    if fits {
-        Ok(())
-    } else {
-        Err(CoreError::Malformed)
-    }
-}
-
-/// Whether a term of type `found` is the content of an array of type
-/// `expected`: an erased value of `Array(T, n)` is the list of the contents
-/// of its cells, a `List(Content(T))` of length `n` (`lang.md` 2.10), so
-/// the list stands for the array when its length is decided equal to `n`.
-/// Such a list is of class `ghost`, so it stands for an array in no position
-/// that runs.
-fn is_content_of_array<'r>(
-    cx: &mut Cx<'r>,
-    levels: &mut LevelGraph,
-    locals: &mut Locals<'r>,
-    term: TermId,
-    found: &Value<'r>,
-    expected: &Value<'r>,
-    rec: u32,
-) -> Result<bool, CoreError> {
-    let Value::Array(parts) = force_at(cx, *expected, rec)? else {
-        return Ok(false);
-    };
-    let builtins = *cx.signature().builtins();
-    let (Some(list), Some(content)) = (
-        builtins.type_con(Known::PreludeList),
-        builtins.type_con(Known::PreludeContent),
-    ) else {
-        return Ok(false);
-    };
-    let depth = locals.depth();
-    let cell = crate::make::type_con_value(cx, content, cx.region().run(vec![parts.0]));
-    let cells = crate::make::type_con_value(cx, list, cx.region().run(vec![cell]));
-    if !same(cx, levels, depth, found, &cells, rec)? {
-        return Ok(false);
-    }
-    let env = *locals.env();
-    let value = eval_at(cx, &env, term, rec)?;
-    has_length(cx, levels, locals, &value, &cell, &parts.1, rec)
-}
-
-/// Whether a list of items of type `item` is decided to have `count` items
-/// (`lang.md` 2.10): its length as [`content_length`] reads it converts
-/// with `count`, or a local in scope is an `Equal` between the two; and so for
-/// `length` of the list as it stands, which is what a proof in scope is
-/// most often about.
-///
-/// # Cost
-///
-/// Up to two decided equalities, each one conversion and then a scan of every
-/// binder in scope: it forces the type of each, and for each `Equal` among them it
-/// converts up to four times. Before the first it reads the list with
-/// [`content_length`].
-///
-/// # Called by
-///
-/// [`of_type`], `lus_elab::memory::has_the_length`.
-pub fn has_length<'r>(
-    cx: &mut Cx<'r>,
-    levels: &mut LevelGraph,
-    locals: &mut Locals<'r>,
-    list: &Value<'r>,
-    item: &Value<'r>,
-    len: &Value<'r>,
-    rec: u32,
-) -> Result<bool, CoreError> {
-    if let Some(read) = content_length(cx, levels, locals, list, item, rec)?
-        && decided_equal(cx, levels, locals, &read, len, rec)?
-    {
-        return Ok(true);
-    }
-    let Some(length) = cx.signature().builtins().global(Known::PreludeLength) else {
-        return Ok(false);
-    };
-    let length = crate::make::global_value(cx, length)?;
-    let plain = apply(cx, length, cx.region().run([*item, *list]))?;
-    decided_equal(cx, levels, locals, &plain, len, rec)
-}
-
 /// The length of a list, read through what builds it, by the equations of
 /// the prelude for each (`lang.md` 2.10): `.Nil` and `.Prepend`, `[e; k]`,
 /// `append`, `take`, `drop`, `update`, `set_nth` and `contents`, and a term
@@ -1262,7 +906,7 @@ pub fn has_length<'r>(
 ///
 /// # Called by
 ///
-/// [`has_length`], `lus_elab::memory::has_the_length`.
+/// `lus_elab::memory::has_the_length`.
 pub fn content_length<'r>(
     cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
@@ -1405,83 +1049,6 @@ pub fn content_length<'r>(
     )
 }
 
-/// Whether `found` is an array type and `expected` the type of its content:
-/// an erased value of `Array(T, n)` is a `List(Content(T))` (`lang.md`
-/// 2.10). The length is forgotten, so nothing is owed.
-fn is_array_as_content<'r>(
-    cx: &mut Cx<'r>,
-    levels: &mut LevelGraph,
-    depth: Lvl,
-    found: &Value<'r>,
-    expected: &Value<'r>,
-    rec: u32,
-) -> Result<bool, CoreError> {
-    let Value::Array(parts) = force_at(cx, *found, rec)? else {
-        return Ok(false);
-    };
-    let builtins = *cx.signature().builtins();
-    let (Some(list), Some(content)) = (
-        builtins.type_con(Known::PreludeList),
-        builtins.type_con(Known::PreludeContent),
-    ) else {
-        return Ok(false);
-    };
-    let cell = crate::make::type_con_value(cx, content, cx.region().run(vec![parts.0]));
-    let cells = crate::make::type_con_value(cx, list, cx.region().run(vec![cell]));
-    same(cx, levels, depth, expected, &cells, rec)
-}
-
-/// Whether a list literal fits an array type: `[a, b]` fits `[T; n]` when
-/// each element is a `T` and the number of elements converts with `n`, and
-/// `[e; m]` when `e` is a `T` and `m` converts with `n` (`lang.md` 2.10,
-/// 2.11). `None` when the term is no literal, the type no array, or the
-/// literal is written at another element type, which the caller types as
-/// it types anything else.
-fn array_literal<'r>(
-    cx: &mut Cx<'r>,
-    levels: &mut LevelGraph,
-    locals: &mut Locals<'r>,
-    term: TermId,
-    expected: &Value<'r>,
-    rec: u32,
-) -> Result<Option<bool>, CoreError> {
-    let node = cx.store().term(term).ok_or(CoreError::BadId)?;
-    if !matches!(node, Term::List(..) | Term::Repeat(..)) {
-        return Ok(None);
-    }
-    let Value::Array(parts) = force_at(cx, *expected, rec)? else {
-        return Ok(None);
-    };
-    let (elem, len) = (parts.0, parts.1);
-    let depth = locals.depth();
-    let (Term::List(written, _) | Term::Repeat(written, ..)) = node else {
-        return Ok(None);
-    };
-    // A literal written at another element type is a list, which is typed
-    // as any term is: a list of contents stands for an erased array.
-    let written = type_value(cx, levels, locals, written, rec)?;
-    if !same(cx, levels, depth, &written, &elem, rec)? {
-        return Ok(None);
-    }
-    let count = match node {
-        Term::List(_, items) => {
-            let items = cx.store().terms(items).to_vec();
-            for item in &items {
-                of_type(cx, levels, locals, *item, &elem, rec)?;
-            }
-            Value::Nat(cx.region().nat(BigUint::from(items.len())))
-        }
-        Term::Repeat(_, item, count) => {
-            of_type(cx, levels, locals, item, &elem, rec)?;
-            is_nat(cx, levels, locals, count, rec)?;
-            let env = *locals.env();
-            eval_at(cx, &env, count, rec)?
-        }
-        _ => return Ok(None),
-    };
-    Ok(Some(same(cx, levels, depth, &count, &len, rec)?))
-}
-
 /// Checks that a term is a `Natural`: the length of an array, the count of a
 /// `[e; n]`.
 fn is_nat<'r>(
@@ -1619,7 +1186,6 @@ fn decided_equal<'r>(
 /// variables (the walk stops on a type it is already reading). So its cost
 /// grows with the product of the erased parameters and the fields of the
 /// formers the types name, and each step is a conversion and a class walk.
-/// Array lengths are decided with [`has_length`]'s scan of the scope.
 ///
 /// # Invariants
 ///
@@ -2378,8 +1944,9 @@ pub struct Entered {
 /// first whose two sides have two types, when one stayed open; a program
 /// with no `Equal` states none. A written list may also be what the
 /// unification leaves of it, read as it reads the equations of the branch,
-/// which is what a copy of a body for a key's value has: see
-/// [`branch_hypotheses`]. Any other list is `CoreError::Malformed`.
+/// which is what a copy of a body for a key's value has. The hypotheses are
+/// read as written, and not compared with what the branch owes: the kernel
+/// checks them (`docs/compiler.md` 3.5).
 /// Nothing is left pushed on any error path.
 ///
 /// A catch-all is not a branch: `default` stands under no binder and takes no
@@ -2444,17 +2011,7 @@ pub fn enter_branch_at<'r>(
     branch: BranchData,
     rec: u32,
 ) -> Result<Entered, CoreError> {
-    enter_branch_with(cx, levels, locals, (data, branch), Hypotheses::Checked, rec)
-}
-
-/// Whether the hypotheses a branch writes are checked against what the
-/// scrutinee owes.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Hypotheses {
-    /// Checked: the term is being checked.
-    Checked,
-    /// Taken as written: the term was checked, at the class its sorts give.
-    AsWritten,
+    enter_branch_with(cx, levels, locals, (data, branch), rec)
 }
 
 /// [`enter_branch_at`] for a term the checker took, lowered at an instance:
@@ -2484,23 +2041,15 @@ pub fn enter_lowered_branch<'r>(
     branch: BranchData,
     rec: u32,
 ) -> Result<Entered, CoreError> {
-    enter_branch_with(
-        cx,
-        levels,
-        locals,
-        (data, branch),
-        Hypotheses::AsWritten,
-        rec,
-    )
+    enter_branch_with(cx, levels, locals, (data, branch), rec)
 }
 
-/// [`enter_branch_at`] with the hypotheses read as `hypotheses` says.
+/// The walk of [`enter_branch_at`] and [`enter_lowered_branch`].
 fn enter_branch_with<'r>(
     cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     locals: &mut Locals<'r>,
     (data, branch): (MatchData, BranchData),
-    hypotheses: Hypotheses,
     rec: u32,
 ) -> Result<Entered, CoreError> {
     if rec >= MAX_DEPTH {
@@ -2514,15 +2063,7 @@ fn enter_branch_with<'r>(
         scrutinee: None,
         hypotheses: Vec::new(),
     };
-    match open_branch(
-        cx,
-        levels,
-        locals,
-        (&data, &branch),
-        hypotheses,
-        &mut entered,
-        rec,
-    ) {
+    match open_branch(cx, levels, locals, (&data, &branch), &mut entered, rec) {
         Ok(()) => Ok(entered),
         Err(error) => {
             cx.truncate_defs(entered.defs);
@@ -2573,7 +2114,6 @@ fn open_branch<'r>(
     levels: &mut LevelGraph,
     locals: &mut Locals<'r>,
     (data, branch): (&MatchData, &BranchData),
-    hypotheses: Hypotheses,
     entered: &mut Entered,
     rec: u32,
 ) -> Result<(), CoreError> {
@@ -2615,70 +2155,37 @@ fn open_branch<'r>(
         Some(_) => ctor_branch(cx, levels, locals, &subject, branch, entered, rec)?,
         None => Taken::Whole(tuple_branch(cx, locals, &subject, branch, entered, rec)?),
     };
-    let indexed = match &subject.forced {
-        Value::TypeCon(id, ..) => {
-            let indices = cx
-                .signature()
-                .type_con(*id)
-                .ok_or(CoreError::BadId)?
-                .own_indices;
-            cx.store().telescope_len(indices) > 0
-        }
-        _ => false,
-    };
-    let whole = matches!(taken, Taken::Whole(_));
     let mut refines = None;
-    let owed = match taken {
-        // The one hypothesis `Equal(e, .C(fields))`, or `Equal(e, (fields))` for a
-        // tuple, at the scrutinee's type (`lang.md` 2.6). Its left side is
-        // the value the scrutinee had.
-        Taken::Whole(applied) => {
-            if binding {
-                fields_of_the_value(cx, outer, &scrutinee, &applied, rec)?;
-            }
-            // A name is refined in the whole context (`lang.md` 2.6): a
-            // variable, and a binding, whose value inside the branch is the
-            // constructor. One an enclosing branch defined keeps that value.
-            let refined = if binding { named } else { variable };
-            if let Some(level) = refined {
-                let glue = match binding {
-                    true => glue_of(locals.env(), level),
-                    false => None,
-                };
-                let defined = match glue {
-                    Some(glue) => cx.glued_def(level, glue).is_some(),
-                    None => cx.def(level).is_some(),
-                };
-                if !defined {
-                    refines = Some((level, applied, glue));
-                }
-            }
-            vec![Owed {
-                ty: subject.written,
-                left: scrutinee,
-                right: applied,
-            }]
+    // The one hypothesis `Equal(e, .C(fields))`, or `Equal(e, (fields))` for a
+    // tuple, at the scrutinee's type (`lang.md` 2.6). Its left side is the
+    // value the scrutinee had.
+    if let Taken::Whole(applied) = taken {
+        if binding {
+            fields_of_the_value(cx, outer, &scrutinee, &applied, rec)?;
         }
-        // The equations left open, each at the type of its sides.
-        Taken::Open(kept) => kept
-            .into_iter()
-            .map(|equation| Owed {
-                ty: equation.scrutinee_ty,
-                left: equation.scrutinee,
-                right: equation.ctor,
-            })
-            .collect(),
-    };
-    // The hypotheses are checked in the scope of the `match` with the
-    // fields, before the branch refines the scrutinee: there every binding
-    // is the value it had (`lang.md` 2.6).
-    let owing = Owing {
-        owed,
-        indexed,
-        whole,
-    };
-    let written = (branch.hypotheses, hypotheses);
-    branch_hypotheses(cx, levels, locals, written, owing, entered, rec)?;
+        // A name is refined in the whole context (`lang.md` 2.6): a
+        // variable, and a binding, whose value inside the branch is the
+        // constructor. One an enclosing branch defined keeps that value.
+        let refined = if binding { named } else { variable };
+        if let Some(level) = refined {
+            let glue = match binding {
+                true => glue_of(locals.env(), level),
+                false => None,
+            };
+            let defined = match glue {
+                Some(glue) => cx.glued_def(level, glue).is_some(),
+                None => cx.def(level).is_some(),
+            };
+            if !defined {
+                refines = Some((level, applied, glue));
+            }
+        }
+    }
+    // The hypotheses come into scope with the fields, before the branch
+    // refines the scrutinee: there every binding is the value it had
+    // (`lang.md` 2.6). They are read as written: the kernel checks them
+    // against what the branch owes.
+    branch_hypotheses(cx, locals, branch.hypotheses, entered, rec)?;
     if let Some((level, applied, glue)) = refines {
         match glue {
             Some(glue) => cx.push_glued_def(level, applied, glue),
@@ -2753,27 +2260,9 @@ enum Taken<'r> {
     /// Every index equation held: the constructor applied to the parameters
     /// and the fields, or the tuple of the fields.
     Whole(Value<'r>),
-    /// An equation stayed open: the ones the branch keeps as its hypotheses,
-    /// in order (`lang.md` 2.6).
-    Open(Vec<Equation<'r>>),
-}
-
-/// One hypothesis a branch owes: `Equal(ty, left, right)`.
-struct Owed<'r> {
-    ty: Value<'r>,
-    left: Value<'r>,
-    right: Value<'r>,
-}
-
-/// What a branch owes, and what may stand before it.
-struct Owing<'r> {
-    /// The hypotheses the unification leaves the branch, in order.
-    owed: Vec<Owed<'r>>,
-    /// Whether the scrutinee's type has indices, so that index equations
-    /// may come first.
-    indexed: bool,
-    /// Whether every index equation held.
-    whole: bool,
+    /// An equation stayed open: the branch keeps it, and the ones after it,
+    /// as its hypotheses (`lang.md` 2.6).
+    Open,
 }
 
 /// One equation of indices: the side of the scrutinee's type and the side of
@@ -2788,30 +2277,13 @@ struct Equation<'r> {
 }
 
 /// The hypotheses of a branch come into scope after its fields, each under
-/// the fields and the hypotheses before it (`lang.md` 2.6). Each has to be a
-/// type, and that type exactly the `Equal` the branch owes, in order: `owed`.
-/// Evaluation gives each the proof `.Reflexivity` when a constructor reaches the
-/// branch, which only an `Equal` has. A hypothesis is a proof, erased, so it is
-/// bound with no definition and nothing runs it. A program with no `Equal` can
-/// state none, and its branches have none.
-///
-/// A body is checked once, generic in its keys, and a copy of it for a key
-/// is that body with a value in place of the key (`lang.md` 2.15). The
-/// check has to keep the copy typed. Under the value, the unification of
-/// indices can go further than in the body: an equation it kept open is
-/// now split, and some of its parts, or all, now hold. So where the written
-/// list is not what is owed, it is read as the unification reads the
-/// equations of the branch: see [`left_open`]. What stays open has to be
-/// exactly what is owed. Where every equation of the branch held on a type
-/// with indices and nothing written stays open, the written equations stand
-/// for the `Equal` of the constructor, which a body with an open equation
-/// never names.
+/// the fields and the hypotheses before it, as the branch writes them
+/// (`lang.md` 2.6). A hypothesis is a proof, erased, so it is bound with no
+/// definition and nothing runs it.
 fn branch_hypotheses<'r>(
     cx: &mut Cx<'r>,
-    levels: &mut LevelGraph,
     locals: &mut Locals<'r>,
-    (hypotheses, how): (TelescopeId, Hypotheses),
-    owing: Owing<'r>,
+    hypotheses: TelescopeId,
     entered: &mut Entered,
     rec: u32,
 ) -> Result<(), CoreError> {
@@ -2820,274 +2292,15 @@ fn branch_hypotheses<'r>(
         .telescope(hypotheses)
         .ok_or(CoreError::BadId)?
         .to_vec();
-    let Some(eq) = cx.signature().builtins().type_con(Known::PreludeEqual) else {
-        if binders.is_empty() {
-            return Ok(());
-        }
-        return Err(CoreError::Malformed);
-    };
-    let Owing {
-        owed,
-        indexed,
-        whole,
-    } = owing;
-    let (start, first) = (locals.len(), entered.hypotheses.len());
-    let read = read_hypotheses(cx, levels, locals, &binders, eq, false, entered, rec)?;
-    if how == Hypotheses::AsWritten || owes(cx, levels, &read, &owed, rec)? {
-        return Ok(());
-    }
-    // Read again, each side checked against its type, since a part that
-    // holds is dropped and no comparison with what is owed types it.
-    locals.truncate(start);
-    entered.hypotheses.truncate(first);
-    let read = read_hypotheses(cx, levels, locals, &binders, eq, true, entered, rec)?;
-    let open = left_open(cx, levels, locals.depth(), read, rec)?;
-    if owes(cx, levels, &open, &owed, rec)?
-        || (indexed && whole && open.is_empty() && !binders.is_empty())
-    {
-        return Ok(());
-    }
-    Err(CoreError::Malformed)
-}
-
-/// One written hypothesis, read: `Equal(of, left, right)` at `depth`.
-struct Read<'r> {
-    of: Value<'r>,
-    left: Value<'r>,
-    right: Value<'r>,
-    depth: Lvl,
-}
-
-/// Brings each hypothesis into scope after the ones before it, read as the
-/// `Equal` its type has to be. With `typed`, each side of the `Equal` is checked
-/// against the type it names: typing reads the type an `Equal` declares and
-/// not its arguments.
-#[allow(clippy::too_many_arguments)]
-fn read_hypotheses<'r>(
-    cx: &mut Cx<'r>,
-    levels: &mut LevelGraph,
-    locals: &mut Locals<'r>,
-    binders: &[Binder],
-    eq: TypeConId,
-    typed: bool,
-    entered: &mut Entered,
-    rec: u32,
-) -> Result<Vec<Read<'r>>, CoreError> {
-    let mut read = Vec::with_capacity(binders.len());
-    for binder in binders {
-        let sort = type_of_at(cx, levels, locals, binder.ty, rec)?;
-        if !matches!(force_at(cx, sort, rec)?, Value::Sort(..)) {
-            return Err(CoreError::Malformed);
-        }
+    for binder in &binders {
         let env = *locals.env();
         let ty = eval_at(cx, &env, binder.ty, rec)?;
-        let Value::TypeCon(id, args, ..) = force_at(cx, ty, rec)? else {
-            return Err(CoreError::Malformed);
-        };
-        let [of, left, right] = args.as_ref() else {
-            return Err(CoreError::Malformed);
-        };
-        if id != eq || (typed && !sides_typed(cx, levels, locals, binder.ty, of, rec)?) {
-            return Err(CoreError::Malformed);
-        }
-        read.push(Read {
-            of: *of,
-            left: *left,
-            right: *right,
-            depth: locals.depth(),
-        });
         // In the body the hypothesis is read as every type there is: a
         // binding the branch refines is its constructor in it too.
         let level = locals.push_bound(ty);
         entered.hypotheses.push(level);
     }
-    Ok(read)
-}
-
-/// Whether the written hypotheses are exactly the owed ones, in order.
-fn owes<'r>(
-    cx: &mut Cx<'r>,
-    levels: &mut LevelGraph,
-    read: &[Read<'r>],
-    owed: &[Owed<'r>],
-    rec: u32,
-) -> Result<bool, CoreError> {
-    if read.len() != owed.len() {
-        return Ok(false);
-    }
-    for (one, owed) in read.iter().zip(owed) {
-        let holds = same(cx, levels, one.depth, &one.of, &owed.ty, rec)?
-            && same(cx, levels, one.depth, &one.left, &owed.left, rec)?
-            && same(cx, levels, one.depth, &one.right, &owed.right, rec)?;
-        if !holds {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
-/// What the written equations leave open, read as index unification reads
-/// the equations of a branch (`lang.md` 2.6): one at a time, an equation
-/// whose type has one value or whose two sides convert is dropped, one of
-/// two applications of one constructor, or of two tuples, is split into its
-/// fields, and the first
-/// that neither holds nor splits stops the reading, kept with every one
-/// after it as written. Nothing is solved here: the unification of the
-/// branch already solved what it could, and its definitions are in force.
-/// `depth` is where the last hypothesis stands.
-fn left_open<'r>(
-    cx: &mut Cx<'r>,
-    levels: &mut LevelGraph,
-    depth: Lvl,
-    read: Vec<Read<'r>>,
-    rec: u32,
-) -> Result<Vec<Read<'r>>, CoreError> {
-    let mut queue: VecDeque<Equation> = read
-        .into_iter()
-        .map(|one| Equation {
-            scrutinee: one.left,
-            scrutinee_ty: one.of,
-            ctor: one.right,
-            ctor_ty: one.of,
-        })
-        .collect();
-    let mut steps: u32 = rec;
-    while let Some(equation) = queue.pop_front() {
-        steps = steps.saturating_add(1);
-        if steps >= MAX_DEPTH {
-            return Err(CoreError::TooDeep);
-        }
-        if says_nothing(cx, depth, &equation.scrutinee_ty)?
-            || same(cx, levels, depth, &equation.scrutinee, &equation.ctor, rec)?
-        {
-            continue;
-        }
-        if let Some(pairs) = split(cx, &equation, rec)? {
-            for pair in pairs.into_iter().rev() {
-                queue.push_front(pair);
-            }
-            continue;
-        }
-        queue.push_front(equation);
-        break;
-    }
-    Ok(queue
-        .into_iter()
-        .map(|one| Read {
-            of: one.scrutinee_ty,
-            left: one.scrutinee,
-            right: one.ctor,
-            depth,
-        })
-        .collect())
-}
-
-/// Whether the two sides of `written`, an `Equal(T, l, r)` that evaluates to
-/// one at `of`, are values of `T`.
-fn sides_typed<'r>(
-    cx: &mut Cx<'r>,
-    levels: &mut LevelGraph,
-    locals: &mut Locals<'r>,
-    written: TermId,
-    of: &Value<'r>,
-    rec: u32,
-) -> Result<bool, CoreError> {
-    let Some(Term::App(_, args)) = cx.store().term(written) else {
-        return Ok(false);
-    };
-    let [_, left, right] = *cx.store().terms(args) else {
-        return Ok(false);
-    };
-    Ok(typed_against(cx, levels, locals, left, of, rec)?
-        && typed_against(cx, levels, locals, right, of, rec)?)
-}
-
-/// Whether a term is a value of the type `expected`, its arguments typed
-/// against the binders they fill: a constructor applied to its parameters
-/// and fields, and a tuple, are read field by field, the erased ones
-/// included; any other term by the type typing gives it. A binder whose type
-/// is a sort takes a type, which a sort holds by its class and not by
-/// conversion, and one whose type is an array takes a list of its length,
-/// so neither is compared here.
-///
-/// Typing reads the type a term declares and does not type its arguments.
-/// This is the check where `lang.md` asks a value of a type of what is
-/// given: the content of a mend (2.10) and the arguments of the functions
-/// of a read and a write.
-///
-/// # Cost
-///
-/// For a constructor applied to arguments or a tuple, it evaluates every
-/// argument whole, opens the telescope, and recurses on each argument against
-/// its binder type; and then, at every level, it types the term with
-/// [`type_of_at`] and converts the type with `expected`. A constructor nested
-/// `d` deep is therefore evaluated again at each of its `d` levels. A sort or
-/// an array type answers at once.
-///
-/// # Mirrors
-///
-/// `lus_kernel::typing::check` checks this again: a term is a value of the type
-/// its place states, field by field (`lang.md` 2.10).
-///
-/// # Called by
-///
-/// `crate::check::usage::Walk::app`, `crate::check::tokens::At::mend`.
-pub fn typed_against<'r>(
-    cx: &mut Cx<'r>,
-    levels: &mut LevelGraph,
-    locals: &mut Locals<'r>,
-    term: TermId,
-    expected: &Value<'r>,
-    rec: u32,
-) -> Result<bool, CoreError> {
-    if rec >= MAX_DEPTH {
-        return Err(CoreError::TooDeep);
-    }
-    let next = rec.saturating_add(1);
-    // A list stands where an array is asked, and its length is a fact the
-    // elaborator decided (`lang.md` 2.10): no conversion makes it an array.
-    let array = cx.signature().builtins().global(Known::PreludeArray);
-    match force_at(cx, *expected, next)? {
-        Value::Sort(..) | Value::Array(..) => return Ok(true),
-        Value::Rigid(Head::Global(id, ..), _) if Some(id) == array => return Ok(true),
-        _ => {}
-    }
-    let node = cx.store().term(term).ok_or(CoreError::BadId)?;
-    let parts = match node {
-        Term::App(fun, args) if matches!(cx.store().term(fun), Some(Term::Ctor(..))) => {
-            let callee = type_of_at(cx, levels, locals, fun, next)?;
-            Some((callee, cx.store().terms(args).to_vec(), false))
-        }
-        Term::Tuple(ty, fields) => {
-            let env = *locals.env();
-            let ty = eval_at(cx, &env, ty, next)?;
-            Some((ty, cx.store().terms(fields).to_vec(), true))
-        }
-        _ => None,
-    };
-    if let Some((ty, args, tuple)) = parts {
-        let env = *locals.env();
-        let mut values = Vec::with_capacity(args.len());
-        for arg in &args {
-            values.push(eval_at(cx, &env, *arg, next)?);
-        }
-        let closure = match force_at(cx, ty, next)? {
-            Value::Pi(closure, _) if !tuple => closure,
-            Value::TupleTy(closure, _) if tuple => closure,
-            _ => return Err(CoreError::Malformed),
-        };
-        let binders = open_telescope(cx, &closure, &values, next)?;
-        if binders.len() != args.len() {
-            return Ok(false);
-        }
-        for (arg, binder) in args.iter().zip(&binders) {
-            if !typed_against(cx, levels, locals, *arg, &binder.ty, next)? {
-                return Ok(false);
-            }
-        }
-    }
-    let found = type_of_at(cx, levels, locals, term, next)?;
-    same(cx, levels, locals.depth(), &found, expected, next)
+    Ok(())
 }
 
 /// Whether two values at `depth` convert, with nothing unknown solved by the
@@ -3225,16 +2438,7 @@ fn ctor_branch<'r>(
             // An equation no rule decides stops the unification: it and the
             // ones after it are what the branch's hypotheses hold, up to the
             // first whose two sides have two types (`lang.md` 2.6).
-            Indices::Open { .. } => {
-                let mut kept = Vec::with_capacity(queue.len().saturating_add(1));
-                for one in std::iter::once(equation).chain(queue) {
-                    if !same(cx, levels, depth, &one.scrutinee_ty, &one.ctor_ty, rec)? {
-                        break;
-                    }
-                    kept.push(one);
-                }
-                return Ok(Taken::Open(kept));
-            }
+            Indices::Open { .. } => return Ok(Taken::Open),
             // The body was checked with the constructor fitting. Only a copy
             // of it with values for its keys (`lang.md` 2.15) can rule the
             // constructor out, and there the branch is never reached.

@@ -6,13 +6,7 @@
 use std::collections::BTreeSet;
 
 /// What `lus_kernel` may depend on, outside its tests.
-const KERNEL: &[&str] = &[
-    "lus_term",
-    "lus_image",
-    "num-bigint",
-    // Until the checker certifies what the kernel asks it today.
-    "lus_decide",
-];
+const KERNEL: &[&str] = &["lus_term", "lus_image", "num-bigint"];
 
 /// What `lus_term` may depend on: the data of the core reads nothing
 /// above it either.

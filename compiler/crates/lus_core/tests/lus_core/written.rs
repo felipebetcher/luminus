@@ -146,7 +146,7 @@ fn a_key_is_compared_and_a_role_and_a_default_are_not() {
             ..binder
         },
         |binder, default| Binder {
-            default: Some(default),
+            default: lus_term::term::Default::Given(default),
             role: Role::Defaulted,
             ..binder
         },
@@ -185,7 +185,7 @@ fn quoting_keeps_every_class_and_every_part_of_a_binder() {
     let n = b.binder(Mark::Many, "n", sort);
     let n = Binder {
         key: true,
-        default: Some(default),
+        default: lus_term::term::Default::Given(default),
         role: Role::Defaulted,
         ..n
     };
@@ -426,7 +426,7 @@ fn zonking_reaches_a_meta_in_a_hypothesis_and_in_a_default() {
     let default = p.b.meta(0);
     let x = p.b.binder(Mark::Many, "x", p.nat_ty);
     let x = Binder {
-        default: Some(default),
+        default: lus_term::term::Default::Given(default),
         ..x
     };
     let ty = p.b.pi(&[x], p.nat_ty);

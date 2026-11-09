@@ -244,7 +244,7 @@ fn telescope_terms<'r>(ctx: &Ctx<'_, 'r>, telescope: TelescopeId) -> Vec<TermId>
     };
     binders
         .iter()
-        .flat_map(|binder| std::iter::once(binder.ty).chain(binder.default))
+        .flat_map(|binder| std::iter::once(binder.ty).chain(binder.default.given()))
         .collect()
 }
 

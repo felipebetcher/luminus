@@ -159,12 +159,13 @@ fn a_program_that_is_right_reports_nothing() {
 fn a_definition_that_two_passes_refuse_reports_the_first_of_them() {
     // `bad` recurses on the parameter itself, which is LUS5001 at the call,
     // and drops an owned name, which is LUS4001 at the binder. One definition
-    // gives one error, the first in source order (`lang.md` section 8), and
-    // the binder comes before the call.
+    // gives one error, the first the checker meets (`lang.md` section 8):
+    // the recursion is judged before the uses of the binders, though the
+    // binder comes first in the source.
     let out = main_file(&lus_testkit::program!(
         "a_definition_that_two_passes_refuse_reports_the_first_of_them"
     ));
-    assert_eq!(only(&out).code.to_string(), "LUS4001");
+    assert_eq!(only(&out).code.to_string(), "LUS5001");
 }
 
 #[test]

@@ -481,14 +481,20 @@ impl Run<'_, '_, '_> {
                 let ty = export.term(binder.ty).ok()?;
                 hasher.hash(&export.hash_of(ty)?).text(&format!(
                     "{:?} {} {:?} {}",
-                    binder.written, binder.implicit, binder.role, binder.key
+                    binder.written,
+                    binder.is_implicit(),
+                    binder.role,
+                    binder.key
                 ));
                 match binder.default {
-                    Some(default) => {
+                    lus_term::term::Default::Given(default) => {
                         let default = export.term(default).ok()?;
                         hasher.u8(1).hash(&export.hash_of(default)?);
                     }
-                    None => {
+                    lus_term::term::Default::Found => {
+                        hasher.u8(2);
+                    }
+                    lus_term::term::Default::None => {
                         hasher.u8(0);
                     }
                 }
@@ -989,6 +995,7 @@ mod tests {
             within: vec![(own, above, 1)],
             aliases: Vec::new(),
             block: None,
+            held: Vec::new(),
         };
         let (one, named) = hashed(&scheme(inner.0));
         let (other, _) = hashed(&scheme(inner.1));

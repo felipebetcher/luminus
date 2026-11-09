@@ -121,19 +121,24 @@ fn settle_one<'r>(
             lus_diag::span::Span::new(site.loc.span.start, inner.span.start),
         )
     });
-    if written && roles::class_here(ctx, &site.ty)? == Class4::Zero {
-        return Err(prefix(
-            site.loc,
-            "a term of class `ghost` is the checker's already: `constant` adds nothing",
-            word,
-        ));
-    }
-    if written && is_value_form(ctx, term) {
-        return Err(prefix(
-            site.loc,
-            "a value form has nothing to compute: write it without `constant`",
-            word,
-        ));
+    // A `constant` that adds nothing is a warning whose fix takes the word
+    // off, and the term stands as it would with no word (`lang.md` 2.15).
+    let adds_nothing = if !written {
+        None
+    } else if roles::class_here(ctx, &site.ty)? == Class4::Zero {
+        Some("a term of class `ghost` is the checker's already: `constant` adds nothing")
+    } else if is_value_form(ctx, term) {
+        Some("a value form has nothing to compute: write it without `constant`")
+    } else {
+        None
+    };
+    if let Some(why) = adds_nothing {
+        ctx.spell(prefix(site.loc, why, word));
+        let origin = ctx.cx().store().origin(term).unwrap_or(Origin::CHECKER);
+        let value = ctx.eval(term)?;
+        ctx.unify(origin, &site.stands_for, &value)?;
+        put_as(ctx, site.node, term)?;
+        return Ok(None);
     }
     if let ConstKind::Binding(name) = &site.kind {
         // A `T` stands where a `constant T` is expected only when the checker
@@ -398,14 +403,15 @@ fn stopped<'r>(ctx: &Ctx<'_, 'r>, loc: Loc, stop: Stop, key: Subject<'_>) -> Ela
     }
 }
 
-/// LUS2018 at a `constant`, whose fix takes `word` off where there is one.
-fn prefix<'r>(loc: Loc, why: &str, word: Option<Loc>) -> ElabError<'r> {
+/// LUS2018 at a `constant` that adds nothing, whose fix takes `word` off
+/// where there is one.
+fn prefix(loc: Loc, why: &str, word: Option<Loc>) -> Diagnostic {
     let mut diagnostic = Diagnostic::new(codes::PREFIX_DOES_NOT_FIT, loc, why.to_string())
         .with_data("reason", Data::str(why));
     if let Some(word) = word.filter(|word| word.span.start < word.span.end) {
         diagnostic = diagnostic.with_edit(word, "");
     }
-    ElabError::of(diagnostic)
+    diagnostic
 }
 
 /// True when a term of the scope is a value form as it is written: a
@@ -1104,8 +1110,10 @@ fn instances_of<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Vec<Strin
 
 // ---- closed computations ------------------------------------------------------
 
-/// LUS2028: the first closed computation of the runtime code of a definition
-/// written without `constant` (`lang.md` 2.15).
+/// LUS2028: the closed computations of the runtime code of a definition
+/// written without `constant`, each a warning (`lang.md` 2.15). Unfixed,
+/// each runs where it stands, as any call does. One that stands inside one
+/// already said is not said again.
 pub fn closed_computations<'r>(
     ctx: &mut Ctx<'_, 'r>,
     table: &mut Table,
@@ -1117,9 +1125,29 @@ pub fn closed_computations<'r>(
         let (cx, levels) = ctx.core_mut();
         closed::closed_computations(cx, levels, table, term, &skip)?
     };
-    let Some(first) = found.first() else {
-        return Ok(());
-    };
+    let mut said: Vec<Loc> = Vec::new();
+    for computation in &found {
+        let diagnostic = closed_computation(ctx, computation, root);
+        let inside = said.iter().any(|outer| {
+            outer.file == diagnostic.loc.file
+                && outer.span.start <= diagnostic.loc.span.start
+                && diagnostic.loc.span.end <= outer.span.end
+        });
+        if !inside {
+            said.push(diagnostic.loc);
+            ctx.spell(diagnostic);
+        }
+    }
+    Ok(())
+}
+
+/// The warning of one closed computation, pointed at the expression where
+/// `constant` goes, with the edit that writes it.
+fn closed_computation<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    first: &closed::Computation,
+    root: ExprId,
+) -> Diagnostic {
     // `constant` stands on an expression and never on a statement (`lang.md`
     // 2.15): a closed body that starts with a binding the source writes is
     // pointed at by the value of that binding, where the word goes. A block
@@ -1179,17 +1207,15 @@ pub fn closed_computations<'r>(
     } else {
         format!("constant {text}")
     };
-    Err(ElabError::of(
-        Diagnostic::new(
-            codes::CLOSED_COMPUTATION_WITHOUT_CONST,
-            loc,
-            format!(
-                "`{text}` depends on nothing: write `{written}` for the checker to compute it, or give it an input"
-            ),
-        )
-        .with_data("term", Data::str(text))
-        .with_edit(loc, written),
-    ))
+    Diagnostic::new(
+        codes::CLOSED_COMPUTATION_WITHOUT_CONST,
+        loc,
+        format!(
+            "`{text}` depends on nothing: write `{written}` for the checker to compute it, or give it an input"
+        ),
+    )
+    .with_data("term", Data::str(text))
+    .with_edit(loc, written)
 }
 
 /// Whether a text is one block, `{ ... }` from its first character to its

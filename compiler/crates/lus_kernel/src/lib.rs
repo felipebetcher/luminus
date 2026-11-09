@@ -5,16 +5,15 @@
 //! infers nothing.
 //!
 //! It is trusted after the checker, and it shares no code with the checker's
-//! evaluation, conversion or passes: it reads the core as data only. Where
-//! a rule gives a goal to the arithmetic of 3.1 and no hole stands for it,
-//! the decision procedure proposes a certificate and the kernel's own
-//! checker of certificates runs it. A
-//! definition the checker accepted and the kernel refuses is a bug in the
-//! compiler, never an error of the program.
+//! evaluation, conversion or passes: it reads the core as data only, and
+//! searches nothing. A refusal of what the checker wrote is a bug in the
+//! compiler, never an error of the program; a refusal of a rule that the
+//! kernel alone checks is the writer's error ([`Why::blame`]).
 
 #![forbid(unsafe_code)]
 
 pub mod action;
+pub mod alias;
 pub mod arith;
 pub mod atomic;
 mod bound;
@@ -49,6 +48,7 @@ pub mod running;
 pub mod size;
 pub mod statics;
 pub mod strict;
+mod tables;
 pub mod typing;
 pub mod value;
 pub mod variance;
@@ -61,7 +61,7 @@ use lus_term::store::Terms;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use lus_term::check::CheckInfo;
+use lus_term::check::{CheckCode, CheckError, CheckInfo};
 use lus_term::ids::{
     CtorId, FixId, GlobalId, LetId, Lvl, MatchId, Name, Origin, TermId, TypeConId,
 };
@@ -70,8 +70,10 @@ use lus_term::store::TermStore;
 use lus_term::term::SortClass;
 
 /// Why the kernel refused a definition: the term it stopped at, the global
-/// that term belongs to, and the reason.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+/// that term belongs to, and the reason. A refusal of a rule of the program
+/// (`Kind::Rule`) may carry the error the writer is shown, with the data of
+/// its row of `lang.md` section 8; the kernel decides nothing by it.
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Refusal {
     /// The term the kernel stopped at, as the elaborator numbered its place.
     pub origin: Origin,
@@ -79,6 +81,9 @@ pub struct Refusal {
     pub global: GlobalId,
     /// Why it stopped.
     pub why: Why,
+    /// What the writer is shown of a refusal of a rule, when the check that
+    /// refused says more than its place.
+    pub error: Option<Box<CheckError>>,
 }
 
 /// The reason of a refusal. There is one case for each rule the kernel checks,
@@ -142,6 +147,17 @@ pub enum Why {
     /// loop stands in a definition the table says ends, or a tracked function
     /// may not end (`lang.md` 2.8).
     Ending(GlobalId),
+    /// What may not end, the definition named or an `unbounded` loop of
+    /// the definition checked, stands where code has to end: in an erased
+    /// position or in a tracked function (`lang.md` 2.8).
+    MayNotEnd(GlobalId),
+    /// The table of the parameters a definition that calls itself uses
+    /// positively marks this parameter, and the body of the definition
+    /// holds it where no type may stand (`lang.md` 2.4).
+    Polarity(u32),
+    /// What the checker says of a binder of this function for what the
+    /// optimizer is told is not what its body gives (`lang.md` 5).
+    Alias,
     /// A call that is no term stands where no code is: in a type, in a
     /// binding written `ghost`, as an argument held at `ghost`, in an erased
     /// function; or a call of what runs, the cell of a local or a literal
@@ -281,6 +297,86 @@ pub enum Why {
     ClaimField,
 }
 
+/// Whom a refusal blames, which decides what the writer is shown
+/// (`docs/compiler.md` 3.5).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Blame {
+    /// The program breaks a rule that the kernel alone checks: the error is
+    /// the writer's, under the code of that rule's row of `lang.md` section 8.
+    Rule(CheckCode),
+    /// What the checker wrote is wrong: a term, a table, a certificate, a
+    /// level, a kind. The program is not wrong, the compiler is (LUS7001).
+    Checker,
+    /// A limit of the kernel was reached (LUS9002).
+    Limit,
+}
+
+impl Why {
+    /// Whom a refusal for this reason blames. A rule that the checker
+    /// enforces too is the checker's fault when the kernel finds it broken:
+    /// the checker reported it first, or let it through.
+    ///
+    /// # Cost
+    ///
+    /// Constant: one `match`.
+    pub fn blame(self) -> Blame {
+        match self {
+            Why::Limit => Blame::Limit,
+            Why::Chosen => Blame::Rule(CheckCode::ChosenOnNoDefinition),
+            Why::Marks => Blame::Rule(CheckCode::Usage),
+            Why::ErasedUse => Blame::Rule(CheckCode::ErasedDefinitionAtRuntime),
+            Why::ErasedMatch => Blame::Rule(CheckCode::RuntimeMatchOnErased),
+            Why::Capture => Blame::Rule(CheckCode::CapturesARuntimeVariable),
+            Why::Dies => Blame::Rule(CheckCode::CellCannotDie),
+            Why::Action => Blame::Rule(CheckCode::ActionNotInCode),
+            Why::Atomic => Blame::Rule(CheckCode::MoreThanOneInstruction),
+            Why::Order => Blame::Rule(CheckCode::OrderNotAdmitted),
+            Why::Subjective => Blame::Rule(CheckCode::CapturesAFact),
+            Why::Sequential => Blame::Rule(CheckCode::NotOfSequentialInvariant),
+            Why::MayNotEnd(_) => Blame::Rule(CheckCode::MayNotEndInErasedPosition),
+            Why::Malformed
+            | Why::Variance
+            | Why::Meta
+            | Why::NoBody
+            | Why::Arity
+            | Why::Mismatch
+            | Why::NoBranch
+            | Why::Coverage(_)
+            | Why::Unproved
+            | Why::Evidence
+            | Why::Reading(_)
+            | Why::Universe
+            | Why::Instance
+            | Why::Positivity { .. }
+            | Why::Recursion
+            | Why::Ending(_)
+            | Why::Polarity(_)
+            | Why::Alias
+            | Why::Actions(_)
+            | Why::Erased
+            | Why::Class
+            | Why::Key
+            | Why::Const
+            | Why::Cell
+            | Why::FrameMark
+            | Why::Whole
+            | Why::Cut
+            | Why::Mend
+            | Why::NoPart
+            | Why::Root
+            | Why::Blocking
+            | Why::Static
+            | Why::Device
+            | Why::Table
+            | Why::Stored
+            | Why::Hidden
+            | Why::Tagged
+            | Why::Claim
+            | Why::ClaimField => Blame::Checker,
+        }
+    }
+}
+
 impl fmt::Display for Why {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         let text = match self {
@@ -310,6 +406,11 @@ impl fmt::Display for Why {
             Why::Positivity { .. } => "a type is mentioned where it is not strictly positive",
             Why::Recursion => "a recursive call or a loop call breaks the rules of recursion",
             Why::Ending(_) => "the table of what may not end is wrong for this definition",
+            Why::MayNotEnd(_) => "what may not end stands where code has to end",
+            Why::Alias => "what the optimizer is told of a binder is wrong for this function",
+            Why::Polarity(_) => {
+                "the table of the parameters a definition uses positively is wrong for it"
+            }
             Why::Action => "a call that is no term stands where no code is",
             Why::Actions(_) => "the table of actions is wrong for this definition",
             Why::Marks => "the uses of a binder do not fit the class of its type",
@@ -819,10 +920,35 @@ impl<'a, S: Terms> Kernel<'a, S> {
     ///
     /// Constant time.
     pub fn refuse(&self, origin: Origin, why: Why) -> Refusal {
+        // A rule broken at a term the checker made stands at the innermost
+        // term the source wrote around it, where the writer can read it.
+        let origin = match origin.is_checker() && matches!(why.blame(), Blame::Rule(_)) {
+            true => self.cache.near,
+            false => origin,
+        };
         Refusal {
             origin,
             global: self.global,
             why,
+            error: None,
+        }
+    }
+
+    /// A refusal of a rule of the program, at `origin`, with the error the
+    /// writer is shown (`Blame::Rule`).
+    ///
+    /// # Cost
+    ///
+    /// Constant time, and one allocation for the error.
+    pub fn refuse_with(&self, origin: Origin, why: Why, error: CheckError) -> Refusal {
+        let refusal = self.refuse(origin, why);
+        let error = CheckError {
+            origin: refusal.origin,
+            ..error
+        };
+        Refusal {
+            error: Some(Box::new(error)),
+            ..refusal
         }
     }
 
@@ -881,6 +1007,60 @@ pub fn check_program<S: Terms>(
     checking.finish(store, signature, info, some_value, mains)
 }
 
+/// The kernel's yes to a program: the globals it checked and accepted. Only
+/// the kernel makes one, so a caller that holds one holds the kernel's
+/// answer, and the backend lowers only what one vouches for
+/// (`docs/compiler.md` 3.5, 3.6). It borrows nothing, so the thread that
+/// checks a copy of the store hands it over.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Checked {
+    /// The globals accepted, sorted.
+    accepted: Vec<GlobalId>,
+}
+
+impl Checked {
+    /// The kernel's yes to `globals`.
+    fn of(globals: &[GlobalId]) -> Checked {
+        let mut accepted = globals.to_vec();
+        accepted.sort_unstable();
+        accepted.dedup();
+        Checked { accepted }
+    }
+
+    /// Whether the kernel accepted the global `id`.
+    ///
+    /// # Cost
+    ///
+    /// A binary search of the globals accepted.
+    pub fn vouches_for(&self, id: GlobalId) -> bool {
+        self.accepted.binary_search(&id).is_ok()
+    }
+
+    /// A yes the kernel did not give, to every global of `signature`, for
+    /// the tests of a crate that lower terms they build by hand.
+    #[cfg(feature = "testing")]
+    pub fn assumed(signature: &Signature) -> Checked {
+        let globals: Vec<GlobalId> = (0..signature.global_count()).map(GlobalId::new).collect();
+        Checked::of(&globals)
+    }
+}
+
+/// [`check_program`], with the kernel's yes as a [`Checked`].
+///
+/// # Cost
+///
+/// One [`check_program`], and a sort of `globals`.
+pub fn check_program_vouched<S: Terms>(
+    store: &S,
+    signature: &Signature,
+    info: &CheckInfo,
+    globals: &[GlobalId],
+    some_value: &dyn Fn(Name) -> bool,
+    mains: &[GlobalId],
+) -> Result<Checked, Vec<Refusal>> {
+    check_program(store, signature, info, globals, some_value, mains).map(|()| Checked::of(globals))
+}
+
 /// As [`check_program`], taking each offered verdict as
 /// [`Checking::module_offered`] does, with what was checked and accepted. A
 /// refusal is never kept, and what was accepted beside it is. A refusal at
@@ -900,14 +1080,14 @@ pub fn check_program_offered<S: Terms>(
     some_value: &dyn Fn(Name) -> bool,
     mains: &[GlobalId],
     offered: Vec<verdict::Offered>,
-) -> (Result<(), Vec<Refusal>>, Vec<verdict::Accepted>) {
+) -> (Result<Checked, Vec<Refusal>>, Vec<verdict::Accepted>) {
     let mut checking = Checking::new();
     checking.module_offered(store, signature, info, globals, some_value, mains, offered);
     let accepted = checking.accepted();
     let taken = checking.taken.clone();
     let of_globals = checking.refusals.len();
-    match checking.finish(store, signature, info, some_value, mains) {
-        Ok(()) => (Ok(()), accepted),
+    match checking.finish_vouched(store, signature, info, some_value, mains) {
+        Ok(checked) => (Ok(checked), accepted),
         Err(refusals) => {
             // What was accepted stands beside a refusal of another global:
             // each check is of its own global, and the end of the check runs
@@ -927,7 +1107,7 @@ pub fn check_program_offered<S: Terms>(
             match placed {
                 true => (Err(refusals), accepted),
                 false => (
-                    check_program(store, signature, info, globals, some_value, mains),
+                    check_program_vouched(store, signature, info, globals, some_value, mains),
                     accepted,
                 ),
             }
@@ -1253,6 +1433,27 @@ impl Checking {
     }
 }
 
+impl Checking {
+    /// [`Checking::finish`], with the kernel's yes to every global given as
+    /// a [`Checked`].
+    ///
+    /// # Cost
+    ///
+    /// One [`Checking::finish`], and a sort of the globals given.
+    pub fn finish_vouched<S: Terms>(
+        self,
+        store: &S,
+        signature: &Signature,
+        info: &CheckInfo,
+        some_value: &dyn Fn(Name) -> bool,
+        mains: &[GlobalId],
+    ) -> Result<Checked, Vec<Refusal>> {
+        let globals = self.globals.clone();
+        self.finish(store, signature, info, some_value, mains)
+            .map(|()| Checked::of(&globals))
+    }
+}
+
 /// The layout of each type of `types`, as `layout` computes it whole
 /// (`lang.md` 2.10): what the backend compares its own layouts with
 /// (section 5). Each type is a term under one binder, which stands for a
@@ -1346,6 +1547,9 @@ fn check_rest<S: Terms>(
         kernel.cache.clear();
         checked?;
     }
+    let polar = positivity::check_polarity(kernel, id);
+    kernel.cache.clear();
+    polar?;
     let ended = ending::check_ending(kernel, cycles, id);
     kernel.cache.clear();
     ended?;
@@ -1359,6 +1563,7 @@ fn check_rest<S: Terms>(
         formation::check_former_stored(kernel, type_con)?;
         objective::check_former_objective(kernel, type_con)?;
     }
+    alias::check_alias(kernel, cycles, id)?;
     let acted = action::check_action(kernel, cycles, id);
     kernel.cache.clear();
     acted?;
@@ -1674,6 +1879,9 @@ mod tests {
             },
             Why::Recursion,
             Why::Ending(GlobalId::new(0)),
+            Why::MayNotEnd(GlobalId::new(0)),
+            Why::Polarity(0),
+            Why::Alias,
             Why::Action,
             Why::Actions(GlobalId::new(0)),
             Why::Marks,
@@ -1727,6 +1935,9 @@ mod tests {
                 | Why::Positivity { .. }
                 | Why::Recursion
                 | Why::Ending(_)
+                | Why::MayNotEnd(_)
+                | Why::Polarity(_)
+                | Why::Alias
                 | Why::Action
                 | Why::Actions(_)
                 | Why::Marks
@@ -1762,7 +1973,7 @@ mod tests {
                 | Why::Instance => 1,
             };
         }
-        assert_eq!(counted, 49);
+        assert_eq!(counted, 52);
         all
     }
 
@@ -1794,7 +2005,7 @@ mod tests {
             &[],
             Vec::new(),
         );
-        assert_eq!(answer, Ok(()));
+        assert_eq!(answer, Ok(Checked::of(&[])));
         assert!(accepted.is_empty());
     }
 

@@ -104,7 +104,7 @@ impl<'r> Equation<'r> {
 ///
 /// # Called by
 ///
-/// [`unify_indices_at`], `crate::check::typing::left_open`.
+/// [`unify_indices_at`].
 pub fn says_nothing<'r>(cx: &Cx<'r>, depth: Lvl, ty: &Value<'r>) -> Result<bool, CoreError> {
     let lookup = |level: Lvl| cx.local_type(level);
     crate::class::all_there_is(cx, crate::class::Locals::Lookup(depth, &lookup), ty)

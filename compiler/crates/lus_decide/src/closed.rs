@@ -874,7 +874,7 @@ fn build<'r>(
     };
     let telescope = run.cx.store_mut().add_telescope(&[
         Binder::new(held_name, held_ty, Written::None, false),
-        Binder::new(binder.name, x_ty, binder.written, binder.implicit),
+        Binder::new(binder.name, x_ty, binder.written, binder.is_implicit()),
     ]);
     let function = run.add(Term::Lam(telescope, body), origin);
     Ok(Some(Closed {

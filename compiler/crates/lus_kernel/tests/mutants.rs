@@ -32,7 +32,7 @@ use lus_kernel::eval::eval;
 use lus_kernel::value::Env;
 use lus_term::check::CheckInfo;
 use lus_term::ids::{
-    CertificateId, Class as Held, CtorId, DecidedId, FixId, GlobalId, Ix, LetId, Lvl, Mark, Name,
+    CertificateId, Class as Held, CtorId, DecidedId, GlobalId, Ix, LetId, Lvl, Mark, Name,
     TelescopeId, TermId, TypeConId,
 };
 use lus_term::integer::IntegerType;
@@ -41,6 +41,9 @@ use lus_term::signature::{GlobalKind, Signature};
 use lus_term::store::TermStore;
 use lus_term::term::{Binder, FixKind, Form, SOME_VALUE, SortClass, Term, Unfold, Written};
 
+#[allow(dead_code)]
+#[path = "lus_kernel/answers.rs"]
+mod answers;
 #[allow(dead_code)]
 #[path = "lus_kernel/refuse/fixture.rs"]
 mod fixture;
@@ -2431,15 +2434,8 @@ fn free_depth(store: &TermStore, term: TermId) -> u32 {
 
 // ---- making a mutant ------------------------------------------------------------
 
-/// A copy of a node with one part replaced, added to the store. A new `let`
-/// or local function gets the answers of the one it copies.
-fn replaced(
-    store: &mut TermStore,
-    info: &mut CheckInfo,
-    holder: TermId,
-    slot: Slot,
-    part: TermId,
-) -> TermId {
+/// A copy of a node with one part replaced, added to the store.
+fn replaced(store: &mut TermStore, holder: TermId, slot: Slot, part: TermId) -> TermId {
     let origin = store
         .origin(holder)
         .unwrap_or(lus_term::ids::Origin::CHECKER);
@@ -2482,9 +2478,7 @@ fn replaced(
                 Slot::LetValue => data.value = part,
                 _ => data.body = part,
             }
-            let copy = store.add_let(data);
-            copy_entry(&mut info.let_marks, id.index(), copy.index(), Mark::Many);
-            Term::Let(copy)
+            Term::Let(store.add_let(data))
         }
         (Term::Match(id), slot) => {
             let mut data = store.match_data(id).unwrap_or_else(|| panic!("no match"));
@@ -2513,45 +2507,15 @@ fn replaced(
                 Slot::FixResult => data.result = part,
                 _ => data.body = part,
             }
-            Term::Fix(add_fix(store, info, id, data))
+            Term::Fix(store.add_fix(data))
         }
         (node, slot) => panic!("{node:?} has no part {slot:?}"),
     };
     store.add(term, origin)
 }
 
-/// A copy of a local function, with the loop marks of the one it copies.
-fn add_fix(
-    store: &mut TermStore,
-    info: &mut CheckInfo,
-    old: FixId,
-    data: lus_term::term::FixData,
-) -> FixId {
-    let copy = store.add_fix(data);
-    let marks = info
-        .loop_marks
-        .get(old.index() as usize)
-        .cloned()
-        .unwrap_or_default();
-    let at = copy.index() as usize;
-    if info.loop_marks.len() <= at {
-        info.loop_marks.resize(at + 1, Vec::new());
-    }
-    info.loop_marks[at] = marks;
-    copy
-}
-
-/// Gives the entry `to` of a table the value of the entry `from`.
-fn copy_entry(table: &mut Vec<Mark>, from: u32, to: u32, fill: Mark) {
-    let value = table.get(from as usize).copied().unwrap_or(fill);
-    if table.len() <= to as usize {
-        table.resize(to as usize + 1, fill);
-    }
-    table[to as usize] = value;
-}
-
 /// The node the edit makes in place of `at`.
-fn made(store: &mut TermStore, info: &mut CheckInfo, at: TermId, make: Make) -> TermId {
+fn made(store: &mut TermStore, at: TermId, make: Make) -> TermId {
     let origin = store.origin(at).unwrap_or(lus_term::ids::Origin::CHECKER);
     let node = store.term(at).unwrap_or(Term::Var(Ix(0)));
     let term = match (node, make) {
@@ -2628,12 +2592,12 @@ fn made(store: &mut TermStore, info: &mut CheckInfo, at: TermId, make: Make) -> 
             let mut binders = store.telescope(data.telescope).unwrap_or(&[]).to_vec();
             binders[at].written = Written::from_mark(mark);
             data.telescope = store.add_telescope(&binders);
-            Term::Fix(add_fix(store, info, id, data))
+            Term::Fix(store.add_fix(data))
         }
         (Term::Fix(id), Make::Unfold(unfold)) => {
             let mut data = store.fix_data(id).unwrap_or_else(|| panic!("no fix"));
             data.unfold = unfold;
-            Term::Fix(add_fix(store, info, id, data))
+            Term::Fix(store.add_fix(data))
         }
         (Term::App(head, args), Make::SwapArgs(first)) => {
             let mut list = store.terms(args).to_vec();
@@ -2676,9 +2640,7 @@ fn made(store: &mut TermStore, info: &mut CheckInfo, at: TermId, make: Make) -> 
         (Term::Let(id), Make::LetGhost) => {
             let mut data = store.let_data(id).unwrap_or_else(|| panic!("no let"));
             data.written = Written::Ghost;
-            let copy = store.add_let(data);
-            copy_entry(&mut info.let_marks, id.index(), copy.index(), Mark::Many);
-            Term::Let(copy)
+            Term::Let(store.add_let(data))
         }
         (Term::App(head, args), Make::RetypeLarger) => {
             let mut list = store.terms(args).to_vec();
@@ -2842,9 +2804,9 @@ fn judge(program: &Program, store: &mut TermStore, mutant: &Mutant) -> Verdict {
             at,
             make,
         } => {
-            let mut part = made(store, &mut info, *at, *make);
+            let mut part = made(store, *at, *make);
             for (holder, slot) in path.iter().rev() {
-                part = replaced(store, &mut info, *holder, *slot, part);
+                part = replaced(store, *holder, *slot, part);
             }
             let Some(original) = program
                 .signature

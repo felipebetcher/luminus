@@ -408,6 +408,26 @@ fn a_binding_of_a_tracked_call_that_gives_a_fact_passes() {
     binding_of_a_fact(Written::None).0.accepted();
 }
 
+/// `f = function (heap: Heap) -> u64 { pinned = freeze(heap); spend(heap) }`:
+/// the binding's call is counted, so it takes the token, and the token used
+/// again after it is used twice (`lang.md` 1.1, rule 6 of 1.3).
+#[test]
+fn a_binding_of_a_tracked_call_takes_its_token() {
+    let mut tk = Tk::new();
+    let (heap_ty, fact_ty, u64) = (tk.t.heap_ty, tk.t.fact_ty, tk.t.u64_ty);
+    let heap = tk.plain("heap", heap_ty);
+    let token = tk.var(0);
+    let call = tk.call(tk.freeze, &[token]);
+    // Under [heap, pinned].
+    let again = tk.var(1);
+    let again = tk.here(again);
+    let rest = tk.call(tk.t.spend, &[again]);
+    let body = tk.binding(Written::None, "pinned", fact_ty, call, rest);
+    let f = tk.function("f", &[heap], u64, body, Kind::Runs);
+    tk.action(f);
+    tk.refused(f, Why::Marks);
+}
+
 #[test]
 fn a_call_of_an_action_in_a_binding_written_zero_is_refused() {
     let (tk, f) = binding_of_a_fact(Written::Ghost);
@@ -1582,9 +1602,10 @@ fn a_key_given_a_lambda_whose_type_shows_its_action_is_accepted() {
 /// `peek = function (o: Option(<f>), n: u64) -> u64 { n };` and `g = function
 /// (k: const Option(<f>), same: Eq(u64, peek(k, 1), peek(k, 1))) -> u64 { 0
 /// }`, where `<f>` is `function (heap: Heap) -> u64` or `function (x: u64) ->
-/// u64`. A key is not known in the body, so it is read by its type: with
-/// the first, a function in it takes a token and is an action at any value
-/// of the key.
+/// u64`. A key holds only the actions its type shows: one it hides is
+/// refused where the key is given, and a call through one its type shows
+/// makes the callee an action. So given on, it holds no action the call
+/// could run, and the call is a term either way (rule 6 of `lang.md` 1.3).
 fn key_passed_on(takes_a_token: bool) -> (Tk, GlobalId) {
     let mut tk = Tk::new();
     let u64 = tk.t.u64_ty;
@@ -1621,9 +1642,8 @@ fn key_passed_on(takes_a_token: bool) -> (Tk, GlobalId) {
 }
 
 #[test]
-fn a_call_given_a_key_whose_type_holds_an_action_is_no_term() {
-    let (tk, g) = key_passed_on(true);
-    tk.refused(g, Why::Action);
+fn a_call_given_a_key_whose_type_holds_an_action_is_a_term() {
+    key_passed_on(true).0.accepted();
 }
 
 #[test]

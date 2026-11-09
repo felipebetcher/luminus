@@ -109,6 +109,26 @@ pub fn begin<'r>(
     head: &Head,
     origin: Origin,
 ) -> Elab<'r, (Built, u32)> {
+    // A member of a cycle of forward declarations reads the tests that leave
+    // past a call of any member, and has the zero among its candidates, so a
+    // place of the order may leave it out (`lang.md` 2.14).
+    let member = ctx
+        .member()
+        .filter(|member| member.value == Some(written))
+        .map(|member| (member.names.clone(), member.place));
+    let constant = member.as_ref().map(|(_, place)| *place);
+    let named;
+    let head = match member {
+        Some((names, _)) => {
+            named = Head {
+                self_names: names,
+                states: head.states.clone(),
+                body: head.body,
+            };
+            &named
+        }
+        None => head,
+    };
     let loc = ctx.expr_loc(written);
     let at_hole = ctx.origin_of_expr(written);
     let is_loop = matches!(ctx.expr(written), Expr::Loop(_));
@@ -117,6 +137,23 @@ pub fn begin<'r>(
         .iter()
         .map(|sym| ctx.text(*sym).to_string())
         .collect();
+    // An earlier attempt found an order of measures, which is the measure
+    // now: its search has nothing left to choose.
+    if let Some(order) = ctx.order_of(written).filter(|order| !order.is_empty()) {
+        let was = ctx.set_position(Position::Erased);
+        let made = ordered(ctx, head, &order, constant, (loc, at_hole, origin));
+        ctx.set_position(was);
+        let (built, meta) = made?;
+        let search = ctx.register_search(Search {
+            meta,
+            origin: at_hole,
+            is_loop,
+            params,
+            candidates: Vec::new(),
+            sites: Vec::new(),
+        });
+        return Ok((built, search));
+    }
     let nat = measure::nat_value(ctx, loc)?;
     // A measure is erased (`lang.md` 2.14), and so is everything it is made
     // of.
@@ -126,7 +163,7 @@ pub fn begin<'r>(
         let Value::Flex(meta, _) = value else {
             return Err(ElabError::Core(CoreError::Malformed));
         };
-        let found = candidates(ctx, head, meta)?;
+        let found = candidates(ctx, head, meta, constant)?;
         let built = measure::one(ctx, term, loc, origin)?;
         Ok((built, meta, found))
     })(ctx);
@@ -140,7 +177,45 @@ pub fn begin<'r>(
         candidates: found,
         sites: Vec::new(),
     });
+    if constant.is_some()
+        && let Some(member) = ctx.member_mut()
+    {
+        member.search = Some(search);
+    }
     Ok((built, search))
+}
+
+/// The measure over an order of candidates an earlier attempt found, the
+/// first counting most: the unknown of the measure, solved with the nested
+/// pairs of the candidates, and its fuel (`lang.md` 2.14).
+fn ordered<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    head: &Head,
+    order: &[u32],
+    constant: Option<u32>,
+    (loc, at_hole, origin): (lus_diag::span::Loc, Origin, Origin),
+) -> Elab<'r, (Built, MetaId)> {
+    let found = candidate_terms(ctx, head, constant)?;
+    let mut values = Vec::with_capacity(order.len());
+    for place in order {
+        let Some((_, term)) = usize::try_from(*place).ok().and_then(|at| found.get(at)) else {
+            return Err(ElabError::Core(CoreError::Malformed));
+        };
+        values.push(ctx.eval(*term)?);
+    }
+    let (suffixes, value) = measure::ordered(ctx, &values, loc, origin)?;
+    let Some(&(ty, _)) = suffixes.last() else {
+        return Err(ElabError::Core(CoreError::Malformed));
+    };
+    let ty = ctx.eval(ty)?;
+    let (term, unknown) = ctx.fresh_meta(&ty, at_hole)?;
+    let Value::Flex(meta, _) = unknown else {
+        return Err(ElabError::Core(CoreError::Malformed));
+    };
+    let (solved, written) = ctx.solution_here(meta, &value)?;
+    ctx.cx_mut().metas_mut().solve(meta, solved, written)?;
+    let built = measure::of_order(ctx, suffixes, term, loc, origin)?;
+    Ok((built, meta))
 }
 
 /// Runs every search of the definition, in the order their recursions were
@@ -148,20 +223,128 @@ pub fn begin<'r>(
 /// down at every call (`lang.md` 2.14). The first with none is LUS5005.
 pub fn run<'r>(ctx: &mut Ctx<'_, 'r>) -> Elab<'r, ()> {
     let searches = ctx.take_searches();
-    for (at, search) in searches.iter().enumerate() {
+    run_these(ctx, &searches, 0)
+}
+
+/// Runs the searches registered from the place `first` on, those of a
+/// function that has to be finished before the definition is, and leaves
+/// the ones before it to the end of the definition. A local function lifted
+/// to the top level is such a function: its measure is part of what is
+/// lifted.
+pub fn run_since<'r>(ctx: &mut Ctx<'_, 'r>, first: usize) -> Elab<'r, ()> {
+    let searches = ctx.take_searches();
+    let first = first.min(searches.len());
+    let made = run_these(ctx, &searches, first);
+    ctx.put_back_searches(searches.get(..first).unwrap_or_default().to_vec());
+    made
+}
+
+/// The searches from the place `first` on, each with the others standing in.
+fn run_these<'r>(ctx: &mut Ctx<'_, 'r>, searches: &[Search<'r>], first: usize) -> Elab<'r, ()> {
+    for (at, search) in searches.iter().enumerate().skip(first) {
         // Something else fixed the measure already, and the holes judge it
         // as they would judge a written one.
         if ctx.cx().metas().is_solved(search.meta) {
             continue;
         }
-        let others = stand_ins(ctx, &searches, at)?;
-        let chosen = choose(ctx, search);
+        let others = stand_ins(ctx, searches, at)?;
+        let tabled = ctx.member().is_some_and(|member| {
+            member.mode == crate::cycle_order::Mode::Table
+                && member.search.is_some_and(|own| own as usize == at)
+        });
+        let chosen = match tabled {
+            true => fill_table(ctx, search),
+            false => choose(ctx, search),
+        };
         for meta in others {
             ctx.cx_mut().metas_mut().unsolve(meta)?;
         }
         chosen?;
     }
     Ok(())
+}
+
+/// Fills the table of the member of a cycle the statement defines: for each
+/// of its candidates, what each self call and each call of another member
+/// does to it and to the callee's candidates (`lang.md` 2.14). The table is
+/// what this run is for, so the statement ends here, with no measure.
+fn fill_table<'r>(ctx: &mut Ctx<'_, 'r>, search: &Search<'r>) -> Elab<'r, ()> {
+    use crate::cycle_order::{Rel, Table};
+    let Some(member) = ctx.member().cloned() else {
+        return Ok(());
+    };
+    let count = search.candidates.len();
+    let mut calls: Vec<(crate::items::ItemRef, Vec<Vec<Rel>>)> = search
+        .sites
+        .iter()
+        .map(|_| (member.item, vec![vec![Rel::Other; count]; count]))
+        .collect();
+    let own = calls.len();
+    for probe in &member.probes {
+        let at = own.saturating_add(probe.call as usize);
+        while calls.len() <= at {
+            calls.push((probe.callee, Vec::new()));
+        }
+        if let Some((callee, rel)) = calls.get_mut(at) {
+            *callee = probe.callee;
+            if rel.is_empty() {
+                *rel = vec![Vec::new(); count];
+            }
+            for row in rel.iter_mut() {
+                if row.len() <= probe.candidate {
+                    row.resize(probe.candidate + 1, Rel::Other);
+                }
+            }
+        }
+    }
+    for (place, candidate) in search.candidates.iter().enumerate() {
+        let (value, term) = candidate.solution;
+        ctx.cx_mut().metas_mut().solve(search.meta, value, term)?;
+        let read: Elab<'r, ()> = (|ctx: &mut Ctx<'_, 'r>| {
+            for (call, &site) in search.sites.iter().enumerate() {
+                let rel = rel_at(ctx, site)?;
+                if let Some(slot) = calls
+                    .get_mut(call)
+                    .and_then(|(_, rel)| rel.get_mut(place))
+                    .and_then(|row| row.get_mut(place))
+                {
+                    *slot = rel;
+                }
+            }
+            for probe in &member.probes {
+                let rel = rel_at(ctx, probe.site)?;
+                let at = own.saturating_add(probe.call as usize);
+                if let Some(slot) = calls
+                    .get_mut(at)
+                    .and_then(|(_, rel)| rel.get_mut(place))
+                    .and_then(|row| row.get_mut(probe.candidate))
+                {
+                    *slot = rel;
+                }
+            }
+            Ok(())
+        })(ctx);
+        ctx.cx_mut().metas_mut().unsolve(search.meta)?;
+        read?;
+    }
+    ctx.cycles_mut()
+        .tables
+        .insert(member.item, Table { count, calls });
+    // The statement is made again in the run that gives the fuel.
+    Err(ElabError::Core(CoreError::Malformed))
+}
+
+/// What a decrease site says of the measure the search's unknown holds: it
+/// goes down there, it stays, or neither.
+fn rel_at<'r>(ctx: &mut Ctx<'_, 'r>, site: usize) -> Elab<'r, crate::cycle_order::Rel> {
+    use crate::cycle_order::Rel;
+    if ctx.attempt_sites(&[site])?.is_none() {
+        return Ok(Rel::Below);
+    }
+    Ok(match ctx.site_sides_convert(site)? {
+        true => Rel::Same,
+        false => Rel::Other,
+    })
 }
 
 /// Gives the measure of every other recursion that has none yet its first
@@ -230,6 +413,12 @@ fn choose<'r>(ctx: &mut Ctx<'_, 'r>, search: &Search<'r>) -> Elab<'r, ()> {
     if let Some(found) = at_a_limit {
         return Err(ElabError::of(found));
     }
+    // No one candidate goes down at every call: an order of them may, where
+    // each call keeps the ones before the one that goes down there. The
+    // statement is elaborated again with the measure over that order.
+    if let Some(order) = lexicographic(ctx, search)? {
+        ctx.set_order(search.origin, order);
+    }
     // A loop is what cannot be shown to end. In a function it is the first
     // call the first candidate does not go down at, or the first call at all
     // when the list is empty.
@@ -254,6 +443,109 @@ fn choose<'r>(ctx: &mut Ctx<'_, 'r>, search: &Search<'r>) -> Elab<'r, ()> {
         &search.params,
         &tried,
     ))
+}
+
+/// An order of the candidates of a search under which every decrease holds
+/// lexicographically, found as GuessLex finds one (Bulwahn, Krauss and
+/// Nipkow): a candidate that goes down at some of the calls left and stays
+/// at the others is taken, the calls it goes down at are dropped, and so on
+/// until none is left. A candidate stays at a call when its two sides there
+/// are one value by conversion. Taking any such candidate never keeps an
+/// order from being found, so the first one is taken. `None` when no order
+/// of two or more is found.
+///
+/// # Cost
+///
+/// At most one decision of one decrease and one conversion for each
+/// candidate and each call, each kept once found.
+fn lexicographic<'r>(ctx: &mut Ctx<'_, 'r>, search: &Search<'r>) -> Elab<'r, Option<Vec<u32>>> {
+    let calls = search.sites.len();
+    let mut below: Vec<Vec<Option<bool>>> = vec![vec![None; calls]; search.candidates.len()];
+    let mut same: Vec<Vec<Option<bool>>> = below.clone();
+    let mut left: Vec<usize> = (0..calls).collect();
+    let mut order = Vec::new();
+    while !left.is_empty() {
+        let mut taken = None;
+        for (place, candidate) in search.candidates.iter().enumerate() {
+            if order.contains(&u32::try_from(place).unwrap_or(u32::MAX)) {
+                continue;
+            }
+            let (value, term) = candidate.solution;
+            ctx.cx_mut().metas_mut().solve(search.meta, value, term)?;
+            let read = column(ctx, search, &left, place, (&mut below, &mut same));
+            ctx.cx_mut().metas_mut().unsolve(search.meta)?;
+            if let Some(down) = read? {
+                taken = Some((place, down));
+                break;
+            }
+        }
+        let Some((place, down)) = taken else {
+            return Ok(None);
+        };
+        order.push(u32::try_from(place).unwrap_or(u32::MAX));
+        left.retain(|call| !down.contains(call));
+    }
+    Ok((order.len() >= 2).then_some(order))
+}
+
+/// What the search learned of one candidate at each call, by the call: not
+/// asked yet, or the answer.
+type Answers = Vec<Option<bool>>;
+
+/// The calls of `left` the candidate at `place` goes down at, when it goes
+/// down at one and stays at every other; `None` otherwise. The unknown of the
+/// measure holds the candidate.
+fn column<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    search: &Search<'r>,
+    left: &[usize],
+    place: usize,
+    (below, same): (&mut [Answers], &mut [Answers]),
+) -> Elab<'r, Option<Vec<usize>>> {
+    let mut down = Vec::new();
+    for &call in left {
+        let Some(&site) = search.sites.get(call) else {
+            continue;
+        };
+        let known = below
+            .get(place)
+            .and_then(|row| row.get(call))
+            .copied()
+            .flatten();
+        let goes_down = match known {
+            Some(answer) => answer,
+            None => {
+                let answer = ctx.attempt_sites(&[site])?.is_none();
+                if let Some(slot) = below.get_mut(place).and_then(|row| row.get_mut(call)) {
+                    *slot = Some(answer);
+                }
+                answer
+            }
+        };
+        if goes_down {
+            down.push(call);
+            continue;
+        }
+        let known = same
+            .get(place)
+            .and_then(|row| row.get(call))
+            .copied()
+            .flatten();
+        let stays = match known {
+            Some(answer) => answer,
+            None => {
+                let answer = ctx.site_sides_convert(site)?;
+                if let Some(slot) = same.get_mut(place).and_then(|row| row.get_mut(call)) {
+                    *slot = Some(answer);
+                }
+                answer
+            }
+        };
+        if !stays {
+            return Ok(None);
+        }
+    }
+    Ok((!down.is_empty()).then_some(down))
 }
 
 /// What LUS5005 says about one candidate: the hole that failed with it.
@@ -298,7 +590,168 @@ pub fn candidates<'r>(
     ctx: &mut Ctx<'_, 'r>,
     head: &Head,
     meta: MetaId,
+    constant: Option<u32>,
 ) -> Elab<'r, Vec<Candidate<'r>>> {
+    let mut made: Vec<Candidate> = Vec::new();
+    for (text, term) in candidate_terms(ctx, head, constant)? {
+        let value = ctx.eval(term)?;
+        let solution = ctx.solution_here(meta, &value)?;
+        made.push(Candidate {
+            text,
+            term,
+            solution,
+        });
+    }
+    Ok(made)
+}
+
+/// The candidates of a function a cycle of forward declarations holds, each
+/// as a reader would write it and as a closed function of the function's
+/// parameters, in the order of [`candidates`] (`lang.md` 2.14). `members` are
+/// the names of the cycle: a test whose side that leaves calls none of them
+/// counts. The function's signature is elaborated here, where the caller
+/// stands, and its binders are gone again after.
+///
+/// # Cost
+///
+/// One elaboration of the signature and of each candidate, as
+/// [`candidates`] makes them.
+pub(crate) fn of_member<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    expr: ExprId,
+    id: lus_syntax::ast::FunctionId,
+    class: lus_term::term::PiClass,
+    (members, place): (&[Symbol], u32),
+) -> Elab<'r, Vec<(String, TermId)>> {
+    let Some(body) = ctx.function(id).and_then(|data| data.body) else {
+        return Ok(Vec::new());
+    };
+    let signature = crate::function::signature_of_class(ctx, expr, id, class)?;
+    let outer = signature.outer;
+    ctx.truncate_locals(outer);
+    let was = ctx.set_position(Position::Erased);
+    crate::function::open_signature(ctx, &signature);
+    let head = Head {
+        self_names: members.to_vec(),
+        states: signature
+            .locals
+            .iter()
+            .filter_map(|local| local.sym)
+            .collect(),
+        body,
+    };
+    let found = candidate_terms(ctx, &head, Some(place));
+    ctx.truncate_locals(outer);
+    ctx.set_position(was);
+    let mut made = Vec::new();
+    for (text, term) in found? {
+        let function = ctx.add(Term::Lam(signature.telescope, term), Origin::CHECKER);
+        made.push((text, function));
+    }
+    Ok(made)
+}
+
+/// Declares the function with a fuel of a member of a cycle of forward
+/// declarations whose order is `order` (`lang.md` 2.14): the member's own
+/// parameters, then the fuel over its measures in that order, and the
+/// member's result. The members call it in one another's bodies, and the
+/// member's definition calls it with the first fuel. It has no body until
+/// the member's definition gives it one.
+///
+/// # Cost
+///
+/// One elaboration of the member's signature and of its candidates, and
+/// the measure over the order ([`measure::ordered`]).
+///
+/// # Called by
+///
+/// `crate::top::item_statement`.
+pub(crate) fn member_function<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    (expr, id, class): (ExprId, lus_syntax::ast::FunctionId, lus_term::term::PiClass),
+    (members, place): (&[Symbol], u32),
+    order: &[u32],
+    name: lus_term::ids::Name,
+) -> Elab<'r, GlobalId> {
+    use lus_term::term::{Binder, Written};
+    let Some(body) = ctx.function(id).and_then(|data| data.body) else {
+        return Err(ElabError::Core(CoreError::Malformed));
+    };
+    let (loc, origin) = (ctx.expr_loc(expr), ctx.origin_of_expr(expr));
+    let signature = crate::function::signature_of_class(ctx, expr, id, class)?;
+    let outer = signature.outer;
+    ctx.truncate_locals(outer);
+    let was = ctx.set_position(Position::Erased);
+    crate::function::open_signature(ctx, &signature);
+    let made: Elab<'r, TermId> = (|ctx: &mut Ctx<'_, 'r>| {
+        let head = Head {
+            self_names: members.to_vec(),
+            states: signature
+                .locals
+                .iter()
+                .filter_map(|local| local.sym)
+                .collect(),
+            body,
+        };
+        let found = candidate_terms(ctx, &head, Some(place))?;
+        let mut values = Vec::with_capacity(order.len());
+        for place in order {
+            let Some((_, term)) = usize::try_from(*place).ok().and_then(|at| found.get(at)) else {
+                return Err(ElabError::Core(CoreError::Malformed));
+            };
+            values.push(ctx.eval(*term)?);
+        }
+        let (suffixes, value) = measure::ordered(ctx, &values, loc, origin)?;
+        let measure = ctx.quote(&value)?;
+        Ok(measure::of_order(ctx, suffixes, measure, loc, origin)?.fuel)
+    })(ctx);
+    ctx.truncate_locals(outer);
+    ctx.set_position(was);
+    let fuel = made?;
+    let Some(Term::Pi(telescope, result, pi_class)) = ctx.cx().store().term(signature.pi) else {
+        return Err(ElabError::Core(CoreError::Malformed));
+    };
+    let mut binders = ctx
+        .cx()
+        .store()
+        .telescope(telescope)
+        .ok_or(CoreError::BadId)?
+        .to_vec();
+    // The fuel is erased: nothing of an `Accessible` is there at runtime
+    // (`lang.md` 2.8).
+    binders.push(Binder::new(
+        ctx.no_name(),
+        fuel,
+        Written::from_mark(lus_term::ids::Mark::Erased),
+        false,
+    ));
+    // The result stood under the parameters, and now the fuel stands
+    // between them and it.
+    let result = lus_core::weaken::weaken(ctx.cx_mut(), result, lus_term::ids::Lvl(0), 1)?;
+    let telescope = ctx.cx_mut().store_mut().add_telescope(&binders);
+    let pi = ctx.add(Term::Pi(telescope, result, pi_class), origin);
+    let depth = ctx.depth();
+    let pi = lus_core::zonk::zonk(ctx.cx_mut(), depth, pi)?;
+    Ok(ctx.declare_global(
+        None,
+        lus_term::signature::GlobalDecl::new(
+            name,
+            pi,
+            None,
+            lus_term::term::Unfold::Transparent,
+            lus_term::signature::GlobalKind::Def,
+        ),
+    )?)
+}
+
+/// The candidates of [`candidates`], each as a reader would write it and as
+/// a term where the head stands, in the same order: an order an earlier
+/// attempt found names them by their places.
+fn candidate_terms<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    head: &Head,
+    constant: Option<u32>,
+) -> Elab<'r, Vec<(String, TermId)>> {
     let mut terms: Vec<TermId> = Vec::new();
     for (lower, upper) in tests(ctx, head) {
         if let Some(term) = width(ctx, lower, upper) {
@@ -313,23 +766,29 @@ pub fn candidates<'r>(
             }
         }
     }
-    let mut made: Vec<Candidate> = Vec::new();
+    let mut made: Vec<(String, TermId)> = Vec::new();
     for term in terms {
         if !is_a_nat(ctx, term)? {
             continue;
         }
         let names = ctx.names();
         let text = ctx.print(term, &names);
-        if made.iter().any(|candidate| candidate.text == text) {
+        if made.iter().any(|(taken, _)| *taken == text) {
             continue;
         }
-        let value = ctx.eval(term)?;
-        let solution = ctx.solution_here(meta, &value)?;
-        made.push(Candidate {
-            text,
-            term,
-            solution,
-        });
+        made.push((text, term));
+    }
+    // A member of a cycle has its place in the cycle as one more candidate,
+    // a constant: a call that keeps every other measure goes down there from
+    // a member to one before it, as Lean's `GuessLex` reads the index of a
+    // function of a mutual recursion (`lang.md` 2.14).
+    if let Some(place) = constant {
+        let nat = ctx
+            .cx_mut()
+            .store_mut()
+            .add_nat(lus_core::nat::BigUint::from(place));
+        let term = ctx.add(Term::Nat(nat), Origin::CHECKER);
+        made.push((place.to_string(), term));
     }
     Ok(made)
 }

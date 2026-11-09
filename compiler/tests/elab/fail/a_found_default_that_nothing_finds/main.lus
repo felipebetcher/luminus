@@ -2,4 +2,4 @@
 // out (lang.md 2.3). No binder after `T` and not the result mention it, and
 // a type is data, so every call would write it: the fix takes `= _` off.
 
-count = function (T: Type = _, n: Natural) -> Natural { n };   //~ ERROR LUS2053
+count = function (T: Type = _, n: Natural) -> Natural { n };   //~ WARNING LUS2053

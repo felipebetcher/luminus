@@ -1145,8 +1145,25 @@ impl<'r> Walk<'_, 'r> {
             parts.push((default, Info { found, ..info }));
         }
         // A `match` on an erased value where the program runs reads a ghost:
-        // the error of usage, and nothing the checker computes.
-        Ok(Walk::combine_finished(parts, false, erased))
+        // the error of usage, and nothing the checker computes. The step of
+        // a measure, which takes its `Accessible` apart, reads nothing: a loop
+        // that ends by its measure is closed as one that ends by its type
+        // (`lang.md` 2.14, 2.15).
+        let measure = erased && self.is_accessible(&ty, rec)?;
+        Ok(Walk::combine_finished(parts, false, erased && !measure))
+    }
+
+    /// Whether `ty` is `Accessible` of the prelude, the type of a measure.
+    fn is_accessible(&self, ty: &Value<'r>, rec: u32) -> Result<bool, CoreError> {
+        let accessible = self
+            .cx
+            .signature()
+            .builtins()
+            .type_con(lus_term::library::Known::PreludeAccessible);
+        Ok(match force_at(self.cx, *ty, rec)? {
+            Value::TypeCon(id, _, _) => Some(id) == accessible,
+            _ => false,
+        })
     }
 
     /// A node that binds names, a `match` or a binding: like

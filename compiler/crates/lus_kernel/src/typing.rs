@@ -16,7 +16,7 @@ use lus_term::store::Terms;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use lus_term::check::Kind;
+use lus_term::check::{CheckCode, CheckError, Datum, Kind};
 use lus_term::ids::{Class, CtorId, DecidedId, FixId, GlobalId, Ix, LetId, Lvl, MatchId};
 use lus_term::ids::{Origin, TelescopeId, TermId, TypeConId};
 use lus_term::integer::{IntegerType, Sign, Width};
@@ -321,6 +321,14 @@ pub struct Context {
     /// fields are held there and run nothing, and the definition's name
     /// stands for it (`lang.md` 2.8). Typing clears it for any other term.
     held: bool,
+    /// The records the body of the global being typed gives back: each is
+    /// held as the value of a definition is (`lang.md` 2.8).
+    results: Option<std::rc::Rc<crate::fx::FxSet<TermId>>>,
+    /// True for the call whose field a projection reads, where the fields of
+    /// what its callee gives back are known: the callee's name is read for
+    /// that field alone, and is no mention (`lang.md` 2.8). Typing clears
+    /// it past the head of the call.
+    projected: bool,
 }
 
 impl Context {
@@ -365,6 +373,8 @@ impl Context {
             opens: None,
             asked: None,
             held: false,
+            results: self.results.clone(),
+            projected: false,
         }
     }
 
@@ -427,6 +437,25 @@ impl Context {
     pub(crate) fn last_held_at_zero(mut self) -> Self {
         if let Some(last) = self.entries.last_mut() {
             last.zero = true;
+        }
+        self
+    }
+
+    /// The same context, with its last local held in the program, though it
+    /// was pushed in an erased position: a binder of a function type that
+    /// runs, held as declared (`lang.md` 1.2). A call given it is read in
+    /// the type as in the body (rule 6 of 1.3).
+    ///
+    /// # Cost
+    ///
+    /// One edit of the last entry, as [`Context::last_held_at_zero`].
+    ///
+    /// # Called by
+    ///
+    /// `crate::typing::open_binder`.
+    fn last_held_in_program(mut self) -> Self {
+        if let Some(last) = self.entries.last_mut() {
+            last.zero = false;
         }
         self
     }
@@ -741,6 +770,8 @@ impl Context {
             opens: None,
             asked: None,
             held: false,
+            results: self.results.clone(),
+            projected: false,
         }
     }
 
@@ -770,8 +801,34 @@ impl Context {
     fn unheld(&self) -> Self {
         Context {
             held: false,
+            projected: false,
             ..self.clone()
         }
+    }
+
+    /// The same locals, for the body of a global that gives back the records
+    /// `results`: each is held where it stands (`lang.md` 2.8).
+    fn giving_back(&self, results: crate::fx::FxSet<TermId>) -> Self {
+        Context {
+            results: Some(std::rc::Rc::new(results)),
+            ..self.clone()
+        }
+    }
+
+    /// The same locals, for a call whose field a projection reads off what
+    /// its callee gives back: the callee's name is no mention there.
+    fn projecting(&self) -> Self {
+        Context {
+            projected: true,
+            ..self.clone()
+        }
+    }
+
+    /// True for a record the global being typed gives back.
+    fn gives_back(&self, term: TermId) -> bool {
+        self.results
+            .as_ref()
+            .is_some_and(|results| results.contains(&term))
     }
 
     /// This context with the local at `lvl` no longer held `tracked`.
@@ -1030,7 +1087,12 @@ pub fn type_of<S: Terms>(
 ) -> Result<Value, Refusal> {
     let at = place(kernel, term);
     enter(kernel, at)?;
+    let near = kernel.cache.near;
+    if !at.is_checker() {
+        kernel.cache.near = at;
+    }
     let found = type_of_term(kernel, cx, term, at);
+    kernel.cache.near = near;
     leave(kernel);
     found
 }
@@ -1046,14 +1108,21 @@ fn type_of_term<S: Terms>(
         return Err(kernel.refuse(at, Why::Malformed));
     };
     // Only a record is held: what any other term holds is typed as it
-    // stands.
-    let unheld;
-    let cx = match cx.held && !ending::is_record(store, term) {
-        true => {
-            unheld = cx.unheld();
-            &unheld
-        }
-        false => cx,
+    // stands. A record the global gives back is held as the value of a
+    // definition is (`lang.md` 2.8). Only the head of a projected call is
+    // projected.
+    let record = ending::is_record(store, term);
+    let changed;
+    let cx = if record && cx.gives_back(term) && !cx.held {
+        changed = cx.holding_record();
+        &changed
+    } else if (cx.held && !record)
+        || (cx.projected && !matches!(node, Term::App(..) | Term::Global(..)))
+    {
+        changed = cx.unheld();
+        &changed
+    } else {
+        cx
     };
     match node {
         Term::Form(_) => forms::type_of_form(kernel, cx, term, at),
@@ -1071,7 +1140,12 @@ fn type_of_term<S: Terms>(
             None => Err(kernel.refuse(at, Why::Malformed)),
         },
         Term::Global(id, written) => {
-            ending::mention_in(kernel, cx, id, at)?;
+            match cx.projected {
+                // What the callee gives back is read field by field by the
+                // projection; the callee itself still has to end.
+                true => ending::callee_in(kernel, cx, id, at)?,
+                false => ending::mention_in(kernel, cx, id, at)?,
+            }
             global_type(kernel, id, written, at)
         }
         Term::TypeCon(id, written) => {
@@ -1112,19 +1186,28 @@ fn type_of_term<S: Terms>(
                 .and_then(|ty| class::kind_of_function(kernel, cx, &ty))
                 .unwrap_or(None);
             let kind = read.unwrap_or(Kind::Runs);
+            if read == Some(Kind::Runs)
+                && class == PiClass::Computed
+                && !kernel.signature.runs_in_checker(kernel.global)
+            {
+                formation::key_types_name_keys(kernel, cx, telescope)?;
+            }
             // A binder the type calls through is a function value whose
             // calls are terms (rule 6 of `lang.md` 1.3).
             let called = crate::action::called_through(kernel, telescope, body);
-            let (inner, mut levels) =
-                open_telescope_called(kernel, cx, (telescope, &called), kind, Binds::Function, at)?;
+            let (inner, mut levels) = open_telescope_called(
+                kernel,
+                cx,
+                (telescope, &called),
+                kind,
+                Binds::FunctionType,
+                at,
+            )?;
             let inner = held_by_kind(kernel, cx, &inner, read)?;
             levels.push((is_type(kernel, &inner.erased(), body)?, place(kernel, body)));
             if !gives_const(kernel, telescope) {
                 let result = eval(kernel, inner.env(), body)?;
                 gives_no_choice(kernel, &inner, &result, kind, place(kernel, body))?;
-            }
-            if class == PiClass::Zero {
-                zero_function(kernel, cx, &inner, term, telescope, at)?;
             }
             Ok(sort_above(kernel, &levels, at))
         }
@@ -1497,42 +1580,6 @@ fn written_function<S: Terms>(kernel: &Kernel<'_, S>, term: TermId) -> bool {
     }
 }
 
-/// What `ghost function` asks of the function type `term` of `cx`, whose binders
-/// are those of `telescope` and stand in `inner` (`lang.md` 1.2). The mark
-/// says nothing on a function that its result erases already. An erased
-/// function holds every binder at `ghost`, so a binder of a type known to be used
-/// once writes its `ghost`: with nothing written the function
-/// would seem to take what it only mentions.
-fn zero_function<S: Terms>(
-    kernel: &mut Kernel<'_, S>,
-    cx: &Context,
-    inner: &Context,
-    term: TermId,
-    telescope: TelescopeId,
-    at: Origin,
-) -> Result<(), Refusal> {
-    let ty = eval(kernel, cx.env(), term)?;
-    if class::erased_unwritten(kernel, cx, &ty)? {
-        return Err(kernel.refuse(at, Why::Class));
-    }
-    let Some(list) = kernel.store.telescope(telescope) else {
-        return Err(kernel.refuse(at, Why::Malformed));
-    };
-    for (binder, level) in list.iter().zip(cx.depth().0..) {
-        if binder.written != Written::None {
-            continue;
-        }
-        let Some(binder_ty) = inner.at_level(Lvl(level)).map(|local| local.ty.clone()) else {
-            return Err(kernel.refuse(at, Why::Malformed));
-        };
-        let class = class::class_of(kernel, inner, &binder_ty)?;
-        if class::acts(class) {
-            return Err(kernel.refuse_at(binder.ty, Why::Class));
-        }
-    }
-    Ok(())
-}
-
 /// The context `inner`, which stands under the binders of a function type of
 /// `cx` of the kind `kind`, with each binder standing to the rule of closed
 /// terms as that kind holds it (`lang.md` 1.2): every binder of an erased
@@ -1809,13 +1856,17 @@ fn open_binder<S: Terms>(
     // No value of a function type with a binder chosen at compile time
     // is in the program: a binder of a function that runs holds one only
     // as a key, or at `ghost` (`lang.md` 2.15).
-    if of == Binds::Function
+    if of != Binds::Fields
         && kind == Kind::Runs
         && !binder.key
         && matches!(counted, Class::One | Class::Many)
         && formation::holds_choice(kernel, cx, &ty)?
     {
-        return Err(kernel.refuse(place(kernel, binder.ty), Why::Chosen));
+        return Err(held_choice(
+            kernel,
+            place(kernel, binder.ty),
+            Some(binder.ty),
+        ));
     }
     let closedness = if binder.key {
         Closedness::Key
@@ -1838,14 +1889,30 @@ fn open_binder<S: Terms>(
     if held_tracked {
         inner = inner.last_held_tracked();
     }
+    // A binder of a function type that runs, held in the program, is no
+    // ghost in the type either: a call given it there is a term only if it
+    // is one in the body (rule 6 of `lang.md` 1.3).
+    if of == Binds::FunctionType
+        && kind == Kind::Runs
+        && !binder.key
+        && binder.written != Written::Ghost
+        && matches!(counted, Class::One | Class::Many)
+    {
+        inner = inner.last_held_in_program();
+    }
     Ok((level, inner))
 }
 
 /// What the binders [`open_telescope`] goes under belong to.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Binds {
-    /// The binders of a function or of a function type.
+    /// The binders of a function written in place, a lambda or a local
+    /// function: in an erased position it never runs, so each is held at
+    /// `ghost` there.
     Function,
+    /// The binders of a function type: a value of it may run, so a binder
+    /// of one that runs is held as declared, wherever the type stands.
+    FunctionType,
     /// The fields of a `type` or of a tuple type, or the parameters and
     /// indices of a type former.
     Fields,
@@ -1887,7 +1954,95 @@ fn written_in_place<S: Terms>(
     {
         return Ok(());
     }
-    Err(kernel.refuse(at, Why::Chosen))
+    // The error stands at the first binder that chooses (`lang.md` 2.15).
+    let first = chosen
+        .first()
+        .and_then(|&place| kernel.store.telescope(telescope)?.get(place).copied());
+    let Some(binder) = first else {
+        return Err(kernel.refuse(at, Why::Chosen));
+    };
+    let reason = match (binder.key, kernel.store.term(binder.ty)) {
+        (true, _) => ON_NO_DEFINITION_KEY,
+        (false, Some(Term::Pi(..))) => ON_NO_DEFINITION_FAMILY,
+        (false, _) => ON_NO_DEFINITION_TYPE,
+    };
+    // A type the checker wrote has no place: the function stands for it.
+    let here = match place(kernel, binder.ty) {
+        found if found.is_checker() => at,
+        found => found,
+    };
+    let error = CheckError::new(here, CheckCode::ChosenOnNoDefinition)
+        .with("type", Datum::Term(binder.ty))
+        .with("reason", Datum::Text(reason))
+        .under(cx.depth().0);
+    Err(kernel.refuse_with(here, Why::Chosen, error))
+}
+
+/// LUS4021 at `at`: a call that is no term stands where no code is (rule 6
+/// of `lang.md` 1.3), with what it names and what the writer can do.
+pub(crate) fn action_refused<S: Terms>(
+    kernel: &Kernel<'_, S>,
+    at: Origin,
+    data: Vec<(&'static str, Datum)>,
+    note: &'static str,
+) -> Refusal {
+    let mut error = CheckError::new(at, CheckCode::ActionNotInCode);
+    for (key, datum) in data {
+        error = error.with(key, datum);
+    }
+    kernel.refuse_with(at, Why::Action, error.note(note))
+}
+
+/// What LUS4021 says of a key given an action its type does not show.
+const KEY_HOLDS_NO_ACTION: &str = "inside the body a key is a closed value, and a call through it \
+     is a term: give it a definition or a lambda that runs no action, or pass the function as a \
+     binder that is no key";
+
+/// What LUS4021 says of what is given to a binder the type of its callee
+/// calls through.
+const CALLED_IN_A_TYPE: &str = "the type of the callee calls through this binder, so what it is \
+     given stands in that type: give a definition or a lambda that runs no action, or a binder \
+     whose own type calls through it";
+
+/// What LUS4021 says of an action called from a tracked function
+/// (`lang.md` 1.2).
+pub(crate) const NO_CODE_HERE: &str = "a tracked function emits no code, so nothing in it runs \
+     an action: it calls tracked functions only";
+
+/// What LUS4021 says of a call that is no term where no code is.
+pub(crate) const CODE_ONLY: &str = "a call that is no term stands in code only: bind it where the \
+     program runs, and name what it gives";
+
+/// What LUS2018 says of a lambda or a local function with a key.
+const ON_NO_DEFINITION_KEY: &str = "a key stands on a definition at the top level or a \
+     declared function, which is compiled once per value: write this function at the top level";
+
+/// What LUS2018 says of a lambda or a local function with a `Type` binder.
+const ON_NO_DEFINITION_TYPE: &str = "a `Type` binder of a function that runs stands on a \
+     definition at the top level or a declared function, which is compiled once per type: \
+     write this function at the top level";
+
+/// What LUS2018 says of a lambda or a local function with a binder of a
+/// family of types.
+const ON_NO_DEFINITION_FAMILY: &str = "a binder of a family of types of a function that runs \
+     stands on a definition at the top level or a declared function, which is compiled once \
+     per family: write this function at the top level";
+
+/// What LUS2018 says of a binder, a result or a binding in the program whose
+/// type holds a function type with a binder chosen at compile time.
+const IN_THE_PROGRAM: &str = "a function type with a binder chosen at compile time has no \
+     value in the program, since a call through a function value has no definition to copy: \
+     hold it at `ghost`, or take it as a key";
+
+/// LUS2018 at `at`, for a type in the program that holds a function type
+/// with a binder chosen at compile time (`lang.md` 2.15).
+fn held_choice<S: Terms>(kernel: &Kernel<'_, S>, at: Origin, ty: Option<TermId>) -> Refusal {
+    let mut error = CheckError::new(at, CheckCode::ChosenOnNoDefinition);
+    if let Some(ty) = ty {
+        error = error.with("type", Datum::Term(ty));
+    }
+    error = error.with("reason", Datum::Text(IN_THE_PROGRAM));
+    kernel.refuse_with(at, Why::Chosen, error)
 }
 
 /// True when the local function `id` makes each choice of the definition
@@ -1990,7 +2145,7 @@ fn gives_no_choice<S: Terms>(
         class::Class4::Zero | class::Class4::Tracked | class::Class4::Absent
     );
     if in_program && formation::holds_choice(kernel, cx, result)? {
-        return Err(kernel.refuse(at, Why::Chosen));
+        return Err(held_choice(kernel, at, None));
     }
     Ok(())
 }
@@ -2177,10 +2332,13 @@ const FACT_DEPTH: u32 = 4;
 /// and the fields of that type of the variables in scope. A type found
 /// capturable under the same locals in the check of the same global is not
 /// judged again ([`LocalFacts`]).
+/// `body` is the body of the function, with the binders it stands under,
+/// where a refusal names the local captured.
 fn objective_captures<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
     node: Term,
+    body: (TermId, u32),
     at: Origin,
 ) -> Result<(), Refusal> {
     // With no local in `cx` there is nothing to mention: a function at the
@@ -2195,7 +2353,7 @@ fn objective_captures<S: Terms>(
         let Some(lvl) = Lvl::of_index(cx.depth(), Ix(ix)) else {
             continue;
         };
-        let Some(ty) = path_type(kernel, cx, lvl, &path)? else {
+        let Some((ty, fields)) = path_type(kernel, cx, lvl, &path)? else {
             continue;
         };
         if kernel.local_facts.was_captured(kernel.global, &ty, cx) {
@@ -2206,11 +2364,87 @@ fn objective_captures<S: Terms>(
             None => facts.insert(facts_in_scope(kernel, cx)?),
         };
         if !crate::objective::captured(kernel, cx, &ty, facts)? {
-            return Err(kernel.refuse(at, Why::Subjective));
+            // The error stands at the mention the source wrote, and points at
+            // the function; a mention the checker made, inside a hole, stands
+            // at the function itself.
+            let mention = first_mention(kernel, body.0, body.1, lvl);
+            let here = mention.unwrap_or(at);
+            let part = type_head(kernel, &ty, body)?;
+            // A former or a definition at the head is known not to be
+            // objective; a variable of a type is not decided.
+            let objective = match part {
+                Some(Datum::Local(..)) | None => "not decided",
+                Some(_) => "no",
+            };
+            let mut error = CheckError::new(here, CheckCode::CapturesAFact)
+                .with("variable", Datum::Local(body.0, lvl.0))
+                .with("objective", Datum::Text(objective))
+                .under(body.1);
+            if let Some(part) = part {
+                error = error.with("part", part);
+            }
+            if let Some((first, rest)) = fields.split_first() {
+                error = error.with("field", Datum::Path(*first, rest.to_vec()));
+            }
+            if mention.is_some() {
+                error = error.at(at, "the function that captures it");
+            }
+            return Err(kernel.refuse_with(here, Why::Subjective, error));
         }
         kernel.local_facts.keep_captured(ty, cx);
     }
     Ok(())
+}
+
+/// What LUS4028 names as the part of a type that is not known to be
+/// objective: the former or the definition at its head, or the local, of
+/// those in scope at `body`, that it is.
+fn type_head<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    ty: &Value,
+    body: (TermId, u32),
+) -> Result<Option<Datum>, Refusal> {
+    Ok(match whnf(kernel, ty)?.kind() {
+        ValueKind::TypeCon(id, ..) => Some(Datum::TypeCon(*id)),
+        ValueKind::Global(id, ..) => Some(Datum::Global(*id)),
+        ValueKind::Var(lvl, ..) => Some(Datum::Local(body.0, lvl.0)),
+        _ => None,
+    })
+}
+
+/// Where the source first mentions the local at `lvl` in `body`, which
+/// stands under `under` binders: the place of the first variable that names
+/// it, when the source wrote one.
+fn first_mention<S: Terms>(
+    kernel: &Kernel<'_, S>,
+    body: TermId,
+    under: u32,
+    lvl: Lvl,
+) -> Option<Origin> {
+    let mut todo = vec![(body, under)];
+    let mut seen = FxSet::default();
+    while let Some((term, depth)) = todo.pop() {
+        if !seen.insert((term, depth)) {
+            continue;
+        }
+        let node = kernel.store.term(term)?;
+        if let Term::Var(ix) = node
+            && Lvl::of_index(Lvl(depth), ix) == Some(lvl)
+        {
+            match kernel.store.origin(term) {
+                Some(origin) if !origin.is_checker() => return Some(origin),
+                _ => continue,
+            }
+        }
+        let children = lus_term::children::children(kernel.store, kernel.signature, node).ok()?;
+        let mut found: Vec<_> = children
+            .into_iter()
+            .map(|child| (child.term, depth.saturating_add(child.binders)))
+            .collect();
+        found.reverse();
+        todo.extend(found);
+    }
+    None
 }
 
 /// The paths of the scope that the node `node`, standing under `under`
@@ -2400,17 +2634,18 @@ fn read_held_paths<S: Terms>(
 
 /// The type of the path `path` of the local at `lvl` in `cx`: the type of
 /// the local, then of each field read off it. `None` where a step reads a
-/// field of what is no record.
+/// field of what is no record. With it, the name of each field of `path`.
 fn path_type<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
     lvl: Lvl,
     path: &[u32],
-) -> Result<Option<Value>, Refusal> {
+) -> Result<Option<(Value, Vec<lus_term::ids::Name>)>, Refusal> {
     let Some(mut ty) = cx.at_level(lvl).map(|local| local.ty.clone()) else {
         return Ok(None);
     };
     let mut value = Value::var(lvl);
+    let mut names = Vec::with_capacity(path.len());
     for &field in path {
         let normal = whnf(kernel, &ty)?;
         let telescope = match normal.kind() {
@@ -2439,6 +2674,7 @@ fn path_type<S: Terms>(
         let Some(binder) = list.get(field as usize) else {
             return Ok(None);
         };
+        names.push(binder.name);
         let mut before = Vec::with_capacity(field as usize);
         for number in 0..field {
             before.push(eval::project(kernel, &value, number, Origin::CHECKER)?);
@@ -2446,7 +2682,7 @@ fn path_type<S: Terms>(
         ty = eval::binder_type(kernel, &telescope, binder, &before)?;
         value = eval::project(kernel, &value, field, Origin::CHECKER)?;
     }
-    Ok(Some(ty))
+    Ok(Some((ty, names)))
 }
 
 /// The types of the locals of `cx`, and of their fields, as far as
@@ -2575,6 +2811,11 @@ fn fields_of_local<S: Terms>(
             let &[only] = decl.ctors.as_slice() else {
                 return Ok(());
             };
+            // A field is read only where the constructor is seen (`lang.md`
+            // 2.9): a fact a sealed record holds is no fact elsewhere.
+            if !crate::forms::sees(kernel, only) {
+                return Ok(());
+            }
             let count = store.telescope_len(decl.own_params) as usize;
             let Some(params) = args.get(..count) else {
                 return Ok(());
@@ -2686,7 +2927,14 @@ fn lam_type<S: Terms>(
             }
         });
     if !by_result {
-        objective_captures(kernel, around, Term::Lam(telescope, body), at)?;
+        let under = around.depth().0 + kernel.store.telescope_len(telescope);
+        objective_captures(
+            kernel,
+            around,
+            Term::Lam(telescope, body),
+            (body, under),
+            at,
+        )?;
     }
     Ok(function)
 }
@@ -2781,6 +3029,7 @@ fn app_type<S: Terms>(
     // given, and the records written in its fields are held too (`lang.md`
     // 2.8). Nothing else of the call is.
     let held = cx.held && matches!(store.term(fun), Some(Term::Ctor(..)));
+    let projected = cx.projected;
     let cx = &cx.unheld();
     // A decided hole applied to the locals of its site has its evidence
     // checked there, with the arguments in its goal and hypotheses, so the
@@ -2810,6 +3059,7 @@ fn app_type<S: Terms>(
             let at = place(kernel, fun);
             crate::bound::as_they_are(kernel, |kernel| decided_goal(kernel, id, at))?
         }
+        (None, _) if projected => type_of(kernel, &cx.projecting(), fun)?,
         (None, _) => type_of(kernel, cx, fun)?,
     };
     // A goal that is a type over its own binders is one at any arguments,
@@ -2951,7 +3201,9 @@ fn app_type<S: Terms>(
             // is no action its type does not show (rule 6 of `lang.md` 1.3,
             // 2.15).
             if kind == Some(Kind::Runs) && crate::action::hides_action(kernel, cx, arg)? {
-                return Err(kernel.refuse_at(arg, Why::Action));
+                let here = place(kernel, arg);
+                let data = vec![("key", Datum::Name(binder.name))];
+                return Err(action_refused(kernel, here, data, KEY_HOLDS_NO_ACTION));
             }
         }
         // What a binder the type of the callee calls through is given stands
@@ -2970,7 +3222,9 @@ fn app_type<S: Terms>(
                 || crate::action::computes_to_action(kernel, &value)?
                 || crate::action::holds_action(kernel, cx, arg)?
             {
-                return Err(kernel.refuse_at(arg, Why::Action));
+                let here = place(kernel, arg);
+                let data = vec![("binder", Datum::Name(binder.name))];
+                return Err(action_refused(kernel, here, data, CALLED_IN_A_TYPE));
             }
             type_of(kernel, &cx.erased(), arg)?;
         }
@@ -3037,7 +3291,20 @@ fn app_type<S: Terms>(
         // 6 of `lang.md` 1.3).
         let in_code = counted && !(kind == Some(Kind::Runs) && cx.in_tracked_function());
         if !in_code && !action::is_term(kernel, cx, fun, args)? {
-            return Err(kernel.refuse(at, Why::Action));
+            // A call of a definition stands at the name of what it calls.
+            let (data, at) = match store.term(fun) {
+                Some(Term::Global(id, ..)) => {
+                    let head = place(kernel, fun);
+                    let at = if head.is_checker() { at } else { head };
+                    (vec![("definition", Datum::Global(id))], at)
+                }
+                _ => (Vec::new(), at),
+            };
+            let note = match cx.in_tracked_function() && cx.position() != Position::Erased {
+                true => NO_CODE_HERE,
+                false => CODE_ONLY,
+            };
+            return Err(action_refused(kernel, at, data, note));
         }
         if action::acts_through(kernel, cx, fun, &fun_ty, kind)? {
             kernel.calls_through_once.insert(kernel.global);
@@ -3177,23 +3444,43 @@ fn let_body<S: Terms>(
     is_type(kernel, &cx.erased(), data.ty)?;
     let ty = eval(kernel, cx.env(), data.ty)?;
     class::check_written(kernel, cx, data.written, &ty, place(kernel, data.ty))?;
+    // A projection off a call, `{ _ = make(x); _.size }`, reads one field
+    // of what the callee gives back: where its fields are known, the
+    // callee's name is read for that field alone (`lang.md` 2.8).
+    let projected = match lus_term::children::projected_let(kernel.store, &data) {
+        Some((call, field)) => ending::projection_in(kernel, cx, call, field, at)?,
+        None => false,
+    };
+    let value_of_cx = match projected {
+        true => cx.projecting(),
+        false => cx.clone(),
+    };
     if data.written != Written::Ghost
-        && (action::is_action_call(kernel, cx, data.value)?
-            || action::calls_tracked(kernel, cx, data.value)?)
+        && (action::is_action_call(kernel, &value_of_cx, data.value)?
+            || action::calls_tracked(kernel, &value_of_cx, data.value)?
+            || action::runs_code(kernel, data.value)?)
     {
         kernel.code_bindings.insert((kernel.global, id));
     }
-    let class = binding_scale(kernel, cx, data.written, &ty, data.value)?;
+    let class = binding_scale(kernel, &value_of_cx, data.written, &ty, data.value)?;
     // A binding in the program holds no function type with a binder chosen
     // at compile time (`lang.md` 2.15).
     if cx.position() == Position::Runtime
         && matches!(class, Class::One | Class::Many)
         && formation::holds_choice(kernel, cx, &ty)?
     {
-        return Err(kernel.refuse(place(kernel, data.ty), Why::Chosen));
+        let here = match place(kernel, data.ty) {
+            found if found.is_checker() => at,
+            found => found,
+        };
+        return Err(held_choice(kernel, here, Some(data.ty)));
     }
     let value_cx = cx.under(class);
-    check_in(kernel, &value_cx, data.value, &ty, true)?;
+    let checked_cx = match projected {
+        true => value_cx.projecting(),
+        false => value_cx.clone(),
+    };
+    check_in(kernel, &checked_cx, data.value, &ty, true)?;
     // The frame mark of a cell is taken by the end of that cell alone, in
     // the body of the binding (`lang.md` 2.10).
     if matches!(forms::form_of(kernel, data.value), Some(Form::Cell(_))) {
@@ -3271,7 +3558,8 @@ pub fn binding_scale<S: Terms>(
 ///
 /// One [`crate::class::counting`] of the binder's type. For a binding of class
 /// `ghost` it also asks [`crate::action::is_action_call`] of the value, when the caller
-/// does not know, and [`crate::action::calls_tracked`], and, if both say no,
+/// does not know, [`crate::action::calls_tracked`] and
+/// [`crate::action::runs_code`], and, if all say no,
 /// [`may_not_end`] of the value, which walks the whole value term. Otherwise it
 /// follows the value down its projections only.
 ///
@@ -3305,6 +3593,7 @@ pub fn binding_scale_in<S: Terms>(
                 None => {
                     action::is_action_call(kernel, cx, value)?
                         || action::calls_tracked(kernel, cx, value)?
+                        || action::runs_code(kernel, value)?
                 }
             };
         return Ok(if in_code || may_not_end(kernel, value) {
@@ -3925,6 +4214,9 @@ fn proj_type<S: Terms>(
         kernel.store.term(base),
     ) {
         (true, Some(Term::Global(id, written))) => global_type(kernel, id, written, at)?,
+        // A call whose callee gives back records whose fields are known:
+        // the callee's name is read for that field alone (`lang.md` 2.8).
+        (true, Some(Term::App(..))) => type_of(kernel, &cx.projecting(), base)?,
         _ => type_of(kernel, cx, base)?,
     };
     // A proof of an equality of tuples is projected as the tuple of
@@ -4105,7 +4397,8 @@ fn fix_type<S: Terms>(
     };
     ending::loop_in(kernel, cx, data.unfold, at)?;
     if data.kind == FixKind::Function {
-        objective_captures(kernel, cx, Term::Fix(id), at)?;
+        let under = cx.depth().0 + kernel.store.telescope_len(data.telescope) + 1;
+        objective_captures(kernel, cx, Term::Fix(id), (data.body, under), at)?;
     }
     // A local function is of the kind of the type it is checked against. A
     // loop is of the kind of the function it stands in.
@@ -4162,7 +4455,7 @@ fn fix_type<S: Terms>(
     // action stands where code does only (rule 6 of `lang.md` 1.3).
     if stateless && cx.position() == Position::Erased && action::loop_acts_at(kernel, id, cx.env())?
     {
-        return Err(kernel.refuse(at, Why::Action));
+        return Err(action_refused(kernel, at, Vec::new(), CODE_ONLY));
     }
     Ok(if stateless { result } else { pi })
 }
@@ -4409,6 +4702,15 @@ fn check_global_parts<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Res
     let body_cx = match ending::is_record(kernel.store, body) {
         true => body_cx.holding_record(),
         false => body_cx,
+    };
+    // So are the records a function gives back.
+    let results: crate::fx::FxSet<TermId> = lus_term::children::result_leaves(kernel.store, body)
+        .into_iter()
+        .filter(|leaf| ending::is_record(kernel.store, *leaf))
+        .collect();
+    let body_cx = match results.is_empty() {
+        true => body_cx,
+        false => body_cx.giving_back(results),
     };
     check(kernel, &body_cx, body, &ty)
 }

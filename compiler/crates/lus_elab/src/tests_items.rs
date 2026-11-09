@@ -943,7 +943,12 @@ fn case(folder: &Path, lib: &Path) -> (Marked, Marked) {
         .chain(&passes)
         .map(|diag| {
             let (path, line) = at(&session, diag);
-            (path, line, diag.code.to_string())
+            let code = diag.code.to_string();
+            let code = match diag.is_error() {
+                true => code,
+                false => lus_testkit::warning(&code),
+            };
+            (path, line, code)
         })
         .collect();
     found.sort();

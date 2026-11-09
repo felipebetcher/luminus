@@ -1057,6 +1057,8 @@ impl Fm {
                 decl.is_some_and(|decl| self.c.b.text(decl.name) == "main")
             })
             .collect();
+        // The error the writer is shown is what the refusal says; these
+        // tests read where and why the kernel stopped.
         check_program(
             &self.c.b.store,
             &self.c.b.signature,
@@ -1065,6 +1067,15 @@ impl Fm {
             &some_value,
             &mains,
         )
+        .map_err(|refusals| {
+            refusals
+                .into_iter()
+                .map(|refusal| Refusal {
+                    error: None,
+                    ..refusal
+                })
+                .collect()
+        })
     }
 
     /// The kernel says yes.
@@ -1079,6 +1090,7 @@ impl Fm {
             origin: HERE,
             global,
             why,
+            error: None,
         };
         assert_eq!(self.run(), Err(vec![expected]));
     }

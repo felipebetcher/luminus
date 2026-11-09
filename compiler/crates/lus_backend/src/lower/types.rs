@@ -711,7 +711,7 @@ fn same_binders(
     for (a, b) in left.iter().zip(right.iter()) {
         if a.written != b.written
             || a.key != b.key
-            || a.implicit != b.implicit
+            || a.is_implicit() != b.is_implicit()
             || !same_term(store, a.ty, b.ty, rec)?
         {
             return Ok(false);

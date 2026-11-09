@@ -3,7 +3,7 @@
 //! ```text
 //! lus check [--root NAME=DIR]... [--target arm64-apple|x86_64-linux]
 //!           [--format text|json] [--timings] [--fix] [--fix-only CODES]
-//!           [--runs FILE] PATH...
+//!           [--deny-warnings] [--runs FILE] PATH...
 //! lus build [--root NAME=DIR]... [--target arm64-apple|x86_64-linux]
 //!           [--no-attributes] [--emit-ir] [--timings] [-l NAME] [-L DIR]...
 //!           -o OUT FILE [INPUT]...
@@ -91,6 +91,8 @@ pub(crate) struct Check {
     /// The file `--runs` names, whose lines are the roots and paths of one
     /// run each, in place of those of the command line.
     pub(crate) runs: Option<String>,
+    /// Whether a warning fails the run as an error does (`lang.md` 8).
+    pub(crate) deny_warnings: bool,
 }
 
 /// What `lus check` applies of the fixes of its errors.
@@ -221,11 +223,16 @@ fn check(args: &[String]) -> Option<Command> {
     let mut target = None;
     let mut fix = Fixing::No;
     let mut runs = None;
+    let mut deny_warnings = false;
     let mut at = 0;
     while let Some(arg) = args.get(at) {
         match arg.as_str() {
             "--timings" => {
                 timings = true;
+                at += 1;
+            }
+            "--deny-warnings" => {
+                deny_warnings = true;
                 at += 1;
             }
             "--fix" if fix == Fixing::No => {
@@ -276,6 +283,7 @@ fn check(args: &[String]) -> Option<Command> {
         target,
         fix,
         runs,
+        deny_warnings,
     }))
 }
 

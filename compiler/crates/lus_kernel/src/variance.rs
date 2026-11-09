@@ -87,7 +87,7 @@ pub fn of_global<S: Terms + ?Sized>(
             let binders = store.telescope(telescope).ok_or(CoreError::BadId)?;
             for binder in binders {
                 walk.term(binder.ty, At::Binder, 0)?;
-                if let Some(default) = binder.default {
+                if let Some(default) = binder.default.given() {
                     walk.term(default, At::Binder, 0)?;
                 }
             }
@@ -123,7 +123,7 @@ pub fn of_former<S: Terms + ?Sized>(
         let fields = store.telescope(data.own_fields).ok_or(CoreError::BadId)?;
         for field in fields {
             walk.term(field.ty, At::Covariant, 0)?;
-            if let Some(default) = field.default {
+            if let Some(default) = field.default.given() {
                 walk.term(default, At::Invariant, 0)?;
             }
         }
@@ -267,7 +267,7 @@ impl<'a, S: Terms + ?Sized> Walk<'a, S> {
                     .to_vec();
                 for binder in binders {
                     self.term(binder.ty, at.inside(), next)?;
-                    if let Some(default) = binder.default {
+                    if let Some(default) = binder.default.given() {
                         self.term(default, at.inside(), next)?;
                     }
                 }

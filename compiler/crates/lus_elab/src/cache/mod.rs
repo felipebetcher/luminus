@@ -43,7 +43,7 @@ use crate::top::Elaboration;
 
 /// The version of the bytes of what the cache keeps. It is part of the
 /// identity of the compiler, which names the store, so no row repeats it.
-const VERSION: u32 = 25;
+const VERSION: u32 = 26;
 
 /// Whether two verdicts of the kernel, each in its bytes with the map that
 /// moves its ids into one run, say the same of that run.
@@ -261,8 +261,8 @@ fn difference(would: &Would, kept: &Kept, held: &[u8], bound: &[Entity]) -> Opti
                         && one.holds_endless == other.holds_endless
                         && one.held == other.held
                         && one.action == other.action
-                        && one.lets == other.lets
-                        && one.loops == other.loops
+                        && one.certificates == other.certificates
+                        && one.fixes == other.fixes
                 }
                 (one, other) => one.is_none() && other.is_none(),
             },
@@ -2043,8 +2043,7 @@ lus_image::image_struct!(CtorOut {
 });
 
 /// What the passes found of a body: the kind of its global, whether it may
-/// not end, whether it is an action, and the marks of its bindings and
-/// loops, by the place of their ops in the piece.
+/// not end, and whether it is an action.
 #[derive(Clone, Debug)]
 pub(crate) struct Passes {
     /// Whether the passes ran over each part as the elaborator left it, or
@@ -2062,8 +2061,9 @@ pub(crate) struct Passes {
     /// set taken from here points at the call alone.
     held: Vec<(Vec<u32>, bool)>,
     action: bool,
-    lets: Vec<(u32, lus_term::ids::Mark)>,
-    loops: Vec<(u32, Vec<lus_term::ids::Mark>)>,
+    certificates: lus_term::check::Certificates,
+    /// What the passes gave the kernel of each local function and loop.
+    fixes: Vec<(u32, lus_term::check::FixCertificates)>,
 }
 
 lus_image::image_struct!(Passes {
@@ -2074,8 +2074,8 @@ lus_image::image_struct!(Passes {
     holds_endless,
     held,
     action,
-    lets,
-    loops
+    certificates,
+    fixes
 });
 
 /// What the passes found of a body taken from an entry, by the ids it has in
@@ -2092,8 +2092,8 @@ pub(crate) struct Taken {
     holds_endless: u8,
     held: Vec<(Vec<u32>, bool)>,
     action: bool,
-    lets: Vec<(lus_term::ids::LetId, lus_term::ids::Mark)>,
-    loops: Vec<(lus_term::ids::FixId, Vec<lus_term::ids::Mark>)>,
+    certificates: lus_term::check::Certificates,
+    fixes: Vec<(lus_term::ids::FixId, lus_term::check::FixCertificates)>,
 }
 
 // ---- what the run knows of its statements ----------------------------------
@@ -3520,16 +3520,12 @@ fn apply_whole(
             holds_endless: passes.holds_endless,
             held: passes.held.clone(),
             action: passes.action,
-            lets: passes
-                .lets
+            certificates: passes.certificates,
+            fixes: passes
+                .fixes
                 .iter()
-                .filter_map(|(op, mark)| Some((lus_term::ids::LetId::new(made(*op)?), *mark)))
-                .collect(),
-            loops: passes
-                .loops
-                .iter()
-                .filter_map(|(op, marks)| {
-                    Some((lus_term::ids::FixId::new(made(*op)?), marks.clone()))
+                .filter_map(|(op, given)| {
+                    Some((lus_term::ids::FixId::new(made(*op)?), given.clone()))
                 })
                 .collect(),
         };
@@ -4202,16 +4198,12 @@ fn load(
             holds_endless: passes.holds_endless,
             held: passes.held.clone(),
             action: passes.action,
-            lets: passes
-                .lets
+            certificates: passes.certificates,
+            fixes: passes
+                .fixes
                 .iter()
-                .filter_map(|(op, mark)| Some((lus_term::ids::LetId::new(made(*op)?), *mark)))
-                .collect(),
-            loops: passes
-                .loops
-                .iter()
-                .filter_map(|(op, marks)| {
-                    Some((lus_term::ids::FixId::new(made(*op)?), marks.clone()))
+                .filter_map(|(op, given)| {
+                    Some((lus_term::ids::FixId::new(made(*op)?), given.clone()))
                 })
                 .collect(),
         };
@@ -5158,23 +5150,11 @@ fn entry_of(
             })
             .unwrap_or_default(),
         action: ctx.cx().signature().is_action(global),
-        lets: export
-            .let_places()
-            .into_iter()
-            .filter_map(|(id, op)| {
-                info.let_marks
-                    .get(id.index() as usize)
-                    .map(|mark| (op, *mark))
-            })
-            .collect(),
-        loops: export
+        certificates: info.of_global(global),
+        fixes: export
             .fix_places()
             .into_iter()
-            .filter_map(|(id, op)| {
-                info.loop_marks
-                    .get(id.index() as usize)
-                    .map(|marks| (op, marks.clone()))
-            })
+            .map(|(id, op)| (op, info.of_fix(id)))
             .collect(),
     });
     let piece = export.finish();
@@ -5798,6 +5778,7 @@ pub(crate) fn apply_passes(
         taken.holds_endless,
         0,
     );
+    *info.of_global_mut(global) = taken.certificates.clone();
     put(
         &mut info.held,
         global.index(),
@@ -5812,16 +5793,8 @@ pub(crate) fn apply_passes(
             .collect(),
         Vec::new(),
     );
-    for (id, mark) in &taken.lets {
-        put(
-            &mut info.let_marks,
-            id.index(),
-            *mark,
-            lus_term::ids::Mark::Erased,
-        );
-    }
-    for (id, marks) in &taken.loops {
-        put(&mut info.loop_marks, id.index(), marks.clone(), Vec::new());
+    for (id, given) in &taken.fixes {
+        *info.of_fix_mut(*id) = given.clone();
     }
     true
 }

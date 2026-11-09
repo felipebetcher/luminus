@@ -764,6 +764,7 @@ mod tests {
             origin: Origin::CHECKER,
             global: g[0],
             why: crate::Why::Malformed,
+            error: None,
         };
         let offers = [
             left_of(&[g[0]], &[], Vec::new()),

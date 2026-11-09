@@ -5,12 +5,16 @@ use std::collections::BTreeMap;
 use crate::codes::Code;
 use crate::span::{FileId, Loc};
 
-/// What an error carries. The `data` fields are what the row of the code in
-/// `lang.md` section 8 says it shows, in the order they are printed.
+/// What an error or a warning carries. The `data` fields are what the row
+/// of the code in `lang.md` section 8 says it shows, in the order they are
+/// printed.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Diagnostic {
     /// The number of the error.
     pub code: Code,
+    /// Whether it refuses the program, or says that the program writes a
+    /// meaning in a second spelling (`lang.md` 8).
+    pub severity: Severity,
     /// The place the error points at.
     pub loc: Loc,
     /// One line that says what went wrong. It may be empty.
@@ -19,9 +23,19 @@ pub struct Diagnostic {
     pub data: Vec<(&'static str, Data)>,
     /// Further places the reader has to see.
     pub notes: Vec<Note>,
-    /// The fix of an error of spelling: edits applied together or not at
-    /// all, each in any file of the run, that write the one spelling.
+    /// The fix: edits applied together or not at all, each in any file of
+    /// the run. A warning always has one, which writes the first spelling.
     pub edits: Vec<Edit>,
+}
+
+/// Whether a diagnostic refuses the program (`lang.md` 8).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum Severity {
+    /// The program is refused.
+    Error,
+    /// The program is checked, built and run as written. It fails the run
+    /// only under `--deny-warnings`.
+    Warning,
 }
 
 /// One edit of a fix: the bytes of `loc` give way to `replacement`. An
@@ -56,16 +70,32 @@ pub enum Data {
 }
 
 impl Diagnostic {
-    /// Whether two diagnostics say one error: the same code, at the same
-    /// place, with the same message.
+    /// Whether two diagnostics say one thing: the same code and severity,
+    /// at the same place, with the same message.
     pub fn same_error(&self, other: &Diagnostic) -> bool {
-        self.code == other.code && self.loc == other.loc && self.message == other.message
+        self.code == other.code
+            && self.severity == other.severity
+            && self.loc == other.loc
+            && self.message == other.message
+    }
+
+    /// Whether it refuses the program.
+    pub fn is_error(&self) -> bool {
+        self.severity == Severity::Error
+    }
+
+    /// The same diagnostic as a warning.
+    #[must_use]
+    pub fn as_warning(mut self) -> Self {
+        self.severity = Severity::Warning;
+        self
     }
 
     /// An error at `loc` with no data and no note.
     pub fn new(code: Code, loc: Loc, message: impl Into<String>) -> Self {
         Diagnostic {
             code,
+            severity: Severity::Error,
             loc,
             message: message.into(),
             data: Vec::new(),

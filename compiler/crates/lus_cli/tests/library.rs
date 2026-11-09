@@ -1,5 +1,6 @@
 //! The library: every `.lus` file of `std/` and of `examples/`, checked
-//! against the real `std/` as its root, reports no error and exits with 0.
+//! against the real `std/` as its root, reports no error and no warning and
+//! exits with 0: the corpus is in one spelling (`lang.md` 8).
 //! The check decides the proof holes, so a hole that fails is an error here
 //! (`lang.md` section 3).
 
@@ -12,14 +13,17 @@ use support::from_the_repository;
 
 /// One file, checked once.
 fn one_file(path: PathBuf) {
-    reports_no_error(&path, &run(&["check"], &path));
+    reports_no_error(&path, &run(&["check", "--deny-warnings"], &path));
 }
 
-/// One file reports no error and exits with 0.
+/// One file reports no error and no warning, and exits with 0.
 fn reports_no_error(path: &Path, (status, out, err): &(u8, String, String)) {
     let name = support::stem(path);
     assert!(
-        *status == 0 && !out.lines().any(|line| line.starts_with("error[")),
+        *status == 0
+            && !out
+                .lines()
+                .any(|line| line.starts_with("error[") || line.starts_with("warning[")),
         "{name}.lus exits with {status}:\n{out}{err}"
     );
 }

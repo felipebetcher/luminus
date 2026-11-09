@@ -1,10 +1,10 @@
 // A loop is a runtime callee, and `self` gives every state that runs by its
 // name, and never leaves one out (lang.md 2.3). This loop carries two states
-// and the call gives one, so LUS2020 says "missing `b = ...`". The marker is
+// and the call gives one, so LUS2055 says "missing `b = ...`". The marker is
 // on the call.
 
 bad = function (a: u64, b: u64) -> u64 {
     loop (a, b) unbounded {
-        self(a)   //~ ERROR LUS2020
+        self(a)   //~ ERROR LUS2055
     }
 };

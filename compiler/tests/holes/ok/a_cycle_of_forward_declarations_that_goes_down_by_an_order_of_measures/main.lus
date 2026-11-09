@@ -1,0 +1,47 @@
+// No parameter goes down structurally around these cycles, so the checker
+// finds an order of measures, one for each function, that goes down at every
+// call of the cycle (lang.md 2.14). For `is_even` and `is_odd` it is
+// `natural(n)` alone. In the second cycle `outer` lowers `m` and starts `n`
+// again, `inner` keeps `m` and lowers `n`, and `inner` calls `outer` and
+// `step` calls `inner` with nothing lowered: the order is `natural(m)`, then
+// `natural(n)`, then the place of each function in its cycle.
+// The holes: each call owes the decrease of the order, a `Lexicographic`
+// where there is more than one measure, from the refutation of `== 0`
+// (lang.md 3.1), and each first fuel owes `Objective` of its measures.
+
+is_odd: function (n: u64) -> u64;
+
+public is_even = function (n: u64) -> u64 {
+    .No(refutation = moves) = n == 0 else {
+        .Yes { 1 }
+    };
+    is_odd(n = n - 1)
+};
+
+is_odd = function (n: u64) -> u64 {
+    .No(refutation = moves) = n == 0 else {
+        .Yes { 0 }
+    };
+    is_even(n = n - 1)
+};
+
+inner: function (m: u64, n: u64) -> u64;
+step: function (m: u64, n: u64) -> u64;
+
+public outer = function (m: u64, n: u64) -> u64 {
+    .No(refutation = m_moves) = m == 0 else {
+        .Yes { n }
+    };
+    inner(m = m - 1, n = 100)
+};
+
+inner = function (m: u64, n: u64) -> u64 {
+    .No(refutation = n_moves) = n == 0 else {
+        .Yes { outer(m, n) }
+    };
+    step(m, n = n - 1)
+};
+
+step = function (m: u64, n: u64) -> u64 {
+    inner(m, n)
+};

@@ -19,7 +19,9 @@ lus_image = { workspace = true }
 lus_core = { workspace = true }
 lus_decide = { workspace = true }
 lus_diag = { workspace = true }
-# The variance of the levels of a block is the kernel's walk (`lang.md` 1.4).
+# The elaborator runs the kernel on each run, and asks its walks where the
+# kernel checks what the checker wrote with the same walk
+# (`docs/compiler.md` 3.4).
 lus_kernel = { workspace = true }
 lus_syntax = { workspace = true }
 lus_term = { workspace = true }

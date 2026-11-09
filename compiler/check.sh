@@ -14,4 +14,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 RUSTDOCFLAGS="-D rustdoc::broken_intra_doc_links -A rustdoc::private_intra_doc_links" \
     cargo doc --no-deps --document-private-items -p lus_core -p lus_kernel -p lus_elab
 cargo nextest run --workspace --cargo-profile checked
+# The corpus a model learns from stays in one spelling (docs/lang.md 8): the
+# library test checks std/ and examples/ with --deny-warnings, and this bench/.
+LUS_CACHE=off target/checked/lus check --deny-warnings --root std=../std --root bench=../bench ../bench
 cargo test --workspace --doc --profile checked

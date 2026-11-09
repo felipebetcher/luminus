@@ -1168,33 +1168,11 @@ fn coins(p: &mut Prelude) -> (TypeConId, GlobalId) {
 /// [`answers`], with the actions the checker finds over `globals` written to
 /// the signature.
 fn acting(cx: &mut Cx, add: GlobalId, globals: &[GlobalId]) -> CheckInfo {
-    let info = answers(cx, add);
+    let mut info = answers(cx, add);
     for id in globals {
-        lus_core::check::action::fill_actions(cx, &[*id]).unwrap_or_else(|error| panic!("{error}"));
+        lus_core::check::action::fill_actions(cx, &mut info, &[*id]).unwrap_or_else(|error| panic!("{error}"));
     }
     info
-}
-
-/// The checker's usage pass over the bodies of `globals` that run, each
-/// under its declared type, which says at which class its result is held:
-/// true when it refuses one. An erased body is not counted at runtime
-/// (`lang.md` 1.2).
-fn usage_refuses(
-    cx: &mut Cx,
-    levels: &mut LevelGraph,
-    info: &mut CheckInfo,
-    globals: &[GlobalId],
-) -> bool {
-    use lus_core::check::usage::check_global;
-    let mut refuses = false;
-    for id in globals {
-        if info.erased.get(id.index() as usize) == Some(&lus_term::check::Kind::Erased) {
-            continue;
-        }
-        let errors = check_global(cx, levels, info, *id).unwrap_or_else(|error| panic!("{error}"));
-        refuses |= !errors.is_empty();
-    }
-    refuses
 }
 
 fn passes(findings: &mut Findings) {
@@ -1216,12 +1194,13 @@ fn passes(findings: &mut Findings) {
             }
         });
         let add = p.add;
-        let mut levels = p.b.level_graph();
         let region = Region::new();
-        let mut cx = p.b.take_cx(&region);
-        let mut info = answers(&cx, add);
-        let core_refuses = usage_refuses(&mut cx, &mut levels, &mut info, &globals);
-        refused_by_both(findings, case, &cx, &info, &globals, core_refuses, &p.b);
+        let cx = p.b.take_cx(&region);
+        let info = answers(&cx, add);
+        // An owned name is used once, and a copyable one any number of times
+        // (`lang.md` 1.1).
+        let refuses = mark == Mark::One && uses != 1;
+        refused_by_both(findings, case, &cx, &info, &globals, refuses, &p.b);
     }
 
     // Usage of what is erased: a runtime `match` on a ghost boolean, which
@@ -1253,12 +1232,10 @@ fn passes(findings: &mut Findings) {
         let f = p.b.define("f", ty, value);
         let globals = [p.add, f];
         let add = p.add;
-        let mut levels = p.b.level_graph();
         let region = Region::new();
-        let mut cx = p.b.take_cx(&region);
-        let mut info = answers(&cx, add);
-        let core_refuses = usage_refuses(&mut cx, &mut levels, &mut info, &globals);
-        refused_by_both(findings, case, &cx, &info, &globals, core_refuses, &p.b);
+        let cx = p.b.take_cx(&region);
+        let info = answers(&cx, add);
+        refused_by_both(findings, case, &cx, &info, &globals, erased, &p.b);
     }
     for (case, erased) in [
         ("a_runtime_mention_of_an_erased_definition", true),
@@ -1286,16 +1263,14 @@ fn passes(findings: &mut Findings) {
         let value = p.b.lam(&[x], body);
         let f = p.b.define("f", ty, value);
         let add = p.add;
-        let mut levels = p.b.level_graph();
         let region = Region::new();
-        let mut cx = p.b.take_cx(&region);
+        let cx = p.b.take_cx(&region);
         let mut info = answers(&cx, add);
         info.erased[e.index() as usize] = match erased {
             true => lus_term::check::Kind::Erased,
             false => lus_term::check::Kind::Runs,
         };
-        let core_refuses = usage_refuses(&mut cx, &mut levels, &mut info, &[f]);
-        refused_by_both(findings, case, &cx, &info, &[add, e, f], core_refuses, &p.b);
+        refused_by_both(findings, case, &cx, &info, &[add, e, f], erased, &p.b);
     }
 
     // Tokens: `Coin = tracked type { Coin }`, `join: function (a: Coin, b:
@@ -1322,12 +1297,10 @@ fn passes(findings: &mut Findings) {
         let f = p.b.define("f", ty, value);
         let globals = [p.add, join, f];
         let add = p.add;
-        let mut levels = p.b.level_graph();
         let region = Region::new();
         let mut cx = p.b.take_cx(&region);
-        let mut info = acting(&mut cx, add, &globals);
-        let core_refuses = usage_refuses(&mut cx, &mut levels, &mut info, &globals);
-        refused_by_both(findings, case, &cx, &info, &globals, core_refuses, &p.b);
+        let info = acting(&mut cx, add, &globals);
+        refused_by_both(findings, case, &cx, &info, &globals, twice, &p.b);
     }
 
     // Actions in a type: `join` takes tokens, so a call of it is no term
@@ -1415,7 +1388,7 @@ fn passes(findings: &mut Findings) {
         let region = Region::new();
         let mut cx = p.b.take_cx(&region);
         let mut levels = levels;
-        let errors = lus_core::check::recursion::check_globals(&mut cx, &mut levels, &[f])
+        let errors = lus_core::check::recursion::check_globals(&mut cx, &mut levels, &mut lus_term::check::CheckInfo::default(), &[f])
             .unwrap_or_else(|error| panic!("{error}"));
         let mut info = answers(&cx, p.add);
         info.erased[f.index() as usize] = lus_term::check::Kind::Erased;

@@ -5,10 +5,10 @@
 // (build/the_minimum_under_the_reversed_order_is_the_larger). The markers are
 // on each instance written.
 
-below = function (a: Natural, b: Natural, less: Less(a, b, order = order_of_natural)) -> Natural {   //~ ERROR LUS2046
+below = function (a: Natural, b: Natural, less: Less(a, b, order = order_of_natural)) -> Natural {   //~ WARNING LUS2046
     a
 };
 
 smaller = function (x: u64, y: u64) -> u64 {
-    minimum(a = x, b = y, decidable_order = decidable_order_of_fixed_integer(sign = .Unsigned, width = .Bits64))   //~ ERROR LUS2046
+    minimum(a = x, b = y, decidable_order = decidable_order_of_fixed_integer(sign = .Unsigned, width = .Bits64))   //~ WARNING LUS2046
 };

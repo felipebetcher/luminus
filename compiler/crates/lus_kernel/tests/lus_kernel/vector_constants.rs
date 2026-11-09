@@ -660,6 +660,7 @@ fn a_const_whose_form_is_another_vector_or_no_value_form_is_refused() {
             origin: Origin(HERE),
             global,
             why: Why::Const,
+            error: None,
         };
         assert!(refusals.contains(&wanted), "{form}: {refusals:?}");
     }

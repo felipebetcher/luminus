@@ -25,13 +25,12 @@ use lus_term::store::Evidence;
 
 use crate::reading::{Differs, From, Statement};
 use crate::value::few;
-use lus_decide::omega::{Decision, decide};
 use num_bigint::{BigInt, BigUint};
 
 use crate::eval::{self, binder_type, binders, closed_number, enter, eval, fresh, leave, open};
 use crate::eval::{unfold_once_to, whnf, whnf_to};
 use crate::typing::{self, Context, Local};
-use crate::value::{Elim, Env, Telescope, Value, ValueKind};
+use crate::value::{Elim, Env, Value, ValueKind};
 use crate::{Kernel, Refusal, Why, depth, formation, forms, integers, objective, size};
 
 /// Checks the evidence of the decided hole `id` against its goal, closed:
@@ -327,148 +326,6 @@ pub fn problem_of<S: Terms>(
         at: Origin::CHECKER,
     };
     Ok(translate(kernel, &scope, goal)?.map(|problem| problem.stated()))
-}
-
-/// True when the arithmetic of 3.1 decides `goal` in `cx`, under the facts
-/// in scope there: the types of its locals, and of the fields of the records
-/// among them (`lang.md` 3.1). No hole stands
-/// for such a goal, so no certificate was written for it. The decision
-/// procedure proposes one for the problem the kernel reads the goal as, and
-/// the kernel's own checker runs it: a goal is decided only by a
-/// certificate that refutes its negation here. A goal that is not of the
-/// fragment, a counterexample and a search that fails all decide nothing.
-///
-/// # Cost
-///
-/// One [`decides_under`] with no facts of its own.
-///
-/// # Called by
-///
-/// [`crate::cells::array_content`].
-pub(crate) fn decides<S: Terms>(
-    kernel: &mut Kernel<'_, S>,
-    cx: &Context,
-    goal: &Value,
-) -> Result<bool, Refusal> {
-    decides_under(kernel, cx, &[], goal)
-}
-
-/// As `decides`, with the types of `facts` read as hypotheses too: those a
-/// decided hole holds, for a goal its rule owes before anything else
-/// (`lang.md` 3.5, "The length").
-///
-/// # Cost
-///
-/// Collects the type of every local of `cx`, then one [`field_facts`] for each
-/// local: it goes into the records among them to `FIELD_DEPTH`, 8, and stops at
-/// `FIELD_FACTS`, 4096, facts in all, with one binder type and one projection
-/// for each field. Then one [`translate`] of all of them, one
-/// [`lus_decide::omega::decide`] and one [`refutes`].
-///
-/// Nothing is kept between calls. The caller asks it for each list typed
-/// against an array, so the facts of the whole context are read again for each.
-///
-/// # Called by
-///
-/// [`decides`].
-pub(crate) fn decides_under<S: Terms>(
-    kernel: &mut Kernel<'_, S>,
-    cx: &Context,
-    facts: &[Value],
-    goal: &Value,
-) -> Result<bool, Refusal> {
-    let mut hypotheses: Vec<Value> = cx.locals().map(|local| local.ty.clone()).collect();
-    hypotheses.extend(facts.iter().cloned());
-    let records: Vec<(Value, Value)> = (0u32..)
-        .zip(cx.locals())
-        .map(|(number, local)| {
-            let value = match &local.definition {
-                Some(value) => value.clone(),
-                None => Value::var(Lvl(number)),
-            };
-            (value, local.ty.clone())
-        })
-        .collect();
-    for (value, ty) in &records {
-        field_facts(kernel, value, ty, FIELD_DEPTH, &mut hypotheses)?;
-    }
-    let scope = Scope {
-        depth: cx.depth(),
-        cx: cx.clone(),
-        known: hypotheses.clone(),
-        hypotheses,
-        at: Origin::CHECKER,
-    };
-    let Some(problem) = translate(kernel, &scope, goal)? else {
-        return Ok(false);
-    };
-    Ok(match decide(&problem.stated(), &[]) {
-        Decision::Proved(certificate) => refutes(&problem, &certificate) == Checked::Refuted,
-        Decision::Counterexample(_) | Decision::Fault(_) => false,
-    })
-}
-
-/// How deep a path goes into the records in scope for the facts they hold.
-const FIELD_DEPTH: u32 = 8;
-
-/// How many facts the records in scope may give one goal.
-const FIELD_FACTS: usize = 4096;
-
-/// The types of the fields of the record `value`, of type `ty`, each at the
-/// fields before it, and of the records among those fields, down to
-/// `depth` paths: the erased fields of a record in scope are hypotheses
-/// (`lang.md` 3.1). A record is a tuple, or a value of a type with one
-/// constructor, but a quotient, whatever index that constructor refines,
-/// and its field is the projection of it: the type of a field stands under
-/// the parameters and the fields before it, never an index (`lang.md`
-/// 2.10). A field whose type is no goal form states nothing, as a local of
-/// that type does.
-fn field_facts<S: Terms>(
-    kernel: &mut Kernel<'_, S>,
-    value: &Value,
-    ty: &Value,
-    depth: u32,
-    facts: &mut Vec<Value>,
-) -> Result<(), Refusal> {
-    if depth == 0 || facts.len() >= FIELD_FACTS {
-        return Ok(());
-    }
-    let at = Origin::CHECKER;
-    let ty = whnf(kernel, ty)?;
-    let telescope = match ty.kind() {
-        ValueKind::TupleTy(telescope, _) => telescope.clone(),
-        ValueKind::TypeCon(type_con, args, ..) => {
-            let store = kernel.store;
-            // The value of a class is read by a `match` alone (`lang.md` 2.6).
-            let quotient =
-                kernel.signature.builtins().type_con(Known::PreludeQuotient) == Some(*type_con);
-            let found = kernel.signature.type_con(*type_con).and_then(|decl| {
-                let [ctor] = decl.ctors.as_slice() else {
-                    return None;
-                };
-                let params = store.telescope(decl.own_params)?.len();
-                let indices = store.telescope(decl.own_indices)?.len();
-                let fields = kernel.signature.ctor(*ctor)?.own_fields;
-                let whole = args.len() == params.saturating_add(indices);
-                (whole && !quotient).then_some((fields, args.get(..params)?))
-            });
-            let Some((fields, given)) = found else {
-                return Ok(());
-            };
-            Telescope::of_term(Env::new().extend(given), fields)
-        }
-        _ => return Ok(()),
-    };
-    let binders = eval::binders(kernel, &telescope, at)?;
-    let mut fields: Vec<Value> = Vec::with_capacity(binders.len());
-    for (number, binder) in (0u32..).zip(&binders) {
-        let field_ty = eval::binder_type(kernel, &telescope, binder, &fields)?;
-        let field = eval::project(kernel, value, number, at)?;
-        facts.push(field_ty.clone());
-        field_facts(kernel, &field, &field_ty, depth - 1, facts)?;
-        fields.push(field);
-    }
-    Ok(())
 }
 
 /// What every goal of one hole is proved under.

@@ -157,6 +157,10 @@ pub struct Cache {
     /// The place that asked for the conversion running, which the level
     /// constraints it finds name.
     pub(crate) place: Origin,
+    /// The innermost term the source wrote that typing is in: where a
+    /// refusal of a rule stands when the term it stopped at is one the
+    /// checker made.
+    pub(crate) near: Origin,
     /// For each branch being typed that refines a binding whose value
     /// computes to no constructor, innermost last: that value, and the
     /// constructor the branch takes the binding to be (`lang.md` 2.6, 2.7).
@@ -220,6 +224,7 @@ impl Cache {
         self.arguments_differ = false;
         self.kept.clear();
         self.place = Origin::CHECKER;
+        self.near = Origin::CHECKER;
         self.bound_values.clear();
         self.reading_bound = false;
         self.scope = crate::conv::Scope::default();
@@ -1859,7 +1864,7 @@ pub fn binders<S: Terms>(
     if telescope.implicit_first {
         for binder in &mut all {
             binder.written = Written::Ghost;
-            binder.implicit = true;
+            binder.role = lus_term::term::Role::Implicit;
         }
     }
     if let Some(rest) = telescope.rest {
@@ -5324,7 +5329,7 @@ fn only_field_type<S: Terms>(
 ///
 /// # Called by
 ///
-/// [`crate::integers::operation`], [`crate::arith::decides_under`].
+/// [`crate::integers::operation`].
 pub(crate) fn decide<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     ty: &Value,
@@ -5546,7 +5551,10 @@ mod tests {
             Some(ValueKind::Integer(IntegerType::U64, 3))
         ));
         let refused = eval(&mut kernel, &Env::new(), lost).err();
-        assert_eq!(refused.map(|refusal| refusal.why), Some(Why::Malformed));
+        assert_eq!(
+            refused.as_ref().map(|refusal| refusal.why),
+            Some(Why::Malformed)
+        );
         // The refusal stands where the term was written.
         assert_eq!(refused.map(|refusal| refusal.origin), Some(Origin(4)));
     }

@@ -1,6 +1,11 @@
 //! The integration tests of `lus_kernel`, one module for each former test
 //! file, linked as one binary.
 
+// The answers of a right checker that tests building terms by hand leave
+// out.
+#[allow(dead_code)]
+mod answers;
+
 // The terms of the refusals, which other modules build programs with too.
 #[allow(dead_code)]
 #[path = "refuse/fixture.rs"]
@@ -13,7 +18,6 @@ mod forms;
 mod tokens;
 
 mod action_calls;
-mod agree;
 mod agree_forms;
 mod array_keys;
 mod array_lists;

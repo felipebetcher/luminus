@@ -50,10 +50,23 @@ fn fails(text: &str) -> String {
     shown
 }
 
-/// The line of the source an error stands at, as its text shows it.
+/// One run that gives LUS4024 at the call, and at each declaration of a
+/// function that runs and takes or gives an `Opened`, which is refused
+/// where it is declared (`lang.md` 4.8): `declared` of them.
+fn fails_with_declared(text: &str, declared: usize) -> String {
+    let (codes, shown) = run(text);
+    assert_eq!(codes, vec!["LUS4024".to_string(); declared + 1], "{shown}");
+    shown
+}
+
+/// The line of the source an error stands at, as its text shows it: one of
+/// the errors stands there.
 fn stands_at(shown: &str, line: &str) {
-    let at = shown.lines().find(|found| found.contains(" | "));
-    assert!(at.is_some_and(|found| found.contains(line)), "{shown}");
+    let at = shown
+        .lines()
+        .filter(|found| found.contains(" | "))
+        .any(|found| found.contains(line));
+    assert!(at, "{shown}");
 }
 
 #[test]
@@ -238,7 +251,7 @@ fn a_match_on_a_value_in_the_program_is_refused() {
 fn a_loop_is_refused() {
     let shown = fails(&lus_testkit::program!("a_loop_is_refused"));
     assert!(shown.contains("a loop"), "{shown}");
-    stands_at(&shown, "loop (k: Natural = level)");
+    stands_at(&shown, "loop (k: u64 = cell)");
 }
 
 /// Only a tracked function gives an `Opened`: a function that runs with one
@@ -259,9 +272,10 @@ fn a_function_that_runs_and_gives_an_opened_is_refused_where_it_is_declared() {
 /// was open, so it is refused where it stands, with nothing held before it.
 #[test]
 fn a_call_that_runs_and_gives_an_opened_is_refused_where_it_stands() {
-    let shown = fails(&lus_testkit::program!(
-        "a_call_that_runs_and_gives_an_opened_is_refused_where_it_stands"
-    ));
+    let shown = fails_with_declared(
+        &lus_testkit::program!("a_call_that_runs_and_gives_an_opened_is_refused_where_it_stands"),
+        2,
+    );
     assert!(
         shown.contains("a call that runs and takes or gives the `Opened`"),
         "{shown}"
@@ -273,9 +287,10 @@ fn a_call_that_runs_and_gives_an_opened_is_refused_where_it_stands() {
 /// is open, so it is refused where it stands, with no instruction before it.
 #[test]
 fn a_call_that_runs_and_takes_an_opened_is_refused_where_it_stands() {
-    let shown = fails(&lus_testkit::program!(
-        "a_call_that_runs_and_takes_an_opened_is_refused_where_it_stands"
-    ));
+    let shown = fails_with_declared(
+        &lus_testkit::program!("a_call_that_runs_and_takes_an_opened_is_refused_where_it_stands"),
+        2,
+    );
     assert!(
         shown.contains("a call that runs and takes or gives the `Opened`"),
         "{shown}"

@@ -516,8 +516,11 @@ fn list_for_an_array(given: Given, erased: bool) -> Case {
 }
 
 #[test]
-fn a_list_of_contents_of_the_length_of_an_erased_array_passes() {
-    list_for_an_array(Given::Proved, true).accepted();
+fn a_bare_list_is_not_as_long_as_an_erased_array_by_a_fact_in_scope() {
+    // `same` states the length, but the kernel looks for no fact in scope
+    // (`lang.md` 2.10): the checker gives such a list its proof, a `Sized`
+    // form.
+    list_for_an_array(Given::Proved, true).refused(Why::Mismatch);
 }
 
 #[test]

@@ -308,13 +308,10 @@ fn eta<'r>(
             .extend(ctx.cx().region(), values.iter().cloned());
         let ty = ctx.eval_in(&env, binder.ty)?;
         let quoted = ctx.quote(&ty)?;
-        let default = match binder.default {
-            Some(default) => {
-                let value = ctx.eval_in(&env, default)?;
-                Some(ctx.quote(&value)?)
-            }
-            None => None,
-        };
+        let default = binder.default.map(|default| {
+            let value = ctx.eval_in(&env, default)?;
+            ctx.quote(&value)
+        })?;
         let level = ctx.push_bound(None, binder.name, ty, Some(binder.mark_shim()));
         values.push(Value::var(level));
         made.push(binder.with_ty(quoted).with_default(default));
@@ -415,13 +412,10 @@ fn binders<'r>(
         // environment of its own closure; under the lambda they are written
         // again, so that the `Lam` is a term of the context it sits in.
         let written = ctx.quote(&ty)?;
-        let default = match binder.default {
-            Some(default) => {
-                let value = ctx.eval_in(&env, default)?;
-                Some(ctx.quote(&value)?)
-            }
-            None => None,
-        };
+        let default = binder.default.map(|default| {
+            let value = ctx.eval_in(&env, default)?;
+            ctx.quote(&value)
+        })?;
         let pat = match named.get(at).copied().flatten() {
             Some(pat) => Some(pat),
             None if left_out(binder) => None,
@@ -608,14 +602,14 @@ fn no_left_out<'r>(ctx: &Ctx<'_, 'r>, at: Loc, name: &str, list: &[Binder]) -> E
     )
 }
 
-/// LUS2020: one implicit binder bound twice: an entry is written once
+/// LUS2055: one implicit binder bound twice: an entry is written once
 /// (`lang.md` 2.3 and section 8).
 fn given_twice<'r>(ctx: &Ctx<'_, 'r>, name: Ident) -> ElabError<'r> {
     let text = ctx.text(name.sym).to_string();
     let loc = ctx.loc_of_span(name.span);
     ElabError::of(
         Diagnostic::new(
-            codes::ENTRY_NOT_WRITTEN_AS_ASKED,
+            codes::ENTRY_MISSING_OR_TWICE,
             loc,
             format!("`{text}` is given twice: write it once"),
         )

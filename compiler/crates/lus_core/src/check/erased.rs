@@ -38,9 +38,7 @@ use super::action::call_in_erased;
 use super::ends::global_may_not_end;
 use super::function_type::{Reading, Step};
 use super::nosize::{SizeReason, is_hypothesis};
-use super::order;
 use super::typing::Locals;
-use super::usage::{UsageError, captures_in_erased, check_global};
 use super::{CheckCode, CheckError, Datum};
 use crate::class::{self, Class4, class_of, known_class_of};
 use crate::eval::{Cx, eval_at, force_at};
@@ -145,21 +143,15 @@ enum ByType {
 /// Reads the type of each member a few times, each with an [`eval_at`] and a
 /// walk of its `Pi`s through `Reading`: [`by_type`], and, by what the type
 /// says, [`says_nothing`] and [`unmarked`], [`ghost_constant`] or
-/// [`declared_size`], which asks the driver's `no_size`. Then it counts the
-/// body of each member once with [`check_global`], and for a member that
-/// turned out erased walks its body once more with [`captures_in_erased`]
-/// and with [`action_in_erased`], which is one [`call_in_erased`]. For each
-/// member that runs it also walks the body once more with
-/// [`crate::check::order::check_global`], and it runs [`with_cause`] once per
-/// error found. A definition's body is therefore walked up to three times, by
-/// three different passes, each linear in the body; nothing is shared between
-/// them.
+/// [`declared_size`], which asks the driver's `no_size`. For a member that
+/// turned out erased it walks the body once with [`action_in_erased`], which
+/// is one [`call_in_erased`]. The uses of every binder are the kernel's to
+/// check (`docs/compiler.md` 3.5).
 ///
 /// # Invariants
 ///
-/// Writes the kind of every member before it counts any body, so a member
-/// of a cycle reads the kind of another by its type alone. Only grows
-/// `orders`, the memo of the orders pass across groups.
+/// Writes the kind of every member before it reads any body, so a member
+/// of a cycle reads the kind of another by its type alone.
 ///
 /// # Called by
 ///
@@ -168,11 +160,9 @@ pub fn check_group<'r>(
     cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     info: &mut CheckInfo,
-    orders: &mut order::Orders,
     group: &[GlobalId],
     no_size: &NoSize<'_, 'r>,
 ) -> Result<Vec<(GlobalId, Vec<CheckError>)>, CoreError> {
-    let mut causes: Vec<(GlobalId, Cause)> = Vec::new();
     let mut members: Vec<Member> = Vec::with_capacity(group.len());
     // Every member of a cycle starts as not erased, and only its type or a
     // count can turn one erased (`lang.md` 1.2).
@@ -212,9 +202,8 @@ pub fn check_group<'r>(
             // for the sizes it would hand over (`lang.md` 2.2).
             // A ghost constant has no bits: it is erased, and a runtime
             // mention of it is LUS4002 (`lang.md` 2.2).
-            GlobalKind::Extern if let Some(cause) = ghost_constant(cx, decl.ty)? => {
+            GlobalKind::Extern if ghost_constant(cx, decl.ty)?.is_some() => {
                 set_kind(info, id, Kind::Erased);
-                causes.push((id, cause));
             }
             GlobalKind::Extern => {
                 if let Some(sized) = declared_size(cx, levels, decl.ty, no_size)? {
@@ -238,12 +227,8 @@ pub fn check_group<'r>(
                     let runs = result_runs(cx, decl.ty)?;
                     if runs && !addresses {
                         member.own.push(handles_a_size(sized));
-                    } else if runs {
-                        set_kind(info, id, Kind::Erased);
-                        causes.push((id, cause_at(cx, decl.ty, decl.ty, A_ZERO_FUNCTION)));
                     } else {
                         set_kind(info, id, Kind::Erased);
-                        causes.push((id, sized.cause));
                     }
                 }
             }
@@ -255,65 +240,23 @@ pub fn check_group<'r>(
             // runtime mention of it is LUS4002 (`lang.md` 1.2).
             GlobalKind::Def if cx.signature().is_ghost(id) => {
                 set_kind(info, id, Kind::Erased);
-                causes.push((id, cause_at(cx, decl.ty, decl.ty, A_GHOST_CONSTANT)));
             }
             GlobalKind::Def => match by_type {
                 // Erased by its type, so no use in it is counted. Its type is
                 // the whole reason.
-                ByType::Erased(cause) => {
-                    set_kind(info, id, Kind::Erased);
-                    causes.push((id, cause));
-                }
+                ByType::Erased(_) => set_kind(info, id, Kind::Erased),
                 ByType::Runs | ByType::Tracked => member.body = decl.body(),
             },
         }
         members.push(member);
     }
-    // What the count of each member refused. Every member has its kind by
-    // its type by now, so each is counted once.
-    let mut refused: Vec<Vec<UsageError>> = Vec::with_capacity(members.len());
-    for member in &members {
-        refused.push(match member.body {
-            Some(_) if !erased_global(info, member.id) => {
-                check_global(cx, levels, info, member.id)?
-            }
-            // A declared function has no body, but its type is read under
-            // its binders: a call through one in the program is no term
-            // there (rule 6 of `lang.md` 1.3).
-            None if member.declared && !erased_global(info, member.id) => {
-                check_global(cx, levels, info, member.id)?
-            }
-            // Nothing of an erased definition is counted, but a lambda in it
-            // is a function value all the same, and captures no fact that is
-            // not objective (`lang.md` 2.5).
-            _ if erased_global(info, member.id) => captures_in_erased(cx, levels, info, member.id)?,
-            _ => Vec::new(),
-        });
-    }
     let mut reported = Vec::with_capacity(members.len());
-    for (at, member) in members.iter().enumerate() {
-        // The errors of a definition that turned out erased are dropped
-        // (`lang.md` 1.2). A call that is no term in its body is not one of
-        // them: it stands in code only (rule 6 of `lang.md` 1.3). Nor is a
-        // capture of a fact that is not objective.
-        if erased_global(info, member.id) {
-            let mut own = member.own.clone();
-            for one in refused.get(at).ok_or(CoreError::BadId)? {
-                own.push(one.error.clone());
-            }
-            own.extend(action_in_erased(cx, member.id)?);
-            reported.push((member.id, own));
-            continue;
-        }
-        let found = refused.get(at).ok_or(CoreError::BadId)?.clone();
+    for member in &members {
         let mut errors = member.own.clone();
-        errors.reserve(found.len());
-        for one in &found {
-            errors.push(with_cause(cx, levels, info, &causes, one, no_size)?);
-        }
-        // The orders its body gives atomic instructions (`lang.md` 4.10).
-        if member.body.is_some() {
-            errors.extend(order::check_global(cx, orders, member.id)?);
+        // A call that is no term in the body of an erased definition: it
+        // stands in code only (rule 6 of `lang.md` 1.3).
+        if erased_global(info, member.id) {
+            errors.extend(action_in_erased(cx, member.id)?);
         }
         reported.push((member.id, errors));
     }
@@ -365,67 +308,53 @@ pub fn is_zero_function<'r>(cx: &Cx<'r>, id: GlobalId) -> Result<bool, CoreError
 
 // ---- why LUS4002 stands -------------------------------------------------------
 
-/// One error to report. A mention of an erased definition also names why that
-/// definition is erased (`lang.md` section 8).
-fn with_cause<'r>(
-    cx: &mut Cx<'r>,
-    levels: &mut LevelGraph,
-    info: &mut CheckInfo,
-    causes: &[(GlobalId, Cause)],
-    found: &UsageError,
-    no_size: &NoSize<'_, 'r>,
-) -> Result<CheckError, CoreError> {
-    let mut error = found.error.clone();
-    if error.code != CheckCode::ErasedDefinitionAtRuntime {
-        return Ok(error);
-    }
-    // A definition is erased by its type alone, so its type, or the
-    // declaration of a size it handles, is the whole reason.
-    let Some(id) = found
-        .erased_definition()
-        .filter(|&id| erased_global(info, id))
-    else {
-        return Ok(error);
-    };
-    if let Some(cause) = cause_of(cx, levels, causes, id, no_size)?
-        && !cause.at.is_checker()
-    {
-        // A place the source did not write says nothing to a reader.
-        error = error.at(cause.at, cause.what);
-    }
-    Ok(error)
-}
-
-/// Why one erased global is erased.
+/// Why the erased global `id` is erased, as LUS4002 names it beside a use of
+/// it where code runs (`lang.md` section 8): its declared type, or the
+/// declaration of a size it handles, is the whole reason. `None` for a
+/// global that is not erased, or whose reason has no place in the source.
 ///
-/// The globals of this group answered it as they were decided. One of an
-/// earlier group is answered again here, from its type.
-fn cause_of<'r>(
+/// # Cost
+///
+/// As the reading of one member's type in [`check_group`]: one [`by_type`],
+/// or one [`ghost_constant`] and one [`declared_size`] of a declaration.
+///
+/// # Called by
+///
+/// `lus_elab::passes::report`.
+pub fn why_erased<'r>(
     cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
-    causes: &[(GlobalId, Cause)],
+    info: &CheckInfo,
     id: GlobalId,
     no_size: &NoSize<'_, 'r>,
-) -> Result<Option<Cause>, CoreError> {
-    if let Some((_, cause)) = causes.iter().find(|(had, _)| *had == id) {
-        return Ok(Some(*cause));
+) -> Result<Option<(Origin, &'static str)>, CoreError> {
+    if !erased_global(info, id) {
+        return Ok(None);
     }
     let decl = *cx.signature().global(id).ok_or(CoreError::BadId)?;
-    match decl.kind {
+    let cause = match decl.kind {
         GlobalKind::Extern => match ghost_constant(cx, decl.ty)? {
-            Some(cause) => Ok(Some(cause)),
-            None => Ok(declared_size(cx, levels, decl.ty, no_size)?.map(|sized| sized.cause)),
+            Some(cause) => Some(cause),
+            None => match declared_size(cx, levels, decl.ty, no_size)? {
+                Some(_) if result_runs(cx, decl.ty)? => {
+                    Some(cause_at(cx, decl.ty, decl.ty, A_ZERO_FUNCTION))
+                }
+                Some(sized) => Some(sized.cause),
+                None => None,
+            },
         },
         GlobalKind::Def if cx.signature().is_ghost(id) => {
-            Ok(Some(cause_at(cx, decl.ty, decl.ty, A_GHOST_CONSTANT)))
+            Some(cause_at(cx, decl.ty, decl.ty, A_GHOST_CONSTANT))
         }
         GlobalKind::Def => match by_type(cx, decl.ty)? {
-            // Its type says it, and nothing in its body is counted: a count
-            // would write tables for a definition that never runs.
-            ByType::Erased(cause) => Ok(Some(cause)),
-            ByType::Runs | ByType::Tracked => Ok(None),
+            ByType::Erased(cause) => Some(cause),
+            ByType::Runs | ByType::Tracked => None,
         },
-    }
+    };
+    // A place the source did not write says nothing to a reader.
+    Ok(cause
+        .filter(|cause| !cause.at.is_checker())
+        .map(|cause| (cause.at, cause.what)))
 }
 
 /// Why a definition that gives a type is erased: its declared type, which is
@@ -623,12 +552,8 @@ pub(super) fn used_once_under<'r>(
 
 /// LUS2018 for a `ghost function` that its result erases already: its result is
 /// a type, or is of class `ghost` with no binder declared used once, so the mark
-/// says nothing (`lang.md` 1.2).
-///
-/// # Mirrors
-///
-/// `lus_kernel::class::erased_unwritten` checks this again: a function marked
-/// erased that its result already erases is refused (`lang.md` 1.2).
+/// says nothing (`lang.md` 1.2). It is a warning, a spelling the kernel does
+/// not check.
 fn says_nothing<'r>(cx: &Cx<'r>, ty: TermId) -> Result<Option<CheckError>, CoreError> {
     let value = eval_at(cx, &Env::empty(), ty, 0)?;
     let Value::Pi(_, PiClass::Zero) = force_at(cx, value, 0)? else {
@@ -645,7 +570,8 @@ fn says_nothing<'r>(cx: &Cx<'r>, ty: TermId) -> Result<Option<CheckError>, CoreE
 
 /// LUS2018 for each binder of a `ghost function` with nothing written whose type
 /// is of class `linear` or `tracked`: an erased function counts nothing, so the
-/// binder writes its `ghost` (`lang.md` 1.2).
+/// binder writes its `ghost` (`lang.md` 1.2). It is a warning: the binder is
+/// held at `ghost` anyway.
 fn unmarked<'r>(cx: &Cx<'r>, ty: TermId) -> Result<Vec<CheckError>, CoreError> {
     let mut found = Vec::new();
     let value = eval_at(cx, &Env::empty(), ty, 0)?;

@@ -21,11 +21,11 @@ Sorted = function (T: Type = _, less: function (a: T, b: T) -> proposition Type,
     }
 };
 
-ascending = function (items: List(u64), sorted: Sorted(function (a, b) { a < b }, items)) -> List(u64) {   //~ ERROR LUS2046
+ascending = function (items: List(u64), sorted: Sorted(function (a, b) { a < b }, items)) -> List(u64) {   //~ WARNING LUS2046
     items
 };
 
-rising = function (items: List(u64), sorted: Sorted(function (a, b) { a <= b }, items)) -> List(u64) {   //~ ERROR LUS2046
+rising = function (items: List(u64), sorted: Sorted(function (a, b) { a <= b }, items)) -> List(u64) {   //~ WARNING LUS2046
     items
 };
 
@@ -34,5 +34,5 @@ combine = function (f: function (a: f64, b: f64) -> f64, x: f64, y: f64) -> f64 
 };
 
 total = function (x: f64, y: f64) -> f64 {
-    combine(f = function (a, b) { a + b }, x, y)   //~ ERROR LUS2046
+    combine(f = function (a, b) { a + b }, x, y)   //~ WARNING LUS2046
 };

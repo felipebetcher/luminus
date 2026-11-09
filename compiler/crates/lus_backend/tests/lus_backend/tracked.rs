@@ -11,6 +11,7 @@
 //! each test reads the lowering alone. Each root is lowered at its one instance and run by the
 //! interpreter of the runtime IR.
 
+use lus_kernel::Checked;
 use std::collections::BTreeMap;
 
 use lus_backend::layout::{Layouts, Target};
@@ -196,9 +197,11 @@ impl Hand {
             roots,
             ..Entries::default()
         };
+        let checked = Checked::assumed(cx.signature());
         let lowered: Result<(Program, _), Vec<LowerError>> = lower_entries(
             &mut cx,
             &mut levels,
+            &checked,
             &self.info,
             &names,
             &global_name,

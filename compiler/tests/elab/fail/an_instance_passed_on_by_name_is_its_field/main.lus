@@ -4,7 +4,7 @@
 // that writes the field is legal.
 
 below = function (T: Type = _, order: constant Order(T) = _, a: T, b: T) -> proposition Type {
-    Less(a, b, order = order)   //~ ERROR LUS2046
+    Less(a, b, order = order)   //~ WARNING LUS2046
 };
 
 written = function (T: Type = _, order: constant Order(T) = _, a: T, b: T) -> proposition Type {

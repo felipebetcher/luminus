@@ -10,6 +10,7 @@ use lus_core::check::recursion::{Unproved, check_globals, check_term, fix_unprov
 use lus_core::check::{CheckCode, CheckError, Datum};
 use lus_core::level::LevelGraph;
 use lus_core::testing::{Arm, Prelude};
+use lus_term::check::CheckInfo;
 use lus_term::error::CoreError;
 use lus_term::ids::{CtorId, GlobalId, Mark, Origin, TermId, TypeConId};
 use lus_term::signature::GlobalKind;
@@ -82,7 +83,12 @@ fn check(p: &mut Prelude, global: GlobalId) -> Vec<CheckError> {
     let region = lus_core::region::Region::new();
     let mut cx = p.b.take_cx(&region);
     let mut levels = LevelGraph::new();
-    ok(check_globals(&mut cx, &mut levels, &[global]))
+    ok(check_globals(
+        &mut cx,
+        &mut levels,
+        &mut CheckInfo::default(),
+        &[global],
+    ))
 }
 
 /// The errors of a term that no global holds.
@@ -324,11 +330,12 @@ fn a_record_parameter_passed_whole_is_not_a_piece() {
 }
 
 #[test]
-fn two_parameters_that_each_fail_one_call_are_refused() {
+fn two_parameters_in_lexicographic_order_pass() {
     // `f(a, b) = match a { zero => match b { zero => zero, successor(j) => f(a, j) },
     //                      succ(k) => f(k, b) }`.
-    // The second parameter is the last choice the order tries, and the first
-    // call that fails under it is `f(k, b)`.
+    // Neither parameter goes down at every call, but `f(a, j)` keeps `a`
+    // and passes a piece of `b`, and `f(k, b)` passes a piece of `a`: the
+    // function recurses on `(a, b)` in lexicographic order (`lang.md` 2.8).
     let mut p = Prelude::new(false);
     let a = nat(&mut p, "a");
     let b = nat(&mut p, "b");
@@ -356,10 +363,8 @@ fn two_parameters_that_each_fail_one_call_are_refused() {
     let body =
         p.b.match_on(scrutinee, nat_con, ty, &[(zero, on_zero), (succ, second)]);
     let f = define(&mut p, "f", &[a, b], body);
-    let error = only(check(&mut p, f));
-    assert_eq!(error.code, CheckCode::NotStructural);
-    assert_eq!(shown(&error, "call"), Some(&Datum::Term(second)));
-    assert_eq!(shown(&error, "argument"), Some(&Datum::Term(b_again)));
+    let _ = (first, second, b_again);
+    assert_eq!(check(&mut p, f), Vec::new());
 }
 
 // ---- a cycle of globals ------------------------------------------------------
@@ -403,7 +408,12 @@ fn a_cycle_of_two_globals_recurses_on_a_piece() {
     let region = lus_core::region::Region::new();
     let mut cx = p.b.take_cx(&region);
     assert_eq!(
-        ok(check_globals(&mut cx, &mut LevelGraph::new(), &[even, odd])),
+        ok(check_globals(
+            &mut cx,
+            &mut LevelGraph::new(),
+            &mut CheckInfo::default(),
+            &[even, odd]
+        )),
         Vec::new()
     );
 }
@@ -416,6 +426,7 @@ fn a_cycle_that_passes_the_parameter_on_is_refused() {
     let error = only(ok(check_globals(
         &mut cx,
         &mut LevelGraph::new(),
+        &mut CheckInfo::default(),
         &[even, odd],
     )));
     assert_eq!(error.code, CheckCode::NotStructural);
@@ -753,7 +764,7 @@ fn with_a_default(p: &mut Prelude) -> (TermId, Vec<Binder>) {
     let result = p.nat_ty;
     let x = nat(p, "x");
     let default = endless_loop(p);
-    let k = nat(p, "k").with_default(Some(default));
+    let k = nat(p, "k").with_default(lus_term::term::Default::Given(default));
     let binders = vec![x, k];
     let ty = p.b.pi(&binders, result);
     (ty, binders)
@@ -772,7 +783,12 @@ fn a_loop_in_a_default_owes_its_end() {
     let region = lus_core::region::Region::new();
     let mut cx = p.b.take_cx(&region);
     let mut levels = LevelGraph::new();
-    let error = only(ok(check_globals(&mut cx, &mut levels, &[f])));
+    let error = only(ok(check_globals(
+        &mut cx,
+        &mut levels,
+        &mut CheckInfo::default(),
+        &[f],
+    )));
     assert_eq!(error.code, CheckCode::NotStructural);
     assert_eq!(error.origin, Origin(51));
     let found = ok(unproved(&mut cx, &mut levels, &[f]));
@@ -789,7 +805,12 @@ fn a_loop_in_a_declared_type_owes_its_end() {
     let region = lus_core::region::Region::new();
     let mut cx = p.b.take_cx(&region);
     let mut levels = LevelGraph::new();
-    let error = only(ok(check_globals(&mut cx, &mut levels, &[g])));
+    let error = only(ok(check_globals(
+        &mut cx,
+        &mut levels,
+        &mut CheckInfo::default(),
+        &[g],
+    )));
     assert_eq!(error.code, CheckCode::NotStructural);
     assert_eq!(error.origin, Origin(51));
     let found = ok(unproved(&mut cx, &mut levels, &[g]));
@@ -807,7 +828,12 @@ fn a_loop_in_the_type_and_the_body_of_one_function_is_checked_once() {
     let f = p.b.define("f", ty, value);
     let region = lus_core::region::Region::new();
     let mut cx = p.b.take_cx(&region);
-    let errors = ok(check_globals(&mut cx, &mut LevelGraph::new(), &[f]));
+    let errors = ok(check_globals(
+        &mut cx,
+        &mut LevelGraph::new(),
+        &mut CheckInfo::default(),
+        &[f],
+    ));
     assert_eq!(codes(&errors), vec![5001]);
 }
 
@@ -995,7 +1021,12 @@ fn a_global_the_signature_does_not_hold_is_an_error_and_not_a_crash() {
     let region = lus_core::region::Region::new();
     let mut cx = p.b.take_cx(&region);
     assert_eq!(
-        check_globals(&mut cx, &mut LevelGraph::new(), &[GlobalId::new(99)]),
+        check_globals(
+            &mut cx,
+            &mut LevelGraph::new(),
+            &mut CheckInfo::default(),
+            &[GlobalId::new(99)]
+        ),
         Err(CoreError::BadId)
     );
 }

@@ -202,10 +202,7 @@ fn telescope_with(
     let mut binders = Vec::with_capacity(written.len());
     for binder in &written {
         let ty = next()?;
-        let default = match binder.default {
-            Some(_) => Some(next()?),
-            None => None,
-        };
+        let default = binder.default.map(|_| next())?;
         binders.push(Binder {
             ty,
             default,

@@ -969,6 +969,7 @@ fn check_variance<S: Terms>(
         origin: Origin::CHECKER,
         global,
         why,
+        error: None,
     };
     let signature = kernel.signature;
     let Some(context) = signature.context(id) else {
@@ -1031,6 +1032,7 @@ fn check_context<S: Terms>(
         origin: Origin::CHECKER,
         global,
         why,
+        error: None,
     };
     let Some(context) = kernel.signature.context(id) else {
         return Err(refuse(Why::Malformed));
@@ -1233,6 +1235,7 @@ pub fn check_global<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Resul
         origin: cycle.origin,
         global: id,
         why: Why::Universe,
+        error: None,
     })?;
     let declared = context.and_then(|context| kernel.signature.context(context));
     let empty = LevelContext::default();
@@ -1304,6 +1307,7 @@ pub fn check_global<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Resul
             origin: first.origin,
             global: id,
             why,
+            error: None,
         };
         let point = |node: Option<Level>| -> Result<Point2, Refusal> {
             let Some(node) = node else {
@@ -1372,6 +1376,7 @@ pub fn check_global<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Resul
                 origin,
                 global: id,
                 why: Why::Universe,
+                error: None,
             });
         }
     }
@@ -1399,6 +1404,7 @@ pub fn check_program<S: Terms>(kernel: &mut Kernel<'_, S>, last: GlobalId) -> Re
             origin: Origin::CHECKER,
             global: last,
             why: Why::Universe,
+            error: None,
         }),
     }
 }

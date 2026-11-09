@@ -6,7 +6,7 @@
 // write the field, and stay.
 
 irreflexive = function (T: Type, order: constant Order(T), a: T, b: T,
-                        less: Less(a, b, order = order),   //~ ERROR LUS2046
+                        less: Less(a, b, order = order),   //~ WARNING LUS2046
                         back: order.Less(b, a)) -> Empty {
     order.irreflexive(a, order.transitive(a, b, a, less, back))
 };

@@ -27,8 +27,8 @@ use lus_term::ids::{GlobalId, Name};
 
 use crate::args::{Build, Entry, Format, Running};
 use crate::{
-    Clock, Settings, all_diagnostics, declared_layouts, elaborate_beside_kernel, files, kernel,
-    not_checked, output, session_of, status,
+    Clock, Settings, all_diagnostics, declared_layouts, elaborate_beside_kernel, failing, files,
+    kernel, not_checked, output, session_of, status,
 };
 
 /// How long `lus run` lets a program run. The driver needs a limit; this one
@@ -203,25 +203,39 @@ fn lowered(
     // A program built is checked whole, with nothing taken from a cache.
     let (mut run, passed, pipeline) = elaborate_beside_kernel(&session, None);
     clock.lap("types and holes");
-    let mut passes = lus_elab::passes::finish(&mut run, passed);
-    passes.extend(declared_layouts(&session, &run));
+    let findings = lus_elab::passes::finish(&mut run, passed);
+    let layouts = declared_layouts(&session, &run);
     clock.lap("passes over the core");
     // Only what the kernel accepted is compiled: a refusal is an error of the
     // run like any other, and stops the build below.
-    let refused = kernel(&session, &mut run, &passes, pipeline);
-    passes.extend(refused);
+    let answer = kernel(&session, &mut run, &findings, !layouts.is_empty(), pipeline);
+    let (checked, refused) = match answer {
+        Ok(checked) => (Some(checked), Vec::new()),
+        Err(refused) => (None, refused),
+    };
+    let global_name = qualified_names(&session, &run);
+    let mut passes = lus_elab::passes::report(&mut run, findings, refused, &global_name);
+    passes.extend(layouts);
     clock.lap("kernel");
     let diags = all_diagnostics(&session, &run, passes);
     let skipped = not_checked(&session, &run);
     let trouble = !session.input_errors().is_empty();
-    if trouble || !diags.is_empty() || !skipped.is_empty() {
-        output::write_diagnostics(err, &diags, &session.sources, Format::Text);
-        output::write_not_checked(err, &skipped);
-        output::write_count(err, diags.len());
-        // What was not checked always has an error behind it, but a build
-        // must not go on from a definition nobody checked.
-        return Err(status(trouble, diags.len().max(1)));
-    }
+    // Warnings are said, and the program is built as written.
+    output::write_diagnostics(err, &diags, &session.sources, Format::Text);
+    let errors = failing(&diags, false);
+    // A refusal of the kernel is an error said above, so its yes is there
+    // whenever no error is: the lowering takes nothing else.
+    let checked = match checked {
+        Some(checked) if !trouble && errors == 0 && skipped.is_empty() => checked,
+        _ => {
+            output::write_not_checked(err, &skipped);
+            output::write_count(err, &diags);
+            // What was not checked always has an error behind it, but a
+            // build must not go on from a definition nobody checked.
+            return Err(status(trouble, errors.max(1)));
+        }
+    };
+    output::write_count(err, &diags);
     let Some(module) = session
         .modules()
         .iter()
@@ -280,7 +294,16 @@ fn lowered(
     };
     let lowered = {
         let (cx, levels) = run.ctx_mut().core_mut();
-        lower_entries_laid(cx, levels, &info, &names, &global_name, entries, target)
+        lower_entries_laid(
+            cx,
+            levels,
+            &checked,
+            &info,
+            &names,
+            &global_name,
+            entries,
+            target,
+        )
     };
     clock.lap("lower");
     let (program, _, laid) = lowered.map_err(|errors| {
@@ -313,7 +336,7 @@ fn lowered(
 fn write_errors(err: &mut dyn Write, session: &Session, mut diags: Vec<Diagnostic>) {
     sort(&mut diags, &session.file_order());
     output::write_diagnostics(err, &diags, &session.sources, Format::Text);
-    output::write_count(err, diags.len());
+    output::write_count(err, &diags);
 }
 
 /// The global of the definition `main` of a module, and where it writes its

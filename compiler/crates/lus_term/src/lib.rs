@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 
 pub mod arith;
+pub mod bits;
 pub mod check;
 pub mod children;
 pub mod error;

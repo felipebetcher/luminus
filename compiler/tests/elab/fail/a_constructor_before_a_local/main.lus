@@ -5,5 +5,5 @@
 // "missing `value = ...`" (lang.md 2.3). The marker is on the use.
 
 bad = function (Some: Option(u64)) -> Option(u64) {
-    .Some   //~ ERROR LUS2020
+    .Some   //~ ERROR LUS2055
 };

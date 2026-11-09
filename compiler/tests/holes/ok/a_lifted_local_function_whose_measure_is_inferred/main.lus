@@ -1,0 +1,36 @@
+// A local function with a key is lifted to a definition (lang.md 2.15), and
+// one that calls itself with no parameter that goes down structurally takes
+// the fuel the checker infers (lang.md 2.14): `deep` by `natural(left)`, and
+// `pairs` by the order `natural(a)`, then `natural(b)`. The measure is
+// searched before the lift, since the lifted definition holds it.
+// The holes: each call owes the decrease, from the refutation of `== 0`
+// (lang.md 3.1), and the first fuel of `pairs` owes `Objective` of its
+// measures.
+
+(Host, exit, Exited) = std.effects;
+
+external seed: function () -> u64;
+
+count = function (x: u64, k: u64) -> u64 {
+    deep = function (n: constant u64, y: u64, left: u64) -> u64 {
+        .No(refutation = more) = left == 0 else {
+            .Yes { n }
+        };
+        self(n, y, left = left - 1)
+    };
+    pairs = function (n: constant u64, a: u64, b: u64) -> u64 {
+        .No(refutation = a_moves) = a == 0 else {
+            .Yes { b }
+        };
+        .No(refutation = b_moves) = b == 0 else {
+            .Yes { self(n, a = a - 1, b = 7) }
+        };
+        self(n, a, b = b - 1)
+    };
+    d = deep(n = 2, y = x, left = k);
+    pairs(n = 3, a = d, b = k)
+};
+
+public main = function (host: Host(.Nil)) -> Exited {
+    exit(status = count(x = seed(), k = seed()))
+};

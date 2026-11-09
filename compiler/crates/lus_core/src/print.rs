@@ -16,12 +16,6 @@
 //! every later one written by name once one is left out. A definition of
 //! another module is written behind its module, `array_list.ArrayList`, when the caller
 //! hands over [`ModulePaths`] (`lang.md` 2.9).
-//!
-//! A fourth is written only when a caller hands over [`InferredMarks`]: the
-//! marks a body carries no mark for, those of a binding and of the state of a
-//! loop (`lang.md` 1.2). They are written where the source writes none, and
-//! the erased one is written `ghost`, which the source never writes: a reader of
-//! a dump wants to tell "inferred erased" from "nothing was inferred".
 
 use std::fmt::Write as _;
 use std::rc::Rc;
@@ -31,7 +25,7 @@ use crate::operators::{OPERATORS, Operands, OperandsOf, TRAIT_OPERATORS};
 use lus_syntax::ast::BinOp;
 use lus_term::error::MAX_DEPTH;
 use lus_term::ids::{
-    Class, CtorId, FixId, GlobalId, IdMap, IdSet, Ix, LetId, Mark, MatchId, MetaId, Name,
+    Class, CtorId, FixId, GlobalId, IdMap, IdSet, Ix, LetId, MatchId, MetaId, Name,
 };
 use lus_term::ids::{TelescopeId, TermId, TypeConId};
 use lus_term::library::Known;
@@ -87,21 +81,6 @@ impl PrintOptions {
         }
     }
 }
-
-/// What a pass inferred for the binders that carry no mark: the binding of a
-/// `Let` and the state of a `loop` (`lang.md` 1.2). The printer asks for them
-/// and holds no table of its own, because the core does not run the passes.
-pub trait InferredMarks {
-    /// The mark of a binding, or nothing when none was inferred.
-    fn let_mark(&self, id: LetId) -> Option<Mark>;
-
-    /// The marks of the state of a loop, or nothing when none were inferred.
-    /// A local function has no state, so it has none.
-    fn loop_marks(&self, id: FixId) -> Option<&[Mark]>;
-}
-
-/// What a caller that ran no pass knows: nothing.
-struct NothingInferred;
 
 /// The module a definition of another module is written behind (`lang.md`
 /// 2.9). The core knows no module, so the caller says.
@@ -159,13 +138,11 @@ impl WrittenAs for lus_term::ids::IdMap<(InBranch, TermId), TermId> {
     }
 }
 
-/// What a caller hands the printer beyond the term: the marks a pass
-/// inferred, the module each definition is written behind, and the terms
-/// written in the place of others.
+/// What a caller hands the printer beyond the term: the module each
+/// definition is written behind, and the terms written in the place of
+/// others.
 #[derive(Clone, Copy)]
 pub struct Hooks<'a> {
-    /// The marks of the binders the term carries no mark on.
-    pub marks: &'a dyn InferredMarks,
     /// The module path of a definition of another module.
     pub modules: &'a dyn ModulePaths,
     /// The term written in the place of another.
@@ -180,33 +157,9 @@ impl Hooks<'static> {
     /// Constant time: it holds two references to tables with no entry.
     pub fn none() -> Self {
         Hooks {
-            marks: &NothingInferred,
             modules: &NoModules,
             written_as: &AsWritten,
         }
-    }
-}
-
-impl InferredMarks for NothingInferred {
-    fn let_mark(&self, _id: LetId) -> Option<Mark> {
-        None
-    }
-
-    fn loop_marks(&self, _id: FixId) -> Option<&[Mark]> {
-        None
-    }
-}
-
-/// How an inferred mark is written. The erased one is written `ghost` here and
-/// nowhere else: on a binder of a signature it is written by leaving it out
-/// (`lang.md` 1.1), but a reader of a dump has to tell it from a mark that no
-/// pass inferred.
-fn inferred_text(mark: Mark) -> &'static str {
-    match mark {
-        Mark::Erased => "ghost",
-        Mark::One => "linear",
-        Mark::Many => "free",
-        Mark::Tracked => "tracked",
     }
 }
 
@@ -289,39 +242,7 @@ pub fn print_open_term(
     term: TermId,
     options: PrintOptions,
 ) -> String {
-    print_open_term_with_marks(
-        store,
-        signature,
-        names,
-        scope,
-        term,
-        options,
-        &NothingInferred,
-    )
-}
-
-/// The same, showing what a pass inferred on the binders that carry no mark.
-/// This is what `lus dump core` writes once the passes have run.
-///
-/// # Cost
-///
-/// The same as [`print_open_term`]: one [`PrintScope::new`] over `scope` and one
-/// walk of the term.
-pub fn print_open_term_with_marks(
-    store: &TermStore,
-    signature: &Signature,
-    names: &dyn Fn(Name) -> String,
-    scope: &[Name],
-    term: TermId,
-    options: PrintOptions,
-    marks: &dyn InferredMarks,
-) -> String {
-    let hooks = Hooks {
-        marks,
-        modules: &NoModules,
-        written_as: &AsWritten,
-    };
-    print_open_term_hooked(store, signature, names, scope, term, options, hooks)
+    print_open_term_hooked(store, signature, names, scope, term, options, Hooks::none())
 }
 
 /// The same, with everything the caller hands over in `hooks`.
@@ -652,18 +573,10 @@ struct Slot {
 
 impl Slot {
     fn of(binder: &Binder) -> Slot {
-        // A binder made with `Binder::new` takes its role from `implicit`,
-        // so the two agree; the flag is read too so that an implicit binder
-        // is left out whatever made it.
-        let role = if binder.implicit && binder.role == Role::Positional {
-            Role::Implicit
-        } else {
-            binder.role
-        };
         Slot {
-            role,
+            role: binder.role,
             name: binder.name,
-            default: binder.default,
+            default: binder.default.given(),
             is_type: false,
             number: false,
         }
@@ -702,8 +615,6 @@ struct Printer<'a> {
     signature: &'a Signature,
     names: &'a dyn Fn(Name) -> String,
     options: PrintOptions,
-    /// What a pass inferred for the binders the term carries no mark on.
-    marks: &'a dyn InferredMarks,
     /// The module path a definition of another module is written behind.
     modules: &'a dyn ModulePaths,
     /// The term written in the place of another.
@@ -748,7 +659,6 @@ impl<'a> Printer<'a> {
             signature,
             names,
             options,
-            marks: hooks.marks,
             modules: hooks.modules,
             written_as: hooks.written_as,
             branch: None,
@@ -766,7 +676,6 @@ impl<'a> Printer<'a> {
             signature: self.signature,
             names: self.names,
             options,
-            marks: self.marks,
             modules: self.modules,
             written_as: self.written_as,
             branch: self.branch,
@@ -1893,7 +1802,9 @@ impl<'a> Printer<'a> {
         self.out.push('(');
         let mut written = 0;
         for (position, field) in self.store.terms(fields).to_vec().into_iter().enumerate() {
-            let implicit = binders.get(position).is_some_and(|binder| binder.implicit);
+            let implicit = binders
+                .get(position)
+                .is_some_and(|binder| binder.is_implicit());
             if implicit && !self.options.implicits {
                 continue;
             }
@@ -1930,14 +1841,7 @@ impl<'a> Printer<'a> {
         self.out.push_str("{ ");
         let text = self.fresh(data.name);
         let _ = write!(self.out, "{text}: ");
-        // A mark the usage pass inferred stands where the source writes one,
-        // in front of the type (`lang.md` 1.2).
-        match self.marks.let_mark(id) {
-            Some(mark) => {
-                let _ = write!(self.out, "{} ", inferred_text(mark));
-            }
-            None => self.out.push_str(written_text(data.written)),
-        }
+        self.out.push_str(written_text(data.written));
         self.term(data.ty, Place::Top, depth);
         self.out.push_str(" = ");
         self.term(data.value, Place::Top, depth);
@@ -2148,7 +2052,7 @@ impl<'a> Printer<'a> {
         // The explicit fields come in order, and the implicit ones by name
         // after them, which is how `lang.md` 2.6 writes `le_step(rest, k: k)`.
         // A tuple pattern has no declared binders, so every name is explicit.
-        let implicit_at = |position: usize| fields.get(position).is_some_and(|b| b.implicit);
+        let implicit_at = |position: usize| fields.get(position).is_some_and(|b| b.is_implicit());
         let explicit = (0..count).filter(|position| !implicit_at(*position));
         let implicit = (0..count).filter(|position| implicit_at(*position));
         self.out.push('(');
@@ -2183,13 +2087,7 @@ impl<'a> Printer<'a> {
         // written aside first: the self name is only known once they are in
         // scope, because a binder of that name hides it.
         let around = std::mem::take(&mut self.out);
-        // The state of a loop carries no mark in the source either, so the
-        // marks the usage pass inferred stand on its binders.
-        let state: Vec<Mark> = match self.marks.loop_marks(id) {
-            Some(marks) => marks.to_vec(),
-            None => Vec::new(),
-        };
-        let bound = self.telescope_marked(data.telescope, "", depth, &state);
+        let bound = self.telescope(data.telescope, "", depth);
         self.out.push_str(" -> ");
         self.term(data.result, Place::Top, depth);
         if data.unfold == Unfold::Opaque {
@@ -2211,18 +2109,6 @@ impl<'a> Printer<'a> {
     /// Writes `prefix` and then `(binder, binder, ...)`, leaving every binder
     /// in scope. The caller unbinds as many as this returns.
     fn telescope(&mut self, id: TelescopeId, prefix: &str, depth: u32) -> usize {
-        self.telescope_marked(id, prefix, depth, &[])
-    }
-
-    /// The same, with a mark for each binder that a pass inferred. A binder
-    /// past the end of `inferred` keeps the mark the term carries.
-    fn telescope_marked(
-        &mut self,
-        id: TelescopeId,
-        prefix: &str,
-        depth: u32,
-        inferred: &[Mark],
-    ) -> usize {
         let binders = self.store.telescope(id).unwrap_or(&[]).to_vec();
         self.out.push_str(prefix);
         self.out.push('(');
@@ -2230,31 +2116,25 @@ impl<'a> Printer<'a> {
             if position > 0 {
                 self.out.push_str(", ");
             }
-            self.binder(*binder, depth, inferred.get(position).copied());
+            self.binder(*binder, depth);
         }
         self.out.push(')');
         binders.len()
     }
 
     /// One binder, `name: linear T`. Its type is under the binders before it, so
-    /// it is written before the name is pushed. `inferred` is the mark a pass
-    /// found for a binder the source writes none on.
-    fn binder(&mut self, binder: Binder, depth: u32, inferred: Option<Mark>) {
+    /// it is written before the name is pushed.
+    fn binder(&mut self, binder: Binder, depth: u32) {
         let text = self.fresh(binder.name);
         let _ = write!(self.out, "{text}: ");
         // The prefixes stand at the head of the type, as the source writes
         // them (`lang.md` 1.2).
-        match inferred {
-            Some(mark) => {
-                let _ = write!(self.out, "{} ", inferred_text(mark));
-            }
-            None => self.out.push_str(written_text(binder.written)),
-        }
+        self.out.push_str(written_text(binder.written));
         if binder.key {
             self.out.push_str("constant ");
         }
         self.term(binder.ty, Place::Top, depth);
-        if let Some(default) = binder.default {
+        if let Some(default) = binder.default.given() {
             self.out.push_str(" = ");
             self.term(default, Place::Top, depth);
         }
