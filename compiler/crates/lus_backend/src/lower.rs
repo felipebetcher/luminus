@@ -132,7 +132,12 @@ pub fn lower_entries_laid(
     entries: Entries<'_>,
     target: Target,
 ) -> Result<(Program, Vec<DataId>, Laid), Vec<LowerError>> {
+    // A some-type with no mark of its own is told by the name of its value,
+    // as the kernel that checked the program told it (`lang.md` 2.3).
+    let self_name = signature.some_value();
+    let some_value = move |name: Name| Some(name) == self_name;
     let mut judge = Judge::new(store, signature, info);
+    judge.some_value = &some_value;
     unchecked(&judge, checked)?;
     unkinded(&judge, info)?;
     let lowered = lower_program(&mut judge, info, names, global_name, entries, target)?;
