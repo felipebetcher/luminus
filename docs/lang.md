@@ -6654,8 +6654,12 @@ the first of these that holds:
    decided, so this is a hole like any other. A candidate whose decrease a
    limit of the checker kept from being decided is not ruled out (section
    3.1): where no candidate goes down and one stopped at a limit, the error
-   is the LUS9002 of that one. It is tried for one function or one loop: a cycle of two or more forward-declared functions that no
-   parameter proves writes its fuel.
+   is the LUS9002 of that one. In a cycle of forward-declared functions that
+   no parameter proves, each function has its own candidates, and its place
+   in the cycle is one more, a constant; the order gives each function one
+   of its candidates at each place, and goes down at every call inside the
+   cycle, the callee's measures at the arguments against the caller's. A
+   cycle with no such order writes its fuel (LUS5001).
 3. **Error.** "Cannot prove that it ends" (LUS5005): what was tried, the
    counterexample of the best candidate, and the two ways out, a written
    `fuel` or `unbounded` on a loop. With `self(lower = mid, upper)` in
@@ -6708,7 +6712,11 @@ is one measure over nested pairs, `(first = m1, second = (first = m2, ...))`,
 with the order `Lexicographic` at each pair (section 2.8), so a measure that
 stays is a `Natural`; its first fuel is `lexicographic_accessible` of the first
 fuels of `m1` and of the rest, with `natural_first_pairs_are_accessible` for the rest
-when it is an order itself, and each `_` owes a `Lexicographic`. The body takes the fuel apart
+when it is an order itself, and each `_` owes a `Lexicographic`. In a cycle,
+the function with the fuel of each member is a definition the checker makes,
+`name#fuel`, with the member's parameters and the fuel; the members call one
+another's with `fuel.below(_)`, and each member is the call of its own at the
+first fuel. The body takes the fuel apart
 before it runs, `.Accessible(below) = fuel;`, and `fuel.below` reads that `below`:
 a call of the function computes only when its fuel is a constructor, as a
 `match` does (section 2.8). A `function` whose measure the
@@ -7101,7 +7109,9 @@ argument of an instance binder is the very instance binder of the caller, or
 it mentions none, or it grows from each it mentions; a binder that grows from
 another may not reach it again through the calls of the cycle (LUS6004).
 `f(n = n + 1)`, `f(T = Pair(T))` and `f(n = constant { n / 2 })` are refused,
-and `f(A = B, B = A)`, `f(n = 3)` and `f(a = a, b = a + 1)` are not. A
+and `f(A = B, B = A)`, `f(n = 3)` and `f(a = a, b = a + 1)` are not; `f(n =
+constant n)` is `f(n = n)`. A local function lifted to a definition is that
+definition, and a call of itself is a call of its cycle. A
 variable the body binds counts by what it is bound to: a `let` by its value,
 what a `match` binds by its scrutinee. The calls of the function the checker
 makes of a body whose measure it infers are calls of the cycle. A

@@ -685,7 +685,7 @@ fn type_loc<'r>(ctx: &Ctx<'_, 'r>, id: Option<TypeConId>) -> Loc {
 // ---- what mentions what ------------------------------------------------------
 
 /// For each global of the module, the globals of the module its body mentions.
-fn global_edges<'r>(ctx: &Ctx<'_, 'r>, ids: &[GlobalId]) -> Vec<Vec<usize>> {
+pub(crate) fn global_edges<'r>(ctx: &Ctx<'_, 'r>, ids: &[GlobalId]) -> Vec<Vec<usize>> {
     let places: BTreeMap<u32, usize> = ids
         .iter()
         .enumerate()

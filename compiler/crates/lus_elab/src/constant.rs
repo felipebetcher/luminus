@@ -54,6 +54,21 @@ pub fn settle<'r>(ctx: &mut Ctx<'_, 'r>, table: &mut Table) -> Elab<'r, BTreeSet
     Ok(kept)
 }
 
+/// Runs every `constant` and computes every key noted in a local function
+/// lifted to a definition, where it ends, so that it holds no unknown when
+/// it is made one (`lang.md` 2.15). The closed computations of its body are
+/// not asked: they are of no definition the walk at the end reads.
+pub fn settle_local<'r>(ctx: &mut Ctx<'_, 'r>) -> Elab<'r, ()> {
+    let mut table = Table::new();
+    for site in ctx.take_const_sites() {
+        let was = ctx.enter_scope(site.scope.clone());
+        let outcome = settle_one(ctx, &mut table, &site);
+        ctx.enter_scope(was);
+        outcome?;
+    }
+    check_keys(ctx)
+}
+
 /// A `constant` whose term is closed and holds no unknown, computed where it
 /// stands. Its value is the one the end of the definition would give, and
 /// what reads the `constant` after it knows it there: a read of a cell of an

@@ -984,8 +984,19 @@ pub fn lift_local_function<'r>(
         }
     }
     let first_site = ctx.hole_sites().len();
+    let first_search = ctx.searches_len();
     let allowed = ctx.allow_own_function(id);
-    let made = infer_function(ctx, value, id, SelfAs::Local);
+    // Its `constant`s and keys are settled where it ends, those of the
+    // definition around it at that definition's end. So is the measure the
+    // checker searches for it, which its lifted type and body hold
+    // (`lang.md` 2.14).
+    let (outer_consts, outer_keys) = (ctx.take_const_sites(), ctx.take_key_sites());
+    let made = infer_function(ctx, value, id, SelfAs::Local).and_then(|made| {
+        crate::constant::settle_local(ctx)?;
+        crate::measure_search::run_since(ctx, first_search)?;
+        Ok(made)
+    });
+    ctx.put_back_sites(outer_consts, outer_keys);
     if allowed {
         ctx.forget_own_function(id);
     }

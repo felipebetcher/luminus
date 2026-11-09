@@ -250,16 +250,6 @@ impl CheckInfo {
             None => hasher.u8(0),
             Some(bits) => hasher.u8(bits.saturating_add(1)),
         };
-        // What a caller is refused by: the sets, not where they stand.
-        let held = self.held.get(at).map_or(&[][..], Vec::as_slice);
-        hasher.u64(held.len() as u64);
-        for set in held {
-            hasher.u64(set.binders.len() as u64);
-            for place in &set.binders {
-                hasher.u64(u64::from(*place));
-            }
-            hasher.u8(u8::from(set.matched));
-        }
         if let Some(given) = self.certificates.get(at) {
             let ranks = given.ranks;
             hasher.u32(ranks.may_not_end).u32(ranks.holds_all);
@@ -275,6 +265,16 @@ impl CheckInfo {
             let mut alias = lus_image::Writer::new();
             lus_image::Image::put(&given.alias, &mut alias);
             hasher.sized(&alias.finish().unwrap_or_default());
+        }
+        // What a caller is refused by: the sets, not where they stand.
+        let held = self.held.get(at).map_or(&[][..], Vec::as_slice);
+        hasher.u64(held.len() as u64);
+        for set in held {
+            hasher.u64(set.binders.len() as u64);
+            for place in &set.binders {
+                hasher.u64(u64::from(*place));
+            }
+            hasher.u8(u8::from(set.matched));
         }
         hasher.finish_hash()
     }

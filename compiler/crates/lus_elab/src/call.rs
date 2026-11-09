@@ -226,6 +226,14 @@ fn call<'r>(
     if calls_a_loop(ctx, callee) {
         return loops::call_of_self(ctx, expr, callee, args, expected);
     }
+    // 1c. A call of a member of the cycle of forward declarations whose member
+    // the statement defines, in the runs that find and give its fuel
+    // (`lang.md` 2.14).
+    if let Some(made) = crate::cycle_order::member_call(ctx, expr, callee, &mut |ctx| {
+        call(ctx, expr, callee, args, expected)
+    })? {
+        return Ok(made);
+    }
     let origin = ctx.origin_of_expr(expr);
     // A local function made a definition that takes locals of its scope
     // first: those are given here, and the call reads its own binders
