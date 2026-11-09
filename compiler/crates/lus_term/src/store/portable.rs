@@ -464,16 +464,7 @@ fn map_evidence<F: FnMut(Slot, u32, u32, Option<Outside>) -> Result<u32, CoreErr
     evidence: &mut Evidence,
     f: &mut F,
 ) -> Result<(), CoreError> {
-    match evidence {
-        Evidence::Term(proof) => *proof = TermId::new(f(Slot::Term, proof.index(), 0, None)?),
-        Evidence::Depth(parts) => {
-            for part in parts {
-                map_evidence(part, f)?;
-            }
-        }
-        Evidence::Refuted(_) | Evidence::Splits | Evidence::Objective | Evidence::NoMask => {}
-    }
-    Ok(())
+    evidence.map_terms(&mut |term| Ok(TermId::new(f(Slot::Term, term.index(), 0, None)?)))
 }
 
 fn map_form<F: FnMut(Slot, u32, u32, Option<Outside>) -> Result<u32, CoreError>>(

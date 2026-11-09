@@ -23,7 +23,6 @@ use lus_term::integer::Sign;
 use lus_term::library::Known;
 use lus_term::store::Evidence;
 
-use crate::reading::{Differs, From, Statement};
 use crate::value::few;
 use lus_decide::omega::{Decision, decide};
 use num_bigint::{BigInt, BigUint};
@@ -164,95 +163,6 @@ pub fn check_evidence_at<S: Terms>(
     prove(kernel, &scope, &conclusion, &evidence)
 }
 
-/// `evidence` for a hole of the closed `goal` that read `hypotheses`, with
-/// each certificate in it given the problem the kernel reads where that
-/// certificate is checked: the goal itself, or what a case of a depth owes
-/// (`lang.md` 3.1). The checker writes its own reading beside
-/// each certificate; a test that builds evidence by hand writes this one.
-/// A certificate that came with a problem keeps it, and so does one the
-/// walk does not reach, past a refusal.
-///
-/// # Cost
-///
-/// One [`opened_scope`] and one [`prove`] of the evidence in which no
-/// certificate is run: each certificate costs one [`translate`] of its goal
-/// under every hypothesis. Then [`filled`] walks the evidence once.
-///
-/// # Invariants
-///
-/// Puts `kernel.readings` back as it was, on a refusal as well, which it
-/// ignores.
-pub fn read<S: Terms>(
-    kernel: &mut Kernel<'_, S>,
-    goal: TermId,
-    hypotheses: &[TermId],
-    evidence: Evidence,
-) -> Evidence {
-    let outer = kernel.readings.replace(Vec::new());
-    let walked = opened_scope(
-        kernel,
-        &Context::new(),
-        goal,
-        hypotheses,
-        &[],
-        Origin::CHECKER,
-    )
-    .and_then(|(scope, conclusion)| prove(kernel, &scope, &conclusion, &evidence));
-    let readings = std::mem::replace(&mut kernel.readings, outer).unwrap_or_default();
-    let _ = walked;
-    let mut readings = readings.into_iter();
-    filled(evidence, &mut readings)
-}
-
-/// The problem the kernel reads for each certificate of `global`, in the
-/// order it checks them, where each hole stands: at a hole applied in a
-/// branch, with what the branch refined (`lang.md` 3.1). No certificate is
-/// run. A test that builds a hole by hand for such a place writes this
-/// problem beside its certificate.
-///
-/// # Cost
-///
-/// One [`crate::typing::check_global`]: the whole global is typed again, and
-/// every decided hole in it is read with [`translate`], none run.
-///
-/// # Invariants
-///
-/// Puts `kernel.readings` back as it was. A refusal of typing is dropped, and
-/// what was read before it is given.
-pub fn readings_of<S: Terms>(
-    kernel: &mut Kernel<'_, S>,
-    global: GlobalId,
-) -> Vec<Option<problem::Problem>> {
-    let outer = kernel.readings.replace(Vec::new());
-    let _ = crate::typing::check_global(kernel, global);
-    std::mem::replace(&mut kernel.readings, outer).unwrap_or_default()
-}
-
-/// `evidence` with the problem of each certificate taken from `readings`,
-/// in the order [`prove`] walks them.
-fn filled(
-    evidence: Evidence,
-    readings: &mut impl Iterator<Item = Option<problem::Problem>>,
-) -> Evidence {
-    match evidence {
-        Evidence::Refuted(mut found) => {
-            if let Some(read) = readings.next()
-                && found.problem == problem::Problem::default()
-            {
-                found.problem = read.unwrap_or_default();
-            }
-            Evidence::Refuted(found)
-        }
-        Evidence::Depth(cases) => Evidence::Depth(
-            cases
-                .into_iter()
-                .map(|case| filled(case, readings))
-                .collect(),
-        ),
-        other => other,
-    }
-}
-
 /// The scope a decided hole is checked in, and what its evidence proves:
 /// the goal opened at `arguments` in `cx`, and the types of the hypotheses.
 fn opened_scope<S: Terms>(
@@ -293,40 +203,6 @@ fn opened_scope<S: Terms>(
         at,
     };
     Ok((scope, opened.conclusion))
-}
-
-/// The problem the kernel reads `goal` as in `cx` under `hypotheses`, the
-/// types of the facts in scope there, written as the data a certificate is
-/// found for (`lang.md` 3.1): the unknowns, the facts, the differences and
-/// the guarded facts, numbered as a certificate of a hole of that goal names
-/// them. `None` when the goal is not of the fragment.
-///
-/// # Cost
-///
-/// One [`translate`]: every hypothesis and the goal are read, and the problem
-/// is copied once more by `stated`. Linear in the facts it states, each read at
-/// the cost of its own [`whnf`] and conversion.
-///
-/// # Mirrors
-///
-/// `lus_core::arith::translate::translate`, the problem a goal is read as
-/// under the facts in scope (`lang.md` 3.1). The core can go on from the
-/// reading of the first hypotheses that it kept; this one reads every
-/// hypothesis each time.
-pub fn problem_of<S: Terms>(
-    kernel: &mut Kernel<'_, S>,
-    cx: &Context,
-    goal: &Value,
-    hypotheses: &[Value],
-) -> Result<Option<problem::Problem>, Refusal> {
-    let scope = Scope {
-        depth: cx.depth(),
-        cx: cx.clone(),
-        hypotheses: hypotheses.to_vec(),
-        known: hypotheses.to_vec(),
-        at: Origin::CHECKER,
-    };
-    Ok(translate(kernel, &scope, goal)?.map(|problem| problem.stated()))
 }
 
 /// True when the arithmetic of 3.1 decides `goal` in `cx`, under the facts
@@ -755,6 +631,170 @@ fn is_not<S: Terms>(kernel: &Kernel<'_, S>, value: &Value) -> bool {
     matches!(value.kind(), ValueKind::Global(id, spine, ..) if Some(*id) == not && spine.len() == 1)
 }
 
+/// Checks a certificate of 3.1 against `goal` and `hypotheses`, the
+/// types of the hypotheses a decided term holds and then the parameters of
+/// its goal, in `cx` (`lang.md` 3.1, `compiler.md` 3.5).
+///
+/// Each atom is given its value: a term is evaluated in `cx`, and a made
+/// atom is the call of its rule's head on its arguments. Each source's
+/// reading, with those values put in, converts with what it is read from:
+/// its hypothesis, the binders and the result of its hypothesis of function
+/// type, or the goal. The sources fold into a problem
+/// ([`crate::read_form::fold`]), the `fits` of each made difference is typed
+/// against what the rule reads of it, and the certificate runs on the
+/// problem ([`crate::certificate::check`]). Nothing is read that the
+/// certificate does not name, and nothing is searched.
+///
+/// # Cost
+///
+/// One fold, linear in the readings. One evaluation of each atom and of each
+/// reading, and one conversion for each source, usually of terms that share
+/// their atoms with what they are compared with. One typing of each made
+/// difference's proof. Then one walk of the certificate.
+///
+/// # Called by
+///
+/// [`prove_goal`].
+pub fn refutes_goal<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    goal: &Value,
+    hypotheses: &[Value],
+    found: &lus_term::arith::read::Refutation,
+    at: Origin,
+) -> Result<(), Refusal> {
+    use crate::read_form::{fold, made_head};
+    use lus_term::arith::read::{Atom, Source};
+    let builtins = *kernel.signature.builtins();
+    let Ok(folded) = fold(kernel.store, &builtins, &found.atoms, &found.sources) else {
+        return Err(kernel.refuse(at, Why::Evidence));
+    };
+    let mut values: Vec<Value> = Vec::with_capacity(found.atoms.len());
+    for atom in &found.atoms {
+        let value = match atom {
+            Atom::Term { term, .. } => eval(kernel, cx.env(), *term)?,
+            Atom::Made { rule, args, proof } => {
+                let Some(head) = made_head(&builtins, *rule) else {
+                    return Err(kernel.refuse(at, Why::Evidence));
+                };
+                let before = Env::new().extend(&values);
+                let mut given = Vec::with_capacity(args.len() + 1);
+                for arg in args {
+                    given.push(eval(kernel, &before, *arg)?);
+                }
+                if let Some(proof) = proof {
+                    given.push(eval(kernel, cx.env(), *proof)?);
+                }
+                Value::new(ValueKind::Global(head, few![Elim::App(given.into())], None))
+            }
+            // A product has no term, and no reading names it as a variable.
+            Atom::Product(_) => Value::new(ValueKind::Nat(BigUint::ZERO)),
+        };
+        values.push(value);
+    }
+    let atoms = Env::new().extend(&values);
+    let depth = cx.depth();
+    for source in &found.sources {
+        let holds = match source {
+            Source::Hypothesis { at: number, read } => {
+                let Some(ty) = hypotheses.get(*number as usize).cloned() else {
+                    return Err(kernel.refuse(at, Why::Evidence));
+                };
+                let said = eval(kernel, &atoms, *read)?;
+                crate::conv::conv(kernel, depth, &said, &ty)?
+            }
+            Source::Goal { read } => {
+                let said = eval(kernel, &atoms, *read)?;
+                crate::conv::conv(kernel, depth, &said, goal)?
+            }
+            Source::Guarded {
+                at: number,
+                guards,
+                result,
+            } => {
+                let Some(ty) = hypotheses.get(*number as usize).cloned() else {
+                    return Err(kernel.refuse(at, Why::Evidence));
+                };
+                guarded_says(kernel, depth, &ty, (guards, *result), &atoms, at)?
+            }
+            Source::Defines { .. } => true,
+        };
+        if !holds {
+            return Err(kernel.refuse(at, Why::Evidence));
+        }
+    }
+    // A made difference states that its second argument is at most its
+    // first: its proof says so.
+    let at_most = builtins.global(Known::PreludeNaturalLessOrEqual);
+    for atom in &folded.obligations {
+        let (Some(Atom::Made {
+            args,
+            proof: Some(proof),
+            ..
+        }), Some(value), Some(at_most)) = (
+            found.atoms.get(*atom as usize),
+            values.get(*atom as usize),
+            at_most,
+        ) else {
+            return Err(kernel.refuse(at, Why::Evidence));
+        };
+        let _ = args;
+        let ValueKind::Global(_, spine, ..) = value.kind() else {
+            return Err(kernel.refuse(at, Why::Evidence));
+        };
+        let [Elim::App(given)] = spine.as_slice() else {
+            return Err(kernel.refuse(at, Why::Evidence));
+        };
+        let [a, b, _] = given.as_slice() else {
+            return Err(kernel.refuse(at, Why::Evidence));
+        };
+        let owed = call(at_most, b, a);
+        typing::check(kernel, cx, *proof, &owed)?;
+    }
+    match crate::certificate::check(&folded.problem, &found.certificate) {
+        Ok(()) => Ok(()),
+        Err(crate::certificate::CertificateError::TooDeep { .. }) => {
+            Err(kernel.refuse(at, Why::Limit))
+        }
+        Err(_) => Err(kernel.refuse(at, Why::Evidence)),
+    }
+}
+
+/// Whether the hypothesis type `ty`, at `depth`, is a function type whose
+/// parameters are the `guards` and whose result is `result`, each a reading
+/// over `atoms`.
+fn guarded_says<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    depth: Lvl,
+    ty: &Value,
+    (guards, result): (&[TermId], TermId),
+    atoms: &Env,
+    at: Origin,
+) -> Result<bool, Refusal> {
+    let ty = whnf(kernel, ty)?;
+    let ValueKind::Pi(telescope, closure, _) = ty.kind() else {
+        return Ok(false);
+    };
+    let list = binders(kernel, telescope, at)?;
+    if list.len() != guards.len() {
+        return Ok(false);
+    }
+    let vars = fresh(depth, list.len());
+    for (place, (binder, guard)) in list.iter().zip(guards).enumerate() {
+        let earlier = vars.get(..place).unwrap_or(&[]);
+        let declared = binder_type(kernel, telescope, binder, earlier)?;
+        let said = eval(kernel, atoms, *guard)?;
+        let here = Lvl(depth.0.saturating_add(u32::try_from(place).unwrap_or(u32::MAX)));
+        if !crate::conv::conv(kernel, here, &said, &declared)? {
+            return Ok(false);
+        }
+    }
+    let gives = open(kernel, closure, &vars, at)?;
+    let said = eval(kernel, atoms, result)?;
+    let under = Lvl(depth.0.saturating_add(u32::try_from(list.len()).unwrap_or(u32::MAX)));
+    crate::conv::conv(kernel, under, &said, &gives)
+}
+
 /// Checks that `evidence` proves `goal`.
 fn prove<S: Terms>(
     kernel: &mut Kernel<'_, S>,
@@ -777,27 +817,7 @@ fn prove_goal<S: Terms>(
     let refused = kernel.refuse(scope.at, Why::Evidence);
     match evidence {
         Evidence::Refuted(found) => {
-            let read = translate(kernel, scope, goal)?;
-            if let Some(readings) = kernel.readings.as_mut() {
-                readings.push(read.map(|problem| problem.stated()));
-                return Ok(());
-            }
-            let Some(problem) = read else {
-                return Err(refused);
-            };
-            // The problem is read here from the goal and the hypotheses, and
-            // the certificate runs on that reading alone. The one the
-            // certificate came with is only compared: a reader that numbered
-            // the unknowns apart is told so where the two first differ
-            // (`lang.md` 3.1).
-            if let Some(differs) = problem.differs_from(&found.problem) {
-                return Err(kernel.refuse(scope.at, Why::Reading(differs)));
-            }
-            match refutes(&problem, &found.certificate) {
-                Checked::Refuted => Ok(()),
-                Checked::Wrong | Checked::Unfit => Err(refused),
-                Checked::TooDeep => Err(kernel.refuse(scope.at, Why::Limit)),
-            }
+            refutes_goal(kernel, &scope.cx, goal, &scope.hypotheses, found, scope.at)
         }
         Evidence::Splits => {
             let Some(of) = forms::splits_of(kernel, goal)? else {
@@ -1172,102 +1192,9 @@ struct Problem {
     /// Each means `t != 0`.
     differ: Vec<Lin>,
     guarded: Vec<Guarded>,
-    /// How much of the problem stood after each thing it was read from, in
-    /// the order of the reading: each hypothesis, then the goal. Only a
-    /// problem the kernel read has them.
-    read: Vec<Mark>,
-}
-
-/// How many statements a problem had at one point of its reading.
-#[derive(Clone, Copy, Debug)]
-struct Mark {
-    from: From,
-    facts: usize,
-    differ: usize,
-    guarded: usize,
 }
 
 impl Problem {
-    /// Where this problem, read here, first differs from `stated`, the
-    /// problem a certificate came with (`lang.md` 3.1). The statements are
-    /// compared one list at a time, and the difference named is the one that
-    /// was read first here. Two problems with the same statements differ in
-    /// their unknowns alone.
-    fn differs_from(&self, stated: &problem::Problem) -> Option<Differs> {
-        let differs = |statement: Statement, number: usize, from: From| Differs {
-            statement,
-            number: unknown_number(number),
-            from,
-            stated: stated.unknowns,
-            read: self.unknowns,
-        };
-        let Some(other) = Problem::of(stated) else {
-            return Some(differs(Statement::Written, 0, From::Bounds));
-        };
-        let first = |here: usize, there: usize, same: &dyn Fn(usize) -> bool| {
-            (0..here.max(there)).find(|&at| at >= here || at >= there || !same(at))
-        };
-        let fact = first(self.facts.len(), other.facts.len(), &|at| {
-            self.facts.get(at) == other.facts.get(at)
-                && self.strict.contains(&unknown_number(at))
-                    == other.strict.contains(&unknown_number(at))
-        });
-        let differ = first(self.differ.len(), other.differ.len(), &|at| {
-            self.differ.get(at) == other.differ.get(at)
-        });
-        let guarded = first(self.guarded.len(), other.guarded.len(), &|at| {
-            self.guarded.get(at) == other.guarded.get(at)
-        });
-        let found = [
-            fact.map(|at| (self.step_of(at, |mark| mark.facts), Statement::Fact, at)),
-            differ.map(|at| {
-                (
-                    self.step_of(at, |mark| mark.differ),
-                    Statement::Difference,
-                    at,
-                )
-            }),
-            guarded.map(|at| {
-                (
-                    self.step_of(at, |mark| mark.guarded),
-                    Statement::Guarded,
-                    at,
-                )
-            }),
-        ];
-        if let Some((step, statement, at)) = found.into_iter().flatten().min_by_key(|found| found.0)
-        {
-            let from = self.read.get(step).map_or(From::Bounds, |mark| mark.from);
-            return Some(differs(statement, at, from));
-        }
-        if self.unknowns != other.unknowns {
-            let at = self.unknowns.min(other.unknowns);
-            return Some(differs(Statement::Unknown, at as usize, From::Bounds));
-        }
-        let sort = (0..self.unknowns)
-            .find(|unknown| self.rational.contains(unknown) != other.rational.contains(unknown));
-        sort.map(|unknown| differs(Statement::Unknown, unknown as usize, From::Bounds))
-    }
-
-    /// Which step of the reading stated the statement `at` of one list:
-    /// the first whose mark is past it. A statement no step stated is past
-    /// every one, where the bounds are.
-    fn step_of(&self, at: usize, count: impl Fn(&Mark) -> usize) -> usize {
-        self.read
-            .iter()
-            .position(|mark| count(mark) > at)
-            .unwrap_or(self.read.len())
-    }
-
-    fn mark(&mut self, from: From) {
-        self.read.push(Mark {
-            from,
-            facts: self.facts.len(),
-            differ: self.differ.len(),
-            guarded: self.guarded.len(),
-        });
-    }
-
     /// A problem `lus_core` states, read as data: every term in normal form
     /// over the unknowns the problem has, or `None`.
     fn of(stated: &problem::Problem) -> Option<Problem> {
@@ -1289,7 +1216,6 @@ impl Problem {
             strict: stated.strict.clone(),
             differ: read(&stated.differ)?,
             guarded,
-            read: Vec::new(),
         })
     }
 
@@ -1585,14 +1511,13 @@ fn translate<S: Terms>(
         depth: scope.depth,
         cx: scope.cx.clone(),
     };
-    for (number, hypothesis) in scope.hypotheses.iter().enumerate() {
+    for hypothesis in &scope.hypotheses {
         match proposition(kernel, hypothesis)? {
             Some(prop) => work.state(kernel, &prop)?,
             // A function type from an order to a fact form is a guarded
             // fact (`lang.md` 3.1).
             None => work.guarded_by(kernel, hypothesis)?,
         }
-        work.problem.mark(From::Hypothesis(unknown_number(number)));
     }
     if let Some(premise) = premise(kernel, goal)? {
         // `Not(P)` is a function type from `P` to `Empty`: `P` is a
@@ -1607,7 +1532,6 @@ fn translate<S: Terms>(
         };
         work.state(kernel, &Prop::Not(Box::new(prop)))?;
     }
-    work.problem.mark(From::Goal);
     // Unknowns are numbered as they are met, so their order is the order
     // they were met. The bound at a width that is not closed reads a term
     // that may be a new unknown, numbered after them, which has no bound.

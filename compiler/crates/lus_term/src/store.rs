@@ -25,8 +25,6 @@ use std::sync::{Arc, Mutex, PoisonError};
 use hashbrown::HashTable;
 use num_bigint::BigUint;
 
-use crate::arith::certificate::Certificate;
-use crate::arith::problem::Problem;
 use crate::count;
 use crate::ids::{CertificateId, DecidedId, FixId, FormId, LetId, MatchId, Name, NatId, Origin};
 use crate::ids::{IdMap, IdSet, StrId, TelescopeId, TermId};
@@ -45,8 +43,8 @@ use crate::term::{
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Evidence {
     /// A goal of linear arithmetic, refuted with a certificate, with the
-    /// problem the certificate was found for (`lang.md` 3.1, "The reading
-    /// is compared"). The checker writes this one.
+    /// atoms and the sources of the facts it reads (`lang.md` 3.1). The
+    /// checker writes this one.
     Refuted(Box<Refutation>),
     /// A `Splits` goal, decided by reading the type (`lang.md` 3.7). It
     /// leaves nothing.
@@ -74,20 +72,47 @@ pub enum Evidence {
     Term(TermId),
 }
 
-/// A certificate with the problem it refutes, as the one who found it read
-/// that problem from the goal and the hypotheses (`lang.md` 3.1).
-///
-/// The problem proves nothing. Whoever checks the certificate reads the
-/// problem again from the goal and the hypotheses, runs the certificate on
-/// its own reading, and compares that reading with this one: two readers
-/// that number the unknowns apart are told so at the first statement that
-/// differs.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct Refutation {
-    /// The problem as it was read where the certificate was found.
-    pub problem: Problem,
-    /// The steps that refute it.
-    pub certificate: Certificate,
+pub use crate::arith::read::Refutation;
+
+impl Evidence {
+    /// Puts each term the evidence holds through `map`, in place: the proof
+    /// of a term, and every term a certificate holds, the readings over its
+    /// atoms included, at any depth.
+    ///
+    /// # Cost
+    ///
+    /// One call of `map` for each term held, in the order the evidence
+    /// holds them, and a walk of the nested cases on a stack of its own.
+    pub fn map_terms<E>(
+        &mut self,
+        map: &mut impl FnMut(TermId) -> Result<TermId, E>,
+    ) -> Result<(), E> {
+        let mut todo: Vec<&mut Evidence> = vec![self];
+        while let Some(evidence) = todo.pop() {
+            match evidence {
+                Evidence::Term(proof) => *proof = map(*proof)?,
+                Evidence::Depth(parts) => todo.extend(parts.iter_mut()),
+                Evidence::Refuted(found) => {
+                    found.map_terms(map)?;
+                    found.map_readings(map)?;
+                }
+                Evidence::Splits | Evidence::Objective | Evidence::NoMask => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Each term the evidence holds, in the order [`Evidence::map_terms`]
+    /// meets them.
+    pub fn terms(&self) -> Vec<TermId> {
+        let mut found = Vec::new();
+        let mut copy = self.clone();
+        let _ = copy.map_terms(&mut |term| {
+            found.push(term);
+            Ok::<TermId, ()>(term)
+        });
+        found
+    }
 }
 
 /// A point in the history of a [`TermStore`], which the store can be taken
@@ -1445,14 +1470,7 @@ impl TermStore {
             .into_iter()
             .collect();
         while let Some(found) = evidence.pop() {
-            match found {
-                Evidence::Term(term) => todo.push(*term),
-                Evidence::Depth(parts) => evidence.extend(parts.iter()),
-                Evidence::Refuted(_)
-                | Evidence::Splits
-                | Evidence::Objective
-                | Evidence::NoMask => {}
-            }
+            todo.extend(found.terms());
         }
     }
 
@@ -2225,10 +2243,6 @@ fn slice<T>(side: &[T], range: Range<T>) -> &[T] {
 }
 
 lus_image::image_enum!(Evidence { 0 = Refuted(a0), 1 = Splits, 2 = Objective, 3 = NoMask, 4 = Depth(a0), 5 = Term(a0) });
-lus_image::image_struct!(Refutation {
-    problem,
-    certificate
-});
 
 #[cfg(test)]
 mod tests {

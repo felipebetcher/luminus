@@ -1387,7 +1387,8 @@ impl<'r> Run<'_, '_, 'r> {
             && let Some(close) = self.scope.close.as_mut()
         {
             let evidence = Evidence::Refuted(Box::new(Refutation {
-                problem: translated.problem.clone(),
+                atoms: Vec::new(),
+                sources: Vec::new(),
                 certificate,
             }));
             return Ok(Some(close(
@@ -1405,7 +1406,8 @@ impl<'r> Run<'_, '_, 'r> {
             goal,
             &terms,
             Evidence::Refuted(Box::new(Refutation {
-                problem: translated.problem.clone(),
+                atoms: Vec::new(),
+                sources: Vec::new(),
                 certificate,
             })),
         )?))

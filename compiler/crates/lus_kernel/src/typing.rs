@@ -2999,11 +2999,9 @@ fn app_type<S: Terms>(
     if let Some(id) = hole {
         let at = place(kernel, fun);
         // A certificate is checked once over the binders of its goal; one
-        // that holds only with what the site refined is read there. What
-        // `readings_of` collects is the reading at the site.
+        // that holds only with what the site refined is read there.
         crate::bound::as_they_are(kernel, |kernel| {
-            let once = kernel.readings.is_none()
-                && arith::is_certificate(kernel, id)
+            let once = arith::is_certificate(kernel, id)
                 && arith::check_once(kernel, id, at).is_ok();
             match once {
                 true => Ok(()),
@@ -4267,7 +4265,7 @@ pub(crate) struct Scopes {
     /// read instead of run, and the `match`es checked against a sort. The
     /// tree holds what was found under these, and is emptied when one of
     /// them changes.
-    under: Option<(GlobalId, bool, bool, BTreeMap<MatchId, SortClass>)>,
+    under: Option<(GlobalId, bool, BTreeMap<MatchId, SortClass>)>,
     /// The node under each node and one more binder.
     children: FxMap<(usize, Binder), usize>,
     /// The context of each node, the root first.
@@ -4277,10 +4275,9 @@ pub(crate) struct Scopes {
 impl Scopes {
     /// True when the tree holds what was found under the state of `kernel`.
     fn holds<S: Terms>(&self, kernel: &Kernel<'_, S>) -> bool {
-        matches!(&self.under, Some((global, in_evidence, reading, sorts))
+        matches!(&self.under, Some((global, in_evidence, sorts))
             if *global == kernel.global
                 && *in_evidence == (kernel.in_evidence > 0)
-                && *reading == kernel.readings.is_some()
                 && *sorts == kernel.sorts_asked)
     }
 
@@ -4315,7 +4312,6 @@ fn open_scope<S: Terms>(
         let under = (
             kernel.global,
             kernel.in_evidence > 0,
-            kernel.readings.is_some(),
             kernel.sorts_asked.clone(),
         );
         kernel.scopes = Scopes {
