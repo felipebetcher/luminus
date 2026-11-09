@@ -7285,18 +7285,17 @@ what it reads and nothing else of the scope.
   h` in the term, so whoever checks it reads `P` as the checker did and not
   the type `v` alone has. A hole whose goal and hypotheses mention no local
   is the term alone, applied to nothing.
-- **Who checks it** reads a certificate of 3.1 once, over the binders of
-  the goal, the type of each hypothesis under the same binders, and the
-  certificate against those. It finds the goal a type once too, over its
-  own binders; a goal that is a type only with what the site refined is
-  found so at the site. The term is closed, so wherever it stands
-  applied, to the locals of its site or to what a substitution made of
-  them, as in the type of a call, it proves its goal at those arguments. A
-  certificate that holds only with what a branch around the site refined is
-  read at the arguments, with the definitions of the site, and so is every
-  other evidence: a judgment read off the goal (3.3, 3.5 to 3.8, `Full`) is
-  decided again where it stands. Nothing else of the scope is read, and a
-  term that holds more than its evidence reads is checked the same way. The checker holds more in one case: when
+- **Who checks it** checks it once, over the binders of its goal: it finds
+  the goal a type there, reads the type of each hypothesis under the same
+  binders, and checks the evidence against those, a certificate of 3.1 and
+  a judgment read off the goal (3.3, 3.5 to 3.8, `Full`) alike. The term is
+  closed, so wherever it stands applied, to the locals of its site or to
+  what a substitution made of them, as in the type of a call, it proves its
+  goal at those arguments. Evidence that holds only with what the site
+  defines, a local bound to the value of a statement before it, is read at
+  the arguments, with the definitions of the site. Nothing else of the
+  scope is read, and a term that holds more than its evidence reads is
+  checked the same way. The checker holds more in one case: when
   the second reading passes the budget of the compiler, the term keeps the
   first certificate with every hypothesis it was read from.
 

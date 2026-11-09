@@ -22,6 +22,7 @@ use lus_term::ids::{DecidedId, GlobalId, Lvl, Origin, TermId};
 use lus_term::integer::Sign;
 use lus_term::library::Known;
 use lus_term::store::Evidence;
+use lus_term::term::{PiClass, Term};
 
 use crate::reading::{Differs, From, Statement};
 use crate::value::few;
@@ -75,7 +76,7 @@ pub fn check_evidence<S: Terms>(
 ///
 /// # Called by
 ///
-/// `crate::typing::decided_type`, `crate::typing::app_type`.
+/// `crate::typing::decided_type`.
 pub fn check_once<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     id: DecidedId,
@@ -88,31 +89,14 @@ pub fn check_once<S: Terms>(
     {
         return Ok(());
     }
+    // What `readings_of` collects is read, not checked, and is not kept.
+    if kernel.readings.is_some() {
+        return check_evidence(kernel, id, at);
+    }
     let (checked, reads) = lus_term::read_set::capture(|| check_evidence(kernel, id, at));
     checked?;
     kernel.decided.insert(id, reads);
     Ok(())
-}
-
-/// Whether the evidence of the decided hole `id` is a certificate of 3.1,
-/// which is checked once over the binders of its goal ([`check_once`]). A
-/// judgment read off the goal, of a type or of a value in hand, is decided
-/// again where the hole stands, at its arguments (`lang.md` 3).
-///
-/// # Cost
-///
-/// Constant: three lookups in the store.
-///
-/// # Called by
-///
-/// `crate::typing::app_type`.
-pub fn is_certificate<S: Terms>(kernel: &Kernel<'_, S>, id: DecidedId) -> bool {
-    let store = kernel.store;
-    store
-        .decided(id)
-        .and_then(|data| data.certificate)
-        .and_then(|certificate| store.evidence(certificate))
-        .is_some_and(|evidence| matches!(evidence, Evidence::Refuted(_)))
 }
 
 /// Checks the evidence of the decided hole `id` where it stands: applied to
@@ -263,8 +247,16 @@ fn opened_scope<S: Terms>(
     args: &[Value],
     at: Origin,
 ) -> Result<(Scope, Value), Refusal> {
+    // The goal of a hole that stands over locals is the `Pi` of its scope,
+    // written `Computed`, as `typing::goal_is_type` reads it: its first
+    // binders are the locals whatever the goal they stand over.
+    let scoped = !args.is_empty()
+        || matches!(
+            kernel.store.term(goal),
+            Some(Term::Pi(_, _, PiClass::Computed))
+        );
     let goal = eval(kernel, &Env::new(), goal)?;
-    let opened = open_goal(kernel, cx, &goal, args, at)?;
+    let opened = open_goal(kernel, cx, &goal, (scoped, args), at)?;
     // The hypotheses are terms under the locals of the site alone. Values
     // name variables by level, so a type read under those locals stands as
     // it is under the parameters opened after them: that is the weakening
@@ -513,7 +505,7 @@ fn open_goal<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     site: &Context,
     goal: &Value,
-    args: &[Value],
+    (scoped, args): (bool, &[Value]),
     at: Origin,
 ) -> Result<Opened, Refusal> {
     let mut inner = site.erased();
@@ -524,7 +516,9 @@ fn open_goal<S: Terms>(
     let mut given = Some(args).filter(|args| !args.is_empty());
     let orders = orders(kernel);
     loop {
-        if given.is_none() && is_not(kernel, &conclusion) {
+        // The scope of the hole is opened first, whatever it stands over.
+        let scope = scoped && locals.is_none();
+        if !scope && is_not(kernel, &conclusion) {
             break;
         }
         // An order of `Natural`, of `Integer` or of `Part` is a function with
@@ -538,7 +532,7 @@ fn open_goal<S: Terms>(
             conclusion = normal;
             break;
         };
-        if given.is_none() && negation(kernel, &normal)?.is_some() {
+        if !scope && negation(kernel, &normal)?.is_some() {
             conclusion = normal;
             break;
         }

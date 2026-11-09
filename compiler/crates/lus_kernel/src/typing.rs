@@ -2998,16 +2998,18 @@ fn app_type<S: Terms>(
     }
     if let Some(id) = hole {
         let at = place(kernel, fun);
-        // A certificate is checked once over the binders of its goal; one
-        // that holds only with what the site refined is read there. What
-        // `readings_of` collects is the reading at the site.
         crate::bound::as_they_are(kernel, |kernel| {
-            let once = kernel.readings.is_none()
-                && arith::is_certificate(kernel, id)
-                && arith::check_once(kernel, id, at).is_ok();
-            match once {
-                true => Ok(()),
-                false => arith::check_evidence_at(kernel, cx, id, &values, at),
+            // Every evidence is checked once, over the binders of its goal.
+            // Evidence that holds only with what the site defines, a local
+            // bound to the value of a statement before it, is read there:
+            // the checker does not yet close a hole over those definitions.
+            // What `readings_of` collects is the reading at the site.
+            if kernel.readings.is_some() {
+                return arith::check_evidence_at(kernel, cx, id, &values, at);
+            }
+            match arith::check_once(kernel, id, at) {
+                Err(_) => arith::check_evidence_at(kernel, cx, id, &values, at),
+                checked => checked,
             }
         })?;
     }
