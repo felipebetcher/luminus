@@ -121,7 +121,7 @@ use super::erase::{
 use super::externs::{ExternArg, ExternCall, Externs};
 use super::facts::{FactsOf, LeafFact, Sized, facts_of, power_of_two, total};
 use super::instance::{Instances, main_of};
-use super::judge::{Context, Elim, Env, Judge, Judged, Telescope, Value, ValueKind};
+use super::judge::{Closure, Context, Elim, Env, Judge, Judged, Telescope, Value, ValueKind};
 use super::leaves::{LeafError, Leaves};
 use super::names::rewrite;
 use super::types::{children, free_levels};
@@ -151,6 +151,7 @@ impl Reads for Judge<'_> {
 }
 
 mod constant;
+mod lambda;
 pub(super) mod memory;
 mod vector;
 
@@ -275,6 +276,7 @@ fn lower_walk<'r>(
         values: Vec::new(),
         consts: BTreeSet::new(),
         closed_lambdas: BTreeMap::new(),
+        lambda_owners: None,
         sized: Vec::new(),
         roles: Roles::new(),
         target,
@@ -1229,8 +1231,12 @@ struct Lowering<'a, 'r> {
     consts: BTreeSet<u32>,
     /// The functions of lambdas that stand under no variable, as in the
     /// value of a top-level definition: one function for each, whoever
-    /// mentions it.
+    /// mentions it. A lambda written is found by its term, and a lambda a
+    /// value holds closed over nothing by its body.
     closed_lambdas: BTreeMap<TermId, Closed>,
+    /// The definition each lambda is written in, by its body, once a value
+    /// holds a lambda closed over a binder.
+    lambda_owners: Option<lambda::Owners>,
     /// The `dereferenceable` facts of every function, which wait for the
     /// target.
     sized: Vec<Sized>,
@@ -1554,8 +1560,6 @@ impl<'a, 'r> Lowering<'a, 'r> {
         rec: u32,
     ) -> Result<Closed, LowerError> {
         let origin = self.origin(term);
-        let len = self.scope.len();
-        let depth = self.scope.depth();
         let (telescope, body_term, fix, ty) = match self.cx.store().term(term) {
             Some(Term::Lam(telescope, body)) => {
                 let ty = self.type_here(term, origin)?;
@@ -1571,6 +1575,25 @@ impl<'a, 'r> Lowering<'a, 'r> {
             }
             _ => return Err(internal(origin, "a closure that is no function")),
         };
+        self.closed_of(leaves, (telescope, body_term), fix, &ty, origin, rec)
+    }
+
+    /// The function of a lambda or of a local function, from the binders
+    /// and the body it is written with and its type, the name and the type
+    /// of `self` given for a local function. The body is lowered at the
+    /// depth of the scope: it mentions only the variables below it, or none
+    /// when it is closed.
+    fn closed_of(
+        &mut self,
+        leaves: &mut Leaves,
+        (telescope, body_term): (lus_term::ids::TelescopeId, TermId),
+        fix: Option<(Value, Name)>,
+        ty: &Value,
+        origin: Origin,
+        rec: u32,
+    ) -> Result<Closed, LowerError> {
+        let len = self.scope.len();
+        let depth = self.scope.depth();
         let ValueKind::Pi(pi, closure, _) = ty.kind() else {
             return Err(internal(
                 origin,
@@ -4386,6 +4409,17 @@ impl<'a, 'r> Lowering<'a, 'r> {
                     return self.finish_value(w, tail, Vec::new(), origin);
                 }
                 self.call_extern(w, global, Args::Values(&args), origin, tail, rec)
+            }
+            // A lambda is a function: its address, one code leaf (`lang.md`
+            // 5), lowered under the binders around it where it is written.
+            ValueKind::Lam(telescope, Closure::Term { env, term: body })
+                if telescope.rest.is_none() && telescope.made.is_none() =>
+            {
+                let (binders, body, env) = (telescope.id, *body, env.clone());
+                let closed =
+                    self.lambda_of_value(w.leaves, (binders, body), &env, &ty, origin, rec)?;
+                let leaves = w.one(Op::ConstCode(closed.address), origin)?;
+                self.finish_value(w, tail, leaves, origin)
             }
             _ => Err(internal(origin, "a closed value that is no value form")),
         }
