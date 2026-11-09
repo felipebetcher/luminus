@@ -2206,30 +2206,59 @@ fn cast_fields<'r>(
     if source.len() != target.len() || source.len() != fields.len() {
         return Ok(None);
     }
-    let mut cast = Vec::with_capacity(fields.len());
-    for (place, field) in fields.iter().enumerate() {
-        let from = eval_at(
+    let cast = cast_telescope(
+        cx,
+        (&mine.env, &source),
+        (&theirs.env, &target),
+        eq,
+        fields,
+        depth,
+    )?;
+    Ok(Some(cx.region().run(cast)))
+}
+
+/// Each of `values` cast from the type its binder has in `from`, at the
+/// values before it, to the type its binder has in `to`, at the values
+/// before it cast, along the field of `eq` at its place, named as in `from`
+/// and applied to the values before it (`lang.md` 1.5). It is the walk of a
+/// cast through a telescope that the rows of two tuple types, of two
+/// applications of one `type` and of two function types share.
+///
+/// # Cost
+///
+/// For each value, its two types evaluated, one projection and one
+/// application of `eq`, and one [`cast_of`].
+fn cast_telescope<'r>(
+    cx: &Cx<'r>,
+    (from_env, from): (&Env<'r>, &[lus_term::term::Binder]),
+    (to_env, to): (&Env<'r>, &[lus_term::term::Binder]),
+    eq: Value<'r>,
+    values: &[Value<'r>],
+    depth: u32,
+) -> Result<Vec<Value<'r>>, CoreError> {
+    let mut cast = Vec::with_capacity(values.len());
+    for (place, ((value, mine), theirs)) in values.iter().zip(from).zip(to).enumerate() {
+        let before = values.get(..place).unwrap_or_default();
+        let source = eval_at(
             cx,
-            &mine
-                .env
-                .extend(cx.region(), fields[..place].iter().cloned()),
-            source[place].ty,
+            &from_env.extend(cx.region(), before.iter().cloned()),
+            mine.ty,
             depth,
         )?;
-        let to = eval_at(
+        let target = eval_at(
             cx,
-            &theirs.env.extend(cx.region(), cast.iter().cloned()),
-            target[place].ty,
+            &to_env.extend(cx.region(), cast.iter().cloned()),
+            theirs.ty,
             depth,
         )?;
-        let proof = project_at(cx, eq, count(place), source[place].name, depth)?;
+        let proof = project_at(cx, eq, count(place), mine.name, depth)?;
         let proof = match place {
             0 => proof,
-            _ => apply_at(cx, proof, cx.region().run(fields[..place].to_vec()), depth)?,
+            _ => apply_at(cx, proof, cx.region().run(before.to_vec()), depth)?,
         };
-        cast.push(cast_of(cx, (from, to), proof, *field, depth)?);
+        cast.push(cast_of(cx, (source, target), proof, *value, depth)?);
     }
-    Ok(Some(cx.region().run(cast)))
+    Ok(cast)
 }
 
 /// A constructor cast between two applications of its `type`: the
@@ -2279,27 +2308,14 @@ pub(crate) fn cast_constructor<'r>(
         former_env(cx, *id, *mine_levels).extend(cx.region(), mine[..params].iter().cloned());
     let target =
         former_env(cx, *other, *their_levels).extend(cx.region(), theirs[..params].iter().cloned());
-    let mut cast = Vec::with_capacity(binders.len());
-    for (place, field) in fields.iter().enumerate() {
-        let from = eval_at(
-            cx,
-            &source.extend(cx.region(), fields[..place].iter().cloned()),
-            binders[place].ty,
-            depth,
-        )?;
-        let to = eval_at(
-            cx,
-            &target.extend(cx.region(), cast.iter().cloned()),
-            binders[place].ty,
-            depth,
-        )?;
-        let proof = project_at(cx, of_ctor, count(place), binders[place].name, depth)?;
-        let proof = match place {
-            0 => proof,
-            _ => apply_at(cx, proof, cx.region().run(fields[..place].to_vec()), depth)?,
-        };
-        cast.push(cast_of(cx, (from, to), proof, *field, depth)?);
-    }
+    let cast = cast_telescope(
+        cx,
+        (&source, &binders),
+        (&target, &binders),
+        of_ctor,
+        fields,
+        depth,
+    )?;
     // The indices the constructor fixes at the target's parameters and the
     // cast fields, against the target's own.
     let under = target.extend(cx.region(), cast.iter().cloned());
@@ -2355,29 +2371,15 @@ fn cast_applied<'r>(
     if one != other || source.len() != target.len() || args.len() != source.len() {
         return Ok(None);
     }
-    let mut back = Vec::with_capacity(args.len());
-    for (place, arg) in args.iter().enumerate() {
-        let from = eval_at(
-            cx,
-            &theirs
-                .env
-                .extend(cx.region(), args[..place].iter().cloned()),
-            target[place].ty,
-            depth,
-        )?;
-        let to = eval_at(
-            cx,
-            &mine.env.extend(cx.region(), back.iter().cloned()),
-            source[place].ty,
-            depth,
-        )?;
-        let proof = project_at(cx, cast.eq, count(place), target[place].name, depth)?;
-        let proof = match place {
-            0 => proof,
-            _ => apply_at(cx, proof, cx.region().run(args[..place].to_vec()), depth)?,
-        };
-        back.push(cast_of(cx, (from, to), proof, *arg, depth)?);
-    }
+    // Each argument goes back, from the target's binder to the source's.
+    let back = cast_telescope(
+        cx,
+        (&theirs.env, &target),
+        (&mine.env, &source),
+        cast.eq,
+        args,
+        depth,
+    )?;
     let back = cx.region().run(back);
     let from = close_body(cx, &mine, &back, depth)?;
     let to = close_body(cx, &theirs, args, depth)?;
