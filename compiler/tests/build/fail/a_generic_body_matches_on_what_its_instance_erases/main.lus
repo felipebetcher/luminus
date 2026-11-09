@@ -1,7 +1,7 @@
 // A `T: Type` counts as class `linear` in a generic body, so the body may match
 // on a `Pick(T)`. At `Natural`, of class `ghost`, the `Pick(Natural)` is erased and two
-// constructors fit it: there is no tag to read, and the instance is refused
-// there (lang.md 5).
+// constructors fit it: there is no tag to read, and the call that makes the
+// instance is refused (lang.md 5).
 
 (Host, exit, Exited) = std.effects;
 
@@ -13,13 +13,13 @@ Pick = type (T: Type) {
 };
 
 which = function (T: Type, x: Pick(T), n: u64) -> (value: T, n: u64) {
-    match x {   //~ ERROR LUS6008
+    match x {
         .A(value) { (value, n) }
         .B(value) { (value, n) }
     }
 };
 
 public main = function (host: Host(.Nil)) -> Exited {
-    (n) = which(T = Natural, x = .A(value = 5), n = seed());
+    (n) = which(T = Natural, x = .A(value = 5), n = seed());   //~ ERROR LUS6008
     exit(status = n)
 };

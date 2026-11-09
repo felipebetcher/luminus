@@ -135,7 +135,7 @@ use super::instance::{Instances, main_of};
 use super::leaves::{LeafError, Leaves};
 use super::names::rewrite;
 use super::types::{children, free_levels};
-use super::{Entries, ErasedUse, Exported, Instance, InstanceArg, LowerError, no_layout};
+use super::{Entries, Exported, Instance, InstanceArg, LowerError, no_layout};
 use crate::layout::{Layouts, Target};
 use crate::rir::build::{Body, BuildError};
 use crate::rir::{
@@ -2588,8 +2588,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
         {
             return self.lower(w, form, tail, rec);
         }
-        runtime_position_check(self.cx, &self.scope, term)
-            .map_err(|error| self.erased_at_instance(error, origin))?;
+        runtime_position_check(self.cx, &self.scope, term)?;
         match node {
             Term::Var(ix) => {
                 let leaves = self.var(w, ix, origin)?;
@@ -2962,56 +2961,6 @@ impl<'a, 'r> Lowering<'a, 'r> {
             }
         }
         Ok(keyed)
-    }
-
-    /// The error of a generic body that reads or matches on a binder its
-    /// instance erases, with the definition, the argument of class `ghost` and
-    /// the type parameter it is given to (`lang.md` 5, LUS6008). Any other
-    /// error is given back as it is.
-    fn erased_at_instance(&mut self, error: LowerError, origin: Origin) -> LowerError {
-        self.erased_by_instance(error, origin, false)
-    }
-
-    /// The same, where `matched` says the error came of a `match` on a value
-    /// that holds nothing to read. The checker let such a `match` stand only
-    /// when the rules of `lang.md` 1.3 hold, so a defect there at an
-    /// instance with an argument of class `ghost` is that argument's.
-    fn erased_by_instance(
-        &mut self,
-        error: LowerError,
-        origin: Origin,
-        matched: bool,
-    ) -> LowerError {
-        let used = match &error {
-            LowerError::ErasedBinder { used, .. } => *used,
-            LowerError::Internal { .. } if matched => ErasedUse::Match,
-            _ => return error,
-        };
-        for (place, arg) in self.current_args.iter().enumerate() {
-            let InstanceArg::Type(key) = arg else {
-                continue;
-            };
-            let Some(value) = self.instances.keys().value(*key).cloned() else {
-                continue;
-            };
-            let zero = class_of(self.cx, Locals::closed(), &value)
-                .is_ok_and(|class| class == Class4::Zero);
-            if !zero {
-                continue;
-            }
-            let binder = self
-                .binder_names
-                .get(&count(place).saturating_add(1))
-                .map_or_else(|| "_".to_string(), |name| (self.names)(*name));
-            return LowerError::ErasedAtInstance {
-                origin,
-                definition: self.current,
-                argument: self.instances.keys().text(self.cx, self.names, *key),
-                binder,
-                used,
-            };
-        }
-        error
     }
 
     /// Hands a value back, or sends it to the exit in tail position.
@@ -4782,9 +4731,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
         if self.names_a_constructor(data.scrutinee, origin)? {
             return self.decided_match(w, &data, origin, tail, rec);
         }
-        let erased = erased_scrutinee(self.cx, &self.scope, data.scrutinee);
-        let kind = match_kind(self.cx, self.levels, &mut self.scope, &data)
-            .map_err(|error| self.erased_by_instance(error, origin, erased))?;
+        let kind = match_kind(self.cx, self.levels, &mut self.scope, &data)?;
         match kind {
             MatchKind::Switch => self.switch(w, &data, origin, tail, rec),
             MatchKind::Refuted => {
@@ -5415,8 +5362,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
         tail: Tail,
         rec: u32,
     ) -> Result<Vec<ValueId>, LowerError> {
-        let kind = match_kind(self.cx, self.levels, &mut self.scope, data)
-            .map_err(|error| self.erased_at_instance(error, origin))?;
+        let kind = match_kind(self.cx, self.levels, &mut self.scope, data)?;
         if kind == MatchKind::Switch {
             return self.place_switch(w, data, place, origin, tail, rec);
         }

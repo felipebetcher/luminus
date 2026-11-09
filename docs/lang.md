@@ -14545,14 +14545,17 @@ definition and every tracked function. After that:
   `exit` ended the process with its status;
 - a generic definition is compiled once per instance, and at an instance a
   binder has the presence its class gives there: one whose type is of class
-  `ghost` or `tracked` once the instance is known is erased there. A body that
-  matches on, reads or stores a binder whose type is of class `ghost` at the
-  instance is refused at that instance (LUS6008), naming the definition, the
-  argument and the binder: give the type parameter the class `free` or `linear`, or
+  `ghost` or `tracked` once the instance is known is erased there. A body
+  reads such a binder where it hands it to an extern at a binder the
+  extern's signature holds in the program, and where it matches on it with
+  more than one arm, which reads a tag; a call of another definition reads
+  what that definition reads. A call that gives `Type` binders of its
+  callee types of class `ghost` that erase what the body reads is LUS6008,
+  where the call stands, naming the definition, the argument and the
+  binder, with the read: give the type parameter the class `free` or `linear`, or
   match on a type with a tag. `Option(NaturalLess(i, n))` has no tag; `Maybe(NaturalLess(i,
   n))` has one. A binder whose type is `tracked` at the instance is a token
-  there. A mention of a token is nothing, so no instance is refused for
-  one;
+  there. A mention of a token is nothing, so no call is refused for one;
 - every instance is reached from `main` in finitely many: outside a cycle of
   forward declarations a call goes to an earlier definition, and inside one
   no instance binder grows back into itself (section 2.15, LUS6004). The
@@ -15677,7 +15680,7 @@ A dump of the core, `lus dump core`, writes every call by its name.
 | LUS6005 | `main` has the wrong type | Its type, and the ones it may have: `function (host: Host(.Nil)) -> (host: Host(_))`, `-> Exited` or `-> Result((host: Host(_)), Exited)`. A file built with no `main`: "the file has no `main`", at the start of the file. |
 | LUS6006 | an `external` symbol has two C types | The two declarations, or the two instances of one generic `external`, and the C types each gives the symbol. An erased function, a tracked function and an instruction of the backend's table are no symbols. |
 | LUS6007 | retired | Was "a function value with captures is stored or returned". A function value is a code address (section 5). |
-| LUS6008 | an instance erases a binder the generic body reads or matches on | The definition, the argument and the binder: "give `T` the class `free` or `linear`, or match on a type with a tag". |
+| LUS6008 | an instance erases a binder the generic body reads or matches on | At the call: the definition, the argument and the binder, and the read: "give `T` the class `free` or `linear`, or match on a type with a tag". |
 | LUS6009 | a declared type in the program that the backend does not know | The declaration: a declared `free Type` or `linear Type` has to be in the backend's table. A token is declared `tracked Type`, and an opaque C type `ghost Type`, held behind a `Pointer` (section 2.2). Every run reports it, whether or not the program holds a value of the type. |
 | LUS6010 | an array crosses to C by value | The call and the `external`: "pass its address, a `Pointer(Array(..))`, or put the array in a record". |
 | LUS6011 | a code address crosses to C | The call and the `external`: "C calls with its own convention, and a function of the program has another". |

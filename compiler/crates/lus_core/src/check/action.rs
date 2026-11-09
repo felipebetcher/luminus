@@ -325,7 +325,7 @@ pub fn callee_acts<'r>(
 
 /// The type of a path, a variable or a field of one, when the environment
 /// knows the type of the variable and the types carry every field.
-fn path_type<'r>(
+pub(crate) fn path_type<'r>(
     cx: &Cx<'r>,
     env: &Env<'r>,
     path: &Value<'r>,
@@ -566,6 +566,46 @@ fn erased_arguments<'r>(cx: &Cx<'r>, id: GlobalId) -> Result<Vec<bool>, CoreErro
     Ok(found)
 }
 
+/// For each binder of a global, whether its signature holds it in the
+/// program, at class `linear` or `free`, read as [`erased_arguments`] reads
+/// it: a binder whose type is a bare `T: Type` counts as `linear`. A key is
+/// not, since a key is erased at the call (`lang.md` 2.15).
+///
+/// # Called by
+///
+/// [`crate::check::held`].
+pub(crate) fn in_program_arguments<'r>(cx: &Cx<'r>, id: GlobalId) -> Result<Vec<bool>, CoreError> {
+    let decl = *cx.signature().global(id).ok_or(CoreError::BadId)?;
+    let value = eval_at(cx, &Env::empty(), decl.ty, 0)?;
+    let mut reading = Reading::closed(cx.past_defs(), value);
+    let Step::Function {
+        binders,
+        open,
+        class,
+        ..
+    } = reading.next(cx)?
+    else {
+        return Ok(Vec::new());
+    };
+    let mut found = Vec::with_capacity(binders.len());
+    for (binder, open) in binders.iter().zip(open) {
+        let declared = match binder.written {
+            Written::Ghost => Class::Zero,
+            Written::Once => Class::One,
+            Written::Tracked => Class::Tracked,
+            Written::None => reading.class_of(cx, &open.ty)?.counts_as(),
+        };
+        let held = match class {
+            PiClass::Tracked => held_in(Class::Tracked, declared),
+            PiClass::Computed => declared,
+            PiClass::Zero => Class::Zero,
+        };
+        found.push(!binder.key && matches!(held, Class::One | Class::Many));
+        reading.enter(open.ty);
+    }
+    Ok(found)
+}
+
 /// The term a projection of a closed value holds in its field: the value is
 /// a global with a body, or a projection of one, and the body is a
 /// constructor or a tuple written out. `None` for any other term, and for
@@ -714,7 +754,7 @@ pub(crate) fn running_parts_under(
 /// a binding, and a field of a branch whose scrutinee is a path of a known
 /// type. The function a `Fix` is gets its own function type. Any other
 /// binder, a hypothesis of a branch among them, has none.
-fn typed_under<'r>(
+pub(crate) fn typed_under<'r>(
     cx: &Cx<'r>,
     env: &Env<'r>,
     node: Term,

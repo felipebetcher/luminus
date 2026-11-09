@@ -611,6 +611,7 @@ passes, in this order:
 | Actions | `action` | Which definitions are actions (rule 6 of 1.3): by a binder or a result declared used once, by a mention of an action where it runs, or by a call through a parameter or a field of a key whose type takes or gives a value used once. Fills the table |
 | Kinds | `erased`, `function_type` | Whether each definition is erased, tracked or runs, read off its type alone (1.2). A `ghost function` written to run that hands over a value with a size is LUS6001 |
 | Usage | `usage`, `count` | Every variable used as the class it is held at says (1.1, 1.3). `usage` walks a body once, and checks on the way what is chosen at compile time (`chosen`, 2.15), what stands while an invariant is open (`atomic`, 4.8), what a lambda captures (2.5, 3.8), and the reads, writes, cuts and mends of cells (2.10, 4.6) |
+| Held | `held` | For each definition that runs, the minimal sets of its `Type` binders that, all of class `ghost`, erase what it hands to an extern at a binder in the program or matches on with two arms or more, through its calls too, found by asking the class of the type read with those binders as `ghost Type`; written into `CheckInfo::held`. A call whose `Type` arguments erase a set of its callee with no binder of the caller left is LUS6008 (5). A `match` on a type that names a key gives no set, since the key may leave one arm at an instance. A cycle is read again until no set changes |
 | Orders | `order` | The orders given to an atomic instruction (4.10). One that rests on a key is judged at each call that closes the key, by walking the function again at those values, once per function and values |
 
 The other modules of `check` are asked. `typing` finds the type of a
@@ -852,7 +853,7 @@ What the lowering refuses is one code each:
 | LUS6002 | A binder in the program whose type has no layout (`lang.md` 5) |
 | LUS6005 | `main` is not `function (host: Host) -> (host)`, `-> Exited` or `-> Result((host: Host), Exited)` (`lower/instance`), or the file has none (`lus_cli`) |
 | LUS6006 | One `external` symbol at two C types |
-| LUS6008 | A generic body that reads or matches on a binder its instance erases, where an argument of the instance is of class `ghost`. Where none is, the checker should have refused it, and it is LUS9003 |
+| LUS9003 | A generic body that reads or matches on a binder its instance erases: the checker refuses the call that makes the instance (LUS6008, `lus_core::check::held`), so the lowering meeting one is a fault |
 | LUS6010 | An array passed to C by value |
 | LUS6011 | A code address passed to C, on its own or in a field: C would call it with its own convention |
 | LUS6015 | A vector passed to C, on its own or in a field: C has no vector type of its own, and each target passes those of its compilers its own way |
@@ -1606,6 +1607,8 @@ a rule of the language.
 | Moves nested in one mend of an array | 64 | `lus_elab::moves` | the same, with a note that names this limit |
 | Types nested by value: an array in an array, a variant in a variant, a record in a record | 256 | `lus_backend::rir::MOST_NESTING`, which the lowering, the builder and verifier of the runtime IR and the emitter share | LUS9002, where the lowering meets it |
 | Leaves of one struct, and of a value outside a cell | 4,096 | `lus_backend::rir` | an array past it, or a type of several constructors that holds one, or a record whose fields have more, or a type of several constructors whose constructors hold more scalars together, the tag counted, is held in a slot of the frame, or in static data for a constant |
+| Binders of the definition a type read in a generic body names, past which their sets are not tried one by one | 8 | `lus_core::check::held` | the type gives one set of all of them, so a call is refused only where it erases all of them |
+| Rounds over a cycle of definitions for the sets of `held` | 64 | `lus_core::check::held` | the sets are taken as they stand, and the backend's own check is the last word (LUS9003) |
 | Depth of the lowering's walk over a term | 10,000 | `lus_backend::lower`, by `lus_term::error::MAX_DEPTH` | LUS9002 |
 | Calls evaluated by one comparison of two types the lowering keys | 100,000 | `lus_backend::lower::types` | the two are two keys: an instance is lowered twice, never wrong |
 | Leaves of one type held against the kernel's layout | 4,096 | `lus_cli::layouts` | a longer array is held by its size, its alignment and its first leaves |
