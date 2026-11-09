@@ -761,7 +761,7 @@ impl Context {
     /// # Called by
     ///
     /// `crate::matching::refine`.
-    pub(crate) fn first_locals(&self, len: Lvl) -> Self {
+    pub fn first_locals(&self, len: Lvl) -> Self {
         Context {
             entries: self.entries.first(len.0 as usize),
             env: self.env.first(len.0),
@@ -971,8 +971,9 @@ pub(crate) fn self_name_type(
 /// # Called by
 ///
 /// `crate::marks::Walk::count_function`, `crate::marks::Walk::count_match`,
-/// `crate::marks::Walk::head_function`, `crate::atomic::Walk::matched`.
-pub(crate) fn checked_type<S: Terms>(
+/// `crate::marks::Walk::head_function`, `crate::atomic::Walk::matched`,
+/// `lus_backend::lower::judge`.
+pub fn checked_type<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
     term: TermId,
@@ -3659,7 +3660,7 @@ fn flows_in<S: Terms>(kernel: &Kernel<'_, S>, value: TermId) -> bool {
 ///
 /// `crate::marks::Walk::count_term`, `crate::running::erased_binding`,
 /// [`crate::typing::binding_scale_in`].
-pub(crate) fn may_not_end<S: Terms>(kernel: &Kernel<'_, S>, term: TermId) -> bool {
+pub fn may_not_end<S: Terms>(kernel: &Kernel<'_, S>, term: TermId) -> bool {
     let store = kernel.store;
     let info = kernel.info;
     let mut todo = vec![term];

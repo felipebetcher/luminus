@@ -1438,19 +1438,22 @@ fn refine<S: Terms>(
 /// `outer` stands at the depth of the context around the `match`; the fields
 /// are at the levels after it, in the order the constructor or tuple type
 /// declares them, and each field's type is read in `outer`.
-pub(crate) struct BranchScope {
+pub struct BranchScope {
     /// The context around the `match`, as the branch reads it.
-    pub(crate) outer: Context,
+    pub outer: Context,
     /// The fields the branch binds after it, in order.
-    pub(crate) fields: Vec<BranchField>,
+    pub fields: Vec<BranchField>,
 }
 
 /// One field a branch binds: the mark written on it, its type in the
 /// branch, and its value when the branch knows it.
-pub(crate) struct BranchField {
-    pub(crate) written: Written,
-    pub(crate) ty: Value,
-    pub(crate) definition: Option<Value>,
+pub struct BranchField {
+    /// The mark the constructor or the tuple type writes on it.
+    pub written: Written,
+    /// Its type in the branch.
+    pub ty: Value,
+    /// Its value, where the branch knows it.
+    pub definition: Option<Value>,
 }
 
 /// The scope of a branch that takes the scrutinee apart (`lang.md` 2.6).
@@ -1506,6 +1509,36 @@ pub(crate) fn branch_scope<S: Terms>(
     };
     let Parted { outer, fields, .. } = part(kernel, cx, data, &scrutinee, piece, list, at)?;
     Ok(BranchScope { outer, fields })
+}
+
+/// The scope of a branch of a checked `match`, read again where the context
+/// knows more than the body that was checked: at an instance, where a key or
+/// a `Type` binder is defined as its value (`lang.md` 2.15). `None` when the
+/// constructor no longer fits the scrutinee's type there, so no value takes
+/// the branch. `ty` and `taking` are as [`branch_scope`] reads them.
+///
+/// # Cost
+///
+/// One unification of the constructor, then one [`branch_scope`], which
+/// unifies it again.
+///
+/// # Called by
+///
+/// `lus_backend::lower::judge`.
+pub fn enter_branch<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    data: &MatchData,
+    ty: &Value,
+    taking: Option<(CtorId, &[Value])>,
+    at: Origin,
+) -> Result<Option<BranchScope>, Refusal> {
+    if let (Some((ctor, _)), ValueKind::TypeCon(..)) = (taking, ty.kind())
+        && unify_ctor(kernel, cx, ty, ctor)?.is_none()
+    {
+        return Ok(None);
+    }
+    branch_scope(kernel, cx, data, ty, taking, at).map(Some)
 }
 
 /// What a walk reads of one field a branch binds, in the context before it:

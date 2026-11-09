@@ -401,7 +401,7 @@ enum Slot {
 /// # Called by
 ///
 /// `crate::conv::structural`, `crate::strict::cells::Machine::some_type`.
-pub(crate) fn is_some_type<S: Terms>(
+pub fn is_some_type<S: Terms>(
     kernel: &Kernel<'_, S>,
     telescope: &Telescope,
 ) -> Result<bool, Refusal> {

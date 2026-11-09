@@ -10,14 +10,12 @@
 //! inside the type, a binder of a function type or a field of a tuple type,
 //! is not of the scope and stays.
 //!
-//! **Two types are one key when they are convertible**, which conversion
-//! decides on their values. Two that conversion cannot tell apart within its
-//! limits are two keys: a key shares a layout and an instance, so that is a
-//! copy and never a wrong one. The type is quoted without unfolding any call,
-//! so a stuck call of a recursive definition (`half(natural(x))`) stays as it
-//! was written and the key always ends. The printed text is kept only for
-//! messages: two types can print alike and differ, or print apart and be
-//! convertible, so it is never what decides.
+//! **Two types are one key when they are convertible**, which the kernel's
+//! conversion decides on their values. Two that conversion cannot tell apart
+//! within its limits are two keys: a key shares a layout and an instance, so
+//! that is a copy and never a wrong one. The value is kept as the type was
+//! written too, a call at its head not unfolded, so that a message and an
+//! instance see `u8` where the source wrote it.
 //!
 //! **A variable of class `ghost` keeps its class.** The placeholder stands for
 //! values of any type, so a type that is the placeholder is of unknown class,
@@ -25,286 +23,147 @@
 //! `P: ghost Type` of an existential, is of class `ghost`, and everything of it is
 //! erased (`lang.md` 1.3 rule 3). Before a type of such a scope is keyed or
 //! laid out, each such variable is replaced by one closed type of class `ghost`,
-//! `ghost function (T: Type) -> T` (`lang.md` 2.5): no layout reads it, so one
-//! stands for all of them, and the class is kept. A family into `ghost Type` is
-//! replaced by a function that gives that type.
+//! `Type` itself (`lang.md` 1.3 rule 3): no layout reads it, so one stands
+//! for all of them, and the class is kept. A family into `ghost Type` is
+//! replaced by a function that gives `Type`. Both are values: nothing is
+//! added to the store.
 //!
-//! **Larger** is read on the quoted terms, as `lang.md` 5 reads it for a
-//! type that holds itself at a larger type: one list of keys is larger than
-//! another when at every place it is the same key or strictly contains the
-//! other's term, and at one place strictly contains it.
+//! **Larger** is read on the values, as `lang.md` 5 reads it for a type that
+//! holds itself at a larger type: one list of keys is larger than another
+//! when at every place it is the same key or strictly contains the other's
+//! type, and at one place strictly contains it.
 
-use lus_core::check::typing::Locals;
-use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
-use lus_core::eval::{Cx, close_body, eval, force};
-use lus_core::level::LevelGraph;
-use lus_core::print::print_term;
-use lus_core::quote::{QuoteMode, quote};
-use lus_core::value::{Env, UnfoldHead, Value};
-use lus_core::zonk::has_unsolved_meta;
+use std::collections::BTreeMap;
+
+use lus_kernel::conv;
+use lus_kernel::eval::{self, whnf};
+use lus_kernel::level::Level;
+use lus_kernel::value::Made;
 use lus_term::error::{CoreError, MAX_DEPTH};
-use lus_term::ids::{Ix, Lvl, Name, Origin, TermId};
+use lus_term::ids::{Lvl, Name, Origin, TermId};
 use lus_term::store::TermStore;
 use lus_term::term::{Binder, PiClass, Range, SortClass, Term, Written};
 
+use super::LowerError;
 use super::TypeKey;
+use super::erase::internal;
+use super::judge::{Closure, Context, Elim, Judge, Judged, Telescope, Value, ValueKind};
 
 /// The level of the placeholder in the value of a key: the one variable a
 /// key's value may mention. A scope that uses the value of a key holds the
 /// placeholder at this level.
 pub const PLACEHOLDER: Lvl = Lvl(0);
 
-/// How many calls one comparison of two keys may evaluate before the two are
-/// taken as different keys. A limit of the compiler, as the depth is; past
-/// it the cost is a copy of an instance, never a wrong one.
-const MOST_WORK: u64 = 100_000;
-
-/// One interned type: its value and its term, both under the one binder of
-/// the placeholder, and the same as the caller wrote it.
+/// One interned type, under the one binder of the placeholder: unfolded at
+/// its head, and as the caller wrote it.
 ///
-/// The term is quoted from the type unfolded at its head, so that `u8` and
-/// `FixedInteger(.Unsigned, .Bits8)` read alike to [`TypeKeys::larger`]. The written
-/// form keeps the call at the head as it is, `u8`: it is what a message
-/// shows, and what an instance binds its type parameter to, so that the
-/// types it asks for are written with it too.
-struct Entry<'r> {
-    value: Value<'r>,
-    term: TermId,
-    written: Value<'r>,
-    written_term: TermId,
+/// The unfolded value is what is compared, so that `u8` and
+/// `FixedInteger(.Unsigned, .Bits8)` are one key. The written value keeps the
+/// call at the head as it is, `u8`: it is what an instance binds its type
+/// parameter to, so that the types it asks for are written with it too.
+struct Entry {
+    value: Value,
+    written: Value,
 }
 
 /// The table of keys, numbered in the order they were first seen, so that the
 /// numbering does not depend on anything but the walk that asks.
 #[derive(Default)]
-pub struct TypeKeys<'r> {
-    entries: Vec<Entry<'r>>,
-    /// The closed type of class `ghost` that a variable of class `ghost` is replaced
-    /// by, made the first time one is met.
-    erased: Option<TermId>,
+pub struct TypeKeys {
+    entries: Vec<Entry>,
 }
 
-impl<'r> TypeKeys<'r> {
+impl TypeKeys {
     /// A table that holds no type.
     pub fn new() -> Self {
         TypeKeys {
             entries: Vec::new(),
-            erased: None,
         }
     }
 
-    /// A type that stands under the binders of `locals` and then under
-    /// variables up to `depth`, with every variable of `locals` whose sort
-    /// is `ghost Type`, or a family into `ghost Type`, replaced by one closed type
-    /// of class `ghost` (see the module's header). A defined binder is left as
-    /// it is: its value is what a type sees. A scope with no such variable
+    /// A type that stands in `cx`, with every variable of `cx` whose sort is
+    /// `ghost Type`, or a family into `ghost Type`, replaced by one closed type
+    /// of class `ghost` (see the module's header). A defined local is left as
+    /// it is: its value is what a type sees. A context with no such variable
     /// gives the type back unchanged.
     pub fn close_erased(
         &mut self,
-        cx: &mut Cx<'r>,
-        levels: &mut LevelGraph,
-        locals: &Locals<'r>,
-        depth: Lvl,
-        ty: &Value<'r>,
-    ) -> Result<Value<'r>, CoreError> {
-        let outer = locals.depth().0;
-        let mut stand_ins: Vec<Option<Value>> = Vec::new();
-        for level in 0..outer {
+        judge: &mut Judge<'_>,
+        cx: &Context,
+        ty: &Value,
+    ) -> Result<Value, LowerError> {
+        let mut map = BTreeMap::new();
+        for level in 0..cx.depth().0 {
             let at = Lvl(level);
-            let found = match (locals.ty(at), locals.definition(at)) {
-                (Some(sort), None) => match zero_sort_arities(cx, sort, locals.depth())? {
-                    Some(arities) => Some(self.stand_in(cx, levels, &arities)?),
-                    None => None,
-                },
-                _ => None,
+            let Some(local) = cx.at_level(at) else {
+                continue;
             };
-            stand_ins.push(found);
-        }
-        if stand_ins.iter().all(Option::is_none) {
-            return Ok(*ty);
-        }
-        let forced = force(cx, *ty)?;
-        let written = quote(cx, depth, &forced, QuoteMode::Folded)?;
-        let mut env = Env::empty();
-        for level in 0..depth.0 {
-            let value = match stand_ins.get(level as usize) {
-                Some(Some(stand_in)) => *stand_in,
-                Some(None) => {
-                    let ix = Ix(outer.saturating_sub(level).saturating_sub(1));
-                    locals
-                        .env()
-                        .lookup(ix)
-                        .cloned()
-                        .unwrap_or(Value::var(Lvl(level)))
-                }
-                None => Value::var(Lvl(level)),
-            };
-            env = env.push(cx.region(), value);
-        }
-        eval(cx, &env, written)
-    }
-
-    /// The closed type of class `ghost`, or for a family of these arities a
-    /// function that gives it whatever it is applied to.
-    fn stand_in(
-        &mut self,
-        cx: &mut Cx<'r>,
-        levels: &mut LevelGraph,
-        arities: &[u32],
-    ) -> Result<Value<'r>, CoreError> {
-        let erased = match self.erased {
-            Some(term) => term,
-            None => {
-                let level = levels.fresh();
-                let store = cx.store_mut();
-                let sort = store.add(Term::Sort(level, SortClass::Any), Origin::CHECKER);
-                // The printer has no text for this name and writes `_`.
-                let binder = Binder::new(Name(u32::MAX), sort, Written::None, false);
-                let telescope = store.add_telescope(&[binder]);
-                let var = store.add(Term::Var(Ix(0)), Origin::CHECKER);
-                let term = store.add(Term::Pi(telescope, var, PiClass::Zero), Origin::CHECKER);
-                self.erased = Some(term);
-                term
+            if local.definition.is_some() {
+                continue;
             }
-        };
-        let mut term = erased;
-        for arity in arities.iter().rev() {
-            let binders: Vec<Binder> = (0..*arity)
-                .map(|_| Binder::new(Name(u32::MAX), erased, Written::None, false))
-                .collect();
-            let store = cx.store_mut();
-            let telescope = store.add_telescope(&binders);
-            term = store.add(Term::Lam(telescope, term), Origin::CHECKER);
+            let sort = local.ty.clone();
+            if let Some(arities) = zero_sort_arities(judge, &sort, cx.depth())? {
+                map.insert(at, stand_in(judge, &arities)?);
+            }
         }
-        eval(cx, &Env::empty(), term)
+        if map.is_empty() {
+            return Ok(ty.clone());
+        }
+        eval::substitute(judge, ty, &map).at(Origin::CHECKER)
     }
 
     /// The key of a type that stands under `depth` variables of its scope,
     /// every one of them folded into the placeholder: the one it already has
-    /// when a convertible type was interned before. A type with an unsolved
-    /// unknown, or with a variable past `depth`, is `CoreError::Malformed`.
+    /// when a convertible type was interned before. A type that names a
+    /// variable past `depth` is no type of this scope, and an error of the
+    /// compiler.
     pub fn key(
         &mut self,
-        cx: &mut Cx<'r>,
-        levels: &mut LevelGraph,
+        judge: &mut Judge<'_>,
         depth: Lvl,
-        ty: &Value<'r>,
-    ) -> Result<TypeKey, CoreError> {
-        let forced = force(cx, *ty)?;
-        // A variable at or past `depth` has no index at this depth, so
-        // quoting refuses it with `BadId`: the type is not of this scope.
-        let quoted =
-            |cx: &mut Cx<'r>, value: &Value<'r>| match quote(cx, depth, value, QuoteMode::Folded) {
-                Err(CoreError::BadId) => Err(CoreError::Malformed),
-                other => other,
-            };
-        let written = quoted(cx, &forced)?;
-        if has_unsolved_meta(cx, written).is_some() {
-            return Err(CoreError::Malformed);
+        ty: &Value,
+    ) -> Result<TypeKey, LowerError> {
+        let origin = Origin::CHECKER;
+        if ty.reach().context_end() > depth {
+            return Err(internal(
+                origin,
+                "a type that names a variable past its scope",
+            ));
         }
-        // Only a call of a global is kept at the head: a global has no
-        // environment of its own, so the call reads the same under the
-        // placeholder as what it unfolds to.
-        let as_written = match ty {
-            Value::Unfold(UnfoldHead::Global(..), ..) => quoted(cx, ty)?,
-            _ => written,
-        };
-        // The placeholder is a variable nothing defines. A local definition
-        // of the caller's branch could name its level, so none is in force
-        // while the key is made and compared.
-        let saved = cx.save_defs();
-        cx.truncate_defs(0);
-        let found = self.intern(cx, levels, depth, (written, as_written));
-        cx.swap_defs(saved);
-        found
-    }
-
-    /// The key of a quoted type, unfolded at its head and as it was written,
-    /// every variable of the scope read as the placeholder.
-    fn intern(
-        &mut self,
-        cx: &mut Cx<'r>,
-        levels: &mut LevelGraph,
-        depth: Lvl,
-        (unfolded, as_written): (TermId, TermId),
-    ) -> Result<TypeKey, CoreError> {
-        let folded =
-            Env::empty().extend(cx.region(), (0..depth.0).map(|_| Value::var(PLACEHOLDER)));
-        let value = eval(cx, &folded, unfolded)?;
-        let term = quote(cx, Lvl(1), &value, QuoteMode::Folded)?;
-        let at = ConvAt {
-            depth: Lvl(1),
-            mode: ConvMode::Full,
-            origin: Origin::CHECKER,
-        };
+        let folded: BTreeMap<Lvl, Value> = (0..depth.0)
+            .map(|level| (Lvl(level), Value::var(PLACEHOLDER)))
+            .collect();
+        let written = eval::substitute(judge, ty, &folded).at(origin)?;
+        let value = whnf(judge, &written).at(origin)?;
         for (index, entry) in self.entries.iter().enumerate() {
             // A key shares a layout and an instance, and nothing else: two
             // types that conversion cannot tell apart within its limits are
             // two keys, a copy and never a wrong one. Such types differ in
             // what no layout reads, a fact that computes with large numbers.
-            // Depth alone does not end such a comparison: a definition that
-            // calls itself twice at each step is shallow and never ends, so
-            // each comparison has its own work too.
-            let allowed = cx.work_left().min(MOST_WORK);
-            let before = cx.set_work(allowed);
-            let compared = convert(cx, levels, at, &entry.value, &value, &mut NoSolving);
-            let spent = allowed.saturating_sub(cx.work_left());
-            cx.set_work(match before {
-                u64::MAX => u64::MAX,
-                left => left.saturating_sub(spent),
-            });
-            let answer = match compared {
-                Ok(answer) => answer.is_equal(),
-                Err(CoreError::TooDeep) => false,
-                Err(error) => return Err(error),
+            let same = match conv::conv(judge, Lvl(1), &entry.value, &value) {
+                Ok(same) => same,
+                Err(refusal) if refusal.why == lus_kernel::Why::Limit => false,
+                Err(refusal) => return Err(super::judge::refused(origin, &refusal)),
             };
-            if answer {
+            if same {
                 return Ok(TypeKey(number(index)?));
             }
         }
         let key = TypeKey(number(self.entries.len())?);
-        let (written, written_term) = match as_written == unfolded {
-            true => (value, term),
-            false => {
-                let written = eval(cx, &folded, as_written)?;
-                let written_term = quote(cx, Lvl(1), &written, QuoteMode::Folded)?;
-                (written, written_term)
-            }
-        };
-        self.entries.push(Entry {
-            value,
-            term,
-            written,
-            written_term,
-        });
+        self.entries.push(Entry { value, written });
         Ok(key)
     }
 
-    /// The value of the type a key was given for, the placeholder at level
-    /// [`PLACEHOLDER`], or `None` for a key of another table.
-    pub fn value(&self, key: TypeKey) -> Option<&Value<'r>> {
+    /// The value of the type a key was given for, unfolded at its head, the
+    /// placeholder at level [`PLACEHOLDER`], or `None` for a key of another
+    /// table.
+    pub fn value(&self, key: TypeKey) -> Option<&Value> {
         self.entry(key).map(|entry| &entry.value)
     }
 
-    /// The same, as it was written: `u8`, glued to what it unfolds to.
-    pub fn written(&self, key: TypeKey) -> Option<&Value<'r>> {
+    /// The same, as it was written: `u8`, which unfolds to the value.
+    pub fn written(&self, key: TypeKey) -> Option<&Value> {
         self.entry(key).map(|entry| &entry.written)
-    }
-
-    /// The type of a key as a term under the one binder of the placeholder.
-    pub fn term(&self, key: TypeKey) -> Option<TermId> {
-        self.entry(key).map(|entry| entry.term)
-    }
-
-    /// The type of a key in the surface syntax, as it was written, `u8` and
-    /// not what it unfolds to, the placeholder written `#0`. `names` gives
-    /// the text of a name, which the core does not hold. A key of another
-    /// table gives `?`.
-    pub fn text(&self, cx: &Cx<'r>, names: &dyn Fn(Name) -> String, key: TypeKey) -> String {
-        match self.entry(key) {
-            Some(entry) => print_term(cx.store(), cx.signature(), names, entry.written_term),
-            None => "?".to_string(),
-        }
     }
 
     /// How many types the table holds.
@@ -320,17 +179,17 @@ impl<'r> TypeKeys<'r> {
     }
 
     /// Whether `new` is larger than `old`, place by place: at every place
-    /// where both hold a key, the same key or a term that strictly contains
+    /// where both hold a key, the same key or a type that strictly contains
     /// the other's, and at one place strictly. A place where either holds no
     /// key is not compared. The old key is looked for both unfolded at its
     /// head and as it was written: an instance binds its parameter as it was
     /// written, so `Pair(u8)` holds the `u8` the source wrote.
     pub fn larger(
         &self,
-        cx: &Cx<'r>,
+        judge: &mut Judge<'_>,
         new: &[Option<TypeKey>],
         old: &[Option<TypeKey>],
-    ) -> Result<bool, CoreError> {
+    ) -> Result<bool, LowerError> {
         let mut strictly = false;
         for (new, old) in new.iter().zip(old.iter()) {
             let (Some(new), Some(old)) = (new, old) else {
@@ -339,12 +198,16 @@ impl<'r> TypeKeys<'r> {
             if new == old {
                 continue;
             }
-            let (Some(big), Some(small)) = (self.term(*new), self.entry(*old)) else {
-                return Err(CoreError::BadId);
+            let (Some(big), Some(small)) = (self.entry(*new), self.entry(*old)) else {
+                return Err(internal(Origin::CHECKER, "a type key of another table"));
             };
-            let contains = strictly_contains(cx.store(), big, small.term)?
-                || (small.written_term != small.term
-                    && strictly_contains(cx.store(), big, small.written_term)?);
+            let (big, value, written) = (
+                big.value.clone(),
+                small.value.clone(),
+                small.written.clone(),
+            );
+            let contains = strictly_contains(judge, &big, &value)?
+                || (!written.same(&value) && strictly_contains(judge, &big, &written)?);
             if !contains {
                 return Ok(false);
             }
@@ -353,43 +216,127 @@ impl<'r> TypeKeys<'r> {
         Ok(strictly)
     }
 
-    fn entry(&self, key: TypeKey) -> Option<&Entry<'r>> {
+    fn entry(&self, key: TypeKey) -> Option<&Entry> {
         self.entries.get(key.0 as usize)
     }
+}
+
+/// The closed type of class `ghost`, `Type`, or for a family of these
+/// arities a function that gives it whatever it is applied to: a value made
+/// of no term.
+fn stand_in(judge: &mut Judge<'_>, arities: &[u32]) -> Result<Value, LowerError> {
+    let origin = Origin::CHECKER;
+    let mut made = Value::new(ValueKind::Sort(Level(0), SortClass::Any));
+    for &arity in arities.iter().rev() {
+        let first = eval::placeholders(judge, arity, origin).at(origin)?;
+        let binders = (0..arity)
+            .map(|_| Binder::new(Name(u32::MAX), TermId::new(u32::MAX), Written::None, false))
+            .collect();
+        let types = (0..arity)
+            .map(|_| Value::new(ValueKind::Sort(Level(0), SortClass::Any)))
+            .collect();
+        let telescope = Telescope::of_made(Made {
+            binders,
+            first,
+            types,
+            some: false,
+        });
+        let body = Closure::Value {
+            first,
+            count: arity,
+            value: made,
+        };
+        made = Value::new(ValueKind::Lam(telescope, body));
+    }
+    Ok(made)
 }
 
 /// The arities of the function types a type goes through before it ends in
 /// `ghost Type`: empty for `ghost Type` itself, one for each layer of a family into
 /// it, and `None` for any other type. Fresh variables start at `depth`.
-fn zero_sort_arities<'r>(
-    cx: &Cx<'r>,
-    ty: &Value<'r>,
+fn zero_sort_arities(
+    judge: &mut Judge<'_>,
+    ty: &Value,
     depth: Lvl,
-) -> Result<Option<Vec<u32>>, CoreError> {
-    let mut current = force(cx, *ty)?;
+) -> Result<Option<Vec<u32>>, LowerError> {
+    let origin = Origin::CHECKER;
+    let mut current = whnf(judge, ty).at(origin)?;
     let mut depth = depth;
     let mut arities = Vec::new();
     for _ in 0..MAX_DEPTH {
-        match current {
-            Value::Sort(_, SortClass::Zero) => return Ok(Some(arities)),
-            Value::Pi(closure, _) => {
-                let arity = cx.store().telescope_len(closure.telescope);
-                let fresh: Vec<Value> = (0..arity)
-                    .map(|place| Value::var(Lvl(depth.0.saturating_add(place))))
-                    .collect();
+        match current.kind() {
+            ValueKind::Sort(_, SortClass::Zero) => return Ok(Some(arities)),
+            ValueKind::Pi(telescope, closure, _) => {
+                let arity = count(eval::binders(judge, telescope, origin).at(origin)?.len());
+                let fresh = eval::fresh(depth, arity as usize);
                 depth = Lvl(depth.0.saturating_add(arity));
                 arities.push(arity);
-                current = force(cx, close_body(cx, &closure, &fresh, 0)?)?;
+                let body = eval::open(judge, closure, &fresh, origin).at(origin)?;
+                current = whnf(judge, &body).at(origin)?;
             }
             _ => return Ok(None),
         }
     }
-    Err(CoreError::TooDeep)
+    Err(LowerError::TooDeep { origin })
+}
+
+/// Whether `small` stands strictly inside `big`: convertible with a part of
+/// it, an argument of a type, a constructor or a call at any depth, read at
+/// the one binder of the placeholder.
+fn strictly_contains(
+    judge: &mut Judge<'_>,
+    big: &Value,
+    small: &Value,
+) -> Result<bool, LowerError> {
+    let origin = Origin::CHECKER;
+    let mut todo = parts(big);
+    let mut seen = 0usize;
+    while let Some(part) = todo.pop() {
+        seen = seen.saturating_add(1);
+        if seen > MAX_DEPTH as usize {
+            return Err(LowerError::TooDeep { origin });
+        }
+        let part = whnf(judge, &part).at(origin)?;
+        let same = match conv::conv(judge, Lvl(1), &part, small) {
+            Ok(same) => same,
+            Err(refusal) if refusal.why == lus_kernel::Why::Limit => false,
+            Err(refusal) => return Err(super::judge::refused(origin, &refusal)),
+        };
+        if same {
+            return Ok(true);
+        }
+        todo.extend(parts(&part));
+    }
+    Ok(false)
+}
+
+/// The values a type is made of, one layer down: the arguments of a type, a
+/// constructor, a call or a variable, the parts of a tuple, the element and
+/// the length of an array.
+fn parts(value: &Value) -> Vec<Value> {
+    let spine_args = |spine: &[Elim]| -> Vec<Value> {
+        spine
+            .iter()
+            .flat_map(|elim| match elim {
+                Elim::App(args) => args.to_vec(),
+                _ => Vec::new(),
+            })
+            .collect()
+    };
+    match value.kind() {
+        ValueKind::TypeCon(_, args, _) | ValueKind::Ctor(_, args, _) => args.to_vec(),
+        ValueKind::Tuple(parts) => parts.to_vec(),
+        ValueKind::Var(_, spine) | ValueKind::Global(_, spine, _) => spine_args(spine),
+        ValueKind::Array(element, length) => vec![element.clone(), length.clone()],
+        _ => Vec::new(),
+    }
 }
 
 /// The number of the entry at `index`.
-fn number(index: usize) -> Result<u32, CoreError> {
-    u32::try_from(index).map_err(|_| CoreError::TooDeep)
+fn number(index: usize) -> Result<u32, LowerError> {
+    u32::try_from(index).map_err(|_| LowerError::TooDeep {
+        origin: Origin::CHECKER,
+    })
 }
 
 // ---- the variables of a term -------------------------------------------------
@@ -397,9 +344,9 @@ fn number(index: usize) -> Result<u32, CoreError> {
 /// The variables of the scope a term names, as levels, each once and in
 /// order. The term stands under `depth` variables; a variable bound inside
 /// the term is not one of them.
-pub fn free_levels<'r>(cx: &Cx<'r>, term: TermId, depth: Lvl) -> Result<Vec<Lvl>, CoreError> {
+pub fn free_levels(judge: &Judge<'_>, term: TermId, depth: Lvl) -> Result<Vec<Lvl>, CoreError> {
     let mut found = Vec::new();
-    free_in(cx, term, 0, &mut found, 0)?;
+    free_in(judge, term, 0, &mut found, 0)?;
     let mut levels: Vec<Lvl> = found
         .into_iter()
         .filter_map(|outer| depth.0.checked_sub(outer)?.checked_sub(1).map(Lvl))
@@ -411,8 +358,8 @@ pub fn free_levels<'r>(cx: &Cx<'r>, term: TermId, depth: Lvl) -> Result<Vec<Lvl>
 
 /// Gathers into `found` the index, past the `bound` binders inside the term,
 /// of each variable the term names.
-fn free_in<'r>(
-    cx: &Cx<'r>,
+fn free_in(
+    judge: &Judge<'_>,
     term: TermId,
     bound: u32,
     found: &mut Vec<u32>,
@@ -422,19 +369,19 @@ fn free_in<'r>(
         return Err(CoreError::TooDeep);
     }
     let next = rec.saturating_add(1);
-    let store = cx.store();
+    let store = judge.store;
     let telescope = |id, bound: u32, found: &mut Vec<u32>| -> Result<u32, CoreError> {
         let binders = store.telescope(id).ok_or(CoreError::BadId)?;
         let mut inner = bound;
         for binder in binders {
-            free_in(cx, binder.ty, inner, found, next)?;
+            free_in(judge, binder.ty, inner, found, next)?;
             inner = inner.saturating_add(1);
         }
         Ok(inner)
     };
     let terms = |range: Range<TermId>, found: &mut Vec<u32>| -> Result<(), CoreError> {
         for one in store.terms(range) {
-            free_in(cx, *one, bound, found, next)?;
+            free_in(judge, *one, bound, found, next)?;
         }
         Ok(())
     };
@@ -443,29 +390,29 @@ fn free_in<'r>(
         Term::Form(id) => {
             let form = store.form(id).ok_or(CoreError::BadId)?;
             for part in store.form_parts(form) {
-                free_in(cx, part, bound, found, next)?;
+                free_in(judge, part, bound, found, next)?;
             }
             Ok(())
         }
         Term::Array(elem, len) => {
-            free_in(cx, elem, bound, found, next)?;
-            free_in(cx, len, bound, found, next)
+            free_in(judge, elem, bound, found, next)?;
+            free_in(judge, len, bound, found, next)
         }
         Term::List(elem, items) => {
-            free_in(cx, elem, bound, found, next)?;
+            free_in(judge, elem, bound, found, next)?;
             terms(items, found)
         }
         Term::Repeat(elem, item, count) => {
             for one in [elem, item, count] {
-                free_in(cx, one, bound, found, next)?;
+                free_in(judge, one, bound, found, next)?;
             }
             Ok(())
         }
         // The term written and its value form name the same variables; both
         // are walked so that neither is missed.
         Term::Const(written, value) => {
-            free_in(cx, written, bound, found, next)?;
-            free_in(cx, value, bound, found, next)
+            free_in(judge, written, bound, found, next)?;
+            free_in(judge, value, bound, found, next)
         }
         Term::Cast(parts) | Term::Ap(parts) => terms(parts, found),
         Term::Var(ix) => {
@@ -487,40 +434,40 @@ fn free_in<'r>(
         | Term::Decided(_) => Ok(()),
         Term::Pi(id, body, _) | Term::Lam(id, body) => {
             let inner = telescope(id, bound, found)?;
-            free_in(cx, body, inner, found, next)
+            free_in(judge, body, inner, found, next)
         }
         Term::TupleTy(id, _) => telescope(id, bound, found).map(|_| ()),
         Term::App(fun, args) => {
-            free_in(cx, fun, bound, found, next)?;
+            free_in(judge, fun, bound, found, next)?;
             terms(args, found)
         }
         Term::Tuple(ty, fields) => {
-            free_in(cx, ty, bound, found, next)?;
+            free_in(judge, ty, bound, found, next)?;
             terms(fields, found)
         }
-        Term::Proj(base, _, _) => free_in(cx, base, bound, found, next),
+        Term::Proj(base, _, _) => free_in(judge, base, bound, found, next),
         Term::Let(id) => {
             let data = store.let_data(id).ok_or(CoreError::BadId)?;
-            free_in(cx, data.ty, bound, found, next)?;
-            free_in(cx, data.value, bound, found, next)?;
-            free_in(cx, data.body, bound.saturating_add(1), found, next)
+            free_in(judge, data.ty, bound, found, next)?;
+            free_in(judge, data.value, bound, found, next)?;
+            free_in(judge, data.body, bound.saturating_add(1), found, next)
         }
         Term::Match(id) => {
             let data = store.match_data(id).ok_or(CoreError::BadId)?;
-            free_in(cx, data.scrutinee, bound, found, next)?;
-            free_in(cx, data.motive, bound.saturating_add(1), found, next)?;
+            free_in(judge, data.scrutinee, bound, found, next)?;
+            free_in(judge, data.motive, bound.saturating_add(1), found, next)?;
             // The cell of a `match` on an address stands where the `match`
             // does (`lang.md` 2.6).
             if let Some(place) = data.place {
-                free_in(cx, place.at, bound, found, next)?;
-                free_in(cx, place.access, bound, found, next)?;
+                free_in(judge, place.at, bound, found, next)?;
+                free_in(judge, place.access, bound, found, next)?;
             }
             for branch in store.branches(data.branches) {
                 // A constructor's branch binds every field it declares; a
                 // tuple's binds every field too, one name for each.
                 let fields = match branch.ctor {
                     Some(ctor) => {
-                        let decl = cx.signature().ctor(ctor).ok_or(CoreError::BadId)?;
+                        let decl = judge.signature.ctor(ctor).ok_or(CoreError::BadId)?;
                         store.telescope_len(decl.own_fields)
                     }
                     None => count(store.names(branch.names).len()),
@@ -528,18 +475,18 @@ fn free_in<'r>(
                 // Its hypotheses stand under the fields, and the body under
                 // both (`lang.md` 2.6).
                 let inner = telescope(branch.hypotheses, bound.saturating_add(fields), found)?;
-                free_in(cx, branch.body, inner, found, next)?;
+                free_in(judge, branch.body, inner, found, next)?;
             }
             match data.default {
-                Some(body) => free_in(cx, body, bound, found, next),
+                Some(body) => free_in(judge, body, bound, found, next),
                 None => Ok(()),
             }
         }
         Term::Fix(id) => {
             let data = store.fix_data(id).ok_or(CoreError::BadId)?;
             let inner = telescope(data.telescope, bound, found)?;
-            free_in(cx, data.result, inner, found, next)?;
-            free_in(cx, data.body, inner.saturating_add(1), found, next)
+            free_in(judge, data.result, inner, found, next)?;
+            free_in(judge, data.body, inner.saturating_add(1), found, next)
         }
     }
 }

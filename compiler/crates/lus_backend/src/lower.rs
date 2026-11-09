@@ -30,6 +30,7 @@ pub mod facts;
 pub mod forward;
 pub mod inline;
 pub mod instance;
+pub mod judge;
 pub mod leaves;
 pub mod names;
 pub mod types;

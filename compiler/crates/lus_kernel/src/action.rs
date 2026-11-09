@@ -1014,7 +1014,7 @@ pub(crate) fn called_through<S: Terms>(
 ///
 /// [`value_of`], `crate::typing::let_body`,
 /// [`crate::typing::binding_scale_in`].
-pub(crate) fn is_action_call<S: Terms>(
+pub fn is_action_call<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
     term: TermId,
@@ -1107,7 +1107,7 @@ pub(crate) fn binds_action<S: Terms>(kernel: &Kernel<'_, S>, term: TermId) -> bo
 /// # Called by
 ///
 /// `crate::typing::let_type`, [`crate::typing::binding_scale_in`].
-pub(crate) fn runs_code<S: Terms>(
+pub fn runs_code<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     term: TermId,
 ) -> Result<bool, Refusal> {
@@ -1199,7 +1199,7 @@ pub(crate) fn bound_new_value<S: Terms>(
 /// # Called by
 ///
 /// `crate::typing::let_body`, [`typing::binding_scale_in`].
-pub(crate) fn calls_tracked<S: Terms>(
+pub fn calls_tracked<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
     term: TermId,
