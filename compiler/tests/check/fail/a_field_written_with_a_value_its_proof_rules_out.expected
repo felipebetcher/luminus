@@ -4,7 +4,7 @@ error[LUS3001]: an arithmetic hole fails: the field `ok` of `at.value.pointer` d
 15 |         .Some {   //~ ERROR LUS3001
    |               ^^^^^^^^^^^^^^^^^^^^^
    = goal: 18446744073709551615 < 10
-   = hypotheses: the `ok` a pattern leaves out at line 16
+   = hypotheses: 
    = counterexample: natural(old.value.n) = 0
    = field: ok
 1 error

@@ -4,6 +4,6 @@ error[LUS3001]: an arithmetic hole fails: the field `below` of `at` does not hol
 13 |     widen(at);
    |     ^^^^^^^^^
    = goal: 4 < 3
-   = hypotheses: b
+   = hypotheses: 
    = counterexample: natural(n) = 4
    = field: below

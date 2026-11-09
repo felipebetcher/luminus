@@ -6144,15 +6144,17 @@ impl<'r> Decide<'_, 'r> {
             let parameter = at.checked_sub(held)?;
             scope.facts.get(scope.held.checked_add(parameter)?)
         };
-        // The report reads every fact that names no hypothesis of the scope,
-        // so it names more than the goal's component: those of the negated
-        // goal, those that say what a head means, and those of a hypothesis
-        // the reading made, the bound of an integer it read.
+        // The report reads every fact that names no hypothesis, those that
+        // say what a head means included, so it names more than the goal's
+        // component. The bound of an integer is a hypothesis the reading
+        // made, of one atom, and it brings in no atom: with it, every
+        // hypothesis over an integer would be listed. A goal that names no
+        // atom, `4 < 3`, is false as it stands, and no hypothesis is listed.
         let goal: Vec<u32> = translated
             .facts
             .iter()
             .enumerate()
-            .filter(|(_, from)| from.is_none_or(|from| fact_of(from).is_none()))
+            .filter(|(_, from)| from.is_none())
             .filter_map(|(at, _)| u32::try_from(at).ok())
             .collect();
         let mut wanted: Vec<lus_term::arith::linear::Unknown> = Vec::new();
