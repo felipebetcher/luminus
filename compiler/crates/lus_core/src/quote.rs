@@ -1947,18 +1947,6 @@ fn quote_match<'r, V: Vars<'r>, S: Sink<'r>>(
         }
         None => None,
     };
-    let invert = match data.invert {
-        Some(invert) => {
-            let written: Vec<TermId> = cx.store().terms(invert).to_vec();
-            let mut quoted = Vec::with_capacity(written.len());
-            for term in written {
-                let value = eval_at(cx, made_in, term, rec)?;
-                quoted.push(quote_in(cx, sink, vars, depth, &value, mode, next)?);
-            }
-            Some(sink.terms(cx, &quoted))
-        }
-        None => None,
-    };
     let made = sink.matching(
         cx,
         MatchData {
@@ -1972,7 +1960,6 @@ fn quote_match<'r, V: Vars<'r>, S: Sink<'r>>(
             place,
             of,
             respects,
-            invert,
         },
     );
     Ok(sink.term(cx, Term::Match(made)))

@@ -1698,7 +1698,6 @@ fn case_match<'r>(
             place: None,
             of,
             respects: None,
-            invert: None,
         });
         Ok(ctx.add(Term::Match(id), origin))
     })?;

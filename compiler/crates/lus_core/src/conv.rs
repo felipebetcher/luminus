@@ -985,9 +985,17 @@ impl<'r> Conversion<'_, 'r> {
         })
     }
 
-    /// `value` read as the branch of the first `match` it waits on that
-    /// [`Conversion::branch_by_its_indices`] takes, with the rest of its
-    /// spine run on that branch; `None` where it waits on no such `match`.
+    /// `value` read as the branch of the first `match` it waits on that is
+    /// taken by its indices, with the rest of its spine run on that branch;
+    /// `None` where it waits on no such `match`. A `match` on a value of a
+    /// type of one constructor, where the value is a proof or the
+    /// constructor has no field, is that constructor's branch once the
+    /// indices of the type the scrutinee was checked at convert with those
+    /// the constructor gives at the projections of the scrutinee (`lang.md`
+    /// 1.5, 2.3). The indices are compared with nothing solved, so one that
+    /// holds an unknown is not the constructor's and the `match` waits. What
+    /// the comparison asked of the universe levels joins this run's, to
+    /// reach the graph only if this run's answer is `Equal`.
     fn taken_by_its_indices(
         &mut self,
         at: At,
@@ -1001,80 +1009,43 @@ impl<'r> Conversion<'_, 'r> {
             _ => return Ok(None),
         };
         let elims = spine.as_slice();
-        if !elims.iter().any(|elim| matches!(elim, Elim::Match(..))) {
-            return Ok(None);
-        }
+        let region = self.cx.region();
         for (place, elim) in elims.iter().enumerate() {
             let Elim::Match(id, env) = elim else {
                 continue;
             };
-            let Some(branch) = self.branch_by_its_indices(at, *id, env)? else {
+            let data = self.cx.store().match_data(*id).ok_or(CoreError::BadId)?;
+            if data.of.is_none() {
+                continue;
+            }
+            // The scrutinee is the value up to this `match`, read folded: its
+            // projections are read for their indices only.
+            let before = Spine::of(region, &elims[..place]);
+            let scrutinee = match value {
+                Value::Flex(meta, _) => Value::Flex(*meta, before),
+                Value::Unfold(head, ..) => Value::Rigid(folded(*head), before),
+                Value::Rigid(head, _) => Value::Rigid(*head, before),
+                _ => return Ok(None),
+            };
+            let found = crate::eval::by_indices(self.cx, &data, scrutinee, env, at.rec)?;
+            let Some(found) = found else {
                 continue;
             };
-            let rest = Spine::of(
-                self.cx.region(),
-                elims.get(place.saturating_add(1)..).unwrap_or_default(),
-            );
-            return apply_spine(self.cx, branch, rest, at.rec).map(Some);
+            let mut all = true;
+            for (written, held) in &found.pairs {
+                if !self.converts(at, written, held)? {
+                    all = false;
+                    break;
+                }
+            }
+            if !all {
+                continue;
+            }
+            let taken = take_branch(self.cx, &data, Some(found.ctor), found.fields, env, at.rec)?;
+            let rest = Spine::of(region, elims.get(place.saturating_add(1)..).unwrap_or_default());
+            return apply_spine(self.cx, taken, rest, at.rec).map(Some);
         }
         Ok(None)
-    }
-
-    /// The branch of the one constructor of the scrutinee's type, in `env`,
-    /// where that constructor has no field and the indices the `match` keeps
-    /// of the type it was checked at are the constructor's (`lang.md` 2.3).
-    /// The indices are compared with nothing solved, so one that holds an
-    /// unknown is not the constructor's and the `match` waits. What the
-    /// comparison asked of the universe levels joins this run's, to reach
-    /// the graph only if this run's answer is `Equal`.
-    fn branch_by_its_indices(
-        &mut self,
-        at: At,
-        id: MatchId,
-        env: &Env<'r>,
-    ) -> Result<Option<Value<'r>>, CoreError> {
-        let data = self.cx.store().match_data(id).ok_or(CoreError::BadId)?;
-        let (Some(invert), Some(type_con)) = (data.invert, data.type_con) else {
-            return Ok(None);
-        };
-        let signature = self.cx.signature();
-        let decl = signature.type_con(type_con).ok_or(CoreError::BadId)?;
-        let [ctor] = decl.ctors.as_slice() else {
-            return Ok(None);
-        };
-        let ctor = *ctor;
-        let params = decl.own_params;
-        let made = *signature.ctor(ctor).ok_or(CoreError::BadId)?;
-        let store = self.cx.store();
-        if store.telescope_len(made.own_fields) != 0 {
-            return Ok(None);
-        }
-        let arity = store.telescope_len(params) as usize;
-        let written: Vec<TermId> = store.terms(invert).to_vec();
-        let wanted: Vec<TermId> = store.terms(made.own_result_indices).to_vec();
-        if written.len() != arity.saturating_add(wanted.len()) {
-            return Ok(None);
-        }
-        let mut args = Vec::with_capacity(written.len());
-        for term in &written {
-            args.push(eval_at(self.cx, env, *term, at.rec)?);
-        }
-        let (given, indices) = args.split_at(arity);
-        let under = Env::empty().extend(self.cx.region(), given.iter().copied());
-        let mut own = Vec::with_capacity(wanted.len());
-        for term in &wanted {
-            own.push(eval_at(self.cx, &under, *term, at.rec)?);
-        }
-        let mut none = NoSolving;
-        let mut run = self.quiet(&mut none, self.reading_bound, IdMap::default());
-        for (index, constructor) in indices.iter().zip(&own) {
-            if !run.values(at, index, constructor)?.is_equal() {
-                return Ok(None);
-            }
-        }
-        let asked = std::mem::take(&mut run.pending);
-        self.pending.extend(asked);
-        take_branch(self.cx, &data, Some(ctor), Vec::new(), env, at.rec).map(Some)
     }
 
     /// `value` read as the constructor of a branch, with the rest of its
@@ -1356,8 +1327,8 @@ impl<'r> Conversion<'_, 'r> {
             .map(Some)
     }
 
-    /// Whether a value is stuck on a cast, or on a `match` on a proof: what
-    /// Cast-Reflexivity may take away (`lang.md` 1.5).
+    /// Whether a value is stuck on a cast, or on a `match` taken by its
+    /// indices: what Cast-Reflexivity may take away (`lang.md` 1.5).
     fn cast_in_the_way(&self, value: &Value<'r>) -> bool {
         let Value::Rigid(head, spine) = value else {
             return false;
@@ -1407,14 +1378,13 @@ impl<'r> Conversion<'_, 'r> {
         self.shapes(at, left, right)
     }
 
-    /// `value` with the first cast or `match` on a proof it is stuck on
-    /// taken away by Cast-Reflexivity, and the rest of its spine run on what is
+    /// `value` with the first cast or `match` taken by its indices it is
+    /// stuck on taken away by Cast-Reflexivity, and the rest of its spine run on what is
     /// left; `None` where that step does not hold.
     fn cast_refl(&mut self, at: At, value: &Value<'r>) -> Result<Option<Value<'r>>, CoreError> {
         let Value::Rigid(head, spine) = value else {
             return Ok(None);
         };
-        let region = self.cx.region();
         if let Head::Cast(cast) = head {
             let (from, to) = (cast.from, cast.to);
             // A cast to a proposition is its value, as any proof is (`lang.md`
@@ -1431,32 +1401,7 @@ impl<'r> Conversion<'_, 'r> {
             }
             return Ok(None);
         }
-        let elims = spine.as_slice();
-        for (place, elim) in elims.iter().enumerate() {
-            let Elim::Match(id, env) = elim else {
-                continue;
-            };
-            let data = self.cx.store().match_data(*id).ok_or(CoreError::BadId)?;
-            let (Some(of), Some(type_con)) = (data.of, data.type_con) else {
-                continue;
-            };
-            let scrutinee = Value::Rigid(*head, Spine::of(region, &elims[..place]));
-            let found =
-                crate::eval::proof_indices(self.cx, (of, type_con), scrutinee, env, at.rec)?;
-            let Some(found) = found else {
-                return Ok(None);
-            };
-            for (written, held) in &found.pairs {
-                if !self.converts(at, written, held)? {
-                    return Ok(None);
-                }
-            }
-            let taken =
-                crate::eval::branch_of(self.cx, &data, found.ctor, found.fields, env, at.rec)?;
-            let rest = Spine::of(region, &elims[place.saturating_add(1)..]);
-            return apply_spine(self.cx, taken, rest, at.rec).map(Some);
-        }
-        Ok(None)
+        self.taken_by_its_indices(at, value)
     }
 
     /// A constructor under a cast, pushed through it: the constructor at the
@@ -3041,9 +2986,12 @@ impl<'r> Conversion<'_, 'r> {
             return Ok(None);
         };
         let data = self.cx.store().match_data(*id).ok_or(CoreError::BadId)?;
-        let Some(of) = data.of else {
+        let (Some(of), Some(type_con)) = (data.of, data.type_con) else {
             return Ok(None);
         };
+        if !self.cx.signature().type_con(type_con).ok_or(CoreError::BadId)?.claim {
+            return Ok(None);
+        }
         let claim = eval_at(self.cx, env, of, at.rec)?;
         Ok(Some((*id, *env, claim)))
     }
@@ -3491,6 +3439,16 @@ fn nameless(count: u32) -> Vec<Name> {
 /// two heads shows.
 fn bare<'r>(head: &Head<'r>) -> Value<'r> {
     Value::Rigid(*head, Spine::new())
+}
+
+/// The head an unfolding value stands on, read folded: the global, the
+/// local function or the binding it would unfold.
+fn folded<'r>(head: UnfoldHead<'r>) -> Head<'r> {
+    match head {
+        UnfoldHead::Global(id, levels) => Head::Global(id, levels),
+        UnfoldHead::Fix(id, env) => Head::Fix(id, env),
+        UnfoldHead::Local(level) => Head::Var(level),
+    }
 }
 
 /// `count` fresh variables, the first one at `depth`.

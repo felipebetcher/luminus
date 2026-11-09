@@ -6055,10 +6055,11 @@ pub fn match_value<'r>(
         }
         // A tuple has one branch, which binds every field.
         Value::Tuple(_, fields) => take_branch(cx, &data, None, fields.to_vec(), &env, next),
-        // A proof says nothing by its value: the `match` takes its one
-        // branch where the indices it is at are plainly the constructor's
-        // (`lang.md` 1.5).
-        proof if let Some(taken) = proof_branch(cx, &data, proof, &env, next)? => Ok(taken),
+        // A proof says nothing by its value, and a type of one constructor
+        // with no field has one value: the `match` takes its one branch
+        // where the indices it is at are plainly the constructor's
+        // (`lang.md` 1.5, 2.3).
+        other if let Some(taken) = branch_by_indices(cx, &data, other, &env, next)? => Ok(taken),
         // A constructor under a cast is that constructor, with the cast
         // pushed through its fields: its branch is taken whatever the indices
         // the cast gives it, since the equality the cast holds makes them the
@@ -6087,39 +6088,37 @@ pub fn match_value<'r>(
     }
 }
 
-/// The branch a `match` on a proof takes whatever the proof is, where the
-/// claim has one constructor and the indices the scrutinee is at are those
-/// the constructor gives at the projections of the proof (`lang.md` 1.5):
-/// Cast-Reflexivity at the indices, where evaluation sees it with no comparison
-/// ([`plainly_same`]). `None` where it does not take it: the `match` waits,
-/// and conversion compares the indices in full.
+/// The branch a `match` takes by the indices of the type its scrutinee was
+/// checked at, whatever the scrutinee is ([`by_indices`]), where evaluation
+/// sees each index plainly the constructor's ([`plainly_same`]). `None`
+/// where it does not take it: the `match` waits, and conversion compares the
+/// indices in full.
 ///
 /// # Cost
 ///
-/// The type of the scrutinee evaluated, one projection per field, the
-/// result indices of the constructor evaluated and each compared by
-/// [`plainly_same`]; the branch evaluated where they agree.
-pub(crate) fn proof_branch<'r>(
+/// One [`fields_by_indices`]; the branch evaluated where it takes it.
+pub(crate) fn branch_by_indices<'r>(
     cx: &Cx<'r>,
     data: &MatchData,
     scrutinee: Value<'r>,
     env: &Env<'r>,
     depth: u32,
 ) -> Result<Option<Value<'r>>, CoreError> {
-    let Some((ctor, fields)) = proof_fields(cx, data, scrutinee, env, depth, plainly_same)? else {
+    let Some((ctor, fields)) = fields_by_indices(cx, data, scrutinee, env, depth, plainly_same)?
+    else {
         return Ok(None);
     };
     take_branch(cx, data, Some(ctor), fields, env, depth).map(Some)
 }
 
-/// The one constructor of the claim a `match` on a proof takes apart, with
-/// the projections of the proof as its fields, where `same` finds each index
-/// the scrutinee is at equal to the one the constructor gives there.
+/// The one constructor a `match` takes by its indices, with the projections
+/// of the scrutinee as its fields, where `same` finds each index the
+/// scrutinee is at equal to the one the constructor gives there.
 ///
 /// # Cost
 ///
-/// One [`proof_indices`], and one `same` for each index.
-pub(crate) fn proof_fields<'r>(
+/// One [`by_indices`], and one `same` for each index.
+pub(crate) fn fields_by_indices<'r>(
     cx: &Cx<'r>,
     data: &MatchData,
     scrutinee: Value<'r>,
@@ -6127,10 +6126,7 @@ pub(crate) fn proof_fields<'r>(
     depth: u32,
     same: fn(&Cx<'r>, &Value<'r>, &Value<'r>, u32) -> Result<bool, CoreError>,
 ) -> Result<Option<(CtorId, Vec<Value<'r>>)>, CoreError> {
-    let (Some(of), Some(type_con)) = (data.of, data.type_con) else {
-        return Ok(None);
-    };
-    let Some(indices) = proof_indices(cx, (of, type_con), scrutinee, env, depth)? else {
+    let Some(indices) = by_indices(cx, data, scrutinee, env, depth)? else {
         return Ok(None);
     };
     for (written, at) in indices.pairs {
@@ -6141,47 +6137,49 @@ pub(crate) fn proof_fields<'r>(
     Ok(Some((indices.ctor, indices.fields)))
 }
 
-/// What [`proof_indices`] reads off a `match` on a proof: its one
-/// constructor, the projections of the proof as its fields, and each index
-/// the constructor gives beside the one the scrutinee is at.
-pub(crate) struct ProofIndices<'r> {
-    /// The one constructor of the claim.
+/// What [`by_indices`] reads off a `match`: the one constructor of the type
+/// its scrutinee was checked at, the projections of the scrutinee as its
+/// fields, and each index the constructor gives beside the one the
+/// scrutinee is at.
+pub(crate) struct ByIndices<'r> {
+    /// The one constructor of the type.
     pub ctor: CtorId,
-    /// The fields of the proof, as its projections.
+    /// The fields of the scrutinee, as its projections.
     pub fields: Vec<Value<'r>>,
     /// Each index the constructor gives at the fields, and the one the
     /// scrutinee is at.
     pub pairs: Vec<(Value<'r>, Value<'r>)>,
 }
 
-/// The parts of a `match` on a proof that the indices are compared by:
-/// `None` where the claim is not one of one constructor, or the type the
-/// `match` holds is no application of it.
+/// The parts a `match` is taken by its indices with (`lang.md` 1.5, 2.3):
+/// a `match` on a value of a type of one constructor, where the type is a
+/// claim or the constructor has no field, is that constructor's branch
+/// once the indices of the type it holds ([`MatchData::of`]) convert with
+/// those the constructor gives at the projections of the scrutinee. Which
+/// proof, or which value of one value, stands is never read. `None` where
+/// the `match` holds no type, the type has more than one constructor, or a
+/// constructor of fields of a type that is no claim.
 ///
 /// # Cost
 ///
-/// The type the `match` holds forced, one projection of the proof for each
-/// field, and each index the constructor gives evaluated at them.
-pub(crate) fn proof_indices<'r>(
+/// The type the `match` holds forced, one projection of the scrutinee for
+/// each field, and each index the constructor gives evaluated at them.
+pub(crate) fn by_indices<'r>(
     cx: &Cx<'r>,
-    (of, type_con): (TermId, TypeConId),
+    data: &MatchData,
     scrutinee: Value<'r>,
     env: &Env<'r>,
     depth: u32,
-) -> Result<Option<ProofIndices<'r>>, CoreError> {
+) -> Result<Option<ByIndices<'r>>, CoreError> {
+    let (Some(of), Some(type_con)) = (data.of, data.type_con) else {
+        return Ok(None);
+    };
     let decl = cx.signature.type_con(type_con).ok_or(CoreError::BadId)?;
     let [ctor] = decl.ctors.as_slice() else {
         return Ok(None);
     };
-    let ctor = *ctor;
+    let (ctor, claim) = (*ctor, decl.claim);
     let params = cx.store.telescope_len(decl.own_params) as usize;
-    let Value::TypeCon(found, args, levels) = force_at(cx, eval_at(cx, env, of, depth)?, depth)?
-    else {
-        return Ok(None);
-    };
-    if found != type_con || args.len() < params {
-        return Ok(None);
-    }
     let ctor_decl = cx.signature.ctor(ctor).ok_or(CoreError::BadId)?;
     let names: Vec<Name> = cx
         .store
@@ -6190,6 +6188,18 @@ pub(crate) fn proof_indices<'r>(
         .iter()
         .map(|binder| binder.name)
         .collect();
+    // The fields of a value that is no proof are data: only a constructor
+    // with none is all there is of its type.
+    if !claim && !names.is_empty() {
+        return Ok(None);
+    }
+    let Value::TypeCon(found, args, levels) = force_at(cx, eval_at(cx, env, of, depth)?, depth)?
+    else {
+        return Ok(None);
+    };
+    if found != type_con || args.len() < params {
+        return Ok(None);
+    }
     let mut fields = Vec::with_capacity(names.len());
     for (place, name) in names.into_iter().enumerate() {
         fields.push(project_at(cx, scrutinee, count(place), name, depth)?);
@@ -6205,7 +6215,7 @@ pub(crate) fn proof_indices<'r>(
     for (term, at) in written.into_iter().zip(args.iter().skip(params)) {
         pairs.push((eval_at(cx, &under, term, depth)?, *at));
     }
-    Ok(Some(ProofIndices {
+    Ok(Some(ByIndices {
         ctor,
         fields,
         pairs,
@@ -6254,20 +6264,6 @@ fn under_cast<'r>(
     eval_at(cx, &env, branch.body, depth).map(Some)
 }
 
-/// The branch of a constructor of a `match`, with its fields: what
-/// conversion takes where Cast-Reflexivity holds at a `match` on a proof
-/// (`lang.md` 1.5).
-pub(crate) fn branch_of<'r>(
-    cx: &Cx<'r>,
-    data: &MatchData,
-    ctor: CtorId,
-    fields: Vec<Value<'r>>,
-    env: &Env<'r>,
-    depth: u32,
-) -> Result<Value<'r>, CoreError> {
-    take_branch(cx, data, Some(ctor), fields, env, depth)
-}
-
 /// The branch of this constructor, or the catch-all when it has none. The body
 /// stands under the fields of the constructor, not under the parameters of its
 /// type.
@@ -6279,7 +6275,7 @@ pub(crate) fn branch_of<'r>(
 ///
 /// # Called by
 ///
-/// [`match_value`], `crate::conv::Conversion::branch_by_its_indices`.
+/// [`match_value`], `crate::conv::Conversion::taken_by_its_indices`.
 pub(crate) fn take_branch<'r>(
     cx: &Cx<'r>,
     data: &MatchData,

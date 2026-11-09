@@ -538,24 +538,25 @@ impl Builder {
             place: None,
             of: None,
             respects: None,
-            invert: None,
         });
         self.add(Term::Match(id))
     }
 
-    /// The same `match` keeping `args` as the arguments of the type its
-    /// scrutinee was checked at, as the elaborator keeps them for a type of
-    /// one constructor with no field (`lang.md` 2.3). A term that is not a
+    /// The same `match` keeping `of` as the type its scrutinee was checked
+    /// at, as the elaborator keeps it for a claim and for a type of one
+    /// constructor with no field (`lang.md` 1.5, 2.3). A term that is not a
     /// `match` comes back as it was.
-    pub fn with_invert(&mut self, term: TermId, args: &[TermId]) -> TermId {
+    pub fn with_of(&mut self, term: TermId, of: TermId) -> TermId {
         let Some(Term::Match(id)) = self.store.term(term) else {
             return term;
         };
         let Some(data) = self.store.match_data(id) else {
             return term;
         };
-        let invert = Some(self.store.add_terms(args));
-        let made = self.store.add_match(MatchData { invert, ..data });
+        let made = self.store.add_match(MatchData {
+            of: Some(of),
+            ..data
+        });
         self.add(Term::Match(made))
     }
 

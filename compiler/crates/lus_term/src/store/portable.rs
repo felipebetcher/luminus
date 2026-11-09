@@ -297,9 +297,6 @@ fn map_ids<F: FnMut(Slot, u32, u32, Option<Outside>) -> Result<u32, CoreError>>(
             if let Some(respects) = &mut data.respects {
                 *respects = TermId::new(f(Slot::Term, respects.index(), 0, None)?);
             }
-            if let Some(invert) = &mut data.invert {
-                invert.start = f(Slot::List, invert.start, invert.len, None)?;
-            }
             Ok(())
         }
         Op::Fix(data) => {

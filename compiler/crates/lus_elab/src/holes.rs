@@ -10168,7 +10168,6 @@ impl<'r> Decide<'_, 'r> {
                 place: None,
                 of: Some(of),
                 respects: None,
-                invert: None,
             });
             let term = cx.store_mut().add(Term::Match(id), Origin::CHECKER);
             found.push((
@@ -10294,7 +10293,6 @@ impl<'r> Decide<'_, 'r> {
                 place: None,
                 of: None,
                 respects: None,
-                invert: None,
             });
             let taken = cx.store_mut().add(Term::Match(id), Origin::CHECKER);
             let telescope =
@@ -10575,7 +10573,6 @@ fn no_branch<'r>(
         place: None,
         of,
         respects: None,
-        invert: None,
     });
     Ok(cx.store_mut().add(Term::Match(id), Origin::CHECKER))
 }
@@ -10955,7 +10952,6 @@ impl<'r> OpenTag<'r> {
             place: None,
             of: Some(of),
             respects: None,
-            invert: None,
         });
         let taken = cx.store_mut().add(Term::Match(taken), Origin::CHECKER);
         // `.No`: one more number below `t`, or past the last constructor.
@@ -11018,7 +11014,6 @@ impl<'r> OpenTag<'r> {
             place: None,
             of: None,
             respects: None,
-            invert: None,
         });
         Ok(cx.store_mut().add(Term::Match(decided), Origin::CHECKER))
     }

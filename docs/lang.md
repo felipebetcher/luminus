@@ -1006,12 +1006,10 @@ projections of `v` is at the indices it fixes at them, which are equal to the
 indices of `v` and in general not convertible with them.
 
 A `match` on a proof reads no constructor: a proof says nothing by its
-value. Where the proposition has one constructor, the `match` takes its branch
-where the indices of the type of the scrutinee convert with the ones that
-constructor fixes at the fields of the proof, whatever the proof is: a call
-of a lemma, a variable, a function. That is Cast-Reflexivity at the indices. So
-`cast(Family, value, equal)` is `value` wherever its two sides are convertible,
-whatever `equal` is.
+value. Where the proposition has one constructor, the `match` takes its
+branch by the indices of the type of the scrutinee alone (section 2.3).
+That is Cast-Reflexivity at the indices. So `cast(Family, value, equal)` is
+`value` wherever its two sides are convertible, whatever `equal` is.
 
 **Arithmetic.** Two numbers of `Natural`, or two of `Integer`, are
 convertible where they are one linear form. A number reads as a constant
@@ -1959,16 +1957,19 @@ compared. With `set_wait_flag_is_held(state: Pieces)` a `match` on `state.book`,
 are the same while `rest.book` is unknown: the branches read `state.book`
 only, and it is `rest.book` in both.
 
-A `match` on a value of a type with one constructor and no field, `Eq` and
-`Unit` among them, is the same as that constructor's branch once the
-indices of the value's type are the same as the constructor's: the
-constructor is then the one value the type can hold, so nothing is read of
-the value. With `p: Eq(a, a)`, `match p { .Refl { v } }` is `v`, and so
-`cast(v, p)` is `v`, whatever proof `p` is. With `p: Eq(a, b)` and `a` and
-`b` not the same, the `match` waits on `p` as any other does. The indices
-are those of the type the `match` was checked at, and comparing them solves
-no unknown: indices that hold one wait. A type whose one constructor has a
-field is not covered, `Acc` among them.
+A `match` on a value of a type with one constructor, where the value is a
+proof or the constructor has no field, is the same as that constructor's
+branch once the indices of the value's type are the same as those the
+constructor fixes at the fields of the value: the constructor is then the
+one value the type can hold, or which proof stands is never read, so
+nothing is read of the value. The fields of a proof are its projections.
+With `p: Eq(a, a)`, `match p { .Refl { v } }` is `v`, and so `cast(v, p)` is
+`v`, whatever proof `p` is: a call of a lemma, a variable, a function. With
+`p: Eq(a, b)` and `a` and `b` not the same, the `match` waits on `p` as any
+other does. The indices are those of the type the `match` was checked at,
+and comparing them solves no unknown: indices that hold one wait. A type
+that is no proposition and whose one constructor has a field is not
+covered.
 
 **Constructors.** A constructor is written `.name` and takes its type from
 where it stands: the expected type in an expression, the matched type in a

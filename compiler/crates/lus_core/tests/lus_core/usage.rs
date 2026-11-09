@@ -126,7 +126,6 @@ fn match_at(
         place: None,
         of: None,
         respects: None,
-        invert: None,
     });
     b.add_at(Term::Match(id), Origin(origin))
 }

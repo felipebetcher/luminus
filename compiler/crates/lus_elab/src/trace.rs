@@ -680,7 +680,6 @@ fn cases<'r>(
         place: None,
         of: data.of,
         respects: data.respects,
-        invert: None,
     });
     let list = ctx.add(Term::Match(list), at.origin);
     let did = ctx.eval_in(&at.env, list)?;
@@ -733,7 +732,6 @@ fn cases<'r>(
         place: None,
         of: data.of,
         respects: data.respects,
-        invert: None,
     });
     let proof = ctx.add(Term::Match(proof), at.origin);
     Ok(Some((did, Some(proof))))

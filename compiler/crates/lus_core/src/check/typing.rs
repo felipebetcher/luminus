@@ -461,7 +461,7 @@ pub fn type_of_at<'r>(
                     return Err(CoreError::Malformed);
                 }
             }
-            proof_type(cx, levels, locals, data.of, &scrutinee_ty, next)?;
+            proof_type(cx, levels, locals, &data, &scrutinee_ty, next)?;
             respects_type(cx, levels, locals, &data, &scrutinee_ty, next)?;
             let env = *locals.env();
             let scrutinee = eval_at(cx, &env, data.scrutinee, next)?;
@@ -632,9 +632,12 @@ fn gives_no_data<'r>(
     data: &MatchData,
     whole: &Value<'r>,
 ) -> Result<bool, CoreError> {
-    let (Some(_), Some(type_con)) = (data.of, data.type_con) else {
+    let Some(type_con) = data.type_con else {
         return Ok(true);
     };
+    if !cx.signature().type_con(type_con).ok_or(CoreError::BadId)?.claim {
+        return Ok(true);
+    }
     if cx.store().branches(data.branches).is_empty() && data.default.is_none() {
         return Ok(true);
     }
@@ -648,8 +651,9 @@ fn gives_no_data<'r>(
 }
 
 /// The type a `match` holds of its scrutinee, against the one the
-/// scrutinee has: held exactly when that type is a claim, and then the same
-/// type (`lang.md` 1.5).
+/// scrutinee has: held where that type is a claim, and may be where its
+/// type has one constructor with no field, and then the same type
+/// (`lang.md` 1.5, 2.3).
 ///
 /// # Cost
 ///
@@ -659,7 +663,7 @@ fn proof_type<'r>(
     cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
     locals: &Locals<'r>,
-    of: Option<TermId>,
+    data: &MatchData,
     scrutinee_ty: &Value<'r>,
     rec: u32,
 ) -> Result<(), CoreError> {
@@ -667,8 +671,12 @@ fn proof_type<'r>(
     let lookup = |level: Lvl| locals.ty(level).cloned();
     let seen = crate::class::Locals::Lookup(depth, &lookup);
     let claim = crate::class::is_claim(cx, seen, scrutinee_ty)?;
-    match (of, claim) {
-        (None, false) => Ok(()),
+    let fieldless = match data.type_con {
+        Some(id) => one_fieldless(cx, id)?,
+        None => false,
+    };
+    match (data.of, claim || fieldless) {
+        (None, _) if !claim => Ok(()),
         (Some(of), true) => {
             let held = eval_at(cx, locals.env(), of, rec)?;
             match same(cx, levels, depth, &held, scrutinee_ty, rec)? {
@@ -678,6 +686,16 @@ fn proof_type<'r>(
         }
         _ => Err(CoreError::Malformed),
     }
+}
+
+/// Whether the former `id` has one constructor, and it has no field.
+fn one_fieldless(cx: &Cx<'_>, id: TypeConId) -> Result<bool, CoreError> {
+    let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
+    let [only] = decl.ctors.as_slice() else {
+        return Ok(false);
+    };
+    let made = cx.signature().ctor(*only).ok_or(CoreError::BadId)?;
+    Ok(cx.store().telescope_len(made.own_fields) == 0)
 }
 
 /// A `match` on a quotient holds the proof that its one branch gives one

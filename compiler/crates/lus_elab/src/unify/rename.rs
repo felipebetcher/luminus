@@ -748,19 +748,6 @@ impl<'r> Rename<'r> {
             }
             None => None,
         };
-        // The arguments of the scrutinee's type stand where it does.
-        let invert = match data.invert {
-            Some(invert) => {
-                let written: Vec<TermId> = cx.store().terms(invert).to_vec();
-                let mut made = Vec::with_capacity(written.len());
-                for term in written {
-                    let value = eval_at(cx, made_in, term, rec)?;
-                    made.push(self.value(cx, depth, &value, next)?);
-                }
-                Some(cx.store_mut().add_terms(&made))
-            }
-            None => None,
-        };
         let made = cx.store_mut().add_match(MatchData {
             scrutinee,
             type_con: data.type_con,
@@ -772,7 +759,6 @@ impl<'r> Rename<'r> {
             place,
             of,
             respects,
-            invert,
         });
         Ok(add(cx, Term::Match(made)))
     }

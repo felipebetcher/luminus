@@ -877,7 +877,6 @@ fn match_on_nat(run: &mut Run, level: Lvl) -> TermId {
         place: None,
         of: None,
         respects: None,
-        invert: None,
     });
     run.cx.store_mut().add(Term::Match(id), Origin::CHECKER)
 }

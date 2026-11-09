@@ -276,13 +276,14 @@ pub fn type_of_match<S: Terms>(
     eval(kernel, &cx.env().push(scrutinee), data.motive)
 }
 
-/// Checks the type of the scrutinee a `match` writes where that type is a
-/// claim: a `match` on a proof reads from it the indices it takes apart,
-/// since the proof says nothing by its value (`lang.md` 1.5, 2.6). It is a
-/// type, in the scope of the `match`, that converts with `ty`, the type of
-/// the scrutinee in weak head normal form. On a value that is no proof it
-/// is malformed. A `match` on a proof that writes none takes apart a
-/// constructor only, and waits on any other proof.
+/// Checks the type of the scrutinee a `match` writes: a `match` on a proof,
+/// or on a value of a type of one constructor with no field, reads from it
+/// the indices it takes apart, since such a value says nothing by itself
+/// (`lang.md` 1.5, 2.3, 2.6). It is a type, in the scope of the `match`,
+/// that converts with `ty`, the type of the scrutinee in weak head normal
+/// form. On a value of any other type it is malformed. A `match` on a proof
+/// that writes none takes apart a constructor only, and waits on any other
+/// proof.
 fn claimed<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -290,19 +291,22 @@ fn claimed<S: Terms>(
     ty: &Value,
     at: Origin,
 ) -> Result<(), Refusal> {
-    let claim = crate::claims::is_claim(kernel, cx, ty)?;
-    match (data.of, claim) {
-        (None, _) => Ok(()),
-        (Some(of), true) => {
-            typing::is_type(kernel, &cx.erased(), of)?;
-            let written = eval(kernel, cx.env(), of)?;
-            if !crate::conv::conv_in(kernel, cx, &written, ty)? {
-                return Err(kernel.refuse_at(of, Why::Mismatch));
-            }
-            Ok(())
-        }
-        _ => Err(kernel.refuse(at, Why::Malformed)),
+    let Some(of) = data.of else {
+        return Ok(());
+    };
+    let fieldless = match data.type_con {
+        Some(id) => crate::claims::one_value(kernel, id),
+        None => false,
+    };
+    if !fieldless && !crate::claims::is_claim(kernel, cx, ty)? {
+        return Err(kernel.refuse(at, Why::Malformed));
     }
+    typing::is_type(kernel, &cx.erased(), of)?;
+    let written = eval(kernel, cx.env(), of)?;
+    if !crate::conv::conv_in(kernel, cx, &written, ty)? {
+        return Err(kernel.refuse_at(of, Why::Mismatch));
+    }
+    Ok(())
 }
 
 // ---- the branches ---------------------------------------------------------------
@@ -326,21 +330,6 @@ fn ctor_match<S: Terms>(
     };
     if *found != type_con {
         return Err(kernel.refuse_at(data.scrutinee, Why::Mismatch));
-    }
-    // The arguments a `match` keeps of its scrutinee's type are the ones
-    // the scrutinee has: conversion reads the indices off them (`lang.md`
-    // 2.3), so what it keeps is checked against the type itself.
-    if let Some(invert) = data.invert {
-        let written: Vec<TermId> = kernel.store.terms(invert).to_vec();
-        if written.len() != args.len() {
-            return Err(kernel.refuse_at(data.scrutinee, Why::Mismatch));
-        }
-        for (term, arg) in written.iter().zip(args.iter()) {
-            let kept = eval(kernel, cx.env(), *term)?;
-            if !crate::conv::conv(kernel, cx.depth(), &kept, arg)? {
-                return Err(kernel.refuse_at(data.scrutinee, Why::Mismatch));
-            }
-        }
     }
     let Some(ctors) = kernel
         .signature

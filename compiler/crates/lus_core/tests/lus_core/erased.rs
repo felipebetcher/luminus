@@ -140,7 +140,6 @@ fn match_on(
         place: None,
         of: None,
         respects: None,
-        invert: None,
     });
     b.add(Term::Match(id))
 }

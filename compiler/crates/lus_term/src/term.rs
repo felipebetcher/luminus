@@ -678,12 +678,16 @@ pub struct MatchData {
     /// 2.6): the scrutinee is the value in that cell, erased, and the tag
     /// is read from the cell. `None` for a `match` on a value.
     pub place: Option<InPlace>,
-    /// The type of the scrutinee as the checker found it, in the scope of
-    /// the `match`, where that type is a claim, and `None` where it is not.
-    /// A proof says nothing by its value, so a `match` on one reads the
-    /// indices it takes apart from here: it takes the branch of the one
-    /// constructor where those indices convert with the constructor's, as
-    /// Cast-Reflexivity does (`lang.md` 1.5).
+    /// The type the scrutinee was checked at, in the scope of the `match`,
+    /// where one rule reads it: where that type is a claim, and where it has
+    /// one constructor with no field. A `match` on a value of a type of one
+    /// constructor, where the value is a proof or the constructor has no
+    /// field, is that constructor's branch once the indices of this type
+    /// convert with those the constructor gives, its fields read as the
+    /// projections of the scrutinee (`lang.md` 1.5, 2.3): which proof, or
+    /// which value of one value, stands is never read. Two `match`es stuck on
+    /// proofs are compared by it, not by their scrutinees. `None` for any
+    /// other type.
     pub of: Option<TermId>,
     /// For a `match` on a quotient, in the scope of the `match`: the proof
     /// that its branch gives one value for two related values, of
@@ -691,12 +695,6 @@ pub struct MatchData {
     /// branch(b))` (`lang.md` 2.6). `None` for any other `match`, and where
     /// the result is a claim, which asks for no proof.
     pub respects: Option<TermId>,
-    /// The arguments of the type the scrutinee was checked at, its
-    /// parameters and then its indices, where the scrutinee stands: kept
-    /// for a type of one constructor with no field, whose `match` is that
-    /// constructor's branch once these indices are the constructor's
-    /// (`lang.md` 2.3). `None` takes nothing from the rule.
-    pub invert: Option<Range<TermId>>,
 }
 
 /// The cell a `match` on an address reads its tag from (`lang.md` 2.6).
@@ -820,7 +818,6 @@ lus_image::image_struct!(MatchData {
     default,
     place,
     on_a_binding,
-    invert,
     of,
     respects
 });

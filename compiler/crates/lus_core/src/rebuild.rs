@@ -142,10 +142,6 @@ fn with_children(
                 Some(_) => Some(next()?),
                 None => None,
             };
-            let invert = match data.invert {
-                Some(invert) => Some(terms_with(store, invert.len, &mut next)?),
-                None => None,
-            };
             let branches = store.add_branches(&branches);
             Term::Match(store.add_match(MatchData {
                 scrutinee,
@@ -155,7 +151,6 @@ fn with_children(
                 place,
                 of,
                 respects,
-                invert,
                 ..data
             }))
         }

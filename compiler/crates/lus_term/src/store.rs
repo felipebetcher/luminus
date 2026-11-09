@@ -1330,11 +1330,6 @@ impl TermStore {
                         }
                         todo.extend(data.of);
                         todo.extend(data.respects);
-                        // The copy keeps the `match` as it is, so it finds
-                        // the arguments it keeps by the place of their list.
-                        if let Some(invert) = data.invert {
-                            let _ = self.reach_list(invert, true, reached, delta, &mut todo);
-                        }
                         for branch in self.branches(data.branches) {
                             self.reach_telescope(branch.hypotheses, reached, delta, &mut todo);
                             todo.push(branch.body);

@@ -1473,7 +1473,8 @@ fn kept_by_its_indices(args: Option<fn(&mut Fx) -> Vec<TermId>>) -> (Fx, GlobalI
     let matched = match args {
         Some(args) => {
             let args = args(&mut fx);
-            fx.b.with_invert(matched, &args)
+            let of = fx.eq_of(args[0], args[1], args[2]);
+            fx.b.with_of(matched, of)
         }
         None => matched,
     };
@@ -1548,7 +1549,8 @@ fn lies_about_its_indices() -> (Fx, GlobalId) {
     let p_at_match = fx.eq_of(nat, a_at_match, b_at_match);
     let matched = fx.with_eq(matched, p_at_match);
     let a_again = fx.var(3);
-    let matched = fx.b.with_invert(matched, &[nat, a_again, a_again]);
+    let of = fx.eq_of(nat, a_again, a_again);
+    let matched = fx.b.with_of(matched, of);
     let v_in_result = fx.var(0);
     let result = fx.eq_of(nat, matched, v_in_result);
     let ty = fx.b.pi(&[a, b, p, v], result);

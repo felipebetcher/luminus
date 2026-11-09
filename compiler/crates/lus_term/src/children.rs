@@ -282,9 +282,6 @@ pub fn each_child<S: Terms + ?Sized>(
             if let Some(respects) = data.respects {
                 out(Child::here(respects));
             }
-            if let Some(invert) = data.invert {
-                terms(out, invert);
-            }
         }
         Term::Fix(id) => {
             let data = store.fix_data(id).ok_or(CoreError::BadId)?;

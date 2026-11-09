@@ -280,11 +280,6 @@ impl TermStore {
                     if let Some(proof) = data.respects {
                         out.add(of(proof), 0);
                     }
-                    if let Some(invert) = data.invert {
-                        for &arg in self.terms(invert) {
-                            out.add(of(arg), 0);
-                        }
-                    }
                 }
                 Term::Cast(parts) | Term::Ap(parts) => list(&mut out, parts),
                 Term::Fix(id) => {
