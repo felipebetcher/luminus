@@ -1,0 +1,30 @@
+// `is_even` and `is_odd` call each other on `n - 1`, and no parameter goes
+// down structurally: the checker gives each a function with a fuel over
+// `natural(n)`, which the two call, and each is the call of its function at
+// the first fuel (lang.md 2.14). The checker computes `is_even(n = 10)`
+// through the fuels, and the program runs the functions as written.
+
+(Host, puts) = std.effects;
+
+is_odd: function (n: u64) -> u64;
+
+public is_even = function (n: u64) -> u64 {
+    .No(refutation = moves) = n == 0 else {
+        .Yes { 1 }
+    };
+    is_odd(n = n - 1)
+};
+
+is_odd = function (n: u64) -> u64 {
+    .No(refutation = moves) = n == 0 else {
+        .Yes { 0 }
+    };
+    is_even(n = n - 1)
+};
+
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
+    .No(refutation = odd) = constant { is_even(n = 10) == 0 } else {
+        .Yes { puts(text = "odd"); }
+    };
+    puts(text = "even");
+};

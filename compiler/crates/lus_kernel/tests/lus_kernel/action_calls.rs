@@ -171,6 +171,17 @@ fn a_call_through_a_parameter_that_takes_and_gives_nothing_used_once_reduces_in_
 }
 
 #[test]
+fn a_lambda_calls_through_the_binders_its_type_calls_through() {
+    // `lang.md` 1.3, rule 6: a lambda has the type it is checked against,
+    // so `k`, which that type calls through, is a function value whose
+    // calls are terms in its body, whether the lambda is the result of a
+    // function or the value of a binding.
+    let text = &lus_testkit::program!("a_lambda_calls_through_the_binders_its_type_calls_through");
+    let refused = kernel_says("lambda", text, &["given", "bound"], &|_, _, _| {});
+    assert_eq!(refused, Vec::new());
+}
+
+#[test]
 fn a_call_through_a_function_value_held_at_zero_is_no_mention_of_an_action() {
     // `lang.md` 1.3 rule 6, 2.5: a tracked function type is of class `ghost`,
     // so `f` is held at `ghost` and the call through it in `step` runs nothing,

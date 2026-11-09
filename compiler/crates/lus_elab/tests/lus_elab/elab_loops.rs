@@ -157,6 +157,19 @@ fn a_structural_function_takes_no_fuel() {
     assert!(body.contains("down(k)"), "{body}");
 }
 
+/// Ackermann on two `Natural`s: one call keeps `m` and passes a piece of
+/// `n`, the others pass a piece of `m`, so the function recurses on `(m, n)`
+/// in lexicographic order and takes no fuel (`lang.md` 2.8).
+#[test]
+fn a_recursion_on_two_parameters_in_lexicographic_order_takes_no_fuel() {
+    let out = run(&lus_testkit::program!(
+        "a_recursion_on_two_parameters_in_lexicographic_order_takes_no_fuel"
+    ));
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    let body = body_of(&out, "ackermann");
+    assert!(!body.contains("every_natural_is_accessible"), "{body}");
+}
+
 // ---- a fuel the checker makes -------------------------------------------------
 
 /// A loop over `u64` state: no state goes down structurally, so the checker
@@ -516,6 +529,25 @@ fn a_loop_with_an_exit_and_no_result_type_is_inferred() {
 fn a_loop_with_no_exit_and_no_type_cannot_be_inferred() {
     let out = run(&lus_testkit::program!(
         "a_loop_with_no_exit_and_no_type_cannot_be_inferred"
+    ));
+    assert_eq!(out.codes(), vec!["LUS2002"], "{:#?}", out.shown());
+}
+
+/// A state started by a literal leaves its type out: a `self` or an exit
+/// fixes it (`lang.md` 2.14).
+#[test]
+fn a_state_started_by_a_literal_takes_its_type_from_the_body() {
+    let out = run(&lus_testkit::program!(
+        "a_state_started_by_a_literal_takes_its_type_from_the_body"
+    ));
+    assert!(out.is_clean(), "{:#?}", out.shown());
+}
+
+/// Where nothing fixes it, the literal is "cannot infer", as any literal is.
+#[test]
+fn a_state_started_by_a_literal_that_nothing_fixes_cannot_be_inferred() {
+    let out = run(&lus_testkit::program!(
+        "a_state_started_by_a_literal_that_nothing_fixes_cannot_be_inferred"
     ));
     assert_eq!(out.codes(), vec!["LUS2002"], "{:#?}", out.shown());
 }

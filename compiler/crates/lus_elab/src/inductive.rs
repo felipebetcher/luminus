@@ -478,7 +478,10 @@ fn tagged<'r>(
     }
     let (asked, misfits) =
         crate::items::read_attributes(session, ast, module.file, entry.definition);
-    let Some((width, span)) = asked.tagged.filter(|_| misfits.is_empty()) else {
+    let Some((width, span)) = asked
+        .tagged
+        .filter(|_| !misfits.iter().any(Diagnostic::is_error))
+    else {
         return Ok(());
     };
     let depth = Lvl(u32::try_from(kept).unwrap_or(u32::MAX));

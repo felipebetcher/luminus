@@ -23,35 +23,31 @@ use lus_term::term::{FixKind, Form, PiClass, Term};
 
 use crate::eval::{binder_type, binders, eval, whnf};
 use crate::fx::FxSet;
+use crate::tables::{self, Reason, Table};
 use crate::typing::{self, Closedness, Context, Position};
 use crate::value::{Env, Value, ValueKind};
 use crate::{Kernel, Refusal, Why, class, ending, forms, running};
 
 /// Checks the entry of the global `id` in the table of actions
-/// (`Why::Actions`). The table is the least one closed under the rule: an
-/// entry is true when the type of its definition makes it an action, or when
-/// its body mentions a true entry where it runs. So a cycle of definitions that call each
-/// other is a cycle of actions only when one of them has a reason of its
-/// own.
+/// (`Why::Actions`), as a least table ([`tables::check_least`]): its own
+/// reasons are its type, a local with an address its body binds, a loop that
+/// acts which it runs, and a call through a value its typing found; and it
+/// rests on each global its body calls where it runs. So a cycle of
+/// definitions that call each other is a cycle of actions only when one of
+/// them has a reason of its own, and the checker's ranks say which.
 ///
 /// # Cost
 ///
-/// Reads the whole cycle of `id` through [`is_action`], not only `id`. For each
-/// member of the cycle it walks the body three times: [`running::mentions`]
-/// twice (once in [`called_by`], once in [`runs_loop_that_acts`]), each a walk
-/// of the body as a tree with no table of seen terms, and [`binds_cell_in`]
-/// once, a walk of the body with a table of seen terms. It also evaluates the
-/// type of each member and reads its class once. Then a fixpoint over the calls
-/// of the cycle: at most one round per member, each round scanning every
-/// member's callees. [`crate::check_rest`] calls this once per global, and
-/// every global of a cycle of `m` members redoes the work of all `m`, so a
-/// cycle costs `m` times the walk of its `m` bodies, the square of `m` bodies
-/// in all.
+/// For `id` alone: one evaluation of its type and one reading of its class,
+/// then [`running::mentions`] twice and [`binds_cell_in`] once over its body,
+/// unless a reason of its own settles it first. Then one read of the table
+/// for each global it calls. A cycle of `m` members costs the `m` bodies
+/// once each.
 ///
 /// # Invariants
 ///
 /// Sets `kernel.global` to `id`. Never writes the table of actions: it only
-/// compares the entry the signature holds with the answer.
+/// checks the entry the signature holds.
 ///
 /// # Mirrors
 ///
@@ -71,69 +67,39 @@ pub fn check_action<S: Terms>(
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
     };
     let place = decl.body().unwrap_or(decl.ty);
-    let given = kernel.signature.is_action(id);
-    let expected = is_action(kernel, cycles, id)?;
-    if given == expected {
-        Ok(())
-    } else {
-        Err(kernel.refuse_at(place, Why::Actions(id)))
+    let origin = kernel.store.origin(place).unwrap_or(Origin::CHECKER);
+    let reasons = reasons_of(kernel, id, origin)?;
+    match tables::check_least(kernel, cycles, Table::Action, id, &reasons) {
+        Ok(()) => Ok(()),
+        Err(_) => Err(kernel.refuse_at(place, Why::Actions(id))),
     }
 }
 
-/// Whether the rule makes `id` an action, with the table read for every
-/// global outside the cycle of `id`.
-fn is_action<S: Terms>(
+/// The reasons rule 6 of `lang.md` 1.3 gives the entry of `id` in the table
+/// of actions, its own first, each at `origin`.
+fn reasons_of<S: Terms>(
     kernel: &mut Kernel<'_, S>,
-    cycles: &ending::Cycles,
     id: GlobalId,
-) -> Result<bool, Refusal> {
-    let cycle: Vec<GlobalId> = match cycles.cycle(id) {
-        [] => vec![id],
-        members => members.to_vec(),
-    };
-    // What each member calls, and the members with a reason of their own.
-    let mut calls: Vec<(GlobalId, BTreeSet<GlobalId>)> = Vec::with_capacity(cycle.len());
-    let mut actions: BTreeSet<GlobalId> = BTreeSet::new();
-    for &member in &cycle {
-        // A function the checker runs is computed at every call, and the
-        // call stands for the value form it gives: only its type can make
-        // it an action (`lang.md` 1.3, 2.15).
-        if kernel.signature.runs_in_checker(member) {
-            if acts_by_type(kernel, member)? {
-                actions.insert(member);
-            }
-            calls.push((member, BTreeSet::new()));
-            continue;
-        }
-        let called = called_by(kernel, member)?;
-        let outside = called
-            .iter()
-            .any(|callee| !cycle.contains(callee) && kernel.is_action(*callee));
-        if outside
-            || acts_by_type(kernel, member)?
-            || binds_cell(kernel, member)?
-            || runs_loop_that_acts(kernel, member)?
-            || kernel.calls_through_once.contains(&member)
-        {
-            actions.insert(member);
-        }
-        calls.push((member, called));
+    origin: Origin,
+) -> Result<Vec<Reason>, Refusal> {
+    // A function the checker runs is computed at every call, and the call
+    // stands for the value form it gives: only its type can make it an
+    // action (`lang.md` 1.3, 2.15).
+    if kernel.signature.runs_in_checker(id) {
+        let own = acts_by_type(kernel, id)?;
+        return Ok(own.then(|| Reason::own(origin)).into_iter().collect());
     }
-    // A member that calls an action of the cycle is one, until nothing
-    // changes.
-    loop {
-        let more: Vec<GlobalId> = calls
-            .iter()
-            .filter(|(member, called)| {
-                !actions.contains(member) && called.iter().any(|callee| actions.contains(callee))
-            })
-            .map(|(member, _)| *member)
-            .collect();
-        if more.is_empty() {
-            return Ok(actions.contains(&id));
-        }
-        actions.extend(more);
+    let own = acts_by_type(kernel, id)?
+        || binds_cell(kernel, id)?
+        || runs_loop_that_acts(kernel, id)?
+        || kernel.calls_through_once.contains(&id);
+    if own {
+        return Ok(vec![Reason::own(origin)]);
     }
+    Ok(called_by(kernel, id)?
+        .into_iter()
+        .map(|callee| Reason::through(Table::Action, callee, origin))
+        .collect())
 }
 
 /// True when the type of the global `id` makes it an action: it runs or is
@@ -901,9 +867,16 @@ pub(crate) fn is_term<S: Terms>(
             }
         }
     }
-    // The head was typed where the call stands, so reading its type again
-    // refuses nothing new.
-    let fun_ty = typing::type_of(kernel, cx, fun)?;
+    // The head was typed where the call stands, so its type is read again
+    // and nothing of it is checked again: a global's name, which a
+    // projection may have read for one field alone (`lang.md` 2.8), is read
+    // by its declared type.
+    let fun_ty = match store.term(fun) {
+        Some(Term::Global(id, written)) => {
+            typing::global_type(kernel, id, written, Origin::CHECKER)?
+        }
+        _ => typing::type_of(kernel, cx, fun)?,
+    };
     let fun_ty = whnf(kernel, &fun_ty)?;
     let ValueKind::Pi(telescope, _, _) = fun_ty.kind() else {
         return Ok(true);
@@ -932,7 +905,15 @@ pub(crate) fn is_term<S: Terms>(
         let class = class::counting(kernel, cx, binder.written, &ty)?;
         let in_program = matches!(class, Class::One | Class::Many);
         let value = eval(kernel, cx.env(), arg)?;
-        if in_program && class::holds_code(kernel, cx, &ty)? {
+        // A key of the caller is closed, and holds only the actions its type
+        // shows: one it hides was refused where the key was given, and a
+        // call through one its type shows makes the callee an action (rule 6
+        // of `lang.md` 1.3, 2.15). So given on, it holds no action the call
+        // could run.
+        let a_key = matches!(store.term(arg), Some(Term::Var(ix))
+            if Lvl::of_index(cx.depth(), ix)
+                .is_some_and(|lvl| matches!(cx.closedness(lvl), Closedness::Key)));
+        if in_program && !a_key && class::holds_code(kernel, cx, &ty)? {
             if !typing::is_closed(kernel, cx, arg)? {
                 return Ok(false);
             }
@@ -1108,6 +1089,66 @@ pub(crate) fn binds_action<S: Terms>(kernel: &Kernel<'_, S>, term: TermId) -> bo
         }
     }
     false
+}
+
+/// True when `term`, a statement's value, runs a call of a definition that
+/// is an action or a tracked function in one of its parts that run: a
+/// branch of a `match`, the value or the rest of a binding, a field of a
+/// tuple. Such a value is code, though its type be of class `ghost`
+/// (`lang.md` 2.7, rule 6 of 1.3). A lambda is not entered: its body runs
+/// where it is called. Only the name a call is of is read, so the binders
+/// the walk passes under change nothing.
+///
+/// # Cost
+///
+/// One step for each part of the value that runs, and one lookup of the
+/// table of actions or of the kind of each definition called there.
+///
+/// # Called by
+///
+/// `crate::typing::let_type`, [`crate::typing::binding_scale_in`].
+pub(crate) fn runs_code<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    term: TermId,
+) -> Result<bool, Refusal> {
+    let store = kernel.store;
+    let mut todo = vec![term];
+    while let Some(at) = todo.pop() {
+        match store.term(at) {
+            Some(Term::App(fun, args)) => {
+                if let Some(Term::Global(id, ..)) = store.term(fun)
+                    && (kernel.is_action(id)
+                        || class::kind_of_global(kernel, id, Origin::CHECKER)?
+                            == Some(Kind::Tracked))
+                {
+                    return Ok(true);
+                }
+                todo.extend(store.terms(args));
+            }
+            Some(Term::Let(id)) => {
+                if let Some(data) = store.let_data(id) {
+                    todo.push(data.value);
+                    todo.push(data.body);
+                }
+            }
+            Some(Term::Match(id)) => {
+                let Some(data) = store.match_data(id) else {
+                    continue;
+                };
+                todo.push(data.scrutinee);
+                todo.extend(
+                    store
+                        .branches(data.branches)
+                        .iter()
+                        .map(|branch| branch.body),
+                );
+                todo.extend(data.default);
+            }
+            Some(Term::Tuple(_, fields)) => todo.extend(store.terms(fields)),
+            _ => {}
+        }
+    }
+    Ok(false)
 }
 
 /// The value a binding gives its name when [`binds_action`] says its value

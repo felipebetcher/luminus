@@ -104,7 +104,7 @@ impl<'r> Equation<'r> {
 ///
 /// # Called by
 ///
-/// [`unify_indices_at`], `crate::check::typing::left_open`.
+/// [`unify_indices_at`].
 pub fn says_nothing<'r>(cx: &Cx<'r>, depth: Lvl, ty: &Value<'r>) -> Result<bool, CoreError> {
     let lookup = |level: Lvl| cx.local_type(level);
     crate::class::all_there_is(cx, crate::class::Locals::Lookup(depth, &lookup), ty)
@@ -701,7 +701,7 @@ pub(crate) fn occurs<'r>(
         // was closed over and does not read are no part of the term the
         // program wrote, and a variable that stands only there is solved
         // (`lang.md` 2.6).
-        Value::Rigid(Head::Decided(id), spine) => match decided_goal(cx, id, &spine, next)? {
+        Value::Rigid(Head::Decided(id, env), spine) => match decided_goal(cx, (id, &env), &spine, next)? {
             Some(goal) => occurs(cx, level, depth, &goal, false, next),
             None => in_spine(cx, level, depth, &spine, next),
         },

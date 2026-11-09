@@ -1,0 +1,14 @@
+// What may not end is followed through what a function gives back (lang.md
+// 2.8): `make` gives back a record whose field `forge` may not end, so
+// `make` ends, and a projection of its field `size` stands where code has to
+// end. `make(x).forge`, or `make(x)` given whole, would be a mention of
+// `forge` there.
+Ops = type { Ops(size: u64, forge: function (x: u64) -> Empty) };
+
+forge = function (x: u64) -> Empty {
+    loop (n: u64 = x) unbounded { self(n) }
+};
+
+make = function (x: u64) -> Ops { .Ops(size = x, forge) };
+
+same: make(x = 3).size == 3 = _;

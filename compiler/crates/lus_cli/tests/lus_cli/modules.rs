@@ -49,9 +49,15 @@ fn every_failing_case_reports_what_its_markers_say() {
             }
         };
         let (status, out, err) = check(&case, &["--format", "json"]);
-        if status != 1 {
+        // A case of warnings alone exits with 0 (`lang.md` 8).
+        let owed = u8::from(
+            expected
+                .iter()
+                .any(|(_, _, code)| lus_testkit::code_of(code) == code),
+        );
+        if status != owed {
             failures.push(format!(
-                "{name}: a case with errors exits with 1, and this run exited with {status}\n{err}"
+                "{name}: a case whose markers expect an error exits with 1, one of warnings alone with 0, and this run exited with {status}\n{err}"
             ));
             continue;
         }

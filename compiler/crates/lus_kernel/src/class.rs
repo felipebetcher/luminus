@@ -839,37 +839,6 @@ pub fn kind_of_global<S: Terms>(
     Ok(kind)
 }
 
-/// True when the function type `ty`, written `ghost function`, would be erased
-/// with nothing written: the mark says what the result says already
-/// (`lang.md` 1.2).
-///
-/// # Cost
-///
-/// One `whnf` of `ty`, and for a `ghost function` one [`kind_of_function`]-like
-/// read of the function type: it opens the binders and the result, reads the
-/// class of each binder and of the result, with the same cost.
-///
-/// # Mirrors
-///
-/// `lus_core::check::erased::says_nothing`, where a function marked erased
-/// that its result already erases is refused, `lang.md` 1.2.
-///
-/// # Called by
-///
-/// `crate::typing::zero_function`.
-pub fn erased_unwritten<S: Terms>(
-    kernel: &mut Kernel<'_, S>,
-    cx: &Context,
-    ty: &Value,
-) -> Result<bool, Refusal> {
-    let normal = whnf(kernel, ty)?;
-    let ValueKind::Pi(telescope, closure, PiClass::Zero) = normal.kind() else {
-        return Ok(false);
-    };
-    let kind = Walk::new(kernel, false).pi_kind(cx, telescope, closure, PiClass::Computed)?;
-    Ok(kind == Kind::Erased)
-}
-
 /// True when a binder of the function type `ty`, or its result, is declared
 /// of a type known to be used once (rule 6 of `lang.md` 1.3): a
 /// function of that type takes or gives a value used once. False for a type
@@ -1326,7 +1295,7 @@ impl<S: Terms> Walk<'_, '_, S> {
             // A hole standing as a type: stuck, and what is not known counts
             // as `linear` (`lang.md` 1.3, rule 2). A `match` that waits on it has
             // the class its branches share.
-            ValueKind::Decided(_, spine) => match spine.split_last() {
+            ValueKind::Decided(_, spine, _) => match spine.split_last() {
                 Some((Elim::Match(id, env), _)) => self.stuck_match(cx, None, *id, env),
                 _ => Ok(Class4::Unknown),
             },
@@ -1578,7 +1547,7 @@ impl<S: Terms> Walk<'_, '_, S> {
         }
         let normal = whnf(self.kernel, ty)?;
         let waits = match normal.kind() {
-            ValueKind::Var(_, spine) | ValueKind::Decided(_, spine) => {
+            ValueKind::Var(_, spine) | ValueKind::Decided(_, spine, _) => {
                 spine.iter().any(|elim| matches!(elim, Elim::Match(..)))
             }
             ValueKind::Global(head, spine, ..) => {

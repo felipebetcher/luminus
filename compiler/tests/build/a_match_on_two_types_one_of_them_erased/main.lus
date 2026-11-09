@@ -1,0 +1,24 @@
+// A `Two(T, U)` is erased only when both of its types are: the set of
+// `which` is `{T, U}`. At `T = Natural`, of class `ghost`, and `U = u64`, the
+// value still has a tag to read, and the call stands (lang.md 5).
+
+(Host, exit, Exited) = std.effects;
+
+external seed: function () -> u64;
+
+Two = type (T: Type, U: Type) {
+    public A(t: T, u: U),
+    public B(t: T, u: U),
+};
+
+which = function (T: Type, U: Type, x: Two(T, U)) -> (t: T, u: U) {
+    match x {
+        .A(t, u) { (t, u) }
+        .B(t, u) { (t, u) }
+    }
+};
+
+public main = function (host: Host(.Nil)) -> Exited {
+    (u) = which(T = Natural, U = u64, x = .B(t = 1, u = seed()));
+    exit(status = u)
+};

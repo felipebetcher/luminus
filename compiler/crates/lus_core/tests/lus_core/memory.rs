@@ -160,15 +160,6 @@ fn a_list_has_the_list_type_of_its_elements() {
 }
 
 #[test]
-fn a_list_with_an_element_of_another_type_is_refused() {
-    let mut s = setup();
-    let one = s.m.b.u64_lit(1);
-    let two = s.m.b.nat_lit(2);
-    let term = s.m.b.list(s.m.u64_ty, &[one, two]);
-    refused(s, &[], term);
-}
-
-#[test]
 fn a_repeat_has_the_list_type_of_its_element() {
     let mut s = setup();
     let zero = s.m.b.u64_lit(0);
@@ -176,15 +167,6 @@ fn a_repeat_has_the_list_type_of_its_element() {
     let term = s.m.b.repeat(s.m.u64_ty, zero, four);
     let expected = s.m.list_of(s.m.u64_ty);
     has_type(s, &[], term, expected);
-}
-
-#[test]
-fn a_repeat_whose_count_is_no_nat_is_refused() {
-    let mut s = setup();
-    let zero = s.m.b.u64_lit(0);
-    let four = s.m.b.u64_lit(4);
-    let term = s.m.b.repeat(s.m.u64_ty, zero, four);
-    refused(s, &[], term);
 }
 
 // ---- const ---------------------------------------------------------------
@@ -197,15 +179,6 @@ fn a_const_has_the_type_of_the_term_written() {
     let term = s.m.b.const_of(written, value);
     let expected = s.m.u64_ty;
     has_type(s, &[], term, expected);
-}
-
-#[test]
-fn a_const_whose_value_form_has_another_type_is_refused() {
-    let mut s = setup();
-    let written = s.m.b.u64_lit(3);
-    let value = s.m.b.nat_lit(3);
-    let term = s.m.b.const_of(written, value);
-    refused(s, &[], term);
 }
 
 // ---- one layout ------------------------------------------------------------

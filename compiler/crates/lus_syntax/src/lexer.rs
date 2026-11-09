@@ -362,14 +362,9 @@ impl Lexer<'_> {
 
     /// Adds one error.
     fn report(&mut self, code: Code, span: Span, message: String, data: Vec<(&'static str, Data)>) {
-        self.diags.push(Diagnostic {
-            code,
-            loc: Loc::new(self.file, span),
-            message,
-            data,
-            notes: Vec::new(),
-            edits: Vec::new(),
-        });
+        let mut diagnostic = Diagnostic::new(code, Loc::new(self.file, span), message);
+        diagnostic.data = data;
+        self.diags.push(diagnostic);
     }
 
     /// The byte at `at`, or nothing past the end of the text.

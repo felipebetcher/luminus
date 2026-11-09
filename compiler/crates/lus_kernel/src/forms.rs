@@ -80,8 +80,9 @@ fn sized_type<S: Terms>(
     proof: TermId,
     at: Origin,
 ) -> Result<Value, Refusal> {
+    // The checker writes the form in an erased position only.
     if cx.position() != Position::Erased {
-        return Err(kernel.refuse(at, Why::ErasedUse));
+        return Err(kernel.refuse(at, Why::Malformed));
     }
     let builtins = lus_term::signature::Signature::builtins(kernel.signature);
     let (Some(list_id), Some(content), Some(eq)) = (
@@ -471,7 +472,7 @@ fn level_of(var: &Value) -> Option<Lvl> {
 /// The fields of a type in weak head normal form that has fields: a tuple
 /// type, or a `type` with one constructor, whose fields stand under the
 /// parameters of the type, whatever index it refines (`lang.md` 2.10).
-fn telescope_of<S: Terms>(kernel: &Kernel<'_, S>, ty: &Value) -> Option<Telescope> {
+fn telescope_of<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Option<Telescope> {
     match ty.kind() {
         ValueKind::TupleTy(telescope, _) => Some(telescope.clone()),
         // The fields are read at the instance of the type (`lang.md` 1.4).
@@ -506,7 +507,7 @@ fn visible_here<S: Terms>(kernel: &Kernel<'_, S>, ty: &Value, at: Origin) -> Res
 
 /// True when the global being checked sees the constructor `ctor`
 /// (`lang.md` 2.9).
-fn sees<S: Terms>(kernel: &Kernel<'_, S>, ctor: CtorId) -> bool {
+pub(crate) fn sees<S: Terms>(kernel: &Kernel<'_, S>, ctor: CtorId) -> bool {
     let signature = kernel.signature;
     let here = signature.module(kernel.global);
     signature
@@ -545,7 +546,7 @@ fn is_variant<S: Terms>(kernel: &Kernel<'_, S>, id: TypeConId, given: usize) -> 
 /// form, at its parameters: the record a cell of it is where an access
 /// states `ctor` (`lang.md` 2.10). `None` when `ty` is no variant, or
 /// `ctor` is not one of its constructors.
-fn arm_telescope<S: Terms>(kernel: &Kernel<'_, S>, ty: &Value, ctor: CtorId) -> Option<Telescope> {
+fn arm_telescope<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value, ctor: CtorId) -> Option<Telescope> {
     let ValueKind::TypeCon(id, args, instance) = ty.kind() else {
         return None;
     };
@@ -843,7 +844,7 @@ fn occurring_in<S: Terms>(
         // A decided proof is read by its goal: two proofs of one goal are
         // one value, so a local only its hypotheses read is not in it
         // (`lang.md` 2.6, 3.1). A spine its goal does not fit is read whole.
-        ValueKind::Decided(id, spine) => match crate::conv::decided_goal(kernel, *id, spine)? {
+        ValueKind::Decided(id, spine, at) => match crate::conv::decided_goal(kernel, (*id, at), spine)? {
             Some((goal, rest)) => {
                 occurring(kernel, &goal, range, depth, found)?;
                 spine_of = rest;
@@ -1562,14 +1563,22 @@ fn cell_content<S: Terms>(
     let malformed = kernel.refuse(at, Why::Malformed);
     let field = instance
         .slot(&cut.record, Slot::Field(number))
-        .ok_or(malformed)?;
-    let mentioned = cut.record.mentions.get(number).ok_or(malformed)?;
+        .ok_or_else(|| malformed.clone())?;
+    let mentioned = cut
+        .record
+        .mentions
+        .get(number)
+        .ok_or_else(|| malformed.clone())?;
     if mentioned.is_empty() || at_stated(kernel, cut, number)?.is_some() {
         return init(kernel, cell_ty, field, at);
     }
     let mut parts = Vec::with_capacity(mentioned.len() + 1);
     for slot in mentioned {
-        parts.push(instance.slot(&cut.record, *slot).ok_or(malformed)?);
+        parts.push(
+            instance
+                .slot(&cut.record, *slot)
+                .ok_or_else(|| malformed.clone())?,
+        );
     }
     parts.push(field);
     init(
@@ -1586,7 +1595,8 @@ fn cell_content<S: Terms>(
 /// `lang.md` 1.3): never in an erased position.
 fn in_code<S: Terms>(kernel: &Kernel<'_, S>, cx: &Context, at: Origin) -> Result<(), Refusal> {
     if cx.position() == Position::Erased {
-        return Err(kernel.refuse(at, Why::Action));
+        let note = crate::typing::CODE_ONLY;
+        return Err(crate::typing::action_refused(kernel, at, Vec::new(), note));
     }
     Ok(())
 }
@@ -1596,7 +1606,8 @@ fn in_code<S: Terms>(kernel: &Kernel<'_, S>, cx: &Context, at: Origin) -> Result
 /// 2.10).
 fn in_frame<S: Terms>(kernel: &Kernel<'_, S>, cx: &Context, at: Origin) -> Result<(), Refusal> {
     if cx.position() != Position::Runtime || cx.in_tracked_function() {
-        return Err(kernel.refuse(at, Why::Action));
+        let note = crate::typing::NO_CODE_HERE;
+        return Err(crate::typing::action_refused(kernel, at, Vec::new(), note));
     }
     Ok(())
 }
@@ -1671,10 +1682,11 @@ pub(crate) fn type_of_form<S: Terms>(
         Form::Empty(access, parts) => empty_type(kernel, cx, access, parts, at),
         Form::Sized(list, proof) => sized_type(kernel, cx, list, proof, at),
         // The literal is its bytes in an erased position only: in code it
-        // is the address of them (`lang.md` 2.11).
+        // is the address of them (`lang.md` 2.11), which the checker writes
+        // as another term.
         Form::Bytes(_) => {
             if cx.position() != Position::Erased {
-                return Err(kernel.refuse(at, Why::ErasedUse));
+                return Err(kernel.refuse(at, Why::Malformed));
             }
             let text = named(kernel, builtins.global(Known::EffectsText), at)?;
             Ok(Value::new(ValueKind::Global(text, Few::new(), None)))
@@ -2838,7 +2850,9 @@ fn tokens_held<S: Terms>(
         let value = crate::action::value_of(kernel, cx, given)?;
         let field = Slot::Field(number);
         let malformed = kernel.refuse_at(given, Why::Malformed);
-        let says = content.slot(&cut.record, field).ok_or(malformed)?;
+        let says = content
+            .slot(&cut.record, field)
+            .ok_or_else(|| malformed.clone())?;
         let is_named = match &name {
             Some(name) => conv(kernel, depth, &value, name)?,
             None => fixed,

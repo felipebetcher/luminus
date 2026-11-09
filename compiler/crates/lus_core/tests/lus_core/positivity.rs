@@ -21,7 +21,8 @@ const IN_A_PARAMETER: &str = "in parameter `p` of `D`, which `D` does not use po
 const NOT_A_TYPE: &str = "in an argument of `f`, which is not a `Type`";
 const IN_A_PARAMETER_OF_SELF: &str = "in a parameter of `D`, which is being defined";
 const STUCK: &str = "under a term that is stuck, so the checker cannot see where it stands";
-const AGAIN: &str = "under a `match` that is stuck and that one of its own branches reaches again";
+const IN_A_PARAMETER_OF_ITSELF: &str =
+    "in a parameter of a definition that calls itself and does not use it positively";
 
 // ---- helpers ----------------------------------------------------------------
 
@@ -887,7 +888,9 @@ fn a_bad_occurrence_that_needs_a_second_unfolding_is_found() {
     assert!(check(&cx, &[nat_id], &mut info).is_empty());
     let errors = check(&cx, &[id], &mut info);
     let error = only(&errors);
-    assert_eq!(rule(error), AGAIN);
+    // The local function is read by its own table, which leaves `U` out:
+    // `Bad(k)` reaches `U` at the call of itself (`lang.md` 2.4).
+    assert_eq!(rule(error), IN_A_PARAMETER_OF_ITSELF);
     assert_eq!(datum(error, "occurrence"), Some(&Datum::TypeCon(id)));
 }
 

@@ -126,13 +126,13 @@ fn unify_ctor<S: Terms>(
     ty: &Value,
     ctor: CtorId,
 ) -> Result<Option<Solution>, Refusal> {
-    let ValueKind::TypeCon(type_con, args, ..) = ty.kind() else {
+    let ValueKind::TypeCon(type_con, args, instance) = ty.kind() else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
     };
     let shape = Shape::of(kernel, *type_con, args, ctor, Origin::CHECKER)?;
     let depth = cx.depth();
     let fields = fresh(depth, shape.fields);
-    let results = result_indices(kernel, ctor, &shape.params, &fields)?;
+    let results = result_indices(kernel, ctor, instance, &shape.params, &fields)?;
     // Each index is typed on its own side: the scrutinee's at the indices of
     // its type, the constructor's at its result indices.
     let left_types = index_types(kernel, *type_con, &shape.params, &shape.indices)?;
@@ -2086,7 +2086,7 @@ pub(crate) fn mentions(value: &Value, lvl: Lvl) -> bool {
                         }
                         push_spine(&mut stack, spine);
                     }
-                    ValueKind::Global(_, spine, ..) | ValueKind::Decided(_, spine) => {
+                    ValueKind::Global(_, spine, ..) | ValueKind::Decided(_, spine, _) => {
                         push_spine(&mut stack, spine);
                     }
                     ValueKind::Sort(..)
@@ -2175,30 +2175,37 @@ impl Shape {
     }
 }
 
-/// The result indices of `ctor` at these parameters and fields.
+/// The result indices of `ctor` at these parameters and fields, read at the
+/// instance of its former the value at hand stands at (`lang.md` 1.4): a
+/// `match` carries no instance of its own, so the one of the type of its
+/// scrutinee is the one. With none, the former stands at new nodes outside
+/// its block ([`eval::former_standing`]).
 ///
 /// # Cost
 ///
-/// One evaluation of each result index of the constructor, under the parameters
-/// and fields. Nothing is kept.
+/// One [`eval::former_env`], then one evaluation of each result index of the
+/// constructor, under the parameters and fields. Nothing is kept.
 ///
 /// # Called by
 ///
-/// [`unify_ctor`], `crate::size::unified`.
+/// [`unify_ctor`], `crate::size::unified`, `crate::eval`.
 pub(crate) fn result_indices<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     ctor: CtorId,
+    instance: &crate::value::Instance,
     params: &[Value],
     fields: &[Value],
 ) -> Result<Vec<Value>, Refusal> {
-    let Some(range) = kernel
+    let Some((range, former)) = kernel
         .signature
         .ctor(ctor)
-        .map(|decl| decl.own_result_indices)
+        .map(|decl| (decl.own_result_indices, decl.type_con))
     else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
     };
-    let env = Env::new().extend(params).extend(fields);
+    let env = eval::former_env(kernel, former, instance)
+        .extend(params)
+        .extend(fields);
     let terms = kernel.store.terms(range);
     let mut values = Vec::with_capacity(terms.len());
     for &term in terms {

@@ -99,7 +99,6 @@ use std::collections::BTreeMap;
 use lus_core::check::nosize::no_size;
 use lus_core::eval::{Cx, eval, force};
 use lus_core::level::LevelGraph;
-use lus_core::nat::BigUint;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::value::{Elim, Env, Head, Spine, Value};
 use lus_term::error::{CoreError, MAX_DEPTH};
@@ -107,6 +106,7 @@ use lus_term::ids::{CtorId, GlobalId, Lvl, Mark, Name, TelescopeId, TermId, Type
 use lus_term::library::Known;
 use lus_term::signature::GlobalKind;
 use lus_term::term::Binder;
+use num_bigint::BigUint;
 
 use super::erase::{Field, Presence, is_type_or_family, open_ctor_fields, open_fields};
 use super::facts::{LeafFact, power_of_two};
@@ -223,12 +223,6 @@ impl Declared {
             (Declared::Unaligned, builtins.global(Known::BytesUnaligned)),
         ]
     }
-}
-
-/// Whether the backend has a layout for a declared type (`lang.md` 2.2):
-/// one of those whose layout section 5 states, as the checker reads them.
-pub fn in_table<'r>(cx: &Cx<'r>, id: GlobalId) -> bool {
-    lus_core::layout::declared(cx, id).is_some()
 }
 
 /// The place in memory of a type of two constructors or more that is held
@@ -2250,7 +2244,7 @@ fn stuck<'r>(
         // A cast that does not compute waits on what it does not see.
         Head::Var(_)
         | Head::Fix(..)
-        | Head::Decided(_)
+        | Head::Decided(..)
         | Head::Bound(..)
         | Head::Form(_)
         | Head::Cast(_)

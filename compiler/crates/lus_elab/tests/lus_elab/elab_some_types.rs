@@ -405,7 +405,7 @@ fn a_field_that_a_some_type_does_not_have_is_refused() {
 fn a_parameter_in_the_program_is_not_left_out() {
     let out = refused(
         "a_parameter_in_the_program_is_not_left_out",
-        "LUS2020",
+        "LUS2055",
         &lus_testkit::program!("a_parameter_in_the_program_is_not_left_out"),
     );
     assert!(out.text.contains("missing `n = ...`"), "{}", out.text);

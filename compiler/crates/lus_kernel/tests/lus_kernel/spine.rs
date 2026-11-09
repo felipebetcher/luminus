@@ -1086,7 +1086,10 @@ fn a_call_checks_its_count_and_each_argument() {
         Some(Why::Arity)
     );
     let refused = type_of(&mut k, &Context::new(), wrong).err();
-    assert_eq!(refused.map(|refusal| refusal.why), Some(Why::Mismatch));
+    assert_eq!(
+        refused.as_ref().map(|refusal| refusal.why),
+        Some(Why::Mismatch)
+    );
 }
 
 #[test]
@@ -1102,8 +1105,14 @@ fn a_wrong_argument_is_refused_where_it_stands() {
     let info = CheckInfo::default();
     let mut k = kernel(&f.p.b, &info);
     let refused = type_of(&mut k, &Context::new(), wrong).err();
-    assert_eq!(refused.map(|refusal| refusal.why), Some(Why::Mismatch));
-    assert_eq!(refused.map(|refusal| refusal.origin), Some(Origin(9)));
+    assert_eq!(
+        refused.as_ref().map(|refusal| refusal.why),
+        Some(Why::Mismatch)
+    );
+    assert_eq!(
+        refused.as_ref().map(|refusal| refusal.origin),
+        Some(Origin(9))
+    );
 }
 
 #[test]
@@ -1122,11 +1131,7 @@ fn a_let_checks_its_value_and_defines_its_binder() {
     let pair = f.pair_value(1, 2);
     let var = f.b().var(0);
     let bad = f.b().let_in("x", nat, pair, var);
-    // The table gives the mark of each binding: `T` is erased, `x` runs.
-    let info = CheckInfo {
-        let_marks: vec![Mark::Erased, Mark::Many],
-        ..CheckInfo::default()
-    };
+    let info = CheckInfo::default();
     let mut k = kernel(&f.p.b, &info);
     assert!(has_type(&mut k, good, nat));
     assert_eq!(
@@ -1319,7 +1324,7 @@ fn a_loop_with_no_binder_has_its_result_type() {
     let mut k = kernel(&f.p.b, &never);
     let refused = type_of(&mut k, &Context::new(), spin).err();
     assert_eq!(
-        refused.map(|refusal| refusal.why),
+        refused.as_ref().map(|refusal| refusal.why),
         Some(Why::Ending(GlobalId::new(0)))
     );
 }
@@ -1530,7 +1535,7 @@ fn a_constructor_takes_the_parameters_of_its_type_as_implicit() {
     let found: Vec<(Mark, bool)> = eval::binders(&k, telescope, Origin::CHECKER)
         .unwrap_or_default()
         .iter()
-        .map(|binder| (binder.mark_shim(), binder.implicit))
+        .map(|binder| (binder.mark_shim(), binder.is_implicit()))
         .collect();
     // `A` and `B` are never written (`lang.md` 2.3); the fields are.
     assert_eq!(

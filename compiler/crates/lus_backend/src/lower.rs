@@ -8,10 +8,10 @@
 
 use lus_core::eval::Cx;
 use lus_core::level::LevelGraph;
-use lus_core::print::{PrintOptions, print_open_term};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::region::Region;
 use lus_core::value::Value;
+use lus_kernel::Checked;
 use lus_term::check::CheckInfo;
 use lus_term::ids::{GlobalId, Lvl, Name, Origin, TermId, TypeConId};
 use lus_term::library::Known;
@@ -90,17 +90,31 @@ pub struct Exported<'a> {
 /// and what code a value holds (`lang.md` 2.15 and rule 6 of 1.3). The
 /// lowering asks neither, and evaluation unfolds a definition by whether
 /// it is an action alone, not by that set.
+///
+/// `checked` is the kernel's yes: the lowering takes no step until it
+/// vouches for every definition of the signature (`docs/compiler.md` 3.5).
+#[allow(clippy::too_many_arguments)]
 pub fn lower_entries<'r>(
     cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
+    checked: &Checked,
     info: &CheckInfo,
     names: &dyn Fn(Name) -> String,
     global_name: &dyn Fn(GlobalId) -> String,
     entries: Entries<'_>,
     target: Target,
 ) -> Result<(Program, Vec<DataId>), Vec<LowerError>> {
-    lower_entries_laid(cx, levels, info, names, global_name, entries, target)
-        .map(|(program, data, _)| (program, data))
+    lower_entries_laid(
+        cx,
+        levels,
+        checked,
+        info,
+        names,
+        global_name,
+        entries,
+        target,
+    )
+    .map(|(program, data, _)| (program, data))
 }
 
 /// Every type the lowering laid out: its term under the one binder of the
@@ -109,15 +123,18 @@ pub type Laid = Vec<(TermId, Lay)>;
 
 /// The same, with every type the lowering laid out. The layout the checker
 /// computes is compared with these (`lang.md` section 5).
+#[allow(clippy::too_many_arguments)]
 pub fn lower_entries_laid<'r>(
     cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
+    checked: &Checked,
     info: &CheckInfo,
     names: &dyn Fn(Name) -> String,
     global_name: &dyn Fn(GlobalId) -> String,
     entries: Entries<'_>,
     target: Target,
 ) -> Result<(Program, Vec<DataId>, Laid), Vec<LowerError>> {
+    unchecked(cx, checked)?;
     unkinded(cx, info)?;
     // The values the lowering makes live in a region of its own, given back
     // when it ends: the context moves into it and back out.
@@ -142,6 +159,35 @@ pub fn lower_entries_laid<'r>(
     inline::inline_matched_calls(&mut program);
     let program = settled(program, &sized, target)?;
     Ok((program, lowered.data, lowered.laid))
+}
+
+/// Refuses a signature with a definition the kernel did not accept. What
+/// the lowering compiles is what the kernel checked, and nothing else: the
+/// checker's passes infer, and only the kernel's yes says that what they
+/// wrote holds (`docs/compiler.md` 3.5). A caller that lowers a definition
+/// the kernel refused or never saw is a defect.
+fn unchecked<'r>(cx: &Cx<'r>, checked: &Checked) -> Result<(), Vec<LowerError>> {
+    let signature = cx.signature();
+    let missing: Vec<LowerError> = (0..signature.global_count())
+        .map(GlobalId::new)
+        .filter(|id| {
+            signature
+                .global(*id)
+                .is_some_and(|decl| decl.kind == GlobalKind::Def)
+                && !checked.vouches_for(*id)
+        })
+        .map(|id| LowerError::Internal {
+            origin: signature
+                .global(id)
+                .map_or(Origin::CHECKER, |decl| erase::origin_of(cx, decl.ty)),
+            what: "a definition the kernel did not accept",
+        })
+        .collect();
+    if missing.is_empty() {
+        Ok(())
+    } else {
+        Err(missing)
+    }
 }
 
 /// Refuses a `CheckInfo` that leaves the kind of a definition out. Whether a
@@ -235,14 +281,14 @@ pub enum LowerError {
         origin: Origin,
         /// Its type, as it stands in the core.
         ty: TermId,
-        /// Which of the shapes of `lang.md` 5 with no layout it is.
+        /// Which of the shapes of `lang.md` 5 with no layout it is. The
+        /// term a shape names is the one to show: the erased value the type
+        /// is stuck on, or what runs in the length of the array, `count` of
+        /// `natural(count)`.
         why: NoLayout,
-        /// The type as the source writes it, with the names of its scope.
-        ty_text: String,
-        /// Written the same way, the erased value the type is stuck on, or
-        /// what runs in the length of the array: `count` of `natural(count)`.
-        /// Nothing for the other shapes.
-        why_text: Option<String>,
+        /// The names of the variables `ty` and the term of `why` stand
+        /// under, outermost first.
+        scope: Vec<Name>,
     },
     /// LUS6006: one C symbol declared with two C types, by two externs of
     /// one name or by one generic extern at two layouts (`lang.md` 5).
@@ -312,31 +358,13 @@ pub enum LowerError {
         origin: Origin,
         /// The type it has.
         found: TermId,
-        /// The type it has, in the surface syntax.
-        found_text: String,
         /// The type it should have, in the surface syntax.
         expected: &'static str,
     },
-    /// LUS6008: an instance erases a binder that the generic body reads or
-    /// matches on, since the type argument it depends on is of class `ghost`
-    /// there (`lang.md` 5).
-    ErasedAtInstance {
-        /// The read or the `match`.
-        origin: Origin,
-        /// The generic definition.
-        definition: GlobalId,
-        /// The argument of the instance that is of class `ghost`, in the surface
-        /// syntax.
-        argument: String,
-        /// The type parameter that argument is given to.
-        binder: String,
-        /// Whether the body reads the binder or matches on it.
-        used: ErasedUse,
-    },
     /// A generic body reads or matches on a binder that its instance erases
-    /// (`lang.md` 5). Where an argument of the instance is of class `ghost`, the
-    /// lowering tells it as `ErasedAtInstance`; where none is, the checker
-    /// let through what it should not have, and it is a defect (LUS9003).
+    /// (`lang.md` 5). The checker refuses the call that makes such an
+    /// instance (LUS6008), so the lowering meets one only where the checker
+    /// let through what it should not have: a defect (LUS9003).
     ErasedBinder {
         /// The read or the `match`.
         origin: Origin,
@@ -373,13 +401,12 @@ impl ErasedUse {
     pub fn what(self) -> &'static str {
         match self {
             ErasedUse::Read => {
-                "a generic body reads a binder that this instance erases, since its type \
-                 argument is of class `ghost`: give the type parameter the class `free` or `linear`"
+                "a generic body reads a binder that this instance erases, and the checker let \
+                 the call that makes the instance through (LUS6008)"
             }
             ErasedUse::Match => {
-                "a generic body matches on a binder that this instance erases, since its type \
-                 argument is of class `ghost`: give the type parameter the class `free` or `linear`, or \
-                 match on a type with a tag"
+                "a generic body matches on a binder that this instance erases, and the checker \
+                 let the call that makes the instance through (LUS6008)"
             }
         }
     }
@@ -391,7 +418,6 @@ impl ErasedUse {
 /// `Slot(n)` where the source writes it and not the `match` it unfolds to.
 pub(crate) fn no_layout<'r>(
     cx: &mut Cx<'r>,
-    names: &dyn Fn(Name) -> String,
     (depth, scope): (Lvl, &[Name]),
     origin: Origin,
     ty: &Value<'r>,
@@ -403,32 +429,16 @@ pub(crate) fn no_layout<'r>(
             what: "a type with no layout could not be written",
         };
     };
-    let shown = |cx: &Cx<'r>, term: TermId| {
-        print_open_term(
-            cx.store(),
-            cx.signature(),
-            names,
-            scope,
-            term,
-            PrintOptions {
-                operators: true,
-                ..PrintOptions::default()
-            },
-        )
-    };
-    let why_text = match &why {
-        NoLayout::StuckOnErased(on) => Some(shown(cx, *on)),
-        NoLayout::LengthRuns(length) | NoLayout::SizeRuns(length) => {
-            Some(shown(cx, what_runs(cx, *length)))
-        }
-        _ => None,
+    let why = match why {
+        NoLayout::LengthRuns(length) => NoLayout::LengthRuns(what_runs(cx, length)),
+        NoLayout::SizeRuns(length) => NoLayout::SizeRuns(what_runs(cx, length)),
+        why => why,
     };
     LowerError::NoLayout {
         origin,
         ty: term,
-        ty_text: shown(cx, term),
         why,
-        why_text,
+        scope: scope.to_vec(),
     }
 }
 
@@ -538,9 +548,11 @@ mod tests {
             main: Some(GlobalId::new(0)),
             ..Entries::default()
         };
+        let checked = Checked::assumed(cx.signature());
         let result = lower_entries(
             &mut cx,
             &mut levels,
+            &checked,
             &info,
             &|_| String::new(),
             &|_| String::new(),

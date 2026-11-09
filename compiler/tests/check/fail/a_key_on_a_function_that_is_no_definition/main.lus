@@ -1,6 +1,9 @@
 // A key is chosen where a definition is compiled, once per value (lang.md
-// 2.15). A lambda, a local function and a function a definition gives back
-// are no definition, so a key on one of them is an error at the key. A
+// 2.15). A lambda and a function a definition gives back are no definition,
+// so a key on one of them is an error at the key. A local function a block
+// binds by its name is lifted to a definition, as `f` is, unless it names a
+// local of the program, as `down` names `x`: a function captures only
+// erased values, so that one stays local, and its key is the error. A
 // function type with a key may be written, but no value of it is in the
 // program: a parameter, a local, a field of a value in the program and a
 // result of such a type are an error at their type.
@@ -8,7 +11,7 @@
 pick = function (n: constant u64, y: u64) -> u64 { y };
 
 local = function (x: u64) -> u64 {
-    f = function (n: constant u64, y: u64) -> u64 { y };   //~ ERROR LUS2018
+    f = function (n: constant u64, y: u64) -> u64 { y };
     f(n = 1, y = x)
 };
 

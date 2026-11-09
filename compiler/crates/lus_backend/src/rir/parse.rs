@@ -101,7 +101,7 @@
 //!              [ "inline" | "noinline" ] [ "cold" ] [ "cycle" NUM ] "{"
 //! param    ::= VALUE ":" ty fact*
 //! result   ::= ty [ "nonnull" ]                     `nonnull` on the one result
-//! fact     ::= "noalias" | "readonly" | "nonnull" | "deref" NUM
+//! fact     ::= "noalias" | "readonly" | "nonnull" | "deref" NUM | "pow2"
 //! block    ::= label inst* end
 //! label    ::= BLOCK "(" [ VALUE ":" ty {"," VALUE ":" ty} ] ")" ":"
 //! inst     ::= [ VALUE {"," VALUE} "=" ] op
@@ -168,6 +168,7 @@
 //!                                                     it is not
 //!            | ("atomicadd" | "atomicsub" | "atomicor" | "atomicand") order VALUE "," VALUE
 //!            | "fence" order
+//!            | "assume" VALUE fact*                   `nonnull`, `deref` and `pow2` only
 //!            | "byteof" VALUE                         an `i8` as a `byte`
 //!            | "numberof" VALUE                       a `byte` as an `i8`
 //!            | "freeze" VALUE                         a `byte` that stays
@@ -1128,6 +1129,7 @@ enum RawOp {
         order: Order,
     },
     Fence(Order),
+    Assume(Tagged, ParamFacts),
     ByteOf(Tagged),
     NumberOf(Tagged),
     Freeze(Tagged),
@@ -1814,11 +1816,17 @@ fn read_head(line: &mut Line) -> Result<RawFunction, TextError> {
     })
 }
 
-/// `v0: ptr noalias nonnull deref 64`, or `v1: i64 power_of_two`
+/// `v0: ptr noalias nonnull deref 64`, or `v1: i64 pow2`
 fn read_param(line: &mut Line) -> Result<RawParam, TextError> {
     let value = line.tagged('v', "a value")?;
     line.punct(":")?;
     let ty = read_ty(line)?;
+    let facts = read_facts(line)?;
+    Ok(RawParam { value, ty, facts })
+}
+
+/// The facts after a parameter or an `assume`: `noalias nonnull deref 64`.
+fn read_facts(line: &mut Line) -> Result<ParamFacts, TextError> {
     let mut facts = ParamFacts::default();
     loop {
         if line.eat_word("noalias") {
@@ -1832,7 +1840,7 @@ fn read_param(line: &mut Line) -> Result<RawParam, TextError> {
         } else if line.eat_word("pow2") {
             facts.power_of_two = true;
         } else {
-            return Ok(RawParam { value, ty, facts });
+            return Ok(facts);
         }
     }
 }
@@ -2432,6 +2440,10 @@ fn read_op(line: &mut Line) -> Result<RawOp, TextError> {
         "atomicor" => read_atomic_arith(line, Rmw::Or),
         "atomicand" => read_atomic_arith(line, Rmw::And),
         "fence" => Ok(RawOp::Fence(read_order(line)?)),
+        "assume" => {
+            let value = line.tagged('v', "a value")?;
+            Ok(RawOp::Assume(value, read_facts(line)?))
+        }
         "byteof" => Ok(RawOp::ByteOf(line.tagged('v', "a value")?)),
         "numberof" => Ok(RawOp::NumberOf(line.tagged('v', "a value")?)),
         "freeze" => Ok(RawOp::Freeze(line.tagged('v', "a value")?)),
@@ -3878,6 +3890,10 @@ fn resolve_op(raw: &RawOp, body: &Body<'_>, program: &Program, errors: &mut Erro
             order: *order,
         },
         RawOp::Fence(order) => Op::Fence { order: *order },
+        RawOp::Assume(value, facts) => Op::Assume {
+            value: body.value(*value, errors)?,
+            facts: *facts,
+        },
         RawOp::ByteOf(number) => Op::ByteOf {
             number: body.value(*number, errors)?,
         },

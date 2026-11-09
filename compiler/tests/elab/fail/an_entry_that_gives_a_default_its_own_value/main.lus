@@ -4,5 +4,5 @@
 scaled = function (n: Natural, by: Natural = 2) -> Natural { n * by };
 
 four = function () -> Natural {
-    scaled(2, by = 2)   //~ ERROR LUS2052
+    scaled(2, by = 2)   //~ WARNING LUS2052
 };

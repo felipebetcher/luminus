@@ -1301,7 +1301,7 @@ fn tracked_loop(broken: bool) -> (Tk, GlobalId) {
 #[test]
 fn a_tracked_function_that_may_not_end_is_refused() {
     let (tk, spin) = tracked_loop(true);
-    tk.refused(spin, Why::Ending(spin));
+    tk.refused(spin, Why::MayNotEnd(spin));
 }
 
 #[test]
@@ -1340,8 +1340,8 @@ fn a_tracked_function_only_mentions_what_is_copyable() {
 // ---- a value of class `linear` in an erased function ---------------------------------------
 
 /// `lemma = ghost function (t: <0> Thread) -> u64 { 0 };`: an erased function
-/// holds every binder at `ghost`, so a binder of a type of a class known to be
-/// `linear` writes its `ghost` (`lang.md` 1.2).
+/// holds every binder at `ghost`, whether it writes the mark or not (`lang.md`
+/// 1.2).
 fn zero_function_over_a_resource(marked: bool) -> (Tk, GlobalId) {
     let mut tk = Tk::new();
     let (thread_ty, u64) = (tk.t.thread_ty, tk.t.u64_ty);
@@ -1357,23 +1357,23 @@ fn zero_function_over_a_resource(marked: bool) -> (Tk, GlobalId) {
 }
 
 #[test]
-fn a_resource_in_a_zero_function_writes_its_zero() {
-    let (tk, lemma) = zero_function_over_a_resource(false);
-    tk.refused(lemma, Why::Class);
+fn a_resource_in_a_zero_function_is_held_at_zero_with_or_without_the_mark() {
+    zero_function_over_a_resource(false).0.accepted();
     zero_function_over_a_resource(true).0.accepted();
 }
 
-/// `external lose: ghost function (heap: Heap) -> u64;`: a token in a `ghost function`
-/// writes its `ghost` (`lang.md` 1.2).
+/// `external lose: ghost function (heap: Heap) -> u64;`: a token in a `ghost
+/// function` is held at `ghost`, and the missing mark is a spelling the
+/// kernel does not check (`lang.md` 1.2).
 #[test]
-fn a_token_in_a_zero_function_writes_its_zero() {
+fn a_token_in_a_zero_function_with_no_mark_is_accepted() {
     let mut tk = Tk::new();
     let (heap_ty, u64) = (tk.t.heap_ty, tk.t.u64_ty);
     let heap_ty = tk.here(heap_ty);
     let heap = tk.plain("heap", heap_ty);
     let lose_ty = tk.t.b.pi_of(&[heap], u64, PiClass::Zero);
-    let lose = tk.t.b.declare("lose", lose_ty);
-    tk.refused(lose, Why::Class);
+    tk.t.b.declare("lose", lose_ty);
+    tk.accepted();
 }
 
 /// `witness = function (t: Thread, fact: Fact) -> Fact { fact };`: its
@@ -1416,11 +1416,31 @@ fn a_zero_function_is_not_called_where_code_runs() {
     tk.refused(f, Why::ErasedUse);
 }
 
-/// `lemma = ghost function (n: u64) -> Fact { fact }`, over a declared `fact:
-/// Fact`: the result erases the function already, so `0 function` says
-/// nothing.
+/// The same `pour`, and `f = tracked function (t: Thread) -> Thread { pour(t)
+/// }`: a tracked position is no erased one, so the erased function stands
+/// nowhere there either (`lang.md` 1.2).
 #[test]
-fn zero_function_on_a_function_its_result_erases_is_refused() {
+fn a_zero_function_is_not_called_in_a_tracked_function() {
+    let mut tk = Tk::new();
+    let thread_ty = tk.t.thread_ty;
+    let taken = tk.ghost("t", thread_ty);
+    let pour_ty = tk.t.b.pi_of(&[taken], thread_ty, PiClass::Zero);
+    let pour = tk.t.b.declare("pour", pour_ty);
+    let thread = tk.plain("t", thread_ty);
+    let head = tk.t.b.global(pour);
+    let head = tk.here(head);
+    let arg = tk.var(0);
+    let body = tk.t.b.app(head, &[arg]);
+    let f = tk.function("f", &[thread], thread_ty, body, Kind::Tracked);
+    tk.action(f);
+    tk.refused(f, Why::ErasedUse);
+}
+
+/// `lemma = ghost function (n: u64) -> Fact { fact }`, over a declared `fact:
+/// Fact`: the result erases the function already, so `ghost function` says
+/// nothing. That is a spelling, which the kernel does not check.
+#[test]
+fn zero_function_on_a_function_its_result_erases_is_accepted() {
     let build = |class: PiClass| {
         let mut tk = Tk::new();
         let (fact_ty, u64) = (tk.t.fact_ty, tk.t.u64_ty);
@@ -1434,8 +1454,7 @@ fn zero_function_on_a_function_its_result_erases_is_refused() {
         (tk, lemma)
     };
     build(PiClass::Computed).0.accepted();
-    let (tk, lemma) = build(PiClass::Zero);
-    tk.refused(lemma, Why::Class);
+    build(PiClass::Zero).0.accepted();
 }
 
 // ---- a tracked function written where one is expected (`lang.md` 2.5) ----------------

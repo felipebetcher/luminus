@@ -21,6 +21,7 @@
 //! Every comparison is a step, counted with the reductions against the one
 //! limit of an outermost `conv` (`eval::MAX_STEPS`).
 
+use lus_term::level::Variance;
 use lus_term::store::Terms;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -184,10 +185,8 @@ fn converts_here<S: Terms>(
         let (global, place) = (kernel.global, kernel.cache.place);
         // Conversion is equality, so a `Sort` against a `Sort` inside two
         // types makes their levels equal: each at most the other.
-        for (one, other) in found {
-            kernel.levels.at_most(one, other, global, place);
-            kernel.levels.at_most(other, one, global, place);
-            kernel.levels.made_one(one, other, global, place);
+        for (one, other, gathered) in found {
+            kernel.levels.gathered(one, other, gathered, global, place);
         }
     }
     answer
@@ -241,10 +240,8 @@ pub(crate) fn fits_in<S: Terms>(
     } else {
         if outermost {
             let found: Vec<_> = kernel.cache.levels.drain(mark..).collect();
-            for (one, other) in found {
-                kernel.levels.at_most(one, other, global, place);
-                kernel.levels.at_most(other, one, global, place);
-                kernel.levels.made_one(one, other, global, place);
+            for (one, other, gathered) in found {
+                kernel.levels.gathered(one, other, gathered, global, place);
             }
         }
         for (lower, upper) in below {
@@ -274,6 +271,29 @@ fn fitting<S: Terms>(
                 }
                 below.push((*lower, *upper));
             }
+            Ok(true)
+        }
+        // Two mentions of one former at one set of arguments: a covariant
+        // level is at most the other's, as a sort is, and every other is
+        // compared as conversion compares it (`lang.md` 1.4).
+        (ValueKind::TypeCon(one, a, mine), ValueKind::TypeCon(other, b, theirs))
+            if one == other =>
+        {
+            let declared = former_telescope(kernel, *one);
+            let args = values_declared(kernel, depth, a, b, Mode::Unfold, &mut |_| {
+                Ok(declared.clone())
+            })?;
+            if args != Answer::Equal {
+                return same(kernel, depth, &found, &expected);
+            }
+            let mut lower = Vec::new();
+            if !same_kept(kernel, *one, (mine, theirs), Some(&mut lower)) {
+                return Ok(false);
+            }
+            if !lower.is_empty() && kernel.cache.levels_fixed > 0 {
+                return Ok(false);
+            }
+            below.extend(lower);
             Ok(true)
         }
         (ValueKind::Pi(one, c, one_class), ValueKind::Pi(other, d, other_class))
@@ -591,7 +611,7 @@ fn on_a_proof<S: Terms>(
         ValueKind::Var(_, spine)
         | ValueKind::Global(_, spine, _)
         | ValueKind::Fix(_, _, spine)
-        | ValueKind::Decided(_, spine) => spine,
+        | ValueKind::Decided(_, spine, _) => spine,
         ValueKind::Proof(proof) => &proof.spine,
         _ => return Ok(None),
     };
@@ -617,7 +637,7 @@ fn by_its_indices<S: Terms>(
         ValueKind::Var(_, spine)
         | ValueKind::Global(_, spine, ..)
         | ValueKind::Fix(_, _, spine)
-        | ValueKind::Decided(_, spine) => spine,
+        | ValueKind::Decided(_, spine, _) => spine,
         _ => return Ok(None),
     };
     if !spine.iter().any(|elim| matches!(elim, Elim::Match(..))) {
@@ -776,7 +796,7 @@ fn compare_forms<S: Terms>(
 fn waits(value: &Value) -> bool {
     match value.kind() {
         ValueKind::Global(..) | ValueKind::Fix(..) => true,
-        ValueKind::Var(_, spine) | ValueKind::Decided(_, spine) => !spine.is_empty(),
+        ValueKind::Var(_, spine) | ValueKind::Decided(_, spine, _) => !spine.is_empty(),
         _ => false,
     }
 }
@@ -1012,7 +1032,7 @@ fn call_args<S: Terms>(
 ) -> Result<Answer, Refusal> {
     match (left.kind(), right.kind()) {
         (ValueKind::Global(id, s, mine), ValueKind::Global(other, t, theirs)) => {
-            if !one_definition(kernel, (*id, mine), (*other, theirs)) {
+            if !one_definition(kernel, (*id, mine), (*other, theirs), full_calls(s, t)) {
                 return Ok(Answer::Different);
             }
             let head = Value::new(ValueKind::Global(*id, Few::new(), mine.clone()));
@@ -1039,51 +1059,72 @@ fn one_definition<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     (one, mine): (GlobalId, &Instance),
     (other, theirs): (GlobalId, &Instance),
+    full: bool,
 ) -> bool {
     if one != other {
         return false;
     }
     let own = |kernel: &mut Kernel<'_, S>, instance: &Instance| -> Vec<Level> {
-        match instance {
+        match eval::standing(kernel, one, instance) {
             Some(nodes) => nodes.to_vec(),
             None => eval::own_nodes(kernel, one),
         }
     };
     let (left, right) = (own(kernel, mine), own(kernel, theirs));
     // Only the levels its body names tell two mentions of a definition
-    // apart: elsewhere the two bodies are one (`lang.md` 1.4).
-    let told: Option<BTreeSet<lus_term::ids::LevelId>> =
-        kernel.levels.told_apart(one).cloned().or_else(|| {
-            kernel
-                .signature
-                .level_context(one)
-                .map(|scheme| scheme.relevant().collect())
-        });
+    // apart: elsewhere the two bodies are one. A `Binder` level is named only
+    // in the types of the binders two full calls both give (`lang.md` 1.4).
+    let context = kernel.signature.level_context(one);
+    let told = |level: &lus_term::ids::LevelId| match context {
+        None => true,
+        Some(context) => match context.variance_of(*level) {
+            None | Some(Variance::Covariant | Variance::Invariant) => true,
+            Some(Variance::Binder) => !full,
+            Some(Variance::Irrelevant) => false,
+        },
+    };
     let places = eval::places(kernel, one).unwrap_or_default();
-    // The mark is one where the two are one term: their inner levels are
-    // then one (`lang.md` 1.4).
-    let mark = kernel.levels.within(one).and_then(|within| within.mark);
+    // The two marks then mark one term, and their inner levels are one; the
+    // marks themselves tell no two mentions apart (`lang.md` 1.4).
+    let mark = eval::within_of(kernel, one).and_then(|within| within.mark);
     let levels: Vec<_> = left
         .into_iter()
         .zip(right)
         .enumerate()
-        .filter(|(place, _)| {
-            told.as_ref().is_none_or(|told| {
-                places
-                    .get(*place)
-                    .is_none_or(|level| told.contains(level) || Some(*level) == mark)
-            })
+        .filter_map(|(place, (mine, theirs))| {
+            let level = places.get(place);
+            let gathered = match level {
+                Some(level) if Some(*level) == mark => eval::Gathered::Marks,
+                Some(level) if !told(level) => return None,
+                _ => eval::Gathered::Equal,
+            };
+            Some((mine, theirs, gathered))
         })
-        .map(|(_, pair)| pair)
-        .filter(|(mine, theirs)| mine != theirs)
+        .filter(|(mine, theirs, _)| mine != theirs)
         .collect();
-    if levels.is_empty() {
+    gather(kernel, levels)
+}
+
+/// Whether two spines are both calls that give every argument: a call
+/// carries every argument in its one application (`lang.md` 2.3).
+fn full_calls(left: &Few<Elim>, right: &Few<Elim>) -> bool {
+    matches!(left.first(), Some(Elim::App(_))) && matches!(right.first(), Some(Elim::App(_)))
+}
+
+/// Gathers `pairs` for the conversion running: false where the levels are
+/// fixed (`lang.md` 1.5), since two marks apart read their inner levels
+/// apart.
+fn gather<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    pairs: Vec<(Level, Level, eval::Gathered)>,
+) -> bool {
+    if pairs.is_empty() {
         return true;
     }
     if kernel.cache.levels_fixed > 0 {
         return false;
     }
-    kernel.cache.levels.extend(levels);
+    kernel.cache.levels.extend(pairs);
     true
 }
 
@@ -1096,36 +1137,41 @@ fn same_kept<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     id: TypeConId,
     (mine, theirs): (&Instance, &Instance),
+    mut below: Option<&mut Vec<(Level, Level)>>,
 ) -> bool {
     if mine.is_none() && theirs.is_none() {
         return true;
     }
+    let (mine, theirs) = (
+        &eval::former_standing(kernel, id, mine),
+        &eval::former_standing(kernel, id, theirs),
+    );
     let Some(places) = eval::former_places(kernel, id) else {
         return true;
     };
-    let kept = kernel
-        .levels
-        .former_kept(id)
-        .cloned()
-        .or_else(|| {
-            kernel
-                .signature
-                .former_context(id)
-                .map(|scheme| scheme.relevant().collect())
-        })
-        .unwrap_or_default();
+    let variance = |level: lus_term::ids::LevelId| {
+        kernel
+            .signature
+            .former_context(id)
+            .and_then(|scheme| scheme.variance_of(level))
+            .unwrap_or_default()
+    };
     // The mark is one where the two are one type: their inner levels are
     // then one (`lang.md` 1.4).
     let mark = kernel
         .signature
         .former_global(id)
-        .and_then(|global| kernel.levels.within(global))
+        .and_then(|global| eval::within_of(kernel, global))
         .and_then(|within| within.mark);
     let mut pairs = Vec::new();
+    let mut lower = Vec::new();
     for (place, &level) in places.iter().enumerate() {
-        if !kept.contains(&level) && Some(level) != mark {
-            continue;
-        }
+        let at_most = below.is_some() && variance(level) == Variance::Covariant;
+        let gathered = match Some(level) == mark {
+            true => eval::Gathered::Marks,
+            false if variance(level) == Variance::Irrelevant => continue,
+            false => eval::Gathered::Equal,
+        };
         let mut node = |instance: &Instance| match instance {
             Some(nodes) => nodes.get(place).copied(),
             None => Some(kernel.levels.of_core(level)),
@@ -1134,17 +1180,16 @@ fn same_kept<S: Terms>(
             return false;
         };
         if one != other {
-            pairs.push((one, other));
+            match at_most && gathered == eval::Gathered::Equal {
+                true => lower.push((one, other)),
+                false => pairs.push((one, other, gathered)),
+            }
         }
     }
-    if pairs.is_empty() {
-        return true;
+    if let Some(below) = below.as_deref_mut() {
+        below.extend(lower);
     }
-    if kernel.cache.levels_fixed > 0 {
-        return false;
-    }
-    kernel.cache.levels.extend(pairs);
-    true
+    gather(kernel, pairs)
 }
 
 /// True when `whnf` would unfold a call of this `Fix`.
@@ -1324,7 +1369,10 @@ fn shapes<S: Terms>(
                 if kernel.cache.levels_fixed > 0 {
                     return Ok(Answer::Different);
                 }
-                kernel.cache.levels.push((*one, *other));
+                kernel
+                    .cache
+                    .levels
+                    .push((*one, *other, eval::Gathered::Equal));
             }
             Ok(Answer::Equal)
         }
@@ -1334,7 +1382,7 @@ fn shapes<S: Terms>(
         (V::TypeCon(one, a, mine), V::TypeCon(other, b, theirs)) if one == other => {
             // Two mentions of one former are one type where the levels its
             // fields name are one (`lang.md` 1.4).
-            if !same_kept(kernel, *one, (mine, theirs)) {
+            if !same_kept(kernel, *one, (mine, theirs), None) {
                 return Ok(Answer::Different);
             }
             let declared = former_telescope(kernel, *one);
@@ -1397,7 +1445,7 @@ fn shapes<S: Terms>(
             spines(kernel, depth, Some(&Value::var(*one)), s, t, mode)
         }
         (V::Global(one, s, mine), V::Global(other, t, theirs)) => {
-            if !one_definition(kernel, (*one, mine), (*other, theirs)) {
+            if !one_definition(kernel, (*one, mine), (*other, theirs), full_calls(s, t)) {
                 return Ok(Answer::Different);
             }
             let head = Value::new(ValueKind::Global(*one, Few::new(), mine.clone()));
@@ -1411,8 +1459,8 @@ fn shapes<S: Terms>(
             let head = Value::new(ValueKind::Fix(*one, e.clone(), Few::new()));
             spines(kernel, depth, Some(&head), s, t, mode)
         }
-        (V::Decided(one, s), V::Decided(other, t)) => {
-            decided(kernel, depth, (*one, s), (*other, t), mode)
+        (V::Decided(one, s, e), V::Decided(other, t, f)) => {
+            decided(kernel, depth, (*one, s, e), (*other, t, f), mode)
         }
         // Two proofs of one former, written once, in environments that
         // convert, with what waits on them: no rule reads a proof, so they
@@ -2295,7 +2343,10 @@ fn fixes<S: Terms>(
     if found != Answer::Equal {
         return Ok(found);
     }
-    bind(kernel, inner, [unknown()]);
+    // The local function itself is of the function type it writes, a type
+    // the comparison knows (`lang.md` 1.5).
+    let self_type = crate::typing::self_name_type(e, a.telescope, a.result, PiClass::Computed);
+    bind(kernel, inner, [self_type]);
     let itself = Value::var(inner);
     let body = eval::eval(kernel, &e.extend(&vars).push(itself.clone()), a.body)?;
     let other_body = eval::eval(kernel, &f.extend(&vars).push(itself), b.body)?;
@@ -2390,12 +2441,12 @@ fn matches<S: Terms>(
 fn decided<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     depth: Lvl,
-    (one, s): (DecidedId, &[Elim]),
-    (other, t): (DecidedId, &[Elim]),
+    (one, s, e): (DecidedId, &[Elim], &Env),
+    (other, t, f): (DecidedId, &[Elim], &Env),
     mode: Mode,
 ) -> Result<Answer, Refusal> {
-    let goal = decided_goal(kernel, one, s)?;
-    let other_goal = decided_goal(kernel, other, t)?;
+    let goal = decided_goal(kernel, (one, e), s)?;
+    let other_goal = decided_goal(kernel, (other, f), t)?;
     let (Some((goal, rest)), Some((other_goal, other_rest))) = (goal, other_goal) else {
         // A term that has no type at its arguments is one term only with
         // itself.
@@ -2417,9 +2468,15 @@ fn decided<S: Terms>(
 /// proof of an equation of a machine extern has the type that equation gives
 /// at its literals (`lang.md` 2.15). `None` when the arguments do not fit
 /// the goal.
+///
+/// # Cost
+///
+/// One evaluation of the stored goal, and for each list of arguments one
+/// [`crate::eval::whnf`] of the function type it fills and one opening of
+/// its binders at those arguments.
 pub(crate) fn decided_goal<'a, S: Terms>(
     kernel: &mut Kernel<'_, S>,
-    id: DecidedId,
+    (id, at): (DecidedId, &Env),
     spine: &'a [Elim],
 ) -> Result<Option<(Value, &'a [Elim])>, Refusal> {
     let mut rest = spine;
@@ -2438,7 +2495,9 @@ pub(crate) fn decided_goal<'a, S: Terms>(
             let Some(data) = kernel.store.decided(id) else {
                 return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
             };
-            eval::eval(kernel, &Env::new(), data.goal)?
+            // The goal names no variable, and its levels are those the
+            // hole was read at (`lang.md` 1.4).
+            eval::eval(kernel, at, data.goal)?
         }
     };
     while let Some((Elim::App(args), after)) = rest.split_first() {

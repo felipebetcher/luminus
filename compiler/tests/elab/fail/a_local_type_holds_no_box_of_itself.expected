@@ -10,6 +10,4 @@ note: `bad` needs a level at least this high
  --> compiler/tests/elab/fail/a_local_type_holds_no_box_of_itself/main.lus:8:42
 note: `bad` needs a level at least this high
  --> compiler/tests/elab/fail/a_local_type_holds_no_box_of_itself/main.lus:8:38
-note: `bad` needs a level at least this high
- --> compiler/tests/elab/fail/a_local_type_holds_no_box_of_itself/main.lus:8:38
 1 error

@@ -1,0 +1,18 @@
+// A call of a local function met inside its own body is read by the
+// parameters it uses positively, as one of a definition at the top level is
+// (lang.md 2.4): `go` uses `T`, a value it was made with, where a type may
+// stand, so a rose tree holds a tuple of `count` trees.
+Tuple = function (count: Natural, T: Type) -> Type {
+    go = function (n: Natural) -> Type {
+        match n {
+            .Zero { Unit }
+            .Successor(k) { (head: T, tail: self(k)) }
+        }
+    };
+    go(count)
+};
+
+Rose = type { Node(count: Natural, kids: Tuple(count, Self)) };
+
+// A tuple of one tree is that tree beside a tuple of none.
+one: Tuple(1, Rose) == (head: Rose, tail: Unit) = _;

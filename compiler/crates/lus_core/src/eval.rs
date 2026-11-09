@@ -1629,7 +1629,7 @@ impl<'r> Cx<'r> {
 
     /// Counts one call against the work allowed, and is `TooDeep` when none
     /// is left.
-    fn spend(&self) -> Result<(), CoreError> {
+    pub(crate) fn spend(&self) -> Result<(), CoreError> {
         match self.work.get() {
             None => Ok(()),
             Some(0) => {
@@ -2124,7 +2124,10 @@ pub fn eval_at<'r>(
         Term::Str(id) => Ok(Value::Str(id)),
         // A decided hole has nothing to compute: it is a rigid head with no
         // spine, and a `match` on it is stuck.
-        Term::Decided(id) => Ok(Value::Rigid(Head::Decided(id), Spine::new())),
+        Term::Decided(id) => Ok(Value::Rigid(
+            Head::Decided(id, env.levels_only(cx.region)),
+            Spine::new(),
+        )),
         Term::Array(elem, len) => Ok(Value::Array(
             cx.region()
                 .alloc((eval_at(cx, env, elem, next)?, eval_at(cx, env, len, next)?)),
@@ -2680,6 +2683,13 @@ pub(crate) fn global_value<'r>(
     id: GlobalId,
     levels: Levels<'r>,
 ) -> Result<Value<'r>, CoreError> {
+    if levels.is_empty()
+        && let Some(scheme) = cx.signature.level_context(id)
+        && let Some(first) = scheme.levels.first()
+        && crate::level::DEBUG_OWNED.with(|owned| owned.borrow().0.contains(first))
+    {
+        crate::value::debug_trace_empty(id.index());
+    }
     let decl = cx.signature.global(id).ok_or(CoreError::BadId)?;
     match (decl.presence(), decl.unfold) {
         // A lemma never unfolds: its value is a proof, and no rule reads one
@@ -2866,9 +2876,9 @@ fn instance_levels<'r>(
         if own.iter().all(|&level| env.stands_at(cx, level) == level) {
             return Ok(Levels::empty());
         }
-        return Ok(cx
-            .region
-            .run(own.iter().map(|&level| env.stands_at(cx, level))));
+        let made: Vec<LevelId> = own.iter().map(|&level| env.stands_at(cx, level)).collect();
+        debug_levels_out(&made);
+        return Ok(cx.region.run(made.into_iter()));
     }
     let mut levels = Vec::with_capacity(written.len() as usize);
     for &sort in cx.store.terms(written) {
@@ -2877,6 +2887,7 @@ fn instance_levels<'r>(
             _ => return Err(CoreError::Malformed),
         }
     }
+    debug_levels_out(&levels);
     Ok(cx.region.run_of(&levels))
 }
 
@@ -2908,7 +2919,7 @@ pub fn levels_env<'r>(cx: &Cx<'r>, id: GlobalId, levels: Levels<'r>) -> Env<'r> 
 /// This is what the order of its binders asks for: the body stands under the
 /// binders and then the function itself, and no closure can extend
 /// an environment with the arguments and then one value more.
-fn fix_value<'r>(
+pub(crate) fn fix_value<'r>(
     cx: &Cx<'r>,
     id: FixId,
     env: &Env<'r>,
@@ -3135,32 +3146,32 @@ fn closed_number<'r>(
 /// True when every argument is closed: a number, a literal, a constructor
 /// of closed values, or a call on closed values. A call on an argument that
 /// is not closed is not run: its body would count in unary on it.
+///
+/// The walk keeps the values still to read on a list of its own, so a long
+/// chain of constructors, `successor` of `successor` a million times, is
+/// read in a loop and not a recursion: its length is no depth.
+///
+/// # Cost
+///
+/// One [`force_at_with`] of each value it reaches through constructors and
+/// the arguments of calls, until one is not closed.
 fn args_closed<'r>(cx: &Cx<'r>, args: &[Value<'r>], depth: u32) -> Result<bool, CoreError> {
-    for arg in args {
-        if !is_closed(cx, arg, depth)? {
-            return Ok(false);
+    let mut todo: Vec<Value<'r>> = args.to_vec();
+    while let Some(value) = todo.pop() {
+        match force_at_with(cx, value, depth, Unfolding::No)? {
+            Value::Nat(_) | Value::Integer(..) => {}
+            Value::Ctor(_, args, ..) => todo.extend(args.iter().copied()),
+            Value::Unfold(UnfoldHead::Global(..) | UnfoldHead::Fix(..), spine, _) => {
+                match spine.as_slice() {
+                    [] => {}
+                    [Elim::App(args)] => todo.extend(args.iter().copied()),
+                    _ => return Ok(false),
+                }
+            }
+            _ => return Ok(false),
         }
     }
     Ok(true)
-}
-
-fn is_closed<'r>(cx: &Cx<'r>, value: &Value<'r>, depth: u32) -> Result<bool, CoreError> {
-    if depth >= MAX_DEPTH {
-        return Err(CoreError::TooDeep);
-    }
-    let step = depth.saturating_add(1);
-    Ok(match force_at_with(cx, *value, step, Unfolding::No)? {
-        Value::Nat(_) | Value::Integer(..) => true,
-        Value::Ctor(_, args, ..) => args_closed(cx, &args, step)?,
-        Value::Unfold(UnfoldHead::Global(..) | UnfoldHead::Fix(..), spine, _) => {
-            match spine.as_slice() {
-                [] => true,
-                [Elim::App(args)] => args_closed(cx, args, step)?,
-                _ => false,
-            }
-        }
-        _ => false,
-    })
 }
 
 /// True for a glued global with nothing applied to it.
@@ -5727,7 +5738,7 @@ fn decided_proof<'r>(
 ) -> Option<Value<'r>> {
     let id = id?;
     Some(Value::Rigid(
-        Head::Decided(id),
+        Head::Decided(id, Env::empty()),
         Spine::one(Elim::App(region.run(args.to_vec()))),
     ))
 }
@@ -5811,7 +5822,7 @@ fn tuple_with_refl<'r>(
     // at every turn of a loop that adds (`lang.md` 2.15). The head is read
     // as a value, since a module may name `Equal` through a path.
     if let Some(Term::App(head, args)) = cx.store.term(last.ty)
-        && last.default.is_none()
+        && last.default.given().is_none()
     {
         let env = values
             .iter()
@@ -6986,20 +6997,26 @@ pub struct OpenBinder<'r> {
     pub name: Name,
     /// The mark written at the head of the type, when one was.
     pub written: Written,
-    /// True when a caller leaves this argument out.
-    pub implicit: bool,
-    /// How a call gives its argument.
+    /// How a call gives its argument; [`Role::Implicit`] when a caller
+    /// leaves it out.
     pub role: Role,
     /// True for a `constant` binder.
     pub key: bool,
-    /// Its default, under the values before it.
-    pub default: Option<Value<'r>>,
-    /// True for a binder declared `= _` (`lang.md` 2.3).
-    pub default_found: bool,
+    /// What its declaration writes for an argument left out, under the
+    /// values before it (`lang.md` 2.3).
+    pub default: lus_term::term::Default<Value<'r>>,
     /// Where it is declared in the source.
     pub declared: lus_term::ids::Origin,
     /// Its type, under the values before it.
     pub ty: Value<'r>,
+}
+
+impl OpenBinder<'_> {
+    /// Whether a caller leaves the argument out and the checker infers it
+    /// (`lang.md` 2.3).
+    pub fn is_implicit(&self) -> bool {
+        self.role == Role::Implicit
+    }
 }
 
 /// Every binder of a closure's telescope, with its type evaluated under the
@@ -7037,19 +7054,16 @@ pub fn open_telescope<'r>(
     let mut open = Vec::with_capacity(binders.len());
     for (at, (binder, value)) in binders.iter().zip(values.iter()).enumerate() {
         let ty = eval_at(cx, &env, binder.ty, depth)?;
-        let default = match binder.default {
-            Some(default) => Some(eval_at(cx, &env, default, depth)?),
-            None => None,
-        };
+        let default = binder
+            .default
+            .map(|default| eval_at(cx, &env, default, depth))?;
         open.push(OpenBinder {
             mark: binder.mark_shim(),
             name: binder.name,
             written: binder.written,
-            implicit: binder.implicit,
             role: binder.role,
             key: binder.key,
             default,
-            default_found: binder.default_found,
             declared: binder.declared,
             ty,
         });
@@ -7437,5 +7451,26 @@ mod tests {
         };
         assert_eq!(id, loose);
         assert!(matches!(spine.as_slice(), [Elim::App(args)] if args.is_empty()));
+    }
+}
+
+/// DEBUG: a backtrace where an instance read here gives the level
+/// `LUS_TRACE_OUT_LEVEL` names while a later statement is checked.
+fn debug_levels_out(levels: &[LevelId]) {
+    thread_local! {
+        static WANTED: Cell<Option<Option<u32>>> = const { Cell::new(None) };
+    }
+    let wanted = WANTED.with(|wanted| {
+        if let Some(known) = wanted.get() {
+            return known;
+        }
+        let known = std::env::var("LUS_TRACE_OUT_LEVEL").ok().and_then(|t| t.parse().ok());
+        wanted.set(Some(known));
+        known
+    });
+    let Some(wanted) = wanted else { return };
+    let statement = crate::level::DEBUG_STATEMENT.with(|at| at.get());
+    if statement > wanted + 50 && levels.iter().any(|level| level.index() == wanted) {
+        crate::value::debug_trace_empty(u32::MAX - 3);
     }
 }

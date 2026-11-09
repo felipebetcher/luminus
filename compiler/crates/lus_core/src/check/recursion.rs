@@ -1,5 +1,6 @@
-//! Recursion (`lang.md` 2.8): a recursive call passes a piece of a
-//! parameter, a self name is never a value, and the name of a `loop` is
+//! Recursion (`lang.md` 2.8): every recursive call decreases in a
+//! lexicographic order of the parameters, which the pass finds and writes
+//! for the kernel (`compiler.md` 3.4), a self name is never a value, and the name of a `loop` is
 //! called in tail position only. A `loop` in tail position of another loop's
 //! body has its own tail positions counted as tail positions of that body, so
 //! a call of the outer loop from there is a jump (`lang.md` 2.14).
@@ -35,16 +36,12 @@ use crate::count;
 use crate::eval::{Cx, SavedDefs, eval_at};
 use crate::level::LevelGraph;
 use crate::value::{Elim, Head, Value};
+use lus_term::bits::Bits;
+use lus_term::check::CheckInfo;
 use lus_term::children::{branch_fields, children};
 use lus_term::error::{CoreError, MAX_DEPTH};
 use lus_term::ids::{FixId, GlobalId, Ix, Lvl, Name, Origin, TelescopeId, TermId};
 use lus_term::term::{BranchData, FixKind, MatchData, Term, Unfold};
-
-/// How many ways of giving one parameter to each function of a cycle the pass
-/// tries before it gives up. One function never comes near it; a long cycle of
-/// functions of many parameters could, and the pass stops instead of running
-/// for ever.
-const MAX_CHOICES: u32 = 100_000;
 
 /// Checks one cycle of definitions: every call inside the cycle is structural,
 /// and no name of the cycle is used as a value. Every `Fix` in the bodies is
@@ -55,10 +52,12 @@ const MAX_CHOICES: u32 = 100_000;
 ///
 /// One [`run_globals`]: [`check_group`] on the cycle and on the declared type
 /// of each member, then [`check_fixes`] on every `Fix` met. Each walk reads
-/// the body of a member whole, once per run of [`TRIED`] parameters, and a
-/// `Fix` is walked again as a group of its own, so a `Fix` nested `k` deep is
-/// read `k + 1` times. The choice of the parameter that decreases is a search
-/// of at most `MAX_CHOICES` steps. A `match` replays each of its branches
+/// the body of a member whole, once, each variable ranked for every
+/// parameter at once, and a `Fix` is walked again as a group of its own, so a
+/// `Fix` nested `k` deep is read `k + 1` times. The order the recursion
+/// decreases in is found by [`order`], whose steps count as work of the
+/// definition (LUS9002). The lists found are written into `info` for the
+/// kernel (`compiler.md` 3.4). A `match` replays each of its branches
 /// through the typing of the branch, clones the ranks of the scope per branch
 /// and refines them in time quadratic in the scope. Then one
 /// [`super::expansion::check_cycle`].
@@ -76,6 +75,7 @@ const MAX_CHOICES: u32 = 100_000;
 pub fn check_globals<'r>(
     cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
+    info: &mut CheckInfo,
     cycle: &[GlobalId],
 ) -> Result<Vec<CheckError>, CoreError> {
     let mut found = Found::default();
@@ -83,6 +83,7 @@ pub fn check_globals<'r>(
     found
         .errors
         .extend(super::expansion::check_cycle(cx, cycle)?);
+    write_decreasing(info, found.decreasing);
     Ok(found.errors)
 }
 
@@ -126,6 +127,16 @@ pub enum Unproved {
 struct Found {
     errors: Vec<CheckError>,
     unproved: Vec<Unproved>,
+    /// The positions each recursion decreases on, in lexicographic order,
+    /// which the kernel checks (`compiler.md` 3.4).
+    decreasing: Vec<(Owner, Vec<u32>)>,
+}
+
+/// What a list of decreasing positions belongs to.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Owner {
+    Global(GlobalId),
+    Fix(FixId),
 }
 
 /// The pass over one cycle, and over every `Fix` in the bodies and in the
@@ -172,6 +183,66 @@ pub fn check_term<'r>(
     Ok(found.errors)
 }
 
+/// Checks every term a type former declares: the types and defaults of its
+/// parameters and indices, the fields of each constructor and the indices of
+/// its result. A term has no self name, so only the `Fix`es in it are
+/// checked, each as a pass of its own, and their decreasing positions are
+/// written for the kernel (`compiler.md` 3.4).
+///
+/// # Cost
+///
+/// One [`check_group`] for each term of the former that holds a `Fix`, and
+/// one [`check_fixes`] for the `Fix`es found.
+///
+/// # Called by
+///
+/// `lus_elab::passes::types_of`.
+pub fn check_former<'r>(
+    cx: &mut Cx<'r>,
+    levels: &mut LevelGraph,
+    info: &mut CheckInfo,
+    id: lus_term::ids::TypeConId,
+) -> Result<Vec<CheckError>, CoreError> {
+    let store = cx.store();
+    let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
+    let mut terms: Vec<TermId> = Vec::new();
+    let mut telescopes = vec![decl.own_params, decl.own_indices];
+    let mut results = Vec::new();
+    for ctor in &decl.ctors {
+        let ctor = cx.signature().ctor(*ctor).ok_or(CoreError::BadId)?;
+        telescopes.push(ctor.own_fields);
+        results.push(ctor.own_result_indices);
+    }
+    for telescope in telescopes {
+        for binder in store.telescope(telescope).ok_or(CoreError::BadId)? {
+            terms.push(binder.ty);
+            terms.extend(binder.default.given());
+        }
+    }
+    for range in results {
+        terms.extend(store.terms(range).iter().copied());
+    }
+    let mut found = Found::default();
+    for term in terms {
+        let group = term_group(cx.region(), term);
+        let fixes = check_group(cx, levels, &group, true, &mut found)?;
+        check_fixes(cx, levels, fixes, &mut found)?;
+    }
+    write_decreasing(info, found.decreasing);
+    Ok(found.errors)
+}
+
+/// Writes the decreasing positions a run found into the table of the
+/// kernel.
+fn write_decreasing(info: &mut CheckInfo, lists: Vec<(Owner, Vec<u32>)>) {
+    for (owner, list) in lists {
+        match owner {
+            Owner::Global(id) => info.of_global_mut(id).decreasing = list,
+            Owner::Fix(id) => info.of_fix_mut(id).decreasing = list,
+        }
+    }
+}
+
 /// True when the local function or `loop` that `term` holds does not pass a
 /// piece of one parameter at every call of its name (`lang.md` 2.8) and does
 /// not say `unbounded`. It is read alone, with nothing of the scope around it:
@@ -181,8 +252,8 @@ pub fn check_term<'r>(
 ///
 /// # Cost
 ///
-/// One [`check_group`] of the one `Fix`: its body is walked once for each
-/// run of [`TRIED`] parameters, with the replay of every `match` in it that
+/// One [`check_group`] of the one `Fix`: its body is walked once, with the
+/// replay of every `match` in it that
 /// holds a call of its name. It first types the name of the `Fix` with
 /// [`type_of_at`] and evaluates the type of each binder. It does not gather the
 /// `Fix`es inside, so they are not read. `lus_elab::top::made_unproved` calls
@@ -261,8 +332,9 @@ struct Member<'r> {
 struct Group<'r> {
     /// The globals of the cycle, in the order of `members`. Empty for a `Fix`.
     globals: Vec<GlobalId>,
-    /// The term that holds the `Fix`, for a group of one `Fix`.
-    term: Option<TermId>,
+    /// The term that holds the `Fix`, and the `Fix`, for a group of one
+    /// `Fix`.
+    term: Option<(TermId, FixId)>,
     /// Which statement made the `Fix`. A cycle of globals counts as a
     /// `Function`: its errors are LUS5001 (`lang.md` 2.8).
     kind: FixKind,
@@ -394,7 +466,7 @@ fn fix_group<'r>(
     };
     Ok(Group {
         globals: Vec::new(),
-        term: Some(inner.term),
+        term: Some((inner.term, inner.id)),
         kind: data.kind,
         opaque: data.unfold == Unfold::Opaque,
         members: vec![member],
@@ -473,9 +545,9 @@ fn check_fixes<'r>(
     Ok(())
 }
 
-/// Walks the body of every member, then asks whether one parameter for each
-/// makes every call structural. Gives the `Fix`es the walk met when it
-/// gathers them.
+/// Walks the body of every member, then looks for a lexicographic order of
+/// their parameters that every call decreases ([`order`]). Gives the `Fix`es
+/// the walk met when it gathers them.
 fn check_group<'r>(
     cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
@@ -484,50 +556,42 @@ fn check_group<'r>(
     found: &mut Found,
 ) -> Result<Vec<Inner<'r>>, CoreError> {
     let mut fixes = Vec::new();
-    // For each member, the calls of one walk for each run of at most
-    // `TRIED` of its parameters: each argument says of which of them it is a
-    // piece. A member with no parameter has one walk that tries none.
-    let mut walks: Vec<Vec<Vec<Call>>> = Vec::new();
-    for (at, member) in group.members.iter().enumerate() {
-        let mut runs: Vec<&[Lvl]> = member.params.chunks(TRIED).collect();
-        if runs.is_empty() {
-            runs.push(&[]);
-        }
-        let mut made = Vec::new();
-        // The first walk reports and gathers; the others would say the same
-        // thing again.
-        for (run, tried) in runs.into_iter().enumerate() {
-            let first = run == 0;
-            let mut walk = Walk::new(cx, levels, group, at, first, first && gather, tried)?;
-            walk.run()?;
-            let (errors, inner, calls) = walk.take();
-            found.errors.extend(errors);
-            fixes.extend(inner);
-            made.push(calls);
-        }
-        walks.push(made);
+    // The calls each member makes, with what each argument is to each of
+    // the caller's parameters.
+    let mut made: Vec<Vec<Call>> = Vec::with_capacity(group.members.len());
+    for at in 0..group.members.len() {
+        let mut walk = Walk::new(cx, levels, group, at, gather)?;
+        walk.run()?;
+        let (errors, inner, calls) = walk.take();
+        found.errors.extend(errors);
+        fixes.extend(inner);
+        made.push(calls);
     }
     // An `unbounded` loop is the one recursion the core takes on trust
     // (`lang.md` 2.14), so no parameter has to decrease in it.
-    if !group.opaque
-        && let Some(error) = structural(group, &walks)
-    {
-        found.errors.push(error);
-        match group.term {
-            Some(term) => found.unproved.push(Unproved::Fix(term)),
-            None => found
-                .unproved
-                .extend(group.globals.iter().map(|id| Unproved::Global(*id))),
+    if group.opaque {
+        return Ok(fixes);
+    }
+    let owners: Vec<Owner> = match group.term {
+        Some((_, fix)) => vec![Owner::Fix(fix)],
+        None => group.globals.iter().map(|id| Owner::Global(*id)).collect(),
+    };
+    match order(cx, group, &made)? {
+        Ok(lists) => found.decreasing.extend(owners.into_iter().zip(lists)),
+        Err(error) => {
+            found.errors.push(error);
+            match group.term {
+                Some((term, _)) => found.unproved.push(Unproved::Fix(term)),
+                None => found
+                    .unproved
+                    .extend(group.globals.iter().map(|id| Unproved::Global(*id))),
+            }
         }
     }
     Ok(fixes)
 }
 
-// ---- the choice of the parameter that decreases ------------------------------
-
-/// How many parameters one walk tries at once: one bit of a [`Rank`] for
-/// each.
-const TRIED: usize = 64;
+// ---- the order the recursion decreases in -----------------------------------
 
 /// One call of a name of the group.
 #[derive(Clone)]
@@ -540,201 +604,296 @@ struct Call {
     origin: Origin,
     /// How many binders it stands under.
     depth: u32,
-    /// Each argument, and the parameters the walk tried that it is a piece
-    /// of, one bit for each.
-    args: Vec<(TermId, u64)>,
+    /// Each argument, and what it is to each parameter of the caller.
+    args: Vec<(TermId, Rank)>,
 }
 
-/// One parameter a member may recurse on: the calls of the walk that tried
-/// it, and its bit there. A member with no parameter has one choice, with
-/// no bit, under which no call passes.
-#[derive(Clone, Copy)]
-struct Choice<'a> {
-    calls: &'a [Call],
-    bit: Option<u32>,
+/// What an argument of a call is to a parameter of its caller, in the order
+/// a column of [`order`] reads it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Step {
+    /// A piece of it: the call goes down.
+    Down,
+    /// The parameter itself: the call stays.
+    Stays,
+    /// Neither.
+    Unknown,
 }
 
-/// Whether the argument at `position` is a piece of the parameter `bit`
-/// says.
-fn passes(call: &Call, position: usize, bit: Option<u32>) -> bool {
-    let Some(bit) = bit else {
-        return false;
+/// What the call `call` of the member `caller` passes, at the callee's
+/// parameter `theirs`, to the caller's parameter `mine`.
+fn step(call: &Call, mine: u32, theirs: u32) -> Step {
+    let Some((_, rank)) = call.args.get(theirs as usize) else {
+        return Step::Unknown;
     };
-    call.args
-        .get(position)
-        .is_some_and(|&(_, pieces)| pieces >> bit & 1 == 1)
+    if rank.piece.contains(mine) {
+        Step::Down
+    } else if rank.same.contains(mine) {
+        Step::Stays
+    } else {
+        Step::Unknown
+    }
 }
 
-/// The error when no parameter of the group works, and nothing when one does.
-/// `walks` holds the calls of each member's walks, as [`check_group`] made
-/// them; the first walk of each says whether the group recurses at all.
-fn structural<'r>(group: &Group<'r>, walks: &[Vec<Vec<Call>>]) -> Option<CheckError> {
-    let first = |made: &Vec<Vec<Call>>| made.first().is_none_or(|calls| calls.is_empty());
-    if walks.iter().all(first) {
-        return None;
-    }
-    // For each member, the calls it makes under each parameter it could
-    // recurse on, in the order of its parameters.
-    let mut tables: Vec<Vec<Choice>> = Vec::new();
-    for (member, made) in group.members.iter().zip(walks) {
-        let mut under = Vec::new();
-        if member.params.is_empty() {
-            under.extend(made.first().map(|calls| Choice {
-                calls: calls.as_slice(),
-                bit: None,
-            }));
-        }
-        for (calls, tried) in made.iter().zip(member.params.chunks(TRIED)) {
-            for bit in 0..tried.len() {
-                under.push(Choice {
-                    calls: calls.as_slice(),
-                    bit: u32::try_from(bit).ok(),
-                });
-            }
-        }
-        tables.push(under);
-    }
-    let mut choice = Vec::new();
-    let mut budget = MAX_CHOICES;
-    if search(&tables, &mut choice, 0, &mut budget) {
-        return None;
-    }
-    // The last choice the order would have tried: the last parameter of every
-    // member (`lang.md` 2.8).
-    let last: Vec<usize> = tables
-        .iter()
-        .map(|under| under.len().saturating_sub(1))
-        .collect();
-    first_failure(group, &tables, &last)
-}
-
-/// True when a parameter for each member from `at` on makes every call pass.
-/// The choices are tried in order, the parameters of the first member first,
-/// and a choice is dropped as soon as two members that have one disagree.
-fn search(tables: &[Vec<Choice>], choice: &mut Vec<usize>, at: usize, budget: &mut u32) -> bool {
-    let Some(under) = tables.get(at) else {
-        return true;
-    };
-    for taken in 0..under.len() {
-        if *budget == 0 {
-            return false;
-        }
-        *budget -= 1;
-        choice.truncate(at);
-        choice.push(taken);
-        if fits(tables, choice, at) && search(tables, choice, at.saturating_add(1), budget) {
-            return true;
-        }
-    }
-    choice.truncate(at);
-    false
-}
-
-/// Every call between the members chosen so far passes, `at` being the one
-/// just chosen.
-fn fits(tables: &[Vec<Choice>], choice: &[usize], at: usize) -> bool {
-    let taken = |member: usize| choice.get(member).copied();
-    for (from, under) in tables.iter().enumerate().take(at.saturating_add(1)) {
-        let Some(at_from) = taken(from) else {
-            return false;
-        };
-        let Some(made) = under.get(at_from) else {
-            return false;
-        };
-        for call in made.calls {
-            let Some(at_callee) = taken(call.callee) else {
-                // The callee is not chosen yet: its calls are looked at when
-                // it is.
-                continue;
-            };
-            if !passes(call, at_callee, made.bit) {
-                return false;
-            }
-        }
-    }
-    true
-}
-
-/// The first call that fails under `choice`, as LUS5001. Nothing when that
-/// choice happens to work, which only the budget of `search` leaves open.
-fn first_failure<'r>(
+/// A lexicographic order of the parameters of the members of the group that
+/// every call inside it decreases (`lang.md` 2.8): one list of parameter
+/// positions for each member, all of one length. At each call there is a
+/// place of the lists where the callee's argument is a piece of the caller's
+/// parameter, and before it the argument is that parameter itself. The lists
+/// are empty when the group makes no call. The error when no order exists.
+///
+/// The search is Lean's `GuessLex` (Bulwahn, Krauss and Nipkow, TPHOLs
+/// 2007): it takes any column, one parameter for each member, under which
+/// every call left stays or goes down and one goes down, drops the calls that
+/// go down, and goes on until none is left. Dropping calls only frees the
+/// next column, so the greedy choice finds an order whenever one exists
+/// (`compiler.md` 3.3). Each step of the search for a column counts as work
+/// of the definition (LUS9002).
+///
+/// # Cost
+///
+/// At most one column for each call. A column is found by a search over a
+/// parameter for each member that a call left involves, each choice checked
+/// against the calls between the members chosen: for one member, its
+/// parameters times its calls.
+fn order<'r>(
+    cx: &Cx<'r>,
     group: &Group<'r>,
-    tables: &[Vec<Choice>],
-    choice: &[usize],
-) -> Option<CheckError> {
-    for (from, under) in tables.iter().enumerate() {
-        let made = choice.get(from).and_then(|&taken| under.get(taken))?;
-        for call in made.calls {
-            let position = choice.get(call.callee).copied().unwrap_or(0);
-            if passes(call, position, made.bit) {
-                continue;
+    made: &[Vec<Call>],
+) -> Result<Result<Vec<Vec<u32>>, CheckError>, CoreError> {
+    let calls: Vec<(usize, &Call)> = made
+        .iter()
+        .enumerate()
+        .flat_map(|(caller, calls)| calls.iter().map(move |call| (caller, call)))
+        .collect();
+    let members = group.members.len();
+    let mut lists: Vec<Vec<u32>> = vec![Vec::new(); members];
+    let mut left: Vec<usize> = (0..calls.len()).collect();
+    while !left.is_empty() {
+        let Some(column) = column(cx, group, &calls, &left)? else {
+            return Ok(Err(failure(cx, group, &calls, &left)));
+        };
+        for (list, place) in lists.iter_mut().zip(&column) {
+            list.push(place.unwrap_or(0));
+        }
+        left.retain(|&at| {
+            calls.get(at).is_none_or(|&(caller, call)| {
+                let place = |member: usize| column.get(member).copied().flatten();
+                match (place(caller), place(call.callee)) {
+                    (Some(mine), Some(theirs)) => step(call, mine, theirs) != Step::Down,
+                    _ => true,
+                }
+            })
+        });
+    }
+    Ok(Ok(lists))
+}
+
+/// A column for the calls `left`: a parameter for each member a call of
+/// `left` involves, under which each of those calls stays or goes down and
+/// one goes down. A member no call involves gets none. Nothing when no such
+/// column exists.
+fn column<'r>(
+    cx: &Cx<'r>,
+    group: &Group<'r>,
+    calls: &[(usize, &Call)],
+    left: &[usize],
+) -> Result<Option<Vec<Option<u32>>>, CoreError> {
+    let members = group.members.len();
+    let mut involved = vec![false; members];
+    for &at in left {
+        if let Some(&(caller, call)) = calls.get(at) {
+            for member in [caller, call.callee] {
+                if let Some(flag) = involved.get_mut(member) {
+                    *flag = true;
+                }
             }
-            let mut error = CheckError::new(call.origin, CheckCode::NotStructural)
-                .with("call", Datum::Term(call.term))
-                .under(call.depth);
-            if let Some(member) = group.members.get(call.callee) {
-                error = error.with("name", Datum::Name(member.name));
-            }
-            if let Some(&(argument, _)) = call.args.get(position) {
-                error = error.with("argument", Datum::Term(argument));
-            }
-            // No measure is inferred across a cycle of two or more
-            // functions, so the note says how each writes its fuel
-            // (`lang.md` 2.14).
-            if group.members.len() > 1 {
-                return Some(error.note(
-                    "a cycle of forward declarations writes its fuel: `fuel: Acc(NaturalLess, m) = wf_nat()` on each function, and `fuel = fuel.below(_)` at each call inside the cycle",
-                ));
-            }
-            return Some(error.note("write a `fuel` or a `loop`"));
         }
     }
-    None
+    let order: Vec<usize> = (0..members)
+        .filter(|member| involved.get(*member) == Some(&true))
+        .collect();
+    let mut chosen: Vec<Option<u32>> = vec![None; members];
+    if search_column(cx, group, calls, left, &order, 0, &mut chosen)? {
+        return Ok(Some(chosen));
+    }
+    Ok(None)
+}
+
+/// The search of [`column()`] from the `at`-th member of `order` on: true
+/// when a parameter for each of them makes every call of `left` between
+/// chosen members stay or go down, and, once all are chosen, one go down.
+fn search_column<'r>(
+    cx: &Cx<'r>,
+    group: &Group<'r>,
+    calls: &[(usize, &Call)],
+    left: &[usize],
+    order: &[usize],
+    at: usize,
+    chosen: &mut Vec<Option<u32>>,
+) -> Result<bool, CoreError> {
+    let Some(&member) = order.get(at) else {
+        return Ok(left.iter().any(|&call| {
+            calls.get(call).is_some_and(|&(caller, call)| {
+                let place = |member: usize| chosen.get(member).copied().flatten();
+                matches!(
+                    (place(caller), place(call.callee)),
+                    (Some(mine), Some(theirs)) if step(call, mine, theirs) == Step::Down
+                )
+            })
+        }));
+    };
+    let params = group.members.get(member).map_or(0, |one| one.params.len());
+    for param in 0..count(params) {
+        cx.spend()?;
+        if let Some(slot) = chosen.get_mut(member) {
+            *slot = Some(param);
+        }
+        let fits = left.iter().all(|&call| {
+            calls.get(call).is_none_or(|&(caller, call)| {
+                let place = |member: usize| chosen.get(member).copied().flatten();
+                match (place(caller), place(call.callee)) {
+                    (Some(mine), Some(theirs)) => step(call, mine, theirs) != Step::Unknown,
+                    _ => true,
+                }
+            })
+        });
+        if fits && search_column(cx, group, calls, left, order, at.saturating_add(1), chosen)? {
+            return Ok(true);
+        }
+    }
+    if let Some(slot) = chosen.get_mut(member) {
+        *slot = None;
+    }
+    Ok(false)
+}
+
+/// Whether the member `member` has a binder with a default.
+fn defaulted<'r>(cx: &Cx<'r>, group: &Group<'r>, member: usize) -> bool {
+    defaulted_binder(cx, group, member).unwrap_or(false)
+}
+
+/// Whether the member `member` has a binder with a default, nothing when
+/// its binders are not to be read.
+fn defaulted_binder<'r>(cx: &Cx<'r>, group: &Group<'r>, member: usize) -> Option<bool> {
+    let store = cx.store();
+    let telescope = match group.term {
+        Some((_, fix)) => store.fix_data(fix)?.telescope,
+        None => {
+            let ty = cx.signature().global(*group.globals.get(member)?)?.ty;
+            match store.term(ty)? {
+                Term::Pi(telescope, _, _) => telescope,
+                _ => return None,
+            }
+        }
+    };
+    Some(
+        store
+            .telescope(telescope)?
+            .iter()
+            .any(|binder| binder.default.given().is_some()),
+    )
+}
+
+/// The error when no order exists: LUS5001 at the first call left that no
+/// parameter of its caller makes go down, or at the first call left.
+fn failure<'r>(
+    cx: &Cx<'r>,
+    group: &Group<'r>,
+    calls: &[(usize, &Call)],
+    left: &[usize],
+) -> CheckError {
+    // The last parameter of each member: the error names the argument there,
+    // at the first call that does not go down on it.
+    let last = |member: usize| {
+        group
+            .members
+            .get(member)
+            .map_or(0, |one| count(one.params.len()).saturating_sub(1))
+    };
+    let first = left
+        .iter()
+        .filter_map(|&at| calls.get(at))
+        .find(|&&(caller, call)| step(call, last(caller), last(call.callee)) != Step::Down)
+        .or_else(|| left.first().and_then(|&at| calls.get(at)));
+    let Some(&(_, call)) = first else {
+        return CheckError::new(Origin::default(), CheckCode::NotStructural);
+    };
+    let position = last(call.callee) as usize;
+    let mut error = CheckError::new(call.origin, CheckCode::NotStructural)
+        .with("call", Datum::Term(call.term))
+        .under(call.depth);
+    if let Some(member) = group.members.get(call.callee) {
+        error = error.with("name", Datum::Name(member.name));
+    }
+    if let Some(&(argument, _)) = call.args.get(position) {
+        error = error.with("argument", Datum::Term(argument));
+    }
+    // A call that leaves out a binder with a default takes the default, as
+    // any call does, and a fuel given its default starts again (`lang.md`
+    // 2.3, 2.8).
+    if defaulted(cx, group, call.callee) {
+        error = error.note(
+            "a call that leaves out a binder with a default takes the default, a fuel too: write `fuel = fuel.below(p)` where the fuel has to go down",
+        );
+    }
+    // A cycle of two or more functions that no order of parameters and no
+    // order of the measures the checker tries proves writes its fuel
+    // (`lang.md` 2.14).
+    if group.members.len() > 1 {
+        return error.note(
+            "no order of the measures of lang.md 2.14 goes down at every call of this cycle: write its fuel, `fuel: Accessible(NaturalLess, m) = every_natural_is_accessible(m)` on each function, and `fuel = fuel.below(p)` at each call inside the cycle",
+        );
+    }
+    error.note("write a `fuel` or a `loop`")
 }
 
 // ---- the walk ----------------------------------------------------------------
 
-/// What a term is worth for each parameter the walk tries (`lang.md` 2.8),
-/// one bit for each: in `same` when it is the parameter itself, or a path on
-/// it, and in `piece` when it is a piece of it: what a pattern bound while
-/// taking the parameter or a piece of it apart, or such a piece applied. A
-/// bit in neither is neither. The bits do not meet, so one walk answers for
-/// every parameter it tries as a walk for each one alone would.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+/// What a term is worth for each parameter of the member walked (`lang.md`
+/// 2.8), one number for each, its place among the member's parameters: in
+/// `same` when it is the parameter itself, or a binding of it, and in
+/// `piece` when it is a piece of it: what a pattern bound while taking the
+/// parameter or a piece of it apart, or such a piece applied. A number in
+/// neither is neither. The two sets do not meet.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
 struct Rank {
-    same: u64,
-    piece: u64,
+    same: Bits,
+    piece: Bits,
 }
 
 impl Rank {
     /// Neither a parameter nor a piece of one.
-    const PLAIN: Rank = Rank { same: 0, piece: 0 };
+    const PLAIN: Rank = Rank {
+        same: Bits::EMPTY,
+        piece: Bits::EMPTY,
+    };
 
     /// What taking it apart, or reading a field of it, gives: a piece of
     /// each parameter it is or is a piece of.
-    fn taken_apart(self) -> Rank {
+    fn taken_apart(&self) -> Rank {
         Rank {
-            same: 0,
-            piece: self.same | self.piece,
+            same: Bits::EMPTY,
+            piece: self.same.or(&self.piece),
         }
     }
 
     /// What applying it gives: a piece of function type applied is a piece,
     /// and a parameter itself applied is not.
-    fn applied(self) -> Rank {
+    fn applied(&self) -> Rank {
         Rank {
-            same: 0,
-            piece: self.piece,
+            same: Bits::EMPTY,
+            piece: self.piece.clone(),
         }
     }
 
     /// This, with what `other` says for each parameter this says nothing
     /// of.
-    fn or_where_plain(self, other: Rank) -> Rank {
-        let free = !(self.same | self.piece);
+    fn or_where_plain(&self, other: &Rank) -> Rank {
+        let known = self.same.or(&self.piece);
         Rank {
-            same: self.same | (other.same & free),
-            piece: self.piece | (other.piece & free),
+            same: self.same.or(&other.same.minus(&known)),
+            piece: self.piece.or(&other.piece.minus(&known)),
         }
     }
 }
@@ -776,14 +935,11 @@ struct Walk<'a, 'r> {
     locals: Option<Locals<'r>>,
     /// The level of the self name inside the body, when it is a variable.
     self_level: Option<Lvl>,
-    /// True in the pass that reports what it finds. The passes that try a
-    /// parameter would say the same thing again.
-    report: bool,
     /// True in the pass that gathers the `Fix`es of the definition.
     gather: bool,
-    /// The parameters being tried, at most [`TRIED`]: the one at place `i`
-    /// is bit `i` of a [`Rank`].
-    tried: &'a [Lvl],
+    /// The parameters of the member walked: the one at place `i` is number
+    /// `i` of a [`Rank`].
+    params: &'a [Lvl],
     /// The rank of every variable in scope, the outermost first.
     ranks: Vec<Rank>,
     /// How many lambdas the walk stands inside. A lambda body is never a tail
@@ -803,9 +959,7 @@ impl<'a, 'r> Walk<'a, 'r> {
         levels: &'a mut LevelGraph,
         group: &'a Group<'r>,
         at: usize,
-        report: bool,
         gather: bool,
-        tried: &'a [Lvl],
     ) -> Result<Walk<'a, 'r>, CoreError> {
         let member = group.members.get(at).ok_or(CoreError::BadId)?;
         Ok(Walk {
@@ -817,9 +971,8 @@ impl<'a, 'r> Walk<'a, 'r> {
             scope: member.scope,
             locals: member.locals.clone(),
             self_level: member.self_level,
-            report,
             gather,
-            tried,
+            params: &member.params,
             ranks: Vec::new(),
             lambdas: 0,
             errors: Vec::new(),
@@ -908,14 +1061,16 @@ impl<'a, 'r> Walk<'a, 'r> {
     /// What a binder at this level is worth: one of the parameters the walk
     /// tries, or nothing.
     fn rank_of_binder(&self, level: Lvl) -> Rank {
-        let same = self
-            .tried
-            .iter()
-            .take(TRIED)
-            .enumerate()
-            .filter(|(_, tried)| **tried == level)
-            .fold(0u64, |bits, (bit, _)| bits | 1u64 << bit);
-        Rank { same, piece: 0 }
+        let mut same = Bits::EMPTY;
+        for (place, param) in (0u32..).zip(self.params) {
+            if *param == level {
+                same.insert(place);
+            }
+        }
+        Rank {
+            same,
+            piece: Bits::EMPTY,
+        }
     }
 
     /// Brings in a binder that the scope already holds, which is what the body
@@ -1000,7 +1155,7 @@ impl<'a, 'r> Walk<'a, 'r> {
         };
         self.ranks
             .get(level.0 as usize)
-            .copied()
+            .cloned()
             .unwrap_or(Rank::PLAIN)
     }
 
@@ -1072,9 +1227,6 @@ impl<'a, 'r> Walk<'a, 'r> {
 
     /// An occurrence of the self name that is not the head of a call.
     fn not_a_value(&mut self, origin: Origin, member: usize, id: TermId) {
-        if !self.report {
-            return;
-        }
         let mut error = CheckError::new(origin, self.code())
             .with("occurrence", Datum::Term(id))
             .under(self.depth().0);
@@ -1088,9 +1240,6 @@ impl<'a, 'r> Walk<'a, 'r> {
     /// A call of the self name that does not carry every argument, which
     /// leaves the name a value too.
     fn short_call(&mut self, origin: Origin, member: usize, id: TermId) {
-        if !self.report {
-            return;
-        }
         let mut error = CheckError::new(origin, self.code())
             .with("call", Datum::Term(id))
             .under(self.depth().0);
@@ -1122,7 +1271,7 @@ impl<'a, 'r> Walk<'a, 'r> {
         origin: Origin,
         member: usize,
         tail: Tail,
-        args: Vec<(TermId, u64)>,
+        args: Vec<(TermId, Rank)>,
     ) {
         if self.group.kind == FixKind::Loop
             && let Tail::No(after) = tail
@@ -1140,9 +1289,6 @@ impl<'a, 'r> Walk<'a, 'r> {
 
     /// A call of a loop that is not in tail position, with what runs after it.
     fn late_call(&mut self, origin: Origin, member: usize, id: TermId, after: Origin) {
-        if !self.report {
-            return;
-        }
         let mut error = CheckError::new(origin, CheckCode::NotInTailPosition)
             .with("call", Datum::Term(id))
             .under(self.depth().0);
@@ -1278,7 +1424,7 @@ impl<'a, 'r> Walk<'a, 'r> {
             // A default stands where a call leaves the argument out, under the
             // binders before this one as the type does, and a recursion in it
             // owes its end as one in a body does (`lang.md` 2.3 and 2.8).
-            if let Some(default) = binder.default {
+            if let Some(default) = binder.default.given() {
                 let origin = self.cx.store().origin(default).unwrap_or_default();
                 self.term(default, Tail::No(origin), depth)?;
             }
@@ -1320,7 +1466,7 @@ impl<'a, 'r> Walk<'a, 'r> {
                     let mut recorded = Vec::with_capacity(args.len());
                     for &arg in &args {
                         let rank = self.classify(arg, depth)?;
-                        recorded.push((arg, rank.piece));
+                        recorded.push((arg, rank));
                     }
                     self.full_call(id, origin, member, tail, recorded);
                 }
@@ -1375,7 +1521,7 @@ impl<'a, 'r> Walk<'a, 'r> {
             if !self.finds_in_branch(&branch, depth)? {
                 continue;
             }
-            let outside = self.enter(&data, &branch, field, depth)?;
+            let outside = self.enter(&data, &branch, &field, depth)?;
             self.term(branch.body, tail, depth)?;
             self.leave(outside);
         }
@@ -1395,7 +1541,7 @@ impl<'a, 'r> Walk<'a, 'r> {
         &mut self,
         data: &MatchData,
         branch: &BranchData,
-        field: Rank,
+        field: &Rank,
         depth: u32,
     ) -> Result<Outside, CoreError> {
         let outside = Outside {
@@ -1409,7 +1555,7 @@ impl<'a, 'r> Walk<'a, 'r> {
             None => branch_fields(self.cx.store(), self.cx.signature(), branch)?,
         };
         for _ in 0..fields {
-            self.push(field);
+            self.push(field.clone());
         }
         // The hypotheses stand after the fields (`lang.md` 2.6). They are
         // erased proofs, no piece of anything, and each type stands under the
@@ -1471,15 +1617,15 @@ impl<'a, 'r> Walk<'a, 'r> {
                 let Some(value) = self.cx.def(Lvl(count(place))).cloned() else {
                     continue;
                 };
-                let here = self.ranks.get(place).copied().unwrap_or(Rank::PLAIN);
+                let here = self.ranks.get(place).cloned().unwrap_or(Rank::PLAIN);
                 let there = self.rank_of_value(&value);
-                changed |= self.set_rank(place, there);
+                changed |= self.set_rank(place, &there);
                 // The value is the whole of another variable, so what one of
                 // them is worth the other is worth.
                 if let Value::Rigid(Head::Var(other), spine) = &value
                     && spine.is_empty()
                 {
-                    changed |= self.set_rank(other.0 as usize, here);
+                    changed |= self.set_rank(other.0 as usize, &here);
                 }
             }
             if !changed {
@@ -1491,7 +1637,7 @@ impl<'a, 'r> Walk<'a, 'r> {
     /// Gives a variable the rank `rank` gives it for each parameter it had
     /// none for. True when that changed something, which is what says the
     /// walk has to look again.
-    fn set_rank(&mut self, place: usize, rank: Rank) -> bool {
+    fn set_rank(&mut self, place: usize, rank: &Rank) -> bool {
         match self.ranks.get_mut(place) {
             Some(slot) => {
                 let grown = slot.or_where_plain(rank);
@@ -1513,7 +1659,7 @@ impl<'a, 'r> Walk<'a, 'r> {
         let mut rank = self
             .ranks
             .get(level.0 as usize)
-            .copied()
+            .cloned()
             .unwrap_or(Rank::PLAIN);
         for elim in spine {
             rank = match elim {

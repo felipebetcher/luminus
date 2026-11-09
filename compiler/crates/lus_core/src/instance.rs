@@ -145,11 +145,20 @@ pub fn relevant_levels_of<S: Terms + ?Sized>(
     let (mut named, mut held) = (BTreeSet::new(), BTreeSet::new());
     let mut seen = Seen::take();
     let mut todo: Vec<(TermId, bool)> = roots.iter().map(|&root| (root, false)).collect();
+    // The heads of calls, which give every argument: a `Binder` level of
+    // their instance is read nowhere (`lang.md` 1.4).
+    let mut called: BTreeSet<TermId> = BTreeSet::new();
     while let Some((id, in_hole)) = todo.pop() {
         if !seen.insert((id, in_hole)) {
             continue;
         }
         let node = store.term(id).ok_or(CoreError::BadId)?;
+        if let Term::App(head, _) = node
+            && matches!(store.term(head), Some(Term::Global(..)))
+        {
+            called.insert(head);
+        }
+        let full = called.contains(&id);
         let scheme = match node {
             Term::TypeCon(former, _) => Some(signature.former_context(former)),
             Term::Ctor(ctor, _) => {
@@ -169,7 +178,11 @@ pub fn relevant_levels_of<S: Terms + ?Sized>(
                         scheme.levels.get(place).is_none_or(|own| {
                             scheme
                                 .variance_of(*own)
-                                .is_some_and(|variance| variance != Variance::Irrelevant)
+                                .is_some_and(|variance| match variance {
+                                    Variance::Irrelevant => false,
+                                    Variance::Binder => !full,
+                                    Variance::Covariant | Variance::Invariant => true,
+                                })
                         })
                     });
                     if relevant {
@@ -221,7 +234,9 @@ pub fn relevant_levels_of<S: Terms + ?Sized>(
 /// to the level that stands for it, and so is one other level of the class
 /// where an own level stands for it. What stays below a class is below the
 /// level that stands for it. An edge between two levels that are not own
-/// holds at every mention already, and is left out.
+/// holds at every mention already: it is left out, but with `program`,
+/// where it is kept as a constraint the check put between levels of the
+/// program (`lang.md` 1.4).
 ///
 /// # Cost
 ///
@@ -234,6 +249,7 @@ pub fn scheme(
     first_level: u32,
     first_edge: usize,
     kept: &BTreeSet<LevelId>,
+    program: bool,
 ) -> LevelContext {
     let mine: BTreeSet<LevelId> = own.iter().copied().collect();
     // The lowest level is one at every use, even where the check made it.
@@ -258,18 +274,19 @@ pub fn scheme(
         for (&from, &steps) in below {
             // That the lowest level is below is no constraint.
             let holds = Some(from) == bottom && steps == 0;
-            if !holds && (mine.contains(&from) || mine.contains(&head)) {
+            if !holds && (program || mine.contains(&from) || mine.contains(&head)) {
                 edges.push((from, head, steps));
             }
         }
         // Where the head is own, one level of the class that is not own ties
-        // it to the others, which are one already.
+        // it to the others, which are one already; with `program` each is
+        // tied.
         let mut other = mine.contains(&head);
         for &level in members {
             if level == head || through(level) {
                 continue;
             }
-            if mine.contains(&level) || std::mem::take(&mut other) {
+            if program || mine.contains(&level) || std::mem::take(&mut other) {
                 edges.push((level, head, 0));
                 edges.push((head, level, 0));
             }
@@ -298,6 +315,24 @@ pub fn mention(
     global: Option<lus_term::ids::GlobalId>,
     origin: lus_term::ids::Origin,
 ) -> Result<BTreeMap<LevelId, LevelId>, CoreError> {
+    mention_of(graph, scheme, (global, None), origin)
+}
+
+/// [`mention`] of the former `former` where it is given, whose context the
+/// mark reads, with `global` the global of its statement.
+///
+/// # Cost
+///
+/// As [`mention`].
+pub fn mention_of(
+    graph: &mut LevelGraph,
+    scheme: &LevelContext,
+    (global, former): (
+        Option<lus_term::ids::GlobalId>,
+        Option<lus_term::ids::TypeConId>,
+    ),
+    origin: lus_term::ids::Origin,
+) -> Result<BTreeMap<LevelId, LevelId>, CoreError> {
     let levels: BTreeMap<LevelId, LevelId> = scheme
         .levels
         .iter()
@@ -310,7 +345,7 @@ pub fn mention(
     if let (Some(mark), Some(global)) = (scheme.mark, global) {
         graph.note_mark(
             at(mark),
-            global,
+            (global, former),
             scheme.levels.iter().map(|&level| at(level)).collect(),
         );
     }
@@ -451,6 +486,12 @@ fn rename_at<'r>(
     let node = cx.store().term(term).ok_or(CoreError::BadId)?;
     let renamed = match node {
         Term::Sort(level, class) => levels.of(cx, level).map(|to| Term::Sort(to, class)),
+        // A decided hole names levels in its goal, its hypotheses and the
+        // proof the checker wrote: they are levels of the term too.
+        Term::Decided(id) => {
+            let made = rename_decided(cx, id, levels, memo, rec)?;
+            (made != id).then_some(Term::Decided(made))
+        }
         _ => {
             let mut one = |cx: &mut Cx<'r>, child: lus_term::children::Child| {
                 rename_at(cx, child.term, levels, memo, rec.saturating_add(1))
@@ -469,19 +510,83 @@ fn rename_at<'r>(
     Ok(made)
 }
 
-/// The pairs of levels at which two mentions of the global of scheme
-/// `scheme` stand apart: for each kept level, the level each mention gives
-/// it, where the two differ. An empty instance is the global at its own
-/// levels. Equal there, the two mentions are one term (`lang.md` 1.4).
+/// The decided hole `id` read in `env`, as a hole of its own: its goal, its
+/// hypotheses and its proof at the levels `env` reads (`lang.md` 1.4). `id`
+/// itself where `env` renames no level.
 ///
 /// # Cost
 ///
-/// One pass over the own levels, with a search of the kept levels at each.
+/// Nothing where no level is renamed; otherwise one walk of the parts.
+pub fn decided_at<'r>(
+    cx: &mut Cx<'r>,
+    id: lus_term::ids::DecidedId,
+    env: &crate::value::Env<'r>,
+) -> Result<lus_term::ids::DecidedId, CoreError> {
+    let Some((levels, inner)) = env.level_renaming() else {
+        return Ok(id);
+    };
+    let mut memo = lus_term::ids::IdMap::default();
+    let renaming = Renaming {
+        levels: &levels,
+        inner,
+    };
+    rename_decided(cx, id, &renaming, &mut memo, 0)
+}
+
+/// The decided hole `id` with its levels renamed: its goal, its hypotheses
+/// and the proof the checker wrote. Levels are no variables, so each part is
+/// renamed under no binder.
+fn rename_decided<'r>(
+    cx: &mut Cx<'r>,
+    id: lus_term::ids::DecidedId,
+    levels: &Renaming<'_>,
+    memo: &mut lus_term::ids::IdMap<TermId, TermId>,
+    rec: u32,
+) -> Result<lus_term::ids::DecidedId, CoreError> {
+    let next = rec.saturating_add(1);
+    let data = cx.store().decided(id).ok_or(CoreError::BadId)?;
+    let goal = rename_at(cx, data.goal, levels, memo, next)?;
+    let written = cx.store().terms(data.hypotheses).to_vec();
+    let mut hypotheses = Vec::with_capacity(written.len());
+    for term in &written {
+        hypotheses.push(rename_at(cx, *term, levels, memo, next)?);
+    }
+    let mut certificate = data.certificate;
+    if let Some(at) = data.certificate
+        && let Some(lus_term::store::Evidence::Term(proof)) = cx.store().evidence(at).cloned()
+    {
+        let renamed = rename_at(cx, proof, levels, memo, next)?;
+        if renamed != proof {
+            let evidence = lus_term::store::Evidence::Term(renamed);
+            certificate = Some(cx.store_mut().add_evidence(evidence));
+        }
+    }
+    if goal == data.goal && hypotheses == written && certificate == data.certificate {
+        return Ok(id);
+    }
+    let hypotheses = cx.store_mut().add_terms(&hypotheses);
+    Ok(cx.store_mut().add_decided(lus_term::term::DecidedData {
+        goal,
+        hypotheses,
+        certificate,
+    }))
+}
+
+/// The pairs of levels at which two mentions of the global of scheme
+/// `scheme` stand apart, each with the variance of its level: for each level
+/// that is not irrelevant, the level each mention gives it, where the two
+/// differ. An empty instance is the global at its own levels. How each pair
+/// is compared is the caller's: equal, at most, or not at all for a
+/// `Binder` level in a full call (`lang.md` 1.4).
+///
+/// # Cost
+///
+/// One pass over the own levels, with a search of the context at each.
 pub fn apart(
     scheme: Option<&LevelContext>,
     left: &[LevelId],
     right: &[LevelId],
-) -> Vec<(LevelId, LevelId)> {
+) -> Vec<(LevelId, LevelId, Variance)> {
     let Some(scheme) = scheme else {
         return Vec::new();
     };
@@ -493,13 +598,12 @@ pub fn apart(
         .levels
         .iter()
         .enumerate()
-        .filter(|(_, own)| {
-            scheme
-                .variance_of(**own)
-                .is_some_and(|variance| variance != Variance::Irrelevant)
+        .filter_map(|(place, &own)| {
+            let variance = scheme.variance_of(own)?;
+            (variance != Variance::Irrelevant)
+                .then(|| (at(left, place, own), at(right, place, own), variance))
         })
-        .map(|(place, &own)| (at(left, place, own), at(right, place, own)))
-        .filter(|(mine, theirs)| mine != theirs)
+        .filter(|(mine, theirs, _)| mine != theirs)
         .collect()
 }
 
@@ -519,7 +623,7 @@ mod tests {
         for (from, to) in [(o1, x), (x, o2), (o2, o1), (w, t), (t, o1)] {
             assert_eq!(graph.add_le(from, to, Origin(1)), Ok(()));
         }
-        let scheme = scheme(&graph, vec![o1, o2], o1.index(), 0, &BTreeSet::new());
+        let scheme = scheme(&graph, vec![o1, o2], o1.index(), 0, &BTreeSet::new(), false);
         let mut edges = scheme.edges.clone();
         edges.sort_unstable();
         let mut expected = vec![(o1, x, 0), (x, o1, 0), (o2, x, 0), (x, o2, 0)];

@@ -11,7 +11,6 @@ use std::rc::Rc;
 
 use lus_core::check::action::fill_actions;
 use lus_core::check::closed::Table;
-use lus_core::check::order::Orders;
 use lus_core::check::recursion::{self, Unproved};
 use lus_core::class::{Class4, Locals};
 use lus_core::region::Region;
@@ -140,10 +139,6 @@ pub struct Elaboration<'s, 'r> {
     declared: Vec<Declared>,
     failed: BTreeSet<ItemRef>,
     check: CheckInfo,
-    /// What each function refuses of the orders it gives an atomic
-    /// instruction, at each value of its keys it was called with
-    /// (`lang.md` 4.10): the memo of the pass of the orders across groups.
-    orders: Orders,
     /// What never reduces, filled as `constant` and the rule of closed
     /// computations ask (`lang.md` 2.15).
     closed: Table,
@@ -159,6 +154,53 @@ pub struct Elaboration<'s, 'r> {
     /// The forward declarations that turned out actions at their definition
     /// while a definition elaborated in between mentions them.
     late_actions: BTreeSet<ItemRef>,
+    /// The blocks of the module being elaborated (`lang.md` 1.4).
+    blocks: Blocks,
+}
+
+/// The blocks of one module (`lang.md` 1.4) as its statements are
+/// elaborated: a block of more than one statement is closed at its last,
+/// over the window its first opened.
+#[derive(Default)]
+struct Blocks {
+    /// For each block of more than one statement, by its first item: the
+    /// statement it begins at and the one it ends at, by their places.
+    spans: BTreeMap<u32, (u32, u32)>,
+    /// The blocks begun and not closed yet, by their first item, with what
+    /// their statements made so far.
+    open: BTreeMap<u32, crate::generalize::Block>,
+    /// How many globals and formers the run had made where each open block
+    /// began: what lies past the least of them is not handed on until the
+    /// block closes, since it has no context yet (`lang.md` 1.4).
+    begun: BTreeMap<u32, (u32, u32)>,
+    /// The place of the statement being elaborated.
+    at: u32,
+}
+
+impl Blocks {
+    /// The blocks of `items`, the items of a module whose statements are
+    /// `stmts`, in order.
+    fn of(items: &[crate::items::Item], stmts: &[StmtId]) -> Blocks {
+        let place: BTreeMap<StmtId, u32> = stmts
+            .iter()
+            .enumerate()
+            .map(|(at, stmt)| (*stmt, u32::try_from(at).unwrap_or(u32::MAX)))
+            .collect();
+        let mut spans: BTreeMap<u32, (u32, u32)> = BTreeMap::new();
+        for item in items {
+            let first = item.in_scope_after;
+            let last = place.get(&item.definition).copied().unwrap_or(first);
+            let span = spans.entry(item.block).or_insert((first, last));
+            *span = (span.0.min(first), span.1.max(last));
+        }
+        spans.retain(|_, (first, last)| first != last);
+        Blocks {
+            spans,
+            open: BTreeMap::new(),
+            begun: BTreeMap::new(),
+            at: 0,
+        }
+    }
 }
 
 impl<'s> Elaboration<'s, 'static> {
@@ -172,13 +214,13 @@ impl<'s> Elaboration<'s, 'static> {
             declared: Vec::new(),
             failed: BTreeSet::new(),
             check: CheckInfo::default(),
-            orders: Orders::default(),
             closed: Table::new(),
             given: Fuels::default(),
             fuels: Fuels::default(),
             rewinds: 0,
             given_actions: BTreeSet::new(),
             late_actions: BTreeSet::new(),
+            blocks: Blocks::default(),
         }
     }
 }
@@ -199,13 +241,13 @@ impl<'s, 'r> Elaboration<'s, 'r> {
             declared: self.declared,
             failed: self.failed,
             check: self.check,
-            orders: self.orders,
             closed: self.closed,
             given: self.given,
             fuels: self.fuels,
             rewinds: self.rewinds,
             given_actions: self.given_actions,
             late_actions: self.late_actions,
+            blocks: self.blocks,
         }
     }
 
@@ -276,12 +318,6 @@ impl<'s, 'r> Elaboration<'s, 'r> {
     /// the passes writes into while it reads the terms.
     pub fn checking(&mut self) -> (&mut Ctx<'s, 'r>, &mut CheckInfo) {
         (&mut self.ctx, &mut self.check)
-    }
-
-    /// The context, the table of the passes and the memo of the pass of the
-    /// orders, which the driver of the passes writes into together.
-    pub(crate) fn ordering(&mut self) -> (&mut Ctx<'s, 'r>, &mut CheckInfo, &mut Orders) {
-        (&mut self.ctx, &mut self.check, &mut self.orders)
     }
 }
 
@@ -414,8 +450,33 @@ fn elaborate_all<'s>(
 ) -> Elaboration<'s, 'static> {
     let mut given = given;
     let mut actions = BTreeSet::new();
+    let mut cycles = crate::cycle_order::Cycles::default();
     loop {
-        let mut run = elaborate_once(session, cache, given, actions.clone(), &prepare, left);
+        let mut run = elaborate_once(
+            session,
+            cache,
+            (given, actions.clone(), cycles.clone()),
+            &prepare,
+            left,
+        );
+        // A cycle of forward declarations that no parameter proves is made
+        // again twice: once to fill the table of its calls, once with the
+        // fuel over the order the table gives (`lang.md` 2.14).
+        let learned = run.ctx.cycles().clone();
+        let again = match learned.found.is_empty() {
+            false => {
+                cycles.cycles.extend(learned.found);
+                true
+            }
+            true => {
+                cycles.tables.extend(learned.tables);
+                cycles.solve()
+            }
+        };
+        if again {
+            given = run.fuels.clone();
+            continue;
+        }
         if run.late_actions.is_subset(&actions) {
             crate::cache::finish_run(&mut run.ctx);
             crate::cache::report(&run);
@@ -430,8 +491,7 @@ fn elaborate_all<'s>(
 fn elaborate_once<'s>(
     session: &'s Session,
     cache: Option<&Rc<Cache>>,
-    given: Fuels,
-    given_actions: BTreeSet<ItemRef>,
+    (given, given_actions, cycles): (Fuels, BTreeSet<ItemRef>, crate::cycle_order::Cycles),
     prepare: &impl Fn(&mut Ctx<'_, 'static>),
     left: &mut Left<'_, 's>,
 ) -> Elaboration<'s, 'static> {
@@ -443,18 +503,25 @@ fn elaborate_once<'s>(
         declared: Vec::new(),
         failed: BTreeSet::new(),
         check: CheckInfo::default(),
-        orders: Orders::default(),
         closed: Table::new(),
         given,
         fuels: Fuels::default(),
         rewinds: 0,
         given_actions,
         late_actions: BTreeSet::new(),
+        blocks: Blocks::default(),
     };
     prepare(&mut run.ctx);
-    // The lowest level is made first, so that every statement, taken or
-    // elaborated, reads it as one (`lang.md` 1.4).
-    run.ctx.levels_mut().bottom();
+    // The lowest level is made first, so that every context and the kernel
+    // read it as one (`lang.md` 1.4).
+    let lowest = run.ctx.levels_mut().bottom();
+    run.ctx.cx_mut().signature_mut().set_lowest(lowest);
+    *run.ctx.cycles_mut() = crate::cycle_order::Cycles {
+        found: Vec::new(),
+        fuelled: BTreeMap::new(),
+        functions: BTreeMap::new(),
+        ..cycles
+    };
     // A run that reports its holes says what each hole is, which only
     // deciding it says: it takes nothing.
     if let Some(cache) = cache
@@ -481,6 +548,7 @@ fn elaborate_once<'s>(
         in_own_region(&mut run, |run| left(run, &whole, true));
     }
     in_own_region(&mut run, universe_cycle);
+    found_cycles(&mut run);
     // A `public` signature names `public` things, which only the whole run can say
     // (`lang.md` 2.9).
     let refused = crate::pub_signature::check(&run.ctx, &|item| run.failed.contains(&item));
@@ -508,24 +576,59 @@ fn module_items<'s>(
         None => return,
     };
     let stmts = run.ctx.stmt_list(top);
+    run.blocks = Blocks::of(run.ctx.session().items(module), &stmts);
     for (at, stmt) in stmts.into_iter().enumerate() {
         let at = u32::try_from(at).unwrap_or(u32::MAX);
         run.ctx.set_statement(at);
+        run.blocks.at = at;
         let Some(item) = item_of(run.ctx.session(), module, stmt) else {
             // A statement that phase 1 refused is no item, and it was
             // reported already.
+            if lus_term::debug_on!("LUS_LEVEL_TRACE") {
+                eprintln!("LUSNOITEM at={}", at);
+            }
             continue;
         };
         in_own_region(run, |run| {
             let diagnostics = run.diagnostics.len();
             crate::cache::begin_statement(&mut run.ctx, item, stmt);
             let defined = run.definitions.len();
+            // A block of more than one statement opens its window at its
+            // first item; its statements are kept with it, not whole.
+            let span = block_span(run, item);
+            if let Some((block, (first, _))) = span
+                && first <= at
+                && !run.blocks.open.contains_key(&block)
+            {
+                let block_record = crate::generalize::Block {
+                    window: crate::generalize::Window::open(&run.ctx),
+                    globals: Vec::new(),
+                    formers: Vec::new(),
+                };
+                run.blocks.open.insert(block, block_record);
+                run.blocks.begun.insert(block, made_counts(&run.ctx));
+            }
+            let made_from = made_counts(&run.ctx);
             // A statement an earlier run kept whole, whose reads read the
             // same, is made again from what it left.
             let definition = statement_definition(&mut run.ctx, item, stmt);
-            let taken = crate::cache::take_whole(run, definition);
+            let taken = span.is_none() && crate::cache::take_whole(run, definition);
             if !taken {
                 item_statement(run, item, stmt);
+            }
+            match span {
+                Some((block, (_, last))) if last == at => {
+                    run.blocks.open.remove(&block);
+                    run.blocks.begun.remove(&block);
+                }
+                Some((block, _)) => {
+                    let (globals, formers) = made_since(&run.ctx, item, made_from);
+                    if let Some(open) = run.blocks.open.get_mut(&block) {
+                        open.globals.extend(globals);
+                        open.formers.extend(formers);
+                    }
+                }
+                None => {}
             }
             let clean = run.diagnostics.len() == diagnostics && !run.failed.contains(&item);
             let fuels = run.fuels.0.get(&item).cloned().unwrap_or_default();
@@ -536,9 +639,58 @@ fn module_items<'s>(
                 globals: (first.0, run.ctx.cx().signature().global_count()),
                 type_cons: (first.1, run.ctx.cx().signature().type_con_count()),
             };
+            // A statement of a block still open waits for the block.
+            let so_far = match run.blocks.begun.values().min() {
+                Some(&(globals, type_cons)) => Declared {
+                    globals: (so_far.globals.0, so_far.globals.1.min(globals.max(so_far.globals.0))),
+                    type_cons: (
+                        so_far.type_cons.0,
+                        so_far.type_cons.1.min(type_cons.max(so_far.type_cons.0)),
+                    ),
+                    ..so_far
+                },
+                None => so_far,
+            };
             left(run, &so_far, false);
         });
     }
+}
+
+/// The block of `item` and its span, where it is a block of more than one
+/// statement.
+fn block_span(run: &Elaboration<'_, '_>, item: ItemRef) -> Option<(u32, (u32, u32))> {
+    let block = run
+        .ctx
+        .session()
+        .items(item.module)
+        .get(item.index as usize)?
+        .block;
+    run.blocks.spans.get(&block).map(|span| (block, *span))
+}
+
+/// How many globals and formers the run made so far.
+fn made_counts(ctx: &Ctx<'_, '_>) -> (u32, u32) {
+    let signature = ctx.cx().signature();
+    (signature.global_count(), signature.type_con_count())
+}
+
+/// The globals and the formers made since `from`, as [`made_counts`] gave
+/// it, by the statement of `item`: each former with the global it is the
+/// `type` of, where it is the `type` of `item`.
+fn made_since(
+    ctx: &Ctx<'_, '_>,
+    item: ItemRef,
+    (globals, formers): (u32, u32),
+) -> (Vec<GlobalId>, Vec<(TypeConId, Option<GlobalId>)>) {
+    let (globals_now, formers_now) = made_counts(ctx);
+    let named = ctx.type_of_item(item);
+    let global = ctx.global_of_item(item);
+    let made_globals = (globals..globals_now).map(GlobalId::new).collect();
+    let made_formers = (formers..formers_now)
+        .map(TypeConId::new)
+        .map(|id| (id, global.filter(|_| named == Some(id))))
+        .collect();
+    (made_globals, made_formers)
 }
 
 /// Runs `work` on the run in a region of its own: every value it makes is
@@ -650,7 +802,18 @@ fn item_statement<'r>(run: &mut Elaboration<'_, 'r>, item: ItemRef, stmt: StmtId
     };
     let mark = run.ctx.cx().store().mark();
     let first_meta = run.ctx.cx().metas().count();
+    let declaration = matches!(attempt.made, Made::Declared(_, GlobalKind::Def));
+    let member = match crate::cycle_order::begin_member(&mut run.ctx, item, declaration) {
+        Ok(member) => member,
+        Err(error) => {
+            failed(run, item, &error, loc);
+            run.ctx.end_definition();
+            return;
+        }
+    };
+    run.ctx.set_member(member);
     let outcome = until_it_ends(run, &attempt);
+    crate::cycle_order::end_member(&mut run.ctx, item);
     run.ctx.set_lowered(None);
     // What the `await`s of a plain function saw is written out while its
     // unknowns still read their scopes.
@@ -701,7 +864,9 @@ fn item_statement<'r>(run: &mut Elaboration<'_, 'r>, item: ItemRef, stmt: StmtId
             Some(file) => crate::items::read_attributes(session, ast, file, stmt),
             None => (crate::items::Asked::default(), Vec::new()),
         };
-        if misfits.is_empty()
+        if !misfits
+            .iter()
+            .any(lus_diag::diagnostic::Diagnostic::is_error)
             && let Err(error) = run
                 .ctx
                 .cx_mut()
@@ -855,6 +1020,7 @@ fn until_it_ends<'r>(run: &mut Elaboration<'_, 'r>, attempt: &Attempt) -> Elab<'
     let mut fuelled = given.clone();
     let outcome = attempts(run, attempt, &mut fuelled);
     run.ctx.set_fuelled(&[]);
+    run.ctx.clear_orders();
     if !fuelled.is_empty() {
         run.fuels.0.insert(attempt.item, fuelled);
     }
@@ -889,12 +1055,28 @@ fn attempts_short<'r>(
     loop {
         let short = run.ctx.errors_short();
         run.ctx.set_fuelled(fuelled);
+        if let Some(member) = run.ctx.member_mut() {
+            member.start_attempt();
+        }
         let first_term = run.ctx.cx().store().term_count();
+        let first_global = GlobalId::new(run.ctx.cx().signature().global_count());
+        run.ctx.forget_lifted_from(first_global);
         run.ctx.levels_mut().begin_statement();
         let window = crate::generalize::Window::open(&run.ctx);
+        let made_from = made_counts(&run.ctx);
         let outcome = once(run, attempt);
+        // The search found an order of measures where no one measure goes
+        // down: the statement is elaborated again with a fuel over the
+        // order (`lang.md` 2.14).
+        if run.ctx.take_new_order() {
+            run.ctx.rewind(start);
+            run.rewinds = run.rewinds.saturating_add(1);
+            run.closed.clear();
+            start = run.ctx.checkpoint();
+            continue;
+        }
         let wanted = match &outcome {
-            Ok(()) => unproved(&mut run.ctx, attempt, fuelled),
+            Ok(()) => unproved(&mut run.ctx, attempt, fuelled, first_global),
             Err(ElabError::Plain(diagnostic))
                 if diagnostic.code == codes::CANNOT_PROVE_THAT_IT_ENDS =>
             {
@@ -910,10 +1092,63 @@ fn attempts_short<'r>(
             Err(error) if hit_a_limit(error) => made_unproved(&mut run.ctx, first_term, fuelled),
             Err(_) => Vec::new(),
         };
-        // The global a statement made keeps the scheme of its levels
-        // (`lang.md` 1.4).
+        if lus_term::debug_on!("LUS_LEVEL_TRACE")
+            && let Some((block, span)) = block_span(run, attempt.item)
+            && span.1 == run.blocks.at
+        {
+            eprintln!(
+                "LUSBLOCKEND {} {:?} wanted={} ok={}",
+                block,
+                span,
+                wanted.len(),
+                outcome.is_ok()
+            );
+        }
+        // The globals of a block share the context of its levels, read
+        // when its last statement ends (`lang.md` 1.4).
         if wanted.is_empty() && outcome.is_ok() {
-            crate::generalize::close(&mut run.ctx, attempt.item, window)?;
+            let (globals, formers) = made_since(&run.ctx, attempt.item, made_from);
+            let block = match block_span(run, attempt.item) {
+                Some((block, (_, last))) if last == run.blocks.at => {
+                    Some(match run.blocks.open.get(&block) {
+                        Some(open) => crate::generalize::Block {
+                            window: open.window,
+                            globals: open.globals.iter().copied().chain(globals).collect(),
+                            formers: open.formers.iter().copied().chain(formers).collect(),
+                        },
+                        // A block whose first statement made no item closes
+                        // over its last alone.
+                        None => crate::generalize::Block {
+                            window,
+                            globals,
+                            formers,
+                        },
+                    })
+                }
+                // A statement of a block that ends later is closed with it.
+                Some((block, span)) => {
+                    if lus_term::debug_on!("LUS_LEVEL_TRACE") {
+                        eprintln!("LUSBLOCKWAIT {} {:?} at={}", block, span, run.blocks.at);
+                    }
+                    None
+                }
+                None => Some(crate::generalize::Block {
+                    window,
+                    globals,
+                    formers,
+                }),
+            };
+            if let Some(block) = block {
+                let closed = crate::generalize::close(&mut run.ctx, &block);
+                if lus_term::debug_on!("LUS_LEVEL_TRACE") && block.globals.len() > 20 {
+                    eprintln!(
+                        "LUSCLOSE globals={} ok={}",
+                        block.globals.len(),
+                        closed.is_ok()
+                    );
+                }
+                closed?;
+            }
         }
         if wanted.is_empty() {
             let again =
@@ -981,7 +1216,9 @@ fn actions_of<'r>(run: &mut Elaboration<'_, 'r>, item: ItemRef) -> Elab<'r, ()> 
     let Some(global) = run.ctx.global_of_item(item) else {
         return Ok(());
     };
-    fill_actions(run.ctx.cx_mut(), &[global])?;
+    // The ranks are what the passes write when they ask the cycle as a whole;
+    // the answer here is read before that, and its ranks go.
+    fill_actions(run.ctx.cx_mut(), &mut CheckInfo::default(), &[global])?;
     Ok(())
 }
 
@@ -1017,6 +1254,7 @@ fn unproved<'r>(
     ctx: &mut Ctx<'_, 'r>,
     attempt: &Attempt,
     fuelled: &[SourceExpr],
+    first_global: GlobalId,
 ) -> Vec<SourceExpr> {
     if !can_fuel(ctx) {
         return Vec::new();
@@ -1024,16 +1262,26 @@ fn unproved<'r>(
     let Some(global) = ctx.global_of_item(attempt.item) else {
         return Vec::new();
     };
-    let found = {
+    // A local function the statement made a definition is asked alone, and
+    // a recursion of it it does not prove is a fuel at its expression
+    // (`lang.md` 2.14 and 2.15).
+    let lifted = ctx.lifted_from(first_global);
+    let mut found = Vec::new();
+    for one in std::iter::once(global).chain(lifted.iter().map(|(global, _)| *global)) {
         let (cx, levels) = ctx.core_mut();
-        recursion::unproved(cx, levels, &[global])
-    };
-    let Ok(found) = found else {
-        return Vec::new();
-    };
+        match recursion::unproved(cx, levels, &[one]) {
+            Ok(more) => found.extend(more),
+            Err(_) if one != global => {}
+            Err(_) => return Vec::new(),
+        }
+    }
     let mut wanted = Vec::new();
     for one in found {
         let site = match (one, attempt.made) {
+            (Unproved::Global(own), _) if own != global => lifted
+                .iter()
+                .find(|(lifted, _)| *lifted == own)
+                .map(|(_, value)| ctx.written(*value)),
             (Unproved::Global(_), Made::Defined(_, value)) => Some(ctx.written(value)),
             // A declaration has no body, so nothing in it calls its name.
             (Unproved::Global(_), Made::Declared(..)) => None,
@@ -1537,6 +1785,9 @@ fn define<'r>(
     // A lemma that states `Computes` is a rule of computation where the rule
     // ends and is confluent, and holds once its body is set (`lang.md` 1.5).
     let origin = ctx.origin_of_expr(value);
+    // A member of a cycle with a fuel calls its function with a fuel, which
+    // its `Fix` becomes (`lang.md` 2.14).
+    let term = crate::cycle_order::lifted_body(ctx, term)?;
     crate::rewrite::check(ctx, global, term, origin)?;
     if !has_body {
         ctx.cx_mut().signature_mut().set_global_body(global, term)?;
@@ -1803,16 +2054,13 @@ fn value_of_definition<'r>(
     Ok((term, ty))
 }
 
-/// The value of a definition. A `function` that is the whole value takes the
-/// definition itself as its self name. `forward` is the name of a definition
-/// that a forward declaration put in scope before it.
-fn elaborate_value<'r>(
-    ctx: &mut Ctx<'_, 'r>,
+/// The function a definition's value is, under the class written before it,
+/// when the whole value is one.
+pub(crate) fn function_of_value(
+    ctx: &Ctx<'_, '_>,
     value: ExprId,
-    expected: Option<&Value<'r>>,
-    forward: Option<Symbol>,
-) -> Elab<'r, (TermId, Value<'r>)> {
-    let function = match ctx.expr(value) {
+) -> Option<(lus_syntax::ast::FunctionId, PiClass)> {
+    match ctx.expr(value) {
         Expr::Function(id) => Some((id, PiClass::Computed)),
         Expr::Marked {
             mark: mark @ (Mark::Zero | Mark::Tracked),
@@ -1823,7 +2071,19 @@ fn elaborate_value<'r>(
             _ => None,
         },
         _ => None,
-    };
+    }
+}
+
+/// The value of a definition. A `function` that is the whole value takes the
+/// definition itself as its self name. `forward` is the name of a definition
+/// that a forward declaration put in scope before it.
+fn elaborate_value<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    value: ExprId,
+    expected: Option<&Value<'r>>,
+    forward: Option<Symbol>,
+) -> Elab<'r, (TermId, Value<'r>)> {
+    let function = function_of_value(ctx, value);
     if let Some((id, class)) = function {
         // One whose recursion the structural check refused takes a fuel the
         // checker makes, and a call of its forward-declared name inside it is
@@ -2185,6 +2445,84 @@ fn item_of(session: &Session, module: ModuleId, stmt: StmtId) -> Option<ItemRef>
     })
 }
 
+/// The cycles of forward declarations of the run that no parameter proves
+/// and that no run before knew (`lang.md` 2.14): each cycle the items read
+/// off the text, of two members or more, all defined, whose recursion the
+/// structural check refuses. The run after this one fills their tables.
+fn found_cycles<'r>(run: &mut Elaboration<'_, 'r>) {
+    let session = run.ctx.session();
+    let mut groups: BTreeMap<(ModuleId, u32), Vec<ItemRef>> = BTreeMap::new();
+    for module in session.modules() {
+        if module.state != ModuleState::Ok {
+            continue;
+        }
+        for (index, item) in session.items(module.id).iter().enumerate() {
+            let Some(cycle) = item.cycle else {
+                continue;
+            };
+            let index = u32::try_from(index).unwrap_or(u32::MAX);
+            groups.entry((module.id, cycle)).or_default().push(ItemRef {
+                module: module.id,
+                index,
+            });
+        }
+    }
+    for members in groups.into_values() {
+        if members.len() < 2
+            || members
+                .iter()
+                .any(|item| run.ctx.cycles().cycle_of(*item).is_some())
+        {
+            continue;
+        }
+        let globals: Option<Vec<GlobalId>> = members
+            .iter()
+            .map(|item| run.ctx.global_of_item(*item))
+            .collect();
+        let Some(globals) = globals else {
+            continue;
+        };
+        let defined = globals.iter().all(|global| {
+            run.ctx
+                .cx()
+                .signature()
+                .global(*global)
+                .is_some_and(|decl| decl.body().is_some())
+        });
+        if !defined {
+            continue;
+        }
+        // The text reads every name, a mention in a type too; the cycles of
+        // recursion are those of the bodies, as the passes group them.
+        let edges = crate::passes::global_edges(&run.ctx, &globals);
+        for group in lus_core::components::components(globals.len(), &edges) {
+            if group.len() < 2 {
+                continue;
+            }
+            let cycle: Vec<GlobalId> = group
+                .iter()
+                .filter_map(|at| globals.get(*at).copied())
+                .collect();
+            let refused = {
+                let (cx, levels) = run.ctx.core_mut();
+                recursion::unproved(cx, levels, &cycle)
+            };
+            let refused = refused.is_ok_and(|found| {
+                found
+                    .iter()
+                    .any(|one| matches!(one, Unproved::Global(global) if cycle.contains(global)))
+            });
+            if refused {
+                let items = group
+                    .iter()
+                    .filter_map(|at| members.get(*at).copied())
+                    .collect();
+                run.ctx.cycles_mut().found.push(items);
+            }
+        }
+    }
+}
+
 /// LUS2006: the universe levels of the run go around a cycle (`lang.md` 1.4).
 /// The types the checker wrote in the bodies are types of the program as
 /// much as the ones the source wrote: each statement put theirs in the graph
@@ -2194,6 +2532,17 @@ fn universe_cycle<'r>(run: &mut Elaboration<'_, 'r>) {
     let Err(cycle) = run.ctx.levels().check() else {
         return;
     };
+    if lus_term::debug_on!("LUS_LEVEL_TRACE") {
+        for edge in cycle.edges() {
+            eprintln!(
+                "LUSCYCLE {} -> {} +{} origin={}",
+                edge.from.index(),
+                edge.to.index(),
+                edge.steps,
+                edge.origin.0
+            );
+        }
+    }
     // The cycle is shown where it closes: at the definition checked last,
     // the program's own where the cycle goes through it, as the library is
     // checked first.

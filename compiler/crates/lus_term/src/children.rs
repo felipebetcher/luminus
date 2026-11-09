@@ -303,6 +303,107 @@ pub fn each_child<S: Terms + ?Sized>(
     Ok(())
 }
 
+/// The children of the node `node` that stand in no type position, each
+/// with the binders it stands under: what a mention in the node means as a
+/// term (`lang.md` 2.5). A type position is read off the node alone: the
+/// type of a binder, the result type of a function, the motive of a
+/// `match` and the hypotheses of its branches, the two types of a `cast`
+/// and the family of an `ap`. A function type or a tuple type is all type
+/// positions. A default of a binder is a term and is given.
+///
+/// # Cost
+///
+/// As [`each_child`]: the terms the node holds, read once, and none below.
+///
+/// # Called by
+///
+/// `lus_kernel::typing::captured_paths`, the capture of a lambda.
+pub fn term_children<S: Terms + ?Sized>(
+    store: &S,
+    signature: &Signature,
+    node: Term,
+    out: &mut dyn FnMut(Child),
+) -> Result<(), CoreError> {
+    // The defaults of a telescope, each under the binders before it, and
+    // the number of binders.
+    let defaults = |out: &mut dyn FnMut(Child), telescope| -> Result<u32, CoreError> {
+        let binders = store.telescope(telescope).ok_or(CoreError::BadId)?;
+        let mut at = 0u32;
+        for binder in binders {
+            if let Some(default) = binder.default.given() {
+                out(Child {
+                    term: default,
+                    binders: at,
+                    default: true,
+                });
+            }
+            at = at.saturating_add(1);
+        }
+        Ok(at)
+    };
+    match node {
+        Term::Pi(..) | Term::TupleTy(..) => Ok(()),
+        Term::Lam(telescope, body) => {
+            let count = defaults(out, telescope)?;
+            out(Child::under(body, count));
+            Ok(())
+        }
+        Term::Let(id) => {
+            let data = store.let_data(id).ok_or(CoreError::BadId)?;
+            out(Child::here(data.value));
+            out(Child::under(data.body, 1));
+            Ok(())
+        }
+        Term::Fix(id) => {
+            let data = store.fix_data(id).ok_or(CoreError::BadId)?;
+            let count = defaults(out, data.telescope)?;
+            out(Child::under(data.body, count.saturating_add(1)));
+            Ok(())
+        }
+        Term::Match(id) => {
+            let data = store.match_data(id).ok_or(CoreError::BadId)?;
+            out(Child::here(data.scrutinee));
+            for branch in store.branches(data.branches) {
+                let fields = branch_fields(store, signature, branch)?;
+                let known = store.telescope_len(branch.hypotheses);
+                out(Child::under(branch.body, fields.saturating_add(known)));
+            }
+            if let Some(default) = data.default {
+                out(Child::here(default));
+            }
+            if let Some(place) = data.place {
+                out(Child::here(place.at));
+                out(Child::here(place.access));
+            }
+            if let Some(of) = data.of {
+                out(Child::here(of));
+            }
+            if let Some(respects) = data.respects {
+                out(Child::here(respects));
+            }
+            if let Some(invert) = data.invert {
+                for &part in store.terms(invert) {
+                    out(Child::here(part));
+                }
+            }
+            Ok(())
+        }
+        // `cast(A, B, e, x)` and `ap(F, a, b, e)`: the types and the family
+        // are type positions.
+        Term::Cast(parts) | Term::Ap(parts) => {
+            let skip = match node {
+                Term::Cast(_) => 2,
+                _ => 1,
+            };
+            for &part in store.terms(parts).iter().skip(skip) {
+                out(Child::here(part));
+            }
+            Ok(())
+        }
+        _ => each_child(store, signature, node, out),
+    }
+}
+
 /// The parts of the node `node` that run where it runs, in the order they
 /// are written, each with whether it is held: a field of a value that is
 /// built, a constructor's or a tuple's, which a bare name of a definition
@@ -456,7 +557,7 @@ fn telescope_children<S: Terms + ?Sized>(
     let mut at = under;
     for binder in binders {
         out(Child::under(binder.ty, at));
-        if let Some(default) = binder.default {
+        if let Some(default) = binder.default.given() {
             out(Child {
                 term: default,
                 binders: at,
@@ -466,4 +567,90 @@ fn telescope_children<S: Terms + ?Sized>(
         at = at.saturating_add(1);
     }
     Ok(at.saturating_sub(under))
+}
+
+/// The terms a function gives back, as the body of a global is written: under
+/// the binders of the function, the body of each `let` and each branch of a
+/// `match`, its catch-all included (`lang.md` 2.8). A body that is no
+/// function gives nothing back this way.
+///
+/// # Cost
+///
+/// One walk down the result positions of the body: linear in the `let`s and
+/// branches on the way, each read once.
+///
+/// # Called by
+///
+/// `lus_kernel::ending`, `lus_kernel::typing::check_global`,
+/// `lus_core::check::ends`.
+pub fn result_leaves<S: Terms + ?Sized>(store: &S, body: TermId) -> Vec<TermId> {
+    let start = match store.term(body) {
+        Some(Term::Lam(_, inner)) => inner,
+        Some(Term::Fix(id)) => match store.fix_data(id) {
+            Some(data) => data.body,
+            None => return Vec::new(),
+        },
+        _ => return Vec::new(),
+    };
+    let mut leaves = Vec::new();
+    let mut seen: crate::ids::IdSet<TermId> = crate::ids::IdSet::default();
+    let mut todo = vec![start];
+    while let Some(at) = todo.pop() {
+        if !seen.insert(at) {
+            continue;
+        }
+        match store.term(at) {
+            Some(Term::Let(id)) => match store.let_data(id) {
+                Some(data) => todo.push(data.body),
+                None => leaves.push(at),
+            },
+            Some(Term::Match(id)) => match store.match_data(id) {
+                Some(data) => {
+                    todo.extend(
+                        store
+                            .branches(data.branches)
+                            .iter()
+                            .map(|branch| branch.body),
+                    );
+                    todo.extend(data.default);
+                }
+                None => leaves.push(at),
+            },
+            _ => leaves.push(at),
+        }
+    }
+    leaves
+}
+
+/// The call and the field of a projection off a call of a global, as the
+/// elaborator writes one: the base of a projection is always a path, so
+/// `make(x).size` is `{ _ = make(x); _.size }`, a binding of the call whose
+/// body projects one field of the bound name and uses it no other way.
+/// `None` for any other term.
+///
+/// # Called by
+///
+/// `lus_kernel::ending`, `lus_kernel::typing`, `lus_core::check::ends`.
+pub fn projected_call<S: Terms + ?Sized>(store: &S, term: TermId) -> Option<(TermId, u32)> {
+    let Term::Let(id) = store.term(term)? else {
+        return None;
+    };
+    projected_let(store, &store.let_data(id)?)
+}
+
+/// The same for the data of a `let`.
+pub fn projected_let<S: Terms + ?Sized>(
+    store: &S,
+    data: &crate::term::LetData,
+) -> Option<(TermId, u32)> {
+    let Term::App(head, _) = store.term(data.value)? else {
+        return None;
+    };
+    if !matches!(store.term(head)?, Term::Global(..)) {
+        return None;
+    }
+    let Term::Proj(base, field, _) = store.term(data.body)? else {
+        return None;
+    };
+    matches!(store.term(base)?, Term::Var(crate::ids::Ix(0))).then_some((data.value, field))
 }

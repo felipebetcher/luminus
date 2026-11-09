@@ -140,7 +140,7 @@ fn a_tuple_value_that_leaves_out_a_runtime_field_is_an_error() {
     let out = written(&lus_testkit::program!(
         "written/a_tuple_value_that_leaves_out_a_runtime_field_is_an_error"
     ));
-    assert_eq!(out.codes(), vec!["LUS2020"]);
+    assert_eq!(out.codes(), vec!["LUS2055"]);
 }
 
 #[test]
@@ -553,7 +553,7 @@ fn a_pattern_that_takes_a_field_twice_is_an_error() {
     let out = forms(&lus_testkit::program!(
         "forms/a_pattern_that_takes_a_field_twice_is_an_error"
     ));
-    assert_eq!(out.codes(), vec!["LUS2020"]);
+    assert_eq!(out.codes(), vec!["LUS2055"]);
     assert_eq!(out.field("entry"), vec!["a"]);
 }
 
@@ -588,7 +588,7 @@ fn a_lambda_that_names_one_implicit_parameter_twice_is_an_error() {
     let out = forms(&lus_testkit::program!(
         "forms/a_lambda_that_names_one_implicit_parameter_twice_is_an_error"
     ));
-    assert_eq!(out.codes(), vec!["LUS2020"]);
+    assert_eq!(out.codes(), vec!["LUS2055"]);
     assert_eq!(out.field("entry"), vec!["T"]);
 }
 
@@ -1378,7 +1378,7 @@ fn a_named_binder_left_out_is_missing() {
     let (code, message) = one_error(&written(&lus_testkit::program!(
         "written/a_named_binder_left_out_is_missing"
     )));
-    assert_eq!(code, "LUS2020");
+    assert_eq!(code, "LUS2055");
     assert!(message.contains("missing `b = ...`"), "{message}");
 }
 

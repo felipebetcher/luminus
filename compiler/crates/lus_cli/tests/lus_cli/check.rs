@@ -252,9 +252,9 @@ fn a_loop_state_read_only_on_the_way_out_is_many() {
     assert_eq!(status, 0, "{err}");
     // The binding the state starts from, and the state itself, which the
     // dump names apart from it.
-    assert!(out.contains("kept: free Bit = c"), "{out}");
-    assert!(out.contains("kept'1: free Bit)"), "{out}");
-    assert!(out.contains("unused: free Bit = "), "{out}");
+    assert!(out.contains("kept: Bit = c"), "{out}");
+    assert!(out.contains("kept'1: Bit)"), "{out}");
+    assert!(out.contains("unused: Bit = "), "{out}");
 }
 
 #[test]
@@ -570,7 +570,7 @@ fn a_value_read_once_on_each_path_is_one() {
     let (status, out, dump) = check_on_the_library("never_returns_read_on_both", text);
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
-    assert!(dump.contains("flag: linear Flag = make(n)"), "{dump}");
+    assert!(dump.contains("flag: Flag = make(n)"), "{dump}");
 }
 
 #[test]
@@ -584,7 +584,7 @@ fn a_value_the_branch_that_never_returns_leaves_unused_stays_one() {
     let (status, out, dump) = check_on_the_library("never_returns_leaves_unused", text);
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
-    assert!(dump.contains("flag: linear Flag = make(n)"), "{dump}");
+    assert!(dump.contains("flag: Flag = make(n)"), "{dump}");
 }
 
 // ---- the fields a pattern binds ------------------------------------------------
@@ -601,10 +601,7 @@ fn a_payload_read_in_a_copyable_position_makes_its_binding_many() {
     let (status, out, dump) = check_on_the_library("pattern_payload_compared", text);
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
-    assert!(
-        dump.contains("x: free Option(u64) = Some(u64, n)"),
-        "{dump}"
-    );
+    assert!(dump.contains("x: Option(u64) = Some(u64, n)"), "{dump}");
 }
 
 #[test]
@@ -615,10 +612,7 @@ fn a_payload_that_a_pattern_drops_makes_its_binding_many() {
     let (status, out, dump) = check_on_the_library("pattern_payload_dropped", text);
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
-    assert!(
-        dump.contains("x: free Option(u64) = Some(u64, n)"),
-        "{dump}"
-    );
+    assert!(dump.contains("x: Option(u64) = Some(u64, n)"), "{dump}");
 }
 
 #[test]
@@ -630,10 +624,7 @@ fn a_field_used_once_in_every_branch_leaves_its_binding_one() {
     let (status, out, dump) = check_on_the_library("pattern_field_once", text);
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
-    assert!(
-        dump.contains("held: linear Option(Flag) = pick(n)"),
-        "{dump}"
-    );
+    assert!(dump.contains("held: Option(Flag) = pick(n)"), "{dump}");
 }
 
 #[test]
@@ -698,10 +689,7 @@ fn a_binding_taken_apart_inside_a_loop_body_is_inferred_there() {
     let (status, out, dump) = check_on_the_library("pattern_in_a_loop", text);
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
-    assert!(
-        dump.contains("x: free Option(u64) = Some(u64, i'1)"),
-        "{dump}"
-    );
+    assert!(dump.contains("x: Option(u64) = Some(u64, i'1)"), "{dump}");
 }
 
 // ---- a loop state not used once on every path --------------------------------
@@ -716,7 +704,7 @@ fn two_data_states_that_feed_each_other_are_both_many() {
     let (status, out, dump) = check_on_the_library("loop_state_spread_ok", text);
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
-    assert!(dump.contains("a'1: free u64, b'1: free u64"), "{dump}");
+    assert!(dump.contains("a'1: u64, b'1: u64"), "{dump}");
 }
 
 /// `w` starts from the owned `world` and is dropped on the way around, where
@@ -738,7 +726,7 @@ fn an_owned_state_dropped_on_the_way_around_stays_one_and_names_that_path() {
     );
     assert!(out.contains("= count: 0 times\n"), "{out}");
     assert!(out.ends_with("1 error\n"), "{out}");
-    assert!(dump.contains("w: linear Flag"), "{dump}");
+    assert!(dump.contains("w: Flag"), "{dump}");
 }
 
 /// `b` starts from the owned parameter `x`, so it stays `linear`; `a` gets `b` on
@@ -754,10 +742,7 @@ fn a_state_fed_by_an_owned_parameter_keeps_both_states_at_one() {
         "{out}"
     );
     assert!(out.ends_with("1 error\n"), "{out}");
-    assert!(
-        dump.contains("a'1: linear Flag, b'1: linear Flag"),
-        "{dump}"
-    );
+    assert!(dump.contains("a'1: Flag, b'1: Flag"), "{dump}");
 }
 
 /// `total` is read on the way out only, and its values are data, so it is
@@ -768,7 +753,7 @@ fn a_data_state_read_on_the_way_out_only_is_many() {
     let (status, out, dump) = check_on_the_library("loop_state_total", text);
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
-    assert!(dump.contains("total: free u64"), "{dump}");
+    assert!(dump.contains("total: u64"), "{dump}");
 }
 
 /// A data loop inside a data loop: each has a state read on its way out only,
@@ -779,8 +764,8 @@ fn a_nested_data_loop_is_many_at_both_levels() {
     let (status, out, dump) = check_on_the_library("loop_state_nested", text);
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
-    assert!(dump.contains("kept: free u64"), "{dump}");
-    assert!(dump.contains("seen: free u64"), "{dump}");
+    assert!(dump.contains("kept: u64"), "{dump}");
+    assert!(dump.contains("seen: u64"), "{dump}");
 }
 
 /// An owned `World` passed around and dropped on the way out: at `free` its
@@ -799,7 +784,7 @@ fn an_owned_state_dropped_on_the_way_out_stays_one_and_names_the_exit() {
     );
     assert!(out.contains("= count: 0 times\n"), "{out}");
     assert!(out.ends_with("1 error\n"), "{out}");
-    assert!(dump.contains("w: linear Flag"), "{dump}");
+    assert!(dump.contains("w: Flag"), "{dump}");
 }
 
 /// The first value of `kept` is a binding whose own mark is not known yet.
@@ -811,7 +796,7 @@ fn a_state_whose_first_value_is_a_binding_of_data_is_many() {
     let (status, out, dump) = check_on_the_library("loop_state_through_data", text);
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
-    assert!(dump.contains("kept: free u64"), "{dump}");
+    assert!(dump.contains("kept: u64"), "{dump}");
 }
 
 // ---- a block that is the value of a pattern binding -----------------------------
@@ -848,7 +833,7 @@ fn a_pattern_with_exits_binds_a_match_whose_other_branch_never_returns() {
 /// `Natural`, a proposition, and a list of copyable values are erased by their
 /// class, on a parameter and on a binding alike.
 #[test]
-fn a_zero_mark_on_a_type_of_class_zero_is_refused() {
+fn a_zero_mark_on_a_type_of_class_zero_is_a_warning() {
     for name in [
         "zero_on_nat",
         "zero_on_a_proposition",
@@ -858,13 +843,13 @@ fn a_zero_mark_on_a_type_of_class_zero_is_refused() {
         let (status, out, _) = check_on_the_library(
             name,
             &lus_testkit::program!(&format!(
-                "a_zero_mark_on_a_type_of_class_zero_is_refused_{name}"
+                "a_zero_mark_on_a_type_of_class_zero_is_a_warning_{name}"
             )),
         );
-        assert_eq!(status, 1, "{name}: {out}");
-        assert!(out.contains("error[LUS2018]"), "{name}: {out}");
+        assert_eq!(status, 0, "{name}: {out}");
+        assert!(out.contains("warning[LUS2018]"), "{name}: {out}");
         assert!(out.contains("the `ghost` says nothing"), "{name}: {out}");
-        assert!(out.ends_with("1 error\n"), "{name}: {out}");
+        assert!(out.ends_with("1 warning\n"), "{name}: {out}");
     }
 }
 
@@ -927,7 +912,7 @@ fn the_address_of_the_name_of_a_static_cell_is_a_word_that_holds_its_address() {
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
     assert!(
-        dump.contains("at: free Pointer(Pointer(u64)) = counter.pointer"),
+        dump.contains("at: Pointer(Pointer(u64)) = counter.pointer"),
         "{dump}"
     );
 }
@@ -941,7 +926,7 @@ fn the_address_of_a_declared_value_is_a_word_that_holds_its_address() {
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
     assert!(
-        dump.contains("at: free Pointer(Pointer(u64)) = UART0.pointer"),
+        dump.contains("at: Pointer(Pointer(u64)) = UART0.pointer"),
         "{dump}"
     );
 }
@@ -1248,16 +1233,19 @@ fn a_type_in_a_branch_of_a_field_typed_by_a_match_is_positive_and_recursed_on() 
 // ---- the fixes of the errors of spelling ------------------------------------
 
 #[test]
-fn an_error_of_spelling_shows_its_edit_and_fix_applies_it() {
+fn a_warning_of_spelling_shows_its_edit_and_fix_applies_it() {
     let dir = scratch("check_fix_applies_the_edit");
     lus_testkit::copy_program!(
-        "an_error_of_spelling_shows_its_edit_and_fix_applies_it",
+        "a_warning_of_spelling_shows_its_edit_and_fix_applies_it",
         &dir
     );
     let file = dir.join("main.lus");
     let (status, out, _) = check(&dir, &[]);
+    assert_eq!(status, 0, "{out}");
+    assert!(out.contains("warning[LUS2052]"), "{out}");
+    // A warning fails the run only under `--deny-warnings` (`lang.md` 8).
+    let (status, out, _) = check(&dir, &["--deny-warnings"]);
     assert_eq!(status, 1, "{out}");
-    assert!(out.contains("error[LUS2052]"), "{out}");
     assert!(
         out.contains("= edit: main.lus:10:11: delete `, T = Two`"),
         "{out}"
@@ -1276,7 +1264,7 @@ fn fix_only_leaves_the_errors_of_other_codes() {
     lus_testkit::copy_program!("fix_only_leaves_the_errors_of_other_codes", &dir);
     let file = dir.join("main.lus");
     let before = fs::read_to_string(&file).unwrap_or_default();
-    let (status, out, _) = check(&dir, &["--fix-only", "LUS2054"]);
+    let (status, out, _) = check(&dir, &["--fix-only", "LUS2054", "--deny-warnings"]);
     assert_eq!(status, 1, "{out}");
     assert_eq!(fs::read_to_string(&file).unwrap_or_default(), before);
 }

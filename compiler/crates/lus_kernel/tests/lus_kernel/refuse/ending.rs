@@ -657,7 +657,7 @@ fn loop_not_in_table(broken: bool) -> Case {
 fn a_definition_with_an_unbounded_loop_said_to_end_is_refused() {
     let case = loop_not_in_table(true);
     let g = case.global;
-    case.refused(Why::Ending(g));
+    case.refused(Why::MayNotEnd(g));
 }
 
 #[test]
@@ -716,7 +716,7 @@ fn erased_entry(broken: bool) -> Case {
 fn an_erased_definition_that_may_not_end_is_refused() {
     let case = erased_entry(true);
     let g = case.global;
-    case.refused(Why::Ending(g));
+    case.refused(Why::MayNotEnd(g));
 }
 
 #[test]
@@ -819,7 +819,7 @@ fn erased_mention(broken: bool) -> (Case, GlobalId) {
 #[test]
 fn a_mention_of_what_may_not_end_in_an_erased_argument_is_refused() {
     let (case, spin) = erased_mention(true);
-    case.refused(Why::Ending(spin));
+    case.refused(Why::MayNotEnd(spin));
 }
 
 #[test]
@@ -901,7 +901,7 @@ fn record_written(broken: bool, nested: bool) -> (Case, GlobalId) {
 #[test]
 fn a_record_written_in_a_field_of_a_named_one_in_an_erased_argument_is_refused() {
     let (case, o) = record_written(true, true);
-    case.refused(Why::Ending(o));
+    case.refused(Why::MayNotEnd(o));
 }
 
 #[test]
@@ -912,7 +912,7 @@ fn a_record_written_in_a_field_of_a_named_one_in_a_runtime_argument_passes() {
 #[test]
 fn a_record_written_in_an_erased_argument_is_refused() {
     let (case, spin) = record_written(true, false);
-    case.refused(Why::Ending(spin));
+    case.refused(Why::MayNotEnd(spin));
 }
 
 #[test]
@@ -1009,7 +1009,9 @@ fn in_a_default(broken: bool) -> Case {
     let nat = fx.nat_ty();
     let x = fx.many("x", nat);
     let looped = nat_loop(&mut fx, broken);
-    let k = fx.erased("k", nat).with_default(Some(looped));
+    let k = fx
+        .erased("k", nat)
+        .with_default(lus_term::term::Default::Given(looped));
     let ty = fx.b.pi(&[x, k], nat);
     let x_use = fx.var(1);
     let body = fx.b.lam(&[x, k], x_use);

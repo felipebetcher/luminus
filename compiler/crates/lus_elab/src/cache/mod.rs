@@ -43,7 +43,7 @@ use crate::top::Elaboration;
 
 /// The version of the bytes of what the cache keeps. It is part of the
 /// identity of the compiler, which names the store, so no row repeats it.
-const VERSION: u32 = 25;
+const VERSION: u32 = 27;
 
 /// The identity of this compiler: a hash of the sources that build it, so
 /// two builds of the same sources share what they keep.
@@ -105,7 +105,7 @@ impl Cache {
             store,
             verify: config.mode == lus_cache::Mode::Verify,
             say: config.say,
-            debug: std::env::var_os("LUS_CACHE_DEBUG").is_some(),
+            debug: lus_term::debug_on!("LUS_CACHE_DEBUG"),
             differences: RefCell::new(Vec::new()),
         }))
     }
@@ -495,6 +495,8 @@ impl SchemeOut {
             },
             within: edges(&self.within)?,
             aliases,
+            block: None,
+            held: Vec::new(),
         })
     }
 
@@ -667,6 +669,7 @@ impl NotesOut {
                 level(&out.mark)?,
                 lus_core::level::Marked {
                     global: GlobalId::new(id(&out.global)?),
+                    former: None,
                     levels,
                     written_by: match &out.written_by {
                         Some(global) => Some(GlobalId::new(id(global)?)),

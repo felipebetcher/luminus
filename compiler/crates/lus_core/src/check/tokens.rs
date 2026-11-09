@@ -76,7 +76,7 @@ use crate::region::Region;
 use crate::value::Spine;
 use std::collections::BTreeSet;
 
-use super::typing::{Locals, class_above, type_of_at, typed_against};
+use super::typing::{Locals, class_above, type_of_at};
 use super::{CheckCode, CheckError, Datum};
 use crate::class::{self, Class4, class_of, fits};
 use crate::conv::{ConvAt, ConvMode, NoSolving, convert_at};
@@ -1781,11 +1781,7 @@ impl<'r> At<'_, 'r> {
         }
         let mut env = closure.env;
         let mut values = Vec::with_capacity(params.len());
-        for (binder, param) in left.iter().zip(params) {
-            let ty = eval_at(self.cx, &env, binder.ty, self.rec)?;
-            if !typed_against(self.cx, self.levels, self.locals, *param, &ty, self.rec)? {
-                return Err(CoreError::Malformed);
-            }
+        for (_binder, param) in left.iter().zip(params) {
             let value = self.value(*param)?;
             env = env.push(self.cx.region(), value);
             values.push(value);
@@ -2008,12 +2004,6 @@ impl<'r> At<'_, 'r> {
             self.cx.region().run(vec![shell.ty]),
         );
         if !self.same(&found, &held)? {
-            return Err(CoreError::Malformed);
-        }
-        // The content is a value of that type, its erased fields included
-        // (`lang.md` 2.10): a proof in it of another statement is no content
-        // of the cell.
-        if !typed_against(self.cx, self.levels, self.locals, content, &held, self.rec)? {
             return Err(CoreError::Malformed);
         }
         let whole = Token {
@@ -2324,7 +2314,6 @@ impl<'r> At<'_, 'r> {
         if !matches!(self.class(&ty)?, Class4::One | Class4::Many) {
             return Err(CoreError::Malformed);
         }
-        crate::check::typing::of_type(self.cx, self.levels, self.locals, term, &ty, self.rec)?;
         let value = self.value(term)?;
         let at = form_value(self.cx.region(), FormValue::ValueRef(ty, value));
         match form {
@@ -2359,8 +2348,7 @@ impl<'r> At<'_, 'r> {
 /// type of the cell of each field in the program with `cell_of`, which reads
 /// the record twice and quotes the types of the fields it names; so cutting or
 /// mending a record of `n` fields reads the record at least `n` times,
-/// quadratic in `n`. A mend adds one [`typed_against`] of the content and one
-/// conversion for each field. `Cell`, `Frame` and the literal forms type one or
+/// quadratic in `n`. A mend adds one conversion for each field. `Cell`, `Frame` and the literal forms type one or
 /// two terms and take a class. Writes the nodes of the types it builds into the
 /// store.
 ///

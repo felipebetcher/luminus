@@ -60,12 +60,13 @@ use lus_term::store::{Reached, Roots, StoreCopy, StoreDelta, StoreMark};
 
 use crate::BIG_STACK;
 
-/// What the kernel answers on a whole run.
-pub(crate) type Answer = Result<(), Vec<Refusal>>;
+/// What the kernel answers on a whole run: its yes, which only it makes, or
+/// its refusals.
+pub(crate) type Answer = Result<lus_kernel::Checked, Vec<Refusal>>;
 
 /// What the thread gives back: its answer, `None` where it does not count,
 /// and what it checked and accepted.
-type Checked = (Option<Answer>, Vec<Accepted>);
+type Ended = (Option<Answer>, Vec<Accepted>);
 
 /// How many nodes the store grows by, at least, between two pieces handed
 /// over inside a module: a count, so that one program is cut alike on every
@@ -82,7 +83,7 @@ pub(crate) struct Pipeline {
     /// count, and then nothing more is sent.
     to_thread: Option<mpsc::Sender<Message>>,
     /// Where the answer comes back.
-    answer: Option<thread::JoinHandle<Option<Checked>>>,
+    answer: Option<thread::JoinHandle<Option<Ended>>>,
     /// Where the store stood when the last piece was copied.
     mark: StoreMark,
     /// Where the run stood then: the modules it had left and the globals
@@ -204,7 +205,8 @@ impl Pipeline {
         if self.to_thread.is_none() {
             return;
         }
-        let failed = !session.diagnostics().is_empty() || !run.diagnostics().is_empty();
+        let failed = crate::failing(session.diagnostics(), false) != 0
+            || crate::failing(run.diagnostics(), false) != 0;
         let roots = roots_of(run.ctx().cx().signature(), piece);
         let delta =
             run.ctx_mut()
@@ -386,7 +388,7 @@ fn quiet_kernel_panics() {
 
 /// The thread: the copy of the core and the kernel, a module at a time.
 /// `None` when its answer would not be the kernel's on the whole run.
-fn check_as_left(from_main: &mpsc::Receiver<Message>) -> Option<Checked> {
+fn check_as_left(from_main: &mpsc::Receiver<Message>) -> Option<Ended> {
     let mut copy = Copy::default();
     loop {
         match from_main.recv().ok()? {
@@ -475,7 +477,7 @@ impl Copy {
 
     /// The answer, when the run ended as the copy says and the kernel
     /// refused nothing, and what the kernel checked and accepted.
-    fn end(self, end: End) -> Option<Checked> {
+    fn end(self, end: End) -> Option<Ended> {
         let agrees = !self.store.missed()
             && end.signature.extends(&self.signature)
             && self.signature.global_count() == end.signature.global_count()
@@ -487,7 +489,7 @@ impl Copy {
         }
         let some_value = self.signature.some_value();
         let some_value = |name: Name| Some(name) == some_value;
-        let answer = self.checking.finish(
+        let answer = self.checking.finish_vouched(
             &self.store,
             &self.signature,
             &self.info,
@@ -500,9 +502,9 @@ impl Copy {
 
 #[cfg(test)]
 mod tests {
-    use lus_diag::diagnostic::Diagnostic;
     use lus_elab::top::{Declared, Elaboration, elaborate_each};
     use lus_elab::{Session, passes};
+    use lus_kernel::Refusal;
     use lus_kernel::Why;
     use lus_term::ids::GlobalId;
 
@@ -603,7 +605,7 @@ later = function (b: Bit) -> Bit { b };
         pipeline: &mut Pipeline,
         of: &str,
         like: &str,
-    ) -> (Elaboration<'s, 'static>, Vec<Diagnostic>) {
+    ) -> (Elaboration<'s, 'static>, passes::Findings) {
         let mut passed = passes::Passed::default();
         let mut run = elaborate_each(session, None, &mut |run, so_far, whole| {
             swap_type(session, run, so_far, of, like);
@@ -625,7 +627,7 @@ later = function (b: Bit) -> Bit { b };
         name: &str,
         of: &str,
         like: &str,
-    ) -> (Option<Answer>, Answer, Vec<Diagnostic>, Vec<Diagnostic>) {
+    ) -> (Option<Answer>, Answer, Vec<Refusal>, Vec<Refusal>) {
         let (dir, session) = session_of_two(name);
         let mut pipeline = Pipeline::start_with(0);
         let (mut run, passes) = changed_run(&session, &mut pipeline, of, like);
@@ -636,11 +638,11 @@ later = function (b: Bit) -> Bit { b };
         );
         assert!(run.diagnostics().is_empty(), "{:?}", run.diagnostics());
         assert!(passes.is_empty(), "{passes:?}");
-        let globals = crate::kernel_globals(&run);
+        let globals = lus_elab::kernel::globals(&run);
         let whole = {
             let ctx = run.ctx();
             let some_value = |name| ctx.text_of(name) == lus_term::term::SOME_VALUE;
-            lus_kernel::check_program(
+            lus_kernel::check_program_vouched(
                 ctx.cx().store(),
                 ctx.cx().signature(),
                 run.check_info(),
@@ -659,7 +661,8 @@ later = function (b: Bit) -> Bit { b };
                 Pipeline::stopped()
             };
             let (mut run, passes) = changed_run(&session, &mut pipeline, of, like);
-            reported.push(crate::kernel(&session, &mut run, &passes, pipeline));
+            let answer = crate::kernel(&session, &mut run, &passes, false, pipeline);
+            reported.push(answer.err().unwrap_or_default());
         }
         let _ = std::fs::remove_dir_all(&dir);
         let none = reported.pop().unwrap_or_default();
@@ -670,8 +673,8 @@ later = function (b: Bit) -> Bit { b };
     #[test]
     fn a_clean_run_takes_the_answer_of_the_thread() {
         let (piped, whole, threaded, none) = changed("clean", "none", "none");
-        assert_eq!(whole, Ok(()));
-        assert_eq!(piped, Some(Ok(())));
+        assert!(whole.is_ok());
+        assert!(matches!(piped, Some(Ok(_))));
         assert!(threaded.is_empty() && none.is_empty());
     }
 
@@ -734,8 +737,8 @@ later = function (b: Bit) -> Bit { b };
         assert!(holds(piece, odd), "{pieces:?}");
         // The pieces before are cut at statements: more than one per module.
         assert!(pieces.len() > run.declared().len(), "{pieces:?}");
-        let globals = crate::kernel_globals(&run);
-        assert_eq!(pipeline.end(&mut run, &globals, &[]), Some(Ok(())));
+        let globals = lus_elab::kernel::globals(&run);
+        assert!(matches!(pipeline.end(&mut run, &globals, &[]), Some(Ok(_))));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

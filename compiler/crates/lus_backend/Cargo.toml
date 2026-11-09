@@ -10,7 +10,9 @@ workspace = true
 
 [dependencies]
 lus_core = { workspace = true }
+lus_kernel = { workspace = true }
 lus_term = { workspace = true }
+num-bigint = { workspace = true }
 
 [dev-dependencies]
 libtest-mimic = { workspace = true }
@@ -18,6 +20,9 @@ libtest-mimic = { workspace = true }
 lus_core = { workspace = true, features = ["testing"] }
 # The tests elaborate the library and the examples, as `lus check` does.
 lus_elab = { workspace = true }
+# The tests lower terms they build by hand, with a yes the kernel did not
+# give, which the `testing` feature opens.
+lus_kernel = { workspace = true, features = ["testing"] }
 lus_testkit = { workspace = true }
 
 [[test]]

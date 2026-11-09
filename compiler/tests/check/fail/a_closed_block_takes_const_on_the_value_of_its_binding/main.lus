@@ -18,6 +18,6 @@ rounds = function (left: Rounds, crc: u64) -> u64 {
 two: Rounds = .More(rest = .More(rest = .Done));
 
 block = function (x: u64) -> u64 {
-    z = rounds(left = two, crc = 8);   //~ ERROR LUS2028
+    z = rounds(left = two, crc = 8);   //~ WARNING LUS2028
     z
 };

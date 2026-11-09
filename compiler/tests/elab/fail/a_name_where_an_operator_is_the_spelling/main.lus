@@ -9,19 +9,19 @@
 (Pointer) = std.memory;
 
 claims = function (x: u64, y: u64,
-                   same: Equal(x, y),   //~ ERROR LUS2046
-                   apart: Not(Equal(x, y))) -> u64 {   //~ ERROR LUS2046
+                   same: Equal(x, y),   //~ WARNING LUS2046
+                   apart: Not(Equal(x, y))) -> u64 {   //~ WARNING LUS2046
     x
 };
 
-read = function (i: u64, n: Natural, below: natural(i) < n) -> u64 {   //~ ERROR LUS2046
+read = function (i: u64, n: Natural, below: natural(i) < n) -> u64 {   //~ WARNING LUS2046
     i
 };
 
 // A word where a `Natural` or an `Integer` is expected is read so anyway.
 places = function (T: Type, capacity: u64, k: i32,
-                   buffer: Pointer(Array(T, natural(capacity)))) -> Integer {   //~ ERROR LUS2046
-    integer(k)   //~ ERROR LUS2046
+                   buffer: Pointer(Array(T, natural(capacity)))) -> Integer {   //~ WARNING LUS2046
+    integer(k)   //~ WARNING LUS2046
 };
 
 // What stays: `natural(x) == natural(y)` is an equation of numbers, and `x == y` one

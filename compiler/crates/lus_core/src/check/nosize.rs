@@ -58,7 +58,7 @@ use crate::quote::{QuoteMode, quote, quote_at};
 use crate::value::{Elim, Env, FormValue, Head, Spine, UnfoldHead, Value};
 use crate::walk::{Field, Rules, SelfAt, Walk, argument_of};
 use lus_term::error::{CoreError, MAX_DEPTH};
-use lus_term::ids::{CtorId, GlobalId, Lvl, Name, Origin, TelescopeId, TermId, TypeConId};
+use lus_term::ids::{CtorId, GlobalId, Lvl, Name, Origin, TelescopeId, TypeConId};
 use lus_term::library::Known;
 use lus_term::signature::GlobalKind;
 use lus_term::term::{Binder, Written};
@@ -91,66 +91,7 @@ impl NoSize {
     }
 }
 
-/// One way a type has a size. It is what LUS3003 and LUS6001 show, so it
-/// carries the field or the two constructors that the rows of `lang.md`
-/// section 8 name.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub enum SizeReason {
-    /// A declared type in the backend's table, which gives it a layout.
-    Extern(GlobalId),
-    /// A function type.
-    FunctionType,
-    /// A runtime field whose type has a size.
-    Field(Box<SizedField>),
-    /// Two constructors whose result types unify or may unify, so a tag tells
-    /// them apart.
-    TwoCtors(Box<UnifyingCtors>),
-    /// Nothing the rules of `lang.md` 3.3 read: a variable, a stuck term, a
-    /// metavariable. A type that is not known to have no size has one.
-    Unknown,
-}
-
-/// The runtime field that has a size, and why its own type has one.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct SizedField {
-    /// The constructor it belongs to, or `None` for a field of a tuple type.
-    pub ctor: Option<CtorId>,
-    /// Its place among the fields, from zero.
-    pub field: u32,
-    /// Its name.
-    pub name: Name,
-    /// Why the type of the field has a size.
-    pub why: SizeReason,
-}
-
-/// The two constructors that a value of the type would need a tag to tell
-/// apart.
-#[derive(Clone, Debug)]
-pub struct UnifyingCtors {
-    /// The one declared first.
-    pub first: CtorId,
-    /// The one declared after it.
-    pub second: CtorId,
-    /// The equation that was left open, when the answer was "may unify"
-    /// (`lang.md` 3.3), its two sides as terms over the fields of both
-    /// constructors, quoted where the question was asked: an error outlives
-    /// the values of its definition. `None` when the two results unify
-    /// outright.
-    pub equation: Option<(TermId, TermId)>,
-}
-
-/// Two answers are the same when they name the same two constructors and
-/// both left an equation open or neither did. A value has no equality of its
-/// own: conversion is what compares two of them, and it needs a context.
-impl PartialEq for UnifyingCtors {
-    fn eq(&self, other: &UnifyingCtors) -> bool {
-        self.first == other.first
-            && self.second == other.second
-            && self.equation.is_some() == other.equation.is_some()
-    }
-}
-
-impl Eq for UnifyingCtors {}
+pub use lus_term::check::{SizeReason, SizedField, UnifyingCtors};
 
 /// Whether `ty` has no size, where `depth` says how many variables are in
 /// scope around it, `assume` holds the type formers that count as having none

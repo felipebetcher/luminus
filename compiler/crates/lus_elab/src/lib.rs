@@ -45,6 +45,7 @@
 //! private `fn` is read where it is called, and is left to its module.
 
 pub mod address;
+pub mod alias;
 pub mod block;
 pub mod bundled;
 mod cache;
@@ -61,6 +62,7 @@ pub mod closest;
 pub mod constant;
 pub mod content;
 pub mod ctx;
+pub mod cycle_order;
 pub mod decide;
 pub mod devices;
 pub mod dump;
@@ -81,6 +83,7 @@ pub mod hypotheses;
 pub mod indices;
 pub mod inductive;
 pub mod items;
+pub mod kernel;
 pub mod lambda;
 mod literal;
 pub mod lookup;

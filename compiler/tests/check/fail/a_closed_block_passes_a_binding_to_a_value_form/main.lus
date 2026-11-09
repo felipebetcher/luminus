@@ -8,12 +8,12 @@
 (Host, puts) = std.effects;
 
 main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
-    total: u64 = {   //~ ERROR LUS2028
+    total: u64 = {   //~ WARNING LUS2028
         a: u64 = 3;
         b = a + 4;
         b
     };
-    match total == 7 {
+    match total == 7 {   //~ WARNING LUS2028
         .Yes { puts(text = "ok"); }
         .No { puts(text = "wrong"); }
     };

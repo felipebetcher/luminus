@@ -1,8 +1,8 @@
-error[LUS2053]: `= _` on a binder that nothing finds: nothing finds `T`: no binder after it and no result fixes it, and it is no proof, token or key the checker finds; take `= _` off, and every call writes it
+warning[LUS2053]: `= _` on a binder that nothing finds: nothing finds `T`: no binder after it and no result fixes it, and it is no proof, token or key the checker finds; take `= _` off, and every call writes it
  --> compiler/tests/elab/fail/a_found_default_that_nothing_finds/main.lus:5:29
   |
-5 | count = function (T: Type = _, n: Natural) -> Natural { n };   //~ ERROR LUS2053
+5 | count = function (T: Type = _, n: Natural) -> Natural { n };   //~ WARNING LUS2053
   |                             ^
   = binder: T
   = edit: compiler/tests/elab/fail/a_found_default_that_nothing_finds/main.lus:5:26: delete ` = _`
-1 error
+1 warning

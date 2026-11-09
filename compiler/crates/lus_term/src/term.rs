@@ -531,14 +531,66 @@ impl Role {
     }
 }
 
+/// What a declaration writes for an argument a call leaves out (`lang.md`
+/// 2.3): nothing, `= _`, which the checker finds at each call, or `= e`,
+/// whose value stands for it. `T` is what holds the `e`: a term in a
+/// telescope, a value where the telescope is opened.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Default<T> {
+    /// Nothing is written.
+    None,
+    /// `= _`: the checker finds the argument at each call.
+    Found,
+    /// `= e`: the value of `e` stands for the argument.
+    Given(T),
+}
+
+impl<T: Copy> Default<T> {
+    /// The `e` of `= e`, when that is what is written.
+    ///
+    /// # Cost
+    ///
+    /// Constant.
+    pub fn given(&self) -> Option<T> {
+        match self {
+            Default::Given(term) => Some(*term),
+            Default::None | Default::Found => None,
+        }
+    }
+
+    /// Whether the declaration writes `= _`.
+    pub fn is_found(&self) -> bool {
+        matches!(self, Default::Found)
+    }
+
+    /// Whether the declaration writes a default, `= _` or `= e`.
+    pub fn is_written(&self) -> bool {
+        !matches!(self, Default::None)
+    }
+
+    /// The same default with its `e` made into another thing: a term
+    /// evaluated, or a value quoted.
+    ///
+    /// # Cost
+    ///
+    /// One call of `made`, for a default given.
+    pub fn map<U, E>(self, made: impl FnOnce(T) -> Result<U, E>) -> Result<Default<U>, E> {
+        Ok(match self {
+            Default::None => Default::None,
+            Default::Found => Default::Found,
+            Default::Given(term) => Default::Given(made(term)?),
+        })
+    }
+}
+
 /// One binder of a telescope. In a telescope the type of binder `i` is under
 /// binders `0..i`.
 ///
 /// # Invariants
 ///
 /// In a telescope the `ty` of binder `i` stands under binders `0..i`, and
-/// `default` stands under the same binders as `ty`. Conversion reads `ty`,
-/// `written` and `key`, and ignores `implicit`, `role` and `default`: which
+/// a `default` given stands under the same binders as `ty`. Conversion reads
+/// `ty`, `written` and `key`, and ignores `role` and `default`: which
 /// binders a call leaves out is read off the type it goes through
 /// (`lang.md` 2.3).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -549,20 +601,15 @@ pub struct Binder {
     pub ty: TermId,
     /// The mark written at the head of the type, when one was.
     pub written: Written,
-    /// True when a caller leaves this argument out and the checker infers it
-    /// (`lang.md` 2.3). Conversion does not read it.
-    pub implicit: bool,
-    /// How a call gives its argument. Conversion does not read it.
+    /// How a call gives its argument; [`Role::Implicit`] when a caller
+    /// leaves it out and the checker infers it (`lang.md` 2.3). Conversion
+    /// does not read it.
     pub role: Role,
     /// True for a `constant` binder, a key.
     pub key: bool,
-    /// What stands for the argument when a call leaves it out, under the
-    /// binders before this one. Conversion does not read it.
-    pub default: Option<TermId>,
-    /// True for a binder declared `= _`: a call leaves it out, and the
-    /// checker finds it at each call (`lang.md` 2.3). Conversion does not
-    /// read it.
-    pub default_found: bool,
+    /// What the declaration writes for the argument a call leaves out,
+    /// under the binders before this one. Conversion does not read it.
+    pub default: Default<TermId>,
     /// Where the binder is declared in the source: the origin of its written
     /// type, or the checker's for a binder the checker made. A copy of the
     /// telescope keeps it, so that an error at a call can mend the
@@ -572,7 +619,7 @@ pub struct Binder {
 
 impl Binder {
     /// A binder with nothing written but its mark and whether it is implicit:
-    /// no key and no default. Its role follows from `implicit`.
+    /// no key and no default. Its role is `Implicit` where `implicit`, and `Positional` otherwise.
     ///
     /// # Cost
     ///
@@ -582,17 +629,21 @@ impl Binder {
             name,
             ty,
             written,
-            implicit,
             role: if implicit {
                 Role::Implicit
             } else {
                 Role::Positional
             },
             key: false,
-            default: None,
-            default_found: false,
+            default: Default::None,
             declared: Origin::CHECKER,
         }
+    }
+
+    /// Whether a caller leaves the argument out and the checker infers it
+    /// (`lang.md` 2.3).
+    pub fn is_implicit(&self) -> bool {
+        self.role == Role::Implicit
     }
 
     /// The same binder with another type, everything else kept: what a binder
@@ -609,7 +660,7 @@ impl Binder {
     /// The same binder with another default. The default stands under the
     /// same binders as the type, so a binder moved to another scope has both
     /// written again.
-    pub fn with_default(self, default: Option<TermId>) -> Binder {
+    pub fn with_default(self, default: Default<TermId>) -> Binder {
         Binder { default, ..self }
     }
 
@@ -770,13 +821,31 @@ lus_image::image_struct!(Binder {
     name,
     ty,
     written,
-    implicit,
     role,
     key,
     default,
-    default_found,
     declared
 });
+impl<T: lus_image::Image> lus_image::Image for Default<T> {
+    fn put(&self, w: &mut lus_image::Writer) {
+        match self {
+            Default::None => w.u8(0),
+            Default::Found => w.u8(1),
+            Default::Given(term) => {
+                w.u8(2);
+                term.put(w);
+            }
+        }
+    }
+    fn get(r: &mut lus_image::Reader) -> lus_image::Read<Self> {
+        match r.u8()? {
+            0 => Ok(Default::None),
+            1 => Ok(Default::Found),
+            2 => Ok(Default::Given(T::get(r)?)),
+            _ => Err(lus_image::Bad),
+        }
+    }
+}
 lus_image::image_enum!(Form { 0 = Cell(a0), 1 = Frame(a0), 2 = End(a0, a1), 3 = Field(a0, a1, a2), 4 = Arm(a0, a1, a2), 5 = View(a0, a1), 6 = Cut(a0), 7 = Mend(a0, a1), 8 = Empty(a0, a1), 9 = Bytes(a0), 10 = Frozen(a0), 11 = ConstantRef(a0), 12 = ConstantFrozen(a0), 13 = ValueRef(a0, a1), 14 = ValueFrozen(a0, a1), 15 = Sized(a0, a1) });
 lus_image::image_enum!(Unfold { 0 = Transparent, 1 = Opaque });
 lus_image::image_enum!(Written { 0 = None, 1 = Ghost, 2 = Once, 3 = Tracked });

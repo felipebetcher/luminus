@@ -1,7 +1,7 @@
-error[LUS2020]: an entry is not written as the callee asks: missing `b = ...`
+error[LUS2055]: an entry is missing or given twice: missing `b = ...`
  --> compiler/tests/elab/fail/too_few_state_arguments_for_a_loop/main.lus:8:9
   |
-8 |         self(a)   //~ ERROR LUS2020
+8 |         self(a)   //~ ERROR LUS2055
   |         ^^^^^^^
   = entry: b
   = rule: missing

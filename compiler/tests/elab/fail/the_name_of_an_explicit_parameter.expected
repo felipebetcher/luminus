@@ -1,0 +1,9 @@
+warning[LUS2020]: an entry is not written as the callee asks: `same` takes its arguments by position: write the value of `a` in its place
+ --> compiler/tests/elab/fail/the_name_of_an_explicit_parameter/main.lus:9:10
+  |
+9 |     same(a = n)   //~ WARNING LUS2020
+  |          ^
+  = entry: a
+  = rule: by position
+  = edit: compiler/tests/elab/fail/the_name_of_an_explicit_parameter/main.lus:9:10: replace `a = n` with `n`
+1 warning

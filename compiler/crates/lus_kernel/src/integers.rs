@@ -435,6 +435,7 @@ pub fn operation<S: Terms>(
         Some(Value::new(ValueKind::Decided(
             hole?,
             few![Elim::App(applied.into())],
+            crate::value::Env::new(),
         )))
     };
     match operation {
@@ -557,7 +558,11 @@ pub fn checked<S: Terms>(
             else {
                 return Ok(None);
             };
-            let proof = ValueKind::Decided(hole, few![Elim::App(applied.to_vec().into())]);
+            let proof = ValueKind::Decided(
+                hole,
+                few![Elim::App(applied.to_vec().into())],
+                crate::value::Env::new(),
+            );
             (error.0, Value::new(proof))
         }
     };

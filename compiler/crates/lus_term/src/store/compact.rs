@@ -298,10 +298,9 @@ impl Tail {
                 past(&self.binders, self.mark.binders, at)?
             };
             let ty = self.term_at(store, binder.ty, rec)?;
-            let default = match binder.default {
-                Some(default) => Some(self.term_at(store, default, rec)?),
-                None => None,
-            };
+            let default = binder
+                .default
+                .map(|default| self.term_at(store, default, rec))?;
             binders.push(Binder {
                 ty,
                 default,

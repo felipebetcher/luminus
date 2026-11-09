@@ -62,7 +62,7 @@ fn read_kind<S: Terms>(
 ) -> Result<Option<Value>, Refusal> {
     use ValueKind as V;
     match value.kind() {
-        V::Var(_, spine) | V::Global(_, spine, ..) | V::Fix(_, _, spine) | V::Decided(_, spine) => {
+        V::Var(_, spine) | V::Global(_, spine, ..) | V::Fix(_, _, spine) | V::Decided(_, spine, _) => {
             if let Some(found) = refined(kernel, depth, value)? {
                 return Ok(Some(found));
             }
@@ -111,7 +111,7 @@ fn head_of(value: &Value) -> Option<(Head, &Spine)> {
         ValueKind::Var(lvl, spine) => Some((Head::Var(*lvl), spine)),
         ValueKind::Global(id, spine, ..) => Some((Head::Global(*id), spine)),
         ValueKind::Fix(id, _, spine) => Some((Head::Fix(*id), spine)),
-        ValueKind::Decided(id, spine) => Some((Head::Decided(*id), spine)),
+        ValueKind::Decided(id, spine, _) => Some((Head::Decided(*id), spine)),
         _ => None,
     }
 }
@@ -215,7 +215,7 @@ fn with_spine(value: &Value, spine: Spine) -> Option<Value> {
         ValueKind::Var(lvl, _) => ValueKind::Var(*lvl, spine),
         ValueKind::Global(id, _, instance) => ValueKind::Global(*id, spine, instance.clone()),
         ValueKind::Fix(id, env, _) => ValueKind::Fix(*id, env.clone(), spine),
-        ValueKind::Decided(id, _) => ValueKind::Decided(*id, spine),
+        ValueKind::Decided(id, _, at) => ValueKind::Decided(*id, spine, at.clone()),
         _ => return None,
     };
     Some(Value::new(kind))

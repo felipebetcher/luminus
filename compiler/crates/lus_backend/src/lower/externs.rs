@@ -2411,7 +2411,6 @@ impl<'r> Ask<'_, '_, 'r> {
         match error {
             LeafError::NoLayout(why) => no_layout(
                 self.cx,
-                self.names,
                 (self.call.depth, self.call.scope),
                 self.call.origin,
                 ty,
@@ -2539,14 +2538,12 @@ impl<'r> Ask<'_, '_, 'r> {
                     origin,
                     ty,
                     why: NoLayout::LengthRuns(length),
-                    ty_text,
-                    why_text,
+                    scope,
                 } => LowerError::NoLayout {
                     origin,
                     ty,
                     why: NoLayout::SizeRuns(length),
-                    ty_text,
-                    why_text,
+                    scope,
                 },
                 other => other,
             })?;

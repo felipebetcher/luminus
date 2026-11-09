@@ -23,11 +23,18 @@
 //! gives one value that a `make` of its block made. The call is the last
 //! instruction of its block, which ends in a `switch` on its result and
 //! nothing else reads it.
+//!
+//! The facts of the callee's parameters hold of the arguments, so the copy of
+//! its entry begins with an `assume` of each fact of a value: `nonnull`,
+//! `deref` and `pow2`. `noalias` and `readonly` say what a call does, which
+//! the code put in place shows.
 
 use std::collections::BTreeMap;
 
 use crate::lower::elide::{end_operands, operands, operands_mut};
-use crate::rir::{Block, BlockId, End, FuncId, Function, Inlining, Op, Program, ValueId};
+use crate::rir::{
+    Block, BlockId, End, FuncId, Function, Inlining, Inst, Op, ParamFacts, Program, ValueId,
+};
 
 /// The most instructions a callee put in place holds. It bounds the code a
 /// `match` grows by, as LLVM's threshold does for its inliner.
@@ -242,7 +249,7 @@ fn inline_at(
         retarget(&mut block.end, shift);
     }
     let mut copies = Vec::with_capacity(body.blocks.len());
-    for block in &body.blocks {
+    for (number, block) in body.blocks.iter().enumerate() {
         let mut copy = block.clone();
         for (param, _) in &mut copy.params {
             *param = value(*param);
@@ -265,6 +272,13 @@ fn inline_at(
                 Some(to) => End::Jump { to, args: fields },
                 None => End::Unreachable,
             };
+        }
+        // The facts of the callee's parameters hold of the arguments: the
+        // entry of the copy states them, as LLVM's inliner keeps those of a
+        // call it puts in place. Its values are renamed with the rest.
+        if number == 0 {
+            let stated = stated_facts(body, &block.params);
+            copy.insts.splice(0..0, stated);
         }
         for inst in &mut copy.insts {
             for result in &mut inst.results {
@@ -291,6 +305,33 @@ fn inline_at(
     let at = index.saturating_add(1);
     blocks.splice(at..at, copies);
     true
+}
+
+/// An `assume` for each parameter of `callee` that carries a fact of its
+/// value, on the parameters of its entry, `params`. `noalias` and
+/// `readonly` say what a call does: the code put in place shows that, so they
+/// are left.
+fn stated_facts(callee: &Function, params: &[(ValueId, crate::rir::Ty)]) -> Vec<Inst> {
+    callee
+        .facts
+        .params
+        .iter()
+        .zip(params)
+        .filter_map(|(facts, (value, _))| {
+            let facts = ParamFacts {
+                noalias: false,
+                readonly: false,
+                ..*facts
+            };
+            (facts != ParamFacts::default()).then_some(Inst {
+                results: Vec::new(),
+                op: Op::Assume {
+                    value: *value,
+                    facts,
+                },
+            })
+        })
+        .collect()
 }
 
 /// The function a code address names, when a `code` of these blocks made it.

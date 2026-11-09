@@ -26,8 +26,11 @@ fn check(p: &Prelude, table: &Table, globals: &[GlobalId], id: GlobalId) -> Resu
         erased: vec![lus_term::check::Kind::Runs; count],
         ..CheckInfo::default()
     };
-    for id in &table.may_not_end {
+    // Each yes takes the rank of its place in the list: an entry rests on
+    // the ones listed before it (`compiler.md` 3.4).
+    for (rank, id) in (1u32..).zip(&table.may_not_end) {
         info.may_not_end[id.index() as usize] = true;
+        info.of_global_mut(*id).ranks.may_not_end = rank;
     }
     for id in &table.erased {
         info.erased[id.index() as usize] = lus_term::check::Kind::Erased;
@@ -35,22 +38,25 @@ fn check(p: &Prelude, table: &Table, globals: &[GlobalId], id: GlobalId) -> Resu
     if !table.holds.is_empty() {
         info.holds_endless = vec![0; count];
     }
-    for id in &table.holds {
+    for (rank, id) in (1u32..).zip(&table.holds) {
         info.holds_endless[id.index() as usize] =
             lus_term::check::HOLDS_ALL | lus_term::check::HOLDS_ENDING;
+        let ranks = &mut info.of_global_mut(*id).ranks;
+        (ranks.holds_all, ranks.holds_ending) = (rank, rank);
     }
+    crate::answers::with_decreasing(&p.b.store, &p.b.signature, &mut info, globals);
     let mut kernel = Kernel::new(&p.b.store, &p.b.signature, &info);
     kernel.global = id;
     let cycles = Cycles::of(&kernel, globals)?;
     check_ending(&mut kernel, &cycles, id)
 }
 
-fn why(result: Result<(), Refusal>) -> Option<Why> {
-    result.err().map(|refusal| refusal.why)
+fn why(result: impl std::borrow::Borrow<Result<(), Refusal>>) -> Option<Why> {
+    result.borrow().as_ref().err().map(|refusal| refusal.why)
 }
 
-fn origin(result: Result<(), Refusal>) -> Option<Origin> {
-    result.err().map(|refusal| refusal.origin)
+fn origin(result: impl std::borrow::Borrow<Result<(), Refusal>>) -> Option<Origin> {
+    result.borrow().as_ref().err().map(|refusal| refusal.origin)
 }
 
 /// `function (n: Natural) -> Natural`.
@@ -140,7 +146,7 @@ fn a_call_on_the_parameter_in_a_hypothesis_of_a_branch_is_refused() {
     let mut p = Prelude::new(false);
     let id = hidden(&mut p, 1, Origin(4));
     let refused = check(&p, &Table::default(), &[id], id);
-    assert_eq!(why(refused), Some(Why::Recursion));
+    assert_eq!(why(&refused), Some(Why::Recursion));
     assert_eq!(origin(refused), Some(Origin(4)));
 }
 
@@ -202,7 +208,7 @@ fn a_call_on_the_parameter_itself_is_refused() {
     let mut p = Prelude::new(false);
     let id = double(&mut p, 1, Origin(4));
     let refused = check(&p, &Table::default(), &[id], id);
-    assert_eq!(why(refused), Some(Why::Recursion));
+    assert_eq!(why(&refused), Some(Why::Recursion));
     assert_eq!(origin(refused), Some(Origin(4)));
 }
 
@@ -281,7 +287,7 @@ fn a_self_name_passed_as_a_value_is_refused() {
     let lam = p.b.lam(&[binder], body);
     let _ = p.b.signature.set_global_body(id, lam);
     let refused = check(&p, &Table::default(), &[id], id);
-    assert_eq!(why(refused), Some(Why::Recursion));
+    assert_eq!(why(&refused), Some(Why::Recursion));
     assert_eq!(origin(refused), Some(Origin(6)));
 }
 
@@ -377,7 +383,7 @@ fn a_loop_called_not_in_tail_position_is_refused() {
         p.successor(call)
     });
     let refused = check(&p, &Table::default(), &[id], id);
-    assert_eq!(why(refused), Some(Why::Recursion));
+    assert_eq!(why(&refused), Some(Why::Recursion));
     assert_eq!(origin(refused), Some(Origin(3)));
 }
 
@@ -420,7 +426,7 @@ fn a_loop_name_called_in_its_argument_is_refused() {
         p.b.app(head, &[inner])
     });
     let refused = check(&p, &Table::default(), &[id], id);
-    assert_eq!(why(refused), Some(Why::Recursion));
+    assert_eq!(why(&refused), Some(Why::Recursion));
     assert_eq!(origin(refused), Some(Origin(8)));
 }
 
@@ -545,7 +551,7 @@ fn a_loop_with_a_fuel_whose_call_takes_no_decrease_is_refused() {
         p.b.add_at(Term::App(head, range), Origin(12))
     });
     let refused = check(&p, &Table::default(), &[id], id);
-    assert_eq!(why(refused), Some(Why::Recursion));
+    assert_eq!(why(&refused), Some(Why::Recursion));
     assert_eq!(origin(refused), Some(Origin(12)));
 }
 
@@ -717,7 +723,7 @@ fn a_jump_under_an_argument_of_the_inner_body_is_refused() {
         columns(p, FixKind::Loop, stop, next_column)
     });
     let refused = check(&p, &Table::default(), &[id], id);
-    assert_eq!(why(refused), Some(Why::Recursion));
+    assert_eq!(why(&refused), Some(Why::Recursion));
     assert_eq!(origin(refused), Some(Origin(5)));
 }
 
@@ -733,7 +739,7 @@ fn a_jump_from_an_inner_loop_bound_to_a_name_is_refused() {
         p.b.let_in("x", ty, inner, x)
     });
     let refused = check(&p, &Table::default(), &[id], id);
-    assert_eq!(why(refused), Some(Why::Recursion));
+    assert_eq!(why(&refused), Some(Why::Recursion));
     assert_eq!(origin(refused), Some(Origin(5)));
 }
 
@@ -746,7 +752,7 @@ fn a_jump_from_a_local_function_is_refused() {
         columns(p, FixKind::Function, |p| jump(p, 2, Origin(5)), next_column)
     });
     let refused = check(&p, &Table::default(), &[id], id);
-    assert_eq!(why(refused), Some(Why::Recursion));
+    assert_eq!(why(&refused), Some(Why::Recursion));
     assert_eq!(origin(refused), Some(Origin(5)));
 }
 
@@ -759,7 +765,7 @@ fn a_jump_that_does_not_go_down_on_the_outer_state_is_refused() {
         columns(p, FixKind::Loop, |p| jump(p, 4, Origin(7)), next_column)
     });
     let refused = check(&p, &Table::default(), &[id], id);
-    assert_eq!(why(refused), Some(Why::Recursion));
+    assert_eq!(why(&refused), Some(Why::Recursion));
     assert_eq!(origin(refused), Some(Origin(7)));
 }
 
@@ -826,7 +832,7 @@ fn a_jump_across_a_loop_bound_to_a_name_is_refused() {
         p.b.let_in("x", ty, value, x)
     });
     let refused = check(&p, &Table::default(), &[id], id);
-    assert_eq!(why(refused), Some(Why::Recursion));
+    assert_eq!(why(&refused), Some(Why::Recursion));
     assert_eq!(origin(refused), Some(Origin(5)));
 }
 
@@ -954,7 +960,7 @@ fn a_jump_that_passes_the_outer_fuel_itself_is_refused() {
         p.b.add_at(Term::App(head, range), Origin(9))
     });
     let refused = check(&p, &Table::default(), &[id], id);
-    assert_eq!(why(refused), Some(Why::Recursion));
+    assert_eq!(why(&refused), Some(Why::Recursion));
     assert_eq!(origin(refused), Some(Origin(9)));
 }
 
@@ -1012,7 +1018,7 @@ fn a_function_fuel_whose_self_call_goes_to_the_outer_fix_is_refused() {
         p.b.add_at(Term::App(head, range), Origin(11))
     });
     let refused = check(&p, &Table::default(), &[entry, id], id);
-    assert_eq!(why(refused), Some(Why::Recursion));
+    assert_eq!(why(&refused), Some(Why::Recursion));
     assert_eq!(origin(refused), Some(Origin(11)));
 }
 
@@ -1040,7 +1046,7 @@ fn an_unbounded_loop_makes_its_entry_true() {
     let mut p = Prelude::new(false);
     let id = spin(&mut p, Origin(21));
     let refused = check(&p, &Table::default(), &[id], id);
-    assert_eq!(why(refused), Some(Why::Ending(id)));
+    assert_eq!(why(&refused), Some(Why::Ending(id)));
     // The refusal points at the loop.
     assert_eq!(origin(refused), Some(Origin(21)));
     let table = Table {
@@ -1062,7 +1068,7 @@ fn a_mention_of_a_true_entry_makes_the_entry_true() {
         ..Table::default()
     };
     let refused = check(&p, &only_spin, &globals, id);
-    assert_eq!(why(refused), Some(Why::Ending(id)));
+    assert_eq!(why(&refused), Some(Why::Ending(id)));
     assert_eq!(origin(refused), Some(Origin(22)));
     let both = Table {
         may_not_end: vec![looped, id],
@@ -1328,7 +1334,8 @@ fn the_cycles_are_found_in_the_order_given() {
 
 /// The check of what `id` declares besides its body: its type.
 fn declared(p: &Prelude, id: GlobalId) -> Result<(), Refusal> {
-    let info = CheckInfo::default();
+    let mut info = CheckInfo::default();
+    crate::answers::with_decreasing(&p.b.store, &p.b.signature, &mut info, &[id]);
     let mut kernel = Kernel::new(&p.b.store, &p.b.signature, &info);
     kernel.global = id;
     check_declared(&kernel, id)
@@ -1337,7 +1344,8 @@ fn declared(p: &Prelude, id: GlobalId) -> Result<(), Refusal> {
 /// The check of a type former's telescopes and constructors, named after
 /// `id`.
 fn former(p: &Prelude, id: GlobalId, type_con: TypeConId) -> Result<(), Refusal> {
-    let info = CheckInfo::default();
+    let mut info = CheckInfo::default();
+    crate::answers::with_decreasing(&p.b.store, &p.b.signature, &mut info, &[id]);
     let mut kernel = Kernel::new(&p.b.store, &p.b.signature, &info);
     kernel.global = id;
     check_former_ending(&kernel, type_con)
@@ -1411,7 +1419,7 @@ fn unbounded(p: &mut Prelude) -> TermId {
 /// A binder of type `Natural` named `k` whose default is `default`.
 fn defaulted(p: &mut Prelude, default: TermId) -> Binder {
     p.b.binder(Mark::Many, "k", p.nat_ty)
-        .with_default(Some(default))
+        .with_default(lus_term::term::Default::Given(default))
 }
 
 /// A global with no body and the type `function (x: Natural, k) -> Natural`, `k` the
@@ -1429,7 +1437,7 @@ fn a_loop_that_never_ends_in_a_default_of_a_declared_type_is_refused() {
     let k = defaulted(&mut p, spin);
     let g = extern_with(&mut p, k);
     let refused = declared(&p, g);
-    assert_eq!(why(refused), Some(Why::Recursion));
+    assert_eq!(why(&refused), Some(Why::Recursion));
     assert_eq!(origin(refused), Some(Origin(21)));
 }
 
@@ -1458,7 +1466,7 @@ fn a_loop_that_never_ends_in_the_written_type_of_an_extern_is_refused() {
     let k = p.b.erased("p", spin);
     let g = extern_with(&mut p, k);
     let refused = declared(&p, g);
-    assert_eq!(why(refused), Some(Why::Recursion));
+    assert_eq!(why(&refused), Some(Why::Recursion));
     assert_eq!(origin(refused), Some(Origin(22)));
 }
 
@@ -1511,7 +1519,7 @@ fn a_loop_that_never_ends_in_a_default_of_the_body_is_refused() {
     let body = p.b.lam(&[x, k], body_x);
     let g = p.b.define("g", ty, body);
     let refused = check(&p, &Table::default(), &[g], g);
-    assert_eq!(why(refused), Some(Why::Recursion));
+    assert_eq!(why(&refused), Some(Why::Recursion));
     assert_eq!(origin(refused), Some(Origin(25)));
 }
 
@@ -1613,7 +1621,7 @@ fn a_loop_that_never_ends_in_a_field_of_a_constructor_is_refused() {
     let plain = p.b.binder(Mark::Many, "a", p.nat_ty);
     let (g, t) = former_with(&mut p, plain, plain, broken);
     let refused = former(&p, g, t);
-    assert_eq!(why(refused), Some(Why::Recursion));
+    assert_eq!(why(&refused), Some(Why::Recursion));
     assert_eq!(origin(refused), Some(Origin(31)));
     let (g, t) = former_with(&mut p, plain, plain, sound);
     assert_eq!(former(&p, g, t), Ok(()));
@@ -1642,7 +1650,7 @@ fn a_loop_that_never_ends_in_the_default_of_a_field_is_refused() {
     let sound = defaulted(&mut p, count);
     let (g, t) = former_with(&mut p, plain, plain, broken);
     let refused = former(&p, g, t);
-    assert_eq!(why(refused), Some(Why::Recursion));
+    assert_eq!(why(&refused), Some(Why::Recursion));
     assert_eq!(origin(refused), Some(Origin(32)));
     let (g, t) = former_with(&mut p, plain, plain, sound);
     assert_eq!(former(&p, g, t), Ok(()));

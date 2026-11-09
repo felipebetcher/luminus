@@ -802,9 +802,10 @@ pub fn bind_module<'r>(
             let fields = ctx
                 .ast()
                 .map_or_else(Vec::new, |ast| ast.field_pats(fields).to_vec());
-            let alone = fields.len() == 1;
             for field in fields {
-                let (label, bound) = module_entry(ctx, &field, alone)?;
+                let Some((label, bound)) = module_entry(ctx, &field)? else {
+                    continue;
+                };
                 let taken = match ctx.session().member(target, label.sym) {
                     Ok(Head::Module(module)) => FromModule::Module(module),
                     Ok(Head::Item(item)) => match global_of(ctx, item)? {
@@ -832,36 +833,20 @@ pub fn bind_module<'r>(
 }
 
 /// The field an entry of a pattern on a module names and the name it binds
-/// it as. Every field is named and bound to a name: `name`, or
-/// `name = other`; `name = name` written out is LUS2020 (`lang.md` 2.9), but
-/// for the one entry of a pattern, `alone`, where `(name)` would be a
-/// grouping.
-fn module_entry<'r>(ctx: &Ctx<'_, 'r>, field: &FieldPat, alone: bool) -> Elab<'r, (Ident, Ident)> {
+/// it as, or nothing for `name = _`. Every field is named and bound to a
+/// name: `name`, or `name = other` (`lang.md` 2.9).
+fn module_entry<'r>(ctx: &Ctx<'_, 'r>, field: &FieldPat) -> Elab<'r, Option<(Ident, Ident)>> {
     let pat = ctx.pat(field.pat);
     let span = ctx
         .ast()
         .map_or_else(|| Span::empty(0), |ast| ast.pat_span(field.pat));
+    // `name = name` and `name = _` are spellings, warned of where the top
+    // level is read (`crate::items`): the first binds `name`, the second
+    // nothing.
     match (field.name, pat) {
-        (None, Pat::Name(name)) => Ok((name, name)),
-        (Some(label), Pat::Name(name)) if label.sym == name.sym && !alone => {
-            let text = ctx.text(name.sym).to_string();
-            Err(entry_error(
-                ctx,
-                label.span.join(name.span),
-                format!("`{text} = {text}` names the field twice: write `{text}`"),
-                format!("write `{text}`"),
-            ))
-        }
-        (Some(label), Pat::Name(name)) => Ok((label, name)),
-        (Some(label), Pat::Wildcard) => {
-            let text = ctx.text(label.sym).to_string();
-            Err(entry_error(
-                ctx,
-                label.span.join(span),
-                format!("`{text} = _` binds nothing: leave it out"),
-                "leave it out".to_string(),
-            ))
-        }
+        (None, Pat::Name(name)) => Ok(Some((name, name))),
+        (Some(label), Pat::Name(name)) => Ok(Some((label, name))),
+        (Some(_), Pat::Wildcard) => Ok(None),
         _ => Err(entry_error(
             ctx,
             span,

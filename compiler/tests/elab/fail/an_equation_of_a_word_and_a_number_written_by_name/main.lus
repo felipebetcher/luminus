@@ -5,10 +5,10 @@
 // proposition and stays (holes/ok/an_open_binder_meets_a_word_and_a_number_as_numbers).
 // The markers are on each call.
 
-counted = function (items: List(u64), len: u64, same: Equal(len, length(items))) -> u64 {   //~ ERROR LUS2046
+counted = function (items: List(u64), len: u64, same: Equal(len, length(items))) -> u64 {   //~ WARNING LUS2046
     len
 };
 
-counted_the_other_way = function (items: List(u64), len: u64, same: Equal(length(items), len)) -> u64 {   //~ ERROR LUS2046
+counted_the_other_way = function (items: List(u64), len: u64, same: Equal(length(items), len)) -> u64 {   //~ WARNING LUS2046
     len
 };

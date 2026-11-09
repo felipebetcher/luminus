@@ -12,6 +12,7 @@
 //! and built by `clang` at `-O0` and at `-O2`, with the facts of the proofs
 //! and without them, and the two have to agree.
 
+use lus_kernel::Checked;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -402,12 +403,11 @@ impl Lib {
         let no_size =
             |_: &mut Cx, _: &mut LevelGraph, _: Lvl, _: &Value, _: &[Value]| Ok(None::<SizeReason>);
         for id in (0..cx.signature().global_count()).map(GlobalId::new) {
-            ok(fill_actions(&mut cx, &[id]));
+            ok(fill_actions(&mut cx, &mut info, &[id]));
             errors.extend(ok(check_group(
                 &mut cx,
                 &mut levels,
                 &mut info,
-                &mut lus_core::check::order::Orders::default(),
                 &[id],
                 &no_size,
             )));
@@ -419,9 +419,11 @@ impl Lib {
         let names = |name: Name| b.text(name);
         let named = self.named.clone();
         let global_name = move |id: GlobalId| named.get(&id).cloned().unwrap_or_default();
+        let checked = Checked::assumed(cx.signature());
         lower_entries(
             &mut cx,
             &mut levels,
+            &checked,
             &info,
             &names,
             &global_name,

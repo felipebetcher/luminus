@@ -1,7 +1,7 @@
 //! Arrays and the lists that are their contents (`lang.md` 2.10, 2.11): the
 //! type of an array, of a list literal and of a repeat; a literal checked
 //! against an array; and, in an erased position, a list of contents that
-//! stands for an array once its length is decided.
+//! stands for an array once its length converts.
 
 use lus_term::check::Kind;
 use lus_term::ids::{GlobalId, Origin, TermId};
@@ -17,7 +17,7 @@ use crate::typing::{Context, Local, Position, check, is_type, type_of};
 use crate::value::Few;
 use crate::value::few;
 use crate::value::{Elim, Value, ValueKind};
-use crate::{Kernel, Refusal, Why, arith};
+use crate::{Kernel, Refusal, Why};
 
 /// `Natural`, as a value.
 fn nat_type<S: Terms>(kernel: &Kernel<'_, S>, at: Origin) -> Result<Value, Refusal> {
@@ -492,11 +492,10 @@ pub(crate) enum Stands {
 /// Checks a list of contents against `Array(T, n)` in an erased position,
 /// and says whether `term` was one. There an array is the list of the
 /// contents of its cells, a `List(Content(T))` of length `n` (`lang.md`
-/// 2.10): a term of that type stands for the array when its length is
-/// decided equal to `n`. The length is the prelude `length` of the list,
-/// decided by [`length_decided`], and the
-/// equality goes to conversion and then to the arithmetic of 3.1 with the
-/// facts in scope. A list whose length is not decided is `Why::Mismatch`.
+/// 2.10): a term of that type stands for the array when the prelude
+/// `length` of the list converts with `n`. A list
+/// whose length does not convert is `Why::Mismatch`; the checker gives such
+/// a list its proof, a `Sized` form.
 ///
 /// Any other term does not stand for the array: one of another type, one in
 /// a position that runs or is tracked, where a list of class `ghost` is no
@@ -506,11 +505,9 @@ pub(crate) enum Stands {
 ///
 /// Types the whole term with [`type_of`], one [`whnf`] of the type and of its
 /// cell, one [`conv`] of the element type, and evaluates the term once
-/// ([`crate::action::value_of`]). Deciding the length costs one [`conv`], then,
-/// for each of the two directions of the equality, one [`conv`] for each local in
-/// scope; and when that fails one call of [`arith::decides`]. So a call is
-/// linear in the number of locals, and the typing of the term is done again
-/// by the caller when this says it is not a list of contents.
+/// ([`crate::action::value_of`]) and converts its length once. The typing of
+/// the term is done again by the caller when this says it is not a list of
+/// contents.
 ///
 /// # Mirrors
 ///
@@ -566,34 +563,20 @@ pub(crate) fn array_content<S: Terms>(
     if !conv(kernel, cx.depth(), &held, elem_ty)? {
         return Ok(Stands::Typed(typed));
     }
-    // The list is as long as the array by conversion, or by the facts in
-    // scope. Any other list given for an array carries the proof of its
-    // length, a `Sized` form, which is typed as an array.
+    // A bare list is as long as the array only by conversion. Any other list
+    // given for an array carries the proof of its length, a `Sized` form,
+    // which is typed as an array (`lang.md` 2.10).
     let at = kernel.store.origin(term).unwrap_or(Origin::CHECKER);
-    let decided = match builtins.global(Known::PreludeLength) {
-        Some(length) => {
-            let items = crate::action::value_of(kernel, cx, term)?;
-            let long = Value::new(ValueKind::Global(
-                length,
-                few![Elim::App(few![cell, items])],
-                None,
-            ));
-            length_decided(kernel, cx, &long, len)? || {
-                let same = nat_type(kernel, at)
-                    .ok()
-                    .zip(builtins.type_con(Known::PreludeEqual))
-                    .map(|(nat, eq)| {
-                        Value::new(ValueKind::type_con(eq, few![nat, long, len.clone()]))
-                    });
-                match same {
-                    Some(same) => arith::decides(kernel, cx, &same)?,
-                    None => false,
-                }
-            }
-        }
-        None => false,
+    let Some(length) = builtins.global(Known::PreludeLength) else {
+        return Err(kernel.refuse(at, Why::Malformed));
     };
-    if !decided {
+    let items = crate::action::value_of(kernel, cx, term)?;
+    let long = Value::new(ValueKind::Global(
+        length,
+        few![Elim::App(few![cell, items])],
+        None,
+    ));
+    if !conv(kernel, cx.depth(), &long, len)? {
         return Err(kernel.refuse(at, Why::Mismatch));
     }
     Ok(Stands::Checked)
@@ -675,64 +658,6 @@ fn list_of<S: Terms>(kernel: &Kernel<'_, S>, elem: Value, at: Origin) -> Result<
         Some(list) => Ok(Value::new(ValueKind::type_con(list, few![elem]))),
         None => Err(kernel.refuse(at, Why::Malformed)),
     }
-}
-
-/// True when a local in scope has a type convertible with `fact`: a proof of
-/// it that is in scope.
-fn has_proof<S: Terms>(
-    kernel: &mut Kernel<'_, S>,
-    cx: &Context,
-    fact: &Value,
-) -> Result<bool, Refusal> {
-    let types: Vec<Value> = cx.locals().map(|local| local.ty.clone()).collect();
-    for ty in types {
-        if conv(kernel, cx.depth(), &ty, fact)? {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-/// True when two array lengths are decided equal: they convert, or a proof of
-/// `Equal(Natural, n, m)` is in scope (`lang.md` 3.1).
-fn length_decided<S: Terms>(
-    kernel: &mut Kernel<'_, S>,
-    cx: &Context,
-    n: &Value,
-    m: &Value,
-) -> Result<bool, Refusal> {
-    let Some(nat) = kernel.signature.builtins().type_con(Known::PreludeNatural) else {
-        return Ok(false);
-    };
-    let nat = Value::new(ValueKind::type_con(nat, Few::new()));
-    decided_equal(kernel, cx, &nat, n, m)
-}
-
-/// True when two values of the type `ty` are decided equal: they convert, or
-/// a proof of `Equal(ty, n, m)` either way round is in scope (`lang.md` 3.1).
-fn decided_equal<S: Terms>(
-    kernel: &mut Kernel<'_, S>,
-    cx: &Context,
-    ty: &Value,
-    n: &Value,
-    m: &Value,
-) -> Result<bool, Refusal> {
-    if conv(kernel, cx.depth(), n, m)? {
-        return Ok(true);
-    }
-    let Some(eq) = kernel.signature.builtins().type_con(Known::PreludeEqual) else {
-        return Ok(false);
-    };
-    for (left, right) in [(n, m), (m, n)] {
-        let same = Value::new(ValueKind::type_con(
-            eq,
-            few![ty.clone(), left.clone(), right.clone()],
-        ));
-        if has_proof(kernel, cx, &same)? {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }
 
 // ---- a value in hand -----------------------------------------------------------------

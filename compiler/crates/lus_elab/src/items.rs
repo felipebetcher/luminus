@@ -60,6 +60,11 @@ pub struct Item {
     /// (`lang.md` 2.2). A call inside the cycle asks the checker for a
     /// default it leaves out (2.3).
     pub cycle: Option<u32>,
+    /// The block the item is in (`lang.md` 1.4), by the index of its first
+    /// item: the items whose levels are generalized together, over one
+    /// level context. An item with no forward declaration that no earlier
+    /// definition mentions ahead of it is a block of its own.
+    pub block: u32,
 }
 
 /// One item of one module, which is what a lookup gives back.
@@ -137,6 +142,95 @@ fn cycles(ast: &Ast, items: &mut [Item]) {
     }
 }
 
+/// Gives every item the index of the first item of its block (`lang.md`
+/// 1.4). A definition that mentions an item whose block is still open where
+/// the definition stands, as an item declared ahead whose definition comes
+/// later, stands at levels that block names before they are generalized, so
+/// the two are one block. That covers each cycle of forward declarations,
+/// and each statement between a declaration and its definition that
+/// mentions a name of the cycle, directly or through another such
+/// statement. Mentions are read off the text, as the cycles are, so a block
+/// is never smaller than it must be.
+///
+/// # Cost
+///
+/// One walk of the names of each definition, then passes over the mentions
+/// until no block grows: a union for each mention of an item whose block
+/// closes later, with path halving.
+fn blocks(ast: &Ast, items: &mut [Item]) {
+    let place: BTreeMap<StmtId, usize> = ast
+        .stmt_list(ast.top)
+        .iter()
+        .enumerate()
+        .map(|(at, stmt)| (*stmt, at))
+        .collect();
+    let defined_at = |item: &Item| place.get(&item.definition).copied().unwrap_or(usize::MAX);
+    let by_name: BTreeMap<Symbol, usize> = items
+        .iter()
+        .enumerate()
+        .map(|(at, item)| (item.name.sym, at))
+        .collect();
+    let mentions: Vec<Vec<usize>> = items
+        .iter()
+        .map(|item| {
+            ast.bare_names(vec![NodeId::Stmt(item.definition)])
+                .into_iter()
+                .filter_map(|name| by_name.get(&name.sym).copied())
+                .collect()
+        })
+        .collect();
+    let mut parent: Vec<usize> = (0..items.len()).collect();
+    // The last definition of each block, by its root: the block closes there.
+    let mut closes: Vec<usize> = items.iter().map(defined_at).collect();
+    let root = |parent: &mut Vec<usize>, mut at: usize| {
+        while let Some(&up) = parent.get(at)
+            && up != at
+        {
+            let above = parent.get(up).copied().unwrap_or(up);
+            if let Some(slot) = parent.get_mut(at) {
+                *slot = above;
+            }
+            at = above;
+        }
+        at
+    };
+    // A union can move a block's close later, which can open it to an item
+    // looked at before, so the passes go on until no block grows.
+    loop {
+        let mut grew = false;
+        for (at, item) in items.iter().enumerate() {
+            let here = defined_at(item);
+            for &target in mentions.get(at).map(Vec::as_slice).unwrap_or(&[]) {
+                let (one, two) = (root(&mut parent, at), root(&mut parent, target));
+                let open = closes.get(two).is_some_and(|&close| close > here);
+                if one == two || !open {
+                    continue;
+                }
+                // The smaller index stands for the block, so it is its first
+                // item.
+                let (low, high) = (one.min(two), one.max(two));
+                let close = closes.get(one).copied().max(closes.get(two).copied());
+                if let Some(slot) = parent.get_mut(high) {
+                    *slot = low;
+                }
+                if let (Some(slot), Some(close)) = (closes.get_mut(low), close) {
+                    *slot = close;
+                }
+                grew = true;
+            }
+        }
+        if !grew {
+            break;
+        }
+    }
+    for at in 0..items.len() {
+        let first = root(&mut parent, at);
+        if let Some(item) = items.get_mut(at) {
+            item.block = u32::try_from(first).unwrap_or(u32::MAX);
+        }
+    }
+}
+
 /// LUS1012 for every label that nothing in its scope mentions (`lang.md`
 /// 2.2, 2.5 and 2.14). A label is in scope in the body only: the constructors
 /// of a `type`, the body of a `function`, the body of a `loop`. A mention is
@@ -193,7 +287,7 @@ fn labels_never_mentioned(
             continue;
         }
         let text = session.interner.get(label.sym).to_string();
-        let mut diagnostic = Diagnostic::new(
+        let diagnostic = Diagnostic::new(
             codes::LABEL_NEVER_MENTIONED,
             Loc::new(file, label.span),
             format!(
@@ -202,15 +296,16 @@ fn labels_never_mentioned(
         )
         .with_data("label", Data::str(text))
         .with_data("names", Data::str(what));
-        // The fix drops the label with the space before it.
+        // The fix drops the label with the space before it. The label
+        // changes nothing, so it is a warning, and one with no fix is not
+        // reported (`lang.md` 8).
         let source = session.sources.text(file);
         let start = label.span.start as usize;
         if start > 0 && source.get(start.saturating_sub(1)..start) == Some(" ") {
             let span =
                 lus_diag::span::Span::new(label.span.start.saturating_sub(1), label.span.end);
-            diagnostic = diagnostic.with_edit(Loc::new(file, span), "");
+            found.push(diagnostic.with_edit(Loc::new(file, span), "").as_warning());
         }
-        found.push(diagnostic);
     }
     found
 }
@@ -263,19 +358,27 @@ pub(crate) fn read_attributes(
     let mut found = Vec::new();
     let attrs = ast.attributes(stmt);
     let place = misplaced(ast, stmt);
-    // An empty list states nothing, so it is refused, as Rust refuses
-    // `#[]` (`lang.md` 2.1).
+    // An empty list states nothing: it is a warning whose fix deletes it,
+    // with the blanks after it (`lang.md` 2.2).
     if attrs.is_empty()
         && let Some(span) = ast.attribute_list_span(stmt)
     {
+        let source = session.sources.text(file);
+        let end = source
+            .get(span.end as usize..)
+            .map_or(0, |after| after.len() - after.trim_start().len());
+        let blanks = u32::try_from(end).unwrap_or(0);
+        let deleted = lus_diag::span::Span::new(span.start, span.end.saturating_add(blanks));
         found.push(
             Diagnostic::new(
                 codes::ATTRIBUTE_DOES_NOT_FIT,
                 Loc::new(file, span),
-                "`#[]` names no attribute: write one, or no list".to_string(),
+                "`#[]` names no attribute: delete it".to_string(),
             )
             .with_data("attribute", Data::str("#[]"))
-            .with_data("why", Data::str("the list is empty")),
+            .with_data("why", Data::str("the list is empty"))
+            .with_edit(Loc::new(file, deleted), "")
+            .as_warning(),
         );
     }
     for (at, attr) in attrs.iter().enumerate() {
@@ -608,6 +711,7 @@ impl<'a> Collector<'a> {
         }
         collector.declarations_with_no_definition();
         cycles(&me.ast, &mut collector.out.items);
+        blocks(&me.ast, &mut collector.out.items);
         let unmentioned = labels_never_mentioned(session, &me.ast, me.file);
         collector.out.diags.extend(unmentioned);
         let misfits = attributes_that_do_not_fit(session, &me.ast, me.file);
@@ -711,7 +815,7 @@ impl<'a> Collector<'a> {
     fn pattern_on_module(&mut self, stmt: StmtId, at: u32, target: ModuleId, fields: &[FieldPat]) {
         for (index, field) in fields.iter().enumerate() {
             let site = (stmt, Some(u32::try_from(index).unwrap_or(u32::MAX)));
-            let Some((field_name, bound)) = self.entry(site, field, fields.len() == 1) else {
+            let Some((field_name, bound)) = self.entry(site, fields, index) else {
                 continue;
             };
             match self.session.member(target, field_name.sym) {
@@ -738,13 +842,15 @@ impl<'a> Collector<'a> {
     /// as a module asks: every field is named, and bound to a name. `alone`
     /// is true for the one entry of a pattern, which is written `(name =
     /// name)`, since `(name)` would be a grouping.
-    fn entry(&mut self, site: Site, field: &FieldPat, alone: bool) -> Option<(Ident, Ident)> {
+    fn entry(&mut self, site: Site, fields: &[FieldPat], index: usize) -> Option<(Ident, Ident)> {
+        let field = fields.get(index)?;
+        let alone = fields.len() == 1;
         let pat = self.me.ast.pat(field.pat);
         match (field.name, pat) {
             (None, Pat::Name(name)) => Some((*name, *name)),
             (Some(label), Pat::Name(name)) if label.sym == name.sym && !alone => {
-                // Written out, it says the same thing twice; the binding is
-                // kept, so the names after it are still found.
+                // Written out, it says the same thing twice: a warning, and
+                // the binding is kept.
                 let text = self.text(name.sym);
                 let span = label.span.join(name.span);
                 let diag = Diagnostic::new(
@@ -753,22 +859,40 @@ impl<'a> Collector<'a> {
                     format!("`{text} = {text}` names the field twice: write `{text}`"),
                 )
                 .with_data("entry", Data::str(format!("{text} = {text}")))
-                .with_data("rule", Data::str(format!("write `{text}`")));
+                .with_data("rule", Data::str(format!("write `{text}`")))
+                .with_edit(self.loc(span), text.clone())
+                .as_warning();
                 self.report(site, diag);
                 Some((label, *name))
             }
             (Some(label), Pat::Name(name)) => Some((label, *name)),
             (Some(label), Pat::Wildcard) => {
+                // It binds nothing, as the field left out: a warning whose
+                // fix takes the entry off with the comma beside it.
                 let text = self.text(label.sym);
                 let span = label.span.join(self.me.ast.pat_span(field.pat));
-                let diag = Diagnostic::new(
+                let entry_of = |field: &FieldPat| {
+                    let pat = self.me.ast.pat_span(field.pat);
+                    field.name.map_or(pat, |label| label.span.join(pat))
+                };
+                let deleted = match (fields.get(index + 1), index.checked_sub(1)) {
+                    (Some(next), _) => Some(Span::new(span.start, entry_of(next).start)),
+                    (None, Some(before)) => fields
+                        .get(before)
+                        .map(|before| Span::new(entry_of(before).end, span.end)),
+                    (None, None) => None,
+                };
+                let mut diag = Diagnostic::new(
                     ENTRY_NOT_WRITTEN_AS_ASKED,
                     self.loc(span),
                     format!("`{text} = _` binds nothing: leave it out"),
                 )
                 .with_data("entry", Data::str(format!("{text} = _")))
                 .with_data("rule", Data::str("leave it out"));
-                self.report(site, diag);
+                if let Some(deleted) = deleted {
+                    diag = diag.with_edit(self.loc(deleted), "").as_warning();
+                    self.report(site, diag);
+                }
                 None
             }
             _ => {
@@ -895,6 +1019,7 @@ impl<'a> Collector<'a> {
                 definition: stmt,
                 in_scope_after: scope,
                 cycle: None,
+                block: 0,
             });
             self.set_state(name.sym, State::Taken);
             return;
@@ -932,6 +1057,7 @@ impl<'a> Collector<'a> {
             definition: stmt,
             in_scope_after: at,
             cycle: None,
+            block: 0,
         });
         self.slots.insert(
             name.sym,

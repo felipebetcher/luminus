@@ -6,7 +6,7 @@ pub mod arith;
 pub mod check;
 pub mod class;
 pub mod closed;
-pub mod components;
+pub use lus_term::components;
 pub mod conv;
 pub mod depth;
 pub mod equality;

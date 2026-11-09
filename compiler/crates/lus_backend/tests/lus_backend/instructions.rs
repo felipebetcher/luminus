@@ -22,6 +22,7 @@
 //! The rows of `bytes.lus` are planned with the types a call gives them and
 //! written into a `main` by hand, and that program is run both ways.
 
+use lus_kernel::Checked;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::process::Command;
@@ -401,9 +402,11 @@ impl Hand {
             roots,
             ..Entries::default()
         };
+        let checked = Checked::assumed(cx.signature());
         match lower_entries(
             &mut cx,
             &mut levels,
+            &checked,
             &info,
             &names,
             &global_name,

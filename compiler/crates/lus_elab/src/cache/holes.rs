@@ -114,14 +114,14 @@ struct Made {
     runs: Vec<(u8, Hash, u32)>,
     /// Each constraint it added: `from + steps <= to`.
     edges: Vec<(LevelRef, LevelRef, u32)>,
-    /// Each mark it noted: the mark, the global by its identity, the levels
-    /// of the instance, the global that wrote the mention by its identity,
+    /// Each mark it noted: the mark, the global and the former it mentions
+    /// by their identities, the levels of the instance, the global that wrote the mention by its identity,
     /// and where the mark is an inner level, the level of the body and the
     /// mark it is read at.
     #[allow(clippy::type_complexity)]
     marks: Vec<(
         LevelRef,
-        Hash,
+        (Hash, Option<Hash>),
         Vec<LevelRef>,
         Option<Hash>,
         Option<(LevelRef, LevelRef)>,
@@ -262,9 +262,13 @@ impl State {
                 Some((body, at)) => Some((r(body)?, r(at)?)),
                 None => None,
             };
+            let former = match marked.former {
+                Some(id) => Some(self.elab.things.of(Thing::TypeCon(id))?),
+                None => None,
+            };
             made.marks.push((
                 r(*mark)?,
-                self.global_identity(marked.global)?,
+                (self.global_identity(marked.global)?, former),
                 instance,
                 written_by,
                 inner_of,
@@ -304,6 +308,14 @@ impl Taken<'_> {
             LevelRef::Inner(at) => *self.inner.get(at as usize)?,
             LevelRef::Written(at) => *self.written.get(at as usize)?,
         })
+    }
+
+    /// The type former of this run with the identity `identity`.
+    fn former(&self, identity: &Hash) -> Option<lus_term::ids::TypeConId> {
+        match self.state.elab.things.find(identity)? {
+            Thing::TypeCon(id) => Some(id),
+            _ => None,
+        }
     }
 
     /// The global of this run with the identity `identity`.
@@ -359,7 +371,8 @@ fn resolvable(taken: &Taken<'_>, made: &Made, outside: &[LevelRef]) -> bool {
         .iter()
         .all(|(mark, global, instance, written_by, inner_of)| {
             fine(mark)
-                && taken.global(global).is_some()
+                && taken.global(&global.0).is_some()
+            && global.1.as_ref().is_none_or(|former| taken.former(former).is_some())
                 && instance.iter().all(fine)
                 && written_by
                     .as_ref()
@@ -597,7 +610,11 @@ impl<'r> HoleRecords<'r> for State {
             let mut notes = Notes::default();
             for (at, global, instance, written_by, inner_of) in &made.marks {
                 let marked = Marked {
-                    global: taken.global(global)?,
+                    global: taken.global(&global.0)?,
+                    former: match &global.1 {
+                        Some(identity) => Some(taken.former(identity)?),
+                        None => None,
+                    },
                     levels: instance
                         .iter()
                         .map(|level| taken.level(*level))

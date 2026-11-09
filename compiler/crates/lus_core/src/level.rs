@@ -229,9 +229,6 @@ pub struct LevelGraph {
     links: BTreeMap<LevelId, Vec<LevelId>>,
     /// The pairs in the order they were linked, to take back.
     links_log: Vec<(LevelId, LevelId)>,
-    /// Where the inner levels given a level in the statement being checked
-    /// begin in `inners_log`.
-    statement_inners: usize,
     /// The level of the graph each level of an instance the checker wrote
     /// stands at, by its place among those [`crate::eval::Cx`] named
     /// (`crate::make`), once the graph read it.
@@ -244,6 +241,23 @@ pub struct LevelGraph {
     /// steps, and whether the level is the smaller side. A scheme does not
     /// change once its statement ended, and only then is it read here.
     within_index: BTreeMap<lus_term::ids::GlobalId, std::rc::Rc<WithinIndex>>,
+    /// For each definition two marks of were linked, the paths of its
+    /// scheme from one own level to another through its inner levels, by
+    /// their places ([`LevelGraph::through_inner`]).
+    #[allow(clippy::type_complexity)]
+    paths_index: BTreeMap<
+        (lus_term::ids::GlobalId, Option<lus_term::ids::TypeConId>),
+        std::rc::Rc<Vec<(usize, usize, u32)>>,
+    >,
+}
+
+thread_local! {
+    /// DEBUG: the first level of the statement being checked.
+    pub static DEBUG_STATEMENT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// DEBUG: the levels of the contexts closed so far, and the statements
+    /// already reported.
+    pub static DEBUG_OWNED: std::cell::RefCell<(std::collections::BTreeSet<LevelId>, std::collections::BTreeSet<u32>)> =
+        std::cell::RefCell::new(Default::default());
 }
 
 /// The constraints between the own and the inner levels of a definition, by
@@ -260,6 +274,9 @@ pub struct Marked {
     pub levels: Vec<LevelId>,
     /// The global whose statement wrote the mention, once it ended.
     pub written_by: Option<lus_term::ids::GlobalId>,
+    /// The former mentioned, where the mention is of a former or of one of
+    /// its constructors: its context is the one the mark reads.
+    pub former: Option<lus_term::ids::TypeConId>,
     /// Where the mark is an inner level, the level of the body it reads and
     /// the mark of the mention it is read at.
     pub inner_of: Option<(LevelId, LevelId)>,
@@ -310,7 +327,7 @@ impl LevelGraph {
     ///
     /// # Called by
     ///
-    /// [`crate::instance::mention`], and the cache of `lus_elab` where it
+    /// [`crate::instance::mention`], and the cache of the elaborator where it
     /// takes a statement.
     pub fn add_steps(
         &mut self,
@@ -491,7 +508,11 @@ impl LevelGraph {
         let Some((scheme, global)) = crate::make::scheme_of(cx.signature(), owner) else {
             return Err(CoreError::BadId);
         };
-        let renamed = crate::instance::mention(self, scheme, global, Origin::CHECKER)?;
+        let former = match owner {
+            crate::make::Owner::Former(id) => Some(id),
+            crate::make::Owner::Global(_) => None,
+        };
+        let renamed = crate::instance::mention_of(self, scheme, (global, former), Origin::CHECKER)?;
         let nodes: Vec<LevelId> = scheme
             .levels
             .iter()
@@ -521,13 +542,14 @@ impl LevelGraph {
     pub fn note_mark(
         &mut self,
         mark: LevelId,
-        global: lus_term::ids::GlobalId,
+        (global, former): (lus_term::ids::GlobalId, Option<lus_term::ids::TypeConId>),
         levels: Vec<LevelId>,
     ) {
         self.marks.insert(
             mark,
             Marked {
                 global,
+                former,
                 levels,
                 written_by: None,
                 inner_of: None,
@@ -625,8 +647,8 @@ impl LevelGraph {
         }
     }
 
-    /// The marks noted from the level `first` on, which the statement of
-    /// `global` wrote: they are its now.
+    /// The marks noted from the level `first` on that no other block wrote,
+    /// which the block of `global` wrote: they are its now.
     ///
     /// # Cost
     ///
@@ -642,7 +664,9 @@ impl LevelGraph {
     ) -> Vec<(LevelId, Marked)> {
         let mut found = Vec::new();
         for (&mark, marked) in self.marks.range(LevelId::new(first)..) {
-            if marked.inner_of.is_none() {
+            // A mark another block wrote is that block's.
+            let other = marked.written_by.is_some_and(|writer| writer != global);
+            if marked.inner_of.is_none() && !other {
                 found.push((mark, marked.clone()));
             }
         }
@@ -654,7 +678,48 @@ impl LevelGraph {
         found
     }
 
+    /// Reads the instances the marks from the level `first` on stand for at
+    /// the levels the terms of their statement name once it ended: each
+    /// level resolved, then as `renamed` names it anew (`lang.md` 1.4). An
+    /// inner level read at one of them later reads its instance so.
+    ///
+    /// # Cost
+    ///
+    /// One [`LevelGraph::resolve`] and one lookup for each level of each
+    /// mark noted from `first` on.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::generalize::close`.
+    pub fn rename_marks(
+        &mut self,
+        cx: &crate::eval::Cx<'_>,
+        first: u32,
+        renamed: &BTreeMap<LevelId, LevelId>,
+    ) -> Result<(), CoreError> {
+        let marks: Vec<LevelId> = self.marks_from(first);
+        for mark in marks {
+            let Some(marked) = self.marks.get(&mark).cloned() else {
+                continue;
+            };
+            let mut levels = Vec::with_capacity(marked.levels.len());
+            for level in marked.levels {
+                let level = self.resolve(cx, level)?;
+                levels.push(*renamed.get(&level).unwrap_or(&level));
+            }
+            if let Some(slot) = self.marks.get_mut(&mark) {
+                slot.levels = levels;
+            }
+        }
+        Ok(())
+    }
+
     /// The marks the run wrote from the level `first` on.
+    ///
+    /// # Cost
+    ///
+    /// One range of the map of marks: logarithmic in the marks, and linear
+    /// in those it gives.
     pub fn marks_from(&self, first: u32) -> Vec<LevelId> {
         self.marks
             .range(LevelId::new(first)..)
@@ -670,9 +735,9 @@ impl LevelGraph {
     /// # Cost
     ///
     /// One lookup for each inner level made since the statement began.
-    pub fn inners_from(&self, first: u32) -> Vec<((LevelId, LevelId), LevelId)> {
+    pub fn inners_from(&self, first: u32, logged: usize) -> Vec<((LevelId, LevelId), LevelId)> {
         self.inners_log
-            .get(self.statement_inners.min(self.inners_log.len())..)
+            .get(logged.min(self.inners_log.len())..)
             .unwrap_or(&[])
             .iter()
             .filter_map(|key| self.inners.get(key).map(|&node| (*key, node)))
@@ -716,6 +781,9 @@ impl LevelGraph {
             if let Some(&theirs) = self.inners.get(&(other, body)) {
                 self.add_eq(node, theirs, origin)?;
             }
+        }
+        if !lus_term::debug_on!("LUS_NO_ACROSS") {
+            self.across_marks(cx, one, other, origin)?;
         }
         self.links.entry(one).or_default().push(other);
         self.links.entry(other).or_default().push(one);
@@ -789,11 +857,12 @@ impl LevelGraph {
             return Ok(node);
         }
         let marked = self.marks.get(&mark).cloned().ok_or(CoreError::BadId)?;
-        let scheme = cx
-            .signature()
-            .level_context(marked.global)
-            .ok_or(CoreError::BadId)?;
+        let scheme = marked_context(cx, &marked).ok_or(CoreError::BadId)?;
         let index = self.within_of(marked.global, scheme);
+        let bound = scheme
+            .within
+            .iter()
+            .fold(0u32, |sum, &(_, _, steps)| sum.saturating_add(steps));
         let node = self.fresh();
         self.inners.insert((mark, body), node);
         self.inners_log.push((mark, body));
@@ -812,6 +881,11 @@ impl LevelGraph {
                         continue;
                     }
                     let total = so_far.saturating_add(steps);
+                    // A walk longer than every step of the scheme goes up a
+                    // cycle, which the check of the scheme refuses.
+                    if total > bound {
+                        continue;
+                    }
                     let ends_here = match stands.get(&other) {
                         Some(&known) => known,
                         None => {
@@ -839,6 +913,19 @@ impl LevelGraph {
                 } else {
                     other
                 };
+                if Some(at) == self.bottom && up && steps > 0 {
+                    eprintln!(
+                        "LUSRESOLVE body={} other={} steps={} global={} levels={:?} inner={:?} within={:?} marked={:?}",
+                        body.index(),
+                        other.index(),
+                        steps,
+                        marked.global.index(),
+                        scheme.levels.iter().map(|l| l.index()).collect::<Vec<_>>(),
+                        scheme.inner.iter().map(|l| l.index()).collect::<Vec<_>>(),
+                        scheme.within.iter().map(|(a, b, k)| (a.index(), b.index(), *k)).collect::<Vec<_>>(),
+                        marked.levels.iter().map(|l| l.index()).collect::<Vec<_>>(),
+                    );
+                }
                 match up {
                     true => self.add(node, at, steps, Origin::CHECKER)?,
                     false => self.add(at, node, steps, Origin::CHECKER)?,
@@ -857,6 +944,7 @@ impl LevelGraph {
                 node,
                 Marked {
                     global: inside.global,
+                    former: inside.former,
                     levels,
                     written_by: None,
                     inner_of: Some((body, mark)),
@@ -874,6 +962,108 @@ impl LevelGraph {
             }
         }
         Ok(node)
+    }
+
+    /// What the link of the marks `one` and `other` says of the levels of
+    /// their two instances (`lang.md` 1.4): their inner levels are one, so
+    /// each path the scheme states from an own level `a` to an own level `b`
+    /// through inner levels holds from `a` at one instance to `b` at the
+    /// other. Every inner level of the mention exists, read or not, so this
+    /// holds whichever of them a rule reads later.
+    ///
+    /// # Cost
+    ///
+    /// The paths of the scheme through its inner levels, read once for each
+    /// definition; then two constraints for each.
+    fn across_marks(
+        &mut self,
+        cx: &crate::eval::Cx<'_>,
+        one: LevelId,
+        other: LevelId,
+        origin: Origin,
+    ) -> Result<(), CoreError> {
+        let (Some(mine), Some(theirs)) = (self.marks.get(&one), self.marks.get(&other)) else {
+            return Ok(());
+        };
+        if mine.global != theirs.global || mine.former != theirs.former {
+            return Ok(());
+        }
+        let mine_former = mine.former;
+        let (global, mine, theirs) = (mine.global, mine.clone(), theirs.levels.clone());
+        let Some(scheme) = marked_context(cx, &mine) else {
+            return Ok(());
+        };
+        let mine = mine.levels;
+        let key = (global, mine_former);
+        let paths = self.through_inner(key, scheme);
+        for &(from, to, steps) in paths.iter() {
+            let (Some(&a1), Some(&b1), Some(&a2), Some(&b2)) =
+                (mine.get(from), mine.get(to), theirs.get(from), theirs.get(to))
+            else {
+                continue;
+            };
+            let (a1, b1) = (self.resolve(cx, a1)?, self.resolve(cx, b1)?);
+            let (a2, b2) = (self.resolve(cx, a2)?, self.resolve(cx, b2)?);
+            self.add(a1, b2, steps, origin)?;
+            self.add(a2, b1, steps, origin)?;
+        }
+        Ok(())
+    }
+
+    /// The longest paths the scheme of `global` states from one own level
+    /// to another through at least one inner level, by the places of the
+    /// two own levels.
+    fn through_inner(
+        &mut self,
+        (global, former): (lus_term::ids::GlobalId, Option<lus_term::ids::TypeConId>),
+        scheme: &lus_term::level::LevelContext,
+    ) -> std::rc::Rc<Vec<(usize, usize, u32)>> {
+        if let Some(found) = self.paths_index.get(&(global, former)) {
+            return std::rc::Rc::clone(found);
+        }
+        let index = self.within_of(global, scheme);
+        let inner = |level: LevelId| scheme.inner.binary_search(&level).is_ok();
+        let bound = scheme
+            .within
+            .iter()
+            .fold(0u32, |sum, &(_, _, steps)| sum.saturating_add(steps));
+        let mut paths = Vec::new();
+        for (from_place, &from) in scheme.levels.iter().enumerate() {
+            // The longest way up from `from` to each inner level, then on to
+            // each own level.
+            let mut best: BTreeMap<LevelId, u32> = BTreeMap::new();
+            let mut todo: Vec<(LevelId, u32)> = Vec::new();
+            for &(to, steps, below) in index.get(&from).map(Vec::as_slice).unwrap_or(&[]) {
+                if below && inner(to) && best.get(&to).is_none_or(|&was| was < steps) {
+                    best.insert(to, steps);
+                    todo.push((to, steps));
+                }
+            }
+            let mut ends: BTreeMap<usize, u32> = BTreeMap::new();
+            while let Some((at, so_far)) = todo.pop() {
+                for &(to, steps, below) in index.get(&at).map(Vec::as_slice).unwrap_or(&[]) {
+                    if !below {
+                        continue;
+                    }
+                    let total = so_far.saturating_add(steps);
+                    if total > bound {
+                        continue;
+                    }
+                    if inner(to) {
+                        if best.get(&to).is_none_or(|&was| was < total) {
+                            best.insert(to, total);
+                            todo.push((to, total));
+                        }
+                    } else if let Ok(place) = scheme.levels.binary_search(&to) {
+                        raise_place(&mut ends, place, total);
+                    }
+                }
+            }
+            paths.extend(ends.into_iter().map(|(to, steps)| (from_place, to, steps)));
+        }
+        let paths = std::rc::Rc::new(paths);
+        self.paths_index.insert((global, former), std::rc::Rc::clone(&paths));
+        paths
     }
 
     /// The path of the inner level `body` read at `mark`, a mark of the
@@ -918,10 +1108,7 @@ impl LevelGraph {
                 Some((inner_mark, outer)) => {
                     path.push(inner_mark);
                     let around = self.marks.get(&outer).cloned().ok_or(CoreError::BadId)?;
-                    let scheme = cx
-                        .signature()
-                        .level_context(around.global)
-                        .ok_or(CoreError::BadId)?;
+                    let scheme = marked_context(cx, &around).ok_or(CoreError::BadId)?;
                     if let Some(stands) = alias_in(scheme, &path) {
                         return Ok(Some(cx.inner_level(stands, outer)));
                     }
@@ -964,6 +1151,12 @@ impl LevelGraph {
         index
     }
 
+    /// How many inner levels the graph made so far: where
+    /// [`LevelGraph::inners_from`] reads from for a block that begins now.
+    pub fn inners_count(&self) -> usize {
+        self.inners_log.len()
+    }
+
     /// Begins a statement: a level [`LevelGraph::above`] made before now is
     /// not given again.
     ///
@@ -972,7 +1165,7 @@ impl LevelGraph {
     /// `lus_elab::top::attempts_short`.
     pub fn begin_statement(&mut self) {
         self.statement = self.level_count();
-        self.statement_inners = self.inners_log.len();
+        DEBUG_STATEMENT.with(|at| at.set(self.statement));
     }
 
     /// The lowest level (`lang.md` 1.4): every level is at least it. It is
@@ -1233,6 +1426,28 @@ impl LevelGraph {
         if !self.holds(a) || !self.holds(b) {
             return Err(CoreError::BadId);
         }
+        if steps > 0 && Some(b) == self.bottom && lus_term::debug_on!("LUS_LEVEL_TRACE") {
+            eprintln!("LUSINTOBOTTOM {} {}", a.index(), std::backtrace::Backtrace::force_capture());
+        }
+        DEBUG_OWNED.with(|owned| {
+            let owned = owned.borrow();
+            if owned.0.is_empty() {
+                return;
+            }
+            let start = self.statement;
+            let foreign = |x: LevelId, y: LevelId| owned.0.contains(&x) && y.index() >= start;
+            if (foreign(a, b) || foreign(b, a)) && !owned.1.contains(&start) {
+                eprintln!(
+                    "LUSCHECKERFOREIGN {} {} {} {}",
+                    start,
+                    a.index(),
+                    b.index(),
+                    std::backtrace::Backtrace::force_capture()
+                );
+                drop(owned);
+                DEBUG_OWNED.with(|owned| owned.borrow_mut().1.insert(start));
+            }
+        });
         if !self.edge_set.insert((a, b, steps)) {
             return Ok(());
         }
@@ -1404,8 +1619,40 @@ fn read_at(
             let at = read_at(cx, scheme, own, mark, at, rec.saturating_add(1))?;
             Ok(cx.inner_level(body, at))
         }
-        None => Ok(level),
+        None => {
+            DEBUG_OWNED.with(|owned| {
+                if owned.borrow().0.contains(&level) {
+                    eprintln!(
+                        "LUSREADAT level={} mark={} own={:?} levels={:?} inner={:?}",
+                        level.index(),
+                        mark.index(),
+                        own.iter().map(|l| l.index()).collect::<Vec<_>>(),
+                        scheme.levels.iter().map(|l| l.index()).collect::<Vec<_>>(),
+                        scheme.inner.iter().map(|l| l.index()).collect::<Vec<_>>()
+                    );
+                }
+            });
+            Ok(level)
+        }
     }
+}
+
+/// The context a mark reads: its former's where it marks a mention of a
+/// former, its global's otherwise.
+fn marked_context<'a>(
+    cx: &'a crate::eval::Cx<'_>,
+    marked: &Marked,
+) -> Option<&'a lus_term::level::LevelContext> {
+    match marked.former {
+        Some(former) => cx.signature().former_context(former),
+        None => cx.signature().level_context(marked.global),
+    }
+}
+
+/// Puts `place` in `map` with at least `steps`.
+fn raise_place(map: &mut BTreeMap<usize, u32>, place: usize, steps: u32) {
+    let slot = map.entry(place).or_insert(steps);
+    *slot = (*slot).max(steps);
 }
 
 /// Puts `level` in `map` with at least `steps`.

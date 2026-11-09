@@ -25,7 +25,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use lus_core::check::action::fill_actions;
 use lus_core::check::ends::{fill_code_only, fill_may_not_end};
-use lus_core::check::{CheckCode, CheckError, Datum, erased, nosize, positivity, recursion};
+use lus_core::check::{CheckCode, CheckError, Datum, erased, held, nosize, positivity, recursion};
 use lus_core::components::components;
 use lus_core::eval::Cx;
 use lus_core::level::LevelGraph;
@@ -33,6 +33,7 @@ use lus_core::value::Value;
 use lus_diag::codes::{self, Code};
 use lus_diag::diagnostic::{Data, Diagnostic, sort};
 use lus_diag::span::Loc;
+use lus_kernel::{Blame, Refusal};
 use lus_term::children::children;
 use lus_term::error::CoreError;
 use lus_term::ids::{GlobalId, IdSet, Lvl, Mark, Name, Origin, TelescopeId, TermId, TypeConId};
@@ -44,11 +45,84 @@ use crate::error::core_error;
 use crate::items::ItemRef;
 use crate::top::{Declared, Elaboration};
 
-/// Runs every pass over the core on what the elaborator built, and gives the
-/// errors in the order a run reports them. What the passes inferred stays in
+/// Runs every pass over the core on what the elaborator built, then the
+/// kernel over the whole run, and gives the errors in the order a run
+/// reports them. Of the kernel only the refusals of rules are kept, the
+/// errors of the program it alone checks: a library a test builds need not
+/// be one the backend lays out, and whether the kernel accepts what the
+/// checker wrote is the command's to say. What the passes inferred stays in
 /// the run, where the dump reads it.
 pub fn run<'r>(run: &mut Elaboration<'_, 'r>) -> Vec<Diagnostic> {
-    finish(run, Passed::default())
+    let findings = finish(run, Passed::default());
+    let clean = run.ctx().session().diagnostics().is_empty()
+        && run.diagnostics().is_empty()
+        && findings.is_empty();
+    let refusals = match clean {
+        true => crate::kernel::check(run)
+            .err()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|refusal| matches!(refusal.why.blame(), Blame::Rule(_)))
+            .collect(),
+        false => crate::kernel::check_with_errors(run, &findings.items()),
+    };
+    let name = |global: GlobalId| {
+        let ctx = run.ctx();
+        ctx.cx()
+            .signature()
+            .global(global)
+            .map_or_else(|| "_".to_string(), |decl| ctx.text_of(decl.name))
+    };
+    let names: Vec<String> = (0..run.ctx().cx().signature().global_count())
+        .map(|at| name(GlobalId::new(at)))
+        .collect();
+    let global_name = |global: GlobalId| {
+        names
+            .get(global.index() as usize)
+            .cloned()
+            .unwrap_or_else(|| "_".to_string())
+    };
+    report(run, findings, refusals, &global_name)
+}
+
+/// What the passes refused over a run, not reported yet: the kernel's
+/// refusals join it, and one definition reports one error of either.
+#[derive(Debug)]
+pub struct Findings {
+    found: Vec<Found>,
+}
+
+impl Findings {
+    /// Whether the passes found nothing, warnings included.
+    pub fn is_empty(&self) -> bool {
+        self.found.is_empty()
+    }
+
+    /// Whether the passes found an error: a warning fails nothing
+    /// (`lang.md` section 8).
+    pub fn fails(&self) -> bool {
+        self.found.iter().any(|one| !one.is_warning())
+    }
+
+    /// The definitions the passes refused with an error.
+    ///
+    /// # Cost
+    ///
+    /// Linear in what was found.
+    pub fn items(&self) -> BTreeSet<ItemRef> {
+        self.found
+            .iter()
+            .filter(|one| !one.is_warning())
+            .filter_map(|one| one.item)
+            .collect()
+    }
+}
+
+impl Found {
+    /// Whether this is a warning: a mark missing, a spelling (`lang.md` 1.2).
+    fn is_warning(&self) -> bool {
+        matches!(&self.what, Refused::Check(error) if error.code == CheckCode::MarkMissing)
+    }
 }
 
 /// What the passes found in the parts of the run they ran over so far.
@@ -96,15 +170,57 @@ pub fn part<'r>(
     piece(run, passed, part)
 }
 
-/// Runs the passes over the modules left, and gives every error they found
-/// in the order a run reports them.
-pub fn finish<'r>(run: &mut Elaboration<'_, 'r>, passed: Passed) -> Vec<Diagnostic> {
+/// Runs the passes over the modules left, and gives what they refused, to be
+/// reported with the kernel's refusals by [`report`].
+pub fn finish<'r>(run: &mut Elaboration<'_, 'r>, passed: Passed) -> Findings {
     let mut passed = passed;
     let declared: Vec<Declared> = run.declared().to_vec();
     for module in &declared {
         let _ = piece(run, &mut passed, module);
     }
-    reported(run, passed.found)
+    Findings {
+        found: passed.found,
+    }
+}
+
+/// Every error the passes and the kernel found, in the order a run reports
+/// them, one for each definition (`lang.md` section 8). A refusal of a rule
+/// the kernel alone checks is the writer's error under that rule's code; a
+/// refusal of what the checker wrote is LUS7001, and a limit LUS9002
+/// (`crate::kernel`). `global_name` names a global in LUS7001.
+///
+/// # Cost
+///
+/// Places each refusal, then as [`reported`].
+pub fn report<'r>(
+    run: &mut Elaboration<'_, 'r>,
+    findings: Findings,
+    refusals: Vec<Refusal>,
+    global_name: &dyn Fn(GlobalId) -> String,
+) -> Vec<Diagnostic> {
+    let mut found = findings.found;
+    for refusal in refusals {
+        let ctx = run.ctx();
+        let whose = crate::kernel::item_of(run, refusal.global);
+        let (item, at) = match refusal.origin.is_checker() {
+            true => (whose, crate::kernel::definition_loc(run, refusal.global)),
+            false => placed(ctx, refusal.origin, whose, ctx.loc(refusal.origin)),
+        };
+        let what = match refusal.why.blame() {
+            Blame::Rule(code) => {
+                let error = match refusal.error {
+                    Some(error) => *error,
+                    None => CheckError::new(refusal.origin, code),
+                };
+                Refused::Check(why_erased(run, error))
+            }
+            Blame::Checker | Blame::Limit => {
+                Refused::Kernel(Box::new(crate::kernel::fault(run, global_name, &refusal)))
+            }
+        };
+        found.push(Found { item, at, what });
+    }
+    reported(run, found)
 }
 
 /// Whether a definition of `part` waits for its body: a forward declaration
@@ -145,6 +261,7 @@ fn piece<'r>(
 
 /// One thing a pass refused, with the definition it belongs to and the place
 /// it stands at.
+#[derive(Debug)]
 struct Found {
     /// The definition, when there is one. One definition reports one error,
     /// so this is the key that picks it.
@@ -155,13 +272,49 @@ struct Found {
     what: Refused,
 }
 
-/// What a pass gave back: an error of the program, or a fault of the compiler.
+/// LUS4002 also names why the definition it uses is erased (`lang.md`
+/// section 8): its type, or the declaration of a size it handles. Any other
+/// error is as it was.
+fn why_erased<'r>(run: &mut Elaboration<'_, 'r>, error: CheckError) -> CheckError {
+    if error.code != CheckCode::ErasedDefinitionAtRuntime {
+        return error;
+    }
+    let Some(id) = error.data.iter().find_map(|(_, datum)| match datum {
+        Datum::Global(id) => Some(*id),
+        _ => None,
+    }) else {
+        return error;
+    };
+    let no_size = |cx: &mut Cx<'r>,
+                   levels: &mut LevelGraph,
+                   depth: Lvl,
+                   value: &Value<'r>,
+                   known: &[Value<'r>]| {
+        nosize::no_size(cx, levels, depth, value, &[], known).map(|answer| answer.reason().cloned())
+    };
+    let (ctx, info) = run.checking();
+    let (cx, levels) = ctx.core_mut();
+    let mark = levels.mark();
+    let cause = erased::why_erased(cx, levels, info, id, &no_size);
+    levels.rewind(mark);
+    match cause {
+        Ok(Some((at, what))) => error.at(at, what),
+        _ => error,
+    }
+}
+
+/// What a pass or the kernel gave back: an error of the program, or a fault
+/// of the compiler.
+#[derive(Debug)]
 enum Refused {
     /// An error of `lang.md` section 8, phases 4 and 5.
     Check(CheckError),
     /// The core found its own data wrong while a pass read it. It is a defect
     /// of the compiler, reported at the definition and never a crash.
     Fault(CoreError),
+    /// The kernel refused what the checker wrote, or reached a limit: LUS7001
+    /// or LUS9002, made already.
+    Kernel(Box<Diagnostic>),
 }
 
 /// Where one error of a pass stands and which definition it belongs to.
@@ -216,6 +369,15 @@ fn types_of<'r>(run: &mut Elaboration<'_, 'r>, module: &Declared, found: &mut Ve
             let (ctx, info) = run.checking();
             positivity::check(ctx.cx(), &group, info)
                 .and_then(|errors| fill_code_only(ctx.cx(), &group, info).map(|()| errors))
+                .and_then(|mut errors| {
+                    // The loops a declaration writes end as those of a body
+                    // do (`lang.md` 2.8).
+                    let (cx, levels) = ctx.core_mut();
+                    for id in &group {
+                        errors.extend(recursion::check_former(cx, levels, info, *id)?);
+                    }
+                    Ok(errors)
+                })
         };
         match outcome {
             Ok(errors) => push(run, errors, None, at, found),
@@ -265,20 +427,10 @@ fn passes_of<'r>(run: &mut Elaboration<'_, 'r>, group: &[GlobalId], found: &mut 
     // Each group is counted apart, as each definition was.
     run.ctx().limit_work();
     let recursive = {
-        let (ctx, _) = run.checking();
+        let (ctx, info) = run.checking();
         let (cx, levels) = ctx.core_mut();
-        recursion::check_globals(cx, levels, group)
+        recursion::check_globals(cx, levels, info, group)
     };
-    // A cycle whose instances grow has no last one: the walk of the orders
-    // of a later definition does not enter it (`lang.md` 2.15).
-    if let Ok(errors) = &recursive
-        && errors
-            .iter()
-            .any(|error| error.code == CheckCode::GrowsAlongACycle)
-    {
-        let (_, _, orders) = run.ordering();
-        orders.grown(group);
-    }
     match recursive {
         Ok(errors) => push(run, errors, member, at, found),
         Err(error) => found.push(Found {
@@ -286,6 +438,30 @@ fn passes_of<'r>(run: &mut Elaboration<'_, 'r>, group: &[GlobalId], found: &mut 
             at,
             what: Refused::Fault(error),
         }),
+    }
+    // What the optimizer may be told of the binders of each function
+    // (`lang.md` 5).
+    {
+        let (ctx, info) = run.checking();
+        let cx = ctx.cx();
+        crate::alias::fill_alias(cx.store(), cx.signature(), info, group);
+    }
+    // The table of the parameters a definition that calls itself and gives
+    // a type uses positively, which positivity reads at its calls
+    // (`lang.md` 2.4).
+    {
+        let calls_itself = group.len() > 1
+            || global_edges(run.ctx(), group)
+                .first()
+                .is_some_and(|edges| !edges.is_empty());
+        let (ctx, info) = run.checking();
+        if let Err(error) = positivity::fill_polarity(ctx.cx(), info, group, calls_itself) {
+            found.push(Found {
+                item: member,
+                at,
+                what: Refused::Fault(error),
+            });
+        }
     }
     {
         let (ctx, info) = run.checking();
@@ -303,8 +479,8 @@ fn passes_of<'r>(run: &mut Elaboration<'_, 'r>, group: &[GlobalId], found: &mut 
     // cycle is asked as a whole: one member is an action by what another
     // runs.
     {
-        let (ctx, _) = run.checking();
-        if let Err(error) = fill_actions(ctx.cx_mut(), group) {
+        let (ctx, info) = run.checking();
+        if let Err(error) = fill_actions(ctx.cx_mut(), info, group) {
             found.push(Found {
                 item: member,
                 at,
@@ -323,11 +499,32 @@ fn passes_of<'r>(run: &mut Elaboration<'_, 'r>, group: &[GlobalId], found: &mut 
         nosize::no_size(cx, levels, depth, value, &[], known).map(|answer| answer.reason().cloned())
     };
     let counted = {
-        let (ctx, info, orders) = run.ordering();
+        let (ctx, info) = run.checking();
         let (cx, levels) = ctx.core_mut();
-        erased::check_group(cx, levels, info, orders, group, &no_size)
+        erased::check_group(cx, levels, info, group, &no_size)
     };
     match counted {
+        Ok(errors) => {
+            for (id, errors) in errors {
+                let whose = run.ctx().item_of_global(id);
+                let here = item_loc(run.ctx(), whose);
+                push(run, errors, whose, here, found);
+            }
+        }
+        Err(error) => found.push(Found {
+            item: member,
+            at,
+            what: Refused::Fault(error),
+        }),
+    }
+    // What each member reads or matches on that an instance erases, by
+    // its `Type` binders, and the calls that erase it (`lang.md` 5,
+    // LUS6008). The kinds of the group are known by now.
+    let held = {
+        let (ctx, info) = run.checking();
+        held::fill_held(ctx.cx_mut(), info, group)
+    };
+    match held {
         Ok(errors) => {
             for (id, errors) in errors {
                 let whose = run.ctx().item_of_global(id);
@@ -399,7 +596,7 @@ fn type_loc<'r>(ctx: &Ctx<'_, 'r>, id: Option<TypeConId>) -> Loc {
 // ---- what mentions what ------------------------------------------------------
 
 /// For each global of the module, the globals of the module its body mentions.
-fn global_edges<'r>(ctx: &Ctx<'_, 'r>, ids: &[GlobalId]) -> Vec<Vec<usize>> {
+pub(crate) fn global_edges<'r>(ctx: &Ctx<'_, 'r>, ids: &[GlobalId]) -> Vec<Vec<usize>> {
     let places: BTreeMap<u32, usize> = ids
         .iter()
         .enumerate()
@@ -548,7 +745,9 @@ fn reported<'r>(run: &mut Elaboration<'_, 'r>, found: Vec<Found>) -> Vec<Diagnos
         if one.item.is_some_and(|item| run.failed(item)) {
             continue;
         }
-        let Some(item) = one.item else {
+        // A warning is beside the one error of its definition, not in
+        // place of it.
+        let Some(item) = one.item.filter(|_| !one.is_warning()) else {
             kept.push(one);
             continue;
         };
@@ -583,12 +782,15 @@ fn reported<'r>(run: &mut Elaboration<'_, 'r>, found: Vec<Found>) -> Vec<Diagnos
                     .any(|plain| crate::machine::same_machine(run.ctx(), item, *plain))
         })
     });
+    // A warning with no edit is not reported (`lang.md` 8).
     let mut diags: Vec<Diagnostic> = kept
         .into_iter()
         .map(|one| match one.what {
             Refused::Check(error) => diagnostic(run.ctx_mut(), &error, one.at),
             Refused::Fault(error) => core_error(&error, one.at),
+            Refused::Kernel(made) => *made,
         })
+        .filter(|made| made.is_error() || !made.edits.is_empty())
         .collect();
     sort(&mut diags, &run.ctx().session().file_order());
     diags
@@ -613,6 +815,7 @@ fn order(one: &Found) -> (u32, u32, u16) {
     let code = match &one.what {
         Refused::Check(error) => error.code.number(),
         Refused::Fault(_) => codes::INTERNAL_ERROR.0,
+        Refused::Kernel(made) => made.code.0,
     };
     (one.at.span.start, one.at.span.end, code)
 }
@@ -669,8 +872,8 @@ fn furthest<'r>(ctx: &Ctx<'_, 'r>, term: TermId, at: Loc) -> u32 {
 /// row of `lang.md` section 8 says it shows, and every other place it points
 /// at.
 fn diagnostic<'r>(ctx: &mut Ctx<'_, 'r>, error: &CheckError, loc: Loc) -> Diagnostic {
-    let mut made = Diagnostic::new(code_of(error.code), loc, message(ctx, error));
     let names = names_around(ctx, error);
+    let mut made = Diagnostic::new(code_of(error.code), loc, message(ctx, error, &names));
     // A future used no time is a call of an async function that ran
     // nothing: the error says what to do with it (`lang.md` 2.5).
     let future = error.data.iter().any(|(key, _)| *key == "future");
@@ -697,10 +900,12 @@ fn diagnostic<'r>(ctx: &mut Ctx<'_, 'r>, error: &CheckError, loc: Loc) -> Diagno
     for note in &error.notes {
         made = made.with_note(loc, (*note).to_string());
     }
-    // A mark missing is one of two spellings: `ghost function` whose result
-    // erases it already loses the `ghost`, and a binder of a `ghost function`
-    // used once takes one (`lang.md` 1.2).
+    // A mark missing is one of two spellings, a warning: `ghost function`
+    // whose result erases it already loses the `ghost`, and a binder of a
+    // `ghost function` used once takes one, as it is held anyway (`lang.md`
+    // 1.2).
     if error.code == CheckCode::MarkMissing {
+        made = made.as_warning();
         let source = ctx.session().sources.text(loc.file);
         let at = loc.span.start as usize;
         let binder = error.data.iter().any(|(key, _)| *key == "binder");
@@ -784,6 +989,7 @@ fn code_of(code: CheckCode) -> Code {
         CheckCode::NotStrictlyPositive => codes::TYPE_NOT_STRICTLY_POSITIVE,
         CheckCode::HandlesAValueWithASize => codes::ZERO_FUNCTION_HANDLES_A_VALUE_WITH_A_SIZE,
         CheckCode::GrowsAlongACycle => codes::INSTANCE_GROWS_ALONG_A_CYCLE,
+        CheckCode::ErasedAtInstance => codes::ERASED_AT_AN_INSTANCE,
     }
 }
 
@@ -793,13 +999,13 @@ fn code_of(code: CheckCode) -> Code {
 /// LUS4021 says what is called, and LUS2018 of a pass which binder of a
 /// `ghost function` is used once. The other rows say the whole of it already, so
 /// their data and their notes are all there is to add.
-fn message<'r>(ctx: &Ctx<'_, 'r>, error: &CheckError) -> String {
+fn message<'r>(ctx: &Ctx<'_, 'r>, error: &CheckError, names: &[Name]) -> String {
     let value = |key: &str| {
         error
             .data
             .iter()
             .find(|(found, _)| *found == key)
-            .map(|(_, datum)| shown_plainly(ctx, datum))
+            .map(|(_, datum)| shown_plainly(ctx, datum, names))
     };
     if error.code == CheckCode::HandlesAValueWithASize {
         let why = value("reason").unwrap_or_default();
@@ -829,6 +1035,19 @@ fn message<'r>(ctx: &Ctx<'_, 'r>, error: &CheckError) -> String {
                 "this call gives `{binder}` of `{callee}` an argument that grows from `{from}` of `{caller}`, and the calls of the cycle give `{binder}` of `{callee}` back to `{from}` of `{caller}`: each turn would ask for a new instance"
             )
         };
+    }
+    // The callee, the type of class `ghost` the call gives and the binder it
+    // gives it to; the related place is the read (`lang.md` 5).
+    if error.code == CheckCode::ErasedAtInstance {
+        let callee = value("definition").unwrap_or_default();
+        let binder = value("binder").unwrap_or_else(|| "_".to_string());
+        let used = match error.related.first() {
+            Some((_, "the match")) => "matches on",
+            _ => "reads",
+        };
+        return format!(
+            "this call of `{callee}` erases what it {used}: give `{binder}` the class `free` or `linear`, or match on a type with a tag"
+        );
     }
     // The call is named by what it calls, and the note says where it stands
     // (rule 6 of `lang.md` 1.3).
@@ -963,7 +1182,7 @@ fn is_written_name<'r>(ctx: &Ctx<'_, 'r>, name: Name) -> bool {
 fn shown<'r>(ctx: &mut Ctx<'_, 'r>, datum: &Datum, names: &[Name]) -> String {
     match datum {
         Datum::Term(term) => ctx.print_with(*term, names, Ctx::message()),
-        other => shown_plainly(ctx, other),
+        other => shown_plainly(ctx, other, names),
     }
 }
 
@@ -986,7 +1205,7 @@ fn names_around<'r>(ctx: &Ctx<'_, 'r>, error: &CheckError) -> Vec<Name> {
         .data
         .iter()
         .filter_map(|(_, datum)| match datum {
-            Datum::Term(term) => Some(*term),
+            Datum::Term(term) | Datum::Local(term, _) => Some(*term),
             _ => None,
         })
         .collect();
@@ -1221,8 +1440,9 @@ fn field_names<'r>(ctx: &Ctx<'_, 'r>, branch: &BranchData) -> Vec<Name> {
         .collect()
 }
 
-/// The same for everything but a term, which needs the printer.
-fn shown_plainly<'r>(ctx: &Ctx<'_, 'r>, datum: &Datum) -> String {
+/// The same for everything but a term, which needs the printer. A local is
+/// named by `names`, the names in scope where the error stands.
+fn shown_plainly<'r>(ctx: &Ctx<'_, 'r>, datum: &Datum, names: &[Name]) -> String {
     match datum {
         Datum::Text(words) => (*words).to_string(),
         Datum::Count(count) => count.to_string(),
@@ -1242,6 +1462,10 @@ fn shown_plainly<'r>(ctx: &Ctx<'_, 'r>, datum: &Datum) -> String {
             None => String::new(),
         },
         Datum::Term(_) => String::new(),
+        Datum::Local(_, level) => names
+            .get(*level as usize)
+            .map(|name| ctx.text_of(*name))
+            .unwrap_or_default(),
         Datum::Size(reason) => {
             crate::holes::why_it_has_a_size(ctx.cx(), &|name| ctx.text_of(name), reason)
         }

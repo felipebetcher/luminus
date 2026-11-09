@@ -240,10 +240,9 @@ pub fn zonk_telescope_at<'r>(
     let mut level = depth;
     for binder in &written {
         let ty = zonk_at(cx, level, binder.ty, rec)?;
-        let default = match binder.default {
-            Some(default) => Some(zonk_at(cx, level, default, rec)?),
-            None => None,
-        };
+        let default = binder
+            .default
+            .map(|default| zonk_at(cx, level, default, rec))?;
         changed |= ty != binder.ty || default != binder.default;
         binders.push(Binder {
             ty,
@@ -642,6 +641,7 @@ fn unsolved_in_telescope<'r>(cx: &Cx<'r>, id: TelescopeId, rec: u32) -> Option<M
         unsolved_in_term(cx, binder.ty, rec).or_else(|| {
             binder
                 .default
+                .given()
                 .and_then(|default| unsolved_in_term(cx, default, rec))
         })
     })
@@ -675,7 +675,7 @@ fn unsolved_in_value<'r>(cx: &Cx<'r>, value: &Value<'r>, rec: u32) -> Option<Met
                 Head::Bound(_, env) => unsolved_in_env(cx, env, next),
                 // The goal is a term of this store, and `zonk` goes into it,
                 // so what is left open there is left open here.
-                Head::Decided(id) => cx.store().decided(*id).and_then(|data| {
+                Head::Decided(id, _) => cx.store().decided(*id).and_then(|data| {
                     unsolved_in_term(cx, data.goal, next)
                         .or_else(|| unsolved_in_terms(cx, cx.store().terms(data.hypotheses), next))
                 }),

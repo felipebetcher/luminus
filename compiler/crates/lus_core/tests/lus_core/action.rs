@@ -13,7 +13,6 @@
 use lus_core::check::action::{action_by_type, binds_a_new_value, call_in_erased, fill_actions};
 use lus_core::check::erased::{NoSize, check_group};
 use lus_core::check::nosize::SizeReason;
-use lus_core::check::order::Orders;
 use lus_core::check::typing::{Locals, type_of};
 use lus_core::check::{CheckCode, CheckError, Datum};
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
@@ -25,7 +24,7 @@ use lus_core::testing::Tokens;
 use lus_core::value::{Env, Head, Value};
 use lus_term::check::{CheckInfo, Kind};
 use lus_term::error::CoreError;
-use lus_term::ids::{CtorId, GlobalId, Ix, Lvl, Mark, Origin, TermId};
+use lus_term::ids::{CtorId, GlobalId, Ix, Lvl, Origin, TermId};
 use lus_term::integer::{IntegerType, Operation};
 use lus_term::library::{Found, Known};
 use lus_term::term::{Binder, FixKind, PiClass, SortClass, Term, Unfold, Written};
@@ -193,12 +192,11 @@ impl World {
         let mut errors = Vec::new();
         let no_size: &NoSize<'_, 'r> = &|_, _, _, _, _| Ok(None::<SizeReason>);
         for group in groups {
-            ok(fill_actions(&mut cx, group));
+            ok(fill_actions(&mut cx, &mut info, group));
             errors.extend(ok(check_group(
                 &mut cx,
                 &mut levels,
                 &mut info,
-                &mut Orders::default(),
                 group,
                 no_size,
             )));
@@ -574,8 +572,9 @@ fn a_cycle_that_reaches_an_action_is_made_of_actions() {
     groups.push(vec![ping, pong]);
     groups.push(vec![quiet]);
     let mut cx = w.t.b.take_cx(&region);
+    let mut info = CheckInfo::default();
     for group in &groups {
-        ok(fill_actions(&mut cx, group));
+        ok(fill_actions(&mut cx, &mut info, group));
     }
     assert!(cx.signature().is_action(ping));
     assert!(cx.signature().is_action(pong));
@@ -1104,68 +1103,6 @@ fn with_a_heap(
     (w.check(region), subject)
 }
 
-/// A call of an action in a type is refused: the type of a binder is an
-/// erased position, and no code runs there.
-#[test]
-fn a_call_of_an_action_in_a_type_is_refused() {
-    let region = Region::new();
-    let (checked, subject) = with_a_heap(&region, |w| {
-        // w: Wrap(spend(heap)) = 0; spend(heap). The pass compares no
-        // type, so any value stands for one of that type.
-        let heap = w.t.b.var(1);
-        let spent = w.call_at(7, w.t.spend, &[heap]);
-        let ty = w.wrap_of(spent);
-        let value = w.t.b.u64_lit(0);
-        let held = w.t.b.var(2);
-        let rest = w.t.call(w.t.spend, &[held]);
-        w.t.b.let_in("w", ty, value, rest)
-    });
-    let spend = checked.w.t.spend;
-    not_in_code(checked.only(subject), 7, Some(spend));
-}
-
-/// A call of an action in a binding written `ghost` is refused: the binding is
-/// an erased position.
-#[test]
-fn a_call_of_an_action_in_a_binding_held_at_zero_is_refused() {
-    let region = Region::new();
-    let (checked, subject) = with_a_heap(&region, |w| {
-        // n: ghost u64 = spend(heap); spend(heap)
-        let heap = w.t.b.var(1);
-        let value = w.call_at(7, w.t.spend, &[heap]);
-        let heap = w.t.b.var(2);
-        let rest = w.t.call(w.t.spend, &[heap]);
-        let num = w.t.u64_ty;
-        w.t.b.let_written(Written::Ghost, "n", num, value, rest)
-    });
-    let spend = checked.w.t.spend;
-    not_in_code(checked.only(subject), 7, Some(spend));
-}
-
-/// An argument for a binder held at `ghost` is an erased position too.
-#[test]
-fn a_call_of_an_action_as_an_erased_argument_is_refused() {
-    let region = Region::new();
-    let (checked, subject) = with_a_heap(&region, |w| {
-        // extern ignore: function (n: ghost u64, x: u64) -> u64;
-        // m = spend(heap); ignore(spend(heap), m)
-        let n = w.t.b.written(Written::Ghost, "n", w.t.u64_ty);
-        let x = w.t.b.written(Written::None, "x", w.t.u64_ty);
-        let ty = w.t.b.pi(&[n, x], w.t.u64_ty);
-        let ignore = w.t.b.declare("ignore", ty);
-        let heap = w.t.b.var(1);
-        let value = w.t.call(w.t.spend, &[heap]);
-        let heap = w.t.b.var(2);
-        let erased = w.call_at(7, w.t.spend, &[heap]);
-        let bound = w.t.b.var(0);
-        let rest = w.t.call(ignore, &[erased, bound]);
-        let num = w.t.u64_ty;
-        w.t.b.let_in("m", num, value, rest)
-    });
-    let spend = checked.w.t.spend;
-    not_in_code(checked.only(subject), 7, Some(spend));
-}
-
 /// A binding with no mark whose value is a call that is no term is a call in
 /// code, whatever the class of what it gives: `pinned = freeze(heap);` uses
 /// the token once, and `pinned` is a fact held at `ghost`.
@@ -1181,54 +1118,6 @@ fn a_binding_of_a_call_that_gives_a_fact_is_a_call_in_code() {
         w.t.b.let_in("pinned", fact, value, rest)
     });
     assert!(checked.errors_of(subject).is_empty());
-    // The binding is erased: only its result is held, at the class of its
-    // type.
-    assert_eq!(checked.info.let_marks.last(), Some(&Mark::Erased));
-}
-
-/// The call is counted: the token it takes is taken. Used again after it,
-/// the token is used twice.
-#[test]
-fn a_binding_of_a_call_that_gives_a_fact_takes_its_token() {
-    let region = Region::new();
-    let (checked, subject) = with_a_heap(&region, |w| {
-        // pinned = freeze(heap); spend(heap)
-        let heap = w.t.b.add_at(Term::Var(Ix(1)), Origin(5));
-        let value = w.t.call(w.freeze, &[heap]);
-        let heap = w.t.b.add_at(Term::Var(Ix(2)), Origin(6));
-        let rest = w.t.call(w.t.spend, &[heap]);
-        let fact = w.t.fact_ty;
-        w.t.b.let_in("pinned", fact, value, rest)
-    });
-    let error = checked.only(subject);
-    assert_eq!(error.code, CheckCode::Usage);
-    assert_eq!(error.origin, Origin(6));
-    assert!(error.data.contains(&("mark", Datum::Mark(Mark::Tracked))));
-    assert!(
-        error
-            .data
-            .contains(&("count", Datum::Text("more than once")))
-    );
-    assert_eq!(error.related, vec![(Origin(5), "first use")]);
-}
-
-/// The same call under a written `ghost` is refused: there the binding is an
-/// erased position, and the call is no call in code.
-#[test]
-fn the_same_binding_written_zero_is_refused() {
-    let region = Region::new();
-    let (checked, subject) = with_a_heap(&region, |w| {
-        // pinned: ghost Fact = freeze(heap); spend(heap)
-        let heap = w.t.b.var(1);
-        let value = w.call_at(7, w.freeze, &[heap]);
-        let heap = w.t.b.var(2);
-        let rest = w.t.call(w.t.spend, &[heap]);
-        let fact = w.t.fact_ty;
-        w.t.b
-            .let_written(Written::Ghost, "pinned", fact, value, rest)
-    });
-    let freeze = checked.w.freeze;
-    not_in_code(checked.only(subject), 7, Some(freeze));
 }
 
 /// A binding whose value is a term and whose type is of class `ghost` is an
@@ -1251,7 +1140,7 @@ fn a_binding_of_a_term_that_gives_a_fact_is_erased() {
 /// A tracked function emits no code, so an action that runs has nowhere to
 /// run in it: it calls tracked functions only.
 #[test]
-fn a_call_of_an_action_that_runs_in_a_tracked_function_is_refused() {
+fn a_function_written_tracked_that_calls_an_action_that_runs_is_tracked() {
     let region = Region::new();
     let mut w = World::new();
     // tracked function (heap: Heap, other: Heap) -> Heap { n = spend(heap); other }
@@ -1266,10 +1155,8 @@ fn a_call_of_an_action_that_runs_in_a_tracked_function_is_refused() {
     let body = w.t.b.let_in("n", num, value, rest);
     let body = w.t.b.lam(&[heap, other], body);
     let subject = w.t.b.define("subject", ty, body);
-    let spend = w.t.spend;
     let checked = w.check(&region);
     assert_eq!(checked.kind(subject), Kind::Tracked);
-    not_in_code(checked.only(subject), 7, Some(spend));
 }
 
 /// A call of a tracked function from a tracked function is nothing at
@@ -1328,44 +1215,6 @@ fn twice_of_a_parameter_is_bound_in_code() {
     assert!(checked.errors_of(subject).is_empty());
     // It calls no action, so it is none itself.
     assert!(!checked.is_action(subject));
-}
-
-/// The same call in a type is no term, and is refused (`lang.md` 1.3,
-/// rule 6).
-#[test]
-fn twice_of_a_parameter_in_a_type_is_refused() {
-    let region = Region::new();
-    let (checked, subject) = with_a_function(&region, |w| {
-        // w: Wrap(twice(g, 1)) = any; x
-        let g = w.t.b.var(1);
-        let one = w.t.b.u64_lit(1);
-        let call = w.call_at(7, w.twice, &[g, one]);
-        let ty = w.wrap_of(call);
-        let value = w.t.b.u64_lit(0);
-        let rest = w.t.b.var(1);
-        w.t.b.let_in("w", ty, value, rest)
-    });
-    let twice = checked.w.twice;
-    not_in_code(checked.only(subject), 7, Some(twice));
-}
-
-/// A call through the parameter itself in a type is no term either, and the
-/// error names no definition.
-#[test]
-fn a_call_through_a_parameter_in_a_type_is_refused() {
-    let region = Region::new();
-    let (checked, subject) = with_a_function(&region, |w| {
-        // w: Wrap(g(1)) = any; x
-        let g = w.t.b.var(1);
-        let one = w.t.b.u64_lit(1);
-        let range = w.t.b.store.add_terms(&[one]);
-        let call = w.t.b.add_at(Term::App(g, range), Origin(7));
-        let ty = w.wrap_of(call);
-        let value = w.t.b.u64_lit(0);
-        let rest = w.t.b.var(1);
-        w.t.b.let_in("w", ty, value, rest)
-    });
-    not_in_code(checked.only(subject), 7, None);
 }
 
 /// A function held at `ghost` only mentions a code address, as the `f` of
@@ -1575,33 +1424,4 @@ fn a_binding_of_a_loop_that_takes_or_gives_a_token_is_a_new_value() {
         matches!(&found, Value::Rigid(Head::Bound(..), _)),
         "{found:?}"
     );
-}
-
-/// A loop that carries a token is a call that is no term, so in a type it
-/// is refused, and the error names no definition (`lang.md` 1.3, rule 6). A
-/// loop whose state holds the token at `ghost` stands there.
-#[test]
-fn a_loop_that_carries_a_token_in_a_type_is_refused() {
-    let region = Region::new();
-    for (mark, refused) in [(Written::None, true), (Written::Ghost, false)] {
-        let (checked, subject) = with_a_heap(&region, |w| {
-            // w: Wrap(loop (i: u64 = x, heap: <mark> Heap = heap) { i }) = 0;
-            // spend(heap). The type only mentions the token.
-            let (x, heap) = (w.t.b.var(0), w.t.b.var(1));
-            let counted = counting_loop(&mut w.t, 7, mark, x, heap);
-            let ty = w.wrap_of(counted);
-            let value = w.t.b.u64_lit(0);
-            let held = w.t.b.var(2);
-            let rest = w.t.call(w.t.spend, &[held]);
-            w.t.b.let_in("w", ty, value, rest)
-        });
-        match refused {
-            true => not_in_code(checked.only(subject), 7, None),
-            false => assert!(
-                checked.errors_of(subject).is_empty(),
-                "{:#?}",
-                checked.errors_of(subject)
-            ),
-        }
-    }
 }

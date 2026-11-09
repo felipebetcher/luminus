@@ -113,11 +113,13 @@ fn collect<'r>(
 /// variable, an unknown and a constructor of no such field are none.
 fn built<'r>(ctx: &mut Ctx<'_, 'r>, value: &Value<'r>) -> Elab<'r, Option<Part<'r>>> {
     let ty = match value {
-        Value::Unfold(UnfoldHead::Global(id, ..), spine, _) => match spine.as_slice() {
-            [Elim::App(args)] => call_type(ctx, *id, args)?,
+        Value::Unfold(UnfoldHead::Global(id, levels), spine, _) => match spine.as_slice() {
+            [Elim::App(args)] => call_type(ctx, (*id, *levels), args)?,
             _ => None,
         },
-        Value::Ctor(id, args, ..) if recursive_ctor(ctx, *id)? => ctor_type(ctx, *id, args),
+        Value::Ctor(id, args, levels) if recursive_ctor(ctx, *id)? => {
+            ctor_type(ctx, (*id, *levels), args)
+        }
         _ => None,
     };
     let Some(ty) = ty else {
@@ -130,11 +132,11 @@ fn built<'r>(ctx: &mut Ctx<'_, 'r>, value: &Value<'r>) -> Elab<'r, Option<Part<'
 }
 
 /// The type of a call of a global with a body: its declared result at
-/// those arguments. `None` for a global with no body, whose call is no
-/// index built here.
+/// those arguments, read at the levels the call stands at (`lang.md` 1.4).
+/// `None` for a global with no body, whose call is no index built here.
 fn call_type<'r>(
     ctx: &mut Ctx<'_, 'r>,
-    id: GlobalId,
+    (id, levels): (GlobalId, lus_core::value::Levels<'r>),
     args: &[Value<'r>],
 ) -> Elab<'r, Option<Value<'r>>> {
     let Some(decl) = ctx.cx().signature().global(id).copied() else {
@@ -143,7 +145,8 @@ fn call_type<'r>(
     if decl.lacks_body() {
         return Ok(None);
     }
-    let declared = ctx.eval_in(&Env::empty(), decl.ty)?;
+    let env = lus_core::eval::levels_env(ctx.cx(), id, levels);
+    let declared = ctx.eval_in(&env, decl.ty)?;
     let Value::Pi(closure, _) = ctx.force(&declared)? else {
         return Ok(None);
     };
@@ -172,16 +175,21 @@ fn call_type<'r>(
 }
 
 /// The type of a constructor applied to the parameters of its type and its
-/// fields: that type at those parameters.
-fn ctor_type<'r>(ctx: &Ctx<'_, 'r>, id: CtorId, args: &[Value<'r>]) -> Option<Value<'r>> {
+/// fields: that type at those parameters, at the levels the constructor
+/// stands at (`lang.md` 1.4).
+fn ctor_type<'r>(
+    ctx: &Ctx<'_, 'r>,
+    (id, levels): (CtorId, lus_core::value::Levels<'r>),
+    args: &[Value<'r>],
+) -> Option<Value<'r>> {
     let cx = ctx.cx();
     let own = cx.signature().ctor(id)?.type_con;
     let params = cx.signature().type_con(own)?.own_params;
     let count = cx.store().telescope_len(params) as usize;
-    Some(lus_core::make::type_con_value(
-        ctx.cx(),
+    Some(Value::TypeCon(
         own,
         ctx.cx().region().run_of(args.get(..count)?),
+        levels,
     ))
 }
 

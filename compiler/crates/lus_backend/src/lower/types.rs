@@ -54,6 +54,11 @@ use super::TypeKey;
 /// placeholder at this level.
 pub const PLACEHOLDER: Lvl = Lvl(0);
 
+/// How many calls one comparison of two keys may evaluate before the two are
+/// taken as different keys. A limit of the compiler, as the depth is; past
+/// it the cost is a copy of an instance, never a wrong one.
+const MOST_WORK: u64 = 100_000;
+
 /// One interned type: its value and its term, both under the one binder of
 /// the placeholder, and the same as the caller wrote it.
 ///
@@ -237,7 +242,18 @@ impl<'r> TypeKeys<'r> {
             // types that conversion cannot tell apart within its limits are
             // two keys, a copy and never a wrong one. Such types differ in
             // what no layout reads, a fact that computes with large numbers.
-            let answer = match convert(cx, levels, at, &entry.value, &value, &mut NoSolving) {
+            // Depth alone does not end such a comparison: a definition that
+            // calls itself twice at each step is shallow and never ends, so
+            // each comparison has its own work too.
+            let allowed = cx.work_left().min(MOST_WORK);
+            let before = cx.set_work(allowed);
+            let compared = convert(cx, levels, at, &entry.value, &value, &mut NoSolving);
+            let spent = allowed.saturating_sub(cx.work_left());
+            cx.set_work(match before {
+                u64::MAX => u64::MAX,
+                left => left.saturating_sub(spent),
+            });
+            let answer = match compared {
                 Ok(answer) => answer.is_equal(),
                 Err(CoreError::TooDeep) => false,
                 Err(error) => return Err(error),
@@ -695,7 +711,7 @@ fn same_binders(
     for (a, b) in left.iter().zip(right.iter()) {
         if a.written != b.written
             || a.key != b.key
-            || a.implicit != b.implicit
+            || a.is_implicit() != b.is_implicit()
             || !same_term(store, a.ty, b.ty, rec)?
         {
             return Ok(false);

@@ -281,9 +281,11 @@ impl<'r> Rename<'r> {
                 self.spine(cx, depth, base, spine, next)
             }
             // The goal of a decided hole is closed, so the head needs no
-            // renaming and only its spine is moved.
-            Value::Rigid(Head::Decided(id), spine) => {
-                let base = add(cx, Term::Decided(*id));
+            // renaming of variables, and only its spine is moved; it stands
+            // at the levels it was read at.
+            Value::Rigid(Head::Decided(id, env), spine) => {
+                let id = lus_core::instance::decided_at(cx, *id, env)?;
+                let base = add(cx, Term::Decided(id));
                 self.spine(cx, depth, base, spine, next)
             }
             Value::Rigid(Head::Fix(id, env), spine) => {
@@ -556,19 +558,16 @@ impl<'r> Rename<'r> {
         let mut level = depth;
         for binder in open {
             let ty = self.value(cx, level, &binder.ty, rec)?;
-            let default = match &binder.default {
-                Some(default) => Some(self.value(cx, level, default, rec)?),
-                None => None,
-            };
+            let default = binder
+                .default
+                .map(|default| self.value(cx, level, &default, rec))?;
             out.push(Binder {
                 name: binder.name,
                 ty,
                 written: binder.written,
-                implicit: binder.implicit,
                 role: binder.role,
                 key: binder.key,
                 default,
-                default_found: binder.default_found,
                 declared: binder.declared,
             });
             level = Lvl(level.0.saturating_add(1));

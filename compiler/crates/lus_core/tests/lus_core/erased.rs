@@ -18,9 +18,8 @@
 //! is tracked, or runs.
 
 use lus_core::check::ends::fill_may_not_end;
-use lus_core::check::erased::check_group;
+use lus_core::check::erased::{NoSize, check_group, why_erased};
 use lus_core::check::nosize::{SizeReason, covers};
-use lus_core::check::order::Orders;
 use lus_core::check::typing::{Locals, callee_binders_at};
 use lus_core::check::{CheckCode, CheckError, Datum};
 use lus_core::eval::{Cx, eval_at};
@@ -47,10 +46,6 @@ fn global_at(b: &mut Builder, id: GlobalId, origin: u32) -> TermId {
 
 fn var(b: &mut Builder, ix: u32) -> TermId {
     b.add_at(Term::Var(Ix(ix)), Origin::CHECKER)
-}
-
-fn var_at(b: &mut Builder, ix: u32, origin: u32) -> TermId {
-    b.add_at(Term::Var(Ix(ix)), Origin(origin))
 }
 
 fn pi_at(b: &mut Builder, origin: u32, binders: &[Binder], result: TermId) -> TermId {
@@ -195,10 +190,6 @@ struct Setup {
     /// `external ghost: function (n: ghost u64, m: u64) -> u64;`, whose first
     /// parameter is an erased position.
     ghost: GlobalId,
-    /// `external fresh: function (n: u64) -> Heap;`
-    fresh_heap: GlobalId,
-    /// `external join: function (a: Heap, b: Heap) -> Heap;`
-    join: GlobalId,
     /// `Two = type { one; two(n: u64); };`, which is no subsingleton.
     two: TypeConId,
     one_of: CtorId,
@@ -255,15 +246,6 @@ impl Setup {
         let ty = b.pi(&[shadow, m], num);
         let ghost = b.declare("ghost", ty);
 
-        let n = b.written(Written::None, "n", num);
-        let ty = b.pi(&[n], heap);
-        let fresh_heap = b.declare("fresh", ty);
-
-        let a = b.written(Written::None, "a", heap);
-        let c = b.written(Written::None, "b", heap);
-        let ty = b.pi(&[a, c], heap);
-        let join = b.declare("join", ty);
-
         Setup {
             b,
             heap_id,
@@ -276,8 +258,6 @@ impl Setup {
             hold_any,
             both,
             ghost,
-            fresh_heap,
-            join,
             two,
             one_of,
             two_of,
@@ -388,6 +368,25 @@ impl<'r> Run<'r> {
     }
 
     fn run(&mut self, group: &[GlobalId]) -> Result<Vec<(GlobalId, Vec<CheckError>)>, CoreError> {
+        self.with_no_size(|cx, levels, info, no_size| check_group(cx, levels, info, group, no_size))
+    }
+
+    /// Why the global is erased, as the note of a mention of it where code
+    /// runs says (LUS4002): the place of the reason, and the reason.
+    fn why(&mut self, id: GlobalId) -> Option<(Origin, &'static str)> {
+        let found = self
+            .with_no_size(|cx, levels, info, no_size| why_erased(cx, levels, info, id, no_size));
+        match found {
+            Ok(found) => found,
+            Err(error) => panic!("the core said: {error}"),
+        }
+    }
+
+    /// Runs `with` on the run's state and the judgment of a type of no size.
+    fn with_no_size<T>(
+        &mut self,
+        with: impl FnOnce(&mut Cx<'r>, &mut LevelGraph, &mut CheckInfo, &NoSize<'_, 'r>) -> T,
+    ) -> T {
         let ids = self.no_size.clone();
         // A type of no size is one of the tokens, or one that a hypothesis in
         // scope covers (`lang.md` 3.3, the last rule), which the judgment
@@ -411,14 +410,7 @@ impl<'r> Run<'r> {
                 _ => Some(SizeReason::Unknown),
             })
         };
-        check_group(
-            &mut self.cx,
-            &mut self.levels,
-            &mut self.info,
-            &mut Orders::default(),
-            group,
-            &no_size,
-        )
+        with(&mut self.cx, &mut self.levels, &mut self.info, &no_size)
     }
 
     /// Whether the table says the global only works erased.
@@ -681,10 +673,7 @@ fn a_declared_value_of_class_zero_is_a_ghost_constant_and_erased() {
     let answer = run.check(&[known, runner]);
     assert!(run.erased(known));
     assert!(errors_of(&answer, known).is_empty());
-    let error = only(&answer, runner);
-    assert_eq!(error.code, CheckCode::ErasedDefinitionAtRuntime);
-    assert_eq!(error.origin, Origin(25));
-    assert_eq!(error.related, vec![(Origin(24), "a ghost constant")]);
+    assert_eq!(run.why(known), Some((Origin(24), "a ghost constant")));
 }
 
 #[test]
@@ -712,9 +701,6 @@ fn a_definition_of_type_type_is_erased_with_no_count() {
     let answer = run.check(&[wrapper]);
     assert!(run.erased(wrapper));
     assert!(errors_of(&answer, wrapper).is_empty());
-    // Rule 3 of `lang.md` 1.3 decides it from the type alone, so no use in
-    // the body was counted and the binding got no mark.
-    assert!(run.info.let_marks.is_empty());
 }
 
 #[test]
@@ -754,7 +740,6 @@ fn a_definition_whose_result_is_of_class_zero_is_erased_with_no_count() {
     let answer = run.check(&[fact, proof]);
     assert!(run.erased(proof));
     assert!(errors_of(&answer, proof).is_empty());
-    assert!(run.info.let_marks.is_empty());
 }
 
 #[test]
@@ -777,10 +762,7 @@ fn a_zero_function_is_erased_whatever_its_result_and_says_so_to_a_caller() {
     let answer = run.check(&[pick, runner]);
     assert!(run.erased(pick));
     assert!(errors_of(&answer, pick).is_empty());
-    let error = only(&answer, runner);
-    assert_eq!(error.code, CheckCode::ErasedDefinitionAtRuntime);
-    assert_eq!(error.origin, Origin(21));
-    assert_eq!(error.related, vec![(Origin(20), "a `ghost function`")]);
+    assert_eq!(run.why(pick), Some((Origin(20), "a `ghost function`")));
 }
 
 #[test]
@@ -797,18 +779,16 @@ fn a_caller_of_a_definition_whose_result_is_of_class_zero_is_told_why() {
     let runner = s.runner(mention);
     let region = Region::new();
     let mut run = Run::of(&region, s);
-    let answer = run.check(&[proof, runner]);
+    run.check(&[proof, runner]);
     assert!(run.erased(proof));
-    let error = only(&answer, runner);
-    assert_eq!(error.origin, Origin(23));
     assert_eq!(
-        error.related,
-        vec![(Origin(22), "a result of class `ghost`")]
+        run.why(proof),
+        Some((Origin(22), "a result of class `ghost`"))
     );
 }
 
 #[test]
-fn a_result_of_class_many_runs_and_reports_a_mention() {
+fn a_result_of_class_many_runs_whatever_it_mentions() {
     let mut s = Setup::new();
     // `lemma: u64 = fact;`. A `u64` is of class `free`, so the definition runs
     // and the mention is an error where it stands (`lang.md` 1.2).
@@ -817,15 +797,11 @@ fn a_result_of_class_many_runs_and_reports_a_mention() {
     let fact = s.fact;
     let region = Region::new();
     let mut run = Run::of(&region, s);
-    let answer = run.check(&[fact, lemma]);
+    run.check(&[fact, lemma]);
     assert!(!run.erased(lemma));
-    let error = only(&answer, lemma);
-    assert_eq!(error.code, CheckCode::ErasedDefinitionAtRuntime);
-    assert_eq!(error.origin, Origin(30));
-    assert_eq!(error.data, vec![("definition", Datum::Global(fact))]);
     assert_eq!(
-        error.related,
-        vec![(Origin(10), "the parameter that has a size")]
+        run.why(fact),
+        Some((Origin(10), "the parameter that has a size"))
     );
 }
 
@@ -853,10 +829,9 @@ fn the_result_of_a_curried_type_decides() {
     let fact = s.fact;
     let region = Region::new();
     let mut run = Run::of(&region, s);
-    let answer = run.check(&[fact, runner]);
+    run.check(&[fact, runner]);
     // The last result is a `Heap`, of class `linear`: it runs.
     assert!(!run.erased(runner));
-    assert_eq!(only(&answer, runner).origin, Origin(30));
 }
 
 #[test]
@@ -905,7 +880,7 @@ fn a_zero_function_inside_a_curried_type_is_erased() {
 // ---- a result whose class is not known ---------------------------------------
 
 #[test]
-fn a_definition_of_unknown_result_runs_and_reports_a_mention_of_an_erased_declaration() {
+fn a_definition_of_unknown_result_that_mentions_an_erased_declaration_runs() {
     let mut s = Setup::new();
     // `lemma: function (T: Type, t: T) -> T = function (T, t) {
     // hold_any(T, fact, t) }`: a bare `T` counts as `linear` (`lang.md` 1.2).
@@ -914,14 +889,11 @@ fn a_definition_of_unknown_result_runs_and_reports_a_mention_of_an_erased_declar
     let fact = s.fact;
     let region = Region::new();
     let mut run = Run::of(&region, s);
-    let answer = run.check(&[fact, lemma]);
+    run.check(&[fact, lemma]);
     assert!(!run.erased(lemma));
-    let error = only(&answer, lemma);
-    assert_eq!(error.code, CheckCode::ErasedDefinitionAtRuntime);
-    assert_eq!(error.origin, Origin(30));
     assert_eq!(
-        error.related,
-        vec![(Origin(10), "the parameter that has a size")]
+        run.why(fact),
+        Some((Origin(10), "the parameter that has a size"))
     );
 }
 
@@ -938,7 +910,7 @@ fn a_definition_of_unknown_result_that_uses_nothing_erased_runs() {
 }
 
 #[test]
-fn a_definition_of_unknown_result_runs_and_reports_a_match_on_an_erased_value() {
+fn a_definition_of_unknown_result_that_matches_on_an_erased_value_runs() {
     let mut s = Setup::new();
     // `peek: function (T: Type, t: T, d: ghost Two) -> T = function (T, t, d) {
     // match d { one => t, two(n) => t } }`.
@@ -977,17 +949,12 @@ fn a_definition_of_unknown_result_runs_and_reports_a_match_on_an_erased_value() 
     let peek = s.b.define("peek", ty, body);
     let region = Region::new();
     let mut run = Run::of(&region, s);
-    let answer = run.check(&[peek]);
+    run.check(&[peek]);
     assert!(!run.erased(peek));
-    let codes: Vec<CheckCode> = errors_of(&answer, peek)
-        .iter()
-        .map(|error| error.code)
-        .collect();
-    assert_eq!(codes, vec![CheckCode::RuntimeMatchOnErased]);
 }
 
 #[test]
-fn a_definition_that_runs_keeps_the_error_of_a_match_on_an_erased_value() {
+fn a_definition_that_matches_on_an_erased_value_runs() {
     let mut s = Setup::new();
     // `peek: function (d: ghost Two) -> u64 = function (d) { match d { one => 0,
     // two(n) => n } }`: a `u64` runs, so the `match` is reported.
@@ -1016,13 +983,8 @@ fn a_definition_that_runs_keeps_the_error_of_a_match_on_an_erased_value() {
     let peek = s.b.define("peek", ty, body);
     let region = Region::new();
     let mut run = Run::of(&region, s);
-    let answer = run.check(&[peek]);
+    run.check(&[peek]);
     assert!(!run.erased(peek));
-    let codes: Vec<CheckCode> = errors_of(&answer, peek)
-        .iter()
-        .map(|error| error.code)
-        .collect();
-    assert!(codes.contains(&CheckCode::RuntimeMatchOnErased));
 }
 
 // ---- why an erased definition is erased ---------------------------------------
@@ -1055,28 +1017,7 @@ fn a_mention_of_a_zero_function_names_its_type() {
     let answer = run.check(&[fact, lemma, runner]);
     assert!(run.erased(lemma));
     assert!(errors_of(&answer, lemma).is_empty());
-    let error = only(&answer, runner);
-    assert_eq!(error.code, CheckCode::ErasedDefinitionAtRuntime);
-    assert_eq!(error.origin, Origin(40));
-    assert_eq!(error.data, vec![("definition", Datum::Global(lemma))]);
-    assert_eq!(error.related, vec![(Origin(35), "a `ghost function`")]);
-}
-
-#[test]
-fn the_type_of_an_erased_definition_of_another_group_is_named() {
-    let mut s = Setup::new();
-    let (lemma, runner) = lemma_and_runner(&mut s);
-    let fact = s.fact;
-    let region = Region::new();
-    let mut run = Run::of(&region, s);
-    // The groups as the driver gives them: callees first, each on its own.
-    run.check(&[fact]);
-    run.check(&[lemma]);
-    let answer = run.check(&[runner]);
-    assert_eq!(
-        only(&answer, runner).related,
-        vec![(Origin(35), "a `ghost function`")]
-    );
+    assert_eq!(run.why(lemma), Some((Origin(35), "a `ghost function`")));
 }
 
 #[test]
@@ -1102,14 +1043,11 @@ fn a_mention_of_a_definition_of_a_type_counts_nothing_in_it() {
 
     let mut run = Run::of(&region, s);
     run.check(&[holder]);
-    let answer = run.check(&[runner]);
+    run.check(&[runner]);
     assert_eq!(
-        only(&answer, runner).related,
-        vec![(Origin(90), "a definition of a type")]
+        run.why(holder),
+        Some((Origin(90), "a definition of a type"))
     );
-    // Rule 3 of `lang.md` 1.3 counts no use in a definition that gives a
-    // type, so the binding inside `Holder` never got a mark.
-    assert!(run.info.let_marks.is_empty());
 }
 
 // ---- what may not end --------------------------------------------------------
@@ -1127,11 +1065,8 @@ fn a_definition_that_may_not_end_is_never_erased() {
     // `lang.md` 2.8: what may not end is never erased, so it runs and the
     // mention is reported instead.
     run.may_not_end(lemma);
-    let answer = run.check(&[lemma]);
+    run.check(&[lemma]);
     assert!(!run.erased(lemma));
-    let error = only(&answer, lemma);
-    assert_eq!(error.code, CheckCode::ErasedDefinitionAtRuntime);
-    assert_eq!(error.origin, Origin(30));
 }
 
 #[test]
@@ -1153,7 +1088,7 @@ fn a_zero_function_that_may_not_end_is_never_erased() {
 // ---- a cycle -----------------------------------------------------------------
 
 #[test]
-fn every_member_of_a_cycle_of_unknown_result_runs_and_keeps_its_errors() {
+fn every_member_of_a_cycle_of_unknown_result_runs() {
     let mut s = Setup::new();
     // `ping` mentions `pong`, and `pong` mentions `ping` and `fact`. Both
     // results are a bare `T`, which counts as `linear` (`lang.md` 1.2).
@@ -1170,96 +1105,12 @@ fn every_member_of_a_cycle_of_unknown_result_runs_and_keeps_its_errors() {
     let region = Region::new();
     let mut run = Run::of(&region, s);
     run.check(&[fact]);
-    let answer = run.check(&[ping, pong]);
+    run.check(&[ping, pong]);
     assert!(!run.erased(ping));
     assert!(!run.erased(pong));
-    assert!(errors_of(&answer, ping).is_empty());
-    assert_eq!(only(&answer, pong).origin, Origin(64));
 }
 
 // ---- a name that stands for another ------------------------------------------
-
-#[test]
-fn an_alias_that_one_branch_does_not_use_is_not_blamed_on_a_branch() {
-    let mut s = Setup::new();
-    // `picky: function (h: Heap, d: Two) -> Heap`, whose body is
-    // `held = h; match d { one => hold(0, held), two(n) => fresh(n) }`.
-    let h = s.b.written(Written::None, "h", s.heap);
-    let d = s.b.written(Written::None, "d", s.two_ty);
-    let ty = s.b.pi(&[h, d], s.heap);
-
-    let held = var_at(&mut s.b, 0, 41);
-    let zero = s.b.u64_lit(0);
-    let head = s.b.global(s.hold);
-    let used = s.b.app(head, &[zero, held]);
-    let field = var(&mut s.b, 0);
-    let head = s.b.global(s.fresh_heap);
-    let dropped = s.b.app(head, &[field]);
-    let scrutinee = var_at(&mut s.b, 1, 43);
-    let cases = [
-        Case {
-            ctor: s.one_of,
-            names: &[],
-            body: used,
-        },
-        Case {
-            ctor: s.two_of,
-            names: &["n"],
-            body: dropped,
-        },
-    ];
-    let two = s.two;
-    let heap = s.heap;
-    let body = match_on(&mut s.b, scrutinee, two, heap, &cases);
-    let value = var_at(&mut s.b, 1, 44);
-    let body = let_at(&mut s.b, 45, "held", s.heap, value, body);
-    let h = s.b.written(Written::None, "h", s.heap);
-    let d = s.b.written(Written::None, "d", s.two_ty);
-    let body = s.b.lam(&[h, d], body);
-    let picky = s.b.define("picky", ty, body);
-
-    let region = Region::new();
-
-    let mut run = Run::of(&region, s);
-    let answer = run.check(&[picky]);
-    let error = only(&answer, picky);
-    // `held` is a `Heap`, owned, and the branches disagree on it: the error
-    // stands on the path that does not use it and names the use on the other
-    // (`lang.md` 1.1). Its value `h` is read once, where the binding stands.
-    assert_eq!(error.code, CheckCode::Usage);
-    assert_eq!(error.data.last(), Some(&("count", Datum::Text("0 times"))));
-    assert_eq!(error.related, vec![(Origin(41), "used here")]);
-}
-
-#[test]
-fn one_binding_is_named_when_aliases_stand_on_one_another() {
-    let mut s = Setup::new();
-    // `twice: function (h: Heap) -> Heap = function (h) { a = h; b = a;
-    // join(b, b) };`
-    let ty = s.takes_a_heap(s.heap);
-    let first = var_at(&mut s.b, 0, 60);
-    let second = var_at(&mut s.b, 0, 61);
-    let head = s.b.global(s.join);
-    let body = s.b.app(head, &[first, second]);
-    let alias = var(&mut s.b, 0);
-    let body = let_at(&mut s.b, 51, "b", s.heap, alias, body);
-    let value = var(&mut s.b, 0);
-    let body = let_at(&mut s.b, 50, "a", s.heap, value, body);
-    let binder = s.b.written(Written::None, "h", s.heap);
-    let body = s.b.lam(&[binder], body);
-    let twice = s.b.define("twice", ty, body);
-
-    let region = Region::new();
-
-    let mut run = Run::of(&region, s);
-    let answer = run.check(&[twice]);
-    let error = only(&answer, twice);
-    // `b` is a `Heap`, owned, and its name is what was read twice. The
-    // values of the bindings are each read once (`lang.md` 1.2).
-    assert_eq!(error.code, CheckCode::Usage);
-    assert_eq!(error.origin, Origin(61));
-    assert_eq!(error.related, vec![(Origin(60), "first use")]);
-}
 
 // ---- what a type stands for -------------------------------------------------
 
@@ -1302,7 +1153,7 @@ fn a_parameter_whose_type_is_written_under_another_name_is_read_through() {
 // ---- errors that are no reason to erase --------------------------------------
 
 #[test]
-fn an_erased_kind_beside_a_usage_error_is_reported() {
+fn a_definition_with_a_reason_to_run_beside_one_to_be_erased_runs() {
     let mut s = Setup::new();
     let spin = spinner(&mut s);
     // `mixed = function (T, t) { x: Heap = spin(); hold_any(T, fact, t) }`.
@@ -1320,17 +1171,9 @@ fn an_erased_kind_beside_a_usage_error_is_reported() {
     let mut run = Run::of(&region, s);
     run.ends(&[spin]);
     run.check(&[fact]);
-    let answer = run.check(&[mixed]);
-    // One of the two errors is no reason to be erased, so both are reported.
+    run.check(&[mixed]);
+    // One of the two errors is no reason to be erased, so it runs.
     assert!(!run.erased(mixed));
-    let codes: Vec<CheckCode> = errors_of(&answer, mixed)
-        .iter()
-        .map(|error| error.code)
-        .collect();
-    assert_eq!(
-        codes,
-        vec![CheckCode::ErasedDefinitionAtRuntime, CheckCode::Usage]
-    );
 }
 
 #[test]
@@ -1349,11 +1192,8 @@ fn what_may_not_end_in_an_erased_position_is_no_reason_to_erase() {
 
     let mut run = Run::of(&region, s);
     run.ends(&[spin]);
-    let answer = run.check(&[lemma]);
+    run.check(&[lemma]);
     assert!(!run.erased(lemma));
-    let error = only(&answer, lemma);
-    assert_eq!(error.code, CheckCode::MayNotEndInErasedPosition);
-    assert_eq!(error.origin, Origin(98));
 }
 
 #[test]
@@ -1621,7 +1461,6 @@ fn kinds(t: &mut Tokens, group: &[GlobalId]) -> (Vec<(GlobalId, Vec<CheckError>)
         &mut cx,
         &mut levels,
         &mut info,
-        &mut Orders::default(),
         group,
         &no_size,
     ));
@@ -1721,7 +1560,6 @@ fn a_definition_is_erased_tracked_or_runs_by_its_type() {
             &mut cx,
             &mut levels,
             &mut info,
-            &mut Orders::default(),
             &[*id],
             &no_size,
         ));
@@ -1742,10 +1580,10 @@ fn a_declared_tracked_function_is_tracked() {
     assert!(errors_of(&answer, renew).is_empty());
 }
 
-/// A tracked function counts its tokens (`lang.md` 1.2): one it takes and
-/// does not give back is the usage error.
+/// A function written `tracked` is tracked, whatever its body does with its
+/// tokens (`lang.md` 1.2); the kernel counts them.
 #[test]
-fn a_tracked_function_that_drops_a_token_is_refused() {
+fn a_function_written_tracked_that_drops_a_token_is_tracked() {
     // tracked function (heap: Heap, spare: Heap) -> Heap { heap }
     let mut t = Tokens::new();
     let heap = t.b.written(Written::None, "heap", t.heap_ty);
@@ -1760,13 +1598,8 @@ fn a_tracked_function_that_drops_a_token_is_refused() {
     let body = t.b.var(1);
     let body = t.b.lam(&[heap, spare], body);
     let keep = t.b.define("keep", ty, body);
-    let (answer, info) = kinds(&mut t, &[keep]);
+    let (_, info) = kinds(&mut t, &[keep]);
     assert_eq!(kind_of(&info, keep), Kind::Tracked);
-    let error = only(&answer, keep);
-    assert_eq!(error.code, CheckCode::Usage);
-    assert_eq!(error.origin, Origin(7));
-    assert!(error.data.contains(&("mark", Datum::Mark(Mark::Tracked))));
-    assert!(error.data.contains(&("count", Datum::Text("0 times"))));
 }
 
 /// A binder declared `linear` makes a function with a fact for a result run
@@ -1888,10 +1721,10 @@ fn a_binder_of_a_zero_function_that_is_not_used_once_needs_no_mark() {
     }
 }
 
-/// A tracked function ends (`lang.md` 2.8): an `unbounded` loop in it is
-/// LUS5003, and it is tracked all the same.
+/// A tracked function with an `unbounded` loop in it may not end, and it is
+/// tracked all the same (`lang.md` 2.8); the kernel refuses it, LUS5003.
 #[test]
-fn a_tracked_function_that_may_not_end_is_refused() {
+fn a_function_written_tracked_that_may_not_end_is_tracked() {
     // tracked function (heap: Heap) -> Heap {
     //     never: u64 = loop () unbounded { self() };
     //     heap
@@ -1916,19 +1749,15 @@ fn a_tracked_function_that_may_not_end_is_refused() {
     let body = t.b.let_in("never", num, spin, rest);
     let body = t.b.lam(&[heap], body);
     let stuck = t.b.define("stuck", ty, body);
-    let (answer, info) = kinds(&mut t, &[stuck]);
+    let (_, info) = kinds(&mut t, &[stuck]);
     assert_eq!(info.may_not_end.get(stuck.index() as usize), Some(&true));
     assert_eq!(kind_of(&info, stuck), Kind::Tracked);
-    let error = only(&answer, stuck);
-    assert_eq!(error.code, CheckCode::MayNotEndInErasedPosition);
-    assert_eq!(error.origin, Origin(9));
 }
 
-/// An erased function is mentioned in erased positions only (`lang.md`
-/// 1.2): a mention in a tracked position is LUS4002, as one where the
-/// program runs is.
+/// A tracked function that mentions an erased one is tracked (`lang.md`
+/// 1.2); the kernel refuses the mention, LUS4002.
 #[test]
-fn an_erased_definition_mentioned_in_a_tracked_position_is_refused() {
+fn a_tracked_function_that_mentions_an_erased_definition_is_tracked() {
     // mint: ghost function (x: u64) -> Heap = function (x) { make(x) };
     // tracked function (heap: Heap, at: u64) -> Heap { join(heap, mint(at)) }
     let mut t = Tokens::new();
@@ -1961,24 +1790,19 @@ fn an_erased_definition_mentioned_in_a_tracked_position_is_refused() {
         &mut cx,
         &mut levels,
         &mut info,
-        &mut Orders::default(),
         &[mint],
         &no_size,
     ));
     assert!(errors_of(&first, mint).is_empty());
     assert_eq!(kind_of(&info, mint), Kind::Erased);
-    let answer = ok(check_group(
+    ok(check_group(
         &mut cx,
         &mut levels,
         &mut info,
-        &mut Orders::default(),
         &[both],
         &no_size,
     ));
     assert_eq!(kind_of(&info, both), Kind::Tracked);
-    let error = only(&answer, both);
-    assert_eq!(error.code, CheckCode::ErasedDefinitionAtRuntime);
-    assert_eq!(error.origin, Origin(5));
 }
 
 /// A lemma generic in `T` is erased (`lang.md` 1.2): a binder `a: T` with
@@ -1986,7 +1810,8 @@ fn an_erased_definition_mentioned_in_a_tracked_position_is_refused() {
 /// make the function run, and every binder of it is held at `ghost`. A
 /// `T: tracked Type` counts as `tracked`, and is read as known to be used
 /// once where a binder makes a kind of function (1.3, rule 2): `a` and `b`
-/// are tokens, the function runs, and it is refused for leaving them (1.1).
+/// are tokens and the function runs; the kernel refuses it for leaving
+/// them (1.1).
 #[test]
 fn a_lemma_generic_in_its_type_is_erased() {
     for sort in [SortClass::Any, SortClass::One, SortClass::Tracked] {
@@ -2008,6 +1833,6 @@ fn a_lemma_generic_in_its_type_is_erased() {
         let tracked = sort == SortClass::Tracked;
         let kind = if tracked { Kind::Runs } else { Kind::Erased };
         assert_eq!(kind_of(&info, lemma), kind, "{sort:?}");
-        assert_eq!(errors_of(&answer, lemma).is_empty(), !tracked, "{sort:?}");
+        assert!(errors_of(&answer, lemma).is_empty(), "{sort:?}");
     }
 }

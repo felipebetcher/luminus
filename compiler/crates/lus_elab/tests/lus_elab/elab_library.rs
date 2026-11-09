@@ -80,25 +80,32 @@ fn a_call_that_is_no_term_at_the_top_level_is_refused() {
 
 // ---- termination ---------------------------------------------------------------
 
-/// A measure is inferred for one function or one loop, and not across a
-/// cycle of forward declarations: the cycle writes its fuel, and the note
-/// says how (`lang.md` 2.14). The same recursion through `self` infers it.
+/// A measure is inferred across a cycle of forward declarations too: one
+/// for each function, in an order that goes down at every call of the cycle
+/// (`lang.md` 2.14). A written fuel and the same recursion through `self`
+/// pass as well. A cycle where no measure goes down writes its fuel, and the
+/// note says how.
 #[test]
-fn a_cycle_of_forward_declarations_writes_its_fuel() {
+fn a_cycle_of_forward_declarations_finds_its_measure() {
+    accepted(&lus_testkit::program!(
+        "a_cycle_of_forward_declarations_finds_its_measure"
+    ));
+    accepted(&lus_testkit::program!(
+        "a_cycle_of_forward_declarations_finds_its_measure_2"
+    ));
+    accepted(&lus_testkit::program!(
+        "a_cycle_of_forward_declarations_finds_its_measure_3"
+    ));
     let text = refused(
         &["LUS5001"],
-        &lus_testkit::program!("a_cycle_of_forward_declarations_writes_its_fuel"),
+        &lus_testkit::program!("a_cycle_of_forward_declarations_finds_its_measure_4"),
     );
     assert!(
-        text.contains("a cycle of forward declarations writes its fuel"),
+        text.contains(
+            "no order of the measures of lang.md 2.14 goes down at every call of this cycle"
+        ),
         "{text}"
     );
-    accepted(&lus_testkit::program!(
-        "a_cycle_of_forward_declarations_writes_its_fuel_2"
-    ));
-    accepted(&lus_testkit::program!(
-        "a_cycle_of_forward_declarations_writes_its_fuel_3"
-    ));
 }
 
 // ---- `as` --------------------------------------------------------------------

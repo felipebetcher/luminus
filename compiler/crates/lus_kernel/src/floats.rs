@@ -774,6 +774,7 @@ pub fn float<S: Terms>(
             (Some(hole), Some(applied)) => Some(Value::new(ValueKind::Decided(
                 hole,
                 few![Elim::App(applied.into())],
+                crate::value::Env::new(),
             ))),
             _ => None,
         };

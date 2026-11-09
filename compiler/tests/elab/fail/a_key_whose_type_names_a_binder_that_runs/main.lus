@@ -1,0 +1,8 @@
+// A key is closed where its function is compiled, once per choice, so its
+// type names no binder that runs (lang.md 2.15): `n` runs, and a copy for
+// one `table` could not lay out `Array(u8, n)`. An erased binder may be
+// named, and binders come in any order. The marker is on the key's type.
+
+pick = function (n: u64, table: constant Array(u8, n)) -> u64 { n };   //~ ERROR LUS2018
+
+ghostly = function (x: u64, m: Natural, row: constant Array(u8, m)) -> u64 { x };

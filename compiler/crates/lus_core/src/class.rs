@@ -2318,7 +2318,7 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
                 }
             }
             Head::Global(id, ..) => self.global(id, spine, rec),
-            Head::Fix(..) | Head::Decided(_) | Head::Bound(..) => Ok(self.taken(Class4::One)),
+            Head::Fix(..) | Head::Decided(..) | Head::Bound(..) => Ok(self.taken(Class4::One)),
             // A cast of a type is the type it casts (`lang.md` 1.5).
             Head::Cast(cast) if spine.is_empty() => self.class(cast.value, rec),
             Head::Cast(_) => Ok(self.taken(Class4::One)),
@@ -3020,7 +3020,7 @@ fn does_not_reduce<'r>(forced: &Value<'r>) -> bool {
     match forced {
         Value::Rigid(head, spine) => {
             matches!(spine.last(), Some(Elim::Match(..)))
-                || matches!(head, Head::Fix(..) | Head::Decided(_) | Head::Bound(..))
+                || matches!(head, Head::Fix(..) | Head::Decided(..) | Head::Bound(..))
         }
         _ => false,
     }

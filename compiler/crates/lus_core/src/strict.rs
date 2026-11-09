@@ -56,8 +56,7 @@ use crate::value::{Args, Closure, Elim, Env, Head, Lazy, Spine, UnfoldHead, Valu
 use lus_term::children::{Child, children, push_children};
 use lus_term::error::{CoreError, MAX_DEPTH};
 use lus_term::ids::{
-    Class, CtorId, FixId, GlobalId, IdSet, Lvl, MatchId, MetaId, Name, Origin, TelescopeId, TermId,
-    TypeConId,
+    Class, CtorId, FixId, GlobalId, IdSet, Lvl, MatchId, MetaId, Name, Origin, TermId, TypeConId,
 };
 use lus_term::library::Known;
 use lus_term::signature::ClassFormula;
@@ -1685,7 +1684,7 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
                 self.call_global(id, args)
             }
             Value::Rigid(Head::Fix(id, _), _) => Err(Stop::Stuck(Stuck::Unbounded(id))),
-            Value::Ctor(..) | Value::TypeCon(..) | Value::Rigid(Head::Decided(_), _) => {
+            Value::Ctor(..) | Value::TypeCon(..) | Value::Rigid(Head::Decided(..), _) => {
                 let values = self.values(&args)?;
                 Ok(Next::Done(eval::apply(self.cx, fun, values)?))
             }
@@ -2314,7 +2313,7 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
                 self.captures_of_fix(id, &made_in, todo)
             }
             Value::Unfold(UnfoldHead::Global(..), spine, _) if spine.is_empty() => Ok(()),
-            Value::Rigid(Head::Global(..) | Head::Decided(_), spine) if spine.is_empty() => Ok(()),
+            Value::Rigid(Head::Global(..) | Head::Decided(..), spine) if spine.is_empty() => Ok(()),
             Value::Ctor(id, args, ..) => {
                 for field in self.running_fields(id, &args)? {
                     todo.push(Look::Form(field));
@@ -2716,176 +2715,8 @@ fn roots<'r>(cx: &Cx<'r>, node: Term) -> Result<Vec<(TermId, u32)>, CoreError> {
         .collect())
 }
 
-/// Every lambda inside a term, the term itself included: its telescope, its
-/// body, how many binders of the term it stands under, and its place.
-///
-/// # Cost
-///
-/// One walk of the term, each node read once for each number of binders it
-/// stands under, and every node is entered, leaves included. It builds a list
-/// as long as the number of lambdas. Its caller calls it for each branch it
-/// cannot open and for each type, motive or memory form it meets, on the whole
-/// of that term, so a lambda that stands in a term the caller reaches again
-/// from an enclosing one is walked once for each of them.
-///
-/// # Called by
-///
-/// `crate::check::usage::Walk::facts_under`.
-pub(crate) fn lambdas_in<'r>(
-    cx: &Cx<'r>,
-    term: TermId,
-) -> Result<Vec<(TelescopeId, TermId, u32, lus_term::ids::Origin)>, CoreError> {
-    let mut found = Vec::new();
-    let mut todo = vec![(term, 0u32)];
-    let mut seen = BTreeSet::new();
-    let mut parts = Parts::default();
-    while let Some((term, under)) = todo.pop() {
-        if !seen.insert((term, under)) {
-            continue;
-        }
-        if let Some(Term::Lam(telescope, body)) = cx.store().term(term) {
-            let origin = cx
-                .store()
-                .origin(term)
-                .unwrap_or(lus_term::ids::Origin::CHECKER);
-            found.push((telescope, body, under, origin));
-        }
-        parts.clear();
-        parts.of_term(cx, term).map_err(|stop| match stop {
-            Stop::Core(error) => error,
-            Stop::CutShort(_) | Stop::Stuck(_) => CoreError::TooDeep,
-        })?;
-        for child in &parts.terms {
-            todo.push((child.term, under.saturating_add(child.binders)));
-        }
-    }
-    Ok(found)
-}
-
 /// A field read off a variable: its number, and its name for printing.
 pub(crate) type Step = (u32, Name);
-
-/// The paths a decided hole names of one of its locals, `None` for a
-/// local it does not name.
-type HeldPaths = Option<BTreeSet<Vec<Step>>>;
-
-/// What [`mentions_outside`] found of each decided hole it read, by the hole
-/// and the number of locals it is applied to: the paths of each local. The
-/// goal of a hole is closed, so this is the same wherever the hole stands,
-/// and a hole nested in the goals of others is read once.
-///
-/// # Invariants
-///
-/// An entry is keyed by the hole and the count of locals it is applied to, and
-/// is made once: it is the same wherever the hole stands, so the table is
-/// never invalidated and may be kept across calls of [`mentions_outside`].
-#[derive(Default)]
-pub(crate) struct HolePaths(BTreeMap<(lus_term::ids::DecidedId, usize), Option<Rc<[HeldPaths]>>>);
-
-/// The paths bound outside that the term `body` names, where it stands under
-/// `under` binders of its own: each a variable by its index past those
-/// binders and the fields read off it, with the place of a node that names
-/// it. A path `v.f` names the field and not all of `v` (`lang.md` 2.10).
-/// Every mention counts, the ones inside a type and inside an erased
-/// argument too.
-///
-/// # Cost
-///
-/// One walk of `body`, each node read once for each number of binders it
-/// stands under. At each application of a decided hole it reads the goal and
-/// the hypotheses of that hole once, and `holes` keeps the answer, so a hole is
-/// read once for all the calls that share the table. The depth of holes nested
-/// in holes is limited by [`MAX_DEPTH`]. The paths of one variable are each
-/// kept, so the answer is as large as the number of distinct paths named.
-///
-/// # Called by
-///
-/// `crate::check::usage::Walk::facts_mentioned`.
-pub(crate) fn mentions_outside<'r>(
-    cx: &Cx<'r>,
-    body: TermId,
-    under: u32,
-    holes: &mut HolePaths,
-) -> Result<BTreeMap<(u32, Vec<Step>), lus_term::ids::Origin>, CoreError> {
-    paths_named(cx, vec![(body, under)], 0, holes)
-}
-
-/// The paths that the terms `roots` name, each with how many binders it
-/// stands under, by the index of their variable where the roots stand.
-fn paths_named<'r>(
-    cx: &Cx<'r>,
-    roots: Vec<(TermId, u32)>,
-    rec: u32,
-    holes: &mut HolePaths,
-) -> Result<BTreeMap<(u32, Vec<Step>), lus_term::ids::Origin>, CoreError> {
-    if rec >= MAX_DEPTH {
-        return Err(CoreError::TooDeep);
-    }
-    let mut found = BTreeMap::new();
-    let note =
-        |found: &mut BTreeMap<_, lus_term::ids::Origin>, key, origin: lus_term::ids::Origin| {
-            let at = found.entry(key).or_insert(origin);
-            // A place the source wrote is what a reader is shown.
-            if at.is_checker() {
-                *at = origin;
-            }
-        };
-    let mut todo = roots;
-    let mut seen = BTreeSet::new();
-    let mut parts = Parts::default();
-    while let Some((term, under)) = todo.pop() {
-        if !seen.insert((term, under)) {
-            continue;
-        }
-        let origin = cx
-            .store()
-            .origin(term)
-            .unwrap_or(lus_term::ids::Origin::CHECKER);
-        if let Some((ix, path)) = path_of(cx, term)? {
-            if let Some(free) = ix.checked_sub(under) {
-                note(&mut found, (free, path), origin);
-            }
-            continue;
-        }
-        // A decided hole is applied to the scope it was closed over, and
-        // mentions of it what its goal and the hypotheses it holds mention
-        // (`lang.md` 2.5): of a local given as a path whose fields alone
-        // they name, those fields.
-        if let Some(held) = decided_paths(cx, term, rec, holes)? {
-            let Some(Term::App(_, args)) = cx.store().term(term) else {
-                return Err(CoreError::Malformed);
-            };
-            let args = cx.store().terms(args).to_vec();
-            for (arg, paths) in args.into_iter().zip(held.iter().cloned()) {
-                let Some(paths) = paths else {
-                    continue;
-                };
-                if !paths.iter().any(Vec::is_empty)
-                    && let Some((ix, base)) = path_of(cx, arg)?
-                {
-                    if let Some(free) = ix.checked_sub(under) {
-                        for path in paths {
-                            let whole = base.iter().chain(&path).copied().collect();
-                            note(&mut found, (free, whole), origin);
-                        }
-                    }
-                    continue;
-                }
-                todo.push((arg, under));
-            }
-            continue;
-        }
-        parts.clear();
-        parts.of_term(cx, term).map_err(|stop| match stop {
-            Stop::Core(error) => error,
-            Stop::CutShort(_) | Stop::Stuck(_) => CoreError::TooDeep,
-        })?;
-        for child in &parts.terms {
-            todo.push((child.term, under.saturating_add(child.binders)));
-        }
-    }
-    Ok(found)
-}
 
 /// The variable a term is, or reads fields of, by its index, with the
 /// fields read off it in order.
@@ -2906,92 +2737,6 @@ fn path_of<'r>(cx: &Cx<'r>, term: TermId) -> Result<Option<(u32, Vec<Step>)>, Co
         }
     }
     Err(CoreError::TooDeep)
-}
-
-/// For a decided hole applied to the locals its goal is closed over, the
-/// paths of each local that its goal and the hypotheses it holds name, and
-/// the ones that the type of a local named names, and so on (`lang.md`
-/// 3.1): the empty one for the whole local, and `None` for a local none of
-/// them names. `None` for any other term, and for the holes
-/// [`decided_reads`] reads no local of. Each hole is read once, and `holes`
-/// keeps it.
-fn decided_paths<'r>(
-    cx: &Cx<'r>,
-    term: TermId,
-    rec: u32,
-    holes: &mut HolePaths,
-) -> Result<Option<Rc<[HeldPaths]>>, CoreError> {
-    let store = cx.store();
-    let Some(Term::App(fun, args)) = store.term(term) else {
-        return Ok(None);
-    };
-    let Some(Term::Decided(id)) = store.term(fun) else {
-        return Ok(None);
-    };
-    let count = store.terms(args).len();
-    if let Some(found) = holes.0.get(&(id, count)) {
-        return Ok(found.clone());
-    }
-    let found = paths_of_hole(cx, id, count, rec, holes)?;
-    holes.0.insert((id, count), found.clone());
-    Ok(found)
-}
-
-/// What [`decided_paths`] gives of the hole `id` applied to `count` locals,
-/// read from its goal and its hypotheses. The conditions are those of
-/// [`decided_reads`].
-fn paths_of_hole<'r>(
-    cx: &Cx<'r>,
-    id: lus_term::ids::DecidedId,
-    count: usize,
-    rec: u32,
-    holes: &mut HolePaths,
-) -> Result<Option<Rc<[HeldPaths]>>, CoreError> {
-    let store = cx.store();
-    let data = store.decided(id).ok_or(CoreError::BadId)?;
-    let Some(Term::Pi(telescope, result, _)) = store.term(data.goal) else {
-        return Ok(None);
-    };
-    if store.telescope_len(telescope) as usize != count
-        || matches!(store.term(result), Some(Term::Pi(..)))
-    {
-        return Ok(None);
-    }
-    let types: Vec<TermId> = store
-        .telescope(telescope)
-        .ok_or(CoreError::BadId)?
-        .iter()
-        .map(|binder| binder.ty)
-        .collect();
-    let mut roots = vec![(result, 0)];
-    roots.extend(store.terms(data.hypotheses).iter().map(|&proof| (proof, 0)));
-    // A term under the first `under` binders of the goal names the binder
-    // `under - 1 - ix` by the index `ix`.
-    let locals = |found: BTreeMap<(u32, Vec<Step>), lus_term::ids::Origin>, under: usize| {
-        found
-            .into_keys()
-            .filter_map(move |(ix, path)| {
-                Some((under.checked_sub((ix as usize).saturating_add(1))?, path))
-            })
-            .collect::<Vec<(usize, Vec<Step>)>>()
-    };
-    let mut waiting = locals(paths_named(cx, roots, rec.saturating_add(1), holes)?, count);
-    let mut held: Vec<HeldPaths> = vec![None; count];
-    let mut typed = BTreeSet::new();
-    while let Some((at, path)) = waiting.pop() {
-        if let Some(slot) = held.get_mut(at) {
-            slot.get_or_insert_with(BTreeSet::new).insert(path);
-        }
-        // The goal is closed over the locals the type of a local it names
-        // names in turn, and the hole stands applied to them.
-        if typed.insert(at)
-            && let Some(&ty) = types.get(at)
-        {
-            let found = paths_named(cx, vec![(ty, 0)], rec.saturating_add(1), holes)?;
-            waiting.extend(locals(found, at));
-        }
-    }
-    Ok(Some(Rc::from(held)))
 }
 
 /// For a decided hole applied to the locals its goal is closed over, which

@@ -778,6 +778,12 @@ impl Fx {
                 decl.is_some_and(|decl| self.b.text(decl.name) == "main")
             })
             .collect();
+        crate::answers::with_decreasing(
+            &self.b.store,
+            &self.b.signature,
+            &mut settled,
+            &self.order,
+        );
         check_program(
             &self.b.store,
             &self.b.signature,
@@ -818,8 +824,20 @@ impl Case {
             origin: Origin(HERE),
             global: self.global,
             why,
+            error: None,
         };
-        match self.fx.run(&self.info) {
+        // The error the writer is shown is what the refusal says; these
+        // tests read where and why the kernel stopped.
+        let bare = |refusals: Vec<Refusal>| -> Vec<Refusal> {
+            refusals
+                .into_iter()
+                .map(|refusal| Refusal {
+                    error: None,
+                    ..refusal
+                })
+                .collect()
+        };
+        match self.fx.run(&self.info).map_err(bare) {
             Ok(()) => panic!("the kernel said yes, and should refuse with {expected:?}"),
             Err(refusals) => assert!(
                 refusals.contains(&expected),
@@ -1146,9 +1164,9 @@ fn shift_telescope(
     let mut list = list.to_vec();
     for (at, binder) in (0u32..).zip(list.iter_mut()) {
         binder.ty = shift_from(b, binder.ty, by, cutoff + at);
-        binder.default = binder
-            .default
-            .map(|default| shift_from(b, default, by, cutoff + at));
+        if let lus_term::term::Default::Given(default) = &mut binder.default {
+            *default = shift_from(b, *default, by, cutoff + at);
+        }
     }
     let len = list.len() as u32;
     (b.store.add_telescope(&list), len)

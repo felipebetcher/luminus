@@ -1,0 +1,15 @@
+// A driver named as a value of another module: `chosen` is an alias of
+// `std.inline.inline` and holds what it holds (`lang.md` 2.8, 2.9), so the
+// name is no mention of the loops its record holds.
+(Host, Exited, exit, open_heap, close_heap) = std.effects;
+driver = std.driver;
+
+chosen = std.inline.inline;
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
+    open_heap();
+    .Some(value = (rt = here)) = driver.open(D = chosen).made else { .None { .Error(reason = exit(status = 1)) } };
+    driver.close(rt = here);
+    close_heap();
+    .Ok(value = { })
+};

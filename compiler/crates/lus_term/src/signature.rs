@@ -738,6 +738,7 @@ pub struct SignatureMark {
     type_cons: usize,
     ctors: usize,
     contexts: usize,
+    lowest: Option<LevelId>,
     builtins: Shared,
     some_value: Option<Name>,
     undo: usize,
@@ -914,6 +915,8 @@ pub struct Signature {
     /// The level context of each closed block, by id (`lang.md` 1.4). A
     /// rewind drops the contexts added since its mark.
     contexts: Vec<LevelContext>,
+    /// The lowest level (`lang.md` 1.4), once the checker made it.
+    lowest: Option<LevelId>,
 }
 
 impl Signature {
@@ -1270,6 +1273,35 @@ impl Signature {
         if id.index() < self.watch.globals {
             self.undo.push(Undo::Global(id, *decl));
         }
+        decl.kind = GlobalKind::Extern;
+        self.forget_class_formulas();
+        Ok(())
+    }
+
+    /// Takes a definition by its declared type alone: it loses its body and
+    /// becomes a declaration. The kernel is given a signature changed so on
+    /// a run with errors, for every definition that failed, so that what
+    /// mentions one reads its type and never the body it was left with
+    /// (`docs/compiler.md` 3.5). Such a run compiles nothing.
+    ///
+    /// # Cost
+    ///
+    /// One write, then [`Signature::forget_class_formulas`]: linear in the
+    /// number of globals and type formers.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::kernel::check_with_errors`.
+    pub fn declare_only(&mut self, id: GlobalId) -> Result<(), CoreError> {
+        self.touch(Touched::Global(id));
+        let decl = self
+            .globals
+            .get_mut(id.index() as usize)
+            .ok_or(CoreError::BadId)?;
+        if id.index() < self.watch.globals {
+            self.undo.push(Undo::Global(id, *decl));
+        }
+        decl.body = None;
         decl.kind = GlobalKind::Extern;
         self.forget_class_formulas();
         Ok(())
@@ -2148,6 +2180,7 @@ impl Signature {
             type_cons: self.type_cons.len(),
             ctors: self.ctors.len(),
             contexts: self.contexts.len(),
+            lowest: self.lowest,
             builtins: self.builtins.clone(),
             some_value: self.some_value,
             undo: self.undo.len(),
@@ -2250,6 +2283,7 @@ impl Signature {
         self.formers
             .retain(|id, _| (id.index() as usize) < mark.type_cons);
         self.contexts.truncate(mark.contexts);
+        self.lowest = mark.lowest;
         if !self.builtins.same(&mark.builtins) || self.some_value != mark.some_value {
             self.touch(Touched::Builtins);
         }
@@ -2266,6 +2300,16 @@ impl Signature {
 
     // ---- levels ------------------------------------------------------------
 
+    /// Says which level is the lowest one (`lang.md` 1.4).
+    pub fn set_lowest(&mut self, level: LevelId) {
+        self.lowest = Some(level);
+    }
+
+    /// The lowest level, once the checker made it (`lang.md` 1.4).
+    pub fn lowest(&self) -> Option<LevelId> {
+        self.lowest
+    }
+
     /// Keeps the level context of a block, and names it.
     ///
     /// # Cost
@@ -2274,6 +2318,32 @@ impl Signature {
     pub fn add_context(&mut self, context: LevelContext) -> ContextId {
         self.contexts.push(context);
         ContextId::new(crate::count(self.contexts.len()).saturating_sub(1))
+    }
+
+    /// The first context of the block of the context `id` (`lang.md` 1.4):
+    /// the contexts of the members of one block name one first context.
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
+    pub fn block_of(&self, id: ContextId) -> ContextId {
+        self.context(id).and_then(|context| context.block).unwrap_or(id)
+    }
+
+    /// True where the contexts `one` and `other` are of members of one
+    /// block: a mention of one inside the other stands at the block's own
+    /// levels.
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
+    pub fn same_block(&self, one: ContextId, other: ContextId) -> bool {
+        self.block_of(one) == self.block_of(other)
+    }
+
+    /// How many level contexts the signature holds.
+    pub fn context_count(&self) -> u32 {
+        crate::count(self.contexts.len())
     }
 
     /// The level context `id` names.
@@ -2333,6 +2403,19 @@ impl Signature {
         self.formers.get(&id).map(|&(global, _)| global)
     }
 
+    /// The formers whose statement is the global `global`, whose context
+    /// they share.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the formers that have a context.
+    pub fn formers_of(&self, global: GlobalId) -> impl Iterator<Item = TypeConId> + '_ {
+        self.formers
+            .iter()
+            .filter(move |(_, (of, _))| *of == global)
+            .map(|(id, _)| *id)
+    }
+
     // ---- prefixes ----------------------------------------------------------
 
     /// True when `earlier` is a prefix of this signature: each of its
@@ -2379,6 +2462,7 @@ impl Signature {
             && self.type_cons.get(..earlier.type_cons.len()) == Some(earlier.type_cons.as_slice())
             && self.ctors.get(..earlier.ctors.len()) == Some(earlier.ctors.as_slice())
             && self.contexts.get(..earlier.contexts.len()) == Some(earlier.contexts.as_slice())
+            && (earlier.lowest.is_none() || self.lowest == earlier.lowest)
             && same_keys_below(&self.statics, &earlier.statics, old_global)
             && same_keys_below(&self.static_accesses, &earlier.static_accesses, old_global)
             && same_keys_below(&self.devices, &earlier.devices, old_global)

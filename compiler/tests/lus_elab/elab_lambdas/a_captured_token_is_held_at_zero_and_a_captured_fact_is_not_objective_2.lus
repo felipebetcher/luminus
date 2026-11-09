@@ -2,7 +2,8 @@
 (u64, natural_sum) = std.fixed_integers;
 (View, Token, Fact, In, ViewLessOrEqual, At, at_elimination, at_step) = std.atomic;
 (Inside, family, apply, run, lemma, Sealed, Open) = std.atomic;
+pass = function (T: Type = _, H: Type = _, held: ghost H, other: T) -> T { other };
 Mixed = tracked type (v: View) { public Mixed(token: Token, seen: In(v)) };
-fact = function (T: Type = _, v: View = _, m: ghost Mixed(v) = _) -> (f: function (p: m == m, other: T) -> T) {
-    (f = function (p: m == m, other: T) -> T { other })
+fact = function (T: Type = _, v: View = _, m: ghost Mixed(v)) -> (f: function (other: T) -> T) {
+    (f = function (other: T) -> T { pass(held = m, other) })
 };

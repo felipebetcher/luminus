@@ -40,20 +40,18 @@ Each crate is in `compiler/crates/`. The dependencies say who may know what.
                 lus_term            the data of the core; judges nothing
                /        \
       lus_kernel        lus_core    checks | the checker's logic over the data
-                       /        \
-              lus_decide        lus_backend
-                   |
-               lus_elab
+          |            /        \
+          |   lus_decide        lus_backend
+          |        |
+          +---- lus_elab
                    |
                lus_cli              the command
 ```
 
 A crate depends on the crates above it that a line joins it to, and on
 those the table adds: `lus_term` on `lus_image` and `num-bigint`,
-`lus_core` on `lus_syntax`, `lus_elab` on `lus_cache`. One line is not
-drawn because it goes away: `lus_kernel` depends on `lus_decide` until the
-checker writes the certificate that the kernel asks `lus_decide` for today
-(below).
+`lus_core` on `lus_syntax`, `lus_elab` on `lus_cache`, `lus_backend` on
+`lus_kernel`, whose yes it takes (section 3.6).
 
 | Crate | What it is for | Depends on |
 |---|---|---|
@@ -62,11 +60,11 @@ checker writes the certificate that the kernel asks `lus_decide` for today
 | `lus_term` | The data of the core: ids, terms, the store and its readers (`Terms`, `StoreCopy`), the signature with `Builtins` and what it holds (the level scheme, the formula of a class, the index of the rules of computation), the table of the names of the library (`library`), the children of a term (`children`), what a read notes (`read_set`), the tables the passes fill (`check::CheckInfo`, `check::Kind`), the formats of a problem and a certificate of 3.1 (`arith`), and the names of the integer and float types and operations. It evaluates nothing and searches nothing | `lus_image`, `num-bigint`, `hashbrown` |
 | `lus_core` | The checker's logic over the core: values, evaluation, quoting, conversion, metavariables and their replacement (`zonk`), index unification, levels, classes, the layout of a type, the judgments on a type and the builders of their proofs, the strict evaluator, the translation of arithmetic and the checker of certificates, a node built again over new children (`rebuild`), the functions an operator stands for (`operators`), the components of a graph (`components`), and the passes over the core (`check/`) | `lus_term`, `lus_syntax`, `num-bigint` |
 | `lus_decide` | The searches behind a decided hole: Omega (`omega`), Fourier-Motzkin (`fourier`), counterexamples (`model`), congruence closure (`closure`) and its proof terms (`proof`), the steps on contents (`contents`), `Full` (`full`), and the casts and functions of `congruence` it builds, closed over what they would capture (`closed`) | `lus_core`, `lus_term`, `num-bigint` |
-| `lus_elab` | The module graph, the top-level names and the elaborator: source to core. It drives the passes and makes every diagnostic of the checker, and keeps and takes what it made (section 3.10) | `lus_core`, `lus_term`, `lus_decide`, `lus_diag`, `lus_syntax`, `lus_cache`, `lus_image`; `lus_testkit` under the feature `testing`, which opens files in memory to the tests of other crates |
-| `lus_kernel` | The second checker over the core | `lus_term`, `lus_image`, `num-bigint`, `lus_decide` |
+| `lus_elab` | The module graph, the top-level names and the elaborator: source to core. It drives the passes, makes every diagnostic of the checker and of the kernel (`kernel`), and keeps and takes what it made (section 3.10) | `lus_core`, `lus_term`, `lus_decide`, `lus_kernel`, `lus_diag`, `lus_syntax`, `lus_cache`, `lus_image`; `lus_testkit` under the feature `testing`, which opens files in memory to the tests of other crates |
+| `lus_kernel` | The second checker over the core | `lus_term`, `lus_image`, `num-bigint`; `lus_decide` in its tests only, to propose the certificates of terms they build by hand |
 | `lus_image` | The bytes of a state of the checker, written and read back by field, and the hash of a content: BLAKE3 at 256 bits, with a context for each kind of thing hashed | `blake3`, `num-bigint` |
 | `lus_cache` | The store of the cache of checking: rows of bytes under a key, pieces by the hash of their bytes, what is known of the files of a worktree, the locks of work in progress and the GC, in one SQLite file per compiler that every process of the machine shares. It knows bytes and hashes, never terms. An error of SQLite is a miss or a dropped write, never a failure of the run | `lus_image`, `rusqlite` |
-| `lus_backend` | The lowering, the runtime IR, the layout, the C ABI, LLVM IR and the `clang` driver | `lus_core`, `lus_term` |
+| `lus_backend` | The lowering, the runtime IR, the layout, the C ABI, LLVM IR and the `clang` driver | `lus_core`, `lus_term`, `lus_kernel`; `lus_kernel` under the feature `testing` in its tests, whose terms built by hand no kernel checked |
 | `lus_cli` | The command `lus` | every crate above but `lus_decide` |
 | `lus_testkit` | Snapshot files, the `//~` markers of a failing file, the path of the repository, files in memory, a thread with a large stack, and the programs of the differential test | nothing |
 
@@ -76,9 +74,8 @@ kernel and the backend answer with data, and `lus_elab` and `lus_cli` make
 the diagnostics.
 
 **The kernel depends only on the data.** `lus_kernel` depends on
-`lus_term` and on no crate that judges, so it calls nothing above it, and
-any crate may call it. The one exception today is `lus_decide`, below.
-Cargo holds this: a crate cannot name what it does
+`lus_term` and on no crate that judges, so it calls nothing above it and
+searches nothing, and any crate may call it. Cargo holds this: a crate cannot name what it does
 not depend on, and `lus_kernel/tests/lus_kernel/dependencies.rs` fails when
 the kernel or `lus_term` gains a dependency outside its list. A function
 of `lus_term` that the checker and the kernel both call is kernel code in
@@ -113,13 +110,6 @@ written from `lang.md` and not from the pass of `lus_core` it mirrors. It
 has no rule for `Filled`, `NoSize`, `Valid` or `Kept`: those are
 definitions of the library, and a proof of one is a term it types.
 
-From `lus_decide` it calls one function, `omega::decide`. Where a rule gives
-a goal to the arithmetic of 3.1 and no hole stands for it, the search
-proposes a certificate and the kernel's own checker of certificates runs it.
-The search is not trusted there either. This is the one dependency on a
-crate above the data, and it goes when the checker writes that certificate
-for the kernel to check.
-
 ## 3. The path of a program
 
 ```
@@ -133,9 +123,11 @@ source files
   -> elaborate             lus_elab::top. Source -> core, one definition at
                            a time, in order
   -> passes over the core  lus_elab::passes drives lus_core::check
-  -> kernel                lus_kernel, on a run with no error. It checks
+  -> kernel                lus_kernel, on every definition that
+                           elaborated. On a run with no error it checks
                            each module on a thread of its own as the
-                           elaborator leaves it
+                           elaborator leaves it, and its yes is what the
+                           lowering takes
   ------------------------------------------------ `lus check` stops here
   -> lower                 lus_backend::lower. From `main` and the
                            exports outwards, one walk of each function
@@ -254,6 +246,7 @@ metavariables and the side tables.
 | Blocks, bindings, writes to locals, what a change leaves a block with | `block`, `changes`, `opened`, `pattern` |
 | `match`, index unification, the hypotheses of a branch, where paths meet | `matching`, `meets` |
 | `loop`, local functions, fuels | `loops`, `fix`, `measure`, `measure_search` |
+| A local function a block binds by its name with a key, a `Type` binder or a result `constant U`, lifted to a definition: the locals it names, closed over the locals their types name, become its first binders by a renaming of its terms (`lus_core::weaken::rename`), a `Fix` of it calls the definition instead of itself, and a call of its name is a call of the definition with those locals first (`function::lifted_callee`). A recursion of it no measure proves is given a fuel at its expression, as the statement's own definition is | `function`, `call`, `top` |
 | `type` definitions, some-types | `inductive`, `some` |
 | Literals, operators, string literals and the bindings they are hoisted to | `literal`, `operator`, `hoist` |
 | Memory: `Part` literals, `.pointer`, `.dereference`, a local with an address, reads and writes | `memory`, `content` |
@@ -495,8 +488,29 @@ recursion it refuses is given a fuel, the context goes back to a checkpoint
 taken before the statement, and the statement is elaborated again, until the
 check refuses nothing new. The fuel of a measure `m` is `Accessible(Natural, NaturalLess, m)`,
 started at `every_natural_is_accessible(m)`. `measure_search` tries a fixed list of candidates
-and takes the first that goes down at every self call. No candidate is
-LUS5005.
+and takes the first that goes down at every self call. When none does, it
+fills a table, lazily, of each candidate at each call: goes down (the
+decrease hole of that call alone, under the candidate) or stays (its two
+sides convert), and picks columns greedily as GuessLex does. An order of two
+or more is kept by its candidates' places, and the statement is elaborated
+again; that attempt's `measure_search::begin` makes the measure over the
+order (`measure::ordered`) and solves its unknown at once. No candidate and
+no order is LUS5005.
+
+A cycle of forward declarations is ordered across runs
+(`cycle_order`, `top::elaborate_all`). After a run, `top::found_cycles` takes
+each cycle the items read off the text, splits it by the mentions of the
+bodies, and asks the structural check of each part. A cycle it refuses is
+elaborated in the next run with each member fuelled and its measure an
+unknown, and each call of another member asks one decrease hole for each of
+the callee's candidates (`cycle_order::member_call`); the end of the member
+fills its table instead of choosing (`measure_search::fill_table`), and the
+statement fails. `Cycles::solve` picks the columns, one candidate of each
+member at each place, and the run after gives each member `name#fuel`,
+declared at its forward declaration (`measure_search::member_function`): the
+members call it with `below(y, p)`, and `define` makes the member's `Fix`
+its body (`cycle_order::lifted_body`). A cycle with no order is elaborated
+once more as written, and the structural check reports it (LUS5001).
 
 **Instances of a cycle.** After the structural check of a cycle,
 `lus_core::check::expansion` builds the graph of its instance binders (keys,
@@ -606,12 +620,19 @@ passes, in this order:
 
 | Pass | Module | What it does |
 |---|---|---|
-| Recursion | `recursion` | A recursive call passes a piece of a parameter, one parameter for each member of a cycle; a loop name is called in tail position (2.8, 2.14) |
-| What may not end | `ends` | Fills the table (2.8). Raises nothing |
+| Recursion | `recursion` | Finds, for each member of a cycle and each local function or loop, the list of parameters it decreases on in lexicographic order, and writes it; a loop name is called in tail position (2.8, 2.14) |
+| What may not end | `ends` | Fills the table, with the rank of each yes (2.8). Raises nothing |
 | Actions | `action` | Which definitions are actions (rule 6 of 1.3): by a binder or a result declared used once, by a mention of an action where it runs, or by a call through a parameter or a field of a key whose type takes or gives a value used once. Fills the table |
 | Kinds | `erased`, `function_type` | Whether each definition is erased, tracked or runs, read off its type alone (1.2). A `ghost function` written to run that hands over a value with a size is LUS6001 |
-| Usage | `usage`, `count` | Every variable used as the class it is held at says (1.1, 1.3). `usage` walks a body once, and checks on the way what is chosen at compile time (`chosen`, 2.15), what stands while an invariant is open (`atomic`, 4.8), what a lambda captures (2.5, 3.8), and the reads, writes, cuts and mends of cells (2.10, 4.6) |
-| Orders | `order` | The orders given to an atomic instruction (4.10). One that rests on a key is judged at each call that closes the key, by walking the function again at those values, once per function and values |
+| Held | `held` | For each definition that runs, the minimal sets of its `Type` binders that, all of class `ghost`, erase what it hands to an extern at a binder in the program or matches on with two arms or more, through its calls too, found by asking the class of the type read with those binders as `ghost Type`; written into `CheckInfo::held`. A call whose `Type` arguments erase a set of its callee with no binder of the caller left is LUS6008 (5). A `match` on a type that names a key gives no set, since the key may leave one arm at an instance. A cycle is read again until no set changes |
+
+A pass infers; none only checks. The uses of every binder (1.1, 1.3), what
+is chosen at compile time (2.15), what stands while an invariant is open
+(4.8), what a lambda captures (2.5, 3.8) and the orders of an atomic
+instruction (4.10) are checked by the kernel alone, and its refusal is the
+writer's error (section 3.5). `chosen` says which binders are chosen at
+compile time, `order` which orders an instruction admits, and `count`
+the class a field is held at: the elaborator asks them as it builds.
 
 The other modules of `check` are asked. `typing` finds the type of a
 position for the passes; it compares only the hypotheses of a branch
@@ -634,34 +655,85 @@ may drop it. `tokens` gives the type of each form of memory. `nosize` is
 the judgment of 3.3, which `usage` and `erased` ask, and the backend asks
 of a closed type. `closed` says what the checker can compute and what has
 to be written `constant` (2.15); the elaborator asks it at the end of each
-definition (LUS2028). `alias` says, for each `Pointer` parameter, whether every
-use of the cells behind it goes through it, whether anything writes through
-it, and whether the function holds its cell from entry to exit; only the
-backend asks it.
+definition (LUS2028). `lus_elab::alias` fills, for each `Pointer` parameter,
+whether every use of the cells behind it goes through it, whether anything
+writes through it, and whether the function holds its cell from entry to
+exit, with the kernel's own walk of a body (`lus_kernel::alias`); the
+backend reads the table.
 
 Classes (`lus_core::class`), objectivity (`objective`) and `depth` are
-judgments on a type that passes and holes ask. `usage` asks `objective` of
-what a lambda captures (LUS4028). `NoSize`, `depth`, `Splits`, `Objective`
+judgments on a type that passes and holes ask. `NoSize`, `depth`, `Splits`, `Objective`
 and `NoMask` read the formation of a type through one walk
 (`lus_core::walk`). `layout` computes the layout of a type (section 4.3);
 `valid` and `valid_proof` decide `Valid` and `Kept` and write their proofs,
 and `filled` writes the proofs of `Filled` (`lang.md` 3.1, 3.5).
 
-`CheckInfo` holds the tables of the passes: the class of each `Let` and of
-each loop state, the kind of each definition, what may not end, which
-definitions are records that hold what may not end, which fields of a
+`CheckInfo` holds the tables of the passes: the kind of each definition, what may not end, which
+definitions hold what may not end in their value or in what they give back, which fields of a
 constructor only code that runs calls, and the positive parameters of each
-type former. The two tables of what may not end are filled together,
-in one least fixpoint over each cycle, so no depth bounds how far a record
-is read. The kernel checks the kinds, both tables of what may not end and
-the positive parameters against its own reading, and
-the backend reads the kinds and what may not end. The classes are printed
-in the core that `lus dump` shows. What each function refuses of the
-orders it gives, at each value of its keys, is read by `order` alone, so it
-is no table of `CheckInfo`: the elaborator keeps it beside it, so that a
-function is walked once per values. The table of actions
+type former; and the certificates of each definition and of each local
+function and loop (below). The two tables of what may not end are filled
+together, in one least fixpoint over each cycle, so no depth bounds how far
+a record is read. The kernel checks the kinds, both tables of what may not
+end and the positive parameters against its own reading, and
+the backend reads the kinds, what may not end and what the optimizer is
+told. The table of actions
 is kept in the signature, since evaluation reads it: a call of an action is
 no term and never unfolds. The kernel checks it too.
+
+**The tables the kernel checks.** The kernel searches nothing (section
+1): where a rule asks for a fixpoint or a choice, the checker writes the
+answer, and the kernel checks each entry once, against the entries its rule
+reads, with one general checker (`lus_kernel::tables`).
+
+- **A least table** says yes of a node when the node has a reason of its
+  own or rests on a yes. The checker gives each yes a rank, the order it
+  was set in within its group, so what it rests on was set before it. The
+  kernel checks it is closed (a reason that holds needs a yes) and that a
+  yes has a witness: a reason of its own, or a yes it rests on that stands
+  in another cycle or has a lower rank. So no yes rests on itself, and the
+  table is the least. These are what may not end and the records that hold
+  it, with one count of ranks for the three (`ends`), and the actions
+  (`action`). A wrong yes changes what evaluation unfolds and what the
+  backend lowers, so both ways are checked.
+- **A greatest table** is checked as a post-fixpoint: each yes holds with
+  the whole table assumed, and a no is always allowed, since it only
+  refuses more. These are the positive parameters of a type former and the
+  polarity of a definition that calls itself and gives a type (rule 9 of
+  `lang.md` 2.4), which the checker writes when it checks the definition's
+  own group (`positivity::fill_polarity`), and the polarity of each local
+  function that gives a type (`FixCertificates::polarity`), read with the
+  values it was made with as variables; the kernel checks a local
+  function's table the first time a walk reads it.
+- **The positions a recursion decreases on** (`lang.md` 2.8), a list for
+  each member of a cycle (`Certificates::decreasing`) and for each local
+  function or loop (`FixCertificates::decreasing`), in lexicographic order.
+  The kernel walks each body once with its parameters read at its list, and
+  checks each call against the callee's list. The checker finds the lists
+  as Lean's `GuessLex` does (Bulwahn, Krauss and Nipkow, TPHOLs 2007): for
+  the calls left, any column, one parameter for each member they involve,
+  under which every call left passes the parameter itself or a piece and one
+  passes a piece; the calls that pass a piece are dropped, and the search
+  goes on until none is left. Dropping calls only frees the next column, so
+  the greedy choice finds lists whenever some exist. A column is found by a
+  search over the members, each choice checked against the calls between
+  members chosen; each step counts as work of the definition (LUS9002).
+- **What the optimizer is told** of each `Pointer` binder of a function
+  (`lang.md` 5): its summary, or nothing. The summary of a binder rests on
+  the summaries of the callees its address reaches, so each carries a rank.
+  The kernel runs the same walk (`lus_kernel::alias::faithful`) with the
+  summaries of the table, those of its own cycle only where their rank is
+  lower, and requires the summary written. The checker asks that walk of
+  each binder of a group, callees first; a callee of the group whose answer
+  is still being found reads nothing, so a cycle of calls says nothing of
+  the binders it goes through. A binder the table says nothing of tells
+  the optimizer nothing, which is always sound.
+
+A cycle of forward declarations is read again with a member that turns out
+an action marked from its declaration on, so that a definition elaborated
+before that body binds its calls (`lus_elab::top::note_late_action`): the
+table is the least one over the cycle (rule 6 of `lang.md` 1.3), and
+actions only grow, so the reading ends.
 
 ### 3.5 The kernel
 
@@ -669,44 +741,63 @@ no term and never unfolds. The kernel checks it too.
 (the answers of the checker it checks: the kind of each definition, what may
 not end, the positive parameters), the definitions in the order they were
 elaborated, which name is the `self` of a some-type, and which definitions
-are `main`. It infers nothing and adds no term. It answers yes, or at most
-one refusal for each definition: the term it stopped at, the definition,
-and a reason, `Why`, one case for each rule it checks (44 cases).
+are `main`. It infers nothing, adds no term and searches nothing. It
+answers yes, or at most one refusal for each definition: the term it
+stopped at, the definition, a reason, `Why`, and for a rule of the program
+the error the writer is shown, with the data of its row of `lang.md` 8.
 
-What it checks, for each definition, in this order:
+**Whom a refusal blames** (`Why::blame`) decides what the writer sees
+(`lus_elab::kernel`, `lus_elab::passes::report`):
 
-1. Typing of the definition and of the type former it is bound to, with its
-   constructors (`typing`, `matching`, `forms`, `cells`, `class`). With it:
-   the branches of every `match` are exactly the constructors that fit, in
-   the order of the type (`lang.md` 2.6); the evidence of every decided
-   hole proves its goal (`arith` and `reading` for 3.1, `formation` and
-   `objective` for `Splits`, `Objective` and `NoMask`, `depth` for 3.6,
-   typing for a term); every `constant` computes to the value form it carries
-   (`strict`, `memory`, 2.15); every written class fits its type (1.2, 2.4);
-   a lambda captures no variable of the program of class `linear` or `free`, and no
-   variable whose type is not objective (2.5, 3.8); a key is given a closed
-   value form at a call that runs, and what is chosen at compile time stands
-   on a definition at the top level (2.15); a call that is no term stands in
-   code only (rule 6 of 1.3); the forms of memory keep 2.10.
-2. Positivity, and the table of positive parameters (`positivity`, 2.4).
-3. Recursion, and the table of what may not end (`ending`, 2.8, 2.14).
-4. A declared type of class `free` or `linear` is one the backend lays out (`size`,
-   2.2, section 5), and no field of a type stores a mask (`formation`).
-5. The table of actions (`action`, `running`, rule 6 of 1.3).
-6. The `Mask` of the first thread, the access to each cell of static
-   memory and the `Device` of each declared value: each is bound at the
-   start of `main` and mentioned nowhere else (`held`, `statics`, 2.2, 4.2).
-7. The uses of every binder against the class of its type, and the table of
-   kinds (`marks`, 1.1, 1.2).
-8. What stands while an atomic invariant is open (`atomic`, 4.8).
-9. The orders of the atomic instructions, at each instance of a definition
-   whose key an order rests on (`order`, 2.15, 4.10).
+- a rule of the program that the kernel alone checks: the writer's error,
+  under that rule's code;
+- something the checker wrote, a term, a table, a certificate, a level, a
+  kind: LUS7001, a fault of the compiler;
+- a limit of the kernel: LUS9002.
+
+The kernel reports; the error it carries decides nothing. Where it stopped
+at a term the checker made, a rule's error stands at the innermost term the
+source wrote around it.
+
+**What it checks**, for each definition, in this order. Each row cites the
+rule of `lang.md` it enforces; the last column says whom a refusal blames.
+
+| Check | Module | `lang.md` | A refusal |
+|---|---|---|---|
+| The definition and the type former it is bound to are well typed, with their constructors; every written class fits its type | `typing`, `class`, `forms`, `cells` | 1.2, 1.3, 2.3, 2.4 | LUS7001 |
+| The branches of every `match` are exactly the constructors that fit, in the order of the type | `matching` | 2.6 | LUS7001 |
+| The evidence of every decided hole proves its goal | `arith`, `reading`, `formation`, `objective`, `depth` | 3, 3.1, 3.6 | LUS7001 |
+| Every `constant` computes to the value form it carries; a key is given a closed value form where code runs | `strict`, `memory` | 2.15 | LUS7001 |
+| A list given for an array stands bare only by conversion | `cells` | 2.10 | LUS7001 |
+| The forms of memory keep their rules: cuts, mends, ends, frames, the visibility of a constructor | `forms` | 2.9, 2.10 | LUS7001 |
+| What is chosen at compile time stands on a definition at the top level, and no type in the program holds a function type that chooses | `typing`, `formation` | 2.15 | LUS2018 |
+| A call that is no term stands in code only | `typing`, `forms`, `marks` | rule 6 of 1.3 | LUS4021 |
+| A lambda captures no fact that is not objective | `typing`, `objective` | 2.5, 3.8 | LUS4028 |
+| The table of positive parameters, and positivity | `positivity` | 2.4 | LUS7001 |
+| Recursion against the checker's lists of decreasing positions; the tables of what may not end and of the records that hold it, and the polarity of a definition that calls itself, each table by `tables` | `ending`, `positivity`, `tables` | 2.4, 2.8, 2.14 | LUS7001 |
+| What may not end stands nowhere code has to end: in an erased position or in a tracked function | `ending` | 2.8 | LUS5003 |
+| A declared type of class `free` or `linear` is one the backend lays out; no field of a type stores a mask | `size`, `formation` | 2.2, 4.8 | LUS7001 |
+| What the optimizer is told of each `Pointer` binder | `alias` | 5 | LUS7001 |
+| The table of actions | `action`, `running` | rule 6 of 1.3 | LUS7001 |
+| The `Mask` of the first thread, each access to static memory and each `Device` are bound at the start of `main` and mentioned nowhere else | `held`, `statics` | 2.2, 4.2 | LUS7001 |
+| The uses of every binder fit the class of its type; the table of kinds | `marks` | 1.1, 1.2, 2.10 | LUS4001; the table LUS7001 |
+| What is erased is not used, nor taken apart, where code runs | `marks` | 1.2, rule 5 of 1.3 | LUS4002, LUS4003 |
+| A lambda captures no runtime variable | `marks` | 2.5 | LUS4004 |
+| A cell of static memory ends `main` holding no value used once | `marks` | 4.2 | LUS4006 |
+| What stands while an atomic invariant is open | `atomic` | 4.8 | LUS4024, LUS4029 |
+| The orders of the atomic instructions, at each instance a key closes | `order` | 2.15, 4.10 | LUS4026 |
 
 Then the universe levels, once, on a graph the kernel builds itself
 (`level`, 1.4). It reads which levels an instance writes off the checker's
 scheme, as it reads the places of an instance, and every constraint off its
-own check. A type former that no definition is bound to is checked with
-the first definition that mentions it.
+own check; a refusal is LUS7001, since the checker judges levels first. A type former that no definition is bound to is checked with
+the first definition that mentions it. A global with no context stands at
+levels of the program: what its check needs joins the constraints of the
+program, refused where they close a cycle that goes up a level. With each global it checks the
+variance the context of its block declares (`variance`, 1.4): one walk of
+its body and of the constructors of the formers of its statement, the walk
+the checker infers the variance with, finds where each level stands, and a
+declared variance that does not admit it is refused.
 
 Typing runs over every definition before the rest, and records what the
 later checks read: what each branch of a `match` learned, which the rules of
@@ -724,12 +815,11 @@ its own translation, and compares its reading with the checker's
 differs, and the certificate is not run. When the two agree, the kernel's
 own checker of certificates runs the certificate on the kernel's reading.
 
-**A goal of 3.1 with no hole.** The length of a list given where an erased
-`Array(T, n)` is expected is owed by the rule itself, and no hole stands for
-it (`lang.md` 2.10). There the search of `lus_decide` proposes a certificate
-for the kernel's own reading of the goal, and the kernel's checker runs it:
-the goal holds only when the certificate refutes its negation. The search is
-not trusted; a counterexample or a search that gives up decides nothing.
+**A list given for an array.** A list given where an erased `Array(T, n)`
+is expected stands bare only when `length(list)` converts with `n` (`lang.md`
+2.10). Any other list carries the proof of its length, a `Sized` form, which
+the kernel types as it types any decided proof. The kernel looks for no fact
+in scope and runs no search.
 
 **Its values** are simpler than the checker's: no glued forms, no unknowns,
 and a stuck `match` is an elimination in a spine. A value keeps its weak
@@ -767,10 +857,14 @@ long list, is read in a loop, in conversion against a number and in the
 reading of 3.1, so its length is no depth.
 
 **Where it runs.** `lus check`, `lus build` and `lus run` run it after the
-passes, only on a run with no other error (`lang.md` 8), and then on every
-definition. `lus build` and `lus run` compile only what it accepted. No
-flag skips it. A refusal is LUS7001 and names the reason; it is a fault of
-the compiler, never an error of the program.
+passes, on every run, and on every definition that elaborated (`lang.md`
+8). `lus build` and `lus run` compile only what it accepted. No flag skips
+it. On a run with another error (`lus_elab::kernel::check_with_errors`), a
+definition that failed, or that a pass refused, is read by its declared type
+alone: the kernel is given a copy of the signature where it is a
+declaration (`Signature::declare_only`), and is not checked. Only refusals
+of rules are reported there, and a use of a failed definition where code
+runs is none: such a run compiles nothing.
 
 It runs beside the elaborator, a few definitions behind
 (`lus_cli::pipeline`). What a top-level statement made is final when the
@@ -792,7 +886,9 @@ the store a run builds reads as it did before any copy. Most of the store is wha
 dropped, and a seventh of its nodes is reached. A node's list is read
 where the copy holds it, marked by the high bit of its first place; a
 copy asked for what it does not hold notes it.
-The thread's answer counts only on a run with no error, when each copy was
+On a run with an error the thread's answer is dropped and the kernel runs
+on the main store at the end. The thread's answer counts only on a run with
+no error, when each copy was
 a prefix of the core at the end (no list cut back or node overwritten
 below it, each signature `extends` the one before), the signature and the
 tables at the end are the last ones sent, the run was not made again from
@@ -809,9 +905,13 @@ parsing, names, and what the elaborator makes of a form. The backend. And an
 
 ### 3.6 Lowering and the runtime IR
 
-`lus_backend::lower` reads the core through the evaluation and conversion
-of `lus_core` and writes the runtime IR directly: there is no form between
-the two. It starts from `main` and from the exports: each `public` definition
+`lus_backend::lower` lowers only what the kernel accepted. It takes the
+kernel's yes, a `lus_kernel::Checked` that only the kernel makes, and takes
+no step until that yes covers every definition of the signature: a driver
+that lowers what the kernel refused or never saw is a defect of the
+compiler, which the lowering refuses. The lowering reads the core through
+the evaluation and conversion of `lus_core` and writes the runtime IR
+directly: there is no form between the two. It starts from `main` and from the exports: each `public` definition
 of the file of `main` that is a C symbol, a function that runs, with no
 `Type` binder and no key, and a C prototype (`lang.md` 5). Any other `public`
 definition is not lowered for being named. Erasure, instances and layout
@@ -852,7 +952,7 @@ What the lowering refuses is one code each:
 | LUS6002 | A binder in the program whose type has no layout (`lang.md` 5) |
 | LUS6005 | `main` is not `function (host: Host) -> (host)`, `-> Exited` or `-> Result((host: Host), Exited)` (`lower/instance`), or the file has none (`lus_cli`) |
 | LUS6006 | One `external` symbol at two C types |
-| LUS6008 | A generic body that reads or matches on a binder its instance erases, where an argument of the instance is of class `ghost`. Where none is, the checker should have refused it, and it is LUS9003 |
+| LUS9003 | A generic body that reads or matches on a binder its instance erases: the checker refuses the call that makes the instance (LUS6008, `lus_core::check::held`), so the lowering meeting one is a fault |
 | LUS6010 | An array passed to C by value |
 | LUS6011 | A code address passed to C, on its own or in a field: C would call it with its own convention |
 | LUS6015 | A vector passed to C, on its own or in a field: C has no vector type of its own, and each target passes those of its compilers its own way |
@@ -871,14 +971,14 @@ backend lays it out, by `lus_core::layout::declared`.
 | `lower/types` | A type as a key, with every variable of the caller folded into one placeholder |
 | `lower/erase` | Whether a binder, a field, a state or a definition exists at runtime, by its class and its size, and what a `match` is at runtime. A token is erased |
 | `lower/leaves` | The leaves of a type, its layout as a C struct, and what each leaf is as an address: three answers of one walk, which decides once which shapes have no layout. A type of several constructors held whole in memory, one that holds such an array, whose constructors hold more than 4,096 scalars together, or that needs no tag, has a variant of every leaf in memory, for its layout alone, with no tag where the type needs none |
-| `lower/body` | The body of one instance: a `match` is a switch, or the one branch taken where its scrutinee is closed over keys or names a top-level definition whose value is a constructor, a C function named as a value is LUS6014, a `loop` a header and the jumps to it, which meet in one block first when there are several, so the loop has one back edge, a lambda a function of its own, a tail call inside a recursion cycle a jump where both give back in place the same fields, a binding in tail position whose body gives back the value it bound, field by field, lowered as that value in tail position, so a call the checker binds stays a jump, and the tail calls of a function to itself meet in one block first, as the jumps of a loop do |
+| `lower/body` | The body of one instance: a `match` is a switch, or the one branch taken where its scrutinee is closed over keys or names a top-level definition whose value is a constructor, a C function named as a value is LUS6014, a `loop` a header and the jumps to it, which meet in one block first when there are several, so the loop has one back edge, a lambda a function of its own, a tail call inside a recursion cycle always a jump, the functions it joins of one convention that gives back in place the union of the fields any of them gives back so, a function with no binder for such a field taking a cell for it after its binders, found by a second walk where the first meets two conventions joined, and a call that still cannot jump a fault (LUS9003), a binding in tail position whose body gives back the value it bound, field by field, lowered as that value in tail position, so a call the checker binds stays a jump, and the tail calls of a function to itself meet in one block first, as the jumps of a loop do |
 | `lower/body/memory` | The cells of locals, the addresses of fields, the array literals, and a binder given back in place, which lives in the cell its caller hands over. An array value of more leaves than a value lists, and a record whose fields have more, is held in a slot of the frame, its address its one leaf, a field of the record read at its offset, moved by `memcpy`, given back in a slot the caller passes, and kept in one slot for a whole loop or recursion cycle, which every function of the cycle takes. A constructor held in memory is a struct of its fields, so an array held in it is in one piece |
 | `lower/body/constant` | The value of a constant in read-only static data, and a cell of static memory (`memory.static`) in writable data, lowered by the same walk into blocks of no function and read back from them |
 | `lower/elide` | The copies of a held block that are the same memory: a slot filled once from a block that does not change while it is read is that block, and so is one field of a record cell filled so, where no other address of the slot reaches it; a slot filled by the last use of another is the other; the slot of the result is the one the function made it in; and a copy of a block onto itself goes. What a function does with each address parameter, read across the whole program, says which call may write a block |
 | `lower/forward` | A lambda whose one block calls a function of no cycle with the block's parameters, in order, and returns what the call gives: every use of it takes the callee, and the functions after it move down. A lambda around a C symbol or a function of a cycle stays, since those are called another way |
-| `lower/inline` | A call that is the last instruction of its block, whose result only the `switch` ending the block reads, and whose callee is small (32 instructions), of no recursion cycle, not `noinline`, holds no cell of the frame, and gives on each return a constructor its block makes: the callee's blocks go right after, and each return jumps to the arm of its constructor with the fields. The tag is never made, as GHC's case of a known constructor and rustc's MIR inliner with `JumpThreading`; LLVM simplifies the caller before it inlines and keeps a `switch` on `select`s. Repeated up to eight times, so an order built from others is put in place level by level |
+| `lower/inline` | A call that is the last instruction of its block, whose result only the `switch` ending the block reads, and whose callee is small (32 instructions), of no recursion cycle, not `noinline`, holds no cell of the frame, and gives on each return a constructor its block makes: the callee's blocks go right after, and each return jumps to the arm of its constructor with the fields. The copy of the callee's entry begins with an `assume` of each fact of a parameter that is a fact of its value (`nonnull`, `deref`, `pow2`), so they hold of the argument; `noalias` and `readonly` say what a call does, which the code put in place shows. The tag is never made, as GHC's case of a known constructor and rustc's MIR inliner with `JumpThreading`; LLVM simplifies the caller before it inlines and keeps a `switch` on `select`s. Repeated up to eight times, so an order built from others is put in place level by level |
 | `lower/externs` | The table of externs that are instructions; every other extern as a C symbol with its prototype (LUS6006, LUS6010, LUS6011, LUS6015), under the symbol its declaration names after `=`; one written with `...` as a symbol of the C types before it, the binders after it what each call passes there (LUS6013); the entries of threads |
-| `lower/facts` | The facts of a function: that it returns, what each address it takes or gives is, and which words it takes are powers of two. A `Pointer` is never null by its type; `noalias`, `readonly` and `dereferenceable` are what `lus_core::check::alias` reads in the body. Whether it returns and the size behind an address are settled once the program is whole |
+| `lower/facts` | The facts of a function: that it returns, what each address it takes or gives is, and which words it takes are powers of two. A `Pointer` is never null by its type; `noalias`, `readonly` and `dereferenceable` are what the table of `lus_elab::alias` says of the body, which the kernel checks. Whether it returns and the size behind an address are settled once the program is whole |
 | `lower/names` | An injective rewriting of a name into one the text form accepts |
 
 **The runtime IR** (`rir`) is what is left when everything erased is gone:
@@ -995,7 +1095,7 @@ behaviour is a bug of the checker.
 | A field path through an address | 2.10 | `getelementptr inbounds` | dropped |
 | A constructor a proof ruled out | 2.6 | `unreachable` | `llvm.trap`, then `unreachable` |
 | A `Pointer` in a parameter, or a result that is one `Pointer` | its type | `nonnull` | not written |
-| A `Pointer` parameter whose cells the body reaches through it alone | `lus_core::check::alias` | `noalias` | not written |
+| A `Pointer` parameter whose cells the body reaches through it alone | `lus_elab::alias`, checked by `lus_kernel::alias` | `noalias` | not written |
 | The same, and nothing writes through it | `alias` | `readonly` | not written |
 | The function holds the cell of the parameter from entry to exit, or gives a binder back in place | `alias`, and the layout | `dereferenceable(n)` | not written |
 | A definition that ends, calls only functions that end, calls nothing through a code address and never `exit` | 2.8, then the calls of the whole program | `mustprogress willreturn` | not written |
@@ -1091,7 +1191,7 @@ own and only the result is copied.
 ### 3.9 The command
 
 ```
-lus check [--root NAME=DIR]... [--target arm64-apple|x86_64-linux] [--format text|json] [--timings] [--fix] [--fix-only CODES] [--runs FILE] PATH...
+lus check [--root NAME=DIR]... [--target arm64-apple|x86_64-linux] [--format text|json] [--timings] [--fix] [--fix-only CODES] [--deny-warnings] [--runs FILE] PATH...
 lus build [--root NAME=DIR]... [--target arm64-apple|x86_64-linux] [--no-attributes] [--emit-ir] [--timings] [-l NAME] [-L DIR]... -o OUT FILE [INPUT]...
 lus run [--root NAME=DIR]... [-l NAME] [-L DIR]... FILE [INPUT]...
 lus dump tokens FILE
@@ -1113,8 +1213,9 @@ these ten lines on standard error and ends with status 2; there is no
 |---|---|---|
 | `--root NAME=DIR` | all but `dump tokens`, `dump ast` | A root: `NAME` is the head of every path into `DIR`. `NAME` is an identifier. A root that is no directory, or that has the name or the directory of an earlier one, is LUS1013 and status 2 |
 | `--format text\|json` | `check` | Text is the head line, the source line and the carets. JSON is one object on each line |
-| `--fix` | `check` | Applies the edits the errors carry (`lang.md` 8) and checks again, until a round applies none or sixteen rounds have run, then prints what the last round found. A fix is all its edits or none; two that touch the same bytes wait a round; a file whose text on disk is not the one the run read is not written. A round after the first checks again only the runs that read a file the round before wrote, and keeps what the others said; a round that brings every file it writes back to a text it had is a cycle, and the run stops there. One line on standard error for each file written, `fixed: PATH (N edits)` |
-| `--fix-only CODES` | `check` | `--fix` for the errors of these codes alone, written `LUS2052,LUS2054` |
+| `--fix` | `check` | Applies the edits the warnings and errors carry (`lang.md` 8), in the files of the paths of the run only, and checks again, until a round applies none or sixteen rounds have run, then prints what the last round found. A fix is all its edits or none; two that touch the same bytes wait a round; a file whose text on disk is not the one the run read is not written. A round after the first checks again only the runs that read a file the round before wrote, and keeps what the others said; a round that brings every file it writes back to a text it had is a cycle, and the run stops there. One line on standard error for each file written, `fixed: PATH (N edits)` |
+| `--fix-only CODES` | `check` | `--fix` for the warnings and errors of these codes alone, written `LUS2052,LUS2054` |
+| `--deny-warnings` | `check` | A warning fails the run as an error does: status 1. The repository checks `std/`, `examples/`, `bench/` and its tests so |
 | `--runs FILE` | `check` | The runs, one on each line of `FILE`: the roots, `--root NAME=DIR`, and then the paths, of one check each, in place of those of the command line. `--read-only` on a line keeps `--fix` from applying the fixes of that run, a program kept for the errors it has. A blank line and one that starts with `#` are no run. `--fix` reads every run of a round before it writes |
 | `--timings` | `check`, `build` | The time of each phase, on standard error. For `check`, also one count for each kind of work of the checker: statements elaborated, moves, walks of a `match` and the ones kept, token requests and the candidates compared, goals asked and the ones remembered, scopes read, holes decided at the end of a definition, hypotheses read into a problem of 3.1, atoms compared by conversion, goals read under every hypothesis after the rings, unfoldings; and at the end of the run the terms, argument entries and telescope binders of the store and those the signature reaches, the unknowns, the scope nodes and the name nodes. A count is the same on every machine, so a change to the checker is read off the counts, and the time says what they cost |
 | `--target` | `check`, `build`, `dump core`, `dump rir` | The machine to check and build for, which `std.target` names (`lang.md` 6). The default is this one when it is one of the two, else `arm64-apple`; the other dumps take the default |
@@ -1126,11 +1227,11 @@ these ten lines on standard error and ends with status 2; there is no
 | `INPUT` | `build`, `run` | A path that ends in `.c`, `.o` or `.a`: a C file `clang` compiles, an object, a static library. `-l`, `-L` and the inputs reach `clang` in the order given |
 
 `lus check` takes files and directories, or the runs of `--runs`. It prints the diagnostics and what
-was not checked on standard output; in text the count of errors follows on
-standard error, and in JSON what was not checked is one object a line too
+was not checked on standard output; in text the count of errors and of
+warnings follows on standard error, and in JSON what was not checked is one object a line too
 and no count is printed. `lus build` and `lus run` take the one file that
 defines `main`, run everything `check` runs, stop at any error, and print
-the diagnostics on standard error. `lus run` builds for this machine into a
+the diagnostics on standard error; a warning does not stop them. `lus run` builds for this machine into a
 temporary directory and runs the program with no standard input; what it
 printed is passed on when it ends, and the status is the program's, or 1
 when a signal killed it. On a machine that is neither target `lus run` is
@@ -1141,7 +1242,7 @@ for `--target`, else the default target.
 | Status | Meaning |
 |---|---|
 | 0 | no error |
-| 1 | the run reported errors. A refusal of the kernel (LUS7001) and a fault the compiler found in its own data (LUS9003) are errors of the run too |
+| 1 | the run reported errors, or warnings under `--deny-warnings`. A refusal of the kernel (LUS7001) and a fault the compiler found in its own data (LUS9003) are errors of the run too |
 | 2 | a wrong use, a file that cannot be read or written, or `clang` could not do its part |
 | 3 | the compiler went wrong where no diagnostic could say so: a panic, or no LLVM IR for a lowered program. It prints `lus: internal error: REASON` |
 
@@ -1511,10 +1612,6 @@ an earlier run of this compiler. The store is written only by this user's
 processes, and a store of another machine is read only. `LUS_CACHE=verify`
 checks again.
 
-It does not trust the search of `lus_decide`, which it calls for a goal of
-3.1 that no hole stands for (section 3.5): it runs the certificate the
-search proposes through its own checker.
-
 The kernel computes `layout` and `rep` (`size`), and many externs speak
 of what they give. Those `lang.md` 0 names as trusted of bytes are
 `layout_apart`, that the parts of a whole layout lie apart; `held` and
@@ -1551,9 +1648,8 @@ file and a span of bytes), a message of one line, the named data the row of
 `lang.md` 8 says the error shows, in that order, and notes, each a place
 and a line. It is made where the names and the places are known: in
 `lus_syntax` for syntax; in `lus_elab` for modules, names and types
-(`error`, `graph`, `items`), and for the passes over the core, whose
-refusals `passes` turns into codes; in `lus_cli::lowering` for the kernel
-and the lowering. `lus_core`, `lus_kernel` and `lus_backend` answer with
+(`error`, `graph`, `items`), and for the passes over the core and the kernel, whose refusals `passes`
+and `kernel` turn into codes; in `lus_cli::lowering` for the lowering. `lus_core`, `lus_kernel` and `lus_backend` answer with
 data and an origin, which `lus_elab` maps to a place (section 2).
 `diagnostic::sort` orders the errors of a run by the order of their files
 in the session (`lang.md` 8), then by span and by code. `lus_diag::text`
@@ -1565,11 +1661,14 @@ is by hand. The edits of an error of spelling are made where the error is
 keeps, and writes the entries of a call again), and `lus_cli::fix` applies
 them for `--fix`.
 
-**LUS7001 is a refusal of the kernel.** The checker accepted a definition
-and the kernel did not. The program is not wrong: it is a fault of the
-compiler. The error names the definition and the rule the kernel found
-broken, and a note says it is a bug in the compiler and that the file that
-shows it is worth reporting.
+**LUS7001 is a refusal of what the checker wrote.** The checker accepted a
+definition and the kernel refused a term, a table, a certificate or a level
+the checker wrote. The program is not wrong: it is a fault of the compiler.
+The error names the definition and the rule the kernel found broken, and a
+note says it is a bug in the compiler and that the file that shows it is
+worth reporting. A rule of the program that the kernel alone checks is
+reported under its own code (section 3.5); the first digit of a code names
+the rule, not the crate that checks it.
 
 **LUS9xxx are limits and faults of the compiler**, never a verdict on the
 program. Section 6 lists every limit with what meeting it gives.
@@ -1608,13 +1707,14 @@ a rule of the language.
 | Moves nested in one mend of an array | 64 | `lus_elab::moves` | the same, with a note that names this limit |
 | Types nested by value: an array in an array, a variant in a variant, a record in a record | 256 | `lus_backend::rir::MOST_NESTING`, which the lowering, the builder and verifier of the runtime IR and the emitter share | LUS9002, where the lowering meets it |
 | Leaves of one struct, and of a value outside a cell | 4,096 | `lus_backend::rir` | an array past it, or a type of several constructors that holds one, or a record whose fields have more, or a type of several constructors whose constructors hold more scalars together, the tag counted, is held in a slot of the frame, or in static data for a constant |
+| Binders of the definition a type read in a generic body names, past which their sets are not tried one by one | 8 | `lus_core::check::held` | the type gives one set of all of them, so a call is refused only where it erases all of them |
+| Rounds over a cycle of definitions for the sets of `held` | 64 | `lus_core::check::held` | the sets are taken as they stand, and the backend's own check is the last word (LUS9003) |
 | Depth of the lowering's walk over a term | 10,000 | `lus_backend::lower`, by `lus_term::error::MAX_DEPTH` | LUS9002 |
+| Calls evaluated by one comparison of two types the lowering keys | 100,000 | `lus_backend::lower::types` | the two are two keys: an instance is lowered twice, never wrong |
 | Leaves of one type held against the kernel's layout | 4,096 | `lus_cli::layouts` | a longer array is held by its size, its alignment and its first leaves |
 | Formers open in one walk over the formation of a type, and formers it reads in all | 256 and 10,000 | `lus_core::walk` | LUS9002; where a field is asked whether it stores a mask, a reach that does not end is no mention |
 | Depth of one reading of a layout | 10,000 | `lus_core::layout` | the type has no layout there, and `layout` is stuck |
-| Choices of the parameter a cycle of definitions recurses on | 100,000 | `lus_core::check::recursion` | LUS5001, at the first call that fails under the last choice |
 | Depth of the fields of a fact `Objective` in scope read for what a lambda captures | 3 | `lus_core::check::usage` | deeper fields are not read |
-| Callees followed in a chain by the alias walk | 64 | `lus_core::check::alias` | the binder is read as one whose cells another path may reach, and the backend states no fact of it |
 | Cells of a value read for `Filled`, and runs of a layout or stretches of bytes read for `Valid` and `Kept` | 2^16 | `lus_core::filled`, `valid` | the hole is not decided |
 | Scrutinees of an address that is a `match` | 8 | `lus_elab::cases` | LUS9006 |
 | Steps of one outermost evaluation or conversion in the kernel | 1,000,000 | `lus_kernel::eval` | LUS9002 |
@@ -1624,11 +1724,9 @@ a rule of the language.
 | Steps of one `constant` in the kernel, and nesting of its calls | 10,000,000 and 2,000 | `lus_kernel::strict` | LUS9002 |
 | Slots of the cells alive in the kernel's memory | 2^24 | `lus_kernel::memory` | LUS9002 |
 | Elements of a literal a type names one by one | 2^16 | `lus_kernel::cells` | LUS9002 |
-| Choices of the parameter a cycle of definitions recurses on | 100,000 | `lus_kernel::ending` | LUS9002 |
 | Formers open at once in a walk of the kernel over a type, and types it reads in all | 64 and 2^16 | `lus_kernel::formation` | LUS9002; for a field that stores a mask, a reach that does not end is no mention |
 | Depth and types of one reading of a layout | 64 and 4,096 | `lus_kernel::size` | the reading stops, and the type has no layout there, as a record that holds itself |
 | Binders of the type of a declared former read for its class | 256 | `lus_kernel::size` | LUS9002 |
-| Depth of the records in scope read for the facts of a goal of 3.1, and facts read | 8 and 4,096 | `lus_kernel::arith` | the rest is not read, and the goal is decided without it |
 | Depth of the fields of a local read for facts `Objective(X)` | 4 | `lus_kernel::typing` | deeper fields are not read |
 | Depth of a record read for what `main` may leave | 32 | `lus_kernel::marks` | a deeper part is read as one that has to be used |
 | Instances of definitions read from one call for the orders of atomic instructions | 65,536 | `lus_kernel::order` | LUS9002 |

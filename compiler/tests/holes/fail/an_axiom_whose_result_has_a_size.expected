@@ -1,12 +1,12 @@
 error[LUS6001]: a `ghost function` written to run handles a value with a size: the result has a size: `FixedInteger` is in the backend's table
   --> compiler/tests/holes/fail/an_axiom_whose_result_has_a_size/main.lus:11:17
    |
-11 | public external fresh: ghost function (heap: Heap) -> u64;   //~ ERROR LUS6001
+11 | public external fresh: ghost function (heap: ghost Heap) -> u64;   //~ ERROR LUS6001
    |                 ^^^^^
    = type: u64
    = reason: `FixedInteger` is in the backend's table
 note: the result that has a size
-  --> compiler/tests/holes/fail/an_axiom_whose_result_has_a_size/main.lus:11:55
+  --> compiler/tests/holes/fail/an_axiom_whose_result_has_a_size/main.lus:11:61
 note: a `ghost function` produces no code, so no value that occupies memory crosses it: declare a `function` if something runs, or write `ghost` on the binder if only the checker reads it
   --> compiler/tests/holes/fail/an_axiom_whose_result_has_a_size/main.lus:11:17
 1 error

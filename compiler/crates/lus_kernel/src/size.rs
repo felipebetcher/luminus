@@ -190,8 +190,16 @@ fn unified<S: Terms>(
     let start = eval::placeholders(kernel, total, Origin::CHECKER)?;
     let vars = fresh(start, one + two);
     let (first_fields, second_fields) = vars.split_at(one);
-    let left = matching::result_indices(kernel, first, params, first_fields)?;
-    let right = matching::result_indices(kernel, second, params, second_fields)?;
+    // Two constructors of one former at one set of parameters are compared at
+    // one instance of it, the one a value with none stands at (`lang.md` 1.4).
+    let former = kernel
+        .signature
+        .ctor(first)
+        .map(|decl| decl.type_con)
+        .ok_or_else(|| kernel.refuse(Origin::CHECKER, Why::Malformed))?;
+    let instance = eval::former_standing(kernel, former, &None);
+    let left = matching::result_indices(kernel, first, &instance, params, first_fields)?;
+    let right = matching::result_indices(kernel, second, &instance, params, second_fields)?;
     if left.len() != right.len() {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
     }

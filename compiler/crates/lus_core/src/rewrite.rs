@@ -90,7 +90,7 @@ pub fn reached_after(
         for telescope in telescopes.drain(..) {
             for binder in store.telescope(telescope).unwrap_or_default() {
                 todo.push(binder.ty);
-                todo.extend(binder.default);
+                todo.extend(binder.default.given());
             }
         }
         lus_term::children::each_child(store, signature, node, &mut |child| todo.push(child.term))?;

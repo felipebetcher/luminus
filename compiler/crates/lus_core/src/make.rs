@@ -37,6 +37,10 @@ pub enum Owner {
 
 /// The scheme a mention of `owner` stands under, with the global a mark of
 /// it marks a mention of, where it has a scheme with own levels.
+///
+/// # Cost
+///
+/// One read of the signature: logarithmic in the globals or the formers.
 pub fn scheme_of(signature: &Signature, owner: Owner) -> Option<(&LevelContext, Option<GlobalId>)> {
     let (scheme, global) = match owner {
         Owner::Global(id) => (signature.level_context(id)?, Some(id)),
