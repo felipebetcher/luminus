@@ -200,8 +200,9 @@ codes! {
     /// An entry a call or a pattern has to write and does not, or one it
     /// writes twice: the call has no one meaning.
     ENTRY_MISSING_OR_TWICE = 2055, "an entry is missing or given twice";
-    /// The two sides of an or-pattern that do not bind the same names.
-    OR_PATTERN_BINDS_OTHER_NAMES = 2056, "the sides of an or-pattern bind other names";
+    /// The names of an or-pattern, or of a row reached on two paths, that do
+    /// not agree.
+    OR_PATTERN_BINDS_OTHER_NAMES = 2056, "the names of an or-pattern or of a row reached on two paths do not agree";
     /// An arithmetic goal that section 3.1 could not close.
     ARITHMETIC_HOLE_FAILS = 3001, "an arithmetic hole fails";
     /// An equality goal that section 3.2 could not close.
