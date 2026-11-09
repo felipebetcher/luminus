@@ -1,5 +1,5 @@
 public stall = function (start: Unit) -> Unit {
-    loop (state: Unit = start) {
+    loop (state: (only: Unit) = (only = start)) {
         self(state = state)
     }
 };

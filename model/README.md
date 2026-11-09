@@ -804,7 +804,10 @@ The names: `Splits` (`Splits T`), `Objective` (`Objective P`, and
 hold a mask, and the rule that none is stored is the checker's),
 `Capturable` (`True`: what a lambda captures is held at 0, which the
 model erases, and the rule that it is objective is the checker's), `depth`
-(`below c l`), `Array` (`array T n`), `Byte` (`byte_ty`), `layout`
+(`below c l`), `nodes` (the number of constructors of a value, which the
+checker computes on a constructor and no lemma reads: a recursion that goes
+down in it goes down in its fuel, which the model reads as structural),
+`Array` (`array T n`), `Byte` (`byte_ty`), `layout`
 (`ty_layout T`) and `rep` (`ty_view T`). `NoSize` and `Filled` are
 definitions of the library. The lemmas read `NoSize(T)` as
 `ty_size T = 0`, and `Filled(value)` as `ty_filled T v`, which is
