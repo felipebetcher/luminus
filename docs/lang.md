@@ -7253,7 +7253,9 @@ section with no variable of the program in scope, and section 2.2 states them.
   equation of the call.
 - The allocators, the functions of a read and a write, `move_array`, `index`,
   `slice` run in the checker's memory, and so does the cell of a local, of an
-  `alloca` too, as above.
+  `alloca` too, as above, and the start of a constructor in a cell with
+  fields left `.Uninitialized` (section 2.10), whose fields are then written
+  through their addresses, of a record or of a constructor.
 - Any other declared function has no equation and never reduces. A `constant` that
   reaches it is stuck at it, and a closed call of it in code that runs runs.
   Whether a call reduces is read off signatures and never off a body.
@@ -8632,8 +8634,15 @@ read as above. Each `.No` knows one more number below `t`, by `tag_after` of
 scope keep `t` below the count of the constructors, a goal of 3.1. So with
 `below: t < 2` in scope, `[.Initialized(bytes.number(n = t)),
 .Initialized(bytes.number(n = x))]` is a value of `type { A(x: u8), B(y: u8) }`,
-and with no such fact it is not (LUS3005). A tag of more bytes, and a
-niche, are read from closed numbers only.
+and with no such fact it is not (LUS3005). A tag of more bytes is read the
+same way, one byte at a time from the lowest: each is `bytes.number(n = b)`,
+closed or of a `u8` of the scope, and the digits it may have are those of
+the constructors whose lower digits are the bytes below it, which run from 0
+to the highest. Past the highest, `tag_past` asks that the facts keep the
+byte below it, a goal of 3.1, or `tag_past_last` refutes 255. So the two bytes
+of the tag of `#[tagged(u16)] type { A(x: u8), B(y: u8) }` are read with
+`top: high == 0` and `below: low < 2` in scope, or with `below: low + 256 *
+high < 2`. A niche is read from closed numbers only.
 
 At a function type no bytes are a value, and at a type whose layout is not
 known, a type variable, the hole is not decided. A fact in scope that is the

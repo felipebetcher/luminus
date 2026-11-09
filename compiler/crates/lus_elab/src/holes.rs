@@ -3558,13 +3558,36 @@ impl<'r> Decide<'_, 'r> {
         let Value::TypeCon(former, ..) = force_at_with(cx, *ty, 0, Unfolding::Yes)? else {
             return Ok(None);
         };
-        let count = cx
+        let constructors = cx
             .signature()
             .type_con(former)
             .map_or(0, |decl| decl.ctors.len());
-        if count == 0 || count > 256 {
+        // The tag is its bytes, lowest first, each read on its own: the
+        // bytes below this one are closed, and the digits this one may
+        // have are those of the constructors that agree with them, which
+        // run from 0 (`lang.md` 3.5).
+        let locals = lus_core::class::Locals::Types(&scope.types);
+        let Some(lus_core::layout::Laid::Tagged(_, width, ..)) =
+            lus_core::layout::laid(cx, locals, ty)?
+        else {
+            return Ok(None);
+        };
+        if byte >= u64::from(width) || constructors == 0 {
             return Ok(None);
         }
+        let mut low: u128 = 0;
+        for j in 0..byte {
+            let Some(digit) = tag_digit(cx, bytes, j)? else {
+                return Ok(None);
+            };
+            low = low.saturating_add(u128::from(digit) << (8 * j));
+        }
+        let last = (constructors as u128).saturating_sub(1);
+        if low > last {
+            return Ok(None);
+        }
+        let highest = ((last - low) >> (8 * byte)).min(255);
+        let count = usize::try_from(highest).unwrap_or(255).saturating_add(1);
         let (Some(after), Some(past), Some(past_last)) = (
             builtins.global(Known::BytesTagAfter),
             builtins.global(Known::BytesTagPast),
@@ -4167,12 +4190,12 @@ impl<'r> Decide<'_, 'r> {
                         "is not known to be a number"
                     }
                 };
-                // A tag of one byte may also be the number of a variable that
-                // a fact keeps below the count (`lang.md` 3.5).
+                // A tag may also be the numbers of variables that facts keep
+                // below the count (`lang.md` 3.5).
                 let or = match found {
                     Found::NotKnown => {
-                        ", or one `bytes.number(n = t)` of a `u8` that a fact in scope keeps below \
-                         the count of the constructors"
+                        ", or a `bytes.number(n = t)` of a `u8` for each byte, whose number facts in \
+                         scope keep below the count of the constructors"
                     }
                     _ => "",
                 };
@@ -11079,6 +11102,27 @@ fn lemma_binder<'r>(
 /// list of bytes: `.Initialized(number(t))` with `t` a variable. `None` for
 /// any other content, and where the list is not written out that far.
 fn tag_variable<'r>(cx: &Cx<'r>, bytes: &Value<'r>, byte: u64) -> Result<Option<Lvl>, CoreError> {
+    Ok(match tag_number(cx, bytes, byte)? {
+        Some(Value::Rigid(Head::Var(level), spine)) if spine.is_empty() => Some(level),
+        _ => None,
+    })
+}
+
+/// The closed number of the byte at `byte` of `bytes`, where it is
+/// `.Initialized(bytes.number(n = k))` with `k` a literal.
+fn tag_digit<'r>(cx: &Cx<'r>, bytes: &Value<'r>, byte: u64) -> Result<Option<u64>, CoreError> {
+    Ok(tag_number(cx, bytes, byte)?
+        .and_then(|number| number.as_integer())
+        .map(|(_, number)| number))
+}
+
+/// The number `t` of the byte at `byte` of `bytes`, where it is
+/// `.Initialized(bytes.number(n = t))`, in weak head normal form.
+fn tag_number<'r>(
+    cx: &Cx<'r>,
+    bytes: &Value<'r>,
+    byte: u64,
+) -> Result<Option<Value<'r>>, CoreError> {
     let builtins = *cx.signature().builtins();
     let (Some(prepend), Some(initialized), Some(number)) = (
         builtins.ctor(Known::PreludeListPrepend),
@@ -11121,10 +11165,7 @@ fn tag_variable<'r>(cx: &Cx<'r>, bytes: &Value<'r>, byte: u64) -> Result<Option<
     if head != number {
         return Ok(None);
     }
-    Ok(match force_at_with(cx, *t, 0, Unfolding::Yes)? {
-        Value::Rigid(Head::Var(level), spine) if spine.is_empty() => Some(level),
-        _ => None,
-    })
+    Ok(Some(force_at_with(cx, *t, 0, Unfolding::Yes)?))
 }
 
 /// A value under `depth` binders with the variable at `level` given the

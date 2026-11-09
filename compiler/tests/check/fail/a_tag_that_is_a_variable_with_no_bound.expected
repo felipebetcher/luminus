@@ -1,4 +1,4 @@
-error[LUS3005]: `Valid` or `Kept` fails: these bytes are not known to be a value of `Two`: byte 0 is not known to be a number: the bytes of a tag are `bytes.number`s that make the number of one constructor, or one `bytes.number(n = t)` of a `u8` that a fact in scope keeps below the count of the constructors
+error[LUS3005]: `Valid` or `Kept` fails: these bytes are not known to be a value of `Two`: byte 0 is not known to be a number: the bytes of a tag are `bytes.number`s that make the number of one constructor, or a `bytes.number(n = t)` of a `u8` for each byte, whose number facts in scope keep below the count of the constructors
   --> compiler/tests/check/fail/a_tag_that_is_a_variable_with_no_bound/main.lus:11:99
    |
 11 |     -> bytes.Valid(Two, [.Initialized(bytes.number(n = t)), .Initialized(bytes.number(n = x))]) { _ };   //~ ERROR LUS3005
