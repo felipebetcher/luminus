@@ -1105,6 +1105,7 @@ pub fn check_program_vouched<S: Terms>(
 /// One [`Checking::new`], one [`Checking::module_offered`] over every global
 /// and one [`Checking::finish`]; one [`check_program`] more when the kernel
 /// refuses.
+#[allow(clippy::too_many_arguments)]
 pub fn check_program_offered<S: Terms>(
     store: &S,
     signature: &Signature,
