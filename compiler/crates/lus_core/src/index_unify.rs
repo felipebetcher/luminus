@@ -676,6 +676,15 @@ fn one<'r>(
     let right_written = force_keeping_lengths_with(cx, *right, rec, Unfolding::No)?;
     let left = force_at(cx, left_written, rec)?;
     let right = force_at(cx, right_written, rec)?;
+    // Two tuples are split field by field: the core's tuple carries its
+    // type, so its conversion skips a field of one value, which the kernel's
+    // conversion of the bare fields does not; each field is then read by the
+    // rules, the one of a type of one value among them.
+    if let (Value::Tuple(_, mine), Value::Tuple(_, theirs)) = (&left, &right)
+        && mine.len() == theirs.len()
+    {
+        return constructors(cx, &left, &right, equation.types.as_ref(), rec);
+    }
     let at = ConvAt {
         depth,
         mode: ConvMode::Full,
