@@ -694,7 +694,12 @@ What it checks, for each definition, in this order:
 2. Positivity, and the table of positive parameters (`positivity`, 2.4).
 3. Recursion, and the table of what may not end (`ending`, 2.8, 2.14).
 4. A declared type of class `free` or `linear` is one the backend lays out (`size`,
-   2.2, section 5), and no field of a type stores a mask (`formation`).
+   2.2, section 5), and no field of a type stores a mask (`formation`). With
+   each type former, its table of which pairs of constructors may meet
+   (`lang.md` 3.3) is checked both ways (`size::check_tags`): the trace of a
+   pair said apart replays to a clash or a cycle, and of a pair said to meet
+   each equation left fits no rule. The parameters and the fields of both
+   constructors are variables from level 0, as the former is closed.
 5. The table of actions (`action`, `running`, rule 6 of 1.3).
 6. The `Mask` of the first thread, the access to each cell of static
    memory and the `Device` of each declared value: each is bound at the
