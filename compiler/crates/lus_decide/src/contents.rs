@@ -2031,7 +2031,26 @@ fn decided<'r>(
     for hypothesis in hypotheses {
         written.push(moved_proof(cx, &under, Lvl(count), *hypothesis)?);
     }
-    evidence.map_bound_terms(&mut |term| moved_proof(cx, &under, Lvl(count), term))?;
+    // The atoms of a certificate are moved onto the kept binders by
+    // renaming their variables, with nothing evaluated: an atom is a term
+    // as it was written, and evaluating it would compute it.
+    let mut place_of: Vec<Option<u32>> = vec![None; depth.0 as usize];
+    for (place, at) in (0u32..).zip(&kept) {
+        if let Some(slot) = place_of.get_mut(*at as usize) {
+            *slot = Some(place);
+        }
+    }
+    evidence.map_bound_terms(&mut |term| {
+        lus_core::weaken::rename(cx, term, depth, &mut |ix| {
+            let at = depth.0.checked_sub(ix.0 + 1).ok_or(CoreError::Malformed)?;
+            let place = place_of
+                .get(at as usize)
+                .copied()
+                .flatten()
+                .ok_or(CoreError::Malformed)?;
+            Ok(Ix(count - 1 - place))
+        })
+    })?;
     if count > 0 {
         let telescope = cx.store_mut().add_telescope(&binders);
         closed = cx.store_mut().add(
