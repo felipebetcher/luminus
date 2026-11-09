@@ -1030,10 +1030,12 @@ fn an_erased_value_takes_its_fields_by_position() {
         "an_erased_value_takes_its_fields_by_position_3"
     ));
     assert_eq!(out.codes(), vec!["LUS2020"]);
+    // A field taken by position written by its name means that field, and
+    // has no fix that writes it alone, so nothing is said (`lang.md` 8).
     let out = on_le(&lus_testkit::program!(
         "an_erased_value_takes_its_fields_by_position_4"
     ));
-    assert_eq!(out.codes(), vec!["LUS2020"]);
+    assert!(out.codes().is_empty(), "{:?}", out.errors);
     let out = on_le(&lus_testkit::program!(
         "an_erased_value_takes_its_fields_by_position_5"
     ));
