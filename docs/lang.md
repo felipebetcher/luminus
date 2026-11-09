@@ -7726,23 +7726,26 @@ only, and exists in both sorts. `Not(Equal(a, b))` is the difference `a - b`, ov
 `Natural`, over `Integer` and over `Part`. A difference over parts is brought to whole
 coefficients as a fact is.
 
-A guarded fact is a guard `g` and a list of terms, and means: when `g >= 0`,
-every term of the list is at least zero. It exists over integers only: no term
+A guarded fact is a list of guards, one or more, and a list of terms, and
+means: when every guard `g` is `g >= 0`, every term of the list is at least
+zero. It exists over integers only: no term
 of it names an unknown of the rational sort. A truncated `truncated_difference(a, b)` is an
 unknown `d` with two guarded facts, `d = a - b` when `a >= b` and `d = 0` when
 `a < b`.
 
-A hypothesis of function type, `function (g: G) -> R`, is a guarded fact
-when all of this holds:
+A hypothesis of function type, `function (g1: G1, .., gk: Gk) -> R`, is a
+guarded fact when all of this holds:
 
-- it has exactly one parameter;
-- `G` is `NaturalLess(a, b)` or `NaturalLessOrEqual(a, b)` over `Natural`, or `IntegerLess` or `IntegerLessOrEqual` over
-  `Integer`;
+- it has one parameter or more;
+- each `G` is `NaturalLess(a, b)`, `NaturalLessOrEqual(a, b)` or `Equal(a, b)` over `Natural`, or
+  `IntegerLess`, `IntegerLessOrEqual` or `Equal` over `Integer`, and says nothing of a
+  parameter;
 - `R` is `NaturalLess`, `NaturalLessOrEqual` or `Equal` over `Natural` or over `Integer`, and says nothing of
-  `g`.
+  a parameter.
 
-The guard is `G` said as "at least zero": `b - a - 1` for `NaturalLess(a, b)` and
-`b - a` for `NaturalLessOrEqual(a, b)`. The terms are the facts of `R`, none strict, as a
+The guards are the facts of the `G`s, in their order, each said as "at least
+zero": `b - a - 1` for `NaturalLess(a, b)`, `b - a` for `NaturalLessOrEqual(a, b)`, and `a - b`
+then `b - a` for `Equal(a, b)`. The terms are the facts of `R`, none strict, as a
 hypothesis `R` would state them: `d - c` for `NaturalLessOrEqual(c, d)`, `d - c - 1` for
 `NaturalLess(c, d)`, and `c - d` then `d - c` for `Equal(c, d)`. Nothing of `Part` is
 read so: a guarded fact names no unknown of the rational sort. A function

@@ -72,13 +72,14 @@ pub enum Certificate {
         /// The branch where the term is above `at`.
         high: Box<Certificate>,
     },
-    /// One guarded fact of the problem, with its guard already in hand: each
+    /// One guarded fact of the problem, with its guards already in hand: each
     /// fact it carries becomes a derived fact.
     Use {
         /// Which guarded fact of the problem.
         guarded: u32,
-        /// The fact in hand, which is the guard of that guarded fact.
-        guard: FactRef,
+        /// The facts in hand, one for each guard of that guarded fact, in its
+        /// order.
+        guards: Vec<FactRef>,
         /// The rest of the proof.
         then: Box<Certificate>,
     },
@@ -121,6 +122,6 @@ pub enum FactRef {
     Derived(u32),
 }
 
-lus_image::image_enum!(Certificate { 0 = Add { parts, then }, 1 = Divide { fact, by, then }, 2 = Split { term, at, low, high }, 3 = AddRational { parts, then }, 4 = SplitRational { term, at, low, high }, 5 = Use { guarded, guard, then }, 6 = End(a0), 7 = Multiply { left, right, then } });
+lus_image::image_enum!(Certificate { 0 = Add { parts, then }, 1 = Divide { fact, by, then }, 2 = Split { term, at, low, high }, 3 = AddRational { parts, then }, 4 = SplitRational { term, at, low, high }, 5 = Use { guarded, guards, then }, 6 = End(a0), 7 = Multiply { left, right, then } });
 lus_image::image_enum!(EndAt { 0 = Negative(a0), 1 = NotPositive(a0), 2 = Differ { differ, up, down } });
 lus_image::image_enum!(FactRef { 0 = Problem(a0), 1 = NonNegative(a0), 2 = Derived(a0) });

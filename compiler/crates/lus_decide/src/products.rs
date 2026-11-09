@@ -225,7 +225,7 @@ fn for_each_ref(step: &Certificate, each: &mut impl FnMut(&FactRef)) {
             each(left);
             each(right);
         }
-        Certificate::Use { guard, .. } => each(guard),
+        Certificate::Use { guards, .. } => guards.iter().for_each(|at| each(at)),
         Certificate::Split { .. } | Certificate::SplitRational { .. } => {}
         Certificate::End(EndAt::Negative(at) | EndAt::NotPositive(at)) => each(at),
         Certificate::End(EndAt::Differ { up, down, .. }) => {
@@ -297,9 +297,11 @@ fn mapped(certificate: &Certificate, map: &dyn Fn(FactRef) -> FactRef) -> Certif
                         right: map(*right),
                         then: next(),
                     },
-                    Certificate::Use { guarded, guard, .. } => Certificate::Use {
+                    Certificate::Use {
+                        guarded, guards, ..
+                    } => Certificate::Use {
                         guarded: *guarded,
-                        guard: map(*guard),
+                        guards: guards.iter().map(|guard| map(*guard)).collect(),
                         then: next(),
                     },
                     Certificate::Split { term, at, .. } => {

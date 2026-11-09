@@ -442,7 +442,7 @@ fn same_term() -> Certificate {
 fn using(guarded: u32, guard: FactRef, then: Certificate) -> Certificate {
     Certificate::Use {
         guarded,
-        guard,
+        guards: vec![guard],
         then: Box::new(then),
     }
 }

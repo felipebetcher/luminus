@@ -185,7 +185,7 @@ struct Asked {
     facts: Vec<Linear>,
     strict: BTreeSet<u32>,
     differ: Vec<Linear>,
-    guarded: Vec<(Linear, Vec<Linear>)>,
+    guarded: Vec<(Vec<Linear>, Vec<Linear>)>,
     /// The products, which the facts of products read.
     products: Vec<(Unknown, Vec<Unknown>)>,
 }
@@ -203,7 +203,7 @@ impl Asked {
             guarded: problem
                 .guarded
                 .iter()
-                .map(|guarded| (guarded.guard.clone(), guarded.then.clone()))
+                .map(|guarded| (guarded.guards.clone(), guarded.then.clone()))
                 .collect(),
             products: problem
                 .products
@@ -258,7 +258,7 @@ struct Statements {
     unknowns: Vec<(Unknown, Sort)>,
     facts: Vec<(Linear, bool)>,
     differ: Vec<Linear>,
-    guarded: Vec<(Linear, Vec<Linear>)>,
+    guarded: Vec<(Vec<Linear>, Vec<Linear>)>,
 }
 
 impl Statements {
@@ -289,7 +289,7 @@ impl Statements {
                 .iter()
                 .filter_map(|index| {
                     let guarded = problem.guarded.get(*index as usize)?;
-                    Some((guarded.guard.clone(), guarded.then.clone()))
+                    Some((guarded.guards.clone(), guarded.then.clone()))
                 })
                 .collect(),
         }
@@ -552,10 +552,9 @@ fn near_the_goal(problem: &Problem, component: &Component, goal: &[u32]) -> Opti
         .iter()
         .copied()
         .filter(|at| {
-            problem
-                .guarded
-                .get(*at as usize)
-                .is_some_and(|guarded| within(&guarded.guard) && guarded.then.iter().all(within))
+            problem.guarded.get(*at as usize).is_some_and(|guarded| {
+                guarded.guards.iter().all(within) && guarded.then.iter().all(within)
+            })
         })
         .collect();
     if facts.len() == component.facts.len()
@@ -602,7 +601,7 @@ fn components(problem: &Problem, goal: &[u32]) -> Vec<Component> {
         join(&mut parent, &[term]);
     }
     for guarded in &problem.guarded {
-        let mut terms: Vec<&Linear> = vec![&guarded.guard];
+        let mut terms: Vec<&Linear> = guarded.guards.iter().collect();
         terms.extend(guarded.then.iter());
         join(&mut parent, &terms);
     }
@@ -647,7 +646,7 @@ fn components(problem: &Problem, goal: &[u32]) -> Vec<Component> {
     }
     for (index, guarded) in problem.guarded.iter().enumerate() {
         let index = number(index);
-        let mut terms: Vec<&Linear> = vec![&guarded.guard];
+        let mut terms: Vec<&Linear> = guarded.guards.iter().collect();
         terms.extend(guarded.then.iter());
         place(&mut parts, &mut loose, &terms, &|part| {
             part.guarded.push(index);
@@ -783,6 +782,18 @@ enum Step {
 /// A fact that is named already, and nothing else.
 fn named(reference: FactRef) -> Vec<(FactRef, Int)> {
     vec![(reference, Int::ONE)]
+}
+
+/// The name of a fact in hand that is `guard` itself, term for term, and no
+/// sum: what a `Use` may name as that guard.
+fn in_hand(facts: &[Fact], guard: &Linear) -> Option<FactRef> {
+    let row = Row::of(guard);
+    facts
+        .iter()
+        .find_map(|fact| match fact.made.parts.as_slice() {
+            [(reference, one)] if *one == Int::ONE && fact.made.term == row => Some(*reference),
+            _ => None,
+        })
 }
 
 /// The chain of steps, with `tail` as the last step of the branch.
@@ -1105,7 +1116,7 @@ impl Search<'_> {
                 .guarded
                 .get(*index as usize)
                 .is_some_and(|guarded| {
-                    holds_at(&guarded.guard, values)
+                    guarded.guards.iter().all(|guard| holds_at(guard, values))
                         && !guarded.then.iter().all(|term| holds_at(term, values))
                 })
         })
@@ -1122,11 +1133,13 @@ impl Search<'_> {
         })
     }
 
-    /// Splits at the guard of one guarded fact: on the high side the guard
-    /// itself is in hand, so the fact it carries is read there, and on the low
-    /// side the mirror guard is what holds, so the guarded fact of that guard
-    /// is read instead. A truncated `truncated_difference` is two guarded facts that mirror
-    /// each other (`lang.md` 3.1), so both sides read one.
+    /// Splits at the first guard of one guarded fact that is not in hand: on
+    /// the high side the guard itself is in hand, and once every guard is, the
+    /// facts it carries are read there under a `Use` that names them; on the
+    /// low side the mirror guard is what holds. A guarded fact of one guard
+    /// whose mirror is the guard of another reads that one there: a truncated
+    /// `truncated_difference` is two guarded facts that mirror each other
+    /// (`lang.md` 3.1).
     fn split_guard(
         &mut self,
         facts: Vec<Fact>,
@@ -1141,37 +1154,84 @@ impl Search<'_> {
             .guarded
             .get(index as usize)
             .ok_or_else(|| "a guarded fact the problem does not have".to_owned())?;
-        let guard = guarded.guard.clone();
+        let guards = guarded.guards.clone();
+        let held: Vec<Option<FactRef>> =
+            guards.iter().map(|guard| in_hand(&facts, guard)).collect();
+        let Some(missing) = held.iter().position(Option::is_none) else {
+            // Every guard is in hand: the facts it carries are read now.
+            let held: Vec<FactRef> = held.into_iter().flatten().collect();
+            let (out, next) = self.carried(&facts, index, mark);
+            let then = self.branch(out, certify, next, depth + 1)?;
+            return Ok(match then {
+                Outcome::Model(values) => Outcome::Model(values),
+                Outcome::NoSolution(certificate) => Outcome::NoSolution(certificate.map(|then| {
+                    close(
+                        steps,
+                        Certificate::Use {
+                            guarded: index,
+                            guards: held,
+                            then: Box::new(then),
+                        },
+                    )
+                })),
+            });
+        };
+        let guard = guards.get(missing).cloned().unwrap_or_default();
         let mirror = Linear::constant(BigInt::from(-1)).add(&guard.negate());
+        let last = held.iter().filter(|held| held.is_none()).count() == 1;
 
-        let (high_facts, high_next) = self.under(&facts, index, &guard, mark);
+        // The high side: the guard in hand, and, when it was the last one
+        // missing, the facts the guarded fact carries.
+        let mut high_facts = facts.clone();
+        high_facts.push(Fact::new(
+            Row::of(&guard),
+            named(FactRef::Derived(mark)),
+            false,
+        ));
+        let mut high_next = mark.saturating_add(1);
+        if last {
+            let (out, next) = self.carried(&high_facts, index, high_next);
+            high_facts = out;
+            high_next = next;
+        }
         let high = self.branch(high_facts, certify, high_next, depth + 1)?;
         let high = match high {
             Outcome::Model(values) => return Ok(Outcome::Model(values)),
-            Outcome::NoSolution(certificate) => certificate.map(|then| Certificate::Use {
-                guarded: index,
-                guard: FactRef::Derived(mark),
-                then: Box::new(then),
-            }),
+            Outcome::NoSolution(certificate) => match last {
+                true => certificate.map(|then| {
+                    let guards: Vec<FactRef> = held
+                        .iter()
+                        .map(|held| held.unwrap_or(FactRef::Derived(mark)))
+                        .collect();
+                    Certificate::Use {
+                        guarded: index,
+                        guards,
+                        then: Box::new(then),
+                    }
+                }),
+                false => certificate,
+            },
         };
 
-        let other = self.guarded.iter().copied().find(|other| {
-            self.problem
-                .guarded
-                .get(*other as usize)
-                .is_some_and(|guarded| guarded.guard == mirror)
-        });
+        let other = (guards.len() == 1)
+            .then(|| {
+                self.guarded.iter().copied().find(|other| {
+                    self.problem
+                        .guarded
+                        .get(*other as usize)
+                        .is_some_and(|guarded| guarded.guards == [mirror.clone()])
+                })
+            })
+            .flatten();
+        let mut low_facts = facts;
+        low_facts.push(Fact::new(
+            Row::of(&mirror),
+            named(FactRef::Derived(mark)),
+            false,
+        ));
         let (low_facts, low_next) = match other {
-            Some(other) => self.under(&facts, other, &mirror, mark),
-            None => {
-                let mut low_facts = facts;
-                low_facts.push(Fact::new(
-                    Row::of(&mirror),
-                    named(FactRef::Derived(mark)),
-                    false,
-                ));
-                (low_facts, mark.saturating_add(1))
-            }
+            Some(other) => self.carried(&low_facts, other, mark.saturating_add(1)),
+            None => (low_facts, mark.saturating_add(1)),
         };
         let low = self.branch(low_facts, certify, low_next, depth + 1)?;
         let low = match low {
@@ -1179,7 +1239,7 @@ impl Search<'_> {
             Outcome::NoSolution(certificate) => match (certificate, other) {
                 (Some(then), Some(other)) => Some(Certificate::Use {
                     guarded: other,
-                    guard: FactRef::Derived(mark),
+                    guards: vec![FactRef::Derived(mark)],
                     then: Box::new(then),
                 }),
                 (certificate, _) => certificate,
@@ -1195,16 +1255,11 @@ impl Search<'_> {
         )))
     }
 
-    /// The facts of one side of a guard split: the guard the split derived,
-    /// and everything the guarded fact carries under it.
-    fn under(&self, facts: &[Fact], index: u32, guard: &Linear, mark: u32) -> (Vec<Fact>, u32) {
+    /// The facts in hand with every fact one guarded fact carries after
+    /// them, numbered from `mark`, and the next number.
+    fn carried(&self, facts: &[Fact], index: u32, mark: u32) -> (Vec<Fact>, u32) {
         let mut out = facts.to_vec();
-        out.push(Fact::new(
-            Row::of(guard),
-            named(FactRef::Derived(mark)),
-            false,
-        ));
-        let mut next = mark.saturating_add(1);
+        let mut next = mark;
         if let Some(guarded) = self.problem.guarded.get(index as usize) {
             for term in &guarded.then {
                 out.push(Fact::new(

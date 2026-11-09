@@ -1238,7 +1238,7 @@ fn a_quotient_rounded_towards_zero_is_two_guarded_facts() {
         vec![
             // When `x >= 0`: `4q <= x <= 4q + 3`.
             Guarded {
-                guard: x.clone(),
+                guards: vec![x.clone()],
                 then: vec![
                     lin(0, &[(0, 1), (1, -1), (2, -4), (3, 4)]),
                     lin(3, &[(0, -1), (1, 1), (2, 4), (3, -4)]),
@@ -1246,7 +1246,7 @@ fn a_quotient_rounded_towards_zero_is_two_guarded_facts() {
             },
             // When `x < 0`: `4q - 3 <= x <= 4q`.
             Guarded {
-                guard: lin(-1, &[(0, -1), (1, 1)]),
+                guards: vec![lin(-1, &[(0, -1), (1, 1)])],
                 then: vec![
                     lin(0, &[(0, -1), (1, 1), (2, 4), (3, -4)]),
                     lin(3, &[(0, 1), (1, -1), (2, -4), (3, 4)]),

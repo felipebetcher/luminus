@@ -820,9 +820,10 @@ read, is refused, even where it multiplies that fact by zero.
   the rational sort. It has two sides. The low side starts with the fact `c - t
   >= 0`, the high side with the fact `t - c - 1 >= 0`, both of the integer
   sort. The certificate holds when both sides hold.
-- *Use.* It names a guarded fact of the problem and one fact in hand, of the
-  integer sort. The fact in hand is the guard itself, the same term. It derives
-  each term of the guarded fact, in order, as a fact of the integer sort.
+- *Use.* It names a guarded fact of the problem and one fact in hand for
+  each of its guards, in their order, of the integer sort. Each fact in hand
+  is its guard itself, the same term. It derives each term of the guarded
+  fact, in order, as a fact of the integer sort.
 - *Multiply.* It names two facts in hand of the integer sort. It derives
   one fact of the integer sort, their product multiplied out, with each
   product of unknowns replaced by the unknown the problem says is that

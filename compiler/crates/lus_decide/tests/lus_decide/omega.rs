@@ -70,14 +70,14 @@ fn bound(unknown: u32) -> Linear {
 fn truncated(d: u32, a: u32, b: u32) -> [Guarded; 2] {
     [
         Guarded {
-            guard: lin(0, &[(a, 1), (b, -1)]),
+            guards: vec![lin(0, &[(a, 1), (b, -1)])],
             then: vec![
                 lin(0, &[(d, 1), (a, -1), (b, 1)]),
                 lin(0, &[(d, -1), (a, 1), (b, -1)]),
             ],
         },
         Guarded {
-            guard: lin(-1, &[(a, -1), (b, 1)]),
+            guards: vec![lin(-1, &[(a, -1), (b, 1)])],
             then: vec![lin(0, &[(d, -1)])],
         },
     ]

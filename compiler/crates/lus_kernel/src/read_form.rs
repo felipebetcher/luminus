@@ -806,21 +806,23 @@ impl<'a, S: Terms> Reader<'a, S> {
             Source::Hypothesis { read, .. } => self.proposition(*read, false, all),
             Source::Goal { read } => self.proposition(*read, true, all),
             Source::Guarded { guards, result, .. } => {
-                // Today a guarded fact has one guard: the guards say one
-                // fact in all (`lang.md` 3.1).
-                let mut guard = Vec::new();
+                // Each premise says its facts, and each of those is a guard
+                // (`lang.md` 3.1): an order is one, an `Equal` two.
+                let mut said = Vec::new();
                 for each in guards {
-                    guard.extend(self.proposition(*each, false, all)?);
+                    for statement in self.proposition(*each, false, all)? {
+                        match statement {
+                            Statement::Fact {
+                                term,
+                                strict: false,
+                            } => said.push(term),
+                            _ => return None,
+                        }
+                    }
                 }
-                let [
-                    Statement::Fact {
-                        term: guard,
-                        strict: false,
-                    },
-                ] = guard.as_slice()
-                else {
+                if said.is_empty() {
                     return None;
-                };
+                }
                 let mut then = Vec::new();
                 for statement in self.proposition(*result, false, all)? {
                     match statement {
@@ -836,13 +838,10 @@ impl<'a, S: Terms> Reader<'a, S> {
                         .iter()
                         .all(|(u, _)| !self.table.rational.contains(u))
                 };
-                if !integer(guard) || !then.iter().all(integer) {
+                if !said.iter().all(integer) || !then.iter().all(integer) {
                     return None;
                 }
-                Some(vec![Statement::Guarded(Guarded {
-                    guard: guard.clone(),
-                    then,
-                })])
+                Some(vec![Statement::Guarded(Guarded { guards: said, then })])
             }
             Source::Defines { atom } => self.defines(atoms, *atom as usize, obligations),
         }
@@ -931,7 +930,7 @@ impl<'a, S: Terms> Reader<'a, S> {
                         .into_iter()
                         .map(|(guard, then)| {
                             Some(Statement::Guarded(Guarded {
-                                guard: guard.integral()?,
+                                guards: vec![guard.integral()?],
                                 then: then
                                     .iter()
                                     .map(Poly::integral)

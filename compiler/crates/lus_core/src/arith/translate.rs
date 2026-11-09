@@ -626,11 +626,13 @@ fn named_statements(certificate: &Certificate) -> Cited {
             }
             Certificate::Use {
                 guarded,
-                guard,
+                guards,
                 then,
             } => {
                 named.guarded.insert(*guarded);
-                fact(guard, &mut named);
+                for guard in guards {
+                    fact(guard, &mut named);
+                }
                 todo.push(then);
             }
             Certificate::Split {
@@ -1303,10 +1305,12 @@ fn renumbered(
                         then: child()?,
                     },
                     Certificate::Use {
-                        guarded: of, guard, ..
+                        guarded: of,
+                        guards,
+                        ..
                     } => Certificate::Use {
                         guarded: at(guarded, *of)?,
-                        guard: fact(guard)?,
+                        guards: guards.iter().map(&fact).collect::<Result<_, _>>()?,
                         then: child()?,
                     },
                     Certificate::Split { term: t, at: c, .. } => {
@@ -1734,10 +1738,11 @@ impl<'a, 'r> Translation<'a, 'r> {
         Ok(())
     }
 
-    /// A hypothesis `function (g: G) -> R` as a guarded fact
-    /// (`lang.md` 3.1): one parameter, `G` an order over `Natural` or `Integer`,
-    /// `R` an order or an equation over `Natural` or `Integer` that does not mention
-    /// `g`. Any other type states nothing.
+    /// A hypothesis `function (g1: G1, .., gk: Gk) -> R` as a guarded fact
+    /// (`lang.md` 3.1): one parameter or more, each `G` an order or an
+    /// equation over `Natural` or `Integer` that names no parameter, and `R`
+    /// an order or an equation over `Natural` or `Integer` that names none.
+    /// Any other type states nothing.
     fn read_guarded(
         &mut self,
         cx: &mut Cx<'r>,
@@ -1747,53 +1752,72 @@ impl<'a, 'r> Translation<'a, 'r> {
         let Value::Pi(closure, _) = force_at(cx, *ty, 0)? else {
             return Ok(());
         };
-        if cx.store().telescope_len(closure.telescope) != 1 {
+        let count = cx.store().telescope_len(closure.telescope);
+        if count == 0 {
             return Ok(());
         }
-        let proof = [Value::var(self.depth)];
-        let binders = open_telescope(cx, &closure, &proof, 0)?;
-        let Some(guard) = binders.first().map(|binder| binder.ty) else {
+        let proofs: Vec<Value<'r>> = (0..count)
+            .map(|at| Value::var(Lvl(self.depth.0.saturating_add(at))))
+            .collect();
+        let binders = open_telescope(cx, &closure, &proofs, 0)?;
+        let result = close_body(cx, &closure, &proofs, 0)?;
+        // Neither a premise nor the result says anything of a parameter, so
+        // each is read where the hypothesis is.
+        let under = Lvl(self.depth.0.checked_add(count).ok_or(CoreError::TooDeep)?);
+        let names_a_parameter = |cx: &mut Cx<'r>, value: &Value<'r>| -> Result<bool, CoreError> {
+            let written = quote(cx, under, value, QuoteMode::Folded)?;
+            Ok(variables_named(cx, written, under)?
+                .iter()
+                .any(|ix| *ix < count))
+        };
+        let mut premises = Vec::with_capacity(binders.len());
+        for binder in &binders {
+            if names_a_parameter(cx, &binder.ty)? {
+                return Ok(());
+            }
+            let Some(premise) = self.read_prop(cx, &binder.ty)? else {
+                return Ok(());
+            };
+            // Each premise is of the integer sort and says facts that are
+            // not strict, which are the guards, before an atom is made: a
+            // type that is no guarded fact makes none.
+            if premise.nots != 0
+                || !matches!(
+                    premise.prop,
+                    Prop::Le(..)
+                        | Prop::Lt(..)
+                        | Prop::IntLe(..)
+                        | Prop::IntLt(..)
+                        | Prop::Eq(..)
+                        | Prop::IntEq(..)
+                )
+            {
+                return Ok(());
+            }
+            premises.push(premise);
+        }
+        if names_a_parameter(cx, &result)? {
+            return Ok(());
+        }
+        let Some(result) = self.read_prop(cx, &result)? else {
             return Ok(());
         };
-        let result = close_body(cx, &closure, &proof, 0)?;
-        // The result is read under the parameter, and says nothing of it.
-        let under = Lvl(self.depth.0.checked_add(1).ok_or(CoreError::TooDeep)?);
-        let written = quote(cx, under, &result, QuoteMode::Folded)?;
-        if variables_named(cx, written, under)?.contains(&0) {
+        if result.nots != 0
+            || matches!(
+                result.prop,
+                Prop::PartLe(..) | Prop::PartLt(..) | Prop::PartEq(..)
+            )
+        {
             return Ok(());
         }
-        let (Some(guard), Some(result)) =
-            (self.read_prop(cx, &guard)?, self.read_prop(cx, &result)?)
-        else {
-            return Ok(());
-        };
-        if guard.nots != 0 || result.nots != 0 {
-            return Ok(());
+        let mut guards = Vec::with_capacity(premises.len());
+        for premise in &premises {
+            guards.push(self.prop_form(cx, premise)?);
         }
-        // Both are known to be of the integer sort before an atom is made:
-        // a type that is no guarded fact makes none.
-        if !matches!(
-            guard.prop,
-            Prop::Le(..) | Prop::Lt(..) | Prop::IntLe(..) | Prop::IntLt(..)
-        ) || matches!(
-            result.prop,
-            Prop::PartLe(..) | Prop::PartLt(..) | Prop::PartEq(..)
-        ) {
-            return Ok(());
-        }
-        // The result names no parameter, so it is read where the guard is.
-        let result = ReadProp {
-            prop: match result.prop {
-                Prop::Le(a, b) => Prop::Le(a, b),
-                other => other,
-            },
-            nots: 0,
-        };
-        let guard = self.prop_form(cx, &guard)?;
         let result = self.prop_form(cx, &result)?;
         self.sources.push(Read {
             from: From::Hypothesis(from),
-            form: SourceForm::Guarded(vec![guard], result),
+            form: SourceForm::Guarded(guards, result),
         });
         Ok(())
     }
