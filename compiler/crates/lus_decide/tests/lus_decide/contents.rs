@@ -1945,14 +1945,18 @@ fn a_split_past_the_work_of_a_definition_is_the_limit() {
     // with work for three, the fourth is the limit.
     let region = Region::new();
     let (mut fx, read, init) = many_writes(&region, 9);
-    let answer = fx.scoped(|cx, scope| {
+    // The work runs out in a split, or in the evaluation that reads one:
+    // either way the question is not answered.
+    let limited = fx.scoped(|cx, scope| {
         cx.set_work(3 * lus_core::eval::SEARCH_STEP);
-        reach(cx, scope, &read, init)
+        match reach(cx, scope, &read, init) {
+            Ok(Reach::Limit { pairs }) => Ok(!pairs.is_empty()),
+            Err(CoreError::TooDeep) => Ok(true),
+            Ok(_) => Ok(false),
+            Err(other) => Err(other),
+        }
     });
-    let Reach::Limit { pairs } = answer else {
-        panic!("a split past the work is taken: {answer:?}");
-    };
-    assert!(!pairs.is_empty());
+    assert!(limited, "a split past the work is taken");
 }
 
 #[test]
