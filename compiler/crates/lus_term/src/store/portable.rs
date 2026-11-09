@@ -603,6 +603,12 @@ pub struct Export<'a> {
     name_text: &'a dyn Fn(Name) -> String,
     identified: &'a dyn Fn(DecidedId) -> bool,
     place: Option<&'a dyn Fn(Origin) -> Option<(u32, u32)>>,
+    /// What each thing outside the piece but a name counts by in a hash,
+    /// when the writer knows it: its identity (`crate::identity`). A thing
+    /// it gives none for marks the hashes as not identities.
+    identify: Option<&'a dyn Fn(Outside) -> Option<Hash>>,
+    /// Whether `identify` gave nothing for a thing the piece names.
+    unidentified: bool,
     /// Whether each op gets its hash, and the hashes of the children of the
     /// ops being made, innermost last.
     hashed: bool,
@@ -660,6 +666,8 @@ impl<'a> Export<'a> {
             name_text,
             identified,
             place: None,
+            identify: None,
+            unidentified: false,
             hashed: true,
             children: Vec::new(),
             scratch: Vec::new(),
@@ -689,6 +697,22 @@ impl<'a> Export<'a> {
     pub fn with_places(mut self, place: &'a dyn Fn(Origin) -> Option<(u32, u32)>) -> Export<'a> {
         self.place = Some(place);
         self
+    }
+
+    /// Counts each thing outside the piece but a name, in the hash of what
+    /// holds it, by what `identify` gives for it, in place of its kind and
+    /// its place: the hash of a term is then its identity, the same in any
+    /// run where what it names has the same identities
+    /// (`crate::identity`).
+    pub fn with_identities(mut self, identify: &'a dyn Fn(Outside) -> Option<Hash>) -> Export<'a> {
+        self.identify = Some(identify);
+        self
+    }
+
+    /// Whether some thing outside the piece got no identity, so that the
+    /// hashes given are not identities.
+    pub fn unidentified(&self) -> bool {
+        self.unidentified
     }
 
     /// The piece written so far.
@@ -755,11 +779,23 @@ impl<'a> Export<'a> {
     /// holds it: its kind and its place among those of its kind, or the
     /// text of a name. Two names of one text may be two things outside, so
     /// a name moves no place of another kind.
-    fn outside_child(&self, at: u32) -> Hash {
+    fn outside_child(&mut self, at: u32) -> Hash {
         let mut hasher = ContentHasher::new("luminus cache 1 outside");
         match self.piece.outside.get(at as usize) {
             Some(Outside::Name(name)) => {
                 hasher.u8(4).text(&(self.name_text)(*name));
+            }
+            Some(outside) if self.identify.is_some() => {
+                let found = self.identify.and_then(|identify| identify(*outside));
+                match found {
+                    Some(identity) => {
+                        hasher.u8(outside_kind(*outside)).hash(&identity);
+                    }
+                    None => {
+                        self.unidentified = true;
+                        hasher.u8(255);
+                    }
+                }
             }
             Some(outside) => {
                 let place = self.of_kind.get(at as usize).copied().unwrap_or(u32::MAX);

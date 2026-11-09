@@ -11,6 +11,7 @@ pub mod check;
 pub mod children;
 pub mod error;
 pub mod float;
+pub mod identity;
 pub mod ids;
 pub mod instance;
 pub mod integer;
