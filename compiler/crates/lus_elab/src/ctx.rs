@@ -6128,6 +6128,16 @@ impl<'s, 'r> Ctx<'s, 'r> {
         self.key_sites.push(site);
     }
 
+    /// Puts back sites taken off the context before the ones noted since:
+    /// a local function lifted to a definition settles its own while those
+    /// of the definition around it wait.
+    pub fn put_back_sites(&mut self, consts: Vec<ConstSite<'r>>, keys: Vec<KeySite<'r>>) {
+        let consts_since = std::mem::replace(&mut self.const_sites, consts);
+        self.const_sites.extend(consts_since);
+        let keys_since = std::mem::replace(&mut self.key_sites, keys);
+        self.key_sites.extend(keys_since);
+    }
+
     /// The key sites of the definition, taken off the context.
     pub fn take_key_sites(&mut self) -> Vec<KeySite<'r>> {
         std::mem::take(&mut self.key_sites)

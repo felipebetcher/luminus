@@ -7050,7 +7050,9 @@ argument of an instance binder is the very instance binder of the caller, or
 it mentions none, or it grows from each it mentions; a binder that grows from
 another may not reach it again through the calls of the cycle (LUS6004).
 `f(n = n + 1)`, `f(T = Pair(T))` and `f(n = constant { n / 2 })` are refused,
-and `f(A = B, B = A)`, `f(n = 3)` and `f(a = a, b = a + 1)` are not. A
+and `f(A = B, B = A)`, `f(n = 3)` and `f(a = a, b = a + 1)` are not; `f(n =
+constant n)` is `f(n = n)`. A local function lifted to a definition is that
+definition, and a call of itself is a call of its cycle. A
 variable the body binds counts by what it is bound to: a `let` by its value,
 what a `match` binds by its scrutinee. The calls of the function the checker
 makes of a body whose measure it infers are calls of the cycle. A
