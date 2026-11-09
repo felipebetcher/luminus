@@ -1,0 +1,39 @@
+// A read through `retype` at a narrower type (lang.md 2.10) cuts the bytes
+// of the cell by range and reads the first of the two halves. As a constant,
+// the checker computes it, and the kernel runs it again through the range
+// (lang.md 2.15). The same read runs in the program too.
+
+(Host, puts) = std.effects;
+memory = std.memory;
+bytes = std.bytes;
+
+// 8589934593 is 2^33 + 1: its low half is 1, its high half 2.
+low_of = function (whole: u64) -> u32 {
+    word: u64 = whole;
+    half = memory.retype(U = u32, at = word.pointer);
+    (got) = memory.read(at = half);
+    got
+};
+
+low_half = function () -> constant u32 {
+    word: u64 = 8589934593;
+    half = memory.retype(U = u32, at = word.pointer);
+    (got) = memory.read(at = half);
+    got
+};
+
+low: u32 = constant low_half();
+same_low: low == 1 = .Reflexivity;
+
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
+    match low == 1 {
+        .Yes { puts(text = "the constant"); }
+        .No { puts(text = "wrong"); }
+    };
+    inputs: Array(u64, 1) = [8589934593];
+    whole = inputs[0];
+    match low_of(whole) == 1 {
+        .Yes { puts(text = "the program"); }
+        .No { puts(text = "wrong"); }
+    };
+};

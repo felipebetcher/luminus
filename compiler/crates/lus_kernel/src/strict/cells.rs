@@ -661,7 +661,7 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
         let (Some(ty), Some(place)) = (args.get(shape.ty), args.get(shape.at)) else {
             return Err(self.kernel.refuse(at, Why::Arity));
         };
-        let Some((cell, mut path)) = self.place_of(place) else {
+        let Some((cell, mut path)) = self.place_of_value(place, 0)? else {
             return stuck(self);
         };
         let index = match shape.index {
@@ -793,7 +793,7 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
             let Some(from) = word(&args[3]) else {
                 return stuck(self);
             };
-            let Some((cell, mut path)) = self.place_of(&args[2]) else {
+            let Some((cell, mut path)) = self.place_of_value(&args[2], 0)? else {
                 return self.address_inside(sliced, args, from, at);
             };
             let Some(len) = self.length(&args[1], cell, &path)? else {
@@ -855,9 +855,10 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
             if args.len() != 9 {
                 return Err(self.kernel.refuse(at, Why::Arity));
             }
-            let (Some((source, from)), Some((target, to))) =
-                (self.place_of(&args[5]), self.place_of(&args[6]))
-            else {
+            let (Some((source, from)), Some((target, to))) = (
+                self.place_of_value(&args[5], 0)?,
+                self.place_of_value(&args[6], 0)?,
+            ) else {
                 return stuck(self);
             };
             let len = self.length(&args[1], source, &from)?;
@@ -1208,7 +1209,7 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
             },
             _ => return Ok(None),
         };
-        let Some((cell, path)) = self.place_of(&place) else {
+        let Some((cell, path)) = self.place_of_value(&place, 0)? else {
             return Ok(None);
         };
         if !matches!(self.get_place(cell, &path), Ok(Content::Empty)) {
@@ -1381,7 +1382,7 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
         let [from, to, address_of, _] = args else {
             return Err(self.kernel.refuse(at, Why::Arity));
         };
-        let Some((cell, mut path)) = self.place_of(address_of) else {
+        let Some((cell, mut path)) = self.place_of_value(address_of, 0)? else {
             return Ok(None);
         };
         let number =
@@ -1399,9 +1400,15 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
 
     /// The place an address names where it is a value the run made, or a
     /// term an erased position computed: `retype` of a place, the view of
+    /// it, `at_cell` and `at_offset` of an array, a cell and a range of
     /// it, and a field of one. `None` where it names no place of this
     /// memory.
-    fn place_of_value(
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_core::strict::memory::Run::place_of`, which reads the same
+    /// calls, `lang.md` 2.15.
+    pub(super) fn place_of_value(
         &mut self,
         value: &Value,
         rec: u32,
@@ -1416,8 +1423,54 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
         if let Some(found) = self.place_of(&forced) {
             return Ok(Some(found));
         }
-        let retype = self.kernel.signature.builtins().global(Known::MemoryRetype);
+        let builtins = self.kernel.signature.builtins();
+        let retype = builtins.global(Known::MemoryRetype);
+        let (at_cell, at_offset) = (
+            builtins.global(Known::MemoryAtCell),
+            builtins.global(Known::MemoryAtOffset),
+        );
         match forced.kind() {
+            // A cell or a range of an array: `at_cell(T, n, at, i)` and
+            // `at_offset(T, n, at, from, count)`, at closed numbers inside
+            // it. A cut of an array by range names its two halves so.
+            ValueKind::Global(id, spine, ..) if Some(*id) == at_cell || Some(*id) == at_offset => {
+                let [Elim::App(args)] = spine.as_slice() else {
+                    return Ok(None);
+                };
+                let (len, inner, from, count) = match args.as_slice() {
+                    [_, len, inner, index] => (len, inner, index, None),
+                    [_, len, inner, from, count] => (len, inner, from, Some(count)),
+                    _ => return Ok(None),
+                };
+                let Some((cell, mut path)) = self.place_of_value(inner, rec + 1)? else {
+                    return Ok(None);
+                };
+                let Some(len) = self.length(len, cell, &path)? else {
+                    return Ok(None);
+                };
+                let number = |machine: &mut Self, value: &Value| {
+                    apart(machine.kernel, |kernel| eval::closed_number(kernel, value))
+                        .map(|number| number.and_then(|number| u64::try_from(number).ok()))
+                };
+                let Some(from) = number(self, from)? else {
+                    return Ok(None);
+                };
+                let step = match count {
+                    None if from < len => Step::Index { index: from, len },
+                    None => return Ok(None),
+                    Some(count) => {
+                        let Some(count) = number(self, count)? else {
+                            return Ok(None);
+                        };
+                        if from.checked_add(count).is_none_or(|end| end > len) {
+                            return Ok(None);
+                        }
+                        Step::Range { from, count, len }
+                    }
+                };
+                path.push(step);
+                Ok(Some((cell, path)))
+            }
             ValueKind::Global(id, spine, ..) if Some(*id) == retype => {
                 let [Elim::App(args)] = spine.as_slice() else {
                     return Ok(None);
@@ -1517,7 +1570,7 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
         if args.len() != 6 {
             return Err(self.kernel.refuse(at, Why::Arity));
         }
-        let Some((cell, path)) = self.place_of(&args[4]) else {
+        let Some((cell, path)) = self.place_of_value(&args[4], 0)? else {
             return Ok(None);
         };
         if !self.settle_bytes(cell, &path)? {
