@@ -1,0 +1,19 @@
+// `through` gives its own `U` to the `T` of `which`, whose set is `{T}`: an
+// instance of `through` that gives `U` a type of class `ghost` erases what
+// `which` matches on, so `through` has the set `{U}` (lang.md 5).
+
+Pick = type (T: Type) {
+    public A(value: T),
+    public B(value: T),
+};
+
+which = function (T: Type, x: Pick(T), n: u64) -> (value: T, n: u64) {
+    match x {
+        .A(value) { (value, n) }
+        .B(value) { (value, n) }
+    }
+};
+
+through = function (U: Type, y: Pick(U), n: u64) -> (value: U, n: u64) {
+    which(T = U, x = y, n)
+};

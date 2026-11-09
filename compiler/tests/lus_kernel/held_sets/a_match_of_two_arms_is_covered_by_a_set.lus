@@ -1,0 +1,15 @@
+// `which` matches on a `Pick(T)` of two constructors, which reads a tag: an
+// instance that gives `T` a type of class `ghost` erases the value and its
+// tag, so `which` has the set `{T}` (lang.md 5).
+
+Pick = type (T: Type) {
+    public A(value: T),
+    public B(value: T),
+};
+
+which = function (T: Type, x: Pick(T), n: u64) -> (value: T, n: u64) {
+    match x {
+        .A(value) { (value, n) }
+        .B(value) { (value, n) }
+    }
+};

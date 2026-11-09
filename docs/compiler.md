@@ -624,7 +624,7 @@ passes, in this order:
 | What may not end | `ends` | Fills the table, with the rank of each yes (2.8). Raises nothing |
 | Actions | `action` | Which definitions are actions (rule 6 of 1.3): by a binder or a result declared used once, by a mention of an action where it runs, or by a call through a parameter or a field of a key whose type takes or gives a value used once. Fills the table |
 | Kinds | `erased`, `function_type` | Whether each definition is erased, tracked or runs, read off its type alone (1.2). A `ghost function` written to run that hands over a value with a size is LUS6001 |
-| Held | `held` | For each definition that runs, the minimal sets of its `Type` binders that, all of class `ghost`, erase what it hands to an extern at a binder in the program or matches on with two arms or more, through its calls too, found by asking the class of the type read with those binders as `ghost Type`; written into `CheckInfo::held`. A call whose `Type` arguments erase a set of its callee with no binder of the caller left is LUS6008 (5). A `match` on a type that names a key gives no set, since the key may leave one arm at an instance. A cycle is read again until no set changes |
+| Held | `held` | For each definition that runs, the minimal sets of its `Type` binders that, all of class `ghost`, erase what it hands to an extern at a binder in the program or matches on with two arms or more, through its calls too, found by asking the class of the type read with those binders as `ghost Type`; written into `CheckInfo::held`. A call whose `Type` arguments erase a set of its callee with no binder of the caller left is LUS6008 (5). A `match` on a type that names a key gives no set, since the key may leave one arm at an instance. A cycle is read again until no set changes. The kernel checks that the sets cover each read (`instances`): a set more only refuses more calls, so it needs no rank |
 
 A pass infers; none only checks. The uses of every binder (1.1, 1.3), what
 is chosen at compile time (2.15), what stands while an invariant is open
@@ -779,6 +779,7 @@ rule of `lang.md` it enforces; the last column says whom a refusal blames.
 | A declared type of class `free` or `linear` is one the backend lays out; no field of a type stores a mask | `size`, `formation` | 2.2, 4.8 | LUS7001 |
 | What the optimizer is told of each `Pointer` binder | `alias` | 5 | LUS7001 |
 | The table of actions | `action`, `running` | rule 6 of 1.3 | LUS7001 |
+| The sets of `Type` binders an instance may not all make `ghost` cover each read of a body where code runs; no call erases a set of its callee at every instance | `instances` | 5 | LUS7001; the call LUS6008 |
 | The `Mask` of the first thread, each access to static memory and each `Device` are bound at the start of `main` and mentioned nowhere else | `held`, `statics` | 2.2, 4.2 | LUS7001 |
 | The uses of every binder fit the class of its type; the table of kinds | `marks` | 1.1, 1.2, 2.10 | LUS4001; the table LUS7001 |
 | What is erased is not used, nor taken apart, where code runs | `marks` | 1.2, rule 5 of 1.3 | LUS4002, LUS4003 |
@@ -799,7 +800,9 @@ later checks read: what each branch of a `match` learned, which the rules of
 recursion of a cycle read; the calls through a function value that takes or
 gives a value used once, which make a definition an action; and the calls
 of a definition with keys, with the values of the keys, from which the
-orders are judged.
+orders are judged; and, where code runs, the calls of an extern or of a
+definition with sets and the `match`es of two arms, with the locals they
+stand under, which the sets of `held` cover.
 
 **The evidence of an arithmetic hole.** The evidence holds a certificate and
 the problem the checker read. A certificate names unknowns and facts by
