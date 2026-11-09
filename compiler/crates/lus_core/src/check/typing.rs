@@ -2064,14 +2064,7 @@ fn enter_branch_with<'r>(
         scrutinee: None,
         hypotheses: Vec::new(),
     };
-    match open_branch(
-        cx,
-        levels,
-        locals,
-        (&data, &branch),
-        &mut entered,
-        rec,
-    ) {
+    match open_branch(cx, levels, locals, (&data, &branch), &mut entered, rec) {
         Ok(()) => Ok(entered),
         Err(error) => {
             cx.truncate_defs(entered.defs);

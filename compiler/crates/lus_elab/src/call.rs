@@ -227,7 +227,17 @@ fn call<'r>(
         return loops::call_of_self(ctx, expr, callee, args, expected);
     }
     let origin = ctx.origin_of_expr(expr);
-    let (fun, fun_ty) = infer(ctx, callee)?;
+    // A local function made a definition that takes locals of its scope
+    // first: those are given here, and the call reads its own binders
+    // (`lang.md` 2.15).
+    let lifted = crate::function::lifted_callee(ctx, callee, origin)?;
+    let (fun, fun_ty, captures) = match lifted {
+        Some((fun, ty, captures)) => (fun, ty, captures),
+        None => {
+            let (fun, ty) = infer(ctx, callee)?;
+            (fun, ty, Vec::new())
+        }
+    };
     // The name of an async function is its machine, and a call of it builds
     // its future: a call of `name#future`. A call that names only keys is
     // the machine at those keys (`lang.md` 2.5).
@@ -350,7 +360,8 @@ fn call<'r>(
     // A function or a claim an operator writes, written by its name
     // (`lang.md` 2.12).
     crate::numbers::spelled_call(ctx, expr, fun, &written, &matched, asked)?;
-    let range = ctx.cx_mut().store_mut().add_terms(&matched.terms);
+    let given: Vec<TermId> = captures.iter().chain(&matched.terms).copied().collect();
+    let range = ctx.cx_mut().store_mut().add_terms(&given);
     let mut term = match array_parts(ctx, fun, &matched) {
         Some((elem, len)) => ctx.add(Term::Array(elem, len), origin),
         None => ctx.add(Term::App(fun, range), origin),

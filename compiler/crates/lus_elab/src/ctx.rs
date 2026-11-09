@@ -1432,6 +1432,10 @@ pub struct Ctx<'s, 'r> {
     /// The functions the item writes its own type or its value with: the
     /// only ones whose result may be written `constant U` (`lang.md` 2.15).
     own_functions: Vec<FunctionId>,
+    /// The local functions made definitions at the top level that take
+    /// locals of their scope as their first binders, by their global: a call
+    /// gives those first (`lang.md` 2.15).
+    lifted: BTreeMap<GlobalId, crate::function::Lifted>,
     /// How many values made in a walk that is then undone were kept past
     /// it: each stands on terms of the store made in the walk. It is no part
     /// of a checkpoint.
@@ -1675,6 +1679,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             inside_const: 0,
             checker_body: false,
             own_functions: Vec::new(),
+            lifted: BTreeMap::new(),
             kept_terms: 0,
             branches_on_input: 0,
             static_site: None,
@@ -1822,6 +1827,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             inside_const: self.inside_const,
             checker_body: self.checker_body,
             own_functions: self.own_functions,
+            lifted: self.lifted,
             kept_terms: self.kept_terms,
             branches_on_input: self.branches_on_input,
             static_site: self.static_site,
@@ -6239,6 +6245,42 @@ impl<'s, 'r> Ctx<'s, 'r> {
         }
         self.own_functions.push(function);
         true
+    }
+
+    /// Records a local function made a definition that takes locals of its
+    /// scope first, so that a call of its name gives them.
+    pub fn set_lifted(&mut self, global: GlobalId, lifted: crate::function::Lifted) {
+        self.lifted.insert(global, lifted);
+    }
+
+    /// Forgets what [`Ctx::set_lifted`] recorded of the globals from
+    /// `first` on: an attempt at a statement that starts again makes its
+    /// globals anew, under the same ids.
+    pub fn forget_lifted_from(&mut self, first: GlobalId) {
+        self.lifted.retain(|global, _| *global < first);
+    }
+
+    /// The local functions made definitions from `first` on, each with the
+    /// expression that writes it.
+    pub fn lifted_from(&self, first: GlobalId) -> Vec<(GlobalId, ExprId)> {
+        self.lifted
+            .range(first..)
+            .filter(|(global, lifted)| {
+                self.cx
+                    .signature()
+                    .global(**global)
+                    .is_some_and(|decl| decl.ty == lifted.ty)
+            })
+            .filter_map(|(global, lifted)| Some((*global, lifted.site?)))
+            .collect()
+    }
+
+    /// What [`Ctx::set_lifted`] recorded of a global, if anything.
+    pub fn lifted(&self, global: GlobalId) -> Option<&crate::function::Lifted> {
+        let decl = self.cx.signature().global(global)?;
+        self.lifted
+            .get(&global)
+            .filter(|lifted| lifted.ty == decl.ty)
     }
 
     /// Takes back what [`Ctx::allow_own_function`] allowed.

@@ -1,0 +1,36 @@
+// A call in tail position to a function of the same cycle is a jump, in
+// constant stack (lang.md 5). `ping` gives back its binder `x`, of three
+// words, in place, in the cell its caller hands over; `pong` makes the field
+// `x` of its result itself. The backend gives the cycle one convention, in
+// which `pong` takes a cell for that field too, so each call is a jump.
+// Ten million calls deep, a call that used the stack would overflow it.
+
+(Host, exit, Exited) = std.effects;
+
+external seed: function () -> u64;
+
+Big = free type {
+    public Big(a: u64, b: u64, c: u64),
+};
+
+ping: function (x: Big, n: u64, fuel: Accessible(Less, n, T = Natural)) -> (x, n: u64);
+pong: function (y: Big, n: u64, fuel: Accessible(Less, n, T = Natural)) -> (x: Big, n: u64);
+
+ping = function (x: Big, n: u64, fuel: Accessible(Less, n, T = Natural)) -> (x, n: u64) {
+    match n == 0 {
+        .Yes { (x, n) }
+        .No { pong(y = x, n = n - 1, fuel = fuel.below(_)) }
+    }
+};
+
+pong = function (y: Big, n: u64, fuel: Accessible(Less, n, T = Natural)) -> (x: Big, n: u64) {
+    match n == 0 {
+        .Yes { (x = y, n) }
+        .No { ping(x = y, n = n - 1, fuel = fuel.below(_)) }
+    }
+};
+
+main = function (host: Host(.Nil)) -> Exited {
+    (x = .Big(c)) = ping(x = .Big(a = 1, b = 2, c = 3), n = seed(), fuel = every_natural_is_accessible());
+    exit(status = c)
+};

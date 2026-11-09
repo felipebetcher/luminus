@@ -1,0 +1,30 @@
+// A local function with a `Type` binder names `U`, a `Type` binder of the
+// function around it: lifted, it takes `U` as its first binder, which each
+// call gives (lang.md 2.15). It calls itself with `self`, which is a call of
+// the definition with `U` given again.
+
+(Host, exit, Exited) = std.effects;
+
+external seed: function () -> u64;
+
+Box = type (T: Type) {
+    public Box(value: T),
+};
+
+outer = function (U: Type, x: U, n: u64) -> (x: U, n: u64) {
+    pair = function (T: Type, y: T, z: U) -> (y: T, z: U) { (y, z) };
+    count = function (T: Type, k: u64, fuel: Accessible(Less, k, T = Natural)) -> u64 {
+        match k == 0 {
+            .Yes { k }
+            .No { self(T, k = k - 1, fuel = fuel.below(_)) }
+        }
+    };
+    (y = m, z = a) = pair(T = u64, y = n, z = x);
+    c = count(T = U, k = m, fuel = every_natural_is_accessible());
+    (x = a, n = c)
+};
+
+public main = function (host: Host(.Nil)) -> Exited {
+    (n) = outer(U = u64, x = seed(), n = seed());
+    exit(status = n)
+};

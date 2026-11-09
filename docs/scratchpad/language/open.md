@@ -65,7 +65,8 @@ rest).
   values of another type.
 - **Smaller**: `numbers.rs` still reads an operand more than once;
   `dependent_calls` tries every ordered pair to a fixed point; `MetaKind`; the
-  inline pass drops the facts of a callee's parameters.
+  inline pass drops the facts of a callee's parameters (fixed: the copy of the
+  entry states them with `assume`).
 - **Not a defect, by design**: the two call tails (`match_with` and
   `apply_binders`) differ on purpose; the library-wide holes of the float
   tests stay, since the core evaluator cannot add a hole per call.

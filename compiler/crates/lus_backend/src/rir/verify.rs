@@ -324,6 +324,13 @@ pub enum RirErrorKind {
     /// `nonnull` sits on what a function gives back, and that is not one
     /// address.
     FactOnAResult,
+    /// An `assume` states a fact its value cannot have: `noalias` or
+    /// `readonly`, which only a parameter has, a fact of an address on a
+    /// value that is none, or a power of two on one that is no integer.
+    WrongAssume {
+        /// The type of the value.
+        ty: Ty,
+    },
     /// The value is defined more than once in its function.
     ValueDefinedTwice(ValueId),
     /// The value is defined where this use does not see it.
@@ -2096,6 +2103,16 @@ fn check_op(body: &Body<'_>, op: &Op, site: Site, errors: &mut Vec<RirError>) {
                 report(errors, at, RirErrorKind::OrderNotAdmitted(*order));
             }
         }
+        Op::Assume { value, facts } => {
+            if let Some(ty) = body.read(*value, None, site, errors) {
+                let of_a_call = facts.noalias || facts.readonly;
+                let not_an_address = facts.of_address() && ty != Ty::Ptr;
+                let not_an_integer = facts.power_of_two && !Ty::INTEGERS.contains(&ty);
+                if of_a_call || not_an_address || not_an_integer {
+                    report(errors, at, RirErrorKind::WrongAssume { ty });
+                }
+            }
+        }
         Op::ByteOf { number: a } => {
             body.read(*a, Some(Want::Is(Ty::I8)), site, errors);
         }
@@ -2888,6 +2905,11 @@ fn write_kind(
         ),
         RirErrorKind::FactOnAResult => out.write_str(
             "this function says its result is never null, and it gives back no one address",
+        ),
+        RirErrorKind::WrongAssume { ty } => write!(
+            out,
+            "this assume states of a value of {} a fact it cannot have",
+            ty_text(names, *ty)
         ),
         RirErrorKind::ValueDefinedTwice(id) => {
             write!(out, "v{} is defined more than once", id.index())

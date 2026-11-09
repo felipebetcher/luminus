@@ -1,9 +1,11 @@
-error[LUS6008]: an instance erases a binder the generic body reads or matches on: `main.which` at `Natural` erases what it matches on: give `T` the class `free` or `linear`, or match on a type with a tag
-  --> compiler/tests/build/fail/a_generic_body_matches_on_what_its_instance_erases/main.lus:16:5
+error[LUS6008]: an instance erases a binder the generic body reads or matches on: this call of `which` erases what it matches on: give `T` the class `free` or `linear`, or match on a type with a tag
+  --> compiler/tests/build/fail/a_generic_body_matches_on_what_its_instance_erases/main.lus:23:11
    |
-16 |     match x {   //~ ERROR LUS6008
-   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = definition: main.which
+23 |     (n) = which(T = Natural, x = .A(value = 5), n = seed());   //~ ERROR LUS6008
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = definition: which
    = argument: Natural
    = binder: T
+note: the match
+  --> compiler/tests/build/fail/a_generic_body_matches_on_what_its_instance_erases/main.lus:16:5
 1 error

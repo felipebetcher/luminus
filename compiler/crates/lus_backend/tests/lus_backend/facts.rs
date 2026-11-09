@@ -274,13 +274,21 @@ fn the_facts_a_program_carries_are_there_when_they_are_on() {
     );
     assert!(found.contains("nuw"), "{found}");
     assert!(found.contains("getelementptr inbounds i8, ptr"), "{found}");
+    assert!(
+        found.contains(
+            "call void @llvm.assume(i1 true) [ \"nonnull\"(ptr %v1), \"dereferenceable\"(ptr %v1, i64 16) ]"
+        ),
+        "{found}"
+    );
+    assert!(found.contains("@llvm.ctpop.i64(i64 2)"), "{found}");
 }
 
 #[test]
-#[should_panic(expected = "noalias")]
+#[should_panic(expected = "assume")]
 fn the_definition_of_no_attributes_catches_a_program_that_carries_facts() {
     // The same program with the facts on has to fail the walk, or the walk
-    // says nothing at all.
+    // says nothing at all. Its first fact is the declaration of the
+    // `llvm.assume` its `assume`s call.
     let text = rir::text_of("facts");
     let found = ir("facts", &text, Target::Arm64Apple, true);
     no_attributes_holds("facts", &found);

@@ -1216,6 +1216,22 @@ fn value_of<'r>(
 ) -> Elab<'r, (TermId, Value<'r>)> {
     match resolved {
         Resolved::Local(at) => local_value(ctx, origin, at, expected),
+        // A local function with a choice that names locals of its scope is
+        // no value: only a call gives it what it names (`lang.md` 2.15).
+        Resolved::Global(global)
+            if ctx
+                .lifted(global)
+                .is_some_and(|lifted| !lifted.captures.is_empty()) =>
+        {
+            let loc = ctx.loc(origin);
+            Err(ElabError::of(lus_diag::diagnostic::Diagnostic::new(
+                lus_diag::codes::PREFIX_DOES_NOT_FIT,
+                loc,
+                "a local function with a key or a `Type` binder is no value: call it, or write \
+                 it at the top level"
+                    .to_string(),
+            )))
+        }
         Resolved::Global(global) => {
             let (term, ty) = crate::generalize::mention(ctx, global, origin)?;
             // In an erased position a constant whose value is an array

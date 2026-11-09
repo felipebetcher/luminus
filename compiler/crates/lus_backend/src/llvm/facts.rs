@@ -17,6 +17,7 @@
 //! | `cold` | `cold` | the function, before `nounwind` |
 //! | `nonnull_result` | `nonnull` | what the function gives back in a register |
 //! | `power_of_two` | `llvm.assume(ctpop(x) == 1)` | the first lines of the entry block |
+//! | an `assume` of a value | `llvm.assume(ctpop(x) == 1)`, and `llvm.assume(i1 true)` with the bundles `"nonnull"` and `"dereferenceable"` | where the `assume` stands |
 //!
 //! The order is fixed: `noundef` first, then the rows above in that order.
 //! A power of two is no attribute: LLVM has none for it, and reads it from
