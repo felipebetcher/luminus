@@ -504,22 +504,6 @@ zero_value_is_final = function (value: u64 = _, zero: Decision(value == 0), at_z
     }
 };
 
-// No value of the count is .Held: what an add or a subtract owes of the rule
-// (lang.md 4.10).
-not_held = function (value: u64 = _, zero: Decision(value == 0), held: phase_of(zero) == .Held)
-    -> Empty {
-    match zero {
-        .Yes { match held { } }
-        .No { match held { } }
-    }
-};
-
-count_rule_is_never_held = function (value: u64) -> count_rule(value) != .Held {
-    function (held: count_rule(value) == .Held) -> Empty {
-        not_held(value == 0, held)
-    }
-};
-
 // No value of the count is .Held, so a write of the count leaves no Turn. The
 // type of what it leaves is a `match` on its rule, which the two cases reduce.
 no_turn = tracked function (
@@ -1273,7 +1257,6 @@ public drop = function (
         order = .Release,
         released = none,
         open = positive_value_is_open(count == 0, _),
-        count_rule_is_never_held,
         did = .Unit,
     );
     // What the handle held goes under the view of the write, before the close.

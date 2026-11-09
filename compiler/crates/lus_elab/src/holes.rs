@@ -77,6 +77,7 @@ use lus_core::valid::{
 };
 use lus_core::valid_proof::{Unread, array_over_numbers, kept_proof, valid_proof};
 use lus_core::value::{Elim, Env, Head, Spine, UnfoldHead, Value};
+use lus_core::weaken::weaken;
 use lus_core::zonk::{has_unsolved_meta, zonk};
 use lus_decide::closure::{Closure, Node, Reason};
 use lus_decide::contents::{self, ContentNames};
@@ -1872,7 +1873,8 @@ impl<'r> Decide<'_, 'r> {
                         data: Vec::new(),
                         notes: vec![
                             "a `Not` of an equality between terms that are not `Natural` is \
-                     proved by a lemma (`lang.md` 3.2)"
+                     proved by two constructors, under each case of a `match` it waits on, \
+                     or by a lemma (`lang.md` 3.2)"
                                 .to_string(),
                         ],
                     })),
@@ -1925,7 +1927,12 @@ impl<'r> Decide<'_, 'r> {
                 let goal = scope.goal;
                 match self.by_a_contradiction(cx, scope, &goal, parts)? {
                     Some(term) => Ok(under_the_binders(cx, levels, scope, parts, term)?),
-                    None => Err(error),
+                    // A goal that waits on a `match` is decided under each of
+                    // its cases (`lang.md` 3.2).
+                    None => match self.by_a_split(cx, levels, scope, parts)? {
+                        Some(term) => Ok(under_the_binders(cx, levels, scope, parts, term)?),
+                        None => Err(error),
+                    },
                 }
             }
             made => made,
@@ -10370,6 +10377,291 @@ impl<'r> Decide<'_, 'r> {
         Ok(Some(no_branch(cx, scope.depth, scrutinee, stated)?))
     }
 
+    /// The proof of a goal no procedure proved, by a split on what a
+    /// `match` in it waits on (`lang.md` 3.2): the goal, or a fact, holds a
+    /// `match` stuck on a value of a `type` with no index, and under each
+    /// constructor of that value the `match` reduces. Each branch knows
+    /// `Equal(s, .C(fields))` and states the goal and the facts with `s`
+    /// that constructor, so it is decided again there, by a fact that
+    /// computes to `Empty` or by a further split, at most
+    /// [`crate::cases::MAX_SCRUTINEES`] splits in all. The proof is that `match`,
+    /// applied to the facts that mention `s`, as a term under the binders of
+    /// the hole: the parameters the decision opened are lambdas again.
+    /// `None` where nothing waits on such a value, or a branch is not
+    /// decided.
+    ///
+    /// # Cost
+    ///
+    /// Charges [`SPLIT_WORK`] calls of the work of the decision per split,
+    /// and stops when the work left is less. Each split reads the goal and
+    /// every fact once for a stuck `match`, writes each of them as a term
+    /// and walks it once, and decides each branch with the constructor
+    /// steps: a split on `k` constructors, nested `d` deep, decides up to
+    /// `k^d` branches.
+    fn by_a_split(
+        &self,
+        cx: &mut Cx<'r>,
+        levels: &mut LevelGraph,
+        scope: &Scope<'r>,
+        parts: &Parts,
+    ) -> Result<Option<TermId>, CoreError> {
+        let arity = Lvl(u32::try_from(parts.names.len()).unwrap_or(u32::MAX));
+        if scope.depth.0 < arity.0 {
+            return Ok(None);
+        }
+        // A refutation, `Not(Equal(e, .C))` or `Empty`, which two
+        // constructors decide once the `match` reduces. A goal of 3.1 reads
+        // a stuck `match` as an atom already.
+        let decided_by_constructors = match shape_of(cx, &scope.goal, 0)? {
+            Some(Shape::NotEquality) => true,
+            _ => is_empty_goal(cx, &scope.goal)?,
+        };
+        if !decided_by_constructors {
+            return Ok(None);
+        }
+        // The telescopes the decision opened past the binders of the hole,
+        // read off the goal as it was written.
+        let mut groups: Vec<u32> = Vec::new();
+        let mut written = scope.written;
+        let mut at = arity.0;
+        while at < scope.depth.0 {
+            let Value::Pi(closure, _) = force_at_with(cx, written, 0, Unfolding::Yes)? else {
+                return Ok(None);
+            };
+            let count = cx.store().telescope_len(closure.telescope);
+            let fresh: Vec<Value> = (0..count)
+                .map(|one| Value::var(Lvl(at.saturating_add(one))))
+                .collect();
+            written = close_body(cx, &closure, &fresh, 0)?;
+            groups.push(count);
+            at = at.saturating_add(count);
+        }
+        if at != scope.depth.0 {
+            return Ok(None);
+        }
+        let mut cases = crate::cases::MAX_SCRUTINEES;
+        let Some(term) = self.split_stuck(cx, levels, scope, &mut cases)? else {
+            return Ok(None);
+        };
+        wrapped_in_lambdas(cx, scope, arity, &groups, term).map(Some)
+    }
+
+    /// The `match` of [`Decide::by_a_split`] under the binders of `scope`,
+    /// with `cases` splits left in all.
+    fn split_stuck(
+        &self,
+        cx: &mut Cx<'r>,
+        levels: &mut LevelGraph,
+        scope: &Scope<'r>,
+        cases: &mut usize,
+    ) -> Result<Option<TermId>, CoreError> {
+        if *cases == 0 {
+            return Ok(None);
+        }
+        *cases -= 1;
+        let left = cx.work_left();
+        if left != u64::MAX {
+            if left < SPLIT_WORK {
+                return Ok(None);
+            }
+            cx.set_work(left.saturating_sub(SPLIT_WORK));
+        }
+        let builtins = *cx.signature().builtins();
+        let depth = scope.depth;
+        let candidates: Vec<Value<'r>> = std::iter::once(scope.goal)
+            .chain(scope.facts.iter().map(|fact| fact.ty))
+            .collect();
+        let mut found = None;
+        for candidate in &candidates {
+            if let Some(on) = stuck_scrutinee(cx, candidate, depth, 0)? {
+                found = Some(on);
+                break;
+            }
+        }
+        let Some((scrutinee, folded)) = found else {
+            return Ok(None);
+        };
+        // Its type: a `type` with no index, whose constructors are the cases.
+        let mut locals = locals_of(cx.region(), scope, depth);
+        let Ok(ty) = type_of(cx, levels, &mut locals, folded) else {
+            return Ok(None);
+        };
+        let Value::TypeCon(id, args, ..) = force_at_with(cx, ty, 0, Unfolding::Yes)? else {
+            return Ok(None);
+        };
+        let Some(decl) = cx.signature().type_con(id).cloned() else {
+            return Ok(None);
+        };
+        if decl.claim
+            || cx.store().telescope_len(decl.own_indices) != 0
+            || builtins.type_con(Known::PreludeEqual) == Some(id)
+            || decl.ctors.is_empty()
+        {
+            return Ok(None);
+        }
+        let params: Vec<Value<'r>> = args.to_vec();
+        // The goal and the facts that mention the scrutinee, each with the
+        // scrutinee as one more binder: the motive.
+        let above = Lvl(depth.0.saturating_add(1));
+        let scrutinee_term = folded;
+        let target = weaken(cx, scrutinee_term, depth, 1)?;
+        let mut generalized: Vec<(TermId, TermId)> = Vec::new();
+        for fact in &scope.facts {
+            // Only a fact that waits on the same value is written in full.
+            match stuck_scrutinee(cx, &fact.ty, depth, 0)? {
+                Some((_, found)) if same_term(cx, found, folded, 0)? => {}
+                _ => continue,
+            }
+            let ty = quote_toward(cx, &fact.ty, depth, folded, 0)?;
+            let ty = weaken(cx, ty, depth, 1)?;
+            if let Some(abstracted) = abstracted(cx, ty, (target, above), 0, 0)? {
+                generalized.push((fact.term, abstracted));
+            }
+        }
+        let goal_waits = match stuck_scrutinee(cx, &scope.goal, depth, 0)? {
+            Some((_, found)) => same_term(cx, found, folded, 0)?,
+            None => false,
+        };
+        let goal = match goal_waits {
+            true => quote_toward(cx, &scope.goal, depth, folded, 0)?,
+            false => quote(cx, depth, &scope.goal, QuoteMode::Folded)?,
+        };
+        let goal = weaken(cx, goal, depth, 1)?;
+        let goal_abstracted = abstracted(cx, goal, (target, above), 0, 0)?;
+        if generalized.is_empty() && goal_abstracted.is_none() {
+            return Ok(None);
+        }
+        let goal = goal_abstracted.unwrap_or(goal);
+        let taken = u32::try_from(generalized.len()).unwrap_or(u32::MAX);
+        let motive = match taken {
+            0 => goal,
+            _ => {
+                let mut binders = Vec::with_capacity(generalized.len());
+                for (at, (_, ty)) in generalized.iter().enumerate() {
+                    let at = u32::try_from(at).unwrap_or(u32::MAX);
+                    let ty = weaken(cx, *ty, above, at)?;
+                    binders.push(Binder::new(NO_NAME, ty, Written::Ghost, false));
+                }
+                let body = weaken(cx, goal, above, taken)?;
+                pi_over(cx, &binders, body)
+            }
+        };
+        let identity: Vec<Value<'r>> = (0..depth.0).map(|at| Value::var(Lvl(at))).collect();
+        let mut branches = Vec::with_capacity(decl.ctors.len());
+        for ctor in decl.ctors.iter().copied() {
+            let Some(ctor_decl) = cx.signature().ctor(ctor).copied() else {
+                return Ok(None);
+            };
+            let count = cx.store().telescope_len(ctor_decl.own_fields);
+            let fresh: Vec<Value<'r>> = (0..count)
+                .map(|at| Value::var(Lvl(depth.0.saturating_add(at))))
+                .collect();
+            let closure = lus_core::value::Closure {
+                env: Env::empty().extend(cx.region(), params.iter().copied()),
+                telescope: ctor_decl.own_fields,
+                body: scrutinee_term,
+            };
+            let fields = open_telescope(cx, &closure, &fresh, 0)?;
+            let mut all = params.clone();
+            all.extend(fresh.iter().copied());
+            let built = lus_core::make::ctor_value(cx, ctor, cx.region().run(all));
+            let says = equation(cx, &ty, &scrutinee, &built);
+            let fields_end = Lvl(depth.0.saturating_add(count));
+            let says_term = quote(cx, fields_end, &says, QuoteMode::Folded)?;
+            let hypotheses = cx.store_mut().add_telescope(&[Binder::new(
+                NO_NAME,
+                says_term,
+                Written::Ghost,
+                false,
+            )]);
+            let names: Vec<Name> = fields.iter().map(|field| field.name).collect();
+            let names = cx.store_mut().add_names(&names);
+            // The branch: the scope with the fields and the hypothesis, and
+            // the motive at the constructor as its goal.
+            let mut env_values = identity.clone();
+            env_values.push(built);
+            let env = Env::empty().extend(cx.region(), env_values);
+            let stated = eval_at(cx, &env, motive, 0)?;
+            let mut inner = branch_scope(scope, stated);
+            for field in &fields {
+                inner.names.push(field.name);
+                inner.marks.push(field.mark);
+                inner.program.push(false);
+                inner.types.push(field.ty);
+                inner.terms.push(None);
+            }
+            inner.names.push(NO_NAME);
+            inner.marks.push(Mark::Erased);
+            inner.program.push(false);
+            inner.types.push(says);
+            inner.terms.push(None);
+            let hypothesis = Value::var(fields_end);
+            inner.depth = Lvl(fields_end.0.saturating_add(1));
+            inner.facts.push(Fact {
+                text: String::new(),
+                term: scrutinee_term,
+                value: hypothesis,
+                ty: says,
+                local: None,
+                once: false,
+            });
+            let base = inner.depth;
+            let mut opened: Vec<u32> = Vec::new();
+            for _ in 0..MAX_TELESCOPES {
+                let before = inner.depth;
+                if !self.under_one_telescope(cx, &mut inner)? {
+                    break;
+                }
+                opened.push(inner.depth.0.saturating_sub(before.0));
+            }
+            // The proofs of the facts were written under the binders of the
+            // scope, and are written again under the new ones.
+            for fact in &mut inner.facts {
+                fact.term = quote(cx, inner.depth, &fact.value, QuoteMode::Folded)?;
+            }
+            inner.arity = inner.depth;
+            inner.held = inner.facts.len();
+            self.constructor_steps(cx, levels, &mut inner, false)?;
+            let body = match contradiction_in(cx, &inner)? {
+                Some(body) => body,
+                None => match self.split_stuck(cx, levels, &inner, cases)? {
+                    Some(body) => body,
+                    None => return Ok(None),
+                },
+            };
+            let body = wrapped_in_lambdas(cx, &inner, base, &opened, body)?;
+            branches.push(BranchData {
+                ctor: Some(ctor),
+                names,
+                hypotheses,
+                body,
+            });
+        }
+        let branches = cx.store_mut().add_branches(&branches);
+        let id_match = cx.store_mut().add_match(MatchData {
+            scrutinee: scrutinee_term,
+            type_con: Some(id),
+            motive_name: NO_NAME,
+            motive,
+            branches,
+            default: None,
+            on_a_binding: false,
+            place: None,
+            of: None,
+            respects: None,
+            invert: None,
+        });
+        let split = cx.store_mut().add(Term::Match(id_match), Origin::CHECKER);
+        if generalized.is_empty() {
+            return Ok(Some(split));
+        }
+        let facts: Vec<TermId> = generalized.iter().map(|(term, _)| *term).collect();
+        let facts = cx.store_mut().add_terms(&facts);
+        Ok(Some(
+            cx.store_mut().add(Term::App(split, facts), Origin::CHECKER),
+        ))
+    }
+
     /// The proof of a comparison of floats, as a term under the binders of
     /// the scope: a hypothesis that states the goal, or else one that states
     /// `Not(Not(goal))` ([`Decide::by_double_negation`]). No procedure of
@@ -10543,6 +10835,367 @@ fn entry_applied<'r>(
 
 /// The `match` with no branch on a proof of `Empty`, at the type `stated`:
 /// the proof of any goal under a contradiction (`lang.md` 3.2).
+/// The calls of the work of a decision one split of
+/// [`Decide::by_a_split`] costs.
+const SPLIT_WORK: u64 = 64;
+
+/// How many values [`stuck_scrutinee`] forces at most in one read.
+const SCRUTINEE_READ: u32 = 64;
+
+/// How deep [`stuck_scrutinee`] reads into a value.
+const SCRUTINEE_DEPTH: u32 = 8;
+
+/// The scope of a branch of a split: the scope, with `goal` to prove and
+/// nothing of the readings of the goal kept. The binders of the branch are
+/// pushed after.
+fn branch_scope<'r>(scope: &Scope<'r>, goal: Value<'r>) -> Scope<'r> {
+    let facts = scope
+        .facts
+        .iter()
+        .map(|fact| Fact {
+            text: fact.text.clone(),
+            term: fact.term,
+            value: fact.value,
+            ty: fact.ty,
+            local: None,
+            once: false,
+        })
+        .collect();
+    Scope {
+        depth: scope.depth,
+        names: scope.names.clone(),
+        marks: scope.marks.clone(),
+        program: scope.program.clone(),
+        types: scope.types.clone(),
+        terms: scope.terms.clone(),
+        goal,
+        written: goal,
+        arity: scope.arity,
+        opened: false,
+        facts,
+        held: scope.held,
+        set_aside: scope.set_aside.clone(),
+        notes: RefCell::new(Vec::new()),
+        differ: RefCell::new(None),
+        fixed: RefCell::new(None),
+        mixed: Cell::new(false),
+        atoms: RefCell::new([None, None]),
+        closure: RefCell::new([None, None]),
+        binders: RefCell::new(BTreeMap::new()),
+        reading: RefCell::new(None),
+        noting: RefCell::new(None),
+        unfolded: RefCell::new(BTreeMap::new()),
+        unexplained: Cell::new(scope.unexplained.get()),
+    }
+}
+
+/// The proof of the goal of `scope` from a fact that computes to `Empty`,
+/// as a term under its binders.
+fn contradiction_in<'r>(cx: &mut Cx<'r>, scope: &Scope<'r>) -> Result<Option<TermId>, CoreError> {
+    for fact in &scope.facts {
+        let forced = force_at_with(cx, fact.ty, 0, Unfolding::Yes)?;
+        if is_empty_type(cx, &forced) {
+            let scrutinee = quote(cx, scope.depth, &fact.value, QuoteMode::Folded)?;
+            return Ok(Some(no_branch(cx, scope.depth, scrutinee, &scope.goal)?));
+        }
+    }
+    Ok(None)
+}
+
+/// `term`, under the binders of `scope`, as a term under its first `base`
+/// ones: the binders from `base` on are lambdas again, one for each
+/// telescope that was opened, of the sizes `groups` gives in order.
+fn wrapped_in_lambdas<'r>(
+    cx: &mut Cx<'r>,
+    scope: &Scope<'r>,
+    base: Lvl,
+    groups: &[u32],
+    term: TermId,
+) -> Result<TermId, CoreError> {
+    if groups.is_empty() {
+        return Ok(term);
+    }
+    let binders = written_binders(cx, scope, scope.depth)?;
+    let mut term = term;
+    let mut end = scope.depth.0;
+    for size in groups.iter().rev() {
+        let start = end.saturating_sub(*size);
+        let Some(these) = binders.get(start as usize..end as usize) else {
+            return Err(CoreError::Malformed);
+        };
+        let telescope = cx.store_mut().add_telescope(these);
+        term = cx
+            .store_mut()
+            .add(Term::Lam(telescope, term), Origin::CHECKER);
+        end = start;
+    }
+    if end != base.0 {
+        return Err(CoreError::Malformed);
+    }
+    Ok(term)
+}
+
+/// The value a `match` in `value` waits on, the innermost first, with the
+/// term of it under `depth` binders, where it is a value of the scope and
+/// not of a binder inside `value`.
+fn stuck_scrutinee<'r>(
+    cx: &mut Cx<'r>,
+    value: &Value<'r>,
+    depth: Lvl,
+    rec: u32,
+) -> Result<Option<(Value<'r>, TermId)>, CoreError> {
+    let mut budget = SCRUTINEE_READ;
+    stuck_scrutinee_within(cx, value, depth, rec, &mut budget)
+}
+
+/// [`stuck_scrutinee`], which forces at most `budget` more values.
+fn stuck_scrutinee_within<'r>(
+    cx: &mut Cx<'r>,
+    value: &Value<'r>,
+    depth: Lvl,
+    rec: u32,
+    budget: &mut u32,
+) -> Result<Option<(Value<'r>, TermId)>, CoreError> {
+    if rec >= SCRUTINEE_DEPTH || *budget == 0 {
+        return Ok(None);
+    }
+    *budget -= 1;
+    let next = rec.saturating_add(1);
+    let inside: Vec<Value<'r>> = match force_at_with(cx, *value, 0, Unfolding::Yes)? {
+        Value::Rigid(head, spine) => {
+            let elims: Vec<Elim<'r>> = spine.iter().copied().collect();
+            for (number, elim) in elims.iter().enumerate() {
+                if let Elim::Match(..) = elim {
+                    let before = elims.get(..number).unwrap_or_default();
+                    let scrutinee = Value::Rigid(head, Spine::of(cx.region(), before));
+                    if let Some(found) =
+                        stuck_scrutinee_within(cx, &scrutinee, depth, next, budget)?
+                    {
+                        return Ok(Some(found));
+                    }
+                    if let Ok(term) = quote(cx, depth, &scrutinee, QuoteMode::Folded)
+                        && lus_core::zonk::has_unsolved_meta(cx, term).is_none()
+                    {
+                        return Ok(Some((scrutinee, term)));
+                    }
+                }
+            }
+            elims
+                .iter()
+                .flat_map(|elim| match elim {
+                    Elim::App(args) => args.to_vec(),
+                    _ => Vec::new(),
+                })
+                .collect()
+        }
+        Value::TypeCon(_, args, ..) | Value::Ctor(_, args, ..) => args.to_vec(),
+        Value::Pi(closure, _) => {
+            let count = cx.store().telescope_len(closure.telescope);
+            let fresh: Vec<Value<'r>> = (0..count)
+                .map(|at| Value::var(Lvl(depth.0.saturating_add(at))))
+                .collect();
+            let mut inside: Vec<Value<'r>> = open_telescope(cx, &closure, &fresh, 0)?
+                .iter()
+                .map(|binder| binder.ty)
+                .collect();
+            inside.push(close_body(cx, &closure, &fresh, 0)?);
+            inside
+        }
+        _ => Vec::new(),
+    };
+    for one in &inside {
+        if let Some(found) = stuck_scrutinee_within(cx, one, depth, next, budget)? {
+            return Ok(Some(found));
+        }
+    }
+    Ok(None)
+}
+
+/// `value` as a term under `depth` binders, unfolded only on the way to a
+/// `match` that waits on `scrutinee`, the folded term of a value: the
+/// `match` is written out, and so are the function types, the types and
+/// the constructors around it, while every other part stays as it was
+/// written. So the scrutinee stands in the term where the `match` reads it,
+/// and nothing else is written in full.
+fn quote_toward<'r>(
+    cx: &mut Cx<'r>,
+    value: &Value<'r>,
+    depth: Lvl,
+    scrutinee: TermId,
+    rec: u32,
+) -> Result<TermId, CoreError> {
+    if rec >= SCRUTINEE_DEPTH {
+        return quote(cx, depth, value, QuoteMode::Folded);
+    }
+    let next = rec.saturating_add(1);
+    let forced = force_at_with(cx, *value, 0, Unfolding::Yes)?;
+    match &forced {
+        Value::Rigid(head, spine) => {
+            let elims: Vec<Elim<'r>> = spine.iter().copied().collect();
+            for (number, elim) in elims.iter().enumerate() {
+                if let Elim::Match(..) = elim {
+                    let before = elims.get(..number).unwrap_or_default();
+                    let waits_on = Value::Rigid(*head, Spine::of(cx.region(), before));
+                    let Ok(written) = quote(cx, depth, &waits_on, QuoteMode::Folded) else {
+                        continue;
+                    };
+                    if same_term(cx, written, scrutinee, 0)? {
+                        return quote(cx, depth, &forced, QuoteMode::Folded);
+                    }
+                }
+            }
+            quote(cx, depth, value, QuoteMode::Folded)
+        }
+        Value::TypeCon(_, args, ..) | Value::Ctor(_, args, ..) => {
+            // A type or a constructor is written with its arguments in a
+            // call, or in its own list.
+            let written = quote(cx, depth, &forced, QuoteMode::Folded)?;
+            let node = cx.store().term(written).ok_or(CoreError::BadId)?;
+            let range = match node {
+                Term::App(_, range) | Term::TypeCon(_, range) | Term::Ctor(_, range) => range,
+                _ => return Ok(written),
+            };
+            let count = cx.store().terms(range).len();
+            if count != args.len() || count == 0 {
+                return Ok(written);
+            }
+            let mut terms = Vec::with_capacity(count);
+            for arg in args.iter() {
+                terms.push(quote_toward(cx, arg, depth, scrutinee, next)?);
+            }
+            let range = cx.store_mut().add_terms(&terms);
+            let rebuilt = match node {
+                Term::App(head, _) => Term::App(head, range),
+                Term::TypeCon(id, _) => Term::TypeCon(id, range),
+                Term::Ctor(id, _) => Term::Ctor(id, range),
+                _ => return Ok(written),
+            };
+            Ok(cx.store_mut().add(rebuilt, Origin::CHECKER))
+        }
+        Value::Pi(closure, _) => {
+            let written = quote(cx, depth, &forced, QuoteMode::Folded)?;
+            let Some(Term::Pi(telescope, _, class)) = cx.store().term(written) else {
+                return Ok(written);
+            };
+            let Some(binders) = cx.store().telescope(telescope).map(<[Binder]>::to_vec) else {
+                return Ok(written);
+            };
+            let count = u32::try_from(binders.len()).unwrap_or(u32::MAX);
+            let fresh: Vec<Value<'r>> = (0..count)
+                .map(|at| Value::var(Lvl(depth.0.saturating_add(at))))
+                .collect();
+            let opened = open_telescope(cx, closure, &fresh, 0)?;
+            let mut rebuilt = Vec::with_capacity(binders.len());
+            for (at, (binder, open)) in binders.iter().zip(&opened).enumerate() {
+                let here = Lvl(depth
+                    .0
+                    .saturating_add(u32::try_from(at).unwrap_or(u32::MAX)));
+                let moved = weaken(cx, scrutinee, depth, here.0.saturating_sub(depth.0))?;
+                let ty = quote_toward(cx, &open.ty, here, moved, next)?;
+                let mut binder = *binder;
+                binder.ty = ty;
+                rebuilt.push(binder);
+            }
+            let body = close_body(cx, closure, &fresh, 0)?;
+            let under = Lvl(depth.0.saturating_add(count));
+            let moved = weaken(cx, scrutinee, depth, count)?;
+            let body = quote_toward(cx, &body, under, moved, next)?;
+            let telescope = cx.store_mut().add_telescope(&rebuilt);
+            Ok(cx
+                .store_mut()
+                .add(Term::Pi(telescope, body, class), Origin::CHECKER))
+        }
+        _ => quote(cx, depth, value, QuoteMode::Folded),
+    }
+}
+
+/// Whether two terms under the same binders are written alike: the same
+/// nodes with the same variables, whatever their origins and the levels a
+/// mention of a global, a type or a constructor is written at.
+fn same_term<'r>(cx: &Cx<'r>, one: TermId, other: TermId, rec: u32) -> Result<bool, CoreError> {
+    if one == other {
+        return Ok(true);
+    }
+    if rec >= lus_term::error::MAX_DEPTH {
+        return Err(CoreError::TooDeep);
+    }
+    let store = cx.store();
+    let (Some(left), Some(right)) = (store.term(one), store.term(other)) else {
+        return Err(CoreError::BadId);
+    };
+    let next = rec.saturating_add(1);
+    Ok(match (left, right) {
+        (Term::Global(a, _), Term::Global(b, _)) => a == b,
+        (Term::TypeCon(a, _), Term::TypeCon(b, _)) => a == b,
+        (Term::Ctor(a, args_a), Term::Ctor(b, args_b)) => {
+            a == b && same_terms(cx, store.terms(args_a), store.terms(args_b), next)?
+        }
+        (Term::Sort(..), Term::Sort(..)) => true,
+        (Term::App(f, args_a), Term::App(g, args_b)) => {
+            same_term(cx, f, g, next)?
+                && same_terms(cx, store.terms(args_a), store.terms(args_b), next)?
+        }
+        (left, right) => left == right,
+    })
+}
+
+/// [`same_term`] of two lists, pair by pair.
+fn same_terms<'r>(
+    cx: &Cx<'r>,
+    one: &[TermId],
+    other: &[TermId],
+    rec: u32,
+) -> Result<bool, CoreError> {
+    if one.len() != other.len() {
+        return Ok(false);
+    }
+    for (a, b) in one.iter().zip(other) {
+        if !same_term(cx, *a, *b, rec)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// `term`, under `base` binders, with each occurrence of `target`, under
+/// `base` binders too and written alike ([`same_term`]), the variable of the
+/// last of them: `None` where it has none. `inside` counts the binders of
+/// `term` met on the way.
+fn abstracted<'r>(
+    cx: &mut Cx<'r>,
+    term: TermId,
+    (target, base): (TermId, Lvl),
+    inside: u32,
+    rec: u32,
+) -> Result<Option<TermId>, CoreError> {
+    if rec >= lus_term::error::MAX_DEPTH {
+        return Err(CoreError::TooDeep);
+    }
+    let here = weaken(cx, target, base, inside)?;
+    if same_term(cx, term, here, 0)? {
+        return Ok(Some(
+            cx.store_mut().add(Term::Var(Ix(inside)), Origin::CHECKER),
+        ));
+    }
+    let node = cx.store().term(term).ok_or(CoreError::BadId)?;
+    let mut changed = false;
+    let mut one = |cx: &mut Cx<'r>, child: lus_term::children::Child| {
+        let under = inside.saturating_add(child.binders);
+        match abstracted(cx, child.term, (target, base), under, rec.saturating_add(1))? {
+            Some(made) => {
+                changed = true;
+                Ok(made)
+            }
+            None => Ok(child.term),
+        }
+    };
+    let rebuilt = lus_core::rebuild::map_children(cx, node, &mut one)?;
+    match (changed, rebuilt) {
+        (true, Some(node)) => Ok(Some(cx.store_mut().add(node, Origin::CHECKER))),
+        _ => Ok(None),
+    }
+}
+
 fn no_branch<'r>(
     cx: &mut Cx<'r>,
     depth: Lvl,

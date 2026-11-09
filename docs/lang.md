@@ -8353,6 +8353,18 @@ it, and the closure instantiates no lemma on the terms of the goal.
 - A call of `bitwise` is read as it is written, and is not computed: it is
   the atom that 3.1 reads it as. Two of them are equal when their arguments
   are.
+- A refutation, a goal `Not(Equal(a, b))` or `Empty`, that the above does
+  not decide and that waits on a `match` stuck on a value `s` of a `type`
+  with no index is decided by cases: the checker writes `match s` with one
+  branch for each constructor, each with the fields of its constructor and
+  `Equal(s, .C(fields))`. In each branch the goal and the hypotheses that
+  wait on `s` are stated with `s` that constructor, so the `match` reduces,
+  and the branch is decided by the constructors as above, or by another
+  such split. So `rule(any) != .Held` of a rule that is a `match` on
+  `any == 0` holds where no branch of it is `.Held`. The compiler splits at
+  most 8 times for one goal, a limit of the compiler and not of the
+  language. An equality waits on a `match` as an atom does, and is not
+  split.
 
 A contradiction decides goals and nothing else. A branch whose hypotheses
 are contradictory still gives a value of its type, and the program writes
@@ -12759,7 +12771,7 @@ public external read_modify_write: function (
     before: View = _,
     released: View,
     open: rule(value) == .Open,
-    count_rule_is_never_held: function (any: u64) -> rule(any) != .Held,
+    count_rule_is_never_held: function (any: u64) -> rule(any) != .Held = _,
     fits: ReadModifyWriteFits(operation, value, by) = _,
     cell: Cell(at, id, rule, value, w) = _,
     seen: Seen(at, id, part) = _,
@@ -12813,13 +12825,13 @@ public external read_modify_write: function (
   `.Sum` that the sum fits, as `+` does (section 2.12), and at `.Difference` that
   the state is at least `by`, as `-` does; an or and an and always fit. `read_modify_write_value` and `ReadModifyWriteFits` are
   each a `match` on `operation`, so at a call each is its branch.
-- `count_rule_is_never_held` is a fact of the rule, and it is erased. The checker does not
-  refute an equation between phases (section 3.2), so a call gives it by
-  name: a lemma of the module of the rule, proved by a `match` on what the
-  rule decides, with no case where the phase is not `.Held`. `count_rule_is_never_held` of
-  `arc.lus` is one. A rule with a `.Held` value has no such lemma, so an add
-  on the flag of a mutex is refused: LUS3002 at a call that leaves
-  `count_rule_is_never_held` out.
+- `count_rule_is_never_held` is a fact of the rule, and it is erased. A call leaves it
+  out: the checker refutes the equation by a split on what the rule
+  decides, and each case is a phase that is not `.Held` (section 3.2). The
+  count of `arc.lus` is one. A rule that decides through a call 3.2 does not
+  unfold to a `match` takes a lemma by name. A rule with a `.Held` value
+  has no proof, so an add on the flag of a mutex is refused: LUS3002 at
+  the call.
 - The view of the write of a compare and exchange, of an add and of a
   subtract is above the view of the write that it read, at every order:
   `above`. A store does not read, and gives no such fact.
