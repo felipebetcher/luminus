@@ -7318,7 +7318,7 @@ So is the same over `Integer`, with its orders, and over `Part`: `Equal(p, q)`,
 `PartLessOrEqual(p, q)` and `PartLess(p, q)`. `Not(P)` is a goal of function type, `P`
 to `Empty`, as any goal of function type is (section 3): `P` is a hypothesis,
 read where 3.1 reads its form and left unread where it does not, as any
-hypothesis in scope is, and the goal is `Empty` (below, "Numbering"). A `Lexicographic`
+hypothesis in scope is, read after every other, and the goal is `Empty`. A `Lexicographic`
 over these (section 2.8) is decided as its two cases, and its proof is a term:
 `.LexicographicFirst` with the decided hole of the first measure going down, or
 `.LexicographicSecond` with the decided holes of the first measure staying and of the
@@ -7361,7 +7361,7 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   `b <= a`, and `a - b >= 0` is one fact of the problem, stated after the facts
   its two sides state, where the term is read and as part of what is read
   there, a hypothesis or the goal,
-  `half`, `natural_product` by a literal, and `natural_total_quotient` and `natural_total_remainder` by a literal are interpreted,
+  `half`, `natural_product`, and `natural_total_quotient` and `natural_total_remainder` by a literal are interpreted,
   and `power_of_two(w)` at a closed `w` is a closed number. A literal here is a term
   that computes to a closed number: `power_of_two(3)` is one. A call all of whose
   arguments compute to closed numbers is read as the number it computes to,
@@ -7377,17 +7377,17 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   k)` by a literal `k` above zero are read through one quotient (below). By
   zero, `natural_total_quotient(a, 0)` is `0` and `a` is not read, and `natural_total_remainder(a, 0)` is the term of
   `a`. The rule of `natural_product` has no case on zero: `natural_product(a, 0)` reads `a` and its
-  term is `0`. So `natural_product(a, 0)` and `natural_total_quotient(a, 0)` are both `0`, and the unknowns
-  of `a` are numbered by the first and not by the second. `integer_product(x, 0)`
+  term is `0`. So `natural_product(a, 0)` and `natural_total_quotient(a, 0)` are both `0`, and `a` is
+  read by the first and not by the second. `integer_product(x, 0)`
   and `integer_total_quotient(x, 0)` differ the same way. `natural_operation(operation, a, b)` at a closed `operation` is read as the function `operation` names
   (section 2.11): `natural_operation(.Sum, a, b)` is `natural_sum(a, b)`. Any other term of type
   `Natural` is read through its definition where conversion reduces it, and is
   an atom where it is stuck (below): `natural(count)`, `length(items)`, a `match` that waits on a
-  scrutinee that is no constructor, a `natural_product` of two terms that are not literals, a `natural_total_quotient` or a `natural_total_remainder` by a term that is not a literal, a `natural_operation`
+  scrutinee that is no constructor, a `natural_total_quotient` or a `natural_total_remainder` by a term that is not a literal, a `natural_operation`
   whose `operation` is not closed, a `bitwise`. `Integer` is read as `Natural` is, and its
   terms may be below zero: its literals, the negative ones included,
   `.NonNegative(n)`, `.Negative(p)`, `signed_difference`, `integer_negation`, `integer_sum` and `integer_difference`,
-  which is not truncated, are interpreted, and so are `integer_product`, `integer_total_quotient`, `integer_total_remainder`,
+  which is not truncated, are interpreted, and so are `integer_product`, and `integer_total_quotient`, `integer_total_remainder`,
   `floored_quotient` and `modulo` by a literal. `magnitude` is no such function:
   `magnitude(x)` is an atom of type `Natural`, and `magnitude_same` of the
   prelude, `function (x: Integer, least: IntegerLessOrEqual(0, x)) -> Equal(Integer.NonNegative(magnitude(x)),
@@ -7405,19 +7405,11 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   rule: they are read through their definition where `x` is a constructor,
   and are atoms where it is not, the first of type `Integer` and the second of
   type `Natural`. `integer_operation(operation, x, y)` at a
-  closed `operation` is read as the function `operation` names, as `natural_operation` is. `integer(x)` of
-  an `x` of a signed type of `w` bits is one unknown less `power_of_two(w - 1)`
-  (below). `integer(x)` of an `x` of an unsigned type of `w` bits is the term of
-  `natural(x)`, the same unknown with the same bound: `integer_natural` in `fixed_integers.lus`
-  is the assumption behind that reading. The first asks that the sign and the
-  width are closed. The second asks that the sign is closed: where the width
-  is not, it is still the term of `natural(x)`, one unknown, with the bound of
-  a width that is not closed (below). Any
+  closed `operation` is read as the function `operation` names, as `natural_operation` is. Any
   other term of type `Integer` is read the same way, an atom where it is stuck,
   and an atom of type
-  `Integer` is the difference of two unknowns (below): an `integer(x)` whose sign is
-  not closed, an `integer(x)` of a signed type whose width is not closed, an
-  `integer_product` of two terms that are not literals, an
+  `Integer` is the difference of two unknowns (below): `integer(x)`, of any sign
+  and width, whose bounds are hypotheses (below, "Built in"), and an
   `integer_operation` whose `operation` is not closed. `size(T)` and `align(T)` at a closed `T` are
   the closed numbers the layouts of section 5 give, the numbers they
   compute to in conversion, and atoms where `T` is
@@ -7433,13 +7425,12 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   problem. A `size(Array(T, n))` whose `T` has a closed size `k` is `k`
   times the term of `n`, as the layout of an array is (section 5):
   `size(Array(Byte, size(T)))` is `size(T)`. Any other `size(Array(T, n))`
-  that is not closed is one unknown `s`, and two guarded facts say that it is
-  above zero exactly when `n` and `size(T)` are (below, "The problem"). A `size(Array(T, n))` that is met twice is one
-  unknown, and its facts are stated once. Of `Part`, a term that
+  that is not closed is the product of the term of `n` and the term of
+  `size(T)` (below, "Products"). Of `Part`, a term that
   computes to a spelling over closed numbers is the fraction it spells, and
   `part_sum`, `part_half`, and `part_product` with a literal on one side are
-  interpreted where their call stands, before they unfold. A `part_product` of two parts that are not literals is one
-  unknown. Any other term of type `Part` is an atom, as the part of a token
+  interpreted where their call stands, before they unfold. A `part_product` of two parts that are not literals is
+  their product (below, "Products"). Any other term of type `Part` is an atom, as the part of a token
   that differs by case is (section 4.6). A fact over parts is
   multiplied by the least common multiple of its denominators before it is
   stated (below).
@@ -7542,8 +7533,7 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   type `Natural` or of type `Integer`, that the closure of 3.2 proves equal from the
   `Equal` hypotheses in scope, `Equal(s, t)` between the two is a hypothesis, with
   `s` the atom of the lower number: with `Equal(a, b)` between two `u64` in
-  scope, `Equal(natural(a), natural(b))` is one. An `integer(x)` of a signed type counts as
-  an atom of type `Integer` here. The pairs are taken in the order of the number
+  scope, `Equal(natural(a), natural(b))` is one. The pairs are taken in the order of the number
   of `s`, then of `t`. The two atoms stay two unknowns, and the hypothesis is
   the two facts of an `Equal`.
 
@@ -7586,27 +7576,21 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   `Not(P)` is not. So an atom that names that `P` stands in no made
   hypothesis, and is compared with no other atom, and a `P` that is an
   `Equal(a, b)` makes no difference.
-- **Built in.** The bound of its type for every atom `natural(x)` and every
-  `integer(x)` of a signed type, where the width `w` is closed, at 8, 16, 32 and
-  64 bits: `NaturalLess(natural(x), power_of_two(w))` for an unsigned type of `w` bits, and the
-  range from `-power_of_two(w - 1)` to below `power_of_two(w - 1)` for a signed one. Each is
-  one fact of the problem, `2^w - 1 - u >= 0`, with `u` the unknown of
-  `natural(x)` or the unknown of `integer(x)`: the low bound is the `u >= 0` the
-  unknown carries. Where the width `w` is not closed the bound is the
-  same with the number of bits not known, an atom: `NaturalLess(natural(x),
-  power_of_two(bits(w)))` for an unsigned type, the fact `p - 1 - u >= 0`
-  with `p` the term of `power_of_two(bits(w))`; and for a signed type, whose
-  `integer(x)` is then an atom of type `Integer`, `u - v`, the two facts
-  `u - v + h >= 0` and `h - 1 - (u - v) >= 0`, with `h` the term of
-  `power_of_two(truncated_difference(bits(w), 1))`. Each of these terms is read as any term is,
-  so it is the unknown of an atom it converts with, and a program that
-  writes `power_of_two(bits(width))` reads that one.
-  `integer_range_low` and `integer_range_high` in `fixed_integers.lus` are the assumptions
-  behind them, at every width, and `unsigned_value_is_below_power_of_two`, proved from them, the lemma of an unsigned
-  type. That a part is above
-  zero is a strict fact of the problem, stated for every `Part` atom and for
-  every product of two parts that is one unknown, and it has a number as any
-  fact has (below).
+- **Built in.** What the type of a fixed-width integer says of its number
+  is a hypothesis the checker makes, with its proof, for each atom that
+  names one: `unsigned_value_is_below_power_of_two(x)`, that is `NaturalLess(natural(x),
+  power_of_two(bits(w)))`, for each atom `natural(x)`; `integer_range_low(x)` and
+  `integer_range_high(x)`, the range from `-power_of_two(w - 1)` to below
+  `power_of_two(w - 1)`, for each `integer(x)` of a signed type; and
+  `integer_natural(x)`, that is `Equal(integer(x), .NonNegative(natural(x)))`, for each
+  `integer(x)` of an unsigned type. Each is read as any hypothesis is: at a
+  closed width the power of two is a closed number, and where the width is
+  not closed it is an atom, so a program that writes `power_of_two(bits(width))`
+  reads that one. A width or a sign that is not closed is read as written.
+  `integer_range_low`, `integer_range_high` and `integer_natural` in `fixed_integers.lus` are the
+  assumptions behind them, and `unsigned_value_is_below_power_of_two` is proved from them. That a
+  part is above zero is a strict fact of the problem, stated for every
+  `Part` atom and for every product of parts.
 - **When.** A hole of the program whose expected type holds no unknown where
   it stands is decided there, under the hypotheses in scope there. The proof
   of its length that a list given for an array carries (section 2.10) is no
@@ -7641,13 +7625,16 @@ counterexample is a model of them.
 
 The first sort is linear integer arithmetic with division by a constant, and
 the second is linear arithmetic over the rationals. Both are decidable, and the
-procedure is complete on both. A hole of these types has two outcomes and no
-third: the goal holds, or the error is a counterexample, an assignment of
-numbers to the atoms that satisfies the hypotheses and breaks the goal
-(LUS3001). There is no timeout and no heuristic. A goal outside the fragment (a
-product of two `Natural` variables, a fact about `List`) is rejected for that
-reason and proved by a lemma. A product of two parts is inside it: it is one
-unknown.
+procedure is complete on both. A problem with no product (below,
+"Products") has two outcomes: the goal holds, or the error is a
+counterexample, an assignment of numbers to the atoms that satisfies the
+hypotheses and breaks the goal (LUS3001). There is no timeout and no
+heuristic. Arithmetic with products of unknowns is not decidable over the
+integers, so a problem with a product has a third outcome: not decided
+(LUS3008), when one round of the facts of products (below) finds neither a
+certificate nor a counterexample. A goal outside the fragment, a fact about
+`List`, is rejected for that reason and proved by a lemma, and so is a goal
+that is not decided.
 
 The procedure always ends. `truncated_difference` is truncated, so each `truncated_difference` in play is two
 cases, and in the worst case the work doubles with each one. Two things keep it
@@ -7686,30 +7673,22 @@ of the branch `.Successor(n)` at line 30".
 **The certificate.** The procedure does not build a term of `NaturalLessOrEqual` and `Equal`:
 closed `Natural` values are binary and a unary derivation about `2^64` cannot be
 written down. It builds a **certificate**, and a separate small checker
-verifies it. A certificate is a tree of steps over a problem: the hypotheses
-and the negated goal, and for `Empty` the hypotheses alone. There are six
-steps, four over integers and two over rationals, and three ways to end a
-branch. Checking a certificate is multiplying and adding big integers and exact
-fractions, and that is the trusted part. The search that finds it is not
-trusted.
+verifies it. A certificate refutes a problem: the hypotheses and the negated
+goal, and for `Empty` the hypotheses alone. Checking it is multiplying and
+adding big integers and exact fractions, and that is the trusted part. The
+search that finds it is not trusted. The certificate also says what each
+hypothesis it uses and the goal read as, over its atoms, and whoever checks
+it reads each of them so again before it runs a step. The format and the
+steps are the compiler's (`compiler.md` 3.5).
 
 **The problem.** A goal and its hypotheses are read as a problem: unknowns,
-facts, differences and guarded facts.
+facts, differences, guarded facts and products.
 
-An unknown has a number, from zero, and one of two sorts. An unknown of the
-integer sort stands for a natural number. An unknown of the rational sort
-stands for a rational, of either sign. A `Part` atom is an unknown of the
-rational sort. So is a `part_product` of two parts that are not literals: the
-problem says nothing of what it is a product of, and its two arguments are
-not read. They give no unknown and no fact. They are compared, and two
-products of the same two parts, in either order, are one unknown:
-`part_product(p, q)` and `part_product(q, p)` are one.
-
-A term is a constant and a coefficient for each unknown it names. The constant
-and the coefficients are whole numbers, in both sorts. A written term names
-each unknown once, in the order of their numbers, and gives none the
-coefficient zero. Two terms are the same when they have the same constant and
-the same coefficient for every unknown.
+An unknown has one of two sorts. An unknown of the integer sort stands for a
+natural number. An unknown of the rational sort stands for a rational, of
+either sign. A `Part` atom is an unknown of the rational sort. A term is a
+constant and a coefficient for each unknown it names; over the integer sort
+both are whole numbers.
 
 A fact is a term `t` and means `t >= 0`. A fact may be strict, and then it
 means `t > 0`. A fact names unknowns of one sort only. A strict fact names no
@@ -7741,12 +7720,7 @@ A guarded fact is a guard `g` and a list of terms, and means: when `g >= 0`,
 every term of the list is at least zero. It exists over integers only: no term
 of it names an unknown of the rational sort. A truncated `truncated_difference(a, b)` is an
 unknown `d` with two guarded facts, `d = a - b` when `a >= b` and `d = 0` when
-`a < b`. A `size(Array(T, n))` that computes to no number is an unknown `s` with two
-guarded facts, with `e` the term of `size(T)` and `n` the term of the length:
-the first has the guard `s - 1` and the terms `n - 1` and `e - 1`, so an
-array of some size has a cell and its cell has a size; the second has the
-guard `n - 1` and the term `s - e`, so an array of one cell or more is at
-least as large as one cell.
+`a < b`.
 
 A hypothesis of function type, `function (g: G) -> R`, is a guarded fact
 when all of this holds:
@@ -7777,16 +7751,9 @@ met again is the same two unknowns.
 `p`: `-1` less the term of `p`. Both hold whether or not `n` and `p` are
 closed, and neither makes an unknown of its own.
 
-`integer(x)` of an `x` of a signed type of `w` bits is one unknown `u`, and its
-term is `u - 2^(w - 1)`: `u` is `integer(x) + 2^(w - 1)`. The `u >= 0` it carries
-is the low bound of the type, and the fact `2^w - 1 - u >= 0` is the high one.
-An atom of type `Natural`, an atom of type `Integer` and an `integer(x)` of a signed type
-are never one unknown.
-
-`integer(x)` of an `x` of an unsigned type is at least zero, so it is the one
-unknown of `natural(x)` at any width, and has the bound of `natural(x)`: a
-number where the width is closed, and the atom `power_of_two(bits(w))` where
-it is not.
+An atom of type `Natural` and an atom of type `Integer` are never one unknown:
+`integer(x)` of an unsigned `x` and `natural(x)` are two, which `integer_natural(x)`
+ties (above, "Built in").
 
 **Quotients.** A division by a literal is an unknown for the quotient, and
 facts that hold it between two multiples. It is made only where what is
@@ -7819,201 +7786,64 @@ once: a quotient that is met again is the same unknown and states nothing.
 A quotient of one kind is never the unknown of another: `natural_total_quotient(a, 2)` and
 `half(a)` are two unknowns.
 
-Every unknown of the integer sort carries `x >= 0`. It is not a fact of the
-problem and has no number. An unknown of the rational sort carries nothing.
-That a part is above zero is a strict fact of the problem, `p > 0`, stated for
-every `Part` atom and every product, and it has a number like any other fact.
+**Products.** A `natural_product`, an `integer_product` or a `part_product` of
+two terms neither of which is a literal is read as the product of their
+terms: both are read, and the product is multiplied out into a sum of
+monomials, each a number times a product of unknowns. A monomial of two
+unknowns or more is one unknown of the problem, the product of its factors,
+and of their sort. Two monomials of the same factors, in any order, are one
+unknown: `natural_product(a, b)` and `natural_product(b, a)` are one, and
+`natural_product(natural_sum(a, 1), b)` is that unknown plus the term of `b`. A
+product of unknowns of the integer sort is at least zero, as every unknown
+of that sort is, and a product of parts is above zero, as a part is. A
+`size(Array(T, n))` whose `size(T)` is not closed is the product of the term of
+`n` and the term of `size(T)`, as the layout of an array is (section 5).
 
-**Problems that are refused.** A problem is refused before any step when:
+**The facts of products.** The facts above say nothing of what a product is a
+product of. Where the procedure finds values that break the goal and give a
+product of the integer sort another value than the product of its factors,
+it states a fixed set of facts and decides again, once:
 
-- a term names an unknown the problem does not have;
-- a term is not written as above: an unknown named twice, unknowns out of the
-  order of their numbers, or a coefficient zero;
-- the rational sort is given to an unknown the problem does not have, or a
-  fact the problem does not have is marked strict;
-- a fact or a difference names unknowns of both sorts;
-- a strict fact names an unknown of the integer sort;
-- the guard or a term of a guarded fact names an unknown of the rational sort.
+- each fact that names a product or a factor of it, times each proper
+  divisor of that product: one of its factors, or the product of some of
+  them;
+- for each product of two unknowns `x * y`, each bound of `x` times each bound
+  of `y`: a bound is a fact that names one unknown, and the `x >= 0` it
+  carries.
 
-A refused problem has no proof and no counterexample. It is a fault of the
-compiler.
+Each is the product of two facts that are at least zero, so it holds. A
+product of unknowns that this makes and the problem does not have is an
+unknown of its own, the product of its factors. The
+set is read off the problem and not off the values the procedure met, so
+the outcome does not depend on the order of the search. Where the second
+round finds values that break the goal and give each product its value,
+they are a counterexample (LUS3001). Where it finds neither those values nor
+a certificate, the goal is not decided (LUS3008): the error shows the values
+the procedure found and the product they break, and the repair is a lemma.
 
-**Numbering.** Unknowns are numbered from zero in the order the reading first
-meets them. The hypotheses are read in the order of the scope, then the ones
-the checker makes of them (above), and the negated goal last. A hole of a
-function type stands under its parameters (section 3), so they are the last
-hypotheses of the scope. `Not(P)` is a goal of function type that stands as it
-is written: `P` is read after all the others, and nothing after it. The two sides of a proposition are read left, then
-right. The
-arguments of an interpreted call are read left to right, and the unknown the
-call makes comes after theirs. A call that was met before makes no unknown,
-and its arguments are still read. The arguments of an atom are not read, and
-a `natural_product` by the literal zero reads its other argument as any `natural_product` by a literal
-does: `truncated_difference(a, b)` gives the unknowns of `a`, those of
-`b`, then `d`, `natural_total_quotient(a, k)` those of `a`, then `q`, and `size(Array(T, n))`
-those of `size(T)`, those of `n`, then `s`. The two unknowns of an
-integer of either sign are numbered together, `u` and then `v`. Facts are
-numbered from zero in the order they are stated, strict or not, in one list.
-Differences are numbered from zero in their own list, and guarded facts in
-theirs. A hypothesis that is a guarded fact is read where it stands among
-the hypotheses: the two sides of `G` first, then the two sides of `R`. What
-a `truncated_difference`, a quotient or an integer of either sign met there states comes
-first, and the guarded fact then takes the next number of its list. A
-certificate uses it by *Use*, with a fact in hand that is its guard, as it
-uses the guarded facts of a `truncated_difference`. The facts of a `half` and of a quotient are stated when its unknown is
-made, so they come before the facts of the proposition that is being read. The
-guarded facts of a `truncated_difference`, of an `integer_total_quotient` and of a `size(Array(T, n))` are
-stated at that same point, in their list. The bounds are stated last, after the negated goal, in one pass in
-the order of the unknowns: `2^w - 1 - u >= 0` for an atom `natural(x)` and for an
-`integer(x)` of a signed type, and `p > 0` for a `Part` atom and for a product.
-At a width that is not closed the bound of an atom `natural(x)` is the one fact
-`p - 1 - u >= 0`, and that of an atom `integer(x)` of a signed type, `u - v`, the
-two facts `u - v + h >= 0` and then `h - 1 - (u - v) >= 0`, each in the place
-of its unknown. The term `p` or `h` is read there, so an atom it is not one of
-before is a new unknown, numbered after every unknown the pass started with,
-and has no bound.
-
-A step names a fact in one of three ways: a fact of the problem by its number;
-the `x >= 0` of an unknown of the integer sort by the number of the unknown; a
-derived fact by its number. Derived facts are numbered from zero along a
-branch, from the root down. A step that derives `n` facts gives them the next
-`n` numbers, in order. Each side of a split starts with the facts derived above
-the split and with one more, which has the same number on both sides. What one
-side derives is not in scope on the other.
-
-**Facts in hand.** A fact in hand is a term, strict or not, and a sort.
-
-- A fact of the problem is of the rational sort when it is strict or names an
-  unknown of the rational sort. Otherwise it is of the integer sort. So a fact
-  with no unknown is of the integer sort when it is not strict, and of the
-  rational sort when it is. It is strict when the problem says so.
-- The `x >= 0` of an unknown of the integer sort is the term `x`, not strict,
-  of the integer sort. An unknown of the rational sort has none, and a step
-  that names one is refused.
-- A derived fact has the sort of the step that derived it.
-
-A fact of the integer sort has whole coefficients and a whole constant, and is
-never strict. A derived fact of the rational sort may have fractions as
-coefficients and as constant.
-
-A step over integers reads a fact of the integer sort and no other. A step over
-rationals reads a fact of the rational sort, and a fact of the problem that has
-no unknown. A step that names a fact that is not in scope, or one it does not
-read, is refused, even where it multiplies that fact by zero.
-
-**Steps over integers.**
-
-- *Add.* It names facts, each with a natural number. It derives one fact of the
-  integer sort: the sum of the terms, each times its number. With no fact named
-  it derives `0 >= 0`.
-- *Divide.* It names one fact and a natural number `d`. `d` is above zero and
-  divides every coefficient of the fact. It derives one fact of the integer
-  sort: each coefficient divided by `d`, and the constant divided by `d` and
-  rounded towards minus infinity. A fact with no unknown is divided by any `d`
-  above zero.
-- *Split.* It gives a term `t` and a whole number `c`. `t` names no unknown of
-  the rational sort. It has two sides. The low side starts with the fact `c - t
-  >= 0`, the high side with the fact `t - c - 1 >= 0`, both of the integer
-  sort. The certificate holds when both sides hold.
-- *Use.* It names a guarded fact of the problem and one fact in hand, of the
-  integer sort. The fact in hand is the guard itself, the same term. It derives
-  each term of the guarded fact, in order, as a fact of the integer sort.
-
-**Steps over rationals.**
-
-- *Add over rationals.* It names facts, each with a rational that is not below
-  zero. It derives one fact of the rational sort. Its constant is the sum of
-  the constants, each times its multiplier, and its coefficient for an unknown
-  is the sum of the coefficients, each times its multiplier, exact. An unknown
-  whose coefficient comes to zero is not in the fact. Nothing is scaled back to
-  whole numbers. The fact is strict when one of the facts with a multiplier
-  above zero is strict. A fact with multiplier zero adds nothing and no
-  strictness. With no fact named it derives `0 >= 0`.
-- *Split over rationals.* It gives a term `t` and a rational `c`. `t` names no
-  unknown of the integer sort. The low side starts with the fact `c - t >= 0`,
-  not strict. The high side starts with the fact `t - c > 0`, strict. Both are
-  of the rational sort. Nothing is added to `c`.
-
-The term of a split, of either sort, is written as a term of the problem is. A
-split whose term is not so written, or names an unknown the problem does not
-have, refuses the certificate.
-
-No step over rationals rounds. *Divide* reads no fact of the rational sort, so
-a certificate that rounds an inequality with a rational unknown in it is
-refused.
-
-**Ends.** A branch ends in one of three ways. An end reads any fact in scope,
-of the sort it asks, and an end that names a fact that is not in scope is
-refused, as a step is.
-
-- *At a constant below zero.* It names one fact in hand, of either sort, strict
-  or not. The fact has no unknown and its constant is below zero.
-- *At `0 < 0`.* It names one fact in hand of the rational sort. The fact is
-  strict, has no unknown, and its constant is zero or below.
-- *At a difference.* It names a difference `t` of the problem and two facts in
-  hand, each of either sort, strict or not. The term of the first is `t` and
-  the term of the second is `-t`. The two are named in that order. Only the two
-  terms are compared: the two facts need not be of one sort, nor of the sort of
-  the difference.
-
-The root of a certificate is at depth 0, and each step is one deeper than the
-step it stands under. A certificate is nested at most 10,000 steps deep: a step
-at depth 10,001 is the first that is refused, as a limit of the compiler.
-
-**A difference over rationals.** `t != 0` over rationals holds when `t` is
-below zero or above zero. The procedure reads a difference only when the values
-it found make `t` zero. It then decides the problem twice, once with `-t > 0`
-and once with `t > 0`. A solution of either is a counterexample. When neither
-has one, the certificate is a split over rationals on `-t` at zero. Its high
-side holds `-t > 0` and is the first refutation. Its low side holds `t >= 0`
-and is a split over rationals on `t` at zero. The high side of that one holds
-`t > 0` and is the second refutation. Its low side holds `-t >= 0`, and ends at
-the difference, with `t >= 0` and `-t >= 0` in hand. A certificate may also end
-at a difference with no split, where both facts are in hand already.
+Every unknown of the integer sort carries `x >= 0`. An unknown of the
+rational sort carries nothing. That a part is above zero is a strict fact of
+the problem, `p > 0`, stated for every `Part` atom and every product of parts.
 
 **A counterexample** gives each unknown of the integer sort a natural number
 and each unknown of the rational sort a rational. A rational is shown as `m/n`
 in lowest terms, and as `m` when `n` is one. An atom of type `Integer` is shown as
-the integer `u - v` of its two unknowns, and an `integer(x)` of a signed type of
-`w` bits as `u - 2^(w - 1)`.
+the integer `u - v` of its two unknowns.
 
 In the core the filled hole is a `decided` term (section 3): the goal, the
 hypotheses its certificate names and the certificate. The hypotheses it holds
 are among those of the scope, the equations of the steps of the contents and
 the ones the checker made of them, in that order, all terms under the locals
-the term is closed over. The problem of the certificate is the reading of
-those hypotheses, numbered as above, with no hypothesis the term does not
-hold. The `P` of a goal `Not(P)` is not among them: who checks the term reads
-it off the goal, after the ones it holds. The
-certificate speaks of the atoms as unknown
-numbers, so it stays valid whatever the atoms turn out to be later. Two
+the term is closed over. The `P` of a goal `Not(P)` is not among them: who
+checks the term reads it off the goal, after the ones it holds. The
+certificate holds its atoms as terms under those locals and speaks of
+nothing else, so it stays valid whatever the atoms turn out to be later. Two
 `decided` terms with the same goal are the same term, whatever they used and
 wherever each was decided: conversion compares the goals of the two, and
 nothing else of them. So `nth(items, index, _)` written twice is one value,
 and so is the bound a read at an index decides and the `_` of a lemma that
 asks the same fact one line before. It produces no code, like every other
 proof.
-
-**The reading is compared.** A certificate names unknowns, facts,
-differences and guarded facts by number, so it means something only over the
-problem it was found for. The `decided` term holds that problem beside each
-certificate: the number of unknowns, the unknowns of the rational sort, the
-facts with the strict ones marked, the differences and the guarded facts, as
-the checker read them. Who checks the term reads the problem again, from the
-goal and the hypotheses the term holds and from nothing else, and runs the
-certificate on its own reading. The problem the term holds proves nothing
-and is never run on: it is compared with that reading, before any step. The
-two are the same when they have the same facts in the same order, strict in
-the same places, the same differences, the same guarded facts, the same
-number of unknowns and the same unknowns of the rational sort. When they
-differ the term is refused, whether or not the certificate would hold on
-either one, and the refusal is its own (LUS7001, "reads another problem"):
-it names the first statement that differs, a fact, a difference or a guarded
-fact by its number, what it was read from, the hypothesis of that number,
-the goal or the bounds, and how many unknowns each reading has. Where every
-statement is the same it names the first unknown that differs. So two
-readers that number the unknowns apart are told at the first difference,
-and no certificate holds by naming only the unknowns they agree on.
 
 **Contents.** The content of an array is the list of the contents of its cells
 (section 2.10), and what a read needs is the content at an index. Before a goal
@@ -8913,13 +8743,15 @@ level)` when it reaches none. The bounds come in the order of the type: the
 fields in order, and the constructors in order. A bound that is a binder
 inside the type, the field `k` of `m: Mask(t, .At(k))`, is never below a
 level.
-Wherever else `depth(P)` stands in a goal of 3.1, it is computed: it is `ghost`
-when `P` reaches no bound, that bound when it reaches one, and the larger of
-the bounds when it reaches several. The larger of the first `k` bounds is one
-unknown, named by those bounds, which two guarded facts tie to the larger of
-the first `k - 1` and to the `k`-th, as `natural_maximum` is read (section
-3.1): two calls of `depth` that reach the same bounds, and a `natural_maximum`
-of the same two, are one unknown. A part of `P` that nothing
+Wherever else `depth(P)` stands in a goal of 3.1, it is computed: it is `0`
+when `P` reaches no bound, that bound when it reaches one, and the largest of
+the bounds when it reaches several. It is one unknown, equal to that
+largest, and the largest of several bounds is read as `natural_maximum` of the
+largest of all but the last and the last, each read as 3.1 reads
+`natural_maximum`: two calls of `depth` that reach the same bounds, and a
+`natural_maximum` of the same two, share those unknowns. Whoever checks the
+certificate computes the bounds of `P` itself and compares them with the
+ones the certificate names. A part of `P` that nothing
 computes is one more bound, `depth` of that part, an atom, as in the goal
 form: with `at: Pointer(T)`, `depth(Allocation(at, by = heap, part = part))` is `depth(T)`. A
 bound that is a binder inside `P` leaves `depth(P)` an atom.
@@ -15636,6 +15468,7 @@ A dump of the core, `lus dump core`, writes every call by its name.
 | LUS3005 | `Valid` or `Kept` fails | The type, and the byte that no rule reads: a byte that is `.Uninitialized` at an integer, a byte not known to be a number at an integer, a number at a `Pointer`, a tag of no constructor, or the field that keeps the type from being whole (section 3.5). Of `Kept`, the byte that is not the value's: a piece at an integer, and below part 1 a full byte at padding. Where the length is what fails, what LUS3001 shows of `Equal(length(bytes), size(T))`. Where the bound of an address is, the address and the type it is read at. Where a field of the proof is not proved, its type. |
 | LUS3006 | the depth of a type is not below a level | The type, the level, and the `Mask` that the type reaches, with the field it stands in, and what LUS3001 shows of the `NaturalLess(bound, level)` that failed. Where a part of the type is not computed, a type variable or an application of a variable, that part: the fact `NaturalLess(depth(P), level)` of it in scope decides it. A level of `0` is above no depth (section 3.6). |
 | LUS3007 | `Objective` fails | The type, the token or the fact in it that is not objective, and the field it stands in: "the content holds an `Access`: put it under `At`". Where a part of the type is not decided, a type variable or an application of a variable, that part, and the fact `Objective(P)` or, for a capture, `Capturable(P)` that would decide it (section 3.8). |
+| LUS3008 | an arithmetic hole is not decided | The goal in normal form, the number the procedure found for each atom after the facts of products, and each product those numbers break: its number and the one its factors give (section 3.1). The repair is a lemma. |
 | LUS4001 | usage of `name` does not match its type | The path (`vector.buffer`), the class of its type, the count that was found, and the branch or exit where it differs, with its line. A token left at a `}` with nowhere to go: an `Allocation` is a leak, a `Thread` was not joined, a `Future` was never awaited or spawned, "`fut` is a future that was never awaited or spawned", why "calling an async function runs nothing; the work starts where the future is awaited or given to a driver", fix "`x = fut.await;`, or `driver.spawn(fut, ...)`", a `Child` was not joined, a `Group` was not closed, a `Stake` was neither cancelled nor made permanent, an `Exited` was not given back (section 4.2). `[e; n]` with `e` of class `linear`: `e` is used `n` times. A token given where a value has to exist (rule 6 of 1.3). |
 | LUS4002 | an erased definition is used at runtime | The definition, and the first thing in it that only works erased. An erased or a tracked function used as a value in a position that runs: it has no address. `x = .Uninitialized;`: a value of an erased type in a position that runs. |
 | LUS4003 | a runtime match on an erased value | The value, its type and the class it is held at, and the constructors that fit its type. In a function that runs, a value that is erased or held `tracked` is taken apart only where at most one constructor fits (rule 5 of 1.3). |

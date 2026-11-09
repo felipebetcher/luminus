@@ -157,13 +157,13 @@ impl Linear {
     /// Copies the terms of both into one vector and sorts it again with
     /// [`Linear::new`]: `n log n` in the terms of both, and not a linear merge.
     ///
-    /// `lus_core::arith::certificate::check` calls it once per part of an `Sum`
+    /// `lus_kernel::certificate::check` calls it once per part of an `Sum`
     /// step, on a sum that grows, so a step of `p` parts copies and sorts the
     /// sum `p` times.
     ///
     /// # Called by
     ///
-    /// `lus_core::arith::certificate::check`.
+    /// `lus_kernel::certificate::check`.
     pub fn add(&self, other: &Linear) -> Linear {
         let mut terms = Vec::with_capacity(self.terms.len() + other.terms.len());
         terms.extend(self.terms.iter().cloned());

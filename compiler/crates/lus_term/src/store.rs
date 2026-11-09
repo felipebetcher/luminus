@@ -35,8 +35,8 @@ use crate::term::{
 
 /// What stands behind a decided hole (`lang.md` section 3).
 ///
-/// A goal of linear arithmetic leaves a certificate, which the checker of
-/// `arith::certificate` reads again (3.1). A `Lexicographic` goal is one of its two
+/// A goal of linear arithmetic leaves a certificate with its atoms and the
+/// sources of its facts, which the kernel reads again (3.1). A `Lexicographic` goal is one of its two
 /// cases and leaves the certificate of each goal that case owes (2.8). A
 /// `Splits` goal leaves nothing: the judgment of 3.7 is a walk over the type
 /// and writes down no proof, so the type itself is the evidence.

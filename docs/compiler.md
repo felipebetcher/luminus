@@ -25,7 +25,7 @@ of our own where one exists, and a module with unsafe is run under Miri
 | A cache of checking, by content, for every process of the machine | What a check made is kept in a store of this compiler (`lus_cache`), each part under a key of what it is and with a record of what it read, and a later check takes a part whose reads read the same. The phases stay as they are: a part taken is what the phase would have made. Section 3.10 |
 | Explicit phases, no query engine | No macros and no instance search, and an import is a path: a file is parsed alone, and a definition is elaborated once, in order. A query engine pays off for an editor, not for a batch compiler. |
 | No SMT solver | `lang.md` 3.1 promises a proof or a counterexample. A writer cannot tell a wrong proof from a solver that gave up. |
-| A search is not trusted; what it finds is checked | The arithmetic search gives a certificate, the equality search a term, the steps on contents a chain of lemmas of the prelude. The searches are a crate of their own, `lus_decide`; the checker of certificates is `lus_core::arith::certificate`, and the kernel has one of its own. |
+| A search is not trusted; what it finds is checked | The arithmetic search gives a certificate, the equality search a term, the steps on contents a chain of lemmas of the prelude. The searches are a crate of their own, `lus_decide`; the checker of certificates is `lus_kernel::certificate`, which the checker calls too: one checker, in the kernel, which calls nothing above it. |
 | The arithmetic search is the Omega test with both shadows, and Fourier-Motzkin for rational unknowns | `lang.md` 3.1 promises two outcomes, with atoms that have no upper bound, such as `length(items)`. Omega is complete there. The certificate does not name the search, so the search can be replaced. |
 | The checker knows the library by name | `Natural`, `Equal`, `Pointer`, `Access` and the rest are definitions of `std/`. `lus_term::library` is the one table of the 364 names of `std/` the compiler knows; the elaborator fills `Builtins` from it as the library defines each, and a rule whose name is not set does not fire. |
 | Same input, same output | Every limit is a count, never a time. The one clock is the time `lus run` gives the program it starts, a year. Diagnostics are ordered by module and position (section 5). |
@@ -95,7 +95,8 @@ The kernel shares all of `lus_term` and nothing else of the checker:
   under, `read_set`, what a read notes for the cache, and
   `library::Known` with `Found`, the names of the library;
 - the format of a problem and of a certificate: `arith::problem`,
-  `arith::linear`, `arith::rational`, `arith::certificate`;
+  `arith::linear`, `arith::rational`, `arith::certificate`, and the atoms and
+  sources a certificate reads, `arith::read`;
 - the names of the integer and float types and operations:
   `integer::IntegerType`, `Sign`, `Width`, `Operation`, `Named`,
   `float::Precision`, `FloatOp`;
@@ -405,7 +406,7 @@ no counterexample (`holes.rs` `not_decided`).
 
 | Goal | Procedure | Evidence |
 |---|---|---|
-| `NaturalLessOrEqual`, `NaturalLess`, `Equal` over numbers, parts and sizes, and `Not` of one (3.1) | `lus_core::arith::translate` reads the problem; `lus_decide::omega` and `fourier` search | the certificate with the problem it was found for |
+| `NaturalLessOrEqual`, `NaturalLess`, `Equal` over numbers, parts and sizes, and `Not` of one (3.1) | `lus_core::arith::translate` reads the atoms and the sources; `lus_decide::omega`, `fourier` and `products` search | the certificate with its atoms and sources (3.5) |
 | `Equal(T, ..)` at another `T` (3.2) | `lus_decide::closure`, then `proof` | a term of `transitivity`, `symmetry` and `congruence` |
 | `Full(content)`, contents of arrays (3.1) | `lus_decide::contents`, `full` | a term over lemmas of the prelude |
 | `Filled(value)` (3.1) | `lus_core::filled` | a term: lemmas of the prelude, `held` of a value in hand, computation |
@@ -424,8 +425,9 @@ bound of an address, is a hole of 3.1 inside the term.
 The translation of 3.1 is exact or weaker than the truth: a term it does not
 interpret is an unknown number, and a hypothesis it cannot read is dropped.
 That can lose a proof and never makes one up. Every certificate is run
-through `lus_core::arith::certificate` before it leaves the search, and
-every counterexample is evaluated against the problem.
+through the kernel's checker of certificates, `lus_kernel::certificate`,
+before it leaves the search, and every counterexample is evaluated against
+the problem.
 
 **Names** (`indices`, `lus_core::eval::Names`, `lang.md` 4.2). Where a
 statement ends, each index of a token made since the last look that is
@@ -660,7 +662,7 @@ not end, the positive parameters), the definitions in the order they were
 elaborated, which name is the `self` of a some-type, and which definitions
 are `main`. It infers nothing and adds no term. It answers yes, or at most
 one refusal for each definition: the term it stopped at, the definition,
-and a reason, `Why`, one case for each rule it checks (44 cases).
+and a reason, `Why`, one case for each rule it checks (47 cases).
 
 What it checks, for each definition, in this order:
 
@@ -668,7 +670,7 @@ What it checks, for each definition, in this order:
    constructors (`typing`, `matching`, `forms`, `cells`, `class`). With it:
    the branches of every `match` are exactly the constructors that fit, in
    the order of the type (`lang.md` 2.6); the evidence of every decided
-   hole proves its goal (`arith` and `reading` for 3.1, `formation` and
+   hole proves its goal (`arith`, `read_form` and `certificate` for 3.1, `formation` and
    `objective` for `Splits`, `Objective` and `NoMask`, `depth` for 3.6,
    typing for a term); every `constant` computes to the value form it carries
    (`strict`, `memory`, 2.15); every written class fits its type (1.2, 2.4);
@@ -704,14 +706,181 @@ gives a value used once, which make a definition an action; and the calls
 of a definition with keys, with the values of the keys, from which the
 orders are judged.
 
-**The evidence of an arithmetic hole.** The evidence holds a certificate and
-the problem the checker read. A certificate names unknowns and facts by
-number, so it means something only to a reader that numbers them the same
-way. The kernel reads the problem again from the goal and the hypotheses, by
-its own translation, and compares its reading with the checker's
-(`reading`). A difference is a refusal that names the first statement that
-differs, and the certificate is not run. When the two agree, the kernel's
-own checker of certificates runs the certificate on the kernel's reading.
+**A certificate of 3.1** (`lus_term::arith::read::Refutation`) holds three
+things: a table of atoms, the sources of the facts it reads, and the steps.
+
+An atom is a term of a sort, `Natural`, `Integer` or `Part`, under the binders
+of the decided term: its goal's locals, then its parameters. Or it is an
+unknown a rule makes, the call of the head of the rule on readings of its
+arguments, with the proof the call takes where it takes one: the `fits` of
+`natural_difference`, and the `P` of a `depth(P)`. Or it is a product of
+unknowns, with no term. A reading is a term over the atoms: the atoms are its
+variables, the innermost the last atom, and every other part of it is a head
+3.1 interprets or a literal (`lus_kernel::read_form`).
+
+A source says what one fact list is read from: a hypothesis of the decided
+term, by its number, and the reading of its type; a hypothesis of function
+type, by its number, with the readings of its parameters and of its result,
+which is a guarded fact; the goal, whose negation is stated; or what the rule
+of an atom states.
+
+**How the kernel checks one** (`lus_kernel::arith::refutes_goal`). It gives
+each atom its value: a term is evaluated where the binders of the decided
+term were opened, a made atom is the call of its head, and a product has no
+value. It converts each source's reading, with those values put in, with the
+type of its hypothesis or with the goal; a guarded source converts each
+parameter and the result. It folds the readings into a problem by their
+heads (`read_form::fold`), the one fold the checker also runs. It types the
+proof of each made difference against what the rule reads of it, and
+computes the bounds each made `depth(P)` names from `P`, as 3.6 does, and
+converts each with the reading in its place. Then it runs the steps on the
+problem (`lus_kernel::certificate`). Nothing else is read and nothing is
+searched. The checker runs the same checker of certificates on its own fold
+before it writes the term.
+
+**Numbering.** The checker numbers what it reads, and the certificate's
+numbers mean that order. The unknowns are those of the atoms, in their order:
+one for each atom, and two for an atom of sort `Integer` and for an integer a
+rule makes, `u` then `v`, whose term is `u - v`. The facts, the differences and
+the guarded facts are those of the sources, in their order, each source
+stating its own in the order its rule gives. Facts are numbered from zero in
+one list, strict or not; differences and guarded facts each in their own.
+The checker reads the hypotheses in the order of the scope, then those it
+makes, then the bounds of the integers it read (`lang.md` 3.1, "Built in"),
+the bounds of the atoms those make in turn, and the negated goal last. The
+two sides of a proposition are read left, then right, and the arguments of a
+call left to right. A made atom is stated where it is made, before the facts
+of what is being read, and an atom met again is the same one and states
+nothing. That a part is above zero is stated last, for each `Part` atom and
+each product of parts, in the order of the unknowns. After the search the
+checker cuts the certificate to the atoms and sources its steps reach, and
+numbers what is kept again in the same order.
+
+**The problem.** A term is a constant and a coefficient for each unknown it names. The constant
+and the coefficients are whole numbers, in both sorts. A written term names
+each unknown once, in the order of their numbers, and gives none the
+coefficient zero. Two terms are the same when they have the same constant and
+the same coefficient for every unknown.
+
+**Problems that are refused.** A problem is refused before any step when:
+
+- a term names an unknown the problem does not have;
+- a term is not written as above: an unknown named twice, unknowns out of the
+  order of their numbers, or a coefficient zero;
+- the rational sort is given to an unknown the problem does not have, or a
+  fact the problem does not have is marked strict;
+- a fact or a difference names unknowns of both sorts;
+- a strict fact names an unknown of the integer sort;
+- the guard or a term of a guarded fact names an unknown of the rational sort.
+
+A refused problem has no proof and no counterexample. It is a fault of the
+compiler.
+
+A step names a fact in one of three ways: a fact of the problem by its number;
+the `x >= 0` of an unknown of the integer sort by the number of the unknown; a
+derived fact by its number. Derived facts are numbered from zero along a
+branch, from the root down. A step that derives `n` facts gives them the next
+`n` numbers, in order. Each side of a split starts with the facts derived above
+the split and with one more, which has the same number on both sides. What one
+side derives is not in scope on the other.
+
+**Facts in hand.** A fact in hand is a term, strict or not, and a sort.
+
+- A fact of the problem is of the rational sort when it is strict or names an
+  unknown of the rational sort. Otherwise it is of the integer sort. So a fact
+  with no unknown is of the integer sort when it is not strict, and of the
+  rational sort when it is. It is strict when the problem says so.
+- The `x >= 0` of an unknown of the integer sort is the term `x`, not strict,
+  of the integer sort. An unknown of the rational sort has none, and a step
+  that names one is refused.
+- A derived fact has the sort of the step that derived it.
+
+A fact of the integer sort has whole coefficients and a whole constant, and is
+never strict. A derived fact of the rational sort may have fractions as
+coefficients and as constant.
+
+A step over integers reads a fact of the integer sort and no other. A step over
+rationals reads a fact of the rational sort, and a fact of the problem that has
+no unknown. A step that names a fact that is not in scope, or one it does not
+read, is refused, even where it multiplies that fact by zero.
+
+**Steps over integers.** There are seven steps, five over integers and two over rationals, and three ways to end a branch.
+
+- *Add.* It names facts, each with a natural number. It derives one fact of the
+  integer sort: the sum of the terms, each times its number. With no fact named
+  it derives `0 >= 0`.
+- *Divide.* It names one fact and a natural number `d`. `d` is above zero and
+  divides every coefficient of the fact. It derives one fact of the integer
+  sort: each coefficient divided by `d`, and the constant divided by `d` and
+  rounded towards minus infinity. A fact with no unknown is divided by any `d`
+  above zero.
+- *Split.* It gives a term `t` and a whole number `c`. `t` names no unknown of
+  the rational sort. It has two sides. The low side starts with the fact `c - t
+  >= 0`, the high side with the fact `t - c - 1 >= 0`, both of the integer
+  sort. The certificate holds when both sides hold.
+- *Use.* It names a guarded fact of the problem and one fact in hand, of the
+  integer sort. The fact in hand is the guard itself, the same term. It derives
+  each term of the guarded fact, in order, as a fact of the integer sort.
+- *Multiply.* It names two facts in hand of the integer sort. It derives
+  one fact of the integer sort, their product multiplied out, with each
+  product of unknowns replaced by the unknown the problem says is that
+  product. A product the problem does not have refuses the certificate.
+
+**Steps over rationals.**
+
+- *Add over rationals.* It names facts, each with a rational that is not below
+  zero. It derives one fact of the rational sort. Its constant is the sum of
+  the constants, each times its multiplier, and its coefficient for an unknown
+  is the sum of the coefficients, each times its multiplier, exact. An unknown
+  whose coefficient comes to zero is not in the fact. Nothing is scaled back to
+  whole numbers. The fact is strict when one of the facts with a multiplier
+  above zero is strict. A fact with multiplier zero adds nothing and no
+  strictness. With no fact named it derives `0 >= 0`.
+- *Split over rationals.* It gives a term `t` and a rational `c`. `t` names no
+  unknown of the integer sort. The low side starts with the fact `c - t >= 0`,
+  not strict. The high side starts with the fact `t - c > 0`, strict. Both are
+  of the rational sort. Nothing is added to `c`.
+
+The term of a split, of either sort, is written as a term of the problem is. A
+split whose term is not so written, or names an unknown the problem does not
+have, refuses the certificate.
+
+No step over rationals rounds. *Divide* reads no fact of the rational sort, so
+a certificate that rounds an inequality with a rational unknown in it is
+refused.
+
+**Ends.** A branch ends in one of three ways. An end reads any fact in scope,
+of the sort it asks, and an end that names a fact that is not in scope is
+refused, as a step is.
+
+- *At a constant below zero.* It names one fact in hand, of either sort, strict
+  or not. The fact has no unknown and its constant is below zero.
+- *At `0 < 0`.* It names one fact in hand of the rational sort. The fact is
+  strict, has no unknown, and its constant is zero or below.
+- *At a difference.* It names a difference `t` of the problem and two facts in
+  hand, each of either sort, strict or not. The term of the first is `t` and
+  the term of the second is `-t`. The two are named in that order. Only the two
+  terms are compared: the two facts need not be of one sort, nor of the sort of
+  the difference.
+
+The root of a certificate is at depth 0, and each step is one deeper than the
+step it stands under. A certificate is nested at most 10,000 steps deep: a step
+at depth 10,001 is the first that is refused, as a limit of the compiler.
+
+**A difference over rationals.** `t != 0` over rationals holds when `t` is
+below zero or above zero. The procedure reads a difference only when the values
+it found make `t` zero. It then decides the problem twice, once with `-t > 0`
+and once with `t > 0`. A solution of either is a counterexample. When neither
+has one, the certificate is a split over rationals on `-t` at zero. Its high
+side holds `-t > 0` and is the first refutation. Its low side holds `t >= 0`
+and is a split over rationals on `t` at zero. The high side of that one holds
+`t > 0` and is the second refutation. Its low side holds `-t >= 0`, and ends at
+the difference, with `t >= 0` and `-t >= 0` in hand. A certificate may also end
+at a difference with no split, where both facts are in hand already.
+
+A problem with a product the search cannot settle is answered by one round of
+the facts of products (`lus_decide::products`, `lang.md` 3.1); each fact of the
+round is derived by *Multiply* in the certificate.
 
 **A list given for an array.** A list given where an erased `Array(T, n)`
 is expected stands bare only when `length(list)` converts with `n` (`lang.md`
@@ -1482,7 +1651,7 @@ definition or a lemma of the library that it types, or an `external` of
 | The judgments read off the formation of a type: `depth`, `Splits`, `Objective`, `NoMask`, and that no field stores a mask | `formation`, `depth`, `objective`, `forms` |
 | Native numbers: a closed `Natural` in binary, the functions of the prelude on it, and the externs of `fixed_integers.lus` and of `floats.lus` on literals | `eval`, `integers`, `floats` |
 | A repeat of a closed count: `replicate(n, e)` kept as the call, with its `length` and its cells read off it, and two compared by count and copy | `eval`, `conv` |
-| The arithmetic of 3.1: the translation of a goal and the checker of certificates | `arith`, `reading` |
+| The arithmetic of 3.1: the readings of a certificate, their fold, and the checker of certificates | `arith`, `read_form`, `certificate` |
 | A `decided` term is compared by its goal | `conv` |
 | Arrays: `n` cells at consecutive addresses, and an erased array as the list of its contents with its length | `cells` |
 | `layout` and `rep` | `size` |
