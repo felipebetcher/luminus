@@ -37,10 +37,40 @@ f = function (p: P) -> u64 {
     x
 };
 
+// The row changes a local of the scope around the `match`: each copy gives
+// the block the value it binds, and the block writes the local.
+last = function (p: P, q: P) -> u64 {
+    total: u64 = 1;
+    match p {
+        .A(x) | .B(x) { mutable total = x; }
+        .C { }
+    };
+    match q {
+        .A(x) | .B(x) { mutable total = x; }
+        .C { }
+    };
+    total
+};
+
+// A linear field moves into the block on each path, and is dropped there.
+Heap = linear type { Heap };
+drop = function (heap: Heap) { .Heap = heap; };
+Pair = linear type { Two(left: Heap, right: Heap), One(only: Heap), None };
+
+consume = function (p: Pair) {
+    match p {
+        .Two(left = h, right = .Heap) | .One(only = h) { drop(heap = h); }
+        .None { }
+    }
+};
+
 main = function (host: Host(.Nil)) -> Exited {
     inner = both(a = .None, b = .Some(value = given()));
     outer = both(a = .Some(value = inner), b = .None);
     square = size(s = .Square(side = outer));
     circle = size(s = .Circle(radius = square));
-    exit(status = f(p = .A(x = f(p = .B(x = circle)))))
+    consume(p = .Two(left = .Heap, right = .Heap));
+    consume(p = .One(only = .Heap));
+    kept = last(p = .A(x = 1), q = .B(x = circle));
+    exit(status = f(p = .A(x = f(p = .B(x = kept)))))
 };
