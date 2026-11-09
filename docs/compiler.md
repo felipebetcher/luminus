@@ -315,7 +315,13 @@ there; a leaf of a shared row is a copy of the elaborated body, `Let`s of
 the names around it renamed past the locals of the leaf, after a check
 that each name has the type the body was checked with. The copies are kept
 on `Ctx` (`note_join`) and, once the body is zonked, found again in it
-(`matching::joins_after`) and written to `CheckInfo::joins`.
+(`matching::joins_after`) and written to `CheckInfo::joins`. The
+hypotheses of a shared row (`rows::hypotheses`) are its parameters before
+its names: the plan asks each one quietly at every leaf of the row, inside a
+`probe`, and keeps those every leaf proves; the copy binds the proof the
+leaf asks again. A split whose first catch-all row is done and has
+hypotheses gives each constructor that fits a branch of its own
+(`rows::each_constructor`), in the plan and in the build alike.
 
 **A request whose address is a `match`** (`cases`, `lang.md` 4.6). The
 request is answered under each constructor of the scrutinee the address is

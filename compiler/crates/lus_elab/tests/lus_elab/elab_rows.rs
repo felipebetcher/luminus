@@ -140,3 +140,21 @@ fn a_name_of_a_shared_row_has_one_type() {
         out.text
     );
 }
+
+#[test]
+fn a_shared_row_knows_the_scrutinee_is_no_earlier_closed_row() {
+    let out = accepted(&lus_testkit::program!(
+        "a_shared_row_knows_the_scrutinee_is_no_earlier_closed_row"
+    ));
+    // One hypothesis and no name: one `Let` around each copy.
+    assert_eq!(joins(&out, "f"), ["2x1"], "{}", out.dump);
+}
+
+#[test]
+fn a_shared_row_knows_nothing_of_a_value_no_row_before_it_names() {
+    let out = run(&lus_testkit::program!(
+        "a_shared_row_knows_nothing_of_a_value_no_row_before_it_names"
+    ));
+    assert_eq!(out.codes.len(), 1, "{}", out.text);
+    assert!(out.codes[0].starts_with("LUS300"), "{}", out.text);
+}
