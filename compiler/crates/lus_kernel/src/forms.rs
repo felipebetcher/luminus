@@ -1737,6 +1737,7 @@ pub(crate) fn type_of_form<S: Terms>(
         Form::Field(record, field, _) => field_type(kernel, cx, record, (None, field), None, at),
         Form::Arm(cell, ctor, field) => field_type(kernel, cx, cell, (Some(ctor), field), None, at),
         Form::View(place, access) => view_type(kernel, cx, place, access, at),
+        Form::Outer(place, field, proof) => outer_type(kernel, cx, (place, field, proof), at),
         Form::Mend(content, parts) => mend_type(kernel, cx, content, parts, at),
         Form::Empty(access, parts) => empty_type(kernel, cx, access, parts, at),
         Form::Sized(list, proof) => sized_type(kernel, cx, list, proof, at),
@@ -2501,6 +2502,42 @@ pub(crate) fn full_address<S: Terms>(
 /// value's last field with each parameter left out the field of `value` at
 /// its place. The access is read erased: the view mentions it and takes
 /// nothing.
+/// `Outer(at, field, proof)`, C's `container_of` (`lang.md` 2.10): `at`
+/// runs; `field` is the address of a field of a record, written as the
+/// form `Field` or `Arm`, of the type of `at`; `proof` says that `at` is
+/// it. The two stand erased. It is a `Pointer` of the record, and computes
+/// to the record's address ([`crate::eval::eval`]).
+fn outer_type<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    (place, field, proof): (TermId, TermId, TermId),
+    at: Origin,
+) -> Result<Value, Refusal> {
+    let place_ty = type_of(kernel, cx, place)?;
+    let erased = cx.erased();
+    let field_ty = type_of(kernel, &erased, field)?;
+    if !conv(kernel, cx.depth(), &place_ty, &field_ty)? {
+        return Err(kernel.refuse_at(field, Why::Mismatch));
+    }
+    let record = match form_of(kernel, field) {
+        Some(Form::Field(record, ..) | Form::Arm(record, ..)) => record,
+        _ => return Err(kernel.refuse_at(field, Why::Malformed)),
+    };
+    let record_ty = type_of(kernel, &erased, record)?;
+    let equal = named(
+        kernel,
+        kernel.signature.builtins().type_con(Known::PreludeEqual),
+        at,
+    )?;
+    let sides = vec![
+        place_ty,
+        eval(kernel, cx.env(), place)?,
+        eval(kernel, cx.env(), field)?,
+    ];
+    check(kernel, &erased, proof, &applied_to(equal, sides))?;
+    Ok(record_ty)
+}
+
 fn view_type<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,

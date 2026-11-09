@@ -441,6 +441,20 @@ impl<'r> Lowering<'_, 'r> {
             Form::ValueFrozen(..) => Vec::new(),
             // Every part of these is a token, and so is what they give.
             Form::End(..) | Form::Cut(_) | Form::Mend(..) | Form::Empty(..) => Vec::new(),
+            // The record whose field is at an address: that address less the
+            // offset of the field, one subtraction (`lang.md` 2.10 and 5).
+            Form::Outer(at, field, _) => {
+                let offset = self.offset_of_field(w.leaves, field, origin)?;
+                let base = self.lower(w, at, Tail::No, rec)?;
+                if !w.live {
+                    return Ok(Vec::new());
+                }
+                let base = one_of(base, origin)?;
+                match offset {
+                    0 => vec![base],
+                    offset => vec![at_byte(w, base, offset.wrapping_neg(), origin)?],
+                }
+            }
             // The start of a constructor stores its tag and nothing else; it
             // gives tokens (`lang.md` 2.10).
             Form::Begin(at, _, ctor) => {
@@ -664,6 +678,46 @@ impl<'r> Lowering<'_, 'r> {
         .map_err(|_| internal(origin, "a variant with no layout on its target"))?
         .map(ArmPlace::Byte)
         .ok_or_else(|| internal(origin, "a field past the record of its constructor"))
+    }
+
+    /// The offset in bytes of the field whose address `field` writes, a
+    /// `Field` or an `Arm` of a record, from the start of the record
+    /// (`lang.md` 5).
+    fn offset_of_field(
+        &mut self,
+        leaves: &mut Leaves<'r>,
+        field: TermId,
+        origin: Origin,
+    ) -> Result<u64, LowerError> {
+        let form = match self.cx.store().term(field) {
+            Some(Term::Form(id)) => self.cx.store().form(id),
+            _ => None,
+        };
+        let place = match form {
+            Some(Form::Field(record, number, _)) => {
+                match self.field_in(leaves, record, number, origin)? {
+                    Some((of, field)) => ArmPlace::Field(of, field),
+                    None => ArmPlace::Byte(0),
+                }
+            }
+            Some(Form::Arm(record, ctor, number)) => {
+                self.arm_in(leaves, record, ctor, number, origin)?
+            }
+            _ => {
+                return Err(internal(
+                    origin,
+                    "the record of what is no address of a field",
+                ));
+            }
+        };
+        match place {
+            ArmPlace::Byte(offset) => Ok(offset),
+            ArmPlace::Field(of, field) => {
+                crate::layout::field_offset(leaves.builder().program(), self.target, of, field)
+                    .map_err(|_| internal(origin, "a struct with no layout on its target"))?
+                    .ok_or_else(|| internal(origin, "a field past its struct"))
+            }
+        }
     }
 
     /// The start of the constructor `ctor` in the empty cell at `at`

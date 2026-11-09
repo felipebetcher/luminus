@@ -1040,6 +1040,15 @@ public external with_address: function (
     fits: a + size(T) < power_of_two(64) = _,
 ) -> (to: Pointer(T), same: address(at = to) == a);
 
+// The record whose field is at `at`: C's `container_of`. `field` is the
+// address of that field of the record, `node.link.pointer`, read where
+// nothing runs, and `is` says that `at` is it, found where it is left out.
+// The checker writes the call as a form of its own (lang.md 2.10): its type
+// is a Pointer of the record, it is the record's address by conversion, and
+// what runs is `at` less the offset of the field. The type below is what a
+// call that is not read so would say.
+public external outer: function (F: Type = _, at: Pointer(F), field: ghost Pointer(F), is: Equal(at, field) = _) -> Pointer(F);
+
 // The laws that bring an address back. An address at its own number is that
 // address, and two steps are the second one alone.
 public external with_address_same: function (

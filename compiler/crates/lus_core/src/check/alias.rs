@@ -691,8 +691,9 @@ impl Walk<'_> {
                 }
                 Abs::Clean
             }
-            // A view is the address it views.
-            Form::View(base, _) => self.abs(base, rec),
+            // A view is the address it views, and the record of a field is
+            // an address made from the address of the field.
+            Form::View(base, _) | Form::Outer(base, ..) => self.abs(base, rec),
             Form::Field(base, ..) | Form::Arm(base, ..) => match self.abs(base, rec) {
                 Abs::Clean => Abs::Clean,
                 Abs::Addr => Abs::Addr,

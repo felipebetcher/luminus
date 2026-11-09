@@ -1813,6 +1813,43 @@ impl<'r> At<'_, 'r> {
     /// type of `value.self`, which names `value`'s erased fields where the
     /// some-type left them out. With no such access the address stays one of
     /// the some-type, as 2.3 has it.
+    /// `Outer(at, field, proof)`: the address of the record whose field is
+    /// at `at` (`lang.md` 2.10). `field` is the address of a field of a
+    /// record, written as the form `Field` or `Arm`, of the type of `at`,
+    /// and `proof` says `at` is it. It is a `Pointer` of the record.
+    fn outer(
+        &mut self,
+        place: TermId,
+        field: TermId,
+        proof: TermId,
+    ) -> Result<Judged<'r>, CoreError> {
+        let place_ty = self.type_of(place)?;
+        let field_ty = self.type_of(field)?;
+        if !self.same(&place_ty, &field_ty)? {
+            return Err(CoreError::Malformed);
+        }
+        let record = match self.cx.store().term(field) {
+            Some(Term::Form(id)) => match self.cx.store().form(id) {
+                Some(Form::Field(record, ..) | Form::Arm(record, ..)) => record,
+                _ => return Err(CoreError::Malformed),
+            },
+            _ => return Err(CoreError::Malformed),
+        };
+        let record_ty = self.type_of(record)?;
+        let equal = self
+            .cx
+            .signature()
+            .builtins()
+            .type_con(Known::PreludeEqual)
+            .ok_or(CoreError::BadId)?;
+        let sides = vec![place_ty, self.value(place)?, self.value(field)?];
+        let claim = crate::make::type_con_value(self.cx, equal, self.cx.region().run(sides));
+        if !typed_against(self.cx, self.levels, self.locals, proof, &claim, self.rec)? {
+            return Err(CoreError::Malformed);
+        }
+        Ok(Ok(record_ty))
+    }
+
     fn view(&mut self, place: TermId, access: TermId) -> Result<Judged<'r>, CoreError> {
         let ty = self.type_of(place)?;
         let pointed = pointee(self.cx, &ty, self.rec)?.ok_or(CoreError::Malformed)?;
@@ -2592,6 +2629,7 @@ pub fn form_type<'r>(
         Form::Field(place, field, _) => at.field(place, field),
         Form::Arm(place, ctor, field) => at.arm(place, ctor, field),
         Form::View(place, access) => at.view(place, access),
+        Form::Outer(place, field, proof) => at.outer(place, field, proof),
         Form::Cut(access) => at.cut(access),
         Form::Begin(place, access, ctor) => at.begin(place, access, ctor),
         Form::Mend(content, parts) => {

@@ -976,6 +976,19 @@ impl<'a, 'r> Walk<'a, 'r> {
                     self.count(at, scale, rec)?;
                 }
             },
+            // The record of a field is computed from the address of the
+            // field; the field it names and the proof are only mentioned
+            // (`lang.md` 2.10).
+            Form::Outer(at, field, proof) => {
+                self.erased_position(field, rec)?;
+                self.erased_position(proof, rec)?;
+                match self.tracked {
+                    true => self.erased_position(at, rec)?,
+                    false => {
+                        self.count(at, scale, rec)?;
+                    }
+                }
+            }
             // A view is the address it views; the access that states what
             // the cell holds is only mentioned (`lang.md` 2.10).
             Form::View(at, access) => {

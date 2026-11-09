@@ -1034,6 +1034,7 @@ table! {
     /// cell over some bytes are those bytes (`lang.md` 2.10).
     BytesBytesOfValueAtIsItself: "bytes" "bytes_of_value_at_is_itself" Global;
     BytesAddressOfValueAtIsAddress: "bytes" "address_of_value_at_is_address" Global;
+    MemoryOuter: "memory" "outer" Global;
     ///
     /// `from_to_bytes` of `bytes.lus`, the law that the value the bytes of
     /// a value are is that value.

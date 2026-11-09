@@ -1,0 +1,14 @@
+// `outer` reads `field` by its normal form, and it has to be the address of
+// a field of a record (lang.md 2.10).
+
+(Event, Host, puts) = std.effects;
+(Pointer, Access, outer) = std.memory;
+
+Link = type { Link(next: u64) };
+Node = type { Node(value: u64, link: Link) };
+
+back = function (link: Pointer(Link), other: ghost Pointer(Link)) -> Pointer(Link) {
+    outer(at = link, field = other)   //~ ERROR LUS2011
+};
+
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) { };

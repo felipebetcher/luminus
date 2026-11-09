@@ -507,6 +507,11 @@ fn map_form<F: FnMut(Slot, u32, u32, Option<Outside>) -> Result<u32, CoreError>>
                 Some(Outside::Ctor(*ctor)),
             )?);
         }
+        Form::Outer(a, b, c) => {
+            t(a, f)?;
+            t(b, f)?;
+            t(c, f)?;
+        }
         Form::Begin(a, b, ctor) => {
             t(a, f)?;
             t(b, f)?;

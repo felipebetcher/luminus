@@ -228,6 +228,13 @@ fn call<'r>(
     }
     let origin = ctx.origin_of_expr(expr);
     let (fun, fun_ty) = infer(ctx, callee)?;
+    // `outer` of `memory.lus` is the form `Outer`, which the checker writes
+    // (`lang.md` 2.10).
+    if let Some(Term::Global(global, ..)) = ctx.cx().store().term(fun)
+        && ctx.cx().signature().builtins().global(Known::MemoryOuter) == Some(global)
+    {
+        return crate::memory::outer_call(ctx, args, expected, origin);
+    }
     // The name of an async function is its machine, and a call of it builds
     // its future: a call of `name#future`. A call that names only keys is
     // the machine at those keys (`lang.md` 2.5).

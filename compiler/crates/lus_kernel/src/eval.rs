@@ -837,6 +837,16 @@ fn eval_form<S: Terms>(
         }
         // A view is the address it views (`lang.md` 2.10).
         Form::View(place, _) => eval(kernel, env, place)?,
+        // The record whose field is at an address is the record the address
+        // of the field names (`lang.md` 2.10).
+        Form::Outer(_, field, _) => {
+            let field = eval(kernel, env, field)?;
+            let field = whnf(kernel, &field)?;
+            match field.kind() {
+                ValueKind::FieldAt(record, _) | ValueKind::ArmAt(record, ..) => record.clone(),
+                _ => return Err(kernel.refuse(at, Why::Malformed)),
+            }
+        }
         Form::Bytes(id) => Value::new(ValueKind::Bytes(id)),
         Form::Frozen(id) => Value::new(ValueKind::FrozenStr(id)),
         Form::ConstantRef(id) => Value::new(ValueKind::ConstantAt(id)),

@@ -255,6 +255,13 @@ pub enum Form {
     /// itself: the parameters are erased, and the layout is the same at every
     /// one (section 5). The access stands erased and is not used.
     View(TermId, TermId),
+    /// The address of the record whose field is at an address, C's
+    /// `container_of` (`lang.md` 2.10): that address, then the address of
+    /// the field, a `Field` or an `Arm` of the record, then a proof that the
+    /// two are equal. The two last stand erased. Its type is a `Pointer` of
+    /// the record, and it is the record's address, by conversion: what runs
+    /// is the first address less the offset of the field.
+    Outer(TermId, TermId, TermId),
     /// The cut by field of that access to a record. It gives the shell of
     /// the record, then, for each field that is not erased, in order, the
     /// access to its cell or the token it is. Of the `Device` of a record
@@ -790,7 +797,7 @@ lus_image::image_struct!(Binder {
     default_found,
     declared
 });
-lus_image::image_enum!(Form { 0 = Cell(a0), 1 = Frame(a0), 2 = End(a0, a1), 3 = Field(a0, a1, a2), 4 = Arm(a0, a1, a2), 5 = View(a0, a1), 6 = Cut(a0), 7 = Mend(a0, a1), 8 = Empty(a0, a1), 9 = Bytes(a0), 10 = Frozen(a0), 11 = ConstantRef(a0), 12 = ConstantFrozen(a0), 13 = ValueRef(a0, a1), 14 = ValueFrozen(a0, a1), 15 = Sized(a0, a1), 16 = Begin(a0, a1, a2) });
+lus_image::image_enum!(Form { 0 = Cell(a0), 1 = Frame(a0), 2 = End(a0, a1), 3 = Field(a0, a1, a2), 4 = Arm(a0, a1, a2), 5 = View(a0, a1), 6 = Cut(a0), 7 = Mend(a0, a1), 8 = Empty(a0, a1), 9 = Bytes(a0), 10 = Frozen(a0), 11 = ConstantRef(a0), 12 = ConstantFrozen(a0), 13 = ValueRef(a0, a1), 14 = ValueFrozen(a0, a1), 15 = Sized(a0, a1), 16 = Begin(a0, a1, a2), 17 = Outer(a0, a1, a2) });
 lus_image::image_enum!(Unfold { 0 = Transparent, 1 = Opaque });
 lus_image::image_enum!(Written { 0 = None, 1 = Ghost, 2 = Once, 3 = Tracked });
 lus_image::image_enum!(PiClass { 0 = Computed, 1 = Zero, 2 = Tracked });
@@ -858,6 +865,7 @@ mod tests {
         assert!(Form::Cut(TermId::new(0)).acts());
         assert!(Form::Begin(TermId::new(0), TermId::new(1), CtorId::new(2)).acts());
         assert!(!Form::Field(TermId::new(0), 1, Name(2)).acts());
+        assert!(!Form::Outer(TermId::new(0), TermId::new(1), TermId::new(2)).acts());
         assert!(!Form::Arm(TermId::new(0), CtorId::new(1), 2).acts());
     }
 

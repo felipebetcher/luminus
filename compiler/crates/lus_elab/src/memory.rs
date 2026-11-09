@@ -833,6 +833,112 @@ pub fn in_frame<'r>(
     made
 }
 
+/// `outer(at, field, is)` of `memory.lus`, C's `container_of` (`lang.md`
+/// 2.10): the form `Outer`. `at` runs; `field` is read where nothing runs
+/// and its normal form is the address of a field of a record, `Field` or
+/// `Arm`, whatever term wrote it; `is`, found by 3.2 where it is left out,
+/// says `at` is that address. It is a `Pointer` of the record, and is the
+/// record's address.
+pub fn outer_call<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    args: lus_syntax::ast::Range<lus_syntax::ast::Arg>,
+    expected: Option<&Value<'r>>,
+    origin: Origin,
+) -> Elab<'r, (TermId, Value<'r>)> {
+    let loc = ctx.loc(origin);
+    let given = ctx.args(args);
+    let named = |ctx: &Ctx<'_, 'r>, name: &str| {
+        given
+            .iter()
+            .find(|arg| arg.name.is_some_and(|one| ctx.text(one.sym) == name))
+            .map(|arg| arg.value)
+    };
+    let (Some(at), Some(field)) = (named(ctx, "at"), named(ctx, "field")) else {
+        return Err(ElabError::of(Diagnostic::new(
+            codes::NO_SUCH_FIELD,
+            loc,
+            "`outer` takes `at`, the address of the field, and `field`, the address of that field of the record: `outer(at = link, field = node.link.pointer)`".to_string(),
+        )));
+    };
+    let (at_term, at_ty) = infer(ctx, at)?;
+    // The field is read where nothing runs, and its normal form names it.
+    let was = ctx.set_erased(ErasedAs::Binding);
+    let field_term = check(ctx, field, &at_ty);
+    ctx.set_position(was);
+    let field_term = field_term?;
+    let field_value = ctx.eval(field_term)?;
+    let normal = ctx.force(&field_value)?;
+    let is_field = matches!(
+        normal,
+        Value::Rigid(Head::Form(form), _)
+            if matches!(*form, FormValue::Field(..) | FormValue::Arm(..))
+    );
+    if !is_field {
+        let names = ctx.names();
+        let shown = ctx.show(&field_value, &names);
+        return Err(ElabError::of(
+            Diagnostic::new(
+                codes::NO_SUCH_FIELD,
+                ctx.expr_loc(field),
+                format!(
+                    "`{shown}` is no address of a field of a record: `outer` gives the record whose field is at `at`, and `field` names that field, as `node.link.pointer`"
+                ),
+            )
+            .with_data("field", Data::str(shown)),
+        ));
+    }
+    let field_term = ctx.quote(&normal)?;
+    let equal = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .type_con(Known::PreludeEqual)
+        .ok_or(ElabError::Core(CoreError::BadId))?;
+    let at_value = ctx.eval(at_term)?;
+    let claim = lus_core::make::type_con_value(
+        ctx.cx(),
+        equal,
+        ctx.cx().region().run(vec![at_ty, at_value, normal]),
+    );
+    let proof = match named(ctx, "is") {
+        Some(is) => {
+            let was = ctx.set_erased(ErasedAs::Binding);
+            let proof = check(ctx, is, &claim);
+            ctx.set_position(was);
+            proof?
+        }
+        None => match ctx.ask(&claim, origin)? {
+            Asked::Proved(proof) => proof,
+            _ => {
+                let names = ctx.names();
+                let shown = ctx.show(&claim, &names);
+                return Err(ElabError::of(
+                    Diagnostic::new(
+                        codes::EQUALITY_HOLE_FAILS,
+                        loc,
+                        format!("`outer` asks `{shown}`, and nothing in scope says so"),
+                    )
+                    .with_data("goal", Data::str(shown)),
+                ));
+            }
+        },
+    };
+    let form = Form::Outer(at_term, field_term, proof);
+    let ty = match form_judged(ctx, form)? {
+        Ok(ty) => ty,
+        Err(_) => return Err(ElabError::Core(CoreError::Malformed)),
+    };
+    let form = ctx.cx_mut().store_mut().add_form(form);
+    let term = ctx.add(Term::Form(form), origin);
+    match expected {
+        Some(expected) => {
+            let term = crate::expr::check_against(ctx, term, &ty, expected, origin)?;
+            Ok((term, *expected))
+        }
+        None => Ok((term, ty)),
+    }
+}
+
 /// `name: T = .C(...)`, where the constructor leaves fields
 /// `.Uninitialized` (`lang.md` 2.10): the local is a cell from the start,
 /// made empty, and the constructor is started in it as a write of the
