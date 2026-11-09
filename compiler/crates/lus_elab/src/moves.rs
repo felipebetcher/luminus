@@ -2266,13 +2266,14 @@ fn as_they_are<'r>(
     };
     let origin = made.at;
     let loc = ctx.loc(origin);
-    // What each cell holds: `None` for `.Uninitialized`.
-    let mut holds: Vec<(&CutPiece, Option<Value>)> = Vec::with_capacity(cells.len());
+    // What each cell holds, `None` for `.Uninitialized`, and the type of the
+    // cell its access states.
+    let mut holds: Vec<(&CutPiece, Option<Value>, Value)> = Vec::with_capacity(cells.len());
     for one in cells {
         let Some(wanted) = arguments_of(ctx, &one.ty, access, 4)? else {
             return Err(ElabError::Core(CoreError::Malformed));
         };
-        let Some(at) = wanted.get(1) else {
+        let (Some(cell_ty), Some(at)) = (wanted.first().copied(), wanted.get(1)) else {
             return Err(ElabError::Core(CoreError::Malformed));
         };
         let Some((_, args)) = token_at(ctx, (Former::Global(access), 4), at)? else {
@@ -2300,12 +2301,12 @@ fn as_they_are<'r>(
         if value.is_none() && !is_uninit(ctx, content)? {
             return Err(made.error());
         }
-        holds.push((one, value));
+        holds.push((one, value, cell_ty));
     }
-    if holds.iter().all(|(_, value)| value.is_none()) && !holds.is_empty() {
+    if holds.iter().all(|(_, value, _)| value.is_none()) && !holds.is_empty() {
         return Ok(Built::Empty);
     }
-    if let Some((one, _)) = holds.iter().find(|(_, value)| value.is_none()) {
+    if let Some((one, ..)) = holds.iter().find(|(_, value, _)| value.is_none()) {
         let field = ctx.text_of(one.name);
         let binder = &made.binder;
         return Err(ElabError::of(
@@ -2322,7 +2323,7 @@ fn as_they_are<'r>(
     // The fields in the program are given, each as its cell holds it. A
     // cell whose type leaves other fields out holds them before the field.
     let mut terms: Vec<(String, TermId, Value)> = Vec::with_capacity(holds.len());
-    for (one, value) in &holds {
+    for (one, value, cell_ty) in &holds {
         let Some(value) = value else {
             continue;
         };
@@ -2331,8 +2332,14 @@ fn as_they_are<'r>(
             left => lus_core::eval::project(ctx.cx(), *value, left, one.name)?,
         };
         let term = ctx.quote(&value)?;
-        let ty = crate::memory::type_of_value(ctx, &value)
-            .ok_or(ElabError::Core(CoreError::Malformed))?;
+        // The type of what the cell holds; where the core cannot read it
+        // off the value, a field of a call that is no term, the type of
+        // the cell of a field that is all of its cell, as its access says.
+        let ty = match crate::memory::type_of_value(ctx, &value) {
+            Some(ty) => ty,
+            None if one.left_out == 0 => *cell_ty,
+            None => return Err(ElabError::Core(CoreError::Malformed)),
+        };
         terms.push((ctx.text_of(one.name), term, ty));
     }
     let entries: Vec<(&str, Entry)> = terms
@@ -5015,11 +5022,32 @@ fn at_its_index<'r>(
         let Some(Step::Cell { base, index }) = written_step(ctx, &current)? else {
             break;
         };
-        let Some(Step::Range {
+        let range = match written_step(ctx, &base)? {
+            Some(range @ Step::Range { .. }) => range,
+            // A range a call gave is a local, and an equation in scope says
+            // which range it is: the cell is the cell of that range, by
+            // congruence along it (`lang.md` 2.10).
+            _ => {
+                let Some((written, range @ Step::Range { .. }, level, flipped)) =
+                    crate::address::equated_by(ctx, &base)?
+                else {
+                    break;
+                };
+                let Some((step, next)) =
+                    cell_of_equated(ctx, &current, (&written, level, flipped), &ref_ty, origin)?
+                else {
+                    break;
+                };
+                proof = Some(join(ctx, proof, (&current, &next), step)?);
+                current = next;
+                range
+            }
+        };
+        let Step::Range {
             base: outer,
             from,
             count,
-        }) = written_step(ctx, &base)?
+        } = range
         else {
             break;
         };
@@ -5075,6 +5103,83 @@ fn at_its_index<'r>(
         crate::tokens::used_by(ctx, term, loc, by);
         bound_token(ctx, text, (cast, cast_ty), origin, &mut *body)
     })
+}
+
+/// The proof that the cell `at_cell(base, k)`, with `base` a local, is
+/// `at_cell(written, k)`, where the equation at `level` says that `base` is
+/// `written` (or, `flipped`, that `written` is `base`): `congruence` along
+/// it of `function (b) { at_cell(b, k) }`. With the second cell. `None`
+/// where `at` is no cell.
+fn cell_of_equated<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    at: &Value<'r>,
+    (written, level, flipped): (&Value<'r>, Lvl, bool),
+    ref_ty: &Value<'r>,
+    origin: Origin,
+) -> Elab<'r, Option<(TermId, Value<'r>)>> {
+    let builtins = *ctx.cx().signature().builtins();
+    let (Some(cong), Some(at_cell), Some(symmetry)) = (
+        builtins.global(Known::PreludeCongruence),
+        builtins.global(Known::MemoryAtCell),
+        builtins.global(Known::PreludeSymmetry),
+    ) else {
+        return Ok(None);
+    };
+    let Some((id, parts)) = call_of(ctx, at)? else {
+        return Ok(None);
+    };
+    let [elem, cells, base, index] = parts.as_slice() else {
+        return Ok(None);
+    };
+    if id != at_cell {
+        return Ok(None);
+    }
+    let base_ty = type_of(ctx, base)?;
+    let base_term = ctx.quote(&base_ty)?;
+    // The equation, base == written.
+    let mut equation = crate::memory::var(ctx, level, origin)?;
+    if flipped {
+        let terms = [base_term, ctx.quote(written)?, ctx.quote(base)?, equation];
+        let head = ctx.add_mention(lus_core::make::Head::Global(symmetry), origin);
+        let range = ctx.cx_mut().store_mut().add_terms(&terms);
+        equation = ctx.add(Term::App(head, range), origin);
+    }
+    // function (b: Pointer(Array(T, n))) { at_cell(T, n, b, k) }
+    let before = ctx.locals_len();
+    let name = ctx.no_name();
+    let bound = ctx.push_bound(None, name, base_ty, Some(lus_term::ids::Mark::Erased));
+    let body = applied(ctx, at_cell, vec![*elem, *cells, Value::var(bound), *index])
+        .and_then(|value| ctx.quote(&value));
+    ctx.truncate_locals(before);
+    let body = body?;
+    let telescope = ctx
+        .cx_mut()
+        .store_mut()
+        .add_telescope(&[lus_term::term::Binder::new(
+            name,
+            base_term,
+            Written::None,
+            false,
+        )]);
+    let family = ctx.add(Term::Lam(telescope, body), origin);
+    let ref_term = ctx.quote(ref_ty)?;
+    let base_value = ctx.quote(base)?;
+    let written_term = ctx.quote(written)?;
+    let step = crate::bundled::cong_call(
+        ctx,
+        cong,
+        [
+            base_term,
+            ref_term,
+            family,
+            base_value,
+            written_term,
+            equation,
+        ],
+        origin,
+    )?;
+    let next = applied(ctx, at_cell, vec![*elem, *cells, *written, *index])?;
+    Ok(Some((step, next)))
 }
 
 /// `Natural` of the prelude.
@@ -6869,7 +6974,17 @@ fn as_bytes<'r>(
                         };
                         crate::tokens::used_by_kept(ctx, given_term, loc, "as_bytes");
                         let text = address_text(ctx, &raw);
-                        bound_token(ctx, &text, cast, origin, &mut *body)
+                        // The two addresses are one: so are their numbers,
+                        // which 3.1 reads (`lang.md` 4.6).
+                        let number = stated(
+                            ctx,
+                            builtins.global(Known::BytesAddressOfValueAtIsAddress),
+                            &[over, raw],
+                            origin,
+                        )?;
+                        with_fact(ctx, number, origin, &mut |ctx| {
+                            bound_token(ctx, &text, cast, origin, &mut *body)
+                        })
                     },
                 )
             })

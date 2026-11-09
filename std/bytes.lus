@@ -1858,6 +1858,14 @@ public address_of_bytes_is_address = function (T: Type = _, at: Pointer(T))
     address_retype(Array(Byte, size(T)), at, byte_array_size_is_at_most_size(T))
 };
 
+// The cell over some bytes is at the address of the bytes: the two
+// addresses have one number. The checker states it where it takes the bytes
+// of such a cell back to the bytes (lang.md 4.6).
+public address_of_value_at_is_address = function (T: Type, raw: Pointer(Array(Byte, size(T))))
+    -> address(at = value_at(T, raw)) == address(at = raw) {
+    address_retype(T, raw, size_is_at_most_byte_array_size(T))
+};
+
 // So they are aligned for its type where the cell is. `placed` of memory.lus
 // gives the fact of the address of an access, and the checker states this one
 // where it goes from a cell to its bytes (lang.md 4.6).
