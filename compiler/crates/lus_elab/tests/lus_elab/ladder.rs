@@ -40,7 +40,7 @@ const LADDER: &[(&str, &str)] = &[
     ),
     (
         "step6_acc",
-        "the laws of natural_product, quotient and remainder, Integer and the laws of integer_product, the orders and the operations, depth, Accessible, every_natural_is_accessible",
+        "the laws of natural_product, quotient and remainder, Integer and the laws of integer_product, the orders and the operations, depth, Accessible, nodes, every_natural_is_accessible",
     ),
     (
         "step7_lex",

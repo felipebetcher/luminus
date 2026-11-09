@@ -422,6 +422,8 @@ roles depth(P positional)
 Accessible erased : function (T: Type, less: function (small: T, big: T) -> ghost Type, x: T) -> Type
 roles Accessible(T implicit, less positional, x positional)
 Accessible = function (T: Type, less: function (small: T, big: T) -> ghost Type, x: T) { Accessible(T, less, x); }
+external nodes erased : function (T: Type, value: T) -> Natural
+roles nodes(T implicit, value positional)
 every_natural_below_is_accessible erased : function (n: Natural, m: Natural, smaller: NaturalLess(m, n)) -> Accessible(Natural, NaturalLess, m)
 roles every_natural_below_is_accessible(n positional, m implicit, smaller positional)
 every_natural_below_is_accessible = function (n: Natural, m: Natural, smaller: NaturalLess(m, n)) { match n as _ return Accessible(Natural, NaturalLess, m) { Zero with (_: ghost Equal(Natural, n, Zero)) => match smaller as _'1 return Accessible(Natural, NaturalLess, m) { }, Successor(n1) with (_: ghost Equal(Natural, n, Successor(n1))) => Accessible(Natural, NaturalLess, m, function (y: Natural, smaller'1: NaturalLess(y, m)) { every_natural_below_is_accessible(n1, y, _); }), }; }

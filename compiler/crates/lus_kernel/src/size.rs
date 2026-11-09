@@ -769,7 +769,7 @@ type Fields = (usize, Vec<Value>, Vec<Value>);
 /// the fields before it, and the place of its constructor. Of a type of
 /// `several` constructors, the value must be one; of a record, each field
 /// is its projection.
-fn fields_of<S: Terms>(
+pub(crate) fn fields_of<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     ty: &Value,
     value: &Value,

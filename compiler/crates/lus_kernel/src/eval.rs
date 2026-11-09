@@ -3078,7 +3078,8 @@ pub(crate) fn whnf_to<S: Terms>(
 /// True when `whnf` could change the head of `value`: a call of a transparent
 /// global with a body, a call of a builtin that a literal rule computes or of
 /// a machine extern that has an equation, a call of `length`, `content_at`
-/// or `contents`, which compute on a list kept as calls, a call of `lane`,
+/// or `contents`, which compute on a list kept as calls, a call of `nodes`,
+/// which computes on a constructor, a call of `lane`,
 /// which computes on what `splat` and `insert` give, or a
 /// transparent `Fix` that is called or is a loop with no binder. Conversion
 /// never calls two such values different without unfolding them.
@@ -3102,6 +3103,8 @@ pub fn reducible<S: Terms>(kernel: &Kernel<'_, S>, value: &Value) -> bool {
                 || (reads_kept(kernel, *id).is_some()
                     && matches!(spine.first(), Some(Elim::App(_))))
                 || (is_lane(kernel, *id) && matches!(spine.first(), Some(Elim::App(_))))
+                || (kernel.signature.builtins().global(Known::PreludeNodes) == Some(*id)
+                    && matches!(spine.first(), Some(Elim::App(_))))
         }
         ValueKind::Fix(id, _, spine) => {
             kernel
@@ -3298,6 +3301,8 @@ fn step_at_head<S: Terms>(
             } else if let Some(computed) = literal_rule(kernel, *id, spine)? {
                 computed
             } else if let Some(computed) = layout_rule(kernel, *id, spine)? {
+                computed
+            } else if let Some(computed) = nodes_rule(kernel, *id, spine, instance)? {
                 computed
             } else if let Some(computed) = repeat_rule(kernel, *id, spine)? {
                 computed
@@ -3612,6 +3617,115 @@ fn layout_rule<S: Terms>(
         Some(computed) => replay(kernel, computed, rest, Origin::CHECKER).map(Some),
         None => Ok(None),
     }
+}
+
+/// A call of `nodes` of the prelude on a constructor or a closed number:
+/// the number of constructors the value is made of (`lang.md` 2.14), with
+/// the rest of the spine run on it. `None` for any other call.
+///
+/// # Cost
+///
+/// That of [`nodes_value`].
+///
+/// # Mirrors
+///
+/// `lus_core::eval::nodes_of`, whose answer this checks again.
+fn nodes_rule<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    id: GlobalId,
+    spine: &[Elim],
+    instance: &Instance,
+) -> Result<Option<Value>, Refusal> {
+    if kernel.signature.builtins().global(Known::PreludeNodes) != Some(id) {
+        return Ok(None);
+    }
+    let Some((Elim::App(args), rest)) = spine.split_first() else {
+        return Ok(None);
+    };
+    let [ty, value] = args.as_slice() else {
+        return Ok(None);
+    };
+    match nodes_value(kernel, (id, instance), ty, value, 0)? {
+        Some(computed) => replay(kernel, computed, rest, Origin::CHECKER).map(Some),
+        None => Ok(None),
+    }
+}
+
+/// `nodes(ty, value)`: one for a constructor and the nodes of each of its
+/// fields at its type, and `n + 1` for a closed number `n`. What is closed
+/// is added in binary, and the rest stays as calls under `natural_sum`.
+/// `None` for a value that is neither.
+///
+/// # Cost
+///
+/// One weak head normal form of the value, and for a constructor of its
+/// type, the types of its fields and the nodes of each: linear in the
+/// constructors the value is made of.
+fn nodes_value<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    (id, instance): (GlobalId, &Instance),
+    ty: &Value,
+    value: &Value,
+    rec: u32,
+) -> Result<Option<Value>, Refusal> {
+    if rec >= lus_term::error::MAX_DEPTH {
+        return Err(kernel.refuse(Origin::CHECKER, Why::Limit));
+    }
+    let forced = whnf(kernel, value)?;
+    match forced.kind() {
+        ValueKind::Nat(number) => {
+            return Ok(Some(Value::new(ValueKind::Nat(number + 1u32))));
+        }
+        ValueKind::Ctor(..) => {}
+        _ => return Ok(None),
+    }
+    let ty = whnf(kernel, ty)?;
+    let Some((_, types, fields)) = crate::size::fields_of(kernel, &ty, &forced, true)? else {
+        return Ok(None);
+    };
+    let mut closed = BigUint::from(1u32);
+    let mut open: Vec<Value> = Vec::new();
+    for (field_ty, field) in types.iter().zip(&fields) {
+        match nodes_value(
+            kernel,
+            (id, instance),
+            field_ty,
+            field,
+            rec.saturating_add(1),
+        )? {
+            Some(found) => match found.kind() {
+                ValueKind::Nat(number) => closed += number,
+                _ => open.push(found),
+            },
+            None => open.push(Value::new(ValueKind::Global(
+                id,
+                few![Elim::App(vec![field_ty.clone(), field.clone()].into())],
+                instance.clone(),
+            ))),
+        }
+    }
+    let Some(add) = kernel.signature.builtins().global(Known::PreludeNaturalSum) else {
+        return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+    };
+    let sum = |left: Value, right: Value| {
+        Value::new(ValueKind::Global(
+            add,
+            few![Elim::App(vec![left, right].into())],
+            None,
+        ))
+    };
+    let mut rest: Option<Value> = None;
+    for part in open.into_iter().rev() {
+        rest = Some(match rest {
+            None => part,
+            Some(after) => sum(part, after),
+        });
+    }
+    let number = Value::new(ValueKind::Nat(closed));
+    Ok(Some(match rest {
+        None => number,
+        Some(rest) => sum(number, rest),
+    }))
 }
 
 /// What a call of `length`, `content_at` or `contents` of the prelude reads
