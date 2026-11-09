@@ -83,9 +83,9 @@ start = tracked function (
     invariant.create(
         P = function (name) { Count(at, count_id, a, b, mark, handle_keeps_state_positive) },
         Left = function (name) { Stake(name, 1) },
-        Kept = (cell: RiseCell(at, count_id, 0, written) = _, publishing_appends_message_to_chain: Published(count_id, a, b, mark, handle_keeps_state_positive, 0)),
         kind = .Atomic,
         fill = function () { },
+        Kept = (cell: RiseCell(at, count_id, 0, written) = _, publishing_appends_message_to_chain: Published(count_id, a, b, mark, handle_keeps_state_positive, 0)),
         level = 1,
         kept = (publishing_appends_message_to_chain = .None(zero = .Reflexivity, token = held)),
     );

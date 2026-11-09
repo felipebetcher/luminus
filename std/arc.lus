@@ -678,10 +678,6 @@ start = tracked function (
     invariant.create(
         P = function (name) { Inside(block, cell_id, count_id, name, value) },
         Left = function (name) { Stake(name, 1) },
-        Kept = (
-            cell: Cell(block.count.pointer, cell_id, count_rule, 1, first),
-            held: At(Seed(block, count_id), view(first)),
-        ),
         kind = .Atomic,
         fill = function (name = own) {
             atomic.at_step(

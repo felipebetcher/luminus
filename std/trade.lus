@@ -42,14 +42,17 @@ public external Trade: function (Give: tracked Type, Get: tracked Type, bound: N
 // where the body ends. It captures erased variables only (lang.md 2.5), so all
 // that it uses of the tokens in scope at the call is in the kept part.
 //
-//   trade.make(Give = ..., Get = ..., Kept = ..., step = function () { });
+//   trade.make(Give = ..., Get = ..., step = function () { });
 //
-// Nothing fixes `Give`, `Get` and `Kept` but the call, so it writes them.
+// Nothing fixes `Give` and `Get` but the call, so it writes them. `Kept` left
+// out is the tuple of the tokens in scope that the body of `step` uses
+// (lang.md 4.9); a call writes it where the kept part is another, such as a
+// range cut around a cell the call keeps.
 public external make: tracked function (
     Give: tracked Type,
     Get: tracked Type,
     bound: Natural = 0,
-    Kept: tracked Type,
+    Kept: tracked Type = _,
     shallow: depth(Kept) < .Successor(bound) = _,
     plain: NoMask(Kept) = _,
     kept: Kept = _,

@@ -621,3 +621,28 @@ fn a_proof_of_a_mend_that_arithmetic_refutes_is_the_error_by_its_field() {
         out.text
     );
 }
+
+/// `trade.make` with `Kept` left out (`lang.md` 4.9): the kept part is the
+/// tuple of the tokens of the scope that the body of `step` uses, here the
+/// access to `a`, and the access to `c` stays with the caller. The lambda
+/// is handed that access as its kept part.
+#[test]
+fn a_kept_part_left_out_is_the_tokens_the_step_uses() {
+    let out = passes(
+        "a_kept_part_left_out_is_the_tokens_the_step_uses",
+        &lus_testkit::program!("a_kept_part_left_out_is_the_tokens_the_step_uses"),
+    );
+    assert!(out.dump.contains("((kept.first"), "{}", out.dump);
+}
+
+/// The same where the caller asks the access to `a` back: the body uses it,
+/// so the kept part took it, and the error says where it went.
+#[test]
+fn a_kept_part_left_out_takes_a_token_the_caller_still_asks() {
+    let out = fails(
+        "a_kept_part_left_out_takes_a_token_the_caller_still_asks",
+        "LUS4018",
+        &lus_testkit::program!("a_kept_part_left_out_takes_a_token_the_caller_still_asks"),
+    );
+    assert!(out.text.contains("went to"), "{}", out.text);
+}

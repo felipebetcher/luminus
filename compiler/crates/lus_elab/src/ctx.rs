@@ -645,6 +645,14 @@ pub enum Ending {
     Stuck,
 }
 
+/// The tokens of the scope below `start` that a body took, by their root
+/// and their steps, in the order it first took them ([`Ctx::collect_kept`]).
+#[derive(Clone)]
+pub struct KeptTaken {
+    pub start: Lvl,
+    pub taken: Vec<(Lvl, Vec<u32>)>,
+}
+
 /// A cast of `lang.md` 3.4 that waits for an unknown to be solved.
 ///
 /// The two types are the same former at arguments that differ, and one of them
@@ -1516,6 +1524,14 @@ pub struct Ctx<'s, 'r> {
     /// starts: a function captures no token, so the search looks at the
     /// locals after these (`lang.md` 2.5).
     body_first: usize,
+    /// The tokens of the scope around a lambda whose kept part is left out
+    /// that its body took, while the checker reads which they are
+    /// (`lang.md` 4.8, [`Ctx::collect_kept`]). Undo leaves it alone: it is
+    /// read past the undo.
+    kept_taken: Option<KeptTaken>,
+    /// Whether the next body to start sees the tokens of the scope around
+    /// it, as the first reading of such a lambda does.
+    sees_outside: bool,
     /// How many locals were in scope where the trace of the `Host` was last
     /// looked for: a token before them was named already, or needs no name
     /// (`lang.md` 4.2).
@@ -1749,6 +1765,8 @@ impl<'s, 'r> Ctx<'s, 'r> {
             body_runs: true,
             body_tracked: false,
             body_first: 0,
+            kept_taken: None,
+            sees_outside: false,
             trace_seen: 0,
             locals_log: Vec::new(),
             in_body: false,
@@ -1898,6 +1916,8 @@ impl<'s, 'r> Ctx<'s, 'r> {
             body_runs: self.body_runs,
             body_tracked: self.body_tracked,
             body_first: self.body_first,
+            kept_taken: None,
+            sees_outside: false,
             trace_seen: self.trace_seen,
             locals_log: Vec::new(),
             in_body: self.in_body,
@@ -3612,7 +3632,11 @@ impl<'s, 'r> Ctx<'s, 'r> {
     pub fn enter_body(&mut self, tracked: bool) -> (bool, usize, bool) {
         let was = (self.body_tracked, self.body_first, self.in_body);
         self.body_tracked = tracked;
-        self.body_first = self.locals.len();
+        // A body read to find what it takes of the scope around it sees
+        // the tokens there; any body inside it does not.
+        if !std::mem::take(&mut self.sees_outside) {
+            self.body_first = self.locals.len();
+        }
         self.in_body = true;
         was
     }
@@ -3647,6 +3671,41 @@ impl<'s, 'r> Ctx<'s, 'r> {
     /// starts. The search looks at the ones after them (`lang.md` 2.5).
     pub fn body_first(&self) -> usize {
         self.body_first
+    }
+
+    /// Starts reading which tokens of the scope below `start` the next body
+    /// takes, and gives what was read before, which [`Ctx::collected_kept`]
+    /// puts back.
+    pub fn collect_kept(&mut self, start: Lvl) -> Option<KeptTaken> {
+        self.sees_outside = true;
+        self.kept_taken.replace(KeptTaken {
+            start,
+            taken: Vec::new(),
+        })
+    }
+
+    /// The tokens read since [`Ctx::collect_kept`], in the order the body
+    /// first took them, with what was read before put back.
+    pub fn collected_kept(&mut self, before: Option<KeptTaken>) -> Vec<(Lvl, Vec<u32>)> {
+        self.sees_outside = false;
+        let read = std::mem::replace(&mut self.kept_taken, before);
+        read.map(|read| read.taken).unwrap_or_default()
+    }
+
+    /// Notes that the body used the token at `root` and the fields
+    /// numbered `steps`, where the tokens a body takes of the scope around it are
+    /// being read.
+    pub fn note_kept_taken(&mut self, root: Lvl, steps: &[u32]) {
+        let Some(read) = self.kept_taken.as_mut() else {
+            return;
+        };
+        if root >= read.start {
+            return;
+        }
+        let one = (root, steps.to_vec());
+        if !read.taken.contains(&one) {
+            read.taken.push(one);
+        }
     }
 
     /// How many locals were in scope where the trace was last looked for,

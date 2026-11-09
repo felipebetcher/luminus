@@ -11314,7 +11314,7 @@ public Runs = function (kind: Kind, thread: ThreadId) -> proposition Type {
 
 public external create: tracked function (
     P: function (name: Name) -> tracked Type, Left: function (name: Name) -> tracked Type,
-    Kept: tracked Type,
+    Kept: tracked Type = _,
     kind: Kind, level: Natural = _, thread: ThreadId = _, bound: Bound = _,
     deep: function (name: Name) -> depth(P(name)) < level = _,
     plain: function (name: Name) -> NoMask(P(name)) = _, above: Below(level, bound) = _,
@@ -11359,8 +11359,8 @@ public external make_permanent: tracked function (name: Name = _, stake: Stake(n
 - The argument for `fill` is a lambda for a tracked function type, and
   captures no token (section 2.5). What it makes the content from is the
   kept part, `kept`, of some type `Kept`, which is found as the kept part of
-  a `Trade` is (section 4.9). A call writes `P`, `Left`, `Kept`, `kind`,
-  `level` and `fill`.
+  a `Trade` is, and which a call may leave out as it does there (section
+  4.9). A call writes `P`, `Left`, `kind`, `level` and `fill`.
 - `create` takes a `Mask` whose bound is above the level, which it gives
   back: the content goes into the part of the world that the mask owns. It
   owes `above`, `Below(level, bound)`, and `deep`, that the level is above
@@ -11946,7 +11946,7 @@ functions:
 public external Trade: function (Give: tracked Type, Get: tracked Type, bound: Natural = 0) -> tracked Type;
 
 public external make: tracked function (Give: tracked Type, Get: tracked Type, bound: Natural = 0,
-                                   Kept: tracked Type, shallow: depth(Kept) < .Successor(bound) = _,
+                                   Kept: tracked Type = _, shallow: depth(Kept) < .Successor(bound) = _,
                                    plain: NoMask(Kept) = _, kept: Kept = _,
                                    step: tracked function (kept: Kept = _, give: Give = _) -> (get: Get = _))
     -> (trade: Trade(Give, Get, bound = bound));
@@ -11963,10 +11963,18 @@ public external use: tracked function (Give: tracked Type = _, Get: tracked Type
   looking at `Kept` (section 3.6). `plain`, `NoMask(Kept)`, says that the
   kept part mentions no `Mask` or `Opened`, decided the same way (section
   4.8). `bound` has the default 0: a call that leaves it out makes a
-  `Trade(Give, Get)`. A call writes `Give`, `Get` and
-  `Kept`, which nothing else fixes, and `step`, a lambda (section 2.5). The
-  kept part is found: where `Kept` is a tuple type, the search builds it
-  field by field (section 4.6).
+  `Trade(Give, Get)`. A call writes `Give` and `Get`, which nothing else
+  fixes, and `step`, a lambda (section 2.5). The kept part is found: where
+  `Kept` is a tuple type, the search builds it field by field (section 4.6).
+- A call may leave `Kept` out. It is then the tuple of the tokens of the
+  scope around the call that the body of the lambda uses, one field for
+  each, in the order the body first uses them, each found by the call. The
+  checker reads the body once to learn which they are, as if it saw that
+  scope, and undoes that reading; the body is then read as any other, under
+  the kept part. So the lambda still captures no token: it is handed them.
+  A call writes `Kept` where the kept part is not what the body would take
+  whole, as a range cut around a cell the call keeps, or where the lambda
+  or the call names its fields.
 - `trade.use` takes the `Trade` and a `Give`, and gives the `Get`. With one
   `Trade` in scope the call writes nothing: the `Trade` is found, it fixes
   `Give`, and the `Give` is found after it.

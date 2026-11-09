@@ -795,9 +795,9 @@ public lend = function (
     trade.make(
         Give = Access(element, item),
         Get = Access(vector, held),
-        Kept = Rest(vector, held, index, in_bounds),
         step = function () { },
         bound = depth(T),
+        Kept = Rest(vector, held, index, in_bounds),
     );
     // `same` is `cell_at`. `piece` is the cell that was left, and `back` the
     // trade just made.

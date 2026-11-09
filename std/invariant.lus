@@ -152,12 +152,13 @@ public Runs = function (kind: Kind, thread: ThreadId) -> proposition Type {
 // `fill` is written at the call, a lambda, and captures no token (lang.md
 // 2.5). What it makes the content from is the kept part, `kept`, of the type
 // `Kept`, which is found among the tokens in scope: a tuple type is answered
-// field by field. A call writes `P`, `Left`, `Kept`, `kind`, `level` and
-// `fill`:
+// field by field. Left out, it is the tuple of the tokens in scope that the
+// body of `fill` uses (lang.md 4.9). A call writes `P`, `Left`, `kind`,
+// `level` and `fill`:
 //
 //   (name = made, handle = shared) = invariant.create(
 //       P = function (name) { ... }, Left = function (name) { Stake(name, 1) },
-//       Kept = ..., kind = .Atomic, level = 1, fill = function () { },
+//       kind = .Atomic, level = 1, fill = function () { },
 //   );
 //
 // The content goes into the part of the world that the mask owns: `create`
@@ -171,7 +172,7 @@ public Runs = function (kind: Kind, thread: ThreadId) -> proposition Type {
 public external create: tracked function (
     P: function (name: Name) -> tracked Type,
     Left: function (name: Name) -> tracked Type,
-    Kept: tracked Type,
+    Kept: tracked Type = _,
     kind: Kind,
     level: Natural = _,
     thread: ThreadId = _,

@@ -1011,9 +1011,9 @@ share_inside = tracked function (
     (name = name, handle = shared, left = whole) = invariant.create(
         P = function (name) { Inside(at, ids) },
         Left = function (name) { Stake(name, 1) },
-        Kept = (inside: Inside(at, ids)),
         kind = .Atomic,
         fill = function (kept = (inside = x)) { (inside = x) },
+        Kept = (inside: Inside(at, ids)),
         level = 1,
         kept = (inside),
     );

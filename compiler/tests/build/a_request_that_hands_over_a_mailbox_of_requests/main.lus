@@ -42,9 +42,9 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     (name = n, handle = fact, left = stake) = invariant.create(
         P = function (name) { At((want: ghost Option(Request), access: Access(box, .Initialized(want))), v) },
         Left = function (name) { Stake(name, 1) },
-        Kept = (kept: At((want: ghost Option(Request), access: Access(box, .Initialized(want))), v)),
         kind = .Atomic,
         fill = function (name = own) { },
+        Kept = (kept: At((want: ghost Option(Request), access: Access(box, .Initialized(want))), v)),
         level = 1,
     );
     handed: Request = .Request(operation = .Hand(box, n, v, stake, fact));
