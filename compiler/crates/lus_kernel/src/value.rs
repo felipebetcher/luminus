@@ -308,7 +308,7 @@ fn kind_parts<'v>(kind: &'v ValueKind, visit: &mut dyn FnMut(Part<'v>)) -> Optio
             spine_parts(spine, visit);
             return Some(*lvl);
         }
-        ValueKind::Global(_, spine, ..) | ValueKind::Decided(_, spine) => spine_parts(spine, visit),
+        ValueKind::Global(_, spine, ..) | ValueKind::Decided(_, spine, _) => spine_parts(spine, visit),
         ValueKind::Sort(..)
         | ValueKind::Nat(_)
         | ValueKind::Integer(..)
@@ -684,7 +684,7 @@ pub enum ValueKind {
     Fix(FixId, Env, Spine),
     /// A decided hole, with the eliminations waiting on it. Its goal is
     /// closed, so it needs no environment.
-    Decided(DecidedId, Spine),
+    Decided(DecidedId, Spine, Env),
     /// The type `Array(T, n)`: the element type and the length, a `Natural`
     /// (`lang.md` 2.10).
     Array(Value, Value),
@@ -1336,6 +1336,21 @@ impl Env {
         self.renaming().map(|renaming| renaming.as_ref())
     }
 
+    /// The environment of no variable that reads levels as this one does:
+    /// what a decided hole read here keeps, so that its goal is read at the
+    /// levels of the instance it was read at (`lang.md` 1.4).
+    ///
+    /// # Cost
+    ///
+    /// Constant: one node shares the renaming.
+    pub fn levels_only(&self) -> Self {
+        match self.renaming() {
+            None => Env(None),
+            Some(_) if self.len() == 0 => self.clone(),
+            Some(renaming) => Env::bare(Some(Rc::clone(renaming))),
+        }
+    }
+
     /// True when this environment reads a mention at levels of its own.
     pub fn is_renamed(&self) -> bool {
         self.renaming().is_some()
@@ -1704,7 +1719,7 @@ impl Dismantle {
         match std::mem::replace(kind, EMPTIED) {
             ValueKind::Var(_, spine)
             | ValueKind::Global(_, spine, ..)
-            | ValueKind::Decided(_, spine) => self.spine(spine),
+            | ValueKind::Decided(_, spine, _) => self.spine(spine),
             ValueKind::Sort(..)
             | ValueKind::Nat(_)
             | ValueKind::Integer(..)
@@ -1799,7 +1814,7 @@ fn holds_parts(kind: &ValueKind) -> bool {
     match kind {
         ValueKind::Var(_, spine)
         | ValueKind::Global(_, spine, ..)
-        | ValueKind::Decided(_, spine) => !spine.is_empty(),
+        | ValueKind::Decided(_, spine, _) => !spine.is_empty(),
         ValueKind::Tuple(args) | ValueKind::TypeCon(_, args, ..) | ValueKind::Ctor(_, args, ..) => {
             !args.is_empty()
         }

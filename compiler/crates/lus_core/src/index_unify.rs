@@ -701,7 +701,7 @@ pub(crate) fn occurs<'r>(
         // was closed over and does not read are no part of the term the
         // program wrote, and a variable that stands only there is solved
         // (`lang.md` 2.6).
-        Value::Rigid(Head::Decided(id), spine) => match decided_goal(cx, id, &spine, next)? {
+        Value::Rigid(Head::Decided(id, env), spine) => match decided_goal(cx, (id, &env), &spine, next)? {
             Some(goal) => occurs(cx, level, depth, &goal, false, next),
             None => in_spine(cx, level, depth, &spine, next),
         },

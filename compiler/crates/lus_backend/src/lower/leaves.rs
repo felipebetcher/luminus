@@ -2250,7 +2250,7 @@ fn stuck<'r>(
         // A cast that does not compute waits on what it does not see.
         Head::Var(_)
         | Head::Fix(..)
-        | Head::Decided(_)
+        | Head::Decided(..)
         | Head::Bound(..)
         | Head::Form(_)
         | Head::Cast(_)

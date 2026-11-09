@@ -115,13 +115,107 @@ pub fn close<'r>(ctx: &mut Ctx<'_, 'r>, block: &Block) -> Elab<'r, ()> {
         .globals
         .iter()
         .any(|&global| signature.builtins().known_of(global).is_some());
-    if !program && !known {
-        minimize(ctx, block)?;
+    let renamed = match !program && !known {
+        true => minimize(ctx, block)?,
+        false => std::collections::BTreeMap::new(),
+    };
+    // The marks the block wrote read their instances at the levels its terms
+    // name now: each level of an instance resolved, then named anew.
+    {
+        let (cx, levels) = ctx.core_mut();
+        levels.rename_marks(cx, block.window.levels, &renamed)?;
     }
     let context = match program {
         true => program_context(ctx, block)?,
         false => read_block(ctx, block, first)?,
     };
+    if std::env::var_os("LUS_LEVEL_TRACE").is_some() {
+        let signature = ctx.cx().signature();
+        let store = ctx.cx().store();
+        let mut owned = std::collections::BTreeMap::new();
+        for index in 0..signature.context_count() {
+            let id = lus_term::ids::ContextId::new(index);
+            if let Some(other) = signature.context(id) {
+                for &level in other.levels.iter().chain(&other.inner) {
+                    owned.insert(level, index);
+                }
+            }
+        }
+        let mut roots = Vec::new();
+        for &global in &block.globals {
+            if let Some(decl) = signature.global(global) {
+                roots.push(decl.ty);
+                roots.extend(decl.body());
+            }
+        }
+        for &(former, _) in &block.formers {
+            let (outer, fields) = lus_core::instance::former_parts(store, signature, former)?;
+            roots.extend(outer);
+            roots.extend(fields);
+        }
+        let (named, held) = lus_core::instance::levels_of(store, signature, &roots, Skip::Nothing)?;
+        let foreign: Vec<(u32, u32)> = named
+            .iter()
+            .chain(&held)
+            .filter_map(|level| owned.get(level).map(|owner| (level.index(), *owner)))
+            .collect();
+        if !foreign.is_empty() {
+            eprintln!("LUSFOREIGNTERM {} {:?}", first.index(), foreign);
+        }
+        let mine: BTreeSet<GlobalId> = block.globals.iter().copied().collect();
+        let mut seen = BTreeSet::new();
+        let mut todo = roots.clone();
+        let mut empty = Vec::new();
+        while let Some(id) = todo.pop() {
+            if !seen.insert(id) {
+                continue;
+            }
+            let Some(node) = store.term(id) else { continue };
+            let owner = match node {
+                Term::Global(global, range) if range.is_empty() => Some(global),
+                Term::TypeCon(former, range) if range.is_empty() => signature.former_global(former),
+                Term::Ctor(ctor, range) if range.is_empty() => signature
+                    .ctor(ctor)
+                    .and_then(|data| signature.former_global(data.type_con)),
+                _ => None,
+            };
+            if let Some(owner) = owner
+                && !mine.contains(&owner)
+                && signature.level_context(owner).is_some_and(|c| !c.levels.is_empty())
+            {
+                empty.push((owner.index(), id.index()));
+            }
+            if let Term::Decided(decided) = node
+                && let Some(data) = store.decided(decided)
+            {
+                todo.push(data.goal);
+            }
+            let _ = lus_term::children::each_child(store, signature, node, &mut |child| {
+                todo.push(child.term)
+            });
+        }
+        if !empty.is_empty() {
+            eprintln!("LUSEMPTYTERM {} {:?}", first.index(), empty);
+        }
+        let edges: Vec<(u32, u32, u32)> = context
+            .edges
+            .iter()
+            .chain(&context.within)
+            .flat_map(|&(a, b, _)| [a, b])
+            .filter_map(|level| owned.get(&level).map(|owner| (level.index(), *owner, 0)))
+            .collect();
+        if !edges.is_empty() {
+            eprintln!("LUSFOREIGNEDGE {} {:?}", first.index(), edges);
+        }
+    }
+    if std::env::var_os("LUS_LEVEL_TRACE").is_some() {
+        lus_core::level::DEBUG_OWNED.with(|owned| {
+            owned
+                .borrow_mut()
+                .0
+                .extend(context.levels.iter().chain(&context.inner).copied())
+        });
+    }
     let signature = ctx.cx_mut().signature_mut();
     let context = signature.add_context(context);
     for &global in &block.globals {
@@ -307,7 +401,10 @@ fn program_context<'r>(
 /// One walk of the block's terms for their levels, one
 /// [`lus_core::level::LevelGraph::read_through`] of its constraints, then,
 /// where a level is named anew, one walk of each term to rename it.
-fn minimize<'r>(ctx: &mut Ctx<'_, 'r>, block: &Block) -> Elab<'r, ()> {
+fn minimize<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    block: &Block,
+) -> Elab<'r, std::collections::BTreeMap<LevelId, LevelId>> {
     let (store, signature) = (ctx.cx().store(), ctx.cx().signature());
     let mut roots: Vec<TermId> = Vec::new();
     let mut types: Vec<TermId> = Vec::new();
@@ -342,7 +439,7 @@ fn minimize<'r>(ctx: &mut Ctx<'_, 'r>, block: &Block) -> Elab<'r, ()> {
         .unwrap_or(Origin::CHECKER);
     let renamed = least_levels(ctx, block.window, (&named, &typed, &binders, &read), origin)?;
     if renamed.is_empty() {
-        return Ok(());
+        return Ok(renamed);
     }
     for &global in &block.globals {
         rename_statement(ctx, global, &renamed)?;
@@ -350,7 +447,7 @@ fn minimize<'r>(ctx: &mut Ctx<'_, 'r>, block: &Block) -> Elab<'r, ()> {
     for &(former, _) in &block.formers {
         rename_former(ctx, former, &renamed)?;
     }
-    Ok(())
+    Ok(renamed)
 }
 
 /// `telescope` with each level of `renamed` renamed in the type of each of
@@ -586,7 +683,18 @@ fn freeze<'r>(ctx: &mut Ctx<'_, 'r>, block: &Block) -> Elab<'r, ()> {
     let mut renamed = std::collections::BTreeMap::new();
     for name in names {
         let (cx, levels) = ctx.core_mut();
-        renamed.insert(name, levels.resolve(cx, name)?);
+        let to = levels.resolve(cx, name)?;
+        if to.is_named() && std::env::var_os("LUS_LEVEL_TRACE").is_some() {
+            eprintln!(
+                "LUSUNRESOLVED {:?} {} -> {} inner={:?} written={:?}",
+                block.globals.first().map(|g| g.index()),
+                name.index(),
+                to.index(),
+                cx.inner_parts(name).map(|(a, b)| (a.index(), b.index())),
+                cx.instance_parts(name).map(|(_, a, b)| (a, b)),
+            );
+        }
+        renamed.insert(name, to);
     }
     for &global in globals {
         rename_statement(ctx, global, &renamed)?;
@@ -718,6 +826,26 @@ fn read_global<'r>(
             .copied()
             .filter(|&level| made(level) && !typed.contains(&level)),
     );
+    if std::env::var_os("LUS_LEVEL_TRACE").is_some() {
+        let bad = |set: &BTreeSet<LevelId>| {
+            set.iter()
+                .filter(|level| level.is_named())
+                .map(|level| level.index())
+                .collect::<Vec<_>>()
+        };
+        let (store, signature) = (ctx.cx().store(), ctx.cx().signature());
+        let body_levels = lus_core::instance::levels_of(store, signature, body, Skip::Nothing)?.0;
+        let typed_levels =
+            lus_core::instance::levels_of(store, signature, typed_roots, Skip::Nothing)?.0;
+        eprintln!(
+            "LUSPLACE {} typed={:?} body={:?} held={:?} aliased={:?}",
+            global.index(),
+            bad(&typed_levels),
+            bad(&body_levels),
+            bad(&held),
+            bad(&aliased)
+        );
+    }
     let typed: BTreeSet<LevelId> = typed.difference(&inner).copied().collect();
     let mark = match inner.is_empty() {
         true => None,

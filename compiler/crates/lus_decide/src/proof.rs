@@ -551,7 +551,7 @@ impl Bare {
             {
                 Some(Bare::Global(*id))
             }
-            Value::Rigid(Head::Decided(_), _) => Some(Bare::Decided),
+            Value::Rigid(Head::Decided(..), _) => Some(Bare::Decided),
             Value::Rigid(Head::Form(form), _) if !matches!(**form, FormValue::Sized(..)) => {
                 Some(Bare::Form)
             }
@@ -967,7 +967,7 @@ fn split<'r>(region: &'r Region, forced: &Value<'r>) -> (Value<'r>, HeadKind, Ve
         // A decided hole is one leaf with what it is applied to: two of them
         // are the same when their goals are, and the arguments of each are the
         // scope it was decided under, which says nothing (`lang.md` 3.1).
-        Value::Rigid(Head::Decided(_), _) => (*forced, HeadKind::Opaque, Vec::new()),
+        Value::Rigid(Head::Decided(..), _) => (*forced, HeadKind::Opaque, Vec::new()),
         Value::Rigid(head, spine) => {
             let mut trailing = 0;
             for elim in spine.iter().rev() {

@@ -227,6 +227,15 @@ pub struct LevelGraph {
     within_index: BTreeMap<lus_term::ids::GlobalId, std::rc::Rc<WithinIndex>>,
 }
 
+thread_local! {
+    /// DEBUG: the first level of the statement being checked.
+    pub static DEBUG_STATEMENT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// DEBUG: the levels of the contexts closed so far, and the statements
+    /// already reported.
+    pub static DEBUG_OWNED: std::cell::RefCell<(std::collections::BTreeSet<LevelId>, std::collections::BTreeSet<u32>)> =
+        std::cell::RefCell::new(Default::default());
+}
+
 /// The constraints between the own and the inner levels of a definition, by
 /// level.
 type WithinIndex = BTreeMap<LevelId, Vec<(LevelId, u32, bool)>>;
@@ -605,6 +614,42 @@ impl LevelGraph {
         found
     }
 
+    /// Reads the instances the marks from the level `first` on stand for at
+    /// the levels the terms of their statement name once it ended: each
+    /// level resolved, then as `renamed` names it anew (`lang.md` 1.4). An
+    /// inner level read at one of them later reads its instance so.
+    ///
+    /// # Cost
+    ///
+    /// One [`LevelGraph::resolve`] and one lookup for each level of each
+    /// mark noted from `first` on.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::generalize::close`.
+    pub fn rename_marks(
+        &mut self,
+        cx: &crate::eval::Cx<'_>,
+        first: u32,
+        renamed: &BTreeMap<LevelId, LevelId>,
+    ) -> Result<(), CoreError> {
+        let marks: Vec<LevelId> = self.marks_from(first);
+        for mark in marks {
+            let Some(marked) = self.marks.get(&mark).cloned() else {
+                continue;
+            };
+            let mut levels = Vec::with_capacity(marked.levels.len());
+            for level in marked.levels {
+                let level = self.resolve(cx, level)?;
+                levels.push(*renamed.get(&level).unwrap_or(&level));
+            }
+            if let Some(slot) = self.marks.get_mut(&mark) {
+                slot.levels = levels;
+            }
+        }
+        Ok(())
+    }
+
     /// The marks the run wrote from the level `first` on.
     pub fn marks_from(&self, first: u32) -> Vec<LevelId> {
         self.marks
@@ -916,6 +961,7 @@ impl LevelGraph {
     /// `lus_elab::top::attempts_short`.
     pub fn begin_statement(&mut self) {
         self.statement = self.level_count();
+        DEBUG_STATEMENT.with(|at| at.set(self.statement));
     }
 
     /// The lowest level (`lang.md` 1.4): every level is at least it. It is
@@ -1176,6 +1222,25 @@ impl LevelGraph {
         if !self.holds(a) || !self.holds(b) {
             return Err(CoreError::BadId);
         }
+        DEBUG_OWNED.with(|owned| {
+            let owned = owned.borrow();
+            if owned.0.is_empty() {
+                return;
+            }
+            let start = self.statement;
+            let foreign = |x: LevelId, y: LevelId| owned.0.contains(&x) && y.index() >= start;
+            if (foreign(a, b) || foreign(b, a)) && !owned.1.contains(&start) {
+                eprintln!(
+                    "LUSCHECKERFOREIGN {} {} {} {}",
+                    start,
+                    a.index(),
+                    b.index(),
+                    std::backtrace::Backtrace::force_capture()
+                );
+                drop(owned);
+                DEBUG_OWNED.with(|owned| owned.borrow_mut().1.insert(start));
+            }
+        });
         let place = count(self.edges.len());
         self.edges.push(LevelEdge {
             from: a,
@@ -1344,7 +1409,21 @@ fn read_at(
             let at = read_at(cx, scheme, own, mark, at, rec.saturating_add(1))?;
             Ok(cx.inner_level(body, at))
         }
-        None => Ok(level),
+        None => {
+            DEBUG_OWNED.with(|owned| {
+                if owned.borrow().0.contains(&level) {
+                    eprintln!(
+                        "LUSREADAT level={} mark={} own={:?} levels={:?} inner={:?}",
+                        level.index(),
+                        mark.index(),
+                        own.iter().map(|l| l.index()).collect::<Vec<_>>(),
+                        scheme.levels.iter().map(|l| l.index()).collect::<Vec<_>>(),
+                        scheme.inner.iter().map(|l| l.index()).collect::<Vec<_>>()
+                    );
+                }
+            });
+            Ok(level)
+        }
     }
 }
 

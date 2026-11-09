@@ -911,6 +911,13 @@ fn kernel(
             answer
         }
     };
+    if std::env::var_os("LUS_LEVEL_COUNT").is_some() {
+        let global_name = build::qualified_names(session, run);
+        for index in 0..run.ctx().cx().signature().global_count() {
+            let id = lus_term::ids::GlobalId::new(index);
+            eprintln!("LUSNAME {} {}", index, global_name(id));
+        }
+    }
     match answer {
         Ok(()) => Vec::new(),
         Err(refusals) => {

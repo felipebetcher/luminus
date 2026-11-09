@@ -370,7 +370,7 @@ fn children_of(value: &Value, envs: &mut BTreeSet<usize>, out: &mut Vec<Value>) 
     match value.kind() {
         ValueKind::Var(_, elims)
         | ValueKind::Global(_, elims, ..)
-        | ValueKind::Decided(_, elims) => {
+        | ValueKind::Decided(_, elims, _) => {
             spine(elims, envs, out);
         }
         ValueKind::Fix(_, env, elims) => {
@@ -475,7 +475,7 @@ fn waits(value: &Value) -> bool {
         ValueKind::Var(_, spine)
         | ValueKind::Global(_, spine, ..)
         | ValueKind::Fix(_, _, spine)
-        | ValueKind::Decided(_, spine) => !spine.is_empty(),
+        | ValueKind::Decided(_, spine, _) => !spine.is_empty(),
         _ => false,
     }
 }

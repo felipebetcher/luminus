@@ -124,11 +124,50 @@ fn under(
 enum Of {
     /// A `Type` at this level: the variable is a type at it.
     Sort(LevelId),
-    /// A type of this former: the variable is a value of it.
-    Former(TypeConId),
+    /// A type of this former, at the levels of the mention that names it:
+    /// the variable is a value of it.
+    Former(TypeConId, Reading),
     /// A function whose result is a `Type` at this level: the variable
     /// applied is a type at it.
     Family(LevelId),
+}
+
+/// How a mention reads the levels of its declaration (`lang.md` 1.4): each
+/// level of its context at the level of its instance, and each inner level
+/// at the inner level its mark names.
+#[derive(Clone, Default)]
+struct Reading {
+    own: BTreeMap<LevelId, LevelId>,
+    inner: Option<(Vec<LevelId>, LevelId)>,
+}
+
+impl Reading {
+    /// The reading of a mention of a declaration of context `scheme` at the
+    /// levels `levels`, one for each level of the context.
+    fn of(scheme: Option<&lus_term::level::LevelContext>, levels: &[LevelId]) -> Reading {
+        let Some(scheme) = scheme.filter(|scheme| !scheme.levels.is_empty()) else {
+            return Reading::default();
+        };
+        let own = crate::instance::written_mention(scheme, levels);
+        let inner = scheme
+            .mark
+            .and_then(|mark| own.get(&mark).copied())
+            .map(|mark| (scheme.inner.clone(), mark));
+        Reading { own, inner }
+    }
+
+    /// The level `level` of the declaration stands at in the mention.
+    fn level(&self, cx: &crate::eval::Cx<'_>, level: LevelId) -> LevelId {
+        if let Some(&to) = self.own.get(&level) {
+            return to;
+        }
+        match &self.inner {
+            Some((inner, mark)) if inner.binary_search(&level).is_ok() => {
+                cx.inner_level(level, *mark)
+            }
+            _ => level,
+        }
+    }
 }
 
 impl<'r> Walk<'_, 'r> {
@@ -245,19 +284,37 @@ impl<'r> Walk<'_, 'r> {
                 let of = match store.term(base) {
                     Some(Term::Var(ix)) => self.of_var(ix)?,
                     // A global's type is closed, and a former it names is
-                    // read through the global that names it.
+                    // read through the global that names it, at the levels of
+                    // the mention.
                     Some(Term::Global(id, ..)) => {
+                        let reading = self.mention(base)?;
                         let decl = self.cx.signature().global(id).ok_or(CoreError::BadId)?;
-                        let ty = crate::eval::eval(self.cx, &crate::value::Env::empty(), decl.ty)?;
+                        let env = match self.cx.signature().level_context(id) {
+                            Some(scheme) if !reading.own.is_empty() => {
+                                let to: Vec<LevelId> =
+                                    scheme.levels.iter().map(|&l| reading.level(self.cx, l)).collect();
+                                crate::value::Env::at_levels(
+                                    self.cx.region(),
+                                    &scheme.levels,
+                                    self.cx.region().run_of(&to),
+                                    &scheme.inner,
+                                    scheme.mark,
+                                )
+                            }
+                            _ => crate::value::Env::empty(),
+                        };
+                        let ty = crate::eval::eval(self.cx, &env, decl.ty)?;
                         match crate::eval::force(self.cx, ty)? {
-                            Value::TypeCon(id, ..) => Some(Of::Former(id)),
+                            Value::TypeCon(id, _, levels) => Some(self.former_at(id, levels)),
                             _ => None,
                         }
                     }
                     _ => None,
                 };
                 match of {
-                    Some(Of::Former(id)) => self.field_level(id, field)?,
+                    Some(Of::Former(id, reading)) => self
+                        .field_level(id, field)?
+                        .map(|level| reading.level(self.cx, level)),
                     _ => None,
                 }
             }
@@ -276,12 +333,12 @@ impl<'r> Walk<'_, 'r> {
             }
             Term::TypeCon(id, ..) => {
                 let renamed = self.mention(ty)?;
-                Some(renamed_level(&renamed, self.former_level(id)?))
+                Some(renamed.level(self.cx, self.former_level(id)?))
             }
             Term::Global(id, ..) => {
                 let renamed = self.mention(ty)?;
                 self.result_level(id, 0)?
-                    .map(|level| renamed_level(&renamed, level))
+                    .map(|level| renamed.level(self.cx, level))
             }
             // A variable that is a function into `Type`, applied, is a type
             // at the level of that `Type`.
@@ -297,11 +354,11 @@ impl<'r> Walk<'_, 'r> {
                 self.arguments(head, &args, &renamed, origin, next)?;
                 match store.term(head) {
                     Some(Term::TypeCon(id, ..)) => {
-                        Some(renamed_level(&renamed, self.former_level(id)?))
+                        Some(renamed.level(self.cx, self.former_level(id)?))
                     }
                     Some(Term::Global(id, ..)) => self
                         .result_level(id, args.len())?
-                        .map(|level| renamed_level(&renamed, level)),
+                        .map(|level| renamed.level(self.cx, level)),
                     _ => None,
                 }
             }
@@ -367,7 +424,7 @@ impl<'r> Walk<'_, 'r> {
         &mut self,
         head: TermId,
         args: &[TermId],
-        renamed: &BTreeMap<LevelId, LevelId>,
+        renamed: &Reading,
         origin: Origin,
         rec: u32,
     ) -> Result<(), CoreError> {
@@ -401,7 +458,7 @@ impl<'r> Walk<'_, 'r> {
         };
         for (binder, &arg) in binders.iter().zip(args) {
             let declared = match store.term(binder.ty) {
-                Some(Term::Sort(level, _)) => Some(renamed_level(renamed, level)),
+                Some(Term::Sort(level, _)) => Some(renamed.level(self.cx, level)),
                 _ => None,
             };
             let found = self.level(arg, origin, rec)?;
@@ -419,34 +476,50 @@ impl<'r> Walk<'_, 'r> {
     /// reads the terms of a block before its context is read, so a mention
     /// of a declaration with a context is of another block; one that writes
     /// no instance stands at a new one.
-    fn mention(&mut self, head: TermId) -> Result<BTreeMap<LevelId, LevelId>, CoreError> {
+    fn mention(&mut self, head: TermId) -> Result<Reading, CoreError> {
         let signature = self.cx.signature();
         let store = self.cx.store();
-        let (scheme, instance) = match store.term(head) {
-            Some(Term::TypeCon(id, instance)) => (signature.former_context(id), instance),
+        let (scheme, instance, owner) = match store.term(head) {
+            Some(Term::TypeCon(id, instance)) => {
+                (signature.former_context(id), instance, signature.former_global(id))
+            }
             Some(Term::Ctor(id, instance)) => {
                 let former = signature.ctor(id).ok_or(CoreError::BadId)?.type_con;
-                (signature.former_context(former), instance)
+                let owner = signature.former_global(former);
+                (signature.former_context(former), instance, owner)
             }
-            Some(Term::Global(id, instance)) => (signature.level_context(id), instance),
-            _ => return Ok(BTreeMap::new()),
+            Some(Term::Global(id, instance)) => (signature.level_context(id), instance, Some(id)),
+            _ => return Ok(Reading::default()),
         };
         let Some(scheme) = scheme.filter(|scheme| !scheme.levels.is_empty()) else {
-            return Ok(BTreeMap::new());
+            return Ok(Reading::default());
         };
         // A mention of another block that writes no instance stands at a
         // new instance at each reading, as the kernel reads it.
-        if instance.is_empty() {
-            return crate::instance::mention(self.levels, scheme, None, Origin::CHECKER);
-        }
-        let mut written = Vec::with_capacity(instance.len() as usize);
-        for &sort in store.terms(instance) {
-            match store.term(sort) {
-                Some(Term::Sort(level, _)) => written.push(level),
-                _ => return Err(CoreError::Malformed),
+        let written: Vec<LevelId> = match instance.is_empty() {
+            true => {
+                let fresh = crate::instance::mention(self.levels, scheme, owner, Origin::CHECKER)?;
+                scheme.levels.iter().map(|level| fresh.get(level).copied().unwrap_or(*level)).collect()
             }
-        }
-        Ok(crate::instance::written_mention(scheme, &written))
+            false => {
+                let mut written = Vec::with_capacity(instance.len() as usize);
+                for &sort in store.terms(instance) {
+                    match store.term(sort) {
+                        Some(Term::Sort(level, _)) => written.push(level),
+                        _ => return Err(CoreError::Malformed),
+                    }
+                }
+                written
+            }
+        };
+        let scheme = scheme.clone();
+        Ok(Reading::of(Some(&scheme), &written))
+    }
+
+    /// What a value of the former `id` at the levels `levels` is read at.
+    fn former_at(&self, id: TypeConId, levels: crate::value::Levels<'_>) -> Of {
+        let scheme = self.cx.signature().former_context(id);
+        Of::Former(id, Reading::of(scheme, levels.as_slice()))
     }
 
     /// What the walk knows of the type of the variable `ix`: from its
@@ -472,7 +545,7 @@ impl<'r> Walk<'_, 'r> {
         };
         Ok(match crate::eval::force(self.cx, ty)? {
             Value::Sort(level, _) => Some(Of::Sort(level)),
-            Value::TypeCon(id, ..) => Some(Of::Former(id)),
+            Value::TypeCon(id, _, levels) => Some(self.former_at(id, levels)),
             _ => None,
         })
     }
@@ -486,7 +559,18 @@ impl<'r> Walk<'_, 'r> {
         };
         match (store.term(ty), store.term(head)) {
             (Some(Term::Sort(level, _)), _) => Some(Of::Sort(level)),
-            (_, Some(Term::TypeCon(id, ..))) => Some(Of::Former(id)),
+            (_, Some(Term::TypeCon(id, instance))) => {
+                let written: Vec<LevelId> = store
+                    .terms(instance)
+                    .iter()
+                    .filter_map(|&sort| match store.term(sort) {
+                        Some(Term::Sort(level, _)) => Some(level),
+                        _ => None,
+                    })
+                    .collect();
+                let scheme = self.cx.signature().former_context(id);
+                Some(Of::Former(id, Reading::of(scheme, &written)))
+            }
             (Some(Term::Pi(_, result, _)), _) => {
                 let mut at = result;
                 while let Some(Term::Pi(_, inner, _)) = store.term(at) {
@@ -550,7 +634,4 @@ impl<'r> Walk<'_, 'r> {
     }
 }
 
-/// `level` as a mention renamed it, or as it is where the mention kept it.
-fn renamed_level(renamed: &BTreeMap<LevelId, LevelId>, level: LevelId) -> LevelId {
-    *renamed.get(&level).unwrap_or(&level)
-}
+

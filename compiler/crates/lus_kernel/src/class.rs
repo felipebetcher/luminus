@@ -1326,7 +1326,7 @@ impl<S: Terms> Walk<'_, '_, S> {
             // A hole standing as a type: stuck, and what is not known counts
             // as `linear` (`lang.md` 1.3, rule 2). A `match` that waits on it has
             // the class its branches share.
-            ValueKind::Decided(_, spine) => match spine.split_last() {
+            ValueKind::Decided(_, spine, _) => match spine.split_last() {
                 Some((Elim::Match(id, env), _)) => self.stuck_match(cx, None, *id, env),
                 _ => Ok(Class4::Unknown),
             },
@@ -1578,7 +1578,7 @@ impl<S: Terms> Walk<'_, '_, S> {
         }
         let normal = whnf(self.kernel, ty)?;
         let waits = match normal.kind() {
-            ValueKind::Var(_, spine) | ValueKind::Decided(_, spine) => {
+            ValueKind::Var(_, spine) | ValueKind::Decided(_, spine, _) => {
                 spine.iter().any(|elim| matches!(elim, Elim::Match(..)))
             }
             ValueKind::Global(head, spine, ..) => {

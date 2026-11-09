@@ -589,10 +589,10 @@ impl<S: Terms> Walker<'_, '_, S> {
                     || self.occurs_term(env, count.saturating_add(1), data.body)?
                     || self.occurs_spine(spine)?)
             }
-            ValueKind::Decided(id, spine) => {
+            ValueKind::Decided(id, spine, at) => {
                 let malformed = self.kernel.refuse(Origin::CHECKER, Why::Malformed);
                 let goal = store.decided(*id).ok_or(malformed)?.goal;
-                Ok(self.occurs_term(&Env::new(), 0, goal)? || self.occurs_spine(spine)?)
+                Ok(self.occurs_term(at, 0, goal)? || self.occurs_spine(spine)?)
             }
             ValueKind::Array(..)
             | ValueKind::Frame(_)
@@ -1386,7 +1386,7 @@ fn split_match(value: &Value) -> Option<(Value, MatchId, Env)> {
         ValueKind::Var(_, spine)
         | ValueKind::Global(_, spine, ..)
         | ValueKind::Fix(_, _, spine)
-        | ValueKind::Decided(_, spine) => spine,
+        | ValueKind::Decided(_, spine, _) => spine,
         _ => return None,
     };
     let (Elim::Match(id, env), before) = spine.split_last()? else {
@@ -1399,7 +1399,7 @@ fn split_match(value: &Value) -> Option<(Value, MatchId, Env)> {
             ValueKind::Global(*global, before, instance.clone())
         }
         ValueKind::Fix(fix, made, _) => ValueKind::Fix(*fix, made.clone(), before),
-        ValueKind::Decided(decided, _) => ValueKind::Decided(*decided, before),
+        ValueKind::Decided(decided, _, at) => ValueKind::Decided(*decided, before, at.clone()),
         _ => return None,
     };
     Some((Value::new(kind), *id, env.clone()))

@@ -321,6 +321,14 @@ impl TermStore {
     ///
     /// `lus_elab::ctx::Ctx::add`.
     pub fn add(&mut self, term: Term, origin: Origin) -> TermId {
+        if let Term::Global(_, range) | Term::TypeCon(_, range) | Term::Ctor(_, range) = term
+            && let Some(wanted) = debug_wanted()
+            && self.terms(range).iter().any(|&sort| {
+                matches!(self.term(sort), Some(Term::Sort(level, _)) if level.index() == wanted)
+            })
+        {
+            debug_count_trace();
+        }
         if let Some((kind, at)) = leaf_slot(term, origin) {
             if let Some(&Some(id)) = self.leaves[kind].get(at) {
                 return id;
@@ -2604,4 +2612,32 @@ mod tests {
         assert_eq!(store.str_bytes(first), Some(&b"hello"[..]));
         assert_eq!(store.str_bytes(other), Some(&b"bye"[..]));
     }
+}
+
+/// DEBUG: the level `LUS_TRACE_TERM_LEVEL` names.
+fn debug_wanted() -> Option<u32> {
+    thread_local! {
+        static WANTED: std::cell::Cell<Option<Option<u32>>> = const { std::cell::Cell::new(None) };
+    }
+    WANTED.with(|wanted| {
+        if let Some(known) = wanted.get() {
+            return known;
+        }
+        let known = std::env::var("LUS_TRACE_TERM_LEVEL").ok().and_then(|t| t.parse().ok());
+        wanted.set(Some(known));
+        known
+    })
+}
+
+/// DEBUG: a backtrace, the first few times.
+fn debug_count_trace() {
+    thread_local! {
+        static COUNT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    }
+    COUNT.with(|count| {
+        if count.get() < 40 {
+            count.set(count.get() + 1);
+            eprintln!("LUSTERMTRACE {}", std::backtrace::Backtrace::force_capture());
+        }
+    });
 }

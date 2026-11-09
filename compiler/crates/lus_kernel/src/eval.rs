@@ -130,9 +130,10 @@ pub struct Cache {
     /// then refuses with `Why::Limit`, since a closure could share a variable
     /// with another.
     exhausted: bool,
-    /// The equalities of levels that the conversion running has found. They
-    /// reach the level graph only when the conversion says yes.
-    pub(crate) levels: Vec<(Level, Level)>,
+    /// The equalities of levels that the conversion running has found, and
+    /// the pairs of marks it found to mark one term. They reach the level
+    /// graph only when the conversion says yes.
+    pub(crate) levels: Vec<(Level, Level, Gathered)>,
     /// How many conversions are running, one inside the other.
     pub(crate) conv_nesting: u32,
     /// The definitional height of each global asked so far: 0 for one that
@@ -746,7 +747,7 @@ fn eval_term<S: Terms>(
         // (`lang.md` 2.11).
         Term::Integer(ty, bits) => integers::literal_value(ty, bits),
         Term::Str(id) => Value::new(ValueKind::Str(id)),
-        Term::Decided(id) => Value::new(ValueKind::Decided(id, Few::new())),
+        Term::Decided(id) => Value::new(ValueKind::Decided(id, Few::new(), env.levels_only())),
     };
     Ok(value)
 }
@@ -938,7 +939,7 @@ fn push_all<S: Terms>(kernel: &Kernel<'_, S>, value: &Value, rest: &[Elim]) -> O
             }
             ValueKind::Fix(*id, env.clone(), grow(spine))
         }
-        ValueKind::Decided(id, spine) => ValueKind::Decided(*id, grow(spine)),
+        ValueKind::Decided(id, spine, at) => ValueKind::Decided(*id, grow(spine), at.clone()),
         ValueKind::Cast(cast) => ValueKind::cast(
             cast.from.clone(),
             cast.to.clone(),
@@ -959,7 +960,7 @@ fn spine_len(value: &Value) -> usize {
         ValueKind::Var(_, spine)
         | ValueKind::Global(_, spine, ..)
         | ValueKind::Fix(_, _, spine)
-        | ValueKind::Decided(_, spine) => spine.len(),
+        | ValueKind::Decided(_, spine, _) => spine.len(),
         ValueKind::Proof(proof) => proof.spine.len(),
         ValueKind::Cast(cast) => cast.spine.len(),
         _ => 0,
@@ -981,7 +982,7 @@ fn push_elim(value: &Value, elim: Elim) -> Option<Value> {
             ValueKind::Global(*id, grow(spine), instance.clone())
         }
         ValueKind::Fix(id, env, spine) => ValueKind::Fix(*id, env.clone(), grow(spine)),
-        ValueKind::Decided(id, spine) => ValueKind::Decided(*id, grow(spine)),
+        ValueKind::Decided(id, spine, at) => ValueKind::Decided(*id, grow(spine), at.clone()),
         ValueKind::Cast(cast) => ValueKind::cast(
             cast.from.clone(),
             cast.to.clone(),
@@ -1911,6 +1912,17 @@ pub fn declared_type<S: Terms>(
     Ok(ty)
 }
 
+/// What a pair of levels a conversion gathered asks of the level graph.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Gathered {
+    /// The two levels are one.
+    Equal,
+    /// The two levels mark two mentions found to be one term: each inner
+    /// level read at one is the one read at the other, and the two marks
+    /// stay two levels (`lang.md` 1.4).
+    Marks,
+}
+
 /// The environment a mention of `declared` at `at` reads its type under: new
 /// nodes for its free levels, under its scheme, where every mention of it
 /// stands at levels of its own (`lang.md` 1.4); `None` where it has no
@@ -2029,6 +2041,34 @@ fn instance_at<S: Terms>(
     Ok(instance)
 }
 
+/// The nodes a mention of `id` at `instance` stands at (`lang.md` 1.4): its
+/// instance where it has one. A mention with none that the kernel built,
+/// outside the block of `id`, stands at new nodes under the context of the
+/// block, as one the checker wrote with an empty instance does; inside the
+/// block it stands at the block's own levels.
+///
+/// # Cost
+///
+/// A clone of the instance; with none, as [`fresh_outside`].
+pub(crate) fn standing<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    id: GlobalId,
+    instance: &Instance,
+) -> Instance {
+    if instance.is_some() {
+        return instance.clone();
+    }
+    let fresh = fresh_outside(kernel, kernel.signature.context_id(id), Origin::CHECKER);
+    if let Some(nodes) = &fresh
+        && let Some(mark) = within_of(kernel, id).and_then(|within| within.mark)
+        && let Some(place) = places(kernel, id).and_then(|own| own.binary_search(&mark).ok())
+        && let Some(&node) = nodes.get(place)
+    {
+        kernel.levels.note_mark_node(node);
+    }
+    fresh
+}
+
 /// [`instance_at`], before its mark is noted.
 fn written_instance_at<S: Terms>(
     kernel: &mut Kernel<'_, S>,
@@ -2045,8 +2085,10 @@ fn written_instance_at<S: Terms>(
         let Some(own) = places(kernel, id) else {
             return Ok(None);
         };
+        // A mention of another block read under a renaming of this one's
+        // levels stands at new nodes, as it does where nothing is renamed.
         if own.iter().all(|&level| env.level(level).is_none()) {
-            return Ok(None);
+            return Ok(fresh_outside(kernel, kernel.signature.context_id(id), at));
         }
         let nodes: Vec<Level> = own
             .iter()
@@ -2091,7 +2133,8 @@ pub(crate) fn former_instance_at<S: Terms>(
             return Ok(None);
         };
         if own.iter().all(|&level| env.level(level).is_none()) {
-            return Ok(None);
+            let context = kernel.signature.former_context_id(id);
+            return Ok(fresh_outside(kernel, context, at));
         }
         let nodes: Vec<Level> = own
             .iter()
@@ -2195,10 +2238,11 @@ pub(crate) fn former_at<S: Terms>(
 ///
 /// A lookup of the places and a renaming of as many levels.
 pub(crate) fn former_env<S: Terms>(
-    kernel: &Kernel<'_, S>,
+    kernel: &mut Kernel<'_, S>,
     id: TypeConId,
     instance: &Instance,
 ) -> Env {
+    let instance = &former_standing(kernel, id, instance);
     match (instance, former_places(kernel, id)) {
         (Some(nodes), Some(own)) => {
             let renaming: BTreeMap<LevelId, Level> =
@@ -2208,6 +2252,33 @@ pub(crate) fn former_env<S: Terms>(
         }
         _ => Env::new(),
     }
+}
+
+/// [`standing`] for a mention of the former `id` or of one of its
+/// constructors: a value the kernel built at no instance stands at new
+/// nodes outside the block of the former (`lang.md` 1.4).
+///
+/// # Cost
+///
+/// A clone of the instance; with none, as [`fresh_outside`].
+pub(crate) fn former_standing<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    id: TypeConId,
+    instance: &Instance,
+) -> Instance {
+    if instance.is_some() {
+        return instance.clone();
+    }
+    let context = kernel.signature.former_context_id(id);
+    let fresh = fresh_outside(kernel, context, Origin::CHECKER);
+    if let Some(nodes) = &fresh
+        && let Some(mark) = former_mark(kernel, id)
+        && let Some(place) = former_places(kernel, id).and_then(|own| own.binary_search(&mark).ok())
+        && let Some(&node) = nodes.get(place)
+    {
+        kernel.levels.note_mark_node(node);
+    }
+    fresh
 }
 
 /// The levels of the former `id` the places of an instance of it stand
@@ -2862,12 +2933,12 @@ fn subst_kind<S: Terms>(
             }
             ValueKind::Fix(*id, under, made)
         }
-        ValueKind::Decided(id, spine) => {
+        ValueKind::Decided(id, spine, at) => {
             let made = subst_spine(kernel, work, spine)?;
             if same_spine(&made, spine) {
                 return Ok(value.clone());
             }
-            ValueKind::Decided(*id, made)
+            ValueKind::Decided(*id, made, at.clone())
         }
         ValueKind::Proof(proof) => {
             let under = subst_env(kernel, work, &proof.env)?;
@@ -3329,7 +3400,7 @@ fn step_at_head<S: Terms>(
                 computed
             } else if let Some(computed) = layout_rule(kernel, *id, spine)? {
                 computed
-            } else if let Some(computed) = repeat_rule(kernel, *id, spine)? {
+            } else if let Some(computed) = repeat_rule(kernel, *id, spine, instance)? {
                 computed
             } else if let Some(computed) = lane_rule(kernel, *id, spine)? {
                 computed
@@ -3489,6 +3560,7 @@ fn unfold_global<S: Terms>(
     let at = place(kernel, body);
     step(kernel, at)?;
     // A mention at an instance reads the body at its levels (`lang.md` 1.4).
+    let instance = &standing(kernel, id, instance);
     let env = instance_env(kernel, id, instance);
     let body = match constant_type(kernel, id, instance)? {
         // A constant is a value in hand that is closed: a type names it by
@@ -3674,6 +3746,7 @@ fn repeat_rule<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     id: GlobalId,
     spine: &[Elim],
+    instance: &Instance,
 ) -> Result<Option<Value>, Refusal> {
     let builtins = lus_term::signature::Signature::builtins(kernel.signature);
     let Some(reads) = reads_kept(kernel, id) else {
@@ -3709,7 +3782,7 @@ fn repeat_rule<S: Terms>(
     }
     let mut spine = vec![Elim::App(read)];
     spine.extend(rest.iter().cloned());
-    unfold_global(kernel, id, &spine, &None)
+    unfold_global(kernel, id, &spine, instance)
 }
 
 /// Which of `length`, `content_at` and `contents` this global is: each

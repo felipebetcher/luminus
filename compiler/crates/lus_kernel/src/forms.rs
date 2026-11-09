@@ -471,7 +471,7 @@ fn level_of(var: &Value) -> Option<Lvl> {
 /// The fields of a type in weak head normal form that has fields: a tuple
 /// type, or a `type` with one constructor, whose fields stand under the
 /// parameters of the type, whatever index it refines (`lang.md` 2.10).
-fn telescope_of<S: Terms>(kernel: &Kernel<'_, S>, ty: &Value) -> Option<Telescope> {
+fn telescope_of<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Option<Telescope> {
     match ty.kind() {
         ValueKind::TupleTy(telescope, _) => Some(telescope.clone()),
         // The fields are read at the instance of the type (`lang.md` 1.4).
@@ -545,7 +545,7 @@ fn is_variant<S: Terms>(kernel: &Kernel<'_, S>, id: TypeConId, given: usize) -> 
 /// form, at its parameters: the record a cell of it is where an access
 /// states `ctor` (`lang.md` 2.10). `None` when `ty` is no variant, or
 /// `ctor` is not one of its constructors.
-fn arm_telescope<S: Terms>(kernel: &Kernel<'_, S>, ty: &Value, ctor: CtorId) -> Option<Telescope> {
+fn arm_telescope<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value, ctor: CtorId) -> Option<Telescope> {
     let ValueKind::TypeCon(id, args, instance) = ty.kind() else {
         return None;
     };
@@ -843,7 +843,7 @@ fn occurring_in<S: Terms>(
         // A decided proof is read by its goal: two proofs of one goal are
         // one value, so a local only its hypotheses read is not in it
         // (`lang.md` 2.6, 3.1). A spine its goal does not fit is read whole.
-        ValueKind::Decided(id, spine) => match crate::conv::decided_goal(kernel, *id, spine)? {
+        ValueKind::Decided(id, spine, at) => match crate::conv::decided_goal(kernel, (*id, at), spine)? {
             Some((goal, rest)) => {
                 occurring(kernel, &goal, range, depth, found)?;
                 spine_of = rest;

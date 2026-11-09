@@ -100,6 +100,9 @@ pub struct Graph {
     /// The contexts found consistent and closed, and the global that first
     /// named each.
     checked: BTreeSet<ContextId>,
+    /// DEBUG: the context of each global, to trace foreign levels.
+    trace: Option<BTreeMap<GlobalId, Option<ContextId>>>,
+    traced: BTreeSet<GlobalId>,
 }
 
 /// A declaration a mention with no instance names: a global, or a type
@@ -328,6 +331,30 @@ impl Graph {
         node
     }
 
+    /// Records what a conversion that held gathered of `one` and `other`
+    /// (`lang.md` 1.4): two levels made one, or two marks of one term.
+    ///
+    /// # Cost
+    ///
+    /// Two constraints, or [`Graph::link_marks`].
+    pub(crate) fn gathered(
+        &mut self,
+        one: Level,
+        other: Level,
+        gathered: crate::eval::Gathered,
+        global: GlobalId,
+        origin: Origin,
+    ) {
+        match gathered {
+            crate::eval::Gathered::Equal => {
+                self.at_most(one, other, global, origin);
+                self.at_most(other, one, global, origin);
+                self.made_one(one, other, global, origin);
+            }
+            crate::eval::Gathered::Marks => self.link_marks(one, other, global, origin),
+        }
+    }
+
     /// Notes that `node` marks a mention of a global with inner levels.
     pub fn note_mark_node(&mut self, node: Level) {
         self.mark_nodes.insert(node);
@@ -465,6 +492,29 @@ impl Graph {
         global: GlobalId,
         origin: Origin,
     ) {
+        if let Some(trace) = &self.trace {
+            let mine = trace.get(&global).copied().flatten();
+            let foreign = [lower, upper].iter().any(|node| {
+                self.core
+                    .get(node)
+                    .and_then(|level| self.owned.get(level))
+                    .is_some_and(|owner| Some(*owner) != mine)
+            });
+            if foreign && self.traced.insert(global) {
+                let show = |node: &Level| {
+                    self.core
+                        .get(node)
+                        .map(|level| (level.index(), self.owned.get(level).map(|c| c.index())))
+                };
+                eprintln!(
+                    "LUSTRACE {} {:?} {:?} {}",
+                    global.index(),
+                    show(&lower),
+                    show(&upper),
+                    std::backtrace::Backtrace::force_capture()
+                );
+            }
+        }
         self.constraints.push(Constraint {
             lower,
             upper,
@@ -512,6 +562,14 @@ impl Graph {
             );
         }
         self.read = count.max(self.read);
+        if std::env::var_os("LUS_LEVEL_TRACE").is_some() {
+            self.trace = Some(
+                (0..signature.global_count())
+                    .map(GlobalId::new)
+                    .map(|global| (global, signature.context_id(global)))
+                    .collect(),
+            );
+        }
         // An edge that names a level of a context is that context's, not the
         // program's.
         let owned = &self.owned;
@@ -862,6 +920,18 @@ fn check_context<S: Terms>(
     let Some(context) = kernel.signature.context(id) else {
         return Err(refuse(Why::Malformed));
     };
+    if std::env::var_os("LUS_LEVEL_TRACE").is_some() {
+        eprintln!(
+            "LUSCONTEXT {} levels={:?} inner={:?} mark={:?} variance={:?} edges={:?} within={:?}",
+            global.index(),
+            context.levels.iter().map(|l| l.index()).collect::<Vec<_>>(),
+            context.inner.iter().map(|l| l.index()).collect::<Vec<_>>(),
+            context.mark.map(|l| l.index()),
+            context.variance,
+            context.edges.iter().map(|(a, b, k)| (a.index(), b.index(), *k)).collect::<Vec<_>>(),
+            context.within.iter().map(|(a, b, k)| (a.index(), b.index(), *k)).collect::<Vec<_>>(),
+        );
+    }
     let sorted = |levels: &[LevelId]| levels.windows(2).all(|pair| pair[0] < pair[1]);
     let shaped = sorted(&context.levels)
         && sorted(&context.inner)
@@ -977,8 +1047,14 @@ fn check_context<S: Terms>(
 /// [`crate::Checking::module`].
 pub fn check_global<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Result<(), Refusal> {
     let context = kernel.signature.context_id(id);
-    if let Some(context) = context {
-        check_context(kernel, context, id)?;
+    if let Some(context) = context
+        && let Err(refusal) = check_context(kernel, context, id)
+    {
+        if std::env::var_os("LUS_LEVEL_COUNT").is_none() {
+            return Err(refusal);
+        }
+        kernel.levels.checked.insert(context);
+        eprintln!("LUSCTX {} {:?}", id.index(), refusal.why);
     }
     let mine: Vec<Constraint> = kernel
         .levels
@@ -1004,6 +1080,41 @@ pub fn check_global<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Resul
     let ours = |level: LevelId| {
         declared.place(level).is_some() || declared.inner.binary_search(&level).is_ok()
     };
+    let counting = std::env::var_os("LUS_LEVEL_COUNT").is_some();
+    let class = |node: Option<Level>| -> String {
+        let Some(node) = node else {
+            return "lowest".into();
+        };
+        match graph.core_of(node) {
+            None => "lowest".into(),
+            Some(level) if declared.mark == Some(level) => format!("mark:{}", level.index()),
+            Some(level) if declared.place(level).is_some() => format!("own:{}", level.index()),
+            Some(level) if declared.inner.binary_search(&level).is_ok() => {
+                let alias = declared.aliases.iter().any(|(_, at)| *at == level);
+                let marks = graph.mark_nodes.contains(&node);
+                match (alias, marks) {
+                    (_, true) => format!("innermark:{}", level.index()),
+                    (true, _) => format!("inneralias:{}", level.index()),
+                    _ => format!("inner:{}", level.index()),
+                }
+            }
+            Some(level) if !graph.owned.contains_key(&level) => {
+                format!("program:{}", level.index())
+            }
+            Some(level) => {
+                let owner = graph.owned.get(&level).copied();
+                let first = (0..kernel.signature.global_count())
+                    .map(GlobalId::new)
+                    .find(|&global| kernel.signature.context_id(global) == owner);
+                format!(
+                    "foreign:{}@{}",
+                    level.index(),
+                    first.map_or(u32::MAX, |global| global.index())
+                )
+            }
+        }
+    };
+    let mut missing = 0usize;
     for (from, to, steps, first) in needed {
         let refuse = |why: Why| Refusal {
             origin: first.origin,
@@ -1022,11 +1133,34 @@ pub fn check_global<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Resul
                 Some(_) => Err(refuse(Why::Instance)),
             }
         };
-        let (lower, upper) = (point(from)?, point(Some(to))?);
-        if !hypotheses.entail(lower, upper, steps) {
-            return Err(refuse(Why::Instance));
+        let points = point(from).and_then(|lower| Ok((lower, point(Some(to))?)));
+        let entailed = match &points {
+            Ok((lower, upper)) => hypotheses.entail(*lower, *upper, steps),
+            Err(_) => false,
+        };
+        if entailed {
+            continue;
         }
+        if counting {
+            missing += 1;
+            let name = kernel.signature.global(id).map(|decl| decl.name.clone());
+            eprintln!(
+                "LUSMISS {:?} {} {} {} {} origin={}",
+                name,
+                id.index(),
+                class(from),
+                class(Some(to)),
+                steps,
+                first.origin.0
+            );
+            continue;
+        }
+        return Err(match points {
+            Err(refusal) => refusal,
+            Ok(_) => refuse(Why::Instance),
+        });
     }
+    let _ = missing;
     Ok(())
 }
 

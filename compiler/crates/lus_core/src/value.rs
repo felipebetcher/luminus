@@ -281,7 +281,7 @@ impl Value<'_> {
     /// `crate::arith::translate::identities`.
     pub(crate) fn identity(&self) -> Option<Identity> {
         let (tag, a, b, c, spine) = match self {
-            Value::Rigid(Head::Var(_) | Head::Global(..) | Head::Decided(_), spine)
+            Value::Rigid(Head::Var(_) | Head::Global(..) | Head::Decided(..), spine)
                 if spine.is_empty() =>
             {
                 return None;
@@ -291,7 +291,7 @@ impl Value<'_> {
                     Head::Var(level) => (0, level.0 as usize, 0),
                     Head::Global(id, ..) => (1, id.index() as usize, 0),
                     Head::Fix(id, env) => (2, id.index() as usize, env.address()),
-                    Head::Decided(id) => (3, id.index() as usize, 0),
+                    Head::Decided(id, env) => (3, id.index() as usize, env.address()),
                     Head::Bound(id, env) => (4, id.index() as usize, env.address()),
                     Head::Form(form) => (5, form.offset(), 0),
                     Head::Cast(cast) => (21, cast.offset(), 0),
@@ -348,10 +348,11 @@ pub enum Head<'r> {
     /// environment is the one it was made in, so that quoting can write it
     /// back out.
     Fix(FixId, Env<'r>),
-    /// A hole the checker decided. It has nothing to compute and
-    /// its goal is closed, so it carries no environment; two of them are
-    /// convertible whatever their ids (`lang.md` 3.1).
-    Decided(DecidedId),
+    /// A hole the checker decided. It has nothing to compute and its goal
+    /// is closed, so it carries no value; it carries the levels it was read
+    /// at, an environment of no value, at which its goal is read (`lang.md`
+    /// 1.4). Two of them are convertible whatever their ids (`lang.md` 3.1).
+    Decided(DecidedId, Env<'r>),
     /// What a binding whose value is a call that is no term names: a new
     /// value that only its type speaks of (rule 6 of `lang.md` 1.3). It is
     /// the binding and the environment it was read in, so two bindings are
@@ -1244,10 +1245,14 @@ impl<'r> Env<'r> {
     /// reads one.
     pub fn stands_at(&self, cx: &crate::eval::Cx<'r>, level: LevelId) -> LevelId {
         let Some(renaming) = self.first().and_then(|first| first.levels) else {
+            debug_trace_level(level);
             return level;
         };
         let renaming = renaming.get();
         if let Ok(at) = renaming.own.as_slice().binary_search(&level) {
+            if at >= renaming.to.as_slice().len() {
+                debug_trace_empty(u32::MAX - 2);
+            }
             return renaming.to.as_slice().get(at).copied().unwrap_or(level);
         }
         match renaming.mark {
@@ -1256,6 +1261,58 @@ impl<'r> Env<'r> {
             }
             _ => level,
         }
+    }
+
+    /// The environment of no value that reads levels as this one does: what
+    /// a decided hole read here keeps, so that its goal is read at the
+    /// levels of the instance it was read at (`lang.md` 1.4). The empty one
+    /// where this one renames no level.
+    ///
+    /// # Cost
+    ///
+    /// Constant: one node in the region where a level is renamed.
+    pub fn levels_only(&self, region: &'r Region) -> Env<'r> {
+        let Some(levels) = self.first().and_then(|first| first.levels) else {
+            return Env::empty();
+        };
+        if self.len() == 0 {
+            return *self;
+        }
+        Env(Some(region.alloc(Node {
+            held: Held::Many(Thin::empty()),
+            len: 0,
+            lineage: Some(Lineage { top: None, vars: 0 }),
+            count: 0,
+            size: 1,
+            prev: Env::empty(),
+            next: Env::empty(),
+            levels: Some(levels),
+        })))
+    }
+
+    /// The renaming of levels this environment reads by, as a map of each
+    /// own level to its level and the inner levels with the level that
+    /// marks them: `None` where it renames none.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the own levels of the renaming.
+    pub fn level_renaming(
+        &self,
+    ) -> Option<(
+        std::collections::BTreeMap<LevelId, LevelId>,
+        Option<(&'r [LevelId], LevelId)>,
+    )> {
+        let renaming = self.first().and_then(|first| first.levels)?.get();
+        let map = renaming
+            .own
+            .as_slice()
+            .iter()
+            .copied()
+            .zip(renaming.to.as_slice().iter().copied())
+            .collect();
+        let inner = renaming.mark.map(|mark| (renaming.inner.as_slice(), mark));
+        Some((map, inner))
     }
 
     /// True when a sort read in this environment may stand at another level
@@ -2085,4 +2142,45 @@ mod tests {
         assert_eq!(lazy.get(&cx, 0).err(), Some(CoreError::BadId));
         assert!(lazy.peek(&cx).is_none());
     }
+}
+
+/// DEBUG: a backtrace where a sort at the level `LUS_TRACE_LEVEL` names is
+/// read with no renaming, the first few times.
+pub fn debug_trace_level(level: LevelId) {
+    thread_local! {
+        static SEEN: std::cell::Cell<(Option<u32>, u32)> = const { std::cell::Cell::new((None, 0)) };
+    }
+    SEEN.with(|seen| {
+        let (wanted, count) = seen.get();
+        let wanted = match wanted {
+            Some(wanted) => wanted,
+            None => {
+                let wanted = std::env::var("LUS_TRACE_LEVEL")
+                    .ok()
+                    .and_then(|text| text.parse().ok())
+                    .unwrap_or(u32::MAX);
+                seen.set((Some(wanted), count));
+                wanted
+            }
+        };
+        let closed = crate::level::DEBUG_OWNED.with(|owned| owned.borrow().0.contains(&level));
+        if level.index() == wanted && closed && count < 400 {
+            seen.set((Some(wanted), count + 1));
+            eprintln!("LUSLEVELREAD {} {}", level.index(), std::backtrace::Backtrace::force_capture());
+        }
+    });
+}
+
+/// DEBUG: a backtrace where a global with a closed context is read at no
+/// instance, the first few times.
+pub fn debug_trace_empty(id: u32) {
+    thread_local! {
+        static COUNT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    }
+    COUNT.with(|count| {
+        if count.get() < 300 {
+            count.set(count.get() + 1);
+            eprintln!("LUSEMPTYREAD {} {}", id, std::backtrace::Backtrace::force_capture());
+        }
+    });
 }

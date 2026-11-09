@@ -912,8 +912,14 @@ fn quote_in<'r, V: Vars<'r>, S: Sink<'r>>(
                     quote_fix(cx, sink, vars, depth, *id, &env.clone(), mode, next)?
                 }
                 // Its goal is closed, so the term it came from stands here as
-                // it stood there and nothing is built again.
-                Head::Decided(id) => sink.term(cx, Term::Decided(*id)),
+                // it stood there, at the levels it was read at.
+                Head::Decided(id, env) => {
+                    let id = match S::WRITES {
+                        true => crate::instance::decided_at(cx, *id, env)?,
+                        false => *id,
+                    };
+                    sink.term(cx, Term::Decided(id))
+                }
                 Head::Bound(id, env) => {
                     quote_bound(cx, sink, vars, depth, *id, &env.clone(), mode, next)?
                 }

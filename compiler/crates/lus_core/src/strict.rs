@@ -1685,7 +1685,7 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
                 self.call_global(id, args)
             }
             Value::Rigid(Head::Fix(id, _), _) => Err(Stop::Stuck(Stuck::Unbounded(id))),
-            Value::Ctor(..) | Value::TypeCon(..) | Value::Rigid(Head::Decided(_), _) => {
+            Value::Ctor(..) | Value::TypeCon(..) | Value::Rigid(Head::Decided(..), _) => {
                 let values = self.values(&args)?;
                 Ok(Next::Done(eval::apply(self.cx, fun, values)?))
             }
@@ -2314,7 +2314,7 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
                 self.captures_of_fix(id, &made_in, todo)
             }
             Value::Unfold(UnfoldHead::Global(..), spine, _) if spine.is_empty() => Ok(()),
-            Value::Rigid(Head::Global(..) | Head::Decided(_), spine) if spine.is_empty() => Ok(()),
+            Value::Rigid(Head::Global(..) | Head::Decided(..), spine) if spine.is_empty() => Ok(()),
             Value::Ctor(id, args, ..) => {
                 for field in self.running_fields(id, &args)? {
                     todo.push(Look::Form(field));

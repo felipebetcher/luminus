@@ -455,6 +455,12 @@ fn rename_at<'r>(
     let node = cx.store().term(term).ok_or(CoreError::BadId)?;
     let renamed = match node {
         Term::Sort(level, class) => levels.of(cx, level).map(|to| Term::Sort(to, class)),
+        // A decided hole names levels in its goal, its hypotheses and the
+        // proof the checker wrote: they are levels of the term too.
+        Term::Decided(id) => {
+            let made = rename_decided(cx, id, levels, memo, rec)?;
+            (made != id).then_some(Term::Decided(made))
+        }
         _ => {
             let mut one = |cx: &mut Cx<'r>, child: lus_term::children::Child| {
                 rename_at(cx, child.term, levels, memo, rec.saturating_add(1))
@@ -471,6 +477,68 @@ fn rename_at<'r>(
     };
     memo.insert(term, made);
     Ok(made)
+}
+
+/// The decided hole `id` read in `env`, as a hole of its own: its goal, its
+/// hypotheses and its proof at the levels `env` reads (`lang.md` 1.4). `id`
+/// itself where `env` renames no level.
+///
+/// # Cost
+///
+/// Nothing where no level is renamed; otherwise one walk of the parts.
+pub fn decided_at<'r>(
+    cx: &mut Cx<'r>,
+    id: lus_term::ids::DecidedId,
+    env: &crate::value::Env<'r>,
+) -> Result<lus_term::ids::DecidedId, CoreError> {
+    let Some((levels, inner)) = env.level_renaming() else {
+        return Ok(id);
+    };
+    let mut memo = lus_term::ids::IdMap::default();
+    let renaming = Renaming {
+        levels: &levels,
+        inner,
+    };
+    rename_decided(cx, id, &renaming, &mut memo, 0)
+}
+
+/// The decided hole `id` with its levels renamed: its goal, its hypotheses
+/// and the proof the checker wrote. Levels are no variables, so each part is
+/// renamed under no binder.
+fn rename_decided<'r>(
+    cx: &mut Cx<'r>,
+    id: lus_term::ids::DecidedId,
+    levels: &Renaming<'_>,
+    memo: &mut lus_term::ids::IdMap<TermId, TermId>,
+    rec: u32,
+) -> Result<lus_term::ids::DecidedId, CoreError> {
+    let next = rec.saturating_add(1);
+    let data = cx.store().decided(id).ok_or(CoreError::BadId)?;
+    let goal = rename_at(cx, data.goal, levels, memo, next)?;
+    let written = cx.store().terms(data.hypotheses).to_vec();
+    let mut hypotheses = Vec::with_capacity(written.len());
+    for term in &written {
+        hypotheses.push(rename_at(cx, *term, levels, memo, next)?);
+    }
+    let mut certificate = data.certificate;
+    if let Some(at) = data.certificate
+        && let Some(lus_term::store::Evidence::Term(proof)) = cx.store().evidence(at).cloned()
+    {
+        let renamed = rename_at(cx, proof, levels, memo, next)?;
+        if renamed != proof {
+            let evidence = lus_term::store::Evidence::Term(renamed);
+            certificate = Some(cx.store_mut().add_evidence(evidence));
+        }
+    }
+    if goal == data.goal && hypotheses == written && certificate == data.certificate {
+        return Ok(id);
+    }
+    let hypotheses = cx.store_mut().add_terms(&hypotheses);
+    Ok(cx.store_mut().add_decided(lus_term::term::DecidedData {
+        goal,
+        hypotheses,
+        certificate,
+    }))
 }
 
 /// The pairs of levels at which two mentions of the global of scheme

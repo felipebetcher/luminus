@@ -281,9 +281,11 @@ impl<'r> Rename<'r> {
                 self.spine(cx, depth, base, spine, next)
             }
             // The goal of a decided hole is closed, so the head needs no
-            // renaming and only its spine is moved.
-            Value::Rigid(Head::Decided(id), spine) => {
-                let base = add(cx, Term::Decided(*id));
+            // renaming of variables, and only its spine is moved; it stands
+            // at the levels it was read at.
+            Value::Rigid(Head::Decided(id, env), spine) => {
+                let id = lus_core::instance::decided_at(cx, *id, env)?;
+                let base = add(cx, Term::Decided(id));
                 self.spine(cx, depth, base, spine, next)
             }
             Value::Rigid(Head::Fix(id, env), spine) => {

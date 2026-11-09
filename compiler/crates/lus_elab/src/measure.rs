@@ -20,7 +20,6 @@ use lus_term::term::Term;
 
 use crate::ctx::Ctx;
 use crate::error::{Elab, ElabError};
-use crate::expr::global_type;
 
 /// The fuel a measure asks for: the type the measure lives in, the order it
 /// goes down in, the measure itself, the function that gives an `Accessible` of every
@@ -76,18 +75,23 @@ pub fn first_fuel<'r>(
     origin: Origin,
 ) -> Elab<'r, (TermId, Value<'r>)> {
     // The core writes every argument, the implicit ones too (`lang.md` 2.3).
+    // The type is read at the instance the mention writes (`lang.md` 1.4).
     let global = wf_nat(ctx, loc)?;
     let args = [at_firsts];
-    let head = ctx.add_mention(lus_core::make::Head::Global(global), origin);
+    let (head, declared) = crate::generalize::mention(ctx, global, origin)?;
     let term = applied(ctx, head, &args, origin);
-    let ty = result_of(ctx, global, &args)?;
+    let ty = result_of(ctx, &declared, &args)?;
     Ok((term, ty))
 }
 
-/// The type of a call of a global at its arguments, where the caller stands.
-fn result_of<'r>(ctx: &mut Ctx<'_, 'r>, global: GlobalId, args: &[TermId]) -> Elab<'r, Value<'r>> {
-    let declared = global_type(ctx, global)?;
-    let Value::Pi(closure, _) = ctx.force(&declared)? else {
+/// The type of a call at its arguments, where the caller stands, from the
+/// type of its head.
+fn result_of<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    declared: &Value<'r>,
+    args: &[TermId],
+) -> Elab<'r, Value<'r>> {
+    let Value::Pi(closure, _) = ctx.force(declared)? else {
         return Err(ElabError::Core(CoreError::Malformed));
     };
     let mut values = Vec::with_capacity(args.len());

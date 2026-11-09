@@ -675,7 +675,7 @@ fn unsolved_in_value<'r>(cx: &Cx<'r>, value: &Value<'r>, rec: u32) -> Option<Met
                 Head::Bound(_, env) => unsolved_in_env(cx, env, next),
                 // The goal is a term of this store, and `zonk` goes into it,
                 // so what is left open there is left open here.
-                Head::Decided(id) => cx.store().decided(*id).and_then(|data| {
+                Head::Decided(id, _) => cx.store().decided(*id).and_then(|data| {
                     unsolved_in_term(cx, data.goal, next)
                         .or_else(|| unsolved_in_terms(cx, cx.store().terms(data.hypotheses), next))
                 }),

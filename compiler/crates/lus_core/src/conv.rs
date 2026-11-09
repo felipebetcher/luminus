@@ -2501,11 +2501,11 @@ impl<'r> Conversion<'_, 'r> {
             // Two decided holes are the same when their goals are, whatever
             // each is applied to (`lang.md` 3.1).
             (
-                Value::Rigid(Head::Decided(left_id), left_spine),
-                Value::Rigid(Head::Decided(right_id), right_spine),
+                Value::Rigid(Head::Decided(left_id, left_env), left_spine),
+                Value::Rigid(Head::Decided(right_id, right_env), right_spine),
             ) if let (Some(left_goal), Some(right_goal)) = (
-                decided_goal(self.cx, *left_id, left_spine, at.rec)?,
-                decided_goal(self.cx, *right_id, right_spine, at.rec)?,
+                decided_goal(self.cx, (*left_id, left_env), left_spine, at.rec)?,
+                decided_goal(self.cx, (*right_id, right_env), right_spine, at.rec)?,
             ) =>
             {
                 match self.plain(|run| run.values(at, &left_goal, &right_goal))? {
@@ -2730,7 +2730,7 @@ impl<'r> Conversion<'_, 'r> {
             // Two decided holes that come here have something else than their
             // arguments waiting on them, and the goals were not read off them:
             // what waits on each is compared.
-            (Head::Decided(_), Head::Decided(_)) => Ok(Conv::Equal),
+            (Head::Decided(..), Head::Decided(..)) => Ok(Conv::Equal),
             // Two casts are one where their types and their values are; the
             // proofs are not compared (`lang.md` 1.5).
             (Head::Cast(left_cast), Head::Cast(right_cast)) => {
@@ -3417,12 +3417,14 @@ impl Places {
 /// [`crate::index_unify::occurs`], `crate::conv::Conversion::shapes`.
 pub fn decided_goal<'r>(
     cx: &Cx<'r>,
-    id: DecidedId,
+    (id, env): (DecidedId, &Env<'r>),
     spine: &[Elim<'r>],
     depth: u32,
 ) -> Result<Option<Value<'r>>, CoreError> {
     let data = cx.store().decided(id).ok_or(CoreError::BadId)?;
-    let goal = eval_at(cx, &Env::empty(), data.goal, depth)?;
+    // The goal names no variable, and its levels are those the hole was
+    // read at (`lang.md` 1.4).
+    let goal = eval_at(cx, env, data.goal, depth)?;
     match spine {
         [] => Ok(Some(goal)),
         [Elim::App(args)] => {
