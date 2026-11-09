@@ -286,6 +286,27 @@ a scope entered again, a new definition) or a use is taken back, the index
 is made again at the next read. A read for an error still goes over every
 local.
 
+**The rows of a `match`** (`matching::rows`, `lang.md` 2.6). A `match`
+with an or-pattern, or with a row that tests inside a field followed by a
+row that takes the same constructor, goes through two passes over its rows;
+any other is elaborated one level at a time as before. A row is the
+patterns it still has to test, each on a column: the scrutinee, or a field
+a split opened. The plan opens the tree without elaborating a body: it
+counts the leaves of each row, keeps the first value no row takes, and,
+for each row, the names it binds with their types at its first leaf, written
+at the depth of the `Match` under the names before them. Then the body of
+each row with two leaves or more is elaborated once, at that depth, with
+the names as `Bound` locals and against the motive at the scrutinee as it
+is, and the build makes the tree: each split is a `walk` of its own, a
+branch for each constructor a row names, with its fields as locals no
+source name reaches, and the catch-all for the rest. A leaf of a row
+reached once binds its names as `as` binds one and elaborates the body
+there; a leaf of a shared row is a copy of the elaborated body, `Let`s of
+the names around it renamed past the locals of the leaf, after a check
+that each name has the type the body was checked with. The copies are kept
+on `Ctx` (`note_join`) and, once the body is zonked, found again in it
+(`matching::joins_after`) and written to `CheckInfo::joins`.
+
 **A request whose address is a `match`** (`cases`, `lang.md` 4.6). The
 request is answered under each constructor of the scrutinee the address is
 stuck on, up to eight scrutinees. A local that nothing defined is split on
@@ -313,6 +334,24 @@ made alone, and kept when it is such an end (`memory::end_cells`).
 statement, as a move is written. Nothing is assumed that the library does
 not declare.
 
+**Problems that wait.** A problem that needs an unknown solved waits on
+it (`Ctx::wait_on`), as Agda postpones a constraint on a meta and Lean a
+problem until `synthesizeSyntheticMVars`. It names its blockers, the
+unknowns that wake it, and the statement it waits on. `Ctx::settle_waiting`
+tries again each problem one of whose blockers is solved where a statement
+settles its requests; a problem tried may wait again on what is still open.
+Where the next statement of the block starts, or the block ends, each
+problem of that statement takes its default, and where the definition ends
+each one left does. Where a question is stuck on an unknown, every problem
+takes its default and the question is asked again, as Lean takes its
+default instances: today a `match` that cannot tell which constructors fit
+(`matching::probe`). A checkpoint keeps the list whole, so a problem
+undone is no longer in it. The one problem today is an erased field of a
+mend that waits for the statement after it (`lang.md` 2.10): woken, it is
+what that statement fixed, and its default is the field of the shell. The
+mend is then decided and checked where it stands, once its body is
+elaborated (`moves::checked_after`).
+
 **The end of a definition.** `top::define` ends a definition in this order.
 Steps 2 to 7 are `Ctx::end_of_definition`.
 
@@ -321,7 +360,8 @@ Steps 2 to 7 are `Ctx::end_of_definition`.
    call of a function the checker runs that waited is run. What it runs
    never reads a proof. One stuck only on a key stays as it is written, and
    each instance computes it.
-2. The last requests for tokens are asked.
+2. The last requests for tokens are asked, and a problem that waits on an
+   unknown takes its default.
 3. A literal whose type still waits is typed by what the definition fixed,
    or is LUS2002.
 4. The equations that wait are tried again, and the pinned step of 2.3 is

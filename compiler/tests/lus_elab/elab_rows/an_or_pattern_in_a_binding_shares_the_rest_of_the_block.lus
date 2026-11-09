@@ -1,0 +1,5 @@
+P = type { A(x: u64), B(x: u64), C };
+f = function (p: P) -> u64 {
+    .A(x) | .B(x) = p else { .C { 0 } };
+    x
+};

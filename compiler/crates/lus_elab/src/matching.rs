@@ -50,6 +50,8 @@ use crate::hoist;
 use crate::hypotheses::Anonymous;
 use crate::pattern;
 
+mod rows;
+
 /// How deep a chain of projections a scrutinee may be, and how deep the walk
 /// that abstracts it goes. The parser stops far below this, so nothing real
 /// reaches it.
@@ -400,6 +402,105 @@ fn walk<'r>(
     expected: Option<&Value<'r>>,
     rest: Rest<'_, '_, 'r>,
 ) -> Elab<'r, (TermId, Value<'r>)> {
+    walk_with(ctx, subject, at, expected, &mut |ctx, shape, ty| match ty {
+        Value::TypeCon(type_con, ..)
+            if ctx
+                .cx()
+                .signature()
+                .builtins()
+                .type_con(Known::EffectsExited)
+                == Some(*type_con) =>
+        {
+            Err(match_on_exited(ctx, shape.subject.origin))
+        }
+        Value::TypeCon(type_con, args, levels) => {
+            if !shape.subject.from_field && rows::needed(ctx, cases) {
+                return rows::start(ctx, shape, cases, at, &mut *rest);
+            }
+            inductive(
+                ctx,
+                shape,
+                (*type_con, *levels),
+                args,
+                cases,
+                at,
+                &mut *rest,
+            )
+        }
+        Value::TupleTy(closure, _) => {
+            if !shape.subject.from_field && rows::needed(ctx, cases) {
+                return rows::start(ctx, shape, cases, at, &mut *rest);
+            }
+            tuple(ctx, shape, closure, cases, at, &mut *rest)
+        }
+        other => Err(no_constructors(ctx, other, shape.subject.origin)),
+    })
+}
+
+/// The copies of shared bodies as `zonked`, the term `written` once its
+/// unknowns are replaced, holds them: zonk replaces unknowns only, so the
+/// two terms have one shape, and each copy is found at its place.
+pub(crate) fn joins_after<'r>(
+    ctx: &Ctx<'_, 'r>,
+    (written, zonked): (TermId, TermId),
+    joins: Vec<(Vec<TermId>, u32)>,
+) -> Vec<(Vec<TermId>, u32)> {
+    if joins.is_empty() || written == zonked {
+        return joins;
+    }
+    let mut moved: Vec<(TermId, TermId)> = Vec::new();
+    let mut todo = vec![(written, zonked)];
+    while let Some((old, new)) = todo.pop() {
+        if old == new {
+            continue;
+        }
+        moved.push((old, new));
+        let store = ctx.cx().store();
+        let signature = ctx.cx().signature();
+        let (Some(one), Some(other)) = (store.term(old), store.term(new)) else {
+            continue;
+        };
+        let (Ok(one), Ok(other)) = (
+            lus_term::children::children(store, signature, one),
+            lus_term::children::children(store, signature, other),
+        ) else {
+            continue;
+        };
+        if one.len() == other.len() {
+            todo.extend(one.iter().zip(&other).map(|(a, b)| (a.term, b.term)));
+        }
+    }
+    joins
+        .into_iter()
+        .map(|(copies, params)| {
+            let copies = copies
+                .into_iter()
+                .map(|copy| {
+                    moved
+                        .iter()
+                        .find(|(old, _)| *old == copy)
+                        .map_or(copy, |(_, new)| *new)
+                })
+                .collect();
+            (copies, params)
+        })
+        .collect()
+}
+
+/// What a walk does with the shape of its `match` and the type of the
+/// scrutinee, forced: the term of the `match`, which the walk wraps in the
+/// binding of the scrutinee.
+pub(crate) type Split<'a, 'r> =
+    &'a mut dyn FnMut(&mut Ctx<'_, 'r>, &Shape<'_, 'r>, &Value<'r>) -> Elab<'r, TermId>;
+
+/// The scrutinee and the motive, then `split` at the type of the scrutinee.
+fn walk_with<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    subject: Subject<'r>,
+    at: Origin,
+    expected: Option<&Value<'r>>,
+    split: Split<'_, 'r>,
+) -> Elab<'r, (TermId, Value<'r>)> {
     // 1. The scrutinee. Its value and the type term are taken before the
     // binding, because both stand outside it.
     let env_outer = *ctx.env();
@@ -549,23 +650,8 @@ fn walk<'r>(
         unrefined,
         of,
     };
-    let term = match ctx.force(&subject.ty)? {
-        Value::TypeCon(type_con, ..)
-            if ctx
-                .cx()
-                .signature()
-                .builtins()
-                .type_con(Known::EffectsExited)
-                == Some(type_con) =>
-        {
-            return Err(match_on_exited(ctx, subject.origin));
-        }
-        Value::TypeCon(type_con, args, levels) => {
-            inductive(ctx, &shape, (type_con, levels), &args, cases, at, rest)?
-        }
-        Value::TupleTy(closure, _) => tuple(ctx, &shape, &closure, cases, at, rest)?,
-        other => return Err(no_constructors(ctx, &other, subject.origin)),
-    };
+    let forced = ctx.force(&subject.ty)?;
+    let term = split(ctx, &shape, &forced)?;
     let term = close_binding(ctx, &shape, term)?;
     Ok((term, result_ty))
 }
@@ -1186,7 +1272,7 @@ fn fits_its_binders<'r>(
 }
 
 /// What every step past the motive needs about the scrutinee and the motive.
-struct Shape<'a, 'r> {
+pub(crate) struct Shape<'a, 'r> {
     /// The scrutinee as the `Match` carries it: always a path.
     scrutinee: TermId,
     /// The scrutinee as the caller gave it.
@@ -1448,6 +1534,27 @@ fn inductive<'r>(
         let data = branch(ctx, shape, ctor, params, &indices, case, &mut *rest)?;
         made.push((position, data));
     }
+    assemble(
+        ctx,
+        shape,
+        (type_con, params),
+        (&ctors, &fits),
+        (made, default_body),
+        at,
+    )
+}
+
+/// The `Match` of a type with constructors: the branches made, in any
+/// order, each with the place of its constructor, and the catch-all, with
+/// what the kernel reads beside them (`lang.md` 2.6).
+fn assemble<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    shape: &Shape<'_, 'r>,
+    (type_con, params): (TypeConId, Params<'_, 'r>),
+    (ctors, fits): (&[CtorId], &[Fit]),
+    (mut made, default_body): (Vec<(usize, BranchData)>, Option<TermId>),
+    at: Origin,
+) -> Elab<'r, TermId> {
     // The branches of the core term are in declaration order, whatever the
     // source order was.
     made.sort_by_key(|(position, _)| *position);
@@ -1502,7 +1609,7 @@ fn inductive<'r>(
     // has one constructor with no field: the `match` is then that
     // constructor's branch once its indices are the constructor's
     // (`lang.md` 1.5, 2.3).
-    let fieldless = match ctors.as_slice() {
+    let fieldless = match ctors {
         [only] => {
             let decl = ctx.cx().signature().ctor(*only).copied();
             let decl = decl.ok_or(ElabError::Core(CoreError::BadId))?;
@@ -1515,7 +1622,7 @@ fn inductive<'r>(
         None if fieldless => Some(ctx.quote(&shape.subject.ty)?),
         None => None,
     };
-    let omitted = omitted_run(ctx, &ctors, &fits);
+    let omitted = omitted_run(ctx, ctors, fits);
     let id = ctx.cx_mut().store_mut().add_match(MatchData {
         scrutinee: shape.scrutinee,
         type_con: Some(type_con),
@@ -1808,7 +1915,14 @@ fn probe<'r>(
         Probed::Yes => Ok(Fit::Yes),
         Probed::No(left, right, trace) => Ok(Fit::No(left, right, trace)),
         // What the checker cannot decide is the unknown, not the constructor.
-        Probed::Open(left, right, meta) => Err(cannot_infer_index(ctx, meta, left, right, origin)),
+        // A problem that waits may be what leaves it open: each takes its
+        // default, and the question is asked again (`compiler.md` 3.3).
+        Probed::Open(left, right, meta) => {
+            if ctx.settle_waiting(crate::ctx::Ending::Stuck)? {
+                return probe(ctx, ctor, params, indices, origin);
+            }
+            Err(cannot_infer_index(ctx, meta, left, right, origin))
+        }
     }
 }
 
@@ -1912,7 +2026,7 @@ fn open_declared<'r>(
 }
 
 /// The binders of a constructor's fields, under the parameters of its type.
-fn field_binders<'r>(ctx: &Ctx<'_, 'r>, ctor: CtorId) -> Elab<'r, Vec<Binder>> {
+pub(crate) fn field_binders<'r>(ctx: &Ctx<'_, 'r>, ctor: CtorId) -> Elab<'r, Vec<Binder>> {
     let Some(decl) = ctx.cx().signature().ctor(ctor) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
@@ -3925,7 +4039,8 @@ fn tuple<'r>(
             (vec![made], None)
         }
         Pat::Ctor { name, .. } => return Err(no_constructor_of_a_tuple(ctx, name)),
-        Pat::As { .. } => return Err(as_on_as()),
+        // A `match` with an or-pattern takes the rows of `rows.rs`.
+        Pat::As { .. } | Pat::Or { .. } => return Err(as_on_as()),
         // A file the parser could not read is not checked.
         Pat::Error => {
             let origin = ctx.origin_of_pat(pat);
@@ -4055,7 +4170,8 @@ fn kind<'r>(ctx: &mut Ctx<'_, 'r>, pat: PatId, type_con: TypeConId) -> Elab<'r, 
             None => Err(no_such_constructor(ctx, type_con, name)),
         },
         Pat::Tuple(_) => Ok(Kind::Tuple),
-        Pat::As { .. } => Err(as_on_as()),
+        // A `match` with an or-pattern takes the rows of `rows.rs`.
+        Pat::As { .. } | Pat::Or { .. } => Err(as_on_as()),
         // A file the parser could not read is not checked.
         Pat::Error => {
             let origin = ctx.origin_of_pat(pat);
@@ -4717,6 +4833,9 @@ fn pattern_text<'r>(ctx: &Ctx<'_, 'r>, pat: PatId) -> String {
         Pat::Ctor { name, .. } => format!(".{}", ctx.text(name.sym)),
         Pat::Tuple(_) => "a tuple pattern".to_string(),
         Pat::As { pat, name } => format!("{} as {}", pattern_text(ctx, pat), ctx.text(name.sym)),
+        Pat::Or { left, right } => {
+            format!("{} | {}", pattern_text(ctx, left), pattern_text(ctx, right))
+        }
         Pat::Error => "an earlier branch".to_string(),
     }
 }

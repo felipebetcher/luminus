@@ -50,6 +50,11 @@ pub struct Out {
     /// mention writes an instance (`lang.md` 1.4), so each count is zero.
     /// [`run`] asserts it of a program it accepts.
     pub at_own_levels: Vec<(String, usize)>,
+    /// For each definition of `main.lus` with a row of a `match` reached on
+    /// two paths, its name and, for each such row, how many copies of the
+    /// body its leaves hold and how many names the row binds, `2x1`
+    /// (`lang.md` 2.6).
+    pub joins: Vec<(String, Vec<String>)>,
 }
 
 impl Out {
@@ -282,6 +287,24 @@ fn run_over(beside: &[(&str, &str)], main: &str) -> Out {
             }
             false => Vec::new(),
         };
+        let joins: Vec<(String, Vec<String>)> = run
+            .definitions()
+            .iter()
+            .filter_map(|defined| {
+                let rows = run
+                    .check_info()
+                    .joins
+                    .get(defined.global.index() as usize)?;
+                if rows.is_empty() {
+                    return None;
+                }
+                let shown = rows
+                    .iter()
+                    .map(|join| format!("{}x{}", join.copies.len(), join.params))
+                    .collect();
+                Some((run.ctx().text_of(defined.name), shown))
+            })
+            .collect();
         // A mention the checker wrote of another statement with no instance
         // is a fault of the compiler (`lang.md` 1.4).
         if diagnostics.is_empty() {
@@ -305,6 +328,7 @@ fn run_over(beside: &[(&str, &str)], main: &str) -> Out {
             own_levels,
             inner_levels,
             at_own_levels,
+            joins,
         }
     })
 }

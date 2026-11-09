@@ -63,6 +63,7 @@ mod elab_prophecy;
 mod elab_propositions;
 mod elab_rebind;
 mod elab_repeat;
+mod elab_rows;
 mod elab_sequential;
 mod elab_settled;
 mod elab_some_types;

@@ -505,6 +505,14 @@ pub struct State<'r> {
     /// The moves written in front of the statement being elaborated, in
     /// the order they were written (`lang.md` 4.6).
     pub(crate) written: Vec<crate::moves::Done<'r>>,
+    /// The proofs of a record whose mend waits on the statement after it,
+    /// which the mend decides once that statement is elaborated
+    /// (`lang.md` 2.10).
+    pub(crate) postponed: Vec<crate::moves::Postponed<'r>>,
+    /// Whether the moves being written are those of the end of a scope,
+    /// which stand after every statement of it: a mend there has no
+    /// statement after it to wait on (`lang.md` 2.10).
+    pub(crate) at_scope_end: bool,
 }
 
 /// A content of a cell brought to `.Initialized` of a value (`lang.md` 4.6): the
@@ -6963,10 +6971,13 @@ pub fn pieces<'r>(
                         true => (Some(content), Vec::new()),
                         false => (None, params_asked(ctx, &record.cell, &content)?),
                     };
+                    let spelled =
+                        asked.is_none() && crate::moves::spells_a_constructor(ctx, &content)?;
                     return stop(crate::moves::Kind::Mend(crate::moves::Mended::Access {
                         shell: crate::moves::Token::of(token),
                         asked,
                         params,
+                        spelled,
                     }));
                 }
             }

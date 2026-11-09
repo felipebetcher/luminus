@@ -90,7 +90,48 @@ fn inferred<'r>(run: &Elaboration<'_, 'r>, global: GlobalId) -> String {
     if info.may_not_end.get(at).copied().unwrap_or(false) {
         out.push_str(" may not end");
     }
+    // The rows reached on two paths: how many copies of each body, and how
+    // many names each binds. A copy that is no term of the body any more is
+    // shown lost: the backend would lower it in place.
+    let joins = info.joins.get(at).map_or(&[][..], Vec::as_slice);
+    if !joins.is_empty() {
+        let ctx = run.ctx();
+        let body = ctx
+            .cx()
+            .signature()
+            .global(global)
+            .and_then(|decl| decl.body());
+        let terms = body.map_or_else(Vec::new, |body| terms_of(ctx, body));
+        out.push_str(" joins");
+        for join in joins {
+            let lost = join.copies.iter().any(|copy| !terms.contains(copy));
+            let _ = write!(out, " {}x{}", join.copies.len(), join.params);
+            if lost {
+                out.push_str(" lost");
+            }
+        }
+    }
     out
+}
+
+/// Every term of a body, each once.
+fn terms_of<'r>(ctx: &crate::ctx::Ctx<'_, 'r>, root: TermId) -> Vec<TermId> {
+    let mut seen = Vec::new();
+    let mut todo = vec![root];
+    while let Some(term) = todo.pop() {
+        if seen.contains(&term) {
+            continue;
+        }
+        seen.push(term);
+        let store = ctx.cx().store();
+        let Some(node) = store.term(term) else {
+            continue;
+        };
+        if let Ok(children) = lus_term::children::children(store, ctx.cx().signature(), node) {
+            todo.extend(children.iter().map(|child| child.term));
+        }
+    }
+    seen
 }
 
 /// The marks of a run as the printer asks for them. A binding and the state

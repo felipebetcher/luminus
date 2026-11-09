@@ -591,6 +591,14 @@ impl<'a> Printer<'a> {
                 self.field_pats(level + 1, fields);
                 self.close();
             }
+            Pat::Or { left, right } => {
+                self.open("or");
+                self.line(level + 1);
+                self.pat(level + 1, left);
+                self.line(level + 1);
+                self.pat(level + 1, right);
+                self.close();
+            }
             Pat::As { pat, name } => {
                 self.open("as");
                 self.ident(name);

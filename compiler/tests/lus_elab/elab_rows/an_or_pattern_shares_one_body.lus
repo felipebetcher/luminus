@@ -1,0 +1,19 @@
+Shape = type {
+    Circle(radius: u64),
+    Square(side: u64),
+    Dot,
+};
+
+size = function (s: Shape) -> u64 {
+    match s {
+        .Circle(radius = r) | .Square(side = r) { r }
+        .Dot { 0 }
+    }
+};
+
+pred2 = function (n: Natural) -> Natural {
+    match n {
+        .Successor(.Successor(k)) { k }
+        _ { .Zero }
+    }
+};

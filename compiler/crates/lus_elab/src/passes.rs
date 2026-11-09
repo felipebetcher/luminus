@@ -372,6 +372,27 @@ fn passes_of<'r>(run: &mut Elaboration<'_, 'r>, group: &[GlobalId], found: &mut 
         }),
     }
     {
+        // The copies of the bodies of rows reached on two paths, for the
+        // backend (`lang.md` 2.6).
+        let (ctx, info) = run.checking();
+        for global in group {
+            let joins = ctx.joins_of(*global);
+            if joins.is_empty() {
+                continue;
+            }
+            let at = global.index() as usize;
+            if info.joins.len() <= at {
+                info.joins.resize(at.saturating_add(1), Vec::new());
+            }
+            if let Some(slot) = info.joins.get_mut(at) {
+                *slot = joins
+                    .into_iter()
+                    .map(|(copies, params)| lus_term::check::Join { copies, params })
+                    .collect();
+            }
+        }
+    }
+    {
         let (ctx, info) = run.checking();
         let cx = ctx.cx();
         let filled = fill_may_not_end(cx, group, info);

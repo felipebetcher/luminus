@@ -200,6 +200,8 @@ codes! {
     /// A call that leaves out a binder it writes, which does not run, and
     /// whose declaration writes no `= _`.
     LEFT_OUT_WITH_NO_FOUND_DEFAULT = 2054, "a binder left out whose declaration writes no `= _`";
+    /// The two sides of an or-pattern that do not bind the same names.
+    OR_PATTERN_BINDS_OTHER_NAMES = 2056, "the sides of an or-pattern bind other names";
     /// An arithmetic goal that section 3.1 could not close.
     ARITHMETIC_HOLE_FAILS = 3001, "an arithmetic hole fails";
     /// An equality goal that section 3.2 could not close.

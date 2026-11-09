@@ -538,3 +538,56 @@ fn a_lambda_whose_kept_part_lacks_a_piece_of_the_block_is_refused() {
     );
     assert!(out.text.contains("buffer_access"), "{}", out.text);
 }
+
+/// A field is written and the call after it asks the record whole at a
+/// bound it fixes, `n = 20` (`lang.md` 2.10): the mend asks no content, so
+/// the erased field the shell keeps waits on that call, and the proof
+/// `4 < n` is decided once it is checked.
+#[test]
+fn a_mend_takes_the_bound_the_call_after_it_asks() {
+    let out = passes(
+        "a_mend_takes_the_bound_the_call_after_it_asks",
+        &lus_testkit::program!("a_mend_takes_the_bound_the_call_after_it_asks"),
+    );
+    assert!(
+        out.dump
+            .contains("mend(Initialized(Bounded, Bounded(20, 4,"),
+        "{}",
+        out.dump
+    );
+}
+
+/// The same where the call after the mend fixes no field: the bound is the
+/// one of the shell, and the call after that asks it.
+#[test]
+fn a_mend_that_the_call_after_it_fixes_nothing_of_keeps_the_bound_of_the_shell() {
+    let out = passes(
+        "a_mend_that_the_call_after_it_fixes_nothing_of_keeps_the_bound_of_the_shell",
+        &lus_testkit::program!(
+            "a_mend_that_the_call_after_it_fixes_nothing_of_keeps_the_bound_of_the_shell"
+        ),
+    );
+    assert!(
+        out.dump.contains("mend(Initialized(Bounded, Bounded(n, 4,"),
+        "{}",
+        out.dump
+    );
+}
+
+/// The same at a bound of 3: the proof `4 < 3` of the record is decided
+/// once the call is checked, and it is the error, by the name of its field.
+#[test]
+fn a_mend_at_the_bound_the_call_after_it_asks_decides_its_proof_there() {
+    let out = fails(
+        "a_mend_at_the_bound_the_call_after_it_asks_decides_its_proof_there",
+        "LUS3001",
+        &lus_testkit::program!(
+            "a_mend_at_the_bound_the_call_after_it_asks_decides_its_proof_there"
+        ),
+    );
+    assert!(
+        out.text.contains("the field `below` of `at`"),
+        "{}",
+        out.text
+    );
+}
