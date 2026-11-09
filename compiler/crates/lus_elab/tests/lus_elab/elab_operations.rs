@@ -331,25 +331,19 @@ fn a_sum_of_a_signed_type_that_does_not_fit_is_refused() {
 }
 
 #[test]
-fn a_product_of_a_signed_type_is_decided_by_a_literal_and_not_of_two_variables() {
+fn a_product_of_a_signed_type_is_decided_by_a_literal_and_by_the_bounds_of_two_variables() {
     for (name, _) in signed() {
         let out = run(&lus_testkit::program!(&format!(
-            "a_product_of_a_signed_type_is_decided_by_a_literal_and_not_of_two_variables_{name}"
+            "a_product_of_a_signed_type_is_decided_by_a_literal_and_by_the_bounds_of_two_variables_{name}"
         )));
         assert_eq!(codes(&out), none(), "{name}");
         // A product of two variables is read as their product, and the
-        // facts of products decide neither that it fits nor that it does
-        // not: the hole is not decided (`lang.md` 3.1).
+        // facts of products bound it by the bounds of its factors: below 100
+        // either way, it fits (`lang.md` 3.1).
         let two = run(&lus_testkit::program!(&format!(
-            "a_product_of_a_signed_type_is_decided_by_a_literal_and_not_of_two_variables_{name}_2"
+            "a_product_of_a_signed_type_is_decided_by_a_literal_and_by_the_bounds_of_two_variables_{name}_2"
         )));
-        assert_eq!(two.codes(), vec!["LUS3008"], "{name}");
-        // The goal shown is the half of `Fits` that is not decided.
-        let goal = two.field("goal");
-        assert!(
-            goal.iter().all(|goal| goal.ends_with("(Product, a, b)")),
-            "{name}: {goal:?}"
-        );
+        assert_eq!(codes(&two), none(), "{name}");
     }
 }
 
