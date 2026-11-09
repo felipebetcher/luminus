@@ -708,7 +708,9 @@ Then the universe levels, once, on a graph the kernel builds itself
 (`level`, 1.4). It reads which levels an instance writes off the checker's
 scheme, as it reads the places of an instance, and every constraint off its
 own check. A type former that no definition is bound to is checked with
-the first definition that mentions it. With each global it checks the
+the first definition that mentions it. A global with no context stands at
+levels of the program: what its check needs joins the constraints of the
+program, refused where they close a cycle that goes up a level. With each global it checks the
 variance the context of its block declares (`variance`, 1.4): one walk of
 its body and of the constructors of the formers of its statement, the walk
 the checker infers the variance with, finds where each level stands, and a
