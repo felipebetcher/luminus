@@ -210,7 +210,8 @@ fn a_test_in_a_match_gives_the_width() {
     );
 }
 
-/// No test and no state of a kind the list knows.
+/// No test and no state of a kind the list knows: a tuple is no inductive
+/// value, so it has no `nodes`.
 #[test]
 fn a_loop_with_no_candidate_is_an_empty_list() {
     let out = run(&lus_testkit::program!(
