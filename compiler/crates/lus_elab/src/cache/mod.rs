@@ -1919,7 +1919,16 @@ fn keep_block(
         .collect();
     let Some(things) = things else {
         if state.cache.debug {
-            eprintln!("cache: a block names a thing with no identity: no record");
+            let lacking: Vec<String> = bound
+                .iter()
+                .filter(|entity| block::thing_identity(ctx, &state.elab, **entity, epoch).is_none())
+                .take(4)
+                .map(|entity| format!("{entity:?}"))
+                .collect();
+            eprintln!(
+                "cache: a block names a thing with no identity: no record ({})",
+                lacking.join(", ")
+            );
         }
         return;
     };
