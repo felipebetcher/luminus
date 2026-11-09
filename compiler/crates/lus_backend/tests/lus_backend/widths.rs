@@ -421,8 +421,8 @@ impl Lib {
         let global_name = move |id: GlobalId| named.get(&id).cloned().unwrap_or_default();
         let checked = Checked::assumed(cx.signature());
         lower_entries(
-            &mut cx,
-            &mut levels,
+            cx.store(),
+            cx.signature(),
             &checked,
             &info,
             &names,

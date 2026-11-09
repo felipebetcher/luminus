@@ -757,7 +757,7 @@ mod tests {
         let info = CheckInfo::default();
         let mut judge = Kernel::new(&f.p.b.store, &f.p.b.signature, &info);
         let mut keys = TypeKeys::new();
-        let mut under = |judge: &mut Judge<'_>, level: u32| {
+        let under = |judge: &mut Judge<'_>, level: u32| {
             ok(eval::eval(
                 judge,
                 &Env::new().extend(&[Value::var(Lvl(level))]),

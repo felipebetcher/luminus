@@ -387,8 +387,7 @@ impl Hand {
     /// Lowers what the roots reach, for the target of this machine.
     fn lower(mut self, roots: &[GlobalId]) -> Program {
         let region = Region::new();
-        let mut levels = self.b.level_graph();
-        let mut cx = self.b.take_cx(&region);
+        let cx = self.b.take_cx(&region);
         // Every definition written here runs, as the checker would find.
         let info = CheckInfo {
             erased: vec![Kind::Runs; cx.signature().global_count() as usize],
@@ -404,8 +403,8 @@ impl Hand {
         };
         let checked = Checked::assumed(cx.signature());
         match lower_entries(
-            &mut cx,
-            &mut levels,
+            cx.store(),
+            cx.signature(),
             &checked,
             &info,
             &names,

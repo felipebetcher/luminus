@@ -2226,10 +2226,10 @@ fn lowered_program(source: &str, target: Target) -> Program {
             main: Some(main),
             ..Entries::default()
         };
-        let (cx, levels) = run.ctx_mut().core_mut();
+        let cx = run.ctx().cx();
         match lower_entries(
-            cx,
-            levels,
+            cx.store(),
+            cx.signature(),
             &checked,
             &info,
             &names,

@@ -337,6 +337,7 @@ impl Scope {
         let left = Entered {
             cx: self.cx.clone(),
             len: self.slots.len(),
+            fields: entered.fields.len(),
         };
         // The context around the `match`, as the branch reads it, keeps the
         // binders it had: what the branch taught refines them in place.
@@ -505,6 +506,16 @@ impl Scope {
 pub struct Entered {
     cx: Context,
     len: usize,
+    fields: usize,
+}
+
+impl Entered {
+    /// The level of each field of the branch, in order: they follow the
+    /// scope around the `match`.
+    pub fn fields(&self) -> impl Iterator<Item = Lvl> + use<> {
+        let first = self.len;
+        (first..first.saturating_add(self.fields)).map(|at| Lvl(count(at)))
+    }
 }
 
 // ---- the judgments -----------------------------------------------------------
