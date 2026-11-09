@@ -16,6 +16,7 @@ use lus_core::zonk::zonk;
 use lus_term::check::CheckInfo;
 use lus_term::ids::{FixId, GlobalId, LetId, Lvl, Mark, TermId};
 use lus_term::signature::GlobalKind;
+use lus_term::term::Term;
 
 use lus_diag::source::SourceMap;
 use lus_diag::span::FileId;
@@ -91,8 +92,9 @@ fn inferred<'r>(run: &Elaboration<'_, 'r>, global: GlobalId) -> String {
         out.push_str(" may not end");
     }
     // The rows reached on two paths: how many copies of each body, and how
-    // many names each binds. A copy that is no term of the body any more is
-    // shown lost: the backend would lower it in place.
+    // many names each binds. A copy that is no term of the body any more, or
+    // no `Let` where the row binds names, is shown lost: the backend would
+    // lower it in place.
     let joins = info.joins.get(at).map_or(&[][..], Vec::as_slice);
     if !joins.is_empty() {
         let ctx = run.ctx();
@@ -104,7 +106,10 @@ fn inferred<'r>(run: &Elaboration<'_, 'r>, global: GlobalId) -> String {
         let terms = body.map_or_else(Vec::new, |body| terms_of(ctx, body));
         out.push_str(" joins");
         for join in joins {
-            let lost = join.copies.iter().any(|copy| !terms.contains(copy));
+            let lost = join.copies.iter().any(|copy| {
+                let is_let = matches!(ctx.cx().store().term(*copy), Some(Term::Let(_)));
+                !terms.contains(copy) || (join.params > 0 && !is_let)
+            });
             let _ = write!(out, " {}x{}", join.copies.len(), join.params);
             if lost {
                 out.push_str(" lost");

@@ -1166,6 +1166,9 @@ pub struct Checkpoint<'r> {
     locals_log: usize,
     rebinds: usize,
     stale: usize,
+    /// How many copies of shared bodies were noted: those of an
+    /// elaboration undone are no terms any more.
+    joins: usize,
     /// How many values were kept past a rewind: one kept since stands on
     /// the terms made since, which then stay.
     kept_terms: u64,
@@ -3902,6 +3905,22 @@ impl<'s, 'r> Ctx<'s, 'r> {
     pub(crate) fn keep_joins(&mut self, global: GlobalId, joins: Joins) {
         if !joins.is_empty() {
             self.joins_of.push((global, joins));
+        }
+    }
+
+    /// Follows the copies kept of `global` into its body written anew, as
+    /// `new`, a rewrite of `old` that keeps its shape: the levels renamed.
+    pub(crate) fn body_moved(&mut self, global: GlobalId, old: TermId, new: TermId) {
+        if old == new {
+            return;
+        }
+        let Some(at) = self.joins_of.iter().position(|(found, _)| *found == global) else {
+            return;
+        };
+        let joins = std::mem::take(&mut self.joins_of[at].1);
+        let moved = crate::matching::joins_after(self, (old, new), joins);
+        if let Some((_, slot)) = self.joins_of.get_mut(at) {
+            *slot = moved;
         }
     }
 
@@ -7007,6 +7026,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             scope: self.scope_but_locals(),
             locals_log: self.locals_log.len(),
             rebinds: self.rebinds.len(),
+            joins: self.joins.len(),
             stale: self.stale.len(),
             kept_terms: self.kept_terms,
             tries: self.tries.count(),
@@ -7157,6 +7177,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             scope,
             locals_log,
             rebinds,
+            joins,
             stale,
             kept_terms: _,
             tries,
@@ -7216,6 +7237,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
         }
         self.rebinds.truncate(rebinds);
         self.stale.truncate(stale);
+        self.joins.truncate(joins);
         while self.asked_memo.len() > asked_memo {
             if let Some((key, _)) = self.asked_memo.pop() {
                 self.asked_memo_index.remove(&key);
@@ -7609,6 +7631,14 @@ impl<'s, 'r> Ctx<'s, 'r> {
         let moved = signature.relocate(self.cx.store_mut(), &mut tail);
         *self.cx.signature_mut() = signature;
         moved?;
+        // The copies of shared bodies are terms of the bodies just moved.
+        for (_, joins) in &mut self.joins_of {
+            for (copies, _) in joins.iter_mut() {
+                for copy in copies.iter_mut() {
+                    *copy = tail.term(self.cx.store_mut(), *copy)?;
+                }
+            }
+        }
         self.cx.metas_mut().forget_solutions(first_meta);
         Ok(())
     }
