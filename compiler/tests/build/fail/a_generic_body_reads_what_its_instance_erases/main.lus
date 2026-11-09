@@ -1,13 +1,14 @@
 // A `T: Type` counts as class `linear` in a generic body, so the body may hand a
 // value of it to C. At `Natural`, of class `ghost`, that value is erased: the
-// instance has nothing to hand over, and it is refused there (lang.md 5).
+// instance has nothing to hand over, and the call that makes it is refused
+// (lang.md 5).
 
 (Host, exit, Exited) = std.effects;
 
 external keep: function (T: Type = _, x: T) -> u64;
 
-pass = function (T: Type, x: T) -> u64 { keep(x) };   //~ ERROR LUS6008
+pass = function (T: Type, x: T) -> u64 { keep(x) };
 
 public main = function (host: Host(.Nil)) -> Exited {
-    exit(status = pass(T = Natural, x = 5))
+    exit(status = pass(T = Natural, x = 5))   //~ ERROR LUS6008
 };

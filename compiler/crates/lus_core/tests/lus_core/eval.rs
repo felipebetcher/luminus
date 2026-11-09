@@ -2078,7 +2078,7 @@ fn lt_decides_at_every_edge() {
     for value in &values {
         let proof = ctor_of(value).map(|(_, proof)| proof);
         assert!(
-            matches!(proof, Some(Value::Rigid(Head::Decided(_), _))),
+            matches!(proof, Some(Value::Rigid(Head::Decided(..), _))),
             "{proof:?}"
         );
     }

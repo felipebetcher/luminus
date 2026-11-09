@@ -25,7 +25,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use lus_core::check::action::fill_actions;
 use lus_core::check::ends::{fill_code_only, fill_may_not_end};
-use lus_core::check::{CheckCode, CheckError, Datum, erased, nosize, positivity, recursion};
+use lus_core::check::{CheckCode, CheckError, Datum, erased, held, nosize, positivity, recursion};
 use lus_core::components::components;
 use lus_core::eval::Cx;
 use lus_core::level::LevelGraph;
@@ -412,6 +412,27 @@ fn passes_of<'r>(run: &mut Elaboration<'_, 'r>, group: &[GlobalId], found: &mut 
         erased::check_group(cx, levels, info, orders, group, &no_size)
     };
     match counted {
+        Ok(errors) => {
+            for (id, errors) in errors {
+                let whose = run.ctx().item_of_global(id);
+                let here = item_loc(run.ctx(), whose);
+                push(run, errors, whose, here, found);
+            }
+        }
+        Err(error) => found.push(Found {
+            item: member,
+            at,
+            what: Refused::Fault(error),
+        }),
+    }
+    // What each member reads or matches on that an instance erases, by
+    // its `Type` binders, and the calls that erase it (`lang.md` 5,
+    // LUS6008). The kinds of the group are known by now.
+    let held = {
+        let (ctx, info) = run.checking();
+        held::fill_held(ctx.cx_mut(), info, group)
+    };
+    match held {
         Ok(errors) => {
             for (id, errors) in errors {
                 let whose = run.ctx().item_of_global(id);
@@ -868,6 +889,7 @@ fn code_of(code: CheckCode) -> Code {
         CheckCode::NotStrictlyPositive => codes::TYPE_NOT_STRICTLY_POSITIVE,
         CheckCode::HandlesAValueWithASize => codes::ZERO_FUNCTION_HANDLES_A_VALUE_WITH_A_SIZE,
         CheckCode::GrowsAlongACycle => codes::INSTANCE_GROWS_ALONG_A_CYCLE,
+        CheckCode::ErasedAtInstance => codes::ERASED_AT_AN_INSTANCE,
     }
 }
 
@@ -913,6 +935,19 @@ fn message<'r>(ctx: &Ctx<'_, 'r>, error: &CheckError) -> String {
                 "this call gives `{binder}` of `{callee}` an argument that grows from `{from}` of `{caller}`, and the calls of the cycle give `{binder}` of `{callee}` back to `{from}` of `{caller}`: each turn would ask for a new instance"
             )
         };
+    }
+    // The callee, the type of class `ghost` the call gives and the binder it
+    // gives it to; the related place is the read (`lang.md` 5).
+    if error.code == CheckCode::ErasedAtInstance {
+        let callee = value("definition").unwrap_or_default();
+        let binder = value("binder").unwrap_or_else(|| "_".to_string());
+        let used = match error.related.first() {
+            Some((_, "the match")) => "matches on",
+            _ => "reads",
+        };
+        return format!(
+            "this call of `{callee}` erases what it {used}: give `{binder}` the class `free` or `linear`, or match on a type with a tag"
+        );
     }
     // The call is named by what it calls, and the note says where it stands
     // (rule 6 of `lang.md` 1.3).

@@ -317,26 +317,10 @@ pub enum LowerError {
         /// The type it should have, in the surface syntax.
         expected: &'static str,
     },
-    /// LUS6008: an instance erases a binder that the generic body reads or
-    /// matches on, since the type argument it depends on is of class `ghost`
-    /// there (`lang.md` 5).
-    ErasedAtInstance {
-        /// The read or the `match`.
-        origin: Origin,
-        /// The generic definition.
-        definition: GlobalId,
-        /// The argument of the instance that is of class `ghost`, in the surface
-        /// syntax.
-        argument: String,
-        /// The type parameter that argument is given to.
-        binder: String,
-        /// Whether the body reads the binder or matches on it.
-        used: ErasedUse,
-    },
     /// A generic body reads or matches on a binder that its instance erases
-    /// (`lang.md` 5). Where an argument of the instance is of class `ghost`, the
-    /// lowering tells it as `ErasedAtInstance`; where none is, the checker
-    /// let through what it should not have, and it is a defect (LUS9003).
+    /// (`lang.md` 5). The checker refuses the call that makes such an
+    /// instance (LUS6008), so the lowering meets one only where the checker
+    /// let through what it should not have: a defect (LUS9003).
     ErasedBinder {
         /// The read or the `match`.
         origin: Origin,
@@ -373,13 +357,12 @@ impl ErasedUse {
     pub fn what(self) -> &'static str {
         match self {
             ErasedUse::Read => {
-                "a generic body reads a binder that this instance erases, since its type \
-                 argument is of class `ghost`: give the type parameter the class `free` or `linear`"
+                "a generic body reads a binder that this instance erases, and the checker let \
+                 the call that makes the instance through (LUS6008)"
             }
             ErasedUse::Match => {
-                "a generic body matches on a binder that this instance erases, since its type \
-                 argument is of class `ghost`: give the type parameter the class `free` or `linear`, or \
-                 match on a type with a tag"
+                "a generic body matches on a binder that this instance erases, and the checker \
+                 let the call that makes the instance through (LUS6008)"
             }
         }
     }

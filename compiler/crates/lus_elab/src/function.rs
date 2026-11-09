@@ -792,42 +792,115 @@ const CONST_RESULT_ON_A_DEFINITION: &str = "a result `constant U` stands only on
      by its name, since the checker never runs a function value: bind this function to a name, \
      or write it at the top level";
 
-/// The function a block binds by its name, `name = function (...) -> constant
-/// U { ... };`, whose result is `constant U`: such a local function is the
-/// checker's (`lang.md` 2.15).
-pub fn local_checker_function(ast: &Ast, value: ExprId) -> Option<FunctionId> {
+/// The function a block binds by its name that is a definition at the top
+/// level (`lang.md` 2.15): one whose result is `constant U`, which the checker
+/// runs, or one with a key, a `Type` binder or a binder of a family of types,
+/// which is compiled once for each instance. Where nothing runs, `erased`,
+/// such a function is never compiled and chooses nothing, so only the first
+/// is.
+pub fn local_lifted_function(ast: &Ast, value: ExprId, erased: bool) -> Option<FunctionId> {
     let Expr::Function(id) = *ast.expr(value) else {
         return None;
     };
     let data = ast.function(id)?;
     data.body?;
-    data.result
+    let checker = data
+        .result
         .and_then(|result| under_const(ast, result))
-        .map(|_| id)
+        .is_some();
+    let chooses = ast
+        .binders(data.params)
+        .iter()
+        .any(|binder| chosen_written(ast, binder.ty));
+    (checker || chooses && !erased).then_some(id)
 }
 
-/// A local function whose result is `constant U`, made a definition at the
-/// top level whose name the block binds (`lang.md` 2.15). It names no local of
-/// the scope, as a definition at the top level names none: the checker runs
-/// it apart from the scope. It is elaborated where it is written, as any
-/// local function, and its holes are decided at its end, so that what it is
-/// stands whole when a call of it runs. The name then stands for the
-/// definition, as a name a block binds from a module does: no term holds it.
+/// Whether every local of the scope a function's text names is erased there,
+/// a key or a type: what a function that runs may capture (`lang.md` 2.5),
+/// and so what a local function lifted to a definition takes as binders. A
+/// function that names a local of the program is not lifted: it stays a
+/// local function, whose choice and capture are refused where they stand.
+/// A name its own body binds again is read as the local, which only keeps
+/// such a function from being lifted.
+pub fn names_only_erased<'r>(ctx: &Ctx<'_, 'r>, value: ExprId) -> bool {
+    let Some(ast) = ctx.ast() else {
+        return true;
+    };
+    let own: Vec<Symbol> = match *ast.expr(value) {
+        Expr::Function(id) => ast
+            .function(id)
+            .map(|data| {
+                ast.binders(data.params)
+                    .iter()
+                    .map(|binder| binder.name.sym)
+                    .collect()
+            })
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    ast.bare_names(vec![NodeId::Expr(value)]).all(|found| {
+        own.contains(&found.sym)
+            || ctx
+                .lookup_local(found.sym)
+                .and_then(|at| ctx.local(at))
+                .is_none_or(|local| local.key || !(local.in_program || local.tracked))
+    })
+}
+
+/// Whether a binder's written type makes it chosen at compile time: `constant
+/// T`, a key; `Type`, under any mark; or a function type whose result is
+/// `Type`, a family of types (`lang.md` 2.15).
+fn chosen_written(ast: &Ast, written: ExprId) -> bool {
+    let mut at = written;
+    while let Expr::Marked { inner, .. } = *ast.expr(at) {
+        at = inner;
+    }
+    match *ast.expr(at) {
+        Expr::Const(_) | Expr::Type => true,
+        Expr::Function(id) => ast
+            .function(id)
+            .and_then(|data| data.result)
+            .is_some_and(|result| {
+                let mut at = result;
+                while let Expr::Marked { inner, .. } = *ast.expr(at) {
+                    at = inner;
+                }
+                matches!(ast.expr(at), Expr::Type)
+            }),
+        _ => false,
+    }
+}
+
+/// A local function a block binds by its name, made a definition at the top
+/// level whose name the block binds (`lang.md` 2.15). It is elaborated where
+/// it is written, as any local function, and its holes are decided at its
+/// end, so that what it is stands whole when it is lifted.
+///
+/// One whose result is `constant U` names no local of the scope: the checker
+/// runs it apart from the scope, at each call. One with a key or a `Type`
+/// binder takes what it names of the scope as binders of its own, before
+/// its own ([`lift_function`]), and each call gives them.
 ///
 /// # Cost
 ///
 /// One walk of the names its text writes, one elaboration of the function,
 /// one decision of each hole it holds, one [`zonk`] of its term and of its
-/// type, and one walk of each for the variables it names.
+/// type, and one [`lift_function`].
 ///
 /// # Called by
 ///
 /// `crate::block::one_statement`.
-pub fn lift_checker_function<'r>(
+pub fn lift_local_function<'r>(
     ctx: &mut Ctx<'_, 'r>,
     (name, value, id): (lus_syntax::ast::Ident, ExprId, FunctionId),
 ) -> Elab<'r, ()> {
-    if let Some(ast) = ctx.ast() {
+    let checker = ctx.ast().is_some_and(|ast| {
+        ast.function(id)
+            .and_then(|data| data.result)
+            .and_then(|result| under_const(ast, result))
+            .is_some()
+    });
+    if checker && let Some(ast) = ctx.ast() {
         let own: Vec<Symbol> = ast
             .function(id)
             .map(|data| {
@@ -846,7 +919,14 @@ pub fn lift_checker_function<'r>(
     }
     let first_site = ctx.hole_sites().len();
     let allowed = ctx.allow_own_function(id);
-    let made = infer_function(ctx, value, id, SelfAs::Local);
+    // Its `constant`s and keys are settled where it ends, those of the
+    // definition around it at that definition's end.
+    let (outer_consts, outer_keys) = (ctx.take_const_sites(), ctx.take_key_sites());
+    let made = infer_function(ctx, value, id, SelfAs::Local).and_then(|made| {
+        crate::constant::settle_local(ctx)?;
+        Ok(made)
+    });
+    ctx.put_back_sites(outer_consts, outer_keys);
     if allowed {
         ctx.forget_own_function(id);
     }
@@ -867,27 +947,589 @@ pub fn lift_checker_function<'r>(
         if let Some(unknown) = has_unsolved_meta(ctx.cx(), part) {
             return Err(ElabError::Unsolved(unknown));
         }
-        let named = lus_core::strict::variables_named(ctx.cx(), part, depth)?;
-        if !named.is_empty() {
-            let at = ctx.expr_loc(value);
-            return Err(ElabError::of(Diagnostic::new(
-                codes::PREFIX_DOES_NOT_FIT,
-                at,
-                "a local function whose result is `constant U` holds a proof or a type \
-                     that reads a local of the scope: the checker runs it apart from the \
-                     scope, so give what it reads to it as a binder"
-                    .to_string(),
-            )));
+        if checker {
+            let named = lus_core::strict::variables_named(ctx.cx(), part, depth)?;
+            if !named.is_empty() {
+                let at = ctx.expr_loc(value);
+                return Err(ElabError::of(Diagnostic::new(
+                    codes::PREFIX_DOES_NOT_FIT,
+                    at,
+                    "a local function whose result is `constant U` holds a proof or a type \
+                         that reads a local of the scope: the checker runs it apart from the \
+                         scope, so give what it reads to it as a binder"
+                        .to_string(),
+                )));
+            }
         }
     }
     let text = ctx.name(name.sym);
-    let global = ctx.declare_global(
-        None,
-        GlobalDecl::new(text, ty, Some(term), Unfold::Transparent, GlobalKind::Def),
-    )?;
-    ctx.cx_mut().signature_mut().set_runs_in_checker(global)?;
-    ctx.push_from_module(name.sym, text, crate::ctx::FromModule::Global(global));
+    let mut lifted = lift_function(ctx, text, term, ty)?;
+    lifted.site = Some(value);
+    if checker {
+        ctx.cx_mut()
+            .signature_mut()
+            .set_runs_in_checker(lifted.global)?;
+    }
+    bind_lifted(ctx, name.sym, text, lifted);
     Ok(())
+}
+
+/// A local function made a definition at the top level: the global, and the
+/// levels of the scope it takes as its first binders.
+#[derive(Clone, Debug)]
+pub struct Lifted {
+    /// The definition.
+    pub global: GlobalId,
+    /// The levels of the scope it names, in order: a call gives each of them
+    /// to the binders the definition takes first.
+    pub captures: Vec<lus_term::ids::Lvl>,
+    /// Its own binders, after those: the telescope a call reads its
+    /// arguments against.
+    pub own: TelescopeId,
+    /// The expression that writes the function, which a fuel the checker
+    /// makes for it names (`lang.md` 2.14).
+    pub site: Option<ExprId>,
+    /// The type the global was declared with: a walk the checker undoes
+    /// takes the global back, and its id may name another one after.
+    pub ty: TermId,
+}
+
+/// One function of a cycle lifted together, elaborated in the current scope:
+/// its name, its term (a `Lam`, or the `Fix` of one that calls itself), its
+/// function type, and the local that names it in the scope where the other
+/// functions of the cycle call it by that local.
+#[derive(Clone, Copy, Debug)]
+pub struct ToLift {
+    /// What the definition is called.
+    pub name: Name,
+    /// The function.
+    pub term: TermId,
+    /// Its type.
+    pub ty: TermId,
+    /// The local of the scope the other functions call it by, if any.
+    pub local: Option<lus_term::ids::Lvl>,
+}
+
+/// Makes a function elaborated in the current scope a definition at the top
+/// level (`lang.md` 2.15): [`lift_cycle`] of the one function.
+///
+/// # Cost
+///
+/// As [`lift_cycle`].
+///
+/// # Called by
+///
+/// [`lift_local_function`].
+pub fn lift_function<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    name: Name,
+    term: TermId,
+    ty: TermId,
+) -> Elab<'r, Lifted> {
+    let one = ToLift {
+        name,
+        term,
+        ty,
+        local: None,
+    };
+    lift_cycle(ctx, &[one])?
+        .pop()
+        .ok_or(ElabError::Core(CoreError::BadId))
+}
+
+/// Makes functions elaborated in the current scope that call each other
+/// definitions at the top level, one for each (`lang.md` 2.15). Each term is
+/// a `Lam` or the `Fix` of one that calls itself, and each type its function
+/// type, all under the scope as it stands, holding no unknown.
+///
+/// Each definition's binders are the locals of the scope the functions name,
+/// outermost first, then its own. A local they name is one a term or a type
+/// names, but the locals that name the functions themselves, and the locals
+/// their types name in turn. The functions share them, since a call of one
+/// gives them to it. A key of the scope stays a key, so each definition is
+/// compiled once for each of its values; a `Type` binder or a family stays
+/// one; any other is erased, since a function captures only erased values
+/// (`lang.md` 2.5). Every definition is declared before any body is made, so
+/// a call of a function of the cycle, by its local or by a `Fix`'s self name,
+/// is a call of its definition, which gives the shared binders first.
+///
+/// # Cost
+///
+/// One walk of each term and each type for the variables they name, one for
+/// the type of each local named, one walk of each term for the calls of the
+/// cycle, and one [`lus_core::weaken::rename`] of each term and type; for a
+/// `Fix`, one more walk of its body. One global is declared for each
+/// function.
+///
+/// # Called by
+///
+/// [`lift_function`].
+pub fn lift_cycle<'r>(ctx: &mut Ctx<'_, 'r>, members: &[ToLift]) -> Elab<'r, Vec<Lifted>> {
+    use lus_term::ids::{Ix, Lvl};
+    let depth = ctx.depth();
+    let named_by: std::collections::BTreeSet<u32> = members
+        .iter()
+        .filter_map(|member| member.local)
+        .map(|level| level.0)
+        .collect();
+    let as_levels = |named: std::collections::BTreeSet<u32>, at: Lvl| -> Vec<u32> {
+        named
+            .into_iter()
+            .filter_map(|ix| at.0.checked_sub(ix.saturating_add(1)))
+            .collect()
+    };
+    // The locals named, and those their types name, to a fixed point; the
+    // locals of the functions themselves become their definitions.
+    let mut captured: std::collections::BTreeSet<u32> = std::collections::BTreeSet::new();
+    let mut todo: Vec<u32> = Vec::new();
+    for member in members {
+        for part in [member.term, member.ty] {
+            todo.extend(as_levels(
+                lus_core::strict::variables_named(ctx.cx(), part, depth)?,
+                depth,
+            ));
+        }
+    }
+    let mut types: std::collections::BTreeMap<u32, TermId> = std::collections::BTreeMap::new();
+    while let Some(level) = todo.pop() {
+        if named_by.contains(&level) || !captured.insert(level) {
+            continue;
+        }
+        let Some(local) = ctx.local_at(Lvl(level)) else {
+            return Err(ElabError::Core(CoreError::BadId));
+        };
+        let local_ty = local.ty;
+        let quoted = lus_core::quote::quote(
+            ctx.cx_mut(),
+            Lvl(level),
+            &local_ty,
+            lus_core::quote::QuoteMode::Folded,
+        )?;
+        let quoted = zonk(ctx.cx_mut(), Lvl(level), quoted)?;
+        todo.extend(as_levels(
+            lus_core::strict::variables_named(ctx.cx(), quoted, Lvl(level))?,
+            Lvl(level),
+        ));
+        types.insert(level, quoted);
+    }
+    let captures: Vec<u32> = captured.into_iter().collect();
+    let count = u32::try_from(captures.len()).map_err(|_| CoreError::TooDeep)?;
+    // A variable of the scope, by its index under `at`, becomes the binder
+    // of its capture, by its index under the captures before `before`.
+    let moved = |at: Lvl, before: u32, captures: &[u32]| {
+        let captures = captures.to_vec();
+        move |Ix(ix): Ix| -> Result<Ix, CoreError> {
+            let level =
+                at.0.checked_sub(ix.saturating_add(1))
+                    .ok_or(CoreError::BadId)?;
+            let place = captures
+                .iter()
+                .position(|found| *found == level)
+                .ok_or(CoreError::BadId)?;
+            let place = u32::try_from(place).map_err(|_| CoreError::TooDeep)?;
+            before
+                .checked_sub(place.saturating_add(1))
+                .map(Ix)
+                .ok_or(CoreError::BadId)
+        }
+    };
+    let mut binders = Vec::with_capacity(captures.len());
+    for (place, level) in captures.iter().enumerate() {
+        let place = u32::try_from(place).map_err(|_| CoreError::TooDeep)?;
+        let Some(local) = ctx.local_at(Lvl(*level)) else {
+            return Err(ElabError::Core(CoreError::BadId));
+        };
+        let (local_name, key, local_ty) = (local.name, local.key, local.ty);
+        let written_ty = *types.get(level).ok_or(ElabError::Core(CoreError::BadId))?;
+        let renamed = lus_core::weaken::rename(
+            ctx.cx_mut(),
+            written_ty,
+            Lvl(*level),
+            &mut moved(Lvl(*level), place, &captures),
+        )?;
+        // A type or a family is chosen at compile time as a key is; any
+        // other value a function names is erased.
+        let chosen = matches!(ctx.force(&local_ty)?, Value::Sort(..) | Value::Pi(..))
+            && type_former_like(ctx, &local_ty)?;
+        let written = match key || chosen {
+            true => Written::None,
+            false => Written::Ghost,
+        };
+        let mut binder = Binder::new(local_name, renamed, written, true);
+        binder.key = key;
+        binders.push(binder);
+    }
+    // Every definition first, so that a body may call any of them.
+    let mut declared = Vec::with_capacity(members.len());
+    for member in members {
+        let renamed_ty = lus_core::weaken::rename(
+            ctx.cx_mut(),
+            member.ty,
+            depth,
+            &mut moved(depth, count, &captures),
+        )?;
+        let origin = ctx
+            .cx()
+            .store()
+            .origin(member.term)
+            .unwrap_or(Origin::CHECKER);
+        let Some(Term::Pi(own_telescope, result, class)) = ctx.cx().store().term(renamed_ty) else {
+            return Err(ElabError::Core(CoreError::Malformed));
+        };
+        let own: Vec<Binder> = ctx
+            .cx()
+            .store()
+            .telescope(own_telescope)
+            .ok_or(ElabError::Core(CoreError::BadId))?
+            .to_vec();
+        let mut all = binders.clone();
+        all.extend(own.iter().copied());
+        let store = ctx.cx_mut().store_mut();
+        let telescope = store.add_telescope(&all);
+        let pi = store.add(Term::Pi(telescope, result, class), origin);
+        let global = ctx.declare_global(
+            None,
+            GlobalDecl::new(member.name, pi, None, Unfold::Transparent, GlobalKind::Def),
+        )?;
+        declared.push((global, pi, own, origin));
+    }
+    // A call of a function of the cycle by its local is a call of its
+    // definition, with the captures first, still under the scope.
+    let calls = CycleCalls {
+        depth,
+        callees: members
+            .iter()
+            .zip(&declared)
+            .filter_map(|(member, (global, ..))| Some((member.local?.0, *global)))
+            .collect(),
+        captures: captures.clone(),
+    };
+    let mut lifted = Vec::with_capacity(members.len());
+    for (member, (global, pi, own, origin)) in members.iter().zip(declared) {
+        let called = calls.rewrite(ctx, member.term, 0, 0)?;
+        let renamed = lus_core::weaken::rename(
+            ctx.cx_mut(),
+            called,
+            depth,
+            &mut moved(depth, count, &captures),
+        )?;
+        let own_count = u32::try_from(own.len()).map_err(|_| CoreError::TooDeep)?;
+        let body = match ctx.cx().store().term(renamed) {
+            Some(Term::Lam(lam_telescope, body)) => {
+                let mut all = binders.clone();
+                all.extend(
+                    ctx.cx()
+                        .store()
+                        .telescope(lam_telescope)
+                        .ok_or(ElabError::Core(CoreError::BadId))?
+                        .iter()
+                        .copied(),
+                );
+                let store = ctx.cx_mut().store_mut();
+                let telescope = store.add_telescope(&all);
+                store.add(Term::Lam(telescope, body), origin)
+            }
+            Some(Term::Fix(id)) => {
+                let data = ctx
+                    .cx()
+                    .store()
+                    .fix_data(id)
+                    .ok_or(ElabError::Core(CoreError::BadId))?;
+                let mut all = binders.clone();
+                all.extend(
+                    ctx.cx()
+                        .store()
+                        .telescope(data.telescope)
+                        .ok_or(ElabError::Core(CoreError::BadId))?
+                        .iter()
+                        .copied(),
+                );
+                let calls = SelfCalls {
+                    global,
+                    own: own_count,
+                    captures: count,
+                };
+                let body = calls.unfix(ctx, data.body, 0, 0)?;
+                let store = ctx.cx_mut().store_mut();
+                let telescope = store.add_telescope(&all);
+                store.add(Term::Lam(telescope, body), origin)
+            }
+            _ => return Err(ElabError::Core(CoreError::Malformed)),
+        };
+        ctx.cx_mut().signature_mut().set_global_body(global, body)?;
+        let own = ctx.cx_mut().store_mut().add_telescope(&own);
+        lifted.push(Lifted {
+            global,
+            captures: captures.iter().copied().map(Lvl).collect(),
+            own,
+            site: None,
+            ty: pi,
+        });
+    }
+    Ok(lifted)
+}
+
+/// The calls of the functions of a cycle by the locals that name them,
+/// written as calls of their definitions, in a term that stands under the
+/// scope of `depth` variables.
+struct CycleCalls {
+    depth: lus_term::ids::Lvl,
+    /// The level of the local of each function, with its definition.
+    callees: Vec<(u32, GlobalId)>,
+    /// The levels the definitions take first.
+    captures: Vec<u32>,
+}
+
+impl CycleCalls {
+    /// The definition the variable `ix`, under `inside` binders of the term,
+    /// names, if it names one.
+    fn callee(&self, ix: u32, inside: u32) -> Option<GlobalId> {
+        let outer = ix.checked_sub(inside)?;
+        let level = self.depth.0.checked_sub(outer.saturating_add(1))?;
+        self.callees
+            .iter()
+            .find(|(own, _)| *own == level)
+            .map(|(_, global)| *global)
+    }
+
+    /// `term`, under `inside` binders of its own.
+    fn rewrite<'r>(
+        &self,
+        ctx: &mut Ctx<'_, 'r>,
+        term: TermId,
+        inside: u32,
+        rec: u32,
+    ) -> Elab<'r, TermId> {
+        use lus_term::ids::Ix;
+        if self.callees.is_empty() {
+            return Ok(term);
+        }
+        if rec >= MAX_WALK.saturating_mul(32) {
+            return Err(ElabError::Core(CoreError::TooDeep));
+        }
+        let node = ctx
+            .cx()
+            .store()
+            .term(term)
+            .ok_or(ElabError::Core(CoreError::BadId))?;
+        let origin = ctx.cx().store().origin(term).unwrap_or(Origin::CHECKER);
+        let made = match node {
+            // A function of the cycle mentioned other than as a callee: a
+            // function with a choice is no value (`lang.md` 2.15).
+            Term::Var(Ix(ix)) if self.callee(ix, inside).is_some() => {
+                return Err(ElabError::Core(CoreError::Malformed));
+            }
+            Term::App(head, args)
+                if let Some(Term::Var(Ix(ix))) = ctx.cx().store().term(head)
+                    && let Some(global) = self.callee(ix, inside) =>
+            {
+                let args = ctx.cx().store().terms(args).to_vec();
+                let mut given = Vec::with_capacity(args.len().saturating_add(self.captures.len()));
+                for level in &self.captures {
+                    let ix = inside
+                        .saturating_add(self.depth.0)
+                        .saturating_sub(level.saturating_add(1));
+                    given.push(ctx.add(Term::Var(Ix(ix)), origin));
+                }
+                for arg in args {
+                    given.push(self.rewrite(ctx, arg, inside, rec.saturating_add(1))?);
+                }
+                let callee = lus_core::make::add_global(ctx.cx_mut(), global, origin);
+                let range = ctx.cx_mut().store_mut().add_terms(&given);
+                Term::App(callee, range)
+            }
+            _ => {
+                let children =
+                    lus_term::children::children(ctx.cx().store(), ctx.cx().signature(), node)?;
+                let mut replaced = Vec::with_capacity(children.len());
+                for child in children.iter() {
+                    replaced.push(self.rewrite(
+                        ctx,
+                        child.term,
+                        inside.saturating_add(child.binders),
+                        rec.saturating_add(1),
+                    )?);
+                }
+                let mut at = 0usize;
+                let mut put = |_: &mut lus_core::eval::Cx<'r>, child: lus_term::children::Child| {
+                    let found = replaced.get(at).copied().unwrap_or(child.term);
+                    at += 1;
+                    Ok(found)
+                };
+                match lus_core::rebuild::map_children(ctx.cx_mut(), node, &mut put)? {
+                    Some(moved) => moved,
+                    None => return Ok(term),
+                }
+            }
+        };
+        Ok(ctx.add(made, origin))
+    }
+}
+
+/// Whether a type is a sort or a function type into one: what a `Type`
+/// binder or a family has.
+fn type_former_like<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, bool> {
+    let mut current = ctx.force(ty)?;
+    let mut depth = ctx.depth();
+    for _ in 0..MAX_WALK {
+        match current {
+            Value::Sort(..) => return Ok(true),
+            Value::Pi(closure, _) => {
+                let arity = ctx.cx().store().telescope_len(closure.telescope);
+                let fresh: Vec<Value> = (0..arity)
+                    .map(|place| Value::var(lus_term::ids::Lvl(depth.0.saturating_add(place))))
+                    .collect();
+                depth = lus_term::ids::Lvl(depth.0.saturating_add(arity));
+                let body = lus_core::eval::close_body(ctx.cx(), &closure, &fresh, 0)?;
+                current = ctx.force(&body)?;
+            }
+            _ => return Ok(false),
+        }
+    }
+    Ok(false)
+}
+
+/// The body of a lifted `Fix` written again as the body of its definition:
+/// its self name, index 0 under its binders, is gone, and a call of it is a
+/// call of the definition, which gives its captures back first.
+struct SelfCalls {
+    global: GlobalId,
+    /// How many binders the function takes of its own.
+    own: u32,
+    /// How many captures stand before them.
+    captures: u32,
+}
+
+impl SelfCalls {
+    /// `term`, under `inside` binders of its own past the self name.
+    fn unfix<'r>(
+        &self,
+        ctx: &mut Ctx<'_, 'r>,
+        term: TermId,
+        inside: u32,
+        rec: u32,
+    ) -> Elab<'r, TermId> {
+        use lus_term::ids::Ix;
+        if rec >= MAX_WALK.saturating_mul(32) {
+            return Err(ElabError::Core(CoreError::TooDeep));
+        }
+        let node = ctx
+            .cx()
+            .store()
+            .term(term)
+            .ok_or(ElabError::Core(CoreError::BadId))?;
+        let origin = ctx.cx().store().origin(term).unwrap_or(Origin::CHECKER);
+        let made = match node {
+            Term::Var(Ix(ix)) if ix < inside => return Ok(term),
+            // The function itself, mentioned other than as a callee: a
+            // function with a choice is no value (`lang.md` 2.15).
+            Term::Var(Ix(ix)) if ix == inside => {
+                return Err(ElabError::Core(CoreError::Malformed));
+            }
+            Term::Var(Ix(ix)) => Term::Var(Ix(ix - 1)),
+            Term::App(head, args) if matches!(ctx.cx().store().term(head), Some(Term::Var(Ix(ix))) if ix == inside) =>
+            {
+                let args = ctx.cx().store().terms(args).to_vec();
+                let mut given =
+                    Vec::with_capacity(args.len().saturating_add(self.captures as usize));
+                // The captures stand outside the binders of the function, and
+                // the self name is gone.
+                for place in 0..self.captures {
+                    let ix = inside
+                        .saturating_add(self.own)
+                        .saturating_add(self.captures - 1 - place);
+                    given.push(ctx.add(Term::Var(Ix(ix)), origin));
+                }
+                for arg in args {
+                    given.push(self.unfix(ctx, arg, inside, rec.saturating_add(1))?);
+                }
+                let callee = lus_core::make::add_global(ctx.cx_mut(), self.global, origin);
+                let range = ctx.cx_mut().store_mut().add_terms(&given);
+                Term::App(callee, range)
+            }
+            _ => {
+                let children =
+                    lus_term::children::children(ctx.cx().store(), ctx.cx().signature(), node)?;
+                let mut replaced = Vec::with_capacity(children.len());
+                for child in children.iter() {
+                    replaced.push(self.unfix(
+                        ctx,
+                        child.term,
+                        inside.saturating_add(child.binders),
+                        rec.saturating_add(1),
+                    )?);
+                }
+                let mut at = 0usize;
+                let mut put = |_: &mut lus_core::eval::Cx<'r>, child: lus_term::children::Child| {
+                    let found = replaced.get(at).copied().unwrap_or(child.term);
+                    at += 1;
+                    Ok(found)
+                };
+                match lus_core::rebuild::map_children(ctx.cx_mut(), node, &mut put)? {
+                    Some(moved) => moved,
+                    None => return Ok(term),
+                }
+            }
+        };
+        Ok(ctx.add(made, origin))
+    }
+}
+
+/// Binds the name of a lifted local function: a call of it is a call of the
+/// definition with the captures first (`lang.md` 2.15).
+pub fn bind_lifted<'r>(ctx: &mut Ctx<'_, 'r>, sym: Symbol, text: Name, lifted: Lifted) {
+    let global = lifted.global;
+    ctx.set_lifted(global, lifted);
+    ctx.push_from_module(sym, text, crate::ctx::FromModule::Global(global));
+}
+
+/// A call of a lifted local function that captures: the definition, and its
+/// type with the captures given, so that the call reads only its own
+/// arguments; and the terms of the captures. `None` for any other callee.
+pub(crate) fn lifted_callee<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    callee: ExprId,
+    origin: Origin,
+) -> Elab<'r, Option<(TermId, Value<'r>, Vec<TermId>)>> {
+    let Expr::Name(name) = ctx.expr(callee) else {
+        return Ok(None);
+    };
+    if ctx.lookup_local(name.sym).is_none() {
+        return Ok(None);
+    }
+    let crate::names::Resolved::Global(global) = crate::names::resolve(ctx, name)? else {
+        return Ok(None);
+    };
+    let Some(lifted) = ctx
+        .lifted(global)
+        .filter(|found| !found.captures.is_empty())
+        .cloned()
+    else {
+        return Ok(None);
+    };
+    let (fun, ty) = crate::generalize::mention(ctx, global, origin)?;
+    let Value::Pi(closure, class) = ctx.force(&ty)? else {
+        return Err(ElabError::Core(CoreError::Malformed));
+    };
+    let depth = ctx.depth();
+    let mut terms = Vec::with_capacity(lifted.captures.len());
+    let mut values = Vec::with_capacity(lifted.captures.len());
+    for level in &lifted.captures {
+        let ix = depth
+            .0
+            .checked_sub(level.0.saturating_add(1))
+            .ok_or(ElabError::Core(CoreError::BadId))?;
+        let term = ctx.add(Term::Var(lus_term::ids::Ix(ix)), origin);
+        values.push(ctx.eval(term)?);
+        terms.push(term);
+    }
+    let env = closure.env.extend(ctx.cx().region(), values);
+    let own = lus_core::value::Closure {
+        env,
+        telescope: lifted.own,
+        body: closure.body,
+    };
+    Ok(Some((fun, Value::Pi(own, class), terms)))
 }
 
 /// A local function whose result is `constant U` names a local of the scope

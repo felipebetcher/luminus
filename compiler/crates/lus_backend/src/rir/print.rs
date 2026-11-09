@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use super::{
-    Block, CArg, CType, Datum, End, Function, Inlining, Inst, Lay, LayoutId, Op, Program, SymbolId,
-    Ty, ValueId, VariantId,
+    Block, CArg, CType, Datum, End, Function, Inlining, Inst, Lay, LayoutId, Op, ParamFacts,
+    Program, SymbolId, Ty, ValueId, VariantId,
 };
 
 /// The longest line a constant is written on whole. One that is longer is
@@ -320,6 +320,25 @@ fn datum_text(program: &Program, datum: &Datum) -> String {
     out
 }
 
+/// The facts of a parameter or of an `assume`, each after a space.
+fn facts_text(facts: &ParamFacts, text: &mut String) {
+    if facts.noalias {
+        text.push_str(" noalias");
+    }
+    if facts.readonly {
+        text.push_str(" readonly");
+    }
+    if facts.nonnull {
+        text.push_str(" nonnull");
+    }
+    if facts.dereferenceable != 0 {
+        let _ = write!(text, " deref {}", facts.dereferenceable);
+    }
+    if facts.power_of_two {
+        text.push_str(" pow2");
+    }
+}
+
 /// One function, from its head to its closing brace.
 fn print_function(program: &Program, function: &Function, out: &mut String) {
     out.push_str("function ");
@@ -331,21 +350,7 @@ fn print_function(program: &Program, function: &Function, out: &mut String) {
         .map(|(index, (value, ty))| {
             let mut text = format!("{}: {}", value_text(*value), ty_text(program, *ty));
             if let Some(facts) = function.facts.params.get(index) {
-                if facts.noalias {
-                    text.push_str(" noalias");
-                }
-                if facts.readonly {
-                    text.push_str(" readonly");
-                }
-                if facts.nonnull {
-                    text.push_str(" nonnull");
-                }
-                if facts.dereferenceable != 0 {
-                    let _ = write!(text, " deref {}", facts.dereferenceable);
-                }
-                if facts.power_of_two {
-                    text.push_str(" pow2");
-                }
+                facts_text(facts, &mut text);
             }
             text
         })
@@ -845,6 +850,10 @@ fn print_op(program: &Program, op: &Op, out: &mut String) {
         }
         Op::Fence { order } => {
             let _ = write!(out, "fence {}", order.text());
+        }
+        Op::Assume { value, facts } => {
+            let _ = write!(out, "assume {}", value_text(*value));
+            facts_text(facts, out);
         }
         Op::ByteOf { number } => {
             let _ = write!(out, "byteof {}", value_text(*number));

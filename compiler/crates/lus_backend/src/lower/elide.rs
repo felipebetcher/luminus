@@ -367,6 +367,7 @@ pub(crate) fn operands_mut(op: &mut Op) -> Vec<&mut ValueId> {
         Op::ElemAddr { base, index, .. } => vec![base, index],
         Op::Load { from, .. } | Op::AtomicLoad { from, .. } => vec![from],
         Op::Store { to, value, .. } | Op::AtomicStore { to, value, .. } => vec![to, value],
+        Op::Assume { value, .. } => vec![value],
         Op::AtomicExchange {
             at,
             expected,
@@ -955,6 +956,7 @@ impl Ask<'_> {
                     ));
                 }
                 Op::Address { .. }
+                | Op::Assume { .. }
                 | Op::Equal { .. }
                 | Op::Unequal { .. }
                 | Op::IntCompare { .. } => {

@@ -135,7 +135,7 @@ use super::instance::{Instances, main_of};
 use super::leaves::{LeafError, Leaves};
 use super::names::rewrite;
 use super::types::{children, free_levels};
-use super::{Entries, ErasedUse, Exported, Instance, InstanceArg, LowerError, no_layout};
+use super::{Entries, Exported, Instance, InstanceArg, LowerError, no_layout};
 use crate::layout::{Layouts, Target};
 use crate::rir::build::{Body, BuildError};
 use crate::rir::{
@@ -174,19 +174,26 @@ pub fn lower_program<'r>(
     entries: Entries<'_>,
     target: Target,
 ) -> Result<Lowered, Vec<LowerError>> {
-    let first = Setting { target, kin: None };
+    let first = Setting {
+        target,
+        kin: None,
+        cells: None,
+    };
     let (lowered, again) = lower_walk(cx, levels, info, names, global_name, entries, first)?;
     match again {
         None => Ok(lowered),
         // A call in tail position between two instances of a cycle with a
-        // `Type` binder or a key found no slot for a held array: the walk
-        // has met every instance and every such call now, so a second one
-        // declares each instance with the slots of those it reaches, as a
+        // `Type` binder or a key found no slot for a held array, or two
+        // instances that call each other in tail position give back other
+        // fields in place: the walk has met every instance and every such
+        // call now, so a second one declares each instance with the slots
+        // of those it reaches and the cells of its cycle's convention, as a
         // collector of instances runs before code is made (`lang.md` 5).
-        Some(kin) => {
+        Some((kin, cells)) => {
             let second = Setting {
                 target,
                 kin: Some(kin),
+                cells: Some(cells),
             };
             lower_walk(cx, levels, info, names, global_name, entries, second)
                 .map(|(lowered, _)| lowered)
@@ -194,11 +201,18 @@ pub fn lower_program<'r>(
     }
 }
 
+/// What a first walk found that a second needs: the instances each
+/// instance of a cycle reaches, and the cells of each convention.
+type Again = (Kin, Cells);
+
 /// The machine a walk lowers for, and what an earlier walk found of the
-/// instances of the cycles with a `Type` binder or a key.
+/// instances of the recursion cycles: those each instance of a cycle with a
+/// `Type` binder or a key reaches, and the cells of each instance's
+/// convention.
 struct Setting {
     target: Target,
     kin: Option<Kin>,
+    cells: Option<Cells>,
 }
 
 /// One walk over the program. Beside what it lowered, it gives what it
@@ -212,8 +226,8 @@ fn lower_walk<'r>(
     global_name: &dyn Fn(GlobalId) -> String,
     entries: Entries<'_>,
     setting: Setting,
-) -> Result<(Lowered, Option<Kin>), Vec<LowerError>> {
-    let Setting { target, kin } = setting;
+) -> Result<(Lowered, Option<Again>), Vec<LowerError>> {
+    let Setting { target, kin, cells } = setting;
     let Entries {
         main,
         roots,
@@ -269,6 +283,9 @@ fn lower_walk<'r>(
         kin,
         tail_calls: BTreeSet::new(),
         short: false,
+        cells,
+        joined: BTreeSet::new(),
+        gives: BTreeMap::new(),
         unbounded: false,
     };
     let origin = first.map_or(Origin::CHECKER, |first| lowering.origin_of_global(first));
@@ -380,7 +397,9 @@ fn lower_walk<'r>(
     let sized = std::mem::take(&mut lowering.sized);
     let roles = std::mem::take(&mut lowering.roles);
     let lambdas = std::mem::take(&mut lowering.plain_lambdas);
-    let again = lowering.short.then(|| kin_of(&lowering.tail_calls));
+    let cells = cells_of(&lowering.joined, &lowering.gives, origin).map_err(|error| vec![error])?;
+    let again = (lowering.short || lowering.cells.is_none() && !cells.is_empty())
+        .then(|| (kin_of(&lowering.tail_calls), cells));
     builder
         .finish()
         .map(|program| {
@@ -439,6 +458,12 @@ struct Declared {
     /// How each binder that is given back in place is, in order
     /// (`lang.md` 5).
     given: Vec<Option<Given>>,
+    /// The fields of the result given back in a cell the caller passes
+    /// with no binder of the function's own, by their start: those of the
+    /// cycle's convention that no binder gives back (`lang.md` 5). The
+    /// function takes their addresses after its binders, and writes each
+    /// field there when it returns.
+    cells: Vec<Given>,
     /// What each binder of the signature is at runtime.
     presences: Vec<Presence>,
     /// What each leaf of each binder is as an address, in the order of
@@ -482,6 +507,8 @@ struct Plain<'p> {
     binders: &'p [Vec<Ty>],
     /// How the function it calls takes each binder given back in place.
     given: &'p [Option<Given>],
+    /// The fields it gives back in a cell with no binder.
+    cells: &'p [Given],
     /// The leaves of the result.
     whole: &'p [Ty],
     /// The held arrays of the result, each in a slot of the caller.
@@ -505,6 +532,11 @@ type Kin = BTreeMap<Instance, Vec<Instance>>;
 /// The slots of the held arrays of the binders of the functions of a
 /// recursion cycle, with what each holds.
 type Hidden = Vec<(SlotKey, Lay)>;
+
+/// The cells each instance of a recursion cycle takes for fields of its
+/// result that it gives back in place with no binder of its own: those
+/// another instance of its convention gives back in place (`lang.md` 5).
+type Cells = BTreeMap<Instance, Vec<Given>>;
 
 /// The leaves of a result that are the address of an array held in memory,
 /// each by its place among the leaves and with the layout of the array: the
@@ -532,11 +564,12 @@ impl Given {
     }
 }
 
-/// A binder of the function being walked that is given back in place.
+/// A field of the result of the function being walked that is given back
+/// in place: that of a binder, or one of a cell of the cycle's convention.
 #[derive(Clone, Debug)]
 struct Back {
-    /// The level of the binder.
-    level: Lvl,
+    /// The level of the binder, or `None` for a cell with no binder.
+    level: Option<Lvl>,
     given: Given,
     /// The address the function was handed.
     address: ValueId,
@@ -989,7 +1022,7 @@ impl<'b, 'r> Walk<'b, 'r> {
     /// The binder given back in place that lives at a level, by its number
     /// among them.
     fn back_at(&self, level: Lvl) -> Option<usize> {
-        self.backs.iter().position(|back| back.level == level)
+        self.backs.iter().position(|back| back.level == Some(level))
     }
 
     /// Notes that these values were read from the cell of a binder given
@@ -1195,6 +1228,16 @@ struct Lowering<'a, 'r> {
     /// True when such a call found no slot for a held array of its callee:
     /// the first walk is then done again with what it found.
     short: bool,
+    /// The cells each instance of a recursion cycle takes for the fields of
+    /// its result that another instance it is joined to gives back in
+    /// place and it does not, or `None` on the first walk (`lang.md` 5).
+    cells: Option<Cells>,
+    /// The calls in tail position between two instances of one cycle, each
+    /// a jump: the two have one convention.
+    joined: BTreeSet<(Instance, Instance)>,
+    /// What each instance of a cycle gives back in place: the leaves of its
+    /// whole result, and each field given back so.
+    gives: BTreeMap<Instance, (Vec<Ty>, Vec<Given>)>,
     /// True while the value of a constant is lowered into static data: an
     /// array literal is its leaves then, however many, since data holds
     /// any number (`lang.md` 5).
@@ -1451,6 +1494,9 @@ impl<'a, 'r> Lowering<'a, 'r> {
         let (rest, slots) = rest
             .split_at_checked(rest.len().saturating_sub(declared.hidden.len()))
             .ok_or_else(|| internal(origin, "a function given fewer slots than its cycle has"))?;
+        let (cells, rest) = rest
+            .split_at_checked(declared.cells.len())
+            .ok_or_else(|| internal(origin, "a function given fewer cells than its cycle has"))?;
         self.take_outs(&mut w, &declared.outs, rest, origin)?;
         w.func = Some(declared.func);
         take_owned(&mut w, &declared.owned, &bound, origin)?;
@@ -1461,13 +1507,17 @@ impl<'a, 'r> Lowering<'a, 'r> {
             .zip(slots.iter().copied())
             .collect();
         // Each binder given back in place lives in its cell, at the address
-        // the function was handed (`lang.md` 5).
-        w.backs = backs_of(&declared, &bound, origin)?;
+        // the function was handed (`lang.md` 5). A cell of the cycle's
+        // convention holds nothing until the function returns.
+        w.backs = backs_of(&declared, &bound, cells, origin)?;
         for back in w.backs.clone() {
-            w.bind(back.level, None);
             self.ready_copy(&mut w, &back.given.slot.paths, origin)?;
+            let Some(level) = back.level else {
+                continue;
+            };
+            w.bind(level, None);
             w.slots
-                .insert(back.level.0, (back.address, back.given.slot.paths));
+                .insert(level.0, (back.address, back.given.slot.paths));
         }
         self.lower(&mut w, body_term, Tail::To(0), 0)?;
         w.finish(origin)
@@ -1577,6 +1627,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
                 let convention = Plain {
                     binders: &own,
                     given: &[],
+                    cells: &[],
                     whole: &whole,
                     outs: &outs,
                     owned: &owned,
@@ -1870,10 +1921,28 @@ impl<'a, 'r> Lowering<'a, 'r> {
             .unwrap_or_default();
         let plain = params.clone();
         let given = self.given_back(leaves, instance.global, &scope, &result, &plain, &whole)?;
+        let cycle = if self.recursive(instance.global, origin)? {
+            self.instances.group_of(instance.global)
+        } else {
+            None
+        };
+        // A function of a cycle takes a cell for each field its convention
+        // gives back in place and no binder of its own does, so that every
+        // call in tail position between two functions of one convention is
+        // a jump (`lang.md` 5).
+        let cells: Vec<Given> = match (cycle, &self.cells) {
+            (Some(_), Some(all)) => all.get(instance).cloned().unwrap_or_default(),
+            _ => Vec::new(),
+        };
+        if cycle.is_some() {
+            let own = given.iter().flatten().cloned().collect();
+            self.gives.insert(instance.clone(), (whole.clone(), own));
+        }
         // A binder given back in place is the address of its cell, which is
-        // there for the whole call, and its leaves are not returned.
+        // there for the whole call, and its leaves are not returned; nor are
+        // those of a field given back in a cell.
         let mut results = whole.clone();
-        let mut backs: Vec<&Given> = given.iter().flatten().collect();
+        let mut backs: Vec<&Given> = given.iter().flatten().chain(&cells).collect();
         backs.sort_by_key(|back| std::cmp::Reverse(back.start));
         for back in backs {
             let range = back.start..back.start.saturating_add(back.len());
@@ -1887,7 +1956,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
         // cell of a binder given back in place is there already
         // (`lang.md` 5).
         let plain_outs = self.outs_raw(leaves, depth, &result, result_origin)?;
-        let outs = outs_after_backs(&plain_outs, &given);
+        let outs = outs_after_backs(&plain_outs, given.iter().flatten().chain(&cells));
         let results = without(&results, &outs);
         if !result_kinds.is_empty() {
             result_kinds = without(&result_kinds, &outs);
@@ -1903,8 +1972,18 @@ impl<'a, 'r> Lowering<'a, 'r> {
                 *slot = vec![LeafFact::Cell(back.slot.lay.clone())];
             }
         }
-        // The slots of the held arrays of the result come after the
-        // binders, each the address of a cell of its layout for the call.
+        // The cells of the convention come after the binders, then the
+        // slots of the held arrays of the result, each the address of a
+        // cell of its layout for the call.
+        if !cells.is_empty() {
+            params.push(vec![Ty::Ptr; cells.len()]);
+            kinds.push(
+                cells
+                    .iter()
+                    .map(|cell| LeafFact::Cell(cell.slot.lay.clone()))
+                    .collect(),
+            );
+        }
         if !outs.is_empty() {
             params.push(vec![Ty::Ptr; outs.len()]);
             kinds.push(
@@ -1914,11 +1993,6 @@ impl<'a, 'r> Lowering<'a, 'r> {
             );
         }
         let name = self.instances.name(self.global_name, instance);
-        let cycle = if self.recursive(instance.global, origin)? {
-            self.instances.group_of(instance.global)
-        } else {
-            None
-        };
         // A held binder of a function of no cycle is a block nothing writes
         // while the call runs; one of a cycle is in a slot the function
         // writes the next value into.
@@ -1937,6 +2011,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
                 });
             }
         }
+        roles.extend(std::iter::repeat_n(Role::Other, cells.len()));
         roles.extend(std::iter::repeat_n(Role::Out, outs.len()));
         for (place, slots) in owned.iter_mut().enumerate() {
             if cycle.is_none() || given.get(place).is_some_and(Option::is_some) {
@@ -1968,6 +2043,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
             params,
             plain,
             given,
+            cells,
             presences,
             kinds,
             results,
@@ -2341,6 +2417,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
         let convention = Plain {
             binders: &declared.plain,
             given: &declared.given,
+            cells: &declared.cells,
             whole: &declared.whole,
             outs: &declared.plain_outs,
             owned: &declared.owned,
@@ -2368,6 +2445,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
         let Plain {
             binders: plain,
             given,
+            cells: own_cells,
             whole,
             outs: plain_outs,
             owned,
@@ -2424,14 +2502,34 @@ impl<'a, 'r> Lowering<'a, 'r> {
             args.push(*address);
             cells.push((back.start, *address, back));
         }
+        // A field of the result that the function gives back in a cell of
+        // its cycle's convention comes back in a slot of this frame.
+        for cell in own_cells {
+            let slot = w.one(Op::Slot(cell.slot.lay.clone()), origin)?;
+            let address = memory::one_of(slot, origin)?;
+            self.ready_copy(&mut w, &cell.slot.paths, origin)?;
+            args.push(address);
+            cells.push((cell.start, address, cell));
+        }
         // A held array of the result that is in no binder given back in
         // place goes straight into the slot the caller of this function
         // passed.
-        let outs = outs_after_backs(plain_outs, given);
+        let backs: Vec<&Given> = given.iter().flatten().chain(own_cells).collect();
+        let outs = outs_after_backs(plain_outs, backs.iter().copied());
+        let inside = |place: usize| {
+            backs
+                .iter()
+                .any(|back| place >= back.start && place < back.start.saturating_add(back.len()))
+        };
+        let slots = w
+            .outs
+            .iter()
+            .filter(|(place, _, _)| !inside(*place))
+            .map(|(_, address, _)| *address);
         let passed: Vec<(usize, ValueId)> = outs
             .iter()
-            .zip(&w.outs)
-            .map(|((place, _), (_, address, _))| (*place, *address))
+            .zip(slots)
+            .map(|((place, _), address)| (*place, address))
             .collect();
         args.extend(passed.iter().map(|(_, address)| *address));
         // The call enters the cycle: this frame owns its slots.
@@ -2490,8 +2588,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
         {
             return self.lower(w, form, tail, rec);
         }
-        runtime_position_check(self.cx, &self.scope, term)
-            .map_err(|error| self.erased_at_instance(error, origin))?;
+        runtime_position_check(self.cx, &self.scope, term)?;
         match node {
             Term::Var(ix) => {
                 let leaves = self.var(w, ix, origin)?;
@@ -2864,56 +2961,6 @@ impl<'a, 'r> Lowering<'a, 'r> {
             }
         }
         Ok(keyed)
-    }
-
-    /// The error of a generic body that reads or matches on a binder its
-    /// instance erases, with the definition, the argument of class `ghost` and
-    /// the type parameter it is given to (`lang.md` 5, LUS6008). Any other
-    /// error is given back as it is.
-    fn erased_at_instance(&mut self, error: LowerError, origin: Origin) -> LowerError {
-        self.erased_by_instance(error, origin, false)
-    }
-
-    /// The same, where `matched` says the error came of a `match` on a value
-    /// that holds nothing to read. The checker let such a `match` stand only
-    /// when the rules of `lang.md` 1.3 hold, so a defect there at an
-    /// instance with an argument of class `ghost` is that argument's.
-    fn erased_by_instance(
-        &mut self,
-        error: LowerError,
-        origin: Origin,
-        matched: bool,
-    ) -> LowerError {
-        let used = match &error {
-            LowerError::ErasedBinder { used, .. } => *used,
-            LowerError::Internal { .. } if matched => ErasedUse::Match,
-            _ => return error,
-        };
-        for (place, arg) in self.current_args.iter().enumerate() {
-            let InstanceArg::Type(key) = arg else {
-                continue;
-            };
-            let Some(value) = self.instances.keys().value(*key).cloned() else {
-                continue;
-            };
-            let zero = class_of(self.cx, Locals::closed(), &value)
-                .is_ok_and(|class| class == Class4::Zero);
-            if !zero {
-                continue;
-            }
-            let binder = self
-                .binder_names
-                .get(&count(place).saturating_add(1))
-                .map_or_else(|| "_".to_string(), |name| (self.names)(*name));
-            return LowerError::ErasedAtInstance {
-                origin,
-                definition: self.current,
-                argument: self.instances.keys().text(self.cx, self.names, *key),
-                binder,
-                used,
-            };
-        }
-        error
     }
 
     /// Hands a value back, or sends it to the exit in tail position.
@@ -3313,6 +3360,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
             func,
             presences,
             given,
+            cells: own_cells,
             results,
             whole,
             cycle,
@@ -3322,15 +3370,41 @@ impl<'a, 'r> Lowering<'a, 'r> {
             ..
         } = self.declare(w.leaves, number, &instance)?;
         let returning = matches!(tail, Tail::To(exit) if w.returns(exit));
-        // A tail call leaves each binder the callee gives back in place in
+        // A tail call leaves each field the callee gives back in place in
         // the cell where the caller owes that field of its own result, so
         // the two give back the same fields in place.
-        let mut theirs: Vec<usize> = given.iter().flatten().map(|back| back.start).collect();
+        let mut theirs: Vec<usize> = given
+            .iter()
+            .flatten()
+            .chain(&own_cells)
+            .map(|back| back.start)
+            .collect();
         theirs.sort_unstable();
         let ours: Vec<usize> = w.backs.iter().map(|back| back.given.start).collect();
         let same_result = w.results == results && w.whole == whole;
-        let tail_call =
-            returning && cycle.is_some() && w.cycle == cycle && same_result && theirs == ours;
+        // A call in tail position to a function of the same cycle is a jump
+        // (`lang.md` 5). The two are of one convention once the walk knows
+        // they are joined: on the first walk a call between two that are not
+        // yet is an ordinary call, and the second walk gives them one; after
+        // it, one that still cannot jump is a fault of the compiler.
+        let in_cycle = returning && cycle.is_some() && w.cycle == cycle;
+        if in_cycle {
+            self.joined
+                .insert((self.current_instance(), instance.clone()));
+        }
+        let tail_call = in_cycle && same_result && theirs == ours;
+        if in_cycle && !tail_call {
+            if self.cells.is_some() {
+                return Err(internal(
+                    origin,
+                    "a call in tail position in a cycle whose convention is not the caller's",
+                ));
+            }
+            if w.func != Some(func) {
+                self.tail_calls
+                    .insert((self.current_instance(), instance.clone()));
+            }
+        }
         // How each binder given back in place is handed over.
         let mut hands: Vec<Option<Hand>> = vec![None; presences.len()];
         let mut lowered_as = presences.clone();
@@ -3462,6 +3536,24 @@ impl<'a, 'r> Lowering<'a, 'r> {
             }
             flat.push(address);
         }
+        // A field the callee gives back in a cell of its convention: in a
+        // jump, the cell where this function owes that field; otherwise a
+        // slot of this frame, read once the call returns.
+        let mut convention_cells: Vec<ValueId> = Vec::with_capacity(own_cells.len());
+        for cell in &own_cells {
+            let address = if tail_call {
+                w.backs
+                    .iter()
+                    .find(|ours| ours.given.start == cell.start)
+                    .map(|ours| ours.address)
+                    .ok_or_else(|| internal(origin, "a jump with a cell the caller owes not"))?
+            } else {
+                self.ready_copy(w, &cell.slot.paths, origin)?;
+                memory::one_of(w.one(Op::Slot(cell.slot.lay.clone()), origin)?, origin)?
+            };
+            convention_cells.push(address);
+            flat.push(address);
+        }
         for (address, paths, leaf, value) in stores {
             let one = paths
                 .get(leaf..leaf.saturating_add(1))
@@ -3508,6 +3600,13 @@ impl<'a, 'r> Lowering<'a, 'r> {
             .enumerate()
             .filter_map(|(place, back)| Some((back.as_ref()?.start, place)))
             .collect();
+        // A cell of the convention comes after the binders, numbered on.
+        order.extend(
+            own_cells
+                .iter()
+                .enumerate()
+                .map(|(number, cell)| (cell.start, given.len().saturating_add(number))),
+        );
         order.sort_unstable();
         let short = || internal(origin, "a call that gave fewer leaves than its result has");
         let mut rest = returned.as_slice();
@@ -3515,6 +3614,20 @@ impl<'a, 'r> Lowering<'a, 'r> {
         let mut kept = Vec::new();
         let mut at = 0usize;
         for (start, place) in order {
+            if let Some(number) = place.checked_sub(given.len()) {
+                let (Some(cell), Some(address)) =
+                    (own_cells.get(number), convention_cells.get(number))
+                else {
+                    return Err(internal(origin, "a cell of a convention with no address"));
+                };
+                let before = start.checked_sub(at).ok_or_else(short)?;
+                let (taken, others) = rest.split_at_checked(before).ok_or_else(short)?;
+                value.extend_from_slice(taken);
+                rest = others;
+                at = start.saturating_add(cell.len());
+                value.extend(memory::load_all(w, *address, &cell.slot.paths, origin)?);
+                continue;
+            }
             let back = given
                 .get(place)
                 .and_then(Option::as_ref)
@@ -3542,7 +3655,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
                 .ok_or_else(|| internal(origin, "a binder given back in place with no cell"))?;
             let read = memory::load_all(w, address, &back.slot.paths, origin)?;
             if let Some(Hand::On(cell)) = hand
-                && let Some(level) = w.backs.get(cell).map(|ours| ours.level)
+                && let Some(level) = w.backs.get(cell).and_then(|ours| ours.level)
             {
                 w.note_read(level, 0, &read);
             }
@@ -4312,7 +4425,8 @@ impl<'a, 'r> Lowering<'a, 'r> {
                     .get(back.given.field)
                     .and_then(|term| self.cx.store().term(*term));
                 if let Some(Term::Var(ix)) = named
-                    && Lvl::of_index(self.scope.depth(), ix) == Some(back.level)
+                    && back.level.is_some()
+                    && Lvl::of_index(self.scope.depth(), ix) == back.level
                     && let (Some(presence), Some(size)) = (
                         presences.get_mut(back.given.field),
                         sizes.get_mut(back.given.field),
@@ -4617,9 +4731,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
         if self.names_a_constructor(data.scrutinee, origin)? {
             return self.decided_match(w, &data, origin, tail, rec);
         }
-        let erased = erased_scrutinee(self.cx, &self.scope, data.scrutinee);
-        let kind = match_kind(self.cx, self.levels, &mut self.scope, &data)
-            .map_err(|error| self.erased_by_instance(error, origin, erased))?;
+        let kind = match_kind(self.cx, self.levels, &mut self.scope, &data)?;
         match kind {
             MatchKind::Switch => self.switch(w, &data, origin, tail, rec),
             MatchKind::Refuted => {
@@ -5250,8 +5362,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
         tail: Tail,
         rec: u32,
     ) -> Result<Vec<ValueId>, LowerError> {
-        let kind = match_kind(self.cx, self.levels, &mut self.scope, data)
-            .map_err(|error| self.erased_at_instance(error, origin))?;
+        let kind = match_kind(self.cx, self.levels, &mut self.scope, data)?;
         if kind == MatchKind::Switch {
             return self.place_switch(w, data, place, origin, tail, rec);
         }
@@ -6421,10 +6532,9 @@ fn reads_only(op: &Op) -> bool {
 /// The held arrays of a result that are in no binder given back in place,
 /// each by its place among the leaves left once those binders are taken
 /// out. The cell of such a binder holds its arrays already.
-fn outs_after_backs(outs: &Outs, given: &[Option<Given>]) -> Outs {
-    let mut ranges: Vec<(usize, usize)> = given
-        .iter()
-        .flatten()
+fn outs_after_backs<'g>(outs: &Outs, backs: impl IntoIterator<Item = &'g Given>) -> Outs {
+    let mut ranges: Vec<(usize, usize)> = backs
+        .into_iter()
         .map(|back| (back.start, back.len()))
         .collect();
     ranges.sort_unstable();
@@ -6490,6 +6600,92 @@ fn kin_of(calls: &BTreeSet<(Instance, Instance)>) -> Kin {
     kin
 }
 
+/// The cells of the convention of each instance of a recursion cycle
+/// (`lang.md` 5). Two instances that call each other in tail position,
+/// either way, are of one convention, and so is every instance joined to
+/// them so: each gives back in place every field that any of them gives
+/// back in place, and takes a cell for each such field no binder of its own
+/// gives back. Instances of one convention have one result, since a call in
+/// tail position gives back what its callee gives. An instance that needs
+/// no cell is left out.
+///
+/// # Cost
+///
+/// Near linear in the calls: a union of sets over them, then each instance
+/// once.
+fn cells_of(
+    joined: &BTreeSet<(Instance, Instance)>,
+    gives: &BTreeMap<Instance, (Vec<Ty>, Vec<Given>)>,
+    origin: Origin,
+) -> Result<Cells, LowerError> {
+    let mut parent: BTreeMap<&Instance, &Instance> = BTreeMap::new();
+    fn root<'i>(
+        parent: &BTreeMap<&'i Instance, &'i Instance>,
+        mut at: &'i Instance,
+    ) -> &'i Instance {
+        while let Some(up) = parent.get(at).copied() {
+            if up == at {
+                break;
+            }
+            at = up;
+        }
+        at
+    }
+    for (from, to) in joined {
+        parent.entry(from).or_insert(from);
+        parent.entry(to).or_insert(to);
+        let (a, b) = (root(&parent, from), root(&parent, to));
+        if a != b {
+            parent.insert(a, b);
+        }
+    }
+    let mut members: BTreeMap<&Instance, Vec<&Instance>> = BTreeMap::new();
+    for one in parent.keys() {
+        members.entry(root(&parent, one)).or_default().push(*one);
+    }
+    let mut cells = Cells::new();
+    for group in members.values() {
+        let mut whole: Option<&Vec<Ty>> = None;
+        let mut fields: BTreeMap<usize, &Given> = BTreeMap::new();
+        for one in group {
+            let (leaves, own) = gives
+                .get(*one)
+                .ok_or_else(|| internal(origin, "a function of a cycle that was not declared"))?;
+            if whole.is_some_and(|first| first != leaves) {
+                return Err(internal(
+                    origin,
+                    "two functions that call each other in tail position give back two results",
+                ));
+            }
+            whole = Some(leaves);
+            for given in own {
+                if let Some(found) = fields.insert(given.start, given)
+                    && found.slot != given.slot
+                {
+                    return Err(internal(
+                        origin,
+                        "two functions of one convention give back one field in two cells",
+                    ));
+                }
+            }
+        }
+        for one in group {
+            let Some((_, own)) = gives.get(*one) else {
+                continue;
+            };
+            let missing: Vec<Given> = fields
+                .values()
+                .filter(|field| own.iter().all(|given| given.start != field.start))
+                .map(|field| (*field).clone())
+                .collect();
+            if !missing.is_empty() {
+                cells.insert((*one).clone(), missing);
+            }
+        }
+    }
+    Ok(cells)
+}
+
 /// Binds the slot the caller owns of each held array of each binder, from
 /// the leaves each binder was bound to.
 fn take_owned<'r>(
@@ -6542,15 +6738,27 @@ fn internal(origin: Origin, what: &'static str) -> LowerError {
     LowerError::Internal { origin, what }
 }
 
-/// The binders of a function that are given back in place, in the order of
-/// their fields in the result, each with the address the function was
-/// handed for it: `bound` holds what each binder was bound to.
+/// The fields of the result of a function that are given back in place, in
+/// their order in the result, each with the address the function was
+/// handed for it: `bound` holds what each binder was bound to, and `cells`
+/// the addresses of the cells of its cycle's convention.
 fn backs_of(
     declared: &Declared,
     bound: &[Option<Vec<ValueId>>],
+    cells: &[ValueId],
     origin: Origin,
 ) -> Result<Vec<Back>, LowerError> {
     let mut backs = Vec::new();
+    if cells.len() != declared.cells.len() {
+        return Err(internal(origin, "a cell with no address"));
+    }
+    for (given, address) in declared.cells.iter().zip(cells) {
+        backs.push(Back {
+            level: None,
+            given: given.clone(),
+            address: *address,
+        });
+    }
     for (place, given) in declared.given.iter().enumerate() {
         let Some(given) = given else {
             continue;
@@ -6568,7 +6776,7 @@ fn backs_of(
             }
         };
         backs.push(Back {
-            level: Lvl(count(place).saturating_add(1)),
+            level: Some(Lvl(count(place).saturating_add(1))),
             given: given.clone(),
             address,
         });
