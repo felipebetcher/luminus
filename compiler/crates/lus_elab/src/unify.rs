@@ -662,7 +662,7 @@ impl<'r> Unifier<'r> {
                 metas: Vec::new(),
                 read: None,
             };
-            let mut solver = Solver::new(&self.runtime, &self.reserved, &self.searched);
+            let mut solver = Solver::new(&self.runtime, &self.kinds);
             Read::begin(cx);
             let answer = part.convert(cx, levels, &mut solver);
             let _ = Read::end(cx, levels);
