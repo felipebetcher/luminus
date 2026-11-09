@@ -59,6 +59,8 @@ enum Broken {
     Form,
     /// The term is `flip(yes)`, an external with no equation: it is stuck.
     Stuck,
+    /// The value form is `3`, a value of another type than the term's.
+    Other,
 }
 
 fn constant(broken: Broken) -> Case {
@@ -77,6 +79,7 @@ fn constant(broken: Broken) -> Case {
         Broken::Nothing | Broken::Stuck => fx.ctor(fx.no),
         Broken::Value => fx.ctor(fx.yes),
         Broken::Form => fx.call(not, &[yes]),
+        Broken::Other => fx.b.u64_lit(3),
     };
     let value = fx.b.const_of(written, form);
     let value = fx.here(value);
@@ -103,6 +106,13 @@ fn a_const_that_carries_no_value_form_is_refused() {
 #[test]
 fn a_const_whose_term_is_stuck_is_refused() {
     constant(Broken::Stuck).refused(Why::Const);
+}
+
+/// The value form a `constant` carries is a value of the term's type
+/// (`lang.md` 2.15): `3` is no `Bool`.
+#[test]
+fn a_const_whose_value_form_is_of_another_type_is_refused() {
+    constant(Broken::Other).refused_for(Why::Mismatch);
 }
 
 /// `h = function (b: Bool) -> Bool { constant not(b) }`, which carries `no`,

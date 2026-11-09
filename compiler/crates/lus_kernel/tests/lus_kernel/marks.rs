@@ -647,6 +647,70 @@ fn a_value_of_a_copyable_sort_used_twice_passes() {
 
 // ---- bindings -------------------------------------------------------------------
 
+/// `function (t: Token) -> Pair { a: Token = t; b: Token = a; pair(b, b) }`:
+/// each binding reads its value once, and the name read twice is `b`, at its
+/// second use (`lang.md` 1.1, 1.2).
+#[test]
+fn a_binding_of_a_binding_used_twice_is_refused_at_the_second_use() {
+    let mut fx = Fx::new();
+    let token = fx.token_ty();
+    let pair = fx.pair_ty();
+    let t = fx.plain("t", token);
+    let a_value = fx.var(0);
+    let b_value = fx.var(0);
+    let first = fx.var(0);
+    let second = fx.var(0);
+    let second = fx.at(second, HERE);
+    let rest = fx.pair_of(first, second);
+    let inner = fx.binding(Written::None, token, b_value, rest);
+    let body = fx.binding(Written::None, token, a_value, inner);
+    let f = fx.function("f", &[t], pair, body);
+    assert_eq!(fx.check(f), refused(f, Why::Marks));
+}
+
+/// `function (x: Token, c: Bool) -> Unit { held: Token = x; match c { yes =>
+/// drop(held), no => unit } }`: the binding is read once, where it stands, and
+/// the branch that leaves `held` is where it is refused (`lang.md` 1.1).
+#[test]
+fn a_binding_used_on_one_branch_only_is_refused_at_the_other() {
+    let mut fx = Fx::new();
+    let token = fx.token_ty();
+    let x = fx.plain("x", token);
+    let bool_ty = fx.b.type_con(fx.boolean);
+    let c = fx.plain("c", bool_ty);
+    let value = fx.var(1);
+    // Under [x, c, held].
+    let held = fx.var(0);
+    let yes_body = fx.drop_of(held);
+    let no_body = fx.unit_value();
+    let no_body = fx.at(no_body, HERE);
+    let scrutinee = fx.var(1);
+    let unit = fx.unit_ty();
+    let cases = fx.by_cases(scrutinee, unit, yes_body, no_body);
+    let body = fx.binding(Written::None, token, value, cases);
+    let f = fx.function("f", &[x, c], unit, body);
+    assert_eq!(fx.check(f), refused(f, Why::Marks));
+}
+
+/// `function (T: tracked Type, a: T, b: T) -> Unit { unit }`: a variable of a
+/// `tracked Type` counts as `tracked` and is used once (`lang.md` 1.3, rule
+/// 2), so `a` and `b` are left.
+#[test]
+fn a_binder_of_a_tracked_type_variable_left_unused_is_refused() {
+    let mut fx = Fx::new();
+    let sort = fx.b.sort_of(SortClass::Tracked);
+    let t = fx.ghost("T", sort);
+    let t_in_a = fx.var(0);
+    let a = fx.plain("a", t_in_a);
+    let t_in_b = fx.var(1);
+    let b = fx.plain("b", t_in_b);
+    let unit = fx.unit_ty();
+    let body = fx.unit_value();
+    let f = fx.function("f", &[t, a, b], unit, body);
+    let why = fx.check(f).map_err(|refusal| refusal.why);
+    assert_eq!(why, Err(Why::Marks));
+}
+
 /// `function (t: Token) -> Pair { y: Token = t; pair(y, y) }` against `u64`
 /// in a tuple of two `u64`.
 #[test]
@@ -1755,6 +1819,21 @@ fn a_token_used_twice_is_refused_at_the_second_use() {
     let f = tk.function("f", &[heap], pair, body, Kind::Runs);
     tk.action(f);
     tk.refused(f, Why::Marks);
+}
+
+/// `keep = tracked function (heap: Heap, spare: Heap) -> Heap { heap }`: a
+/// tracked function counts its tokens as one that runs does, so `spare` is
+/// left (`lang.md` 1.2).
+#[test]
+fn a_tracked_function_that_drops_a_token_is_refused() {
+    let mut tk = Tk::new();
+    let heap_ty = tk.t.heap_ty;
+    let heap = tk.plain("heap", heap_ty);
+    let spare = tk.plain("spare", heap_ty);
+    let body = tk.var(1);
+    let f = tk.function("keep", &[heap, spare], heap_ty, body, Kind::Tracked);
+    tk.action(f);
+    tk.refused_for(f, Why::Marks);
 }
 
 /// `f = function (heap: Heap) -> u64 { 0 }`: a token nothing uses is a

@@ -1416,6 +1416,26 @@ fn a_zero_function_is_not_called_where_code_runs() {
     tk.refused(f, Why::ErasedUse);
 }
 
+/// The same `pour`, and `f = tracked function (t: Thread) -> Thread { pour(t)
+/// }`: a tracked position is no erased one, so the erased function stands
+/// nowhere there either (`lang.md` 1.2).
+#[test]
+fn a_zero_function_is_not_called_in_a_tracked_function() {
+    let mut tk = Tk::new();
+    let thread_ty = tk.t.thread_ty;
+    let taken = tk.ghost("t", thread_ty);
+    let pour_ty = tk.t.b.pi_of(&[taken], thread_ty, PiClass::Zero);
+    let pour = tk.t.b.declare("pour", pour_ty);
+    let thread = tk.plain("t", thread_ty);
+    let head = tk.t.b.global(pour);
+    let head = tk.here(head);
+    let arg = tk.var(0);
+    let body = tk.t.b.app(head, &[arg]);
+    let f = tk.function("f", &[thread], thread_ty, body, Kind::Tracked);
+    tk.action(f);
+    tk.refused(f, Why::ErasedUse);
+}
+
 /// `lemma = ghost function (n: u64) -> Fact { fact }`, over a declared `fact:
 /// Fact`: the result erases the function already, so `ghost function` says
 /// nothing. That is a spelling, which the kernel does not check.

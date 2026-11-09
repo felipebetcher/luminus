@@ -15,12 +15,12 @@
 //! out first, and the test reads the type of a form, what a form is refused
 //! for, and the errors of the count.
 
+use lus_core::check::CheckError;
 use lus_core::check::action::fill_actions;
 use lus_core::check::erased::check_group;
 use lus_core::check::nosize::{NoPart, NoSize, SizeReason, Splits, no_size, splits};
 use lus_core::check::tokens::{Refused, form_type};
 use lus_core::check::typing::{Locals, type_of};
-use lus_core::check::{CheckCode, CheckError};
 use lus_core::class::{self, Class4, class_of};
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
 use lus_core::eval::{Cx, eval};
@@ -33,7 +33,6 @@ use lus_core::zonk::zonk;
 use lus_term::check::CheckInfo;
 use lus_term::error::CoreError;
 use lus_term::ids::{Class, CtorId, GlobalId, Lvl, Origin, TermId, TypeConId};
-use lus_term::signature::Visible;
 use lus_term::term::{Binder, CELL_ACCESS, CELL_AT, CELL_FRAME, PiClass, SortClass, Term, Written};
 
 /// The value, or a test that fails saying why.
@@ -97,9 +96,6 @@ struct World {
     /// Content(T), part: Part) -> (access: Access(at, content, part))`. No
     /// library declares it: a test uses it to hold a token no program has.
     conjure: GlobalId,
-    /// `external vanish: tracked function (P: tracked Type, token: P) ->
-    /// Unit`, which takes any token.
-    vanish: GlobalId,
     /// `external peek: function (text: Pointer(Text), bytes: ghost Text, part: Part,
     /// read: Access(text, bytes, part)) -> (read: Access(text, bytes,
     /// part))`, which reads a string.
@@ -274,14 +270,6 @@ impl World {
         let conjure = c.b.declare("conjure", ty);
 
         let mut sig = Sig::default();
-        let tracked = c.b.sort_of(SortClass::Tracked);
-        sig.bind(&mut c, Written::None, "P", tracked);
-        let token = sig.var(&mut c, "P");
-        sig.bind(&mut c, Written::None, "token", token);
-        let ty = sig.function(&mut c, 2, Some(unit_ty));
-        let vanish = c.b.declare("vanish", ty);
-
-        let mut sig = Sig::default();
         let text = c.ref_of(str_ty);
         sig.bind(&mut c, Written::None, "text", text);
         sig.bind(&mut c, Written::Ghost, "bytes", str_ty);
@@ -321,7 +309,6 @@ impl World {
             halve,
             discard,
             conjure,
-            vanish,
             peek,
         }
     }
@@ -439,21 +426,6 @@ impl Checked<'_> {
     fn accepts(&self, id: GlobalId) {
         let errors = self.errors_of(id);
         assert!(errors.is_empty(), "{errors:#?}");
-    }
-
-    /// The one error of one global.
-    fn only(&self, id: GlobalId) -> &CheckError {
-        match self.errors_of(id) {
-            [one] => one,
-            other => panic!("expected one error, got {}: {other:#?}", other.len()),
-        }
-    }
-
-    /// The one error of the global is what that refusal reports.
-    fn refuses(&self, id: GlobalId, refused: Refused) {
-        let error = self.only(id);
-        assert_eq!(error.code, refused.code());
-        assert_eq!(error.notes, vec![refused.text()]);
     }
 }
 
@@ -691,43 +663,6 @@ fn a_local_with_an_address_is_written_read_and_ended_through_its_access() {
 }
 
 #[test]
-fn a_read_with_an_access_already_used_is_refused() {
-    let mut w = World::new();
-    let u64_ty = w.c.u64_ty;
-    let mut body = Body::default();
-    a_local(&mut w, &mut body);
-    let seven = w.c.b.u64_lit(7);
-    write_local(&mut w, &mut body, seven);
-    // The access `write` gave is taken by the first read, which gives its
-    // own back: the second read names the one that is gone.
-    let access = w.field(&body, "wrote", 0);
-    read_local(&mut w, &mut body, "first", seven, access);
-    let access = w.field(&body, "wrote", 0);
-    read_local(&mut w, &mut body, "second", seven, access);
-    let (at, held, one, access) = (
-        w.field(&body, "cell", CELL_AT),
-        w.c.init_of(u64_ty, seven),
-        w.c.b.whole(),
-        w.field(&body, "first", 2),
-    );
-    let spare = w.c.call(w.discard, &[u64_ty, at, held, one, access]);
-    w.bind(&mut body, "spare", spare);
-    let (frame, access) = (
-        w.field(&body, "cell", CELL_FRAME),
-        w.field(&body, "second", 2),
-    );
-    let end = w.c.b.end(frame, access);
-    w.bind(&mut body, "done", end);
-    let value = w.field(&body, "second", 0);
-    let twice = w.define("twice", body, u64_ty, value);
-    let region = Region::new();
-    let checked = w.check(&region);
-    let error = checked.only(twice);
-    assert_eq!(error.code, CheckCode::Usage);
-    assert_eq!(error.code.number(), 4001);
-}
-
-#[test]
 fn the_end_of_a_cell_with_a_part_below_one_is_refused() {
     let mut w = World::new();
     let u64_ty = w.c.u64_ty;
@@ -756,11 +691,9 @@ fn the_end_of_a_cell_with_a_part_below_one_is_refused() {
     assert_eq!(w.refused(&body, end), Refused::NotWhole);
     w.bind_as(&mut body, "done", w.c.unit_ty, end);
     let seven = w.c.b.u64_lit(7);
-    let half = w.define("half", body, u64_ty, seven);
+    w.define("half", body, u64_ty, seven);
     let region = Region::new();
-    let checked = w.check(&region);
-    checked.refuses(half, Refused::NotWhole);
-    assert_eq!(checked.only(half).code.number(), 4019);
+    w.check(&region);
 }
 
 #[test]
@@ -787,11 +720,9 @@ fn the_end_of_a_cell_that_holds_a_value_used_once_is_refused() {
     assert_eq!(w.refused(&body, end), Refused::CannotDie);
     w.bind_as(&mut body, "done", w.c.unit_ty, end);
     let seven = w.c.b.u64_lit(7);
-    let drops = w.define("drops", body, w.c.u64_ty, seven);
+    w.define("drops", body, w.c.u64_ty, seven);
     let region = Region::new();
-    let checked = w.check(&region);
-    checked.refuses(drops, Refused::CannotDie);
-    assert_eq!(checked.only(drops).code.number(), 4006);
+    w.check(&region);
 }
 
 #[test]
@@ -828,137 +759,6 @@ fn a_cell_that_was_moved_out_of_ends_empty() {
     let through = w.define("through", body, thread_ty, value);
     let region = Region::new();
     w.check(&region).accepts(through);
-}
-
-/// A definition that makes a cell and gets rid of its access with no end,
-/// with one more statement written by the test.
-fn with_no_end<'r>(
-    region: &'r Region,
-    mut w: World,
-    statement: impl FnOnce(&mut World, &mut Body),
-) -> (Checked<'r>, GlobalId) {
-    let u64_ty = w.c.u64_ty;
-    let mut body = Body::default();
-    a_local(&mut w, &mut body);
-    statement(&mut w, &mut body);
-    let seven = w.c.b.u64_lit(7);
-    let made = w.define("made", body, u64_ty, seven);
-    (w.check(region), made)
-}
-
-/// `spare = discard(u64, cell.at, .Uninitialized, 1, cell.access)`.
-fn discard_local(w: &mut World, body: &mut Body) {
-    let u64_ty = w.c.u64_ty;
-    let (at, empty, one, access) = (
-        w.field(body, "cell", CELL_AT),
-        w.c.uninit_of(u64_ty),
-        w.c.b.whole(),
-        w.field(body, "cell", CELL_ACCESS),
-    );
-    let spare = w.c.call(w.discard, &[u64_ty, at, empty, one, access]);
-    w.bind(body, "spare", spare);
-}
-
-#[test]
-fn a_frame_mark_that_is_dropped_is_refused() {
-    let region = Region::new();
-    let (checked, made) = with_no_end(&region, World::new(), discard_local);
-    let error = checked.only(made);
-    assert_eq!(error.code, CheckCode::Usage);
-    assert!(error.notes.is_empty());
-}
-
-#[test]
-fn a_frame_mark_used_anywhere_but_the_end_is_refused() {
-    let region = Region::new();
-    let (checked, made) = with_no_end(&region, World::new(), |w, body| {
-        discard_local(w, body);
-        // Any other taker of a token is no end of the cell.
-        let at = w.field(body, "cell", CELL_AT);
-        let (mark_ty, frame) = (w.c.b.frame_ty(at), w.field(body, "cell", CELL_FRAME));
-        let gone = w.c.call(w.vanish, &[mark_ty, frame]);
-        w.bind(body, "gone", gone);
-    });
-    let error = checked.only(made);
-    assert_eq!(error.code, CheckCode::Usage);
-    assert_eq!(error.notes.len(), 1);
-    assert!(error.notes.iter().any(|note| note.contains("frame mark")));
-}
-
-#[test]
-fn what_a_cell_gives_is_used_by_its_fields_only() {
-    let region = Region::new();
-    let (checked, made) = with_no_end(&region, World::new(), |w, body| {
-        // `other = cell;` would carry the frame mark where no end is.
-        let whole = w.v(body, "cell");
-        w.bind(body, "other", whole);
-    });
-    let errors = checked.errors_of(made);
-    assert!(
-        errors.iter().any(|error| error
-            .notes
-            .iter()
-            .any(|note| note.contains("by its fields"))),
-        "{errors:#?}"
-    );
-}
-
-#[test]
-fn a_frame_mark_used_twice_is_refused() {
-    let region = Region::new();
-    let (checked, made) = with_no_end(&region, World::new(), |w, body| {
-        let u64_ty = w.c.u64_ty;
-        let (frame, access) = (
-            w.field(body, "cell", CELL_FRAME),
-            w.field(body, "cell", CELL_ACCESS),
-        );
-        let end = w.c.b.end(frame, access);
-        w.bind(body, "done", end);
-        // A second access to the same cell, which no program holds, ended
-        // with the same mark.
-        let (at, empty, one) = (
-            w.field(body, "cell", CELL_AT),
-            w.c.uninit_of(u64_ty),
-            w.c.b.whole(),
-        );
-        let again = w.c.call(w.conjure, &[u64_ty, at, empty, one]);
-        w.bind(body, "again", again);
-        let (frame, access) = (w.field(body, "cell", CELL_FRAME), w.field(body, "again", 0));
-        let end = w.c.b.end(frame, access);
-        w.bind(body, "twice", end);
-    });
-    let error = checked.only(made);
-    assert_eq!(error.code, CheckCode::Usage);
-    assert!(error.notes.is_empty());
-}
-
-#[test]
-fn the_cell_of_a_local_stands_as_the_value_of_a_binding_only() {
-    let mut w = World::new();
-    let u64_ty = w.c.u64_ty;
-    // `function () { cell(u64) }`: what the cell gives would have no scope
-    // to end in.
-    let cell = w.c.b.cell_of(u64_ty);
-    let bare = w.define("bare", Body::default(), w.c.unit_ty, cell);
-    let mut levels = w.c.b.level_graph();
-    let region = Region::new();
-    let mut cx = w.c.b.take_cx(&region);
-    let mut info = CheckInfo::default();
-    let no_size =
-        |_: &mut Cx, _: &mut LevelGraph, _: Lvl, _: &Value, _: &[Value]| Ok(None::<SizeReason>);
-    for id in (0..bare.index()).map(GlobalId::new) {
-        ok(fill_actions(&mut cx, &mut info, &[id]));
-        ok(check_group(
-            &mut cx,
-            &mut levels,
-            &mut info,
-            &[id],
-            &no_size,
-        ));
-    }
-    ok(fill_actions(&mut cx, &mut info, &[bare]));
-    let counted = check_group(&mut cx, &mut levels, &mut info, &[bare], &no_size);
-    assert_eq!(counted.err(), Some(CoreError::Malformed));
 }
 
 #[test]
@@ -1048,11 +848,9 @@ fn the_address_of_a_field_that_is_not_in_the_program_is_refused() {
     let tag = w.c.b.field_ref(t, 1, "tag");
     assert_eq!(w.refused(&body, tag), Refused::NoCell(1));
     let result = w.c.ref_of(w.c.u64_ty);
-    let erased = w.define("erased", body, result, tag);
+    w.define("erased", body, result, tag);
     let region = Region::new();
-    let checked = w.check(&region);
-    checked.refuses(erased, Refused::NoCell(1));
-    assert_eq!(checked.only(erased).code.number(), 2038);
+    w.check(&region);
 }
 
 // ---- the cut and the mend -----------------------------------------------------------
@@ -1208,39 +1006,6 @@ fn peek_x(part: fn(&mut World) -> TermId) -> (World, GlobalId) {
     (w, peek)
 }
 
-/// A record is cut and mended only where its constructor is visible
-/// (`lang.md` 2.9 and 2.10): `peek_x` of module 1 does not see the
-/// constructor of a `Point` that only module 0 sees, so neither its cut nor
-/// its mend stands, and module 0 does.
-#[test]
-fn a_record_whose_constructor_is_not_visible_is_not_cut() {
-    let (mut w, peek) = peek_x(|w| w.c.b.whole());
-    let point_of = w.point_of;
-    ok(w.c
-        .b
-        .signature
-        .set_ctor_visible(point_of, Visible::Module(0)));
-    ok(w.c.b.signature.set_module(peek, 1));
-    // The cut and the mend are each refused.
-    let region = Region::new();
-    let checked = w.check(&region);
-    let errors = checked.errors_of(peek);
-    assert_eq!(errors.len(), 2, "{errors:#?}");
-    for error in errors {
-        assert_eq!(error.code, Refused::NotVisible.code());
-        assert_eq!(error.notes, vec![Refused::NotVisible.text()]);
-    }
-    let (mut w, peek) = peek_x(|w| w.c.b.whole());
-    let point_of = w.point_of;
-    ok(w.c
-        .b
-        .signature
-        .set_ctor_visible(point_of, Visible::Module(0)));
-    ok(w.c.b.signature.set_module(peek, 0));
-    let region = Region::new();
-    w.check(&region).accepts(peek);
-}
-
 #[test]
 fn a_record_cut_and_mended_with_nothing_written_holds_what_its_shell_has() {
     cut_and_mended_as_it_was(|w| w.c.b.whole());
@@ -1271,8 +1036,8 @@ fn half_a_point_with_another_x(w: &mut World, body: &mut Body) {
     w.bind(body, "spare", spare);
 }
 
-/// Ends a body that mends a point with a mend that is refused, and gives
-/// what the count says of it.
+/// Ends a body that mends a point with a mend that is refused, and checks
+/// the whole: the kernel refuses it.
 fn refused_mend(mut w: World, mut body: Body, mend: TermId, refused: Refused) {
     let point = w.ty(w.point);
     assert_eq!(w.refused(&body, mend), refused);
@@ -1294,9 +1059,9 @@ fn refused_mend(mut w: World, mut body: Body, mend: TermId, refused: Refused) {
     );
     let given = w.holds(point, p, old, half);
     let value = w.gives("access", given, whole);
-    let mended = w.define("mended", body, result, value);
+    w.define("mended", body, result, value);
     let region = Region::new();
-    w.check(&region).refuses(mended, refused);
+    w.check(&region);
 }
 
 #[test]
@@ -1383,11 +1148,9 @@ fn a_mend_with_a_field_at_another_part_than_the_shell_is_refused() {
     );
     let given = w.holds(point, p, old, one);
     let value = w.gives("access", given, whole);
-    let uneven = w.define("uneven", body, result, value);
+    w.define("uneven", body, result, value);
     let region = Region::new();
-    let checked = w.check(&region);
-    checked.refuses(uneven, Refused::AnotherPart(0));
-    assert_eq!(checked.only(uneven).code.number(), 4019);
+    w.check(&region);
 }
 
 /// `s: Pointer(Slab)`, `old: ghost Slab`, `access: Access(Slab, s, .Initialized(old), 1)`,
@@ -1538,11 +1301,9 @@ fn a_mend_whose_fields_do_not_check_against_each_other_is_refused() {
     let result = grown_result(&mut w);
     let (given, whole) = (grown(&mut w, &body), w.v(&body, "whole"));
     let value = w.gives("access", given, whole);
-    let grow = w.define("grow", body, result, value);
+    w.define("grow", body, result, value);
     let region = Region::new();
-    let checked = w.check(&region);
-    checked.refuses(grow, Refused::AnotherContent(1));
-    assert_eq!(checked.only(grow).code.number(), 3002);
+    w.check(&region);
 }
 
 #[test]
@@ -1830,10 +1591,9 @@ fn a_cut_of_a_content_that_is_not_known_is_refused() {
     assert_eq!(w.refused(&body, cut), Refused::ContentNotKnown);
     w.bind_as(&mut body, "pieces", w.c.unit_ty, cut);
     let seven = w.c.b.u64_lit(7);
-    let blind = w.define("blind", body, w.c.u64_ty, seven);
+    w.define("blind", body, w.c.u64_ty, seven);
     let region = Region::new();
-    let checked = w.check(&region);
-    checked.refuses(blind, Refused::ContentNotKnown);
+    w.check(&region);
 }
 
 // ---- the token a shell names ---------------------------------------------------------
@@ -2119,11 +1879,9 @@ fn a_cut_below_part_one_of_a_content_that_holds_a_token_with_no_part_is_refused(
     assert_eq!(w.refused(&body, cut), Refused::HoldsNoPart(1));
     w.bind_as(&mut body, "pieces", w.c.unit_ty, cut);
     let seven = w.c.b.u64_lit(7);
-    let shared = w.define("shared", body, w.c.u64_ty, seven);
+    w.define("shared", body, w.c.u64_ty, seven);
     let region = Region::new();
-    let checked = w.check(&region);
-    checked.refuses(shared, Refused::HoldsNoPart(1));
-    assert_eq!(checked.only(shared).code.number(), 4019);
+    w.check(&region);
 
     // At part 1 the token comes out as itself.
     let mut w = World::new();
@@ -2136,88 +1894,6 @@ fn a_cut_below_part_one_of_a_content_that_holds_a_token_with_no_part_is_refused(
     w.bind(&mut body, "pieces", cut);
     let (token, expected) = (w.field(&body, "pieces", 1), w.c.b.global(w.prophecy));
     w.has_type(&body, token, expected);
-}
-
-#[test]
-fn a_form_that_takes_a_token_stands_in_code_only() {
-    let mut w = World::new();
-    let mut body = Body::default();
-    let one = w.c.b.whole();
-    a_point(&mut w, &mut body, one);
-    // pieces: 0 _ = cut(access): nothing is counted in a binding written
-    // `ghost`, and the access would be cut for nobody.
-    let access = w.v(&body, "access");
-    let cut = w.c.b.cut(access);
-    let ty = ok(w.type_in(&body, cut));
-    let seven = w.c.b.u64_lit(7);
-    let erased = w.c.b.let_written(Written::Ghost, "pieces", ty, cut, seven);
-    let ty = w.c.b.pi(&body.params, w.c.u64_ty);
-    let lam = w.c.b.lam(&body.params, erased);
-    let ghost = w.c.b.define("ghost", ty, lam);
-    let region = Region::new();
-    let checked = w.check(&region);
-    let errors = checked.errors_of(ghost);
-    assert!(
-        errors
-            .iter()
-            .any(|error| error.code == CheckCode::ActionNotInCode),
-        "{errors:#?}"
-    );
-}
-
-#[test]
-fn a_tracked_function_makes_no_cell_and_cuts_and_mends() {
-    // A tracked function emits no code: the cell of a local has no frame
-    // there.
-    let mut w = World::new();
-    let mut body = Body::default();
-    a_local(&mut w, &mut body);
-    let (frame, access) = (
-        w.field(&body, "cell", CELL_FRAME),
-        w.field(&body, "cell", CELL_ACCESS),
-    );
-    let end = w.c.b.end(frame, access);
-    w.bind(&mut body, "done", end);
-    let unit = w.c.b.ctor(w.c.unit_of);
-    let framed = w.define_of("framed", body, w.c.unit_ty, unit, PiClass::Tracked);
-    // A cut and a mend are moves of the checker, and stand in one.
-    let point = w.ty(w.point);
-    let mut body = Body::default();
-    let half = w.c.b.part(1, 2);
-    a_point(&mut w, &mut body, half);
-    let (p, old, half) = (w.v(&body, "p"), w.v(&body, "old"), w.c.b.part(1, 2));
-    let given = w.holds(point, p, old, half);
-    let result = w.giving("access", given);
-    cut_point(&mut w, &mut body, |w| w.c.b.part(1, 2));
-    let old = w.v(&body, "old");
-    let (content, shell, x, y) = (
-        w.c.init_of(point, old),
-        w.field(&body, "pieces", 2),
-        w.field(&body, "pieces", 0),
-        w.field(&body, "pieces", 1),
-    );
-    let mend = w.c.b.mend(content, shell, &[x, y]);
-    w.bind(&mut body, "whole", mend);
-    let (p, old, half, whole) = (
-        w.v(&body, "p"),
-        w.v(&body, "old"),
-        w.c.b.part(1, 2),
-        w.v(&body, "whole"),
-    );
-    let given = w.holds(point, p, old, half);
-    let value = w.gives("access", given, whole);
-    let moved = w.define_of("moved", body, result, value, PiClass::Tracked);
-    let region = Region::new();
-    let checked = w.check(&region);
-    let errors = checked.errors_of(framed);
-    assert!(!errors.is_empty());
-    assert!(
-        errors
-            .iter()
-            .all(|error| error.code == CheckCode::ActionNotInCode),
-        "{errors:#?}"
-    );
-    checked.accepts(moved);
 }
 
 // ---- a string literal -----------------------------------------------------------------

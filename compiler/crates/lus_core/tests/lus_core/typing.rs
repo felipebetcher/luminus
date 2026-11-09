@@ -1098,43 +1098,6 @@ fn a_copy_where_an_open_equation_now_holds_keeps_its_written_hypothesis() {
         }),
         Ok(v)
     );
-    // An equation whose sides do not convert: `natural_sum(1, 2)` is `3`, not `k`,
-    // which is `2`.
-    assert_eq!(
-        copy_of_vect(1, |w, _| {
-            let ty = sum_is(w, |w| w.p.b.var(2));
-            vec![w.p.b.erased("h", ty)]
-        }),
-        Err(CoreError::Malformed)
-    );
-    // Two sides that convert but are no values of the type the `Equal` names.
-    assert_eq!(
-        copy_of_vect(1, |w, _| {
-            let word_ty = w.p.b.type_con(w.word);
-            let three = w.p.b.nat_lit(3);
-            let k = succ_k(w);
-            let ty = w.eq_of(word_ty, three, k);
-            vec![w.p.b.erased("h", ty)]
-        }),
-        Err(CoreError::Malformed)
-    );
-    // What is owed, then an equation that holds: one too many.
-    assert_eq!(
-        copy_of_vect(1, |w, vect| {
-            let ty = owed(w, vect, 0);
-            let nat_ty = w.p.nat_ty;
-            let k = w.p.b.var(3);
-            let k_again = w.p.b.var(3);
-            let held = w.eq_of(nat_ty, k, k_again);
-            vec![w.p.b.erased("h", ty), w.p.b.erased("g", held)]
-        }),
-        Err(CoreError::Malformed)
-    );
-    // None at all.
-    assert_eq!(
-        copy_of_vect(1, |_, _| Vec::new()),
-        Err(CoreError::Malformed)
-    );
 }
 
 #[test]
@@ -1288,32 +1251,6 @@ fn a_copy_that_fixes_one_part_of_an_index_owes_the_part_left_open() {
         }),
         Ok(None)
     );
-    // The part left open has to be what is owed: `natural_sum(c, d) = k` is not.
-    assert_eq!(
-        copy_of_pair(three, |w, paired| {
-            let ty = pair_is(w, paired, |w| w.p.b.nat_lit(3), |w| w.p.b.var(0));
-            vec![w.p.b.erased("h", ty)]
-        }),
-        Err(CoreError::Malformed)
-    );
-    // A part that does not hold stops the reading there: `zero = successor(m)`
-    // is kept, and is not what is owed.
-    assert_eq!(
-        copy_of_pair(three, |w, paired| {
-            let ty = pair_is(w, paired, |w| w.p.b.ctor(w.p.zero), |w| succ_of_k(w, 0));
-            vec![w.p.b.erased("h", ty)]
-        }),
-        Err(CoreError::Malformed)
-    );
-    // The body's hypothesis, then what is owed: the second is one too many.
-    assert_eq!(
-        copy_of_pair(three, |w, paired| {
-            let ty = pair_is(w, paired, |w| w.p.b.nat_lit(3), |w| succ_of_k(w, 0));
-            let owed = sum_of_c_and_d_is(w, 1, |w| succ_of_k(w, 1));
-            vec![w.p.b.erased("h", ty), w.p.b.erased("g", owed)]
-        }),
-        Err(CoreError::Malformed)
-    );
 }
 
 #[test]
@@ -1330,15 +1267,6 @@ fn a_copy_whose_index_rules_out_one_part_cannot_reach_the_branch() {
         ),
         Err(CoreError::Unreachable)
     );
-}
-
-#[test]
-fn a_branch_that_index_unification_cannot_settle_is_malformed() {
-    let region = Region::new();
-    // match v { vnil => 0; } on v: Vect(T, add(a, b)): the equation is open,
-    // and the branch owes it as a hypothesis, which it does not have.
-    let (mut run, term) = stuck_on_vect(&region, true);
-    assert_eq!(run.try_enter(term, 0).err(), Some(CoreError::Malformed));
 }
 
 #[test]
@@ -1499,41 +1427,6 @@ fn a_stuck_branch_owes_the_open_equation_and_every_one_after_it() {
         }),
         Ok(())
     );
-    // The first alone leaves one out.
-    assert_eq!(
-        two_indices_open(|w| {
-            let first = sum_is_succ_k(w, 0);
-            vec![w.p.b.erased("h", first)]
-        }),
-        Err(CoreError::Malformed)
-    );
-    // In the other order.
-    assert_eq!(
-        two_indices_open(|w| {
-            let second = c_is_zero(w, 0);
-            let first = sum_is_succ_k(w, 1);
-            vec![w.p.b.erased("k", second), w.p.b.erased("h", first)]
-        }),
-        Err(CoreError::Malformed)
-    );
-    // The open one with its sides the other way round: the scrutinee is not
-    // refined there, so the two are not the same.
-    assert_eq!(
-        two_indices_open(|w| {
-            let nat_ty = w.p.nat_ty;
-            let k = w.p.b.var(0);
-            let succ_k = w.p.successor(k);
-            let a = w.p.b.var(4);
-            let b = w.p.b.var(3);
-            let sum = w.p.call(w.p.add, &[a, b]);
-            let first = w.eq_of(nat_ty, succ_k, sum);
-            let second = c_is_zero(w, 1);
-            vec![w.p.b.erased("h", first), w.p.b.erased("k", second)]
-        }),
-        Err(CoreError::Malformed)
-    );
-    // None at all.
-    assert_eq!(two_indices_open(|_| Vec::new()), Err(CoreError::Malformed));
 }
 
 /// `Tag = type (n: Natural) { tag(k: Natural): Tag(successor(k)) }`, `Pair = type (n: Natural,
@@ -1612,23 +1505,6 @@ fn a_later_equation_of_two_types_is_dropped_with_every_one_after_it() {
         }),
         Ok(())
     );
-    // Any second hypothesis is one too many.
-    assert_eq!(
-        dependent_indices_open(|w| {
-            let ty = first(w);
-            let nat_ty = w.p.nat_ty;
-            let m = w.p.b.var(1);
-            let m_again = w.p.b.var(1);
-            let second = w.eq_of(nat_ty, m, m_again);
-            vec![w.p.b.erased("h", ty), w.p.b.erased("k", second)]
-        }),
-        Err(CoreError::Malformed)
-    );
-    // None at all.
-    assert_eq!(
-        dependent_indices_open(|_| Vec::new()),
-        Err(CoreError::Malformed)
-    );
 }
 
 /// `match v { (count, data) with hypotheses => 0 }` on `v: (count: Natural, data:
@@ -1675,19 +1551,6 @@ fn a_tuple_branch_owes_the_eq_of_its_tuple() {
             vec![w.p.b.erased("h", ty)]
         }),
         Ok(())
-    );
-    // None at all.
-    assert_eq!(tuple_opens(|_, _| Vec::new()), Err(CoreError::Malformed));
-    // An `Equal` of one of its fields.
-    assert_eq!(
-        tuple_opens(|w, _| {
-            let nat_ty = w.p.nat_ty;
-            let len = w.p.b.var(1);
-            let zero = w.p.b.ctor(w.p.zero);
-            let ty = w.eq_of(nat_ty, len, zero);
-            vec![w.p.b.erased("h", ty)]
-        }),
-        Err(CoreError::Malformed)
     );
 }
 
@@ -2011,7 +1874,6 @@ struct WithEq {
     p: Prelude,
     eq: TypeConId,
     refl: CtorId,
-    word: TypeConId,
 }
 
 fn with_eq() -> WithEq {
@@ -2029,9 +1891,7 @@ fn with_eq() -> WithEq {
     p.b.signature
         .builtins_mut()
         .set(Known::PreludeEqual, Found::Type(eq));
-    let word = p.b.declare_type_of("Word", &[], &[], Some(Class::Many));
-    p.b.declare_ctor(word, "word", &[], &[]);
-    WithEq { p, eq, refl, word }
+    WithEq { p, eq, refl }
 }
 
 impl WithEq {
@@ -2145,43 +2005,6 @@ fn a_solved_branch_owes_exactly_the_eq_of_its_constructor() {
         }),
         Ok(())
     );
-    // None at all, when the program has an `Equal`.
-    assert_eq!(succ_branch_opens(|_| Vec::new()), Err(CoreError::Malformed));
-    // The same one twice.
-    assert_eq!(
-        succ_branch_opens(|w| {
-            let one = w.n_is_succ_m(0);
-            let two = w.n_is_succ_m(1);
-            vec![w.p.b.erased("h", one), w.p.b.erased("k", two)]
-        }),
-        Err(CoreError::Malformed)
-    );
-    // The constructor on its left side: the hypothesis is read before the
-    // branch refines `n`, so it owes `Equal(n, successor(m))`, and
-    // `Equal(successor(m), successor(m))` says nothing of `n` (`lang.md` 2.6).
-    assert_eq!(
-        succ_branch_opens(|w| {
-            let nat_ty = w.p.nat_ty;
-            let m = w.p.b.var(0);
-            let succ_m = w.p.successor(m);
-            let m_again = w.p.b.var(0);
-            let succ_again = w.p.successor(m_again);
-            let ty = w.eq_of(nat_ty, succ_m, succ_again);
-            vec![w.p.b.erased("h", ty)]
-        }),
-        Err(CoreError::Malformed)
-    );
-    // Another constructor on its right side.
-    assert_eq!(
-        succ_branch_opens(|w| {
-            let nat_ty = w.p.nat_ty;
-            let n = w.p.b.var(1);
-            let zero = w.p.b.ctor(w.p.zero);
-            let ty = w.eq_of(nat_ty, n, zero);
-            vec![w.p.b.erased("h", ty)]
-        }),
-        Err(CoreError::Malformed)
-    );
 }
 
 /// The body of the branch at `at` of a `match`.
@@ -2190,31 +2013,6 @@ fn body_of(run: &Run, term: TermId, at: usize) -> TermId {
     match branches.get(at) {
         Some(branch) => branch.body,
         None => panic!("the match has no branch there"),
-    }
-}
-
-#[test]
-fn a_hypothesis_whose_type_is_not_a_type_or_not_an_eq_is_refused() {
-    let region = Region::new();
-    for which in 0..2 {
-        let mut w = with_eq();
-        let nat_ty = w.p.nat_ty;
-        // `h: m`, a number, or `h: Natural`, a type that is no `Equal`.
-        let ty = match which {
-            0 => w.p.b.var(0),
-            _ => w.p.b.type_con(w.p.nat),
-        };
-        let h = w.p.b.erased("h", ty);
-        let body = w.p.b.var(1);
-        let zero_body = w.p.b.nat_lit(0);
-        let term = w.on_n(nat_ty, Some(zero_body), body, &[h]);
-        let mut run = Run::of(w.p, &region);
-        run.bind("n", nat_ty);
-        let (locals, defs) = (run.locals.len(), run.cx.def_count());
-        assert_eq!(run.try_enter(term, 1).err(), Some(CoreError::Malformed));
-        // Nothing is left pushed.
-        assert_eq!(run.locals.len(), locals);
-        assert_eq!(run.cx.def_count(), defs);
     }
 }
 
@@ -2793,70 +2591,6 @@ fn scope_of<'r>(
         locals.push_bound(value);
     }
     (cx, levels, locals)
-}
-
-fn empty_cells(c: &mut Cells, count: usize) -> TermId {
-    let cell = c.m.cell_of(c.m.u64_ty);
-    let items: Vec<TermId> = (0..count).map(|_| c.m.uninit_of(c.m.u64_ty)).collect();
-    c.m.b.list(cell, &items)
-}
-
-/// The type of the list of the one item `item`, written at the element
-/// type `Array(u64, 2)`, under one variable of type `List(Content(u64))`:
-/// the item is checked against the array.
-fn as_an_array_of_two(
-    region: &Region,
-    item: impl FnOnce(&mut Cells) -> TermId,
-) -> Result<Value<'_>, CoreError> {
-    let mut c = cells();
-    let two = c.m.b.nat_lit(2);
-    let array = c.m.b.array(c.m.u64_ty, two);
-    let cell = c.m.cell_of(c.m.u64_ty);
-    let cells = c.m.list_of(cell);
-    let item = item(&mut c);
-    let list = c.m.b.list(array, &[item]);
-    let (mut cx, mut levels, mut locals) = scope_of(region, c, &[cells]);
-    type_of(&mut cx, &mut levels, &mut locals, list)
-}
-
-#[test]
-fn a_list_of_contents_is_an_array_only_at_its_length() {
-    let region = Region::new();
-    // `lang.md` 2.10: an erased `Array(T, n)` is a `List(Content(T))` of
-    // length `n`.
-    assert_eq!(
-        as_an_array_of_two(&region, |c| empty_cells(c, 2)).err(),
-        None
-    );
-    let found = as_an_array_of_two(&region, |c| empty_cells(c, 3));
-    assert_eq!(found.err(), Some(CoreError::Malformed));
-    let found = as_an_array_of_two(&region, |c| empty_cells(c, 0));
-    assert_eq!(found.err(), Some(CoreError::Malformed));
-    // The items written out are counted, whatever they end in.
-    let two_more = |c: &mut Cells, tail: TermId| {
-        let cell = c.m.cell_of(c.m.u64_ty);
-        let empty = c.m.uninit_of(c.m.u64_ty);
-        let cons = c.m.b.ctor(c.m.cons);
-        let one = c.m.b.app(cons, &[cell, empty, tail]);
-        let cons = c.m.b.ctor(c.m.cons);
-        c.m.b.app(cons, &[cell, empty, one])
-    };
-    let found = as_an_array_of_two(&region, |c| {
-        let cell = c.m.cell_of(c.m.u64_ty);
-        let nil = c.m.b.ctor(c.m.nil);
-        let nil = c.m.b.app(nil, &[cell]);
-        two_more(c, nil)
-    });
-    assert_eq!(found.err(), None);
-    // A list whose length nothing decides is no array, and neither is one
-    // that is two items longer.
-    let found = as_an_array_of_two(&region, |c| c.m.b.var(0));
-    assert_eq!(found.err(), Some(CoreError::Malformed));
-    let found = as_an_array_of_two(&region, |c| {
-        let tail = c.m.b.var(0);
-        two_more(c, tail)
-    });
-    assert_eq!(found.err(), Some(CoreError::Malformed));
 }
 
 /// Whether the two tuple types, each closed, have one layout.

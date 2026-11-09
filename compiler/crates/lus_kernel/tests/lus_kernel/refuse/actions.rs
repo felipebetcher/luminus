@@ -408,6 +408,26 @@ fn a_binding_of_a_tracked_call_that_gives_a_fact_passes() {
     binding_of_a_fact(Written::None).0.accepted();
 }
 
+/// `f = function (heap: Heap) -> u64 { pinned = freeze(heap); spend(heap) }`:
+/// the binding's call is counted, so it takes the token, and the token used
+/// again after it is used twice (`lang.md` 1.1, rule 6 of 1.3).
+#[test]
+fn a_binding_of_a_tracked_call_takes_its_token() {
+    let mut tk = Tk::new();
+    let (heap_ty, fact_ty, u64) = (tk.t.heap_ty, tk.t.fact_ty, tk.t.u64_ty);
+    let heap = tk.plain("heap", heap_ty);
+    let token = tk.var(0);
+    let call = tk.call(tk.freeze, &[token]);
+    // Under [heap, pinned].
+    let again = tk.var(1);
+    let again = tk.here(again);
+    let rest = tk.call(tk.t.spend, &[again]);
+    let body = tk.binding(Written::None, "pinned", fact_ty, call, rest);
+    let f = tk.function("f", &[heap], u64, body, Kind::Runs);
+    tk.action(f);
+    tk.refused(f, Why::Marks);
+}
+
 #[test]
 fn a_call_of_an_action_in_a_binding_written_zero_is_refused() {
     let (tk, f) = binding_of_a_fact(Written::Ghost);
