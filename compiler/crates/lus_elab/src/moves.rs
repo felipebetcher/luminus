@@ -3189,7 +3189,9 @@ fn decide_field<'r>(
     if !matches!(ctx.force(value)?, Value::Flex(..)) {
         return Ok(());
     }
-    let ty = ctx.force(ty)?;
+    // The goal as it is written: forced, `4 < n` is the body of `<`, a
+    // `match` that no hole decides, where 3.1 decides the comparison.
+    let ty = *ty;
     if crate::holes::decides_a_hole(ctx.cx(), &ty, 0).is_none() {
         return Ok(());
     }
