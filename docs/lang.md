@@ -7012,8 +7012,8 @@ definition is what is compiled once per choice. Each stands on the first
 binders a definition at the top level or a declared function opens, or on its
 result. On a lambda, or on a function a definition gives back, it is an
 error (LUS2018): such a function is written at the top level. A local
-function a block binds by its name may have them: it is a definition at the
-top level, made where the block binds it, whose binders are the locals of
+function that runs and that a block binds by its name may have them: it is
+a definition at the top level, made where the block binds it, whose binders are the locals of
 the scope it names, then its own. A key it names stays a key and a `Type`
 binder stays one; any other local it names is an erased binder, since a
 function captures only erased values (section 2.5). Each call of its name

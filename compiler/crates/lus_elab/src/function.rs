@@ -796,8 +796,10 @@ const CONST_RESULT_ON_A_DEFINITION: &str = "a result `constant U` stands only on
 /// The function a block binds by its name that is a definition at the top
 /// level (`lang.md` 2.15): one whose result is `constant U`, which the checker
 /// runs, or one with a key, a `Type` binder or a binder of a family of types,
-/// which is compiled once for each instance.
-pub fn local_lifted_function(ast: &Ast, value: ExprId) -> Option<FunctionId> {
+/// which is compiled once for each instance. Where nothing runs, `erased`,
+/// such a function is never compiled and chooses nothing, so only the first
+/// is.
+pub fn local_lifted_function(ast: &Ast, value: ExprId, erased: bool) -> Option<FunctionId> {
     let Expr::Function(id) = *ast.expr(value) else {
         return None;
     };
@@ -811,7 +813,7 @@ pub fn local_lifted_function(ast: &Ast, value: ExprId) -> Option<FunctionId> {
         .binders(data.params)
         .iter()
         .any(|binder| chosen_written(ast, binder.ty));
-    (checker || chooses).then_some(id)
+    (checker || chooses && !erased).then_some(id)
 }
 
 /// Whether a binder's written type makes it chosen at compile time: `constant
