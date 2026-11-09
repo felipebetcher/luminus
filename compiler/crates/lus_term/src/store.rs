@@ -829,6 +829,7 @@ impl TermStore {
             (Form::Arm(_, ctor, field), [part]) => Form::Arm(*part, ctor, field),
             (Form::View(..), [at, access]) => Form::View(*at, *access),
             (Form::Cut(_), [part]) => Form::Cut(*part),
+            (Form::Begin(.., ctor), [at, access]) => Form::Begin(*at, *access, ctor),
             (Form::ValueRef(..), [ty, value]) => Form::ValueRef(*ty, *value),
             (Form::ValueFrozen(..), [ty, value]) => Form::ValueFrozen(*ty, *value),
             (Form::End(..), [frame, access]) => Form::End(*frame, *access),
@@ -1875,6 +1876,7 @@ pub trait Terms {
             | Form::Cut(part) => vec![part],
             Form::End(frame, access)
             | Form::View(frame, access)
+            | Form::Begin(frame, access, _)
             | Form::Sized(frame, access)
             | Form::ValueRef(frame, access)
             | Form::ValueFrozen(frame, access) => vec![frame, access],
@@ -1906,7 +1908,7 @@ pub trait Terms {
                 | Form::Cut(part)
                 | Form::View(part, _)
                 | Form::Empty(part, _) => vec![part],
-                Form::End(frame, access) => vec![frame, access],
+                Form::End(frame, access) | Form::Begin(frame, access, _) => vec![frame, access],
                 Form::Mend(_, parts) => self.terms(parts).to_vec(),
             }
     }

@@ -1,0 +1,18 @@
+// After `.Pair(...)` is written, the cell is the record of `.Pair`: a field
+// of `.Small` is no field of it (lang.md 2.10).
+
+(Event, Host, puts, open_heap, close_heap) = std.effects;
+(Pointer, Access, allocate, deallocate) = std.memory;
+
+Pair = type { Small(code: u64), Pair(left: u64, right: u64) };
+
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
+    open_heap();
+    .Some(value = (at = p)) = allocate(T = Pair).made else {
+        .None { puts(text = "out of memory"); close_heap(); }
+    };
+    mutable p.dereference = .Pair(left = 3, right = .Uninitialized);
+    mutable p.code = 1;   //~ ERROR LUS2011
+    deallocate(at = p);
+    close_heap();
+};

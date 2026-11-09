@@ -541,6 +541,70 @@ fn is_variant<S: Terms>(kernel: &Kernel<'_, S>, id: TypeConId, given: usize) -> 
     several && refines_no_index(kernel, id, given)
 }
 
+/// The constructor of a cell of `ty` that the `kept` of a shell writes:
+/// `.Some(n)` is the constructor numbered `n` in its declaration, from 0
+/// (`lang.md` 2.10). `None` for `.None`, and for any other value.
+fn kept_arm<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    ty: &Value,
+    kept: &Value,
+) -> Result<Option<CtorId>, Refusal> {
+    let some = kernel.signature.builtins().ctor(Known::PreludeOptionSome);
+    let kept = whnf(kernel, kept)?;
+    let ValueKind::Ctor(id, args, ..) = kept.kind() else {
+        return Ok(None);
+    };
+    let [_, number] = args.as_slice() else {
+        return Ok(None);
+    };
+    if Some(*id) != some {
+        return Ok(None);
+    }
+    let number = whnf(kernel, number)?;
+    let ValueKind::Nat(number) = number.kind() else {
+        return Ok(None);
+    };
+    let ty = whnf(kernel, ty)?;
+    let ValueKind::TypeCon(type_con, ..) = ty.kind() else {
+        return Ok(None);
+    };
+    let Ok(at) = usize::try_from(number) else {
+        return Ok(None);
+    };
+    Ok(kernel
+        .signature
+        .type_con(*type_con)
+        .and_then(|decl| decl.ctors.get(at).copied()))
+}
+
+/// The `kept` of a shell that keeps `ctor` beside its content, of a cell of
+/// the `type` `type_con`: `.Some(n)`, `n` the number of `ctor` in its
+/// declaration, and `.None` where `ctor` is `None` (`lang.md` 2.10).
+fn kept_value<S: Terms>(
+    kernel: &Kernel<'_, S>,
+    type_con: Option<TypeConId>,
+    ctor: Option<CtorId>,
+    at: Origin,
+) -> Result<Value, Refusal> {
+    let builtins = kernel.signature.builtins();
+    let natural = named(kernel, builtins.type_con(Known::PreludeNatural), at)?;
+    let natural = Value::new(ValueKind::type_con(natural, Few::new()));
+    let (Some(ctor), Some(type_con)) = (ctor, type_con) else {
+        let none = named(kernel, builtins.ctor(Known::PreludeOptionNone), at)?;
+        return Ok(Value::new(ValueKind::ctor(none, few![natural])));
+    };
+    let some = named(kernel, builtins.ctor(Known::PreludeOptionSome), at)?;
+    let Some(number) = kernel
+        .signature
+        .type_con(type_con)
+        .and_then(|decl| decl.ctors.iter().position(|found| *found == ctor))
+    else {
+        return Err(kernel.refuse(at, Why::Malformed));
+    };
+    let number = Value::new(ValueKind::Nat(BigUint::from(number)));
+    Ok(Value::new(ValueKind::ctor(some, few![natural, number])))
+}
+
 /// The fields of the constructor `ctor` of a variant in weak head normal
 /// form, at its parameters: the record a cell of it is where an access
 /// states `ctor` (`lang.md` 2.10). `None` when `ty` is no variant, or
@@ -561,12 +625,14 @@ fn arm_telescope<S: Terms>(kernel: &Kernel<'_, S>, ty: &Value, ctor: CtorId) -> 
 /// Which record a cell of type `ty` holding `content` is cut into
 /// (`lang.md` 2.10): `Some(None)` where `ty` is no variant, the record of
 /// its type; `Some(Some(ctor))` where it is a variant and `content` is
-/// `.Initialized` of `ctor` applied; `None` where it is a variant and `content`
-/// states no constructor, or there is no content, as for a `Device`.
+/// `.Initialized` of `ctor` applied, or `.Uninitialized` beside a shell that
+/// keeps `ctor` (`kept`); `None` where it is a variant and `content` states
+/// no constructor, or there is no content, as for a `Device`.
 fn arm_of<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     ty: &Value,
     content: Option<&Value>,
+    kept: Option<CtorId>,
 ) -> Result<Option<Option<CtorId>>, Refusal> {
     let normal = whnf(kernel, ty)?;
     let ValueKind::TypeCon(id, args, ..) = normal.kind() else {
@@ -578,8 +644,10 @@ fn arm_of<S: Terms>(
     let Some(content) = content else {
         return Ok(None);
     };
-    let Some(Held::Full(value)) = held(kernel, content)? else {
-        return Ok(None);
+    let value = match held(kernel, content)? {
+        Some(Held::Full(value)) => value,
+        Some(Held::Empty) => return Ok(kept.map(Some)),
+        None => return Ok(None),
     };
     let value = whnf(kernel, &value)?;
     Ok(match value.kind() {
@@ -1212,10 +1280,12 @@ struct Cutting {
 /// so nothing stands for a field that is a token; a record with no field in
 /// the program is not cut (`unreadable`): its mend would make a `Device`
 /// from nothing. `stated` is the content that states the erased entries,
-/// the content of the shell for a mend; `None` takes `content`.
+/// the content of the shell for a mend; `None` takes `content`. `kept` is
+/// the constructor the shell keeps, or the start names, where `stated` is
+/// `.Uninitialized`.
 ///
-/// A variant is cut into the fields of the constructor `stated` holds, and
-/// one that states none is not cut (`unreadable`). The content is then
+/// A variant is cut into the fields of the constructor `stated` holds, or
+/// `kept` names, and one that states none is not cut (`unreadable`). The content is then
 /// `.Uninitialized` or of that same constructor: the shell keeps the tag, and
 /// another constructor is written whole into the empty cell (`lang.md`
 /// 2.10). A `Device` states no constructor, so the `Device` of a variant
@@ -1224,7 +1294,7 @@ fn cutting<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
     (ty, at, content, part): (&Value, &Value, Option<&Value>, &Value),
-    stated: Option<&Value>,
+    (stated, kept): (Option<&Value>, Option<CtorId>),
     unreadable: Why,
     origin: Origin,
 ) -> Result<Cutting, Refusal> {
@@ -1236,7 +1306,7 @@ fn cutting<S: Terms>(
             origin,
         )?),
     };
-    let Some(arm) = arm_of(kernel, ty, stated.or(content))? else {
+    let Some(arm) = arm_of(kernel, ty, stated.or(content), kept)? else {
         return Err(kernel.refuse(origin, unreadable));
     };
     let Some(record) = record_of(kernel, cx, ty, arm, origin)? else {
@@ -1733,7 +1803,8 @@ pub(crate) fn type_of_form<S: Terms>(
             let address = Value::new(ValueKind::ValueAt(ty.clone(), held_value));
             Ok(applied_to(frozen, vec![ty, address, content]))
         }
-        Form::Cut(access) => cut_type(kernel, cx, access, at),
+        Form::Cut(access) => cut_type(kernel, cx, access, None, at),
+        Form::Begin(place, access, ctor) => cut_type(kernel, cx, access, Some((place, ctor)), at),
         // The cell of a local is the cell of a binding: its frame mark is
         // taken by the end of that cell, in the body of the binding, and by
         // nothing else (`lang.md` 2.10). Anywhere else the mark has no end.
@@ -1821,15 +1892,10 @@ fn cut_type<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
     access: TermId,
+    begin: Option<(TermId, CtorId)>,
     at: Origin,
 ) -> Result<Value, Refusal> {
-    in_code(kernel, cx, at)?;
-    let access_ty = type_of(kernel, cx, access)?;
-    let Some((ty, record_at, content, part)) = taken_args(kernel, &access_ty)? else {
-        return Err(kernel.refuse_at(access, Why::Mismatch));
-    };
-    let taken = (&ty, &record_at, content.as_ref(), &part);
-    let cut = cutting(kernel, cx, taken, None, Why::Cut, at)?;
+    let (cut, (ty, record_at, content, part), kept) = cut_of(kernel, cx, access, begin, at)?;
     let length = cut.pieces.len() + usize::from(content.is_some());
     let first = eval::placeholders(kernel, count(length), at)?;
     let mut types = Vec::with_capacity(length);
@@ -1843,7 +1909,7 @@ fn cut_type<S: Terms>(
         types.push(shell_type(
             kernel,
             &cut,
-            [ty, record_at, content, part],
+            ([ty, record_at, content, part], kept),
             &vars,
             at,
         )?);
@@ -1887,7 +1953,10 @@ pub(crate) fn checked<S: Terms>(
             }
             check_cell(kernel, cx, ty, expected, at)?;
         }
-        Some(Form::Cut(access)) => check_cut(kernel, cx, access, expected, at)?,
+        Some(Form::Cut(access)) => check_cut(kernel, cx, (access, None), expected, at)?,
+        Some(Form::Begin(place, access, ctor)) => {
+            check_cut(kernel, cx, (access, Some((place, ctor))), expected, at)?;
+        }
         Some(Form::Field(record, field, _)) => {
             field_type(kernel, cx, record, (None, field), Some(expected), at)?;
         }
@@ -2463,8 +2532,8 @@ fn view_type<S: Terms>(
     let shell = kernel.signature.builtins().global(Known::MemoryShell);
     let stated = match taken_args(kernel, &access_ty)? {
         Some((ty, record_at, Some(content), _)) => Some((ty, record_at, content)),
-        _ => match arguments(kernel, &access_ty, shell, 5)?.as_deref() {
-            Some([ty, record_at, content, _, _]) => {
+        _ => match arguments(kernel, &access_ty, shell, 6)?.as_deref() {
+            Some([ty, record_at, content, ..]) => {
                 Some((ty.clone(), record_at.clone(), content.clone()))
             }
             _ => None,
@@ -2510,17 +2579,11 @@ fn view_type<S: Terms>(
 fn check_cut<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
-    access: TermId,
+    (access, begin): (TermId, Option<(TermId, CtorId)>),
     expected: &Value,
     at: Origin,
 ) -> Result<(), Refusal> {
-    in_code(kernel, cx, at)?;
-    let access_ty = type_of(kernel, cx, access)?;
-    let Some((ty, record_at, content, part)) = taken_args(kernel, &access_ty)? else {
-        return Err(kernel.refuse_at(access, Why::Mismatch));
-    };
-    let taken = (&ty, &record_at, content.as_ref(), &part);
-    let cut = cutting(kernel, cx, taken, None, Why::Cut, at)?;
+    let (cut, (ty, record_at, content, part), kept) = cut_of(kernel, cx, access, begin, at)?;
     let (telescope, list, vars) = given_tuple(kernel, cx, expected, at)?;
     let (fields, shell) = match content {
         Some(_) => match list.split_last() {
@@ -2549,7 +2612,13 @@ fn check_cut<S: Terms>(
     // binders: no other cut gave them (`lang.md` 2.10).
     if let (Some(shell), Some(content)) = (shell, content) {
         let earlier = vars.get(..fields.len()).unwrap_or(&[]);
-        let wanted = shell_type(kernel, &cut, [ty, record_at, content, part], earlier, at)?;
+        let wanted = shell_type(
+            kernel,
+            &cut,
+            ([ty, record_at, content, part], kept),
+            earlier,
+            at,
+        )?;
         let given = binder_type(kernel, &telescope, shell, earlier)?;
         if !conv(kernel, under, &given, &wanted)? {
             return Err(kernel.refuse(at, Why::Mismatch));
@@ -2558,8 +2627,71 @@ fn check_cut<S: Terms>(
     Ok(())
 }
 
-/// `Shell(ty, at, content, part, taken)`, the shell the cut `cut` gives
-/// beside its pieces, whose variables are `vars` (`lang.md` 2.10). `taken`
+/// What the cut of `access` takes and cuts, and the `kept` of its shell: a
+/// `Cut` where `begin` is `None`, and the start of the constructor of
+/// `begin` at its address otherwise (`lang.md` 2.10). A start takes the
+/// whole access to an empty cell at that address, and cuts it at a
+/// constructor of the type of the cell, seen here, which the shell of a
+/// variant keeps.
+fn cut_of<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    access: TermId,
+    begin: Option<(TermId, CtorId)>,
+    at: Origin,
+) -> Result<(Cutting, TakenArgs, Value), Refusal> {
+    in_code(kernel, cx, at)?;
+    let access_ty = type_of(kernel, cx, access)?;
+    let Some((ty, record_at, content, part)) = taken_args(kernel, &access_ty)? else {
+        return Err(kernel.refuse_at(access, Why::Mismatch));
+    };
+    let Some((place, ctor)) = begin else {
+        let taken = (&ty, &record_at, content.as_ref(), &part);
+        let cut = cutting(kernel, cx, taken, (None, None), Why::Cut, at)?;
+        let kept = kept_value(kernel, None, None, at)?;
+        return Ok((cut, (ty, record_at, content, part), kept));
+    };
+    let Some(content_value) = content.as_ref() else {
+        return Err(kernel.refuse_at(access, Why::Mismatch));
+    };
+    let depth = cx.depth();
+    if !matches!(held(kernel, content_value)?, Some(Held::Empty))
+        || !is_whole(kernel, depth, &part)?
+    {
+        return Err(kernel.refuse_at(access, Why::Mismatch));
+    }
+    let pointer = ref_to(kernel, ty.clone(), at)?;
+    check(kernel, cx, place, &pointer)?;
+    let address = eval(kernel, cx.env(), place)?;
+    if !conv(kernel, depth, &address, &record_at)? {
+        return Err(kernel.refuse_at(place, Why::Mismatch));
+    }
+    let normal = whnf(kernel, &ty)?;
+    let ValueKind::TypeCon(type_con, args, ..) = normal.kind() else {
+        return Err(kernel.refuse(at, Why::Cut));
+    };
+    let (type_con, given) = (*type_con, args.len());
+    let owns = kernel
+        .signature
+        .type_con(type_con)
+        .is_some_and(|decl| decl.ctors.contains(&ctor));
+    if !owns {
+        return Err(kernel.refuse(at, Why::Cut));
+    }
+    if !sees(kernel, ctor) {
+        return Err(kernel.refuse(at, Why::Hidden));
+    }
+    // A record keeps no constructor: its one is the type's.
+    let kept = is_variant(kernel, type_con, given).then_some(ctor);
+    let taken = (&ty, &record_at, content.as_ref(), &part);
+    let cut = cutting(kernel, cx, taken, (None, kept), Why::Cut, at)?;
+    let kept = kept_value(kernel, Some(type_con), kept, at)?;
+    Ok((cut, (ty, record_at, content, part), kept))
+}
+
+/// `Shell(ty, at, content, part, taken, kept)`, the shell the cut `cut`
+/// gives beside its pieces, whose variables are `vars` (`lang.md` 2.10).
+/// `kept` is the constructor it keeps beside an empty content. `taken`
 /// is the `List` of `Piece` of `memory.lus` that holds `.Piece(T, x)` for
 /// each token that comes out and is not fixed by its type
 /// ([`fixed_by_type`]), in the order of the fields, `T` its type and `x` the
@@ -2567,7 +2699,7 @@ fn check_cut<S: Terms>(
 fn shell_type<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cut: &Cutting,
-    [ty, record_at, content, part]: [Value; 4],
+    ([ty, record_at, content, part], kept): ([Value; 4], Value),
     vars: &[Value],
     at: Origin,
 ) -> Result<Value, Refusal> {
@@ -2593,7 +2725,10 @@ fn shell_type<S: Terms>(
         let head = Value::new(ValueKind::ctor(one, few![token.clone(), var.clone()]));
         taken = Value::new(ValueKind::ctor(cons, few![elem.clone(), head, taken]));
     }
-    Ok(applied_to(shell, vec![ty, record_at, content, part, taken]))
+    Ok(applied_to(
+        shell,
+        vec![ty, record_at, content, part, taken, kept],
+    ))
 }
 
 /// The mend of an access to a record (`lang.md` 2.10): the content it has
@@ -2624,10 +2759,10 @@ fn mend_type<S: Terms>(
     if let Some(first) = arguments(kernel, &shell_ty, builtins.type_con(Known::DeviceDevice), 3)? {
         return mend_device_type(kernel, cx, content, parts, &first, at);
     }
-    let Some(args) = arguments(kernel, &shell_ty, builtins.global(Known::MemoryShell), 5)? else {
+    let Some(args) = arguments(kernel, &shell_ty, builtins.global(Known::MemoryShell), 6)? else {
         return Err(kernel.refuse_at(shell, Why::Mismatch));
     };
-    let [ty, record_at, cut_content, part, taken_list] = args.as_slice() else {
+    let [ty, record_at, cut_content, part, taken_list, kept] = args.as_slice() else {
         return Err(kernel.refuse_at(shell, Why::Mismatch));
     };
     let Some(content_former) = builtins.type_con(Known::PreludeContent) else {
@@ -2640,8 +2775,9 @@ fn mend_type<S: Terms>(
     if !is_whole(kernel, depth, part)? && !conv(kernel, depth, &content, cut_content)? {
         return Err(kernel.refuse(at, Why::Whole));
     }
+    let kept = kept_arm(kernel, ty, kept)?;
     let taken = (ty, record_at, Some(&content), part);
-    let cut = cutting(kernel, cx, taken, Some(cut_content), Why::Mend, at)?;
+    let cut = cutting(kernel, cx, taken, (Some(cut_content), kept), Why::Mend, at)?;
     mended(kernel, cx, &cut, fields, at)?;
     tokens_held(kernel, cx, &cut, fields, taken_list)?;
     access_to(
@@ -2765,7 +2901,7 @@ fn mend_device_type<S: Terms>(
         kernel,
         cx,
         (ty, &record_at, None, part),
-        None,
+        (None, None),
         Why::Mend,
         at,
     )?;
@@ -3038,7 +3174,7 @@ pub(crate) fn check_place<S: Terms>(
     let access_ty = type_of(kernel, &cx.erased(), place.access)?;
     let args = match arguments(kernel, &access_ty, builtins.global(Known::MemoryAccess), 4)? {
         Some(args) => Some(args),
-        None => match arguments(kernel, &access_ty, builtins.global(Known::MemoryShell), 5)? {
+        None => match arguments(kernel, &access_ty, builtins.global(Known::MemoryShell), 6)? {
             Some(args) if shell_keeps_tag(kernel, cx, scrutinee_ty)? => Some(args),
             _ => None,
         },

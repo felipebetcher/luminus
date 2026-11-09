@@ -807,15 +807,19 @@ public Piece = ghost type {
 // shell has, a token by being the one `taken` names, the mend gives back that
 // content, at any part. Otherwise it asks part 1 and is a use of the whole:
 // the constructor applied to the fields as they are then. So the erased
-// fields of a record that is shared are not chosen again. The cut and the
-// mend are built into the checker, and nothing declared here makes a shell or
-// takes one.
+// fields of a record that is shared are not chosen again. A write that
+// leaves fields of a constructor `.Uninitialized` gives a shell whose
+// content is `.Uninitialized`, and `kept` is then the number of that
+// constructor in its declaration, from 0; `.None` where the content states
+// the constructor (lang.md 2.10). The cut, the start and the mend are built
+// into the checker, and nothing declared here makes a shell or takes one.
 public external Shell: function (
     T: Type = _,
     at: Pointer(T),
     content: Content(T),
     part: Part = 1,
     taken: List(Piece) = .Nil,
+    kept: Option(Natural) = .None,
 ) -> tracked Type;
 
 // ---- Reads and writes ------------------------------------------------------

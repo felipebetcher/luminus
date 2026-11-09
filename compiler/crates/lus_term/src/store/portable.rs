@@ -507,6 +507,16 @@ fn map_form<F: FnMut(Slot, u32, u32, Option<Outside>) -> Result<u32, CoreError>>
                 Some(Outside::Ctor(*ctor)),
             )?);
         }
+        Form::Begin(a, b, ctor) => {
+            t(a, f)?;
+            t(b, f)?;
+            *ctor = CtorId::new(f(
+                Slot::Outside,
+                ctor.index(),
+                0,
+                Some(Outside::Ctor(*ctor)),
+            )?);
+        }
         Form::Mend(a, rest) | Form::Empty(a, rest) => {
             t(a, f)?;
             rest.start = f(Slot::List, rest.start, rest.len, None)?;

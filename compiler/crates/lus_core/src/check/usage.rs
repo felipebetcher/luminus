@@ -999,6 +999,17 @@ impl<'a, 'r> Walk<'a, 'r> {
             Form::Cut(access) => {
                 self.count(access, token, rec)?;
             }
+            // The address is where the tag is stored: a value of the
+            // program, as the base of a field is.
+            Form::Begin(at, access, _) => {
+                match self.tracked {
+                    true => self.erased_position(at, rec)?,
+                    false => {
+                        self.count(at, scale, rec)?;
+                    }
+                }
+                self.count(access, token, rec)?;
+            }
             // The some-type and the values of its parameters are erased.
             Form::Empty(access, parts) => {
                 self.count(access, token, rec)?;
@@ -2435,7 +2446,7 @@ impl<'a, 'r> Walk<'a, 'r> {
                 let [Elim::App(args)] = spine.as_slice() else {
                     return Ok(false);
                 };
-                // An access has four arguments and a shell five.
+                // An access has four arguments and a shell six.
                 let [_, at, _, _, ..] = &args[..] else {
                     return Ok(false);
                 };

@@ -700,7 +700,7 @@ impl Walk<'_> {
                 _ => Abs::Mixed,
             },
             // The fields of a cut are told apart where it is bound.
-            Form::Cut(access) => match self.abs(access, rec) {
+            Form::Cut(access) | Form::Begin(_, access, _) => match self.abs(access, rec) {
                 Abs::Clean => Abs::Clean,
                 _ => Abs::Mixed,
             },
@@ -777,7 +777,7 @@ impl Walk<'_> {
         };
         let cut = match self.store.term(data.value) {
             Some(Term::Form(form)) => match self.store.form(form) {
-                Some(Form::Cut(access)) => Some(access),
+                Some(Form::Cut(access) | Form::Begin(_, access, _)) => Some(access),
                 _ => None,
             },
             _ => None,

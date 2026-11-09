@@ -1,0 +1,72 @@
+// A constructor written into an empty cell with fields left
+// `.Uninitialized`: the write stores the tag and the fields given, and
+// leaves the others empty; the program fills them in place, and the cell
+// is mended where it is asked whole (lang.md 2.10). A variant of the tag
+// shape, a record, a constructor started inside another, and one of the
+// niche shape, whose start stores nothing.
+
+(Event, Host, puts, open_heap, close_heap) = std.effects;
+(Pointer, Access, allocate, deallocate) = std.memory;
+
+Pair = type { Small(code: u64), Pair(left: u64, right: u64) };
+Header = type { Header(length: u64, kind: u64) };
+Frame = type { Idle, Busy(header: Header, body: u64) };
+Slot = type { Empty, Full(at: Pointer(u64)) };
+
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
+    open_heap();
+    .Some(value = (at = p)) = allocate(T = Pair).made else {
+        .None { puts(text = "out of memory"); close_heap(); }
+    };
+    mutable p.dereference = .Pair(left = 3, right = .Uninitialized);   // the tag and `left`
+    mutable p.right = 4;
+    sum = p.left + p.right;
+    match sum == 7 {
+        .Yes { puts(text = "the pair holds 3 and 4"); }
+        .No { puts(text = "the pair holds other numbers"); }
+    };
+    deallocate(at = p);
+    .Some(value = (at = h)) = allocate(T = Header).made else {
+        .None { puts(text = "out of memory"); close_heap(); }
+    };
+    mutable h.dereference = .Header(length = 2, kind = .Uninitialized);   // a record keeps no tag
+    mutable h.kind = 3;
+    total = h.length + h.kind;
+    match total == 5 {
+        .Yes { puts(text = "the header holds 2 and 3"); }
+        .No { puts(text = "the header holds other numbers"); }
+    };
+    deallocate(at = h);
+    .Some(value = (at = f)) = allocate(T = Frame).made else {
+        .None { puts(text = "out of memory"); close_heap(); }
+    };
+    mutable f.dereference = .Busy(header = .Header(length = 1, kind = .Uninitialized), body = .Uninitialized);
+    mutable f.header.kind = 2;
+    mutable f.body = 4;
+    all = f.header.length + f.header.kind + f.body;
+    match all == 7 {
+        .Yes { puts(text = "the frame holds 1, 2 and 4"); }
+        .No { puts(text = "the frame holds other numbers"); }
+    };
+    deallocate(at = f);
+    .Some(value = (at = q)) = allocate(T = u64).made else {
+        .None { puts(text = "out of memory"); close_heap(); }
+    };
+    mutable q.dereference = 5;
+    .Some(value = (at = s)) = allocate(T = Slot).made else {
+        .None { puts(text = "out of memory"); deallocate(at = q); close_heap(); }
+    };
+    mutable s.dereference = .Full(at = .Uninitialized);   // the niche is the field: nothing is stored
+    mutable s.at = q;
+    .Full(at = r) = s.dereference else {
+        .Empty { puts(text = "the slot is empty"); deallocate(at = s); deallocate(at = q); close_heap(); }
+    };
+    five = r.dereference;
+    match five == 5 {
+        .Yes { puts(text = "the slot holds the cell of 5"); }
+        .No { puts(text = "the slot holds another cell"); }
+    };
+    deallocate(at = s);
+    deallocate(at = r);
+    close_heap();
+};

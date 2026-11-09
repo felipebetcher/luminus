@@ -1034,6 +1034,14 @@ impl<'a> Printer<'a> {
             Form::Frame(part) => self.form_call("Frame", &[part], depth),
             Form::End(frame, access) => self.form_call("end", &[frame, access], depth),
             Form::Cut(part) => self.form_call("cut", &[part], depth),
+            // The constructor is written as the program writes it.
+            Form::Begin(at, access, ctor) => {
+                self.form_call("begin", &[at, access], depth);
+                self.out.pop();
+                self.out.push_str(", .");
+                self.ctor_name(ctor);
+                self.out.push(')');
+            }
             Form::Mend(content, parts) => {
                 let mut all = vec![content];
                 all.extend_from_slice(self.store.terms(parts));

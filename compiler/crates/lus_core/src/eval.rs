@@ -2497,6 +2497,11 @@ fn form_parts<'r>(
         // Read by `eval_at`, which gives the address itself.
         Form::View(..) => return Err(CoreError::Malformed),
         Form::Cut(access) => FormValue::Cut(eval_at(cx, env, access, depth)?),
+        Form::Begin(at, access, ctor) => FormValue::Begin(
+            eval_at(cx, env, at, depth)?,
+            eval_at(cx, env, access, depth)?,
+            ctor,
+        ),
         Form::Mend(content, parts) => FormValue::Mend(
             eval_at(cx, env, content, depth)?,
             eval_list(cx, env, cx.store.terms(parts), depth)?,

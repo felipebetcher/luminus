@@ -441,6 +441,12 @@ impl<'r> Lowering<'_, 'r> {
             Form::ValueFrozen(..) => Vec::new(),
             // Every part of these is a token, and so is what they give.
             Form::End(..) | Form::Cut(_) | Form::Mend(..) | Form::Empty(..) => Vec::new(),
+            // The start of a constructor stores its tag and nothing else; it
+            // gives tokens (`lang.md` 2.10).
+            Form::Begin(at, _, ctor) => {
+                self.begin(w, at, ctor, origin, rec)?;
+                Vec::new()
+            }
             // A part, the type of a frame mark, the bytes of a literal in an
             // erased position and the fact that holds of it have no bytes.
             Form::Frame(_) | Form::Bytes(_) | Form::Frozen(_) => Vec::new(),
@@ -658,6 +664,85 @@ impl<'r> Lowering<'_, 'r> {
         .map_err(|_| internal(origin, "a variant with no layout on its target"))?
         .map(ArmPlace::Byte)
         .ok_or_else(|| internal(origin, "a field past the record of its constructor"))
+    }
+
+    /// The start of the constructor `ctor` in the empty cell at `at`
+    /// (`lang.md` 2.10 and 5): one store of its tag at the start of the
+    /// cell, where the layout keeps a tag of its own. A record, a type that
+    /// needs no tag and one of the niche shape keep none, and nothing is
+    /// stored: a niche is a field, which the program writes.
+    fn begin(
+        &mut self,
+        w: &mut Walk<'_, 'r>,
+        at: TermId,
+        ctor: CtorId,
+        origin: Origin,
+        rec: u32,
+    ) -> Result<(), LowerError> {
+        let ty = self.type_here(at, origin)?;
+        let cell = ref_pointee(self.cx, &ty)
+            .ok_or_else(|| internal(origin, "the start of a constructor at what is no address"))?;
+        let depth = self.scope.depth();
+        let cell = self.close_erased(depth, &cell, origin)?;
+        let address = self.lower(w, at, Tail::No, rec)?;
+        if !w.live {
+            return Ok(());
+        }
+        // Only the tag shape has bytes of a tag of its own (`lang.md` 5).
+        let lookup = |_: Lvl| None;
+        let locals = lus_core::class::Locals::Lookup(depth, &lookup);
+        let laid = lus_core::layout::laid(self.cx, locals, &cell)
+            .map_err(|error| core_error(origin, error))?;
+        if !matches!(laid, Some(lus_core::layout::Laid::Tagged(..))) {
+            return Ok(());
+        }
+        let Lay::Leaf(Ty::Variant(variant)) = self.lay_here(w.leaves, depth, &cell, origin)? else {
+            return Ok(());
+        };
+        let Some(tag) = w
+            .leaves
+            .tag_variant(variant)
+            .map_err(|error| self.leaf_error(error, origin, depth, &cell))?
+        else {
+            return Ok(());
+        };
+        let Value::TypeCon(type_con, ..) =
+            force(self.cx, cell).map_err(|error| core_error(origin, error))?
+        else {
+            return Err(internal(
+                origin,
+                "the start of a constructor of no inductive",
+            ));
+        };
+        let number = self
+            .cx
+            .signature()
+            .type_con(type_con)
+            .and_then(|decl| decl.ctors.iter().position(|one| *one == ctor))
+            .ok_or_else(|| internal(origin, "a constructor of another type"))?;
+        let value = one_of(
+            w.one(
+                Op::Make {
+                    variant: tag,
+                    ctor: count(number),
+                    fields: Vec::new(),
+                },
+                origin,
+            )?,
+            origin,
+        )?;
+        // The cell is at the alignment of its type, which puts the tag at
+        // its start at the alignment of the tag.
+        w.op(
+            Op::Store {
+                to: one_of(address, origin)?,
+                value,
+                volatile: false,
+                unaligned: false,
+            },
+            origin,
+        )?;
+        Ok(())
     }
 
     // ---- array literals -------------------------------------------------------

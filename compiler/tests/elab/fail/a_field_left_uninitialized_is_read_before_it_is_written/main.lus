@@ -1,0 +1,18 @@
+// A field left `.Uninitialized` by the write of its constructor holds
+// nothing until the program writes it (lang.md 2.10).
+
+(Event, Host, puts, open_heap, close_heap) = std.effects;
+(Pointer, Access, allocate, deallocate) = std.memory;
+
+Pair = type { Small(code: u64), Pair(left: u64, right: u64) };
+
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
+    open_heap();
+    .Some(value = (at = p)) = allocate(T = Pair).made else {
+        .None { puts(text = "out of memory"); close_heap(); }
+    };
+    mutable p.dereference = .Pair(left = 3, right = .Uninitialized);
+    x = p.right;   //~ ERROR LUS4005
+    deallocate(at = p);
+    close_heap();
+};

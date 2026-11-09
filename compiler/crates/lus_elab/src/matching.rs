@@ -2969,7 +2969,7 @@ fn stated_in_branch<'r>(
         crate::tokens::at_path(ctx, placed.token.root, &placed.token.steps, origin)?;
     let args = match crate::memory::arguments_of(ctx, &ty, access, 4)? {
         Some(args) => Some(args),
-        None => crate::memory::arguments_of(ctx, &ty, shell, 5)?,
+        None => crate::memory::arguments_of(ctx, &ty, shell, crate::memory::SHELL_ARITY)?,
     };
     let Some(args) = args else {
         return body(ctx);
@@ -2977,7 +2977,8 @@ fn stated_in_branch<'r>(
     let [cell, _, content, _, ..] = args.as_slice() else {
         return body(ctx);
     };
-    if let Some(Some(_)) = lus_core::check::tokens::stated_arm(ctx.cx(), cell, content, 0)? {
+    if let Some(Some(_)) = lus_core::check::tokens::stated_arm(ctx.cx(), cell, (content, None), 0)?
+    {
         return body(ctx);
     }
     let to =

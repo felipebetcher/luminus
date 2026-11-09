@@ -1562,8 +1562,13 @@ pub struct Cells {
     /// `external Access: function (T: Type, at: Pointer(T), content: Content(T),
     /// part: Part) -> tracked Type`.
     pub access: GlobalId,
-    /// `external Shell`, of the type of `Access` and `taken: List(Piece)`.
+    /// `external Shell`, of the type of `Access`, `taken: List(Piece)` and
+    /// `kept: Option(Natural)`.
     pub shell: GlobalId,
+    /// `Natural`.
+    pub nat: TypeConId,
+    /// `.None` of `Option`.
+    pub option_none: CtorId,
     /// `List = ghost type (T: Type) { Nil, Prepend(head: T, tail: List(T)) }`.
     pub list: TypeConId,
     /// `.Nil` of `List`.
@@ -1727,6 +1732,21 @@ impl Cells {
             builtins.set(Known::PreludeNaturalZero, Found::Ctor(nat_zero));
             builtins.set(Known::PreludeNaturalSuccessor, Found::Ctor(nat_succ));
         }
+        // Option = type (T: Type) { None, Some(value: T) }, which writes the
+        // constructor a shell keeps (`lang.md` 2.10).
+        let sort = b.sort();
+        let item = b.erased("T", sort);
+        let option = b.declare_type("Option", &[item], &[]);
+        let option_none = b.declare_ctor(option, "None", &[], &[]);
+        let value_ty = b.var(0);
+        let value = b.written(Written::None, "value", value_ty);
+        let option_some = b.declare_ctor(option, "Some", &[value], &[]);
+        {
+            let builtins = b.signature.builtins_mut();
+            builtins.set(Known::PreludeOption, Found::Type(option));
+            builtins.set(Known::PreludeOptionNone, Found::Ctor(option_none));
+            builtins.set(Known::PreludeOptionSome, Found::Ctor(option_some));
+        }
         let part = b.parts(nat_ty);
         let part_ty = b.type_con(part);
         let p = b.written(Written::None, "p", part_ty);
@@ -1773,6 +1793,12 @@ impl Cells {
                 b.app(head, &[piece])
             };
             t.bind(&mut b, "taken", pieces);
+            let kept = {
+                let head = b.type_con(option);
+                let nat = b.type_con(nat);
+                b.app(head, &[nat])
+            };
+            t.bind(&mut b, "kept", kept);
             let tracked = b.sort_of(SortClass::Tracked);
             let ty = b.pi(&t.binders, tracked);
             b.declare("Shell", ty)
@@ -2014,6 +2040,8 @@ impl Cells {
             part_of,
             access,
             shell,
+            nat,
+            option_none,
             list,
             nil,
             cons,
@@ -2065,7 +2093,8 @@ impl Cells {
         self.call(self.access, &[ty, at, content, part])
     }
 
-    /// `Shell(ty, at, content, part)`.
+    /// `Shell(ty, at, content, part, taken)`, keeping no constructor beside
+    /// its content.
     pub fn shell_of(
         &mut self,
         ty: TermId,
@@ -2074,7 +2103,10 @@ impl Cells {
         part: TermId,
         taken: TermId,
     ) -> TermId {
-        self.call(self.shell, &[ty, at, content, part, taken])
+        let none = self.b.ctor(self.option_none);
+        let nat = self.b.type_con(self.nat);
+        let kept = self.b.app(none, &[nat]);
+        self.call(self.shell, &[ty, at, content, part, taken, kept])
     }
 
     /// `taken` of a shell: the `List` of `.Piece(T, token)` for each pair, in

@@ -1307,16 +1307,17 @@ right to use it is a token, `Access(T, at, content, part)`.
 | `End(frame, access)` | The end of the cell: it takes the frame mark and the whole access |
 | `Field(at, k, name)` | The address of field `k`, named `name`, of the record at `at` |
 | `Cut(access)` | The cut of an access to a record by field: the shell of the record, then the access to the cell of each field that is not erased, or the token the field is. Of the `Device` of a record, the `Device` of each field in the program and no shell (`lang.md` 4.6) |
+| `Begin(at, access, C)` | The start of the constructor `C` in the empty cell at `at` (`lang.md` 2.10). The access is whole and empty, at `at`. It gives what the cut of that cell at `C` gives: the empty access to the cell of each field in the program, then the shell, which keeps `C` in its `kept`. The kernel checks that `C` is a constructor of the type of the cell, seen there. It is the one form of memory that runs: the backend stores the tag of `C` where the layout keeps one, and nothing at the niche shape or for a record. The strict machine of the kernel does not run it |
 | `Mend(content, parts)` | The mend: the shell and the parts give back the access to the record with that content. Of a `Device`, the address of the record and the `Device` of each field in the program give back the `Device` of the record |
 | `Bytes(s)`, `Frozen(s)` | A string literal: its bytes, the `Text` it is in an erased position, and the fact `Frozen` that nobody writes or frees them |
 | `ConstantRef(g)`, `ConstantFrozen(g)` | `.pointer` of a constant: the address of its value in read-only static data, and the fact `Frozen` of it |
 | `ValueRef(T, v)`, `ValueFrozen(T, v)` | `.pointer` of a key or of a local constant: the address of that closed value of type `T` in read-only static data, which each instance of the body holds, and the fact `Frozen` of it. The value is checked against `T`, and the value form of an array is its list (`lang.md` 2.15). Two of one value are one address |
 | `Sized(list, proof)` | A list given for an array, with the proof of `Equal(length(list), n)` (`lang.md` 2.10). It stands in an erased position only, and computes to the list |
 
-`Cell`, `End`, `Cut` and `Mend` make or take a token, so each stands in
-code only, as a call that is no term does. The shell is what a cut leaves
-of the record: it holds the fields that are erased, and the mend takes it
-back. A `Part` is data of `memory.lus`, and its literal is a value of it.
+`Cell`, `End`, `Cut`, `Begin` and `Mend` make or take a token, so each
+stands in code only, as a call that is no term does. The shell is what a
+cut or a start leaves of the record: it holds the fields that are erased,
+and the constructor a start named, and the mend takes it back. A `Part` is data of `memory.lus`, and its literal is a value of it.
 
 ### 4.2 Tokens
 

@@ -1112,6 +1112,11 @@ fn quote_form<'r, V: Vars<'r>, S: Sink<'r>>(
             *field,
         ),
         FormValue::Cut(access) => Form::Cut(quote_in(cx, sink, vars, depth, access, mode, rec)?),
+        FormValue::Begin(at, access, ctor) => Form::Begin(
+            quote_in(cx, sink, vars, depth, at, mode, rec)?,
+            quote_in(cx, sink, vars, depth, access, mode, rec)?,
+            *ctor,
+        ),
         FormValue::Mend(content, parts) => {
             let content = quote_in(cx, sink, vars, depth, content, mode, rec)?;
             Form::Mend(

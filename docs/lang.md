@@ -3690,8 +3690,9 @@ public Content = ghost type (T: Type) { public Uninitialized, public Initialized
 A `T` where a `Content(T)` is expected is its `.Initialized`, and so is a constructor
 `.C(...)` of `T` there: `Access(at, .Node(item, next))` reads
 `.Initialized(.Node(item, next))`. The printer shows `v`, never `.Initialized(v)`. `.Uninitialized`
-is a value of `Content(T)` and nothing else: it stands in types and in
-`[.Uninitialized; n]`, never as a value in the program (section 2.11). A content is
+is a value of `Content(T)` and nothing else: it stands in types, in
+`[.Uninitialized; n]` and for a field of a constructor written into a cell
+(below), never as a value in the program (section 2.11). A content is
 **full** when it is `.Initialized(v)` and `v` has no empty cell in it: an array in
 `v` is the list of the contents of its cells (below), and each of them is
 full, at any depth. `Full(content)` of the prelude says so, and the checker
@@ -4073,16 +4074,18 @@ and the fields. The checker does both, where a field or the whole is asked
   a token at that cell, `Access(at.slot.frame.state.pointer, .Initialized(s), T =
   F.State(args))`, names it so. An address grants nothing; the token
   says which type the cell has, and only a move or a view makes one.
-- `Shell(at, content, part, taken)` is what is left of the access to the
+- `Shell(at, content, part, taken, kept)` is what is left of the access to the
   record at `at` when its fields are taken: its erased fields and its
   padding. `content` is the content the record had where it was cut, and
   `taken` the `tracked` fields that came out of the cut whose type is not
   all there is of them (below), in the order of the declaration, each with
   its type: a `List(Piece)` of `memory.lus`, whose `.Piece(T, token)` is
   erased, and `.Nil`, the default, where none came out, as from an empty
-  cell. It is a token of `memory.lus`, of
-  class `tracked`. Only the cut makes one and only the mend takes one, and
-  both are built in.
+  cell. `kept` is `.None`, the default, where `content` states the
+  constructor, and `.Some(n)` where a write started the constructor
+  numbered `n` in its declaration, from 0, in the empty cell (below). It is
+  a token of `memory.lus`, of class `tracked`. Only the cut and the start
+  make one and only the mend takes one, and all three are built in.
 - The cut gives what it gives for each field in the order of the
   declaration, and the shell last, whose `taken` names the tokens it gave
   before it. A token that comes out of a cut is new, as each value a pattern
@@ -4283,8 +4286,33 @@ its constructor, `.Initialized(.C(fields))`, the cell is the record of `.C`:
   class `free`, as every write does: the mend of the fields of `.C`, emptied
   or of class `free` and forgotten. So a field of `.C` that is moved out and
   not put back, or whose access went to a callee, keeps the tag from being
-  written: LUS4006 or LUS4018. Nothing writes the tag alone: a cell whose
-  tag says `.D` and whose fields hold nothing is no content.
+  written: LUS4006 or LUS4018.
+- In that write a field of `.D` may be `.Uninitialized`, at any depth of the
+  constructors written: `mutable p.dereference = .Page(bytes = .Uninitialized);`.
+  The write **starts** `.D` in the cell: it stores the tag of `.D` where the
+  layout keeps one (section 5), and nothing at the niche shape, whose niche
+  is a field, nor for a record. It leaves the cell cut at `.D`: the shell,
+  which **keeps** `.D` beside the content `.Uninitialized`, and an empty
+  access to the cell of each field in the program. Then each field given a
+  value is written in its cell, in the order written, and a field that is
+  itself a constructor with a field `.Uninitialized` is started in its cell
+  the same way. The program fills the empty cells in place, itself or
+  through a callee given the field's access, and the cell is mended where
+  the whole is asked, as a record built in its cell is: at part 1 it gives
+  `.D` of what the cells hold, or `.Uninitialized` where every cell is still
+  empty, and a cell empty beside a full one is no record (LUS4005). A record
+  is started the same way, and keeps no constructor: its one is its type's.
+  A local is bound the same way, `m: Message = .Page(bytes = .Uninitialized);`:
+  it is a cell from the start, empty, the constructor is started in it, and
+  its name reads the whole cell, which is full once its fields are.
+- Only a field with a cell is written there. An erased field and a `tracked`
+  field have none: they are left out, and the mend finds or decides them at
+  the fields as they are then, as for a record built in its cell (LUS4002
+  where one is written). Each field is written by its name. A cell of an
+  array is written whole (LUS4002).
+- A `match` on the address before the mend finds the shell with no
+  `.Initialized` content, so it reads no tag (below): the program knows the
+  constructor there, and reads the fields by their paths.
 - The shell keeps the tag, so a `match` on the address reads it through
   `Shell(p, .Initialized(v))`, at any part, where no access at `p` is in scope.
   The shell is only mentioned, as the access is (section 2.6), and stands
@@ -5728,8 +5756,10 @@ the checker what `[0; 4]` does.
 
 **`.Uninitialized`** is the content of an empty cell (section 2.10): a constructor of
 `Content(T)`, found by the expected type. It is written in types and in
-`[.Uninitialized; n]`, never as a value in the program, so `x = .Uninitialized;` is an error,
-a value of an erased type in a position that runs (LUS4002).
+`[.Uninitialized; n]`, and for a field of a constructor written into a cell
+(section 2.10), never as a value in the program: a value is never half built.
+So `x = .Uninitialized;` is an error, and so is `.Uninitialized` for a field of
+a value that is no write of a cell (LUS2024).
 
 **`Natural`.** `Natural` is declared in the prelude with `Zero` and `Successor`, and the
 checker keeps closed `Natural` values in binary. `3` and

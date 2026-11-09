@@ -822,9 +822,12 @@ fn eval_form<S: Terms>(
         // A form that makes or takes a token gives a new value, as a call
         // that is no term does, and the same form read again under values
         // that convert gives that value again (rule 6 of `lang.md` 1.3).
-        Form::Cell(_) | Form::End(..) | Form::Cut(_) | Form::Mend(..) | Form::Empty(..) => {
-            new_value_for(kernel, at, term, env)?
-        }
+        Form::Cell(_)
+        | Form::End(..)
+        | Form::Cut(_)
+        | Form::Begin(..)
+        | Form::Mend(..)
+        | Form::Empty(..) => new_value_for(kernel, at, term, env)?,
         Form::Frame(cell) => Value::new(ValueKind::Frame(eval(kernel, env, cell)?)),
         Form::Field(record, field, _) => {
             Value::new(ValueKind::FieldAt(eval(kernel, env, record)?, field))

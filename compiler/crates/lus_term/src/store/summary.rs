@@ -314,6 +314,7 @@ impl TermStore {
                     | Form::Cut(part) => out.add(of(part), 0),
                     Form::End(first, second)
                     | Form::View(first, second)
+                    | Form::Begin(first, second, _)
                     | Form::Sized(first, second)
                     | Form::ValueRef(first, second)
                     | Form::ValueFrozen(first, second) => {
