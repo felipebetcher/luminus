@@ -240,6 +240,7 @@ no larger than a range of one, holds (`cell_fits`).
 | `slice` | instruction | `slice`, with `at_offset` | `instructions.v`, `types.v` | same | `fits` |
 | `offset_of_offset` | fact | `at_offset_at_offset` | `access.v` | same | |
 | `offset_whole` | fact | `at_offset_0` | `access.v` | same | |
+| `offset_zero_is_retype` | fact | `at_offset_0`, with `retype` the identity on locations | `access.v` | same: the range at 0 is the location, and so is `retype` of it | `within` |
 | `retype` | instruction | `retype_spec` | `std/memory.v` | same | |
 | `retype_same` | fact | `retype_same` | `std/memory.v` | same | `fits` |
 | `retype_retype` | fact | `retype_retype` | `std/memory.v` | same | `first`, `second`, `both` |

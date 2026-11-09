@@ -1069,6 +1069,23 @@ table! {
     /// `bytes_of_value_at_is_itself` of `bytes.lus`, the law that the bytes of the
     /// cell over some bytes are those bytes (`lang.md` 2.10).
     BytesBytesOfValueAtIsItself: "bytes" "bytes_of_value_at_is_itself" Global;
+    ///
+    /// `prefix_is_retype` of `bytes.lus`: the first `size(U)` bytes of a cell
+    /// of `T`, as a cell of `U`, are the cell at `retype(U, at)` (`lang.md`
+    /// 2.10).
+    BytesPrefixIsRetype: "bytes" "prefix_is_retype" Global;
+    ///
+    /// `bytes_of_retype_is_prefix` of `bytes.lus`: the bytes of that cell are
+    /// that range of the bytes of the cell of `T`.
+    BytesBytesOfRetypeIsPrefix: "bytes" "bytes_of_retype_is_prefix" Global;
+    ///
+    /// `address_of_prefix_is_address` of `bytes.lus`: the first bytes of a
+    /// cell are at its address.
+    BytesAddressOfPrefixIsAddress: "bytes" "address_of_prefix_is_address" Global;
+    ///
+    /// `bytes_of_valid_value` of `bytes.lus`: the bytes of the value valid
+    /// bytes are, are those bytes, where no byte is free.
+    BytesBytesOfValidValue: "bytes" "bytes_of_valid_value" Global;
     MemoryOuter: "memory" "outer" Global;
     ///
     /// `from_to_bytes` of `bytes.lus`, the law that the value the bytes of

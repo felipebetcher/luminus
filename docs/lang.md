@@ -5307,6 +5307,9 @@ Three laws are declared with it, and nothing else is known of it:
 | `retype_retype` | `retype(U = V, at = retype(U, at))` is `retype(U = V, at)` |
 | `address_retype` | `address(at = retype(U, at))` is `address(at)` |
 
+`offset_zero_is_retype`, a law of `at_offset` below, says that the first `k`
+cells of an array are `retype` of the array to `Array(T, k)`.
+
 `at_cell` is `retype` of a range of one cell, and `bytes_of` and `value_at` of
 `bytes.lus` are `retype` (below). The address of a field (`p.f.pointer`) is no
 `retype` of the address of its record: no law relates the two, even where the
@@ -5491,6 +5494,25 @@ byte of an address.
   (section 3.5). Bytes that are all
   `.Uninitialized` are an access to the cell with the content `.Uninitialized` again, and owe
   no `Valid`.
+- A **narrower cell**: `retype(U, at)`, with `at: Pointer(T)` and `U` no
+  larger than `T`, is the cell of `U` over the first `size(U)` bytes of the
+  cell at `at`. `prefix_is_retype` of `bytes.lus` says it: `value_at(U,
+  at_offset(bytes_of(at), 0, count = size(U)))` is `retype(U, at)`, from
+  `offset_zero_is_retype` and `retype_retype`. So the access to the cell at
+  `at` gives an access at `retype(U, at)` as the bytes give a cell: the cell
+  is taken as its bytes, the first `size(U)` of them are cut off, and they
+  are an access to a cell of `U` when `Valid(U, bytes)` and `Kept(U, bytes,
+  part)` hold, at any part. `Aligned(U, ...)` holds where it holds of `at`:
+  the first bytes are at the address of the cell
+  (`address_of_prefix_is_address`). This is how C reads the low `u32` of a
+  `u64` through a union or `memcpy`. The bytes of the narrower cell, back,
+  are those first bytes (`bytes_of_retype_is_prefix`), and where it holds the
+  value it was read as they are the bytes it was read from
+  (`bytes_of_valid_value`, at a type that leaves no byte free), so the cell
+  of `T` is mended from them and the rest as it was. A narrower cell of a
+  `T` with a `Pointer` inside, or with padding, owes the `Valid` that its
+  bytes have: a piece of an address is no byte of an integer, and padding
+  is `.Uninitialized`.
 - `value_at(bytes_of(at))` is `at`, and `bytes_of(value_at(raw))` is `raw`: the
   lemmas `value_at_of_bytes_is_itself` and `bytes_of_value_at_is_itself`, from `retype_retype` and
   `retype_same`. Neither function takes a token, so each is a function of its
@@ -10614,6 +10636,14 @@ cell to its bytes the checker states `bytes_keep_alignment` from the `Aligned` t
 `placed` gave of the cell, so the way back finds its `Aligned`. It reads
 the fact stated of the access, and calls `placed` only where none is in
 scope.
+A request at a narrower cell, `retype(U, at)` with an access at `at` held
+(section 2.10), is the same move at the first `size(U)` bytes: `as_bytes`
+or `as_full_bytes`, the cut of the bytes at `size(U)`, and `as_value` at
+`U`, whose access is brought to `retype(U, at)` by `prefix_is_retype`. The
+way back is `as_bytes` of the narrower cell, brought to the first bytes by
+`bytes_of_retype_is_prefix`, the mend of the bytes and `as_value` at `T`.
+The moves and laws are of `bytes.lus`, so a program that reads a narrower
+cell brings `std.bytes` into scope; one that does not is told so (LUS4018).
 The access to the bytes of a cell is the access to an array of `Byte`: it
 is cut by range, split by part and found by its address as any access is,
 with no rule of its own.

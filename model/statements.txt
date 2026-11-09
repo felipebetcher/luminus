@@ -233,6 +233,7 @@ std/ghost.v valid 2cf919975cd65ae3
 std/invariant.v Mask 8465c294dd21f0e7
 std/invariant.v released_view 7991d7b6eabd6bf5
 std/memory.v address_retype 5adb7c6886936ca6
+std/memory.v retype 76f790062d7d77de
 std/memory.v retype_retype 64a704b0c8826cf0
 std/memory.v retype_same 8946605a2490ff13
 std/memory.v retype_spec 7e64cd7729373e94

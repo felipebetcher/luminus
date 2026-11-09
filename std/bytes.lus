@@ -28,7 +28,7 @@
 // target, what LLVM says of `load`, `store`, `memcpy` and `freeze`, and
 // IEEE-754.
 
-(Pointer, Part, Access, size, align, Aligned, address, retype, retype_same, retype_retype, address_retype) = std.memory;
+(Pointer, Part, Access, size, align, Aligned, address, retype, retype_same, retype_retype, address_retype, at_offset, offset_zero_is_retype, address_offset) = std.memory;
 
 // ---- A byte ----------------------------------------------------------------
 // Byte, one byte of memory, is declared in prelude.lus: a scalar seen through
@@ -1814,6 +1814,19 @@ public read_and_padded_bytes_are_to_bytes = function (
     read_and_padded_bytes_are_serialize(layout(T), rep(item), layout_apart(item, whole), long, read, pads)
 };
 
+// The bytes of the value valid bytes are, are those bytes, where the layout
+// leaves no byte free: a narrower cell read and not written gives back the
+// bytes it was read from (lang.md 2.10). `pads` holds by computation at a
+// type with no padding, an integer among them.
+public bytes_of_valid_value = function (
+    T: Type = _,
+    bytes: List(Content(Byte)) = _,
+    valid: Valid(T, bytes),
+    pads: Pads(layout(T), rep(valid.value), bytes, 0) = _,
+) -> to_bytes(from_bytes(valid)) == bytes {
+    read_and_padded_bytes_are_to_bytes(valid.value, bytes, valid.whole, valid.long, valid.read, pads)
+};
+
 // ---- The address of the bytes of a cell ------------------------------------
 // bytes_of(at) is the address of the bytes of the cell at `at`, and
 // value_at(raw) is the address of a cell of T over the bytes at `raw`. Each is
@@ -1851,11 +1864,51 @@ public bytes_of_value_at_is_itself = function (T: Type, raw: Pointer(Array(Byte,
     transitivity(retype_retype(T, Array(Byte, size(T)), raw, size_is_at_most_byte_array_size(T), byte_array_size_is_at_most_size(T), _), retype_same(_))
 };
 
+// The first size(U) bytes of a cell of T, taken as a cell of U, are the cell
+// at `retype(U, at)`: a narrower read of a cell is a read of its first bytes
+// (lang.md 2.10). Each `fits` is decided by 3.1 from the sizes.
+public prefix_is_retype = function (T: Type = _, U: Type, at: Pointer(T), fits: size(U) <= size(T))
+    -> Equal(value_at(T = U, raw = at_offset(bytes_of(at), 0, count = size(U))), retype(U, at, fits = fits)) {
+    small = byte_array_size_is_at_most_size(U);
+    large = size_is_at_most_byte_array_size(T);
+    whole = byte_array_size_is_at_most_size(T);
+    // The range is the bytes of the cell at the smaller count.
+    first = offset_zero_is_retype(bytes_of(at), size(U));
+    // Two retypes in a row are one, twice.
+    second = retype_retype(Array(Byte, size(T)), Array(Byte, size(U)), at, whole, _, _);
+    third = retype_retype(Array(Byte, size(U)), U, at, _, size_is_at_most_byte_array_size(U), fits);
+    transitivity(
+        congruence(
+            function (range) { retype(U, at = range, fits = size_is_at_most_byte_array_size(U)) },
+            transitivity(first, second),
+        ),
+        third,
+    )
+};
+
+// The bytes of that cell of U are that range, the way back.
+public bytes_of_retype_is_prefix = function (T: Type = _, U: Type, at: Pointer(T), fits: size(U) <= size(T))
+    -> Equal(bytes_of(at = retype(U, at, fits = fits)), at_offset(bytes_of(at), 0)) {
+    transitivity(
+        congruence(function (cell) { bytes_of(at = cell) }, symmetry(prefix_is_retype(U, at, fits))),
+        bytes_of_value_at_is_itself(U),
+    )
+};
+
 // The bytes of a cell are at the address of the cell: the two addresses have
 // one number.
 public address_of_bytes_is_address = function (T: Type = _, at: Pointer(T))
     -> address(at = bytes_of(at)) == address(at) {
     address_retype(Array(Byte, size(T)), at, byte_array_size_is_at_most_size(T))
+};
+
+// The first bytes of a cell are at the address of the cell, so what is
+// aligned there is aligned at them.
+public address_of_prefix_is_address = function (T: Type = _, U: Type, at: Pointer(T), fits: size(U) <= size(T))
+    -> natural(address(at = at_offset(bytes_of(at), 0, count = size(U)))) == natural(address(at)) {
+    offset = address_offset(bytes_of(at), 0, size(U), _);
+    same = address_of_bytes_is_address(at);
+    _
 };
 
 // So they are aligned for its type where the cell is. `placed` of memory.lus
