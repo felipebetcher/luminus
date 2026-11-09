@@ -1,0 +1,30 @@
+// Two types that differ only in a number no layout reads, where telling
+// them apart computes `wide(60)`, 2^60 calls. The lowering keys each type it
+// lowers by comparing it with the keys it holds, and stops a comparison
+// after a fixed amount of work: the two are then two instances of `same`,
+// each the same code (lang.md 5). Without the limit the build never ends.
+
+(Host, exit, Exited) = std.effects;
+
+external seed: function () -> u64;
+
+wide = function (n: Natural) -> Natural {
+    match n {
+        .Zero { 1 }
+        .Successor(m) { self(m) + self(m) }
+    }
+};
+
+Tagged = type (n: Natural) {
+    public Tagged(value: u64),
+};
+
+same = function (T: Type = _, x: T) -> T { x };
+
+public main = function (host: Host(.Nil)) -> Exited {
+    a: Tagged(wide(60)) = .Tagged(value = seed());
+    b: Tagged(wide(61)) = .Tagged(value = seed());
+    .Tagged(value = x) = same(x = a);
+    .Tagged(value = y) = same(x = b);
+    exit(status = x / 2 + y / 2)
+};

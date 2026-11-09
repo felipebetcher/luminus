@@ -58,7 +58,8 @@ use crate::rir::int::{number, range};
 use crate::rir::verify::{Dominators, successors};
 use crate::rir::{
     Block, BlockId, CArg, CType, CheckedOp, End, FloatArith, FuncId, Function, Inst, IntOp, Lay,
-    Op, Order, Program, SignOp, Symbol, SymbolId, Ty, UnaryOp, ValueId, VariantId, WideOp, Wrap,
+    Op, Order, ParamFacts, Program, SignOp, Symbol, SymbolId, Ty, UnaryOp, ValueId, VariantId,
+    WideOp, Wrap,
 };
 
 /// What the module gathers while its functions are written: everything that is
@@ -468,23 +469,71 @@ impl<'a> Func<'a> {
             let Some(&(value, ty)) = params.get(index) else {
                 return Err(self.broken(format!("no parameter {index} is a power of two")));
             };
-            let width = ty
-                .bits()
-                .and_then(Width::of_bits)
-                .ok_or_else(|| self.broken("a power of two at no width"))?;
+            self.assume_power(out, value, ty)?;
+        }
+        Ok(())
+    }
+
+    /// An assume that `value`, an integer of type `ty`, has one bit set.
+    fn assume_power(&mut self, out: &mut String, value: ValueId, ty: Ty) -> Result<(), EmitError> {
+        let width = ty
+            .bits()
+            .and_then(Width::of_bits)
+            .ok_or_else(|| self.broken("a power of two at no width"))?;
+        let operand = self.operand(value)?;
+        let (count, one) = (self.names.take(), self.names.take());
+        self.collected
+            .intrinsics
+            .add(Intrinsic::Integer(OnBits::Ctpop, width));
+        self.collected.intrinsics.add(Intrinsic::Assume);
+        let kind = width.text();
+        let _ = writeln!(
+            out,
+            "  {count} = call {kind} @llvm.ctpop.{kind}({kind} {operand})"
+        );
+        let _ = writeln!(out, "  {one} = icmp eq {kind} {count}, 1");
+        let _ = writeln!(out, "  call void @llvm.assume(i1 {one})");
+        Ok(())
+    }
+
+    /// The facts an `assume` states of a value: a power of two as at the
+    /// entry, and what an address is as the operand bundles of
+    /// `llvm.assume`, which LLVM reads as it reads the attributes of a
+    /// parameter. With the facts off it is nothing.
+    fn assume(
+        &mut self,
+        out: &mut String,
+        inst: &Inst,
+        value: ValueId,
+        facts: &ParamFacts,
+    ) -> Result<(), EmitError> {
+        self.no_result(inst, "assume")?;
+        if !proof_facts_written(self.options) {
+            return Ok(());
+        }
+        if facts.power_of_two {
+            let ty = self.ty_of(value)?;
+            self.assume_power(out, value, ty)?;
+        }
+        let mut bundles = Vec::new();
+        if facts.nonnull || facts.dereferenceable != 0 {
+            self.wants(value, Ty::Ptr, "assume")?;
             let operand = self.operand(value)?;
-            let (count, one) = (self.names.take(), self.names.take());
-            self.collected
-                .intrinsics
-                .add(Intrinsic::Integer(OnBits::Ctpop, width));
+            if facts.nonnull {
+                bundles.push(format!("\"nonnull\"(ptr {operand})"));
+            }
+            if facts.dereferenceable != 0 {
+                let bytes = facts.dereferenceable;
+                bundles.push(format!("\"dereferenceable\"(ptr {operand}, i64 {bytes})"));
+            }
+        }
+        if !bundles.is_empty() {
             self.collected.intrinsics.add(Intrinsic::Assume);
-            let kind = width.text();
             let _ = writeln!(
                 out,
-                "  {count} = call {kind} @llvm.ctpop.{kind}({kind} {operand})"
+                "  call void @llvm.assume(i1 true) [ {} ]",
+                bundles.join(", ")
             );
-            let _ = writeln!(out, "  {one} = icmp eq {kind} {count}, 1");
-            let _ = writeln!(out, "  call void @llvm.assume(i1 {one})");
         }
         Ok(())
     }
@@ -788,6 +837,7 @@ impl<'a> Func<'a> {
                 let _ = writeln!(out, "  fence {}", order_text(*order));
                 Ok(())
             }
+            Op::Assume { value, facts } => self.assume(out, inst, *value, facts),
             Op::ByteOf { number } => {
                 let result = self.one_result(inst)?;
                 self.wants(*number, Ty::I8, "byteof")?;

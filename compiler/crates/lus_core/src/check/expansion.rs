@@ -393,14 +393,17 @@ impl<'r> Graph<'_, 'r> {
         Ok(Form::Grows(out))
     }
 
-    /// The instance binder `term` is, through `let`s, standing under the
-    /// first `len` entries of the scope.
+    /// The instance binder `term` is, through `let`s and through the value
+    /// form of a `constant`, standing under the first `len` entries of the
+    /// scope: `constant n` of a key `n` is `n` (`lang.md` 2.15).
     fn copy_of(&self, term: TermId, len: usize, rec: u32) -> Result<Option<u32>, CoreError> {
         if rec >= MAX_DEPTH {
             return Err(CoreError::TooDeep);
         }
-        let Some(Term::Var(ix)) = self.cx.store().term(term) else {
-            return Ok(None);
+        let ix = match self.cx.store().term(term) {
+            Some(Term::Var(ix)) => ix,
+            Some(Term::Const(_, value)) => return self.copy_of(value, len, rec.saturating_add(1)),
+            _ => return Ok(None),
         };
         match self.entry(ix.0, 0, len) {
             Some((_, Entry::Binder(node))) => Ok(Some(node)),

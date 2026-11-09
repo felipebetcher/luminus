@@ -1,0 +1,16 @@
+// A local function with a `Type` binder that a block binds by its name is a
+// definition at the top level, which takes `U`, a local it names, as its
+// first binder (lang.md 2.15). Only a call gives it `U`, so its name stands
+// as a callee and nowhere else.
+
+outer = function (U: Type, x: ghost U, a: u64) -> u64 {
+    keep = function (T: Type, y: T, z: ghost U) -> T { y };
+    b = keep(T = u64, y = a, z = x);
+    f = keep;   //~ ERROR LUS2018
+    b
+};
+
+called = function (U: Type, x: ghost U, a: u64) -> u64 {
+    keep = function (T: Type, y: T, z: ghost U) -> T { y };
+    keep(T = u64, y = a, z = x)
+};

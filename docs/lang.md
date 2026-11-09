@@ -7026,10 +7026,16 @@ written `constant U`, and a `Type` binder or a binder of a family of types of a
 function that runs are chosen where the function is compiled, and a
 definition is what is compiled once per choice. Each stands on the first
 binders a definition at the top level or a declared function opens, or on its
-result. On a lambda or a local function, or on a function a definition gives
-back, it is an error (LUS2018): such a function is written at the top level.
-A result `constant U` on a local function a block binds by its name is the
-one exception: that function is a definition at the top level (below).
+result. On a lambda, or on a function a definition gives back, it is an
+error (LUS2018): such a function is written at the top level. A local
+function that runs, that a block binds by its name and that names no
+variable of the program may have them: it is
+a definition at the top level, made where the block binds it, whose binders are the locals of
+the scope it names, then its own. A key it names stays a key and a `Type`
+binder stays one; any other local it names is an erased binder, since a
+function captures only erased values (section 2.5). Each call of its name
+gives those locals first, and the name is no value: it stands only as a
+callee (LUS2018). One whose result is `constant U` names no local (below).
 One that stands where nothing runs, in an erased position or as a value held
 at `ghost`, is never compiled and chooses nothing: there it is no error.
 The function the checker makes of a body whose measure it infers (sections
@@ -7060,7 +7066,9 @@ argument of an instance binder is the very instance binder of the caller, or
 it mentions none, or it grows from each it mentions; a binder that grows from
 another may not reach it again through the calls of the cycle (LUS6004).
 `f(n = n + 1)`, `f(T = Pair(T))` and `f(n = constant { n / 2 })` are refused,
-and `f(A = B, B = A)`, `f(n = 3)` and `f(a = a, b = a + 1)` are not. A
+and `f(A = B, B = A)`, `f(n = 3)` and `f(a = a, b = a + 1)` are not; `f(n =
+constant n)` is `f(n = n)`. A local function lifted to a definition is that
+definition, and a call of itself is a call of its cycle. A
 variable the body binds counts by what it is bound to: a `let` by its value,
 what a `match` binds by its scrutinee. The calls of the function the checker
 makes of a body whose measure it infers are calls of the cycle. A
@@ -14561,14 +14569,17 @@ definition and every tracked function. After that:
   `exit` ended the process with its status;
 - a generic definition is compiled once per instance, and at an instance a
   binder has the presence its class gives there: one whose type is of class
-  `ghost` or `tracked` once the instance is known is erased there. A body that
-  matches on, reads or stores a binder whose type is of class `ghost` at the
-  instance is refused at that instance (LUS6008), naming the definition, the
-  argument and the binder: give the type parameter the class `free` or `linear`, or
+  `ghost` or `tracked` once the instance is known is erased there. A body
+  reads such a binder where it hands it to an extern at a binder the
+  extern's signature holds in the program, and where it matches on it with
+  more than one arm, which reads a tag; a call of another definition reads
+  what that definition reads. A call that gives `Type` binders of its
+  callee types of class `ghost` that erase what the body reads is LUS6008,
+  where the call stands, naming the definition, the argument and the
+  binder, with the read: give the type parameter the class `free` or `linear`, or
   match on a type with a tag. `Option(NaturalLess(i, n))` has no tag; `Maybe(NaturalLess(i,
   n))` has one. A binder whose type is `tracked` at the instance is a token
-  there. A mention of a token is nothing, so no instance is refused for
-  one;
+  there. A mention of a token is nothing, so no call is refused for one;
 - every instance is reached from `main` in finitely many: outside a cycle of
   forward declarations a call goes to an earlier definition, and inside one
   no instance binder grows back into itself (section 2.15, LUS6004). The
@@ -14621,10 +14632,11 @@ definition and every tracked function. After that:
   without bound through recursion, and these are all the recursive calls
   there are, so state machines written as mutually recursive functions run
   in constant stack. The backend picks one calling convention for the cycle
-  (`tailcc` in LLVM). The jump asks that the callee gives back in place the
-  same fields of its result as the caller does (below): where the two
-  functions of a cycle do not, the tail call is an ordinary call and uses the
-  stack. A tail call reuses the frame: the cell of every local
+  (`tailcc` in LLVM), under which each such call is a jump: functions of a
+  cycle that call each other in tail position give back in place the same
+  fields of their result (below), and one that has no binder for such a
+  field takes a cell for it from its caller and writes the field there. A
+  tail call reuses the frame: the cell of every local
   with an address has ended before it (section 2.10). In a `function` a
   recursive call anywhere else is an ordinary call and uses the stack. In a
   `loop` it is an error;
@@ -15609,7 +15621,7 @@ A dump of the core, `lus dump core`, writes every call by its name.
 | LUS2015 | an integer literal does not fit | The literal, the integer type that is expected, and the lowest and the highest value it holds. |
 | LUS2016 | an operator cannot be used here | The reason: an operator of the machine in a position that runs, where nothing binds it in front. In a type and in an erased argument an operator is a proposition, a function of a number, or its external's call where it stands (section 2.12), and none of these is this error. |
 | LUS2017 | a declaration writes bare `Type` | The declaration: "declare the class", `ghost Type`, `tracked Type`, `linear Type` or `free Type`. |
-| LUS2018 | a prefix that does not fit, says nothing, or stands inside a larger type | The prefix, the type it stands on, and its class: `free Heap` and `linear Heap` do not fit, `tracked Heap`, `free u64` and `ghost Natural` say nothing, `tracked u64` says "write `ghost u64`", `Option(ghost Thread(R))` stands inside a larger type. So are `linear function` and `free function`, `ghost function` on a function that its result erases already, a binder of a type known to be used once in a `ghost function` that does not write `ghost`, `ghost` or `tracked` at the head of a result, a mark before `type` that a field used once does not allow, `constant` on a value form, on a term of class `ghost`, a proof or a `Natural`, or inside `constant`, `ghost` on a key, the type `constant T` anywhere but at the head of the type of a binder or of a result, and what is chosen at compile time anywhere but on a definition at the top level or a declared function: a key, a result `constant U`, or a `Type` or family binder of a function that runs, on a lambda, a local function or a function a definition gives back, but a result `constant U` on a local function a block binds by its name; such a local function that names a local of the scope: "`f` names `n`, a local of the scope: give `n` to it as a binder"; and a binder or a result in the program of a type that holds a function type with one (section 2.15). The type `constant T` on a key and at the head of a result stands on a type of any class: `-> constant Unit` is no error (section 2.15). The key of an async function after a parameter that is not one: "the key `T` of an async function stands after a parameter that is not one", fix "move `T` before the parameters that are not keys" (section 2.5). |
+| LUS2018 | a prefix that does not fit, says nothing, or stands inside a larger type | The prefix, the type it stands on, and its class: `free Heap` and `linear Heap` do not fit, `tracked Heap`, `free u64` and `ghost Natural` say nothing, `tracked u64` says "write `ghost u64`", `Option(ghost Thread(R))` stands inside a larger type. So are `linear function` and `free function`, `ghost function` on a function that its result erases already, a binder of a type known to be used once in a `ghost function` that does not write `ghost`, `ghost` or `tracked` at the head of a result, a mark before `type` that a field used once does not allow, `constant` on a value form, on a term of class `ghost`, a proof or a `Natural`, or inside `constant`, `ghost` on a key, the type `constant T` anywhere but at the head of the type of a binder or of a result, and what is chosen at compile time anywhere but on a definition at the top level or a declared function: a key, a result `constant U`, or a `Type` or family binder of a function that runs, on a lambda or a function a definition gives back; a local function a block binds by its name with one, mentioned other than as a callee; such a local function whose result is `constant U` that names a local of the scope: "`f` names `n`, a local of the scope: give `n` to it as a binder"; and a binder or a result in the program of a type that holds a function type with one (section 2.15). The type `constant T` on a key and at the head of a result stands on a type of any class: `-> constant Unit` is no error (section 2.15). The key of an async function after a parameter that is not one: "the key `T` of an async function stands after a parameter that is not one", fix "move `T` before the parameters that are not keys" (section 2.5). |
 | LUS2019 | a class argument does not fit | The argument, its class, and the class the binder asks for: a `T: free Type` given a type that is not `free`, a `T: linear Type` given a type that is not in the program, a `P: tracked Type` given one that is. A binder written `linear` whose type at the call is not in the program: "`x` is written `linear`, so its type is in the program at each call" (section 1.2). For a `match` where a sort is expected, the branch whose class the sort does not hold (rule 2 of 1.3). The result type of an async function that is a token alone: "the result of an async function is a value its frame holds, and this type holds no value of the program", fix "give the token back beside a value, `-> (value: T, token: P)`, or keep it outside the task and give the task what it needs" (section 2.5). |
 | LUS2020 | an entry is not written as the callee asks | The entry and the rule: "missing `name = ...`" for a binder that runs, "`base` comes before `count`", "`T` is erased; write it after `capacity`", "write `name`", "write `name = name`", "write `.Yes`", "`new` takes its arguments by name: write `capacity = 16`", "`natural_less_or_equal_is_transitive` takes its arguments by position". An entry that a call gives twice: "write it once". The fix of entries out of order writes them in order; of an entry by name for a positional binder, the entries with its value in its place; of `name = name`, `name`; of a bare name for an implicit binder, `name = name`; of `.Yes()`, `.Yes`. Each of these leaves the call checked as it is written. |
 | LUS2021 | a hole in a runtime position | The hole, and the value unification gives: "write `head` here". A hole stands in an erased position only. A token is never a hole: the search finds it, or the call names it. |
@@ -15692,7 +15704,7 @@ A dump of the core, `lus dump core`, writes every call by its name.
 | LUS6005 | `main` has the wrong type | Its type, and the ones it may have: `function (host: Host(.Nil)) -> (host: Host(_))`, `-> Exited` or `-> Result((host: Host(_)), Exited)`. A file built with no `main`: "the file has no `main`", at the start of the file. |
 | LUS6006 | an `external` symbol has two C types | The two declarations, or the two instances of one generic `external`, and the C types each gives the symbol. An erased function, a tracked function and an instruction of the backend's table are no symbols. |
 | LUS6007 | retired | Was "a function value with captures is stored or returned". A function value is a code address (section 5). |
-| LUS6008 | an instance erases a binder the generic body reads or matches on | The definition, the argument and the binder: "give `T` the class `free` or `linear`, or match on a type with a tag". |
+| LUS6008 | an instance erases a binder the generic body reads or matches on | At the call: the definition, the argument and the binder, and the read: "give `T` the class `free` or `linear`, or match on a type with a tag". |
 | LUS6009 | a declared type in the program that the backend does not know | The declaration: a declared `free Type` or `linear Type` has to be in the backend's table. A token is declared `tracked Type`, and an opaque C type `ghost Type`, held behind a `Pointer` (section 2.2). Every run reports it, whether or not the program holds a value of the type. |
 | LUS6010 | an array crosses to C by value | The call and the `external`: "pass its address, a `Pointer(Array(..))`, or put the array in a record". |
 | LUS6011 | a code address crosses to C | The call and the `external`: "C calls with its own convention, and a function of the program has another". |

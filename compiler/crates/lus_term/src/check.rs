@@ -1,7 +1,7 @@
 //! What the passes of the checker inferred about a run, which the kernel
 //! checks and the backend reads. The passes are `lus_core::check`.
 
-use crate::ids::{GlobalId, Mark};
+use crate::ids::{GlobalId, Mark, Origin};
 
 /// What the passes inferred about a run. Each list is indexed by the id its
 /// comment names, and a pass grows it to the ids it has seen.
@@ -42,6 +42,28 @@ pub struct CheckInfo {
     /// For each type former, by `TypeConId`, whether each of its parameters is
     /// only used strictly positively.
     pub positive_params: Vec<Vec<bool>>,
+    /// For each definition that runs, by `GlobalId`, the sets of its `Type`
+    /// binders that, all given types of class `ghost`, erase a value its body
+    /// reads or matches on in the program, through the calls it makes too
+    /// (`lang.md` 5, LUS6008). Each set is minimal. A call that gives every
+    /// binder of one set such a type is refused. A definition the table does
+    /// not reach has none.
+    pub held: Vec<Vec<Held>>,
+}
+
+/// A set of `Type` binders of a definition that, all given types of class
+/// `ghost` at an instance, erase what the body reads or matches on there
+/// (`lang.md` 5).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Held {
+    /// The places of the binders in the definition's signature, counted
+    /// from zero, in order.
+    pub binders: Vec<u32>,
+    /// Where the read or the `match` stands, in this definition or in one
+    /// it calls.
+    pub origin: Origin,
+    /// True for a `match` that reads a tag, false for a read.
+    pub matched: bool,
 }
 
 /// The bit of [`CheckInfo::holds_endless`] that counts every field of a
@@ -54,14 +76,14 @@ pub const HOLDS_ENDING: u8 = 2;
 
 impl CheckInfo {
     /// The hash of what the tables say of the global `id`: its kind,
-    /// whether it may not end and what record of it holds what may not
-    /// end, each with whether the table reaches it. Two
+    /// whether it may not end, what record of it holds what may not end,
+    /// each with whether the table reaches it, and its sets of `held`. Two
     /// runs whose tables say the same of a global give it the same hash,
     /// whatever its id.
     ///
     /// # Cost
     ///
-    /// Three lookups and one hash of a few bytes.
+    /// Four lookups and one hash of a few bytes and of the sets of `held`.
     pub fn global_hash(&self, id: GlobalId) -> lus_image::hash::Hash {
         let at = id.index() as usize;
         let mut hasher = lus_image::hash::Hasher::new("luminus cache 1 info");
@@ -80,6 +102,16 @@ impl CheckInfo {
             None => hasher.u8(0),
             Some(bits) => hasher.u8(bits.saturating_add(1)),
         };
+        // What a caller is refused by: the sets, not where they stand.
+        let held = self.held.get(at).map_or(&[][..], Vec::as_slice);
+        hasher.u64(held.len() as u64);
+        for set in held {
+            hasher.u64(set.binders.len() as u64);
+            for place in &set.binders {
+                hasher.u64(u64::from(*place));
+            }
+            hasher.u8(u8::from(set.matched));
+        }
         hasher.finish_hash()
     }
 }
