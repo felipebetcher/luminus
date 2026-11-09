@@ -1,0 +1,22 @@
+// `c.next` is a `Chain` at other indices than `c`, and the path reads on
+// into it: its `says` is the fact the hole needs. `c.next.next` is at the
+// type of `c.next`, and says nothing new (lang.md 3.1).
+
+(Unit) = std.prelude;
+
+// What a link says: the fact at the last, nothing before it.
+public Says = function (k: u64, n: Natural) -> Type {
+    match n {
+        .Zero { k == 3 }
+        .Successor(_) { Unit }
+    }
+};
+
+public Chain = ghost type (k: u64, n: Natural) {
+    public Chain(says: Says(k, n), next: Self(k, 0)),
+};
+
+get = function (k: u64, c: ghost Chain(k, 1)) -> u64 {
+    three: k == 3 = _;
+    k
+};

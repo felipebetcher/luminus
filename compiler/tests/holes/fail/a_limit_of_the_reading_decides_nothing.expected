@@ -4,7 +4,7 @@ error[LUS9002]: a term is too deep for the checker: a limit of the checker kept 
 23 |     _   //~ ERROR LUS9002
    |     ^
    = goal: 5 <= limit
-note: the fields of `box.up` were not read: its type holds itself on the path
+note: the fields of `box.up.up.up.up.up.up.up.up.up.up.up.up.up.up.up.up.up.up.up.up.up.up.up.up.up.up.up.up.up.up.up.up.up.up.up.up.up.up.up.up.up.up.up.up.up.up.up.up.up.up.up.up.up.up.up.up.up.up.up.up.up.up.up.up` were not read: its type former is met 64 times on the path, at other indices
   --> compiler/tests/holes/fail/a_limit_of_the_reading_decides_nothing/main.lus:23:5
 
 error[LUS3001]: an arithmetic hole fails: this hole has to prove `5 <= limit`, and these numbers break it

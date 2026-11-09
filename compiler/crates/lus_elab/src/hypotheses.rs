@@ -971,29 +971,36 @@ fn gather_into<'r>(
     let Ok(Some(fields)) = fields_of(ctx, &forced, value) else {
         return;
     };
-    // A record met again under itself, at whatever indices, would make the
-    // path endless: its fields are not read, and a note says so where a
-    // fact could stand there.
+    // At the very type of a record on the path, its fields say again what
+    // that record's fields said: nothing is cut. A record met again under
+    // itself at other indices is read on, up to `MAX_SELF` times, since
+    // indices that never come back would make the path endless: past that
+    // its fields are not read, and a note says so where a fact could stand
+    // there.
     let record = match &forced {
         Value::TypeCon(id, ..) => Some(*id),
         _ => None,
     };
-    if let Some(id) = record
-        && formers.iter().any(|(former, _)| *former == id)
-    {
-        // At the very type of a record on the path, its fields say again what
-        // that record's fields said: nothing is cut.
+    let mut met = 0;
+    if let Some(id) = record {
         for (former, ty) in &formers {
-            if *former == id && crate::call::converts_as_is(ctx, ty, &forced).unwrap_or(false) {
+            if *former != id {
+                continue;
+            }
+            met += 1;
+            if crate::call::converts_as_is(ctx, ty, &forced).unwrap_or(false) {
                 return;
             }
         }
+    }
+    if met >= crate::path::MAX_SELF {
         let mut left = MAX_BEYOND;
         let mut path: Vec<TypeConId> = formers.iter().map(|(former, _)| *former).collect();
         if could_hold_a_fact(ctx, site, (term, value), fields, &mut path, &mut left) {
             let said = format!(
-                "the fields of `{text}` were not read: its type holds itself \
-                 on the path"
+                "the fields of `{text}` were not read: its type former is met \
+                 {} times on the path, at other indices",
+                crate::path::MAX_SELF
             );
             if let Some((_, notes)) = kept.as_mut() {
                 notes.push(said.clone());

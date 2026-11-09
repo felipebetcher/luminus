@@ -1985,15 +1985,17 @@ fn everything<'r>(ctx: &mut Ctx<'_, 'r>, request: &Request<'r>) -> Elab<'r, Scan
 /// end: it is a candidate, and the walk does not go into it. Only a declared
 /// `type` can hold itself: a tuple type is what a term computes, and a term
 /// that computes a type ends, so its fields end too. A `Filled` of a closed
-/// array of `n` cells is a tuple `n` deep.
+/// array of `n` cells is a tuple `n` deep. A declared `type` met at other
+/// indices [`crate::path::MAX_SELF`] times on the path is not gone into
+/// either: indices that never come back would make the walk endless.
 ///
 /// # Cost
 ///
 /// One forcing of the type, and for a record one [`crate::path::fields_of`]
 /// and a walk of each field. A declared `type` is compared by conversion with
-/// each value above it on the path that is of the same former; a tuple type
-/// is compared with none, so a chain of tuples `n` deep costs `n` steps and
-/// no conversion.
+/// each value above it on the path that is of the same former, at most
+/// [`crate::path::MAX_SELF`] of them; a tuple type is compared with none, so
+/// a chain of tuples `n` deep costs `n` steps and no conversion.
 ///
 /// # Called by
 ///
@@ -2025,9 +2027,13 @@ fn walk<'r>(
         return Ok(());
     };
     if let Value::TypeCon(former, ..) = &forced {
+        let mut met = 0;
         for one in above.iter() {
-            let same_former = matches!(one, Value::TypeCon(other, ..) if other == former);
-            if same_former && crate::call::converts_as_is(ctx, one, &forced)? {
+            if !matches!(one, Value::TypeCon(other, ..) if other == former) {
+                continue;
+            }
+            met += 1;
+            if met >= crate::path::MAX_SELF || crate::call::converts_as_is(ctx, one, &forced)? {
                 out.cut = true;
                 return Ok(());
             }

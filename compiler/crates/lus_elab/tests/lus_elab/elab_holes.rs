@@ -1009,11 +1009,11 @@ fn a_hole_with_every_hypothesis_read_has_no_note() {
 
 #[test]
 fn a_hole_that_did_not_look_deep_enough_into_a_record_is_not_decided() {
-    // A path stops at a record whose type former it went through already
-    // (`lang.md` 3.1), so the proof `Tower` holds one depth up is no
-    // hypothesis. The limit may have cut what decides the goal, so the hole
-    // is LUS9002 with no counterexample, and the note says which fields
-    // were left out.
+    // A path goes through 64 records of one type former at other indices
+    // (`lang.md` 3.1), and `Tower` holds itself at every depth, so the walk
+    // stops with a fact at each depth past it. The limit may have cut what
+    // decides the goal, so the hole is LUS9002 with no counterexample, and
+    // the note says which fields were left out.
     let out = run(&lus_testkit::program!(
         "a_hole_that_did_not_look_deep_enough_into_a_record_is_not_decided"
     ));
@@ -1029,7 +1029,7 @@ fn a_hole_that_did_not_look_deep_enough_into_a_record_is_not_decided() {
     assert!(
         out.notes()
             .iter()
-            .any(|note| note.contains("holds itself on the path")),
+            .any(|note| note.contains("is met 64 times on the path")),
         "{:?}",
         out.notes()
     );

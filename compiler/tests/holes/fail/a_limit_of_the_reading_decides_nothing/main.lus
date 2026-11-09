@@ -3,15 +3,15 @@
 // past a limit: the hole is not decided, with a note that says which limit
 // bit, and no counterexample.
 
-(Natural, Equal, List, Unit) = std.prelude;
+(Natural, Equal, List, Unit, truncated_difference) = std.prelude;
 
-// A path through records stops at a record whose type former it went
-// through already: `Tower` holds itself at the next depth, and only there
-// does it say the fact.
+// A path through records goes through 64 records of one type former at
+// other indices, and stops there: `Tower` holds itself at the next depth,
+// and only at depth 100 does it say the fact.
 public Says = function (limit: Natural, depth: Natural) -> Type {
-    match depth {
-        .Zero { Unit }
-        .Successor(_) { 5 <= limit }
+    match truncated_difference(100, depth) {
+        .Zero { 5 <= limit }
+        .Successor(_) { Unit }
     }
 };
 

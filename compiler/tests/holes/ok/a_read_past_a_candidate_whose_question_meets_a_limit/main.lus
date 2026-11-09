@@ -1,8 +1,8 @@
 // The read of `q` asks the access at `q`. The question of `pa`, at `p`,
-// reads the hypotheses, and `deep` holds a fact one depth up a type that
-// holds itself, past what a path is read: a limit, which says nothing of `p`
-// and `q`. `qa` is at `q`, and answers whatever is known of `pa`
-// (lang.md 4.6).
+// reads the hypotheses, and `deep` is of a type that holds itself at indices
+// that never come back, so the path stops past a count: a limit, which says
+// nothing of `p` and `q`. `qa` is at `q`, and answers whatever is known of
+// `pa` (lang.md 4.6).
 
 (Pointer, Access) = std.memory;
 (Unit) = std.prelude;

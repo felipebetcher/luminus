@@ -7499,11 +7499,12 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   Every hypothesis in scope is read, however many there are: a hole sets
   no bound on them. The compiler has two limits here, limits of the
   compiler and not of the language. It reads the fields of records along a
-  path as deep as they go, and stops at a record whose type former the path
-  went through already. At the same type as that earlier record, its fields
-  say again what the earlier one's said, and nothing is cut. At other
-  indices, a type that holds itself would make the path endless: that is
-  the limit, and it bites where a field of the record it stopped at is of a
+  path as deep as they go. At a record of the same type as one the path
+  went through, its fields say again what the earlier one's said: the path
+  stops there, and nothing is cut. At other indices it goes on, through at
+  most 64 records of one type former, since a type that holds itself at
+  indices that never come back would make the path endless: that is the
+  limit, and it bites where a field of the record it stopped at is of a
   goal form, or is a record whose fields could be, at any depth. And it
   reads no
   value that computes deeper than the checker goes (LUS9002): the closure
