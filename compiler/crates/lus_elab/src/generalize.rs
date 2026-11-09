@@ -386,6 +386,12 @@ fn per_member<'r>(
             within: whole.within.clone(),
             aliases: whole.aliases.clone(),
             block: None,
+            held: whole
+                .held
+                .iter()
+                .copied()
+                .filter(|level| levels.binary_search(level).is_err())
+                .collect(),
         };
         by_levels.insert(levels, contexts.len());
         places.push(contexts.len());
@@ -1065,9 +1071,14 @@ fn read_global<'r>(
             .into_iter()
             .filter(|&level| made(level))
             .collect();
-    let mut inner: BTreeSet<LevelId> =
-        lus_core::instance::levels_of(store, signature, body, Skip::Nothing)?
-            .0
+    let in_body = lus_core::instance::levels_of(store, signature, body, Skip::Nothing)?.0;
+    // The levels named only inside a proof, which no rule reads.
+    let held_only: Vec<LevelId> = held
+        .iter()
+        .copied()
+        .filter(|&level| made(level) && !typed.contains(&level) && !in_body.contains(&level))
+        .collect();
+    let mut inner: BTreeSet<LevelId> = in_body
             .into_iter()
             .filter(|&level| made(level))
             .chain(typed.iter().copied())
@@ -1122,6 +1133,10 @@ fn read_global<'r>(
         lus_core::instance::scheme(ctx.levels(), own, window.levels, first_edge, program, false);
     let within =
         lus_core::instance::scheme(ctx.levels(), both, window.levels, first_edge, program, true);
+    scheme.held = held_only
+        .into_iter()
+        .filter(|level| inner.contains(level))
+        .collect();
     scheme.inner = inner.into_iter().collect();
     scheme.mark = mark;
     scheme.within = within.edges;

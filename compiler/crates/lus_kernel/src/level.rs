@@ -1166,7 +1166,19 @@ pub fn check_global<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Resul
         return Ok(());
     }
     let graph = &kernel.levels;
-    let needed = read_through(&mine, |node| graph.named(node)).map_err(|cycle| Refusal {
+    // A level the block names only inside a proof is one the check may
+    // choose: it is read through, as a level no term names (`lang.md` 1.5).
+    let held: &[LevelId] = context
+        .and_then(|context| kernel.signature.context(context))
+        .map_or(&[], |context| context.held.as_slice());
+    let named = |node: Level| {
+        graph.named(node)
+            && graph
+                .core
+                .get(&node)
+                .is_none_or(|level| held.binary_search(level).is_err())
+    };
+    let needed = read_through(&mine, named).map_err(|cycle| Refusal {
         origin: cycle.origin,
         global: id,
         why: Why::Universe,

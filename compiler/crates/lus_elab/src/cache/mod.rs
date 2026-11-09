@@ -1724,6 +1724,7 @@ impl SchemeOut {
             within: edges(&self.within)?,
             aliases,
             block: None,
+            held: Vec::new(),
         })
     }
 
