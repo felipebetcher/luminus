@@ -96,8 +96,8 @@ pub fn check_once<S: Terms>(
 /// [`open_goal`], which costs a [`whnf_to`], the types of the binders and one
 /// [`size::is_erased`] for each list of binders, and one
 /// [`crate::typing::type_of`] of each hypothesis term. Then one [`prove`],
-/// which for a certificate costs one [`translate`] of the goal under every
-/// hypothesis of the scope, and one [`refutes`].
+/// which for a certificate costs one [`refutes_goal`]: a reading of the goal
+/// and of every hypothesis of the scope, and a check of the certificate.
 ///
 /// A hole that stands applied at `k` sites, and whose closed check is not kept
 /// by [`check_once`], pays all of this at each of the `k`.
@@ -358,7 +358,7 @@ fn is_empty_as_it_stands<S: Terms>(kernel: &Kernel<'_, S>, normal: &Value) -> bo
 ///
 /// # Called by
 ///
-/// [`open_goal`], [`premise`], [`read_proposition`].
+/// [`open_goal`], [`kept_whole`], [`crate::check_rest`].
 pub(crate) fn orders<S: Terms>(kernel: &Kernel<'_, S>) -> [Option<GlobalId>; 6] {
     let builtins = kernel.signature.builtins();
     [

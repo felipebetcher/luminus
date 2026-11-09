@@ -50,7 +50,7 @@ pub(crate) enum Chosen {
 ///
 /// # Called by
 ///
-/// `crate::check::expansion`, [`is_chosen`].
+/// [`is_chosen`].
 pub(crate) fn chosen<'r>(
     cx: &Cx<'r>,
     binder: &Binder,

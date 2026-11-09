@@ -90,8 +90,7 @@ fn next_stamp() -> u64 {
 /// stamp no other push has taken.
 ///
 /// Cloning a `Locals` copies the vector of entries, linear in the scope; the
-/// types and values in it are shared. `crate::check::usage::Walk::branch`
-/// clones it once per hypothesis of a branch.
+/// types and values in it are shared.
 ///
 /// # Mirrors
 ///
@@ -184,7 +183,6 @@ impl<'r> Locals<'r> {
     ///
     /// # Called by
     ///
-    /// `crate::check::usage::Walk::push_binder`,
     /// [`crate::check::typing::enter_branch_at`].
     pub fn push_bound(&mut self, ty: Value<'r>) -> Lvl {
         self.types = None;
@@ -214,7 +212,7 @@ impl<'r> Locals<'r> {
     ///
     /// # Called by
     ///
-    /// `crate::check::usage::Walk::push_binding`, [`push_let`].
+    /// [`push_let`].
     pub fn push_defined(&mut self, ty: Value<'r>, value: Value<'r>) -> Lvl {
         self.types = None;
         let level = self.depth();
@@ -243,7 +241,7 @@ impl<'r> Locals<'r> {
     ///
     /// # Called by
     ///
-    /// `crate::check::usage::Walk::shrink`, [`leave_branch`], [`type_of_at`].
+    /// [`leave_branch`], [`type_of_at`].
     pub fn truncate(&mut self, len: usize) {
         if self.entries.len() <= len {
             return;
@@ -328,10 +326,7 @@ pub fn type_of<'r>(
 ///
 /// # Called by
 ///
-/// [`type_of`], `crate::check::usage::Walk::app`,
-/// `crate::check::usage::Walk::match_on`,
-/// `crate::check::usage::Walk::moves_tokens`,
-/// `crate::check::tokens::At::mend`, `lus_elab::moves::as_value`.
+/// [`type_of`], `crate::check::tokens::At::mend`, `lus_elab::moves::as_value`.
 pub fn type_of_at<'r>(
     cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
@@ -1621,9 +1616,6 @@ pub fn field_type<'r>(
 ///
 /// # Called by
 ///
-/// `crate::check::usage::Walk::path_class`,
-/// `crate::check::usage::Walk::walk_leaves`,
-/// `crate::check::usage::Walk::path_type`,
 /// `crate::check::action::path_type`, `lus_elab::cases::split_by_case`.
 pub fn field_type_at<'r>(
     cx: &Cx<'r>,
@@ -1732,8 +1724,7 @@ fn field_under<'r>(
 ///
 /// # Called by
 ///
-/// `crate::check::usage::Walk::held`, `crate::check::usage::Walk::app`,
-/// `crate::check::usage::Walk::binding`, [`callee_binders_at`].
+/// [`callee_binders_at`].
 pub fn class_at<'r>(
     cx: &Cx<'r>,
     locals: &Locals<'r>,
@@ -1812,9 +1803,7 @@ pub fn class_above<'r>(
 ///
 /// # Called by
 ///
-/// `crate::check::usage::Walk::path_class`,
-/// `crate::check::usage::Walk::walk_leaves`,
-/// `crate::check::usage::Walk::branch`, [`ctor_branch`].
+/// [`ctor_branch`].
 pub fn held_at<'r>(
     cx: &Cx<'r>,
     locals: &Locals<'r>,
@@ -1997,9 +1986,6 @@ pub fn enter_branch<'r>(
 ///
 /// # Called by
 ///
-/// `crate::check::usage::Walk::branch`,
-/// `crate::check::usage::Walk::close_refined`,
-/// `crate::check::usage::Walk::facts_under`,
 /// `crate::check::closed::Walk::matching`,
 /// `crate::check::recursion::Walk::replay`, `lus_elab::matching::body_of`.
 pub fn enter_branch_at<'r>(
@@ -2081,9 +2067,6 @@ fn enter_branch_with<'r>(
 ///
 /// # Called by
 ///
-/// `crate::check::usage::Walk::branch`,
-/// `crate::check::usage::Walk::close_refined`,
-/// `crate::check::usage::Walk::facts_under`,
 /// `crate::check::closed::Walk::matching`, `lus_elab::block::check_block`.
 pub fn leave_branch<'r>(cx: &mut Cx<'r>, locals: &mut Locals<'r>, entered: Entered) {
     cx.truncate_defs(entered.defs);

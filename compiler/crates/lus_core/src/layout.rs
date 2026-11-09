@@ -1338,10 +1338,6 @@ pub fn laid<'r>(
 ///
 /// `lus_kernel::size::no_byte` checks this again: a type has no byte: its
 /// layout is known and of size 0 (`lang.md` 3.3).
-///
-/// # Called by
-///
-/// `crate::check::usage::Walk::no_tag`.
 pub fn no_byte<'r>(cx: &Cx<'r>, locals: Locals<'_, 'r>, ty: &Value<'r>) -> Result<bool, CoreError> {
     Ok(laid(cx, locals, ty)?.is_some_and(|laid| laid.size() == BigUint::ZERO))
 }
@@ -1892,7 +1888,7 @@ impl<'r> Walk<'_, 'r> {
 ///
 /// # Called by
 ///
-/// [`Walk::former`], `crate::check::usage::Walk::no_tag`.
+/// [`Walk::former`].
 pub fn built_alone<'r>(
     cx: &Cx<'r>,
     id: TypeConId,

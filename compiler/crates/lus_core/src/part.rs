@@ -272,11 +272,6 @@ pub fn of_term(store: &TermStore, builtins: &Builtins, term: TermId) -> Option<(
 /// those forces cost; the fold back is linear in its length, with rational
 /// arithmetic on numbers that grow with it. The value is cloned at each step.
 ///
-/// # Mirrors
-///
-/// `lus_kernel::forms::part_fraction` checks this again: the rational a Part
-/// computes to, read from its continued fraction (`lang.md` 2.10).
-///
 /// # Called by
 ///
 /// [`computed`], `crate::arith::translate::part_shape`, `lus_elab::moves::rest_of`.

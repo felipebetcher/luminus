@@ -71,7 +71,7 @@ use lus_term::term::{BranchData, FixKind, MatchData, Term, Unfold};
 ///
 /// # Called by
 ///
-/// `lus_elab::passes::one_group`.
+/// `lus_elab::passes::passes_of`.
 pub fn check_globals<'r>(
     cx: &mut Cx<'r>,
     levels: &mut LevelGraph,

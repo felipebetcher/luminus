@@ -24,7 +24,7 @@ use lus_term::ids::Class;
 ///
 /// # Called by
 ///
-/// [`crate::check::typing::held_at`], `crate::check::action`.
+/// [`crate::check::typing::held_at`].
 pub fn held_in(holder: Class, field: Class) -> Class {
     match (holder, field) {
         (Class::Zero, _) | (_, Class::Zero) => Class::Zero,

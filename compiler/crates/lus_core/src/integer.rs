@@ -196,7 +196,7 @@ pub fn nat_of<'r>(
 ///
 /// # Called by
 ///
-/// [`nat_of`], `crate::arith::translate::nat_of_unsigned`.
+/// [`nat_of`].
 pub fn nat_at<'r>(
     cx: &Cx<'r>,
     ty: IntegerType,
@@ -293,8 +293,7 @@ pub fn sign_at<'r>(cx: &Cx<'r>, value: &Value<'r>, rec: u32) -> Result<Option<Si
 ///
 /// # Called by
 ///
-/// `crate::eval::converted`, `crate::eval::float_call`,
-/// `crate::arith::translate::Translation::nat_width`.
+/// `crate::eval::converted`, `crate::eval::float_call`.
 pub fn width_at<'r>(cx: &Cx<'r>, value: &Value<'r>, rec: u32) -> Result<Option<Width>, CoreError> {
     let builtins = *cx.signature().builtins();
     Ok(width_of(&builtins, &force_at(cx, *value, rec)?))

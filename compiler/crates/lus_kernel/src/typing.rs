@@ -999,8 +999,7 @@ pub(crate) fn self_name_type(
 /// # Called by
 ///
 /// `crate::marks::Walk::count_function`, `crate::marks::Walk::count_match`,
-/// `crate::marks::Walk::head_function`, `crate::atomic::Walk::matched`,
-/// `lus_backend::lower::judge`.
+/// `crate::marks::Walk::head_function`, `crate::atomic::Walk::matched`.
 pub fn checked_type<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -1349,11 +1348,6 @@ fn type_of_term<S: Terms>(
 /// function written in place has its class read down its whole chain of binders
 /// and bodies, and the sorts it asks of a `match` are noted by a walk down the
 /// same chain, once for each function nested in it. Nothing is kept between calls.
-///
-/// # Mirrors
-///
-/// `lus_core::check::typing::typed_against`, that a term is a value of the type
-/// its place states (`lang.md` 2.10).
 ///
 /// # Called by
 ///
@@ -2048,6 +2042,10 @@ fn written_in_place<S: Terms>(
 
 /// LUS4021 at `at`: a call that is no term stands where no code is (rule 6
 /// of `lang.md` 1.3), with what it names and what the writer can do.
+///
+/// # Cost
+///
+/// One push for each datum: linear in `data`.
 pub(crate) fn action_refused<S: Terms>(
     kernel: &Kernel<'_, S>,
     at: Origin,
@@ -3639,11 +3637,6 @@ fn let_body<S: Terms>(
 ///
 /// One [`binding_scale_in`].
 ///
-/// # Mirrors
-///
-/// `lus_core::check::usage::Walk::binding`, the scale a binding's value is counted
-/// at (`lang.md` 2.7).
-///
 /// # Called by
 ///
 /// [`crate::typing::let_body`].
@@ -3671,11 +3664,6 @@ pub fn binding_scale<S: Terms>(
 /// [`crate::action::runs_code`], and, if all say no,
 /// [`may_not_end`] of the value, which walks the whole value term. Otherwise it
 /// follows the value down its projections only.
-///
-/// # Mirrors
-///
-/// `lus_core::check::usage::Walk::binding`, the scale a binding's value is counted
-/// at (`lang.md` 2.7).
 ///
 /// # Called by
 ///
@@ -4784,8 +4772,7 @@ fn scope_opened<S: Terms>(kernel: &Kernel<'_, S>, goal: TermId) -> usize {
 ///
 /// # Called by
 ///
-/// [`crate::check_types`], `crate::order::calls_of`,
-/// [`crate::arith::readings_of`].
+/// [`crate::check_types`], `crate::order::calls_of`.
 pub fn check_global<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Result<(), Refusal> {
     kernel.global = id;
     kernel.cache.clear();

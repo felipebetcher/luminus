@@ -1687,8 +1687,8 @@ pub fn pin_content<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) {
 ///
 /// # Called by
 ///
-/// [`read_through`], [`Hypotheses::consistent`], `crate::positivity::cycle_of`,
-/// [`crate::ending::Cycles::of`].
+/// [`read_through`], `crate::level::cycle_of`, `crate::positivity::cycle_of`,
+/// `crate::expansion::check_expansion`, [`crate::ending::Cycles::of`].
 pub(crate) fn strong_components(successors: &[Vec<u32>]) -> Vec<u32> {
     const UNSEEN: u32 = u32::MAX;
     let count = successors.len();

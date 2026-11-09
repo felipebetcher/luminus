@@ -392,7 +392,7 @@ pub struct Computation {
 ///
 /// # Called by
 ///
-/// `crate::check::usage::Walk::counted`, `lus_elab::memory::static_element`.
+/// `lus_elab::memory::static_element`.
 pub fn is_static_address<'r>(cx: &Cx<'r>, term: TermId) -> bool {
     let store = cx.store();
     let mut at = term;

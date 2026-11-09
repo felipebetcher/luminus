@@ -102,7 +102,7 @@ pub(crate) fn below<S: Terms>(kernel: &Kernel<'_, S>, bound: Value, level: Value
 ///
 /// # Called by
 ///
-/// `crate::arith::prove_depth`, `crate::arith::Translation::depth`.
+/// `crate::arith::prove_depth`.
 pub fn reaches<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,

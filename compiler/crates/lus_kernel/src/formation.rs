@@ -1003,11 +1003,6 @@ impl<'f> Walk<'f> {
 /// One [`chosen`] over the telescope, so it reads every binder; it does not stop
 /// at the first one chosen.
 ///
-/// # Mirrors
-///
-/// `lus_core::check::chosen::chosen_in`, the binders chosen at compile time of
-/// `lang.md` 2.15.
-///
 /// # Called by
 ///
 /// [`crate::formation::Walk::function`].
@@ -1029,11 +1024,6 @@ pub(crate) fn chooses<S: Terms>(
 /// and one push on a cloned context, and one [`crate::eval::whnf`] with an
 /// `open_binders` and an `open` per `Pi` in a binder's type, to see whether it is
 /// a family of types. It walks no term, only the types of the binders.
-///
-/// # Mirrors
-///
-/// `lus_core::check::chosen::chosen_in`, the binders chosen at compile time of
-/// `lang.md` 2.15.
 ///
 /// # Called by
 ///
@@ -1169,11 +1159,6 @@ fn is_family<S: Terms>(
 /// first function type that runs with a choice. A type of class `ghost` or
 /// `tracked` is not read through, and each `type` it does read asks
 /// [`crate::class::class_of`].
-///
-/// # Mirrors
-///
-/// `lus_core::check::chosen::holds_chosen`, a value of the type holds a function
-/// type with a binder chosen at compile time (`lang.md` 2.15).
 ///
 /// # Called by
 ///

@@ -216,11 +216,6 @@ fn bound_at_start<S: Terms>(
 /// not `main` returns before the [`eval`]. The reading is not kept between the
 /// kinds.
 ///
-/// # Mirrors
-///
-/// `lus_core::check::usage::Walk::binding`, the tokens the entry function holds
-/// from its first statement, `lang.md` 4.2.
-///
 /// # Called by
 ///
 /// `crate::marks::Walk::global`.
@@ -294,11 +289,6 @@ fn is_access<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool, R
 ///
 /// One [`whnf`] of the type.
 ///
-/// # Mirrors
-///
-/// `lus_core::check::usage::Walk::is_first_root`, which takes a `Blocking`
-/// as a token `main` may leave (`lang.md` 4.2).
-///
 /// # Called by
 ///
 /// [`Held::is_bound_type`], [`may_leave`].
@@ -336,11 +326,6 @@ fn is_device<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool, R
 /// `Blocking`, then for an address inside static memory one [`whnf`] of the
 /// type and one for each step outwards from the address to its cell, linear in
 /// the nesting of the address, then one [`whnf`] for a `Device`.
-///
-/// # Mirrors
-///
-/// `lus_core::check::usage::Walk::is_first_root`, the tokens the entry function
-/// may leave at its closing brace, `lang.md` 4.2.
 ///
 /// # Called by
 ///
@@ -406,11 +391,6 @@ fn is_inside<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool, R
 /// One [`whnf`] of the type, the walk of [`is_inside`] outwards from the
 /// address, one [`whnf`] of the content, and one class walk of the type of
 /// the cell where the content is not `.Uninitialized`.
-///
-/// # Mirrors
-///
-/// `lus_core::check::usage::Walk::static_that_dies`, what a cell of static
-/// memory may hold at the end of main (`lang.md` 4.2).
 ///
 /// # Called by
 ///

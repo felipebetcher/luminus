@@ -46,6 +46,10 @@ pub(crate) struct Reason {
 
 impl Reason {
     /// A reason of the node's own, at `origin`.
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
     pub(crate) fn own(origin: Origin) -> Reason {
         Reason {
             through: None,
@@ -54,6 +58,10 @@ impl Reason {
     }
 
     /// A reason that holds when the entry of `id` in `table` says yes.
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
     pub(crate) fn through(table: Table, id: GlobalId, origin: Origin) -> Reason {
         Reason {
             through: Some((table, id)),

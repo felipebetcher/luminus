@@ -108,7 +108,7 @@ const RISE: &[Order] = &[Order::Release, Order::Sequential];
 ///
 /// # Called by
 ///
-/// [`Walk::call`], `lus_elab::call::orders_admitted`.
+/// `lus_elab::call::orders_admitted`.
 pub fn admitted(instruction: usize, key: usize) -> Option<&'static [Order]> {
     match (instruction, key) {
         (0, 0) | (2, 1) | (5, 0) => Some(READ),

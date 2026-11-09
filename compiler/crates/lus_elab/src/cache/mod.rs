@@ -815,7 +815,8 @@ lus_image::image_struct!(CtorOut {
 
 // ---- what the run knows of its statements ----------------------------------
 
-/// The kinds of things a statement makes, in the order of [`Stmt::starts`].
+/// The kinds of things a statement makes, in the order of the `starts` of a
+/// piece.
 #[derive(Clone, Copy)]
 pub(crate) enum Kind {
     Global = 0,

@@ -285,9 +285,7 @@ impl Cache {
 /// # Called by
 ///
 /// `crate::forms::cell_type`, `crate::forms::cut_type`,
-/// `crate::typing::ctor_type`, [`new_value`],
-/// `crate::arith::Translation::guarded_by`, `crate::size::unified`,
-/// `crate::size::built`.
+/// `crate::typing::ctor_type`, [`new_value`], `crate::size::built`.
 pub fn placeholders<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     count: u32,
@@ -1556,6 +1554,11 @@ pub(crate) fn by_indices<S: Terms>(
 
 /// `value`, stuck, with only the first `len` eliminations of its spine;
 /// `None` where it is not stuck.
+///
+/// # Cost
+///
+/// One copy of the first `len` eliminations of the spine, and one clone of what
+/// the value shares: linear in `len`.
 pub(crate) fn spine_prefix(value: &Value, len: usize) -> Option<Value> {
     let cut = |spine: &Spine| -> Spine {
         let mut kept = Few::with_capacity(len);
@@ -3333,8 +3336,8 @@ pub fn whnf<S: Terms>(kernel: &mut Kernel<'_, S>, value: &Value) -> Result<Value
 ///
 /// # Called by
 ///
-/// [`whnf`], `crate::arith::read_proposition`, [`kept_list`],
-/// `crate::cells::named_cells`, [`crate::size::rep_value`].
+/// [`whnf`], [`kept_list`], `crate::cells::named_cells`,
+/// [`crate::size::rep_value`].
 pub(crate) fn whnf_to<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     value: &Value,
@@ -3498,7 +3501,7 @@ fn unfold_head<S: Terms>(
 ///
 /// # Called by
 ///
-/// [`unfold_head`], [`unfold_once_to`], `crate::conv::unfold_lazily`,
+/// [`unfold_head`], `crate::positivity::Walker::unfolded`, `crate::conv::unfold_lazily`,
 /// `crate::cells::held_by_name_at`.
 pub fn unfold_once<S: Terms>(
     kernel: &mut Kernel<'_, S>,
@@ -4761,7 +4764,6 @@ fn with_offset(add: GlobalId, base: Option<Value>, offset: BigUint) -> Value {
 ///
 /// # Called by
 ///
-/// [`crate::forms::part_fraction`], `crate::arith::read_number`,
 /// `crate::size::array_layout`, [`kept_list`], [`compute`].
 pub(crate) fn closed_number<S: Terms>(
     kernel: &mut Kernel<'_, S>,

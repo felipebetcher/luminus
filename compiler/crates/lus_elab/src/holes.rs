@@ -11527,7 +11527,7 @@ fn abstracted<'r>(
 /// # Called by
 ///
 /// [`Decide::equality_reading`], [`Decide::by_a_contradiction`],
-/// [`Decide::split`], `crate::literal::never_reached`.
+/// [`OpenTag::split`], `crate::literal::never_reached`.
 pub(crate) fn no_branch<'r>(
     cx: &mut Cx<'r>,
     depth: Lvl,

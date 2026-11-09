@@ -81,13 +81,6 @@ use crate::{Kernel, Refusal, Why, action};
 /// Sets `kernel.global` to `id`. Leaves the cache empty, on a refusal as well.
 /// With no `Opened` in the program it reads nothing, and refuses nothing.
 ///
-/// # Mirrors
-///
-/// `lus_core::check::atomic::check`, what stands while an atomic invariant is
-/// open (`lang.md` 4.8). The core follows what the usage walk wrote down and
-/// gives every statement that breaks the rule; this one reads the types again
-/// and stops at the first.
-///
 /// # Called by
 ///
 /// [`crate::check_rest`].

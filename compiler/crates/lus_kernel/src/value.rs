@@ -608,7 +608,7 @@ impl Value {
     ///
     /// [`crate::eval::substitute`], `crate::eval::subst_value`,
     /// `crate::matching::mentions`, `crate::size::several`,
-    /// `crate::size::names_only`, `crate::arith::Translation::depth`.
+    /// `crate::size::names_only`.
     pub fn reach(&self) -> Reach {
         match self.0.reach.get() {
             Some(known) => known,
@@ -1598,8 +1598,7 @@ impl Env {
     ///
     /// # Called by
     ///
-    /// `crate::forms::occurring_in`, `crate::conv::envs`,
-    /// `crate::arith::Frac::whole`.
+    /// `crate::forms::occurring_in`, `crate::conv::envs`.
     pub fn values(&self) -> Vec<Value> {
         let mut out = Vec::with_capacity(self.len() as usize);
         let mut at = self;

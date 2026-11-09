@@ -1187,12 +1187,6 @@ pub fn bound_new_value<S: Terms>(
 /// [`typing::type_of`]. Then one [`whnf`] and one
 /// [`class::kind_of_function`].
 ///
-/// # Mirrors
-///
-/// `lus_core::check::usage::Walk::app`, which counts the arguments of a call
-/// of a tracked function at the classes of its binders (rule 6 of `lang.md`
-/// 1.3).
-///
 /// # Called by
 ///
 /// `crate::typing::let_body`, [`typing::binding_scale_in`].

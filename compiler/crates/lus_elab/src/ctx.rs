@@ -3738,6 +3738,10 @@ impl<'s, 'r> Ctx<'s, 'r> {
     /// Starts reading which tokens of the scope below `start` the next body
     /// takes, and gives what was read before, which [`Ctx::collected_kept`]
     /// puts back.
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
     pub fn collect_kept(&mut self, start: Lvl) -> Option<KeptTaken> {
         self.sees_outside = true;
         self.kept_taken.replace(KeptTaken {
@@ -3757,6 +3761,11 @@ impl<'s, 'r> Ctx<'s, 'r> {
     /// Notes that the body used the token at `root` and the fields
     /// numbered `steps`, where the tokens a body takes of the scope around it are
     /// being read.
+    ///
+    /// # Cost
+    ///
+    /// One copy of `steps` and a scan of the tokens noted so far: linear in
+    /// them.
     pub fn note_kept_taken(&mut self, root: Lvl, steps: &[u32]) {
         let Some(read) = self.kept_taken.as_mut() else {
             return;
@@ -4031,6 +4040,11 @@ impl<'s, 'r> Ctx<'s, 'r> {
 
     /// Follows the copies kept of `global` into its body written anew, as
     /// `new`, a rewrite of `old` that keeps its shape: the levels renamed.
+    ///
+    /// # Cost
+    ///
+    /// A scan of the globals with copies kept, and one
+    /// `crate::matching::joins_after` over the copies of `global`.
     pub(crate) fn body_moved(&mut self, global: GlobalId, old: TermId, new: TermId) {
         if old == new {
             return;
@@ -4046,6 +4060,10 @@ impl<'s, 'r> Ctx<'s, 'r> {
     }
 
     /// The copies kept of `global`, taken out.
+    ///
+    /// # Cost
+    ///
+    /// One pass over the copies kept of every global: linear in them.
     pub(crate) fn joins_of(&mut self, global: GlobalId) -> Joins {
         let mut out = Vec::new();
         self.joins_of.retain(|(found, joins)| {
@@ -6065,6 +6083,11 @@ impl<'s, 'r> Ctx<'s, 'r> {
 
     /// Puts off `problem` until one of `blockers` is solved, or until the
     /// statement being elaborated ends ([`Waiting`]).
+    ///
+    /// # Cost
+    ///
+    /// One `crate::block::innermost_statement`, a walk up the statements around
+    /// the current one, and one push.
     pub fn wait_on(&mut self, blockers: Vec<Value<'r>>, origin: Origin, problem: Waiter<'r>) {
         let statement = crate::block::innermost_statement(self);
         self.waiting.push(Waiting {
@@ -6458,6 +6481,10 @@ impl<'s, 'r> Ctx<'s, 'r> {
     /// Puts back sites taken off the context before the ones noted since:
     /// a local function lifted to a definition settles its own while those
     /// of the definition around it wait.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the sites noted since `consts` and `keys` were taken off.
     pub fn put_back_sites(&mut self, consts: Vec<ConstSite<'r>>, keys: Vec<KeySite<'r>>) {
         let consts_since = std::mem::replace(&mut self.const_sites, consts);
         self.const_sites.extend(consts_since);
@@ -6571,6 +6598,11 @@ impl<'s, 'r> Ctx<'s, 'r> {
 
     /// The local functions made definitions from `first` on, each with the
     /// expression that writes it.
+    ///
+    /// # Cost
+    ///
+    /// One lookup in the signature for each local function lifted from `first`
+    /// on, each a step of an ordered map.
     pub fn lifted_from(&self, first: GlobalId) -> Vec<(GlobalId, ExprId)> {
         self.lifted
             .range(first..)
@@ -6585,6 +6617,11 @@ impl<'s, 'r> Ctx<'s, 'r> {
     }
 
     /// What [`Ctx::set_lifted`] recorded of a global, if anything.
+    ///
+    /// # Cost
+    ///
+    /// One lookup in the signature and one in the ordered map of lifted
+    /// functions: logarithmic in the functions lifted.
     pub fn lifted(&self, global: GlobalId) -> Option<&crate::function::Lifted> {
         let decl = self.cx.signature().global(global)?;
         self.lifted
@@ -6708,6 +6745,11 @@ impl<'s, 'r> Ctx<'s, 'r> {
 
     /// Keeps the order of measures found for the recursion written at
     /// `origin`, for the attempts at the statement that follow.
+    ///
+    /// # Cost
+    ///
+    /// One lookup of the site written at `origin` and one insertion in an
+    /// ordered map: logarithmic in the orders kept.
     ///
     /// # Called by
     ///

@@ -46,11 +46,6 @@ const INSTANCES: usize = 65_536;
 /// `keys` holds one value for each binder of `callee` that is a key, in the order
 /// of the binders, and is not empty. Typing records it where the call runs, so a
 /// call in an erased position is not here.
-///
-/// # Mirrors
-///
-/// `lus_core::check::order::Walk::call`, which judges the same call with its
-/// keys for `lang.md` 4.10.
 #[derive(Clone, Debug)]
 pub struct KeyCall {
     /// The global called.
@@ -100,11 +95,6 @@ impl Order {
 /// [`crate::typing::check_global`], the first time a walk reaches it. The walk
 /// keeps no table between calls: two globals that reach the same instance each
 /// read it. Clears the caches before and after.
-///
-/// # Mirrors
-///
-/// `lus_core::check::order::check_global`, the orders of `lang.md` 4.10 at each
-/// call and each instance it reaches.
 ///
 /// # Called by
 ///

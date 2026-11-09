@@ -2066,6 +2066,10 @@ fn value_of_definition<'r>(
 
 /// The function a definition's value is, under the class written before it,
 /// when the whole value is one.
+///
+/// # Cost
+///
+/// At most two reads of the expression: constant time.
 pub(crate) fn function_of_value(
     ctx: &Ctx<'_, '_>,
     value: ExprId,

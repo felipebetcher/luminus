@@ -76,7 +76,7 @@ const MOST_ROUNDS: usize = 64;
 ///
 /// # Called by
 ///
-/// `lus_elab::passes`, after the actions of the group are known.
+/// `lus_elab::passes::passes_of`, after the actions of the group are known.
 pub fn fill_held<'r>(
     cx: &mut Cx<'r>,
     info: &mut CheckInfo,

@@ -113,7 +113,7 @@ pub use lus_term::check::{SizeReason, SizedField, UnifyingCtors};
 ///
 /// # Called by
 ///
-/// `lus_elab::passes::one_group`, [`no_size_at`].
+/// `lus_elab::passes::passes_of`, [`no_size_at`].
 pub fn no_size<'r>(
     cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
@@ -543,8 +543,7 @@ pub fn is_hypothesis<'r>(cx: &Cx<'r>, ty: &Value<'r>, rec: u32) -> Result<bool, 
 ///
 /// # Called by
 ///
-/// [`is_hypothesis`], `crate::check::usage::Walk::objective_facts_of`,
-/// `lus_elab::holes::Decide::objective_hole`,
+/// [`is_hypothesis`], `lus_elab::holes::Decide::objective_hole`,
 /// `lus_elab::holes::Decide::no_mask_hole`,
 /// `lus_elab::holes::Decide::splits_hole`.
 pub fn is_fact_of<'r>(

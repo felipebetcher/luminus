@@ -103,8 +103,7 @@ pub fn conv<S: Terms>(
 ///
 /// # Called by
 ///
-/// `crate::eval::step_at_head`, `crate::eval::proof_taken`,
-/// `crate::eval::cast_step`.
+/// `crate::eval::step_at_head`, `crate::eval::cast_step`.
 pub(crate) fn conv_fixed<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     depth: Lvl,

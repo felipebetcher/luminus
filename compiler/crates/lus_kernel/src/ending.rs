@@ -747,6 +747,14 @@ fn result_fields<S: Terms>(
 /// globals `base` is an alias of ([`held_field`]), or, for a call of a
 /// global function, the field of each record it gives back
 /// ([`result_fields`]).
+///
+/// # Cost
+///
+/// One [`held_field`], then, where it finds nothing, one [`result_fields`].
+///
+/// # Mirrors
+///
+/// `lus_core::check::ends::held_fields`, `lang.md` 2.8.
 pub(crate) fn held_fields<S: Terms>(
     store: &S,
     signature: &Signature,
@@ -1212,7 +1220,7 @@ impl Cycles {
     ///
     /// # Called by
     ///
-    /// `crate::action::is_action`, [`check_entry`], [`check_recursion`].
+    /// [`check_entry`], [`check_recursion`].
     pub fn cycle(&self, id: GlobalId) -> &[GlobalId] {
         self.position
             .get(&id)

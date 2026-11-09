@@ -213,8 +213,7 @@ fn plain_ctor<S: Terms>(
 ///
 /// # Called by
 ///
-/// [`keys_type`], [`keys_of`], [`conversion_operands`], [`named_operands`],
-/// `crate::arith::Translation::machine_int`.
+/// [`keys_type`], [`keys_of`], [`conversion_operands`], [`named_operands`].
 pub fn width_of<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     value: &Value,
@@ -870,8 +869,7 @@ fn named_results(named: Named, ty: IntegerType, values: &[i128]) -> Option<Vec<u
 ///
 /// # Called by
 ///
-/// [`keys_type`], [`keys_of`], [`conversion_operands`],
-/// `crate::arith::Translation::machine_int`.
+/// [`keys_type`], [`keys_of`], [`conversion_operands`].
 pub fn sign_of<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     value: &Value,

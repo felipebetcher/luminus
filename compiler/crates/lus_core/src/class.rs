@@ -306,7 +306,7 @@ pub fn class_of<'r>(
 ///
 /// # Called by
 ///
-/// `crate::layout::Walk::former`, `crate::check::usage::Walk::no_tag`.
+/// `crate::layout::Walk::former`.
 pub fn needs_tag<'r>(
     cx: &Cx<'r>,
     locals: Locals<'_, 'r>,

@@ -283,6 +283,10 @@ fn declared_claim<S: Terms>(kernel: &Kernel<'_, S>, id: TypeConId) -> bool {
 /// True when the former `id` has one constructor with no field, whatever
 /// its indices: its one value is all there is of it, and at indices the
 /// constructor does not fix there is no value (`lang.md` 1.5).
+///
+/// # Cost
+///
+/// Two lookups in the signature and one length of a telescope: constant time.
 pub(crate) fn one_value<S: Terms>(kernel: &Kernel<'_, S>, id: TypeConId) -> bool {
     let (signature, store) = (kernel.signature, kernel.store);
     let Some(decl) = signature.type_con(id) else {

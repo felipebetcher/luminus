@@ -63,8 +63,8 @@ pub(crate) use scope::{
 /// `limit` is the number of locals that were in scope where the request was made:
 /// a token that came in after it is no candidate, unless `after` says a move of
 /// the checker brought it. `own` holds the unknowns of the binders the call
-/// itself leaves out, and no other. `builds` is at most [`MAX_BUILDS`]: one more
-/// is LUS9006. A request with `fact` set uses nothing when it finds a token.
+/// itself leaves out, and no other. Each build a request is nested in is
+/// charged to the work of the definition, and past it is LUS9002. A request with `fact` set uses nothing when it finds a token.
 #[derive(Clone)]
 pub struct Request<'r> {
     /// The name of the binder.
@@ -1625,22 +1625,15 @@ pub fn token_at<'r>(
     Ok(None)
 }
 
-/// The term, the value and the type of the token at a path, where the
-/// checker stands.
+/// The steps from the local at `root` through the fields numbered
+/// `fields`, with the name of each field.
 ///
 /// # Cost
 ///
-/// For each field of the path, one [`Ctx::force`] of the type and
+/// For each field, one [`Ctx::force`] of the type, one
 /// [`crate::path::fields_of`], which reads every field of the record at that
-/// step, and one projection. So linear in the length of the path times the size of
-/// the records on it.
-///
-/// # Called by
-///
-/// `crate::moves::cut`, `crate::moves::split`, `crate::moves::join`,
-/// [`crate::cases::split_by_case`], `crate::meets::at_its_path`.
-/// The steps from the local at `root` through the fields numbered
-/// `fields`, with the name of each field.
+/// step, and one projection: linear in the length of the path times the size
+/// of the records on it.
 pub fn steps_of<'r>(
     ctx: &mut Ctx<'_, 'r>,
     root: Lvl,
@@ -1667,6 +1660,20 @@ pub fn steps_of<'r>(
     Ok(steps)
 }
 
+/// The term, the value and the type of the token at a path, where the
+/// checker stands.
+///
+/// # Cost
+///
+/// For each field of the path, one [`Ctx::force`] of the type and
+/// [`crate::path::fields_of`], which reads every field of the record at that
+/// step, and one projection. So linear in the length of the path times the size of
+/// the records on it.
+///
+/// # Called by
+///
+/// `crate::moves::cut`, `crate::moves::split`, `crate::moves::join`,
+/// [`crate::cases::split_by_case`], `crate::meets::at_its_path`.
 pub fn at_path<'r>(
     ctx: &mut Ctx<'_, 'r>,
     root: Lvl,

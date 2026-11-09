@@ -3,10 +3,9 @@
 //! (`lang.md` 2.8). A mention is enough: a call is not needed, because
 //! `apply(spin)` hands `spin` to someone who calls it.
 //!
-//! This pass raises nothing. LUS5003 is raised by usage, which calls
-//! [`erased_may_not_end_at`] on every erased position that holds a node
-//! [`erased_walk_stops_at`] says yes of, and on the value of a `Let`; erasure
-//! reads the table. Both are other passes.
+//! This pass raises nothing. LUS5003 is raised where a caller asks
+//! [`erased_may_not_end_at`] of an erased position or of the value of a
+//! `Let`; erasure reads the table.
 //!
 //! Nothing here evaluates but [`fill_code_only`], which reads the declared
 //! type of each field of a constructor once: the walks read the terms as they
@@ -96,7 +95,7 @@ enum Fields {
 ///
 /// # Called by
 ///
-/// `lus_elab::passes::one_group`.
+/// `lus_elab::passes::passes_of`.
 pub fn fill_may_not_end<'r>(
     cx: &Cx<'r>,
     group: &[GlobalId],
@@ -201,8 +200,7 @@ pub fn fill_may_not_end<'r>(
 ///
 /// # Called by
 ///
-/// [`fill_may_not_end`], [`crate::check::erased::check_group`],
-/// `crate::check::usage::Walk::no_address`.
+/// [`fill_may_not_end`], [`crate::check::erased::check_group`].
 pub fn global_may_not_end(info: &CheckInfo, id: GlobalId) -> bool {
     info.may_not_end
         .get(id.index() as usize)
@@ -307,10 +305,6 @@ pub fn term_may_not_end_at(
 /// position that has to end (`lang.md` 2.8).
 /// `lus_kernel::ending::projection_in` checks this again: a projection of a
 /// field that may not end, where it has to end (`lang.md` 2.8).
-///
-/// # Called by
-///
-/// `crate::check::usage::Walk::position_at`.
 pub fn erased_may_not_end_at(
     store: &TermStore,
     signature: &Signature,
@@ -628,10 +622,6 @@ fn skipped(
 /// [`running_parts`], which allocates a vector per node; stops at the first
 /// hit. Types, motives and erased parameters are skipped. Nothing is
 /// memoized. Recursion is bounded by `MAX_DEPTH`.
-///
-/// # Called by
-///
-/// `crate::check::usage::Walk::binding`, `crate::check::usage::Walk::ends`.
 pub fn runtime_may_not_end_at(
     store: &TermStore,
     signature: &Signature,
@@ -725,6 +715,11 @@ pub fn held_field(
 /// a global function every result of which is a record written in place,
 /// the field of each (`lang.md` 2.8). `None` for any other base.
 ///
+/// # Cost
+///
+/// One [`held_field`], then, where it finds nothing, one walk to the leaves of
+/// the body of the callee and one [`held_field`] for each leaf.
+///
 /// # Mirrors
 ///
 /// `lus_kernel::ending::held_fields`.
@@ -771,10 +766,6 @@ pub fn held_fields(
 ///
 /// `lus_kernel::ending::holds_endless`, a record that holds what may not end
 /// (`lang.md` 2.8).
-///
-/// # Called by
-///
-/// `crate::check::usage::Walk::app`.
 pub fn holds_may_not_end(info: &CheckInfo, id: GlobalId) -> bool {
     holds_at(info, id, Fields::All)
 }

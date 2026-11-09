@@ -156,10 +156,15 @@ impl Heads {
 
 /// The head whose call a made atom is (`lang.md` 3.1).
 ///
+/// # Cost
+///
+/// One lookup in `builtins`: constant time.
+///
 /// # Called by
 ///
-/// `crate::arith`, which builds the value of a made atom, and the checker,
-/// which writes it.
+/// [`crate::arith::refutes_goal`], which builds the value of a made atom,
+/// and `lus_core::arith::translate::Translation::quotient_call`, which
+/// writes it.
 pub fn made_head(builtins: &Builtins, rule: Made) -> Option<GlobalId> {
     builtins.global(match rule {
         Made::Difference => Known::PreludeNaturalDifference,
@@ -181,6 +186,10 @@ pub fn made_head(builtins: &Builtins, rule: Made) -> Option<GlobalId> {
 
 /// The sort of the value a made atom is, and the sort of each argument its
 /// rule reads.
+///
+/// # Cost
+///
+/// Constant time.
 pub fn made_sorts(rule: Made) -> (Sort, &'static [Sort]) {
     use Sort::{Integer, Natural};
     match rule {
@@ -367,6 +376,12 @@ impl Table {
     }
 
     /// Makes room for one more atom, or `None` where it is ill formed.
+    ///
+    /// # Cost
+    ///
+    /// An atom that is no product writes one or two unknowns. A product checks
+    /// each of its factors once and looks its factors up once in the table of
+    /// monomials: linear in its factors, times the logarithm of the table.
     pub fn push(&mut self, atom: &Atom) -> Option<()> {
         let first = self.unknowns;
         let (count, sort, rational) = match atom {
@@ -492,6 +507,12 @@ impl Table {
     /// The monomials, by their factors, that the product of these two terms
     /// names and the table does not have yet, each once.
     ///
+    /// # Cost
+    ///
+    /// One lookup in the table of monomials for each pair of a monomial of
+    /// `left` and one of `right`, and a scan of the list found so far:
+    /// quadratic in the terms of the two, times the monomials found.
+    ///
     /// # Called by
     ///
     /// The checker, which adds them before it writes a product.
@@ -526,6 +547,10 @@ pub struct Reader<'a, S: Terms> {
 
 impl<'a, S: Terms> Reader<'a, S> {
     /// A reader of terms over `table`.
+    ///
+    /// # Cost
+    ///
+    /// One lookup in `builtins` for each head the reader knows: constant time.
     pub fn new(store: &'a S, builtins: &Builtins, table: &'a Table) -> Self {
         Reader {
             store,
@@ -1332,6 +1357,10 @@ pub fn fold<S: Terms>(
 
 /// The heads of the readings, so that the checker writes what the fold
 /// reads: one per name, `None` where the library does not declare it.
+///
+/// # Cost
+///
+/// One lookup in `builtins` for each head of a reading: constant time.
 pub fn reading_heads(builtins: &Builtins) -> ReadingHeads {
     let h = Heads::of(builtins);
     ReadingHeads {

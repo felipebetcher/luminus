@@ -419,6 +419,10 @@ fn visible_here<S: Terms>(kernel: &Kernel<'_, S>, ty: &Value, at: Origin) -> Res
 
 /// True when the global being checked sees the constructor `ctor`
 /// (`lang.md` 2.9).
+///
+/// # Cost
+///
+/// Two lookups in the signature: constant time.
 pub(crate) fn sees<S: Terms>(kernel: &Kernel<'_, S>, ctor: CtorId) -> bool {
     let signature = kernel.signature;
     let here = signature.module(kernel.global);
@@ -2059,11 +2063,6 @@ fn is_frame_mark<S: Terms>(kernel: &Kernel<'_, S>, cx: &Context, term: TermId) -
 /// binders is read `n` times. One [`crate::ending::parts_into`] for each node.
 /// Typing calls it once for each binding whose value is the cell of a local, with
 /// the whole rest of the block as the body.
-///
-/// # Mirrors
-///
-/// `lus_core::check::usage::Walk::cell_use`, the frame mark of a cell used by
-/// its end only (`lang.md` 2.10).
 ///
 /// # Called by
 ///

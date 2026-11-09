@@ -20,8 +20,7 @@
 ///
 /// # Called by
 ///
-/// [`crate::level::LevelGraph::check`], `lus_elab::passes::types_of`,
-/// `lus_elab::passes::globals_of`.
+/// `lus_elab::passes::types_of`, `lus_elab::passes::globals_of`.
 pub fn components(count: usize, edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
     let mut state = Tarjan {
         index: vec![None; count],

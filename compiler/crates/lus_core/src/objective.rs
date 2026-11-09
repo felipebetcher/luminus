@@ -138,7 +138,6 @@ pub fn objective<'r>(
 ///
 /// # Called by
 ///
-/// `crate::check::usage::Walk::facts_mentioned`, for each lambda that captures a value;
 /// `lus_elab::holes::Decide::objective_hole`, for a goal of Capturable.
 pub fn objective_captured<'r>(
     cx: &mut Cx<'r>,

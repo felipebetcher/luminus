@@ -2058,10 +2058,11 @@ impl<'r> Run<'_, '_, 'r> {
     /// empty, so its fields are written one by one and it is read whole once
     /// they are full. `id` is the function a stuck address is blamed on.
     ///
-    /// # Mirrors
+    /// # Cost
     ///
-    /// `lus_kernel::strict::Machine::begin_record`, the start of a
-    /// constructor in the kernel's run (`lang.md` 2.15).
+    /// One read of the place of `at` and one opening of the cell, linear in the
+    /// steps of the path; one `force` of the type; then one write of the new
+    /// content, linear in the fields of `ctor`.
     ///
     /// # Called by
     ///

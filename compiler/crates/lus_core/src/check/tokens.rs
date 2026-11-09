@@ -227,10 +227,6 @@ impl Refused {
     ///
     /// Constant: it builds one [`CheckError`] with at most one datum and the
     /// note.
-    ///
-    /// # Called by
-    ///
-    /// `crate::check::usage::Walk::judge`.
     pub fn error(self, origin: Origin) -> CheckError {
         let error = CheckError::new(origin, self.code());
         let error = match self.field() {
@@ -669,7 +665,7 @@ fn arm_of<'r>(
 ///
 /// # Called by
 ///
-/// `At::kept_of`, `lus_elab::moves::record_ctor`, `lus_elab::memory::stated_constructor`.
+/// [`At::kept_of`], `lus_elab::moves::record_ctor`, `lus_elab::memory::stated_constructor`.
 pub fn kept_arm<'r>(
     cx: &Cx<'r>,
     ty: &Value<'r>,
@@ -711,7 +707,7 @@ pub fn kept_arm<'r>(
 ///
 /// # Called by
 ///
-/// `At::cut_tuple`, `lus_elab::moves::begin`.
+/// [`At::cut_tuple`].
 pub fn kept_value<'r>(
     cx: &Cx<'r>,
     ty: &Value<'r>,
@@ -2626,8 +2622,7 @@ impl<'r> At<'_, 'r> {
 ///
 /// # Called by
 ///
-/// [`crate::check::typing::type_of_at`], `crate::check::usage::Walk::judge`,
-/// `lus_elab::memory::form_judged`.
+/// [`crate::check::typing::type_of_at`], `lus_elab::memory::form_judged`.
 pub fn form_type<'r>(
     cx: &mut Cx<'r>,
     levels: &mut LevelGraph,

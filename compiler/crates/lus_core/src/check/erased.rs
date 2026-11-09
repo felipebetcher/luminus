@@ -162,7 +162,7 @@ enum ByType {
 ///
 /// # Called by
 ///
-/// `lus_elab::passes::one_group`.
+/// `lus_elab::passes::passes_of`.
 pub fn check_group<'r>(
     cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
@@ -320,6 +320,11 @@ fn action_in_erased<'r>(cx: &Cx<'r>, id: GlobalId) -> Result<Option<CheckError>,
 /// erase it, and nothing written `ghost` erases it (`lang.md` 2.8). An error
 /// in its body carries [`RUNS_ENDLESS`], since a reader of its type does not
 /// see why its body is code.
+///
+/// # Cost
+///
+/// Two lookups in the signature and the table, one walk of the type of `id` for
+/// a zero function, and one reading of its class by its type.
 pub fn runs_endless<'r>(cx: &Cx<'r>, info: &CheckInfo, id: GlobalId) -> Result<bool, CoreError> {
     let decl = *cx.signature().global(id).ok_or(CoreError::BadId)?;
     if decl.kind != GlobalKind::Def || !global_may_not_end(info, id) {
@@ -343,10 +348,6 @@ pub fn runs_endless<'r>(cx: &Cx<'r>, info: &CheckInfo, id: GlobalId) -> Result<b
 /// it. Reads no body. Usage asks it once for each mention of a global in a
 /// runtime position, so the type of a global that is mentioned `k` times is
 /// evaluated `k` times.
-///
-/// # Called by
-///
-/// `crate::check::usage::Walk::no_address`, `crate::check::usage::Walk::runs`.
 pub fn is_zero_function<'r>(cx: &Cx<'r>, id: GlobalId) -> Result<bool, CoreError> {
     let decl = cx.signature().global(id).ok_or(CoreError::BadId)?;
     let ty = force_at(cx, eval_at(cx, &Env::empty(), decl.ty, 0)?, 0)?;

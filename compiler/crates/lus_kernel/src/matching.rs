@@ -211,6 +211,11 @@ fn omitted_of(steps: &[Step]) -> Option<Vec<(CtorId, &[Step])>> {
 
 /// The type of each index of `type_con` at these parameters and indices,
 /// each read at the indices before it.
+///
+/// # Cost
+///
+/// One `eval` of the type of each index: linear in the indices of `type_con`,
+/// times what evaluating each type costs.
 pub(crate) fn index_types<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     type_con: TypeConId,
@@ -1627,10 +1632,6 @@ pub fn enter_branch<S: Terms>(
 /// # Cost
 ///
 /// One [`replay_ctor`].
-///
-/// # Called by
-///
-/// `lus_backend::lower::trace`.
 pub fn listed<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -1727,7 +1728,7 @@ pub(crate) struct Reached {
 /// # Mirrors
 ///
 /// `lus_elab::matching::fits`, which constructors a pattern match reaches:
-/// those with a branch and those the catch-all stands for that the `match`
+/// those with a branch and those the catch-all stands for that the match
 /// does not omit, rule 5 of `lang.md` 1.3 and 2.6.
 ///
 /// # Called by
@@ -1817,7 +1818,7 @@ pub(crate) enum Unified {
 ///
 /// # Called by
 ///
-/// [`take_apart`], `crate::size::unified`.
+/// [`take_apart`].
 pub(crate) fn unify<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     depth: Lvl,
@@ -1953,7 +1954,7 @@ pub(crate) enum Replayed {
 ///
 /// For each step, the substitution of both sides of its equation and a `whnf`
 /// of each, then the one check its rule asks: a type read by
-/// `claims::all_one`, a conversion, an occurrence check and a conversion of
+/// `crate::claims::all_one`, a conversion, an occurrence check and a conversion of
 /// the two types, a split, or a walk under constructors. Each binding is
 /// applied again to every earlier one, so `b` bindings cost `b` squared
 /// substitutions. The equations left are substituted once at the end.
@@ -1964,7 +1965,7 @@ pub(crate) enum Replayed {
 ///
 /// # Called by
 ///
-/// [`replay_ctor`], `crate::size`.
+/// [`replay_ctor`].
 pub(crate) fn replay_steps<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     depth: Lvl,
@@ -2568,7 +2569,8 @@ impl Shape {
 ///
 /// # Called by
 ///
-/// [`unify_ctor`], `crate::size::unified`, `crate::eval`.
+/// [`replay_ctor`], `crate::eval::by_indices`, `crate::eval::cast_step`,
+/// `crate::size::check_tags`.
 pub(crate) fn result_indices<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     ctor: CtorId,

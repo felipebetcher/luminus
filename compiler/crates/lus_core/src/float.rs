@@ -201,7 +201,7 @@ pub fn literal_call<'r>(cx: &Cx<'r>, value: &Value<'r>, rec: u32) -> Result<bool
 ///
 /// # Called by
 ///
-/// `crate::check::closed::Walk::app`, `crate::check::usage::Walk::counted`.
+/// `crate::check::closed::Walk::app`.
 pub fn is_literal_term<'r>(cx: &Cx<'r>, term: lus_term::ids::TermId) -> bool {
     use lus_term::term::Term;
     let store = cx.store();

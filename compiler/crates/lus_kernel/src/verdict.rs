@@ -330,7 +330,7 @@ impl Taking {
     ///
     /// # Cost
     ///
-    /// One [`crate::level::Levels::take_derived`] for each member.
+    /// One [`crate::level::Graph::take_derived`] for each member.
     pub(crate) fn give_back<S: Terms>(&self, kernel: &mut Kernel<'_, S>, signature: &Signature) {
         let named = |level: Option<LevelId>| match level {
             Some(level) => crate::level::Named::At(level),

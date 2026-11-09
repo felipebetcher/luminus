@@ -182,6 +182,11 @@ impl Refutation {
 
     /// Puts each reading through `map`, in place: the arguments of each made
     /// atom, then the readings of each source.
+    ///
+    /// # Cost
+    ///
+    /// One call of `map` for each argument of a made atom and for each term a
+    /// source reads, in one pass over each list.
     pub fn map_readings<E>(
         &mut self,
         map: &mut impl FnMut(TermId) -> Result<TermId, E>,

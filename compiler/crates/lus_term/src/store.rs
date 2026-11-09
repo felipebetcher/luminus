@@ -107,6 +107,11 @@ impl Evidence {
     /// proofs its made atoms take, at any depth. A reading stands over the
     /// atoms and is left as it is, and so is the proof of a term, which its
     /// writer moves itself.
+    ///
+    /// # Cost
+    ///
+    /// One call of `map` for each term the certificates hold, with a stack
+    /// linear in the depth of the evidence.
     pub fn map_bound_terms<E>(
         &mut self,
         map: &mut impl FnMut(TermId) -> Result<TermId, E>,
@@ -124,6 +129,11 @@ impl Evidence {
 
     /// Each term the evidence holds, in the order [`Evidence::map_terms`]
     /// meets them.
+    ///
+    /// # Cost
+    ///
+    /// One copy of the evidence, then one [`Evidence::map_terms`] over the
+    /// copy: linear in the size of the evidence.
     pub fn terms(&self) -> Vec<TermId> {
         let mut found = Vec::new();
         let mut copy = self.clone();

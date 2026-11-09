@@ -1457,7 +1457,7 @@ impl Checking {
     ///
     /// Builds a kernel with [`Kernel::resume`], linear in the globals of the
     /// signature. Then one [`check_unreached`], one
-    /// [`crate::level::check_levels`] over the levels of the whole program, and
+    /// [`check_levels_of`] over the levels of the whole program, and
     /// a sort of the refusals by the place of each global in `globals`, a scan
     /// for each key: the refusals times their logarithm times `globals`.
     ///

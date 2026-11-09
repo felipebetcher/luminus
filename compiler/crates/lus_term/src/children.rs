@@ -573,8 +573,7 @@ fn telescope_children<S: Terms + ?Sized>(
 ///
 /// # Called by
 ///
-/// `lus_kernel::ending`, `lus_kernel::typing::check_global`,
-/// `lus_core::check::ends`.
+/// `lus_kernel::typing::check_global`.
 pub fn result_leaves<S: Terms + ?Sized>(store: &S, body: TermId) -> Vec<TermId> {
     let start = match store.term(body) {
         Some(Term::Lam(_, inner)) => inner,
@@ -620,9 +619,9 @@ pub fn result_leaves<S: Terms + ?Sized>(store: &S, body: TermId) -> Vec<TermId> 
 /// body projects one field of the bound name and uses it no other way.
 /// `None` for any other term.
 ///
-/// # Called by
+/// # Cost
 ///
-/// `lus_kernel::ending`, `lus_kernel::typing`, `lus_core::check::ends`.
+/// Constant time: three reads of the store, through [`projected_let`].
 pub fn projected_call<S: Terms + ?Sized>(store: &S, term: TermId) -> Option<(TermId, u32)> {
     let Term::Let(id) = store.term(term)? else {
         return None;
@@ -631,6 +630,10 @@ pub fn projected_call<S: Terms + ?Sized>(store: &S, term: TermId) -> Option<(Ter
 }
 
 /// The same for the data of a `let`.
+///
+/// # Cost
+///
+/// Constant time: three reads of the store.
 pub fn projected_let<S: Terms + ?Sized>(
     store: &S,
     data: &crate::term::LetData,

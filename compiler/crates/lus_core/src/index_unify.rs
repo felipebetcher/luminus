@@ -157,8 +157,7 @@ pub fn says_nothing<'r>(cx: &Cx<'r>, depth: Lvl, ty: &Value<'r>) -> Result<bool,
 ///
 /// # Called by
 ///
-/// [`ctor_equations`], `crate::check::nosize::results_unify`,
-/// `lus_backend::lower::erase::fits`.
+/// [`ctor_equations`], `crate::check::nosize::results_unify`.
 pub fn index_types<'r>(
     cx: &Cx<'r>,
     (type_con, levels): (TypeConId, crate::value::Levels<'r>),
@@ -280,7 +279,8 @@ pub fn unify_indices<'r>(
 ///
 /// # Mirrors
 ///
-/// `lus_kernel::matching::replay` checks the trace again, step by step
+/// `lus_kernel::matching::replay_ctor`, `lus_kernel::matching::replay_steps`
+/// and `lus_kernel::matching::unify` check the trace again, step by step
 /// (`lang.md` 2.6).
 ///
 /// # Called by
@@ -457,8 +457,7 @@ fn same_type<'r>(
 ///
 /// # Called by
 ///
-/// `crate::check::nosize`, `lus_elab::matching::traces_of`, the places that
-/// build a `match` of their own.
+/// [`traces_at`].
 pub fn unify_ctor_at<'r>(
     cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
@@ -502,7 +501,9 @@ pub fn unify_ctor_at<'r>(
 ///
 /// # Called by
 ///
-/// The places of `lus_elab` that build a `match` no pattern wrote.
+/// `lus_elab::holes::Decide::constructor_step`,
+/// `lus_elab::holes::Decide::split_stuck`, `lus_elab::holes::OpenTag::split`,
+/// each building a match no pattern wrote.
 pub fn traces_at<'r>(
     cx: &mut Cx<'r>,
     depth: Lvl,
@@ -567,9 +568,13 @@ fn traces_without_defs<'r>(
 /// One unification for each pair of constructors: quadratic in their
 /// number, once for the declaration.
 ///
+/// # Mirrors
+///
+/// `lus_kernel::size::check_tags` checks the table again (`lang.md` 3.3).
+///
 /// # Called by
 ///
-/// `lus_elab::inductive`, after the constructors are added.
+/// `lus_elab::inductive::type_body`, after the constructors are added.
 pub fn pair_traces<'r>(
     cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
@@ -1083,7 +1088,6 @@ pub(crate) struct Applied<'r> {
 ///
 /// # Called by
 ///
-/// `crate::class::Walk::may_unify`, `crate::class::Walk::equal`,
 /// `crate::check::nosize::Matcher::pattern`.
 pub(crate) fn as_constructor<'r>(cx: &Cx<'r>, value: &Value<'r>) -> Option<Applied<'r>> {
     match value {
@@ -1172,8 +1176,7 @@ impl Occurs {
 ///
 /// # Called by
 ///
-/// [`unify_indices_at`], `crate::class::Walk::may_unify`,
-/// `crate::check::nosize::Matcher::mentions_an_unknown`.
+/// [`unify_indices_at`], `crate::check::nosize::Matcher::mentions_an_unknown`.
 pub(crate) fn occurs<'r>(
     cx: &Cx<'r>,
     level: Lvl,

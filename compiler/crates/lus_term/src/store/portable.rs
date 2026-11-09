@@ -779,6 +779,10 @@ impl<'a> Export<'a> {
     /// such export hashed with no local thing in it is taken from there and
     /// not walked, and each node this one hashes with none goes there;
     /// `local` says which things outside count by this export alone.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: it sets three fields.
     pub fn hashes_only(
         mut self,
         memo: &'a std::cell::RefCell<NodeHashes>,

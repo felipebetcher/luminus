@@ -139,6 +139,10 @@ pub struct Told {
 
 impl Alias {
     /// What the optimizer may be told of the binder.
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
     pub fn told(&self) -> Told {
         let Some(faithful) = &self.faithful else {
             return Told::default();
@@ -298,6 +302,10 @@ impl CheckInfo {
     }
 
     /// The certificates of the global `id`, none past the end of the list.
+    ///
+    /// # Cost
+    ///
+    /// One copy of the certificates of `id`, linear in their size.
     pub fn of_global(&self, id: GlobalId) -> Certificates {
         self.certificates
             .get(id.index() as usize)
@@ -307,6 +315,10 @@ impl CheckInfo {
 
     /// What the optimizer may be told of each binder of the function `id`,
     /// in order; nothing when the table says nothing of it.
+    ///
+    /// # Cost
+    ///
+    /// One [`Alias::told`] for each binder of `id`.
     pub fn told(&self, id: GlobalId) -> Vec<Told> {
         self.certificates
             .get(id.index() as usize)
@@ -315,6 +327,11 @@ impl CheckInfo {
     }
 
     /// The certificates of the global `id`, the list grown to reach it.
+    ///
+    /// # Cost
+    ///
+    /// Constant time, but growing the list to reach `id` writes one empty entry
+    /// for each global past its end.
     pub fn of_global_mut(&mut self, id: GlobalId) -> &mut Certificates {
         let at = id.index() as usize;
         if self.certificates.len() <= at {
@@ -326,6 +343,10 @@ impl CheckInfo {
 
     /// The certificates of the local function or loop `id`, none past the
     /// end of the list.
+    ///
+    /// # Cost
+    ///
+    /// One copy of the certificates of `id`, linear in their size.
     pub fn of_fix(&self, id: FixId) -> FixCertificates {
         self.fix_certificates
             .get(id.index() as usize)
@@ -335,6 +356,11 @@ impl CheckInfo {
 
     /// The certificates of the local function or loop `id`, the list grown
     /// to reach it.
+    ///
+    /// # Cost
+    ///
+    /// Constant time, but growing the list to reach `id` writes one empty entry
+    /// for each local function past its end.
     pub fn of_fix_mut(&mut self, id: FixId) -> &mut FixCertificates {
         let at = id.index() as usize;
         if self.fix_certificates.len() <= at {

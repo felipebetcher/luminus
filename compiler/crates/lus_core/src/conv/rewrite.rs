@@ -22,10 +22,6 @@ use lus_term::term::Term;
 ///
 /// One force of the value, and for each rule at its head one walk of the
 /// pattern against it; one evaluation of the right side that matched.
-///
-/// # Mirrors
-///
-/// `lus_kernel::rewrite::read_by_rule` reads the same, from `lang.md` 1.5.
 pub fn read_by_rule<'r>(
     cx: &mut crate::eval::Cx<'r>,
     levels: &mut crate::level::LevelGraph,

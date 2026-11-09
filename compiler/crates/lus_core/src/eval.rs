@@ -1722,6 +1722,10 @@ impl<'r> Cx<'r> {
 
     /// Counts one call against the work allowed, and is `TooDeep` when none
     /// is left.
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
     pub(crate) fn spend(&self) -> Result<(), CoreError> {
         match self.work.get() {
             None => Ok(()),
@@ -3058,6 +3062,11 @@ pub fn levels_env<'r>(cx: &Cx<'r>, id: GlobalId, levels: Levels<'r>) -> Env<'r> 
 /// This is what the order of its binders asks for: the body stands under the
 /// binders and then the function itself, and no closure can extend
 /// an environment with the arguments and then one value more.
+///
+/// # Cost
+///
+/// Constant time: one lookup of the function and one lazy cell, which runs
+/// nothing until it is forced.
 pub(crate) fn fix_value<'r>(
     cx: &Cx<'r>,
     id: FixId,
@@ -3425,7 +3434,7 @@ impl<'r> Cells<'r> {
 /// # Called by
 ///
 /// [`builtin_call`], `lus_elab::memory::runs_apart`,
-/// `crate::check::atomic::Follow::admitted`, `lus_decide::proof::computed`.
+/// `lus_decide::proof::computed`.
 pub fn cells_of<'r>(
     cx: &Cx<'r>,
     value: &Value<'r>,
@@ -3843,8 +3852,7 @@ fn call_gives_a_new_value<'r>(
 /// # Called by
 ///
 /// `lus_elab::hoist::calls_an_action`, `lus_elab::hoist::runs_as_code`,
-/// `crate::check::action::Scan::call`, `crate::check::closed::Walk::app`,
-/// `crate::check::order::Walk::call`.
+/// `crate::check::action::Scan::call`, `crate::check::closed::Walk::app`.
 pub fn callee_global<'r>(
     cx: &Cx<'r>,
     callee: Value<'r>,
@@ -3941,10 +3949,6 @@ fn code_given_by<'r, T>(
 ///
 /// That of [`code_given`] before it reads an argument: one read of the
 /// declared type of `id` the first time the run asks, and a lookup after.
-///
-/// # Called by
-///
-/// `crate::check::action::may_be_no_term_at`.
 pub fn may_be_given_code<'r>(cx: &Cx<'r>, id: GlobalId, depth: u32) -> Result<bool, CoreError> {
     Ok(code_flags(cx, id, depth)?.is_some_and(|flags| flags.contains(&true)))
 }
@@ -4036,10 +4040,6 @@ pub enum Code {
 /// every code address it holds is closed and no action, open where one is a
 /// function value that is not known, and an action where one is an action
 /// (`lang.md` 1.3).
-///
-/// # Called by
-///
-/// `crate::check::usage::Walk::app`.
 pub fn code_of<'r>(cx: &Cx<'r>, value: &Value<'r>) -> Result<Code, CoreError> {
     code_in(cx, value, 0)
 }
@@ -4064,10 +4064,6 @@ pub fn code_of<'r>(cx: &Cx<'r>, value: &Value<'r>) -> Result<Code, CoreError> {
 ///
 /// `lus_kernel::action::hides_action` checks this again: what a key is
 /// given holds no action its type does not show (`lang.md` 2.15).
-///
-/// # Called by
-///
-/// `crate::check::usage::Walk::app`.
 pub fn hides_action<'r>(cx: &Cx<'r>, value: &Value<'r>, ty: &Value<'r>) -> Result<bool, CoreError> {
     hides_action_in(cx, value, Some(ty), 0)
 }
@@ -6202,8 +6198,7 @@ pub fn project<'r>(
 /// # Called by
 ///
 /// [`project`], [`eval_at`], [`apply_spine`],
-/// `crate::check::typing::field_under`,
-/// `crate::check::usage::Walk::path_class`.
+/// `crate::check::typing::field_under`.
 pub fn project_at<'r>(
     cx: &Cx<'r>,
     value: Value<'r>,
@@ -7290,7 +7285,7 @@ impl OpenBinder<'_> {
 ///
 /// [`crate::walk::Walk::parameters`],
 /// [`crate::check::typing::callee_binders_at`],
-/// `crate::check::usage::check_declared`, `crate::check::closed::Walk::visit`.
+/// `crate::check::closed::Walk::visit`.
 pub fn open_telescope<'r>(
     cx: &Cx<'r>,
     closure: &Closure<'r>,

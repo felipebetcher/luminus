@@ -352,7 +352,7 @@ impl<'a, 'r, R: Rules<'r>> Walk<'a, 'r, R> {
     ///
     /// # Called by
     ///
-    /// `crate::depth::Mentions::fact`, `crate::check::chosen::Holds::fact`.
+    /// `crate::depth::Mentions::fact`.
     pub(crate) fn class_of_whole(
         &mut self,
         ty: &Value<'r>,
@@ -401,8 +401,7 @@ impl<'a, 'r, R: Rules<'r>> Walk<'a, 'r, R> {
     /// # Called by
     ///
     /// `crate::depth::Depth::function`, `crate::objective::Judge::declared`,
-    /// `crate::check::nosize::is_runtime`,
-    /// `crate::check::chosen::Holds::function`, [`Walk::class_of_whole`].
+    /// `crate::check::nosize::is_runtime`, [`Walk::class_of_whole`].
     pub(crate) fn class(&self, ty: &Value<'r>) -> Result<Class4, CoreError> {
         let outer = self.outer.depth();
         let lookup = |level: Lvl| match level.0.checked_sub(outer) {
@@ -515,8 +514,7 @@ impl<'a, 'r, R: Rules<'r>> Walk<'a, 'r, R> {
     /// # Called by
     ///
     /// [`crate::depth::reaches`], [`crate::depth::no_mask`],
-    /// [`crate::objective::objective`], [`crate::check::nosize::no_size_at`],
-    /// `crate::check::chosen::holds_chosen`.
+    /// [`crate::objective::objective`], [`crate::check::nosize::no_size_at`].
     pub(crate) fn judge(&mut self, ty: Value<'r>, rec: u32) -> Result<R::Answer, CoreError> {
         if rec >= MAX_DEPTH {
             return Err(CoreError::TooDeep);

@@ -90,7 +90,7 @@ use lus_term::term::{FixKind, PiClass, Range, Term, Written};
 ///
 /// # Called by
 ///
-/// `lus_elab::passes::one_group`, `lus_elab::top::actions_of`.
+/// `lus_elab::passes::passes_of`, `lus_elab::top::actions_of`.
 pub fn fill_actions<'r>(
     cx: &mut Cx<'r>,
     info: &mut CheckInfo,
@@ -166,7 +166,6 @@ pub fn fill_actions<'r>(
 ///
 /// # Called by
 ///
-/// `crate::check::usage::Walk::app`, `crate::check::usage::Walk::lam`,
 /// `lus_elab::function::open_signature_of`.
 pub fn called_through<'r>(
     cx: &Cx<'r>,
@@ -342,6 +341,11 @@ pub fn callee_acts<'r>(
 
 /// The type of a path, a variable or a field of one, when the environment
 /// knows the type of the variable and the types carry every field.
+///
+/// # Cost
+///
+/// For each field of the path, one [`field_type_at`] and one [`project_at`]:
+/// linear in the length of the path times the size of the records on it.
 pub(crate) fn path_type<'r>(
     cx: &Cx<'r>,
     env: &Env<'r>,
@@ -509,7 +513,7 @@ pub fn runs_an_action<'r>(
 ///
 /// # Called by
 ///
-/// [`runs_an_action`], [`crate::check::order::check_global`].
+/// [`runs_an_action`], `crate::check::held::Walk::term`.
 pub(crate) fn erased_part<'r>(cx: &Cx<'r>, node: Term, at: usize) -> Result<bool, CoreError> {
     let store = cx.store();
     match node {
@@ -587,6 +591,12 @@ fn erased_arguments<'r>(cx: &Cx<'r>, id: GlobalId) -> Result<Vec<bool>, CoreErro
 /// program, at class `linear` or `free`, read as [`erased_arguments`] reads
 /// it: a binder whose type is a bare `T: Type` counts as `linear`. A key is
 /// not, since a key is erased at the call (`lang.md` 2.15).
+///
+/// # Cost
+///
+/// One [`eval_at`] of the type of `id`, one step of its reading, and for each
+/// binder one class of its type where none is written: linear in the binders,
+/// times what a class costs.
 ///
 /// # Called by
 ///
@@ -724,7 +734,7 @@ fn loop_acts_by_type<'r>(
 ///
 /// # Called by
 ///
-/// [`runs_an_action`], [`crate::check::order::check_global`].
+/// [`runs_an_action`], `crate::check::held::Walk::term`.
 pub(crate) fn running_parts_under(
     store: &TermStore,
     signature: &Signature,
@@ -771,6 +781,12 @@ pub(crate) fn running_parts_under(
 /// a binding, and a field of a branch whose scrutinee is a path of a known
 /// type. The function a `Fix` is gets its own function type. Any other
 /// binder, a hypothesis of a branch among them, has none.
+///
+/// # Cost
+///
+/// Constant time for most nodes. A lambda or a `Fix` types its telescope once,
+/// linear in its binders; a binding evaluates its type once; a branch types its
+/// fields once, through the type of its scrutinee.
 pub(crate) fn typed_under<'r>(
     cx: &Cx<'r>,
     env: &Env<'r>,
@@ -908,8 +924,7 @@ fn fresh_under<'r>(region: &'r Region, env: &Env<'r>, count: u32) -> Env<'r> {
 ///
 /// # Called by
 ///
-/// [`crate::check::typing::push_let`], `crate::check::usage::Walk::binding`,
-/// `crate::check::closed::Walk::visit`.
+/// [`crate::check::typing::push_let`], `crate::check::closed::Walk::visit`.
 pub fn binds_a_new_value<'r>(
     cx: &Cx<'r>,
     locals: &Locals<'r>,
@@ -982,19 +997,15 @@ pub fn call_in_erased<'r>(
 }
 
 /// [`call_in_erased`], with the parts `quiet` says yes of left unwalked: a
-/// part the caller knows holds no node where [`may_be_no_term_at`] says yes.
+/// part the caller knows holds no call that is no term.
 ///
 /// # Cost
 ///
 /// That of [`call_in_erased`] over the parts walked, and one question to
-/// `quiet` at each part met. `crate::check::usage::Walk::position_at` asks it
-/// for each erased position that may hold such a call, so a term that holds
-/// erased positions nested in one another is walked once for each, but only
-/// down to the parts that may hold one.
-///
-/// # Called by
-///
-/// `crate::check::usage::Walk::position_at`.
+/// `quiet` at each part met. A caller that asks it for each erased position
+/// that may hold such a call walks a term that holds erased positions nested
+/// in one another once for each, but only down to the parts that may hold
+/// one.
 pub(crate) fn call_in_erased_past<'r>(
     cx: &Cx<'r>,
     locals: &Locals<'r>,
@@ -1021,8 +1032,8 @@ struct Scan<'a, 'r> {
     inner: u32,
     /// What every binder in scope stands for.
     env: Env<'r>,
-    /// Whether a term is known to hold no node where [`may_be_no_term_at`]
-    /// says yes, so nothing in it is found.
+    /// Whether a term is known to hold no call that is no term, so nothing in
+    /// it is found.
     quiet: &'a dyn Fn(TermId) -> bool,
 }
 

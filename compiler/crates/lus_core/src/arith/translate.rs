@@ -128,6 +128,10 @@ impl<'r> Translated<'r> {
     ///
     /// An atom of type `Integer` is read as more than its own unknown, so its
     /// number is not the number of that unknown.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: one or two reads of `values` and at most one sum.
     pub fn value_of(&self, at: usize, values: &[Rational]) -> Option<Rational> {
         let own = values.get(at)?;
         match self.kinds.get(at)? {
@@ -143,6 +147,10 @@ impl<'r> Translated<'r> {
     /// The hypotheses of the numbers `kept`, as [`Translated::refutation`]
     /// gives them: one of the first `held.len()` is that one of `held`, and
     /// one past those the reading was given is one it made.
+    ///
+    /// # Cost
+    ///
+    /// One lookup for each number of `kept`: linear in `kept`.
     pub fn held(&self, kept: &[u32], held: &[(TermId, Value<'r>)]) -> Vec<(TermId, Value<'r>)> {
         kept.iter()
             .filter_map(|at| {

@@ -10,10 +10,10 @@
 //!
 //! These are the constraints of Bezem and Coquand (TCS 2022) with one
 //! premise each, where the least model is the longest path and a loop is a
-//! cycle that takes a step. [`LevelGraph::check`] and
-//! [`LevelGraph::read_through`] are its two readings: whether a model
-//! exists, and what the constraints say of some levels once the others are
-//! read through.
+//! cycle that takes a step. Whether a model exists is the kernel's check
+//! (`lus_kernel::level::check_global`); [`LevelGraph::read_through`] reads
+//! what the constraints say of some levels once the others are read
+//! through.
 //!
 //! Nothing here recurses on the Rust stack and nothing here reads a hash map,
 //! so a program with a long chain of levels is checked without a deep stack
@@ -122,8 +122,8 @@ pub struct Since {
 /// The constraints between the universe levels of one program.
 ///
 /// Levels are made by [`LevelGraph::fresh`], constraints by the `add_*`
-/// functions, and [`LevelGraph::check`] answers whether the program is
-/// accepted.
+/// functions, and the kernel's check of levels answers whether the program
+/// is accepted.
 ///
 /// # Invariants
 ///
@@ -1175,7 +1175,7 @@ impl LevelGraph {
     /// class, as a union-find keeps one level for each class of equal
     /// levels: a path that reaches a class that stays ends at that level.
     /// The steps inside a cycle are not counted: a cycle that takes a step
-    /// is what [`LevelGraph::check`] refuses. A path starts at the lowest
+    /// is what the kernel's check of levels refuses. A path starts at the lowest
     /// level where nothing else is below a level read through.
     ///
     /// # Cost

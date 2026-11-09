@@ -84,10 +84,8 @@ pub fn is_erased<S: Terms>(
 ///
 /// # Cost
 ///
-/// One [`whnf`] of `ty` and one [`constructors`], then [`may_unify`] for each
-/// pair of constructors until one pair unifies. A type that needs no tag costs
-/// every pair: for `c` constructors, `c(c - 1) / 2` unifications, each of the
-/// cost given at [`may_unify`].
+/// One [`whnf`] of `ty`, one [`constructors`], and one read of the tag the
+/// declaration's table says, which the kernel checked with the type former.
 ///
 /// # Mirrors
 ///
@@ -215,7 +213,8 @@ pub(crate) fn check_tags<S: Terms>(
 ///
 /// # Called by
 ///
-/// [`unified`], [`ctor_types`], [`built`], `crate::cells::named_at`.
+/// [`ctor_types`], [`built`], [`fields_of`], [`check_tags`],
+/// `crate::cells::named_at`.
 pub(crate) fn ctor_fields<S: Terms>(
     kernel: &Kernel<'_, S>,
     ctor: CtorId,
@@ -774,6 +773,13 @@ type Fields = (usize, Vec<Value>, Vec<Value>);
 /// the fields before it, and the place of its constructor. Of a type of
 /// `several` constructors, the value must be one; of a record, each field
 /// is its projection.
+///
+/// # Cost
+///
+/// One `whnf` of `value` for a type of several constructors. Then, for each
+/// field, one evaluation of its type under the fields before it, and one
+/// projection where the value is a record: linear in the fields, times what
+/// evaluating each type costs.
 pub(crate) fn fields_of<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     ty: &Value,
@@ -1051,8 +1057,7 @@ impl Reps {
 ///
 /// # Called by
 ///
-/// [`layout_value`], [`rep_value`], [`crate::layouts`],
-/// `crate::arith::Translation::size`.
+/// [`layout_value`], [`rep_value`], [`crate::layouts`].
 pub fn closed_laid<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     ty: &Value,
@@ -1392,7 +1397,7 @@ fn types_at<S: Terms>(
 ///
 /// # Called by
 ///
-/// `crate::marks::Walk::count_match`, `lus_backend::lower::judge`.
+/// `crate::marks::Walk::count_match`.
 pub fn built_alone<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -1462,10 +1467,9 @@ struct Decided {
 ///
 /// # Cost
 ///
-/// One [`meeting`] for each pair of constructors, every pair, so quadratic in
-/// the constructors, then one [`built`] for each constructor. `depth` is above
-/// every variable of a context the parameters name, for the conversions the
-/// unification asks.
+/// One read of the tag the declaration's table says, then one [`built`] for
+/// each constructor: linear in the constructors, beside what [`built`]
+/// costs.
 ///
 /// # Mirrors
 ///
@@ -1587,7 +1591,7 @@ fn former_at_head<S: Terms>(kernel: &Kernel<'_, S>, ty: &Value) -> bool {
 ///
 /// # Called by
 ///
-/// [`meeting`], [`built`].
+/// [`built`], `crate::size::names_only_whnf`.
 fn names_only<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     value: &Value,

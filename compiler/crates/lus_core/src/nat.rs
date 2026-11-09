@@ -111,7 +111,7 @@ pub fn pow2(w: &BigUint) -> Option<BigUint> {
 /// # Called by
 ///
 /// [`crate::eval::match_value`], `crate::strict::Run::branch`,
-/// `lus_elab::literal::typed`, `lus_elab::matching::same_constructor`.
+/// `lus_elab::literal::typed`.
 pub fn pred(a: &BigUint) -> Option<BigUint> {
     if *a == BigUint::ZERO {
         None

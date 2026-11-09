@@ -78,11 +78,6 @@ use crate::{Kernel, Refusal, Why, action, statics};
 /// Sets `kernel.global` to `id`. Never writes the store or the table of kinds:
 /// it reads `kernel.info` as the earlier checks left it.
 ///
-/// # Mirrors
-///
-/// `lus_core::check::usage::check_global`, the uses of every binder against
-/// the class it is held at, `lang.md` 1.1 to 1.3, 2.5 and 2.10.
-///
 /// # Called by
 ///
 /// [`crate::check_rest`].
@@ -114,11 +109,6 @@ impl Count {
     ///
     /// Constant time.
     ///
-    /// # Mirrors
-    ///
-    /// `lus_core::check::count::Count::add`, the sum of two uses one after
-    /// the other, `lang.md` 1.1.
-    ///
     /// # Called by
     ///
     /// [`Uses::add`].
@@ -137,12 +127,6 @@ impl Count {
     ///
     /// Constant time.
     ///
-    /// # Mirrors
-    ///
-    /// `lus_core::check::count::Count::times`, the product of `lang.md` 1.1.
-    /// The core has a count for a path that never returns; the kernel keeps
-    /// those paths in a second set of counts instead.
-    ///
     /// # Called by
     ///
     /// [`Uses::times`], [`Count::at`].
@@ -160,12 +144,6 @@ impl Count {
     /// # Cost
     ///
     /// Constant time.
-    ///
-    /// # Mirrors
-    ///
-    /// `lus_core::check::count::Count::fits`, whether a binder takes the
-    /// count, `lang.md` 1.1. The core also has the limit of at most one and the
-    /// count of a path that never returns.
     ///
     /// # Called by
     ///
@@ -204,12 +182,6 @@ impl Limit {
     ///
     /// Constant time.
     ///
-    /// # Mirrors
-    ///
-    /// `lus_core::check::count::Limit::from`, the limit of a binder of a
-    /// class, `lang.md` 1.1. The core has a fourth limit, at most one, which
-    /// the kernel does not have.
-    ///
     /// # Called by
     ///
     /// [`Walk::count_term`], [`Walk::check_binders`].
@@ -242,13 +214,6 @@ impl Limit {
 /// # Cost
 ///
 /// Constant time.
-///
-/// # Mirrors
-///
-/// `lus_core::check::count::class_times`, the product of two positions,
-/// `lang.md` 1.1 and 2.4. The two disagree on a position held at the class of
-/// many uses inside one that is tracked: this gives the erased class, the core
-/// the class of many uses.
 ///
 /// # Called by
 ///

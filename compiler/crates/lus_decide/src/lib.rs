@@ -4,7 +4,7 @@
 //! certificates they hand back.
 //!
 //! Nothing here is trusted. The certificate a search finds is checked by
-//! `lus_core::arith::certificate`, and a proof term it builds has the type of
+//! `lus_kernel::certificate::check`, and a proof term it builds has the type of
 //! its goal, which the checker reads. This crate depends on `lus_core` and on
 //! nothing else of the workspace.
 

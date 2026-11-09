@@ -461,7 +461,7 @@ pub fn convert_in<'r>(
 /// # Called by
 ///
 /// [`convert`], [`crate::walk::Walk::same`],
-/// `lus_elab::matching::same_type`, `lus_elab::matching::fits_its_binders`.
+/// `lus_elab::matching::fits_its_binders`.
 pub fn convert_at<'r>(
     cx: &mut Cx<'r>,
     levels: &mut LevelGraph,

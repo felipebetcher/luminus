@@ -2252,7 +2252,7 @@ fn declare_signature<'r>(ctx: &mut Ctx<'_, 'r>, pi: TermId) -> Elab<'r, ()> {
 /// arguments. The step arguments are read again at every `self` in the body,
 /// so a body with `k` turns pays this `k` times. Whether a key or a `Type`
 /// binder is passed on unchanged is the rule of the cycle's
-/// (`lus_core::check::expansion`, LUS6004), not this call's.
+/// (`lus_kernel::expansion::check_expansion`, LUS6004), not this call's.
 ///
 /// # Called by
 ///
@@ -2890,6 +2890,11 @@ fn first_value_of<'r>(
 /// The decrease the `below` at the level `below` asks for the measure `y`:
 /// the type of its proof, `less(y, x)` with `x` the measure where the fuel
 /// was opened.
+///
+/// # Cost
+///
+/// A scan of the locals of the scope for `below`, one [`Ctx::force`] of its
+/// type and one evaluation of the type of its proof: linear in the locals.
 pub(crate) fn decrease_at<'r>(
     ctx: &mut Ctx<'_, 'r>,
     below: Lvl,
@@ -2923,6 +2928,12 @@ pub(crate) fn decrease_at<'r>(
 /// the level `below`: `below(y, p)`, with `y` the callee's measure at the
 /// arguments, read off `wanted`, the type of the callee's fuel there, and `p`
 /// a hole of the decrease (`lang.md` 2.14).
+///
+/// # Cost
+///
+/// One [`Ctx::force`] of `wanted`, one quote of the measure, one
+/// [`decrease_at`] and one hole asked for the decrease, then three terms added
+/// to the store.
 pub(crate) fn fuel_for<'r>(
     ctx: &mut Ctx<'_, 'r>,
     below: Lvl,

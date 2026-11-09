@@ -32,6 +32,10 @@ impl Bits {
     }
 
     /// True when the set holds `bit`.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: one division and one read of a word.
     pub fn contains(&self, bit: u32) -> bool {
         let (word, shift) = (bit / 64, bit % 64);
         let at = match word {
@@ -47,6 +51,11 @@ impl Bits {
     }
 
     /// Adds `bit` to the set.
+    ///
+    /// # Cost
+    ///
+    /// Constant time for a bit below 64. Above, the words past the first are
+    /// copied into a vector and back, linear in the highest word set.
     pub fn insert(&mut self, bit: u32) {
         let (word, shift) = (bit / 64, bit % 64);
         if word == 0 {
