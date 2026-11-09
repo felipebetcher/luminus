@@ -1402,15 +1402,16 @@ fn a_variable_solved_by_one_index_tells_two_constructors_apart_at_the_next() {
     assert_eq!(open_class(&cx, &[nat, nat], ty), Class4::Tracked);
 }
 
-/// `f(y)` against `successor(x)` fits no rule of 2.6, so the unification stops
-/// there and the two may unify: the index after it is not read.
+/// `f(y)` against `successor(x)` fits no rule of 2.6, and unification goes on
+/// past it: the index after it differs, so the two are apart (`lang.md` 2.6,
+/// 3.3).
 #[test]
-fn an_equation_no_rule_fits_stops_before_an_index_that_differs() {
+fn an_equation_no_rule_fits_does_not_hide_an_index_that_differs() {
     let mut t = Tokens::new();
     let (ty, nat) = pair(&mut t, true);
     let region = Region::new();
     let cx = t.b.take_cx(&region);
-    assert_eq!(open_class(&cx, &[nat, nat], ty), Class4::One);
+    assert_eq!(open_class(&cx, &[nat, nat], ty), Class4::Tracked);
 }
 
 #[test]

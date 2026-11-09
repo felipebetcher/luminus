@@ -465,11 +465,12 @@ fn an_equation_left_open_counts_as_may_unify() {
 }
 
 #[test]
-fn the_parameters_of_the_application_are_what_the_fields_are_read_under() {
+fn the_tag_is_the_declarations_whatever_the_parameters_of_the_application() {
     let region = Region::new();
     // `NaturalLessOrEqual(zero, n)`: `view_less_or_equal_is_reflexive` gives `NaturalLessOrEqual(zero, zero)` and `le_step` gives
-    // `NaturalLessOrEqual(zero, successor(k))`, and `zero` is not a `successor`, so nothing tells them
-    // apart at runtime. With an unknown `m` the two may be the same type.
+    // `NaturalLessOrEqual(zero, successor(k))`. With the parameters as variables the two may meet,
+    // so the type needs a tag at every instance, `NaturalLessOrEqual(zero, n)` too: the tag is
+    // decided once, at the declaration (`lang.md` 3.3).
     let mut p = Prelude::new(false);
     let (id, le_refl, le_step) = le(&mut p);
     let former = p.b.type_con(id);
@@ -483,7 +484,9 @@ fn the_parameters_of_the_application_are_what_the_fields_are_read_under() {
     let answer = judge(&mut cx, &mut levels, 2, &at(&values, 0));
     let found = two_ctors(why(&answer));
     assert_eq!((found.first, found.second), (le_refl, le_step));
-    assert!(judge(&mut cx, &mut levels, 2, &at(&values, 1)).is_yes());
+    let answer = judge(&mut cx, &mut levels, 2, &at(&values, 1));
+    let found = two_ctors(why(&answer));
+    assert_eq!((found.first, found.second), (le_refl, le_step));
 }
 
 #[test]

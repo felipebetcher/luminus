@@ -1837,10 +1837,11 @@ fn an_option_of_an_address_is_one_word_whatever_it_points_to() {
 }
 
 #[test]
-fn a_tag_that_a_variable_decides_leaves_the_type_stuck() {
+fn a_tag_is_decided_at_the_declaration_for_every_instance() {
     // `Two = type (n: Natural, k: Natural) { A(x: u64): Self(n, n), B(y: u64):
-    // Self(n, 0) }`, with `k` an index: the result types meet at `n`
-    // against `ghost`, which a value of `n` decides either way.
+    // Self(n, 0) }`, with `k` an index: with the parameters as variables the
+    // result types meet where `n` is `0`, so the type has a tag at every `n`
+    // (`lang.md` 3.3).
     let mut m = Machine::new();
     let nat = m.fx.nat_ty();
     let n = m.fx.erased("n", nat);
@@ -1855,29 +1856,20 @@ fn a_tag_that_a_variable_decides_leaves_the_type_stuck() {
     let y = m.fx.many("y", word);
     let zero = m.fx.lit(0);
     let _ = m.fx.b.declare_ctor(two, "B", &[y], &[zero]);
-    // Under `n: Natural`, `Two(n, n)` has no layout, in conversion or under the
-    // local.
     let nat = m.fx.nat_ty();
     let scope = [nat];
     let n = m.fx.var(0);
     let open = m.fx.type_app(two, &[n, n]);
-    assert!(m.closed_under(&scope, open).is_none());
-    assert_eq!(m.laid_under(&scope, open), None);
-    // At `n = 0` the two meet and take a tag; at `n = 1` they clash.
-    let zero = m.fx.lit(0);
-    let at_zero = m.fx.type_app(two, &[zero, zero]);
-    assert_eq!(
-        m.closed_under(&[], at_zero).as_ref().map(numbers),
-        Some((16, 8))
-    );
-    assert_eq!(m.laid(at_zero), Some((16, 8)));
-    let one = m.fx.lit(1);
-    let at_one = m.fx.type_app(two, &[one, one]);
-    assert_eq!(
-        m.closed_under(&[], at_one).as_ref().map(numbers),
-        Some((8, 8))
-    );
-    assert_eq!(m.laid(at_one), Some((8, 8)));
+    assert_eq!(m.laid_under(&scope, open), Some((16, 8)));
+    for value in [0, 1] {
+        let at = m.fx.lit(value);
+        let closed = m.fx.type_app(two, &[at, at]);
+        assert_eq!(
+            m.closed_under(&[], closed).as_ref().map(numbers),
+            Some((16, 8))
+        );
+        assert_eq!(m.laid(closed), Some((16, 8)));
+    }
 }
 
 #[test]

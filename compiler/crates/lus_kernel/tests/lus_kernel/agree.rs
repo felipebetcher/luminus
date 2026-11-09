@@ -715,6 +715,10 @@ fn matching(findings: &mut Findings) {
         let tail = p.b.var(0);
         let refined =
             p.b.match_on(scrutinee, vect.type_con, motive, &[(vect.vcons, tail)]);
+        let v_here = crate::fixture::shift(&mut p.b, v_ty, 1);
+        let only_cons = crate::fixture::traced(&mut p.b, only_cons, v_here);
+        let with_nil = crate::fixture::traced(&mut p.b, with_nil, v_here);
+        let refined = crate::fixture::traced(&mut p.b, refined, v_here);
         let region = Region::new();
         let mut run = Run::of(&region, p);
         run.bind(nat_ty, Mark::Many);

@@ -942,8 +942,8 @@ fn a_branch_on_a_binding_reads_its_value_as_the_constructor() {
 
 /// `f: function (x: Natural) -> Natural`, an axiom, and `U = type U(i: Natural, j: Natural) {
 /// d1(a: Natural): U(f(a), zero); d2(c: Natural): U(succ(c), 1); }`. The first
-/// equation of `d1` against `d2`, `f(a) = successor(c)`, is open, so the clash of
-/// `zero` against `1` after it is not read.
+/// equation of `d1` against `d2`, `f(a) = successor(c)`, is open, and the clash
+/// of `zero` against `1` after it tells the two apart.
 struct Stuck {
     f: GlobalId,
     ty: TypeConId,
@@ -974,7 +974,7 @@ fn stuck(fx: &mut Fx) -> Stuck {
 }
 
 #[test]
-fn two_constructors_whose_first_equation_is_open_may_unify_so_the_type_needs_a_tag() {
+fn two_constructors_apart_at_an_equation_after_an_open_one_need_no_tag() {
     let mut fx = Fx::new();
     let stuck = stuck(&mut fx);
     let zero = fx.ctor(fx.zero);
@@ -983,7 +983,9 @@ fn two_constructors_whose_first_equation_is_open_may_unify_so_the_type_needs_a_t
     let mut kernel = Kernel::new(&fx.b.store, &fx.b.signature, &info);
     let answer = lus_kernel::eval::eval(&mut kernel, &Env::new(), closed)
         .and_then(|ty| lus_kernel::size::untagged(&mut kernel, &ty));
-    assert_eq!(answer, Ok(false));
+    // `f(a) = successor(c)` is open, and `zero = 1` after it clashes
+    // (`lang.md` 2.6, 3.3).
+    assert_eq!(answer, Ok(true));
 }
 
 #[test]

@@ -527,7 +527,8 @@ impl Fm {
                     let same = self.c.b.erased("#same", fact);
                     matched = self.c.b.with_hypotheses(matched, number, &[same]);
                 }
-                matched
+                let ty = self.term(scope, ty);
+                crate::fixture::traced(&mut self.c.b, matched, ty)
             }
             E::Fields(scrutinee, motive, names, body) => {
                 let scrutinee = self.term(scope, scrutinee);
