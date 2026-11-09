@@ -3705,8 +3705,9 @@ public Content = ghost type (T: Type) { public Uninitialized, public Initialized
 A `T` where a `Content(T)` is expected is its `.Initialized`, and so is a constructor
 `.C(...)` of `T` there: `Access(at, .Node(item, next))` reads
 `.Initialized(.Node(item, next))`. The printer shows `v`, never `.Initialized(v)`. `.Uninitialized`
-is a value of `Content(T)` and nothing else: it stands in types and in
-`[.Uninitialized; n]`, never as a value in the program (section 2.11). A content is
+is a value of `Content(T)` and nothing else: it stands in types, in
+`[.Uninitialized; n]` and for a field of a constructor written into a cell
+(below), never as a value in the program (section 2.11). A content is
 **full** when it is `.Initialized(v)` and `v` has no empty cell in it: an array in
 `v` is the list of the contents of its cells (below), and each of them is
 full, at any depth. `Full(content)` of the prelude says so, and the checker
@@ -4088,16 +4089,18 @@ and the fields. The checker does both, where a field or the whole is asked
   a token at that cell, `Access(at.slot.frame.state.pointer, .Initialized(s), T =
   F.State(args))`, names it so. An address grants nothing; the token
   says which type the cell has, and only a move or a view makes one.
-- `Shell(at, content, part, taken)` is what is left of the access to the
+- `Shell(at, content, part, taken, kept)` is what is left of the access to the
   record at `at` when its fields are taken: its erased fields and its
   padding. `content` is the content the record had where it was cut, and
   `taken` the `tracked` fields that came out of the cut whose type is not
   all there is of them (below), in the order of the declaration, each with
   its type: a `List(Piece)` of `memory.lus`, whose `.Piece(T, token)` is
   erased, and `.Nil`, the default, where none came out, as from an empty
-  cell. It is a token of `memory.lus`, of
-  class `tracked`. Only the cut makes one and only the mend takes one, and
-  both are built in.
+  cell. `kept` is `.None`, the default, where `content` states the
+  constructor, and `.Some(n)` where a write started the constructor
+  numbered `n` in its declaration, from 0, in the empty cell (below). It is
+  a token of `memory.lus`, of class `tracked`. Only the cut and the start
+  make one and only the mend takes one, and all three are built in.
 - The cut gives what it gives for each field in the order of the
   declaration, and the shell last, whose `taken` names the tokens it gave
   before it. A token that comes out of a cut is new, as each value a pattern
@@ -4298,8 +4301,33 @@ its constructor, `.Initialized(.C(fields))`, the cell is the record of `.C`:
   class `free`, as every write does: the mend of the fields of `.C`, emptied
   or of class `free` and forgotten. So a field of `.C` that is moved out and
   not put back, or whose access went to a callee, keeps the tag from being
-  written: LUS4006 or LUS4018. Nothing writes the tag alone: a cell whose
-  tag says `.D` and whose fields hold nothing is no content.
+  written: LUS4006 or LUS4018.
+- In that write a field of `.D` may be `.Uninitialized`, at any depth of the
+  constructors written: `mutable p.dereference = .Page(bytes = .Uninitialized);`.
+  The write **starts** `.D` in the cell: it stores the tag of `.D` where the
+  layout keeps one (section 5), and nothing at the niche shape, whose niche
+  is a field, nor for a record. It leaves the cell cut at `.D`: the shell,
+  which **keeps** `.D` beside the content `.Uninitialized`, and an empty
+  access to the cell of each field in the program. Then each field given a
+  value is written in its cell, in the order written, and a field that is
+  itself a constructor with a field `.Uninitialized` is started in its cell
+  the same way. The program fills the empty cells in place, itself or
+  through a callee given the field's access, and the cell is mended where
+  the whole is asked, as a record built in its cell is: at part 1 it gives
+  `.D` of what the cells hold, or `.Uninitialized` where every cell is still
+  empty, and a cell empty beside a full one is no record (LUS4005). A record
+  is started the same way, and keeps no constructor: its one is its type's.
+  A local is bound the same way, `m: Message = .Page(bytes = .Uninitialized);`:
+  it is a cell from the start, empty, the constructor is started in it, and
+  its name reads the whole cell, which is full once its fields are.
+- Only a field with a cell is written there. An erased field and a `tracked`
+  field have none: they are left out, and the mend finds or decides them at
+  the fields as they are then, as for a record built in its cell (LUS4002
+  where one is written). Each field is written by its name. A cell of an
+  array is written whole (LUS4002).
+- A `match` on the address before the mend finds the shell with no
+  `.Initialized` content, so it reads no tag (below): the program knows the
+  constructor there, and reads the fields by their paths.
 - The shell keeps the tag, so a `match` on the address reads it through
   `Shell(p, .Initialized(v))`, at any part, where no access at `p` is in scope.
   The shell is only mentioned, as the access is (section 2.6), and stands
@@ -4373,19 +4401,19 @@ the position holds the value at, and the mark of a binder says which.
 
 A value in hand is a name held in the program, a field in the program of one,
 and the value a call that is no term gave. A call that is a term is in hand too
-where its callee is a global name applied directly, a definition or an
-`external`, that is a function that runs, not a `ghost` or a `tracked` function;
-its result is declared held in the program, at `linear` or `free`; and each argument
+where its callee is in hand or a global name, and the type of the callee is
+a function that runs, not a `ghost` or a `tracked` function: a definition, an
+`external`, a local function, a function value or a field of a key; its
+result is declared held in the program, at `linear` or `free`; and each argument
 for a binder held in the program is a value in hand or of an integer type.
 An argument for a binder held at `ghost` is not looked at: what runs cannot read
 it. A function that runs, given values, gives values, and a field in the
 program of such a call is in hand as a field of a name is. So `length_field_counts_items =
 counted_of(count = n);`, with `counted_of` an `external` or a definition, names
 a value in hand, and `length_field_counts_items.items[i]` reads a full cell. `id(cells)`, with
-`cells: ghost Array(T, n)`, is no value in hand, and neither is a call of a local
-function, of a function value or of a field of a key, a call stuck on a
-variable, nor `absurd` or `cast`, whose results are declared of a class not
-known (rule 6 of 1.3). A tuple or a constructor is in hand where each of
+`cells: ghost Array(T, n)`, is no value in hand, and neither is a call of a
+function held at `ghost`, whose value runs nowhere, nor `absurd` or `cast`,
+whose results are declared of a class not known (rule 6 of 1.3). A tuple or a constructor is in hand where each of
 its fields in the program is a value in hand, of an integer type, or a
 function: a record built of names in hand is in hand, whether a call wrote
 it or computing the call did. A binding is its value, so a name
@@ -5226,6 +5254,26 @@ field is at offset 0 and the two numbers are one. So they are two addresses
 for the checker, and an access at one is never taken for an access at the
 other (section 3.5).
 
+**The record of a field.** `outer` of `memory.lus` goes from the address of a
+field to the address of its record, C's `container_of`:
+
+```
+public external outer: function (F: Type = _, at: Pointer(F), field: ghost Pointer(F), is: Equal(at, field) = _) -> Pointer(F);
+```
+
+`field` is read where nothing runs, and its normal form is the address of a
+field of a record, `node.link.pointer`: a field of a record or of a
+constructor of a variant in a cell, whatever term writes it (LUS2011 where
+it is none). `is` says that `at` is that address, found by 3.2 where it is
+left out. The checker writes the call as a form of its own: its type is a
+`Pointer` of the record, it is the record's address by conversion, and what
+runs is `at` less the offset of the field, one subtraction. So an intrusive
+list keeps the address of a link, the ghost state names the node that holds
+it, and `outer(at = link, field = node.link.pointer)` gives back the node's
+address, at which its access is found. No law relates the addresses
+themselves: `outer` gives the record's own address, and its offset is the
+layout's (section 5).
+
 **The number of an address.** Four functions of `memory.lus` go between an
 address and its number:
 
@@ -5732,8 +5780,10 @@ the checker what `[0; 4]` does.
 
 **`.Uninitialized`** is the content of an empty cell (section 2.10): a constructor of
 `Content(T)`, found by the expected type. It is written in types and in
-`[.Uninitialized; n]`, never as a value in the program, so `x = .Uninitialized;` is an error,
-a value of an erased type in a position that runs (LUS4002).
+`[.Uninitialized; n]`, and for a field of a constructor written into a cell
+(section 2.10), never as a value in the program: a value is never half built.
+So `x = .Uninitialized;` is an error, and so is `.Uninitialized` for a field of
+a value that is no write of a cell (LUS2024).
 
 **`Natural`.** `Natural` is declared in the prelude with `Zero` and `Successor`, and the
 checker keeps closed `Natural` values in binary. `3` and
@@ -9738,7 +9788,7 @@ waits on nobody. What waits on another asks it and gives it back:
   ```
 
 - a call of `system.lus` that may wait on a peer: `connect_tcp` and
-  `open_file` take `may: Blocking`; `read_bytes`, `write_bytes`,
+  `open_file` take `may: Blocking`; `read_bytes`, `read_into`, `write_bytes`,
   `receive_bytes`, `send_bytes` and `accept_connection` take `may:
   May(waits)`, which is `Blocking` only on a descriptor of mode `.Blocking`;
   `wait_readable` and `wait_writable` take `may: Forever(milliseconds)`,
@@ -15139,9 +15189,9 @@ the compiler's.
 | `floats.lus` | `Precision`, `width_of`, `exponent_bits`, `fraction_bits`, and `Float`, the one former of the float types, with its two definitions `f32` and `f64`; `bits_of`, with `to_bits`, `from_bits` and `equal_bits_give_equal_naturals`; the fields `sign_place`, `sign_bit`, `unsigned_bits`, `exponent_field`, `fraction_field` and `exponent_top`; `Class` and `class_of`; `negation`, `absolute`, `copy_sign` and `is_negative`; `is_nan`, `is_infinite`, `is_zero` and `is_subnormal`; `order_key`, `Ordered`, `Before`, `BeforeOrSame` and `Same`, with `decide_before`, `decide_before_or_same`, `decide_same` and `decide_not_same`; `bias`, `significand`, `scale`, `truncated`, `saturated`, `round_up` and `rounded`, with `to_integer` and `from_integer`; the value and the rounding, the outcomes of the arithmetic, with its six externals, and `converted_outcome`, with `to_precision` (section 2.11). `std.floats`; the instances of the table at the floats, each a function of the precision, `addition_of_float`, `subtraction_of_float`, `multiplication_of_float` and `division_of_float` (section 4.7) |
 | `rounding.lus` | the error of a rounding, proved (section 2.11): `unit_roundoff`, `half_least`, `least_normal`, `point_of`; `rounding_error_is_bounded`, `normal_rounding_error_is_relative`, `representable_rational_rounds_to_itself`, `float_value_rounds_to_itself`, `small_integer_rounds_to_itself`, `rounded_fraction_is_rounded_rational`; of each of `sum`, `difference`, `product`, `quotient` and `fused`, the lemmas `_rounded`, `_error` and `_error_normal`, and `sum_error_is_always_relative` and `difference_error_is_always_relative`; `small_integer_sum_is_exact`, `small_integer_difference_is_exact`, `small_integer_product_is_exact`, `small_integer_fused_multiply_add_is_exact`; `sterbenz_difference_is_exact`; `half_unit_in_last_place`, `root_midpoint` and `square_root_midpoint`, with `integer_square_root_bounds_number`; and the lemmas they stand on, of `length_of`, `binary_logarithm`, the digits kept and their value. `std.rounding` |
 | `simd.lus` | `Lanes`, `count`, and `Vector`, the one former of the vector types, with its sixteen definitions of 128 and 256 bits, `u8x16` to `i64x2` and `u8x32` to `i64x4`; `lane`, with `lane_bound` and `vector_injective`; `value_of` and `vector_bits`; the values of a statement, `integer_before`, `natural_same`, `mask_lane`, `top_set` and `pick`; `splat`, `extract` and `insert`; `shuffled`, `indices_below` and `shuffle`; `wrapping_sum`, `wrapping_difference`, `wrapping_product`, `lanes_minimum` and `lanes_maximum`; `and`, `or`, `xor`, `not`, `shift_left`, `shift_right`, `rotate_left`, `rotate_right`, `count_ones`, `count_leading_zeros`, `count_trailing_zeros`, `swap_bytes` and `reverse_bits`; `lanes_less`, `lanes_equal` and `select`; `sum_lanes`, `bits_lanes`, `least_lanes` and `greatest_lanes`, with `reduce_sum`, `reduce_and`, `reduce_or`, `reduce_xor`, `reduce_minimum` and `reduce_maximum`; `cell_bits`, `load_lanes`, `load_lanes_aligned`, `store_lanes` and `store_lanes_aligned` (section 2.10). `std.simd` |
-| `memory.lus` | `Pointer`; `Part` and `Above`, `part_top`, `part_bottom`, `part_fraction`, `part_sum`, `part_half`, `part_product`, `PartLessOrEqual`, `PartLess`; `Access`, `Shell`, `Piece`, `Frozen`; `read`, `move_out`, `write` and their forms at an index, `read_at`, `move_out_at`, `write_at`; `size`, `align`, `retype` with its three laws, `retype_same`, `retype_retype` and `address_retype`; `at_cell`, `at_offset`, `index`, `slice`, and the three laws of addresses, `offset_of_offset`, `cell_of_offset_range_is_shifted_cell` and `offset_whole`, and `address_offset`, the law of their numbers; `decide_address_equal`, `decide_address_not_equal`, `address`, `with_address`, with `with_address_same`, `with_address_twice` and `moving_back_to_own_number_restores_address`, `Exposed`, `expose`, `from_exposed`; the moves of the checker, `forget`, `forget_at`, `spread`, `gather`, `split_part`, `join_part`, `split_allocation`, `join_allocation`, `cut`, `mend`, `as_cell`, `as_array`, `freeze` and `thaw`, and the five facts, `bounded`, `apart`, `held_ranges_do_not_overlap`, `agree`, `below_frozen` and `placed` (section 4.6); `Aligned`; `Region`, `heap`, `heap_instance`, `Heap`, `Allocation`; the trait `Allocator` and its one instance `malloc` over `allocate`, `allocate_array`, `resize_array`, `deallocate`, `deallocate_array`, with `HeapState`, `HeapAllocation` and `HeapFits`; `size_word` and `align_word`; `move_array`, `leak`, `alloca`; `libc` with `deallocate_libc`; `static`; `checker_heap` and `close_checker_heap`, the state of `malloc` in the checker's memory (section 2.15); the order of parts and its entries of `decide`, `decide_part_equal`, `decide_part_less` and `decide_part_less_or_equal`, and the instances of the table at `Part`, `order_of_part`, `addition_of_part` and `multiplication_of_part` (sections 2.12, 4.7) |
+| `memory.lus` | `Pointer`; `Part` and `Above`, `part_top`, `part_bottom`, `part_fraction`, `part_sum`, `part_half`, `part_product`, `PartLessOrEqual`, `PartLess`; `Access`, `Shell`, `Piece`, `Frozen`; `read`, `move_out`, `write` and their forms at an index, `read_at`, `move_out_at`, `write_at`; `size`, `align`, `retype` with its three laws, `retype_same`, `retype_retype` and `address_retype`; `at_cell`, `at_offset`, `index`, `slice`, and the three laws of addresses, `offset_of_offset`, `cell_of_offset_range_is_shifted_cell` and `offset_whole`, and `address_offset`, the law of their numbers; `outer`; `decide_address_equal`, `decide_address_not_equal`, `address`, `with_address`, with `with_address_same`, `with_address_twice` and `moving_back_to_own_number_restores_address`, `Exposed`, `expose`, `from_exposed`; the moves of the checker, `forget`, `forget_at`, `spread`, `gather`, `split_part`, `join_part`, `split_allocation`, `join_allocation`, `cut`, `mend`, `as_cell`, `as_array`, `freeze` and `thaw`, and the five facts, `bounded`, `apart`, `held_ranges_do_not_overlap`, `agree`, `below_frozen` and `placed` (section 4.6); `Aligned`; `Region`, `heap`, `heap_instance`, `Heap`, `Allocation`; the trait `Allocator` and its one instance `malloc` over `allocate`, `allocate_array`, `resize_array`, `deallocate`, `deallocate_array`, with `HeapState`, `HeapAllocation` and `HeapFits`; `size_word` and `align_word`; `move_array`, `leak`, `alloca`; `libc` with `deallocate_libc`; `static`; `checker_heap` and `close_checker_heap`, the state of `malloc` in the checker's memory (section 2.15); the order of parts and its entries of `decide`, `decide_part_equal`, `decide_part_less` and `decide_part_less_or_equal`, and the instances of the table at `Part`, `order_of_part`, `addition_of_part` and `multiplication_of_part` (sections 2.12, 4.7) |
 | `effects.lus` | `Text`, `Event`, `Host`, whose index is the trace, `puts`, `fork_host`, `join_host`, `Aside`, `set_aside`, `take_back`, `put_back`, `open_heap`, `close_heap`, `Blocking`, `Exited`, `exit` (section 4.2) |
-| `system.lus` | the operating system over its C functions, which are not `public`: `Error`, `number_of`, `error_of`, `last_os_error`; `Descriptor`, `Open`, `Opened`, `close_descriptor`; `Purpose`, `Creation`, `open_file`; `Came`, `Wrote`, `read_bytes`, `write_bytes`; `Kind`, `FileStatus`, `file_status`; `Instant`, `Duration`, `never`, `Clock`, `now`, `after`, `elapsed`, `Woken`, `sleep`, `sleep_until`; `Variable`, `environment_variable`; `descriptor_number`; `Endpoint`, `loopback`, `socket_tcp`, `connect_tcp`, `listen_tcp`, `local_endpoint`, `Accepted`, `accept_connection`, `receive_bytes`, `send_bytes`, `set_nonblocking`, `OnPeer`, `shutdown_write`; `Readiness`, `Interest`, `wait_readable`, `wait_writable`, `wait_until`; `Stopped` (below) |
+| `system.lus` | the operating system over its C functions, which are not `public`: `Error`, `number_of`, `error_of`, `last_os_error`; `Descriptor`, `Open`, `Opened`, `close_descriptor`; `Purpose`, `Creation`, `open_file`; `Came`, `Wrote`, `read_bytes`, `read_into`, `write_bytes`; `Kind`, `FileStatus`, `file_status`; `Instant`, `Duration`, `never`, `Clock`, `now`, `after`, `elapsed`, `Woken`, `sleep`, `sleep_until`; `Variable`, `environment_variable`; `descriptor_number`; `Endpoint`, `loopback`, `socket_tcp`, `connect_tcp`, `listen_tcp`, `local_endpoint`, `Accepted`, `accept_connection`, `receive_bytes`, `send_bytes`, `set_nonblocking`, `OnPeer`, `shutdown_write`; `Readiness`, `Interest`, `wait_readable`, `wait_writable`, `wait_until`; `Stopped` (below) |
 | `io.lus` | async functions over the requests of `driver.lus`: `read_exact`, `write_all` and `read_line`, which return their progress, and `Short`, why a loop ended before its count (below) |
 | `orders.lus` | the builders of `Order`: `list`, `pair`, `by_key`, `reversed`, and `partial`, the `PartialOrder` of an `Order` (section 4.7) |
 | `decidable_orders.lus` | the builders of `DecidableOrder`: `pair`, `by_key`, `reversed`, `from`, and `equality`, the `DecidableEquality` of a `DecidableOrder` (section 4.7) |
@@ -15357,7 +15407,10 @@ and `receive_bytes` take the whole access to a buffer that is `Filled`,
 and give it back at some content `after` with `Filled(after)`, the bytes
 that came, `fresh`, with `NaturalLessOrEqual(length(fresh), n)` and `Equal(take(length(fresh),
 after), contents(fresh))`, and on `.Ok` a `Came(fresh)` whose `count` is
-`length(fresh)`. `write_bytes` and `send_bytes` read the first `count`
+`length(fresh)`. `read_into` reads as `read_bytes` does into a buffer of any
+content, an empty one too, and gives it back at `append(contents(fresh),
+drop(length(fresh), before))`: the bytes that came, then the cells as they
+were. `write_bytes` and `send_bytes` read the first `count`
 cells of a `Filled` buffer through any part of its access, and on `.Ok`
 give a `Wrote(count)`, whose `written` is at most `count`. The two pairs
 have one shape.

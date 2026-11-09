@@ -433,6 +433,7 @@ impl<'r> Rename<'r> {
             FormValue::Field(_, field, name) => Form::Field(TermId::new(0), *field, *name),
             FormValue::Arm(_, ctor, field) => Form::Arm(TermId::new(0), *ctor, *field),
             FormValue::Cut(_) => Form::Cut(TermId::new(0)),
+            FormValue::Begin(.., ctor) => Form::Begin(TermId::new(0), TermId::new(0), *ctor),
             FormValue::ValueRef(..) => Form::ValueRef(TermId::new(0), TermId::new(0)),
             FormValue::ValueFrozen(..) => Form::ValueFrozen(TermId::new(0), TermId::new(0)),
             FormValue::Sized(..) => Form::Sized(TermId::new(0), TermId::new(0)),

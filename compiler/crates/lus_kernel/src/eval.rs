@@ -822,9 +822,12 @@ fn eval_form<S: Terms>(
         // A form that makes or takes a token gives a new value, as a call
         // that is no term does, and the same form read again under values
         // that convert gives that value again (rule 6 of `lang.md` 1.3).
-        Form::Cell(_) | Form::End(..) | Form::Cut(_) | Form::Mend(..) | Form::Empty(..) => {
-            new_value_for(kernel, at, term, env)?
-        }
+        Form::Cell(_)
+        | Form::End(..)
+        | Form::Cut(_)
+        | Form::Begin(..)
+        | Form::Mend(..)
+        | Form::Empty(..) => new_value_for(kernel, at, term, env)?,
         Form::Frame(cell) => Value::new(ValueKind::Frame(eval(kernel, env, cell)?)),
         Form::Field(record, field, _) => {
             Value::new(ValueKind::FieldAt(eval(kernel, env, record)?, field))
@@ -834,6 +837,16 @@ fn eval_form<S: Terms>(
         }
         // A view is the address it views (`lang.md` 2.10).
         Form::View(place, _) => eval(kernel, env, place)?,
+        // The record whose field is at an address is the record the address
+        // of the field names (`lang.md` 2.10).
+        Form::Outer(_, field, _) => {
+            let field = eval(kernel, env, field)?;
+            let field = whnf(kernel, &field)?;
+            match field.kind() {
+                ValueKind::FieldAt(record, _) | ValueKind::ArmAt(record, ..) => record.clone(),
+                _ => return Err(kernel.refuse(at, Why::Malformed)),
+            }
+        }
         Form::Bytes(id) => Value::new(ValueKind::Bytes(id)),
         Form::Frozen(id) => Value::new(ValueKind::FrozenStr(id)),
         Form::ConstantRef(id) => Value::new(ValueKind::ConstantAt(id)),

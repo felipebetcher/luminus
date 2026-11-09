@@ -222,7 +222,7 @@ pub struct CastData {
 /// 2.11). Everything else of memory is a declaration of the library, typed
 /// as any call is.
 ///
-/// `Cell`, `End`, `Cut` and `Mend` make or take a token: each stands in code
+/// `Cell`, `End`, `Cut`, `Begin` and `Mend` make or take a token: each stands in code
 /// only, as a call that is no term does, and what it gives is a new value
 /// (rule 6 of `lang.md` 1.3).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -255,12 +255,27 @@ pub enum Form {
     /// itself: the parameters are erased, and the layout is the same at every
     /// one (section 5). The access stands erased and is not used.
     View(TermId, TermId),
+    /// The address of the record whose field is at an address, C's
+    /// `container_of` (`lang.md` 2.10): that address, then the address of
+    /// the field, a `Field` or an `Arm` of the record, then a proof that the
+    /// two are equal. The two last stand erased. Its type is a `Pointer` of
+    /// the record, and it is the record's address, by conversion: what runs
+    /// is the first address less the offset of the field.
+    Outer(TermId, TermId, TermId),
     /// The cut by field of that access to a record. It gives the shell of
     /// the record, then, for each field that is not erased, in order, the
     /// access to its cell or the token it is. Of the `Device` of a record
     /// it gives the `Device` of each field in the program, in order, and
     /// no shell (`lang.md` 4.6).
     Cut(TermId),
+    /// The start of a constructor in an empty cell: the address of the
+    /// cell, the whole access to it, empty, and the constructor (`lang.md`
+    /// 2.10). It stores the tag of the constructor where the layout keeps
+    /// one, and nothing else. It gives what the cut of the cell at that
+    /// constructor gives: for each field that is not erased, in order, the
+    /// access to its cell, empty, then the shell, which keeps the
+    /// constructor.
+    Begin(TermId, TermId, CtorId),
     /// The mend of an access to a record: the content it has then, and the
     /// shell followed by what the cut of that content gives for each field
     /// that is not erased, in order. The mend of the `Device` of a record
@@ -365,7 +380,12 @@ impl Form {
     pub fn acts(self) -> bool {
         matches!(
             self,
-            Form::Cell(_) | Form::End(..) | Form::Cut(_) | Form::Mend(..) | Form::Empty(..)
+            Form::Cell(_)
+                | Form::End(..)
+                | Form::Cut(_)
+                | Form::Begin(..)
+                | Form::Mend(..)
+                | Form::Empty(..)
         )
     }
 }
@@ -830,7 +850,7 @@ lus_image::image_struct!(Binder {
     default_found,
     declared
 });
-lus_image::image_enum!(Form { 0 = Cell(a0), 1 = Frame(a0), 2 = End(a0, a1), 3 = Field(a0, a1, a2), 4 = Arm(a0, a1, a2), 5 = View(a0, a1), 6 = Cut(a0), 7 = Mend(a0, a1), 8 = Empty(a0, a1), 9 = Bytes(a0), 10 = Frozen(a0), 11 = ConstantRef(a0), 12 = ConstantFrozen(a0), 13 = ValueRef(a0, a1), 14 = ValueFrozen(a0, a1), 15 = Sized(a0, a1) });
+lus_image::image_enum!(Form { 0 = Cell(a0), 1 = Frame(a0), 2 = End(a0, a1), 3 = Field(a0, a1, a2), 4 = Arm(a0, a1, a2), 5 = View(a0, a1), 6 = Cut(a0), 7 = Mend(a0, a1), 8 = Empty(a0, a1), 9 = Bytes(a0), 10 = Frozen(a0), 11 = ConstantRef(a0), 12 = ConstantFrozen(a0), 13 = ValueRef(a0, a1), 14 = ValueFrozen(a0, a1), 15 = Sized(a0, a1), 16 = Begin(a0, a1, a2), 17 = Outer(a0, a1, a2) });
 lus_image::image_enum!(Unfold { 0 = Transparent, 1 = Opaque });
 lus_image::image_enum!(Written { 0 = None, 1 = Ghost, 2 = Once, 3 = Tracked });
 lus_image::image_enum!(PiClass { 0 = Computed, 1 = Zero, 2 = Tracked });
@@ -899,7 +919,9 @@ mod tests {
         // The widest holds a term and a run of terms, as `App` does.
         assert!(size_of::<Form>() <= size_of::<Term>());
         assert!(Form::Cut(TermId::new(0)).acts());
+        assert!(Form::Begin(TermId::new(0), TermId::new(1), CtorId::new(2)).acts());
         assert!(!Form::Field(TermId::new(0), 1, Name(2)).acts());
+        assert!(!Form::Outer(TermId::new(0), TermId::new(1), TermId::new(2)).acts());
         assert!(!Form::Arm(TermId::new(0), CtorId::new(1), 2).acts());
     }
 

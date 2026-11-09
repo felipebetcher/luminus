@@ -2137,6 +2137,18 @@ pub fn eval_at<'r>(
             if let Form::View(at, _) = form {
                 return eval_at(cx, env, at, next);
             }
+            // The record whose field is at an address is the record the
+            // address of the field names (`lang.md` 2.10).
+            if let Form::Outer(_, field, _) = form {
+                let field = eval_at(cx, env, field, next)?;
+                return match force_at(cx, field, next)? {
+                    Value::Rigid(Head::Form(form), _) => match *form {
+                        FormValue::Field(record, ..) | FormValue::Arm(record, ..) => Ok(record),
+                        _ => Err(CoreError::Malformed),
+                    },
+                    _ => Err(CoreError::Malformed),
+                };
+            }
             Ok(form_value(cx.region(), form_parts(cx, env, form, next)?))
         }
         Term::Cast(parts) => {
@@ -2531,8 +2543,13 @@ fn form_parts<'r>(
         Form::Field(at, field, name) => FormValue::Field(eval_at(cx, env, at, depth)?, field, name),
         Form::Arm(at, ctor, field) => FormValue::Arm(eval_at(cx, env, at, depth)?, ctor, field),
         // Read by `eval_at`, which gives the address itself.
-        Form::View(..) => return Err(CoreError::Malformed),
+        Form::View(..) | Form::Outer(..) => return Err(CoreError::Malformed),
         Form::Cut(access) => FormValue::Cut(eval_at(cx, env, access, depth)?),
+        Form::Begin(at, access, ctor) => FormValue::Begin(
+            eval_at(cx, env, at, depth)?,
+            eval_at(cx, env, access, depth)?,
+            ctor,
+        ),
         Form::Mend(content, parts) => FormValue::Mend(
             eval_at(cx, env, content, depth)?,
             eval_list(cx, env, cx.store.terms(parts), depth)?,

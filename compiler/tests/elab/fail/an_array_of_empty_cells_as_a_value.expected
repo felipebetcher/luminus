@@ -1,11 +1,10 @@
-error[LUS2024]: an unknown constructor: `.Uninitialized` stands where `FixedInteger(Unsigned, Bits64)` is expected, which has no constructors
+error[LUS2024]: an unknown constructor: `.Uninitialized` is the content of an empty cell, and no value of `FixedInteger(Unsigned, Bits64)`: a value is never half built, and `.Uninitialized` stands only for a field of a constructor written into a cell, `mutable p.dereference = .C(f = .Uninitialized);` or `m: T = .C(f = .Uninitialized);`
   --> compiler/tests/elab/fail/an_array_of_empty_cells_as_a_value/main.lus:12:30
    |
 12 |     cells: Array(u64, 4) = [.Uninitialized; 4];   //~ ERROR LUS2024
    |                              ^^^^^^^^^^^^^
    = name: Uninitialized
    = expected: FixedInteger(Unsigned, Bits64)
-   = constructors: 
 
 error[LUS2019]: a class argument does not fit: `List(Content(u64))` is of class `ghost`, and a type of `free Type` stands here
   --> compiler/tests/elab/fail/an_array_of_empty_cells_as_a_value/main.lus:16:28

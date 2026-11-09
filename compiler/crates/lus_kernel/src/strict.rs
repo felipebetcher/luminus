@@ -1109,8 +1109,10 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
                 Some(Form::Cell(_)) => return self.cell(at),
                 Some(Form::End(frame, _)) => return self.end(frame, &env, at),
                 Some(Form::Mend(_, parts)) => return self.mend_record(parts, &env, at),
-                // A cut stands where a binding names its pieces.
-                Some(Form::Cut(_)) => return Ok(Next::Stuck(Stuck::Other)),
+                // A cut stands where a binding names its pieces. The start
+                // of a constructor in an empty cell is not run here: the
+                // machine holds no tag of a cell.
+                Some(Form::Cut(_) | Form::Begin(..)) => return Ok(Next::Stuck(Stuck::Other)),
                 Some(_) => Control::Return(self.lazy(&env, term)?),
                 None => return Err(self.malformed(at)),
             },

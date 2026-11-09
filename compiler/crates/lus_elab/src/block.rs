@@ -2682,6 +2682,22 @@ fn one_statement<'r>(
                     statements(ctx, block, rest, tail, expected)
                 });
             }
+            // A local bound to a constructor with fields left
+            // `.Uninitialized` is a cell from the start, and the constructor
+            // is started in it (`lang.md` 2.10).
+            if let Pat::Name(name) = ctx.pat(pat)
+                && exits.is_none()
+                && let Some(declared) = ty
+                && crate::memory::leaves_cells_empty(ctx, value)
+            {
+                return crate::memory::start_local(
+                    ctx,
+                    (name.sym, declared, value),
+                    (block, origin),
+                    &rest_ty,
+                    &mut |ctx| statements(ctx, block, rest, tail, expected),
+                );
+            }
             let named = match ctx.pat(pat) {
                 Pat::Name(name) => Some(name.sym),
                 _ => None,
