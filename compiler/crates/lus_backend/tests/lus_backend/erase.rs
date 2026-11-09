@@ -14,15 +14,14 @@ use lus_backend::lower::erase::{
     global_exists, let_presence, mark_of, match_kind, presence, runtime_position_check,
 };
 use lus_backend::lower::instance::Instances;
+use lus_backend::lower::judge::{Closure, Env, Judge, Telescope, Value, ValueKind};
 use lus_backend::lower::types::TypeKeys;
 use lus_backend::lower::{ErasedUse, Instance, InstanceArg, LowerError};
-use lus_core::eval::{Cx, eval, force};
-use lus_core::level::LevelGraph;
-use lus_core::region::Region;
 use lus_core::testing::Prelude;
-use lus_core::value::{Closure, Value};
 use lus_elab::files::{DiskFiles, Files, ReadError};
 use lus_elab::{collect, load, passes, top};
+use lus_kernel::Kernel;
+use lus_kernel::eval::{eval, whnf};
 use lus_term::check::CheckInfo;
 use lus_term::ids::{Class, CtorId, GlobalId, LetId, Lvl, Mark, Name, Origin, TermId};
 use lus_term::ids::{FixId, TypeConId};
@@ -61,9 +60,7 @@ impl Files for WithMain {
 
 /// What a test reads of one checked run.
 struct Lib<'a> {
-    cx: &'a mut Cx<'static>,
-    levels: &'a mut LevelGraph,
-    info: CheckInfo,
+    judge: Judge<'a>,
     /// The text of the name of every global, type and constructor.
     texts: BTreeMap<Name, String>,
     /// Every definition, by its module and its name.
@@ -92,7 +89,7 @@ impl Lib<'_> {
     }
 
     fn type_con(&self, name: &str) -> TypeConId {
-        let signature = self.cx.signature();
+        let signature = self.judge.signature;
         (0..signature.type_con_count())
             .map(TypeConId::new)
             .find(|id| {
@@ -104,7 +101,7 @@ impl Lib<'_> {
     }
 
     fn ctor(&self, name: &str) -> CtorId {
-        let signature = self.cx.signature();
+        let signature = self.judge.signature;
         (0..signature.ctor_count())
             .map(CtorId::new)
             .find(|id| {
@@ -181,11 +178,9 @@ fn with_run<T: Send>(
             })
             .collect();
         let info = run.check_info().clone();
-        let (cx, levels) = run.ctx_mut().core_mut();
+        let cx = run.ctx().cx();
         let mut lib = Lib {
-            cx,
-            levels,
-            info,
+            judge: Kernel::new(cx.store(), cx.signature(), &info),
             texts,
             defs,
         };
@@ -194,12 +189,13 @@ fn with_run<T: Send>(
 }
 
 /// The instance of a global that fixes nothing: every binder a variable.
-fn plain(cx: &Cx, global: GlobalId) -> Instance {
-    let arity = cx
-        .signature()
+fn plain(judge: &Judge<'_>, global: GlobalId) -> Instance {
+    let store = judge.store;
+    let arity = judge
+        .signature
         .global(global)
-        .and_then(|decl| match cx.store().term(decl.ty) {
-            Some(Term::Pi(telescope, _, _)) => Some(cx.store().telescope_len(telescope)),
+        .and_then(|decl| match store.term(decl.ty) {
+            Some(Term::Pi(telescope, _, _)) => Some(store.telescope_len(telescope)),
             _ => None,
         })
         .unwrap_or(0);
@@ -211,22 +207,22 @@ fn plain(cx: &Cx, global: GlobalId) -> Instance {
 
 /// The scope of the body of a global's plain instance, and the body under
 /// its parameters.
-fn open_body(lib: &mut Lib, global: GlobalId) -> (Scope<'static>, TermId) {
-    let instance = plain(lib.cx, global);
+fn open_body(lib: &mut Lib, global: GlobalId) -> (Scope, TermId) {
+    let instance = plain(&lib.judge, global);
     let keys = TypeKeys::new();
-    let (scope, _) = match Scope::of_instance(lib.cx, lib.levels, &keys, &instance) {
+    let (scope, _) = match Scope::of_instance(&mut lib.judge, &keys, &instance) {
         Ok(opened) => opened,
         Err(error) => panic!("the scope of a body: {error:?}"),
     };
     let Some(body) = lib
-        .cx
-        .signature()
+        .judge
+        .signature
         .global(global)
         .and_then(|decl| decl.body())
     else {
         panic!("a global with no body");
     };
-    let inner = match lib.cx.store().term(body) {
+    let inner = match lib.judge.store.term(body) {
         Some(Term::Lam(_, inner)) => inner,
         _ => body,
     };
@@ -244,7 +240,7 @@ struct Found {
     lets: Vec<(LetId, Mark, Presence)>,
     /// Each state of each loop: the loop, its place, its forced type and
     /// what it is at runtime.
-    states: Vec<(FixId, usize, Value<'static>, Presence)>,
+    states: Vec<(FixId, usize, Value, Presence)>,
     /// Each branch entered: its constructor and what each of its fields is
     /// at runtime.
     branches: Vec<(Option<CtorId>, Vec<Option<Presence>>)>,
@@ -254,19 +250,20 @@ struct Found {
 
 /// Walks a body in its scope as the lowering walks one, asking each judgment
 /// where the lowering would ask it.
-fn walk(lib: &mut Lib, scope: &mut Scope<'static>, term: TermId, found: &mut Found) {
-    let Some(node) = lib.cx.store().term(term) else {
+fn walk(lib: &mut Lib, scope: &mut Scope, term: TermId, found: &mut Found) {
+    let store = lib.judge.store;
+    let Some(node) = store.term(term) else {
         panic!("a term the store does not hold");
     };
     match node {
         Term::Let(id) => {
-            let Some(data) = lib.cx.store().let_data(id) else {
+            let Some(data) = store.let_data(id) else {
                 panic!("a binding the store does not hold");
             };
             walk(lib, scope, data.value, found);
             let ty = value_in(lib, scope, data.ty);
             let value = value_in(lib, scope, data.value);
-            let presence = let_presence(lib.cx, lib.levels, &lib.info, scope, id, &ty);
+            let presence = let_presence(&mut lib.judge, scope, id, &ty);
             if let Err(error) = &presence {
                 found.errors.push(error.clone());
             }
@@ -278,17 +275,17 @@ fn walk(lib: &mut Lib, scope: &mut Scope<'static>, term: TermId, found: &mut Fou
             scope.truncate(len);
         }
         Term::Match(id) => {
-            let Some(data) = lib.cx.store().match_data(id) else {
+            let Some(data) = store.match_data(id) else {
                 panic!("a match the store does not hold");
             };
-            let kind = match_kind(lib.cx, lib.levels, scope, &data);
+            let kind = match_kind(&mut lib.judge, scope, &data);
             if let Err(error) = &kind {
                 found.errors.push(error.clone());
             }
             found.matches.push((data.type_con, kind));
-            let branches = lib.cx.store().branches(data.branches).to_vec();
+            let branches = store.branches(data.branches).to_vec();
             for branch in branches {
-                let entered = match scope.enter_branch(lib.cx, lib.levels, &data, &branch) {
+                let entered = match scope.enter_branch(&mut lib.judge, &data, &branch) {
                     Ok(Some(entered)) => entered,
                     // A branch no value reaches has nothing to walk.
                     Ok(None) => continue,
@@ -298,13 +295,12 @@ fn walk(lib: &mut Lib, scope: &mut Scope<'static>, term: TermId, found: &mut Fou
                     }
                 };
                 let fields = entered
-                    .fields
-                    .iter()
-                    .map(|(level, _)| scope.presence(*level))
+                    .fields()
+                    .map(|level| scope.presence(level))
                     .collect();
                 found.branches.push((branch.ctor, fields));
                 walk(lib, scope, branch.body, found);
-                scope.leave_branch(lib.cx, entered);
+                scope.leave_branch(entered);
             }
             if let Some(default) = data.default {
                 walk(lib, scope, default, found);
@@ -312,49 +308,47 @@ fn walk(lib: &mut Lib, scope: &mut Scope<'static>, term: TermId, found: &mut Fou
         }
         Term::App(fun, args) => {
             walk(lib, scope, fun, found);
-            for arg in lib.cx.store().terms(args).to_vec() {
+            for arg in store.terms(args).to_vec() {
                 walk(lib, scope, arg, found);
             }
         }
         Term::Tuple(_, fields) => {
-            for field in lib.cx.store().terms(fields).to_vec() {
+            for field in store.terms(fields).to_vec() {
                 walk(lib, scope, field, found);
             }
         }
         Term::Proj(base, _, _) => walk(lib, scope, base, found),
         Term::Fix(id) => {
-            let Some(data) = lib.cx.store().fix_data(id) else {
+            let Some(data) = store.fix_data(id) else {
                 panic!("a loop the store does not hold");
             };
             let len = scope.len();
-            let binders = lib
-                .cx
-                .store()
+            let binders = store
                 .telescope(data.telescope)
                 .map(<[Binder]>::to_vec)
                 .unwrap_or_default();
-            let fix_env = *scope.env();
+            let fix_env = scope.env().clone();
             for (place, binder) in binders.iter().enumerate() {
                 let ty = value_in(lib, scope, binder.ty);
-                let presence = binder_presence(lib.cx, lib.levels, scope, binder);
+                let presence = binder_presence(&mut lib.judge, scope, binder);
                 let presence = match presence {
                     Ok(presence) => presence,
                     Err(error) => panic!("a state of a loop: {error:?}"),
                 };
                 if data.kind == FixKind::Loop {
-                    let forced = force(lib.cx, ty).unwrap_or(ty);
+                    let forced = whnf(&mut lib.judge, &ty).unwrap_or(ty.clone());
                     found.states.push((id, place, forced, presence));
                 }
                 scope.bind(ty, Mark::Many, presence);
             }
-            let itself = Value::Pi(
-                Closure {
+            let itself = Value::new(ValueKind::Pi(
+                Telescope::of_term(fix_env.clone(), data.telescope),
+                Closure::Term {
                     env: fix_env,
-                    telescope: data.telescope,
-                    body: data.result,
+                    term: data.result,
                 },
                 PiClass::Computed,
-            );
+            ));
             scope.bind(itself, Mark::Many, Presence::Leaves);
             walk(lib, scope, data.body, found);
             scope.truncate(len);
@@ -364,11 +358,24 @@ fn walk(lib: &mut Lib, scope: &mut Scope<'static>, term: TermId, found: &mut Fou
 }
 
 /// The value of a term of the scope.
-fn value_in(lib: &Lib, scope: &Scope<'static>, term: TermId) -> Value<'static> {
-    match eval(lib.cx, scope.env(), term) {
+fn value_in(lib: &mut Lib, scope: &Scope, term: TermId) -> Value {
+    match eval(&mut lib.judge, scope.env(), term) {
         Ok(value) => value,
-        Err(error) => panic!("the value of a term: {error}"),
+        Err(error) => panic!("the value of a term: {error:?}"),
     }
+}
+
+/// The value of a term in a scope, read by a kernel.
+fn eval_in(judge: &mut Judge<'_>, env: &Env, term: TermId) -> Value {
+    match eval(judge, env, term) {
+        Ok(value) => value,
+        Err(error) => panic!("the value of a term: {error:?}"),
+    }
+}
+
+/// A kernel over the terms a hand made, with what the checker said of them.
+fn judge_of<'a>(p: &'a Prelude, info: &'a CheckInfo) -> Judge<'a> {
+    Kernel::new(&p.b.store, &p.b.signature, info)
 }
 
 /// Walks the body of one definition of a module.
@@ -383,10 +390,10 @@ fn found_in(lib: &mut Lib, module: &str, name: &str) -> Found {
 // ---- the tests -----------------------------------------------------------------
 
 /// The scope a global's signature opens, with or without a body.
-fn open_body_or_signature(lib: &mut Lib, global: GlobalId) -> (Scope<'static>, Value<'static>) {
-    let instance = plain(lib.cx, global);
+fn open_body_or_signature(lib: &mut Lib, global: GlobalId) -> (Scope, Value) {
+    let instance = plain(&lib.judge, global);
     let keys = TypeKeys::new();
-    match Scope::of_instance(lib.cx, lib.levels, &keys, &instance) {
+    match Scope::of_instance(&mut lib.judge, &keys, &instance) {
         Ok(opened) => opened,
         Err(error) => panic!("{error:?}"),
     }
@@ -461,31 +468,30 @@ fn a_binder_of_a_family_type_does_not_exist() {
 
 /// The fixture of the core's tests, with a `u64` of class `free` that has a
 /// size, `FixedInteger(.Unsigned, .Bits64)` as `fixed_integers.lus` defines it, and a token
-/// `World` of class `linear` that has none.
+/// type `World` of class `linear` that has none.
 fn by_class() -> (Prelude, TermId, TermId) {
     let mut p = Prelude::new(true);
     let word = p.b.integers();
-    let one = p.b.sort_of(SortClass::One);
-    let world = p.b.declare("World", one);
+    // `World = linear type { World }`: one constructor and no field, so no
+    // size (`lang.md` 3.3). A declared type of class `linear` that the
+    // backend's table does not lay out is refused (LUS6009).
+    let world = p.b.declare_type_of("World", &[], &[], Some(Class::One));
+    p.b.declare_ctor(world, "World", &[], &[]);
     let word = p.b.global(word);
-    let world = p.b.global(world);
+    let world = p.b.type_con(world);
     (p, word, world)
 }
 
 #[test]
 fn a_binder_is_present_by_the_class_of_its_type() {
-    let region = Region::new();
-    let (mut p, word, world) = by_class();
+    let (p, word, world) = by_class();
     let nat = p.nat_ty;
-    let mut levels = p.b.level_graph();
-    let mut cx = p.b.take_cx(&region);
-    let scope = Scope::new(&region);
+    let info = CheckInfo::default();
+    let mut judge = judge_of(&p, &info);
+    let scope = Scope::new();
     let mut ask = |written, term: TermId| {
-        let ty = match eval(&cx, scope.env(), term) {
-            Ok(ty) => ty,
-            Err(error) => panic!("{error}"),
-        };
-        match presence(&mut cx, &mut levels, scope.locals(), &[], written, &ty) {
+        let ty = eval_in(&mut judge, scope.env(), term);
+        match presence(&mut judge, scope.cx(), written, &ty) {
             Ok(found) => found,
             Err(error) => panic!("{error:?}"),
         }
@@ -501,7 +507,6 @@ fn a_binder_is_present_by_the_class_of_its_type() {
 
 #[test]
 fn a_binder_of_a_type_variable_is_present_by_the_class_of_the_instance() {
-    let region = Region::new();
     // same = function (T: Type, x: T) -> T { x }: `x` is erased at `Natural`,
     // whose class is `ghost`, and has leaves at `u64` (`lang.md` 5).
     let (mut p, word, _) = by_class();
@@ -519,40 +524,30 @@ fn a_binder_of_a_type_variable_is_present_by_the_class_of_the_instance() {
     let body = p.b.var(0);
     let body = p.b.lam(&[t, x], body);
     let same = p.b.define("same", ty, body);
-    let mut levels = p.b.level_graph();
-    let mut cx = p.b.take_cx(&region);
+    let info = CheckInfo::default();
+    let mut judge = judge_of(&p, &info);
     let mut keys = TypeKeys::new();
-    let at = |cx: &mut _, levels: &mut LevelGraph, keys: &mut _, term: TermId| {
-        let value = match eval(cx, Scope::new(&region).env(), term) {
-            Ok(value) => value,
-            Err(error) => panic!("{error}"),
-        };
-        let key = match TypeKeys::key(keys, cx, levels, Lvl(0), &value) {
+    let mut at = |term: TermId| {
+        let value = eval_in(&mut judge, &Env::new(), term);
+        let key = match keys.key(&mut judge, Lvl(0), &value) {
             Ok(key) => key,
-            Err(error) => panic!("{error}"),
+            Err(error) => panic!("{error:?}"),
         };
         let instance = Instance {
             global: same,
             args: vec![InstanceArg::Type(key), InstanceArg::Plain],
         };
-        match Scope::of_instance(cx, levels, keys, &instance) {
+        match Scope::of_instance(&mut judge, &keys, &instance) {
             Ok((scope, _)) => scope.binder_presences(),
             Err(error) => panic!("{error:?}"),
         }
     };
-    assert_eq!(
-        at(&mut cx, &mut levels, &mut keys, nat),
-        vec![Presence::Erased, Presence::Erased]
-    );
-    assert_eq!(
-        at(&mut cx, &mut levels, &mut keys, word),
-        vec![Presence::Erased, Presence::Leaves]
-    );
+    assert_eq!(at(nat), vec![Presence::Erased, Presence::Erased]);
+    assert_eq!(at(word), vec![Presence::Erased, Presence::Leaves]);
 }
 
 #[test]
 fn a_declaration_exists_when_it_makes_code_or_data() {
-    let region = Region::new();
     // `lang.md` 2.2 and 5: a symbol, a function type not of class `ghost`, and a
     // data symbol, a value of class `free` with a size, exist; a `ghost function`, a
     // declared type, a token and a ghost constant do not.
@@ -586,15 +581,14 @@ fn a_declaration_exists_when_it_makes_code_or_data() {
             .builtins()
             .global(Known::FixedIntegersFixedInteger)
             .expect("`Integer`");
-    let mut levels = p.b.level_graph();
-    let mut cx = p.b.take_cx(&region);
     let mut erased = vec![lus_term::check::Kind::Runs; two.index() as usize + 1];
     erased[two.index() as usize] = lus_term::check::Kind::Erased;
     let info = CheckInfo {
         erased,
         ..CheckInfo::default()
     };
-    let mut exists = |id: GlobalId| match global_exists(&mut cx, &mut levels, &info, id) {
+    let mut judge = judge_of(&p, &info);
+    let mut exists = |id: GlobalId| match global_exists(&mut judge, id) {
         Ok(answer) => answer,
         Err(error) => panic!("{error:?}"),
     };
@@ -611,7 +605,6 @@ fn a_declaration_exists_when_it_makes_code_or_data() {
 
 #[test]
 fn an_unknown_or_an_erased_variable_is_refused_in_a_runtime_position() {
-    let region = Region::new();
     let (mut p, word, _) = by_class();
     let erased = p.b.var(2);
     let empty = p.b.var(1);
@@ -619,36 +612,33 @@ fn an_unknown_or_an_erased_variable_is_refused_in_a_runtime_position() {
     let past = p.b.var(3);
     let meta = p.b.meta(0);
     let number = p.b.u64_lit(3);
-    let cx = p.b.take_cx(&region);
-    let u64_value = match eval(&cx, Scope::new(&region).env(), word) {
-        Ok(value) => value,
-        Err(error) => panic!("{error}"),
-    };
-    let mut scope = Scope::new(&region);
-    scope.bind(u64_value, Mark::Erased, Presence::Erased);
-    scope.bind(u64_value, Mark::One, Presence::Empty);
+    let info = CheckInfo::default();
+    let mut judge = judge_of(&p, &info);
+    let u64_value = eval_in(&mut judge, &Env::new(), word);
+    let mut scope = Scope::new();
+    scope.bind(u64_value.clone(), Mark::Erased, Presence::Erased);
+    scope.bind(u64_value.clone(), Mark::One, Presence::Empty);
     scope.bind(u64_value, Mark::Many, Presence::Leaves);
     let internal =
         |result: Result<(), LowerError>| matches!(result, Err(LowerError::Internal { .. }));
     // An erased variable read at runtime is a binder the instance erases
     // (`lang.md` 5).
     assert_eq!(
-        runtime_position_check(&cx, &scope, erased),
+        runtime_position_check(&judge, &scope, erased),
         Err(LowerError::ErasedBinder {
             origin: Origin::CHECKER,
             used: ErasedUse::Read,
         })
     );
-    assert!(internal(runtime_position_check(&cx, &scope, past)));
-    assert!(internal(runtime_position_check(&cx, &scope, meta)));
-    assert_eq!(runtime_position_check(&cx, &scope, empty), Ok(()));
-    assert_eq!(runtime_position_check(&cx, &scope, leaves), Ok(()));
-    assert_eq!(runtime_position_check(&cx, &scope, number), Ok(()));
+    assert!(internal(runtime_position_check(&judge, &scope, past)));
+    assert!(internal(runtime_position_check(&judge, &scope, meta)));
+    assert_eq!(runtime_position_check(&judge, &scope, empty), Ok(()));
+    assert_eq!(runtime_position_check(&judge, &scope, leaves), Ok(()));
+    assert_eq!(runtime_position_check(&judge, &scope, number), Ok(()));
 }
 
 #[test]
 fn a_path_rooted_at_an_erased_binder_holds_nothing_to_read() {
-    let region = Region::new();
     let (mut p, word, _) = by_class();
     // Index 1 is the erased binder, index 0 the one that exists.
     let erased = p.b.var(1);
@@ -658,22 +648,20 @@ fn a_path_rooted_at_an_erased_binder_holds_nothing_to_read() {
     let call = p.b.app(deeper, &[leaves]);
     let of_leaves = p.b.proj(leaves, 0, "a");
     let over = p.b.app(leaves, &[erased]);
-    let cx = p.b.take_cx(&region);
-    let u64_value = match eval(&cx, Scope::new(&region).env(), word) {
-        Ok(value) => value,
-        Err(error) => panic!("{error}"),
-    };
-    let mut scope = Scope::new(&region);
-    scope.bind(u64_value, Mark::Erased, Presence::Erased);
+    let info = CheckInfo::default();
+    let mut judge = judge_of(&p, &info);
+    let u64_value = eval_in(&mut judge, &Env::new(), word);
+    let mut scope = Scope::new();
+    scope.bind(u64_value.clone(), Mark::Erased, Presence::Erased);
     scope.bind(u64_value, Mark::Many, Presence::Leaves);
-    assert!(erased_scrutinee(&cx, &scope, erased));
-    assert!(erased_scrutinee(&cx, &scope, field));
-    assert!(erased_scrutinee(&cx, &scope, deeper));
-    assert!(erased_scrutinee(&cx, &scope, call));
-    assert!(!erased_scrutinee(&cx, &scope, leaves));
-    assert!(!erased_scrutinee(&cx, &scope, of_leaves));
+    assert!(erased_scrutinee(&judge, &scope, erased));
+    assert!(erased_scrutinee(&judge, &scope, field));
+    assert!(erased_scrutinee(&judge, &scope, deeper));
+    assert!(erased_scrutinee(&judge, &scope, call));
+    assert!(!erased_scrutinee(&judge, &scope, leaves));
+    assert!(!erased_scrutinee(&judge, &scope, of_leaves));
     // An erased argument is never lowered, so it says nothing of the call.
-    assert!(!erased_scrutinee(&cx, &scope, over));
+    assert!(!erased_scrutinee(&judge, &scope, over));
 }
 
 /// `use_it = function (P: ghost Type, proof: P, n: u64) -> u64 { n }`, and the
@@ -699,7 +687,6 @@ fn with_use_it() -> (Prelude, TermId, GlobalId) {
 
 #[test]
 fn a_type_argument_that_is_a_variable_of_class_zero_keeps_its_class() {
-    let region = Region::new();
     // `use_it(P, proof, n)` called where `P: ghost Type` is a variable of the
     // caller, a field of a branch: the key folds `P`, and `proof` stays
     // erased at the instance, as it is at a closed type of class `ghost`. A
@@ -708,54 +695,41 @@ fn a_type_argument_that_is_a_variable_of_class_zero_keeps_its_class() {
     let nat = p.nat_ty;
     let zero = p.b.sort_of(SortClass::Zero);
     let any = p.b.sort();
-    let mut levels = p.b.level_graph();
-    let mut cx = p.b.take_cx(&region);
-    let value = |cx: &_, term: TermId| match eval(cx, Scope::new(&region).env(), term) {
-        Ok(value) => value,
-        Err(error) => panic!("{error}"),
-    };
-    let mut instances = match Instances::new(&cx) {
+    let info = CheckInfo::default();
+    let mut judge = judge_of(&p, &info);
+    let mut instances = match Instances::new(&p.b.store, &p.b.signature) {
         Ok(instances) => instances,
         Err(error) => panic!("{error:?}"),
     };
-    let mut presences = |cx: &mut _, levels: &mut LevelGraph, sort: Option<TermId>| {
-        let mut scope = Scope::new(&region);
+    let mut presences = |sort: Option<TermId>| {
+        let mut scope = Scope::new();
         let arg = match sort {
             Some(sort) => {
-                let sort = value(cx, sort);
+                let sort = eval_in(&mut judge, &Env::new(), sort);
                 Value::var(scope.bind(sort, Mark::Erased, Presence::Erased))
             }
-            None => value(cx, nat),
+            None => eval_in(&mut judge, &Env::new(), nat),
         };
-        let proof = Value::var(scope.bind(arg, Mark::Erased, Presence::Erased));
-        let args = [arg, proof, Value::integer(IntegerType::U64, 5)];
-        let instance = match instances.instance_of(cx, levels, &scope, use_it, &args) {
+        let proof = Value::var(scope.bind(arg.clone(), Mark::Erased, Presence::Erased));
+        let five = Value::new(ValueKind::Integer(IntegerType::U64, 5));
+        let args = [arg, proof, five];
+        let instance = match instances.instance_of(&mut judge, &scope, use_it, &args) {
             Ok(instance) => instance,
             Err(error) => panic!("{error:?}"),
         };
-        match Scope::of_instance(cx, levels, instances.keys(), &instance) {
+        match Scope::of_instance(&mut judge, instances.keys(), &instance) {
             Ok((scope, _)) => scope.binder_presences(),
             Err(error) => panic!("{error:?}"),
         }
     };
     use Presence::{Erased, Leaves};
-    assert_eq!(
-        presences(&mut cx, &mut levels, Some(zero)),
-        vec![Erased, Erased, Leaves]
-    );
-    assert_eq!(
-        presences(&mut cx, &mut levels, None),
-        vec![Erased, Erased, Leaves]
-    );
-    assert_eq!(
-        presences(&mut cx, &mut levels, Some(any)),
-        vec![Erased, Leaves, Leaves]
-    );
+    assert_eq!(presences(Some(zero)), vec![Erased, Erased, Leaves]);
+    assert_eq!(presences(None), vec![Erased, Erased, Leaves]);
+    assert_eq!(presences(Some(any)), vec![Erased, Leaves, Leaves]);
 }
 
 #[test]
 fn a_call_through_a_value_reads_a_type_of_the_scope_by_its_class() {
-    let region = Region::new();
     // `f(proof)` with `f: function (proof: P) -> u64` and `P: ghost Type` of the
     // scope: the argument is erased, as the lambda's own binder is.
     let (mut p, word, _) = by_class();
@@ -763,39 +737,29 @@ fn a_call_through_a_value_reads_a_type_of_the_scope_by_its_class() {
     let proof = p.b.written(Written::None, "proof", pv);
     let fty = p.b.pi(&[proof], word);
     let zero = p.b.sort_of(SortClass::Zero);
-    let mut levels = p.b.level_graph();
-    let mut cx = p.b.take_cx(&region);
-    let mut scope = Scope::new(&region);
-    let zero = match eval(&cx, scope.env(), zero) {
-        Ok(value) => value,
-        Err(error) => panic!("{error}"),
-    };
+    let info = CheckInfo::default();
+    let mut judge = judge_of(&p, &info);
+    let mut scope = Scope::new();
+    let zero = eval_in(&mut judge, scope.env(), zero);
     let at = scope.bind(zero, Mark::Erased, Presence::Erased);
-    let Ok(Value::Pi(pi, _)) = eval(&cx, scope.env(), fty) else {
+    let fty = eval_in(&mut judge, scope.env(), fty);
+    let ValueKind::Pi(telescope, ..) = fty.kind() else {
         panic!("no function type");
     };
     let callee = Callee::Function {
-        pi: &pi,
-        locals: scope.locals(),
+        telescope,
+        cx: scope.cx(),
     };
     assert_eq!(
-        call_presences(&mut cx, &mut levels, &callee),
+        call_presences(&mut judge, &callee),
         Ok(vec![Presence::Erased])
     );
-    let own = presence(
-        &mut cx,
-        &mut levels,
-        scope.locals(),
-        &[],
-        Written::None,
-        &Value::var(at),
-    );
+    let own = presence(&mut judge, scope.cx(), Written::None, &Value::var(at));
     assert_eq!(own, Ok((Class::Zero, Presence::Erased)));
 }
 
 #[test]
 fn a_generic_match_on_a_binder_its_instance_erases_is_refused_there() {
-    let region = Region::new();
     // f = function (T: Type, o: Option(T)) -> u64 {
     //     match o { .None { 0 } .Some(v) { 1 } } }
     // At `Natural`, of class `ghost`, `o` is erased and `Option(Natural)` has a tag to
@@ -828,37 +792,34 @@ fn a_generic_match_on_a_binder_its_instance_erases_is_refused_there() {
     let lam = p.b.lam(&own, found);
     let f = p.b.define("f", ty, lam);
     let nat = p.nat_ty;
-    let mut levels = p.b.level_graph();
-    let mut cx = p.b.take_cx(&region);
+    let info = CheckInfo::default();
+    let mut judge = judge_of(&p, &info);
     let mut keys = TypeKeys::new();
-    let Some(Term::Match(id)) = cx.store().term(found) else {
+    let Some(Term::Match(id)) = p.b.store.term(found) else {
         panic!("no match");
     };
-    let Some(data) = cx.store().match_data(id) else {
+    let Some(data) = p.b.store.match_data(id) else {
         panic!("no match");
     };
-    let mut kind_at = |cx: &mut _, levels: &mut LevelGraph, ty: TermId| {
-        let value = match eval(cx, Scope::new(&region).env(), ty) {
-            Ok(value) => value,
-            Err(error) => panic!("{error}"),
-        };
-        let key = match keys.key(cx, levels, Lvl(0), &value) {
+    let mut kind_at = |ty: TermId| {
+        let value = eval_in(&mut judge, &Env::new(), ty);
+        let key = match keys.key(&mut judge, Lvl(0), &value) {
             Ok(key) => key,
-            Err(error) => panic!("{error}"),
+            Err(error) => panic!("{error:?}"),
         };
         let instance = Instance {
             global: f,
             args: vec![InstanceArg::Type(key), InstanceArg::Plain],
         };
-        let (mut scope, _) = match Scope::of_instance(cx, levels, &keys, &instance) {
+        let (scope, _) = match Scope::of_instance(&mut judge, &keys, &instance) {
             Ok(opened) => opened,
             Err(error) => panic!("{error:?}"),
         };
-        match_kind(cx, levels, &mut scope, &data)
+        match_kind(&mut judge, &scope, &data)
     };
-    match kind_at(&mut cx, &mut levels, nat) {
+    match kind_at(nat) {
         Err(LowerError::ErasedBinder { used, .. }) => assert_eq!(used, ErasedUse::Match),
         other => panic!("{other:?}"),
     }
-    assert_eq!(kind_at(&mut cx, &mut levels, word), Ok(MatchKind::Switch));
+    assert_eq!(kind_at(word), Ok(MatchKind::Switch));
 }

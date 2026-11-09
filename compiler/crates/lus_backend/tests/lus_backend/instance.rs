@@ -16,13 +16,12 @@ use lus_backend::lower::erase::{Presence, Scope};
 use lus_backend::lower::instance::{Instances, main_of};
 use lus_backend::lower::{Instance, InstanceArg, LowerError};
 
-use lus_core::eval::{Cx, eval};
-use lus_core::level::LevelGraph;
-use lus_core::region::Region;
+use lus_backend::lower::judge::{Env, Judge, Value};
 use lus_core::testing::Prelude;
-use lus_core::value::{Env, Value};
 use lus_elab::files::{DiskFiles, Files, ReadError};
 use lus_elab::{collect, load, passes, top};
+use lus_kernel::Kernel;
+use lus_kernel::eval::eval;
 use lus_term::check::CheckInfo;
 use lus_term::ids::{GlobalId, Name, Origin, TermId, TypeConId};
 use lus_term::signature::GlobalKind;
@@ -58,9 +57,8 @@ impl Files for WithMain {
 
 /// What a test reads of one checked run.
 struct Lib<'a> {
-    cx: &'a mut Cx<'static>,
-    levels: &'a mut LevelGraph,
-    info: CheckInfo,
+    judge: Judge<'a>,
+    info: &'a CheckInfo,
     /// Every definition, by its module and its name.
     defs: BTreeMap<(String, String), GlobalId>,
 }
@@ -119,11 +117,10 @@ fn with_run<T: Send>(
             })
             .collect();
         let info = run.check_info().clone();
-        let (cx, levels) = run.ctx_mut().core_mut();
+        let cx = run.ctx().cx();
         let mut lib = Lib {
-            cx,
-            levels,
-            info,
+            judge: Kernel::new(cx.store(), cx.signature(), &info),
+            info: &info,
             defs,
         };
         work(&mut lib)
@@ -139,19 +136,24 @@ fn ok<T>(result: Result<T, LowerError>) -> T {
 }
 
 /// The value of a closed term.
-fn closed<'r>(cx: &Cx<'r>, term: TermId) -> Value<'r> {
-    match eval(cx, &Env::empty(), term) {
+fn closed(judge: &mut Judge<'_>, term: TermId) -> Value {
+    match eval(judge, &Env::new(), term) {
         Ok(value) => value,
-        Err(error) => panic!("the core said: {error}"),
+        Err(error) => panic!("the kernel said: {error:?}"),
     }
 }
 
 /// The value of a term of the scope.
-fn value_in<'r>(cx: &Cx<'r>, scope: &Scope<'r>, term: TermId) -> Value<'r> {
-    match eval(cx, scope.env(), term) {
+fn value_in(judge: &mut Judge<'_>, scope: &Scope, term: TermId) -> Value {
+    match eval(judge, scope.env(), term) {
         Ok(value) => value,
-        Err(error) => panic!("the core said: {error}"),
+        Err(error) => panic!("the kernel said: {error:?}"),
     }
+}
+
+/// A kernel over the terms a hand made.
+fn judge_of<'a>(p: &'a Prelude, info: &'a CheckInfo) -> Judge<'a> {
+    Kernel::new(&p.b.store, &p.b.signature, info)
 }
 
 // ---- main ---------------------------------------------------------------------
@@ -165,8 +167,8 @@ fn a_main_that_takes_no_host_is_refused() {
         )),
         |lib| {
             let main = lib.def("main", "main");
-            let found = main_of(lib.cx, lib.levels, &lib.info, main);
-            let ty = lib.cx.signature().global(main).map(|decl| decl.ty);
+            let found = main_of(&mut lib.judge, lib.info, main);
+            let ty = lib.judge.signature.global(main).map(|decl| decl.ty);
             match found {
                 Err(LowerError::WrongMain { found, .. }) => assert_eq!(Some(found), ty),
                 other => panic!("{other:?}"),
@@ -218,38 +220,35 @@ impl Recursive {
 
 /// Lowers one instance as far as its one call: opens its scope, evaluates
 /// the argument of the call there, and enters what the call asks.
-fn lower_call<'r>(
-    instances: &mut Instances<'r>,
-    cx: &mut Cx<'r>,
-    levels: &mut LevelGraph,
+fn lower_call(
+    instances: &mut Instances,
+    judge: &mut Judge<'_>,
     instance: &Instance,
     callee: GlobalId,
     argument: TermId,
 ) -> Result<u32, LowerError> {
-    lower_call_with(instances, cx, levels, instance, callee, &[argument])
+    lower_call_with(instances, judge, instance, callee, &[argument])
 }
 
 /// The same, for a call of several arguments.
-fn lower_call_with<'r>(
-    instances: &mut Instances<'r>,
-    cx: &mut Cx<'r>,
-    levels: &mut LevelGraph,
+fn lower_call_with(
+    instances: &mut Instances,
+    judge: &mut Judge<'_>,
     instance: &Instance,
     callee: GlobalId,
     arguments: &[TermId],
 ) -> Result<u32, LowerError> {
-    let (scope, _) = ok(Scope::of_instance(cx, levels, instances.keys(), instance));
-    let values: Vec<Value<'r>> = arguments
+    let (scope, _) = ok(Scope::of_instance(judge, instances.keys(), instance));
+    let values: Vec<Value> = arguments
         .iter()
-        .map(|argument| value_in(cx, &scope, *argument))
+        .map(|argument| value_in(judge, &scope, *argument))
         .collect();
-    let asked = ok(instances.instance_of(cx, levels, &scope, callee, &values));
+    let asked = ok(instances.instance_of(judge, &scope, callee, &values));
     instances.enter(asked, Origin(7))
 }
 
 #[test]
 fn a_cycle_of_forward_declarations_is_one_group() {
-    let region = Region::new();
     // f(T) calls g(T), and g(T) calls f(T): one group, and one instance of
     // each at `Natural`.
     let mut r = Recursive::new();
@@ -260,18 +259,18 @@ fn a_cycle_of_forward_declarations_is_one_group() {
     let same = r.p.b.var(0);
     r.calls(g, f, same);
     let nat = r.p.nat_ty;
-    let mut levels = r.p.b.level_graph();
-    let mut cx = r.p.b.take_cx(&region);
-    let mut instances = ok(Instances::new(&cx));
+    let info = CheckInfo::default();
+    let mut judge = judge_of(&r.p, &info);
+    let mut instances = ok(Instances::new(&r.p.b.store, &r.p.b.signature));
     assert_eq!(instances.group_of(f), instances.group_of(g));
-    let at_nat = closed(&cx, nat);
-    let first = ok(instances.instance_of(&mut cx, &mut levels, &Scope::new(&region), f, &[at_nat]));
+    let at_nat = closed(&mut judge, nat);
+    let first = ok(instances.instance_of(&mut judge, &Scope::new(), f, &[at_nat]));
     assert_eq!(instances.enter(first.clone(), Origin(1)), Ok(0));
     let Some(lowering) = instances.next() else {
         panic!("no instance to lower");
     };
     assert_eq!(
-        lower_call(&mut instances, &mut cx, &mut levels, &lowering, g, same),
+        lower_call(&mut instances, &mut judge, &lowering, g, same),
         Ok(1)
     );
     let Some(lowering) = instances.next() else {
@@ -279,7 +278,7 @@ fn a_cycle_of_forward_declarations_is_one_group() {
     };
     assert_eq!(lowering.global, g);
     assert_eq!(
-        lower_call(&mut instances, &mut cx, &mut levels, &lowering, f, same),
+        lower_call(&mut instances, &mut judge, &lowering, f, same),
         Ok(0)
     );
     assert!(instances.next().is_none());
@@ -287,7 +286,6 @@ fn a_cycle_of_forward_declarations_is_one_group() {
 
 #[test]
 fn an_instance_asked_again_is_entered_once() {
-    let region = Region::new();
     let mut r = Recursive::new();
     let f = r.declare("f");
     let same = r.p.b.var(0);
@@ -296,28 +294,26 @@ fn an_instance_asked_again_is_entered_once() {
     let list = r.list;
     let head = r.p.b.type_con(list);
     let list_of_nat = r.p.b.app(head, &[nat]);
-    let mut levels = r.p.b.level_graph();
-    let mut cx = r.p.b.take_cx(&region);
-    let mut instances = ok(Instances::new(&cx));
+    let info = CheckInfo::default();
+    let mut judge = judge_of(&r.p, &info);
+    let mut instances = ok(Instances::new(&r.p.b.store, &r.p.b.signature));
     // f(List(Natural)) calls f(Natural), which is smaller, and f(Natural) calls itself.
-    let at_list = closed(&cx, list_of_nat);
-    let first =
-        ok(instances.instance_of(&mut cx, &mut levels, &Scope::new(&region), f, &[at_list]));
+    let at_list = closed(&mut judge, list_of_nat);
+    let first = ok(instances.instance_of(&mut judge, &Scope::new(), f, &[at_list]));
     assert_eq!(instances.enter(first.clone(), Origin(1)), Ok(0));
     let Some(lowering) = instances.next() else {
         panic!("no instance to lower");
     };
     assert_eq!(lowering, first);
-    let at_nat = closed(&cx, nat);
-    let smaller =
-        ok(instances.instance_of(&mut cx, &mut levels, &Scope::new(&region), f, &[at_nat]));
+    let at_nat = closed(&mut judge, nat);
+    let smaller = ok(instances.instance_of(&mut judge, &Scope::new(), f, &[at_nat]));
     assert_eq!(instances.enter(smaller.clone(), Origin(2)), Ok(1));
     let Some(lowering) = instances.next() else {
         panic!("no instance to lower");
     };
     assert_eq!(lowering, smaller);
     assert_eq!(
-        lower_call(&mut instances, &mut cx, &mut levels, &lowering, f, same),
+        lower_call(&mut instances, &mut judge, &lowering, f, same),
         Ok(1)
     );
     assert!(instances.next().is_none());
@@ -325,7 +321,6 @@ fn an_instance_asked_again_is_entered_once() {
 
 #[test]
 fn two_definitions_of_one_name_get_two_names() {
-    let region = Region::new();
     let mut r = Recursive::new();
     let nat = r.p.nat_ty;
     let zero = r.p.unary(0);
@@ -344,10 +339,9 @@ fn two_definitions_of_one_name_get_two_names() {
             .map(|(_, text)| text.clone())
             .unwrap_or_default()
     };
-    let cx = r.p.b.take_cx(&region);
     let by_id: Vec<(GlobalId, String)> = [one, other, f]
         .iter()
-        .filter_map(|id| Some((*id, names(cx.signature().global(*id)?.name))))
+        .filter_map(|id| Some((*id, names(r.p.b.signature.global(*id)?.name))))
         .collect();
     let names = move |id: GlobalId| {
         by_id
@@ -356,7 +350,7 @@ fn two_definitions_of_one_name_get_two_names() {
             .map(|(_, text)| text.clone())
             .unwrap_or_default()
     };
-    let mut instances = ok(Instances::new(&cx));
+    let mut instances = ok(Instances::new(&r.p.b.store, &r.p.b.signature));
     let first = Instance {
         global: one,
         args: Vec::new(),
@@ -429,26 +423,18 @@ fn run_calls(
     call: (TermId, TermId),
     steps: usize,
 ) -> Result<usize, LowerError> {
-    let region = Region::new();
-    let mut r = r;
-    let mut levels = r.p.b.level_graph();
-    let mut cx = r.p.b.take_cx(&region);
-    let mut instances = ok(Instances::new(&cx));
-    let args = [closed(&cx, start.0), closed(&cx, start.1)];
-    let first = ok(instances.instance_of(&mut cx, &mut levels, &Scope::new(&region), f, &args));
+    let r = r;
+    let info = CheckInfo::default();
+    let mut judge = judge_of(&r.p, &info);
+    let mut instances = ok(Instances::new(&r.p.b.store, &r.p.b.signature));
+    let args = [closed(&mut judge, start.0), closed(&mut judge, start.1)];
+    let first = ok(instances.instance_of(&mut judge, &Scope::new(), f, &args));
     ok(instances.enter(first, Origin(1)));
     for _ in 0..steps {
         let Some(lowering) = instances.next() else {
             return Ok(instances.len());
         };
-        lower_call_with(
-            &mut instances,
-            &mut cx,
-            &mut levels,
-            &lowering,
-            f,
-            &[call.0, call.1],
-        )?;
+        lower_call_with(&mut instances, &mut judge, &lowering, f, &[call.0, call.1])?;
     }
     Ok(instances.len())
 }
@@ -469,7 +455,6 @@ fn a_swap_of_two_types_ends() {
 
 #[test]
 fn a_parameter_of_function_type_fixes_nothing_in_an_instance() {
-    let region = Region::new();
     // h(k: function (x: Word) -> Word, T: Type) is called with a named
     // function and with a lambda: both are one instance, keyed by `T` alone,
     // since a function value is a code address (`lang.md` 5). `Word` is a
@@ -500,18 +485,17 @@ fn a_parameter_of_function_type_fixes_nothing_in_an_instance() {
     let body = r.p.b.lam(&[x], body);
     let same = r.p.b.define("same", ty, body);
     let named = r.p.b.global(same);
-    let mut levels = r.p.b.level_graph();
-    let mut cx = r.p.b.take_cx(&region);
-    let mut instances = ok(Instances::new(&cx));
-    let at_nat = closed(&cx, at_nat);
+    let info = CheckInfo::default();
+    let mut judge = judge_of(&r.p, &info);
+    let mut instances = ok(Instances::new(&r.p.b.store, &r.p.b.signature));
+    let at_nat = closed(&mut judge, at_nat);
     let mut made = Vec::new();
     for function in [lambda, named] {
-        let value = closed(&cx, function);
-        let args = [value, at_nat];
+        let value = closed(&mut judge, function);
+        let args = [value, at_nat.clone()];
         made.push(ok(instances.instance_of(
-            &mut cx,
-            &mut levels,
-            &Scope::new(&region),
+            &mut judge,
+            &Scope::new(),
             h,
             &args,
         )));
@@ -519,12 +503,7 @@ fn a_parameter_of_function_type_fixes_nothing_in_an_instance() {
     assert_eq!(made[0], made[1]);
     assert_eq!(made[0].args.first(), Some(&InstanceArg::Plain));
     assert!(matches!(made[0].args.get(1), Some(InstanceArg::Type(_))));
-    let (scope, _) = ok(Scope::of_instance(
-        &mut cx,
-        &mut levels,
-        instances.keys(),
-        &made[0],
-    ));
+    let (scope, _) = ok(Scope::of_instance(&mut judge, instances.keys(), &made[0]));
     // The function parameter has one code leaf; the type binder has none.
     assert_eq!(
         scope.binder_presences(),
@@ -536,7 +515,6 @@ fn a_parameter_of_function_type_fixes_nothing_in_an_instance() {
 
 #[test]
 fn an_instance_and_a_global_of_a_like_name_do_not_meet() {
-    let region = Region::new();
     let mut r = Recursive::new();
     let f = r.declare("f");
     let nat = r.p.nat_ty;
@@ -544,8 +522,8 @@ fn an_instance_and_a_global_of_a_like_name_do_not_meet() {
     let f_1 = r.p.b.define("f_1", nat, zero);
     let head = r.p.b.type_con(r.list);
     let list_nat = r.p.b.app(head, &[nat]);
-    let mut levels = r.p.b.level_graph();
-    let mut cx = r.p.b.take_cx(&region);
+    let info = CheckInfo::default();
+    let mut judge = judge_of(&r.p, &info);
     let names = move |id: GlobalId| {
         if id == f {
             "f".to_string()
@@ -555,11 +533,10 @@ fn an_instance_and_a_global_of_a_like_name_do_not_meet() {
             String::new()
         }
     };
-    let mut instances = ok(Instances::new(&cx));
+    let mut instances = ok(Instances::new(&r.p.b.store, &r.p.b.signature));
     for term in [nat, list_nat] {
-        let value = closed(&cx, term);
-        let made =
-            ok(instances.instance_of(&mut cx, &mut levels, &Scope::new(&region), f, &[value]));
+        let value = closed(&mut judge, term);
+        let made = ok(instances.instance_of(&mut judge, &Scope::new(), f, &[value]));
         ok(instances.enter(made, Origin(1)));
     }
     let plain = Instance {

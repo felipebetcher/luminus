@@ -40,8 +40,8 @@ Each crate is in `compiler/crates/`. The dependencies say who may know what.
                 lus_term            the data of the core; judges nothing
                /        \
       lus_kernel        lus_core    checks | the checker's logic over the data
-          |            /        \
-          |   lus_decide        lus_backend
+       /  |            /
+lus_backend   lus_decide
           |        |
           +---- lus_elab
                    |
@@ -50,8 +50,9 @@ Each crate is in `compiler/crates/`. The dependencies say who may know what.
 
 A crate depends on the crates above it that a line joins it to, and on
 those the table adds: `lus_term` on `lus_image` and `num-bigint`,
-`lus_core` on `lus_syntax`, `lus_elab` on `lus_cache`, `lus_backend` on
-`lus_kernel`, whose yes it takes (section 3.6).
+`lus_core` on `lus_syntax`, `lus_elab` on `lus_cache`. `lus_backend`
+depends on `lus_kernel` and `lus_term` alone: it takes the kernel's yes and
+asks every question of the checked program of the kernel (section 3.6).
 
 | Crate | What it is for | Depends on |
 |---|---|---|
@@ -64,7 +65,7 @@ those the table adds: `lus_term` on `lus_image` and `num-bigint`,
 | `lus_kernel` | The second checker over the core | `lus_term`, `lus_image`, `num-bigint`; `lus_decide` in its tests only, to propose the certificates of terms they build by hand |
 | `lus_image` | The bytes of a state of the checker, written and read back by field, and the hash of a content: BLAKE3 at 256 bits, with a context for each kind of thing hashed | `blake3`, `num-bigint` |
 | `lus_cache` | The store of the cache of checking: rows of bytes under a key, pieces by the hash of their bytes, what is known of the files of a worktree, the locks of work in progress and the GC, in one SQLite file per compiler that every process of the machine shares. It knows bytes and hashes, never terms. An error of SQLite is a miss or a dropped write, never a failure of the run | `lus_image`, `rusqlite` |
-| `lus_backend` | The lowering, the runtime IR, the layout, the C ABI, LLVM IR and the `clang` driver | `lus_core`, `lus_term`, `lus_kernel`; `lus_kernel` under the feature `testing` in its tests, whose terms built by hand no kernel checked |
+| `lus_backend` | The lowering, the runtime IR, the layout, the C ABI, LLVM IR and the `clang` driver | `lus_term`, `lus_kernel`; in its tests `lus_kernel` under the feature `testing`, whose terms built by hand no kernel checked, and `lus_core` under `testing`, whose builder makes them |
 | `lus_cli` | The command `lus` | every crate above but `lus_decide` |
 | `lus_testkit` | Snapshot files, the `//~` markers of a failing file, the path of the repository, files in memory, a thread with a large stack, and the programs of the differential test | nothing |
 
@@ -1579,9 +1580,11 @@ or tracked, and which part has no known layout. The walk answers no value
 wherever `whole(layout(T))` is `.No`: a part erased or tracked, the
 address of code, cells of no size, several constructors with no tag.
 
-The backend lays out each type it compiles by its own rule
-(`lus_backend::lower::leaves`, `lus_backend::layout`). `lus_cli::layouts`
-holds that against `layout(T)` as the kernel computes it: the size, the
+The backend lays out each type it compiles from the kernel's answers (no
+size, the one constructor built, the tag, the bounds of a field) and by its
+own rule for what the runtime IR holds (`lus_backend::lower::leaves`,
+`lus_backend::layout`). `lus_cli::layouts` holds that against `layout(T)` as
+the kernel computes it, from the kernel's value of each type: the size, the
 alignment, the offset and the size of each leaf, and of a type of several
 constructors where its fields start and which constructor of one word holds
 the address. A build goes on only where the two agree. A type at which

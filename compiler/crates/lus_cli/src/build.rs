@@ -293,10 +293,10 @@ fn lowered(
         ..Entries::default()
     };
     let lowered = {
-        let (cx, levels) = run.ctx_mut().core_mut();
+        let cx = run.ctx().cx();
         lower_entries_laid(
-            cx,
-            levels,
+            cx.store(),
+            cx.signature(),
             &checked,
             &info,
             &names,
@@ -319,13 +319,19 @@ fn lowered(
     // compiler (`lang.md` section 5).
     let cx = run.ctx().cx();
     let apart = Layouts::new(&program, target).ok().and_then(|layouts| {
-        crate::layouts::first_apart(cx.store(), cx.signature(), &info, &program, &layouts, &laid)
+        crate::layouts::first_apart(
+            (cx.store(), cx.signature(), &info),
+            &names,
+            &program,
+            &layouts,
+            &laid,
+        )
     });
     if let Some(ty) = apart {
         write_errors(
             err,
             &session,
-            vec![crate::lowering::layouts_apart(&run, main_loc, ty)],
+            vec![crate::lowering::layouts_apart(main_loc, ty)],
         );
         return Err(1);
     }

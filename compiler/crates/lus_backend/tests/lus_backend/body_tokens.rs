@@ -1058,8 +1058,8 @@ impl World {
         };
         let checked = Checked::assumed(cx.signature());
         lower_entries(
-            &mut cx,
-            &mut levels,
+            cx.store(),
+            cx.signature(),
             &checked,
             &info,
             &names,
@@ -3480,8 +3480,7 @@ fn a_main_of_another_type_is_refused_with_the_type_it_should_have() {
         // The checker would refuse the token left at the `}`; the type alone
         // is what the lowering reads.
         let lowered = {
-            let mut levels = w.c.b.level_graph();
-            let mut cx = w.c.b.take_cx(&region);
+            let cx = w.c.b.take_cx(&region);
             // `main` runs by its type, which is what the checker gives.
             let info = CheckInfo {
                 erased: vec![Kind::Runs; main.index() as usize + 1],
@@ -3489,8 +3488,8 @@ fn a_main_of_another_type_is_refused_with_the_type_it_should_have() {
             };
             let checked = Checked::assumed(cx.signature());
             lower_entries(
-                &mut cx,
-                &mut levels,
+                cx.store(),
+                cx.signature(),
                 &checked,
                 &info,
                 &|_| String::new(),
@@ -3526,12 +3525,11 @@ fn a_definition_the_checker_gave_no_kind_stops_the_lowering_before_it_starts() {
             ..Entries::default()
         };
         let lowered = {
-            let mut levels = w.c.b.level_graph();
-            let mut cx = w.c.b.take_cx(&region);
+            let cx = w.c.b.take_cx(&region);
             let checked = Checked::assumed(cx.signature());
             lower_entries(
-                &mut cx,
-                &mut levels,
+                cx.store(),
+                cx.signature(),
                 &checked,
                 &CheckInfo::default(),
                 &|_| String::new(),

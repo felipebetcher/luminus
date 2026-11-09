@@ -33,6 +33,7 @@ use lus_backend::llvm::{EmitOptions, emit};
 use lus_backend::lower::LowerError;
 use lus_backend::lower::erase::Presence;
 use lus_backend::lower::externs::{ExternArg, ExternCall, Externs, IntegerRow, Plan};
+use lus_backend::lower::judge::{Context, Env, Value as CoreValue};
 use lus_backend::lower::leaves::Leaves;
 use lus_backend::rir::build::{Builder, FunctionBuilder};
 use lus_backend::rir::interp::{InterpError, Steps, Strict, Value, run_function, run_with};
@@ -43,12 +44,10 @@ use lus_backend::rir::{
     BlockId, CArg, CType, CheckedOp, Compare, CtorDef, Datum, End, FuncId, IntOp, Lay, Op, Program,
     StringId, SymbolId, Ty, UnaryOp, ValueId, VariantId, WideOp, Wrap,
 };
-use lus_core::eval::{Cx, eval};
-use lus_core::level::LevelGraph;
-use lus_core::region::Region;
 use lus_core::testing::Builder as Core;
-use lus_core::value::{Env, Value as CoreValue};
-use lus_term::ids::{Class, GlobalId, Lvl, Name, Origin};
+use lus_kernel::Kernel;
+use lus_term::check::CheckInfo;
+use lus_term::ids::{Class, GlobalId, Name, Origin};
 use lus_term::library::{Found, Known};
 use lus_term::term::{SortClass, Written};
 
@@ -1467,18 +1466,17 @@ fn kind_text((signed, ty): Kind) -> String {
 /// which name of the table of the library it is. The table reads that name
 /// and the types of a call, so each extern is declared at a type of no
 /// interest.
-struct Rows<'r> {
+struct Rows {
     b: Core,
-    cx: Cx<'r>,
-    levels: LevelGraph,
-    table: Leaves<'r>,
+    info: CheckInfo,
+    table: Leaves,
     externs: Externs,
     ids: BTreeMap<String, GlobalId>,
-    values: BTreeMap<String, CoreValue<'r>>,
+    values: BTreeMap<String, CoreValue>,
 }
 
-impl<'r> Rows<'r> {
-    fn new(region: &'r Region) -> Rows<'r> {
+impl Rows {
+    fn new() -> Rows {
         let mut b = Core::new();
         let mut qualified = BTreeMap::new();
         let mut terms: Vec<(String, lus_term::ids::TermId)> = Vec::new();
@@ -1649,22 +1647,24 @@ impl<'r> Rows<'r> {
         for (id, name) in &qualified {
             b.note_known(*id, name);
         }
-        let levels = b.level_graph();
-        let cx = b.take_cx(region);
-        let values = terms
-            .into_iter()
-            .map(|(name, term)| {
-                let value = eval(&cx, &Env::empty(), term).expect("a term evaluates");
-                (name, value)
-            })
-            .collect();
-        let externs = Externs::new(&cx);
+        let info = CheckInfo::default();
+        let values = {
+            let mut judge = Kernel::new(&b.store, &b.signature, &info);
+            terms
+                .into_iter()
+                .map(|(name, term)| {
+                    let value = lus_kernel::eval::eval(&mut judge, &Env::new(), term)
+                        .expect("a term evaluates");
+                    (name, value)
+                })
+                .collect()
+        };
+        let externs = Externs::new(&b.signature);
         let mut table = Leaves::new();
-        table.declare_types(&cx);
+        table.declare_types(&b.signature);
         Rows {
             b,
-            cx,
-            levels,
+            info,
             table,
             externs,
             ids,
@@ -1673,7 +1673,7 @@ impl<'r> Rows<'r> {
     }
 
     /// A value of the core by the name this fixture gave it.
-    fn value(&self, name: &str) -> CoreValue<'r> {
+    fn value(&self, name: &str) -> CoreValue {
         self.values
             .get(name)
             .cloned()
@@ -1681,12 +1681,12 @@ impl<'r> Rows<'r> {
     }
 
     /// `FixedInteger(sign, width)` of a type.
-    fn integer(&self, kind: Kind) -> CoreValue<'r> {
+    fn integer(&self, kind: Kind) -> CoreValue {
         self.value(&format!("Integer({})", kind_text(kind)))
     }
 
     /// An argument that holds nothing at runtime.
-    fn erased(&self) -> ExternArg<'r> {
+    fn erased(&self) -> ExternArg {
         ExternArg {
             presence: Presence::Erased,
             ty: self.value("Fact"),
@@ -1695,7 +1695,7 @@ impl<'r> Rows<'r> {
     }
 
     /// A key: nothing is passed, and its value is closed at the call.
-    fn key(&self, name: &str) -> ExternArg<'r> {
+    fn key(&self, name: &str) -> ExternArg {
         let ty = if name.starts_with(".W") {
             "Width"
         } else {
@@ -1709,17 +1709,17 @@ impl<'r> Rows<'r> {
     }
 
     /// The key that is the sign of a type.
-    fn sign(&self, kind: Kind) -> ExternArg<'r> {
+    fn sign(&self, kind: Kind) -> ExternArg {
         self.key(if kind.0 { ".Signed" } else { ".Unsigned" })
     }
 
     /// The key that is the width of a type.
-    fn width(&self, kind: Kind) -> ExternArg<'r> {
+    fn width(&self, kind: Kind) -> ExternArg {
         self.key(&format!(".Bits{}", kind.1.bits().unwrap_or(64)))
     }
 
     /// An argument of that type, in the program.
-    fn runtime(&self, ty: CoreValue<'r>) -> ExternArg<'r> {
+    fn runtime(&self, ty: CoreValue) -> ExternArg {
         ExternArg {
             presence: Presence::Leaves,
             ty,
@@ -1728,7 +1728,7 @@ impl<'r> Rows<'r> {
     }
 
     /// Plans a call of an extern with these arguments and this result type.
-    fn plan(&mut self, qualified: &str, args: &[ExternArg<'r>], result: &CoreValue<'r>) -> Plan {
+    fn plan(&mut self, qualified: &str, args: &[ExternArg], result: &CoreValue) -> Plan {
         self.try_plan(qualified, args, result)
             .unwrap_or_else(|error| panic!("{qualified} is planned: {error:?}"))
     }
@@ -1737,31 +1737,28 @@ impl<'r> Rows<'r> {
     fn try_plan(
         &mut self,
         qualified: &str,
-        args: &[ExternArg<'r>],
-        result: &CoreValue<'r>,
+        args: &[ExternArg],
+        result: &CoreValue,
     ) -> Result<Plan, LowerError> {
         let id = *self.ids.get(qualified).expect("the extern is declared");
+        let cx = Context::new();
         let call = ExternCall {
             extern_id: id,
             origin: Origin(1),
-            depth: Lvl(0),
+            cx: &cx,
             scope: &[],
             args,
             result,
         };
         let b = &self.b;
         let names = |name: Name| b.text(name);
-        self.externs.plan(
-            &mut self.cx,
-            &mut self.levels,
-            &names,
-            &mut self.table,
-            &call,
-        )
+        let mut judge = Kernel::new(&b.store, &b.signature, &self.info);
+        self.externs
+            .plan(&mut judge, &names, &mut self.table, &call)
     }
 
     /// A `Type` argument: nothing is passed, and the row reads the type.
-    fn of_type(&self, name: &str) -> ExternArg<'r> {
+    fn of_type(&self, name: &str) -> ExternArg {
         ExternArg {
             presence: Presence::Erased,
             ty: self.value("Fact"),
@@ -1771,7 +1768,7 @@ impl<'r> Rows<'r> {
 
     /// An argument in the program that is an address: the row reads the
     /// type of its cell off its `Type` argument.
-    fn address(&self) -> ExternArg<'r> {
+    fn address(&self) -> ExternArg {
         self.runtime(self.value("Dec"))
     }
 
@@ -1780,23 +1777,25 @@ impl<'r> Rows<'r> {
         let ty = self.value(name);
         let b = &self.b;
         let names = |name: Name| b.text(name);
+        let mut judge = Kernel::new(&b.store, &b.signature, &self.info);
         self.table
-            .lay_of(&mut self.cx, &mut self.levels, &names, Lvl(0), &ty)
+            .lay_of(&mut judge, &names, &Context::new(), &ty)
             .expect("the type has a layout")
     }
 
     /// The leaves of a type.
-    fn leaves(&mut self, ty: &CoreValue<'r>) -> Vec<Ty> {
+    fn leaves(&mut self, ty: &CoreValue) -> Vec<Ty> {
         let b = &self.b;
         let names = |name: Name| b.text(name);
+        let mut judge = Kernel::new(&b.store, &b.signature, &self.info);
         self.table
-            .leaves_of(&mut self.cx, &mut self.levels, &names, Lvl(0), ty)
+            .leaves_of(&mut judge, &names, &Context::new(), ty)
             .expect("the type has leaves")
     }
 
     /// A call of a row on two integers of one type: its two keys, the two
     /// operands, and the two erased arguments a row may have after them.
-    fn binary(&mut self, row: IntegerRow, kind: Kind, result: &CoreValue<'r>) -> Plan {
+    fn binary(&mut self, row: IntegerRow, kind: Kind, result: &CoreValue) -> Plan {
         let operand = self.runtime(self.integer(kind));
         let args = [
             self.sign(kind),
@@ -2031,8 +2030,7 @@ fn finished(rows: Rows, main: Option<FuncId>) -> Program {
 
 #[test]
 fn the_eight_integer_types_are_one_leaf_each_of_their_width() {
-    let region = Region::new();
-    let mut rows = Rows::new(&region);
+    let mut rows = Rows::new();
     for kind in kinds() {
         let integer = rows.integer(kind);
         assert_eq!(rows.leaves(&integer), vec![kind.1], "{}", kind_text(kind));
@@ -2053,8 +2051,7 @@ fn the_eight_integer_types_are_one_leaf_each_of_their_width() {
 
 #[test]
 fn each_row_on_two_integers_is_the_one_instruction_its_keys_choose() {
-    let region = Region::new();
-    let mut rows = Rows::new(&region);
+    let mut rows = Rows::new();
     let functions = binary_row_functions(&mut rows);
     assert_eq!(functions.len(), 28 * 8);
     let program = finished(rows, None);
@@ -2132,8 +2129,7 @@ fn each_row_on_two_integers_is_the_one_instruction_its_keys_choose() {
 
 #[test]
 fn every_row_on_two_integers_agrees_with_rust_interpreted_and_built() {
-    let region = Region::new();
-    let mut rows = Rows::new(&region);
+    let mut rows = Rows::new();
     let functions = binary_row_functions(&mut rows);
     let builder = rows.table.builder_mut();
     let named = Named::new(builder);
@@ -2290,8 +2286,7 @@ fn named_row_functions(rows: &mut Rows) -> Vec<RowFunction> {
 
 #[test]
 fn each_named_row_is_the_one_instruction_its_keys_choose() {
-    let region = Region::new();
-    let mut rows = Rows::new(&region);
+    let mut rows = Rows::new();
     let functions = named_row_functions(&mut rows);
     assert_eq!(functions.len(), 6 * 8 + 3 * 4);
     let program = finished(rows, None);
@@ -2323,8 +2318,7 @@ fn each_named_row_is_the_one_instruction_its_keys_choose() {
 
 #[test]
 fn every_named_row_agrees_with_rust_interpreted_and_built() {
-    let region = Region::new();
-    let mut rows = Rows::new(&region);
+    let mut rows = Rows::new();
     let functions = named_row_functions(&mut rows);
     let builder = rows.table.builder_mut();
     let named = Named::new(builder);
@@ -2394,7 +2388,7 @@ fn every_named_row_agrees_with_rust_interpreted_and_built() {
 
 /// The keys of a conversion as a call gives them: the sign and the width of
 /// each end, in one of the orders a declaration may have them.
-fn conversion_keys<'r>(rows: &Rows<'r>, from: Kind, to: Kind, by_end: bool) -> Vec<ExternArg<'r>> {
+fn conversion_keys(rows: &Rows, from: Kind, to: Kind, by_end: bool) -> Vec<ExternArg> {
     match by_end {
         true => vec![
             rows.sign(from),
@@ -2469,8 +2463,7 @@ fn conversion_functions(rows: &mut Rows) -> Vec<ConversionFunction> {
 
 #[test]
 fn each_conversion_is_the_instruction_its_two_types_choose() {
-    let region = Region::new();
-    let mut rows = Rows::new(&region);
+    let mut rows = Rows::new();
     let functions = conversion_functions(&mut rows);
     assert_eq!(functions.len(), 3 * 64);
     let program = finished(rows, None);
@@ -2524,8 +2517,7 @@ fn each_conversion_is_the_instruction_its_two_types_choose() {
 
 #[test]
 fn every_conversion_of_the_table_agrees_with_rust_interpreted_and_built() {
-    let region = Region::new();
-    let mut rows = Rows::new(&region);
+    let mut rows = Rows::new();
     let functions = conversion_functions(&mut rows);
     let builder = rows.table.builder_mut();
     let named = Named::new(builder);
@@ -2590,8 +2582,7 @@ fn every_conversion_of_the_table_agrees_with_rust_interpreted_and_built() {
 
 #[test]
 fn a_row_whose_keys_are_not_those_of_its_operands_is_refused() {
-    let region = Region::new();
-    let mut rows = Rows::new(&region);
+    let mut rows = Rows::new();
     let (signed, unsigned) = ((true, Ty::I16), (false, Ty::I16));
     let result = rows.integer(signed);
     let operand = rows.runtime(rows.integer(signed));
@@ -3227,10 +3218,9 @@ fn the_ir_of_every_width_across_c_is_read_for_both_targets() {
 #[test]
 fn an_extern_of_a_program_takes_an_integer_as_the_c_type_of_its_sign_and_width() {
     for kind in kinds() {
-        let region = Region::new();
-        let mut rows = Rows::new(&region);
+        let mut rows = Rows::new();
         let ty = rows.integer(kind);
-        let plan = rows.plan("hand.take", &[rows.runtime(ty)], &ty);
+        let plan = rows.plan("hand.take", &[rows.runtime(ty.clone())], &ty);
         let builder = rows.table.builder_mut();
         let func = row_function(builder, "call", &plan, &[kind.1], 0, 0, vec![kind.1]);
         let program = finished(rows, None);
@@ -3281,10 +3271,10 @@ struct PackedPlans {
 }
 
 impl PackedPlans {
-    fn new<'r>(rows: &mut Rows<'r>) -> PackedPlans {
+    fn new(rows: &mut Rows) -> PackedPlans {
         let (erased, at, nothing) = (rows.erased(), rows.address(), rows.value("Fact"));
         let word = rows.runtime(rows.integer((false, Ty::I64)));
-        let write = |rows: &mut Rows<'r>, name: &str| {
+        let write = |rows: &mut Rows, name: &str| {
             // write(T, at, access, value)
             let args = [
                 rows.of_type(name),
@@ -3296,7 +3286,7 @@ impl PackedPlans {
         };
         let write_loose = write(rows, "Unaligned(Packet)");
         let write_packet = write(rows, "Packet");
-        let read = |rows: &mut Rows<'r>, name: &str| {
+        let read = |rows: &mut Rows, name: &str| {
             // read(T, at, cells, part, full, access)
             let mut args = vec![rows.of_type(name), at.clone()];
             args.extend(vec![erased.clone(); 4]);
@@ -3377,8 +3367,7 @@ fn planned(
 ///
 /// It ends with status 0, or prints what it read and ends with 1.
 fn packed_program() -> (Program, FuncId) {
-    let region = Region::new();
-    let mut rows = Rows::new(&region);
+    let mut rows = Rows::new();
     let plans = PackedPlans::new(&mut rows);
     let packet = rows.lay("Packet");
     let builder = rows.table.builder_mut();
@@ -3529,8 +3518,7 @@ fn packed_program() -> (Program, FuncId) {
 
 #[test]
 fn a_record_with_a_field_at_alignment_one_has_no_padding_before_it() {
-    let region = Region::new();
-    let mut rows = Rows::new(&region);
+    let mut rows = Rows::new();
     let packet = rows.value("Packet");
     assert_eq!(rows.leaves(&packet), vec![Ty::I8, Ty::I32, Ty::I16]);
     let loose = rows.value("Unaligned(Packet)");

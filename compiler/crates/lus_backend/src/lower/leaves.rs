@@ -77,7 +77,7 @@
 //! what a shape gives. Each is asked apart, since a struct is made only for
 //! a type whose layout is asked.
 //!
-//! **Keys.** Every type is asked with the depth of its scope, and its key
+//! **Keys.** Every type is asked in the context of its scope, and its key
 //! folds the variables of that scope (`types.rs`): the leaves of a type do
 //! not depend on an erased value, so the type of a field that mentions an
 //! earlier field is answered and kept like any other.
@@ -94,25 +94,32 @@
 //! through the rewriting of `names.rs`, and a name that is taken gets `_1`,
 //! `_2`, and so on until it is free.
 
+//!
+//! **The kernel decides.** Whether a type has no size is whether its layout
+//! has no byte, which the kernel reads (`lang.md` 3.3, [`size::no_byte`]);
+//! the one constructor a type is laid out as, whether it needs a tag, the
+//! bounds proofs give a field, and the keys of an integer, a float and a
+//! vector are the kernel's answers too. This module only names what those
+//! answers make in the runtime IR.
+
 use std::collections::BTreeMap;
 
-use lus_core::check::nosize::no_size;
-use lus_core::eval::{Cx, eval, force};
-use lus_core::level::LevelGraph;
-use lus_core::quote::{QuoteMode, quote};
-use lus_core::value::{Elim, Env, Head, Spine, Value};
+use lus_kernel::eval::{self, whnf};
+use lus_kernel::floats::precision_of;
+use lus_kernel::value::Spine;
+use lus_kernel::{Refusal, Why, size};
 use lus_term::error::{CoreError, MAX_DEPTH};
-use lus_term::ids::{CtorId, GlobalId, Lvl, Mark, Name, TelescopeId, TermId, TypeConId};
+use lus_term::ids::{CtorId, GlobalId, Lvl, Name, Origin, TypeConId};
 use lus_term::library::Known;
-use lus_term::signature::GlobalKind;
-use lus_term::term::Binder;
+use lus_term::signature::{GlobalKind, Signature};
 use num_bigint::BigUint;
 
-use super::erase::{Field, Presence, is_type_or_family, open_ctor_fields, open_fields};
+use super::erase::{Field, Presence, is_type_or_family, opened_ctor_fields, opened_fields};
 use super::facts::{LeafFact, power_of_two};
+use super::judge::{Context, Elim, Env, Judge, Telescope, Value, ValueKind};
 use super::names::rewrite;
-use super::types::{TypeKeys, free_levels};
-use super::{NoLayout, TypeKey};
+use super::types::TypeKeys;
+use super::{LowerError, NoLayout, TypeKey};
 use crate::layout::{LayoutError, Target, lay_alone};
 use crate::rir::build::{BuildError, Builder};
 use crate::rir::{CtorDef, Lay, LayoutId, MOST_LEAVES, Ty, VariantId, VectorTy};
@@ -125,19 +132,23 @@ pub const MAX_NESTING: usize = crate::rir::MOST_NESTING;
 
 /// Why a type has no leaves or no layout, or why the question could not be
 /// answered.
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, Debug)]
 pub enum LeafError {
-    /// The type has no layout, for this reason (LUS6002, `lang.md` 5).
-    NoLayout(NoLayout),
+    /// The type has no layout, for this reason (LUS6002, `lang.md` 5): a
+    /// value the reason names is kept as the kernel has it.
+    NoLayout(NoLayout<Value>),
     /// Types are nested deeper than the walk goes, or a term deeper than the
-    /// core reads: a limit of the compiler (LUS9002).
+    /// kernel reads: a limit of the compiler (LUS9002).
     TooDeep,
     /// The type holds more leaves than the runtime IR lists: a limit of the
     /// compiler (LUS9002).
     TooMany,
-    /// The core refused to evaluate, force, compare or quote the type. A
-    /// checked program never gives this.
+    /// The store does not hold what an id names. A checked program never
+    /// gives this.
     Core(CoreError),
+    /// The kernel refused to read the type. A checked program never gives
+    /// this.
+    Refused(Box<Refusal>),
     /// The builder refused a variant or a struct. The names this module makes
     /// are always names, so this is a defect too.
     Build(BuildError),
@@ -165,6 +176,26 @@ impl From<CoreError> for LeafError {
     }
 }
 
+impl From<Refusal> for LeafError {
+    fn from(refusal: Refusal) -> Self {
+        match refusal.why {
+            // A limit of the kernel is a limit of the compiler (LUS9002).
+            Why::Limit => LeafError::TooDeep,
+            _ => LeafError::Refused(Box::new(refusal)),
+        }
+    }
+}
+
+impl From<LowerError> for LeafError {
+    fn from(error: LowerError) -> Self {
+        match error {
+            LowerError::TooDeep { .. } => LeafError::TooDeep,
+            LowerError::Internal { what, .. } => LeafError::Internal(what),
+            _ => LeafError::Internal("the lowering refused a field of a type"),
+        }
+    }
+}
+
 impl From<BuildError> for LeafError {
     fn from(error: BuildError) -> Self {
         // An array nested past the one limit of nesting is a limit of the
@@ -176,8 +207,8 @@ impl From<BuildError> for LeafError {
     }
 }
 
-impl From<NoLayout> for LeafError {
-    fn from(why: NoLayout) -> Self {
+impl From<NoLayout<Value>> for LeafError {
+    fn from(why: NoLayout<Value>) -> Self {
         LeafError::NoLayout(why)
     }
 }
@@ -209,8 +240,8 @@ pub enum Declared {
 impl Declared {
     /// Every declared type of the table, each with the global the library
     /// declared it as, when it did.
-    pub fn all<'r>(cx: &Cx<'r>) -> [(Declared, Option<GlobalId>); 6] {
-        let builtins = cx.signature().builtins();
+    pub fn all(signature: &Signature) -> [(Declared, Option<GlobalId>); 6] {
+        let builtins = signature.builtins();
         [
             (Declared::Thread, builtins.global(Known::ThreadsThread)),
             (
@@ -244,10 +275,18 @@ pub struct MemoryVariant {
 /// alignment 1, what each field holds in memory.
 type VariantEntry = (TypeConId, Vec<(CtorId, Vec<Ty>, Option<Vec<Lay>>)>);
 
+/// One constructor opened: its fields, and the context they stand in, the
+/// scope of the type with every field after it.
+struct Opened {
+    ctor: CtorId,
+    fields: Vec<Field>,
+    inner: Context,
+}
+
 /// The constructors of a type of two constructors or more, each with its
 /// fields, and whether the type needs a tag (`lang.md` 3.3).
-struct Ctors<'r> {
-    ctors: Vec<(CtorId, Vec<Field<'r>>)>,
+struct Ctors {
+    ctors: Vec<Opened>,
     tagged: bool,
 }
 
@@ -259,8 +298,8 @@ type StructEntry = (Option<TypeConId>, Vec<Lay>);
 /// table of keys and the builder of the program they go into. It owns both,
 /// since every variant and every struct it makes goes into that program.
 #[derive(Default)]
-pub struct Leaves<'r> {
-    keys: TypeKeys<'r>,
+pub struct Leaves {
+    keys: TypeKeys,
     builder: Builder,
     /// The declared types of the table, by their global.
     declared: BTreeMap<GlobalId, Declared>,
@@ -275,7 +314,7 @@ pub struct Leaves<'r> {
     /// whole, once computed.
     whole: BTreeMap<TypeKey, (u64, bool)>,
     /// Why a type has no layout, once found.
-    refused: BTreeMap<TypeKey, NoLayout>,
+    refused: BTreeMap<TypeKey, NoLayout<Value>>,
     /// What a place in memory of each type holds.
     lays: BTreeMap<TypeKey, Lay>,
     /// For each record, the number of each field among the fields that
@@ -315,42 +354,41 @@ struct Stacked {
     args: Vec<Option<TypeKey>>,
 }
 
-/// What every step of the walk reads: the core, the graph of levels that
-/// conversion writes to, and the text of a name.
-struct Ask<'a, 'r> {
-    cx: &'a mut Cx<'r>,
-    levels: &'a mut LevelGraph,
+/// What every step of the walk reads: the kernel, and the text of a name.
+struct Ask<'a, 'k> {
+    judge: &'a mut Judge<'k>,
     names: &'a dyn Fn(Name) -> String,
 }
 
 /// What a type is made of, read from its head.
-enum Shape<'r> {
+enum Shape {
     /// One scalar, and what it is as an address.
     Scalar(Ty, LeafFact),
     /// `[T; n]`: the element type and the length, a `Natural` that has to be
     /// closed for the array to have a layout (`lang.md` 2.10).
-    Array { of: Value<'r>, length: Value<'r> },
+    Array { of: Value, length: Value },
     /// `Unaligned(T)`: what `T` is made of, at alignment 1.
-    Unaligned { of: Value<'r> },
-    /// A tuple type, or a type of one constructor: its fields in order,
-    /// and the telescope they are declared by.
+    Unaligned { of: Value },
+    /// A tuple type, or a type of one constructor: its fields in order, the
+    /// context they stand in, and the constructor, which a tuple type has
+    /// none of.
     Record {
         former: Option<TypeConId>,
         args: Vec<Option<TypeKey>>,
-        fields: Vec<Field<'r>>,
-        telescope: TelescopeId,
+        ctor: Option<CtorId>,
+        fields: Vec<Field>,
+        inner: Context,
     },
     /// A type of two constructors or more: the fields of each, and whether
     /// it needs a tag (`lang.md` 3.3).
     Variant {
         former: TypeConId,
         args: Vec<Option<TypeKey>>,
-        ctors: Vec<(CtorId, Vec<Field<'r>>)>,
-        tagged: bool,
+        ctors: Ctors,
     },
 }
 
-impl<'r> Leaves<'r> {
+impl Leaves {
     /// A table with no type and an empty program.
     pub fn new() -> Self {
         Leaves::default()
@@ -358,7 +396,7 @@ impl<'r> Leaves<'r> {
 
     /// A table that starts from the keys another step interned already, so
     /// that both number them alike.
-    pub fn with_keys(keys: TypeKeys<'r>) -> Self {
+    pub fn with_keys(keys: TypeKeys) -> Self {
         Leaves {
             keys,
             ..Leaves::default()
@@ -373,9 +411,8 @@ impl<'r> Leaves<'r> {
 
     /// Finds the declared types of the table among the externs of the
     /// signature.
-    pub fn declare_types(&mut self, cx: &Cx<'r>) {
-        let signature = cx.signature();
-        for (declared, id) in Declared::all(cx) {
+    pub fn declare_types(&mut self, signature: &Signature) {
+        for (declared, id) in Declared::all(signature) {
             let Some(id) = id else {
                 continue;
             };
@@ -391,9 +428,9 @@ impl<'r> Leaves<'r> {
     /// The declared type of the table a forced type is, applied or not. The
     /// table gives its layout, so the rules of `lang.md` 3.3 are not asked
     /// about it: they give a declared type the size the table gives it.
-    fn declared_of(&self, forced: &Value<'r>) -> Option<Declared> {
-        match forced {
-            Value::Rigid(Head::Global(id, ..), spine)
+    fn declared_of(&self, forced: &Value) -> Option<Declared> {
+        match forced.kind() {
+            ValueKind::Global(id, spine, ..)
                 if spine.iter().all(|elim| matches!(elim, Elim::App(_))) =>
             {
                 self.declared.get(id).copied()
@@ -407,29 +444,26 @@ impl<'r> Leaves<'r> {
     /// width. `None` for any other type.
     pub fn integer_of(
         &self,
-        cx: &mut Cx<'r>,
-        levels: &mut LevelGraph,
-        names: &dyn Fn(Name) -> String,
-        ty: &Value<'r>,
+        judge: &mut Judge<'_>,
+        ty: &Value,
     ) -> Result<Option<(bool, Ty)>, LeafError> {
-        let mut ask = Ask { cx, levels, names };
-        let forced = force(ask.cx, *ty)?;
-        let Value::Rigid(Head::Global(..), spine) = &forced else {
+        let forced = whnf(judge, ty)?;
+        let ValueKind::Global(_, spine, ..) = forced.kind() else {
             return Ok(None);
         };
         match self.declared_of(&forced) {
-            Some(Declared::Integer) => integer_of_keys(&mut ask, spine).map(Some),
+            Some(Declared::Integer) => integer_of_keys(judge, spine).map(Some),
             _ => Ok(None),
         }
     }
 
     /// The table of keys.
-    pub fn keys(&self) -> &TypeKeys<'r> {
+    pub fn keys(&self) -> &TypeKeys {
         &self.keys
     }
 
     /// The table of keys, to intern a type of an instance in it.
-    pub fn keys_mut(&mut self) -> &mut TypeKeys<'r> {
+    pub fn keys_mut(&mut self) -> &mut TypeKeys {
         &mut self.keys
     }
 
@@ -443,85 +477,82 @@ impl<'r> Leaves<'r> {
         &mut self.builder
     }
 
-    /// Every type laid out so far: its term under the one binder of the
-    /// placeholder, and what a place in memory of it holds.
-    pub fn laid(&self) -> Vec<(TermId, Lay)> {
+    /// Every type laid out so far: its value, the variables of its scope
+    /// folded into the placeholder of the keys, and what a place in memory of
+    /// it holds.
+    pub fn laid(&self) -> Vec<(Value, Lay)> {
         self.lays
             .iter()
-            .filter_map(|(key, lay)| Some((self.keys.term(*key)?, lay.clone())))
+            .filter_map(|(key, lay)| Some((self.keys.value(*key)?.clone(), lay.clone())))
             .collect()
     }
 
     /// The table of keys and the builder, once the walk is done.
-    pub fn into_parts(self) -> (TypeKeys<'r>, Builder) {
+    pub fn into_parts(self) -> (TypeKeys, Builder) {
         (self.keys, self.builder)
     }
 
-    /// The leaves of a type that stands under `depth` variables: `[]` for a
-    /// type with no size, one leaf for a scalar, an address, a function
-    /// type or a variant, the leaves of each field that exists for
-    /// a record, and those of the element once per element for an array,
-    /// or one address for an array held in memory. `names` gives the text
-    /// of a name.
+    /// The leaves of a type that stands in `cx`: `[]` for a type with no
+    /// size, one leaf for a scalar, an address, a function type or a
+    /// variant, the leaves of each field that exists for a record, and those
+    /// of the element once per element for an array, or one address for an
+    /// array held in memory. `names` gives the text of a name.
     pub fn leaves_of(
         &mut self,
-        cx: &mut Cx<'r>,
-        levels: &mut LevelGraph,
+        judge: &mut Judge<'_>,
         names: &dyn Fn(Name) -> String,
-        depth: Lvl,
-        ty: &Value<'r>,
+        cx: &Context,
+        ty: &Value,
     ) -> Result<Vec<Ty>, LeafError> {
-        let mut ask = Ask { cx, levels, names };
+        let mut ask = Ask { judge, names };
         self.stack.clear();
-        self.walk::<AskLeaves>(&mut ask, depth, ty)
+        self.walk::<AskLeaves>(&mut ask, cx, ty)
     }
 
-    /// What a place in memory of a type under `depth` variables holds: its
-    /// one leaf, an array, or the struct of a record of more leaves, with
-    /// nested records nested. A type with no size has none, which is
-    /// `NoLayout::NoSize`, and neither has `Text` bare, `NoLayout::BareStr`.
+    /// What a place in memory of a type in `cx` holds: its one leaf, an
+    /// array, or the struct of a record of more leaves, with nested records
+    /// nested. A type with no size has none, which is `NoLayout::NoSize`, and
+    /// neither has `Text` bare, `NoLayout::BareStr`.
     pub fn lay_of(
         &mut self,
-        cx: &mut Cx<'r>,
-        levels: &mut LevelGraph,
+        judge: &mut Judge<'_>,
         names: &dyn Fn(Name) -> String,
-        depth: Lvl,
-        ty: &Value<'r>,
+        cx: &Context,
+        ty: &Value,
     ) -> Result<Lay, LeafError> {
-        let mut ask = Ask { cx, levels, names };
+        let mut ask = Ask { judge, names };
         self.stack.clear();
-        self.walk::<AskLay>(&mut ask, depth, ty)
+        self.walk::<AskLay>(&mut ask, cx, ty)
     }
 
-    /// The number of field `field` of a record under `depth` variables among
-    /// the fields that exist, which is the field of its struct that
-    /// `FieldAddr` names. `None` when that field does not exist, or when the
-    /// type is no record. A record of one leaf has no struct: the caller
-    /// uses the base address itself for its one field that exists.
+    /// The number of field `field` of a record in `cx` among the fields that
+    /// exist, which is the field of its struct that `FieldAddr` names.
+    /// `None` when that field does not exist, or when the type is no
+    /// record. A record of one leaf has no struct: the caller uses the base
+    /// address itself for its one field that exists.
     pub fn field_index(
         &mut self,
-        cx: &mut Cx<'r>,
-        levels: &mut LevelGraph,
+        judge: &mut Judge<'_>,
         names: &dyn Fn(Name) -> String,
-        depth: Lvl,
-        record: &Value<'r>,
+        cx: &Context,
+        record: &Value,
         field: u32,
     ) -> Result<Option<u32>, LeafError> {
-        let mut ask = Ask { cx, levels, names };
+        let mut ask = Ask { judge, names };
         self.stack.clear();
         // A record with no layout has no struct to address into, and one with
         // no size has no field in memory.
-        match self.walk::<AskLay>(&mut ask, depth, record) {
+        match self.walk::<AskLay>(&mut ask, cx, record) {
             Ok(_) => {}
             Err(LeafError::NoLayout(NoLayout::NoSize)) => return Ok(None),
             Err(error) => return Err(error),
         }
-        let forced = force(ask.cx, *record)?;
+        let forced = whnf(ask.judge, record)?;
         // A tuple type has no key, as [`Leaves::walk`] says, and its table
         // is made again.
-        let key = match forced {
-            Value::TupleTy(..) => None,
-            _ => Some(self.key_of(&mut ask, depth, &forced)?),
+        let key = match forced.kind() {
+            ValueKind::TupleTy(..) => None,
+            _ => Some(self.key_of(&mut ask, cx, &forced)?),
         };
         let table = match key.and_then(|key| self.indices.get(&key)) {
             Some(table) => table.clone(),
@@ -530,13 +561,14 @@ impl<'r> Leaves<'r> {
                     former,
                     args,
                     fields,
+                    inner,
                     ..
-                } = self.shape(&mut ask, depth, &forced)?
+                } = self.shape(&mut ask, cx, &forced)?
                 else {
                     return Ok(None);
                 };
-                self.enter(&ask, former, key, args)?;
-                let members = self.members::<AskLay>(&mut ask, depth, &fields);
+                self.enter(&mut ask, former, key, args)?;
+                let members = self.members::<AskLay>(&mut ask, &inner, &fields);
                 self.stack.pop();
                 let table = numbered(&members?);
                 if let Some(key) = key {
@@ -549,46 +581,43 @@ impl<'r> Leaves<'r> {
     }
 
     /// Where field `field` of the constructor `ctor` sits in a place of a
-    /// type of several constructors under `depth` variables (`lang.md`
-    /// 2.10): the number of the constructor in its variant, and the number
-    /// of the field among the fields of that constructor that take part in
-    /// memory, `None` for one that does not. `Ok(None)` when the type is laid
-    /// out as a record, as a type that only builds one constructor is
-    /// (`lang.md` 5): [`Leaves::field_index`] numbers its fields.
-    #[allow(clippy::too_many_arguments)]
+    /// type of several constructors in `cx` (`lang.md` 2.10): the number of
+    /// the constructor in its variant, and the number of the field among the
+    /// fields of that constructor that take part in memory, `None` for one
+    /// that does not. `Ok(None)` when the type is laid out as a record, as a
+    /// type that only builds one constructor is (`lang.md` 5):
+    /// [`Leaves::field_index`] numbers its fields.
     pub fn ctor_field_index(
         &mut self,
-        cx: &mut Cx<'r>,
-        levels: &mut LevelGraph,
+        judge: &mut Judge<'_>,
         names: &dyn Fn(Name) -> String,
-        depth: Lvl,
-        ty: &Value<'r>,
+        cx: &Context,
+        ty: &Value,
         ctor: CtorId,
         field: u32,
     ) -> Result<Option<(u32, Option<u32>)>, LeafError> {
-        let mut ask = Ask { cx, levels, names };
+        let mut ask = Ask { judge, names };
         self.stack.clear();
-        let forced = force(ask.cx, *ty)?;
+        let forced = whnf(ask.judge, ty)?;
         let Shape::Variant {
             former,
             args,
             ctors,
-            ..
-        } = self.shape(&mut ask, depth, &forced)?
+        } = self.shape(&mut ask, cx, &forced)?
         else {
             return Ok(None);
         };
         // The variant of the type is made by its layout.
-        self.walk::<AskLay>(&mut ask, depth, ty)?;
-        let key = self.key_of(&mut ask, depth, &forced)?;
-        let (number, fields) = ctors
+        self.walk::<AskLay>(&mut ask, cx, ty)?;
+        let key = self.key_of(&mut ask, cx, &forced)?;
+        let (number, opened) = ctors
+            .ctors
             .into_iter()
             .enumerate()
-            .find(|(_, (one, _))| *one == ctor)
-            .map(|(number, (_, fields))| (number, fields))
+            .find(|(_, one)| one.ctor == ctor)
             .ok_or(LeafError::Internal("a constructor of another type"))?;
-        self.enter(&ask, Some(former), Some(key), args)?;
-        let members = self.members::<AskLay>(&mut ask, depth, &fields);
+        self.enter(&mut ask, Some(former), Some(key), args)?;
+        let members = self.members::<AskLay>(&mut ask, &opened.inner, &opened.fields);
         self.stack.pop();
         let table = numbered(&members?);
         let number = u32::try_from(number)
@@ -657,57 +686,52 @@ impl<'r> Leaves<'r> {
         Ok(found)
     }
 
-    /// What each leaf of a type under `depth` variables is as an address
-    /// (`lang.md` 2.10): a `Pointer` is one, and every other leaf is nothing.
-    /// There is one entry for each of [`Leaves::leaves_of`]. A leaf inside a
-    /// variant is nothing: which constructor holds it is known only at
-    /// runtime.
+    /// What each leaf of a type in `cx` is as an address (`lang.md` 2.10): a
+    /// `Pointer` is one, and every other leaf is nothing. There is one entry
+    /// for each of [`Leaves::leaves_of`]. A leaf inside a variant is
+    /// nothing: which constructor holds it is known only at runtime.
     pub fn leaf_facts(
         &mut self,
-        cx: &mut Cx<'r>,
-        levels: &mut LevelGraph,
+        judge: &mut Judge<'_>,
         names: &dyn Fn(Name) -> String,
-        depth: Lvl,
-        ty: &Value<'r>,
+        cx: &Context,
+        ty: &Value,
     ) -> Result<Vec<LeafFact>, LeafError> {
-        let mut ask = Ask { cx, levels, names };
+        let mut ask = Ask { judge, names };
         self.stack.clear();
         // The leaves first: they make the variants the type holds, which the
         // facts do not look into.
-        self.walk::<AskLeaves>(&mut ask, depth, ty)?;
-        self.walk::<AskFacts>(&mut ask, depth, ty)
+        self.walk::<AskLeaves>(&mut ask, cx, ty)?;
+        self.walk::<AskFacts>(&mut ask, cx, ty)
     }
 
-    /// Which leaves of a type under `depth` variables are the address of an
-    /// array held in memory (`lang.md` 5): one entry for each of
-    /// [`Leaves::leaves_of`].
+    /// Which leaves of a type in `cx` are the address of an array held in
+    /// memory (`lang.md` 5): one entry for each of [`Leaves::leaves_of`].
     pub fn held_leaves(
         &mut self,
-        cx: &mut Cx<'r>,
-        levels: &mut LevelGraph,
+        judge: &mut Judge<'_>,
         names: &dyn Fn(Name) -> String,
-        depth: Lvl,
-        ty: &Value<'r>,
+        cx: &Context,
+        ty: &Value,
     ) -> Result<Vec<bool>, LeafError> {
-        let mut ask = Ask { cx, levels, names };
+        let mut ask = Ask { judge, names };
         self.stack.clear();
-        self.walk::<AskHeld>(&mut ask, depth, ty)
+        self.walk::<AskHeld>(&mut ask, cx, ty)
     }
 
-    /// Whether a type under `depth` variables is a record whose fields
-    /// have more leaves than a value lists, held whole in memory
-    /// (`lang.md` 5). Nothing is laid out to say so.
+    /// Whether a type in `cx` is a record whose fields have more leaves than
+    /// a value lists, held whole in memory (`lang.md` 5). Nothing is laid
+    /// out to say so.
     pub fn held_whole(
         &mut self,
-        cx: &mut Cx<'r>,
-        levels: &mut LevelGraph,
+        judge: &mut Judge<'_>,
         names: &dyn Fn(Name) -> String,
-        depth: Lvl,
-        ty: &Value<'r>,
+        cx: &Context,
+        ty: &Value,
     ) -> Result<bool, LeafError> {
-        let mut ask = Ask { cx, levels, names };
+        let mut ask = Ask { judge, names };
         self.stack.clear();
-        Ok(self.walk::<AskWhole>(&mut ask, depth, ty)?.1)
+        Ok(self.walk::<AskWhole>(&mut ask, cx, ty)?.1)
     }
 
     /// What a variant made for a type held whole in memory is, or `None` for
@@ -716,61 +740,53 @@ impl<'r> Leaves<'r> {
         self.in_memory.get(&id)
     }
 
-    /// The layout of the cell behind a `Pointer(T)` under `depth` variables:
-    /// that of `T`, when it has a size that is known. Nothing for any other
-    /// type.
+    /// The layout of the cell behind a `Pointer(T)` in `cx`: that of `T`,
+    /// when it has a size that is known. Nothing for any other type.
     pub fn cell_lay(
         &mut self,
-        cx: &mut Cx<'r>,
-        levels: &mut LevelGraph,
+        judge: &mut Judge<'_>,
         names: &dyn Fn(Name) -> String,
-        depth: Lvl,
-        ty: &Value<'r>,
+        cx: &Context,
+        ty: &Value,
     ) -> Option<Lay> {
-        let forced = force(cx, *ty).ok()?;
-        let builtins = *cx.signature().builtins();
-        let of = match &forced {
-            Value::Rigid(Head::Global(id, ..), spine)
-                if builtins.global(Known::MemoryPointer) == Some(*id) =>
-            {
-                match spine.as_slice() {
-                    [Elim::App(args)] => args.first().cloned()?,
-                    _ => return None,
-                }
-            }
+        let forced = whnf(judge, ty).ok()?;
+        let pointer = judge.signature.builtins().global(Known::MemoryPointer);
+        let of = match forced.kind() {
+            ValueKind::Global(id, spine, ..) if pointer == Some(*id) => match spine.as_ref() {
+                [Elim::App(args)] => args.first().cloned()?,
+                _ => return None,
+            },
             _ => return None,
         };
-        self.lay_of(cx, levels, names, depth, &of).ok()
+        self.lay_of(judge, names, cx, &of).ok()
     }
 
     // ---- the walk ------------------------------------------------------------
 
-    /// What `A` asks of a type under `depth` variables. The walk is the same
-    /// for every answer: the type is forced; `Text` bare, a type stuck on an
-    /// erased value and a type that holds itself have no layout; a type with
-    /// no size answers as such; and each answer is kept by the key of the
-    /// type. Only what each shape gives is the answer's own.
-    fn walk<A: Answer<'r>>(
+    /// What `A` asks of a type in `cx`. The walk is the same for every
+    /// answer: the type is unfolded at its head; `Text` bare, a type stuck on
+    /// an erased value and a type that holds itself have no layout; a type
+    /// with no size answers as such; and each answer is kept by the key of
+    /// the type. Only what each shape gives is the answer's own.
+    fn walk<A: Answer>(
         &mut self,
-        ask: &mut Ask<'_, 'r>,
-        depth: Lvl,
-        ty: &Value<'r>,
+        ask: &mut Ask<'_, '_>,
+        cx: &Context,
+        ty: &Value,
     ) -> Result<A::Out, LeafError> {
         if self.stack.len() >= MAX_NESTING {
             return Err(LeafError::TooDeep);
         }
-        let forced = force(ask.cx, *ty)?;
+        let forced = whnf(ask.judge, ty)?;
         // `Text` has no size of its own and is held behind a `Pointer`
         // (`lang.md` 5): bare, it is no runtime value at all.
         if is_bare_str(ask, &forced) {
             return Err(NoLayout::BareStr.into());
         }
-        if self.declared_of(&forced).is_none()
-            && no_size(ask.cx, ask.levels, depth, &forced, &[], &[])?.is_yes()
-        {
+        if self.declared_of(&forced).is_none() && size::no_byte(ask.judge, cx, &forced)? {
             return A::no_size();
         }
-        if let Some(why) = stuck(ask, depth, &forced)? {
+        if let Some(why) = stuck(ask, &forced)? {
             return Err(why.into());
         }
         // A tuple type is its fields, each walked and kept by its own key,
@@ -778,12 +794,12 @@ impl<'r> Leaves<'r> {
         // its key would be compared with every other by conversion, and the
         // statement of a field of class `ghost`, which no layout reads, can cost
         // more to tell apart from another than the whole walk does.
-        if matches!(forced, Value::TupleTy(..)) {
+        if matches!(forced.kind(), ValueKind::TupleTy(..)) {
             return self
-                .compute::<A>(ask, depth, &forced, None)
+                .compute::<A>(ask, cx, &forced, None)
                 .and_then(|found| A::fits(self, &found).map(|()| found));
         }
-        let key = self.key_of(ask, depth, &forced)?;
+        let key = self.key_of(ask, cx, &forced)?;
         if let Some(found) = A::kept(self).get(&key) {
             return Ok(found.clone());
         }
@@ -792,7 +808,7 @@ impl<'r> Leaves<'r> {
         }
         let outermost = self.stack.is_empty();
         let result = self
-            .compute::<A>(ask, depth, &forced, Some(key))
+            .compute::<A>(ask, cx, &forced, Some(key))
             .and_then(|found| A::fits(self, &found).map(|()| found));
         match &result {
             Ok(found) => {
@@ -810,11 +826,11 @@ impl<'r> Leaves<'r> {
 
     /// What `A` asks of a forced type with a size that no table holds yet,
     /// with the type on the stack of types being walked while its parts are.
-    fn compute<A: Answer<'r>>(
+    fn compute<A: Answer>(
         &mut self,
-        ask: &mut Ask<'_, 'r>,
-        depth: Lvl,
-        forced: &Value<'r>,
+        ask: &mut Ask<'_, '_>,
+        cx: &Context,
+        forced: &Value,
         key: Option<TypeKey>,
     ) -> Result<A::Out, LeafError> {
         let plain = Stacked {
@@ -822,13 +838,13 @@ impl<'r> Leaves<'r> {
             key,
             args: Vec::new(),
         };
-        match self.shape(ask, depth, forced)? {
+        match self.shape(ask, cx, forced)? {
             Shape::Scalar(ty, fact) => Ok(A::scalar(ty, fact)),
             Shape::Array { of, length } => {
                 self.stack.push(plain);
-                let found = self.walk::<A>(ask, depth, &of);
+                let found = self.walk::<A>(ask, cx, &of);
                 self.stack.pop();
-                match A::times(ask, depth, found?, &length) {
+                match A::times(ask, found?, &length) {
                     // More leaves than a value lists: the array is held in
                     // memory, and its value is the address of the block.
                     Err(LeafError::TooMany) => A::held(),
@@ -838,24 +854,25 @@ impl<'r> Leaves<'r> {
             // The same value at alignment 1.
             Shape::Unaligned { of } => {
                 self.stack.push(plain);
-                let found = self.walk::<A>(ask, depth, &of);
+                let found = self.walk::<A>(ask, cx, &of);
                 self.stack.pop();
                 found.map(A::unaligned)
             }
             Shape::Record {
                 former,
                 args,
+                ctor,
                 fields,
-                telescope,
+                inner,
             } => {
                 self.enter(ask, former, key, args)?;
-                let members = self.members::<A>(ask, depth, &fields);
+                let members = self.members::<A>(ask, &inner, &fields);
                 self.stack.pop();
                 // Proofs narrow the fields of a constructor of a named
                 // `type` only, read in its declaration: a tuple type has
                 // none (`lang.md` 5).
-                let members = match former {
-                    Some(_) => A::narrow(self, ask, telescope, &fields, members?)?,
+                let members = match ctor {
+                    Some(ctor) => A::narrow(self, ask, ctor, &fields, members?)?,
                     None => members?,
                 };
                 A::record(self, ask, former, &fields, members)
@@ -864,10 +881,9 @@ impl<'r> Leaves<'r> {
                 former,
                 args,
                 ctors,
-                tagged,
             } => {
                 self.enter(ask, Some(former), key, args)?;
-                let found = A::variant(self, ask, depth, former, Ctors { ctors, tagged });
+                let found = A::variant(self, ask, former, ctors);
                 self.stack.pop();
                 found
             }
@@ -880,14 +896,14 @@ impl<'r> Leaves<'r> {
     /// earlier ones.
     fn enter(
         &mut self,
-        ask: &Ask<'_, 'r>,
+        ask: &mut Ask<'_, '_>,
         former: Option<TypeConId>,
         key: Option<TypeKey>,
         args: Vec<Option<TypeKey>>,
     ) -> Result<(), LeafError> {
         if let Some(former) = former {
             for stacked in self.stack.iter().filter(|one| one.former == Some(former)) {
-                if stacked.key == key || self.keys.larger(ask.cx, &args, &stacked.args)? {
+                if stacked.key == key || self.keys.larger(ask.judge, &args, &stacked.args)? {
                     return Err(NoLayout::HoldsItself(former).into());
                 }
             }
@@ -898,23 +914,23 @@ impl<'r> Leaves<'r> {
 
     /// The answer of each field of a record, `None` for a field that takes
     /// no part in it: one that does not exist, or one that exists and still
-    /// has no size.
-    fn members<A: Answer<'r>>(
+    /// has no size. `inner` is the context the fields stand in, every field
+    /// in it.
+    fn members<A: Answer>(
         &mut self,
-        ask: &mut Ask<'_, 'r>,
-        depth: Lvl,
-        fields: &[Field<'r>],
+        ask: &mut Ask<'_, '_>,
+        inner: &Context,
+        fields: &[Field],
     ) -> Result<Vec<Option<A::Out>>, LeafError> {
-        let under = above(fields, depth);
         let mut members = Vec::with_capacity(fields.len());
         for field in fields {
             members.push(match field.presence {
                 Presence::Erased => None,
-                Presence::Empty => self.empty::<A>(ask, under, &field.ty)?,
-                Presence::Leaves => match self.walk::<A>(ask, under, &field.ty) {
+                Presence::Empty => self.empty::<A>(ask, inner, &field.ty)?,
+                Presence::Leaves => match self.walk::<A>(ask, inner, &field.ty) {
                     Ok(found) => Some(found),
                     Err(LeafError::NoLayout(NoLayout::NoSize)) => {
-                        self.empty::<A>(ask, under, &field.ty)?
+                        self.empty::<A>(ask, inner, &field.ty)?
                     }
                     Err(error) => return Err(error),
                 },
@@ -926,51 +942,49 @@ impl<'r> Leaves<'r> {
     /// What a field of no size is among the fields of a record: no byte at
     /// the alignment its layout has, which only a layout reads (`lang.md`
     /// 5). An array of no element aligns the record as its element does.
-    fn empty<A: Answer<'r>>(
+    fn empty<A: Answer>(
         &mut self,
-        ask: &mut Ask<'_, 'r>,
-        depth: Lvl,
-        ty: &Value<'r>,
+        ask: &mut Ask<'_, '_>,
+        cx: &Context,
+        ty: &Value,
     ) -> Result<Option<A::Out>, LeafError> {
-        let lookup = |_: Lvl| None;
-        let locals = lus_core::class::Locals::Lookup(depth, &lookup);
-        Ok(lus_core::layout::size_align(ask.cx, locals, ty)?
-            .and_then(|(_, align)| u64::try_from(align).ok())
+        Ok(size::laid(ask.judge, cx, ty)?
+            .and_then(|laid| u64::try_from(laid.numbers().align).ok())
             .and_then(A::empty))
     }
 
     /// What each field of a record holds in memory, each unsigned integer
     /// that proofs beside it bound narrowed to the values they leave
-    /// (`lang.md` 5). The proofs are read as the checker reads them, off the
-    /// telescope the record is declared by: a field held at `ghost` whose type
-    /// is written `NaturalLess(natural(f), c)`, `NaturalLessOrEqual(natural(f), c)`, `NaturalLess(c, natural(f))` or
-    /// `NaturalLessOrEqual(c, natural(f))`, `c` a numeral, and several at once intersect. A
-    /// bound that leaves every value says nothing, and one that leaves none
-    /// is no bound: the type has no value then, which no layout reads.
+    /// (`lang.md` 5). The bounds are the kernel's, read off the telescope
+    /// the constructor declares its fields by ([`size::proven`]). A bound
+    /// that leaves every value says nothing, and one that leaves none is no
+    /// bound: the type has no value then, which no layout reads.
     fn narrowed(
         &self,
-        ask: &mut Ask<'_, 'r>,
-        telescope: TelescopeId,
-        fields: &[Field<'r>],
+        ask: &mut Ask<'_, '_>,
+        ctor: CtorId,
+        fields: &[Field],
         lays: Vec<Option<Lay>>,
     ) -> Result<Vec<Option<Lay>>, LeafError> {
+        let own = ask
+            .judge
+            .signature
+            .ctor(ctor)
+            .ok_or(CoreError::BadId)?
+            .own_fields;
         let binders = ask
-            .cx
-            .store()
-            .telescope(telescope)
+            .judge
+            .store
+            .telescope(own)
             .ok_or(CoreError::BadId)?
             .to_vec();
-        let zero: Vec<bool> = fields
-            .iter()
-            .map(|field| field.mark == Mark::Erased)
-            .collect();
-        let proven = lus_core::layout::proven(ask.cx, &binders, &zero);
         let mut out = Vec::with_capacity(lays.len());
-        for ((lay, field), (low, high)) in lays.into_iter().zip(fields).zip(proven) {
-            let narrowed = match (&lay, low.is_some() || high.is_some()) {
-                (Some(Lay::Leaf(of)), true) if self.unsigned_of(ask, &field.ty)? == Some(*of) => {
-                    bounded(*of, low, high)
-                }
+        for (place, (lay, field)) in lays.into_iter().zip(fields).enumerate() {
+            let narrowed = match &lay {
+                Some(Lay::Leaf(of)) if self.unsigned_of(ask, &field.ty)? == Some(*of) => of
+                    .bits()
+                    .and_then(|bits| size::proven(ask.judge, &binders, place, bits))
+                    .and_then(|(low, high)| bounded(*of, Some(low), Some(high))),
                 _ => None,
             };
             out.push(narrowed.or(lay));
@@ -982,18 +996,14 @@ impl<'r> Leaves<'r> {
     /// of `fixed_integers.lus`, and `None` for any other type. Only a field of an
     /// unsigned integer type is narrowed (`lang.md` 5): not a signed one,
     /// nor a record that holds one integer.
-    fn unsigned_of(
-        &self,
-        ask: &mut Ask<'_, 'r>,
-        forced: &Value<'r>,
-    ) -> Result<Option<Ty>, LeafError> {
-        let Value::Rigid(Head::Global(..), spine) = forced else {
+    fn unsigned_of(&self, ask: &mut Ask<'_, '_>, forced: &Value) -> Result<Option<Ty>, LeafError> {
+        let ValueKind::Global(_, spine, ..) = forced.kind() else {
             return Ok(None);
         };
         if self.declared_of(forced) != Some(Declared::Integer) {
             return Ok(None);
         }
-        Ok(match integer_of_keys(ask, spine)? {
+        Ok(match integer_of_keys(ask.judge, spine)? {
             (false, ty) => Some(ty),
             (true, _) => None,
         })
@@ -1005,7 +1015,7 @@ impl<'r> Leaves<'r> {
     /// a record of this former with these fields is laid out.
     fn make_struct(
         &mut self,
-        ask: &Ask<'_, 'r>,
+        ask: &Ask<'_, '_>,
         former: Option<TypeConId>,
         lays: Vec<Lay>,
     ) -> Result<Lay, LeafError> {
@@ -1029,12 +1039,12 @@ impl<'r> Leaves<'r> {
     /// before this is asked.
     fn shape(
         &mut self,
-        ask: &mut Ask<'_, 'r>,
-        depth: Lvl,
-        forced: &Value<'r>,
-    ) -> Result<Shape<'r>, LeafError> {
-        match forced {
-            Value::Rigid(Head::Global(id, ..), spine) => {
+        ask: &mut Ask<'_, '_>,
+        cx: &Context,
+        forced: &Value,
+    ) -> Result<Shape, LeafError> {
+        match forced.kind() {
+            ValueKind::Global(id, spine, ..) => {
                 match self.declared_of(forced) {
                     // `Thread(R)` is one word whatever `R` is: the address
                     // of the block of the thread (`lang.md` 5).
@@ -1043,20 +1053,20 @@ impl<'r> Leaves<'r> {
                         return Ok(Shape::Scalar(Ty::Ptr, LeafFact::None));
                     }
                     Some(Declared::Integer) => {
-                        let (_, ty) = integer_of_keys(ask, spine)?;
+                        let (_, ty) = integer_of_keys(ask.judge, spine)?;
                         return Ok(Shape::Scalar(ty, LeafFact::None));
                     }
                     Some(Declared::Float) => {
-                        let ty = float_of_key(ask, spine)?;
+                        let ty = float_of_key(ask.judge, spine)?;
                         return Ok(Shape::Scalar(ty, LeafFact::None));
                     }
                     Some(Declared::Vector) => {
-                        let ty = vector_of_keys(ask, forced)?;
+                        let ty = vector_of_keys(ask.judge, spine)?;
                         return Ok(Shape::Scalar(Ty::Vector(ty), LeafFact::None));
                     }
                     Some(Declared::Byte) => return Ok(Shape::Scalar(Ty::Byte, LeafFact::None)),
                     Some(Declared::Unaligned) => {
-                        let of = match spine.as_slice() {
+                        let of = match spine.as_ref() {
                             [Elim::App(args)] => args.first().cloned(),
                             _ => None,
                         };
@@ -1069,7 +1079,7 @@ impl<'r> Leaves<'r> {
                     }
                     None => {}
                 }
-                let builtins = *ask.cx.signature().builtins();
+                let builtins = *ask.judge.signature.builtins();
                 // `Pointer(T)` is one word whatever `T` is, the address of a cell
                 // (`lang.md` 5): `T` is not looked into, so a record may hold
                 // the address of its own type, and `Pointer(Text)` has a layout. It
@@ -1080,29 +1090,39 @@ impl<'r> Leaves<'r> {
                 {
                     return Ok(Shape::Scalar(Ty::Ptr, LeafFact::Address));
                 }
-                let decl = ask.cx.signature().global(*id).ok_or(CoreError::BadId)?;
+                // `Array(T, n)` of the prelude, where it is a global.
+                if builtins.global(Known::PreludeArray) == Some(*id)
+                    && let [Elim::App(args)] = spine.as_ref()
+                    && let [of, length] = args.as_ref()
+                {
+                    return Ok(Shape::Array {
+                        of: of.clone(),
+                        length: length.clone(),
+                    });
+                }
+                let decl = ask.judge.signature.global(*id).ok_or(CoreError::BadId)?;
                 if decl.kind == GlobalKind::Extern {
                     return Err(NoLayout::UnknownExtern(*id).into());
                 }
                 Err(LeafError::Internal("a global with a size stands as a type"))
             }
-            Value::Pi(_, _) => Ok(Shape::Scalar(Ty::Code, LeafFact::None)),
-            Value::Array(parts) => Ok(Shape::Array {
-                of: parts.0,
-                length: parts.1,
+            ValueKind::Pi(..) => Ok(Shape::Scalar(Ty::Code, LeafFact::None)),
+            ValueKind::Array(of, length) => Ok(Shape::Array {
+                of: of.clone(),
+                length: length.clone(),
             }),
-            Value::TupleTy(closure, _) => {
-                let fields =
-                    open_fields(ask.cx, ask.levels, closure.telescope, closure.env, depth)?;
-                check_type_fields(ask, &fields, depth)?;
+            ValueKind::TupleTy(telescope, _) => {
+                let (fields, inner) = opened_fields(ask.judge, cx, telescope)?;
+                check_type_fields(ask, &fields, &inner)?;
                 Ok(Shape::Record {
                     former: None,
                     args: Vec::new(),
+                    ctor: None,
                     fields,
-                    telescope: closure.telescope,
+                    inner,
                 })
             }
-            Value::TypeCon(id, args, ..) => self.inductive(ask, depth, *id, args),
+            ValueKind::TypeCon(id, args, ..) => self.inductive(ask, cx, forced, *id, args),
             _ => Err(LeafError::Internal(
                 "a value that is no type stands as a type",
             )),
@@ -1112,14 +1132,15 @@ impl<'r> Leaves<'r> {
     /// The shape of a `type` applied to its parameters and its indices.
     fn inductive(
         &mut self,
-        ask: &mut Ask<'_, 'r>,
-        depth: Lvl,
+        ask: &mut Ask<'_, '_>,
+        cx: &Context,
+        forced: &Value,
         id: TypeConId,
-        args: &[Value<'r>],
-    ) -> Result<Shape<'r>, LeafError> {
-        let decl = ask.cx.signature().type_con(id).ok_or(CoreError::BadId)?;
+        args: &[Value],
+    ) -> Result<Shape, LeafError> {
+        let decl = ask.judge.signature.type_con(id).ok_or(CoreError::BadId)?;
         let (params_id, indices, ctors) = (decl.own_params, decl.own_indices, decl.ctors.clone());
-        let store = ask.cx.store();
+        let store = ask.judge.store;
         let params = store.telescope_len(params_id) as usize;
         if args.len() != params.saturating_add(store.telescope_len(indices) as usize) {
             return Err(LeafError::Internal(
@@ -1127,47 +1148,48 @@ impl<'r> Leaves<'r> {
             ));
         }
         let given = args.get(..params).ok_or(CoreError::Malformed)?.to_vec();
-        let type_args = self.type_args(ask, depth, params_id, &given)?;
-        let under_params = Env::empty().extend(ask.cx.region(), given);
+        let type_args = self.type_args(ask, cx, params_id, &given)?;
         // A type whose other constructors are never built is the one that
         // is, alone (`lang.md` 5).
-        let ctors = match lus_core::layout::built_alone(ask.cx, id, args, depth.0)? {
+        let ctors = match size::built_alone(ask.judge, cx, forced)? {
             Some(alone) => vec![alone],
             None => ctors,
         };
         let mut opened = Vec::with_capacity(ctors.len());
         for ctor in ctors {
-            let fields = ask
-                .cx
-                .signature()
-                .ctor(ctor)
-                .ok_or(CoreError::BadId)?
-                .own_fields;
-            let fields =
-                open_ctor_fields(ask.cx, ask.levels, params_id, fields, under_params, depth)?;
-            check_type_fields(ask, &fields, depth)?;
-            opened.push((ctor, fields));
+            let (fields, inner) = opened_ctor_fields(ask.judge, cx, ctor, &given)?;
+            check_type_fields(ask, &fields, &inner)?;
+            opened.push(Opened {
+                ctor,
+                fields,
+                inner,
+            });
         }
         // A type of several constructors that needs no tag is its fields
         // alone, and its bytes tell no constructor (`lang.md` 5): it is held
         // whole.
         if opened.len() >= 2 {
-            let lookup = |_: Lvl| None;
-            let seen = lus_core::class::Locals::Lookup(depth, &lookup);
-            let tagged = lus_core::class::needs_tag(ask.cx, seen, id, args)?;
+            let tagged = !size::untagged(ask.judge, cx.depth(), forced)?;
             return Ok(Shape::Variant {
                 former: id,
                 args: type_args,
-                ctors: opened,
-                tagged,
+                ctors: Ctors {
+                    ctors: opened,
+                    tagged,
+                },
             });
         }
         match opened.pop() {
-            Some((ctor, fields)) => Ok(Shape::Record {
+            Some(Opened {
+                ctor,
+                fields,
+                inner,
+            }) => Ok(Shape::Record {
                 former: Some(id),
                 args: type_args,
+                ctor: Some(ctor),
                 fields,
-                telescope: ctor_telescope(ask, ctor)?,
+                inner,
             }),
             // A type with no constructor has no size, and was answered before.
             None => Err(LeafError::Internal(
@@ -1180,27 +1202,22 @@ impl<'r> Leaves<'r> {
     /// and `None` at every other: what "a larger type" is read on.
     fn type_args(
         &mut self,
-        ask: &mut Ask<'_, 'r>,
-        depth: Lvl,
+        ask: &mut Ask<'_, '_>,
+        cx: &Context,
         params: lus_term::ids::TelescopeId,
-        given: &[Value<'r>],
+        given: &[Value],
     ) -> Result<Vec<Option<TypeKey>>, LeafError> {
-        let binders: Vec<Binder> = ask
-            .cx
-            .store()
-            .telescope(params)
-            .ok_or(CoreError::BadId)?
-            .to_vec();
-        let mut env = Env::empty();
+        let telescope = Telescope::of_term(Env::new(), params);
+        let binders = eval::binders(ask.judge, &telescope, Origin::CHECKER)?;
         let mut out = Vec::with_capacity(binders.len());
-        for (binder, arg) in binders.iter().zip(given.iter()) {
-            let ty = eval(ask.cx, &env, binder.ty)?;
-            out.push(if is_type_or_family(ask.cx, depth, &ty)? {
-                Some(self.key_of(ask, depth, arg)?)
+        for (at, (binder, arg)) in binders.iter().zip(given.iter()).enumerate() {
+            let earlier = given.get(..at).unwrap_or(&[]);
+            let ty = eval::binder_type(ask.judge, &telescope, binder, earlier)?;
+            out.push(if is_type_or_family(ask.judge, cx.depth(), &ty)? {
+                Some(self.key_of(ask, cx, arg)?)
             } else {
                 None
             });
-            env = env.push(ask.cx.region(), *arg);
         }
         Ok(out)
     }
@@ -1211,24 +1228,19 @@ impl<'r> Leaves<'r> {
     /// variant in registers lists. A variant in registers lists its tag and
     /// every scalar of every constructor, those of a variant inside counted
     /// the same way, as the verifier counts them.
-    fn holds_held(
-        &mut self,
-        ask: &mut Ask<'_, 'r>,
-        depth: Lvl,
-        ctors: &Ctors<'r>,
-    ) -> Result<bool, LeafError> {
+    fn holds_held(&mut self, ask: &mut Ask<'_, '_>, ctors: &Ctors) -> Result<bool, LeafError> {
         if !ctors.tagged {
             return Ok(true);
         }
-        for (_, fields) in &ctors.ctors {
-            let held = self.members::<AskHeld>(ask, depth, fields)?;
+        for one in &ctors.ctors {
+            let held = self.members::<AskHeld>(ask, &one.inner, &one.fields)?;
             if held.into_iter().flatten().flatten().any(|one| one) {
                 return Ok(true);
             }
         }
         let mut scalars = 1u64;
-        for (_, fields) in &ctors.ctors {
-            let members = self.members::<AskLeaves>(ask, depth, fields)?;
+        for one in &ctors.ctors {
+            let members = self.members::<AskLeaves>(ask, &one.inner, &one.fields)?;
             for leaf in members.into_iter().flatten().flatten() {
                 scalars = scalars.saturating_add(self.scalars_of(leaf, 0)?);
             }
@@ -1266,23 +1278,22 @@ impl<'r> Leaves<'r> {
     /// the variant of its tag beside it when it has one.
     fn make_memory_variant(
         &mut self,
-        ask: &mut Ask<'_, 'r>,
-        depth: Lvl,
+        ask: &mut Ask<'_, '_>,
         former: TypeConId,
-        ctors: Ctors<'r>,
+        ctors: Ctors,
     ) -> Result<VariantId, LeafError> {
         let Ctors { ctors, tagged } = ctors;
         let mut found = Vec::with_capacity(ctors.len());
         let mut lays = Vec::with_capacity(ctors.len());
-        for (ctor, fields) in ctors {
-            let members = self.members::<AskLay>(ask, depth, &fields)?;
-            let members = self.narrowed(ask, ctor_telescope(ask, ctor)?, &fields, members)?;
+        for one in ctors {
+            let members = self.members::<AskLay>(ask, &one.inner, &one.fields)?;
+            let members = self.narrowed(ask, one.ctor, &one.fields, members)?;
             let own: Vec<Lay> = members.into_iter().flatten().collect();
             let mut leaves = Vec::new();
             for lay in &own {
                 self.memory_leaves(lay, &mut leaves, 0)?;
             }
-            found.push((ctor, leaves, in_memory(&own)));
+            found.push((one.ctor, leaves, in_memory(&own)));
             lays.push(own);
         }
         let entry = (tagged, (former, found));
@@ -1293,7 +1304,7 @@ impl<'r> Leaves<'r> {
         let mut defs = Vec::with_capacity(entry.1.1.len());
         let mut tags = Vec::with_capacity(entry.1.1.len());
         for (ctor, leaves, memory) in &entry.1.1 {
-            let decl = ask.cx.signature().ctor(*ctor).ok_or(CoreError::BadId)?;
+            let decl = ask.judge.signature.ctor(*ctor).ok_or(CoreError::BadId)?;
             let name = rewrite(&(ask.names)(decl.name));
             tags.push(CtorDef {
                 name: name.clone(),
@@ -1357,7 +1368,7 @@ impl<'r> Leaves<'r> {
     /// a type of this former with these leaves is asked for.
     fn make_variant(
         &mut self,
-        ask: &mut Ask<'_, 'r>,
+        ask: &mut Ask<'_, '_>,
         former: TypeConId,
         ctors: Vec<(CtorId, Vec<Ty>, Option<Vec<Lay>>)>,
     ) -> Result<VariantId, LeafError> {
@@ -1367,7 +1378,7 @@ impl<'r> Leaves<'r> {
         }
         let mut defs: Vec<CtorDef> = Vec::with_capacity(entry.1.len());
         for (ctor, fields, memory) in &entry.1 {
-            let decl = ask.cx.signature().ctor(*ctor).ok_or(CoreError::BadId)?;
+            let decl = ask.judge.signature.ctor(*ctor).ok_or(CoreError::BadId)?;
             let base = rewrite(&(ask.names)(decl.name));
             let mut name = base.clone();
             let mut number = 0u32;
@@ -1450,30 +1461,24 @@ impl<'r> Leaves<'r> {
             || program.layouts.iter().any(|layout| layout.name == name)
     }
 
-    /// The key of a type under `depth` variables, the variables folded.
+    /// The key of a type in `cx`, the variables of `cx` folded.
     fn key_of(
         &mut self,
-        ask: &mut Ask<'_, 'r>,
-        depth: Lvl,
-        ty: &Value<'r>,
+        ask: &mut Ask<'_, '_>,
+        cx: &Context,
+        ty: &Value,
     ) -> Result<TypeKey, LeafError> {
-        match self.keys.key(ask.cx, ask.levels, depth, ty) {
-            Ok(key) => Ok(key),
-            Err(CoreError::Malformed) => Err(LeafError::Internal(
-                "a type with an unknown or a variable past its scope",
-            )),
-            Err(error) => Err(error.into()),
-        }
+        Ok(self.keys.key(ask.judge, cx.depth(), ty)?)
     }
 }
 
 /// What a walk over a type asks of it ([`Leaves::walk`]): what each shape
 /// gives, and where the answers are kept.
-trait Answer<'r> {
+trait Answer {
     type Out: Clone;
 
     /// The answers kept, by the key of the type.
-    fn kept<'a>(table: &'a mut Leaves<'r>) -> &'a mut BTreeMap<TypeKey, Self::Out>;
+    fn kept(table: &mut Leaves) -> &mut BTreeMap<TypeKey, Self::Out>;
 
     /// The answer of a type with no size.
     fn no_size() -> Result<Self::Out, LeafError>;
@@ -1492,12 +1497,8 @@ trait Answer<'r> {
 
     /// `[T; n]`, from the answer of `T` and the length, a `Natural` that has to
     /// be closed for the array to have a layout (`lang.md` 2.10).
-    fn times(
-        ask: &mut Ask<'_, 'r>,
-        depth: Lvl,
-        one: Self::Out,
-        length: &Value<'r>,
-    ) -> Result<Self::Out, LeafError>;
+    fn times(ask: &mut Ask<'_, '_>, one: Self::Out, length: &Value)
+    -> Result<Self::Out, LeafError>;
 
     /// An array of more leaves than a value lists, held in memory: one
     /// leaf, the address of the block that holds it (`lang.md` 5).
@@ -1511,10 +1512,10 @@ trait Answer<'r> {
     /// (`lang.md` 5). Only a layout reads a bound, so every other answer is
     /// kept as it is.
     fn narrow(
-        _table: &Leaves<'r>,
-        _ask: &mut Ask<'_, 'r>,
-        _telescope: TelescopeId,
-        _fields: &[Field<'r>],
+        _table: &Leaves,
+        _ask: &mut Ask<'_, '_>,
+        _ctor: CtorId,
+        _fields: &[Field],
         members: Vec<Option<Self::Out>>,
     ) -> Result<Vec<Option<Self::Out>>, LeafError> {
         Ok(members)
@@ -1523,26 +1524,25 @@ trait Answer<'r> {
     /// A tuple type or a type of one constructor, from the answer of each
     /// field that takes part in it.
     fn record(
-        table: &mut Leaves<'r>,
-        ask: &mut Ask<'_, 'r>,
+        table: &mut Leaves,
+        ask: &mut Ask<'_, '_>,
         former: Option<TypeConId>,
-        fields: &[Field<'r>],
+        fields: &[Field],
         members: Vec<Option<Self::Out>>,
     ) -> Result<Self::Out, LeafError>;
 
     /// A type of two constructors or more, from the fields of each.
     fn variant(
-        table: &mut Leaves<'r>,
-        ask: &mut Ask<'_, 'r>,
-        depth: Lvl,
+        table: &mut Leaves,
+        ask: &mut Ask<'_, '_>,
         former: TypeConId,
-        ctors: Ctors<'r>,
+        ctors: Ctors,
     ) -> Result<Self::Out, LeafError>;
 
     /// Refuses the answer of a type that has no layout although each of
     /// its parts has one: a type too large (`lang.md` 5). Only the layout
     /// can tell, so every other answer is accepted.
-    fn fits(_table: &Leaves<'r>, _found: &Self::Out) -> Result<(), LeafError> {
+    fn fits(_table: &Leaves, _found: &Self::Out) -> Result<(), LeafError> {
         Ok(())
     }
 }
@@ -1553,10 +1553,10 @@ trait Answer<'r> {
 /// element for an array.
 struct AskLeaves;
 
-impl<'r> Answer<'r> for AskLeaves {
+impl Answer for AskLeaves {
     type Out = Vec<Ty>;
 
-    fn kept<'a>(table: &'a mut Leaves<'r>) -> &'a mut BTreeMap<TypeKey, Vec<Ty>> {
+    fn kept(table: &mut Leaves) -> &mut BTreeMap<TypeKey, Vec<Ty>> {
         &mut table.leaves
     }
 
@@ -1568,13 +1568,8 @@ impl<'r> Answer<'r> for AskLeaves {
         vec![ty]
     }
 
-    fn times(
-        ask: &mut Ask<'_, 'r>,
-        depth: Lvl,
-        one: Vec<Ty>,
-        length: &Value<'r>,
-    ) -> Result<Vec<Ty>, LeafError> {
-        repeated(ask, depth, one, length)
+    fn times(ask: &mut Ask<'_, '_>, one: Vec<Ty>, length: &Value) -> Result<Vec<Ty>, LeafError> {
+        repeated(ask, one, length)
     }
 
     fn held() -> Result<Vec<Ty>, LeafError> {
@@ -1586,10 +1581,10 @@ impl<'r> Answer<'r> for AskLeaves {
     }
 
     fn record(
-        _: &mut Leaves<'r>,
-        _: &mut Ask<'_, 'r>,
+        _: &mut Leaves,
+        _: &mut Ask<'_, '_>,
         _: Option<TypeConId>,
-        _: &[Field<'r>],
+        _: &[Field],
         members: Vec<Option<Vec<Ty>>>,
     ) -> Result<Vec<Ty>, LeafError> {
         let all: Vec<Ty> = members.into_iter().flatten().flatten().collect();
@@ -1603,29 +1598,28 @@ impl<'r> Answer<'r> for AskLeaves {
     /// One leaf, the variant of the former with the leaves of each
     /// constructor.
     fn variant(
-        table: &mut Leaves<'r>,
-        ask: &mut Ask<'_, 'r>,
-        depth: Lvl,
+        table: &mut Leaves,
+        ask: &mut Ask<'_, '_>,
         former: TypeConId,
-        ctors: Ctors<'r>,
+        ctors: Ctors,
     ) -> Result<Vec<Ty>, LeafError> {
         // The variant lays its leaves out itself, so one that holds a held
         // array is held whole, and so is one with no tag, whose bytes tell
         // no constructor: its value is the address of its block.
-        if table.holds_held(ask, depth, &ctors)? {
+        if table.holds_held(ask, &ctors)? {
             return Ok(vec![Ty::Ptr]);
         }
         let mut found = Vec::with_capacity(ctors.ctors.len());
-        for (ctor, fields) in ctors.ctors {
-            let members = table.members::<AskLeaves>(ask, depth, &fields)?;
+        for one in ctors.ctors {
+            let members = table.members::<AskLeaves>(ask, &one.inner, &one.fields)?;
             let leaves = members.into_iter().flatten().flatten().collect();
             // The variant is laid out in memory, in a cell, with each field
             // as its own layout says (`lang.md` 5): a record keeps its
             // padding there.
-            let lays = table.members::<AskLay>(ask, depth, &fields)?;
-            let lays = table.narrowed(ask, ctor_telescope(ask, ctor)?, &fields, lays)?;
+            let lays = table.members::<AskLay>(ask, &one.inner, &one.fields)?;
+            let lays = table.narrowed(ask, one.ctor, &one.fields, lays)?;
             let lays: Vec<Lay> = lays.into_iter().flatten().collect();
-            found.push((ctor, leaves, in_memory(&lays)));
+            found.push((one.ctor, leaves, in_memory(&lays)));
         }
         let id = table.make_variant(ask, former, found)?;
         Ok(vec![Ty::Variant(id)])
@@ -1638,10 +1632,10 @@ impl<'r> Answer<'r> for AskLeaves {
 /// any length has a layout, even one too long to be a value.
 struct AskLay;
 
-impl<'r> Answer<'r> for AskLay {
+impl Answer for AskLay {
     type Out = Lay;
 
-    fn kept<'a>(table: &'a mut Leaves<'r>) -> &'a mut BTreeMap<TypeKey, Lay> {
+    fn kept(table: &mut Leaves) -> &mut BTreeMap<TypeKey, Lay> {
         &mut table.lays
     }
 
@@ -1667,13 +1661,8 @@ impl<'r> Answer<'r> for AskLay {
 
     /// `n` times what `T` holds (`lang.md` 5). An element with no size has
     /// no answer, and the array has none either, whatever the length.
-    fn times(
-        ask: &mut Ask<'_, 'r>,
-        depth: Lvl,
-        one: Lay,
-        length: &Value<'r>,
-    ) -> Result<Lay, LeafError> {
-        Ok(Lay::array(one, count_of(ask, depth, length)?))
+    fn times(ask: &mut Ask<'_, '_>, one: Lay, length: &Value) -> Result<Lay, LeafError> {
+        Ok(Lay::array(one, count_of(ask, length)?))
     }
 
     /// A layout is never past the bound: it is read from the shape.
@@ -1686,20 +1675,20 @@ impl<'r> Answer<'r> for AskLay {
     }
 
     fn narrow(
-        table: &Leaves<'r>,
-        ask: &mut Ask<'_, 'r>,
-        telescope: TelescopeId,
-        fields: &[Field<'r>],
+        table: &Leaves,
+        ask: &mut Ask<'_, '_>,
+        ctor: CtorId,
+        fields: &[Field],
         members: Vec<Option<Lay>>,
     ) -> Result<Vec<Option<Lay>>, LeafError> {
-        table.narrowed(ask, telescope, fields, members)
+        table.narrowed(ask, ctor, fields, members)
     }
 
     fn record(
-        table: &mut Leaves<'r>,
-        ask: &mut Ask<'_, 'r>,
+        table: &mut Leaves,
+        ask: &mut Ask<'_, '_>,
         former: Option<TypeConId>,
-        _: &[Field<'r>],
+        _: &[Field],
         members: Vec<Option<Lay>>,
     ) -> Result<Lay, LeafError> {
         let lays: Vec<Lay> = members.into_iter().flatten().collect();
@@ -1717,17 +1706,16 @@ impl<'r> Answer<'r> for AskLay {
     /// A variant is one leaf, which its leaves make; one held whole is the
     /// variant of its leaves in memory.
     fn variant(
-        table: &mut Leaves<'r>,
-        ask: &mut Ask<'_, 'r>,
-        depth: Lvl,
+        table: &mut Leaves,
+        ask: &mut Ask<'_, '_>,
         former: TypeConId,
-        ctors: Ctors<'r>,
+        ctors: Ctors,
     ) -> Result<Lay, LeafError> {
-        if table.holds_held(ask, depth, &ctors)? {
-            let id = table.make_memory_variant(ask, depth, former, ctors)?;
+        if table.holds_held(ask, &ctors)? {
+            let id = table.make_memory_variant(ask, former, ctors)?;
             return Ok(Lay::Leaf(Ty::Variant(id)));
         }
-        match AskLeaves::variant(table, ask, depth, former, ctors)?.as_slice() {
+        match AskLeaves::variant(table, ask, former, ctors)?.as_slice() {
             [one] => Ok(Lay::Leaf(*one)),
             _ => Err(LeafError::Internal("a variant is not one leaf")),
         }
@@ -1736,7 +1724,7 @@ impl<'r> Answer<'r> for AskLay {
     /// A type whose size is `2^64` bytes or more has no layout (`lang.md`
     /// 5): no cell of it ends below `2^64`. A leaf is a word at most, or a
     /// variant of leaves, so only an array or a struct can be that large.
-    fn fits(table: &Leaves<'r>, found: &Lay) -> Result<(), LeafError> {
+    fn fits(table: &Leaves, found: &Lay) -> Result<(), LeafError> {
         let Some(target) = table.target else {
             return Ok(());
         };
@@ -1755,10 +1743,10 @@ impl<'r> Answer<'r> for AskLay {
 /// leaves: a `Pointer` is one, and every other leaf is nothing.
 struct AskFacts;
 
-impl<'r> Answer<'r> for AskFacts {
+impl Answer for AskFacts {
     type Out = Vec<LeafFact>;
 
-    fn kept<'a>(table: &'a mut Leaves<'r>) -> &'a mut BTreeMap<TypeKey, Vec<LeafFact>> {
+    fn kept(table: &mut Leaves) -> &mut BTreeMap<TypeKey, Vec<LeafFact>> {
         &mut table.facts
     }
 
@@ -1771,12 +1759,11 @@ impl<'r> Answer<'r> for AskFacts {
     }
 
     fn times(
-        ask: &mut Ask<'_, 'r>,
-        depth: Lvl,
+        ask: &mut Ask<'_, '_>,
         one: Vec<LeafFact>,
-        length: &Value<'r>,
+        length: &Value,
     ) -> Result<Vec<LeafFact>, LeafError> {
-        repeated(ask, depth, one, length)
+        repeated(ask, one, length)
     }
 
     /// The block of a held array says nothing a `Pointer` says.
@@ -1791,10 +1778,10 @@ impl<'r> Answer<'r> for AskFacts {
     }
 
     fn record(
-        _: &mut Leaves<'r>,
-        ask: &mut Ask<'_, 'r>,
+        _: &mut Leaves,
+        ask: &mut Ask<'_, '_>,
         _: Option<TypeConId>,
-        fields: &[Field<'r>],
+        fields: &[Field],
         members: Vec<Option<Vec<LeafFact>>>,
     ) -> Result<Vec<LeafFact>, LeafError> {
         let powers = powers_beside(ask, fields, &members);
@@ -1812,11 +1799,10 @@ impl<'r> Answer<'r> for AskFacts {
 
     /// Which constructor holds a leaf is known only at runtime.
     fn variant(
-        _: &mut Leaves<'r>,
-        _: &mut Ask<'_, 'r>,
-        _: Lvl,
+        _: &mut Leaves,
+        _: &mut Ask<'_, '_>,
         _: TypeConId,
-        _: Ctors<'r>,
+        _: Ctors,
     ) -> Result<Vec<LeafFact>, LeafError> {
         Ok(vec![LeafFact::None])
     }
@@ -1825,9 +1811,9 @@ impl<'r> Answer<'r> for AskFacts {
 /// The leaves of a record that a field beside them says are powers of two
 /// (`lower::facts`), by their place among its leaves: each the one leaf of
 /// a field that is an unsigned integer.
-fn powers_beside<'r>(
-    ask: &Ask<'_, 'r>,
-    fields: &[Field<'r>],
+fn powers_beside(
+    ask: &Ask<'_, '_>,
+    fields: &[Field],
     members: &[Option<Vec<LeafFact>>],
 ) -> Vec<usize> {
     let mut starts = Vec::with_capacity(members.len());
@@ -1838,7 +1824,7 @@ fn powers_beside<'r>(
     }
     let mut found = Vec::new();
     for field in fields {
-        let Some(level) = power_of_two(ask.cx, &field.ty) else {
+        let Some(level) = power_of_two(ask.judge, &field.ty) else {
             continue;
         };
         let Some(place) = fields.iter().position(|one| one.level == level) else {
@@ -1857,10 +1843,10 @@ fn powers_beside<'r>(
 /// entry for each of its leaves.
 struct AskHeld;
 
-impl<'r> Answer<'r> for AskHeld {
+impl Answer for AskHeld {
     type Out = Vec<bool>;
 
-    fn kept<'a>(table: &'a mut Leaves<'r>) -> &'a mut BTreeMap<TypeKey, Vec<bool>> {
+    fn kept(table: &mut Leaves) -> &mut BTreeMap<TypeKey, Vec<bool>> {
         &mut table.held
     }
 
@@ -1873,12 +1859,11 @@ impl<'r> Answer<'r> for AskHeld {
     }
 
     fn times(
-        ask: &mut Ask<'_, 'r>,
-        depth: Lvl,
+        ask: &mut Ask<'_, '_>,
         one: Vec<bool>,
-        length: &Value<'r>,
+        length: &Value,
     ) -> Result<Vec<bool>, LeafError> {
-        repeated(ask, depth, one, length)
+        repeated(ask, one, length)
     }
 
     fn held() -> Result<Vec<bool>, LeafError> {
@@ -1890,10 +1875,10 @@ impl<'r> Answer<'r> for AskHeld {
     }
 
     fn record(
-        _: &mut Leaves<'r>,
-        _: &mut Ask<'_, 'r>,
+        _: &mut Leaves,
+        _: &mut Ask<'_, '_>,
         _: Option<TypeConId>,
-        _: &[Field<'r>],
+        _: &[Field],
         members: Vec<Option<Vec<bool>>>,
     ) -> Result<Vec<bool>, LeafError> {
         let all: Vec<bool> = members.into_iter().flatten().flatten().collect();
@@ -1906,13 +1891,12 @@ impl<'r> Answer<'r> for AskHeld {
     /// A variant is one leaf, the address of its block when it is held
     /// whole.
     fn variant(
-        table: &mut Leaves<'r>,
-        ask: &mut Ask<'_, 'r>,
-        depth: Lvl,
+        table: &mut Leaves,
+        ask: &mut Ask<'_, '_>,
         _: TypeConId,
-        ctors: Ctors<'r>,
+        ctors: Ctors,
     ) -> Result<Vec<bool>, LeafError> {
-        Ok(vec![table.holds_held(ask, depth, &ctors)?])
+        Ok(vec![table.holds_held(ask, &ctors)?])
     }
 }
 
@@ -1921,10 +1905,10 @@ impl<'r> Answer<'r> for AskHeld {
 /// gives it.
 struct AskWhole;
 
-impl<'r> Answer<'r> for AskWhole {
+impl Answer for AskWhole {
     type Out = (u64, bool);
 
-    fn kept<'a>(table: &'a mut Leaves<'r>) -> &'a mut BTreeMap<TypeKey, (u64, bool)> {
+    fn kept(table: &mut Leaves) -> &mut BTreeMap<TypeKey, (u64, bool)> {
         &mut table.whole
     }
 
@@ -1937,15 +1921,14 @@ impl<'r> Answer<'r> for AskWhole {
     }
 
     fn times(
-        ask: &mut Ask<'_, 'r>,
-        depth: Lvl,
+        ask: &mut Ask<'_, '_>,
         one: (u64, bool),
-        length: &Value<'r>,
+        length: &Value,
     ) -> Result<(u64, bool), LeafError> {
         if one.0 == 0 {
             return Ok((0, false));
         }
-        let count = count_of(ask, depth, length)?;
+        let count = count_of(ask, length)?;
         let total = one
             .0
             .checked_mul(count)
@@ -1963,10 +1946,10 @@ impl<'r> Answer<'r> for AskWhole {
     }
 
     fn record(
-        _: &mut Leaves<'r>,
-        _: &mut Ask<'_, 'r>,
+        _: &mut Leaves,
+        _: &mut Ask<'_, '_>,
         _: Option<TypeConId>,
-        _: &[Field<'r>],
+        _: &[Field],
         members: Vec<Option<(u64, bool)>>,
     ) -> Result<(u64, bool), LeafError> {
         let all = members
@@ -1980,11 +1963,10 @@ impl<'r> Answer<'r> for AskWhole {
     }
 
     fn variant(
-        _: &mut Leaves<'r>,
-        _: &mut Ask<'_, 'r>,
-        _: Lvl,
+        _: &mut Leaves,
+        _: &mut Ask<'_, '_>,
         _: TypeConId,
-        _: Ctors<'r>,
+        _: Ctors,
     ) -> Result<(u64, bool), LeafError> {
         Ok((1, false))
     }
@@ -1995,16 +1977,15 @@ impl<'r> Answer<'r> for AskWhole {
 /// no leaf gives none whatever the length, since the array then has no size
 /// (`lang.md` 3.3); otherwise the length has to be closed, and a list
 /// longer than [`MOST_LEAVES`] is `TooMany`: the array is held in memory.
-fn repeated<'r, T: Clone>(
-    ask: &mut Ask<'_, 'r>,
-    depth: Lvl,
+fn repeated<T: Clone>(
+    ask: &mut Ask<'_, '_>,
     one: Vec<T>,
-    length: &Value<'r>,
+    length: &Value,
 ) -> Result<Vec<T>, LeafError> {
     if one.is_empty() {
         return Ok(Vec::new());
     }
-    let count = count_of(ask, depth, length)?;
+    let count = count_of(ask, length)?;
     let total = u64::try_from(one.len())
         .ok()
         .and_then(|width| width.checked_mul(count))
@@ -2034,7 +2015,7 @@ fn past_the_bound(leaves: usize) -> bool {
 }
 
 /// What a closed value of `Sign` or of `Width` of `fixed_integers.lus` says: its
-/// constructor, read by its name.
+/// constructor, as the builtins name it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum IntegerKey {
     /// `.Unsigned` or `.Signed`: true for the signed one.
@@ -2045,10 +2026,10 @@ pub enum IntegerKey {
 
 /// The bytes of the tag the definition of a former fixes with
 /// `#[tagged(W)]` (`lang.md` 2.2, 5), or `None` where it fixes none.
-fn tag_width<'r>(ask: &Ask<'_, 'r>, former: TypeConId) -> Result<Option<u32>, LeafError> {
+fn tag_width(ask: &Ask<'_, '_>, former: TypeConId) -> Result<Option<u32>, LeafError> {
     let decl = ask
-        .cx
-        .signature()
+        .judge
+        .signature
         .type_con(former)
         .ok_or(CoreError::BadId)?;
     Ok(decl.tagged)
@@ -2056,33 +2037,34 @@ fn tag_width<'r>(ask: &Ask<'_, 'r>, former: TypeConId) -> Result<Option<u32>, Le
 
 /// The key a value is, when it is a constructor of `Sign` or of `Width`
 /// with no field. `None` for anything else, a key that is not closed too.
-pub fn integer_key<'r>(
-    cx: &mut Cx<'r>,
-    names: &dyn Fn(Name) -> String,
-    value: &Value<'r>,
-) -> Result<Option<IntegerKey>, CoreError> {
-    let Value::Ctor(ctor, fields, ..) = force(cx, *value)? else {
+pub fn integer_key(judge: &mut Judge<'_>, value: &Value) -> Result<Option<IntegerKey>, Refusal> {
+    let value = whnf(judge, value)?;
+    let ValueKind::Ctor(ctor, fields, ..) = value.kind() else {
         return Ok(None);
     };
     if !fields.is_empty() {
         return Ok(None);
     }
-    let decl = cx.signature().ctor(ctor).ok_or(CoreError::BadId)?;
-    Ok(match names(decl.name).as_str() {
-        "Unsigned" => Some(IntegerKey::Sign(false)),
-        "Signed" => Some(IntegerKey::Sign(true)),
-        "Bits8" => Some(IntegerKey::Width(Ty::I8)),
-        "Bits16" => Some(IntegerKey::Width(Ty::I16)),
-        "Bits32" => Some(IntegerKey::Width(Ty::I32)),
-        "Bits64" => Some(IntegerKey::Width(Ty::I64)),
-        _ => None,
-    })
+    let builtins = judge.signature.builtins();
+    if builtins.ctor(Known::FixedIntegersSignSigned) == Some(*ctor) {
+        return Ok(Some(IntegerKey::Sign(true)));
+    }
+    if builtins.ctor(Known::FixedIntegersSignUnsigned) == Some(*ctor) {
+        return Ok(Some(IntegerKey::Sign(false)));
+    }
+    let at = builtins
+        .ctors(Known::WIDTHS)
+        .iter()
+        .position(|known| *known == Some(*ctor));
+    Ok(at
+        .and_then(|at| [Ty::I8, Ty::I16, Ty::I32, Ty::I64].get(at).copied())
+        .map(IntegerKey::Width))
 }
 
 /// The sign and the width `Integer` of `fixed_integers.lus` is applied to: one
 /// `Sign` and one `Width`, each closed, since a layout is asked at an
 /// instance and both are keys there (`lang.md` 2.15 and 5).
-fn integer_of_keys<'r>(ask: &mut Ask<'_, 'r>, spine: &[Elim<'r>]) -> Result<(bool, Ty), LeafError> {
+fn integer_of_keys(judge: &mut Judge<'_>, spine: &[Elim]) -> Result<(bool, Ty), LeafError> {
     let mut sign = None;
     let mut width = None;
     let mut count = 0usize;
@@ -2094,7 +2076,7 @@ fn integer_of_keys<'r>(ask: &mut Ask<'_, 'r>, spine: &[Elim<'r>]) -> Result<(boo
         };
         for arg in args.iter() {
             count = count.saturating_add(1);
-            match integer_key(ask.cx, ask.names, arg)? {
+            match integer_key(judge, arg)? {
                 Some(IntegerKey::Sign(signed)) => sign = Some(signed),
                 Some(IntegerKey::Width(ty)) => width = Some(ty),
                 None => {}
@@ -2112,7 +2094,7 @@ fn integer_of_keys<'r>(ask: &mut Ask<'_, 'r>, spine: &[Elim<'r>]) -> Result<(boo
 /// The runtime type of the precision `Float` of `floats.lus` is applied to,
 /// which is closed at its instance, since it is a key there (`lang.md` 2.15
 /// and 5).
-fn float_of_key<'r>(ask: &mut Ask<'_, 'r>, spine: &[Elim<'r>]) -> Result<Ty, LeafError> {
+fn float_of_key(judge: &mut Judge<'_>, spine: &[Elim]) -> Result<Ty, LeafError> {
     let [Elim::App(args)] = spine else {
         return Err(LeafError::Internal(
             "a float type is taken apart where a type stands",
@@ -2123,7 +2105,7 @@ fn float_of_key<'r>(ask: &mut Ask<'_, 'r>, spine: &[Elim<'r>]) -> Result<Ty, Lea
             "a float type of other than one precision",
         ));
     };
-    match lus_core::float::precision_at(ask.cx, precision, 0)? {
+    match precision_of(judge, precision)? {
         Some(lus_term::float::Precision::Single) => Ok(Ty::F32),
         Some(lus_term::float::Precision::Double) => Ok(Ty::F64),
         None => Err(LeafError::Internal(
@@ -2132,18 +2114,30 @@ fn float_of_key<'r>(ask: &mut Ask<'_, 'r>, spine: &[Elim<'r>]) -> Result<Ty, Lea
     }
 }
 
-/// The runtime type of a vector type of `simd.lus`, whose width and count
-/// are closed at its instance, since they are keys there (`lang.md` 2.15 and
-/// 5). Its sign is in the instructions that read it, as an integer's is.
-fn vector_of_keys<'r>(ask: &mut Ask<'_, 'r>, forced: &Value<'r>) -> Result<VectorTy, LeafError> {
-    match lus_core::simd::vector_at(ask.cx, forced, 0)? {
-        lus_core::simd::Vector::Closed(shape) => {
-            let lane = Ty::of_bits(shape.width.bytes() * 8);
-            lane.and_then(|lane| VectorTy::new(lane, shape.lanes.count()))
-                .ok_or(LeafError::Internal(
-                    "a vector type the runtime IR has no type of",
-                ))
-        }
+/// The runtime type of a vector type of `simd.lus`, `Vector(sign, width,
+/// lanes)`, whose width and count are closed at its instance, since they are
+/// keys there (`lang.md` 2.15 and 5). Its sign is in the instructions that
+/// read it, as an integer's is.
+fn vector_of_keys(judge: &mut Judge<'_>, spine: &[Elim]) -> Result<VectorTy, LeafError> {
+    let [Elim::App(args)] = spine else {
+        return Err(LeafError::Internal(
+            "a vector type is taken apart where a type stands",
+        ));
+    };
+    let [_, width, lanes] = args.as_ref() else {
+        return Err(LeafError::Internal(
+            "a vector type of other than a sign, a width and lanes",
+        ));
+    };
+    let lane = match integer_key(judge, width)? {
+        Some(IntegerKey::Width(lane)) => Some(lane),
+        _ => None,
+    };
+    let count = size::lane_count(judge, lanes)?;
+    match (lane, count) {
+        (Some(lane), Some(count)) => VectorTy::new(lane, count).ok_or(LeafError::Internal(
+            "a vector type the runtime IR has no type of",
+        )),
         _ => Err(LeafError::Internal(
             "a vector type whose width or count is not closed at its instance",
         )),
@@ -2162,34 +2156,16 @@ fn bounded(of: Ty, low: Option<BigUint>, high: Option<BigUint>) -> Option<Lay> {
     (lo <= hi && (lo > 0 || hi < top)).then_some(Lay::Bounded { of, lo, hi })
 }
 
-/// The telescope of the fields of a constructor.
-fn ctor_telescope<'r>(ask: &Ask<'_, 'r>, ctor: CtorId) -> Result<TelescopeId, LeafError> {
-    Ok(ask
-        .cx
-        .signature()
-        .ctor(ctor)
-        .ok_or(CoreError::BadId)?
-        .own_fields)
-}
-
-/// The depth above every field of a telescope that [`open_fields`] opened
-/// at `depth`: where their types are asked.
-fn above<'r>(fields: &[Field<'r>], depth: Lvl) -> Lvl {
-    fields
-        .last()
-        .map_or(depth, |last| Lvl(last.level.0.saturating_add(1)))
-}
-
 /// Refuses a runtime field whose type mentions a field of the same
 /// telescope that is a `Type` or a family (`lang.md` 5): what it holds would
 /// depend on a type that is not there. A `Type` field no runtime field
 /// mentions changes nothing about the bytes, and neither does one that only
 /// a function type mentions: a function value is a code address, whatever
 /// its binders' types (`lang.md` 2.5).
-fn check_type_fields<'r>(
-    ask: &mut Ask<'_, 'r>,
-    fields: &[Field<'r>],
-    depth: Lvl,
+fn check_type_fields(
+    ask: &mut Ask<'_, '_>,
+    fields: &[Field],
+    inner: &Context,
 ) -> Result<(), LeafError> {
     let binders: Vec<Lvl> = fields
         .iter()
@@ -2199,77 +2175,174 @@ fn check_type_fields<'r>(
     if binders.is_empty() {
         return Ok(());
     }
-    let under = above(fields, depth);
-    for field in fields
-        .iter()
-        .filter(|field| field.presence == Presence::Leaves && !matches!(field.ty, Value::Pi(..)))
-    {
-        let term = quote(ask.cx, under, &field.ty, QuoteMode::Folded)?;
-        let mentioned = free_levels(ask.cx, term, under)?;
-        if mentioned.iter().any(|level| binders.contains(level)) {
+    for field in fields.iter().filter(|field| {
+        field.presence == Presence::Leaves && !matches!(field.ty.kind(), ValueKind::Pi(..))
+    }) {
+        if names_any(ask.judge, inner.depth(), &field.ty, &binders, 0)? {
             return Err(NoLayout::TypeInAField.into());
         }
     }
     Ok(())
 }
 
+/// Whether `value`, standing under `depth` variables, names one of the
+/// variables `levels`. A closure is opened at fresh variables past `depth`
+/// and its body read, so a variable its environment holds and its body never
+/// reads is not named: a tuple type opened under a `Type` field holds that
+/// field in its environment whatever its fields are.
+fn names_any(
+    judge: &mut Judge<'_>,
+    depth: Lvl,
+    value: &Value,
+    levels: &[Lvl],
+    rec: usize,
+) -> Result<bool, LeafError> {
+    if rec >= MAX_DEPTH as usize {
+        return Err(LeafError::TooDeep);
+    }
+    let next = rec.saturating_add(1);
+    let spine_names = |judge: &mut Judge<'_>, spine: &[Elim]| -> Result<bool, LeafError> {
+        for elim in spine {
+            match elim {
+                Elim::App(args) => {
+                    for arg in args.iter() {
+                        if names_any(judge, depth, arg, levels, next)? {
+                            return Ok(true);
+                        }
+                    }
+                }
+                Elim::Proj(_) => {}
+                // What the branches of a waiting `match` read is not known
+                // without them: the environment they stand in is read whole.
+                Elim::Match(_, env) => {
+                    for level in levels {
+                        if env_mentions(env, *level) {
+                            return Ok(true);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(false)
+    };
+    match value.kind() {
+        ValueKind::Var(found, spine) => Ok(levels.contains(found) || spine_names(judge, spine)?),
+        ValueKind::Global(_, spine, ..) | ValueKind::Decided(_, spine) => spine_names(judge, spine),
+        ValueKind::Fix(_, env, spine) => {
+            Ok(levels.iter().any(|level| env_mentions(env, *level)) || spine_names(judge, spine)?)
+        }
+        ValueKind::TypeCon(_, args, ..) | ValueKind::Ctor(_, args, ..) | ValueKind::Tuple(args) => {
+            for arg in args.iter() {
+                if names_any(judge, depth, arg, levels, next)? {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        }
+        ValueKind::Array(a, b) | ValueKind::ValueAt(a, b) | ValueKind::FrozenValue(a, b) => {
+            Ok(names_any(judge, depth, a, levels, next)?
+                || names_any(judge, depth, b, levels, next)?)
+        }
+        ValueKind::Frame(a) | ValueKind::FieldAt(a, _) | ValueKind::ArmAt(a, ..) => {
+            names_any(judge, depth, a, levels, next)
+        }
+        ValueKind::Pi(telescope, closure, _) | ValueKind::Lam(telescope, closure) => {
+            let bound = telescope_names(judge, depth, telescope, levels, next)?;
+            let Some(bound) = bound else {
+                return Ok(true);
+            };
+            let inner = Lvl(depth.0.saturating_add(count(bound.len())));
+            let body = eval::open(judge, closure, &bound, Origin::CHECKER)?;
+            names_any(judge, inner, &body, levels, next)
+        }
+        ValueKind::TupleTy(telescope, _) => {
+            Ok(telescope_names(judge, depth, telescope, levels, next)?.is_none())
+        }
+        // A cast and a proof keep what they were made of out of sight: read
+        // as naming every variable, so a type that holds one is refused the
+        // way a field it might name would be.
+        ValueKind::Cast(_) | ValueKind::Proof(_) => Ok(true),
+        _ => Ok(false),
+    }
+}
+
+/// The variables of the binders of a telescope opened past `depth`, or
+/// `None` when the type of one of its binders names one of `levels`.
+fn telescope_names(
+    judge: &mut Judge<'_>,
+    depth: Lvl,
+    telescope: &Telescope,
+    levels: &[Lvl],
+    rec: usize,
+) -> Result<Option<Vec<Value>>, LeafError> {
+    let binders = eval::binders(judge, telescope, Origin::CHECKER)?;
+    let mut bound: Vec<Value> = Vec::with_capacity(binders.len());
+    for binder in &binders {
+        let at = Lvl(depth.0.saturating_add(count(bound.len())));
+        let ty = eval::binder_type(judge, telescope, binder, &bound)?;
+        if names_any(judge, at, &ty, levels, rec)? {
+            return Ok(None);
+        }
+        bound.push(Value::var(at));
+    }
+    Ok(Some(bound))
+}
+
+/// Whether an environment may hold the variable `level`.
+fn env_mentions(env: &Env, level: Lvl) -> bool {
+    env.reach().may_mention(level)
+}
+
 /// Why a forced type is stuck and has no layout, with the erased value it
 /// is stuck on, or `None` when it is not stuck (`lang.md` 5). A type is stuck when a `match` or a field waits on a
 /// value, when it is a call of a definition that does not reduce, or when it
 /// is a variable: the variable of a field that binds a `Type`.
-fn stuck<'r>(
-    ask: &mut Ask<'_, 'r>,
-    depth: Lvl,
-    forced: &Value<'r>,
-) -> Result<Option<NoLayout>, LeafError> {
-    let Value::Rigid(head, spine) = forced else {
-        if let Value::Flex(..) = forced {
-            return Err(LeafError::Internal("an unknown is left in a type"));
-        }
-        return Ok(None);
+fn stuck(ask: &mut Ask<'_, '_>, forced: &Value) -> Result<Option<NoLayout<Value>>, LeafError> {
+    let waits = |spine: &[Elim]| {
+        spine
+            .iter()
+            .any(|elim| matches!(elim, Elim::Match(..) | Elim::Proj(..)))
     };
-    let waits = spine
-        .iter()
-        .any(|elim| matches!(elim, Elim::Match(..) | Elim::Proj(..)));
-    let stuck = match head {
-        // A bare variable in a type stands for a `Type` a field binds.
-        Head::Var(_) if spine.is_empty() => return Ok(Some(NoLayout::TypeInAField)),
-        // A memory operation that erased evaluation leaves as it is, the
-        // content `p.val` of a cell, is an erased value like a variable, and a
-        // type that waits on one is stuck on it (`lang.md` 2.10). So is what
-        // a binding of a call that is no term names: a new value that never
-        // unfolds (rule 6 of `lang.md` 1.3).
-        // And so is a built-in form of memory: an address, a part and a
-        // token are values no layout reads.
-        // A cast that does not compute waits on what it does not see.
-        Head::Var(_)
-        | Head::Fix(..)
-        | Head::Decided(_)
-        | Head::Bound(..)
-        | Head::Form(_)
-        | Head::Cast(_)
-        | Head::Ap(_) => true,
-        Head::Global(id, ..) => {
-            let decl = ask.cx.signature().global(*id).ok_or(CoreError::BadId)?;
-            waits || decl.kind == GlobalKind::Def
-        }
-    };
-    if !stuck {
-        return Ok(None);
-    }
     // The value it is stuck on is the head with what applies to it before
     // the first `match` that waits: `n` of `match n { .. }`, `x.len` of a
     // `match` on that field, or the call that does not reduce.
-    let before = spine
-        .iter()
-        .position(|elim| matches!(elim, Elim::Match(..)))
-        .unwrap_or(spine.len());
-    let on = Value::Rigid(
-        *head,
-        Spine::of(ask.cx.region(), &spine[..before.min(spine.len())]),
-    );
-    let term = quote(ask.cx, depth, &on, QuoteMode::Folded)?;
-    Ok(Some(NoLayout::StuckOnErased(term)))
+    let before = |spine: &Spine| -> Spine {
+        spine
+            .iter()
+            .take_while(|elim| !matches!(elim, Elim::Match(..)))
+            .cloned()
+            .collect()
+    };
+    let on = match forced.kind() {
+        // A bare variable in a type stands for a `Type` a field binds.
+        ValueKind::Var(_, spine) if spine.is_empty() => return Ok(Some(NoLayout::TypeInAField)),
+        // What a binding of a call that is no term names, a new value that
+        // never unfolds (rule 6 of `lang.md` 1.3), and the content of a cell
+        // are erased values like a variable, and a type that waits on one is
+        // stuck on it (`lang.md` 2.10).
+        ValueKind::Var(level, spine) => Value::new(ValueKind::Var(*level, before(spine))),
+        ValueKind::Fix(id, env, spine) => {
+            Value::new(ValueKind::Fix(*id, env.clone(), before(spine)))
+        }
+        ValueKind::Decided(id, spine) => Value::new(ValueKind::Decided(*id, before(spine))),
+        ValueKind::Global(id, spine, instance) => {
+            let decl = ask.judge.signature.global(*id).ok_or(CoreError::BadId)?;
+            if !waits(spine) && decl.kind != GlobalKind::Def {
+                return Ok(None);
+            }
+            Value::new(ValueKind::Global(*id, before(spine), instance.clone()))
+        }
+        // A cast that does not compute waits on what it does not see, and
+        // an address, a part and a token are values no layout reads.
+        ValueKind::Cast(_)
+        | ValueKind::Proof(_)
+        | ValueKind::FieldAt(..)
+        | ValueKind::ArmAt(..)
+        | ValueKind::ConstantAt(_)
+        | ValueKind::ValueAt(..) => forced.clone(),
+        _ => return Ok(None),
+    };
+    Ok(Some(NoLayout::StuckOnErased(on)))
 }
 
 /// The number of each field among the fields that take part in the struct,
@@ -2289,10 +2362,10 @@ fn numbered(members: &[Option<Lay>]) -> Vec<Option<u32>> {
 }
 
 /// Whether a forced type is `Text` itself, not behind a `Pointer`.
-fn is_bare_str<'r>(ask: &Ask<'_, 'r>, forced: &Value<'r>) -> bool {
-    let builtins = ask.cx.signature().builtins();
-    matches!(forced, Value::Rigid(Head::Global(id, ..), spine)
-        if spine.is_empty() && builtins.global(Known::EffectsText) == Some(*id))
+fn is_bare_str(ask: &Ask<'_, '_>, forced: &Value) -> bool {
+    let text = ask.judge.signature.builtins().global(Known::EffectsText);
+    matches!(forced.kind(), ValueKind::Global(id, spine, ..)
+        if spine.is_empty() && text == Some(*id))
 }
 
 /// The length of an array as a count, when it is closed: a `Natural` literal, or
@@ -2300,43 +2373,46 @@ fn is_bare_str<'r>(ask: &Ask<'_, 'r>, forced: &Value<'r>) -> bool {
 /// answer names the length as it was written: "`[u64; natural(count)]` has no
 /// layout here: `count` runs" (`lang.md` 2.10). A length past 64 bits is past
 /// what any machine holds.
-fn count_of<'r>(ask: &mut Ask<'_, 'r>, depth: Lvl, length: &Value<'r>) -> Result<u64, LeafError> {
-    let builtins = *ask.cx.signature().builtins();
-    let mut current = force(ask.cx, *length)?;
+fn count_of(ask: &mut Ask<'_, '_>, length: &Value) -> Result<u64, LeafError> {
+    let builtins = *ask.judge.signature.builtins();
+    let mut current = whnf(ask.judge, length)?;
     let mut layers = 0u64;
     for _ in 0..MAX_DEPTH {
-        match current {
-            Value::Nat(number) => {
-                return u64::try_from(&*number)
+        let pred = match current.kind() {
+            ValueKind::Nat(number) => {
+                return u64::try_from(number)
                     .ok()
                     .and_then(|base| base.checked_add(layers))
                     .ok_or(LeafError::TooDeep);
             }
-            Value::Ctor(id, args, ..)
-                if builtins.ctor(Known::PreludeNaturalZero) == Some(id) && args.is_empty() =>
+            ValueKind::Ctor(id, args, ..)
+                if builtins.ctor(Known::PreludeNaturalZero) == Some(*id) && args.is_empty() =>
             {
                 return Ok(layers);
             }
-            Value::Ctor(id, args, ..)
-                if builtins.ctor(Known::PreludeNaturalSuccessor) == Some(id) && args.len() == 1 =>
+            ValueKind::Ctor(id, args, ..)
+                if builtins.ctor(Known::PreludeNaturalSuccessor) == Some(*id)
+                    && args.len() == 1 =>
             {
-                let pred = args.first().cloned().ok_or(CoreError::Malformed)?;
-                layers = layers.checked_add(1).ok_or(LeafError::TooDeep)?;
-                current = force(ask.cx, pred)?;
+                args.first().cloned().ok_or(CoreError::Malformed)?
             }
-            _ => {
-                let term = quote(ask.cx, depth, length, QuoteMode::Folded)?;
-                return Err(NoLayout::LengthRuns(term).into());
-            }
-        }
+            _ => return Err(NoLayout::LengthRuns(length.clone()).into()),
+        };
+        layers = layers.checked_add(1).ok_or(LeafError::TooDeep)?;
+        current = whnf(ask.judge, &pred)?;
     }
     Err(LeafError::TooDeep)
 }
 
 /// The name of a type former as declared.
-fn former_text<'r>(ask: &Ask<'_, 'r>, id: TypeConId) -> Result<String, LeafError> {
-    let decl = ask.cx.signature().type_con(id).ok_or(CoreError::BadId)?;
+fn former_text(ask: &Ask<'_, '_>, id: TypeConId) -> Result<String, LeafError> {
+    let decl = ask.judge.signature.type_con(id).ok_or(CoreError::BadId)?;
     Ok((ask.names)(decl.name))
+}
+
+/// A count of binders as a number of levels.
+fn count(length: usize) -> u32 {
+    u32::try_from(length).unwrap_or(u32::MAX)
 }
 
 #[cfg(test)]
@@ -2364,7 +2440,10 @@ mod tests {
         assert!(!LeafError::TooMany.is_internal());
         assert!(LeafError::Core(CoreError::BadId).is_internal());
         assert!(LeafError::Internal("test").is_internal());
-        assert_eq!(LeafError::from(CoreError::TooDeep), LeafError::TooDeep);
+        assert!(matches!(
+            LeafError::from(CoreError::TooDeep),
+            LeafError::TooDeep
+        ));
     }
 
     #[test]
@@ -2376,18 +2455,5 @@ mod tests {
             numbered(&members),
             vec![Some(0), None, Some(1), None, Some(2)]
         );
-    }
-
-    #[test]
-    fn the_depth_above_the_fields_is_past_the_last() {
-        let field = |level| Field {
-            ty: Value::integer(lus_term::integer::IntegerType::U64, 0),
-            mark: lus_term::ids::Mark::Many,
-            level: Lvl(level),
-            presence: Presence::Leaves,
-            binds_type: false,
-        };
-        assert_eq!(above(&[], Lvl(3)), Lvl(3));
-        assert_eq!(above(&[field(4), field(5)], Lvl(3)), Lvl(6));
     }
 }

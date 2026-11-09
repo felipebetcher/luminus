@@ -6,11 +6,14 @@
 //! and which constructor of one word holds the address.
 
 use lus_backend::layout::{Layouts, VariantLayout};
+use lus_backend::lower::judge::Value;
+use lus_backend::lower::shown::shown;
 use lus_backend::rir::{CtorDef, Lay, Program, Ty, VariantDef, VariantId};
 use lus_core::nat::BigUint;
-use lus_kernel::size::Laid;
+use lus_kernel::Kernel;
+use lus_kernel::size::{Laid, closed_laid};
 use lus_term::check::CheckInfo;
-use lus_term::ids::TermId;
+use lus_term::ids::Name;
 use lus_term::signature::Signature;
 use lus_term::store::TermStore;
 
@@ -19,26 +22,26 @@ use lus_term::store::TermStore;
 const MOST: usize = 4096;
 
 /// The first of the types the backend laid out whose layout the kernel
-/// gives another way. A type at which `layout` is stuck is not compared:
-/// no proof reads a number of it.
+/// gives another way, written with `names`. A type at which `layout` is
+/// stuck is not compared: no proof reads a number of it. Each type is the
+/// kernel's value of it under the one placeholder of the backend's keys, and
+/// is laid out under no local, as the kernel lays out a type the checker
+/// proved with.
 pub(crate) fn first_apart(
-    store: &TermStore,
-    signature: &Signature,
-    info: &CheckInfo,
+    (store, signature, info): (&TermStore, &Signature, &CheckInfo),
+    names: &dyn Fn(Name) -> String,
     program: &Program,
     layouts: &Layouts,
-    laid: &[(TermId, Lay)],
-) -> Option<TermId> {
-    let terms: Vec<TermId> = laid.iter().map(|(term, _)| *term).collect();
-    let found = lus_kernel::layouts(store, signature, info, &terms);
-    laid.iter()
-        .zip(found)
-        .find(|((_, lay), found)| {
-            found
-                .as_ref()
-                .is_some_and(|found| !agree(found, lay, program, layouts))
-        })
-        .map(|((term, _), _)| *term)
+    laid: &[(Value, Lay)],
+) -> Option<String> {
+    let mut kernel = Kernel::new(store, signature, info);
+    for (ty, lay) in laid {
+        let found = closed_laid(&mut kernel, ty).ok().flatten();
+        if found.is_some_and(|found| !agree(&found, lay, program, layouts)) {
+            return Some(shown(&mut kernel, names, &[], ty));
+        }
+    }
+    None
 }
 
 /// Whether the kernel's layout of a type and what a place of it holds in the
@@ -250,6 +253,7 @@ mod tests {
     use lus_backend::layout::Target;
     use lus_backend::rir::build::Builder;
     use lus_kernel::size::{Layout, Scalar};
+    use lus_term::ids::TermId;
 
     fn numbers(size: u32, align: u32) -> Layout {
         Layout {

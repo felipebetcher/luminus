@@ -9,7 +9,6 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-lus_core = { workspace = true }
 lus_kernel = { workspace = true }
 lus_term = { workspace = true }
 num-bigint = { workspace = true }

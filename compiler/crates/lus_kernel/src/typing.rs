@@ -789,7 +789,7 @@ impl Context {
     /// # Called by
     ///
     /// `crate::matching::refine`.
-    pub(crate) fn first_locals(&self, len: Lvl) -> Self {
+    pub fn first_locals(&self, len: Lvl) -> Self {
         Context {
             entries: self.entries.first(len.0 as usize),
             env: self.env.first(len.0),
@@ -935,7 +935,7 @@ fn place<S: Terms>(kernel: &Kernel<'_, S>, term: TermId) -> Origin {
 /// `crate::atomic::Walk::function`, `crate::atomic::Walk::looped`,
 /// `crate::marks::Walk::count_function`, `crate::marks::Walk::count_loop`,
 /// [`crate::typing::checked_type`].
-pub(crate) fn self_type<S: Terms>(
+pub fn self_type<S: Terms>(
     kernel: &Kernel<'_, S>,
     cx: &Context,
     id: FixId,
@@ -999,8 +999,9 @@ pub(crate) fn self_name_type(
 /// # Called by
 ///
 /// `crate::marks::Walk::count_function`, `crate::marks::Walk::count_match`,
-/// `crate::marks::Walk::head_function`, `crate::atomic::Walk::matched`.
-pub(crate) fn checked_type<S: Terms>(
+/// `crate::marks::Walk::head_function`, `crate::atomic::Walk::matched`,
+/// `lus_backend::lower::judge`.
+pub fn checked_type<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
     term: TermId,
@@ -3690,7 +3691,7 @@ fn flows_in<S: Terms>(kernel: &Kernel<'_, S>, value: TermId) -> bool {
 ///
 /// `crate::marks::Walk::count_term`, `crate::running::erased_binding`,
 /// [`crate::typing::binding_scale_in`].
-pub(crate) fn may_not_end<S: Terms>(kernel: &Kernel<'_, S>, term: TermId) -> bool {
+pub fn may_not_end<S: Terms>(kernel: &Kernel<'_, S>, term: TermId) -> bool {
     let store = kernel.store;
     let info = kernel.info;
     let mut todo = vec![term];
@@ -4135,7 +4136,7 @@ pub fn is_value_form<S: Terms>(
 /// # Called by
 ///
 /// `crate::running::erased_args`, [`crate::typing::is_value_form`].
-pub(crate) fn ctor_telescope<S: Terms>(kernel: &Kernel<'_, S>, ctor: CtorId) -> Option<Telescope> {
+pub fn ctor_telescope<S: Terms>(kernel: &Kernel<'_, S>, ctor: CtorId) -> Option<Telescope> {
     let decl = kernel.signature.ctor(ctor)?;
     let owner = kernel.signature.type_con(decl.type_con)?;
     Some(Telescope {

@@ -22,7 +22,8 @@
 //! The rows of `bytes.lus` are planned with the types a call gives them and
 //! written into a `main` by hand, and that program is run both ways.
 
-use lus_kernel::Checked;
+use lus_backend::lower::judge::{Context, Env, Value};
+use lus_kernel::{Checked, Kernel};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::process::Command;
@@ -44,13 +45,10 @@ use lus_backend::rir::{
     BlockId, CArg, CType, CheckedOp, Compare, CtorDef, End, Function, IntOp, Lay, Op, Order,
     Program, Rmw, Ty, ValueId, VariantId, Wrap,
 };
-use lus_core::eval::{Cx, eval};
-use lus_core::level::LevelGraph;
 use lus_core::region::Region;
 use lus_core::testing::{Builder, Scope};
-use lus_core::value::{Env, Value};
 use lus_term::check::{CheckInfo, Kind};
-use lus_term::ids::{Class, CtorId, GlobalId, Lvl, Name, Origin, TermId, TypeConId};
+use lus_term::ids::{Class, CtorId, GlobalId, Name, Origin, TermId, TypeConId};
 use lus_term::library::{Found, Known};
 use lus_term::term::{Binder, SortClass, Written};
 use lus_testkit::with_big_stack;
@@ -387,8 +385,7 @@ impl Hand {
     /// Lowers what the roots reach, for the target of this machine.
     fn lower(mut self, roots: &[GlobalId]) -> Program {
         let region = Region::new();
-        let mut levels = self.b.level_graph();
-        let mut cx = self.b.take_cx(&region);
+        let cx = self.b.take_cx(&region);
         // Every definition written here runs, as the checker would find.
         let info = CheckInfo {
             erased: vec![Kind::Runs; cx.signature().global_count() as usize],
@@ -404,8 +401,8 @@ impl Hand {
         };
         let checked = Checked::assumed(cx.signature());
         match lower_entries(
-            &mut cx,
-            &mut levels,
+            cx.store(),
+            cx.signature(),
             &checked,
             &info,
             &names,
@@ -2773,13 +2770,17 @@ impl Numbers {
         let dec = hand.dec_ty();
         let eq_ref = hand.function_of("memory.decide_address_equal", &binders, dec);
 
-        // `fixed_integer_sum` and `fixed_integer_difference` of `fixed_integers.lus`, at their two keys:
-        // `Sign = ghost type { Unsigned, Signed }` and `Width = ghost type { Bits64 }`.
-        let sign = hand.b.declare_type_of("Sign", &[], &[], Some(Class::Zero));
-        let unsigned = hand.b.declare_ctor(sign, "Unsigned", &[], &[]);
-        hand.b.declare_ctor(sign, "Signed", &[], &[]);
-        let width = hand.b.declare_type_of("Width", &[], &[], Some(Class::Zero));
-        let w64 = hand.b.declare_ctor(width, "Bits64", &[], &[]);
+        // `fixed_integer_sum` and `fixed_integer_difference` of `fixed_integers.lus`, at their two keys,
+        // the `Sign` and the `Width` of the library.
+        let builtins = *hand.b.signature.builtins();
+        let (Some(sign), Some(width), Some(unsigned), Some(w64)) = (
+            builtins.type_con(Known::FixedIntegersSign),
+            builtins.type_con(Known::FixedIntegersWidth),
+            builtins.ctor(Known::FixedIntegersSignUnsigned),
+            builtins.ctor(Known::FixedIntegersWidthBits64),
+        ) else {
+            panic!("the fixture declares `Sign` and `Width`");
+        };
         let sum = hand.tuple_ty(&[("sum", Word), ("eq", Erased)]);
         let (sign_ty, width_ty) = (hand.b.type_con(sign), hand.b.type_con(width));
         let mut operands = vec![
@@ -3306,18 +3307,17 @@ fn a_byte_is_a_b8_where_llvm_has_the_byte_type() {
 /// qualified name, which says which name of the table of the library it is.
 /// The table reads that name and the types of a call, so each extern is
 /// declared at a type of no interest.
-struct Rows<'r> {
+struct Rows {
     b: Builder,
-    cx: Cx<'r>,
-    levels: LevelGraph,
-    table: Leaves<'r>,
+    info: CheckInfo,
+    table: Leaves,
     externs: Externs,
     ids: BTreeMap<&'static str, GlobalId>,
-    types: BTreeMap<&'static str, Value<'r>>,
+    types: BTreeMap<&'static str, Value>,
 }
 
-impl<'r> Rows<'r> {
-    fn new(region: &'r Region) -> Rows<'r> {
+impl Rows {
+    fn new() -> Rows {
         let mut b = Builder::new();
         let mut qualified = BTreeMap::new();
         let mut terms = Vec::new();
@@ -3393,22 +3393,24 @@ impl<'r> Rows<'r> {
         for (id, name) in &qualified {
             b.note_known(*id, name);
         }
-        let levels = b.level_graph();
-        let cx = b.take_cx(region);
-        let types = terms
-            .into_iter()
-            .map(|(name, term)| {
-                let value = eval(&cx, &Env::empty(), term).expect("a type evaluates");
-                (name, value)
-            })
-            .collect();
-        let externs = Externs::new(&cx);
+        let info = CheckInfo::default();
+        let types = {
+            let mut judge = Kernel::new(&b.store, &b.signature, &info);
+            terms
+                .into_iter()
+                .map(|(name, term)| {
+                    let value = lus_kernel::eval::eval(&mut judge, &Env::new(), term)
+                        .expect("a type evaluates");
+                    (name, value)
+                })
+                .collect()
+        };
+        let externs = Externs::new(&b.signature);
         let mut table = Leaves::new();
-        table.declare_types(&cx);
+        table.declare_types(&b.signature);
         Rows {
             b,
-            cx,
-            levels,
+            info,
             table,
             externs,
             ids,
@@ -3416,7 +3418,7 @@ impl<'r> Rows<'r> {
         }
     }
 
-    fn ty(&self, name: &str) -> Value<'r> {
+    fn ty(&self, name: &str) -> Value {
         self.types
             .get(name)
             .cloned()
@@ -3424,7 +3426,7 @@ impl<'r> Rows<'r> {
     }
 
     /// An argument that holds nothing at runtime.
-    fn erased(&self) -> ExternArg<'r> {
+    fn erased(&self) -> ExternArg {
         ExternArg {
             presence: Presence::Erased,
             ty: self.ty("u64"),
@@ -3433,7 +3435,7 @@ impl<'r> Rows<'r> {
     }
 
     /// A `Type` argument.
-    fn of_type(&self, name: &str) -> ExternArg<'r> {
+    fn of_type(&self, name: &str) -> ExternArg {
         ExternArg {
             presence: Presence::Erased,
             ty: self.ty("u64"),
@@ -3442,7 +3444,7 @@ impl<'r> Rows<'r> {
     }
 
     /// An argument of that type, in the program.
-    fn runtime(&self, name: &str) -> ExternArg<'r> {
+    fn runtime(&self, name: &str) -> ExternArg {
         ExternArg {
             presence: Presence::Leaves,
             ty: self.ty(name),
@@ -3451,32 +3453,29 @@ impl<'r> Rows<'r> {
     }
 
     /// Plans a call of an extern of the library with these arguments.
-    fn plan(&mut self, qualified: &str, args: &[ExternArg<'r>]) -> Plan {
+    fn plan(&mut self, qualified: &str, args: &[ExternArg]) -> Plan {
         self.try_plan(qualified, args)
             .unwrap_or_else(|error| panic!("{qualified} is planned: {error:?}"))
     }
 
     /// The same, or why the table refuses the call.
-    fn try_plan(&mut self, qualified: &str, args: &[ExternArg<'r>]) -> Result<Plan, LowerError> {
+    fn try_plan(&mut self, qualified: &str, args: &[ExternArg]) -> Result<Plan, LowerError> {
         let id = *self.ids.get(qualified).expect("the extern is declared");
         let result = self.ty("u64");
+        let cx = Context::new();
         let call = ExternCall {
             extern_id: id,
             origin: Origin(1),
-            depth: Lvl(0),
+            cx: &cx,
             scope: &[],
             args,
             result: &result,
         };
         let b = &self.b;
         let names = |name: Name| b.text(name);
-        self.externs.plan(
-            &mut self.cx,
-            &mut self.levels,
-            &names,
-            &mut self.table,
-            &call,
-        )
+        let mut judge = Kernel::new(&b.store, &b.signature, &self.info);
+        self.externs
+            .plan(&mut judge, &names, &mut self.table, &call)
     }
 
     /// The leaves of a type.
@@ -3484,8 +3483,9 @@ impl<'r> Rows<'r> {
         let ty = self.ty(name);
         let b = &self.b;
         let names = |name: Name| b.text(name);
+        let mut judge = Kernel::new(&b.store, &b.signature, &self.info);
         self.table
-            .leaves_of(&mut self.cx, &mut self.levels, &names, Lvl(0), &ty)
+            .leaves_of(&mut judge, &names, &Context::new(), &ty)
             .expect("the type has leaves")
     }
 }
@@ -3503,7 +3503,7 @@ struct BytePlans {
 }
 
 impl BytePlans {
-    fn new(rows: &mut Rows<'_>) -> BytePlans {
+    fn new(rows: &mut Rows) -> BytePlans {
         let (erased, cell, raw) = (
             rows.erased(),
             rows.runtime("Ref(u64)"),
@@ -3624,8 +3624,7 @@ fn one(function: &mut FunctionBuilder<'_>, op: Op) -> ValueId {
 /// when the address that was copied byte by byte does not read what `cell`
 /// holds.
 fn bytes_program() -> Program {
-    let region = Region::new();
-    let mut rows = Rows::new(&region);
+    let mut rows = Rows::new();
     let plans = BytePlans::new(&mut rows);
     let builder = rows.table.builder_mut();
     let exit = builder
@@ -3868,8 +3867,7 @@ fn bytes_program() -> Program {
 
 #[test]
 fn u8_and_byte_are_one_leaf_each_of_the_table_of_declared_types() {
-    let region = Region::new();
-    let mut rows = Rows::new(&region);
+    let mut rows = Rows::new();
     assert_eq!(rows.leaves("u8"), vec![Ty::I8]);
     assert_eq!(rows.leaves("Byte"), vec![Ty::Byte]);
     assert_eq!(rows.leaves("Ref(Byte)"), vec![Ty::Ptr]);
@@ -3970,8 +3968,7 @@ fn the_interpreter_refuses_a_memcpy_between_two_ranges_that_overlap() {
 
 #[test]
 fn a_c_symbol_takes_a_u8_as_a_number_of_eight_bits_and_a_byte_as_a_byte() {
-    let region = Region::new();
-    let mut rows = Rows::new(&region);
+    let mut rows = Rows::new();
     let found = rows.try_plan("hand.putc", &[rows.runtime("u8")]);
     assert!(found.is_ok(), "{found:?}");
     let params = |rows: &Rows| {
