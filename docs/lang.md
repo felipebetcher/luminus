@@ -7386,7 +7386,7 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   (section 2.11): `natural_operation(.Sum, a, b)` is `natural_sum(a, b)`. Any other term of type
   `Natural` is read through its definition where conversion reduces it, and is
   an atom where it is stuck (below): `natural(count)`, `length(items)`, a `match` that waits on a
-  scrutinee that is no constructor, a `natural_total_quotient` or a `natural_total_remainder` by a term that is not a literal, a `natural_operation`
+  scrutinee that is no constructor, a `natural_operation`
   whose `operation` is not closed, a `bitwise`. `Integer` is read as `Natural` is, and its
   terms may be below zero: its literals, the negative ones included,
   `.NonNegative(n)`, `.Negative(p)`, `signed_difference`, `integer_negation`, `integer_sum` and `integer_difference`,
@@ -7780,6 +7780,12 @@ once: a quotient that is met again is the same unknown and states nothing.
   >= 0` and `k*q - a + k - 1 >= 0`. The term of `div(a, k)` is `q`, and the
   term of `natural_total_remainder(a, k)` is `a - k*q`. A `natural_total_quotient` and a `natural_total_remainder` of the same `a` by the
   same `k` share one `q`.
+- `natural_total_quotient(a, n)` by a term `n` that is not a literal is one unknown `q`
+  with the product `n*q` (below, "Products"), and two guarded facts: under
+  the guard `n - 1`, `a - n*q >= 0` and `n*q - a + n - 1 >= 0`; under the
+  guard `-n`, `-q >= 0`, which is the prelude's `0` at a divisor of zero. The
+  term of `natural_total_remainder(a, n)` is `a - n*q`, which is `a` at a divisor of zero,
+  as the prelude says. The two share one `q`, as by a literal.
 - `floored_quotient(x, m)`, with `m` above zero, is two unknowns `u` and `v`, made as
   those of an atom of type `Integer` are, and `q` is `u - v`. It has the same two
   facts, `x - m*q >= 0` and `m*q - x + m - 1 >= 0`. The term of `floored_quotient(x,
@@ -7820,6 +7826,9 @@ it states a fixed set of facts and decides again, once:
 - each fact that names a product or a factor of it, times each proper
   divisor of that product: one of its factors, or the product of some of
   them;
+- under the guards of each guarded fact, each of those guards that names a
+  product or a factor of it, times each such divisor: the guard is a fact
+  wherever the guarded fact is used;
 - for each product of two unknowns `x * y`, each bound of `x` times each bound
   of `y`: a bound is a fact that names one unknown, and the `x >= 0` it
   carries.

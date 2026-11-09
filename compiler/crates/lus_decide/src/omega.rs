@@ -331,7 +331,8 @@ pub fn decide_remembering(
     match decide_linear(&extended, goal, budget, solved) {
         Decision::Proved(certificate) => {
             let own = u32::try_from(problem.facts.len()).unwrap_or(u32::MAX);
-            let wrapped = crate::products::wrapped(own, &made, &certificate);
+            let own_guarded = u32::try_from(problem.guarded.len()).unwrap_or(u32::MAX);
+            let wrapped = crate::products::wrapped((own, own_guarded), &made, &certificate);
             match check(problem, &wrapped) {
                 Ok(()) => Decision::Proved(wrapped),
                 Err(why) => Decision::Fault(format!("the certificate was refused: {why}")),
@@ -1155,12 +1156,16 @@ impl Search<'_> {
             .get(index as usize)
             .ok_or_else(|| "a guarded fact the problem does not have".to_owned())?;
         let guards = guarded.guards.clone();
-        let held: Vec<Option<FactRef>> =
-            guards.iter().map(|guard| in_hand(&facts, guard)).collect();
+        // One guard is split on as it comes: only a list of them asks which
+        // are in hand already.
+        let held: Vec<Option<FactRef>> = match guards.len() {
+            1 => vec![None],
+            _ => guards.iter().map(|guard| in_hand(&facts, guard)).collect(),
+        };
         let Some(missing) = held.iter().position(Option::is_none) else {
             // Every guard is in hand: the facts it carries are read now.
             let held: Vec<FactRef> = held.into_iter().flatten().collect();
-            let (out, next) = self.carried(&facts, index, mark);
+            let (out, next) = self.carried(facts, index, mark);
             let then = self.branch(out, certify, next, depth + 1)?;
             return Ok(match then {
                 Outcome::Model(values) => Outcome::Model(values),
@@ -1190,7 +1195,7 @@ impl Search<'_> {
         ));
         let mut high_next = mark.saturating_add(1);
         if last {
-            let (out, next) = self.carried(&high_facts, index, high_next);
+            let (out, next) = self.carried(std::mem::take(&mut high_facts), index, high_next);
             high_facts = out;
             high_next = next;
         }
@@ -1230,7 +1235,7 @@ impl Search<'_> {
             false,
         ));
         let (low_facts, low_next) = match other {
-            Some(other) => self.carried(&low_facts, other, mark.saturating_add(1)),
+            Some(other) => self.carried(low_facts, other, mark.saturating_add(1)),
             None => (low_facts, mark.saturating_add(1)),
         };
         let low = self.branch(low_facts, certify, low_next, depth + 1)?;
@@ -1257,8 +1262,8 @@ impl Search<'_> {
 
     /// The facts in hand with every fact one guarded fact carries after
     /// them, numbered from `mark`, and the next number.
-    fn carried(&self, facts: &[Fact], index: u32, mark: u32) -> (Vec<Fact>, u32) {
-        let mut out = facts.to_vec();
+    fn carried(&self, facts: Vec<Fact>, index: u32, mark: u32) -> (Vec<Fact>, u32) {
+        let mut out = facts;
         let mut next = mark;
         if let Some(guarded) = self.problem.guarded.get(index as usize) {
             for term in &guarded.then {

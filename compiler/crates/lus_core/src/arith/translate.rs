@@ -1184,30 +1184,44 @@ fn crossed_products(problem: &Problem) -> Vec<Vec<Unknown>> {
             }
         }
     }
-    let mut found: Vec<Vec<Unknown>> = Vec::new();
-    for (at, fact) in problem.facts.iter().enumerate() {
-        let strict = problem.strict.contains(&count(at).unwrap_or(u32::MAX));
-        if strict
-            || problem.names(fact, Kind::Rational)
-            || !fact
+    // What a fact or a guard names, times each divisor: the guards of a
+    // guarded fact are multiplied too (`lang.md` 3.1).
+    let mut found: BTreeSet<Vec<Unknown>> = BTreeSet::new();
+    let strict = |at: usize| problem.strict.contains(&count(at).unwrap_or(u32::MAX));
+    let mut terms: Vec<&Linear> = problem
+        .facts
+        .iter()
+        .enumerate()
+        .filter(|(at, _)| !strict(*at))
+        .map(|(_, fact)| fact)
+        .collect();
+    terms.extend(
+        problem
+            .guarded
+            .iter()
+            .flat_map(|guarded| guarded.guards.iter()),
+    );
+    for term in terms {
+        if problem.names(term, Kind::Rational)
+            || !term
                 .terms
                 .iter()
                 .any(|(unknown, _)| named.contains(unknown))
         {
             continue;
         }
-        for (unknown, _) in &fact.terms {
+        for (unknown, _) in &term.terms {
             for divisor in &divisors {
                 let mut key = of(*unknown);
                 key.extend(divisor.iter().copied());
                 key.sort();
-                if key.len() <= most && !known.contains(key.as_slice()) && !found.contains(&key) {
-                    found.push(key);
+                if key.len() <= most && !known.contains(key.as_slice()) {
+                    found.insert(key);
                 }
             }
         }
     }
-    found
+    found.into_iter().collect()
 }
 
 /// The new number of atom `at`.
@@ -2060,6 +2074,16 @@ impl<'a, 'r> Translation<'a, 'r> {
                         jobs.push(Job::Number(by));
                         jobs.push(Job::Read(of));
                     }
+                    Shape::DivBy(call, of, by) => {
+                        jobs.push(Job::Made(Made::Quotient, call, vec![of, by], None));
+                        jobs.push(Job::Read(by));
+                        jobs.push(Job::Read(of));
+                    }
+                    Shape::RemBy(call, of, by) => {
+                        jobs.push(Job::Made(Made::Remainder(0), call, vec![of, by], None));
+                        jobs.push(Job::Read(by));
+                        jobs.push(Job::Read(of));
+                    }
                     Shape::IntMod(call, of, by) => {
                         let m = Value::Nat(cx.region().nat(by.clone()));
                         jobs.push(Job::Made(Made::Modulo(0), call, vec![of, m], None));
@@ -2316,7 +2340,11 @@ impl<'a, 'r> Translation<'a, 'r> {
             // The quotient of the same arguments, named as a quotient is.
             Some(of) => {
                 let quotient_call = self.quotient_call(cx, of, &args)?;
-                let (at, _) = self.name_made(cx, of, quotient_call, &args, read.clone(), None)?;
+                let (at, fresh) =
+                    self.name_made(cx, of, quotient_call, &args, read.clone(), None)?;
+                if fresh && of == Made::Quotient {
+                    self.divisor_products(cx, &read, at, quotient_call)?;
+                }
                 match rule {
                     Made::Remainder(_) => Made::Remainder(at),
                     Made::Modulo(_) => Made::Modulo(at),
@@ -2325,8 +2353,28 @@ impl<'a, 'r> Translation<'a, 'r> {
             }
             None => rule,
         };
-        let (at, _) = self.name_made(cx, rule, call, &args, read, proof)?;
+        let (at, fresh) = self.name_made(cx, rule, call, &args, read.clone(), proof)?;
+        if fresh && rule == Made::Quotient {
+            self.divisor_products(cx, &read, at, call)?;
+        }
         Ok(self.node(Node::Atom(at)))
+    }
+
+    /// The products of the divisor with the quotient `at` makes, in the
+    /// table: the facts of a quotient by a term that is not a literal name
+    /// them. A literal divisor makes none.
+    fn divisor_products(
+        &mut self,
+        cx: &mut Cx<'r>,
+        read: &[u32],
+        at: u32,
+        call: Value<'r>,
+    ) -> Result<(), CoreError> {
+        let Some(&by) = read.get(1) else {
+            return Err(CoreError::Malformed);
+        };
+        let quotient = self.node(Node::Atom(at));
+        self.monomials(cx, (by, quotient), Sort::Natural, call)
     }
 
     /// The atom of `call`, a `depth(P)` with `of` its `P`, whose bounds are
@@ -3023,6 +3071,11 @@ enum Shape<'r> {
     Div(Value<'r>, Value<'r>, BigUint),
     /// `natural_total_remainder(a, k)` by a literal above zero: the call, `a` and `k`.
     Rem(Value<'r>, Value<'r>, BigUint),
+    /// `natural_total_quotient(a, n)` by a term that is not a literal: the
+    /// call, `a` and `n`.
+    DivBy(Value<'r>, Value<'r>, Value<'r>),
+    /// `natural_total_remainder(a, n)` by a term that is not a literal.
+    RemBy(Value<'r>, Value<'r>, Value<'r>),
     /// `modulo(x, m)` by a literal above zero: the call, `x` and `m`.
     IntMod(Value<'r>, Value<'r>, BigUint),
     /// `natural_maximum(a, b)`, with true, or `natural_minimum(a, b)`: the
@@ -3407,6 +3460,16 @@ fn shape_by_head<'r>(
                 (true, false) => Shape::Div(*folded, *of, by),
                 (false, false) => Shape::Rem(*folded, *of, by),
             }));
+        }
+        // A division by a term that is not a literal is one quotient too,
+        // with the product of the divisor and the quotient (`lang.md` 3.1).
+        if let [of, by] = args {
+            if builtins.global(Known::PreludeNaturalTotalQuotient) == Some(id) {
+                return Ok(Some(Shape::DivBy(*folded, *of, *by)));
+            }
+            if builtins.global(Known::PreludeNaturalTotalRemainder) == Some(id) {
+                return Ok(Some(Shape::RemBy(*folded, *of, *by)));
+            }
         }
         // By zero `modulo` is not what is left of `floored_quotient`, so no row
         // reads it there: it is read through its definition, and is an atom

@@ -617,7 +617,10 @@ fn a_product_of_two_terms_that_are_not_literals_is_their_product() {
     // its own (`lang.md` 3.1).
     assert_eq!(out.kinds, vec![Kind::Atom, Kind::Atom, Kind::Product]);
     assert_eq!(only_fact(&out), &lin(-1, &[(2, 1)]));
-    assert_eq!(out.problem.products.len(), 1);
+    assert_eq!(
+        out.problem.products.first().map(|product| product.unknown),
+        Some(Unknown(3))
+    );
 }
 
 #[test]
@@ -693,7 +696,9 @@ fn a_division_by_zero_is_total() {
 }
 
 #[test]
-fn a_division_by_a_term_that_is_no_literal_is_an_atom() {
+fn a_division_by_a_term_that_is_no_literal_is_a_quotient_with_a_product() {
+    // `x / y` is `q` with the product `y*q`: two guarded facts, one under
+    // `y >= 1` and one under `y <= 0` (`lang.md` 3.1).
     let region = Region::new();
     let mut f = Fixture::new();
     let x = f.var(1);
@@ -701,8 +706,16 @@ fn a_division_by_a_term_that_is_no_literal_is_an_atom() {
     let quotient = f.call(f.div, &[x, y]);
     let goal = f.reads_nat(quotient);
     let out = run(&region, &mut f, 2, goal, &[]);
-    assert_eq!(out.kinds, vec![Kind::Atom]);
-    assert_eq!(out.problem.facts, vec![lin(-1, &[(0, 1)])]);
+    // The products the facts of products multiply into come after.
+    assert_eq!(
+        out.kinds.get(..4),
+        Some(&[Kind::Atom, Kind::Atom, Kind::Quotient, Kind::Product][..])
+    );
+    assert_eq!(out.problem.guarded.len(), 2);
+    assert_eq!(
+        out.problem.products.first().map(|product| product.unknown),
+        Some(Unknown(3))
+    );
 }
 
 // ---- the orders of `Integer` ----------------------------------------------------

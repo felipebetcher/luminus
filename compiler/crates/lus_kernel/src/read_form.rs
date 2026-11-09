@@ -963,6 +963,26 @@ impl<'a, S: Terms> Reader<'a, S> {
                         (a.minus(b), equal(&me, a)),
                         (b.minus(a).shifted(-1), equal(&me, b)),
                     ]),
+                    // By a term that is not a literal, `q` with the product
+                    // `n*q`: the two facts under `n >= 1`, and `q = 0` under
+                    // `n <= 0`, which is the prelude's value at a divisor of
+                    // zero (`lang.md` 3.1).
+                    (Made::Quotient, [a, n]) if positive(n).is_none() => {
+                        let multiple = self.table.product(&me, n)?;
+                        guarded(vec![
+                            (
+                                n.shifted(-1),
+                                vec![a.minus(&multiple), multiple.minus(a).plus(n).shifted(-1)],
+                            ),
+                            (n.scaled(&minus_one()), vec![me.scaled(&minus_one())]),
+                        ])
+                    }
+                    (Made::Remainder(of), [a, n]) if positive(n).is_none() => {
+                        let quotient =
+                            self.made_of(atoms, *of as usize, at, Made::Quotient, a, n)?;
+                        let multiple = self.table.product(&quotient, n)?;
+                        facts(equal(&me, &a.minus(&multiple)))
+                    }
                     (Made::Quotient | Made::Floored, [a, k]) => {
                         let k = positive(k)?;
                         let multiple = me.scaled(&k);
