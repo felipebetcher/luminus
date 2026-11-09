@@ -85,6 +85,10 @@ pub enum Stuck {
     Extern(GlobalId),
     /// A definition that may not end (`lang.md` 2.8).
     MayNotEnd(GlobalId),
+    /// A call of an erased definition the checker reads as it is written
+    /// and never runs, as `to_bytes` of `bytes.lus` (`lang.md` 3.5), where
+    /// a value of it is asked.
+    AsWritten(GlobalId),
     /// An `unbounded` loop.
     Unbounded(FixId),
     /// An unknown the elaborator did not solve.
@@ -2271,6 +2275,9 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
             _ if self.inside_memory(value) => Ok(Stuck::Memory),
             Value::Rigid(Head::Var(level), _) if memory::is_symbol(*level) => Ok(Stuck::Memory),
             Value::Rigid(Head::Var(level), _) => Ok(Stuck::Var(*level)),
+            // A call the checker reads as it is written, `to_bytes`, stays a
+            // call, and nothing that runs gets a value of it.
+            Value::Unfold(UnfoldHead::Global(id, ..), ..) => Ok(Stuck::AsWritten(*id)),
             Value::Rigid(Head::Global(id, ..), _) => {
                 let decl = self.cx.signature().global(*id).ok_or(CoreError::BadId)?;
                 if decl.has_body() {
