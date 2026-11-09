@@ -35,9 +35,10 @@ pub(crate) struct Known {
     #[allow(clippy::disallowed_types)]
     pub(crate) level_of: std::collections::HashMap<Hash, LevelId>,
     /// The globals and type formers below these counts were hashed, with an
-    /// identity or with none, but for those of `waiting`.
+    /// identity or with none; those of `waiting` by their declaration.
     done: (u32, u32),
-    /// The globals declared ahead whose body has not come yet.
+    /// The globals declared ahead whose body has not come yet: each is
+    /// hashed again when it comes.
     waiting: Vec<GlobalId>,
     /// The hash of each node a block hashed that names nothing of its block,
     /// which every later block reuses.
@@ -115,14 +116,23 @@ impl Known {
         if globals <= from_global && formers <= from_former && waiting.is_empty() {
             return;
         }
-        let mut new: Vec<GlobalId> = waiting;
-        new.extend((from_global..globals).map(GlobalId::new));
-        // A definition declared ahead whose body has not come waits for it.
-        let (ready, waits): (Vec<GlobalId>, Vec<GlobalId>) = new.into_iter().partition(|id| {
+        // A definition declared ahead is known by its declaration until its
+        // body comes, which is all a block before its body reads of it, and
+        // is known again with its body in the block that gives it.
+        let has_body = |id: &GlobalId| {
             signature
                 .global(*id)
                 .is_none_or(|decl| decl.kind != GlobalKind::Def || decl.body_unnoted().is_some())
-        });
+        };
+        let (came, still): (Vec<GlobalId>, Vec<GlobalId>) = waiting.into_iter().partition(has_body);
+        let mut ready = came;
+        let mut waits = still;
+        for id in (from_global..globals).map(GlobalId::new) {
+            if !has_body(&id) {
+                waits.push(id);
+            }
+            ready.push(id);
+        }
         self.waiting = waits;
         let mut nodes: Vec<Node> = ready.iter().map(|id| Node::Global(id.index())).collect();
         nodes.extend((from_former..formers).map(Node::Former));
@@ -298,7 +308,11 @@ impl Known {
             return;
         };
         for (id, hash) in globals.iter().zip(&found.globals) {
-            self.things.set(Thing::Global(*id), *hash);
+            let thing = Thing::Global(*id);
+            match self.things.of(thing) {
+                Some(_) => self.things.replace(thing, *hash),
+                None => self.things.set(thing, *hash),
+            };
         }
         for (id, hash) in formers.iter().zip(&found.type_cons) {
             self.things.set(Thing::TypeCon(*id), *hash);

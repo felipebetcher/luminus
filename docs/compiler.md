@@ -1181,8 +1181,11 @@ its goal alone: no reader of a block's terms depends on what its decision
 found, which the passes attach later.
 
 The identity elaboration reads is given to the things of a block as the
-block ends; a global declared ahead and not given its body waits, and so
-does what names it. A level named in the table of one statement
+block ends. A global declared ahead gets one of its declaration then,
+which is all a block before its body reads of it, and another with its
+body in the block that gives it. Its first identity still finds it, and a
+block record names each thing by the identity it had as the block ended,
+so a run that takes the record before the body finds it by that. A level named in the table of one statement
 (`LevelId::written`, an inner level) counts as the block's own wherever it
 stands, since the same number in another block is another level. The
 lowest level is made before the first statement, so a block taken and one

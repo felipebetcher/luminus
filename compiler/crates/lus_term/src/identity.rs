@@ -42,13 +42,20 @@ pub enum Thing {
 /// # Invariants
 ///
 /// `found` holds each identity set, with its thing, and no identity twice:
-/// an identity names one thing of the run.
+/// an identity names one thing of the run. It also holds the identities a
+/// thing had before [`Identities::replace`] gave it another, each in
+/// `before` with the epoch it was replaced at.
 #[derive(Clone, Default, Debug)]
 pub struct Identities {
     globals: Vec<Option<Hash>>,
     type_cons: Vec<Option<Hash>>,
     ctors: Vec<Option<Hash>>,
     found: IdMap<Hash, Thing>,
+    /// Each identity replaced, with its thing and the epoch it was replaced
+    /// at, in order.
+    before: Vec<(Thing, Hash, u64)>,
+    /// How many identities were replaced.
+    epoch: u64,
 }
 
 impl Identities {
@@ -111,6 +118,61 @@ impl Identities {
         true
     }
 
+    /// Gives `thing`, which has an identity, the identity `identity` from
+    /// now on: a global declared ahead is known by its declaration until
+    /// its body comes, and by both after. The identity it had still finds
+    /// it, and [`Identities::of_at`] gives it for an epoch before this one.
+    /// False, with nothing changed, when another thing of the run has that
+    /// identity or `thing` has none.
+    ///
+    /// # Cost
+    ///
+    /// One lookup and one insertion in a hash table.
+    pub fn replace(&mut self, thing: Thing, identity: Hash) -> bool {
+        let Some(old) = self.of(thing) else {
+            return false;
+        };
+        if self.found.contains_key(&identity) {
+            return false;
+        }
+        let (list, at) = match thing {
+            Thing::Global(id) => (&mut self.globals, id.index() as usize),
+            Thing::TypeCon(id) => (&mut self.type_cons, id.index() as usize),
+            Thing::Ctor(id) => (&mut self.ctors, id.index() as usize),
+        };
+        if let Some(slot) = list.get_mut(at) {
+            *slot = Some(identity);
+        }
+        self.found.insert(identity, thing);
+        self.before.push((thing, old, self.epoch));
+        self.epoch += 1;
+        true
+    }
+
+    /// How many identities were replaced so far: an epoch for
+    /// [`Identities::of_at`].
+    pub fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
+    /// The identity `thing` had at `epoch`.
+    ///
+    /// # Cost
+    ///
+    /// One walk of the identities replaced since `epoch`.
+    pub fn of_at(&self, thing: Thing, epoch: u64) -> Option<Hash> {
+        let since = self.before.partition_point(|(_, _, at)| *at < epoch);
+        match self
+            .before
+            .get(since..)?
+            .iter()
+            .find(|(found, ..)| *found == thing)
+        {
+            Some((_, old, _)) => Some(*old),
+            None => self.of(thing),
+        }
+    }
+
     /// Drops the identities of the globals, type formers and constructors
     /// from these counts on, as a run that goes back to them drops the
     /// things.
@@ -130,6 +192,17 @@ impl Identities {
             }
             list.truncate(from as usize);
         }
+        let dropped = |thing: &Thing| match *thing {
+            Thing::Global(id) => id.index() >= globals,
+            Thing::TypeCon(id) => id.index() >= type_cons,
+            Thing::Ctor(id) => id.index() >= ctors,
+        };
+        for (thing, old, _) in &self.before {
+            if dropped(thing) {
+                found.remove(old);
+            }
+        }
+        self.before.retain(|(thing, ..)| !dropped(thing));
     }
 }
 

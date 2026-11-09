@@ -189,17 +189,20 @@ fn head(
     Some(())
 }
 
-/// The identity of a thing an entry names outside its block, with its kind.
+/// The identity of a thing an entry names outside its block, with its kind,
+/// as it was at `epoch` (`Identities::of_at`): the block ended then, and a
+/// run that takes it finds the thing by that identity there.
 pub(crate) fn thing_identity(
     ctx: &Ctx<'_, '_>,
     elab: &Known,
     entity: Entity,
+    epoch: u64,
 ) -> Option<(u8, Hash)> {
     let kind = entity.kind() as u8;
     let identity = match entity {
-        Entity::Global(id) => elab.things.of(Thing::Global(id))?,
-        Entity::TypeCon(id) => elab.things.of(Thing::TypeCon(id))?,
-        Entity::Ctor(id) => elab.things.of(Thing::Ctor(id))?,
+        Entity::Global(id) => elab.things.of_at(Thing::Global(id), epoch)?,
+        Entity::TypeCon(id) => elab.things.of_at(Thing::TypeCon(id), epoch)?,
+        Entity::Ctor(id) => elab.things.of_at(Thing::Ctor(id), epoch)?,
         Entity::Level(id) if Some(id) == ctx.levels().lowest() => lowest_identity(),
         Entity::Level(id) => *elab.levels.get(&id)?,
         Entity::Decided(id) => {

@@ -880,6 +880,9 @@ struct Pending {
     would: Option<Would>,
     /// The key of its block.
     block_key: Hash,
+    /// The epoch of the identities as it ended, before its own things were
+    /// given theirs: its record names what lies outside it as it was then.
+    epoch: u64,
 }
 
 /// What a statement kept whole left beside its terms.
@@ -955,6 +958,11 @@ pub(crate) struct State {
     /// Under `verify`, the record of the goal keyed last, which its
     /// decision is compared with, under its key.
     hole_would: RefCell<Option<(lus_image::hash::Hash, Vec<u8>)>>,
+    /// The key of the goal last found with a record this run did not take:
+    /// its decision keeps none over it. What a decision names in `Cx`
+    /// depends on what the run made before it, so the record a run with no
+    /// record made stands.
+    hole_found: std::cell::Cell<Option<lus_image::hash::Hash>>,
     /// The keys of the goals of the statement decided so far, hashed in
     /// order, which the key of the next goal holds: a decision reads what
     /// the decisions before it in its definition kept of the scope
@@ -984,6 +992,7 @@ impl State {
             hole_decided: RefCell::new(Vec::new()),
             hole_origins: RefCell::new(Vec::new()),
             hole_would: RefCell::new(None),
+            hole_found: std::cell::Cell::new(None),
             hole_chain: std::cell::Cell::new(None),
         }))
     }
@@ -1732,6 +1741,7 @@ fn record_whole(
         },
         would: None,
         block_key,
+        epoch: ctx.cache().map_or(0, |state| state.elab.things.epoch()),
     })
 }
 
@@ -1893,13 +1903,19 @@ fn made_since(starts: [u32; 4], entity: Entity) -> bool {
 /// Keeps the entry of a statement kept whole as the record of its block,
 /// under its key, each thing it names outside by its identity: a thing with
 /// none keeps no record.
-fn keep_block(ctx: &mut Ctx<'_, '_>, key: &Hash, fuels: Vec<i64>, held: Vec<u8>, bound: &[Entity]) {
+fn keep_block(
+    ctx: &mut Ctx<'_, '_>,
+    (key, epoch): (&Hash, u64),
+    fuels: Vec<i64>,
+    held: Vec<u8>,
+    bound: &[Entity],
+) {
     let Some(state) = ctx.cache() else {
         return;
     };
     let things: Option<Vec<(u8, Hash)>> = bound
         .iter()
-        .map(|entity| block::thing_identity(ctx, &state.elab, *entity))
+        .map(|entity| block::thing_identity(ctx, &state.elab, *entity, epoch))
         .collect();
     let Some(things) = things else {
         if state.cache.debug {
@@ -1938,6 +1954,7 @@ pub(crate) fn finish_run(ctx: &mut Ctx<'_, '_>) {
     for mut pending in finished {
         let would = pending.would.take();
         let key = pending.block_key;
+        let epoch = pending.epoch;
         let fuels = pending.fuels.clone();
         let found = entry_of(ctx, pending);
         if let Some(would) = &would {
@@ -1953,7 +1970,7 @@ pub(crate) fn finish_run(ctx: &mut Ctx<'_, '_>) {
             }
         }
         if let (Some((held, bound)), false) = (found, cache.verify) {
-            keep_block(ctx, &key, fuels, held, &bound);
+            keep_block(ctx, (&key, epoch), fuels, held, &bound);
         }
     }
     // The records go through the writer thread: they are written before the

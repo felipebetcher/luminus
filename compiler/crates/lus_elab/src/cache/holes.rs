@@ -504,6 +504,7 @@ impl<'r> HoleRecords<'r> for State {
         lowest: Option<LevelId>,
     ) -> Option<(TermId, GoalKind)> {
         let bytes = self.cache.store.result(key)?;
+        self.hole_found.set(Some(*key));
         let mut reader = Reader::new(&bytes);
         let record = HoleRecord::get(&mut reader).ok()?;
         if self.cache.verify {
@@ -760,10 +761,14 @@ impl<'r> HoleRecords<'r> for State {
                 && let Some(why) = record_difference(&held, &record)
             {
                 self.cache.differ(format!(
-                    "goal {}: a record would be taken, and the decision {why}",
+                    "{}: goal {}: a record would be taken, and the decision {why}",
+                    self.statement_name(),
                     short(key)
                 ));
             }
+            return;
+        }
+        if self.hole_found.get() == Some(*key) {
             return;
         }
         self.cache.store.keep(key, bytes);
@@ -777,10 +782,18 @@ impl State {
     fn unmatched(&self) {
         if let Some((key, _)) = self.hole_would.borrow_mut().take() {
             self.cache.differ(format!(
-                "goal {}: a record would be taken, and the decision keeps none",
+                "{}: goal {}: a record would be taken, and the decision keeps none",
+                self.statement_name(),
                 short(&key)
             ));
         }
+    }
+}
+
+impl State {
+    /// The name of the statement being elaborated, to say.
+    fn statement_name(&self) -> &str {
+        self.current().map_or("", |current| current.name.as_str())
     }
 }
 
