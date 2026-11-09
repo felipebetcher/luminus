@@ -1,0 +1,22 @@
+(Pointer, Access) = std.memory;
+
+Bounded = type { Bounded(n: ghost u64, x: u64, below: x < n) };
+
+// Asks the record whole, whatever its bound.
+whole = function (at: Pointer(Bounded), m: ghost u64 = _, x: ghost u64 = _, below: x < m = _, access: Access(at, .Bounded(n = m, x, below)) = _)
+    -> (access: Access(at, .Bounded(n = m, x, below)) = _) {
+};
+
+// Asks the record at the bound `m`.
+bounded_by = function (at: Pointer(Bounded), m: ghost u64, x: ghost u64 = _, below: x < m = _, access: Access(at, .Bounded(n = m, x, below)) = _)
+    -> (access: Access(at, .Bounded(n = m, x, below)) = _) {
+};
+
+// The call after the mend fixes no field: the bound is the shell's, which
+// the call after that asks.
+f = function (at: Pointer(Bounded), n: ghost u64, b: 5 < n, c: 3 < n, access: Access(at, .Bounded(n, x = 3, below = c)) = _)
+    -> (access: Access(at, _) = _) {
+    mutable at.x = 4;
+    whole(at);
+    bounded_by(at, m = n);
+};

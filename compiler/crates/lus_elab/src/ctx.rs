@@ -585,6 +585,61 @@ pub struct KeySite<'r> {
     pub ty: Value<'r>,
 }
 
+/// A problem that waits on unknowns (`compiler.md` 3.3). It is tried again
+/// at the first point the checker settles what waits after one of
+/// `blockers` is solved, and it may wait again then on what is still open.
+/// Where the statement it waits on ends, or the definition, it takes its
+/// default. One mechanism for every such problem, as Agda wakes a
+/// constraint on the solution of a meta and Lean runs its postponed problems
+/// at `synthesizeSyntheticMVars`.
+#[derive(Clone)]
+pub struct Waiting<'r> {
+    /// The unknowns, as values, whose solution wakes the problem.
+    pub blockers: Vec<Value<'r>>,
+    /// The block whose statement the problem waits on, and how many of its
+    /// statements were left from that one, that one included: its default
+    /// is taken where the next statement of that block starts, or the block
+    /// ends. `None` waits until the definition ends.
+    pub statement: Option<(ExprId, usize)>,
+    /// Where the problem stands, for its error.
+    pub origin: Origin,
+    /// The problem.
+    pub problem: Waiter<'r>,
+}
+
+/// What a problem that waits does when it is woken, and its default.
+#[derive(Clone)]
+pub enum Waiter<'r> {
+    /// An erased field of a record mended whole that the shell would keep,
+    /// where the content asked held an unknown (`lang.md` 2.10): the
+    /// statement after the mend may fix it. Woken, it is what was fixed;
+    /// where nothing fixed it, it is `kept`, the field of the shell.
+    Kept {
+        /// The unknown that stands for the field.
+        field: Value<'r>,
+        /// The field of the content of the shell.
+        kept: Value<'r>,
+    },
+}
+
+/// What a point that settles the problems that wait ends ([`Ctx::settle_waiting`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Ending {
+    /// Nothing: only a problem one of whose blockers is solved is tried.
+    Nothing,
+    /// The statements of the block that stand before the point where that
+    /// many of them are left.
+    Statement(ExprId, usize),
+    /// The block.
+    Block(ExprId),
+    /// The definition: every problem left takes its default.
+    Definition,
+    /// A question that an unknown left open: every problem takes its
+    /// default, as Lean takes its default instances where elaboration is
+    /// stuck, and the question is asked again.
+    Stuck,
+}
+
 /// A cast of `lang.md` 3.4 that waits for an unknown to be solved.
 ///
 /// The two types are the same former at arguments that differ, and one of them
@@ -1136,6 +1191,8 @@ pub struct Checkpoint<'r> {
     /// The binders of the table that wait are filled where the definition
     /// ends, so they are kept whole.
     instances: Vec<crate::table::DeferredInstance<'r>>,
+    /// The problems that wait on unknowns, kept whole as the instances are.
+    waiting: Vec<Waiting<'r>>,
     /// A search gains the sites of its loop's calls, so they are kept whole.
     searches: Vec<Search<'r>>,
     class_checks: usize,
@@ -1399,6 +1456,9 @@ pub struct Ctx<'s, 'r> {
     /// number of the trait was an unknown, oldest first, filled at the end
     /// of the definition (`lang.md` 4.7).
     instances: Vec<crate::table::DeferredInstance<'r>>,
+    /// The problems that wait on unknowns of the definition being
+    /// elaborated, oldest first ([`Ctx::wait_on`]).
+    waiting: Vec<Waiting<'r>>,
     /// The searches for the measure of a recursion of the definition being
     /// elaborated, in the order their `loop`s and functions were met
     /// (`lang.md` 2.14).
@@ -1659,6 +1719,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             literals: Vec::new(),
             defaults: Vec::new(),
             instances: Vec::new(),
+            waiting: Vec::new(),
             searches: Vec::new(),
             fuelled: BTreeMap::new(),
             class_checks: Vec::new(),
@@ -1805,6 +1866,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             literals: Vec::new(),
             defaults: Vec::new(),
             instances: Vec::new(),
+            waiting: Vec::new(),
             searches: Vec::new(),
             fuelled: self.fuelled,
             class_checks: Vec::new(),
@@ -5810,6 +5872,81 @@ impl<'s, 'r> Ctx<'s, 'r> {
         std::mem::take(&mut self.instances)
     }
 
+    /// Puts off `problem` until one of `blockers` is solved, or until the
+    /// statement being elaborated ends ([`Waiting`]).
+    pub fn wait_on(&mut self, blockers: Vec<Value<'r>>, origin: Origin, problem: Waiter<'r>) {
+        let statement = crate::block::innermost_statement(self);
+        self.waiting.push(Waiting {
+            blockers,
+            statement,
+            origin,
+            problem,
+        });
+    }
+
+    /// Settles what waits on unknowns: each problem one of whose blockers is
+    /// solved is tried again, and each problem whose statement `ending` ends
+    /// takes its default. Gives whether any problem took its default.
+    ///
+    /// # Cost
+    ///
+    /// One force of each blocker of each problem that waits.
+    ///
+    /// # Called by
+    ///
+    /// `crate::tokens::settle_statement`, `crate::block::statements_in_scope`,
+    /// [`Ctx::end_of_definition`].
+    pub fn settle_waiting(&mut self, ending: Ending) -> Elab<'r, bool> {
+        if self.waiting.is_empty() {
+            return Ok(false);
+        }
+        let waiting = std::mem::take(&mut self.waiting);
+        let mut left = Vec::with_capacity(waiting.len());
+        let mut outcome = Ok(());
+        let mut defaulted = false;
+        for one in waiting {
+            if outcome.is_err() {
+                left.push(one);
+                continue;
+            }
+            let ends = match ending {
+                Ending::Nothing => false,
+                Ending::Statement(block, left) => {
+                    matches!(one.statement, Some((at, was)) if at == block && was > left)
+                }
+                Ending::Block(block) => matches!(one.statement, Some((at, _)) if at == block),
+                Ending::Definition | Ending::Stuck => true,
+            };
+            let mut open = Vec::with_capacity(one.blockers.len());
+            for blocker in &one.blockers {
+                match self.force(blocker) {
+                    Ok(Value::Flex(..)) => open.push(*blocker),
+                    Ok(_) => {}
+                    Err(error) => {
+                        outcome = Err(error);
+                        break;
+                    }
+                }
+            }
+            if outcome.is_err() || (!ends && open.len() == one.blockers.len()) {
+                left.push(one);
+                continue;
+            }
+            outcome = match one.problem {
+                // A field fixed is what fixed it.
+                Waiter::Kept { field, kept } if ends && !open.is_empty() => {
+                    defaulted = true;
+                    self.unify(one.origin, &field, &kept)
+                }
+                Waiter::Kept { .. } => Ok(()),
+            };
+        }
+        // A problem tried again may have started another.
+        left.append(&mut self.waiting);
+        self.waiting = left;
+        outcome.map(|()| defaulted)
+    }
+
     /// How many casts wait, which is what a call notes before it checks its
     /// arguments so that it drains only its own.
     pub fn deferred_casts(&self) -> usize {
@@ -6047,6 +6184,9 @@ impl<'s, 'r> Ctx<'s, 'r> {
         // the other holes: a candidate is judged by the decrease holes of its
         // recursion alone, and once one is taken those holes are decided again
         // with everything else (`lang.md` 2.14).
+        // A problem that waits on an unknown takes its default where nothing
+        // solved it (`compiler.md` 3.3).
+        self.settle_waiting(Ending::Definition)?;
         // A literal waits for its integer type until here (`lang.md` 2.3).
         crate::literal::settle(self)?;
         // The binders of the table come next: a literal may be what fixed
@@ -6838,6 +6978,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             spellings: self.spellings.clone(),
             defaults: self.defaults.clone(),
             instances: self.instances.clone(),
+            waiting: self.waiting.clone(),
             searches: self.searches.clone(),
             class_checks: self.class_checks.len(),
             const_sites: self.const_sites.len(),
@@ -6987,6 +7128,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             spellings,
             defaults,
             instances,
+            waiting,
             searches,
             class_checks,
             const_sites,
@@ -7106,6 +7248,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
         self.literals.truncate(literals);
         self.defaults = defaults;
         self.instances = instances;
+        self.waiting = waiting;
         self.searches = searches;
         self.class_checks.truncate(class_checks);
         self.const_sites.truncate(const_sites);
@@ -7479,6 +7622,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
         self.literals.clear();
         self.defaults.clear();
         self.instances.clear();
+        self.waiting.clear();
         // So is a search for a measure: it belongs to the definition that met
         // its loop.
         self.searches.clear();

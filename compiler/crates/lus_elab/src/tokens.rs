@@ -432,6 +432,9 @@ pub fn settle_call<'r>(ctx: &mut Ctx<'_, 'r>, from: usize) -> Elab<'r, ()> {
 /// `crate::loops::ends`.
 pub fn settle_statement<'r>(ctx: &mut Ctx<'_, 'r>, from: usize) -> Elab<'r, ()> {
     settle(ctx, from, true)?;
+    // What waited on an unknown the statement solved is tried again
+    // (`compiler.md` 3.3).
+    ctx.settle_waiting(crate::ctx::Ending::Nothing)?;
     // A proof that a cell is full, left out of a call, is decided once the
     // token the call asks is found (`lang.md` 3.1).
     crate::memory::pending_full(ctx)

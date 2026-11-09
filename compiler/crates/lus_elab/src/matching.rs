@@ -1807,7 +1807,12 @@ fn probe<'r>(
         Probed::Yes => Ok(Fit::Yes),
         Probed::No(left, right) => Ok(Fit::No(left, right)),
         // What the checker cannot decide is the unknown, not the constructor.
+        // A problem that waits may be what leaves it open: each takes its
+        // default, and the question is asked again (`compiler.md` 3.3).
         Probed::Open(left, right, Some(meta)) => {
+            if ctx.settle_waiting(crate::ctx::Ending::Stuck)? {
+                return probe(ctx, ctor, params, indices, origin);
+            }
             Err(cannot_infer_index(ctx, meta, left, right, origin))
         }
         // An equation no rule settles leaves the constructor in: its branch

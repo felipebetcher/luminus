@@ -4130,6 +4130,15 @@ and the fields. The checker does both, where a field or the whole is asked
   tried. Where it is not, the first is tried first. A content asked as
   `.Initialized(v)` with an unknown anywhere in `v` is not known: the statement
   fixes the unknown only where it runs, after the mend.
+- One case waits for that statement: the content asked is `.Initialized` of
+  the constructor written out with an unknown in it, the whole is asked,
+  every field is in the program, and the first mend is not the one. An
+  erased field the shell keeps and that nothing in the mend fixes is what the
+  statement fixes, and the field of the shell where the statement fixes
+  nothing, or where the statement needs it before it fixes it. A proof whose
+  type names such a field is decided once the statement is checked, and the
+  mend is checked in one go there. A mend at the end of a scope has no
+  statement after it, and does not wait.
 - So below part 1 mending gives back the content of the shell and no other:
   the erased fields of a shared record are not chosen again, and each
   `tracked` field is the one the shell names, or the mend is LUS4019, "the

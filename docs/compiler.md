@@ -323,6 +323,24 @@ made alone, and kept when it is such an end (`memory::end_cells`).
 statement, as a move is written. Nothing is assumed that the library does
 not declare.
 
+**Problems that wait.** A problem that needs an unknown solved waits on
+it (`Ctx::wait_on`), as Agda postpones a constraint on a meta and Lean a
+problem until `synthesizeSyntheticMVars`. It names its blockers, the
+unknowns that wake it, and the statement it waits on. `Ctx::settle_waiting`
+tries again each problem one of whose blockers is solved where a statement
+settles its requests; a problem tried may wait again on what is still open.
+Where the next statement of the block starts, or the block ends, each
+problem of that statement takes its default, and where the definition ends
+each one left does. Where a question is stuck on an unknown, every problem
+takes its default and the question is asked again, as Lean takes its
+default instances: today a `match` that cannot tell which constructors fit
+(`matching::probe`). A checkpoint keeps the list whole, so a problem
+undone is no longer in it. The one problem today is an erased field of a
+mend that waits for the statement after it (`lang.md` 2.10): woken, it is
+what that statement fixed, and its default is the field of the shell. The
+mend is then decided and checked where it stands, once its body is
+elaborated (`moves::checked_after`).
+
 **The end of a definition.** `top::define` ends a definition in this order.
 Steps 2 to 7 are `Ctx::end_of_definition`.
 
@@ -331,7 +349,8 @@ Steps 2 to 7 are `Ctx::end_of_definition`.
    call of a function the checker runs that waited is run. What it runs
    never reads a proof. One stuck only on a key stays as it is written, and
    each instance computes it.
-2. The last requests for tokens are asked.
+2. The last requests for tokens are asked, and a problem that waits on an
+   unknown takes its default.
 3. A literal whose type still waits is typed by what the definition fixed,
    or is LUS2002.
 4. The equations that wait are tried again, and the pinned step of 2.3 is
